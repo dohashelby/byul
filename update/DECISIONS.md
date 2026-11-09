@@ -743,3 +743,6 @@ code pin 준비는 공유cp312 pycache를읽지않고각고정인터프리터가
 - 2026-11-08 · 사용자 결정: SUP-11 `-OO`는 transformers 5.17 판본에서 지원 범위 밖(UNKNOWN)으로 두고 정상 대조 모델을 바꾸지 않는다. 운영 `-OO` 금지 정책은 두지 않는다.
 - 2026-11-08 · 사용자 결정: 정책 확정자는 사용자, 팩 검토자는 B 담당자. 점검별 impact는 초안(HIGH33·MEDIUM38·LOW6)을 사용자 확정 뒤 새 팩 판본으로 반영한다. 그 전 팩 `impact: null` 유지.
 - 2026-11-08 · 사용자 결정: REQ-13·REQ-17·OBS-05·REQ-03·LIF-13 정책 값을 BYUL 기준 정책으로 확정(EXAMPLE 아님, 값은 결정 문서 6-1). OBS-01·REQ-02·OBS-11·PLT-07·PLT-10·11·12·OBS-06·OBS-09·PLT-08은 1차 범위에서 제외하고 UNKNOWN 유지.
+- 2026-11-09 · 첫 SGLang 생산자(request-attempt)는 계약·판정·vLLM 생산자를 바꾸지 않고 별도 관측기·변환 파일로 만든다. 고정값은 SGLang 태그 v0.5.22 소스 bytes이며 이미지 대조·설치기·GPU 확인 전에는 SUPPORTED_PRODUCERS에 등록하지 않는다. · 두 번째 구현체로 계약의 엔진 중립성을 확인하되 등록된 vLLM 생산자 신원과 기존 판정 의미를 보존하기 위함이다. [상세](docs/SGLANG_REQUEST_ATTEMPT_PRODUCER.md)
+- 2026-11-09 · 공통 감싸기 기반의 128 KiB 초과 소스 크기표는 관측기별 `source_bytes`로 넘기고 엔진별 고정값 표를 섞지 않는다. · vLLM 동작(기본값)을 그대로 두면서 다른 엔진의 큰 소스를 고정하기 위함이다.
+- 2026-11-09 · 열린 질문: request-attempt 계약의 `kv_blocks` 단위, `limit_enforced` 범위(할당 거부만/엔진별 한도 집행 포함), 생산자 신원에 공통 감싸기 기반을 묶을지. SGLang 생산자는 각각 None·미출력·묶음으로 보수적으로 둔다.

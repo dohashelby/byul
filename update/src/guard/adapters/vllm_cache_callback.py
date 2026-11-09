@@ -51,13 +51,14 @@ def _digest(code, name):
     return base.code_digest(relative_code(code, filename))
 
 
-def _codes(module, targets=TARGETS, sources=base.SOURCE_SHA):
+def _codes(module, targets=TARGETS, sources=base.SOURCE_SHA, sizes=SOURCE_BYTES):
+    # sizes: 128 KiB를 넘는 고정 소스의 정확한 크기(SHA → bytes). 관측기마다 자기 표를 넘긴다(엔진별 고정값 분리).
     name = vars(module).get('__name__')
     if name not in targets or name not in sources or sys.version_info[:2] != (3, 12) or sys.flags.optimize:
         raise ValueError('CACHE_CALLBACK_SOURCE_UNSUPPORTED')
     path = vars(module).get('__file__')
     pin = sources[name]
-    raw = artifact(path, pin, **({'limit': SOURCE_BYTES[pin]} if pin in SOURCE_BYTES else {}))
+    raw = artifact(path, pin, **({'limit': sizes[pin]} if pin in sizes else {}))
     key = (name, path, pin)
     if key not in _COMPILED:
         result = {}
@@ -89,6 +90,7 @@ def _uint(value):
 class CacheCallbackObserver:
     targets = TARGETS
     sources = base.SOURCE_SHA
+    source_bytes = SOURCE_BYTES
     schema = SCHEMA
     profile = PROFILE
     def __init__(self, session, *, sink=None, context_provider=None, clock=None):
@@ -231,7 +233,7 @@ class CacheCallbackObserver:
         if point not in self.targets.get(name, ()):
             raise ValueError('CACHE_CALLBACK_POINT_UNSUPPORTED')
         cls, method, original = _function(module, point)
-        expected = _codes(module, self.targets, self.sources).get(point)
+        expected = _codes(module, self.targets, self.sources, self.source_bytes).get(point)
         if expected is None or _digest(original.__code__, name) != expected:
             raise ValueError('CACHE_CALLBACK_ENTRY_UNSUPPORTED')
 
@@ -240,7 +242,7 @@ class CacheCallbackObserver:
             if os.getpid() != self.pid:
                 self.gaps.add('CACHE_CALLBACK_PROCESS_CHANGED'); return False
             return (current in (original, wrapped, getattr(wrapped, 'guard_outer', None)) and original.__globals__ is vars(module)
-                and _digest(original.__code__, name) == expected and _codes(module, self.targets, self.sources).get(point) == expected)
+                and _digest(original.__code__, name) == expected and _codes(module, self.targets, self.sources, self.source_bytes).get(point) == expected)
 
         @functools.wraps(original)
         def wrapped(*args, **kwargs):

@@ -1,3 +1,10 @@
+## 2026-11-09 — 첫 SGLang 생산자 후보(request-attempt)
+
+- 한 일: SGLang v0.5.22 scheduler의 7개 지점(`_add_request_to_queue`·`get_new_batch_prefill`·`prepare_for_extend/decode`·`retract_decode`·결과 처리 prefill/decode·`ReqToTokenPool.free`)을 태그 소스 해시로 고정해 감싸는 관측기와, 기존 `request-attempt` 계약 기록으로 바꾸는 변환을 만들었다. 공통 감싸기 기반에 관측기별 소스 크기표(`source_bytes`)를 더했다(vLLM 기본값 동일). 계약·판정·vLLM 생산자는 바꾸지 않았다. [상세](docs/SGLANG_REQUEST_ATTEMPT_PRODUCER.md)
+- 테스트 결과: 새 시험 10 통과(실제 v0.5.22 소스 bytes 고정·자격 확인, 대기열·prefill·KV 반환 원 함수 실행, 계약 기록·retraction·rank·vLLM과 같은 사건 순서). 등록된 vLLM 생산자 SHA 불변 확인. 제품 소스 변경이라 `tools/verify_req10_consumption.py --write`로 `release/reviewed-source.json`을 다시 만들었다(바뀐 항목은 새 2파일과 `vllm_cache_callback.py` 하나). macOS 로컬 전체 기본 suite의 기존 실패(observer code·저장소 안 임시 출력 등)는 원격 main `ed5a0b3`에서도 같은 시험 ID로 실패한다.
+- 다음 단계: 이미지 설치 파일 대조, 엔진 선택 설치기, 수집 도구, GPU 확인 뒤 등록.
+- 막힌 것: 계약 `kv_blocks` 단위·`limit_enforced` 범위·생산자 신원 범위(DECISIONS 열린 질문).
+
 ## 2026-11-08 — SUP-06 worker shard 공통 입력(B 의존 반환 5)
 
 - 한 일: 엔진 콜백 센서에 선택 관측 `worker_shards`(기본 꺼짐)를 더하고 `DefaultModelLoader._prepare_weights`·`track_weights_loading`, `WorkerProc.monitor_death_pipe`(READY 직전)를 원 소스 해시로 감쌌다. 공통 입력 종류 `worker-shard-load`와 생산자 `guard-engine-callback-worker-shard-load`(미등록)를 만들고 기존 `supply_boot_contract._worker_shard` 입력 행으로 투영한다. 상세 `docs/dev-1/sup06-worker-shard.md`.

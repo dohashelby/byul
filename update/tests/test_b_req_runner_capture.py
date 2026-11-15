@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from guard.adapters.vllm import REQUEST_BINDING_GPU_IMAGE, VllmAdapter
+from guard.adapters.vllm import VllmAdapter
+from guard.adapters.vllm_runner_capture import profile as capture_profile
 from guard.collectors.engine_callbacks import prepare_assets, load_secret
 from guard.core.select import select
 from guard.executors import registry, req_runner_capture as link
@@ -29,14 +30,15 @@ def baseline_pack():
 
 
 class World(PodWorld):
-    def __init__(self, target, prepared, *, damage=None, consume_reused=False):
+    def __init__(self, target, prepared, *, damage=None, consume_reused=False, profile=CAPTURE_PROFILE):
         super().__init__(target)
+        self.profile = profile
         self.prepared, self.damage, self.consume_reused = prepared, damage, consume_reused
         self.api, self.worker, self.sent = [], [], []
         self.serial = 0
         self.duplicate_response_ids = {}
-        self.fingerprinter = CAPTURE_PROFILE.fingerprinter(load_secret(Path(prepared["_directory"])))
-        self.expected = {(0, name): digest for name, digest in CAPTURE_PROFILE.sources.items()}
+        self.fingerprinter = profile.fingerprinter(load_secret(Path(prepared["_directory"])))
+        self.expected = {(0, name): digest for name, digest in profile.sources.items()}
         self.expected.update({(1, name): digest for name, digest in prepared["assets"].items()})
 
     def runner(self, argv, **kwargs):
@@ -51,8 +53,8 @@ class World(PodWorld):
                 if value["metadata"]["name"] == self.target["kubernetes"]["engine"]["pod"]:
                     container = value["spec"]["containers"][0]
                     container["env"] += [{"name": "VLLM_DISABLE_REQUEST_ID_RANDOMIZATION", "value": "0" if self.damage == "flag" else "1"},
-                        {"name": "VLLM_USE_V2_MODEL_RUNNER", "value": "0"}, {"name": "PYTHONPATH", "value": CAPTURE_PROFILE.callback_root}]
-                    container["volumeMounts"] = [{"name": "callbacks", "mountPath": CAPTURE_PROFILE.callback_root, "readOnly": self.damage != "mount"}]
+                        {"name": "VLLM_USE_V2_MODEL_RUNNER", "value": "0"}, {"name": "PYTHONPATH", "value": self.profile.callback_root}]
+                    container["volumeMounts"] = [{"name": "callbacks", "mountPath": self.profile.callback_root, "readOnly": self.damage != "mount"}]
             return {**result, "stderr_bytes": b"", "stdout_bytes": canonical_json(value)}
         if "--container=engine" in argv:
             if "input_bytes" in kwargs:
@@ -81,7 +83,10 @@ class World(PodWorld):
                     reply = {"id": request["id"], "outcome": 400, "body": json.dumps({"error": {"message": "EXAMPLE bounded rejection", "type": "BadRequestError", "code": 400}})}
                 else:
                     chat = request["url"].endswith("/v1/chat/completions")
-                    rid = response_id(chat)
+                    # The 0.31 fixture executes its reviewed producer; the
+                    # candidate mock supplies a bounded ID of the pinned shape.
+                    rid = response_id(chat) if self.profile is CAPTURE_PROFILE else (
+                        ("chatcmpl-" if chat else "cmpl-") + format(serial, "016x"))
                     if self.damage == "duplicate":
                         rid = self.duplicate_response_ids.setdefault(chat, rid)
                     reply = completion_response(request)
@@ -105,17 +110,18 @@ class World(PodWorld):
         return {"returncode": 0, "stdout_bytes": canonical_json([reply]), "stderr_bytes": b"", "capture": {"complete": True}}
 
 
-def case(tmp_path, *, damage=None, consume_reused=False, selected=("REQ-08", "REQ-09", "REQ-10")):
-    env = environment(engine={"name": "vllm", "version": "0.31.0", "image_digest": REQUEST_BINDING_GPU_IMAGE},
+def case(tmp_path, *, damage=None, consume_reused=False, selected=("REQ-08", "REQ-09", "REQ-10"), version="0.31.0"):
+    selected_profile = capture_profile(version)
+    env = environment(engine={"name": "vllm", "version": version, "image_digest": selected_profile.image},
                       model={"id": "EXAMPLE/model", "revision": "a"*40, "inventory_sha256": "b"*64},
                       runtime={"gpu_count": 1, "tp_groups": 1})
     target = target_inputs()
     target.update(schema="guard-kubernetes-request-binding-target/1", environment_ref=env.ref().model_dump(mode="json"),
-        observed_version="0.31.0", model_mapping={"schema": "guard.model-request-mapping/1", "environment_ref": env.ref().model_dump(mode="json"),
+        observed_version=version, model_mapping={"schema": "guard.model-request-mapping/1", "environment_ref": env.ref().model_dump(mode="json"),
             "repository_id": env.model.id, "revision": env.model.revision, "served_model_name": "fixture-model",
             "inventory_sha256": env.model.inventory_sha256, "host_snapshot": "/EXAMPLE/model", "container_mount": "/models/fixture"})
-    target["engine"]["image_digest"] = REQUEST_BINDING_GPU_IMAGE
-    target["kubernetes"]["engine"].update(image=REQUEST_BINDING_GPU_IMAGE, image_id=REQUEST_BINDING_GPU_IMAGE)
+    target["engine"]["image_digest"] = selected_profile.image
+    target["kubernetes"]["engine"].update(image=selected_profile.image, image_id=selected_profile.image)
     prepared_dir = tmp_path / "prepared"
     prepared = prepare_assets(prepared_dir, runner_consumption=True)
     env_path = tmp_path / "environment.json"; env_path.write_bytes(canonical_json(env.to_dict()))
@@ -128,14 +134,14 @@ def case(tmp_path, *, damage=None, consume_reused=False, selected=("REQ-08", "RE
     config = {"adapter": "vllm", "executors": {"input_validation": "kubernetes", "sampling_validation": "kubernetes"},
         "input_validation": {"target": str(target_path), "vocab_size": 100, "vocab_source": "EXAMPLE fixed vocabulary", "reused_token_ids": [11, 12, 13],
             "max_probe_tokens": 64, "max_duration_seconds": 120, "runner_capture": capture},
-        "sampling_validation": {"target": str(target_path), "constraint_source": "EXAMPLE source", "constraint_engine_version": "0.31.0",
+        "sampling_validation": {"target": str(target_path), "constraint_source": "EXAMPLE source", "constraint_engine_version": version,
             "max_output_tokens": 1, "max_total_requests": 11, "max_probe_tokens": 64, "max_duration_seconds": 120, "runner_capture": capture}}
     config_path = tmp_path / "config.json"; config_path.write_bytes(canonical_json(config))
     pack = baseline_pack()
     pol = policy(pack.ref(), values={cid: values[cid] for cid in selected}, scope={"include": list(selected)})
     source = Store(tmp_path / "source"); put_pack(source, PACK_DIR); source.put_many([env, pol])
     plan = select(pack, [env], pol); source.put(plan)
-    world = World(target, {**prepared, "_directory": str(prepared_dir)}, damage=damage, consume_reused=consume_reused)
+    world = World(target, {**prepared, "_directory": str(prepared_dir)}, damage=damage, consume_reused=consume_reused, profile=selected_profile)
     return {"env": env, "target": target, "config": config, "path": config_path, "source": source, "plan": plan, "values": values, "world": world}
 
 
@@ -162,6 +168,38 @@ def test_same_native_requests_reach_original_pipeline_and_exact_restored_report(
         for artifact in obj.artifacts:
             raw = (store.root / artifact.path).read_bytes()
             assert sha256_hex(raw) == artifact.sha256 and data["world"].fingerprinter.secret.hex().encode() not in raw
+
+
+def test_candidate_req10_exact_runner_path_keeps_values_and_response_ids_private(tmp_path, monkeypatch):
+    data = case(tmp_path, version="0.30.0", selected=("REQ-10",))
+    monkeypatch.setattr(kube, "capture_pipes", data["world"].runner)
+    summary = driver.run(data["source"].root, data["plan"].id, data["path"], tmp_path / "run", collect=True)
+    assert summary["selected"] == ["REQ-10"] and summary["exact_refs_restored"] and summary["saved_pack_rejudge_equal"]
+    store = Store.read_only(tmp_path / "run/restored")
+    evd, = store.iter_kind("EVD")
+    assert evd.data_origin == DataOrigin.EXAMPLE
+    artifact = next(a for a in evd.artifacts if a.name == "req_runner_capture.json")
+    raw = (store.root / artifact.path).read_bytes()
+    proof = json.loads(raw)
+    assert proof["source_commit"] == capture_profile("0.30.0").source_commit
+    assert proof["sampling_values_equal_in_record"] is True
+    assert not proof["runtime_link_complete"] and not proof["gpu_ready"]
+    assert all(row["sampling_values_equal_in_record"] for row in proof["cases"]
+               if row["case"] not in {"temperature", "top_p"})
+    rid = "cmpl-0000000000000001"
+    assert sha256_hex(rid.encode()).encode() not in raw
+    assert any(row["response_id_sha256"] == data["world"].fingerprinter.fingerprint(rid)
+               for row in proof["cases"])
+    assert data["world"].fingerprinter.secret.hex().encode() not in raw
+
+
+@pytest.mark.parametrize("damage", ["flag", "source", "mount"])
+def test_candidate_preflight_failure_dispatches_no_req10_request(tmp_path, monkeypatch, damage):
+    data = case(tmp_path, version="0.30.0", selected=("REQ-10",), damage=damage)
+    monkeypatch.setattr(kube, "capture_pipes", data["world"].runner)
+    summary = driver.run(data["source"].root, data["plan"].id, data["path"], tmp_path / "run", collect=True)
+    assert data["world"].sent == []
+    assert summary["evidence"][0]["status"] == "ABORTED" and summary["exact_refs_restored"]
 
 
 @pytest.mark.parametrize("damage", ["flag", "source", "mount"])

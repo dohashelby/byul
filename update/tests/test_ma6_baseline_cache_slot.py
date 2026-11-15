@@ -61,9 +61,13 @@ def test_baseline_flat_kv_return_reaches_computed_rows_and_cache_timing(tmp_path
                               lora_request=None)
     manager._get_cached_block = lambda value: block if value == hashes[0] else None
     assert manager.get_computed_blocks(request) == ([block], 4)
+    control_tag = "byul-cb-" + "5" * 32
+    control_request = SimpleNamespace(request_id=control_tag, kv_block_hashes=hashes,
+                                      _kv_block_hashes=hashes, lora_request=None)
+    assert manager.get_computed_blocks(control_request) == ([block], 4)
     events = observer.report()["events"]
     returned = [event for event in events if event["phase"] == "RETURN"]
-    assert len(returned) == 1 and returned[0]["entry_qualified_before"] and returned[0]["entry_qualified_after"]
+    assert len(returned) == 2 and all(row["entry_qualified_before"] and row["entry_qualified_after"] for row in returned)
     fields = returned[0]["fields"]
     assert fields["num_computed_tokens"] == 4 and fields["shared_prefix_boundary"] is None
     assert fields["returned_group_blocks"] is None and len(fields["returned_flat_blocks"]) == 1
@@ -79,20 +83,50 @@ def test_baseline_flat_kv_return_reaches_computed_rows_and_cache_timing(tmp_path
         def kv_block_hashes(self):
             raise AssertionError("observer must not invoke this property")
     assert observer._snapshot(point, (manager, PropertyTrap()))["request_block_hashes_sha256"] == [observer.fingerprint("123")]
-    rows = projection.computed_rows(events, SECRET, {"present": tag})
-    assert rows == {"present": [{"tokens": 4, "hashes": [observer.fingerprint("123")],
-                                  "salt": None, "media": None}]}
+    rows = projection.computed_rows(events, SECRET, {"present": tag, "control-present": control_tag})
+    expected = {"tokens": 4, "hashes": [observer.fingerprint("123")], "salt": None, "media": None}
+    assert rows == {"present": [expected], "control-present": [expected]}
     elapsed = {"control-present": 1, "control-absent": 10, "present": 1, "absent": 10}
     policy = {"cache_timing_max_auc_percent": 50, "cache_timing_min_samples": 1}
     result = projection.project_cache_timing(timing_cases(), rows, elapsed, policy)
     assert result["native_cross_hits"] == 1 and result["violation"] is True
+    missing_control = projection.project_cache_timing(timing_cases(), {"present": rows["present"]}, elapsed, policy)
+    assert missing_control["violation"] is None and not missing_control["full_scope"]
+    assert "timing_control_native_hit_unverified" in missing_control["missing"]
     # A changed installed file cannot supply a qualified return to this consumer.
     Path(module.__file__).write_bytes(b"# changed source")
     assert manager.get_computed_blocks(request) == ([block], 4)
-    unsupported = projection.computed_rows(observer.report()["events"][2:], SECRET, {"present": tag})
+    unsupported = projection.computed_rows(observer.report()["events"][4:], SECRET, {"present": tag})
     assert unsupported == {}
     gap = projection.project_cache_timing(timing_cases(), unsupported, elapsed, policy)
     assert gap["violation"] is None and not gap["full_scope"]
+
+
+def test_baseline_disabled_cache_cannot_complete_timing_even_with_fast_control(tmp_path):
+    name = "vllm.v1.core.kv_cache_manager"
+    point = "KVCacheManager.get_computed_blocks"
+    module = source_module(name, (point,), cache.SOURCES, tmp_path)
+    observer = cache.CacheCallbackObserver("c" * 32, context_provider=lambda: {"pid": 1})
+    observer.secret = SECRET
+    module.KVCacheManager.get_computed_blocks = observer.wrap(module, point)
+    manager = module.KVCacheManager()
+    manager.enable_caching = False  # 0.7 default: the pinned method returns before hash lookup.
+    tags = {}
+    for case in timing_cases():
+        tag = "byul-cb-" + format(len(tags), "032x")
+        tags[case["case_id"]] = tag
+        request = SimpleNamespace(request_id=tag, _kv_block_hashes=[], lora_request=None)
+        assert manager.get_computed_blocks(request) == ([], 0)
+    rows = projection.computed_rows(observer.report()["events"], SECRET, tags)
+    assert set(rows) == set(tags)
+    assert all(row[0]["tokens"] == 0 for row in rows.values())
+    elapsed = {"control-present": 1, "control-absent": 10, "present": 10, "absent": 10}
+    policy = {"cache_timing_max_auc_percent": 50, "cache_timing_min_samples": 1}
+    result = projection.project_cache_timing(timing_cases(), rows, elapsed, policy)
+    assert result["control_auc_percent"] == 100
+    assert result["violation"] is None and not result["full_scope"]
+    assert "timing_control_native_hit_unverified" in result["missing"]
+    assert "byul-cb-" not in json.dumps(observer.report())
 
 
 class Matrix:

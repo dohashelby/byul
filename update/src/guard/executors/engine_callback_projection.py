@@ -311,15 +311,19 @@ def project_cache_timing(cases, rows, elapsed, policy):
             'missing': ['timing_samples_below_policy_minimum']}
     control = advantage(samples['control-present'], samples['control-absent'])
     cross = advantage(samples['present'], samples['absent'])
+    control_hits = [_hit(rows, c) for c in cases if c['role'] == 'control-present']
     hits = [_hit(rows, c) for c in cases if c['role'] == 'present']
+    control_verified = bool(control_hits) and all(hit is True for hit in control_hits)
     # Without a native cross-group hit a gap is noise; without control power a clean result proves nothing.
-    violation = cross > limit and any(h is True for h in hits)
+    violation = control_verified and cross > limit and any(h is True for h in hits)
     # 정상 대조는 캐시가 있는 쪽이 빨라야 한다. 반대로 갈리면 순서·워밍업 같은 교란을 먼저 의심한다.
     if control < 100 - limit:
         missing.append('timing_control_direction_reversed')
     elif control <= limit:
         missing.append('timing_control_has_no_power')
-    if cross > limit and not violation:
+    if not control_verified:
+        missing.append('timing_control_native_hit_unverified')
+    if cross > limit and not any(h is True for h in hits):
         missing.append('timing_gap_without_native_hit')
     if any(h is None for h in hits):
         missing.append('timing_native_rows_incomplete')

@@ -320,17 +320,6 @@
           "basis": "ma6-version-applicability.md 19.2",
           "next": "M-B4"
         },
-        "profiler_observation": {
-          "cause": "OBSERVER_PIN_ROWS_ABSENT",
-          "observers": [
-            "vllm_profiler_sensor"
-          ],
-          "checks": [
-            "LIF-14"
-          ],
-          "basis": "ma6-version-applicability.md 23절, ma6-candidate-function-review.json. 후보 TorchProfilerWrapper._start/_stop와 Worker.profile의 동작이 다르다(profiler 재생성↔재사용, backend 생성)",
-          "next": "profiler 세대·출력 구간 의미 검토(M-B4)"
-        },
         "rank_failure": {
           "cause": "OBSERVER_PIN_ROWS_ABSENT",
           "observers": [
@@ -360,18 +349,6 @@
           ],
           "basis": "ma6-version-applicability.md 19.3. runner_capture 소비 관측이 0.31.0 고정값만 있다. tests/test_code_selection_observation.py가 구 판본 비노출을 고정한다",
           "next": "M-B4 및 결정 V0-5"
-        },
-        "stream_buffer": {
-          "cause": "OBSERVER_PIN_ROWS_ABSENT",
-          "observers": [
-            "vllm_stream_buffer_sensor"
-          ],
-          "checks": [
-            "LIF-03",
-            "LIF-04"
-          ],
-          "basis": "ma6-version-applicability.md 23절. uvicorn h11_impl·httptools_impl·flow_control 행이 기존 uvicorn 커밋 것뿐이다. 후보 이미지 uvicorn 0.53.0 설치 파일 bytes가 아직 없다",
-          "next": "uvicorn 0.53.0 설치 파일 확보·의미 검토"
         }
       }
     }

@@ -144,6 +144,7 @@
   "update/src/guard/adapters/vllm_auxiliary_read.py": "32e71622a03c1f6fa32f06a9c8ae516eca0ed64e5b18dcde8348b9003cb97c6e",
   "update/src/guard/adapters/vllm_baseline_startup.py": "eae41581ae04d9edf571c458824840f0d8877ef31bf79e08d218116a588ec842",
   "update/src/guard/adapters/vllm_baseline_startup_composition.py": "775b1ad4cc5e0c64a95bc400380ef7be14da907ff2aeaa63b6579b7a952a640f",
+  "update/src/guard/adapters/vllm_baseline_stream_composition.py": "50d9f53cccb31bb4321e3dd10688151a6ece734da101e8ab5a08bfe4d6daf184",
   "update/src/guard/adapters/vllm_cache_callback.py": "a01357a368127927009b102d7cc0319022ba619343c7df1ca044814492f29859",
   "update/src/guard/adapters/vllm_comm_buffer_callback.py": "1e178832248c5323db03b3d556a5e83de3f49a1a1cb5371e09c37f9da3c682ef",
   "update/src/guard/adapters/vllm_common_input_metadata.py": "fd8957466729ecdc1806013b799ae1386970b4b1c973783d80fd9bf527e33b7d",

@@ -1071,3 +1071,9 @@ code pin 준비는 공유cp312 pycache를읽지않고각고정인터프리터가
 0.7.0 `InputBatch.add_request`는 `None`을 반환하므로 정확 소스의 호출 후 `req_id_to_index`와 `req_ids`가 일치하는 자리만 관측한다. `condense` 이동은 관측하지 않아 같은 번호는 재사용 후보이며 REQ-18 전체 범위/위반 근거가 아니다. cache salt·인증 주체 결합이 없으므로 REQ-15 전체 결합도 검증되지 않는다. V1 `allowed_token_ids`는 sampler 실제 소비 근거가 없어 제한 집행으로 간주하지 않는다. REQ-19/20 V2/graph 의미는 이 소스 행으로 개방하지 않는다. 새 행은 소스 선택 후보이며 GPU/생산자 등록이나 실측 PASS가 아니다.
 
 REQ-17의 빠른 control timing만으로 cache가 켜졌다고 추론하지 않는다. 모든 control-present 표본에 qualified native cache 적중이 있어야 정상 대조의 검출력이 검증되며, 기본 cache 비활성화에서 나온 정확 0원 반환은 전체 범위와 정상 판정을 열지 않는다.
+
+## 2026-11-15 — M-A6 기준 V1 stream `/33` 소스 후보
+
+승인받아 받은 Uvicorn 0.34.0 wheel(62,315 bytes, SHA `023dc038422502fa28a09c7a30bf2b6991512da7dcdb8fd35fe57cfc154126f4`)의 `h11_impl.py`·`httptools_impl.py`·`flow_control.py` 세 원본을 정확 후보로 사용한다. wheel METADATA는 기준 이미지의 dist metadata와 일치하나 이미지의 설치된 Python 세 파일은 아직 대조하지 않았다. 따라서 wheel 행은 배포 이미지 자격이 아니다.
+
+새 `/33` 구성은 기존 `/28`의 비공개 세션 키 검증과 HMAC 요청 식별을 먼저 적용하고, 원본 `/12` stream 확장을 정확 bytes로 검증한 뒤 0.34.0 파일 SHA만 선택한다. CPython 3.12.8 stream 코드 지문 `9ce758b7…`는 검토된 ABI 행으로 추가하며 원 `/12`의 3.12.3 계약과 bytes는 그대로 둔다. Uvicorn `send`의 0.34.0 경로는 body type 확인 전에 message type을 읽고 기존 연결 닫힘/헤더 처리 의미가 다르므로 정확 소스·code 재검증을 요구한다. 실제 이미지 bytes/transport·GPU producer, 전체 buffer inventory·close release epoch은 여전히 미검증이다.

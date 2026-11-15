@@ -61,8 +61,16 @@ class World(PodWorld):
         if "--container=engine" in argv:
             if "input_bytes" in kwargs:
                 spec = json.loads(kwargs["input_bytes"])
-                rows = [{**row, "sha256": "f"*64 if self.damage == "source" else self.expected[(row["root"], row["relative"])],
-                         "size": 100, "state": "hashed"} for row in spec["files"]]
+                rows = []
+                for row in spec["files"]:
+                    relative = row["relative"]
+                    old_worker = self.damage == "old-worker" and relative == "v1/worker/gpu_model_runner.py"
+                    missing_batch = self.damage == "missing-batch" and relative == "v1/worker/gpu_input_batch.py"
+                    digest = ("f" * 64 if self.damage == "source" else
+                        "bb903dffcb5a6e5b8a477daf0854b3812e135349d61fc20c6133f91cd3c9752a" if old_worker else
+                        None if missing_batch else self.expected[(row["root"], relative)])
+                    rows.append({**row, "sha256": digest, "size": 0 if missing_batch else 100,
+                                 "state": "missing" if missing_batch else "hashed"})
                 value = {"files": rows}
             else:
                 value = {"processes": [{"pid": 1, "start_ticks": 11, "events": deepcopy(self.api)},
@@ -193,6 +201,10 @@ def test_candidate_req10_exact_runner_path_keeps_values_and_response_ids_private
     proof = json.loads(raw)
     assert proof["source_commit"] == capture_profile("0.30.0").source_commit
     assert proof["sampling_values_equal_in_record"] is True
+    receipt = json.loads((store.root / next(a.path for a in evd.artifacts
+                                    if a.name == "req_runner_prepare_receipt.json")).read_bytes())
+    assert receipt["capture_sampling_match"] is True
+    assert receipt["consumer_projection"] == proof["consumer_projection"]
     before = next(row for row in proof["cases"] if row["case"] == "before")
     assert before["expected_sampling"] == {} and before["sampling_values_equal_in_record"] is True
     common = json.loads((store.root / next(a.path for a in evd.artifacts
@@ -221,14 +233,20 @@ def test_candidate_sampler_value_mismatch_reaches_common_consumer_gap(tmp_path, 
                                   if a.name == "req_runner_capture.json")).read_bytes())
     projection = json.loads((store.root / next(a.path for a in evd.artifacts
                                        if a.name == "b_common_consumption.json")).read_bytes())["projection"]
+    receipt = json.loads((store.root / next(a.path for a in evd.artifacts
+                                    if a.name == "req_runner_prepare_receipt.json")).read_bytes())
     assert proof["sampling_values_equal_in_record"] is False
+    assert receipt["capture_sampling_match"] is False
+    assert receipt["consumer_projection"] == proof["consumer_projection"]
+    assert set(receipt["consumer_projection"]["gaps"]) <= set(projection["gaps"])
     assert "B_RUNNER_SAMPLING_VALUES_UNVERIFIED" in proof["consumer_projection"]["gaps"]
     assert "B_RUNNER_SAMPLING_VALUES_UNVERIFIED" in projection["gaps"]
-    assert projection["complete"] is False and evd.observations["runner_consumption_verified"].value is False
+    assert receipt["consumer_projection"]["complete"] is False and projection["complete"] is False
+    assert evd.observations["runner_consumption_verified"].value is False
     assert evd.execution.status.value == "ABORTED" and summary["exact_refs_restored"]
 
 
-@pytest.mark.parametrize("damage", ["flag", "source", "mount"])
+@pytest.mark.parametrize("damage", ["flag", "source", "mount", "old-worker", "missing-batch"])
 def test_candidate_preflight_failure_dispatches_no_req10_request(tmp_path, monkeypatch, damage):
     data = case(tmp_path, version="0.30.0", selected=("REQ-10",), damage=damage)
     monkeypatch.setattr(kube, "capture_pipes", data["world"].runner)

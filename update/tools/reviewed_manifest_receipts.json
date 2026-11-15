@@ -345,6 +345,11 @@
       "manifest_sha256": "5edf75d2b0e9d9f25c9f63d8f6dfb40d16a88e4ca8840f3207c5fe09825a2d02",
       "reviewed_by": "Codex / MA6 candidate REQ10 normalized default and consumer gap review; B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-11-15T12:43:41Z"
+    },
+    {
+      "manifest_sha256": "0e7250d534830e07fafd93d334e251776b9e3449be32739e7b246029ffc79fb1",
+      "reviewed_by": "Codex / MA6 candidate REQ10 worker file pins and immutable receipt review; B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-15T12:49:10Z"
     }
   ]
 }

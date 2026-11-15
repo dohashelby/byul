@@ -92,7 +92,7 @@ PROFILES = MappingProxyType({
         }),
         response_id_pattern=r"(?:chatcmpl|cmpl)-[0-9a-f]{16}",
     ),
-    # The candidate image's seven serving/input modules are byte-qualified in
+    # The candidate image's nine serving/input/worker modules are byte-qualified in
     # ma6-pin-compare.json. V1 InputBatch stores the request's temperature/top_p
     # in CPU arrays, and GPUModelRunner._sample passes its sampling_metadata to
     # the sampler. This profile observes those two fields only; structured
@@ -107,6 +107,8 @@ PROFILES = MappingProxyType({
             "entrypoints/openai/completion/protocol.py": "5f7930635fd3924826015211032fb298206b27c7f04cd6cd2224bb128e4a3a50",
             "entrypoints/openai/chat_completion/serving.py": "ea1f76074a9587c8054f54d30a6ba748b6a5fc4d90dd82c801504505c1da1f92",
             "entrypoints/openai/chat_completion/protocol.py": "51fb06a943201ffdc0a0bbae44b79a996bdd6ae3373593a67666868d996451b2",
+            "v1/worker/gpu_model_runner.py": "87c29d08c0bbf66993d8b984811e7325e35e6436242a773feb55ec88f16b2c51",
+            "v1/worker/gpu_input_batch.py": "18cf455c9d0eea61cc581c7932f2e6cd09786914e82dd35eef1c1430da359a0f",
         }),
         image="docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
         callback_root=sensor.ROOT,

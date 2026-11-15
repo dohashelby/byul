@@ -251,6 +251,11 @@ class Capture:
                           "sampling_values_equal_in_record": values_equal if sampling is not None else None,
                           "event_sequences": [event["seq"] for event in selected],
                           "duplicate_response_id": row["response_id_sha256"] is not None and not unique})
+        sampling_equal = (all(row["sampling_values_equal_in_record"] for row in proof
+            if row["case"] not in self.ctx.policy_values.get("allowed_sampling_options", []))
+            and {row["case"] for row in proof if row["sampling_values_equal_in_record"]} ==
+            set(self.required_cases) - set(self.ctx.policy_values.get("allowed_sampling_options", [])))
+            if self.ctx.check.id == "REQ-10" and self.profile.private_response_identity else None
         raw_files = {"environment.json": self.environment_raw, "target.json": self.target_raw,
             "prepared.json": canonical_json(self.prepared), "requests.json": canonical_json(requests),
             "wrapper.json": canonical_json({"schema": self.tool.WRAPPER_SCHEMA, "session": self.prepared["session"],
@@ -266,16 +271,8 @@ class Capture:
             "required_cases": self.required_cases, "sources": sources, "data_origin": "EXAMPLE" if self.transport.injected or self.ctx.env.data_origin.value == "EXAMPLE" else "DECLARED"}
         manifest_path = output / "inputs.json"
         manifest_path.write_bytes(canonical_json(manifest))
-        result = self.tool.prepare(manifest_path, sha256_hex(manifest_path.read_bytes()), output / "fixed")
-        sampling_equal = (all(row["sampling_values_equal_in_record"] for row in proof
-            if row["case"] not in self.ctx.policy_values.get("allowed_sampling_options", []))
-            and {row["case"] for row in proof if row["sampling_values_equal_in_record"]} ==
-            set(self.required_cases) - set(self.ctx.policy_values.get("allowed_sampling_options", [])))
-            if self.ctx.check.id == "REQ-10" and self.profile.private_response_identity else None
-        if sampling_equal is False:
-            projection = result["consumer_projection"]
-            projection["gaps"] = sorted(set((*projection["gaps"], "B_RUNNER_SAMPLING_VALUES_UNVERIFIED")))
-            projection["complete"] = False
+        result = self.tool.prepare(manifest_path, sha256_hex(manifest_path.read_bytes()), output / "fixed",
+                                   capture_sampling_match=sampling_equal)
         summary = {"schema": "guard-b-native-req-runner-link/1", "check_id": self.ctx.check.id,
             "source_commit": self.profile.source_commit, "before": self.before, "after": after, "cases": proof,
             "request_id_join_complete": {row["case"] for row in proof} == set(self.required_cases) and all(row["same_native_request_api_join"] for row in proof),

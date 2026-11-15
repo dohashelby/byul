@@ -80,7 +80,7 @@ def test_capture_executor_contains_no_engine_names_or_release_pins():
 def test_candidate_exact_capture_is_req10_only_and_baseline_stays_closed():
     candidate = profile("0.30.0")
     assert candidate.source_commit == "ced6857afa0ea7b2e3f0846a62e1394e90f15607"
-    assert len(candidate.sources) == 7 and candidate.private_response_identity
+    assert len(candidate.sources) == 9 and candidate.private_response_identity
     assert set(candidate.response_rules) == {"REQ-10"}
     assert capture._profile(env("vllm", "0.30.0", candidate.image)) is candidate
     assert engine_profiles.supports("vllm", "0.30.0", "sampling")

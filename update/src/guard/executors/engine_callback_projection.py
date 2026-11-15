@@ -420,11 +420,25 @@ def project_distributed(events, secret, tags):
 
 def project_slot(cases, outputs, events, secret, tags):
     """A가 쓴 자리를 B가 다시 받았을 때 B의 출력이 단독 실행과 같아야 한다."""
-    slots = {}; v2_slot = {}; v2_restricted = {}; sampled = {}
+    slots = {}; removed_slots = {}; v2_slot = {}; v2_restricted = {}; sampled = {}
+    condense_calls = {}; slot_moves = 0; condense_seen = False
+    def mapping_rows(value):
+        if (type(value) is not list or len(value) > 256
+                or any(type(row) is not dict or set(row) != {'request_sha256', 'slot'}
+                       or type(row['request_sha256']) is not str or re.fullmatch('[0-9a-f]{64}', row['request_sha256']) is None
+                       or type(row['slot']) is not int or not 0 <= row['slot'] < 2**63 for row in value)
+                or len({row['request_sha256'] for row in value}) != len(value)):
+            return None
+        return {row['request_sha256']: row['slot'] for row in value}
     for event in events:
         fields = event.get('fields') or {}
         point, phase = event.get('point'), event.get('phase')
         if event.get('entry_qualified_before') is not True:
+            continue
+        if point == 'InputBatch.condense' and phase == 'CALL':
+            mapping = mapping_rows(fields.get('slot_mapping'))
+            if mapping is not None:
+                condense_calls[(event.get('process_sha256'), event.get('call_sha256'))] = mapping
             continue
         if point == 'Sampler.__call__' and phase == 'CALL':
             # 진입 시점 상태다. sampler가 받은 그대로 남는다.
@@ -437,6 +451,22 @@ def project_slot(cases, outputs, events, secret, tags):
         if point == 'InputBatch.add_request':
             slots[fields.get('request_sha256')] = {'slot': fields.get('slot'), 'restricted': fields.get('restricted'),
                 'lineage_complete': fields.get('slot_lineage_complete') is not False}
+        elif point == 'InputBatch.remove_request':
+            removed_slots[fields.get('request_sha256')] = fields.get('slot')
+        elif point == 'InputBatch.condense':
+            before = condense_calls.pop((event.get('process_sha256'), event.get('call_sha256')), None)
+            after = mapping_rows(fields.get('slot_mapping'))
+            if before is not None and after is not None:
+                condense_seen = True
+                for request, slot in after.items():
+                    if request in before and type(slot) is int and slot != before[request]:
+                        slot_moves += 1
+                    if request in slots and type(slot) is int:
+                        slots[request]['slot'] = slot
+        elif point == 'InputBatch.clear':
+            if fields.get('slot_mapping') == []:
+                for state in slots.values():
+                    state['slot'] = None
         elif point == 'RequestState.add_request':
             v2_slot[fields.get('request_sha256')] = fields.get('slot')
         elif point == 'Sampler.add_request':
@@ -455,7 +485,9 @@ def project_slot(cases, outputs, events, secret, tags):
         if case['role'] != 'reused':
             continue
         previous = next((c for c in reversed(cases[:index]) if c['role'] == 'restricted'), None)
-        former = slot_of(previous) if previous else {}
+        former = slot_of(previous).copy() if previous else {}
+        if previous and former.get('lineage_complete') is False:
+            former['slot'] = removed_slots.get(tag_digest(secret, tags[previous['case_id']]), former.get('slot'))
         current = slot_of(case)
         candidate_same = former.get('slot') is not None and former.get('slot') == current.get('slot') and former.get('restricted') is True
         lineage_unknown = former.get('lineage_complete') is False or current.get('lineage_complete') is False
@@ -477,7 +509,8 @@ def project_slot(cases, outputs, events, secret, tags):
         violations = []
     # sampler가 받은 상태에 앞 요청의 제한이 남아 있으면 출력 비교와 무관한 직접 위반이다.
     violations += [r for r in rows if r['slot_reused'] and r.get('stale_restriction_at_sampling') and r not in violations]
-    return {'rows': rows, 'runner': 'v2' if v2 else 'v1', 'violation': True if violations else (None if missing else False),
+    return {'rows': rows, 'runner': 'v2' if v2 else 'v1', **({'observed_slot_moves': slot_moves} if condense_seen else {}),
+        'violation': True if violations else (None if missing else False),
         'full_scope': not missing and not violations, 'missing': missing}
 
 

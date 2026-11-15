@@ -132,6 +132,8 @@ def test_baseline_disabled_cache_cannot_complete_timing_even_with_fast_control(t
 class Matrix:
     def __setitem__(self, key, value):
         pass
+    def __getitem__(self, key):
+        return []
 
 
 def batch(module):
@@ -142,7 +144,7 @@ def batch(module):
     value.token_ids_cpu = Matrix()
     value.num_tokens = [0, 0]
     value.num_computed_tokens_cpu = [0, 0]
-    value.block_table = SimpleNamespace(add_row=lambda *args: None)
+    value.block_table = SimpleNamespace(add_row=lambda *args: None, move_row=lambda *args: None)
     for name in ("temperature_cpu", "top_p_cpu", "top_k_cpu", "frequency_penalties_cpu",
                  "presence_penalties_cpu", "repetition_penalties_cpu", "min_tokens", "stop_token_ids"):
         setattr(value, name, [None, None])
@@ -197,3 +199,54 @@ def test_baseline_none_return_uses_verified_mapping_but_slot_consumer_keeps_move
     assert value.add_request(request("byul-cb-" + "4" * 32, None), 1) is None
     assert not any(row["phase"] == "RETURN" and row["entry_qualified_after"] is True
                    for row in observer.report()["events"][len(observer.report()["events"]) - 2:])
+
+
+def test_baseline_condense_tracks_real_movement_without_claiming_sampler_consumption(tmp_path):
+    name = sensor.SLOT_MODULE
+    points = sensor.SLOT_TARGETS[name] + sensor.BASELINE_SLOT_EXTRA
+    module = source_module(name, points, sensor.SLOT_SOURCE, tmp_path)
+    module.SamplingType = SimpleNamespace(GREEDY="greedy")
+    observer = sensor.SlotObserver("d" * 32, context_provider=lambda: {"pid": 1})
+    observer.secret = SECRET
+    for point in points:
+        owner, method = point.split(".")
+        setattr(vars(module)[owner], method, observer.wrap(module, point))
+    value = batch(module)
+    restricted = "byul-cb-" + "6" * 32
+    reused = "byul-cb-" + "7" * 32
+    value.add_request(request(restricted, [1]), 0)
+    value.add_request(request(reused, None), 1)
+    assert value.remove_request(restricted) == 0
+    value.num_reqs = 1
+    empty = [0]
+    assert value.condense(empty) is None
+    assert value.req_id_to_index == {reused: 0} and value.req_ids == [reused, None]
+    rows = observer.report()["events"]
+    movements = [row for row in rows if row["point"] == "InputBatch.condense"]
+    assert len(movements) == 2 and all(row["entry_qualified_before"] for row in movements)
+    assert movements[-1]["entry_qualified_after"] is True
+    assert movements[0]["fields"]["slot_mapping"] == [
+        {"request_sha256": observer.fingerprint(reused), "slot": 1}]
+    assert movements[-1]["fields"]["slot_mapping"] == [
+        {"request_sha256": observer.fingerprint(reused), "slot": 0}]
+    cases = [{"case_id": key, "role": role} for key, role in (
+        ("alone-a", "standalone"), ("alone-b", "standalone"),
+        ("restricted", "restricted"), ("reused", "reused"))]
+    tags = {"restricted": restricted, "reused": reused}
+    outputs = {"alone-a": "a", "alone-b": "a", "reused": "different"}
+    result = projection.project_slot(cases, outputs, rows, SECRET, tags)
+    assert result["observed_slot_moves"] == 1
+    assert result["rows"][0]["slot_index_match_candidate"] is True
+    assert result["rows"][0]["slot_reused"] is None
+    assert result["violation"] is None and not result["full_scope"]
+    assert "slot_movement_unobserved" in result["missing"]  # final sampler consumption still absent
+    assert restricted not in json.dumps(rows) and reused not in json.dumps(rows)
+    assert value.clear() is None
+    cleared = [row for row in observer.report()["events"] if row["point"] == "InputBatch.clear"]
+    assert len(cleared) == 2 and cleared[-1]["fields"]["slot_mapping"] == []
+    Path(module.__file__).write_bytes(b"# changed source")
+    assert value.condense([]) is None
+    unqualified = observer.report()["events"][-2:]
+    assert [row["phase"] for row in unqualified] == ["CALL", "RETURN"]
+    assert all(row["entry_qualified_before"] is False for row in unqualified)
+    assert "byul-cb-" not in json.dumps(observer.report())

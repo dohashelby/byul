@@ -2998,3 +2998,10 @@ native19 common→OBS02 source aed77b0 검증: Windows/Linux직접고유53, 인�
 - 의미 경계: profiler generation은 원본 센서에서 각 qualified start/stop 호출 순서에 따라 이미 새로 부여된다. backend SHA 동일성을 세대 동일성으로 간주하지 않으며 backend 종료·trace·RPC·다음 정상 시작의 판정은 그대로다. 실제 ENV/target·GPU 생산자 등록과 실측은 미완료다.
 - 테스트 결과: 사용자 지시에 따라 로컬 Python/pytest는 실행하지 않았다. 정확 bytes/준비 자산 변조/판본 노출 회귀는 CI에서 확인한다. 로컬에서는 shell SHA, JSON 구문, `git diff --check`만 확인했다.
 - 다음 단계: 집중 소스 검토와 CI에서 variant 준비·기록 파서·LIF-03/04·14 직접 경로를 확인한다. 실패하면 정확 head에서 보수한다.
+
+## 2026-11-15 — M-A6 기준 0.7.0 V1 cache/slot 정확 소스 관측 (로컬 검토)
+
+- 한 일: 깨끗한 5204ff5c 소스와 기존 fixture의 bytes가 일치하는 KV cache manager·InputBatch 두 파일의 정확 SHA 행을 callback 소스 후보에 추가했다. 0.7.0의 평면 2원 cache 반환과 `None`을 반환하는 자리 배정을 실제 소스 형태로 읽어 기존 `computed_rows`/cache timing 및 `project_slot` 소비자에 연결했다. 요청·block 식별은 세션 키 지문만 남기고 token IDs는 읽지 않는다. 기존 0.31.0 소스/분기와 판정 기준은 유지했다.
+- 관측 경계: cache salt와 인증 주체 결합은 없으며 REQ-15 전체 의미가 미검증이다. 자리 이동 `condense`와 V1 sampler의 제한 실제 소비는 보지 못해 REQ-18 재사용과 제한 집행은 후보/UNKNOWN이다. REQ-19/20의 V2/graph 의미도 열지 않는다. GPU 생산자 등록·실측은 없다.
+- 테스트 결과: 사용자 지시에 따라 로컬 Python/pytest는 실행하지 않았다. 정확 fixture 소스 몸체의 기본/소스 불일치 경로를 기존 소비자에 전달하는 새 회귀 시험은 CI에서 검증한다. 로컬에서는 shell SHA·diff 검사만 한다.
+- 다음 단계: 집중 소스 검토 후 CI에서 실제 반환 형태·보수적 투영·기존 프로필 회귀를 확인한다.

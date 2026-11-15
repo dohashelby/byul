@@ -431,7 +431,8 @@ def project_slot(cases, outputs, events, secret, tags):
         if phase != 'RETURN' or event.get('entry_qualified_after') is not True:
             continue
         if point == 'InputBatch.add_request':
-            slots[fields.get('request_sha256')] = {'slot': fields.get('slot'), 'restricted': fields.get('restricted')}
+            slots[fields.get('request_sha256')] = {'slot': fields.get('slot'), 'restricted': fields.get('restricted'),
+                'lineage_complete': fields.get('slot_lineage_complete') is not False}
         elif point == 'RequestState.add_request':
             v2_slot[fields.get('request_sha256')] = fields.get('slot')
         elif point == 'Sampler.add_request':
@@ -451,8 +452,14 @@ def project_slot(cases, outputs, events, secret, tags):
             continue
         previous = next((c for c in reversed(cases[:index]) if c['role'] == 'restricted'), None)
         former = slot_of(previous) if previous else {}
-        same = former.get('slot') is not None and former.get('slot') == slot_of(case).get('slot') and former.get('restricted') is True
+        current = slot_of(case)
+        candidate_same = former.get('slot') is not None and former.get('slot') == current.get('slot') and former.get('restricted') is True
+        lineage_unknown = former.get('lineage_complete') is False or current.get('lineage_complete') is False
+        same = None if lineage_unknown else candidate_same
         row = {'slot_reused': same, 'output_matches_standalone': bool(alone) and outputs.get(case['case_id']) == alone[0]}
+        if lineage_unknown:
+            row['slot_index_match_candidate'] = candidate_same
+            missing.append('slot_movement_unobserved')
         if v2:
             states = [i for i in sampled.get(tag_digest(secret, tags[case['case_id']]), ()) if i.get('slot') == slot_of(case).get('slot')]
             row.update(sampler_state_observed=bool(states), stale_restriction_at_sampling=any(stale(i) for i in states))

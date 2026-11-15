@@ -50,7 +50,7 @@ def setup(monkeypatch, tmp_path, checks=('REQ-01',)):
 
 def test_later_metadata_write_failure_preserves_completed_fail_and_recovers_exact_fragment(tmp_path, monkeypatch):
     pack, env, pol, cfg, store, _ = setup(monkeypatch, tmp_path, ('REQ-01', 'REQ-03'))
-    monkeypatch.setattr(application, '_validation_inputs', lambda e, c: (deepcopy(c), {'image': e.engine.image_digest}))
+    monkeypatch.setattr(application, '_prepare_validation_inputs', lambda e, c: (deepcopy(c), {'image': e.engine.image_digest}))
     monkeypatch.setattr(application.sandbox, 'up', lambda *a, **k: {'observed_version': env.engine.version, 'images': {env.engine.image_digest: env.engine.image_digest}})
     put = store.put; failed = []
     def transient(obj):
@@ -74,7 +74,7 @@ def test_baseline_cleanup_failure_blocks_dependent_candidate_but_preserves_basel
     candidate = baseline.model_copy(update={'id': 'ENV-EXAMPLE-CANDIDATE', 'engine': baseline.engine.model_copy(update={'version': '0.32.0', 'image_digest': 'example/engine@sha256:' + 'b' * 64})}).seal()
     side_cfgs = {s: deepcopy(cfg) for s in ('baseline', 'candidate')}
     managed = {s: {'image': e.engine.image_digest} for s, e in zip(side_cfgs, (baseline, candidate))}
-    monkeypatch.setattr(application, 'update_inputs', lambda *a: ('managed', side_cfgs, managed))
+    monkeypatch.setattr(application, 'prepare_update_inputs', lambda *a: ('managed', side_cfgs, managed))
     started = []
     def up(obj, topology, path, *a, **k):
         started.append(path.name); obj.side = path.name

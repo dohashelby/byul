@@ -246,7 +246,7 @@ def test_canary_rejects_non_boolean_and_confirmed_policy_before_engine_creation(
     pack, env, pol, cfg = setup_inputs(tmp_path)
     cfg["validation"]["credential_canary"] = "true"
     with pytest.raises(ValueError, match="boolean"):
-        application._validation_inputs(env, cfg)
+        application._prepare_validation_inputs(env, cfg)
     cfg["validation"]["credential_canary"] = True
     from guard.models.enums import PolicyStatus
     confirmed = pol.model_copy(update={"status": PolicyStatus.CONFIRMED}).seal()

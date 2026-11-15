@@ -21,6 +21,14 @@ SOURCE_ROWS = {
     'uvicorn.protocols.http.httptools_impl': 'b6e4010a20faadfe4341ec90c0755ce39af11fda2ea233299178bd286e8d4419',
     'uvicorn.protocols.http.flow_control': 'd39d16560df512f3ce907c329c2a0c3f5cd7165fef3b753876eae5739bf2a785',
 }
+SOURCE_LAYOUT = {
+    'uvicorn.protocols.http.h11_impl': {'sha256': SOURCE_ROWS['uvicorn.protocols.http.h11_impl'],
+        'bytes': 20694, 'classes': {'RequestResponseCycle': ['run_asgi', 'send'], 'H11Protocol': ['connection_lost']}},
+    'uvicorn.protocols.http.httptools_impl': {'sha256': SOURCE_ROWS['uvicorn.protocols.http.httptools_impl'],
+        'bytes': 21805, 'classes': {'RequestResponseCycle': ['run_asgi', 'send'], 'HttpToolsProtocol': ['connection_lost']}},
+    'uvicorn.protocols.http.flow_control': {'sha256': SOURCE_ROWS['uvicorn.protocols.http.flow_control'],
+        'bytes': 1701, 'classes': {'FlowControl': ['drain']}},
+}
 STREAM_CODE_3128 = '9ce758b73185aedbab0f9d46ea379f12af3f189d3e9fc9460cab57bc9ef12c50'
 
 
@@ -65,7 +73,9 @@ def _stream_header(scope, key):
 if '_configure' in globals():
     _baseline_stream_previous = _configure
     def _configure(base):
-        if SPEC['profile'] != BASE_PROFILE or SPEC['schema'] != 'guard-native-lifecycle-events/28':
+        if (SPEC['profile'] != PROFILE or SPEC['schema'] != SCHEMA
+                or any(SPEC['sources'].get(name, {}).get('sha256') != digest
+                       for name, digest in SOURCE_ROWS.items())):
             raise ValueError('BASELINE_STREAM_BASE_UNAVAILABLE')
         # /28 validates the exact private key and establishes HMAC-only native
         # emission before the stream wrapper can be installed.

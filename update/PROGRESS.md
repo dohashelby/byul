@@ -3035,3 +3035,4 @@ native19 common→OBS02 source aed77b0 검증: Windows/Linux직접고유53, 인�
 - 테스트 결과: 로컬 Python/pytest는 사용자 지시로 실행하지 않았다. 실제 0.34.0 h11 함수 몸체의 stream 생산자·기존 소비자, 엄격한 header HMAC, private key 선행 실패와 소스 변조 거부 회귀는 CI 대상이다. 로컬 shell SHA·diff/JSON 검증만 한다.
 - 후속 연결: profiler `/32` 고정 source를 병합한 뒤 lifecycle catalog·준비 자산·recording parser·stream 소비자·Kubernetes 실행기의 명시적 `/33` 경로를 연결했다. 기존 `/12`·`/29`의 source/runtime 기본값은 유지하고 `/33`에서만 새 행·3.12.8 ABI·HMAC 준비 키를 선택한다. 실제 함수 body→parser→기존 소비자와 파일/키 변조 회귀는 새 head CI 대상이다. WORK_ORDER 7절의 후속 승인 경계에 따라 기준 0.7.0 기본 stream 실행기 gate는 닫혀 있다.
 - 다음 단계: 고정 source 집중 검토와 CI 뒤 `/33` 기본 gate 활성화 여부를 사용자에게 별도 결정받는다. 실제 이미지 Python 파일 대조/생산자 등록/GPU 실측도 별개다.
+- 집중 검토 보수: `/33`의 runtime 계약은 CPython 3.12.3·3.12.8 두 행만 받도록 독립 표로 고정했다. 원 `/12`의 3.12.14·3.12.15 행은 새 parser·소비자에도 상속하지 않으며 실제 생산 record의 runtime 변조 재체인 거부를 CI에 넣었다. 로컬 Python/pytest는 실행하지 않았다.

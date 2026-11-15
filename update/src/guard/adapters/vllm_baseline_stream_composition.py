@@ -30,6 +30,10 @@ SOURCE_LAYOUT = {
         'bytes': 1701, 'classes': {'FlowControl': ['drain']}},
 }
 STREAM_CODE_3128 = '9ce758b73185aedbab0f9d46ea379f12af3f189d3e9fc9460cab57bc9ef12c50'
+RUNTIME_CODES = {
+    'cpython-3.12.3': '8cef15ad93903b20197b5f5bbec66504b9017b438a4e50082b9c104832eb5a4e',
+    'cpython-3.12.8': STREAM_CODE_3128,
+}
 
 
 def _stream_dependency():
@@ -92,8 +96,9 @@ if '_configure' in globals():
                 or extension.CODE_FILENAME != 'guard/adapters/vllm_stream_buffer_sensor.py'):
             raise ValueError('BASELINE_STREAM_EXTENSION_UNAVAILABLE')
         extension.SOURCE_ADDITIONS = dict(SOURCE_ROWS)
-        extension.RUNTIME_CODE_CONTRACTS = {**extension.RUNTIME_CODE_CONTRACTS,
-            'cpython-3.12.8': STREAM_CODE_3128}
+        if extension.RUNTIME_CODE_CONTRACTS.get('cpython-3.12.3') != RUNTIME_CODES['cpython-3.12.3']:
+            raise ValueError('BASELINE_STREAM_EXTENSION_UNAVAILABLE')
+        extension.RUNTIME_CODE_CONTRACTS = dict(RUNTIME_CODES)
         base = extension.configure(base)  # checks exact original code fingerprint
         extension.request_hash = lambda scope: _stream_header(scope, key)
         base.PROFILE, base.SCHEMA = PROFILE, SCHEMA

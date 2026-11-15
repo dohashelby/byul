@@ -390,6 +390,11 @@
       "manifest_sha256": "ceb1825d1ed39281acec478e0082768275faf3aadf0ccf7f0fd577626d76dd36",
       "reviewed_by": "Codex / MA6 baseline stream explicit /33 source and closed default gate review; B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-11-15T16:12:16Z"
+    },
+    {
+      "manifest_sha256": "1365a4e03c14105640d0bd99b3c013bdcff963975ec0da4b546abcf3923b3028",
+      "reviewed_by": "Codex / MA6 baseline stream exact two-runtime focused review fix; B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-15T16:20:55Z"
     }
   ]
 }

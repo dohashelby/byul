@@ -194,9 +194,10 @@ def parse_recording(raw, prepared):
     if is_stream:
         keys=keys|stream_metadata.FIELDS
         words=words|{'STREAM_BUFFER',stream_sensor.STREAM_SCHEMA,*stream_sensor.PHASES,*stream_sensor.SOURCE_ADDITIONS,
-            *stream_sensor.RUNTIME_CODE_CONTRACTS,'unsupported','asyncio-selector-tcp'}
+            *(baseline_stream.RUNTIME_CODES if prepared['profile'] == baseline_stream.PROFILE else stream_sensor.RUNTIME_CODE_CONTRACTS),
+            'unsupported','asyncio-selector-tcp'}
         if prepared['profile'] == baseline_stream.PROFILE:
-            words = words | {*baseline_stream.SOURCE_ROWS, baseline_stream.STREAM_CODE_3128, 'cpython-3.12.8'}
+            words = words | {*baseline_stream.SOURCE_ROWS, *baseline_stream.RUNTIME_CODES.values()}
     if is_rank:
         keys=keys|rank_metadata.FIELDS
         words=words|{"RANK_FAILURE",rank_sensor.EVENT_SCHEMA,*rank_sensor.POINTS,*rank_sensor.SOURCES,*rank_sensor.RUNTIME_CODE_CONTRACTS,
@@ -389,8 +390,7 @@ def parse_recording(raw, prepared):
             rank_runtime=payload['observer_runtime'];rank_events+=1
         if row['event']=='STREAM_BUFFER':
             sources = baseline_stream.SOURCE_ROWS if prepared['profile'] == baseline_stream.PROFILE else None
-            runtime_codes = {**stream_sensor.RUNTIME_CODE_CONTRACTS,
-                'cpython-3.12.8': baseline_stream.STREAM_CODE_3128} if sources else None
+            runtime_codes = baseline_stream.RUNTIME_CODES if sources else None
             stream_metadata.validate_sample(payload, sources=sources, runtime_codes=runtime_codes)
             if not is_stream or payload['source_verified'] and payload['source_module'] not in ready:
                 raise ValueError('STREAM_BUFFER_SOURCE_PROVENANCE_UNAVAILABLE')
@@ -598,8 +598,8 @@ def parse_recording(raw, prepared):
         **({'rank_observer_runtime':rank_runtime,'rank_event_count':rank_events,
             'rank_observer_code_sha256':rank_sensor.RUNTIME_CODE_CONTRACTS.get(rank_runtime)} if is_rank else {}),
         **({'stream_observer_runtime':stream_runtime,'stream_event_count':stream_events,
-            'stream_observer_code_sha256':(baseline_stream.STREAM_CODE_3128 if prepared['profile'] == baseline_stream.PROFILE
-                and stream_runtime == 'cpython-3.12.8' else stream_sensor.RUNTIME_CODE_CONTRACTS.get(stream_runtime))} if is_stream else {}),
+            'stream_observer_code_sha256':(baseline_stream.RUNTIME_CODES.get(stream_runtime)
+                if prepared['profile'] == baseline_stream.PROFILE else stream_sensor.RUNTIME_CODE_CONTRACTS.get(stream_runtime))} if is_stream else {}),
         **({"output_observer_runtime":output_runtime,"output_event_count":output_events,
             "output_incomplete_calls":sum(v["calls"]!=1 or v["ends"]!=1 for v in output_calls.values()),
             "output_observer_code_sha256":output_sensor.RUNTIME_CODE_CONTRACTS.get(output_runtime)} if is_output else {}),

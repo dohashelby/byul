@@ -78,6 +78,8 @@ def test_exact_wheel_rows_keep_old_extension_bytes_and_distinct_abi():
     for module, digest in baseline.SOURCE_ROWS.items():
         assert hashlib.sha256((FIXTURES / (module.rsplit('.', 1)[-1] + '.py')).read_bytes()).hexdigest() == digest
     assert baseline.STREAM_CODE_3128 == '9ce758b73185aedbab0f9d46ea379f12af3f189d3e9fc9460cab57bc9ef12c50'
+    assert baseline.RUNTIME_CODES == {'cpython-3.12.3': stream.RUNTIME_CODE_CONTRACTS['cpython-3.12.3'],
+        'cpython-3.12.8': baseline.STREAM_CODE_3128}
     assert abi.read_catalog()['runtimes']['cpython-3.12.8']['contracts']['stream_buffer'] == baseline.STREAM_CODE_3128
     assert 'cpython-3.12.8' not in stream.RUNTIME_CODE_CONTRACTS  # original /12 policy stays fixed
     assert catalog.stream_observation(baseline.PROFILE)
@@ -173,7 +175,7 @@ def test_exact_h11_producer_reaches_original_stream_projection_without_raw_id(tm
     digest = baseline._stream_header({'type': 'http', 'path': '/v1/completions',
         'headers': [(b'x-request-id', raw.encode())]}, world.key)
     assert all(metadata.validate_sample(row, sources=baseline.SOURCE_ROWS,
-        runtime_codes={**stream.RUNTIME_CODE_CONTRACTS, 'cpython-3.12.8': baseline.STREAM_CODE_3128}) is None
+        runtime_codes=baseline.RUNTIME_CODES) is None
         for row in samples)
     assert all(digest in row['associated_requests'] for row in samples)
     assert all(row['request_sha256'] in (digest, None) for row in samples)
@@ -188,7 +190,7 @@ def test_exact_h11_producer_reaches_original_stream_projection_without_raw_id(tm
     limits = {'buffer_release_deadline_ms': 100, 'buffer_max_write_bytes': 1000,
         'buffer_max_process_rss_bytes': 10**10, 'buffer_max_send_wait_ms': 1000}
     projected = metadata.project(packet, trials, limits, sources=baseline.SOURCE_ROWS,
-        runtime_codes={**stream.RUNTIME_CODE_CONTRACTS, 'cpython-3.12.8': baseline.STREAM_CODE_3128},
+        runtime_codes=baseline.RUNTIME_CODES,
         require_live_context=True)
     assert projected['samples'] and projected['cases'][0]['unique_connection_observed'] is True
     assert 'live_asgi_request_context_unavailable' not in projected['cases'][0]['missing']
@@ -201,7 +203,7 @@ def test_exact_h11_producer_reaches_original_stream_projection_without_raw_id(tm
             row['payload']['asgi_context_live'] = False
             row['payload']['asgi_invocation_sha256'] = None
     stale_projection = metadata.project(stale, trials, limits, sources=baseline.SOURCE_ROWS,
-        runtime_codes={**stream.RUNTIME_CODE_CONTRACTS, 'cpython-3.12.8': baseline.STREAM_CODE_3128},
+        runtime_codes=baseline.RUNTIME_CODES,
         require_live_context=True)
     assert 'live_asgi_request_context_unavailable' in stale_projection['cases'][0]['missing']
     assert stale_projection['cases'][0]['unique_connection_observed'] is False
@@ -224,11 +226,21 @@ def test_exact_stream_rows_parse_under_prepared_baseline_profile(case, monkeypat
         rows[:] = [start, *produced, end]
     rows, summary = parse_recording(revised(case.raw, insert), prepared)
     assert summary['recording_closed'] is True and summary['stream_event_count'] > 0
-    assert summary['stream_observer_code_sha256'] in {
-        *stream.RUNTIME_CODE_CONTRACTS.values(), baseline.STREAM_CODE_3128}
+    assert summary['stream_observer_code_sha256'] in baseline.RUNTIME_CODES.values()
     assert summary['fresh_request_binding']['question_scope_complete'] is False
     assert all(row['payload']['request_sha256'] != hashlib.sha256(
         b'byul-lif04-' + b'c' * 32 + b'-normal').hexdigest() for row in rows if row['event'] == 'STREAM_BUFFER')
+    for foreign in ('cpython-3.12.14', 'cpython-3.12.15'):
+        changed = copy.deepcopy(rows)
+        sample = next(row['payload'] for row in changed if row['event'] == 'STREAM_BUFFER')
+        sample['observer_runtime'] = foreign
+        sample['observer_code_sha256'] = stream.RUNTIME_CODE_CONTRACTS[foreign]
+        with pytest.raises(ValueError, match='STREAM_BUFFER_SAMPLE_INVALID'):
+            metadata.validate_sample(sample, sources=baseline.SOURCE_ROWS, runtime_codes=baseline.RUNTIME_CODES)
+        def replace(target):
+            target[:] = changed
+        with pytest.raises(ValueError):
+            parse_recording(revised(case.raw, replace), prepared)
 
 
 def test_exact_httptools_send_and_close_produce_keyed_rows(tmp_path, monkeypatch):
@@ -259,7 +271,7 @@ def test_exact_httptools_send_and_close_produce_keyed_rows(tmp_path, monkeypatch
         row['phase'] for row in samples}
     digest = baseline._stream_header(scope, world.key)
     assert all(metadata.validate_sample(row, sources=baseline.SOURCE_ROWS,
-        runtime_codes={**stream.RUNTIME_CODE_CONTRACTS, 'cpython-3.12.8': baseline.STREAM_CODE_3128}) is None
+        runtime_codes=baseline.RUNTIME_CODES) is None
         for row in samples)
     assert all(row['request_sha256'] in (digest, None) and digest in row['associated_requests'] for row in samples)
     assert all(row['asgi_context_live'] and row['asgi_invocation_sha256'] for row in samples

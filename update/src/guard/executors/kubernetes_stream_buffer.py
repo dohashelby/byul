@@ -113,7 +113,7 @@ class KubernetesStreamBufferExecutor(LifecycleCommonInputConsumer, HttpCheckExec
                     if budget_profile:rss_samples.extend(reader.sample_packet(packet,'after'))
                 except Exception:diagnostics.append('STREAM_BUFFER_CAPTURE_UNAVAILABLE')
         sources=baseline_stream.SOURCE_ROWS if configured.stream_observation(ctx._buffer_prepared['profile']) else None
-        runtime_codes={**sensor.RUNTIME_CODE_CONTRACTS,'cpython-3.12.8':baseline_stream.STREAM_CODE_3128} if sources else None
+        runtime_codes=baseline_stream.RUNTIME_CODES if sources else None
         projection=metadata.project(packet,trials,ctx.policy_values,sources=sources,runtime_codes=runtime_codes,
             require_live_context=bool(sources))
         try:http=ctx.cprobe.report()

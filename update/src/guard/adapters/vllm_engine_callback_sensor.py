@@ -129,6 +129,14 @@ class SlotObserver(_Keyed, cache.CacheCallbackObserver):
     schema = 'guard-vllm-slot-callback/1'
     profile = 'source-bound-slot-callback-candidate-v1'
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.slot_identity_namespace = os.urandom(32)
+
+    def _batch_identity(self, receiver):
+        token = self.token(receiver)
+        return self.fingerprint(self.slot_identity_namespace + token.encode()) if token is not None else None
+
     def wrap(self, module, point):
         if point in BASELINE_SLOT_EXTRA and cache.source_pin(module, self.sources) != BASELINE_ROWS[SLOT_MODULE]['sha256']:
             raise ValueError('SLOT_BASELINE_SOURCE_UNSUPPORTED')
@@ -150,8 +158,10 @@ class SlotObserver(_Keyed, cache.CacheCallbackObserver):
         return sorted(rows, key=lambda row: row['request_sha256'])
 
     def _snapshot(self, point, args, kwargs, result=None, returned=False):
+        baseline = self.__dict__.get('_source_pins', {}).get(SLOT_MODULE) == BASELINE_ROWS[SLOT_MODULE]['sha256']
+        binding = {'batch_sha256': self._batch_identity(args[0] if args else None)} if baseline else {}
         if point in BASELINE_SLOT_EXTRA:
-            return {'slot_mapping': self._mapping(args[0] if args else None)}
+            return {**binding, 'slot_mapping': self._mapping(args[0] if args else None)}
         value = args[1] if len(args) > 1 else kwargs.get('request', kwargs.get('req_id'))
         if point == 'InputBatch.add_request':
             fields = cache.base.attrs(value)
@@ -160,7 +170,6 @@ class SlotObserver(_Keyed, cache.CacheCallbackObserver):
         else:
             row = {'request_sha256': self.fingerprint(value)}
         if returned:
-            baseline = self.__dict__.get('_source_pins', {}).get(SLOT_MODULE) == BASELINE_ROWS[SLOT_MODULE]['sha256']
             if baseline and point == 'InputBatch.add_request':
                 # 0.7 V1 returns None; the pinned method writes this mapping.
                 # Verify the mapped position against req_ids without emitting
@@ -175,7 +184,7 @@ class SlotObserver(_Keyed, cache.CacheCallbackObserver):
                     self.gaps.add('SLOT_BASELINE_MAPPING_UNAVAILABLE')
             else:
                 row['slot'] = cache._uint(result)
-        return row
+        return {**binding, **row}
 
 
 def _slot_index(value):

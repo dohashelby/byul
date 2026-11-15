@@ -418,10 +418,93 @@ def project_distributed(events, secret, tags):
         'violation': True if violations else (False if complete else None), 'full_scope': False, 'missing': missing}
 
 
+def _baseline_slot_history(events):
+    """Freeze partial index reuse at its event, scoped to one batch generation.
+
+    These facts are never sampler consumption or full slot-lineage proof. A
+    request tag appearing in multiple scopes is ambiguous, even if indices agree.
+    """
+    states = {}; scopes = {}; frozen = {}; observed = {}; pending = {}; ambiguous = set()
+    unbound = False; moves = 0; condense_seen = False
+    fingerprint = lambda value: type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None
+    def mapping(value):
+        if (type(value) is not list or len(value) > 256
+                or any(type(row) is not dict or set(row) != {'request_sha256', 'slot'}
+                    or not fingerprint(row['request_sha256']) or type(row['slot']) is not int
+                    or not 0 <= row['slot'] < 2**63 for row in value)
+                or len({row['request_sha256'] for row in value}) != len(value)
+                or len({row['slot'] for row in value}) != len(value)):
+            return None
+        return {row['request_sha256']: row['slot'] for row in value}
+    def record(scope, state, request):
+        current = state['active'].get(request)
+        if current is None:return
+        generation = (*scope, state['epoch'])
+        scopes.setdefault(request, set()).add(generation)
+        observed[(generation, request)] = dict(current)
+        for former, removed in state['removed'].items():
+            if removed['restricted'] is True and removed['slot'] == current['slot']:
+                # A later clear/condense must not rewrite this historical fact.
+                frozen.setdefault((generation, former, request), {'slot': current['slot'],
+                    'restricted': True, 'reuse_call_sha256': current['call_sha256']})
+    for event in events:
+        fields = event.get('fields') or {}
+        point, phase = event.get('point'), event.get('phase')
+        if point not in {'InputBatch.add_request', 'InputBatch.remove_request', 'InputBatch.condense', 'InputBatch.clear'}:
+            continue
+        if event.get('entry_qualified_before') is not True:continue
+        scope = (event.get('session_sha256'), event.get('process_sha256'), fields.get('batch_sha256'))
+        if not all(fingerprint(value) for value in scope):
+            unbound = True;continue
+        state = states.setdefault(scope, {'epoch': 0, 'active': {}, 'removed': {}})
+        call = event.get('call_sha256')
+        if not fingerprint(call):
+            unbound = True;continue
+        if point == 'InputBatch.condense' and phase == 'CALL':
+            key = (scope, state['epoch'], call)
+            pending[key] = mapping(fields.get('slot_mapping')) if key not in pending else None
+            continue
+        if phase != 'RETURN' or event.get('entry_qualified_after') is not True:continue
+        request, slot = fields.get('request_sha256'), fields.get('slot')
+        if point == 'InputBatch.add_request':
+            if not fingerprint(request) or type(slot) is not int or not 0 <= slot < 2**63:
+                unbound = True;continue
+            generation = (*scope, state['epoch'])
+            if (generation, request) in observed:ambiguous.add(request)
+            state['removed'].pop(request, None)
+            state['active'][request] = {'slot': slot, 'restricted': fields.get('restricted'), 'call_sha256': call}
+            record(scope, state, request)
+        elif point == 'InputBatch.remove_request':
+            previous = state['active'].pop(request, None)
+            if previous is not None and type(slot) is int and previous['slot'] == slot:
+                state['removed'][request] = dict(previous)
+        elif point == 'InputBatch.condense':
+            before = pending.pop((scope, state['epoch'], call), None)
+            after = mapping(fields.get('slot_mapping'))
+            if before is None or after is None:continue
+            condense_seen = True
+            for request, slot in after.items():
+                if request not in before or request not in state['active']:continue
+                previous = state['active'][request]
+                if previous['slot'] != before[request]:continue
+                if slot != before[request]:moves += 1
+                state['active'][request] = {**previous, 'slot': slot, 'call_sha256': call}
+                record(scope, state, request)
+        elif point == 'InputBatch.clear' and fields.get('slot_mapping') == []:
+            state['epoch'] += 1
+            state['active'].clear();state['removed'].clear()
+    return {'scopes': scopes, 'frozen': frozen, 'observed': observed, 'unbound': unbound,
+            'moves': moves, 'condense_seen': condense_seen, 'ambiguous': ambiguous}
+
+
 def project_slot(cases, outputs, events, secret, tags):
     """A가 쓴 자리를 B가 다시 받았을 때 B의 출력이 단독 실행과 같아야 한다."""
     slots = {}; removed_slots = {}; v2_slot = {}; v2_restricted = {}; sampled = {}
     condense_calls = {}; slot_moves = 0; condense_seen = False
+    baseline = any('batch_sha256' in (event.get('fields') or {})
+        or (event.get('fields') or {}).get('slot_lineage_complete') is False
+        or event.get('point') in {'InputBatch.condense', 'InputBatch.clear'} for event in events)
+    history = _baseline_slot_history(events) if baseline else None
     def mapping_rows(value):
         if (type(value) is not list or len(value) > 256
                 or any(type(row) is not dict or set(row) != {'request_sha256', 'slot'}
@@ -433,6 +516,8 @@ def project_slot(cases, outputs, events, secret, tags):
     for event in events:
         fields = event.get('fields') or {}
         point, phase = event.get('point'), event.get('phase')
+        if history is not None and type(point) is str and point.startswith('InputBatch.'):
+            continue  # Baseline history is scoped and frozen at each reuse event.
         if event.get('entry_qualified_before') is not True:
             continue
         if point == 'InputBatch.condense' and phase == 'CALL':
@@ -485,6 +570,21 @@ def project_slot(cases, outputs, events, secret, tags):
         if case['role'] != 'reused':
             continue
         previous = next((c for c in reversed(cases[:index]) if c['role'] == 'restricted'), None)
+        if history is not None and not v2:
+            current_id = tag_digest(secret, tags[case['case_id']])
+            former_id = tag_digest(secret, tags[previous['case_id']]) if previous else None
+            former_scopes = history['scopes'].get(former_id, set())
+            current_scopes = history['scopes'].get(current_id, set())
+            row = {'slot_reused': None, 'output_matches_standalone': bool(alone) and outputs.get(case['case_id']) == alone[0]}
+            if (not history['unbound'] and former_id not in history['ambiguous'] and current_id not in history['ambiguous']
+                    and len(former_scopes) == len(current_scopes) == 1 and former_scopes == current_scopes):
+                generation, = current_scopes
+                row['slot_index_match_candidate'] = (generation, former_id, current_id) in history['frozen']
+            else:
+                missing.append('slot_batch_process_binding_unavailable')
+            missing.append('slot_movement_unobserved')  # Index history is not final sampler consumption.
+            rows.append(row)
+            continue
         former = slot_of(previous).copy() if previous else {}
         if previous and former.get('lineage_complete') is False:
             former['slot'] = removed_slots.get(tag_digest(secret, tags[previous['case_id']]), former.get('slot'))
@@ -509,6 +609,8 @@ def project_slot(cases, outputs, events, secret, tags):
         violations = []
     # sampler가 받은 상태에 앞 요청의 제한이 남아 있으면 출력 비교와 무관한 직접 위반이다.
     violations += [r for r in rows if r['slot_reused'] and r.get('stale_restriction_at_sampling') and r not in violations]
+    if history is not None:
+        slot_moves, condense_seen = history['moves'], history['condense_seen']
     return {'rows': rows, 'runner': 'v2' if v2 else 'v1', **({'observed_slot_moves': slot_moves} if condense_seen else {}),
         'violation': True if violations else (None if missing else False),
         'full_scope': not missing and not violations, 'missing': missing}

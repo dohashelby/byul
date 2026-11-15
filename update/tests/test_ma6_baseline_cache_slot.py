@@ -3,6 +3,7 @@ from collections import namedtuple
 import json
 from pathlib import Path
 from types import CodeType, FunctionType, ModuleType, SimpleNamespace
+import pytest
 
 from guard.adapters import vllm_cache_callback as cache
 from guard.adapters import vllm_engine_callback_sensor as sensor
@@ -250,3 +251,150 @@ def test_baseline_condense_tracks_real_movement_without_claiming_sampler_consump
     assert [row["phase"] for row in unqualified] == ["CALL", "RETURN"]
     assert all(row["entry_qualified_before"] is False for row in unqualified)
     assert "byul-cb-" not in json.dumps(observer.report())
+
+
+def slot_world(tmp_path, name, *, context=None):
+    directory = tmp_path / name
+    directory.mkdir()
+    module = source_module(sensor.SLOT_MODULE,
+        sensor.SLOT_TARGETS[sensor.SLOT_MODULE] + sensor.BASELINE_SLOT_EXTRA, sensor.SLOT_SOURCE, directory)
+    module.SamplingType = SimpleNamespace(GREEDY="greedy")
+    observer = sensor.SlotObserver("e" * 32, context_provider=lambda: context or {"pid": 1, "start_ticks": 11})
+    observer.secret = SECRET
+    for point in sensor.SLOT_TARGETS[sensor.SLOT_MODULE] + sensor.BASELINE_SLOT_EXTRA:
+        owner, method = point.split(".")
+        setattr(vars(module)[owner], method, observer.wrap(module, point))
+    return module, observer
+
+
+def slot_projection(events, restricted, reused):
+    cases = [{"case_id": key, "role": role} for key, role in (
+        ("alone-a", "standalone"), ("alone-b", "standalone"),
+        ("restricted", "restricted"), ("reused", "reused"))]
+    return projection.project_slot(cases, {"alone-a": "same", "alone-b": "same", "reused": "different"},
+        events, SECRET, {"restricted": restricted, "reused": reused})
+
+
+def test_historical_reuse_candidate_survives_later_clear_and_new_allocations(tmp_path):
+    module, observer = slot_world(tmp_path, "clear")
+    value = batch(module)
+    restricted, reused = "byul-cb-" + "8" * 32, "byul-cb-" + "9" * 32
+    value.add_request(request(restricted, [1]), 0)
+    value.remove_request(restricted)
+    value.add_request(request(reused, None), 0)
+    before = slot_projection(observer.report()["events"], restricted, reused)
+    assert before["rows"][0]["slot_index_match_candidate"] is True
+    value.clear()
+    value.add_request(request("byul-cb-" + "a" * 32, None), 1)
+    after = slot_projection(observer.report()["events"], restricted, reused)
+    assert after["rows"] == before["rows"]
+    assert after["violation"] is None and not after["full_scope"]
+    assert after["rows"][0]["slot_reused"] is None
+
+
+def test_historical_reuse_candidate_survives_later_move_to_another_slot(tmp_path):
+    module, observer = slot_world(tmp_path, "move")
+    value = batch(module)
+    dummy = "byul-cb-" + "b" * 32
+    restricted, reused = "byul-cb-" + "c" * 32, "byul-cb-" + "d" * 32
+    value.add_request(request(dummy, None), 0)
+    value.add_request(request(restricted, [1]), 1)
+    value.remove_request(restricted)
+    value.add_request(request(reused, None), 1)
+    before = slot_projection(observer.report()["events"], restricted, reused)
+    assert before["rows"][0]["slot_index_match_candidate"] is True
+    value.remove_request(dummy)
+    value.num_reqs = 1
+    value.condense([0])
+    assert value.req_id_to_index[reused] == 0
+    after = slot_projection(observer.report()["events"], restricted, reused)
+    assert after["rows"] == before["rows"]
+    assert after["observed_slot_moves"] == 1
+    assert after["violation"] is None and not after["full_scope"]
+
+
+def test_equal_indices_in_distinct_batches_are_not_a_reuse_candidate(tmp_path):
+    module, observer = slot_world(tmp_path, "batches")
+    first, second = batch(module), batch(module)
+    restricted, reused = "byul-cb-" + "0" * 32, "byul-cb-" + "1" * 32
+    first.add_request(request(restricted, [1]), 0)
+    first.remove_request(restricted)
+    second.add_request(request(reused, None), 0)
+    events = observer.report()["events"]
+    added = [row for row in events if row["point"] == "InputBatch.add_request" and row["phase"] == "RETURN"]
+    assert added[0]["fields"]["batch_sha256"] != added[1]["fields"]["batch_sha256"]
+    result = slot_projection(events, restricted, reused)
+    assert "slot_index_match_candidate" not in result["rows"][0]
+    assert result["rows"][0]["slot_reused"] is None and result["violation"] is None
+    assert "slot_batch_process_binding_unavailable" in result["missing"]
+    assert "byul-cb-" not in json.dumps(events)
+
+
+@pytest.mark.parametrize('second_context', [{"pid": 72, "start_ticks": 11}, {"pid": 71, "start_ticks": 12}])
+def test_process_and_start_generation_scope_cannot_join_even_colliding_batch_tokens(tmp_path, second_context):
+    restricted, reused = "byul-cb-" + "2" * 32, "byul-cb-" + "3" * 32
+    first_module, first_observer = slot_world(tmp_path, "process-one", context={"pid": 71, "start_ticks": 11})
+    second_module, second_observer = slot_world(tmp_path, "process-two", context=second_context)
+    # EXAMPLE namespace collision isolates the process/start-context check. All
+    # event rows still come from the exact source producer, not hand fixtures.
+    second_observer.slot_identity_namespace = first_observer.slot_identity_namespace
+    first, second = batch(first_module), batch(second_module)
+    first.add_request(request(restricted, [1]), 0)
+    first.remove_request(restricted)
+    second.add_request(request(reused, None), 0)
+    events = first_observer.report()["events"] + second_observer.report()["events"]
+    added = [row for row in events if row["point"] == "InputBatch.add_request" and row["phase"] == "RETURN"]
+    assert added[0]["fields"]["batch_sha256"] == added[1]["fields"]["batch_sha256"]
+    assert added[0]["process_sha256"] != added[1]["process_sha256"]
+    result = slot_projection(events, restricted, reused)
+    assert "slot_index_match_candidate" not in result["rows"][0]
+    assert result["violation"] is None and not result["full_scope"]
+
+
+def test_missing_batch_identity_and_repeated_tag_across_batches_remain_unknown(tmp_path):
+    module, observer = slot_world(tmp_path, "ambiguous")
+    first, second = batch(module), batch(module)
+    restricted, reused = "byul-cb-" + "4" * 32, "byul-cb-" + "5" * 32
+    first.add_request(request(restricted, [1]), 0)
+    first.remove_request(restricted)
+    first.add_request(request(reused, None), 0)
+    assert slot_projection(observer.report()["events"], restricted, reused)["rows"][0]["slot_index_match_candidate"] is True
+    second.add_request(request(reused, None), 0)
+    result = slot_projection(observer.report()["events"], restricted, reused)
+    assert "slot_index_match_candidate" not in result["rows"][0]
+    assert result["violation"] is None
+    third_module, third_observer = slot_world(tmp_path, "unbound")
+    third_observer.token = lambda receiver: None  # actual producer unavailable-object path
+    third = batch(third_module)
+    third.add_request(request(restricted, [1]), 0)
+    third.remove_request(restricted)
+    third.add_request(request(reused, None), 0)
+    unbound = slot_projection(third_observer.report()["events"], restricted, reused)
+    assert "slot_index_match_candidate" not in unbound["rows"][0]
+    assert unbound["violation"] is None and not unbound["full_scope"]
+
+
+def test_clear_does_not_make_old_restricted_slot_available_in_a_new_batch_generation(tmp_path):
+    module, observer = slot_world(tmp_path, "generation-clear")
+    value = batch(module)
+    restricted, reused = "byul-cb-" + "6" * 32, "byul-cb-" + "7" * 32
+    value.add_request(request(restricted, [1]), 0)
+    value.remove_request(restricted)
+    value.clear()
+    value.add_request(request(reused, None), 0)
+    result = slot_projection(observer.report()["events"], restricted, reused)
+    assert "slot_index_match_candidate" not in result["rows"][0]
+    assert result["rows"][0]["slot_reused"] is None
+    assert result["violation"] is None and not result["full_scope"]
+
+
+def test_recreated_observers_do_not_reuse_batch_tokens_under_the_same_key_and_context(tmp_path):
+    first_module, first_observer = slot_world(tmp_path, "observer-one")
+    second_module, second_observer = slot_world(tmp_path, "observer-two")
+    first, second = batch(first_module), batch(second_module)
+    first.add_request(request("byul-cb-" + "8" * 32, None), 0)
+    second.add_request(request("byul-cb-" + "9" * 32, None), 0)
+    first_row = first_observer.report()["events"][-1]
+    second_row = second_observer.report()["events"][-1]
+    assert first_row["process_sha256"] == second_row["process_sha256"]
+    assert first_row["fields"]["batch_sha256"] != second_row["fields"]["batch_sha256"]

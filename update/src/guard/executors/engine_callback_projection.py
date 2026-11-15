@@ -419,13 +419,13 @@ def project_distributed(events, secret, tags):
 
 
 def _baseline_slot_history(events):
-    """Freeze partial index reuse at its event, scoped to one batch generation.
+    """Freeze partial index reuse, quarantining every possible movement/reset.
 
-    These facts are never sampler consumption or full slot-lineage proof. A
-    request tag appearing in multiple scopes is ambiguous, even if indices agree.
+    A complete same-batch condense pair can reconnect its quarantined history.
+    Missing/invalid/failed boundaries permanently cut the epoch for future calls.
     """
     states = {}; scopes = {}; frozen = {}; observed = {}; pending = {}; ambiguous = set()
-    unbound = False; moves = 0; condense_seen = False
+    unbound = False; gap = False; moves = 0; condense_seen = False
     fingerprint = lambda value: type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None
     def mapping(value):
         if (type(value) is not list or len(value) > 256
@@ -436,39 +436,91 @@ def _baseline_slot_history(events):
                 or len({row['slot'] for row in value}) != len(value)):
             return None
         return {row['request_sha256']: row['slot'] for row in value}
+    def cut(scope, state):
+        state['next_epoch'] += 1
+        state['epoch'] = state['next_epoch']
+        state['active'].clear();state['removed'].clear()
+        for key in [key for key in pending if key[0] == scope]:pending.pop(key)
     def record(scope, state, request):
         current = state['active'].get(request)
         if current is None:return
         generation = (*scope, state['epoch'])
         scopes.setdefault(request, set()).add(generation)
         observed[(generation, request)] = dict(current)
+        consumed = []
         for former, removed in state['removed'].items():
             if removed['restricted'] is True and removed['slot'] == current['slot']:
-                # A later clear/condense must not rewrite this historical fact.
                 frozen.setdefault((generation, former, request), {'slot': current['slot'],
                     'restricted': True, 'reuse_call_sha256': current['call_sha256']})
+            if removed['slot'] == current['slot']:consumed.append(former)
+        for former in consumed:state['removed'].pop(former)
     for event in events:
         fields = event.get('fields') or {}
         point, phase = event.get('point'), event.get('phase')
         if point not in {'InputBatch.add_request', 'InputBatch.remove_request', 'InputBatch.condense', 'InputBatch.clear'}:
             continue
-        if event.get('entry_qualified_before') is not True:continue
+        movement = point in {'InputBatch.condense', 'InputBatch.clear'}
         scope = (event.get('session_sha256'), event.get('process_sha256'), fields.get('batch_sha256'))
         if not all(fingerprint(value) for value in scope):
-            unbound = True;continue
-        state = states.setdefault(scope, {'epoch': 0, 'active': {}, 'removed': {}})
-        call = event.get('call_sha256')
-        if not fingerprint(call):
-            unbound = True;continue
-        if point == 'InputBatch.condense' and phase == 'CALL':
-            key = (scope, state['epoch'], call)
-            pending[key] = mapping(fields.get('slot_mapping')) if key not in pending else None
+            # The operation still ran even when the observer could not bind it.
+            # Limit the cut to its process when that process identity is known.
+            process = scope[:2] if all(fingerprint(value) for value in scope[:2]) else None
+            for known, state in states.items():
+                if process is None or known[:2] == process:cut(known, state)
+            gap = True
+            if not movement:unbound = True
             continue
-        if phase != 'RETURN' or event.get('entry_qualified_after') is not True:continue
+        state = states.setdefault(scope, {'epoch': 0, 'next_epoch': 0, 'active': {}, 'removed': {}})
+        call = event.get('call_sha256')
+        qualified = event.get('entry_qualified_before') is True and fingerprint(call)
+        if movement:
+            key = (scope, call)
+            if phase == 'CALL':
+                snapshot = {'active': {request: dict(value) for request, value in state['active'].items()},
+                    'removed': {request: dict(value) for request, value in state['removed'].items()},
+                    'epoch': state['epoch'], 'mapping': mapping(fields.get('slot_mapping')), 'point': point}
+                if any(candidate[0] == scope for candidate in pending):gap = True
+                cut(scope, state)  # Quarantine before native mutation, not at RETURN.
+                if qualified and snapshot['mapping'] is not None:
+                    snapshot['quarantine_epoch'] = state['epoch']
+                    pending[key] = snapshot
+                else:gap = True
+                continue
+            snapshot = pending.pop(key, None) if fingerprint(call) else None
+            after = mapping(fields.get('slot_mapping'))
+            valid = bool(qualified and phase == 'RETURN' and event.get('entry_qualified_after') is True
+                and snapshot and snapshot['point'] == point and snapshot['quarantine_epoch'] == state['epoch']
+                and after is not None)
+            if valid and point == 'InputBatch.clear':
+                valid = after == {}
+            if valid and point == 'InputBatch.condense':
+                before = snapshot['mapping']
+                valid = set(before) == set(after) and all(before.get(request) == value['slot']
+                    for request, value in snapshot['active'].items())
+            if not valid:
+                cut(scope, state);gap = True;continue
+            if point == 'InputBatch.condense':
+                # No other mutation intervened: the exact before/after map
+                # reconnects this history. next_epoch never moves backwards.
+                state['epoch'] = snapshot['epoch']
+                state['active'], state['removed'] = snapshot['active'], snapshot['removed']
+                condense_seen = True
+                for request, slot in after.items():
+                    if request not in state['active']:continue
+                    previous = state['active'][request]
+                    if slot != before[request]:moves += 1
+                    state['active'][request] = {**previous, 'slot': slot, 'call_sha256': call}
+                    record(scope, state, request)
+            continue
+        if any(candidate[0] == scope for candidate in pending):
+            cut(scope, state);gap = True
+        if not qualified or phase == 'RAISE' or phase == 'RETURN' and event.get('entry_qualified_after') is not True:
+            cut(scope, state);gap = True;continue
+        if phase != 'RETURN':continue
         request, slot = fields.get('request_sha256'), fields.get('slot')
         if point == 'InputBatch.add_request':
             if not fingerprint(request) or type(slot) is not int or not 0 <= slot < 2**63:
-                unbound = True;continue
+                cut(scope, state);unbound = True;gap = True;continue
             generation = (*scope, state['epoch'])
             if (generation, request) in observed:ambiguous.add(request)
             state['removed'].pop(request, None)
@@ -478,23 +530,9 @@ def _baseline_slot_history(events):
             previous = state['active'].pop(request, None)
             if previous is not None and type(slot) is int and previous['slot'] == slot:
                 state['removed'][request] = dict(previous)
-        elif point == 'InputBatch.condense':
-            before = pending.pop((scope, state['epoch'], call), None)
-            after = mapping(fields.get('slot_mapping'))
-            if before is None or after is None:continue
-            condense_seen = True
-            for request, slot in after.items():
-                if request not in before or request not in state['active']:continue
-                previous = state['active'][request]
-                if previous['slot'] != before[request]:continue
-                if slot != before[request]:moves += 1
-                state['active'][request] = {**previous, 'slot': slot, 'call_sha256': call}
-                record(scope, state, request)
-        elif point == 'InputBatch.clear' and fields.get('slot_mapping') == []:
-            state['epoch'] += 1
-            state['active'].clear();state['removed'].clear()
     return {'scopes': scopes, 'frozen': frozen, 'observed': observed, 'unbound': unbound,
-            'moves': moves, 'condense_seen': condense_seen, 'ambiguous': ambiguous}
+            'moves': moves, 'condense_seen': condense_seen, 'ambiguous': ambiguous,
+            'gap': gap or bool(pending)}
 
 
 def project_slot(cases, outputs, events, secret, tags):
@@ -563,6 +601,8 @@ def project_slot(cases, outputs, events, secret, tags):
     stale = lambda item: (type(item.get('allowed_token_count')) is int and item['allowed_token_count'] > 0) or item.get('logit_bias_in_use') is True
     alone = [outputs.get(c['case_id']) for c in cases if c['role'] == 'standalone']
     missing = []
+    if history is not None and history['gap']:
+        missing.append('slot_movement_or_reset_unavailable')
     if len(alone) < 2 or None in alone or len(set(alone)) != 1:
         missing.append('standalone_control_not_deterministic')
     rows = []

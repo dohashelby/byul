@@ -494,3 +494,27 @@ def test_uncertain_batch_binding_invalidates_the_process_without_erasing_prior_f
     earlier = slot_projection(observer.fixture_events, old_a, old_b)
     assert earlier['rows'] == prior['rows']  # exact earlier batch/process identity remains proven
     assert 'slot_movement_or_reset_unavailable' in earlier['missing']
+
+
+def test_untracked_condense_occupant_consumes_the_removed_slot_lease(tmp_path):
+    module, observer = slot_world(tmp_path, 'untracked-occupant')
+    value = batch(module)
+    restricted, reused = "byul-cb-" + "1" * 32, "byul-cb-" + "2" * 32
+    survivor = "byul-cb-" + "3" * 32
+    value.add_request(request(survivor, None), 1)
+    preexisting = list(observer.fixture_events)
+    value.add_request(request(restricted, [1]), 0)
+    value.remove_request(restricted)
+    value.num_reqs = 1
+    value.condense([0])
+    assert value.req_id_to_index[survivor] == 0
+    value.remove_request(survivor)
+    value.add_request(request(reused, None), 0)
+    # A source producer observed C's real movement, but the selected journal
+    # began after C's allocation. C still consumed A's freed slot before B.
+    events = [row for row in observer.fixture_events if all(row is not earlier for earlier in preexisting)]
+    result = slot_projection(events, restricted, reused)
+    assert result['observed_slot_moves'] == 1  # qualified maps count C even without its earlier allocation
+    assert result['rows'][0]['slot_index_match_candidate'] is False
+    assert result['rows'][0]['slot_reused'] is None
+    assert result['violation'] is None and not result['full_scope']

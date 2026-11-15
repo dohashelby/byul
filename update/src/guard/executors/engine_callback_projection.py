@@ -441,19 +441,21 @@ def _baseline_slot_history(events):
         state['epoch'] = state['next_epoch']
         state['active'].clear();state['removed'].clear()
         for key in [key for key in pending if key[0] == scope]:pending.pop(key)
-    def record(scope, state, request):
+    def consume_leases(state, slot):
+        leases = [(former, removed) for former, removed in state['removed'].items() if removed['slot'] == slot]
+        for former, removed in leases:state['removed'].pop(former)
+        return leases
+    def record(scope, state, request, leases=None):
         current = state['active'].get(request)
         if current is None:return
         generation = (*scope, state['epoch'])
         scopes.setdefault(request, set()).add(generation)
         observed[(generation, request)] = dict(current)
-        consumed = []
-        for former, removed in state['removed'].items():
+        leases = consume_leases(state, current['slot']) if leases is None else leases
+        for former, removed in leases:
             if removed['restricted'] is True and removed['slot'] == current['slot']:
                 frozen.setdefault((generation, former, request), {'slot': current['slot'],
                     'restricted': True, 'reuse_call_sha256': current['call_sha256']})
-            if removed['slot'] == current['slot']:consumed.append(former)
-        for former in consumed:state['removed'].pop(former)
     for event in events:
         fields = event.get('fields') or {}
         point, phase = event.get('point'), event.get('phase')
@@ -506,11 +508,12 @@ def _baseline_slot_history(events):
                 state['active'], state['removed'] = snapshot['active'], snapshot['removed']
                 condense_seen = True
                 for request, slot in after.items():
+                    leases = consume_leases(state, slot)
+                    if slot != before[request]:moves += 1
                     if request not in state['active']:continue
                     previous = state['active'][request]
-                    if slot != before[request]:moves += 1
                     state['active'][request] = {**previous, 'slot': slot, 'call_sha256': call}
-                    record(scope, state, request)
+                    record(scope, state, request, leases)
             continue
         if any(candidate[0] == scope for candidate in pending):
             cut(scope, state);gap = True

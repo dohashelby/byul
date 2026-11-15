@@ -30,9 +30,11 @@ def baseline_pack():
 
 
 class World(PodWorld):
-    def __init__(self, target, prepared, *, damage=None, consume_reused=False, profile=CAPTURE_PROFILE):
+    def __init__(self, target, prepared, *, damage=None, consume_reused=False, profile=CAPTURE_PROFILE,
+                 default_temperature=0.0):
         super().__init__(target)
         self.profile = profile
+        self.default_temperature = default_temperature
         self.prepared, self.damage, self.consume_reused = prepared, damage, consume_reused
         self.api, self.worker, self.sent = [], [], []
         self.serial = 0
@@ -95,16 +97,23 @@ class World(PodWorld):
                     reply.update(id=request["id"], body=json.dumps(payload))
                     internal = rid if chat else rid + "-0"
                     fingerprint = self.fingerprinter.fingerprint(internal)
+                    params = {**PARAMS,
+                        "temperature_milli": round(body.get("temperature", self.default_temperature) * 1000),
+                        "top_p_milli": round(body.get("top_p", 1.0) * 1000)}
                     for row in deepcopy(api_rows(fingerprint)):
+                        if row["point"] == "InputProcessor._validate_params" and row["phase"] == "CALL":
+                            row["fields"]["params"] = params
                         row["call_sha256"] = sha256_hex((str(serial) + row["call_sha256"]).encode())
                         row["operation_started_ns"] += serial*100
                         row["operation_finished_ns"] += serial*100
                         self.api.append(row)
                     worker_fp = self.fingerprinter.fingerprint(internal + "-deadbeef") if self.damage == "suffix" else fingerprint
                     self.worker += [crow(10000 + serial*100, "GPUModelRunner._update_states", "CALL", received=[{
-                        "request_sha256": worker_fp, "prompt_tokens": 5, "max_token_id": 99, "params": PARAMS}]),
+                        "request_sha256": worker_fp, "prompt_tokens": 5, "max_token_id": 99, "params": params}]),
                         crow(10001 + serial*100, "GPUModelRunner._sample", "CALL", applied=[{
-                            "request_sha256": worker_fp, "temperature_milli": 0, "top_p_milli": 1000, "top_k": 0,
+                            "request_sha256": worker_fp,
+                            "temperature_milli": 777 if self.damage == "sampler-value" and serial == 1 else params["temperature_milli"],
+                            "top_p_milli": params["top_p_milli"], "top_k": 0,
                             "logprobs": 0, "allowed_tokens": 3, "bad_words": 2}])]
             reply.update(method=request["method"], body_bytes=len(reply.get("body", "").encode()))
         return {"returncode": 0, "stdout_bytes": canonical_json([reply]), "stderr_bytes": b"", "capture": {"complete": True}}
@@ -141,7 +150,8 @@ def case(tmp_path, *, damage=None, consume_reused=False, selected=("REQ-08", "RE
     pol = policy(pack.ref(), values={cid: values[cid] for cid in selected}, scope={"include": list(selected)})
     source = Store(tmp_path / "source"); put_pack(source, PACK_DIR); source.put_many([env, pol])
     plan = select(pack, [env], pol); source.put(plan)
-    world = World(target, {**prepared, "_directory": str(prepared_dir)}, damage=damage, consume_reused=consume_reused, profile=selected_profile)
+    world = World(target, {**prepared, "_directory": str(prepared_dir)}, damage=damage, consume_reused=consume_reused,
+                  profile=selected_profile, default_temperature=1.0 if version == "0.30.0" else 0.0)
     return {"env": env, "target": target, "config": config, "path": config_path, "source": source, "plan": plan, "values": values, "world": world}
 
 
@@ -183,6 +193,14 @@ def test_candidate_req10_exact_runner_path_keeps_values_and_response_ids_private
     proof = json.loads(raw)
     assert proof["source_commit"] == capture_profile("0.30.0").source_commit
     assert proof["sampling_values_equal_in_record"] is True
+    before = next(row for row in proof["cases"] if row["case"] == "before")
+    assert before["expected_sampling"] == {} and before["sampling_values_equal_in_record"] is True
+    common = json.loads((store.root / next(a.path for a in evd.artifacts
+                                if a.name == "b_common_consumption.json")).read_bytes())
+    before_events = [row for row in common["record"]["events"]
+                     if row["request_sha256"] == before["request_sha256"]]
+    assert [row["event"] for row in before_events] == ["api_validated", "runner_received", "sampler_applied"]
+    assert all(row["temperature_milli"] == 1000 and row["top_p_milli"] == 1000 for row in before_events)
     assert not proof["runtime_link_complete"] and not proof["gpu_ready"]
     assert all(row["sampling_values_equal_in_record"] for row in proof["cases"]
                if row["case"] not in {"temperature", "top_p"})
@@ -191,6 +209,23 @@ def test_candidate_req10_exact_runner_path_keeps_values_and_response_ids_private
     assert any(row["response_id_sha256"] == data["world"].fingerprinter.fingerprint(rid)
                for row in proof["cases"])
     assert data["world"].fingerprinter.secret.hex().encode() not in raw
+
+
+def test_candidate_sampler_value_mismatch_reaches_common_consumer_gap(tmp_path, monkeypatch):
+    data = case(tmp_path, version="0.30.0", selected=("REQ-10",), damage="sampler-value")
+    monkeypatch.setattr(kube, "capture_pipes", data["world"].runner)
+    summary = driver.run(data["source"].root, data["plan"].id, data["path"], tmp_path / "run", collect=True)
+    store = Store.read_only(tmp_path / "run/restored")
+    evd, = store.iter_kind("EVD")
+    proof = json.loads((store.root / next(a.path for a in evd.artifacts
+                                  if a.name == "req_runner_capture.json")).read_bytes())
+    projection = json.loads((store.root / next(a.path for a in evd.artifacts
+                                       if a.name == "b_common_consumption.json")).read_bytes())["projection"]
+    assert proof["sampling_values_equal_in_record"] is False
+    assert "B_RUNNER_SAMPLING_VALUES_UNVERIFIED" in proof["consumer_projection"]["gaps"]
+    assert "B_RUNNER_SAMPLING_VALUES_UNVERIFIED" in projection["gaps"]
+    assert projection["complete"] is False and evd.observations["runner_consumption_verified"].value is False
+    assert evd.execution.status.value == "ABORTED" and summary["exact_refs_restored"]
 
 
 @pytest.mark.parametrize("damage", ["flag", "source", "mount"])

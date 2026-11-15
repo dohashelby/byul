@@ -101,10 +101,12 @@ def test_real_producer_record_is_consumable_but_unregistered_until_gpu_review(mo
     assert result['complete'] is True and result['producer_authenticated'] is False
 
 
-@pytest.mark.parametrize('temperature,top_p,missing_array',
-                         [(0.0, 1.0, False), (0.7, 0.9, False), (0.7, 0.9, True)])
+@pytest.mark.parametrize('temperature,top_p,missing_array,sampler_temperature',
+                         [(0.0, 1.0, False, None), (1.0, 1.0, False, None),
+                          (0.7, 0.9, False, None), (0.7, 0.9, True, None),
+                          (0.7, 0.9, False, 0.6)])
 def test_actual_candidate_callback_fields_feed_runner_consumer_without_inventing_values(
-        monkeypatch, temperature, top_p, missing_array):
+        monkeypatch, temperature, top_p, missing_array, sampler_temperature):
     obs = observer()
     obs._parent_request = lambda: R1
     params = SimpleNamespace(temperature=temperature, top_p=top_p, top_k=-1, max_tokens=4,
@@ -121,7 +123,8 @@ def test_actual_candidate_callback_fields_feed_runner_consumer_without_inventing
     new_request = SimpleNamespace(req_id='request-1', prompt_token_ids=[5, 6], sampling_params=params)
     received = obs._snapshot('GPUModelRunner._update_states', (object(), SimpleNamespace(scheduled_new_reqs=[new_request])), {})
     applied = obs._snapshot('GPUModelRunner._sample',
-        (SimpleNamespace(input_batch=batch(temperature_cpu=None if missing_array else [temperature], top_p_cpu=[top_p],
+        (SimpleNamespace(input_batch=batch(temperature_cpu=None if missing_array else [
+            temperature if sampler_temperature is None else sampler_temperature], top_p_cpu=[top_p],
                                            top_k_cpu=[100], bad_words_token_ids={}, num_logprobs={'request-1': 0})),), {})
     worker = [crow(10, 'GPUModelRunner._update_states', 'CALL', **received),
               crow(11, 'GPUModelRunner._sample', 'CALL', **applied)]
@@ -134,12 +137,15 @@ def test_actual_candidate_callback_fields_feed_runner_consumer_without_inventing
     assert projected['cases']['before']['api_state'] == 'api_validated'
     selected = [row for row in record['events'] if row['request_sha256'] == R1]
     assert [row['event'] for row in selected] == ['api_validated', 'runner_received', 'sampler_applied']
-    assert capture._sampling_values_equal(selected, {
-        'temperature_milli': round(temperature * 1000), 'top_p_milli': round(top_p * 1000)}, True) is not missing_array
+    expected = {'temperature_milli': round(temperature * 1000), 'top_p_milli': round(top_p * 1000)}
+    assert capture._sampling_values_equal(selected, expected, True) is (not missing_array and sampler_temperature is None)
+    assert capture._sampling_values_equal(selected, {}, True) is (not missing_array and sampler_temperature is None)
+    assert capture._sampling_values_equal(selected, {'temperature_milli': expected['temperature_milli'] + 1}, True) is False
     if missing_array:
         assert selected[-1]['temperature_milli'] is None
     else:
-        assert selected[-1]['temperature_milli'] == round(temperature * 1000)
+        assert selected[-1]['temperature_milli'] == round((temperature if sampler_temperature is None
+                                                           else sampler_temperature) * 1000)
         assert selected[-1]['top_p_milli'] == round(top_p * 1000)
 
 

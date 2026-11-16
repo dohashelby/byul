@@ -156,7 +156,10 @@ class LocalProfilerObserver:
             flag = raw if type(raw) is bool else None
         if point == 'EngineCore._handle_client_request':
             request = args[1] if len(args) > 1 else kwargs.get('request')
-            if type(request).__name__ != 'EngineCoreProfile' or type(request).__module__ != 'vllm.v1.engine':
+            # The pinned native branch uses isinstance(request, EngineCoreProfile).
+            # Exact class identity is narrower and cannot mislabel an abort/list
+            # branch whose class merely copies the name and module strings.
+            if type(request) is not original.__globals__.get('EngineCoreProfile'):
                 return None
             raw = vars(request).get('is_start')
             flag = raw if type(raw) is bool else None

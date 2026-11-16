@@ -134,6 +134,12 @@ def test_unsupported_operation_and_source_tamper_do_not_install(tmp_path):
     before = len(w.records)
     assert w.backend.collective_rpc('health') == [None]
     assert len(w.records) == before
+    spoof = type('EngineCoreProfile', (list,), {'__module__': 'vllm.v1.engine'})
+    forged = spoof()
+    forged.is_start = True
+    w.core.abort_requests = lambda request: None
+    w.core._handle_client_request(forged)
+    assert len(w.records) == before  # native abort/list branch is not profiler
     assert w.observer.close()['restored'] is True
     modules = {name: _module(tmp_path / 'changed', name) for name in local.SPECS}
     path = Path(modules['vllm.v1.engine.core'].__file__)

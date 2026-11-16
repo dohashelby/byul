@@ -395,6 +395,11 @@
       "manifest_sha256": "1365a4e03c14105640d0bd99b3c013bdcff963975ec0da4b546abcf3923b3028",
       "reviewed_by": "Codex / MA6 baseline stream exact two-runtime focused review fix; B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-11-15T16:20:55Z"
+    },
+    {
+      "manifest_sha256": "71bb4d7638f161950c82f5c70f1628cd378fe908b8f80a0b43bd875a43c8448e",
+      "reviewed_by": "Codex / MA6 baseline REQ20 exact PiecewiseBackend source candidate review; B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-16T04:04:06Z"
     }
   ]
 }

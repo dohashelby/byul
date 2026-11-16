@@ -75,7 +75,8 @@ def qualify(modules, *, image):
                 or frozenset(modules) not in (SEGMENTS['api'], SEGMENTS['core'], frozenset(SPECS))):
             raise ValueError
         functions = {}
-        for name, (path, size, digest, points) in SPECS.items():
+        for name in modules:
+            path, size, digest, points = SPECS[name]
             module = modules[name]
             if type(module) is not types.ModuleType or vars(module).get('__name__') != name:
                 raise ValueError

@@ -1,3 +1,9 @@
+## 2026-11-16 — 후속 관측의 첫 CI에서 두 구현 오류 보수
+
+- 원 결과: head95ea7c9c의 CPython3.12.8은22 failed·249 passed(pytest12.64초·부모13.391초)다. graph snapshot이 안전 Fields 객체를 dict처럼 구독해 관측 필드가 유실됐고, profiler source 대상은 실제 EngineCoreProc 메서드를 EngineCore로 잘못 적어 fixture 함수 대조가 실패했다. 기대값을 바꾸지 않고 원 실패를 보존한다.
+- 보수: 이미 검증한 안전 필드는 Fields.get으로만 읽는다. profiler의 SPECS/PARENTS/분기와 모의 owner를 정확 EngineCoreProc._handle_client_request로 일치시키며 태그 fixture bytes는 유지한다. 다른 API/client/abstract/multiproc의 실제 class scope도 다시 대조했다.
+- 검토/다음: f3425f81 정적 집중 검토에서 blocker가 없고 source578개 목록·고유 검토 행을 갱신했다. 같은 승인 범위에서 공개해 GitHub Linux CI로 재검증한다. 로컬 테스트·Python·pytest·소스/모의 실행은 하지 않았다. 기준 V5는 기존 scoped 기반의 재사용 가능성을 별도 개발하며 이 보수에 섞지 않는다.
+
 ## 2026-11-16 — 프로파일러 local segment의 소유 callback 연결
 
 - 한 일: 검토된54de2366 router를 기존 callback 준비 경로의 기본 False 옵션으로 연결했다. 명시적 검토 image 선택을 요구하고 실제 로드된 API2/core3 module만 각 segment에 전달한다. engine 추가 import·원격 요청 연결·프로파일러 실행을 하지 않는다. raw source record는 기존 sink로 보내며 엄격한 local consumer의 실제 원 함수 경로 회귀를 추가했다.

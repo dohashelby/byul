@@ -144,14 +144,32 @@ def test_unsupported_operation_and_source_tamper_do_not_install(tmp_path):
     assert vars(modules['vllm.v1.engine.async_llm'].AsyncLLM)['start_profile'].__name__ == 'start_profile'
 
 
+def test_default_standalone_call_and_post_install_source_mutation(tmp_path):
+    w = world(tmp_path)
+    w.backend.profile()
+    result = local.project_local(w.records, binding=BINDING)
+    assert result['local_complete_calls'] == 2 and result['local_parent_pairs'] == 1
+    assert all(row['parent_call_sha256'] is None for row in w.records
+               if row['point'] == 'Executor.profile')
+    assert w.queue.messages == [('profile', (True,), {})]
+    before = len(w.records)
+    path = Path(w.modules['vllm.v1.engine.async_llm'].__file__)
+    path.write_bytes(path.read_bytes() + b'\n# post-install mutation\n')
+    asyncio.run(w.frontend.start_profile())
+    assert len(w.records) == before
+    assert w.frontend.engine_core.sent == [('profile', True)]
+    assert w.observer.close()['restored'] is True
+
+
 def test_consumer_rejects_false_parent_duplicate_and_reordered_pair(tmp_path):
     w = world(tmp_path)
     asyncio.run(w.frontend.start_profile())
     records = deepcopy(w.records)
     assert local.project_local(records, binding=BINDING)['local_parent_pairs'] == 1
     altered = deepcopy(records)
-    child = next(row for row in altered if row['point'] == 'AsyncMPClient.profile_async' and row['phase'] == 'CALL')
-    child['parent_call_sha256'] = 'f' * 64
+    for child in altered:
+        if child['point'] == 'AsyncMPClient.profile_async':
+            child['parent_call_sha256'] = 'f' * 64
     with pytest.raises(ValueError, match='BASELINE_PROFILER_LOCAL_RECORD_INVALID'):
         local.project_local(altered, binding=BINDING)
     with pytest.raises(ValueError, match='BASELINE_PROFILER_LOCAL_RECORD_INVALID'):

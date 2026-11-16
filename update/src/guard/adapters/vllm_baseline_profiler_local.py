@@ -187,7 +187,7 @@ class LocalProfilerObserver:
         except BaseException:
             self.disabled = True
 
-    def _wrap(self, point, original):
+    def _wrap(self, point, original, module):
         observer = self
         path = POINTS[point][1]
         expected = base.code_digest(sources.relative_code(original.__code__, path))
@@ -195,6 +195,9 @@ class LocalProfilerObserver:
             if observer.disabled:
                 return None
             try:
+                name = POINTS[point][0]
+                _, size, digest, _ = SPECS[name]
+                sources._bytes(vars(module)['__file__'], {'bytes': size, 'sha256': digest})
                 if base.code_digest(sources.relative_code(original.__code__, path)) != expected:
                     observer.disabled = True
                     return None
@@ -206,6 +209,15 @@ class LocalProfilerObserver:
                 observer.disabled = True
                 return None
         def finish(value, phase, error):
+            try:
+                name = POINTS[point][0]
+                _, size, digest, _ = SPECS[name]
+                sources._bytes(vars(module)['__file__'], {'bytes': size, 'sha256': digest})
+                if base.code_digest(sources.relative_code(original.__code__, path)) != expected:
+                    raise ValueError
+            except BaseException:
+                observer.disabled = True
+                return
             observer._emit({**value, 'phase': phase, 'finished_ns': time.monotonic_ns(),
                 'exception_kind': None if error is None else
                     'exception' if isinstance(error, Exception) else 'base-exception',
@@ -254,7 +266,7 @@ class LocalProfilerObserver:
         functions = qualify(modules, image=image)
         for point, (module, original) in functions.items():
             owner = vars(module)[point.split('.')[0]]
-            wrapped = self._wrap(point, original)
+            wrapped = self._wrap(point, original, module)
             setattr(owner, point.split('.')[1], wrapped)
             self.installed.append((owner, point.split('.')[1], original, wrapped))
         return {'hooks_installed': len(self.installed), 'producer_registered': False}

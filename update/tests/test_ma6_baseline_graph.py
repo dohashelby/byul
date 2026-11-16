@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import ExitStack, nullcontext
 import hashlib
 import json
 import types
@@ -82,6 +83,23 @@ def world(tmp_path, *, raises=False):
         output=output, replay=replay, general=general)
 
 
+def capture_world(tmp_path):
+    item = world(tmp_path)
+    entry = item.owner.concrete_size_entries[4]
+    entry.cudagraph = None
+    entry.output = None
+    item.owner.is_first_graph = True
+    item.owner.is_last_graph = False
+    item.owner.graph_pool = object()
+    item.module.ExitStack = ExitStack
+    item.module.logger = SimpleNamespace(debug=lambda *args: None)
+    item.module.weak_ref_tensors = lambda value: value
+    item.module.compilation_counter = SimpleNamespace(num_cudagraph_caputured=0)
+    item.module.torch = SimpleNamespace(Tensor=type('Tensor', (), {}), cuda=SimpleNamespace(
+        CUDAGraph=lambda: item.replay, graph=lambda value, pool: nullcontext()))
+    return item
+
+
 def test_actual_replay_returns_cached_entry_output_and_partial_consumer(tmp_path):
     item = world(tmp_path)
     assert item.owner(4) is item.output
@@ -96,6 +114,47 @@ def test_actual_replay_returns_cached_entry_output_and_partial_consumer(tmp_path
     assert Result.secret not in json.dumps(report) and 'EXAMPLE-native-replay-error' not in json.dumps(report)
     assert all(row['source_file_sha256'] == graph.SOURCE_SHA256 and row['entry_qualified_before']
         for row in report['events'])
+
+
+def test_actual_capture_then_replay_retains_one_graph_and_output_generation(tmp_path):
+    item = capture_world(tmp_path)
+    assert item.owner(4) is item.output
+    assert item.module.compilation_counter.num_cudagraph_caputured == 1
+    assert item.owner(4) is item.output and item.replay.calls == 1
+    result = graph.project_piecewise(item.observer.report())
+    assert result['capture_returns'] == 1 and result['replay_returns_cached_output'] == 1
+    assert result['replay_shapes'] == [4] and result['full_scope'] is False
+
+
+@pytest.mark.parametrize('damage', [
+    'missing-entry', 'entry-swap', 'shape-swap', 'source-change', 'code-change',
+    'missing-graph', 'missing-output', 'preexisting-graph', 'reused-output',
+])
+def test_actual_capture_requires_bound_new_generation(tmp_path, damage):
+    item = capture_world(tmp_path)
+    assert item.owner(4) is item.output
+    report = copy.deepcopy(item.observer.report())
+    call, terminal = report['events']
+    if damage == 'missing-entry':
+        call['fields']['entry_token'] = terminal['fields']['entry_token'] = None
+    elif damage == 'entry-swap':
+        terminal['fields']['entry_token'] = '0' * 64
+    elif damage == 'shape-swap':
+        terminal['fields']['shape'] = 8
+    elif damage == 'source-change':
+        terminal['source_file_sha256'] = '0' * 64
+    elif damage == 'code-change':
+        terminal['entry_code_sha256'] = '0' * 64
+    elif damage == 'missing-graph':
+        terminal['fields']['graph_token'] = None
+    elif damage == 'missing-output':
+        terminal['fields']['output_token'] = None
+    elif damage == 'preexisting-graph':
+        call['fields']['graph_present'] = True
+    else:
+        call['fields']['output_token'] = terminal['fields']['output_token']
+    result = graph.project_piecewise(report)
+    assert result['capture_returns'] == 0 and result['violation'] is None
 
 
 def test_actual_general_and_unsupported_shapes_do_not_claim_replay(tmp_path):
@@ -150,3 +209,73 @@ def test_projector_refuses_foreign_or_unqualified_rows(tmp_path):
     for row in changed['events']:
         row['source_file_sha256'] = '0' * 64
     assert graph.project_piecewise(changed)['replay_returns_cached_output'] == 0
+
+
+@pytest.mark.parametrize('damage', [
+    'missing-terminal', 'duplicate-call', 'duplicate-terminal', 'reordered',
+    'source-change', 'code-change', 'schema-change', 'cross-session', 'cross-process',
+    'top-session', 'top-process', 'parent-change', 'missing-call-id', 'bad-time', 'missing-entry', 'missing-graph',
+    'missing-output', 'graph-swap', 'output-swap', 'entry-swap',
+    'shape-swap', 'returned-other-output',
+])
+def test_actual_replay_rows_require_one_owned_generation_and_order(tmp_path, damage):
+    item = world(tmp_path)
+    assert item.owner(4) is item.output
+    report = copy.deepcopy(item.observer.report())
+    call, terminal = report['events']
+    if damage == 'missing-terminal':
+        report['events'].pop()
+    elif damage == 'duplicate-call':
+        report['events'].insert(1, copy.deepcopy(call))
+    elif damage == 'duplicate-terminal':
+        report['events'].append(copy.deepcopy(terminal))
+    elif damage == 'reordered':
+        report['events'].reverse()
+    elif damage == 'source-change':
+        terminal['source_file_sha256'] = '0' * 64
+    elif damage == 'code-change':
+        terminal['entry_code_sha256'] = '0' * 64
+    elif damage == 'schema-change':
+        terminal['schema'] = 'unreviewed'
+    elif damage == 'cross-session':
+        terminal['session_sha256'] = '0' * 64
+    elif damage == 'cross-process':
+        terminal['process_sha256'] = '0' * 64
+    elif damage == 'top-session':
+        report['session_sha256'] = '0' * 64
+    elif damage == 'top-process':
+        report['process_sha256'] = '0' * 64
+    elif damage == 'parent-change':
+        terminal['parent_call_sha256'] = '0' * 64
+    elif damage == 'missing-call-id':
+        terminal['call_sha256'] = None
+    elif damage == 'bad-time':
+        terminal['native_started_ns'] = call['operation_started_ns'] - 1
+    elif damage == 'missing-entry':
+        call['fields']['entry_token'] = terminal['fields']['entry_token'] = None
+    elif damage == 'missing-graph':
+        call['fields']['graph_token'] = terminal['fields']['graph_token'] = None
+    elif damage == 'missing-output':
+        call['fields']['output_token'] = terminal['fields']['output_token'] = None
+    elif damage == 'graph-swap':
+        terminal['fields']['graph_token'] = '0' * 64
+    elif damage == 'output-swap':
+        terminal['fields']['output_token'] = '0' * 64
+    elif damage == 'entry-swap':
+        terminal['fields']['entry_token'] = '0' * 64
+    elif damage == 'shape-swap':
+        terminal['fields']['shape'] = 8
+    else:
+        terminal['fields']['returned_entry_output'] = False
+    result = graph.project_piecewise(report)
+    assert result['replay_returns_cached_output'] == 0 and result['replay_shapes'] == []
+    assert result['violation'] is None and result['full_scope'] is False
+
+
+def test_object_capacity_gap_never_counts_replay(tmp_path, monkeypatch):
+    item = world(tmp_path)
+    monkeypatch.setattr(graph.cache, 'MAX_OBJECTS', 0)
+    assert item.owner(4) is item.output and item.replay.calls == 1
+    report = item.observer.report()
+    assert 'CACHE_CALLBACK_OBJECT_LIMIT' in report['missing']
+    assert graph.project_piecewise(report)['replay_returns_cached_output'] == 0

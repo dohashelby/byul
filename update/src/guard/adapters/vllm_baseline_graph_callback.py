@@ -7,6 +7,8 @@ or asserts GPU completion or request-level output consumption. The default
 """
 from __future__ import annotations
 
+import re
+
 from . import vllm_cache_callback as cache
 
 
@@ -19,6 +21,16 @@ TARGETS = {MODULE: (POINT,)}
 SOURCES = {MODULE: SOURCE_SHA256}
 MAX_SHAPE_INDEX = 16
 MAX_SHAPES = 256
+_SHA = re.compile(r'[0-9a-f]{64}\Z')
+_COMMON = frozenset({'schema', 'session_sha256', 'process_sha256', 'call_sha256',
+    'parent_call_sha256', 'point', 'source_file_sha256', 'entry_code_sha256',
+    'entry_qualified_before', 'runtime_context_injected', 'authenticated_identity_verified',
+    'actual_tensor_consumption_verified', 'transitive_dependencies_verified',
+    'native_profile_installed', 'phase', 'operation_started_ns',
+    'operation_finished_ns', 'fields'})
+_TERMINAL = frozenset({'entry_qualified_after', 'native_started_ns', 'native_finished_ns'})
+_ENTRY = frozenset({'branch', 'shape', 'entry_token', 'graph_present',
+    'graph_token', 'output_token', 'returned_entry_output'})
 
 
 def _uint(value):
@@ -98,61 +110,111 @@ def instrument(module, observer):
 
 def project_piecewise(report):
     """Project actual qualified branches; REQ-20's V2 verdict is untouched."""
-    if type(report) is not dict or report.get('profile') != BaselineGraphObserver.profile \
-            or type(report.get('events')) is not list or type(report.get('missing')) is not list:
+    if (type(report) is not dict or report.get('profile') != BaselineGraphObserver.profile
+            or type(report.get('events')) is not list or len(report['events']) > cache.MAX_EVENTS
+            or type(report.get('missing')) is not list or len(report['missing']) > 256
+            or any(type(gap) is not str or len(gap) > 128 for gap in report['missing'])
+            or report.get('native_profile_installed') is not False
+            or type(report.get('session_sha256')) is not str or _SHA.fullmatch(report['session_sha256']) is None
+            or type(report.get('process_sha256')) is not str or _SHA.fullmatch(report['process_sha256']) is None):
         raise ValueError('BASELINE_GRAPH_REPORT_INVALID')
-    calls, terminals, completed, captures, replays, shapes = {}, set(), 0, 0, 0, set()
+    groups, completed, captures, replays, shapes = {}, 0, 0, 0, set()
     gaps = set(report['missing'])
-    for event in report['events']:
-        if (type(event) is not dict or event.get('schema') != SCHEMA or event.get('point') != POINT
-                or event.get('source_file_sha256') != SOURCE_SHA256
-                or event.get('entry_qualified_before') is not True):
+    for position, event in enumerate(report['events']):
+        if type(event) is not dict:
+            gaps.add('baseline_graph_row_unqualified')
             continue
-        call = (event.get('process_sha256'), event.get('call_sha256'))
-        fields = event.get('fields')
-        if type(fields) is not dict:
+        identity = (event.get('session_sha256'), event.get('process_sha256'), event.get('call_sha256'))
+        if any(type(value) is not str or _SHA.fullmatch(value) is None for value in identity):
+            gaps.add('baseline_graph_call_identity_unavailable')
             continue
-        if event.get('phase') == 'CALL':
-            if call in calls:
-                gaps.add('baseline_graph_call_reused')
-            else:
-                calls[call] = fields
+        groups.setdefault(identity, []).append((position, event))
+    qualified = 0
+    for identity, pair in groups.items():
+        if (len(pair) != 2 or pair[0][1].get('phase') != 'CALL'
+                or type(pair[1][1].get('phase')) is not str
+                or pair[1][1]['phase'] not in {'RETURN', 'RAISE'}):
+            gaps.add('baseline_graph_pair_unavailable')
             continue
-        prior = calls.get(call)
-        if prior is None or event.get('entry_qualified_after') is not True:
-            gaps.add('baseline_graph_terminal_unqualified')
+        (_, call), (_, terminal) = pair
+        start, end = call.get('operation_started_ns'), terminal.get('operation_finished_ns')
+        native_start = terminal.get('native_started_ns')
+        if (set(call) != _COMMON or set(terminal) != _COMMON | _TERMINAL
+                or call.get('schema') != SCHEMA or terminal.get('schema') != SCHEMA
+                or any(event.get('point') != POINT or event.get('source_file_sha256') != SOURCE_SHA256
+                       or event.get('entry_qualified_before') is not True for event in (call, terminal))
+                or terminal.get('entry_qualified_after') is not True
+                or identity[:2] != (report['session_sha256'], report['process_sha256'])
+                or call.get('entry_code_sha256') != terminal.get('entry_code_sha256')
+                or type(call.get('entry_code_sha256')) is not str
+                or _SHA.fullmatch(call['entry_code_sha256']) is None
+                or (call.get('parent_call_sha256') is not None and
+                    (type(call['parent_call_sha256']) is not str
+                     or _SHA.fullmatch(call['parent_call_sha256']) is None))
+                or any(call.get(field) != terminal.get(field) for field in (
+                    'parent_call_sha256', 'runtime_context_injected', 'authenticated_identity_verified',
+                    'actual_tensor_consumption_verified', 'transitive_dependencies_verified', 'native_profile_installed'))
+                or any(type(event.get('runtime_context_injected')) is not bool for event in (call, terminal))
+                or any(event.get('authenticated_identity_verified') is not False
+                       or event.get('actual_tensor_consumption_verified') is not False
+                       or event.get('transitive_dependencies_verified') is not False
+                       or event.get('native_profile_installed') is not False for event in (call, terminal))
+                or type(start) is not int or type(end) is not int or type(native_start) is not int
+                or not 0 <= start <= native_start <= end < 2**63
+                or call.get('operation_finished_ns') != start
+                or terminal.get('operation_started_ns') != start
+                or terminal.get('native_finished_ns') != end
+                or type(call.get('fields')) is not dict or type(terminal.get('fields')) is not dict):
+            gaps.add('baseline_graph_pair_unqualified')
             continue
-        if call in terminals:
-            gaps.add('baseline_graph_terminal_reused')
-            continue
-        terminals.add(call)
-        if event.get('phase') != 'RETURN':
+        qualified += 1
+        if terminal['phase'] == 'RAISE':
             gaps.add('baseline_graph_call_raised')
             continue
         completed += 1
-        if prior.get('branch') == 'capture' and fields.get('graph_present') is True:
-            captures += 1
-        if prior.get('branch') == 'replay':
-            if fields.get('branch') != 'replay' or prior.get('entry_token') != fields.get('entry_token'):
-                gaps.add('baseline_graph_entry_changed')
-            elif (prior.get('graph_token') is not None and fields.get('graph_token') is not None
-                    and prior['graph_token'] != fields['graph_token']):
+        prior, fields = call['fields'], terminal['fields']
+        if type(prior.get('branch')) is not str or prior['branch'] not in {'capture', 'replay'}:
+            continue
+        if set(prior) != _ENTRY or set(fields) != _ENTRY:
+            gaps.add('baseline_graph_entry_fields_unavailable')
+            continue
+        shape, entry = prior.get('shape'), prior.get('entry_token')
+        if (type(shape) is not int or not 0 <= shape < 2**63
+                or type(entry) is not str or _SHA.fullmatch(entry) is None
+                or fields.get('shape') != shape or fields.get('entry_token') != entry):
+            gaps.add('baseline_graph_entry_identity_unavailable')
+            continue
+        graph_before, graph_after = prior.get('graph_token'), fields.get('graph_token')
+        output_before, output_after = prior.get('output_token'), fields.get('output_token')
+        if prior['branch'] == 'capture':
+            if (prior.get('graph_present') is False and prior.get('graph_token') is None
+                    and fields.get('branch') == 'replay' and fields.get('graph_present') is True
+                    and type(graph_after) is str and _SHA.fullmatch(graph_after) is not None
+                    and type(output_after) is str and _SHA.fullmatch(output_after) is not None
+                    and (output_before is None or output_before != output_after)):
+                captures += 1
+            else:
+                gaps.add('baseline_graph_capture_generation_unavailable')
+        else:
+            if (fields.get('branch') != 'replay' or prior.get('graph_present') is not True
+                    or fields.get('graph_present') is not True
+                    or any(type(token) is not str or _SHA.fullmatch(token) is None
+                           for token in (graph_before, graph_after, output_before, output_after))):
+                gaps.add('baseline_graph_object_generation_unavailable')
+            elif graph_before != graph_after:
                 gaps.add('baseline_graph_generation_changed')
-            elif (prior.get('output_token') is not None and fields.get('output_token') is not None
-                    and prior['output_token'] != fields['output_token']):
+            elif output_before != output_after:
                 gaps.add('baseline_graph_output_generation_changed')
             elif fields.get('returned_entry_output') is True:
                 replays += 1
-                shapes.add(prior['shape'])
-                if prior.get('graph_token') is None or fields.get('output_token') is None:
-                    gaps.add('baseline_graph_object_generation_unavailable')
+                shapes.add(shape)
             else:
                 gaps.add('baseline_graph_cached_output_identity_unavailable')
     if replays == 0:
         gaps.add('baseline_graph_replay_unobserved')
     gaps.update({'graph_input_refresh_unobserved', 'case_graph_consumption_unobserved',
         'graph_completion_unobserved', 'independent_output_control_unavailable'})
-    return {'qualified_calls': len(calls), 'qualified_returns': completed,
+    return {'qualified_calls': qualified, 'qualified_returns': completed,
         'capture_returns': captures, 'replay_returns_cached_output': replays,
         'replay_shapes': sorted(shapes), 'missing': sorted(gaps),
         'producer_authenticated': False, 'violation': None, 'full_scope': False}

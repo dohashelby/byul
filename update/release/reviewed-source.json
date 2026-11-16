@@ -142,7 +142,7 @@
   "update/src/guard/adapters/vllm_attempt_sensor.py": "b729c41ff0b45f2020cca0d8639c26d266df2566042bbbcfc8822638dafcfee0",
   "update/src/guard/adapters/vllm_auxiliary_link_callback.py": "18db8a17d547c7904144e9dedb9dcd97f47707851687a2a29da11ae1d0332876",
   "update/src/guard/adapters/vllm_auxiliary_read.py": "32e71622a03c1f6fa32f06a9c8ae516eca0ed64e5b18dcde8348b9003cb97c6e",
-  "update/src/guard/adapters/vllm_baseline_graph_callback.py": "f6e99b2e0706b06c7a477c78a11f7fad10c279968819edc98584131194f3cb0e",
+  "update/src/guard/adapters/vllm_baseline_graph_callback.py": "1ba546f8fea25291bb83626b3cd89dd902ac820446d96862ecce0ae9a7594dc3",
   "update/src/guard/adapters/vllm_baseline_startup.py": "eae41581ae04d9edf571c458824840f0d8877ef31bf79e08d218116a588ec842",
   "update/src/guard/adapters/vllm_baseline_startup_composition.py": "775b1ad4cc5e0c64a95bc400380ef7be14da907ff2aeaa63b6579b7a952a640f",
   "update/src/guard/adapters/vllm_baseline_stream_composition.py": "e884a10f35057dbfab42f95068be06ee2615f46beb73826dfec24a259ae3116f",

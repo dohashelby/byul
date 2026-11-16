@@ -400,6 +400,11 @@
       "manifest_sha256": "71bb4d7638f161950c82f5c70f1628cd378fe908b8f80a0b43bd875a43c8448e",
       "reviewed_by": "Codex / MA6 baseline REQ20 exact PiecewiseBackend source candidate review; B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-11-16T04:04:06Z"
+    },
+    {
+      "manifest_sha256": "64741e157862105874d5ec523c223ea326aab214e9e8e4cdc76fab43a918c724",
+      "reviewed_by": "Codex / MA6 baseline REQ20 strict pair and generation review; B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-16T04:12:04Z"
     }
   ]
 }

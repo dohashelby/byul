@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import hashlib
 import inspect
 import os
 import re
@@ -44,6 +45,11 @@ SPECS = {
 }
 POINTS = {point: (module, path, digest) for module, (path, _, digest, names) in SPECS.items()
           for point in names}
+SEGMENTS = {
+    'api': frozenset({'vllm.v1.engine.async_llm', 'vllm.v1.engine.core_client'}),
+    'core': frozenset({'vllm.v1.engine.core', 'vllm.v1.executor.abstract',
+                      'vllm.v1.executor.multiproc_executor'}),
+}
 PARENTS = {
     'AsyncMPClient.profile_async': frozenset({'AsyncLLM.start_profile', 'AsyncLLM.stop_profile'}),
     'Executor.profile': frozenset({'EngineCore._handle_client_request'}),
@@ -62,11 +68,11 @@ def _runtime():
 
 
 def qualify(modules, *, image):
-    """Validate all installed file bytes and live function bodies before wrapping any."""
+    """Validate one process-local segment completely before wrapping any hook."""
     try:
         if (image not in {IMAGE, 'docker.io/' + IMAGE} or _runtime() not in RUNTIMES
                 or sys.flags.optimize != 0 or os.name != 'posix' or type(modules) is not dict
-                or set(modules) != set(SPECS)):
+                or frozenset(modules) not in (SEGMENTS['api'], SEGMENTS['core'], frozenset(SPECS))):
             raise ValueError
         functions = {}
         for name, (path, size, digest, points) in SPECS.items():
@@ -100,8 +106,11 @@ class LocalProfilerObserver:
         if self.pid != os.getpid():
             binding = self.binding_factory()
             if (type(binding) is not dict or set(binding) != {'pid', 'session_id_sha256', 'process_start_sha256'}
-                    or binding['pid'] != os.getpid() or any(type(binding[k]) is not str
+                    or type(binding['pid']) is not int or binding['pid'] != os.getpid()
+                    or any(type(binding[k]) is not str
                     or _SHA.fullmatch(binding[k]) is None for k in ('session_id_sha256', 'process_start_sha256'))):
+                raise ValueError('BASELINE_PROFILER_LOCAL_BINDING_UNAVAILABLE')
+            if binding['session_id_sha256'] != hashlib.sha256(self.session.encode()).hexdigest():
                 raise ValueError('BASELINE_PROFILER_LOCAL_BINDING_UNAVAILABLE')
             self.binding, self.pid = dict(binding), os.getpid()
             self.owners = weakref.WeakKeyDictionary()
@@ -215,13 +224,12 @@ class LocalProfilerObserver:
                 sources._bytes(vars(module)['__file__'], {'bytes': size, 'sha256': digest})
                 if base.code_digest(sources.relative_code(original.__code__, path)) != expected:
                     raise ValueError
+                observer._emit({**value, 'phase': phase, 'finished_ns': time.monotonic_ns(),
+                    'exception_kind': None if error is None else
+                        'exception' if isinstance(error, Exception) else 'base-exception',
+                    'original_invoked': True})
             except BaseException:
                 observer.disabled = True
-                return
-            observer._emit({**value, 'phase': phase, 'finished_ns': time.monotonic_ns(),
-                'exception_kind': None if error is None else
-                    'exception' if isinstance(error, Exception) else 'base-exception',
-                'original_invoked': True})
         if inspect.iscoroutinefunction(original):
             @functools.wraps(original)
             async def wrapped(*args, **kwargs):
@@ -240,7 +248,10 @@ class LocalProfilerObserver:
                     raise
                 finally:
                     finish(row, phase, error)
-                    _CURRENT.reset(token)
+                    try:
+                        _CURRENT.reset(token)
+                    except BaseException:
+                        observer.disabled = True
         else:
             @functools.wraps(original)
             def wrapped(*args, **kwargs):
@@ -259,7 +270,10 @@ class LocalProfilerObserver:
                     raise
                 finally:
                     finish(row, phase, error)
-                    _CURRENT.reset(token)
+                    try:
+                        _CURRENT.reset(token)
+                    except BaseException:
+                        observer.disabled = True
         return wrapped
 
     def install(self, modules, *, image):
@@ -287,8 +301,12 @@ class LocalProfilerObserver:
 def project_local(rows, *, binding):
     """Validate local pairs only. No API-to-core or core-to-worker join is made."""
     try:
-        if type(rows) is not list or type(binding) is not dict or set(binding) != {
+        if type(rows) is not list or len(rows) > 1024 or type(binding) is not dict or set(binding) != {
                 'pid', 'session_id_sha256', 'process_start_sha256'}:
+            raise ValueError
+        if (type(binding['pid']) is not int or binding['pid'] <= 0
+                or any(type(binding[k]) is not str or _SHA.fullmatch(binding[k]) is None
+                       for k in ('session_id_sha256', 'process_start_sha256'))):
             raise ValueError
         calls, terminals = {}, {}
         for row in rows:
@@ -313,7 +331,8 @@ def project_local(rows, *, binding):
                     raise ValueError
                 if parent is not None:
                     preceding = calls.get(parent)
-                    if (preceding is None or preceding['point'] not in PARENTS.get(row['point'], ())
+                    if (preceding is None or parent in terminals
+                            or preceding['point'] not in PARENTS.get(row['point'], ())
                             or preceding['is_start'] is not row['is_start']
                             or preceding['started_ns'] > row['started_ns']):
                         raise ValueError
@@ -328,6 +347,12 @@ def project_local(rows, *, binding):
                         or row['original_invoked'] is not True
                         or (row['phase'] == 'RETURN') != (row['exception_kind'] is None)
                         or row['exception_kind'] not in {None, 'exception', 'base-exception'}):
+                    raise ValueError
+                if (prior['parent_call_sha256'] in terminals
+                        or any(child['parent_call_sha256'] == call and
+                            (child_call not in terminals or
+                             terminals[child_call]['finished_ns'] > row['finished_ns'])
+                            for child_call, child in calls.items())):
                     raise ValueError
                 terminals[call] = row
             else:

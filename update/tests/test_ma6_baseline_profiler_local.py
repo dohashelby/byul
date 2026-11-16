@@ -161,6 +161,54 @@ def test_default_standalone_call_and_post_install_source_mutation(tmp_path):
     assert w.observer.close()['restored'] is True
 
 
+def test_each_process_segment_qualifies_without_foreign_modules(tmp_path):
+    for segment in local.SEGMENTS.values():
+        modules = {name: _module(tmp_path / str(len(segment)), name) for name in segment}
+        assert set(local.qualify(modules, image=local.IMAGE)) == {
+            point for name in segment for point in local.SPECS[name][3]}
+        observer = local.LocalProfilerObserver(lambda value: None, session=SESSION,
+            binding_factory=lambda: dict(BINDING))
+        assert observer.install(modules, image=local.IMAGE)['hooks_installed'] == 3
+        assert observer.close()['restored'] is True
+
+
+def test_observation_clock_failure_preserves_native_return_and_exception(tmp_path, monkeypatch):
+    w = world(tmp_path)
+    original_clock = local.time.monotonic_ns
+    calls = 0
+    def broken_terminal_clock():
+        nonlocal calls
+        calls += 1
+        if calls > 2:
+            raise RuntimeError('EXAMPLE observer clock failure')
+        return original_clock()
+    monkeypatch.setattr(local.time, 'monotonic_ns', broken_terminal_clock)
+    assert w.backend.profile() is None
+    assert w.queue.messages == [('profile', (True,), {})]
+    assert w.observer.disabled is True
+    assert w.observer.close()['restored'] is True
+    w2 = world(tmp_path / 'exception')
+    calls = 0
+    def bad_native(self, *args, **kwargs):
+        raise ValueError('EXAMPLE native error')
+    w2.backend.rpc_broadcast_mq.enqueue = bad_native.__get__(w2.backend.rpc_broadcast_mq)
+    with pytest.raises(ValueError, match='EXAMPLE native error'):
+        w2.backend.profile()
+    assert w2.observer.disabled is True
+    assert w2.observer.close()['restored'] is True
+
+
+def test_binding_requires_actual_private_session_and_bounded_consumer():
+    wrong = {**BINDING, 'session_id_sha256': 'f' * 64}
+    with pytest.raises(ValueError, match='BASELINE_PROFILER_LOCAL_BINDING_UNAVAILABLE'):
+        local.LocalProfilerObserver(lambda value: None, session=SESSION,
+            binding_factory=lambda: wrong)
+    with pytest.raises(ValueError, match='BASELINE_PROFILER_LOCAL_RECORD_INVALID'):
+        local.project_local([], binding={**BINDING, 'pid': '1'})
+    with pytest.raises(ValueError, match='BASELINE_PROFILER_LOCAL_RECORD_INVALID'):
+        local.project_local([{}] * 1025, binding=BINDING)
+
+
 def test_consumer_rejects_false_parent_duplicate_and_reordered_pair(tmp_path):
     w = world(tmp_path)
     asyncio.run(w.frontend.start_profile())
@@ -176,4 +224,7 @@ def test_consumer_rejects_false_parent_duplicate_and_reordered_pair(tmp_path):
         local.project_local(records + [deepcopy(records[-1])], binding=BINDING)
     with pytest.raises(ValueError, match='BASELINE_PROFILER_LOCAL_RECORD_INVALID'):
         local.project_local(list(reversed(records)), binding=BINDING)
+    parent_first = [records[0], records[-1], records[1], records[2]]
+    with pytest.raises(ValueError, match='BASELINE_PROFILER_LOCAL_RECORD_INVALID'):
+        local.project_local(parent_first, binding=BINDING)
     assert w.observer.close()['restored'] is True

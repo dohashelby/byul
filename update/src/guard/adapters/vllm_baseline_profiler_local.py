@@ -369,7 +369,9 @@ class LocalProfilerRouter:
             return False
         if segment in self.observers:
             self.last_diagnostic = ('ALREADY_INSTALLED'
-                if self.installed_modules[segment].get(name) is module else 'MODULE_REPLACED')
+                if all(sys.modules.get(part) is candidate
+                    for part, candidate in self.installed_modules[segment].items())
+                else 'MODULE_REPLACED')
             return False
         if segment in self.failed:
             self.last_diagnostic = 'SEGMENT_FAILED'

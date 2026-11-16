@@ -241,6 +241,8 @@ def test_router_default_off_then_exact_api_and_core_fragments(tmp_path, monkeypa
     assert local.project_local(w.records, binding=BINDING)['local_complete_calls'] == 2
     api_name = 'vllm.v1.engine.async_llm'
     monkeypatch.setitem(sys.modules, api_name, ModuleType(api_name))
+    assert router.observe_loaded(w.modules['vllm.v1.engine.core_client']) is False
+    assert router.last_diagnostic == 'MODULE_REPLACED'
     assert router.observe_loaded(sys.modules[api_name]) is False
     assert router.last_diagnostic == 'MODULE_REPLACED'
     monkeypatch.setitem(sys.modules, api_name, w.modules[api_name])

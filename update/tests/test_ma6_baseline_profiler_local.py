@@ -296,6 +296,21 @@ def test_router_partial_foreign_unloaded_source_failure_and_hook_owner(tmp_path,
     assert owner.close()['restored'] is True
 
 
+def test_router_rejects_member_replaced_between_stages(tmp_path, monkeypatch):
+    w = world(tmp_path, install=False)
+    _loaded(monkeypatch, w.modules)
+    router = local.LocalProfilerRouter(w.records.append, session=SESSION,
+        binding_factory=lambda: dict(BINDING), image=local.IMAGE, enabled=True)
+    api_name = 'vllm.v1.engine.async_llm'
+    assert router.observe_loaded(w.modules[api_name]) is False
+    monkeypatch.setitem(sys.modules, api_name, ModuleType(api_name))
+    assert router.observe_loaded(w.modules['vllm.v1.engine.core_client']) is False
+    assert router.last_diagnostic == 'MODULE_REPLACED'
+    asyncio.run(w.frontend.start_profile())
+    assert w.records == [] and w.frontend.engine_core.sent == [('profile', True)]
+    assert router.close()['restored'] is True
+
+
 def test_router_sink_failure_preserves_return_exception_and_cancellation(tmp_path, monkeypatch):
     w = world(tmp_path, install=False)
     _loaded(monkeypatch, w.modules)
@@ -333,6 +348,8 @@ def test_router_rebinds_after_fork_without_inherited_hook_reuse(tmp_path, monkey
     real_pid = os.getpid()
     epoch[0] = 2
     monkeypatch.setattr(local.os, 'getpid', lambda: real_pid + 1)
+    asyncio.run(w.frontend.start_profile())
+    assert w.records == []  # inherited hooks are inert before router restaging
     assert router.observe_loaded(api) is False
     assert router.last_diagnostic == 'PARTIAL_SEGMENT'
     assert router.observe_loaded(client) is True

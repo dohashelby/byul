@@ -207,6 +207,9 @@ class LocalProfilerObserver:
         def begin(args, kwargs):
             if observer.disabled:
                 return None
+            if (getattr(observer, 'require_fresh_install', False)
+                    and observer.pid != os.getpid()):
+                return None  # inherited hook is inert until the router reinstalls
             try:
                 name = POINTS[point][0]
                 _, size, digest, _ = SPECS[name]
@@ -380,17 +383,23 @@ class LocalProfilerRouter:
         if frozenset(staged) != SEGMENTS[segment]:
             self.last_diagnostic = 'PARTIAL_SEGMENT'
             return False
+        if any(sys.modules.get(part) is not candidate for part, candidate in staged.items()):
+            self.failed.add(segment)
+            self.last_diagnostic = 'MODULE_REPLACED'
+            return False
         observer = None
         try:
             observer = LocalProfilerObserver(self.emit, session=self.session,
                 binding_factory=self.binding_factory)
             if observer.binding['process_start_sha256'] in self.previous_start_sha256:
                 raise ValueError('BASELINE_PROFILER_LOCAL_BINDING_UNAVAILABLE')
+            observer.require_fresh_install = True
             observer.install(dict(staged), image=self.image)
         except BaseException as error:
             if observer is not None:
                 try:
-                    observer.close()
+                    if observer.close()['restored'] is not True:
+                        raise ValueError
                 except BaseException:
                     self.enabled = False
                     self.last_diagnostic = 'HOOK_RESTORE_FAILED'

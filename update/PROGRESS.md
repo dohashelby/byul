@@ -1,3 +1,8 @@
+## 2026-11-24 — 명시한 Kubernetes 범위의 정적 사전검사 출력
+
+- prepare-update에서 정적 준비를 검사한 포함 ID와 제외 ID를 보고한다. 기존 전체 ready와 종료 코드에는 PLAN의 실행 범위 제외가 계속 반영된다.
+- 정상 부분 범위, 잘못된 후보 설정, 빈 범위의 CLI 회귀를 추가했다. 정적 검사와 소스 핀 650개 확인을 마쳤으며 Linux CI가 다음 검증이다. 실측 승인과 노드 입증은 별도다.
+
 ## 2026-11-24 — stream·release variant 공용 fixture 분리
 
 - 외부 임시 디렉터리, writer, 봉인된 lifecycle 기록을 공용 fixture로 옮겼다. stream과 release variant 시험은 `conftest.py`에 등록된 이름을 요청한다. 기존 시험 모듈에서 가져오는 fixture 이름은 동일한 테스트 범위에서 계속 사용할 수 있다.

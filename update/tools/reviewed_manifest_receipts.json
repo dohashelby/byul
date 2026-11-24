@@ -1250,6 +1250,11 @@
       "manifest_sha256": "503cc9d7bc64b22471de6bb34bbd86e5193a3305883f6d8e3eb16d419564b385",
       "reviewed_by": "Codex / merge reviewed UPDATE changes into development; B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-11-24T08:21:54+00:00"
+    },
+    {
+      "manifest_sha256": "e55b5db81899ea946abed33e13ad6fee3086e3ea096949afc621e6ed5dee78de",
+      "reviewed_by": "Codex / scoped Kubernetes preparation output; B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-24T09:26:40+00:00"
     }
   ]
 }

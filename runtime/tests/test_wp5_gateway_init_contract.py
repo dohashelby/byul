@@ -427,5 +427,11 @@ def test_wp5_gateway_init_contract(case, tmp_path):
     if "auth_state" in attributes:
         attributes.pop("auth_state")
         attributes["_auth_reader"] = {"type": "AuthConfigReader"}
-    calls = [["AuthConfigReader", *call[1:]] if call[0] == "load_auth" else call for call in expected["calls"]]
+    calls = []
+    for name, args, kwargs in expected["calls"]:
+        if name == "load_auth":
+            name = "AuthConfigReader"
+        if name == "QueryService":
+            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}}
+        calls.append([name, args, kwargs])
     assert observe(tmp_path / "case", CASES[case]) == {**expected, "attributes": attributes, "calls": calls}

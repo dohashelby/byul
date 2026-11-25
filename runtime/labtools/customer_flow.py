@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Verify the customer request and evidence paths at a release rehearsal checkpoint."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from urllib.parse import urlsplit
+
+from labtools.perf_compare import _gateway_url, _read_token, _utc_now
+from labtools.selected_runtime_check import UUID, document, header, json_body, request
+
+
+def customer_url(value):
+    base = _gateway_url(value, "customer endpoint")
+    url = urlsplit(base)
+    if url.scheme != "https" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError("customer endpoint must use HTTPS or a loopback forward")
+    return base
+
+
+def check_flow(args, inference_token, viewer_token):
+    inference_url = customer_url(args.inference_url)
+    operations_url = customer_url(args.operations_url)
+    if re.fullmatch(r"[0-9a-f]{64}", args.bundle_sha256) is None:
+        raise ValueError("expected deployment bundle SHA-256")
+    if args.phase == "recovered" and not args.previous_request_id:
+        raise ValueError("recovery requires a previous request ID")
+
+    def get(path):
+        reply = request("GET", operations_url + path, token=viewer_token, allow_https=True)
+        if reply.status != 200:
+            raise ValueError(f"operations read returned HTTP {reply.status}")
+        return reply, document(reply)
+
+    _, status = get("/api/status")
+    bundle = status.get("policy_bundle") or {}
+    if (bundle.get("bundle_id"), bundle.get("sha256")) != (args.bundle_id, args.bundle_sha256):
+        raise ValueError("Gateway reports a different policy bundle")
+    target = status.get("target") or {}
+    if (
+        target.get("target_id") != args.target_id or target.get("gateway_hold")
+        or (target.get("verification") or {}).get("state") != "ok" or not status.get("observation_session_id")
+    ):
+        raise ValueError("Gateway target is unavailable")
+
+    response = request(
+        "POST", inference_url + "/v1/chat/completions", token=inference_token,
+        body=json.dumps(json_body(args.model, max_tokens=args.max_tokens)).encode(), allow_https=True,
+    )
+    if response.status != 200:
+        raise ValueError(f"authenticated inference returned HTTP {response.status}")
+    response_id = header(response, "X-Request-ID")
+    choices = document(response).get("choices")
+    first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    message = first.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if (
+        not isinstance(response_id, str) or UUID.fullmatch(response_id) is None
+        or first.get("finish_reason") not in {"stop", "length"}
+        or not isinstance(content, str) or not content.strip()
+    ):
+        raise ValueError("inference has no completed chat choice or request ID")
+
+    def evidence(request_id):
+        if UUID.fullmatch(request_id) is None:
+            raise ValueError("invalid evidence request ID")
+        reply, exported = get(f"/api/requests/{request_id}/evidence")
+        state = exported.get("final_state") or {}
+        finals = [row for row in exported.get("gateway_records", []) if row.get("phase") == "final"]
+        if (
+            state.get("request_id") != request_id or state.get("final_outcome") != "completed"
+            or len(finals) != 1 or finals[0].get("request_id") != request_id
+            or finals[0].get("target_id") != args.target_id
+        ):
+            raise ValueError("evidence has no matching completed request")
+        return {
+            "request_id": request_id,
+            "observation_session_id": state.get("observation_session_id"),
+            "download_sha256": hashlib.sha256(reply.body).hexdigest(),
+        }
+
+    new = evidence(response_id)
+    old = evidence(args.previous_request_id) if args.previous_request_id is not None else None
+    if new["observation_session_id"] != status["observation_session_id"]:
+        raise ValueError("the new request does not belong to the confirmed Gateway session")
+    if args.phase == "recovered" and (not old["observation_session_id"] or old["observation_session_id"] == new["observation_session_id"]):
+        raise ValueError("recovery evidence does not distinguish the prior Gateway session")
+    return {
+        "schema_version": "runtime-customer-checkpoint/1.0",
+        "phase": args.phase,
+        "checked_at": _utc_now(),
+        "bundle_id": args.bundle_id,
+        "bundle_sha256": args.bundle_sha256,
+        "target_id": args.target_id,
+        "request": new,
+        "previous_request": old,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--phase", choices=("installed", "applied", "rolled-back", "recovered"), required=True)
+    parser.add_argument("--inference-url", required=True)
+    parser.add_argument("--operations-url", required=True)
+    parser.add_argument("--bundle-id", required=True)
+    parser.add_argument("--bundle-sha256", required=True)
+    parser.add_argument("--target-id", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--max-tokens", type=int, default=8)
+    parser.add_argument("--previous-request-id")
+    parser.add_argument("--token-env-file", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if args.max_tokens <= 0:
+            raise ValueError("max-tokens must be positive")
+        result = check_flow(
+            args, _read_token(args.token_env_file, "RUNTIME_INFERENCE_TOKEN"),
+            _read_token(args.token_env_file, "RUNTIME_VIEWER_TOKEN"),
+        )
+        descriptor = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(result, output, indent=2)
+            output.write("\n")
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Could not verify customer checkpoint ({type(error).__name__}).\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

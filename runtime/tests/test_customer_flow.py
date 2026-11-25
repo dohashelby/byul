@@ -1,0 +1,53 @@
+import json
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from labtools.customer_flow import check_flow, customer_url
+from labtools.selected_runtime_check import HTTPResponse
+
+
+class CustomerFlowTests(TestCase):
+    def test_recovery_checks_both_sessions_and_separates_credentials(self):
+        prior_id, request_id = "b" * 32, "a" * 32
+        args = SimpleNamespace(
+            phase="recovered", inference_url="https://inference.example", operations_url="http://127.0.0.1:8080",
+            bundle_id="bundle-01", bundle_sha256="f" * 64, target_id="target-01", model="model", max_tokens=8,
+            previous_request_id=prior_id,
+        )
+
+        def reply(body, headers=None):
+            return HTTPResponse(200, headers or {}, json.dumps(body).encode())
+
+        def evidence(identifier, session):
+            return reply({"final_state": {"request_id": identifier, "final_outcome": "completed",
+                                          "observation_session_id": session},
+                          "gateway_records": [{"phase": "final", "request_id": identifier,
+                                               "target_id": "target-01"}]})
+
+        steps = [
+            reply({"policy_bundle": {"bundle_id": args.bundle_id, "sha256": args.bundle_sha256},
+                   "target": {"target_id": args.target_id, "verification": {"state": "ok"}},
+                   "observation_session_id": "new"}),
+            reply({"choices": [{"finish_reason": "stop", "message": {"content": "Hello."}}]},
+                  {"x-request-id": request_id}),
+            evidence(request_id, "new"),
+            evidence(prior_id, "old"),
+        ]
+        with patch("labtools.customer_flow.request", side_effect=steps) as exchange:
+            result = check_flow(args, "inference-secret", "viewer-secret")
+        self.assertEqual(result["request"]["request_id"], request_id)
+        self.assertEqual(result["previous_request"]["observation_session_id"], "old")
+        self.assertEqual([call.kwargs["token"] for call in exchange.call_args_list],
+                         ["viewer-secret", "inference-secret", "viewer-secret", "viewer-secret"])
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertNotIn("choices", json.dumps(result))
+        with patch("labtools.customer_flow.request", side_effect=[*steps[:3], evidence(prior_id, "new")]):
+            with self.assertRaisesRegex(ValueError, "prior Gateway session"):
+                check_flow(args, "inference-secret", "viewer-secret")
+
+    def test_credentials_require_https_or_local_forward(self):
+        self.assertEqual(customer_url("https://customer.example/"), "https://customer.example")
+        self.assertEqual(customer_url("http://127.0.0.1:18080/"), "http://127.0.0.1:18080")
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            customer_url("http://customer.example")

@@ -22,7 +22,7 @@ import socket
 import threading
 import time
 from urllib.parse import urlsplit
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPSConnection
 from uuid import uuid4
 
 from typing import NamedTuple, Mapping
@@ -34,10 +34,14 @@ class HTTPResponse(NamedTuple):
     body: bytes
 
 
-from guard.executors.stream_probe import collect
-
 MAX_RESPONSE = 8 * 1024 * 1024
 UUID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def collect(requests, timeout):
+    from guard.executors.stream_probe import collect as collect_streams
+
+    return collect_streams(requests, timeout)
 
 
 def now():
@@ -59,21 +63,25 @@ def origin(value):
     return value.rstrip("/")
 
 
-def request(method, url, *, token=None, body=None, timeout=15, extra_headers=None):
+def request(method, url, *, token=None, body=None, timeout=15, extra_headers=None, allow_https=False):
     """Bound connect, headers and body by one absolute runtime watchdog."""
     from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 
     if not math.isfinite(timeout) or timeout <= 0 or timeout > 60:
         raise ValueError("selected HTTP timeout must be finite and within (0,60]")
     parts = urlsplit(url)
-    if parts.scheme != "http" or not parts.hostname or parts.username or parts.password or parts.fragment:
+    allowed_schemes = {"http", "https"} if allow_https else {"http"}
+    if parts.scheme not in allowed_schemes or not parts.hostname or parts.username or parts.password or parts.fragment:
         raise ValueError("plain HTTP URL without credentials required")
     headers = {"Content-Type": "application/json", "Connection": "close"}
     if token:
         headers["Authorization"] = "Bearer " + token
     if extra_headers:
         headers.update(extra_headers)
-    connection = HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
+    if parts.scheme == "https":
+        connection = HTTPSConnection(parts.hostname, parts.port or 443, timeout=timeout)
+    else:
+        connection = HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
     deadline = time.monotonic() + timeout
     watch = DeadlineWatchdog(connection, deadline)
     response = None

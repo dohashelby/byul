@@ -424,6 +424,8 @@ GOLDEN = json.loads((Path(__file__).parent / "data/wp5-gateway-init-golden.json"
 def test_wp5_gateway_init_contract(case, tmp_path):
     expected = GOLDEN[case]
     attributes = dict(expected["attributes"])
+    if "_server" in attributes:
+        attributes.update(_inference_server=None, _inference_thread=None)
     if "auth_state" in attributes:
         attributes.pop("auth_state")
         attributes["_auth_reader"] = {"type": "AuthConfigReader"}

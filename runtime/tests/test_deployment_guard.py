@@ -546,6 +546,53 @@ class DeploymentGuardTest(unittest.TestCase):
             self.assertEqual([call.args[0].bundle_id for call in guard.call_args_list], ["test", "test"])
         self.assertEqual((self.root / "current").readlink(), Path("test"))
 
+    def test_automatic_rollback_requires_original_bundle_sha_even_with_same_target(self):
+        previous, verified = self.apply_fixture()
+        replacement = replace(previous, sha256="8" * 64)
+        failed = False
+
+        def verify(path):
+            return replacement if failed and Path(path).name == "previous" else verified(path)
+
+        def fail_status(*args, **kwargs):
+            nonlocal failed
+            failed = True
+            raise StatusMismatch("candidate failed")
+
+        with (
+            patch("serving_runtime.operations.bundle_tools.verify_policy_bundle", side_effect=verify),
+            patch("serving_runtime.operations.bundle_tools._check_deployed_permissions"),
+            patch("serving_runtime.bridge_update.deployment_guard.verify_deployment_guard",
+                  return_value={"state": "verified"}),
+            patch("serving_runtime.operations.bundle_tools._run") as run,
+            patch("serving_runtime.operations.bundle_tools._checked_status", side_effect=fail_status),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "SHA-256이 적용 전 판본과 다릅니다"):
+                self.apply()
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual((self.root / "current").readlink(), Path("test"))
+
+    def test_automatic_rollback_requires_readable_installed_permissions(self):
+        _, verified = self.apply_fixture()
+
+        def check_permissions(path, gid):
+            self.assertEqual(gid, 10000)
+            if path.name == "previous":
+                raise ValueError("previous is not readable by the Gateway")
+
+        with (
+            patch("serving_runtime.operations.bundle_tools.verify_policy_bundle", side_effect=verified),
+            patch("serving_runtime.operations.bundle_tools._check_deployed_permissions", side_effect=check_permissions),
+            patch("serving_runtime.bridge_update.deployment_guard.verify_deployment_guard",
+                  return_value={"state": "verified"}),
+            patch("serving_runtime.operations.bundle_tools._run") as run,
+            patch("serving_runtime.operations.bundle_tools._checked_status", side_effect=StatusMismatch("candidate failed")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "previous is not readable by the Gateway"):
+                self.apply()
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual((self.root / "current").readlink(), Path("test"))
+
     def test_checked_status_requires_current_target_verification_for_guarded_apply(self):
         status = {
             "policy_bundle": {"bundle_id": "test"},

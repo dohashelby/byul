@@ -742,7 +742,7 @@ def _apply_at_root(
         before_link = _link_identity(current)
     except PermissionError:
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다") from None
-    source, previous, previous_bundle, gid = _bundle_apply_inputs(root, bundle_dir, existing)
+    source, previous, installed_bundle, gid = _bundle_apply_inputs(root, bundle_dir, existing)
     if before_link is None or previous != before_link[0] or _link_identity(current) != before_link:
         raise BundleStateChanged("검증 도중 current 링크가 바뀌었습니다")
     if expected_current is not None and previous != expected_current:
@@ -750,9 +750,9 @@ def _apply_at_root(
 
     installed_scope = None
     if deployment_guard_path is not None:
-        if previous_bundle.bundle_id != previous or (root / previous).is_symlink():
+        if installed_bundle.bundle_id != previous or (root / previous).is_symlink():
             raise ValueError("current 대상은 bundle_id와 일치하는 실제 묶음 폴더여야 합니다")
-        installed_scope = _guarded_target_scope(previous_bundle)
+        installed_scope = _guarded_target_scope(installed_bundle)
 
     def guarded(candidate):
         if installed_scope is None:
@@ -842,6 +842,10 @@ def _apply_at_root(
                     raise ValueError("previous bundle directory became a symbolic link")
                 previous_bundle = verify_policy_bundle(root / previous)
                 previous_bundle.require_product_gateway_profile()
+                if deployment_guard_path is not None:
+                    if previous_bundle.bundle_id != previous or previous_bundle.sha256 != installed_bundle.sha256:
+                        raise ValueError("이전 묶음의 ID 또는 SHA-256이 적용 전 판본과 다릅니다")
+                    _check_deployed_permissions(root / previous, gid)
                 previous_guard = guarded(previous_bundle)
                 restored_link = _switch_link(current, root / "current.rollback", previous, applied_link)
                 base = _kubectl(context, namespace, kubeconfig) + ["rollout"]

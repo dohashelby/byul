@@ -9,12 +9,13 @@ import time
 from typing import Callable, Protocol
 
 from serving_runtime.policy.approval import ApprovalResult
-from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE, AuthState, not_configured
+from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE, AuthState, Principal, not_configured
 from serving_runtime.gateway.cache_isolation import CacheSaltKey, isolation_status, unavailable_message
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.gateway.engine_client import EngineClient
 from serving_runtime.gateway.engine_client import RequestDeadlineExceeded, TokenizeHTTPError
 from serving_runtime.gateway.pod_dispatch import PodDispatch
+from serving_runtime.gateway.rate_limit import PrincipalRateLimiter
 from serving_runtime.policy.policy import PolicyState
 from serving_runtime.policy.policy_state import RevocationState, evaluate_policy
 from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
@@ -107,6 +108,7 @@ class _PreparedRequest:
     stream: bool
     cache_salt: str | None
     pod_dispatch: PodDispatch | None = None
+    principal: Principal | None = None
 
 
 class RequestFlow:
@@ -139,6 +141,7 @@ class RequestFlow:
         self._engine_client = engine_client
         self._relay = relay
         self._concurrency = concurrency
+        self._principal_rates = PrincipalRateLimiter()
 
     def finish_without_relay(
         self,
@@ -365,8 +368,9 @@ class RequestFlow:
         if prepared is None:
             return
         decision, stream = prepared.decision, prepared.stream
-        if not self._concurrency.try_acquire():
-            self._reject_concurrency(response, request_id, decision, stream)
+        admitted, retry_after = self._principal_rates.admit(prepared.principal, self._concurrency.try_acquire)
+        if not admitted:
+            self._reject_limit(response, request_id, decision, stream, retry_after)
             return
 
         acquired_at = time.monotonic()
@@ -724,15 +728,24 @@ class RequestFlow:
         if derived is None:
             return
         (cache_salt,) = derived
-        return _PreparedRequest(policy_snapshot, decision, document, stream, cache_salt)
+        return _PreparedRequest(policy_snapshot, decision, document, stream, cache_salt, principal=principal)
 
-    def _reject_concurrency(self, response, request_id, decision, stream):
+    def _reject_limit(self, response, request_id, decision, stream, retry_after):
+        if retry_after is None:
+            reason_code = "CONCURRENCY_LIMIT"
+            rule_id = "max_concurrent_requests"
+            message = "maximum concurrent requests reached"
+            retry_after = 1
+        else:
+            reason_code = "RATE_LIMIT"
+            rule_id = "principal_rate_limit"
+            message = "principal request rate exceeded"
         limited = Decision(
             result="DENIED",
             http_status=429,
-            reason_code="CONCURRENCY_LIMIT",
-            rule_id="max_concurrent_requests",
-            message="maximum concurrent requests reached",
+            reason_code=reason_code,
+            rule_id=rule_id,
+            message=message,
             model=decision.model,
             max_tokens=decision.max_tokens,
         )
@@ -741,7 +754,7 @@ class RequestFlow:
             request_id,
             limited,
             stream=stream,
-            extra_headers={"Retry-After": "1"},
+            extra_headers={"Retry-After": str(retry_after)},
         )
 
     def _start_request(self, call, prepared, acquired_at):

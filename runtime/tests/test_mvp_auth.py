@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from email.message import Message
 import json
@@ -13,11 +14,19 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from serving_runtime.gateway.app import GatewayApp
-from serving_runtime.gateway.auth import CHAT_ROUTE, load_auth, not_configured, token_digest
+from serving_runtime.gateway.auth import (
+    CHAT_ROUTE,
+    Principal,
+    PrincipalRateLimit,
+    load_auth,
+    not_configured,
+    token_digest,
+)
 from serving_runtime.gateway.backend import load_backend_config
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.fake_backend import FakeBackend
 from serving_runtime.gateway.http_handler import Handler
+from serving_runtime.gateway.rate_limit import PrincipalRateLimiter
 from serving_runtime.devtools.mock_engine import MockEngine
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.observation.store import JsonlStore
@@ -172,11 +181,60 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
         self.assertEqual(self.load(auth_document()).authenticate(combined).state, "invalid")
         self.assertNotIn(INFERENCE_TOKEN, combined)
 
+    def test_rate_limit_requires_both_positive_integer_fields(self) -> None:
+        for rules in (
+            None,
+            {"requests_per_minute": 1},
+            {"requests_per_minute": True, "burst": 1},
+            {"requests_per_minute": 1, "burst": 0},
+            {"requests_per_minute": 1, "burst": 1, "extra": 2},
+        ):
+            with self.subTest(rules=rules):
+                document = auth_document()
+                document["principals"][0]["rate_limit"] = rules
+                state = self.load(document)
+                self.assertEqual((state.state, state.error_code), ("error", "INVALID_AUTH_CONFIG"))
+
+        document = auth_document()
+        document["principals"][0]["rate_limit"] = {"requests_per_minute": 60, "burst": 2}
+        state = self.load(document)
+        self.assertEqual(state.principals[0].rate_limit, PrincipalRateLimit(60, 2))
+        self.assertEqual(state.status()["rate_limited_principal_count"], 1)
+
     def test_token_digest_rejects_unusable_tokens(self) -> None:
         for token in ("short", "has space in it here", "é" * 20, "x" * 513):
             with self.subTest(token=token[:10]):
                 with self.assertRaises(ValueError):
                     token_digest(token)
+
+
+class PrincipalRateLimiterTests(unittest.TestCase):
+    def test_refill_rounds_retry_delay_up_and_does_not_consume_on_slot_rejection(self) -> None:
+        now = 0
+        limiter = PrincipalRateLimiter(lambda: now)
+        principal = Principal("one", ("inference",), "", rate_limit=PrincipalRateLimit(40, 2))
+        self.assertEqual(limiter.admit(principal, lambda: False), (False, None))
+        self.assertEqual(limiter.admit(principal, lambda: True), (True, None))
+        self.assertEqual(limiter.admit(principal, lambda: True), (True, None))
+
+        def unexpected_slot():
+            self.fail("rate-limited request attempted concurrency acquisition")
+
+        self.assertEqual(limiter.admit(principal, unexpected_slot), (False, 2))
+        now = 1_000_000_000
+        self.assertEqual(limiter.admit(principal, unexpected_slot), (False, 1))
+        now = 1_500_000_000
+        self.assertEqual(limiter.admit(principal, lambda: True), (True, None))
+
+    def test_concurrent_requests_share_burst_credit_by_principal(self) -> None:
+        limiter = PrincipalRateLimiter(lambda: 0)
+        principal = Principal("one", ("inference",), "", rate_limit=PrincipalRateLimit(60, 3))
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _index: limiter.admit(principal, lambda: True), range(32)))
+        self.assertEqual(results.count((True, None)), 3)
+        self.assertEqual(results.count((False, 1)), 29)
+        second = Principal("two", ("inference",), "", rate_limit=PrincipalRateLimit(60, 3))
+        self.assertEqual(limiter.admit(second, lambda: True), (True, None))
 
 
 class AuthHttpBase(TempFiles, unittest.TestCase):
@@ -210,11 +268,11 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
     def url(self, path: str) -> str:
         return f"http://{self.gateway.address[0]}:{self.gateway.address[1]}{path}"
 
-    def post(self, body: bytes, token: str | None = None, scheme: str = "Bearer"):
+    def post(self, body: bytes, token: str | None = None, scheme: str = "Bearer", *, path="/v1/chat/completions"):
         headers = {"Content-Type": "application/json"}
         if token is not None:
             headers["Authorization"] = f"{scheme} {token}"
-        request = Request(self.url("/v1/chat/completions"), data=body, headers=headers, method="POST")
+        request = Request(self.url(path), data=body, headers=headers, method="POST")
         try:
             with urlopen(request, timeout=3) as response:
                 return response.status, dict(response.headers), response.read()
@@ -271,6 +329,45 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 record = self.final_record(headers["X-Request-ID"])
                 self.assertFalse(record["delivery"]["attempted"])
                 self.assertEqual(record["decision"]["reason_code"], reason)
+
+    def test_rate_limit_is_shared_by_routes_and_separate_by_principal(self) -> None:
+        second_token = "lab-test-second-inference-token"
+        rate_limit = {"requests_per_minute": 1, "burst": 1}
+        document = auth_document()
+        document["principals"][0]["rate_limit"] = rate_limit
+        document["principals"].append(
+            {
+                "principal_id": "client-b",
+                "roles": ["inference"],
+                "token_sha256": token_digest(second_token),
+                "rate_limit": rate_limit,
+            }
+        )
+        self.start(self.write_json("auth.json", document))
+        for token, model, code in (
+            (None, "test-model", 401),
+            (VIEWER_TOKEN, "test-model", 403),
+            (INFERENCE_TOKEN, "other-model", 403),
+        ):
+            self.assertEqual(self.post(chat(model), token)[0], code)
+        self.assertEqual(self.receipts(), 0)
+        status, headers, _ = self.post(chat(), INFERENCE_TOKEN)
+        self.assertEqual(status, 200)
+        self.final_record(headers["X-Request-ID"])
+        before = self.receipts()
+
+        completion = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
+        status, headers, body = self.post(completion, INFERENCE_TOKEN, path="/v1/completions")
+        self.assertEqual(status, 429)
+        error = json.loads(body)["error"]
+        self.assertEqual((error["code"], error["type"]), ("RATE_LIMIT", "rate_limit_error"))
+        self.assertGreaterEqual(int(headers["Retry-After"]), 1)
+        self.assertEqual(self.receipts(), before)
+        record = self.final_record(headers["X-Request-ID"])
+        self.assertFalse(record["delivery"]["attempted"])
+        self.assertEqual(record["decision"]["rule_id"], "principal_rate_limit")
+        self.assertEqual(record["auth"]["principal_id"], "client-a")
+        self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
 
     def test_principal_model_restriction_and_success(self) -> None:
         self.start(self.write_json("auth.json", auth_document()))

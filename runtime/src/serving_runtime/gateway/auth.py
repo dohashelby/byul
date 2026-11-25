@@ -37,7 +37,7 @@ DEFAULT_ROUTE_ROLES = {
 METHOD = "bearer_sha256"
 
 _TOP_LEVEL = {"schema_version", "auth_ref", "principals", "route_roles"}
-_PRINCIPAL_FIELDS = {"principal_id", "roles", "token_sha256", "allowed_models", "disabled"}
+_PRINCIPAL_FIELDS = {"principal_id", "roles", "token_sha256", "allowed_models", "disabled", "rate_limit"}
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _ROLE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -57,12 +57,19 @@ def token_digest(token: str) -> str:
 
 
 @dataclass(frozen=True)
+class PrincipalRateLimit:
+    requests_per_minute: int
+    burst: int
+
+
+@dataclass(frozen=True)
 class Principal:
     principal_id: str
     roles: tuple[str, ...]
     token_sha256: str
     allowed_models: tuple[str, ...] | None = None
     disabled: bool = False
+    rate_limit: PrincipalRateLimit | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +133,7 @@ class AuthState:
 
     def status(self) -> dict[str, Any]:
         active = [principal for principal in self.principals if not principal.disabled]
+        limited = sum(principal.rate_limit is not None for principal in active)
         return {
             "state": self.state,
             "method": METHOD if self.configured else None,
@@ -134,6 +142,7 @@ class AuthState:
             "auth_ref": self.auth_ref,
             "principal_count": len(active),
             "disabled_principal_count": len(self.principals) - len(active),
+            **({"rate_limited_principal_count": limited} if limited else {}),
             "route_roles": {route: list(roles) for route, roles in self.route_roles},
             "protected_routes": sorted(route for route, _ in self.route_roles),
             # 화면은 byul platform이 맡는다. Gateway는 정적 화면을 서빙하지 않는다.
@@ -183,6 +192,16 @@ def _string_list(value: object, pattern: re.Pattern[str], where: str) -> tuple[s
     return tuple(value)
 
 
+def _parse_rate_limit(value: object, where: str) -> PrincipalRateLimit:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"requests_per_minute", "burst"}
+        or any(type(number) is not int or number <= 0 for number in value.values())
+    ):
+        raise ValueError(f"{where}.rate_limit must contain positive integers requests_per_minute and burst")
+    return PrincipalRateLimit(value["requests_per_minute"], value["burst"])
+
+
 def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[tuple[str, tuple[str, ...]], ...]]:
     if not isinstance(document, dict):
         raise ValueError("auth config must be a JSON object")
@@ -226,7 +245,8 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
         disabled = item.get("disabled", False)
         if not isinstance(disabled, bool):
             raise ValueError(f"{where}.disabled must be a boolean")
-        principals.append(Principal(principal_id, roles, digest, allowed_models, disabled))
+        rate_limit = _parse_rate_limit(item["rate_limit"], where) if "rate_limit" in item else None
+        principals.append(Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit))
     ids = [principal.principal_id for principal in principals]
     if len(ids) != len(set(ids)):
         raise ValueError("principal_id values must be unique")

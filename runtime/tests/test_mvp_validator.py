@@ -113,6 +113,17 @@ class ValidatorTests(unittest.TestCase):
         for value in (True, False):
             with self.subTest(stream=value):
                 self.assertEqual(self.decide(encoded(stream=value)).result, "ALLOWED")
+
+    def test_only_boolean_usage_option_is_allowed_for_chat_streaming(self) -> None:
+        for include_usage in (True, False):
+            with self.subTest(include_usage=include_usage):
+                decision = self.decide(encoded(stream=True, stream_options={"include_usage": include_usage}))
+                self.assertEqual(decision.result, "ALLOWED")
+                self.assertEqual(decision.extra_fields, (("stream_options", "validate"),))
+        for options in ({}, {"include_usage": 1}, {"include_usage": True, "extra": True}, []):
+            with self.subTest(options=options):
+                decision = self.decide(encoded(stream=True, stream_options=options))
+                self.assertEqual(decision.reason_code, "INVALID_STREAM_OPTIONS")
         denied = self.decide(encoded(stream=True, max_tokens=129))
         self.assertEqual((denied.http_status, denied.reason_code), (403, "MAX_TOKENS_EXCEEDED"))
 

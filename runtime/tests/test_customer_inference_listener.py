@@ -19,7 +19,7 @@ from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.gateway.auth import CHAT_ROUTE, READ_API_ROUTE
 from serving_runtime.policy.policy import load_policy
 
-from test_mvp_auth import INFERENCE_TOKEN, VIEWER_TOKEN, TempFiles, auth_document, chat, policy_document
+from test_mvp_auth import DISABLED_TOKEN, INFERENCE_TOKEN, VIEWER_TOKEN, TempFiles, auth_document, chat, policy_document
 
 
 class CustomerInferenceListenerTests(TempFiles, unittest.TestCase):
@@ -80,6 +80,22 @@ class CustomerInferenceListenerTests(TempFiles, unittest.TestCase):
         except HTTPError as error:
             with closing(error):
                 return error.code, error.read()
+
+    def test_models_exposes_only_authenticated_policy_aliases(self):
+        with self.app() as gateway:
+            inference = gateway.inference_address
+            for token, expected in ((None, 401), (DISABLED_TOKEN, 401), (VIEWER_TOKEN, 403)):
+                with self.subTest(status=expected):
+                    self.assertEqual(self.request(inference, "/v1/models", tls=True, token=token)[0], expected)
+            for address, tls in ((inference, True), (gateway.address, False)):
+                with self.subTest(tls=tls):
+                    code, response = self.request(address, "/v1/models", tls=tls, token=INFERENCE_TOKEN)
+                    self.assertEqual(code, 200)
+                    self.assertEqual(json.loads(response), {
+                        "object": "list",
+                        "data": [{"id": "test-model", "object": "model", "created": 0, "owned_by": "byul"}],
+                    })
+            self.assertEqual(self.fake.request_count, 0)
 
     def test_https_accepts_only_authenticated_inference_and_shares_rate_limits(self):
         with self.app() as gateway:

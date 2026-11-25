@@ -347,6 +347,37 @@ class RequestFlow:
     def chat(self, response: ChatIO, request_id: str) -> None:
         self._handle(response, request_id, route=CHAT_ROUTE, request_kind="chat")
 
+    def models(self, authorization: str | None) -> tuple[int, dict, dict[str, str] | None]:
+        """List policy model aliases available to this inference principal."""
+
+        auth_state = self._auth_state()
+        auth = auth_state.authenticate(authorization)
+        rejection = self._auth_rejection(auth_state, auth, CHAT_ROUTE)
+        if rejection is not None:
+            decision, headers = rejection
+            return decision.http_status, {"error": {"code": decision.reason_code}}, headers
+        if auth.principal is None:
+            return 503, {"error": {"code": "AUTH_UNAVAILABLE"}}, None
+
+        snapshot = self._policy_state()
+        validity = evaluate_policy(snapshot, self._revocation_state(), approval=self._approval_result())
+        policy = snapshot.policy
+        if not validity["gateway_active"] or policy is None:
+            return 503, {"error": {"code": validity["reason_code"]}}, None
+        hold = self._target_hold(policy.target_id)
+        if hold is not None:
+            return 503, {"error": {"code": hold[0]}}, None
+
+        ids = set(policy.allowed_models)
+        if auth.principal.allowed_models is not None:
+            ids.intersection_update(auth.principal.allowed_models)
+        data = [
+            {"id": model, "object": "model", "created": 0, "owned_by": "byul"}
+            for model in sorted(ids)
+            if self._backend.mapped_model(model) is not None
+        ]
+        return 200, {"object": "list", "data": data}, {"Cache-Control": "no-store"}
+
     def completions(self, response: ChatIO, request_id: str) -> None:
         self._handle(
             response,

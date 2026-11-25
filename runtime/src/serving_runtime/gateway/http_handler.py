@@ -24,6 +24,7 @@ from serving_runtime.gateway.validator import Decision
 
 _REQUEST_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 _INFERENCE_PATHS = frozenset({"/v1/chat/completions", "/v1/completions"})
+_MODELS_PATH = "/v1/models"
 _CLIENT_ERROR_TYPES = {401: "authentication_error", 403: "permission_error", 429: "rate_limit_error"}
 
 
@@ -131,6 +132,9 @@ class HandlerDependencies:
         "gpus": [],
     }
     authorize_read: Callable[[str | None], tuple[int, str, str] | None] = lambda _header: None
+    models: Callable[[str | None], tuple[int, dict, dict[str, str] | None]] = lambda _header: (
+        404, {"error": {"code": "NOT_FOUND"}}, None
+    )
     record_rejected: Callable[[str, str, str, int, str], None] = lambda *_args: None
     route_rejections: Callable[..., dict[str, Any]] = lambda **_kwargs: {
         "items": [],
@@ -302,8 +306,9 @@ class Handler(BaseHTTPRequestHandler):
             self._request_parsed = True
             self.rfile.clear_deadline()
             self.connection.settimeout(self.dependencies.request_header_timeout_s)
-            if self.inference_only and (
-                self.command != "POST" or self.requestline.split()[1] not in _INFERENCE_PATHS
+            if self.inference_only and not (
+                (self.command == "POST" and self.requestline.split()[1] in _INFERENCE_PATHS)
+                or (self.command == "GET" and self.requestline.split()[1] == _MODELS_PATH)
             ):
                 self.dependencies.record_rejected(
                     self._transport_request_id, self.command, "/", 404, "INFERENCE_ROUTE_NOT_FOUND"
@@ -403,6 +408,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/route-rejections",
             "/v1/chat/completions",
             "/v1/completions",
+            _MODELS_PATH,
         } or path.startswith("/api/requests/")
 
     def _unsupported_method(self) -> None:
@@ -524,6 +530,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path
+        if path == _MODELS_PATH:
+            status, document, headers = self.dependencies.models(self.request_header("Authorization"))
+            if status != 200:
+                self._record_route_rejection(status, document["error"]["code"])
+            self._send_json(status, document, extra_headers=headers)
+            return
         if path.startswith("/api/"):
             refusal = self.dependencies.authorize_read(self.request_header("Authorization"))
             if refusal is not None:

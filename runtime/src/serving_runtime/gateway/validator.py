@@ -344,6 +344,9 @@ def validate_request(
         rule.name: rule for rule in policy.extra_fields if request_kind == "chat" or rule.name in sampling_fields
     }
     allowed_fields = {"model", input_field, token_field, "stream", "n"} | sampling_fields | extra_rules.keys()
+    stream_usage = request_kind == "chat" and policy.profile == "default" and document.get("stream") is True
+    if stream_usage:
+        allowed_fields.add("stream_options")
     unsupported = sorted(document.keys() - allowed_fields)
     if unsupported:
         return _decision(
@@ -405,6 +408,15 @@ def validate_request(
     passed_extras = _validate_extra_fields(document, sampling_fields, extra_rules, model, max_tokens)
     if isinstance(passed_extras, Decision):
         return passed_extras
+    if stream_usage and "stream_options" in document:
+        options = document["stream_options"]
+        if not isinstance(options, dict) or set(options) != {"include_usage"} or not isinstance(options["include_usage"], bool):
+            return _decision(
+                "INVALID", 400, "INVALID_STREAM_OPTIONS", "stream_options must contain a boolean include_usage",
+                model=model, max_tokens=max_tokens,
+            )
+        if "stream_options" not in extra_rules:
+            passed_extras += (("stream_options", "validate"),)
 
     if model not in policy.allowed_models:
         return _decision(

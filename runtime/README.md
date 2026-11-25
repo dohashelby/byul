@@ -82,6 +82,12 @@ platform/scripts/run-with-runtime.sh
 - **운영 환경 검증** — 다중 엔진·노드에서의 적용과 성능 영향을 확인합니다.
 - **장애 대응과 기록 보존** — 수집 중단, 정책 적용 실패, 기록 저장 실패 시 동작을 정하고 시험합니다. 내보낸 기록의 무결성을 검증하는 절차를 마련합니다.
 
+### 앱 연결
+
+OpenAI 호환 앱에서는 Gateway 추론 주소에 `/v1`을 붙여 base URL로 설정합니다. 앱이 모델 목록을 요청하면 `GET /v1/models`는 채팅 권한을 확인하고 현재 정책과 호출 주체가 허용하는 Gateway 모델 별칭만 반환합니다. 별칭은 Gateway 백엔드 매핑에 있어야 합니다.
+
+채팅 스트림에서 `stream_options.include_usage`를 불리언으로 지정하면 Gateway가 해당 옵션을 엔진에 전달합니다. 모델에 실제로 전달되는 텍스트와 요청에 사용할 토큰·본문 한도는 배포한 엔진·모델과 정책 묶음에서 확인합니다.
+
 ## 정책 묶음 운영
 
 고객 Gateway는 `serving-runtime serve --config /etc/serving/node.toml`로 시작합니다. TOML에 엔진과 검증할 정책 묶음 경로를 지정합니다. 기본 인증 파일은 배포의 Secret에 연결하고 `GET /api/*`에 운영 조회 역할을 둡니다. [고객 운영 안내](docs/고객_운영_안내.md)

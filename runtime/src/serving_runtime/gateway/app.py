@@ -998,6 +998,7 @@ class GatewayApp:
                 else (),
             ),
             authorize_read=lambda header: self.auth_state.authorize_read(header),
+            models=self._request_flow.models,
             record_rejected=self._route_rejections.record,
             route_rejections=self._route_rejections.query,
         )

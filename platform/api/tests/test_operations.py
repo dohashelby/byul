@@ -350,23 +350,102 @@ def test_requested_expiry(ops):
     assert ops.get(BASE, headers=auth("viewer-01")).json()["items"][0]["state"] == "expired"
 
 
+def _guarded_bundle_evidence(tmp_path, bundle, candidate_sha256):
+    """Seal a local UPDATE fixture bound to the exact target and candidate."""
+    from guard.models.objects import Environment, Evidence, Plan, Result
+
+    def write(name, document):
+        path = tmp_path / name
+        path.write_text(json.dumps(document))
+        return str(path)
+
+    files = {item.role: item for item in bundle.files}
+    target = json.loads(files["target"].content)
+    approved_policy = json.loads(files["gateway_policy"].content)
+    now = datetime.now(timezone.utc)
+    approvals = write("external-approvals.json", {
+        "schema_version": "runtime-policy-approvals/1.0",
+        "entries": [{
+            **{key: approved_policy[key] for key in ("policy_id", "policy_version", "approval_ref")},
+            "sha256": files["gateway_policy"].sha256,
+            "approved_at": (now - timedelta(hours=1)).isoformat(),
+            "valid_until": (now + timedelta(hours=1)).isoformat(),
+        }],
+    })
+    common = {"created_at": now, "data_origin": "MEASURED"}
+    digest = "a" * 64
+    engine = target["engine"]
+    pack = {"kind": "PACK", "id": "PACK-TEST", "revision": 1, "sha256": digest}
+    check = "SUP-03"
+    env = Environment(
+        id="env1",
+        engine={"name": engine["kind"], "version": engine["version"], "image_digest": engine["image_digest"]},
+        model={**target["model"], "inventory_sha256": digest},
+        **common,
+    ).seal()
+    plan = Plan(
+        id="plan1", mode="audit",
+        inputs={"pack": pack, "environments": [env.ref()], "policy": {
+            "kind": "POL", "id": bundle.policy_ref["policy_id"], "revision": 1, "sha256": bundle.policy_ref["sha256"],
+        }},
+        items=[{"check_id": check, "check_revision": 1, "applicability": "APPLICABLE",
+                "reason": "required", "selected": True, "priority": "P0", "executor": "fixture"}],
+        inventory_complete={}, **common,
+    ).seal()
+    evidence = Evidence(
+        id="evd1", plan=plan.ref(), environment=env.ref(), check_id=check, side="candidate",
+        execution={"status": "COMPLETED", "executor": {"name": "fixture", "version": "1", "config_sha256": digest},
+                   "started_at": now - timedelta(minutes=2), "finished_at": now - timedelta(minutes=1)},
+        normal_control={"attempted": True, "succeeded": True}, **common,
+    ).seal()
+    result = Result(
+        id="res1", evidence=evidence.ref(), check_id=check, side="candidate",
+        judge={"name": "fixture", "version": "1", "params_sha256": digest},
+        verdicts={"security": "PASS", "functional": "PASS", "performance": "UNKNOWN"},
+        verification_level="MEASURED", **common,
+    ).seal()
+    framework_check = "CHK-SUP-003"
+    return write("guard.json", {
+        "schema_version": "runtime-deployment-guard/1.0", "approvals_path": approvals,
+        "pack_ref": pack, "required_checks": {framework_check: check}, "max_evidence_age_s": 3600,
+        "records": [{
+            "bundle_sha256": candidate_sha256, "target_sha256": files["target"].sha256,
+            "model_inventory_sha256": digest, "valid_from": (now - timedelta(hours=1)).isoformat(),
+            "valid_until": (now + timedelta(hours=1)).isoformat(), "revoked": False, "artifact_root": str(tmp_path),
+            "checks": {framework_check: {
+                "result_path": write("result.json", result.to_dict()),
+                "result_ref": result.ref().model_dump(mode="json"),
+                "evidence_path": write("evidence.json", evidence.to_dict()),
+                "environment_path": write("environment.json", env.to_dict()),
+                "plan_path": write("plan.json", plan.to_dict()),
+            }},
+        }],
+    })
+
+
 @pytest.mark.parametrize("http_gateway", [False, True], ids=["gateway-core", "gateway-http"])
 def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypatch, http_gateway):
-    """Real export/verify/apply and Gateway approval; only Kubernetes rollout is local.
+    """Real export, UPDATE guard, Gateway policy and authenticated canary against local fixtures.
 
     The core variant runs without network privileges. The HTTP variant starts
     a real temporary Gateway and is skipped only if local sockets are denied.
     """
     from contextlib import nullcontext
+    from http.client import HTTPResponse
     import io
     import socket
     import tarfile
+    from urllib.error import HTTPError
     from urllib.parse import urlsplit
+    from urllib.request import Request
 
     from test_bundle_export import _inputs, _save, RUNTIME
     from serving_runtime.operations import bundle_tools
-    from serving_runtime.enforcement.intent import load_intent
+    from serving_runtime.gateway import app as gateway_app
     from serving_runtime.gateway.app import GatewayApp
+    from serving_runtime.gateway.auth import CHAT_ROUTE, READ_API_ROUTE, token_digest
+    from serving_runtime.gateway.backend import BackendConfig
+    from serving_runtime.target.target import KubernetesTargetCollector, summarize_pods
     from serving_runtime.config.config import MVPConfig
     from serving_runtime.policy.policy import load_policy
     from serving_runtime.policy.policy_bundle import verify_policy_bundle
@@ -381,6 +460,9 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
     previous = __import__("os").environ.get("PYTHONPATH", "")
     monkeypatch.setenv("PYTHONPATH", str(RUNTIME / "src") + (":" + previous if previous else ""))
     env, policy = _inputs()
+    now = datetime.now(timezone.utc)
+    policy["validity"].update(valid_from=(now - timedelta(days=1)).isoformat(),
+                              valid_until=(now + timedelta(days=1)).isoformat())
     _save(ops, env, policy)
     response = ops.post(f"/api/policies/{policy['policy_id']}/revisions/1/bundle", json={
         "environment_id": env["environment_id"], "environment_revision": 1,
@@ -403,9 +485,120 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_bytes(archive.extractfile(item).read())
     (root / "current").symlink_to("old")
+    old = verify_policy_bundle(root / "old")
+    target = json.loads((root / "old/target.json").read_text())
+    engine, model = target["engine"], target["model"]["id"]
+    viewer, inference = "test-gateway-viewer", "test-gateway-inference"
+    auth_file = tmp_path / "gateway-auth.json"
+    auth_file.write_text(json.dumps({
+        "schema_version": "runtime-auth/1.0", "auth_ref": "test-gateway",
+        "principals": [{"principal_id": role, "roles": [role], "token_sha256": token_digest(token)}
+                       for role, token in (("viewer", viewer), ("inference", inference))],
+        "route_roles": {READ_API_ROUTE: ["viewer"], CHAT_ROUTE: ["inference"]},
+    }))
+    auth_file.chmod(0o600)
+    tokens = tmp_path / "deployment.env"
+    tokens.write_text(f"RUNTIME_VIEWER_TOKEN={viewer}\nRUNTIME_INFERENCE_TOKEN={inference}\n")
+    tokens.chmod(0o600)
+
+    class MemorySocket:
+        def __init__(self, data):
+            self.input = io.BytesIO(data)
+            self.output = io.BytesIO()
+
+        def makefile(self, *args):
+            return io.BytesIO(self.input.getvalue())
+
+        def recv(self, size):
+            return self.input.read(size)
+
+        def sendall(self, data):
+            self.output.write(data)
+
+        def settimeout(self, timeout):
+            pass
+
+        def gettimeout(self):
+            return None
+
+    backend_canaries = []
+    backend_file = tmp_path / "backend.json"
+    backend_file.write_text(json.dumps({
+        "schema_version": "runtime-backend/1.0", "kind": engine["kind"],
+        "base_url": "http://127.0.0.1:1", "model_map": {model: model},
+    }))
+
+    class EngineConnection:
+        sock = None
+
+        def request(self, method, path, body=None, headers=None):
+            if (method, path) == ("POST", "/v1/chat/completions"):
+                backend_canaries.append(json.loads(body))
+                payload = {"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}]}
+            else:
+                payload = {
+                    ("GET", "/health"): {}, ("GET", "/version"): {"version": engine["version"]},
+                    ("GET", "/v1/models"): {"data": [{"id": model}]},
+                    ("POST", "/tokenize"): {"count": 8},
+                }[(method, path)]
+            encoded = json.dumps(payload).encode()
+            wire = f"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(encoded)}\r\n\r\n"
+            self.response = HTTPResponse(MemorySocket(wire.encode() + encoded))
+            self.response.begin()
+
+        def getresponse(self):
+            return self.response
+
+        def close(self):
+            self.response.close()
+
+    monkeypatch.setattr(BackendConfig, "connection", lambda self, path, timeout: (EngineConnection(), path))
+    pods = {"items": [{
+        "metadata": {"name": "test-engine", "uid": "test-pod-uid"},
+        "spec": {"nodeName": "test-node"},
+        "status": {"phase": "Running", "containerStatuses": [{
+            "name": target["kubernetes"]["container"], "ready": True, "state": {"running": {}},
+            "imageID": "test-engine@" + engine["image_digest"], "containerID": "containerd://test-engine",
+            "restartCount": 0,
+        }]},
+    }]}
+    monkeypatch.setattr(KubernetesTargetCollector, "collect", lambda self: (
+        summarize_pods(pods, self.selector.container, self.engine_kind), "kubernetes_api",
+    ))
+
+    if not http_gateway:
+        class MemoryServer:
+            def __init__(self, address, handler, **options):
+                self.handler = handler
+                self.server_address = address
+
+            def connection_status(self):
+                return {"active": 0, "limit": 64, "rejected": 0}
+
+            def server_close(self):
+                pass
+
+        def open_gateway(request, timeout):
+            body = request.data or b""
+            lines = [f"{request.get_method()} {urlsplit(request.full_url).path} HTTP/1.0",
+                     f"Content-Length: {len(body)}"]
+            lines.extend(f"{name}: {value}" for name, value in request.header_items())
+            connection = MemorySocket(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
+            gateway._server.handler(connection, ("127.0.0.1", 1), gateway._server)
+            response = HTTPResponse(MemorySocket(connection.output.getvalue()))
+            response.begin()
+            if response.status >= 400:
+                raise HTTPError(request.full_url, response.status, response.reason, response.headers, response)
+            return response
+
+        monkeypatch.setattr(gateway_app, "LimitedThreadingHTTPServer", MemoryServer)
+        monkeypatch.setattr(GatewayApp, "_start_listener", lambda *args: None)
+        monkeypatch.setattr(bundle_tools, "urlopen", open_gateway)
+
     gateway = None
     counter = 0
     status_url = "http://127.0.0.1:18080"
+
     def restart():
         nonlocal gateway, counter, status_url
         if gateway:
@@ -413,20 +606,19 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
         bundle = verify_policy_bundle(root / "current")
         options, info = bundle.mvp_options(())
         counter += 1
-        gateway = GatewayApp(MVPConfig(**options, gateway_port=0, data_dir=str(tmp_path / f"gateway-{counter}"), policy_bundle=info), load_policy(options["policy_path"]), ("127.0.0.1", 1))
+        config = MVPConfig(**options, gateway_port=0, data_dir=str(tmp_path / f"gateway-{counter}"),
+                           backend=engine["kind"], backend_config_path=str(backend_file),
+                           target_pod_status=True, auth_config_path=str(auth_file), require_client_auth=True,
+                           policy_bundle=info)
+        gateway = GatewayApp(config, load_policy(options["policy_path"])).start()
         if http_gateway:
-            gateway.start()
             status_url = f"http://127.0.0.1:{gateway.address[1]}"
-        else:
-            # Exercise the real Gateway policy and bundle projections without binding.
-            status_url = "http://127.0.0.1:18080"
-    restart()
-    original_status = bundle_tools._status
-    def status(url, token):
-        if http_gateway:
-            return original_status(status_url, token)
-        return {"policy_bundle": gateway._policy_bundle, "policy": gateway.policy_status()}
-    monkeypatch.setattr(bundle_tools, "_status", status)
+
+    # The service endpoint stays stable across a rollout, even though the local
+    # HTTP test listener receives a fresh ephemeral port with each Gateway.
+    if http_gateway:
+        gateway_status = bundle_tools._status
+        monkeypatch.setattr(bundle_tools, "_status", lambda url, token: gateway_status(status_url, token))
     monkeypatch.setattr(bundle_tools, "_port_forward", lambda *args: nullcontext(status_url))
     monkeypatch.setattr(bundle_tools.os, "chown", lambda *args: None)
     def rollout(command):
@@ -442,20 +634,28 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
             return response.content if binary else response.json()
 
     try:
+        restart()
+        initial = bundle_tools._status(status_url, viewer)
+        assert initial["target"]["verification"]["state"] == "ok", gateway.target_status()
+        assert initial["backend"]["healthy"] is True, initial["backend"]
         item = request(ops, kind="bundle.apply", bundle_id="new", policy_id=policy["policy_id"], policy_revision=1,
                        environment_id=env["environment_id"], environment_revision=1).json()
         assert item["state"] == "requested", item
         assert ops.get(f"{BASE}/{item['id']}/bundle", headers=auth("viewer-01")).status_code == 403
         assert ops.post(f"{BASE}/{item['id']}/approve", headers=auth("approver-01"), json={}).status_code == 200
-        target = json.loads((root / "old/target.json").read_text())
-        agent = Agent(Adapter(), Config("server-01", str(root), target["kubernetes"]["context"], target["kubernetes"]["namespace"], status_url=status_url, execute=True))
+        guard = _guarded_bundle_evidence(tmp_path, old, item["payload"]["bundle_sha256"])
+        agent = Agent(Adapter(), Config(
+            "server-01", str(root), target["kubernetes"]["context"], target["kubernetes"]["namespace"],
+            status_url=status_url, execute=True, token_env_file=str(tokens),
+            deployment_token_env_file=str(tokens), deployment_guard=guard,
+        ))
         diagnostics = []
         def instrument(function):
             def call(*args, **kwargs):
                 try:
                     return function(*args, **kwargs)
                 except Exception as error:
-                    diagnostics.append((function.__name__, type(error).__name__, str(error)))
+                    diagnostics.append((function.__name__, type(error).__name__, str(error), repr(error.__cause__)))
                     raise
             return call
         for method in ("current", "unpack", "validate"):
@@ -465,10 +665,15 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
         assert result["state"] == "succeeded", (result, diagnostics)
         assert result["after"]["bundle_id"] == "new"
         assert __import__("os").readlink(root / "current") == "new"
-        checked = status(status_url, None)
+        checked = bundle_tools._status(status_url, viewer)
         assert checked["policy"]["gateway_active"] is True
         assert checked["policy"]["approval"]["state"] == "verified"
         assert checked["policy_bundle"]["bundle_id"] == "new"
+        assert checked["policy_bundle"]["sha256"] == item["payload"]["bundle_sha256"]
+        with pytest.raises(HTTPError, match="401"):
+            bundle_tools.urlopen(Request(status_url + "/api/status"), timeout=2)
+        assert len(backend_canaries) == 1
+        assert backend_canaries[0]["model"] == model
         stored = ops.get(BASE, headers=auth("viewer-01")).json()["items"][0]
         assert stored["state"] == "succeeded"
         assert stored["result"]["evidence_sha256"]

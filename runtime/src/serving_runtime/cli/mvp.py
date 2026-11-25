@@ -13,21 +13,23 @@ def _observation_feed(value: str) -> tuple[str, str]:
     return kind, path
 
 
-def add_parser(subparsers):
+def add_parser(subparsers, *, name="mvp"):
     commands = subparsers
-    mvp_parser = commands.add_parser("mvp", help="로컬 Gateway와 선택한 backend 실행")
-    _add_arguments_1(mvp_parser)
+    help_text = "인증된 Gateway와 검증된 정책 묶음 실행" if name == "serve" else "로컬 Gateway와 선택한 backend 실행"
+    mvp_parser = commands.add_parser(name, help=help_text)
+    _add_arguments_1(mvp_parser, production=name == "serve")
     _add_arguments_2(mvp_parser)
     mvp_parser.add_argument("--config", metavar="FILE.toml", help="MVPConfig TOML 설정(명시한 CLI 인자가 우선)")
     return mvp_parser
 
 
-def _add_arguments_1(mvp_parser):
+def _add_arguments_1(mvp_parser, *, production):
     mvp_parser.add_argument("--policy", metavar="PATH")
     mvp_parser.add_argument(
         "--policy-bundle",
         metavar="DIR",
-        help="시작할 때 한 번 검증해 적용할 LAB 정책 묶음 디렉터리",
+        help=("시작할 때 검증해 적용할 정책 묶음 디렉터리" if production
+              else "시작할 때 한 번 검증해 적용할 LAB 정책 묶음 디렉터리"),
     )
     mvp_parser.add_argument("--gateway-port", type=int, default=8080, metavar="N")
     mvp_parser.add_argument("--engine-port", type=int, default=8088, metavar="N")
@@ -159,6 +161,8 @@ def _add_arguments_2(mvp_parser):
 
 
 def _check_conflicts(args, parser):
+    if args.command == "serve" and (args.policy_bundle is None or args.backend == "mock"):
+        parser.error("serve requires a policy bundle and a vLLM or SGLang backend")
     if args.policy_bundle is not None:
         conflicts = [
             option
@@ -224,7 +228,7 @@ def _options_from_args(args):
         "observation_intent_path": args.observation_intent,
         "cilium_policy_status": args.cilium_policy_status,
         "auth_config_path": args.auth_config,
-        "require_client_auth": args.require_client_auth,
+        "require_client_auth": args.require_client_auth or args.command == "serve",
         "target_path": args.target,
         "observation_exceptions_path": args.observation_exceptions,
         "observation_timeline_path": args.observation_timeline,

@@ -201,6 +201,8 @@ def test_shipped_gateway_requires_inference_auth_from_mandatory_secret():
     document = yaml.safe_load((ROOT / "deploy/gpu-lab/gateway.yaml").read_text())
     pod = document["spec"]["template"]["spec"]
     gateway = next(container for container in pod["containers"] if container["name"] == "gateway")
+    assert gateway["args"][0] == "serve"
+    assert "--policy-bundle" in gateway["args"]
     assert "--require-client-auth" in gateway["args"]
     assert "--auth-config" not in gateway["args"]
     mount = next(mount for mount in gateway["volumeMounts"] if mount["name"] == "auth")

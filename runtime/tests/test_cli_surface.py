@@ -30,20 +30,28 @@ class CliSurfaceContractTests(unittest.TestCase):
                 actual = surface.dump(ROOT / "src")
                 dump_parser = surface._dump_parser
 
-                def dump_without_preflight(parser, path, out):
-                    if not path:
+                additions = {"": {"install-preflight", "serve"}, "bundle": {"deploy"}}
+
+                def dump_without_additions(parser, path, out):
+                    if path in additions:
                         subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-                        subparsers.choices.pop("install-preflight")
+                        for name in additions[path]:
+                            subparsers.choices.pop(name)
                         subparsers._choices_actions = [
-                            a for a in subparsers._choices_actions if a.dest != "install-preflight"
+                            a for a in subparsers._choices_actions if a.dest not in additions[path]
                         ]
                     dump_parser(parser, path, out)
 
-                with patch.object(surface, "_dump_parser", side_effect=dump_without_preflight):
+                with patch.object(surface, "_dump_parser", side_effect=dump_without_additions):
                     legacy = surface.dump(ROOT / "src")
         finally:
             sys.path[:] = original_path
-        self.assertEqual(set(actual["parsers"]) - set(legacy["parsers"]), {"install-preflight"})
+        self.assertEqual(set(actual["parsers"]) - set(legacy["parsers"]), {"install-preflight", "serve", "bundle deploy"})
+        deploy_flags = {flag: row for row in actual["parsers"]["bundle deploy"]["actions"] for flag in row["options"]}
+        self.assertTrue(deploy_flags["--deployment-guard"]["required"])
+        self.assertTrue(deploy_flags["--token-env-file"]["required"])
+        self.assertFalse(next(row for row in actual["parsers"]["bundle apply"]["actions"]
+                              if "--deployment-guard" in row["options"])["required"])
         options = actual["parsers"]["install-preflight"]["actions"]
         self.assertEqual(
             {tuple(action["options"]): (action["required"], action["default"], action["choices"]) for action in options},
@@ -74,7 +82,9 @@ class CliSurfaceContractTests(unittest.TestCase):
             (require_auth["required"], require_auth["default"], require_auth["type"], require_auth["metavar"]),
             (False, False, None, None),
         )
-        self.assertEqual(surface.summary(actual)["arguments_total"], 164)
+        counts = surface.summary(actual)["arguments_by_command"]
+        self.assertEqual(counts["serve"], counts["mvp"])
+        self.assertEqual(counts["bundle deploy"], counts["bundle apply"])
         self.assertEqual(surface.summary(legacy)["arguments_total"], 157)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")

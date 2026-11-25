@@ -1,6 +1,6 @@
 # 적용·복귀의 현재 승인과 UPDATE 근거 확인
 
-`serving-runtime bundle apply --deployment-guard /protected/deployment-guard.json ...` 프로필은 현재 외부 승인 목록과 필수 UPDATE 근거를 적용 전과 링크 전환 직전에 확인한다. `--existing` 전환에도 같은 검증을 수행한다. 실패 후 자동 복귀할 때는 이전 묶음을 다시 읽고 현재 guard·승인을 다시 확인한 뒤 링크를 되돌린다. 적용 context/namespace를 승인 target의 Kubernetes 등록과 대조한다. 적용·복귀 후에는 같은 port-forward에서 정확 bundle ID/해시·현재 target 검증·정책 활성·엔진 health를 확인한 뒤 일반 chat canary를 실행한다.
+`serving-runtime bundle deploy --deployment-guard /protected/deployment-guard.json ...`는 현재 외부 승인 목록과 필수 UPDATE 근거를 적용 전과 링크 전환 직전에 확인한다. `--existing` 전환에도 같은 검증을 수행한다. 실패 후 자동 복귀할 때는 이전 묶음을 다시 읽고 현재 guard·승인을 다시 확인한 뒤 링크를 되돌린다. 적용 context/namespace를 승인 target의 Kubernetes 등록과 대조한다. 적용·복귀 후에는 같은 port-forward에서 정확 bundle ID/해시·현재 target 검증·정책 활성·엔진 health를 확인한 뒤 일반 chat canary를 실행한다.
 
 외부 승인 목록이 읽히지 않거나 필수 근거가 없으면 해당 전환을 보류한다. 자동 복귀 대상이 철회·만료됐으면 새 링크를 유지하고 복귀 실패를 보고한다. 상태 조회 불가는 기존과 같이 새 링크를 유지하고 운영자가 확인한다. canary는 해당 target 모델에 최대 8토큰(정책 상한이 더 작으면 그 값)의 일반 요청을 보내고 정상 종료 응답을 확인한다. 기존 token env 파일의 RUNTIME_INFERENCE_TOKEN을 사용하며 canary 결과에는 토큰·응답 원문을 남기지 않고 서버 request ID와 응답 해시를 보존한다. 적용 성공과 정상 복귀의 구조화된 결과를 CLI에 출력한다. 실제 GPU 엔진에서의 canary·파일 소비·정상 복귀 실증은 별도 인수한다.
 
@@ -47,4 +47,4 @@
 - 시험 엔진 이름/판본/image digest·모델 ID/revision/전체 inventory hash, 원실행 시작·종료·판정시각과 근거의 최대 나이.
 - EVD가 참조한 artifact의 실제 bytes·크기·해시와 지정 artifact_root 내부 경로.
 
-기본 LAB 경로는 기존 동작을 유지하며 guard 프로필은 명시한 경우에 집행된다. UPDATE 이월 결과의 자동 eligibility 재계산은 이 adapter에 포함하지 않으며 직접 실행한 selected PLAN 근거만 받는다. 실행 중 지속적인 외부 철회 감시와 runtime의 외부 승인 hot reload는 후속 연결이다. 이 프로필은 적용·복귀 명령이 외부 승인·근거를 확인하는 경계다.
+고객 경로인 `bundle deploy`는 guard와 조회·추론 자격을 받는다. 기존 LAB 절차는 `bundle apply`를 사용한다. 적용·원복은 직접 실행한 selected PLAN 근거를 대조한다. UPDATE 이월 결과의 자동 eligibility 재계산과 적용 직후부터 지속하는 외부 승인 재확인은 별도 작업이다.

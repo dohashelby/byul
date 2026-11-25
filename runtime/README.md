@@ -84,6 +84,15 @@ platform/scripts/run-with-runtime.sh
 
 ## 정책 묶음 운영
 
+고객 Gateway는 `serving-runtime serve --config /etc/serving/node.toml`로 시작합니다. TOML에 엔진과 검증할 정책 묶음 경로를 지정합니다. 기본 인증 파일은 배포의 Secret에 연결하고 `GET /api/*`에 운영 조회 역할을 둡니다. [고객 운영 안내](docs/고객_운영_안내.md)
+
+```toml
+backend = "vllm"
+backend_config_path = "/etc/serving/backend/backend.json"
+policy_bundle_path = "/etc/serving/bundles/current"
+data_dir = "/srv/serving/runtime/data"
+```
+
 <details>
 <summary>생성·검증·적용·기존 묶음 전환 명령</summary>
 
@@ -92,13 +101,13 @@ platform/scripts/run-with-runtime.sh
 ```text
 .venv/bin/python -B -m serving_runtime bundle build --policy POLICY.json --policy-sha256 SHA256 --server-values SERVER.json --intent INTENT.json --output-parent DIR --bundle-id ID
 .venv/bin/python -B -m serving_runtime bundle verify --bundle-dir DIR/ID
-sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle apply --bundle-dir DIR/ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env" --dry-run
-sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle apply --bundle-dir DIR/ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env"
-sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle apply --existing ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env" --dry-run
-sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle apply --existing ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env"
+sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy --deployment-guard /secure/deployment-guard.json --bundle-dir DIR/ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env" --dry-run
+sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy --deployment-guard /secure/deployment-guard.json --bundle-dir DIR/ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env"
+sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy --deployment-guard /secure/deployment-guard.json --existing ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env" --dry-run
+sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy --deployment-guard /secure/deployment-guard.json --existing ID --bundle-root ROOT --context CONTEXT --namespace NAMESPACE --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file "$HOME/runtime-acceptance.env"
 ```
 
-입력 형식·거부 규칙은 [`docs/정책묶음_변환규칙.md`](docs/정책묶음_변환규칙.md), 서버 적용과 수동 대체 절차는 [`deploy/gpu-lab/정책_수동적용_절차.md`](deploy/gpu-lab/정책_수동적용_절차.md)에 있습니다. `--dry-run`도 묶음 루트의 읽기 권한이 필요해 sudo로 실행합니다. `--existing ID`는 루트에 배치된 묶음을 재검증하고 복사 없이 전환합니다. apply는 rollout 뒤 연결 실패마다 새 임시 port-forward를 열고 viewer 토큰이 필요한 경우에만 사용합니다. 조회 불가이면 새 링크를 유지하며 수동 확인을 요구합니다. 생성 승인 목록은 자기 신고 사본이며 승인 검증이 아닙니다. 새 전환 경로는 로컬 가짜 환경에서만 시험했습니다.
+[입력과 거부 규칙](docs/정책묶음_변환규칙.md)에 따라 묶음을 만들고 [외부 승인과 UPDATE 근거](docs/deployment-evidence-guard.md)를 준비합니다. 고객 적용과 원복은 같은 `bundle deploy`를 사용합니다. 적용 전에는 현재 승인과 근거를 확인하고, 적용 뒤에는 같은 임시 연결에서 정확한 대상·묶음 해시·정상 추론을 확인합니다. 토큰 파일에는 조회와 추론 자격을 각각 둡니다. `--dry-run`은 묶음 루트와 승인 자료를 읽어 계획을 확인합니다. `--existing ID`로 원복하면 그 판본의 현재 승인도 대조합니다.
 
 </details>
 

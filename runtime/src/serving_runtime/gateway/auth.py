@@ -285,8 +285,9 @@ def _file_generation(info: os.stat_result) -> tuple[int, int, int, int, int]:
 class AuthConfigReader:
     """Read the current file generation at each auth check, following Secret volume links."""
 
-    def __init__(self, path: str | Path | None) -> None:
+    def __init__(self, path: str | Path | None, *, require_read_role: bool = False) -> None:
         self._path = str(path) if path is not None else None
+        self._require_read_role = require_read_role
         self._lock = Lock()
         self._generation: tuple[int, int, int, int, int] | None = None
         self._state = not_configured()
@@ -317,6 +318,8 @@ class AuthConfigReader:
                 )
             else:
                 self._state = _parse_auth_bytes(path, raw)
+                if self._require_read_role and self._state.state == "ok" and not self._state.read_api_protected:
+                    self._state = _error(path, _utc_now(), "AUTH_READ_ROLE_REQUIRED", "configure roles for GET /api/*")
                 self._generation = generation
             return self._state
 

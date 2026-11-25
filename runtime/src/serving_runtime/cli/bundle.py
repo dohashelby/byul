@@ -17,7 +17,12 @@ def add_parser(subparsers):
     bundle_build_parser.add_argument("--intent", required=True, metavar="FILE")
     bundle_build_parser.add_argument("--output-parent", required=True, metavar="DIR")
     bundle_build_parser.add_argument("--bundle-id", required=True)
-    bundle_apply_parser = bundle_commands.add_parser("apply", help="서버 묶음 배치·재시작·상태 확인")
+    _add_apply_arguments(bundle_commands.add_parser("apply", help="서버 묶음 배치·재시작·상태 확인"), guarded=False)
+    _add_apply_arguments(bundle_commands.add_parser("deploy", help="승인·근거를 확인해 고객 묶음 적용·원복"), guarded=True)
+    return bundle_parser
+
+
+def _add_apply_arguments(bundle_apply_parser, *, guarded):
     bundle_apply_source = bundle_apply_parser.add_mutually_exclusive_group(required=True)
     bundle_apply_source.add_argument("--bundle-dir", metavar="DIR")
     bundle_apply_source.add_argument("--existing", metavar="ID", help="루트에 이미 배치된 묶음으로 전환")
@@ -29,14 +34,16 @@ def add_parser(subparsers):
         "--status-url", required=True, help="Gateway 내부 포트를 담은 로컬 URL; 새 임시 port-forward를 엽니다"
     )
     bundle_apply_parser.add_argument(
-        "--token-env-file", metavar="FILE", help="RUNTIME_VIEWER_TOKEN을 읽을 env 파일(조회가 비보호면 생략 가능)"
+        "--token-env-file", required=guarded, metavar="FILE",
+        help=("조회·추론 토큰을 읽을 env 파일" if guarded
+              else "RUNTIME_VIEWER_TOKEN을 읽을 env 파일(조회가 비보호면 생략 가능)"),
     )
     bundle_apply_parser.add_argument("--dry-run", action="store_true")
     bundle_apply_parser.add_argument("--operation-result", action="store_true", help="에이전트용 제한된 JSON 결과")
     bundle_apply_parser.add_argument(
-        "--deployment-guard", metavar="FILE", help="현재 외부 승인·필수 UPDATE 근거를 적용/복귀 전에 검증"
+        "--deployment-guard", required=guarded, metavar="FILE",
+        help="현재 외부 승인·필수 UPDATE 근거를 적용/복귀 전에 검증",
     )
-    return bundle_parser
 
 
 def _run_verify(args):
@@ -127,7 +134,7 @@ def run(args, parser) -> int:
         return _run_verify(args)
     if args.bundle_command == "build":
         return _run_build(args)
-    if args.bundle_command == "apply":
+    if args.bundle_command in {"apply", "deploy"}:
         return _run_apply(args)
     parser.print_help()
     return 0

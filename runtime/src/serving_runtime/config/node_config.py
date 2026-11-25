@@ -99,6 +99,11 @@ def load_node_defaults(path):
             raise ValueError("node config: host is fixed to 127.0.0.1")
         if name == "policy_bundle":
             raise ValueError("node config: policy_bundle is a verified result and cannot be configured")
+        if name == "policy_bundle_path":
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("node config: policy_bundle_path must be a non-empty directory path")
+            defaults["policy_bundle"] = value
+            continue
         if name not in known:
             raise ValueError(f"node config: unknown key: {name}")
         defaults[ALIASES.get(name, name)] = _typed_value(name, value, annotations[name])

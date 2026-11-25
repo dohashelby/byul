@@ -176,7 +176,9 @@ class GatewayApp:
         self._approval_verifier: ApprovalVerifier | None = approval_verifier
         if self._approval_verifier is None and config.policy_approvals_path is not None:
             self._approval_verifier = HashListApprovalVerifier(config.policy_approvals_path)
-        self._auth_reader = AuthConfigReader(config.effective_auth_config_path)
+        self._auth_reader = AuthConfigReader(
+            config.effective_auth_config_path, **({"require_read_role": True} if config.require_client_auth else {}),
+        )
         self._auth_reader.current()
         self._cache_salt_key = CacheSaltKey.from_environ(cache_salt_environ)
         self._baseline = load_declaration(config.baseline_path, kind="baseline")

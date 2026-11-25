@@ -646,6 +646,8 @@ def apply_bundle(
         return {"bundle_id": source.bundle_id, "previous": previous, "dry_run": True, "deployment_guard": guard_result}
     token = _token(token_env_file)
     inference_token = _token(token_env_file, "RUNTIME_INFERENCE_TOKEN") if deployment_guard_path else None
+    if deployment_guard_path is not None and (token is None or inference_token is None):
+        raise ValueError("guarded deployment requires both viewer and inference tokens")
     if bundle_dir is not None:
         _stage_bundle_for_apply(root, source, bundle_dir, gid)
 

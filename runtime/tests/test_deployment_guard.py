@@ -259,13 +259,15 @@ class DeploymentGuardTest(unittest.TestCase):
         return previous, verified
 
     def apply(self):
+        token_file = self.root / "tokens.env"
+        token_file.write_text("RUNTIME_VIEWER_TOKEN=viewer-test\nRUNTIME_INFERENCE_TOKEN=inference-test\n")
         return apply_bundle(
             None,
             str(self.root),
             "context",
             "namespace",
             "http://127.0.0.1:9000",
-            None,
+            str(token_file),
             existing="test",
             deployment_guard_path=str(self.path),
         )

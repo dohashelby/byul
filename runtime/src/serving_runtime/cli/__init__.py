@@ -25,6 +25,7 @@ _COMMANDS = {
     "file-info": _file_info,
     "bundle": _bundle,
     "mvp": _mvp,
+    "serve": _mvp,
     "management-listener": _management_listener,
     "mvp-demo": _demo,
     "mvp-acceptance": _demo,
@@ -49,6 +50,7 @@ def build_parser():
     child_parsers["file-info"] = _file_info.add_parser(commands)
     child_parsers["bundle"] = _bundle.add_parser(commands)
     child_parsers["mvp"] = _mvp.add_parser(commands)
+    child_parsers["serve"] = _mvp.add_parser(commands, name="serve")
     child_parsers["management-listener"] = _management_listener.add_parser(commands)
     _demo.add_parser(commands)
     child_parsers["assets"] = _assets.add_parser(commands)
@@ -65,18 +67,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     config_file = None
-    if arguments and arguments[0] == "mvp":
+    if arguments and arguments[0] in {"mvp", "serve"}:
         from ..config.node_config import apply_node_defaults
 
         try:
-            config_file = apply_node_defaults(parser._command_parsers["mvp"], arguments[1:])
+            config_file = apply_node_defaults(parser._command_parsers[arguments[0]], arguments[1:])
         except OSError as error:
             print(f"MVP 실행 실패: {error}", file=sys.stderr)
             return 1
         except ValueError as error:
             parser.error(str(error))
     args = parser.parse_args(arguments)
-    if args.command == "mvp" and args.config is not None and config_file is None:
+    if args.command in {"mvp", "serve"} and args.config is not None and config_file is None:
         # The new option uses the exact spelling required by its preliminary parser.
         token = next(
             token for token in arguments[1:] if token.startswith("--") and "--config".startswith(token.split("=", 1)[0])

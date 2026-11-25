@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.gateway.auth import (
     CHAT_ROUTE,
+    READ_API_ROUTE,
     AuthConfigReader,
     Principal,
     PrincipalRateLimit,
@@ -352,6 +353,17 @@ class AuthGatewayHttpTests(AuthHttpBase):
         self.assertEqual(self.receipts(), 0)
 
         self.write_json("auth-next.json", auth_document()).replace(path)
+        self.assertEqual(gateway.status()["auth"]["error_code"], "AUTH_READ_ROLE_REQUIRED")
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 503)
+        guarded = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
+        self.write_json("auth-next.json", guarded).replace(path)
+        with self.assertRaises(HTTPError) as unauthorized:
+            self.status()
+        with closing(unauthorized.exception):
+            self.assertEqual(unauthorized.exception.code, 401)
+        view = Request(self.url("/api/status"), headers={"Authorization": f"Bearer {VIEWER_TOKEN}"})
+        with urlopen(view, timeout=3) as response:
+            self.assertEqual(response.status, 200)
         for route, body in requests:
             with self.subTest(path=route, state="mounted"):
                 status, headers, response = self.post(body, path=route)

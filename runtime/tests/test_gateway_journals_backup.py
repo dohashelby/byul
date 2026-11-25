@@ -7,6 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from serving_runtime.observation.query import QueryService
+from serving_runtime.observation.store import JsonlStore
+
 
 source = Path(__file__).resolve().parents[1] / "deploy/install/gateway_journals.py"
 spec = importlib.util.spec_from_file_location("gateway_journals", source)
@@ -85,3 +88,37 @@ class GatewayJournalBackupTests(unittest.TestCase):
         with patch.object(tool, "copy_journal", side_effect=copy_and_change):
             self.assertEqual(self.invoke("backup", self.live, self.backup)[0], 1)
         self.assertFalse(self.backup.exists())
+
+    def test_node_loss_restores_backup_boundary_and_keeps_new_session_separate(self):
+        self.request.unlink()
+        original_store = JsonlStore(self.request)
+
+        def append_request(store, request_id, session_id, recorded_at):
+            store.append({
+                "schema_version": "runtime-mvp-record/1.0",
+                "request_id": request_id,
+                "phase": "final",
+                "recorded_at": recorded_at,
+                "observation_session_id": session_id,
+                "decision": {"result": "ALLOWED", "http_status": 200},
+                "delivery": {"attempted": True},
+            })
+
+        append_request(original_store, "before-backup", "original-node", "2026-11-25T00:00:00Z")
+        self.assertEqual(self.invoke("backup", self.live, self.backup)[0], 0)
+        append_request(original_store, "after-backup", "original-node", "2026-11-25T00:01:00Z")
+        self.assertEqual(self.invoke("restore", self.backup, self.stage)[0], 0)
+        replacement_store = JsonlStore(self.stage / self.request.name)
+        append_request(replacement_store, "after-recovery", "replacement-node", "2026-11-25T00:02:00Z")
+
+        restored = QueryService(
+            replacement_store, JsonlStore(self.stage / "engine_receipts.jsonl"), lambda: {}, "replacement-node"
+        )
+        original = QueryService(
+            original_store, JsonlStore(self.live / "engine_receipts.jsonl"), lambda: {}, "original-node"
+        )
+        self.assertEqual(
+            [(row["request_id"], row["current_session"]) for row in restored.requests()],
+            [("after-recovery", True), ("before-backup", False)],
+        )
+        self.assertEqual({row["request_id"] for row in original.requests()}, {"before-backup", "after-backup"})

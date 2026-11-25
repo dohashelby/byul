@@ -4,7 +4,7 @@ BYUL 전체 기능의 EKS 인수 후보는 관리자 접근이 가능한 Linux E
 
 ## 1. 노드와 관리 접근
 
-- Gateway 및 엔진 워커를 EKS 관리형 노드 그룹이나 자체 관리 EC2 노드에서 선택한다. Gateway의 정책·모델·기록 및 관측 자료 mount는 노드 경로를 사용한다. 노드 교체를 견디려면 각 노드의 설치와 데이터 복구 절차를 준비하고, 기존 로컬 기록과 복구 지점을 확인한다. [EKS 노드 그룹](https://docs.aws.amazon.com/eks/latest/userguide/ml-node-groups.html)
+- Gateway 및 엔진 워커를 EKS 관리형 노드 그룹이나 자체 관리 EC2 노드에서 선택한다. Gateway의 정책·모델·기록 및 관측 자료 mount는 노드 경로를 사용한다. 노드 교체를 견디려면 각 노드의 설치와 데이터 복구 절차를 준비하고, 기존 로컬 기록과 복구 지점을 확인한다. [E1 단일 Gateway의 노드 복구](README.md#e1-단일-gateway의-노드-복구)를 따른다. [EKS 노드 그룹](https://docs.aws.amazon.com/eks/latest/userguide/ml-node-groups.html)
 - EKS AL2023 NVIDIA AMI를 선택하면 GPU 드라이버와 컨테이너 툴킷을 재사용한다. 노드의 NVIDIA 장치 플러그인 상태를 확인하고, 없으면 Kubernetes 판본에 맞는 플러그인을 준비한다. 실제 Pod에서 GPU를 할당받고 추론하는 시험이 필요하다. E2는 장치 공유 설정과 별개로 한 노드의 NVIDIA 물리 GPU 2장 이상을 확인한다. [EKS 가속 AMI](https://docs.aws.amazon.com/eks/latest/userguide/ml-eks-optimized-ami.html)
 - 대상 노드에서 Python 3.12, systemd, sudo, CRI 도구, 관측용 계정과 호스트 마운트를 확인한다. 기존 호스트 설치기는 활성 BPF LSM을 요구하며, 자동 준비는 `update-grub`이 있는 구성에서만 진행한다. 커널·부팅 방식이 다른 노드는 운영자가 해당 AMI의 방식으로 전제를 갖춘 뒤 `--dry-run`을 통과시킨다. Tetragon의 커널 BTF와 실제 sensor 로드도 확인한다. [Tetragon Kubernetes 배포](https://tetragon.io/docs/installation/kubernetes/) · [EKS 노드 시작 템플릿](https://docs.aws.amazon.com/eks/latest/userguide/launch-templates.html)
 - EKS Auto Mode 노드는 BYUL이 사용하는 Cilium 정책 플러그인 및 현재 호스트 설치 경로를 제공하지 않는다. Fargate는 GPU, DaemonSet, 권한이 필요한 노드 수집기를 지원하지 않는다. Gateway·엔진과 노드 수집기는 위 EC2 워커에 배치한다. [EKS 대체 CNI 조건](https://docs.aws.amazon.com/eks/latest/userguide/alternate-cni-plugins.html) · [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) · [EKS Fargate](https://docs.aws.amazon.com/eks/latest/userguide/fargate.html)

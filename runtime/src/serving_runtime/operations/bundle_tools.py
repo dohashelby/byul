@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
+import ctypes
 from datetime import datetime, timezone
+import errno
 import fcntl
 import hashlib
 import json
 import os
-import ctypes
 from pathlib import Path
 import re
 import selectors
@@ -52,12 +53,18 @@ def _sha(raw: bytes) -> str:
 
 
 def _rename_new(source: Path, destination: Path) -> None:
-    """Linux renameat2: publish a complete directory without replacing an existing ID."""
+    """Publish a complete directory without replacing an existing ID."""
     libc = ctypes.CDLL(None, use_errno=True)
-    result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+    old, new = os.fsencode(source), os.fsencode(destination)
+    if sys.platform == "darwin":
+        rename_exclusive = 0x00000004
+        result = libc.renamex_np(old, new, rename_exclusive)
+    else:
+        at_fd_current_working_directory, rename_noreplace = -100, 1
+        result = libc.renameat2(at_fd_current_working_directory, old, at_fd_current_working_directory, new, rename_noreplace)
     if result != 0:
         error = ctypes.get_errno()
-        if error == 17:
+        if error == errno.EEXIST:
             raise FileExistsError(f"묶음 ID가 이미 있습니다: {destination}")
         raise OSError(error, os.strerror(error), str(destination))
 

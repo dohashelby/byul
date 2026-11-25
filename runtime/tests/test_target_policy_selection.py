@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from serving_runtime.cli import main
 from serving_runtime.operations.bundle_tools import _canonical, _sha, build_bundle
@@ -38,16 +37,6 @@ class TargetPolicySelectionTest(unittest.TestCase):
             },
             "targets": [self.target(engine) for engine in ("vllm", "sglang")],
         }
-        for module in ("bundle_tools", "target_policy_selection"):
-            publisher = patch(f"serving_runtime.operations.{module}._rename_new", self.publish)
-            publisher.start()
-            self.addCleanup(publisher.stop)
-
-    @staticmethod
-    def publish(stage, destination):
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(destination)
-        stage.rename(destination)
 
     def write(self, name, value):
         path = self.root / name

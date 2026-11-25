@@ -30,7 +30,7 @@ class CliSurfaceContractTests(unittest.TestCase):
                 actual = surface.dump(ROOT / "src")
                 dump_parser = surface._dump_parser
 
-                additions = {"": {"install-preflight", "serve"}, "bundle": {"deploy"}}
+                additions = {"": {"install-preflight", "serve"}, "bundle": {"deploy", "prepare-targets"}}
 
                 def dump_without_additions(parser, path, out):
                     if path in additions:
@@ -46,7 +46,12 @@ class CliSurfaceContractTests(unittest.TestCase):
                     legacy = surface.dump(ROOT / "src")
         finally:
             sys.path[:] = original_path
-        self.assertEqual(set(actual["parsers"]) - set(legacy["parsers"]), {"install-preflight", "serve", "bundle deploy"})
+        self.assertEqual(set(actual["parsers"]) - set(legacy["parsers"]), {"install-preflight", "serve", "bundle deploy", "bundle prepare-targets"})
+        prepare_flags = {
+            flag: row for row in actual["parsers"]["bundle prepare-targets"]["actions"] for flag in row["options"]
+        }
+        self.assertTrue(prepare_flags["--selection"]["required"])
+        self.assertTrue(prepare_flags["--output"]["required"])
         deploy_flags = {flag: row for row in actual["parsers"]["bundle deploy"]["actions"] for flag in row["options"]}
         self.assertTrue(deploy_flags["--deployment-guard"]["required"])
         self.assertTrue(deploy_flags["--token-env-file"]["required"])

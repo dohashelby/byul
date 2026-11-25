@@ -17,6 +17,9 @@ def add_parser(subparsers):
     bundle_build_parser.add_argument("--intent", required=True, metavar="FILE")
     bundle_build_parser.add_argument("--output-parent", required=True, metavar="DIR")
     bundle_build_parser.add_argument("--bundle-id", required=True)
+    prepare = bundle_commands.add_parser("prepare-targets", help="공통·대상별 Gateway 정책에서 대상별 초안 생성")
+    prepare.add_argument("--selection", required=True, metavar="FILE")
+    prepare.add_argument("--output", required=True, metavar="DIR")
     _add_apply_arguments(bundle_commands.add_parser("apply", help="서버 묶음 배치·재시작·상태 확인"), guarded=False)
     _add_apply_arguments(bundle_commands.add_parser("deploy", help="승인·근거를 확인해 고객 묶음 적용·원복"), guarded=True)
     return bundle_parser
@@ -75,6 +78,19 @@ def _run_build(args):
     print(f"정책 묶음 생성·검증 성공: {bundle.bundle_id}; 파일 {len(bundle.files)}개")
     print(f"policy_ref.sha256: {bundle.policy_ref['sha256']}; bundle.json SHA-256: {bundle.sha256}")
     print("승인 목록은 플랫폼 승인 기록의 자기 신고 사본이며 승인 검증이 아닙니다.")
+    return 0
+
+
+def _run_prepare_targets(args):
+    from pathlib import Path
+    from serving_runtime.operations.target_policy_selection import prepare_target_policies
+
+    try:
+        result = prepare_target_policies(Path(args.selection), Path(args.output))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"대상별 정책 초안 생성 실패: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 
@@ -139,6 +155,8 @@ def run(args, parser) -> int:
         return _run_verify(args)
     if args.bundle_command == "build":
         return _run_build(args)
+    if args.bundle_command == "prepare-targets":
+        return _run_prepare_targets(args)
     if args.bundle_command in {"apply", "deploy"}:
         return _run_apply(args)
     parser.print_help()

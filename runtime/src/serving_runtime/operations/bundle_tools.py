@@ -73,6 +73,32 @@ def _fields(value: object, required: set[str], optional: set[str], where: str) -
     return value
 
 
+def _gateway_policy_document(policy, gateway, schema, server, approval_ref):
+    doc = {
+        "schema_version": schema,
+        "policy_id": policy["policy_id"],
+        "policy_version": policy["policy_version"],
+        "target_id": policy["target_ref"],
+    }
+    for name in ("allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"):
+        doc[name] = gateway[name]
+    doc.update(
+        {
+            "valid_from": policy["validity"]["valid_from"],
+            "valid_until": policy["validity"]["valid_until"],
+            "approval_ref": approval_ref,
+        }
+    )
+    if "max_context_tokens" in gateway:
+        doc["max_context_tokens"] = gateway["max_context_tokens"]
+    if schema == "runtime-mvp/1.2":
+        for name in ("profile", "max_n", "extra_fields"):
+            if name in gateway:
+                doc[name] = gateway[name]
+        doc["cache_isolation"] = server["gateway_cache_isolation"]
+    return doc
+
+
 def build_bundle(
     policy_path: str, policy_sha256: str, server_values_path: str, intent_path: str, output_parent: str, bundle_id: str
 ):
@@ -172,28 +198,7 @@ def build_bundle(
     _check_no_replace(policy, "플랫폼 정책")
     _check_no_replace(server, "서버 값")
     _check_no_replace(intent, "intent")
-    doc = {
-        "schema_version": schema,
-        "policy_id": policy["policy_id"],
-        "policy_version": policy["policy_version"],
-        "target_id": policy["target_ref"],
-    }
-    for name in ("allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"):
-        doc[name] = gateway[name]
-    doc.update(
-        {
-            "valid_from": validity["valid_from"],
-            "valid_until": validity["valid_until"],
-            "approval_ref": approval["approval_ref"],
-        }
-    )
-    if "max_context_tokens" in gateway:
-        doc["max_context_tokens"] = gateway["max_context_tokens"]
-    if schema == "runtime-mvp/1.2":
-        for name in ("profile", "max_n", "extra_fields"):
-            if name in gateway:
-                doc[name] = gateway[name]
-        doc["cache_isolation"] = server["gateway_cache_isolation"]
+    doc = _gateway_policy_document(policy, gateway, schema, server, approval["approval_ref"])
     policy_raw = _bytes(doc)
     entry = {
         "policy_id": policy["policy_id"],

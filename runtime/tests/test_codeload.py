@@ -346,7 +346,7 @@ def test_collection_gap_is_unavailable_and_feed_keeps_status(tmp_path):
         "kind": "tetragon",
         "feed_path": str(feed_path),
         "started_at": (AT - timedelta(seconds=1)).isoformat(),
-        "updated_at": AT.isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
         "state": "reconnecting",
         "open_gap": {"gap_id": "g1", "opened_at": AT.isoformat()},
         "processes": [{"name": "tetragon", "running": False, "returncode": 1}],

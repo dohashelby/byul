@@ -70,6 +70,17 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 
 종료 코드 0은 위 조회 항목이 모두 충족된 상태, 1은 하나 이상 미충족, 2는 미충족 판정 없이 조회 실패·권한 부족 등으로 하나 이상 확인할 수 없는 상태다. GPU 수는 노드가 보고한 할당 가능 총량이다. 현재 여유 GPU, Pod의 노드 선택·taint 조건, 대상 노드별 센서 연결과 실제 정책·추론은 배포 및 인수 단계에서 확인한다.
 
+## 설치·변경 후 재확인
+
+| 확인 | 실행 절차 | 남길 근거 |
+| --- | --- | --- |
+| 지원 환경과 배치 | 위 설치 전 점검에서 E0·E1·E2와 실제 context를 지정한다. | 점검 시각, 노드·GPU 수, 엔진과 구성·이미지 판본, 미확인 항목 |
+| 정상 요청과 Gateway 기록 | [첫 설치 준비](첫_설치_준비.md)의 실제 요청과 조회 절차를 실행한다. 별도 추론·조회 자격으로 요청 ID와 최종 상태를 대조한다. | 응답 상태, 요청 ID, 정책 해시, Gateway 세션. E1은 최종 기록의 처리 Pod UID와 노드도 대조 |
+| 센서와 저장 | `/api/collectors`의 Hubble·Tetragon 상태와 `/api/status`의 기록 저장 상태를 운영 지표와 대조한다. | 최근 수집 성공 시각, 수집 중단과 기록 지연, 읽기·쓰기 오류 |
+| 변경 후 되돌리기 | 이 문서의 백업·복구와 [오프라인 설치](오프라인_설치.md)의 이미지 대조를 사용해 같은 요청과 조회를 반복한다. | 원본·복구판 판본, 복구 기준 시각, 복구 뒤 요청 ID와 이전 기록의 조회 결과 |
+
+사용한 환경과 실제로 실행한 항목을 결과마다 기록한다. 성능과 연속 부하는 별도 시험 창에서 [성능·72시간 실행 절차](../../docs/상세_안내.md)를 따른다.
+
 ## 되돌리기
 
 설치 전 `/etc/systemd/system/serving-runtime-{agent,tetragon-status,monitor-window}.service`, `/etc/sudoers.d/serving-runtime-agent`, `/etc/serving-runtime`, `/opt/byul/runtime`, 관련 폴더 소유자·권한 및 세 서비스의 활성/enable 상태를 root 전용 장소에 백업한다. 토큰이 포함된 백업은 출력하거나 Git에 넣지 않는다.

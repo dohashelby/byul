@@ -110,13 +110,16 @@ def load_node_defaults(path):
     return defaults
 
 
-def apply_node_defaults(parser, arguments):
+def apply_node_defaults(parser, arguments, *, production=False):
     probe = argparse.ArgumentParser(prog=parser.prog, add_help=False, allow_abbrev=False)
     probe.add_argument("--config")
     options, _unknown = probe.parse_known_args(arguments)
     if options.config is None:
         return None
     defaults = load_node_defaults(options.config)
+    inference_settings = {"inference_port", "inference_tls_cert", "inference_tls_key"}
+    if defaults.keys() & inference_settings and not production:
+        raise ValueError("node config: inference listener options require serve")
     explicit_parser = deepcopy(parser)
     explicit_parser.set_defaults(observation_feed=None, observation_heartbeat=None)
     # Parse with argparse itself so aliases, abbreviations and option values

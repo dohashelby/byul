@@ -71,7 +71,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         from ..config.node_config import apply_node_defaults
 
         try:
-            config_file = apply_node_defaults(parser._command_parsers[arguments[0]], arguments[1:])
+            config_file = apply_node_defaults(
+                parser._command_parsers[arguments[0]], arguments[1:], production=arguments[0] == "serve"
+            )
         except OSError as error:
             print(f"MVP 실행 실패: {error}", file=sys.stderr)
             return 1

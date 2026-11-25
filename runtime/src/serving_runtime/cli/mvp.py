@@ -33,6 +33,10 @@ def _add_arguments_1(mvp_parser, *, production):
     )
     mvp_parser.add_argument("--gateway-port", type=int, default=8080, metavar="N")
     mvp_parser.add_argument("--engine-port", type=int, default=8088, metavar="N")
+    if production:
+        mvp_parser.add_argument("--inference-port", type=int, metavar="PORT", help="별도 HTTPS 추론 포트")
+        mvp_parser.add_argument("--inference-tls-cert", metavar="PATH", help="추론 수신부 TLS 인증서·체인")
+        mvp_parser.add_argument("--inference-tls-key", metavar="PATH", help="추론 수신부 TLS 개인 키")
     mvp_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default="mock")
     mvp_parser.add_argument("--backend-config", metavar="PATH")
     mvp_parser.add_argument("--data-dir", metavar="PATH")
@@ -190,6 +194,9 @@ def _options_from_args(args):
     options = {
         "policy_path": args.policy or "examples/mvp/policy.json",
         "gateway_port": args.gateway_port,
+        "inference_port": getattr(args, "inference_port", None),
+        "inference_tls_cert": getattr(args, "inference_tls_cert", None),
+        "inference_tls_key": getattr(args, "inference_tls_key", None),
         "engine_port": args.engine_port,
         "backend": args.backend,
         "backend_config_path": args.backend_config,

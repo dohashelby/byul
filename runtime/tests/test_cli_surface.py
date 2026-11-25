@@ -84,7 +84,15 @@ class CliSurfaceContractTests(unittest.TestCase):
             (False, False, None, None),
         )
         counts = surface.summary(actual)["arguments_by_command"]
-        self.assertEqual(counts["serve"], counts["mvp"])
+        self.assertEqual(counts["serve"], counts["mvp"] + 3)
+        serve_options = {
+            option for action in actual["parsers"]["serve"]["actions"] for option in action["options"]
+        }
+        mvp_options = {
+            option for action in actual["parsers"]["mvp"]["actions"] for option in action["options"]
+        }
+        self.assertEqual(serve_options - mvp_options,
+                         {"--inference-port", "--inference-tls-cert", "--inference-tls-key"})
         self.assertEqual(counts["bundle deploy"], counts["bundle apply"])
         self.assertEqual(counts["install-preflight"], 8)
         liveness = next(

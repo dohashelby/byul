@@ -50,7 +50,9 @@ class NodeConfigTests(unittest.TestCase):
     def test_all_configurable_fields_equal_independent_cli_fixture(self):
         path = DATA / "node_all_fields.toml"
         values = tomllib.loads(path.read_text())
-        allowed = {field.name for field in fields(MVPConfig)} - {"host", "policy_bundle"}
+        allowed = {field.name for field in fields(MVPConfig)} - {
+            "host", "policy_bundle", "inference_port", "inference_tls_cert", "inference_tls_key"
+        }
         self.assertEqual(set(values), allowed)
         expected = dict(values)
         for name in ("observation_feeds", "observation_heartbeats"):
@@ -151,7 +153,8 @@ class NodeConfigTests(unittest.TestCase):
         bundle_dir = DATA.parents[2] / "contracts" / "examples" / "bundle"
         config_path = self.write(
             f'backend = "vllm"\nbackend_config_path = "backend.json"\npolicy_bundle_path = "{bundle_dir}"\n'
-            'require_client_auth = false\n'
+            'require_client_auth = false\ninference_port = 9443\n'
+            'inference_tls_cert = "inference.pem"\ninference_tls_key = "inference.key"\n'
         )
         at = datetime(2026, 10, 26, tzinfo=timezone.utc)
         with patch("serving_runtime.policy.policy_bundle.verify_policy_bundle",
@@ -160,6 +163,14 @@ class NodeConfigTests(unittest.TestCase):
         verify.assert_called_once_with(str(bundle_dir))
         self.assertEqual(config.policy_bundle["sha256"], verify_policy_bundle(bundle_dir, now=at).sha256)
         self.assertEqual(config.effective_auth_config_path, DEFAULT_PRODUCTION_AUTH_CONFIG)
+        self.assertEqual((config.inference_port, config.inference_tls_cert, config.inference_tls_key),
+                         (9443, "inference.pem", "inference.key"))
+
+    def test_dev_command_rejects_production_listener_in_toml(self):
+        code, run, out, err = self.invoke(["mvp", "--config", self.write("inference_port = 9443")])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("inference listener options require serve", err)
+        run.assert_not_called()
 
     def test_serve_rejects_missing_bundle_or_mock_backend(self):
         for args in (["serve", "--backend", "vllm"], ["serve", "--policy-bundle", "some-bundle"]):

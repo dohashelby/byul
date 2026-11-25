@@ -7,6 +7,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import ssl
 import threading
 import time
 from typing import Any, Callable, ClassVar
@@ -22,6 +23,7 @@ from serving_runtime.gateway.validator import Decision
 
 
 _REQUEST_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+_INFERENCE_PATHS = frozenset({"/v1/chat/completions", "/v1/completions"})
 _CLIENT_ERROR_TYPES = {401: "authentication_error", 403: "permission_error", 429: "rate_limit_error"}
 
 
@@ -141,6 +143,7 @@ class Handler(BaseHTTPRequestHandler):
     """Serve the dashboard, query APIs, and chat completion endpoint."""
 
     dependencies: ClassVar[HandlerDependencies]
+    inference_only: ClassVar[bool] = False
     server_version = "ServingRuntimeGateway/1.0"
     protocol_version = "HTTP/1.0"
 
@@ -299,6 +302,19 @@ class Handler(BaseHTTPRequestHandler):
             self._request_parsed = True
             self.rfile.clear_deadline()
             self.connection.settimeout(self.dependencies.request_header_timeout_s)
+            if self.inference_only and (
+                self.command != "POST" or self.requestline.split()[1] not in _INFERENCE_PATHS
+            ):
+                self.dependencies.record_rejected(
+                    self._transport_request_id, self.command, "/", 404, "INFERENCE_ROUTE_NOT_FOUND"
+                )
+                self._send_json(
+                    404,
+                    {"error": {"code": "INFERENCE_ROUTE_NOT_FOUND"}},
+                    request_id=self._transport_request_id,
+                    close_connection=True,
+                )
+                return
             method_name = "do_" + self.command
             if not hasattr(self, method_name):
                 self.send_error(
@@ -601,6 +617,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def create_handler(
     dependencies: HandlerDependencies,
+    *,
+    inference_only: bool = False,
 ) -> type[Handler]:
     """Bind one app's dependencies without sharing mutable handler state."""
 
@@ -608,6 +626,7 @@ def create_handler(
         pass
 
     ConfiguredHandler.dependencies = dependencies
+    ConfiguredHandler.inference_only = inference_only
     return ConfiguredHandler
 
 
@@ -617,6 +636,8 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
     # Leave room for a burst of connects to wait for accept() and reach the
     # Gateway's HTTP admission checks. Active connections still use the cap.
     request_queue_size = 128
+    _connection_owner: LimitedThreadingHTTPServer | None = None
+    _tls_context: ssl.SSLContext | None = None
 
     def __init__(
         self,
@@ -625,7 +646,13 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
         *,
         max_connections: int,
         on_connection_rejected: Callable[[str, Decision], None],
+        connection_owner: LimitedThreadingHTTPServer | None = None,
+        tls_context: ssl.SSLContext | None = None,
+        tls_handshake_timeout: float = 5.0,
     ) -> None:
+        self._connection_owner = connection_owner
+        self._tls_context = tls_context
+        self._tls_handshake_timeout = tls_handshake_timeout
         self._connection_slots = threading.BoundedSemaphore(max_connections)
         self._connection_lock = threading.Lock()
         self._active_connections = 0
@@ -634,8 +661,21 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
         self._on_connection_rejected = on_connection_rejected
         super().__init__(server_address, handler)
 
+    def get_request(self) -> Any:
+        connection, address = super().get_request()
+        if self._tls_context is None:
+            return connection, address
+        try:
+            return self._tls_context.wrap_socket(
+                connection, server_side=True, do_handshake_on_connect=False
+            ), address
+        except OSError:
+            connection.close()
+            raise
+
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._connection_slots.acquire(blocking=False):
+        budget = self._connection_owner or self
+        if not budget._connection_slots.acquire(blocking=False):
             request_id = uuid4().hex
             decision = Decision(
                 result="ERROR",
@@ -646,8 +686,13 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
                 model=None,
                 max_tokens=None,
             )
-            with self._connection_lock:
-                self._rejected_connections += 1
+            with budget._connection_lock:
+                budget._rejected_connections += 1
+            if self._tls_context is not None:
+                # Refuse before TLS handshake when the shared admission cap is full.
+                self.shutdown_request(request)
+                self._on_connection_rejected(request_id, decision)
+                return
             body = json.dumps(
                 {
                     "error": {
@@ -676,8 +721,8 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
                 self.shutdown_request(request)
             self._on_connection_rejected(request_id, decision)
             return
-        with self._connection_lock:
-            self._active_connections += 1
+        with budget._connection_lock:
+            budget._active_connections += 1
         try:
             super().process_request(request, client_address)
         except BaseException:
@@ -687,17 +732,27 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
     def _release_connection_slot(self) -> None:
         # A status reader must not observe free capacity before the actual
         # permit is available to the accept loop.
-        with self._connection_lock:
-            self._connection_slots.release()
-            self._active_connections -= 1
+        budget = self._connection_owner or self
+        with budget._connection_lock:
+            budget._connection_slots.release()
+            budget._active_connections -= 1
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
+            if self._tls_context is not None:
+                try:
+                    request.settimeout(self._tls_handshake_timeout)
+                    request.do_handshake()
+                except OSError:
+                    self.shutdown_request(request)
+                    return
             super().process_request_thread(request, client_address)
         finally:
             self._release_connection_slot()
 
     def connection_status(self) -> dict[str, int]:
+        if self._connection_owner is not None:
+            return self._connection_owner.connection_status()
         with self._connection_lock:
             return {
                 "active": self._active_connections,

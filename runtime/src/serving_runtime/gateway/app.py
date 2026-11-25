@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import os
+import ssl
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
@@ -280,6 +281,8 @@ class GatewayApp:
 
         self._server: LimitedThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._inference_server: LimitedThreadingHTTPServer | None = None
+        self._inference_thread: threading.Thread | None = None
         self._retention = RecordRetention(
             config.data_dir,
             max_age_days=config.retention_max_age_days,
@@ -944,74 +947,105 @@ class GatewayApp:
             },
         }
 
+    @property
+    def inference_address(self) -> tuple[str, int] | None:
+        if self._inference_server is None:
+            return None
+        host, port = self._inference_server.server_address[:2]
+        return str(host), int(port)
+
     def start(self) -> "GatewayApp":
         if self._server is not None:
             raise RuntimeError("gateway is already started")
-        handler = create_handler(
-            HandlerDependencies(
-                chat=self._request_flow.chat,
-                completions=self._request_flow.completions,
-                status=self.status,
-                policy_status=self.policy_status,
-                baseline_status=self.baseline_status,
-                collectors_status=self.collectors_status,
-                revalidation_status=self.revalidation_status,
-                queries=self._queries,
-                observations=self._observations,
-                receipt_lookup=self._engine_client.receipt_lookup,
-                observation_session_id=self.observation_session_id,
-                lab_report=self._lab_report.read,
-                tetragon_status=self.tetragon_status,
-                gpu_status=self.gpu_status,
-                record_transport_error=self._request_flow.record_without_relay,
-                request_header_timeout_s=self.config.request_header_timeout_s,
-                request_body_timeout_s=self.config.request_body_timeout_s,
-                target_status=self.target_status,
-                phase_timeline=lambda: read_phase_timeline(
-                    self.config.observation_timeline_path,
-                    demo=os.environ.get("RUNTIME_DEMO") == "1",
-                    observed_times=(
-                        item.get("observed_at")
-                        for item in self._observations.query({"source": "tetragon", "data_origin": "synthetic"})[
-                            "observations"
-                        ]
-                    )
-                    if os.environ.get("RUNTIME_DEMO") == "1"
-                    else (),
-                ),
-                authorize_read=lambda header: self.auth_state.authorize_read(header),
-                record_rejected=self._route_rejections.record,
-                route_rejections=self._route_rejections.query,
+        tls_context = None
+        if self.config.inference_port is not None:
+            tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls_context.load_cert_chain(
+                self.config.inference_tls_cert,
+                self.config.inference_tls_key,
+                password=lambda: "",
             )
+        dependencies = HandlerDependencies(
+            chat=self._request_flow.chat,
+            completions=self._request_flow.completions,
+            status=self.status,
+            policy_status=self.policy_status,
+            baseline_status=self.baseline_status,
+            collectors_status=self.collectors_status,
+            revalidation_status=self.revalidation_status,
+            queries=self._queries,
+            observations=self._observations,
+            receipt_lookup=self._engine_client.receipt_lookup,
+            observation_session_id=self.observation_session_id,
+            lab_report=self._lab_report.read,
+            tetragon_status=self.tetragon_status,
+            gpu_status=self.gpu_status,
+            record_transport_error=self._request_flow.record_without_relay,
+            request_header_timeout_s=self.config.request_header_timeout_s,
+            request_body_timeout_s=self.config.request_body_timeout_s,
+            target_status=self.target_status,
+            phase_timeline=lambda: read_phase_timeline(
+                self.config.observation_timeline_path,
+                demo=os.environ.get("RUNTIME_DEMO") == "1",
+                observed_times=(
+                    item.get("observed_at")
+                    for item in self._observations.query({"source": "tetragon", "data_origin": "synthetic"})[
+                        "observations"
+                    ]
+                )
+                if os.environ.get("RUNTIME_DEMO") == "1"
+                else (),
+            ),
+            authorize_read=lambda header: self.auth_state.authorize_read(header),
+            record_rejected=self._route_rejections.record,
+            route_rejections=self._route_rejections.query,
         )
         self._server = LimitedThreadingHTTPServer(
             (self.config.host, self.config.gateway_port),
-            handler,
+            create_handler(dependencies),
             max_connections=self.config.max_connections,
             on_connection_rejected=self._request_flow.record_without_relay,
         )
-        self._collectors.start()
-        self._thread = threading.Thread(
-            target=self._server.serve_forever,
-            name="mvp-gateway",
-            daemon=True,
-        )
-        self._thread.start()
+        try:
+            if tls_context is not None:
+                self._inference_server = LimitedThreadingHTTPServer(
+                    ("0.0.0.0", self.config.inference_port),
+                    create_handler(dependencies, inference_only=True),
+                    max_connections=self.config.max_connections,
+                    on_connection_rejected=self._request_flow.record_without_relay,
+                    connection_owner=self._server,
+                    tls_context=tls_context,
+                    tls_handshake_timeout=self.config.request_header_timeout_s,
+                )
+            self._collectors.start()
+            self._thread = self._start_listener(self._server, "mvp-gateway")
+            if self._inference_server is not None:
+                self._inference_thread = self._start_listener(self._inference_server, "gateway-inference")
+        except BaseException:
+            self.stop()
+            raise
         return self
 
+    @staticmethod
+    def _start_listener(server, name) -> threading.Thread:
+        thread = threading.Thread(target=server.serve_forever, name=name, daemon=True)
+        thread.start()
+        return thread
+
     def stop(self) -> None:
-        server = self._server
-        thread = self._thread
-        if server is None:
-            self._collectors.stop()
-            return
         self._collectors.stop()
-        server.shutdown()
-        server.server_close()
-        if thread is not None:
-            thread.join(timeout=5)
-        self._server = None
-        self._thread = None
+        for server, thread in (
+            (self._inference_server, self._inference_thread),
+            (self._server, self._thread),
+        ):
+            if server is not None:
+                if thread is not None:
+                    server.shutdown()
+                    thread.join(timeout=5)
+                server.server_close()
+        self._inference_server = self._inference_thread = None
+        self._server = self._thread = None
 
     def __enter__(self) -> "GatewayApp":
         return self.start()
@@ -1042,6 +1076,8 @@ def run(config: MVPConfig) -> None:
             gateway = GatewayApp(config, policy_state).start()
         gateway_url = f"http://{gateway.address[0]}:{gateway.address[1]}"
         print(f"Gateway: {gateway_url}", flush=True)
+        if gateway.inference_address is not None:
+            print(f"Inference HTTPS listener: port {gateway.inference_address[1]}", flush=True)
         if engine is not None:
             engine_url = f"http://{engine.address[0]}:{engine.address[1]}"
             print(f"Mock engine: {engine_url}", flush=True)

@@ -95,6 +95,9 @@ class MVPConfig:
     cilium_timeout_s: float = 10.0
     require_client_auth: bool = False
     stream_liveness_interval_s: float | None = None
+    inference_port: int | None = None
+    inference_tls_cert: str | None = None
+    inference_tls_key: str | None = None
 
     def __post_init__(self) -> None:
         if self.backend not in {"mock", "vllm", "sglang"}:
@@ -103,6 +106,17 @@ class MVPConfig:
             raise ValueError(f"backend_config_path is required for the {self.backend} backend")
         if self.backend == "mock" and self.backend_config_path is not None:
             raise ValueError("backend_config_path is only valid for an external backend")
+        if self.inference_port is not None:
+            if type(self.inference_port) is not int or not 0 <= self.inference_port <= 65535:
+                raise ValueError("inference_port must be a TCP port")
+            if self.inference_port and self.inference_port == self.gateway_port:
+                raise ValueError("inference_port must differ from gateway_port")
+            if not self.require_client_auth or self.backend == "mock":
+                raise ValueError("the inference listener requires client auth and an external backend")
+            if not self.inference_tls_cert or not self.inference_tls_key:
+                raise ValueError("the inference listener requires a TLS certificate and key")
+        elif self.inference_tls_cert is not None or self.inference_tls_key is not None:
+            raise ValueError("inference TLS files require inference_port")
         if not positive_finite(self.relay_timeout_s):
             raise ValueError("relay_timeout_s must be positive")
         if not positive_finite(self.stream_idle_timeout_s):
@@ -143,6 +157,8 @@ class MVPConfig:
             "tetragon_identities_path",
             "observation_intent_path",
             "auth_config_path",
+            "inference_tls_cert",
+            "inference_tls_key",
             "target_path",
             "target_pod_snapshot",
             "observation_exceptions_path",

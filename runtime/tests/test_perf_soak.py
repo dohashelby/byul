@@ -2,12 +2,30 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from labtools.perf_compare import Mode, PerfPlan
-from labtools.perf_soak import SOAK_SECONDS, record_soak
+from labtools.perf_soak import SOAK_SECONDS, record_soak, sample_evidence
 
 
 class SoakTests(TestCase):
+    def test_evidence_preserves_feed_writer_and_store_state_without_raw_paths(self):
+        status = {"observation_session_id": "session", "record_store": {"state": "ok", "data_dir": "/private"}}
+        collectors = {"collectors": [{
+            "source": "observation_feed_hubble", "state": "partial", "last_value": {
+                "last_line": 42, "lost_events_total": 1, "storage_errors_total": 0, "path": "/private",
+                "writer": {"configured": True, "state": "running", "open_gap": {"gap_id": "gap"}},
+            },
+        }]}
+        with patch("labtools.perf_soak._read_gateway_document", side_effect=[status, collectors]) as fetch:
+            report = sample_evidence("http://localhost:8080", "token")
+        self.assertEqual([call.args[1] for call in fetch.call_args_list], ["/api/status", "/api/collectors"])
+        self.assertEqual(report["record_store"]["state"], "ok")
+        self.assertEqual(report["feeds"]["observation_feed_hubble"]["lost_events_total"], 1)
+        self.assertTrue(report["feeds"]["observation_feed_hubble"]["writer_gap_open"])
+        self.assertIsNone(report["feeds"]["observation_feed_tetragon"])
+        self.assertNotIn("/private", json.dumps(report))
+
     def test_rotates_workload_and_marks_full_monotonic_duration(self):
         plan = PerfPlan(
             "plan", {"B2": Mode("http://localhost:8080", "B2")}, "model",

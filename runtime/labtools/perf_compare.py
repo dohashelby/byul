@@ -245,6 +245,10 @@ def load_plan(path: str | Path) -> PerfPlan:
 
 
 def _read_inference_token(path: Path) -> str:
+    return _read_token(path, "RUNTIME_INFERENCE_TOKEN")
+
+
+def _read_token(path: Path, key_name: str) -> str:
     try:
         information = path.stat()
         raw = path.read_text(encoding="utf-8")
@@ -266,9 +270,9 @@ def _read_inference_token(path: Path) -> str:
             raise PlanError("token env file has a duplicate key or invalid token")
         values[key] = value
     try:
-        return values["RUNTIME_INFERENCE_TOKEN"]
+        return values[key_name]
     except KeyError as error:
-        raise PlanError("token env file must contain RUNTIME_INFERENCE_TOKEN") from error
+        raise PlanError(f"token env file must contain {key_name}") from error
 
 
 def _endpoint(base_url: str) -> tuple[str, str, int, str]:

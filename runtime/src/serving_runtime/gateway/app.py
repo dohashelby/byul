@@ -12,6 +12,7 @@ import threading
 import time
 from typing import Any, Mapping
 from uuid import uuid4
+from http.client import HTTPException
 
 from serving_runtime.enforcement.events import ObservationQuery
 from serving_runtime.enforcement.intent import load_intent
@@ -32,6 +33,7 @@ from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.gateway.engine_client import EngineClient
 from serving_runtime.gateway.http_handler import HandlerDependencies, LimitedThreadingHTTPServer, create_handler
+from serving_runtime.gateway.pod_dispatch import PodDispatch, direct_backend
 from serving_runtime.observation.tetragon_state import read_tetragon_state
 from serving_runtime.observation.gpu_state import read_gpu_state
 from serving_runtime.observation.engine_receipts import EngineReceipts
@@ -47,6 +49,7 @@ from serving_runtime.policy.approval import (
     unavailable_policy_result,
 )
 from serving_runtime.gateway.auth import load_auth
+from serving_runtime.target.pod_routes import PodRoute, select_pod_route
 from serving_runtime.target.target import (
     KubernetesTargetCollector,
     TargetPodSnapshotCollector,
@@ -261,6 +264,7 @@ class GatewayApp:
             self._target_hold,
             approval_result=self._approval_result,
             cache_salt_key=self._cache_salt_key,
+            pod_dispatch=self._select_pod_dispatch if config.target_pod_route_port is not None else None,
         )
 
         self._server: LimitedThreadingHTTPServer | None = None
@@ -395,6 +399,13 @@ class GatewayApp:
 
     def _init_kube_context(self, config):
         registration = self._target.registration
+        if config.target_pod_route_port is not None and (
+            not self.backend.external
+            or registration.state != "ok"
+            or registration.kubernetes is None
+            or registration.image_digest is None
+        ):
+            raise ValueError("direct Pod routing requires an external engine and a Kubernetes target with image digest")
         if config.target_pod_snapshot is not None and (registration.state != "ok" or registration.kubernetes is None):
             raise ValueError("--target-pod-snapshot requires an available target registration with a kubernetes block")
         registered_context = registration.kubernetes.context if registration.kubernetes is not None else None
@@ -434,36 +445,93 @@ class GatewayApp:
                     config.collector_stale_after_s,
                 )
             )
-        if config.target_pod_status and registration.kubernetes is not None:
-            collectors.append(
-                Collector(
-                    "target_pods",
-                    KubernetesTargetCollector(
-                        registration.kubernetes,
-                        timeout_s=config.cilium_timeout_s,
-                        engine_kind=registration.engine_kind,
-                    ).collect,
-                    config.collector_interval_s,
-                    config.collector_stale_after_s,
-                    on_collected=self._observe_target_pods,
-                )
+        self._init_target_pod_collector(config, registration, collectors)
+
+    def _init_target_pod_collector(self, config, registration, collectors):
+        selector = registration.kubernetes
+        if selector is None:
+            return
+        routing = config.target_pod_route_port is not None
+        route_digest = registration.image_digest if routing else None
+        if config.target_pod_status:
+            source = KubernetesTargetCollector(
+                selector,
+                timeout_s=config.cilium_timeout_s,
+                engine_kind=registration.engine_kind,
+                route_image_digest=route_digest,
             )
-        if config.target_pod_snapshot is not None and registration.kubernetes is not None:
-            collectors.append(
-                Collector(
-                    "target_pods",
-                    TargetPodSnapshotCollector(
-                        config.target_pod_snapshot,
-                        registration.kubernetes,
-                        stale_after_s=config.collector_stale_after_s,
-                        not_before=datetime.now(timezone.utc),
-                        engine_kind=registration.engine_kind,
-                    ).collect,
-                    config.collector_interval_s,
-                    config.collector_stale_after_s,
-                    on_collected=self._observe_target_pods,
-                )
+        elif config.target_pod_snapshot is not None:
+            source = TargetPodSnapshotCollector(
+                config.target_pod_snapshot,
+                selector,
+                stale_after_s=config.collector_stale_after_s,
+                not_before=datetime.now(timezone.utc),
+                engine_kind=registration.engine_kind,
+                route_image_digest=route_digest,
             )
+        else:
+            return
+        collectors.append(
+            Collector(
+                "target_pods",
+                (lambda: self._verify_pod_routes(source.collect())) if routing else source.collect,
+                config.collector_interval_s,
+                config.collector_stale_after_s,
+                dedicated_thread=routing,
+                on_collected=self._observe_target_pods,
+            )
+        )
+
+    def _verify_pod_routes(self, result):
+        summary, origin = result
+        summary.setdefault("collected_at", _utc_now())
+        registration = self._target.registration
+        port = self.config.target_pod_route_port
+        approved_models = set(self.backend.model_map.values()) | {registration.model_id}
+        verified = []
+        for row in summary["route_candidates"]:
+            route = PodRoute(**row)
+            try:
+                client = EngineClient(direct_backend(self.backend, route, port), self.status_timeout_s)
+                info, _ = client.collect_info()
+            except (OSError, ValueError, HTTPException):
+                continue
+            if (
+                info["engine.kind"] == registration.engine_kind
+                and (registration.engine_version is None or info.get("engine.version") == registration.engine_version)
+                and approved_models.issubset(info["model.ids"])
+            ):
+                verified.append(row)
+        summary["route_candidates"] = verified
+        return summary, origin
+
+    def _verified_pod_rows(self, snapshot):
+        if not snapshot or snapshot["state"] != "ok" or snapshot["data_origin"] != "kubernetes_api":
+            return []
+        value = snapshot["last_value"]
+        if not isinstance(value, dict) or not isinstance(value.get("route_candidates"), list):
+            return []
+        try:
+            collected_at = datetime.fromisoformat(value["collected_at"].replace("Z", "+00:00"))
+            age_s = (datetime.now(timezone.utc) - collected_at).total_seconds()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return []
+        return value["route_candidates"] if 0 <= age_s <= self.config.collector_stale_after_s else []
+
+    def _select_pod_dispatch(self, request_id):
+        rows = self._verified_pod_rows(self._collectors.get("target_pods"))
+        route = select_pod_route(tuple(PodRoute(**row) for row in rows), request_id)
+        if route is None:
+            return None
+        backend = direct_backend(self.backend, route, self.config.target_pod_route_port)
+        return PodDispatch(backend, route, self._routed_pod_is_current, self._record_routed_pod)
+
+    def _routed_pod_is_current(self, route):
+        rows = self._verified_pod_rows(self._collectors.get("target_pods"))
+        return route in (PodRoute(**row) for row in rows)
+
+    def _record_routed_pod(self, route):
+        self._records.set_backend_pod(route.evidence())
 
     def _approval_result(self) -> ApprovalResult | None:
         if self._approval_verifier is None:
@@ -561,6 +629,18 @@ class GatewayApp:
         pod_confirmed_at = pods.get("last_success_at") if pods else None
         if isinstance(pod_value, dict) and pod_value.get("origin_note") == "host_snapshot":
             pod_confirmed_at = pod_value.get("collected_at")
+        if self.config.target_pod_route_port is not None:
+            routes = self._verified_pod_rows(pods)
+            return {
+                "backend_kind": self.backend.kind,
+                "engine_info": by_source.get("engine_info"),
+                "kubernetes": {
+                    **(pod_value if isinstance(pod_value, dict) else {}),
+                    "state": "ok" if routes else "unavailable",
+                    "route_candidates": routes,
+                    "last_success_at": pod_confirmed_at,
+                },
+            }
         return {
             "backend_kind": self.backend.kind,
             "engine_info": by_source.get("engine_info"),

@@ -1,0 +1,257 @@
+"""E1 routing admission and local HTTP dispatch evidence."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import subprocess
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from unittest.mock import patch
+from uuid import UUID
+
+import pytest
+
+from serving_runtime.config.config import MVPConfig
+from serving_runtime.devtools.fake_backend import FakeBackend
+from serving_runtime.gateway.app import GatewayApp
+from serving_runtime.gateway.backend import load_backend_config
+from serving_runtime.observation.store import JsonlStore
+from serving_runtime.policy.policy import load_policy
+from serving_runtime.target.pod_routes import ready_pod_routes, select_pod_route
+from serving_runtime.target.target import (
+    POD_SNAPSHOT_SCHEMA,
+    KubernetesSelector,
+    KubernetesTargetCollector,
+    TargetPodSnapshotCollector,
+    TargetSnapshotInvalidError,
+)
+from tools.k8s_observation_feed import _reduce_pod
+
+POLICY = Path(__file__).resolve().parents[1] / "examples/mvp/policy-v1.1-context.json"
+NAMESPACE = "engine-test"
+SELECTOR = {"app": "serving-engine"}
+DIGEST = "sha256:" + "a" * 64
+
+
+def pod(number, address, **status_overrides):
+    return {
+        "metadata": {
+            "name": f"engine-{number}",
+            "namespace": NAMESPACE,
+            "labels": SELECTOR.copy(),
+            "uid": str(UUID(int=number)),
+        },
+        "spec": {"nodeName": f"node-{number}"},
+        "status": {
+            "phase": "Running",
+            "podIP": address,
+            "conditions": [{"type": "Ready", "status": "True"}],
+            "containerStatuses": [
+                {
+                    "name": "engine",
+                    "ready": True,
+                    "state": {"running": {}},
+                    "imageID": f"registry/engine@{DIGEST}",
+                    "containerID": f"containerd://engine-{number}",
+                }
+            ],
+            **status_overrides,
+        },
+    }
+
+
+def approved_routes(*items):
+    return ready_pod_routes(
+        list(items), namespace=NAMESPACE, selector=SELECTOR, container_name="engine", image_digest=DIGEST
+    )
+
+
+def test_only_approved_ready_replicas_are_routed():
+    first = pod(1, "10.11.0.2")
+    second = pod(2, "10.11.0.3")
+    wrong_image = pod(3, "10.11.0.4")
+    wrong_image["status"]["containerStatuses"][0]["imageID"] = "sha256:" + "b" * 64
+    host_network = pod(4, "10.11.0.5")
+    host_network["spec"]["hostNetwork"] = True
+    terminating = pod(5, "10.11.0.6")
+    terminating["metadata"]["deletionTimestamp"] = "2026-11-25T00:00:00Z"
+    other_namespace = pod(6, "10.11.0.7")
+    other_namespace["metadata"]["namespace"] = "other"
+    unavailable = pod(7, "10.11.0.8", conditions=[{"type": "Ready", "status": "False"}])
+    local = pod(8, "127.0.0.1")
+    duplicate_first = deepcopy(first)
+    duplicate_first["metadata"]["name"] = "duplicate"
+    assert [route.pod_name for route in approved_routes(first, duplicate_first, second)] == ["engine-2"]
+
+    routes = approved_routes(first, second, wrong_image, host_network, terminating, other_namespace, unavailable, local)
+    assert [(route.pod_name, route.node) for route in routes] == [("engine-1", "node-1"), ("engine-2", "node-2")]
+    assert {select_pod_route(routes, str(i)).pod_uid for i in range(32)} == {route.pod_uid for route in routes}
+    assert select_pod_route(routes, "same") == select_pod_route(routes, "same")
+    assert select_pod_route((), "missing") is None
+
+
+def test_host_snapshot_keeps_routing_identity_and_rejects_writeable_input(tmp_path):
+    selector = KubernetesSelector("unit-cluster", NAMESPACE, tuple(SELECTOR.items()), "engine")
+    now = datetime.now(timezone.utc)
+    snapshot_path = tmp_path / "target-pods.json"
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "schema": POD_SNAPSHOT_SCHEMA,
+                "context": selector.context,
+                "namespace": selector.namespace,
+                "selector": SELECTOR,
+                "collected_at": now.isoformat(),
+                "state": "ok",
+                "error": None,
+                "items": [_reduce_pod(pod(1, "10.11.0.2"), "engine")],
+            }
+        )
+    )
+    snapshot_path.chmod(0o640)
+    collector = TargetPodSnapshotCollector(
+        snapshot_path, selector, stale_after_s=5, route_image_digest=DIGEST, now=lambda: now
+    )
+    view, origin = collector.collect()
+    assert origin == "kubernetes_api"
+    assert [(route["address"], route["node"]) for route in view["route_candidates"]] == [("10.11.0.2", "node-1")]
+
+    snapshot_path.chmod(0o660)
+    with pytest.raises(TargetSnapshotInvalidError, match="group or world writable"):
+        collector.collect()
+
+
+def wait_until(predicate, message):
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        if value := predicate():
+            return value
+        time.sleep(0.01)
+    pytest.fail(message)
+
+
+def post(gateway, stream):
+    body = json.dumps(
+        {
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "hello"}],
+            "stream": stream,
+        }
+    ).encode()
+    request = Request(
+        f"http://{gateway.address[0]}:{gateway.address[1]}/v1/chat/completions",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=3) as response:
+            return response.status, response.headers["X-Request-ID"], response.read()
+    except HTTPError as error:
+        with closing(error):
+            return error.code, error.headers["X-Request-ID"], error.read()
+
+
+def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, request):
+    try:
+        service = FakeBackend(port=0).start()
+        request.addfinalizer(service.stop)
+        direct = FakeBackend(port=0).start()
+        request.addfinalizer(direct.stop)
+    except PermissionError as error:
+        pytest.skip(f"local sockets are unavailable: {error}")
+
+    backend_path = tmp_path / "backend.json"
+    target_path = tmp_path / "target.json"
+    backend_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "runtime-backend/1.0",
+                "kind": "vllm",
+                "base_url": service.base_url,
+                "model_map": {"test-model": direct.model_id},
+            }
+        )
+    )
+    target_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "runtime-target/1.0",
+                "target_id": "mock-engine-001",
+                "engine": {"kind": "vllm", "version": direct.version, "image_digest": DIGEST},
+                "model": {"id": direct.model_id},
+                "kubernetes": {
+                    "context": "unit-cluster",
+                    "namespace": NAMESPACE,
+                    "selector": SELECTOR,
+                    "container": "engine",
+                },
+            }
+        )
+    )
+
+    admitted = pod(1, "127.0.0.1")
+    candidates = [admitted, pod(2, "10.11.0.7", conditions=[{"type": "Ready", "status": "False"}])]
+    real_collect = KubernetesTargetCollector.collect
+
+    def collect(collector):
+        collector.runner = lambda *args, **kwargs: subprocess.CompletedProcess(
+            [], 0, json.dumps({"items": candidates}), ""
+        )
+        return real_collect(collector)
+
+    config = MVPConfig(
+        gateway_port=0,
+        backend="vllm",
+        backend_config_path=str(backend_path),
+        policy_path=str(POLICY),
+        data_dir=str(tmp_path / "data"),
+        target_path=str(target_path),
+        target_pod_status=True,
+        target_pod_route_port=direct.address[1],
+        collector_interval_s=0.05,
+        collector_stale_after_s=2,
+    )
+    # The Pod IP allowlist remains unchanged in production. Only this
+    # loopback fixture can exercise the real TCP peer verification locally.
+    with (
+        patch("serving_runtime.target.pod_routes._pod_address", side_effect=lambda raw: raw),
+        patch.object(KubernetesTargetCollector, "collect", collect),
+        GatewayApp(config, load_policy(POLICY), backend_config=load_backend_config(backend_path)) as gateway,
+    ):
+        wait_until(lambda: gateway.target_status()["gateway_hold"] is None, "direct Pod never became ready")
+        store = JsonlStore(tmp_path / "data" / "gateway_records.jsonl")
+        for stream in (False, True):
+            status, request_id, body = post(gateway, stream)
+            assert status == 200, body
+            record = wait_until(
+                lambda: next(
+                    (row for row in store.read_all()[0] if row["request_id"] == request_id and row["phase"] == "final"),
+                    None,
+                ),
+                "final Gateway record was not written",
+            )
+            assert record["delivery"]["backend_pod"] == {
+                "namespace": NAMESPACE,
+                "pod_name": "engine-1",
+                "pod_uid": str(UUID(int=1)),
+                "node": "node-1",
+                "source": "direct_pod",
+            }
+        assert service.request_count == service.tokenize_calls == 0
+        assert direct.request_count == direct.tokenize_calls == 2
+
+        admitted["status"]["conditions"][0]["status"] = "False"
+        wait_until(
+            lambda: gateway.target_status()["gateway_hold"] is not None,
+            "request routing did not react to withdrawal of Ready",
+        )
+        status, _, body = post(gateway, False)
+        assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
+        assert service.request_count == 0
+        assert direct.request_count == 2

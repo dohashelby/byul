@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import threading
 import time
@@ -14,6 +14,7 @@ from serving_runtime.gateway.cache_isolation import CacheSaltKey, isolation_stat
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.gateway.engine_client import EngineClient
 from serving_runtime.gateway.engine_client import RequestDeadlineExceeded, TokenizeHTTPError
+from serving_runtime.gateway.pod_dispatch import PodDispatch
 from serving_runtime.policy.policy import PolicyState
 from serving_runtime.policy.policy_state import RevocationState, evaluate_policy
 from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
@@ -105,6 +106,7 @@ class _PreparedRequest:
     document: dict[str, object]
     stream: bool
     cache_salt: str | None
+    pod_dispatch: PodDispatch | None = None
 
 
 class RequestFlow:
@@ -123,7 +125,9 @@ class RequestFlow:
         target_hold: Callable[[str | None], tuple[str, str] | None] | None = None,
         approval_result: Callable[[], ApprovalResult | None] | None = None,
         cache_salt_key: CacheSaltKey | None = None,
+        pod_dispatch: Callable[[str], PodDispatch | None] | None = None,
     ) -> None:
+        self._pod_dispatch = pod_dispatch
         self._auth_state = auth_state or not_configured
         self._target_hold = target_hold or (lambda _policy_target: None)
         self._backend = backend
@@ -192,11 +196,14 @@ class RequestFlow:
         policy_snapshot: PolicyState,
         request_kind: str,
         deadline_at: float | None = None,
+        pod_dispatch: PodDispatch | None = None,
     ) -> Decision | None:
         policy = policy_snapshot.policy
         if policy is None or policy.max_context_tokens is None:
             return None
         context_limit = policy.max_context_tokens
+        if pod_dispatch is not None and not pod_dispatch.is_current(pod_dispatch.pod):
+            return engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
         try:
             backend_model_id = self._backend.mapped_model(decision.model)
             if backend_model_id is None:
@@ -215,7 +222,12 @@ class RequestFlow:
                 for name, _mode in decision.extra_fields
                 if name in document and name not in excluded
             }
-            input_tokens = self._engine_client.count_input_tokens(
+            engine_client = (
+                EngineClient(pod_dispatch.backend, self._engine_client.timeout_s)
+                if pod_dispatch is not None
+                else self._engine_client
+            )
+            input_tokens = engine_client.count_input_tokens(
                 request_id,
                 input_value,
                 backend_model_id,
@@ -359,6 +371,23 @@ class RequestFlow:
 
         acquired_at = time.monotonic()
         try:
+            if self._pod_dispatch is not None:
+                dispatch = self._pod_dispatch(request_id)
+                if dispatch is None:
+                    self.finish_without_relay(
+                        response,
+                        request_id,
+                        engine_error(
+                            503,
+                            "TARGET_UNAVAILABLE",
+                            "no ready routing Pod can be confirmed",
+                            decision,
+                            source="gateway",
+                        ),
+                        stream=stream,
+                    )
+                    return
+                prepared = replace(prepared, pod_dispatch=dispatch)
             if self._start_request(call, prepared, acquired_at) is None:
                 return
             if stream:
@@ -731,6 +760,7 @@ class RequestFlow:
             policy_snapshot,
             request_kind,
             acquired_at + self._relay.request_deadline_s,
+            prepared.pod_dispatch,
         )
         if context_decision is not None:
             self.finish_without_relay(
@@ -867,6 +897,7 @@ class RequestFlow:
             record_response_started,
             route=route,
             cache_salt=cache_salt,
+            **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
         backend_receipt, backend_cancel = self._stream_receipts_and_cancel(request_id, final_outcome, response_started)
         self._finish_stream_record(
@@ -944,6 +975,7 @@ class RequestFlow:
             route=route,
             cache_salt=cache_salt,
             started_at=acquired_at,
+            **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
         backend_receipt = (
             self._engine_client.receipt_not_queried()

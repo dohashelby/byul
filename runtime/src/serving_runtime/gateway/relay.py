@@ -13,6 +13,7 @@ import time
 from typing import Any, Callable, Protocol
 from urllib.error import URLError
 
+from serving_runtime.gateway.pod_dispatch import PodDispatch
 from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
@@ -464,6 +465,7 @@ class Relay:
         route: str = CHAT_ROUTE,
         cache_salt: str | None = None,
         started_at: float | None = None,
+        pod_dispatch: PodDispatch | None = None,
     ) -> tuple[Decision, bytes | None]:
         started_at = time.monotonic() if started_at is None else started_at
         deadline_at = started_at + self._request_deadline_s
@@ -471,11 +473,14 @@ class Relay:
         if remaining <= 0:
             return engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", allowed), None
         path = "/v1/chat/completions" if route == CHAT_ROUTE else "/v1/completions"
-        connection, request_path = self._backend.connection(path, min(self._relay_timeout_s, remaining))
+        upstream = pod_dispatch.backend if pod_dispatch is not None else self._backend
+        connection, request_path = upstream.connection(path, min(self._relay_timeout_s, remaining))
         watchdog = DeadlineWatchdog(connection, deadline_at)
         watchdog.start()
         try:
             watchdog.connect()
+            if pod_dispatch is not None:
+                pod_dispatch.verify_peer(connection)
             connection.request(
                 "POST",
                 request_path,
@@ -491,40 +496,20 @@ class Relay:
             )
             engine_response = connection.getresponse()
             watchdog.watch_response(engine_response)
+            if pod_dispatch is not None:
+                pod_dispatch.note_response()
             if watchdog.expired():
                 raise _RelayDeadline()
             response_socket = connection.sock or getattr(
                 getattr(getattr(engine_response, "fp", None), "raw", None), "_sock", None
             )
 
-            def read_body(limit: int) -> bytes:
-                nonlocal response_socket
-                chunks: list[bytes] = []
-                size = 0
-                while True:
-                    remaining = deadline_at - time.monotonic()
-                    if remaining <= 0 or watchdog.expired():
-                        raise _RelayDeadline()
-                    response_socket = set_response_timeout(response_socket, min(self._relay_timeout_s, remaining))
-                    try:
-                        chunk = engine_response.read1(min(4096, limit + 1 - size))
-                    except (socket.timeout, TimeoutError, OSError) as error:
-                        if watchdog.expired():
-                            raise _RelayDeadline() from error
-                        raise
-                    if watchdog.expired():
-                        raise _RelayDeadline()
-                    if not chunk:
-                        return b"".join(chunks)
-                    size += len(chunk)
-                    if size > limit:
-                        raise _RelayOversize()
-                    chunks.append(chunk)
-
             status = engine_response.status
             if 400 <= status < 500:
                 try:
-                    body = read_body(_ENGINE_ERROR_BODY_LIMIT)
+                    body = self._read_buffered_body(
+                        engine_response, response_socket, watchdog, deadline_at, _ENGINE_ERROR_BODY_LIMIT
+                    )
                     truncated = False
                 except _RelayOversize:
                     body = b""
@@ -540,16 +525,11 @@ class Relay:
                     None,
                 )
             if status != 200:
-                return (
-                    engine_error(
-                        502,
-                        "ENGINE_BAD_RESPONSE",
-                        f"{self._backend_label()} returned HTTP status {status}",
-                        allowed,
-                    ),
-                    None,
-                )
-            body = read_body(_COMPLETION_BODY_LIMIT)
+                message = f"{self._backend_label()} returned HTTP status {status}"
+                return engine_error(502, "ENGINE_BAD_RESPONSE", message, allowed), None
+            body = self._read_buffered_body(
+                engine_response, response_socket, watchdog, deadline_at, _COMPLETION_BODY_LIMIT
+            )
             try:
                 parsed = json.loads(body.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
@@ -624,6 +604,29 @@ class Relay:
             watchdog.cancel()
             connection.close()
 
+    def _read_buffered_body(self, engine_response, response_socket, watchdog, deadline_at, limit):
+        chunks: list[bytes] = []
+        size = 0
+        while True:
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0 or watchdog.expired():
+                raise _RelayDeadline()
+            response_socket = set_response_timeout(response_socket, min(self._relay_timeout_s, remaining))
+            try:
+                chunk = engine_response.read1(min(4096, limit + 1 - size))
+            except (socket.timeout, TimeoutError, OSError) as error:
+                if watchdog.expired():
+                    raise _RelayDeadline() from error
+                raise
+            if watchdog.expired():
+                raise _RelayDeadline()
+            if not chunk:
+                return b"".join(chunks)
+            size += len(chunk)
+            if size > limit:
+                raise _RelayOversize()
+            chunks.append(chunk)
+
     def relay_stream(
         self,
         response: StreamResponse,
@@ -635,13 +638,15 @@ class Relay:
         *,
         route: str = CHAT_ROUTE,
         cache_salt: str | None = None,
+        pod_dispatch: PodDispatch | None = None,
     ) -> tuple[Decision, str, bool]:
         path = "/v1/chat/completions" if route == CHAT_ROUTE else "/v1/completions"
         remaining = self._request_deadline_s - (time.monotonic() - started_at)
         if remaining <= 0:
             decision = engine_error(504, "ENGINE_TIMEOUT", f"{self._backend_label()} request timed out", allowed)
             return decision, "ENGINE_TIMEOUT", False
-        connection, request_path = self._backend.connection(path, min(self._relay_timeout_s, remaining))
+        upstream = pod_dispatch.backend if pod_dispatch is not None else self._backend
+        connection, request_path = upstream.connection(path, min(self._relay_timeout_s, remaining))
         deadline_at = started_at + self._request_deadline_s
         watchdog = DeadlineWatchdog(connection, deadline_at)
         watchdog.start()
@@ -662,7 +667,7 @@ class Relay:
         call = _StreamCall(response, request_id, document, allowed, started_at, route, cache_salt)
         transport = _StreamTransport(connection, watchdog, start_response, lambda: response_started)
         try:
-            opened = self._open_stream(call, transport, request_path)
+            opened = self._open_stream(call, transport, request_path, pod_dispatch)
             if len(opened) == 3:
                 return opened
             (engine_response,) = opened
@@ -691,7 +696,7 @@ class Relay:
             watchdog.cancel()
             connection.close()
 
-    def _open_stream(self, call, transport, request_path):
+    def _open_stream(self, call, transport, request_path, pod_dispatch=None):
         request_id, document, allowed, route, cache_salt = (
             call.request_id,
             call.document,
@@ -701,6 +706,8 @@ class Relay:
         )
         connection, watchdog = (transport.connection, transport.watchdog)
         watchdog.connect()
+        if pod_dispatch is not None:
+            pod_dispatch.verify_peer(connection)
         connection.request(
             "POST",
             request_path,
@@ -716,6 +723,8 @@ class Relay:
         )
         engine_response = connection.getresponse()
         watchdog.watch_response(engine_response)
+        if pod_dispatch is not None:
+            pod_dispatch.note_response()
         if watchdog.expired():
             return (
                 engine_error(504, "ENGINE_TIMEOUT", f"{self._backend_label()} request timed out", allowed),

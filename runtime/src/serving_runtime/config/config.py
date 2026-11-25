@@ -85,6 +85,7 @@ class MVPConfig:
     target_path: str | None = None
     target_pod_status: bool = False
     target_pod_snapshot: str | None = None
+    target_pod_route_port: int | None = None
     # None means: use the target registration context; require a value when Kubernetes is used.
     kube_context: str | None = None
     observation_exceptions_path: str | None = None
@@ -231,16 +232,25 @@ class MVPConfig:
             raise ValueError("observation_intent_path requires a tetragon feed")
         if not isinstance(self.cilium_policy_status, bool):
             raise ValueError("cilium_policy_status must be a boolean")
-        if not isinstance(self.target_pod_status, bool):
-            raise ValueError("target_pod_status must be a boolean")
-        if self.target_pod_status and self.target_pod_snapshot is not None:
-            raise ValueError("target_pod_status and target_pod_snapshot are mutually exclusive")
+        self._validate_target_configuration()
         if self.kube_context is not None:
             validate_kube_context(self.kube_context)
         if self.policy_bundle is not None and not isinstance(self.policy_bundle, dict):
             raise ValueError("policy_bundle must be an object when configured")
         if not positive_finite(self.cilium_timeout_s):
             raise ValueError("cilium_timeout_s must be positive")
+
+    def _validate_target_configuration(self) -> None:
+        if not isinstance(self.target_pod_status, bool):
+            raise ValueError("target_pod_status must be a boolean")
+        if self.target_pod_status and self.target_pod_snapshot is not None:
+            raise ValueError("target_pod_status and target_pod_snapshot are mutually exclusive")
+        if self.target_pod_route_port is not None:
+            port = self.target_pod_route_port
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise ValueError("target_pod_route_port must be an integer between 1 and 65535")
+            if not self.target_pod_status and self.target_pod_snapshot is None:
+                raise ValueError("target_pod_route_port requires a Kubernetes Pod status or snapshot source")
 
 
 # A concise public name for callers that prefer the module-qualified Config.

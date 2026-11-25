@@ -626,7 +626,7 @@ def _reduce_pod(item: object, engine_container: str | None = None) -> dict[str, 
         return None
     source_metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
     metadata: dict[str, object] = {}
-    for name in ("name", "uid", "deletionTimestamp"):
+    for name in ("name", "uid", "namespace", "deletionTimestamp"):
         value = source_metadata.get(name)
         if isinstance(value, str):
             metadata[name] = value
@@ -638,6 +638,8 @@ def _reduce_pod(item: object, engine_container: str | None = None) -> dict[str, 
     spec: dict[str, object] = {}
     if isinstance(source_spec.get("nodeName"), str):
         spec["nodeName"] = source_spec["nodeName"]
+    if isinstance(source_spec.get("hostNetwork"), bool):
+        spec["hostNetwork"] = source_spec["hostNetwork"]
     from serving_runtime.target.launch_settings import observe
 
     containers = source_spec.get("containers")
@@ -650,7 +652,7 @@ def _reduce_pod(item: object, engine_container: str | None = None) -> dict[str, 
 
     source_status = item.get("status") if isinstance(item.get("status"), dict) else {}
     status: dict[str, object] = {}
-    for name in ("phase", "startTime"):
+    for name in ("phase", "startTime", "podIP"):
         value = source_status.get(name)
         if isinstance(value, str):
             status[name] = value

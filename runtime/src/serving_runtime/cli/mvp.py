@@ -76,6 +76,12 @@ def _add_arguments_1(mvp_parser):
         help=("호스트가 쓴 runtime-target-pods-snapshot/1.0 파일로 대상 Pod를 관측"),
     )
     mvp_parser.add_argument(
+        "--target-pod-route-port",
+        type=int,
+        metavar="PORT",
+        help="승인 대상의 준비된 Pod로 직접 전달할 포트(E1). Pod 상태 또는 호스트 snapshot 필요",
+    )
+    mvp_parser.add_argument(
         "--kube-context",
         metavar="NAME",
         help=(
@@ -218,6 +224,7 @@ def _options_from_args(args):
         "observation_timeline_path": args.observation_timeline,
         "target_pod_status": args.target_pod_status,
         "target_pod_snapshot": args.target_pod_snapshot,
+        "target_pod_route_port": args.target_pod_route_port,
         "kube_context": args.kube_context,
     }
     if hasattr(args, "cilium_timeout_s"):

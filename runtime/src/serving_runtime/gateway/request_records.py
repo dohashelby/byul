@@ -51,6 +51,10 @@ class RequestRecords:
         self._request_local.cache_isolation_applied = False
         self._request_local.policy_snapshot = None
         self._request_local.target_snapshot = None
+        self._request_local.backend_pod = None
+
+    def set_backend_pod(self, pod: dict[str, str]) -> None:
+        self._request_local.backend_pod = dict(pod)
 
     def bind_context(self, policy_state: PolicyState) -> None:
         """Freeze the admission policy and target generation for this request.
@@ -204,6 +208,11 @@ class RequestRecords:
                 "backend_receipt": backend_receipt,
                 "response": response,
                 "error_code": error_code,
+                **(
+                    {"backend_pod": self._request_local.backend_pod.copy()}
+                    if attempted and getattr(self._request_local, "backend_pod", None) is not None
+                    else {}
+                ),
             },
             "stream": stream,
             "http_start_status": http_start_status,

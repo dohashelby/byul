@@ -10,7 +10,7 @@ belonging to the current one. Conflicts are reported; nothing is guessed.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import errno
 from datetime import datetime, timezone
 import hashlib
@@ -27,6 +27,7 @@ from serving_runtime.policy.policy import DuplicateKeyError, _object_without_dup
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.target.launch_settings import observe as observe_launch_settings, validate_settings
+from serving_runtime.target.pod_routes import ready_pod_routes
 
 
 SCHEMA_VERSION = "runtime-target/1.0"
@@ -375,6 +376,22 @@ def summarize_pods(document: object, container: str, engine_kind: str | None = N
     }
 
 
+def _add_pod_route_candidates(
+    summary: dict[str, Any], items: list[Any], selector: KubernetesSelector, image_digest: str | None
+) -> None:
+    if image_digest is not None:
+        summary["route_candidates"] = [
+            asdict(route)
+            for route in ready_pod_routes(
+                items,
+                namespace=selector.namespace,
+                selector=dict(selector.selector),
+                container_name=selector.container,
+                image_digest=image_digest,
+            )
+        ]
+
+
 class KubernetesTargetCollector:
     """Read-only Pod lookup for the registered selector (fixed argv, no shell)."""
 
@@ -386,9 +403,11 @@ class KubernetesTargetCollector:
         context: str | None = None,
         engine_kind: str | None = None,
         runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+        route_image_digest: str | None = None,
     ) -> None:
         self.selector = selector
         self.engine_kind = engine_kind
+        self.route_image_digest = route_image_digest
         if context is not None and context != selector.context:
             raise ValueError("kube context must match the target registration kubernetes.context")
         self.context = validate_kube_context(selector.context)
@@ -415,6 +434,7 @@ class KubernetesTargetCollector:
         summary["context"] = self.context
         summary["namespace"] = self.selector.namespace
         summary["selector"] = dict(self.selector.selector)
+        _add_pod_route_candidates(summary, document["items"], self.selector, self.route_image_digest)
         return summary, "kubernetes_api"
 
 
@@ -430,12 +450,14 @@ class TargetPodSnapshotCollector:
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         not_before: datetime | None = None,
         engine_kind: str | None = None,
+        route_image_digest: str | None = None,
     ) -> None:
         if stale_after_s <= 0:
             raise ValueError("target Pod snapshot stale window must be positive")
         self.path = Path(path).expanduser()
         self.selector = selector
         self.engine_kind = engine_kind
+        self.route_image_digest = route_image_digest
         self.stale_after_s = float(stale_after_s)
         self.now = now
         self.not_before = not_before.astimezone(timezone.utc) if not_before else None
@@ -454,6 +476,8 @@ class TargetPodSnapshotCollector:
             information = os.fstat(descriptor)
             if not stat.S_ISREG(information.st_mode):
                 raise TargetSnapshotInvalidError("target Pod snapshot is not a regular file")
+            if self.route_image_digest is not None and information.st_mode & 0o022:
+                raise TargetSnapshotInvalidError("routing Pod snapshot must not be group or world writable")
             if information.st_size > POD_SNAPSHOT_MAX_BYTES:
                 raise TargetSnapshotInvalidError("target Pod snapshot exceeds 4 MiB")
             chunks: list[bytes] = []
@@ -546,6 +570,8 @@ class TargetPodSnapshotCollector:
         age_s = (self.now().astimezone(timezone.utc) - collected_at).total_seconds()
         if age_s > self.stale_after_s:
             raise OSError("target Pod snapshot is stale")
+        if self.route_image_digest is not None and age_s < 0:
+            raise TargetSnapshotInvalidError("routing Pod snapshot time is in the future")
         summary = summarize_pods({"items": document["items"]}, self.selector.container, self.engine_kind)
         summary.update(
             {
@@ -556,6 +582,7 @@ class TargetPodSnapshotCollector:
                 "origin_note": "host_snapshot",
             }
         )
+        _add_pod_route_candidates(summary, document["items"], self.selector, self.route_image_digest)
         # The host file is only a credential-free transport. The values still
         # come from a real kubectl API read, so the contracts grade remains
         # MEASURED through the existing kubernetes_api origin mapping.
@@ -823,7 +850,18 @@ class TargetRegistry:
                     else None
                 )
                 k8s_state = kubernetes.get("state") if kubernetes else "disconnected"
-                if instance is None:
+                route_candidates = kubernetes.get("route_candidates") if kubernetes else None
+                if route_candidates:
+                    rows.append(
+                        _row(
+                            "engine.image_digest",
+                            registration.image_digest,
+                            route_candidates[0]["image_digest"],
+                            "kubernetes_api",
+                            True,
+                        )
+                    )
+                elif instance is None:
                     rows.append(
                         _unknown(
                             "engine.image_digest",
@@ -978,7 +1016,10 @@ def comparison_hold(
             prior = kubernetes.get("last_value") if isinstance(kubernetes, dict) else None
             if not isinstance(prior, dict) or prior.get("state") != "ok":
                 return ("TARGET_UNAVAILABLE", f"target pod snapshot is {state or 'not collected'}")
-        if state == "ok" and isinstance(kubernetes, dict) and kubernetes.get("instance") is None:
+        if isinstance(kubernetes, dict) and "route_candidates" in kubernetes:
+            if state != "ok" or not kubernetes["route_candidates"]:
+                return ("TARGET_UNAVAILABLE", "no ready routing Pod can be confirmed")
+        elif state == "ok" and isinstance(kubernetes, dict) and kubernetes.get("instance") is None:
             return ("TARGET_UNAVAILABLE", "target pod has no confirmed instance")
     for row in previous:
         if row["state"] == "unknown":

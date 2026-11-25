@@ -77,6 +77,8 @@ checkpoint installed "$BASE_ID" "$BASE_SHA"
 
 ## 정책 변경·원복과 사건 확인
 
+vLLM과 SGLang에 공통 요청 규칙을 쓰거나 대상마다 다른 규칙을 적용하려면 `bundle prepare-targets`로 대상별 정책 초안을 준비합니다. Platform에서 각 대상 환경과 정책을 대조해 별도로 승인하고 묶음을 내보냅니다. 고객 배포에 사용할 후보와 복귀 묶음은 아래 절차에서 각각 검증합니다. [대상별 정책 준비](../../../docs/정책묶음_변환규칙.md#e1-대상별-gateway-정책-준비)
+
 묶음 루트가 있는 노드의 Python 환경에 BYUL과 UPDATE 모듈을 준비합니다. 가드 파일, 후보 폴더, 기존 기준 묶음, token env 파일을 준비합니다. 이전 묶음에 대한 현재 외부 승인과 UPDATE 근거까지 확인합니다. 후보는 승인한 플랫폼 정책, 서버 대상 값, 관측 intent로 `bundle build`한 뒤 `bundle verify --bundle-dir`로 정책 파일과 묶음 해시를 다시 확인합니다. `--status-url`의 8080은 Gateway Pod의 운영 포트입니다. 배포 명령은 임시 로컬 포트를 자동으로 열며, 수동 운영 터널 18080은 별도로 유지할 수 있습니다.
 
 ```sh

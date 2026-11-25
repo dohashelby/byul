@@ -1,0 +1,123 @@
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from serving_runtime.enforcement.events import ObservationQuery, parse_tetragon
+from serving_runtime.observation.store import JsonlStore
+
+from tests.test_tetragon_attribution import sample
+
+
+_SCOPE = {"environment": "E1-cluster", "run_id": "first-check"}
+_ENDPOINT = {"namespace": "serving", "pod_name": "engine", "pod_uid": "uid", "node": "node", "source": "direct_pod"}
+
+
+def request(request_id, *, endpoint=None, scope=None, start="2026-11-05T23:59:59Z", end="2026-11-06T00:00:01Z"):
+    common = {
+        **(_SCOPE if scope is None else scope),
+        "request_id": request_id,
+        "upstream_request_id": "byul-cb-" + request_id,
+        "observation_session_id": "gateway-session",
+        "backend_kind": "vllm",
+    }
+    return [
+        {**common, "phase": "started", "recorded_at": start, "delivery": {"attempted": False}},
+        {
+            **common,
+            "phase": "final",
+            "recorded_at": end,
+            "delivery": {"attempted": True, "backend_pod": dict(_ENDPOINT if endpoint is None else endpoint)},
+        },
+    ]
+
+
+class RequestAttributionTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.gateway = JsonlStore(Path(directory.name) / "gateway_records.jsonl")
+        self.query = ObservationQuery(Path(directory.name) / "observations.jsonl", gateway_store=self.gateway)
+
+    def append_request(self, request_id, **kwargs):
+        for record in request(request_id, **kwargs):
+            self.gateway.append(record)
+
+    def observe(self, *, origin="real"):
+        raw, index = sample()
+        return parse_tetragon(raw, data_origin=origin, identity_index=index, **_SCOPE)
+
+    def projected(self, observed):
+        self.query.store.append(observed)
+        return self.query.query({"source": "tetragon"})["observations"][0]["request_attribution"]
+
+    def test_verified_process_and_concurrent_request_candidates_are_distinct(self):
+        self.append_request("a" * 32)
+        self.append_request("b" * 32)
+        self.append_request("c" * 32, endpoint={**_ENDPOINT, "node": "different-node"})
+        self.append_request("d" * 32, endpoint={**_ENDPOINT, "pod_uid": "recreated"})
+        self.append_request("e" * 32, scope={**_SCOPE, "run_id": "other-run"})
+        observed = self.observe()
+        projection = self.projected(observed)
+        self.assertEqual(projection["actor_state"], "confirmed")
+        self.assertEqual(projection["request"]["state"], "candidate")
+        self.assertEqual(projection["request"]["candidate_count"], 2)
+        self.assertEqual(
+            projection["request"]["candidates"],
+            [
+                {
+                    "request_id": key * 32,
+                    "upstream_request_id": "byul-cb-" + key * 32,
+                    "observation_session_id": "gateway-session",
+                }
+                for key in "ab"
+            ],
+        )
+        self.assertEqual(self.query.store.read_all()[0], [observed])
+
+    def test_unqualified_intervals_and_cross_session_records_do_not_become_candidates(self):
+        self.append_request("a" * 32, endpoint={**_ENDPOINT, "source": "service"})
+        self.append_request("b" * 32, end="2026-11-05T23:59:59Z")
+        self.append_request("c" * 32, endpoint={**_ENDPOINT, "namespace": "other-namespace"})
+        self.append_request("d" * 32, scope={**_SCOPE, "environment": "other-cluster"})
+        started, final = request("e" * 32)
+        self.gateway.append(started)
+        self.gateway.append({**final, "observation_session_id": "another-session"})
+        self.append_request("f" * 32)
+        self.gateway.append(request("f" * 32)[1])
+        outcome = self.projected(self.observe())
+        self.assertEqual(outcome["actor_state"], "confirmed")
+        self.assertEqual(outcome["request"]["state"], "unknown")
+        self.assertEqual(outcome["request"]["candidates"], [])
+
+    def test_one_overlap_is_only_a_candidate_and_synthetic_or_unknown_actors_are_skipped(self):
+        self.append_request("a" * 32)
+        observed = self.observe()
+        synthetic = self.observe(origin="synthetic")
+        unbound = deepcopy(observed)
+        unbound["identity"]["state"] = "unavailable"
+        for item in (observed, synthetic, unbound):
+            self.query.store.append(item)
+
+        single, fake, unknown = [
+            item["request_attribution"] for item in self.query.query()["observations"]
+        ]
+        self.assertEqual(single["request"]["state"], "candidate")
+        self.assertEqual(single["request"]["candidate_count"], 1)
+        self.assertEqual(fake["request"]["state"], "unknown")
+        self.assertEqual(unknown["actor_state"], "unknown")
+        self.assertEqual(unknown["request"]["state"], "unknown")
+
+    def test_corrupt_gateway_tail_leaves_candidate_count_as_a_lower_bound(self):
+        self.append_request("a" * 32)
+        with self.gateway.path.open("a") as output:
+            output.write("broken json\n")
+        outcome = self.projected(self.observe())
+        self.assertEqual(outcome["request"]["state"], "candidate")
+        self.assertEqual(outcome["request"]["gateway_window"], "incomplete")
+
+    def test_health_check_has_unknown_request(self):
+        self.append_request("a" * 32)
+        observed = self.observe()
+        observed["observation_purpose"] = "health_check"
+        self.assertEqual(self.projected(observed)["request"]["state"], "unknown")

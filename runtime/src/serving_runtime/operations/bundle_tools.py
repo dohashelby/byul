@@ -575,12 +575,13 @@ def apply_bundle(
             _check_deployed_permissions(destination, gid)
         else:
             source = verify_policy_bundle(bundle_dir)
+        source.require_product_gateway_profile()
         if not current.is_symlink():
             raise ValueError("current 상대 심볼릭 링크가 필요합니다")
         previous = os.readlink(current)
         if not _ID.fullmatch(previous) or not (root / previous).is_dir():
             raise ValueError("이전 current 대상이 안전한 묶음 폴더가 아닙니다")
-        verify_policy_bundle(root / previous)
+        verify_policy_bundle(root / previous).require_product_gateway_profile()
         if existing is None and ((root / source.bundle_id).exists() or (root / source.bundle_id).is_symlink()):
             raise FileExistsError("적용 대상 bundle_id가 이미 존재합니다")
         if (root / "current.next").exists() or (root / "current.next").is_symlink():
@@ -658,6 +659,7 @@ def apply_bundle(
         # Re-read current external authority after staging and immediately
         # before changing the serving link.
         staged = verify_policy_bundle(root / source.bundle_id)
+        staged.require_product_gateway_profile()
         if staged.sha256 != source.sha256:
             raise ValueError("배치된 묶음이 최초 검증 판본과 다릅니다")
         guard_result = guarded(staged)
@@ -691,6 +693,7 @@ def apply_bundle(
                 if (root / previous).is_symlink():
                     raise ValueError("previous bundle directory became a symbolic link")
                 previous_bundle = verify_policy_bundle(root / previous)
+                previous_bundle.require_product_gateway_profile()
                 previous_guard = guarded(previous_bundle)
                 os.symlink(previous, root / "current.rollback")
                 os.replace(root / "current.rollback", current)

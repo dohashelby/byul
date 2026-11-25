@@ -11,7 +11,7 @@ import re
 
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.enforcement.intent import parse_intent
-from serving_runtime.enforcement.tetragon import render_manifests
+from serving_runtime.enforcement.tetragon import render_observation_manifests
 from tools.tetragon_trial import atomic_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +27,7 @@ def prepare(intent_path: Path, image: str, output: Path, *, context=None):
         raise ValueError("service templates require the app=serving-engine role label")
     document["tetragon_kernel_identity"] = True
     intent = parse_intent(document)
-    policies = render_manifests(intent)
+    policies = render_observation_manifests(intent)
     sentinel_intent = copy.deepcopy(document)
     sentinel_intent["engine"]["labels"] = {"app": "byul-tetragon-sentinel"}
     sentinel_intent["protected_paths"]["secret_paths"] = ["/run/byul-runtime-sentinel/read.txt"]
@@ -37,7 +37,7 @@ def prepare(intent_path: Path, image: str, output: Path, *, context=None):
     sentinel_intent.pop("tetragon_allowed_modes", None)
     sentinel_intent.pop("tetragon_enforce_methods", None)
     sentinel_intent["tetragon_mode"] = "monitor"
-    health = render_manifests(parse_intent(sentinel_intent))["tetragon-tg-secret-01.json"]
+    health = render_observation_manifests(parse_intent(sentinel_intent))["tetragon-tg-secret-01.json"]
     health["metadata"]["name"] = "runtime-tg-health-01"
     health["metadata"]["annotations"]["serving-runtime.local/rule-id"] = "TG-HEALTH-01"
     policies["tetragon-tg-health-01.json"] = health

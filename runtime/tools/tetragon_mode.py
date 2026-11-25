@@ -111,10 +111,13 @@ def _switch_mode(
     run: Callable[[list[str]], Any] = _run,
     expected_policy: ModePolicyIdentity | None = None,
     expected_current_mode: str | None = None,
+    observation_only: bool = False,
 ) -> dict:
     """Switch an already loaded policy and verify both success and rollback."""
     if target_mode not in {"monitor", "enforce"}:
         raise ValueError("Tetragon 1.7.1 mode must be monitor or enforce")
+    if observation_only and target_mode == "enforce":
+        raise ValueError("product Tetragon mode must remain observational")
     before = _read_policy(run, context, tetragon_namespace, policy_name, policy_namespace)
     if before is None or before["state"] != "enabled" or before["mode"] not in {"monitor", "enforce"}:
         return {"ok": False, "reason": "current policy state or mode unavailable", "before": before, "after": None}
@@ -158,6 +161,16 @@ def _switch_mode(
         }
     if changed is not None and changed.returncode == 0 and after["mode"] == target_mode:
         return {"ok": True, "reason": "mode verified", "before": before, "after": after, **mutation}
+    if observation_only and before["mode"] == "enforce":
+        return {
+            "ok": False,
+            "reason": "monitor switch unverified; enforcement restoration unavailable",
+            "before": before,
+            "after": after,
+            **mutation,
+            "rollback": None,
+            "rollback_ok": False,
+        }
     rollback = _try_run(
         run,
         _tetra(
@@ -193,6 +206,7 @@ def switch_mode(
     history_path: str | Path | None = None,
     expected_policy: ModePolicyIdentity | None = None,
     expected_current_mode: str | None = None,
+    observation_only: bool = False,
 ) -> dict:
     result = _switch_mode(
         context,
@@ -203,6 +217,7 @@ def switch_mode(
         run=run,
         expected_policy=expected_policy,
         expected_current_mode=expected_current_mode,
+        observation_only=observation_only,
     )
     record = {
         "at": datetime.now(timezone.utc).isoformat(),

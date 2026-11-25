@@ -28,7 +28,7 @@ from ..enforcement.intent import load_intent, TETRAGON_RULE_MODES
 from ..enforcement.tetragon import comparable_spec
 from serving_runtime.policy.policy_bundle import verify_policy_bundle
 from serving_runtime.observation.tetragon_state import read_tetragon_state
-from .safety import evaluate, is_mode_switch_target, recent, requires_restart_confirmation
+from .safety import evaluate, is_mode_switch_target, recent
 
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 REQUIRED_ROLES = {"gateway_policy", "policy_approvals", "target", "enforcement_intent"}
@@ -227,6 +227,7 @@ class Agent:
             if path.is_symlink() or not path.is_dir():
                 reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
             bundle = verify_policy_bundle(path)
+            bundle.require_product_gateway_profile()
             if bundle.bundle_id != path.name:
                 reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
         except Rejected:
@@ -420,9 +421,9 @@ class Agent:
             reject("VALIDATION_FAILED")
         if expired:
             reject("LEASE_EXPIRED")
-        needs = kind in {"bundle.apply", "enforcement.apply"} or (
-            kind == "tetragon.mode" and payload.get("mode") == "enforce"
-        )
+        if kind == "tetragon.mode" and payload.get("mode") == "enforce":
+            reject("SAFETY_REJECTED", reason_code="TETRAGON_OBSERVATION_ONLY")
+        needs = kind in {"bundle.apply", "enforcement.apply"}
         if op.get("approval_required") is not needs:
             reject("APPROVAL_REQUIRED")
         if needs:
@@ -456,7 +457,7 @@ class Agent:
                 reject("STATE_CHANGED")
         if kind == "tetragon.mode":
             name, mode = payload.get("policy_name"), payload.get("mode")
-            if not isinstance(name, str) or not ID.fullmatch(name) or mode not in {"monitor", "enforce"}:
+            if not isinstance(name, str) or not ID.fullmatch(name) or mode != "monitor":
                 reject("VALIDATION_FAILED")
             # Safety-direction monitor remains available for a known allowed rule.
             rule = name.removeprefix("runtime-").upper()
@@ -467,17 +468,6 @@ class Agent:
             ):
                 reject("SAFETY_REJECTED")
             before = self.mode_state(name, before)
-            expected = {k: v for k, v in op.get("expected", {}).items() if v is not None}
-            if not expected or any(before.get(k) != v for k, v in expected.items()):
-                reject("STATE_CHANGED", before)
-            if mode == "enforce":
-                ready = evaluate(self.live_safety(name), name, intent, self.review(), self.monitor_seconds)
-                if (
-                    not all(ready["checks"].values())
-                    or ready["expected"] != {k: before[k] for k in ("policy_id", "mode", "spec_sha256")}
-                    or (requires_restart_confirmation(ready) and payload.get("confirmation") != "ENGINE_RESTART")
-                ):
-                    reject("SAFETY_REJECTED")
         expected = {k: v for k, v in op.get("expected", {}).items() if v is not None}
         if not expected or any(before.get(k) != v for k, v in expected.items()):
             reject("STATE_CHANGED", before)
@@ -807,12 +797,6 @@ class Agent:
                     )
                 report["before"] = before
                 report["steps"].append({"stage": "validation", "state": "passed"})
-                if op["kind"] == "tetragon.mode" and payload["mode"] == "enforce":
-                    report["evidence_sha256"].extend(
-                        evaluate(self.snapshot(), payload["policy_name"], intent, self.review(), self.monitor_seconds)[
-                            "evidence_sha256"
-                        ]
-                    )
                 if not self.config.execute:
                     report.update(state="checked", code="DRY_RUN", after=before)
                 else:
@@ -826,8 +810,9 @@ class Agent:
                             self.config.context,
                             self.config.namespace,
                             payload["policy_name"],
-                            payload["mode"],
+                            "monitor",
                             run=self.run,
+                            observation_only=True,
                             history_path=self.config.history_file,
                         )
                         report["steps"].append({"stage": "set-mode", "state": "passed" if result["ok"] else "failed"})

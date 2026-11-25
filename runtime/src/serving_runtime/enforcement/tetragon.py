@@ -24,6 +24,52 @@ def render_monitor_manifests(intent: EnforcementIntent) -> dict[str, dict[str, A
     return manifests
 
 
+_OBSERVATION_ACTIONS = frozenset({"Post", "NoPost"})
+_PROBE_TYPES = ("kprobes", "lsmhooks", "tracepoints", "uprobes")
+_ACTION_FIELDS = ("matchActions", "matchReturnActions")
+
+
+def has_only_observation_actions(spec: dict[str, Any]) -> bool:
+    """Check the actions that could be installed or restored by the product."""
+    if set(spec) - {"podSelector", "containerSelector", "options", *_PROBE_TYPES}:
+        return False
+    return all(
+        action.get("action") in _OBSERVATION_ACTIONS
+        for kind in _PROBE_TYPES
+        for probe in spec.get(kind, [])
+        for selector in probe.get("selectors", [])
+        for field in _ACTION_FIELDS
+        for action in selector.get(field, [])
+    )
+
+
+def _project_observation_actions(probe: dict[str, Any]) -> None:
+    for selector in probe.get("selectors", []):
+        for field in _ACTION_FIELDS:
+            if field not in selector:
+                continue
+            actions = [action for action in selector[field] if action["action"] in _OBSERVATION_ACTIONS]
+            selector[field] = actions or [{"action": "Post"}]
+
+
+def render_observation_manifests(intent: EnforcementIntent) -> dict[str, dict[str, Any]]:
+    """Render product Tetragon policies without process or file enforcement."""
+    manifests = render_monitor_manifests(intent)
+    manifests.pop("tetragon-tg-deny-01.json", None)
+    for manifest in manifests.values():
+        spec = manifest["spec"]
+        annotations = manifest["metadata"]["annotations"]
+        if annotations.pop("serving-runtime.local/enforce-method", None) is not None:
+            annotations["serving-runtime.local/limit"] = "observed events only; kernel hook and target filters apply"
+        annotations.pop("serving-runtime.local/serving-impact", None)
+        for kind in _PROBE_TYPES:
+            for probe in spec.get(kind, []):
+                _project_observation_actions(probe)
+        if not has_only_observation_actions(spec):
+            raise ValueError("Tetragon product render contains an unrecognized action or probe")
+    return manifests
+
+
 def comparable_spec(spec: dict[str, Any]) -> dict[str, Any]:
     """Ignore only observed 1.7.1 CRD defaults on kprobe argument definitions."""
     result = copy.deepcopy(spec)

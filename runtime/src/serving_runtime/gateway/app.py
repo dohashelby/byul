@@ -16,7 +16,8 @@ from http.client import HTTPException
 
 from serving_runtime.enforcement.events import ObservationQuery
 from serving_runtime.enforcement.intent import load_intent
-from serving_runtime.enforcement.tetragon import comparable_spec, render_monitor_manifests
+from serving_runtime.enforcement.tetragon import comparable_spec
+from serving_runtime.enforcement.tetragon import render_observation_manifests as render_monitor_manifests
 
 from serving_runtime.target.assets import check as check_assets, load_manifest as load_asset_manifest
 from serving_runtime.gateway.backend import BackendConfig, load_backend_config
@@ -100,6 +101,8 @@ class GatewayApp:
         self.config = config
         self.policy_state = policy_state
         self._policy_bundle = copy.deepcopy(config.policy_bundle)
+        if self._policy_bundle is not None and policy_state.policy is not None and policy_state.policy.profile != "default":
+            raise ValueError("product Gateway bundles require the default policy profile")
         if config.backend == "mock":
             if backend_config is not None:
                 raise ValueError("backend_config must not be supplied in mock mode")
@@ -264,7 +267,7 @@ class GatewayApp:
             self._target_hold,
             approval_result=self._approval_result,
             cache_salt_key=self._cache_salt_key,
-            pod_dispatch=self._select_pod_dispatch if config.target_pod_route_port is not None else None,
+            **({"pod_dispatch": self._select_pod_dispatch} if config.target_pod_route_port is not None else {}),
         )
 
         self._server: LimitedThreadingHTTPServer | None = None
@@ -452,13 +455,13 @@ class GatewayApp:
         if selector is None:
             return
         routing = config.target_pod_route_port is not None
-        route_digest = registration.image_digest if routing else None
+        route_options = {"route_image_digest": registration.image_digest} if routing else {}
         if config.target_pod_status:
             source = KubernetesTargetCollector(
                 selector,
                 timeout_s=config.cilium_timeout_s,
                 engine_kind=registration.engine_kind,
-                route_image_digest=route_digest,
+                **route_options,
             )
         elif config.target_pod_snapshot is not None:
             source = TargetPodSnapshotCollector(
@@ -467,7 +470,7 @@ class GatewayApp:
                 stale_after_s=config.collector_stale_after_s,
                 not_before=datetime.now(timezone.utc),
                 engine_kind=registration.engine_kind,
-                route_image_digest=route_digest,
+                **route_options,
             )
         else:
             return
@@ -477,8 +480,8 @@ class GatewayApp:
                 (lambda: self._verify_pod_routes(source.collect())) if routing else source.collect,
                 config.collector_interval_s,
                 config.collector_stale_after_s,
-                dedicated_thread=routing,
                 on_collected=self._observe_target_pods,
+                **({"dedicated_thread": True} if routing else {}),
             )
         )
 

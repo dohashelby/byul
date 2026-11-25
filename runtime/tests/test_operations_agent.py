@@ -234,32 +234,25 @@ class AgentTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PlatformClient("http://platform.invalid", str(path))
 
-    def test_enforce_confirmation_uses_actual_policy_actions(self):
-        state = {**self.before, "policy_id": "7", "mode": "monitor", "spec_sha256": "a" * 64}
-        op = operation()
-        op.update(
-            kind="tetragon.mode",
-            expected=state,
-            approval_required=True,
-            approvals=[{"token_id": "approver-01", "role": "approver"}],
-        )
-        op["payload"] = {"policy_name": "runtime-tg-secret-01", "mode": "enforce"}
-        ready = {"checks": {"all": True}, "expected": {k: state[k] for k in ("policy_id", "mode", "spec_sha256")}}
-        for method, contains in (("lsm_file_open", False), ("override_syscall", False), ("override_syscall", True)):
-            with (
-                self.subTest(method=method, contains=contains),
-                patch.object(self.agent, "mode_state", return_value=state),
-                patch.object(self.agent, "live_safety", return_value={}),
-                patch(
-                    "serving_runtime.operations.agent.evaluate",
-                    return_value={**ready, "method": method, "contains_sigkill": contains},
-                ),
-            ):
-                if contains:
-                    with self.assertRaisesRegex(Rejected, "SAFETY_REJECTED"):
-                        self.agent.validate(op, self.before, self.intent)
-                else:
-                    self.assertEqual(self.agent.validate(op, self.before, self.intent), state)
+    def test_approved_enforce_cannot_reach_the_tetragon_client(self):
+        agent = Agent(self.client, replace(self.agent.config, execute=True))
+        op = operation("tetragon.mode")
+        op.update(approval_required=True, approvals=[{"token_id": "approver-01", "role": "approver"}])
+        op["payload"] = {
+            "policy_name": "runtime-tg-secret-01",
+            "mode": "enforce",
+            "confirmation": "ENGINE_RESTART",
+        }
+        with (
+            patch.object(agent, "current", return_value=(self.before, self.intent)),
+            patch.object(agent, "tool") as tool,
+            patch.object(agent, "live_safety") as probes,
+        ):
+            report = agent.process(op)
+        self.assertEqual((report["state"], report["code"]), ("failed", "SAFETY_REJECTED"))
+        self.assertEqual(report["reason_code"], "TETRAGON_OBSERVATION_ONLY")
+        tool.assert_not_called()
+        probes.assert_not_called()
 
     def test_platform_ca_replaces_default_roots_and_keeps_verification(self):
         ca = Path(__file__).parent / "fixtures" / "platform-test-ca.pem"

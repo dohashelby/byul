@@ -274,6 +274,24 @@ class PolicyBundleIntegrationTests(unittest.TestCase):
         self.assertEqual(captured["approvals"], expected_approvals)
         self.assertIsInstance(captured["bundle"], dict)
 
+    def test_product_cli_rejects_a_verified_zeroday_policy_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = _copy_bundle(Path(temporary))
+            manifest = _manifest(directory)
+            entry = _entry(manifest, "gateway_policy")
+            policy_path = directory / str(entry["path"])
+            policy = json.loads(policy_path.read_text())
+            policy.update(schema_version="runtime-mvp/1.2", profile="zeroday-lab")
+            policy_path.write_text(json.dumps(policy))
+            entry["schema_version"] = policy["schema_version"]
+            _refresh_entry(directory, entry)
+            _write_manifest(directory, manifest)
+            bundle = verify_policy_bundle(directory)
+            self.assertEqual(bundle.bundle_id, manifest["bundle_id"])
+            with patch("serving_runtime.gateway.app.run") as startup:
+                self.assertEqual(main(["mvp", "--policy-bundle", str(directory)]), 1)
+            startup.assert_not_called()
+
     def test_policy_bundle_target_is_used_with_host_pod_snapshot(self) -> None:
         captured: dict[str, object] = {}
 

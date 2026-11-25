@@ -72,6 +72,12 @@ class VerifiedPolicyBundle:
     def role_paths(self) -> dict[str, str]:
         return {item.role: item.path for item in self.files}
 
+    def require_product_gateway_profile(self) -> None:
+        gateway = next(item for item in self.files if item.role == "gateway_policy")
+        document = _strict_json(gateway.content, gateway.relative_path)
+        if document.get("profile", "default") != "default":
+            raise _error(gateway.relative_path, "product Gateway bundles require the default profile")
+
     def status(self, applied_roles: Iterable[str] = ()) -> dict[str, Any]:
         applied = set(applied_roles)
         return {
@@ -125,8 +131,9 @@ class VerifiedPolicyBundle:
         *,
         role_paths: dict[str, str] | None = None,
     ) -> tuple[dict[str, str], dict[str, Any]]:
-        """Map verified roles to existing MVP inputs and record applicability."""
+        """Map verified product roles to Gateway inputs and record applicability."""
 
+        self.require_product_gateway_profile()
         by_role = {item.role: item for item in self.files}
         paths = role_paths if role_paths is not None else {role: item.path for role, item in by_role.items()}
         if set(paths) != set(by_role):

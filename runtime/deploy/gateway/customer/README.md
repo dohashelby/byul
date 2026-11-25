@@ -5,7 +5,7 @@
 ## 설치 전 확인
 
 1. 클러스터의 대상 Gateway·엔진 워커를 지정해 `install-preflight --profile E0|E1|E2`를 실행합니다. Ready 센서가 실제 정책과 엔진 사건을 처리하는지도 현장 인수에서 확인합니다. Gateway 이미지와 엔진 이미지·모델 고정 판본을 기록합니다. Gateway 이미지 입력은 digest로 지정합니다. [클러스터 사전 점검](../../install/README.md#설치-전-클러스터-점검)
-2. 기존 고객 namespace에 운영자가 만든 추론·조회 역할의 `auth.json` Secret과 추론 인증서·키 Secret을 준비합니다. 서버 인증서 SAN은 클라이언트가 사용할 Service DNS 이름과 일치해야 합니다. 운영 계정과 일반 추론 계정은 각각의 자격을 받습니다. 자격 원문을 입력 JSON이나 ConfigMap에 넣지 않습니다. [인증 입력 형식](../../install/첫_설치_준비.md#2-새-인증-입력-생성)
+2. 기존 고객 namespace에 운영자가 만든 추론·조회·증거 반출 역할의 `auth.json` Secret과 추론 인증서·키 Secret을 준비합니다. 서버 인증서 SAN은 클라이언트가 사용할 Service DNS 이름과 일치해야 합니다. Gateway의 `route_roles`에서 `GET /api/*`는 조회 역할, `GET /api/requests/*/evidence`는 독립 반출 역할을 사용합니다. Platform을 함께 설치할 때는 서비스의 보호 모드와 반출 계정을 설정합니다. 자격 원문은 입력 JSON과 ConfigMap 밖에서 관리합니다. [Gateway 인증 입력](../../install/첫_설치_준비.md#2-새-인증-입력-생성) · [Platform 계정 설정](../../../../platform/docs/로그인_계정관리.md)
 3. 선택한 Gateway 노드에 `bundle_root`와 기존 `current` 상대 링크, 검토한 `revocations.json`을 준비합니다. 기준·후보의 정책과 대상은 실제 클러스터, namespace, 엔진·모델과 일치해야 합니다. 기존 묶음은 root:GID 10000으로 폴더 0750, 파일 0640을 사용합니다. 외부 승인·UPDATE 증거와 token env 파일은 운영자의 별도 보호 경로에 둡니다. [정책 가드](../../../docs/deployment-evidence-guard.md)
 4. `journal.host_path`를 선택하면 Gateway UID/GID 10000:10000이 쓰는 기존 0700 폴더로 배치를 고정합니다. `journal.existing_pvc`는 해당 namespace의 기존 Bound `ReadWriteOncePod` PVC를 사용합니다. 재연결 노드에는 묶음과 선택한 수집기 경로도 준비합니다. 관측 호스트 폴더는 읽기 전용으로 마운트합니다. 수집기의 `hubble.jsonl`, `tetragon.jsonl`과 각 `.heartbeat.json`을 준비합니다. E1에서 프로세스와 노드 시계 근거를 연결할 때는 같은 폴더에 `tetragon-identities.json`을 둡니다. 대상 확인에는 승인 묶음과 같은 `kube_context`의 읽기 전용 `target-pods.json` 스냅샷이 필요합니다. E1에서 직접 Pod 라우팅을 쓰면 `direct_engine_pod_port`에 실제 엔진 포트를 지정합니다. [Gateway 경로와 기록 저장](../../install/고객_경로와_저장.md)
 

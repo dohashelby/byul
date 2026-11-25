@@ -485,6 +485,7 @@ def _summarize_phase(rows: list[dict[str, Any]], elapsed_s: float, *, included: 
     error_codes: dict[str, int] = {}
     http_statuses: dict[str, int] = {}
     gateway_concurrency_rejections = 0
+    gateway_rate_rejections = 0
     other_gateway_rejections = 0
     for row in rows:
         if row["http_status"] is not None:
@@ -496,6 +497,8 @@ def _summarize_phase(rows: list[dict[str, Any]], elapsed_s: float, *, included: 
             if row["mode"] != "DIRECT" and row.get("error_source") == "gateway":
                 if row["http_status"] == 429 and key == "CONCURRENCY_LIMIT":
                     gateway_concurrency_rejections += 1
+                elif row["http_status"] == 429 and key == "RATE_LIMIT":
+                    gateway_rate_rejections += 1
                 elif isinstance(row["http_status"], int) and 400 <= row["http_status"] < 500:
                     other_gateway_rejections += 1
     token_values = [row["output_tokens"] for row in successful if isinstance(row["output_tokens"], int)]
@@ -505,8 +508,12 @@ def _summarize_phase(rows: list[dict[str, Any]], elapsed_s: float, *, included: 
         "successful": len(successful),
         "errors": len(rows) - len(successful),
         "gateway_concurrency_rejections": gateway_concurrency_rejections,
+        "gateway_rate_rejections": gateway_rate_rejections,
         "other_gateway_client_rejections": other_gateway_rejections,
-        "other_errors": len(rows) - len(successful) - gateway_concurrency_rejections - other_gateway_rejections,
+        "other_errors": (
+            len(rows) - len(successful) - gateway_concurrency_rejections
+            - gateway_rate_rejections - other_gateway_rejections
+        ),
         "error_codes": dict(sorted(error_codes.items())),
         "http_statuses": dict(sorted(http_statuses.items())),
         "wall_duration_s": round(elapsed_s, 6),

@@ -53,7 +53,7 @@ Lab 보고서는 자동 생성하지 않는다. [GPU LAB의 보고서 생성 절
 
 ## 설치 전 클러스터 점검
 
-설치할 Kubernetes에 Cilium·Tetragon을 준비한 뒤, 일반 사용자로 명령을 실행한다. 조회 대상 context와 신뢰하는 읽기용 kubeconfig를 직접 지정한다. 호스트 설치기의 `--dry-run`도 각 대상 노드에서 실행해 systemd·권한·BPF LSM·baseline 전제를 확인한다.
+Amazon EKS의 노드·CNI·수집기 전제는 [EKS 설치 점검](EKS_설치점검.md)을 함께 따른다. 설치할 Kubernetes에 Cilium·Tetragon을 준비한 뒤, 일반 사용자로 명령을 실행한다. 조회 대상 context와 신뢰하는 읽기용 kubeconfig를 직접 지정한다. 호스트 설치기의 `--dry-run`도 각 대상 노드에서 실행해 systemd·권한·BPF LSM·baseline 전제를 확인한다.
 
 ```sh
 serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
@@ -66,7 +66,7 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 | Cilium | 정책 CRD 등록 및 DaemonSet 최신 세대의 준비·가용 상태 | 통신 차단 |
 | Tetragon | 이름공간 정책 CRD 등록 및 DaemonSet 최신 세대의 준비·가용 상태 | 엔진 내부 행위 관측 |
 
-기본 DaemonSet 이름은 `cilium`, `tetragon`이고, 이름공간은 각각 `kube-system`이다. 이름공간을 달리 설치했다면 `--cilium-namespace`, `--tetragon-namespace`로 지정한다. kubeconfig에 해당 이름공간의 DaemonSet 두 개 조회, 지정 CRD 두 개 조회, 노드 목록 조회 권한이 필요하다. 결과에는 클러스터 이름, 리소스 원문, 자격 증명, kubectl 오류 원문을 출력하지 않는다.
+특정 노드 그룹에 배포한다면 `--node-selector`로 노드 용량 집계 범위를 지정한다. 기본 DaemonSet 이름은 `cilium`, `tetragon`이고, 이름공간은 각각 `kube-system`이다. 이름공간을 달리 설치했다면 `--cilium-namespace`, `--tetragon-namespace`로 지정한다. kubeconfig에 해당 이름공간의 DaemonSet 두 개 조회, 지정 CRD 두 개 조회, 노드 목록 조회 권한이 필요하다. 결과에는 클러스터 이름, 리소스 원문, 자격 증명, kubectl 오류 원문을 출력하지 않는다.
 
 종료 코드 0은 위 조회 항목이 모두 충족된 상태, 1은 하나 이상 미충족, 2는 미충족 판정 없이 조회 실패·권한 부족 등으로 하나 이상 확인할 수 없는 상태다. GPU 수는 노드가 보고한 할당 가능 총량이다. 현재 여유 GPU, Pod의 노드 선택·taint 조건, 대상 노드별 센서 연결과 실제 정책·추론은 배포 및 인수 단계에서 확인한다.
 

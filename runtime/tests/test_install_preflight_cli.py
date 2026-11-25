@@ -34,7 +34,7 @@ DAEMONSET = {
 
 
 class InstallPreflightCliTests(unittest.TestCase):
-    def invoke(self, nodes, *, profile="E2", overrides=None):
+    def invoke(self, nodes, *, profile="E2", overrides=None, node_selector=None):
         results = [nodes, CRD, DAEMONSET, CRD, DAEMONSET]
         for index, response in (overrides or {}).items():
             results[index] = response
@@ -52,10 +52,13 @@ class InstallPreflightCliTests(unittest.TestCase):
         ):
             config = Path(tmp, "private-kubeconfig")
             config.touch()
-            code = main([
+            args = [
                 "install-preflight", "--context", "private-context", "--kubeconfig", str(config),
                 "--profile", profile, "--cilium-namespace", "network", "--json",
-            ])
+            ]
+            if node_selector is not None:
+                args += ["--node-selector", node_selector]
+            code = main(args)
         for marker in ("private-node", "private-reply", "private-kubeconfig", "private-context"):
             self.assertNotIn(marker, stdout.getvalue())
         for call in run.call_args_list:
@@ -63,6 +66,11 @@ class InstallPreflightCliTests(unittest.TestCase):
                 "kubectl", f"--kubeconfig={config.resolve()}", "--context=private-context", "--request-timeout=8s", "get",
             ])
         self.assertIn("--namespace=network", run.call_args_list[2].args[0])
+        for index, call in enumerate(run.call_args_list):
+            selectors = [arg for arg in call.args[0] if arg.startswith("--selector=")]
+            self.assertEqual(selectors, [f"--selector={node_selector}"] if index == 0 and node_selector else [])
+        if node_selector:
+            self.assertNotIn(node_selector, stdout.getvalue())
         return code, json.loads(stdout.getvalue())
 
     def test_e2_requires_two_gpus_on_the_same_ready_schedulable_node(self):
@@ -98,3 +106,10 @@ class InstallPreflightCliTests(unittest.TestCase):
         })
         self.assertEqual((code, result["status"]), (2, "unknown"))
         self.assertEqual([c["status"] for c in result["checks"]], ["unknown", "unknown", "unknown", "ok", "ok"])
+
+    def test_selector_limits_node_capacity_to_the_candidate_eks_pools(self):
+        selector = "eks.amazonaws.com/nodegroup in (private-workers,private-gpu)"
+        code, result = self.invoke({"items": [node("1"), node("0")]}, profile="E1", node_selector=selector)
+        self.assertEqual((code, result["status"]), (0, "ok"))
+        code, result = self.invoke({"items": []}, profile="E1", node_selector=selector)
+        self.assertEqual((code, result["checks"][0]["status"]), (1, "fail"))

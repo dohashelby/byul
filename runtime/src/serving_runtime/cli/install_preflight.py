@@ -25,6 +25,7 @@ def add_parser(commands):
     parser.add_argument("--context", required=True, type=validate_kube_context, help="검토한 Kubernetes context")
     parser.add_argument("--kubeconfig", required=True, type=Path, help="검토한 읽기용 kubeconfig")
     parser.add_argument("--profile", required=True, choices=("E0", "E1", "E2"))
+    parser.add_argument("--node-selector", help="배포 대상 노드의 Kubernetes label selector")
     parser.add_argument("--cilium-namespace", default="kube-system")
     parser.add_argument("--tetragon-namespace", default="kube-system")
     parser.add_argument("--json", action="store_true")
@@ -120,7 +121,12 @@ def run(args, parser):
         f"--context={args.context}",
         "--request-timeout=8s",
     ]
-    checks = [_node_check(_read(base, ["nodes"]), args.profile)]
+    nodes = ["nodes"]
+    if args.node_selector is not None:
+        if not args.node_selector.strip():
+            parser.error("노드 선택자를 지정하거나 옵션을 생략하세요.")
+        nodes.append(f"--selector={args.node_selector}")
+    checks = [_node_check(_read(base, nodes), args.profile)]
     for component, namespace, crd, feature in (
         ("cilium", args.cilium_namespace, "ciliumnetworkpolicies.cilium.io", "Cilium 통신 차단"),
         ("tetragon", args.tetragon_namespace, "tracingpoliciesnamespaced.cilium.io", "Tetragon 엔진 행위 관측"),

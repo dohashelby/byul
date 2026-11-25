@@ -25,6 +25,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gateway-image-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and identify the Gateway image
+        run: |
+          mkdir gateway-image-evidence
+          docker pull python:3.12-slim
+          base=$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          docker build --build-arg "PYTHON_IMAGE=$base" --file runtime/deploy/gateway/Dockerfile \
+            --tag byul-gateway:ci runtime
+          docker image inspect byul-gateway:ci --format '{{json .Id}}' > gateway-image-evidence/image-id.json
+          printf '%s\n' "$base" > gateway-image-evidence/base-image.txt
+          git rev-parse HEAD > gateway-image-evidence/revision.txt
+      - name: Generate Gateway SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.0
+          scan-type: image
+          image-ref: byul-gateway:ci
+          format: cyclonedx
+          output: gateway-image-evidence/sbom.cyclonedx.json
+          cache: false
+      - name: Fail on high or critical Gateway image vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: true
+          scan-type: image
+          image-ref: byul-gateway:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          format: json
+          output: gateway-image-evidence/high-critical.json
+          exit-code: 1
+          cache: false
+      - name: Preserve Gateway image evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gateway-image-evidence
+          path: gateway-image-evidence/
+          if-no-files-found: error
+
   runtime:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -322,11 +322,12 @@ class ZerodayValidatorTests(PolicyFileMixin, unittest.TestCase):
         legacy_decision = self.decide(chat(n=2), legacy)
         self.assertEqual(legacy_decision.message, "n must be the integer 1")
 
-    def test_default_profile_rejects_extra_fields_like_before(self) -> None:
+    def test_default_profile_only_opens_bounded_sampling_on_existing_policies(self) -> None:
         for path in EXISTING_POLICIES:
             with self.subTest(path=path.name):
-                decision = self.decide(chat(temperature=0.5), load_policy(path))
-                self.assertEqual(decision.reason_code, "UNSUPPORTED_FIELD")
+                state = load_policy(path)
+                self.assertEqual(self.decide(chat(temperature=0.5), state).result, "ALLOWED")
+                self.assertEqual(self.decide(chat(top_k=3), state).reason_code, "UNSUPPORTED_FIELD")
 
     def test_completions_never_accept_zeroday_extra_fields(self) -> None:
         state = self.load(v12_document())

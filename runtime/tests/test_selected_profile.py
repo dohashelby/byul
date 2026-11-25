@@ -31,6 +31,7 @@ class SelectedProfileTest(unittest.TestCase):
             self.assertTrue(state.ok)
             self.assertEqual(report["status"], "ok")
             self.assertEqual(report["policy_sha256"], state.sha256)
+            self.assertEqual(report["opened_sampling_fields"], ["seed", "stop", "temperature", "top_p"])
             self.assertEqual(report["response_privacy"]["allowed_return_options"], [])
 
     def test_bounded_extra_rules_cannot_reopen_selected_unsupported_inputs(self):

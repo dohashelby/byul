@@ -9,8 +9,7 @@ from __future__ import annotations
 from serving_runtime.policy.policy import PolicyState
 
 PROFILE = "selected-default-text/1.0"
-# These four bounded sampling rules already have a retained default-profile
-# example. Opening another engine option needs a separate selected-profile review.
+# The Gateway validates these sampling fields for the default profile on both routes.
 SAMPLING_FIELDS = frozenset({"temperature", "top_p", "seed", "stop"})
 UNSUPPORTED_ENTRY_GROUPS = {
     "token_reuse": ["prompt_token_ids", "input_ids", "kv_transfer_params", "prompt_embeds"],
@@ -121,5 +120,7 @@ def validate_selected_profile(state: PolicyState) -> dict:
         else:
             report["opened_sampling_fields"].append(rule.name)
     report["supported"] = not report["violations"]
+    if report["supported"]:
+        report["opened_sampling_fields"] = sorted(SAMPLING_FIELDS)
     report["status"] = "ok" if report["supported"] else "unsupported"
     return report

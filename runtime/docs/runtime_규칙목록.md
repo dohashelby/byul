@@ -39,7 +39,8 @@
 | `MALFORMED_JSON` | 없음 | Gateway / `gateway` | UTF-8 JSON으로 해석할 수 없다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |
 | `DUPLICATE_KEY` | 없음 | Gateway / `gateway` | JSON 객체에 중복 key가 있다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |
 | `INVALID_REQUEST` | 없음 | Gateway / `gateway` | 최상위 요청이 JSON 객체가 아니다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |
-| `UNSUPPORTED_ALIAS` | 없음 | Gateway / `gateway` | 지원하지 않는 alias(`max_completion_tokens`)를 썼다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |
+| `UNSUPPORTED_ALIAS` | 없음 | Gateway / `gateway` | 시험용 프로필에서 `max_completion_tokens` 별칭을 썼다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |
+| `CONFLICTING_OUTPUT_LIMIT` | 없음 | Gateway / `gateway` | `max_tokens`와 `max_completion_tokens`를 함께 썼다. | `INVALID` → `invalid` | §4.10 | REQ-010 |
 | `UNSUPPORTED_FIELD` | 없음 | Gateway / `gateway` | 허용 필드 밖이다. 모든 profile의 `extra_fields`는 chat route에만 적용하며 completions에서는 선언돼 있어도 이 코드로 거부한다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |
 | `INVALID_MODEL` | 없음 | Gateway / `gateway` | `model`이 비어 있거나 문자열이 아니다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |
 | `INVALID_MESSAGES` | 없음 | Gateway / `gateway` | `messages` 배열·role·content 모양이 지원 범위 밖이다. | `INVALID` → `invalid` | §4.10 | update 담당 확인 필요 |

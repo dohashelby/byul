@@ -61,11 +61,45 @@ class ValidatorTests(unittest.TestCase):
         )
         self.assertEqual((duplicate.http_status, duplicate.reason_code), (400, "DUPLICATE_KEY"))
 
+    def test_default_sampling_and_output_alias_on_both_routes(self) -> None:
+        for request_kind, body in (
+            ("chat", request_document()),
+            ("completions", {"model": "test-model", "prompt": "hello"}),
+        ):
+
+            def decide(**fields):
+                return validate_request(
+                    json.dumps(body | fields).encode(), "application/json", self.policy_state, request_kind=request_kind
+                )
+
+            with self.subTest(route=request_kind):
+                allowed = decide(temperature=2.0, top_p=0.7, stop="end", seed=12, max_completion_tokens=128)
+                self.assertEqual((allowed.result, allowed.max_tokens), ("ALLOWED", 128))
+                self.assertEqual(
+                    dict(allowed.extra_fields), dict.fromkeys(("temperature", "top_p", "stop", "seed"), "validate")
+                )
+                self.assertEqual(decide(max_completion_tokens=129).reason_code, "MAX_TOKENS_EXCEEDED")
+                self.assertEqual(decide(max_completion_tokens=True).reason_code, "INVALID_MAX_TOKENS")
+                self.assertEqual(
+                    decide(max_tokens=12, max_completion_tokens=12).reason_code, "CONFLICTING_OUTPUT_LIMIT"
+                )
+                for fields in (
+                    {"top_p": 0},
+                    {"stop": ""},
+                    {"stop": [""]},
+                    {"stop": "a" * 65},
+                    {"temperature": 2.01},
+                    {"stop": [1]},
+                    {"seed": 2**63},
+                ):
+                    self.assertEqual(decide(**fields).reason_code, "INVALID_EXTRA_FIELD")
+                self.assertEqual(decide(response_format={"type": "json_object"}).reason_code, "UNSUPPORTED_FIELD")
+
     def test_mvp_06_unsupported_inputs_and_transport_limits(self) -> None:
         cases = [
             (encoded(stream_options={}), "application/json", 400, "UNSUPPORTED_FIELD"),
             (encoded(tools=[]), "application/json", 400, "UNSUPPORTED_FIELD"),
-            (encoded(max_completion_tokens=10), "application/json", 400, "UNSUPPORTED_ALIAS"),
+            (encoded(max_tokens=10, max_completion_tokens=10), "application/json", 400, "CONFLICTING_OUTPUT_LIMIT"),
             (b" " * 65537, "application/json", 413, "BODY_TOO_LARGE"),
             (encoded(), "text/plain", 415, "UNSUPPORTED_MEDIA_TYPE"),
         ]

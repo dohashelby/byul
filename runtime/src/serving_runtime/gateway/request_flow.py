@@ -16,6 +16,7 @@ from serving_runtime.gateway.engine_client import EngineClient
 from serving_runtime.gateway.engine_client import RequestDeadlineExceeded, TokenizeHTTPError
 from serving_runtime.policy.policy import PolicyState
 from serving_runtime.policy.policy_state import RevocationState, evaluate_policy
+from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
 from serving_runtime.gateway.relay import Relay, StreamResponse, engine_error
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.response_timeout import write_response_before
@@ -192,9 +193,10 @@ class RequestFlow:
         request_kind: str,
         deadline_at: float | None = None,
     ) -> Decision | None:
-        context_limit = policy_snapshot.policy.max_context_tokens if policy_snapshot.policy is not None else None
-        if context_limit is None:
+        policy = policy_snapshot.policy
+        if policy is None or policy.max_context_tokens is None:
             return None
+        context_limit = policy.max_context_tokens
         try:
             backend_model_id = self._backend.mapped_model(decision.model)
             if backend_model_id is None:
@@ -205,9 +207,14 @@ class RequestFlow:
                 raise ValueError("validated messages are unavailable")
             if request_kind == "completions" and not isinstance(input_value, str):
                 raise ValueError("validated prompt is unavailable")
-            # The relay forwards approved extra fields to the engine; the token
-            # count must see the same prompt-shaping inputs.
-            extra_fields = {name: document[name] for name, _mode in decision.extra_fields if name in document}
+            # Sampling controls affect decoding, while the count must keep
+            # approved extra fields that can alter how the prompt is rendered.
+            excluded = SAMPLING_FIELDS if policy.profile == "default" else frozenset()
+            extra_fields = {
+                name: document[name]
+                for name, _mode in decision.extra_fields
+                if name in document and name not in excluded
+            }
             input_tokens = self._engine_client.count_input_tokens(
                 request_id,
                 input_value,

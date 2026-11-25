@@ -12,13 +12,26 @@ from serving_runtime.policy.policy import (
     _object_without_duplicates,
     _reject_json_constant,
 )
-from serving_runtime.policy.selected_profile import UNSUPPORTED_ENTRY_GROUPS
+from serving_runtime.policy.selected_profile import SAMPLING_FIELDS, UNSUPPORTED_ENTRY_GROUPS
 
 
 _CODE_SELECTION_GROUPS = {
     name: group for group in ("code_selection", "input_processors") for name in UNSUPPORTED_ENTRY_GROUPS[group]
 }
 _FIELD_PATH_LIMIT = 256  # Match the route audit's bounded path policy.
+
+
+_DEFAULT_SAMPLING_RULES = {
+    "temperature": ExtraFieldRule("temperature", "validate", {"type": "number", "min": 0, "max": 2}),
+    "top_p": ExtraFieldRule("top_p", "validate", {"type": "number", "min": 0, "max": 1}),
+    "seed": ExtraFieldRule("seed", "validate", {"type": "integer", "min": -(2**63), "max": 2**63 - 1}),
+    "stop": ExtraFieldRule(
+        "stop",
+        "validate",
+        {"type": "array", "max_items": 4, "items": {"type": "string", "max_length": 64}},
+    ),
+}
+_SINGLE_STOP_RULE = ExtraFieldRule("stop", "validate", {"type": "string", "max_length": 64})
 
 
 def _field_path(parent: str, key: str | int) -> str:
@@ -165,25 +178,7 @@ def _require_utf8_strings(value: object) -> None:
             pending.extend(current)
 
 
-def validate_request(
-    body: bytes,
-    content_type: str | None,
-    policy_state: PolicyState,
-    *,
-    request_kind: Literal["chat", "completions"] = "chat",
-) -> Decision:
-    """Validate one request in the specified order and return its disposition."""
-
-    if not policy_state.ok or policy_state.policy is None:
-        return _decision("ERROR", 503, "POLICY_UNAVAILABLE", "policy is unavailable")
-    policy = policy_state.policy
-
-    media_type = content_type.split(";", 1)[0].strip().lower() if content_type else ""
-    if media_type != "application/json":
-        return _decision("INVALID", 415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
-    if len(body) > policy.max_body_bytes:
-        return _decision("INVALID", 413, "BODY_TOO_LARGE", "request body exceeds the policy limit")
-
+def _parse_request_document(body: bytes) -> dict[str, Any] | Decision:
     try:
         text = body.decode("utf-8")
         document = json.loads(
@@ -211,53 +206,60 @@ def validate_request(
 
     if not isinstance(document, dict):
         return _decision("INVALID", 400, "INVALID_REQUEST", "request must be a JSON object")
+    return document
 
-    # The lab deliberately forwards explicitly opened chat fields (including
-    # chat_template_kwargs) and their arbitrary values to /tokenize and inference.
-    # Preserve that experiment contract; default and completions have no bypass.
-    lab_fields = (
-        {rule.name for rule in policy.extra_fields}
-        if policy.profile == "zeroday-lab" and request_kind == "chat"
-        else set()
-    )
-    forbidden = _code_selection_field(document, lab_fields)
-    if forbidden is not None:
-        path, group = forbidden
+
+def _sampling_violation(name: str, value: Any) -> str | None:
+    rule = _SINGLE_STOP_RULE if name == "stop" and isinstance(value, str) else _DEFAULT_SAMPLING_RULES[name]
+    violation = _extra_field_violation(rule, value)
+    if violation is None and name == "top_p" and value == 0:
+        return "min_exclusive"
+    if violation is None and name == "stop" and (value == "" or (isinstance(value, list) and "" in value)):
+        return "nonempty"
+    return violation
+
+
+def _validate_extra_fields(
+    document: dict[str, Any],
+    sampling_fields: frozenset[str],
+    policy_rules: dict[str, ExtraFieldRule],
+    model: str,
+    max_tokens: int,
+) -> tuple[tuple[str, str], ...] | Decision:
+    passed = []
+    for name in sorted(document.keys() & (sampling_fields | policy_rules.keys())):
+        rule = policy_rules.get(name)
+        value = document[name]
+        violation = _sampling_violation(name, value) if name in sampling_fields else None
+        if violation is None and rule is not None and rule.mode == "validate":
+            violation = _extra_field_violation(rule, value)
+        if violation is not None:
+            # Name the field and constraint only; never echo the value.
+            return _decision(
+                "INVALID",
+                400,
+                "INVALID_EXTRA_FIELD",
+                f"extra field {name} violates {violation}",
+                model=model,
+                max_tokens=max_tokens,
+            )
+        passed.append((name, rule.mode if rule is not None else "validate"))
+    return tuple(passed)
+
+
+def _output_limit_field(document: dict[str, Any], profile: str) -> str | Decision:
+    if "max_completion_tokens" not in document:
+        return "max_tokens"
+    if profile != "default":
+        return _decision("INVALID", 400, "UNSUPPORTED_ALIAS", "max_completion_tokens is not supported; use max_tokens")
+    if "max_tokens" in document:
         return _decision(
-            "INVALID",
-            400,
-            "CODE_SELECTION_FIELD" if group == "code_selection" else "INPUT_PROCESSOR_FIELD",
-            path,
-            rule_id="request_code_selection",
+            "INVALID", 400, "CONFLICTING_OUTPUT_LIMIT", "send only one of max_tokens and max_completion_tokens"
         )
+    return "max_completion_tokens"
 
-    if "max_completion_tokens" in document:
-        return _decision(
-            "INVALID",
-            400,
-            "UNSUPPORTED_ALIAS",
-            "max_completion_tokens is not supported; use max_tokens",
-        )
-    input_field = "messages" if request_kind == "chat" else "prompt"
-    allowed_fields = {"model", input_field, "max_tokens", "stream", "n"}
-    # Extra-field rules apply only to chat completions. Until each route has its
-    # own rules, completions keeps its fixed schema for every policy profile.
-    extra_rules = {rule.name: rule for rule in policy.extra_fields} if request_kind == "chat" else {}
-    allowed_fields |= extra_rules.keys()
-    unsupported = sorted(document.keys() - allowed_fields)
-    if unsupported:
-        return _decision(
-            "INVALID",
-            400,
-            "UNSUPPORTED_FIELD",
-            f"unsupported field(s): {', '.join(unsupported)}",
-        )
 
-    model_value = document.get("model")
-    if not isinstance(model_value, str) or not model_value.strip():
-        return _decision("INVALID", 400, "INVALID_MODEL", "model must be a non-empty string")
-    model = model_value
-
+def _validate_input(document: dict[str, Any], request_kind: str, model: str) -> Decision | None:
     if request_kind == "chat":
         messages = document.get("messages")
         valid_messages = isinstance(messages, list) and bool(messages)
@@ -288,14 +290,85 @@ def validate_request(
             "prompt must be a single string; arrays and token-id arrays are unsupported",
             model=model,
         )
+    return None
 
-    max_tokens_value = document.get("max_tokens", policy.output_default_tokens)
+
+def validate_request(
+    body: bytes,
+    content_type: str | None,
+    policy_state: PolicyState,
+    *,
+    request_kind: Literal["chat", "completions"] = "chat",
+) -> Decision:
+    """Validate one request in the specified order and return its disposition."""
+
+    if not policy_state.ok or policy_state.policy is None:
+        return _decision("ERROR", 503, "POLICY_UNAVAILABLE", "policy is unavailable")
+    policy = policy_state.policy
+
+    media_type = content_type.split(";", 1)[0].strip().lower() if content_type else ""
+    if media_type != "application/json":
+        return _decision("INVALID", 415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
+    if len(body) > policy.max_body_bytes:
+        return _decision("INVALID", 413, "BODY_TOO_LARGE", "request body exceeds the policy limit")
+
+    document = _parse_request_document(body)
+    if isinstance(document, Decision):
+        return document
+
+    # The lab deliberately forwards explicitly opened chat fields (including
+    # chat_template_kwargs) and their arbitrary values to /tokenize and inference.
+    # Preserve that experiment contract; default and completions have no bypass.
+    lab_fields = (
+        {rule.name for rule in policy.extra_fields}
+        if policy.profile == "zeroday-lab" and request_kind == "chat"
+        else set()
+    )
+    forbidden = _code_selection_field(document, lab_fields)
+    if forbidden is not None:
+        path, group = forbidden
+        return _decision(
+            "INVALID",
+            400,
+            "CODE_SELECTION_FIELD" if group == "code_selection" else "INPUT_PROCESSOR_FIELD",
+            path,
+            rule_id="request_code_selection",
+        )
+
+    token_field = _output_limit_field(document, policy.profile)
+    if isinstance(token_field, Decision):
+        return token_field
+    input_field = "messages" if request_kind == "chat" else "prompt"
+    sampling_fields = SAMPLING_FIELDS if policy.profile == "default" else frozenset()
+    extra_rules = {
+        rule.name: rule for rule in policy.extra_fields if request_kind == "chat" or rule.name in sampling_fields
+    }
+    allowed_fields = {"model", input_field, token_field, "stream", "n"} | sampling_fields | extra_rules.keys()
+    unsupported = sorted(document.keys() - allowed_fields)
+    if unsupported:
+        return _decision(
+            "INVALID",
+            400,
+            "UNSUPPORTED_FIELD",
+            f"unsupported field(s): {', '.join(unsupported)}",
+        )
+
+    model_value = document.get("model")
+    if not isinstance(model_value, str) or not model_value.strip():
+        return _decision("INVALID", 400, "INVALID_MODEL", "model must be a non-empty string")
+    model = model_value
+
+    invalid_input = _validate_input(document, request_kind, model)
+    if invalid_input is not None:
+        return invalid_input
+
+    max_tokens_value = document.get(token_field, policy.output_default_tokens)
     if not isinstance(max_tokens_value, int) or isinstance(max_tokens_value, bool) or max_tokens_value <= 0:
         return _decision(
             "INVALID",
             400,
             "INVALID_MAX_TOKENS",
-            "max_tokens must be a positive integer",
+            f"{token_field} must be a positive integer",
             model=model,
         )
     max_tokens = max_tokens_value
@@ -329,22 +402,9 @@ def validate_request(
                 max_tokens=max_tokens,
             )
 
-    passed_extras: list[tuple[str, str]] = []
-    for name in sorted(document.keys() & extra_rules.keys()):
-        rule = extra_rules[name]
-        if rule.mode == "validate":
-            violation = _extra_field_violation(rule, document[name])
-            if violation is not None:
-                # Name the field and constraint only; never echo the value.
-                return _decision(
-                    "INVALID",
-                    400,
-                    "INVALID_EXTRA_FIELD",
-                    f"extra field {name} violates {violation}",
-                    model=model,
-                    max_tokens=max_tokens,
-                )
-        passed_extras.append((name, rule.mode))
+    passed_extras = _validate_extra_fields(document, sampling_fields, extra_rules, model, max_tokens)
+    if isinstance(passed_extras, Decision):
+        return passed_extras
 
     if model not in policy.allowed_models:
         return _decision(
@@ -361,7 +421,7 @@ def validate_request(
             "DENIED",
             403,
             "MAX_TOKENS_EXCEEDED",
-            "max_tokens exceeds the policy limit",
+            f"{token_field} exceeds the policy limit",
             rule_id="output_max_tokens",
             model=model,
             max_tokens=max_tokens,
@@ -374,6 +434,6 @@ def validate_request(
         "request is allowed",
         model,
         max_tokens,
-        extra_fields=tuple(passed_extras),
+        extra_fields=passed_extras,
         n=n,
     )

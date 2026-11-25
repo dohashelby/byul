@@ -22,6 +22,7 @@ from serving_runtime.gateway.validator import Decision
 
 
 _REQUEST_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+_CLIENT_ERROR_TYPES = {401: "authentication_error", 403: "permission_error", 429: "rate_limit_error"}
 
 
 class _DeadlineReader:
@@ -226,6 +227,12 @@ class Handler(BaseHTTPRequestHandler):
                 "error": {
                     "code": decision.reason_code,
                     "message": decision.message,
+                    "type": (
+                        "server_error"
+                        if decision.http_status >= 500
+                        else _CLIENT_ERROR_TYPES.get(decision.http_status, "invalid_request_error")
+                    ),
+                    "param": None,
                     "result": decision.result,
                     "source": decision.source,
                     "request_id": request_id,

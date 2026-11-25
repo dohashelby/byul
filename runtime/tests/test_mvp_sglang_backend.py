@@ -230,19 +230,26 @@ class SglangRelayPayloadTests(unittest.TestCase):
 
     def test_output_limit_field_depends_on_route_and_stream(self) -> None:
         backend = load_backend_config(SGLANG_EXAMPLE, environ={})
-        decision = validate_request(chat(max_tokens=64), "application/json", load_policy(POLICY))
+        policy = load_policy(POLICY)
         for route, expected, absent in (
             ("POST /v1/chat/completions", "max_completion_tokens", "max_tokens"),
             ("POST /v1/completions", "max_tokens", "max_completion_tokens"),
         ):
-            document = json.loads(chat(max_tokens=64))
+            document = json.loads(chat(max_completion_tokens=64, temperature=0.5))
             if route == "POST /v1/completions":
                 document.pop("messages")
                 document["prompt"] = "hello"
+            decision = validate_request(
+                json.dumps(document).encode(),
+                "application/json",
+                policy,
+                request_kind="chat" if route == "POST /v1/chat/completions" else "completions",
+            )
             for stream in (False, True):
                 with self.subTest(route=route, stream=stream):
                     relayed = json.loads(relay_payload(backend, document, decision, stream=stream, route=route))
                     self.assertEqual(relayed[expected], 64)
+                    self.assertEqual(relayed["temperature"], 0.5)
                     self.assertNotIn(absent, relayed)
 
     def test_info_collection_uses_model_info_without_server_info(self) -> None:

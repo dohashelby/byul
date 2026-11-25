@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -275,13 +276,14 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
             self.skipTest(f"local sockets are unavailable: {error}")
         self.addCleanup(self.engine.stop)
 
-    def start(self, auth_path: Path | None) -> GatewayApp:
+    def start(self, auth_path: Path | None, *, require_client_auth: bool = False) -> GatewayApp:
         config = MVPConfig(
             gateway_port=0,
             engine_port=0,
             policy_path=str(self.policy_path),
             data_dir=str(self.data_dir),
             auth_config_path=str(auth_path) if auth_path else None,
+            require_client_auth=require_client_auth,
         )
         try:
             gateway = GatewayApp(config, load_policy(self.policy_path), self.engine.address).start()
@@ -333,6 +335,32 @@ class AuthGatewayHttpTests(AuthHttpBase):
         self.assertEqual(status, 200)
         self.assertEqual(self.final_record(headers["X-Request-ID"])["auth"]["state"], "not_configured")
         self.assertEqual(self.status()["auth"]["state"], "not_configured")
+
+    def test_automation_requires_auth_at_default_path_before_serving_inference(self) -> None:
+        path = Path(self.temporary.name) / "mounted-auth.json"
+        with patch("serving_runtime.config.config.DEFAULT_PRODUCTION_AUTH_CONFIG", str(path)):
+            gateway = self.start(None, require_client_auth=True)
+        completion = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
+        requests = (("/v1/chat/completions", chat()), ("/v1/completions", completion))
+
+        for route, body in requests:
+            with self.subTest(path=route, state="missing"):
+                status, headers, response = self.post(body, INFERENCE_TOKEN, path=route)
+                self.assertEqual((status, json.loads(response)["error"]["code"]), (503, "AUTH_UNAVAILABLE"))
+                self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
+        self.assertEqual(gateway.status()["auth"]["state"], "error")
+        self.assertEqual(self.receipts(), 0)
+
+        self.write_json("auth-next.json", auth_document()).replace(path)
+        for route, body in requests:
+            with self.subTest(path=route, state="mounted"):
+                status, headers, response = self.post(body, path=route)
+                self.assertEqual((status, json.loads(response)["error"]["code"]), (401, "AUTH_REQUIRED"))
+                self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
+        self.assertEqual(self.receipts(), 0)
+        for route, body in requests:
+            self.assertEqual(self.post(body, INFERENCE_TOKEN, path=route)[0], 200)
+        self.assertEqual(self.receipts(), 2)
 
     def test_auth_rejections_are_not_relayed(self) -> None:
         self.start(self.write_json("auth.json", auth_document()))

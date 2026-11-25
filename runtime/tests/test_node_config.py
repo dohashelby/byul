@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from serving_runtime.cli import main
 from serving_runtime.config import node_config
-from serving_runtime.config.config import MVPConfig
+from serving_runtime.config.config import DEFAULT_PRODUCTION_AUTH_CONFIG, MVPConfig
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -76,6 +76,18 @@ class NodeConfigTests(unittest.TestCase):
         self.assertEqual(config.cilium_timeout_s, 12.5)
         plain = self.capture(["mvp"])
         self.assertEqual((plain.gateway_port, plain.relay_timeout_s, plain.cilium_timeout_s), (8080, 5.0, 10.0))
+
+    def test_auth_required_loads_deployment_default_and_keeps_explicit_overrides(self):
+        self.assertIsNone(self.capture(["mvp"]).effective_auth_config_path)
+        production = self.capture(["mvp", "--require-client-auth"])
+        self.assertEqual(production.effective_auth_config_path, DEFAULT_PRODUCTION_AUTH_CONFIG)
+
+        path = self.write('require_client_auth = true\nauth_config_path = "mounted/first.json"\n')
+        self.assertEqual(self.capture(["mvp", "--config", path]).effective_auth_config_path, "mounted/first.json")
+        self.assertEqual(
+            self.capture(["mvp", "--config", path, "--auth-config", "mounted/other.json"]).effective_auth_config_path,
+            "mounted/other.json",
+        )
 
     def test_explicit_cli_feeds_replace_each_toml_list_including_abbreviation(self):
         path = self.write(

@@ -100,6 +100,7 @@
   "--cilium-policy-status",
   "--auth-config",
   "fixtures/auth_config_path.json",
+  "--require-client-auth",
   "--target",
   "fixtures/target_path.json",
   "--observation-exceptions",

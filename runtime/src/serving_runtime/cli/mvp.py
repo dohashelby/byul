@@ -97,6 +97,11 @@ def _add_arguments_2(mvp_parser):
         metavar="PATH",
         help="시험용 인증 설정(runtime-auth/1.0). 없으면 인증 미적용",
     )
+    mvp_parser.add_argument(
+        "--require-client-auth",
+        action="store_true",
+        help="운영 설치에서 추론 인증 필수. 기본 인증 파일: /etc/serving/auth/auth.json",
+    )
     mvp_parser.add_argument("--baseline", metavar="PATH")
     mvp_parser.add_argument("--manifest", metavar="PATH")
     mvp_parser.add_argument("--collector-interval", type=float, default=5.0, metavar="SECONDS")
@@ -219,6 +224,7 @@ def _options_from_args(args):
         "observation_intent_path": args.observation_intent,
         "cilium_policy_status": args.cilium_policy_status,
         "auth_config_path": args.auth_config,
+        "require_client_auth": args.require_client_auth,
         "target_path": args.target,
         "observation_exceptions_path": args.observation_exceptions,
         "observation_timeline_path": args.observation_timeline,

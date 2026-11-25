@@ -228,7 +228,7 @@ Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택�
    ssh ubuntu@<host> 'sudo ctr -n k8s.io images import -' < serving-gateway-<tag>.tar
    ```
    매니페스트는 `serving-gateway:<tag>` + `imagePullPolicy: Never`로 참조한다(레지스트리 digest가 없어 tag 참조). 이 실행에서 `docker inspect Id`와 서버의 `sudo ctr -n k8s.io images ls` digest는 manifest digest였고, Pod의 `imageID`는 다른 config digest였다. `ctr images ls` digest는 빌드 기록의 manifest digest와 대조한다. tar의 `manifest.json`에서 `Config` 파일명을 읽어 `tar -xOf serving-gateway-<tag>.tar <Config 파일명> | sha256sum`으로 config digest를 구하고, 이를 `kubectl get pod -o jsonpath='{..imageID}'`의 `sha256:…`와 대조한다. 두 digest를 직접 같다고 판정하지 않는다. `REPLACE_GATEWAY_TAG`를 `<tag>`로 바꾼다.
-4. **인증 Secret** — `kubectl --context byul-aws-lab -n serving-lab create secret generic serving-gateway-auth --from-file=auth.json`(토큰 해시만 든 `runtime-auth/1.0`).
+4. **인증 Secret** — 새 추론 토큰의 해시를 담은 `runtime-auth/1.0` 파일을 준비한다. `kubectl --context byul-aws-lab -n serving-lab create secret generic serving-gateway-auth --from-file=auth.json`으로 설치 namespace에 넣는다. 배포는 추론 인증을 켜고 Secret을 읽기 전용 디렉터리로 마운트한다. 위 매니페스트와 같은 소스 판본의 Gateway 이미지를 사용한다. 적용 뒤 같은 정상 입력에서 토큰 생략은 401, 승인된 토큰은 200이며 401 요청은 엔진에 전달되지 않는지 확인한다. 인증 파일을 읽지 못하면 503이다.
 5. **적용** — 위 12회차 순서대로 폴더·실제 모델 경로를 확인하고 승인본을 게시한 뒤 실행한다. `MODEL_HOST_PATH`는 최종 Gateway 서버 사본과 같은 확인값이어야 한다. 점검 실패 시 아래 적용을 진행하지 않는다.
    ```bash
    sudo /opt/byul/runtime/.venv/bin/python -B -m labtools.gpu_lab_gateway_preflight \

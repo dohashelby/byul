@@ -45,6 +45,7 @@ observation_run_id = "feed-run"
 observation_intent_path = "fixtures/observation_intent_path.json"
 cilium_policy_status = true
 auth_config_path = "fixtures/auth_config_path.json"
+require_client_auth = true
 target_path = "fixtures/target_path.json"
 target_pod_route_port = 8000
 target_pod_status = false

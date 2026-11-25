@@ -66,17 +66,26 @@ class CliSurfaceContractTests(unittest.TestCase):
             (route_port["required"], route_port["default"], route_port["type"], route_port["metavar"]),
             (False, None, "int", "PORT"),
         )
-        self.assertEqual(surface.summary(actual)["arguments_total"], 163)
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 156)
+        require_auth = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--require-client-auth"]
+        )
+        self.assertEqual(
+            (require_auth["required"], require_auth["default"], require_auth["type"], require_auth["metavar"]),
+            (False, False, None, None),
+        )
+        self.assertEqual(surface.summary(actual)["arguments_total"], 164)
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 157)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
         tools["default"] = str(ROOT / "tools")
         problems, allowed = surface.compare(
-            before, legacy, set(), {"mvp --config", "mvp --target-pod-route-port"}, {"mvp --kube-context"},
+            before, legacy, set(), {"mvp --config", "mvp --target-pod-route-port", "mvp --require-client-auth"},
+            {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 3)
+        self.assertEqual(len(allowed), 4)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

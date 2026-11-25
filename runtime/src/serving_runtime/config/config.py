@@ -11,6 +11,7 @@ from serving_runtime.common.kube_context import validate_kube_context
 
 DEFAULT_COLLECTOR_INTERVAL_S = 5.0
 DEFAULT_COLLECTOR_STALE_AFTER_S = 15.0
+DEFAULT_PRODUCTION_AUTH_CONFIG = "/etc/serving/auth/auth.json"
 
 
 def _default_data_dir() -> str:
@@ -92,6 +93,7 @@ class MVPConfig:
     observation_timeline_path: str | None = None
     policy_bundle: dict[str, Any] | None = None
     cilium_timeout_s: float = 10.0
+    require_client_auth: bool = False
 
     def __post_init__(self) -> None:
         if self.backend not in {"mock", "vllm", "sglang"}:
@@ -232,6 +234,8 @@ class MVPConfig:
             raise ValueError("observation_intent_path requires a tetragon feed")
         if not isinstance(self.cilium_policy_status, bool):
             raise ValueError("cilium_policy_status must be a boolean")
+        if not isinstance(self.require_client_auth, bool):
+            raise ValueError("require_client_auth must be a boolean")
         self._validate_target_configuration()
         if self.kube_context is not None:
             validate_kube_context(self.kube_context)
@@ -239,6 +243,12 @@ class MVPConfig:
             raise ValueError("policy_bundle must be an object when configured")
         if not positive_finite(self.cilium_timeout_s):
             raise ValueError("cilium_timeout_s must be positive")
+
+    @property
+    def effective_auth_config_path(self) -> str | None:
+        if self.auth_config_path is None and self.require_client_auth:
+            return DEFAULT_PRODUCTION_AUTH_CONFIG
+        return self.auth_config_path
 
     def _validate_target_configuration(self) -> None:
         if not isinstance(self.target_pod_status, bool):

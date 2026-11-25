@@ -21,7 +21,7 @@ spec.loader.exec_module(surface)
 
 
 class CliSurfaceContractTests(unittest.TestCase):
-    def test_legacy_surface_and_approved_install_preflight_addition(self):
+    def test_legacy_surface_and_approved_runtime_additions(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))
         original_path = sys.path[:]
         try:
@@ -58,15 +58,25 @@ class CliSurfaceContractTests(unittest.TestCase):
                 ("--json",): (False, False, None),
             },
         )
-        self.assertEqual(surface.summary(actual)["arguments_total"], 162)
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 155)
+        route_port = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--target-pod-route-port"]
+        )
+        self.assertEqual(
+            (route_port["required"], route_port["default"], route_port["type"], route_port["metavar"]),
+            (False, None, "int", "PORT"),
+        )
+        self.assertEqual(surface.summary(actual)["arguments_total"], 163)
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 156)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
         tools["default"] = str(ROOT / "tools")
-        problems, allowed = surface.compare(before, legacy, set(), {"mvp --config"}, {"mvp --kube-context"})
+        problems, allowed = surface.compare(
+            before, legacy, set(), {"mvp --config", "mvp --target-pod-route-port"}, {"mvp --kube-context"},
+        )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 2)
+        self.assertEqual(len(allowed), 3)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

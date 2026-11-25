@@ -62,7 +62,7 @@ class ResponseIdTests(unittest.TestCase):
             found, value = stream.feed(chunk)
             if found:
                 ids.note(RID, value)
-        self.assertEqual(ids.pop(RID), "engine_response_id_matched")
+        self.assertEqual(ids.pop(RID), ("engine_response_id_matched", None))
         self.assertEqual(stream.pending, b"")
 
     def test_chat_stream_without_id_and_oversized_line_are_bounded(self):
@@ -93,11 +93,11 @@ class ResponseIdTests(unittest.TestCase):
         ids = _ResponseIds(limit=2)
         ids.note(RID, f"chatcmpl-{RID}")
         ids.note(RID, "other")
-        self.assertEqual(ids.pop(RID), "engine_response_id_matched")
-        self.assertEqual(ids.pop(RID), "not_available")
+        self.assertEqual(ids.pop(RID), ("engine_response_id_matched", None))
+        self.assertEqual(ids.pop(RID), ("not_available", None))
         for index in range(3):
             ids.note(f"{index}" * 32, None)
-        self.assertEqual(ids.pop("0" * 32), "not_available")  # bounded
+        self.assertEqual(ids.pop("0" * 32), ("not_available", None))  # bounded
 
 
 class ExtractTests(unittest.TestCase):

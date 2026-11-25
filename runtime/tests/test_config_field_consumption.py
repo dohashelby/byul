@@ -14,7 +14,7 @@ KNOWN_NON_CONSUMED = {}
 class ConfigFieldConsumptionTests(unittest.TestCase):
     def test_all_fields_are_read_outside_config_or_explicitly_explained(self):
         expected = {field.name for field in fields(MVPConfig)}
-        # All 57 fields are consumed here; request-flow/relay bodies need not be opened.
+        # Gateway initialization is the entry point for request-flow and relay configuration.
         tree = ast.parse((ROOT / "gateway/app.py").read_text())
         read = {
             node.attr
@@ -26,5 +26,8 @@ class ConfigFieldConsumptionTests(unittest.TestCase):
                 or (isinstance(node.value, ast.Attribute) and node.value.attr == "config")
             )
         }
+        # The Gateway reads this field through the accessor that supplies the protected default.
+        if "effective_auth_config_path" in read:
+            read.add("auth_config_path")
         self.assertTrue(all(reason.strip() for reason in KNOWN_NON_CONSUMED.values()))
         self.assertEqual(expected - read, set(KNOWN_NON_CONSUMED), "unconsumed field or stale exception")

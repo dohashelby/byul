@@ -1,11 +1,10 @@
 """Read-only request and evidence queries over the MVP JSONL journals."""
 
 from collections.abc import Callable
-import json
-import os
 from typing import Any
 
 from serving_runtime.common.clock import utc_now as _utc_now
+from serving_runtime.observation.native_receipts import termination_observation
 from serving_runtime.observation.request_attribution import project_request_attribution
 from serving_runtime.observation.store import JsonlStore
 
@@ -269,6 +268,7 @@ class QueryService:
         # The mock engine's live journal only covers its current process, so a
         # live "not_found" is evidence only for requests from this session.
         same_session = any(record.get("observation_session_id") == current_session_id for record in gateway_records)
+        native = None
         if backend_kind != "mock":
             live = {
                 "status": "not_available",
@@ -400,6 +400,11 @@ class QueryService:
             "final_state": final_state,
             "engine_receipts": matching_receipts,
             "engine_live": live,
+            **(
+                {"termination_observation": termination_observation(final_state, native)}
+                if backend_kind in ("vllm", "sglang")
+                else {}
+            ),
             "corrupt_lines": {
                 "gateway": len(gateway_corrupt),
                 "engine": len(engine_corrupt),

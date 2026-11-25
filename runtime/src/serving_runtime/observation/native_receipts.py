@@ -67,6 +67,44 @@ def select_request(records: list[dict], request_id: str) -> dict:
     }
 
 
+def termination_observation(final_state: dict | None, qualified_receipt: dict | None) -> dict:
+    """Project Gateway and verified engine termination evidence independently."""
+    outcome = (final_state or {}).get("final_outcome")
+    disconnect = "unknown" if outcome is None else "not_observed"
+    if outcome in ("client_disconnected", "CLIENT_DISCONNECTED"):
+        disconnect = "observed"
+
+    receipt = qualified_receipt or {}
+    proof = receipt.get("projection") or {}
+    checkpoint = proof.get("closure_basis") == "live_checkpoint" and proof.get("checkpoint_coverage_verified") is True
+    sealed = receipt.get("capture_state") == "closed" and receipt.get("session_sealed") is True
+    verified = (
+        outcome in ("client_disconnected", "deadline_exceeded", "ENGINE_DEADLINE")
+        and proof.get("source_data_origin") == "MEASURED"
+        and proof.get("gateway_terminated") is True
+        and proof.get("runtime_native_binding", {}).get("state") == "bound"
+        and proof.get("native_termination_verified") is True
+        and (sealed or checkpoint)
+    )
+    historical = sealed or receipt.get("historical_receipt") is True
+    return {
+        "gateway_outcome": outcome,
+        "client_disconnect": disconnect,
+        "engine_termination": "verified" if verified else "unconfirmed",
+        "worker_gpu_release": (
+            "verified" if verified and proof.get("worker_gpu_release_verified") is True else "unconfirmed"
+        ),
+        "evidence_kind": (
+            "source_qualified_native_history"
+            if verified and historical
+            else "source_qualified_native_checkpoint"
+            if verified
+            else None
+        ),
+        "projection_sha256": receipt.get("projection_sha256") if verified else None,
+    }
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
 

@@ -55,9 +55,9 @@ class RequestAttributionTests(TestCase):
 
     def projected(self, observed):
         self.query.store.append(observed)
-        return self.requests.attribute_observations(
-            self.query.query({"source": "tetragon"})["observations"]
-        )[0]["request_attribution"]
+        return self.requests.attribute_observations(self.query.query({"source": "tetragon"})["observations"])[0][
+            "request_attribution"
+        ]
 
     def test_verified_process_and_concurrent_request_candidates_are_distinct(self):
         self.append_request("a" * 32)

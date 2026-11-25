@@ -12,10 +12,7 @@ _POD_KEYS = ("namespace", "pod_name", "pod_uid", "node")
 
 def _key(*values):
     if all(
-        isinstance(value, str)
-        and 0 < len(value) <= 256
-        and value.isprintable()
-        and value == value.strip()
+        isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable() and value == value.strip()
         for value in values
     ):
         return values

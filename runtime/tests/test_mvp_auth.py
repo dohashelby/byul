@@ -335,7 +335,9 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
             self.skipTest(f"local sockets are unavailable: {error}")
         self.addCleanup(self.engine.stop)
 
-    def start(self, auth_path: Path | None, *, require_client_auth: bool = False) -> GatewayApp:
+    def start(
+        self, auth_path: Path | None, *, require_client_auth: bool = False, request_deadline_s: float = 300,
+    ) -> GatewayApp:
         config = MVPConfig(
             gateway_port=0,
             engine_port=0,
@@ -343,6 +345,7 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
             data_dir=str(self.data_dir),
             auth_config_path=str(auth_path) if auth_path else None,
             require_client_auth=require_client_auth,
+            request_deadline_s=request_deadline_s,
         )
         try:
             gateway = GatewayApp(config, load_policy(self.policy_path), self.engine.address).start()
@@ -455,41 +458,80 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.assertEqual(record["decision"]["reason_code"], reason)
 
     def test_key_revocation_denies_new_requests_and_allows_open_stream_to_finish(self) -> None:
+        self.check_active_stream_revocation("/v1/chat/completions", "disable")
+
+    def test_key_removal_denies_new_completions_and_allows_open_stream_to_finish(self) -> None:
+        self.check_active_stream_revocation("/v1/completions", "remove")
+
+    def test_key_rotation_preserves_the_original_stream_deadline(self) -> None:
+        self.check_active_stream_revocation("/v1/chat/completions", "rotate", request_deadline_s=2)
+
+    def check_active_stream_revocation(self, route: str, change: str, *, request_deadline_s: float | None = None) -> None:
         second_token = "lab-test-second-inference-token"
-        document = auth_document()
+        rotated_token = "lab-test-rotated-inference-token"
+        document = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
         document["principals"].append(
             {"principal_id": "client-b", "roles": ["inference"], "token_sha256": token_digest(second_token)}
         )
         path = self.write_json("auth.json", document)
         self.engine.stall_after_events = 1
-        self.start(path)
-        stream = dict(json.loads(chat()), stream=True)
+        self.start(path, require_client_auth=True, request_deadline_s=request_deadline_s or 300)
+        normal = chat() if route == "/v1/chat/completions" else json.dumps(
+            {"model": "test-model", "prompt": "hello", "max_tokens": 8},
+        ).encode()
+        stream = dict(json.loads(normal), stream=True)
         request = Request(
-            self.url("/v1/chat/completions"),
+            self.url(route),
             data=json.dumps(stream).encode(),
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {INFERENCE_TOKEN}"},
         )
-        with urlopen(request, timeout=3) as response:
+        with urlopen(request, timeout=4) as response:
             try:
                 self.assertEqual(response.status, 200)
                 self.assertTrue(response.readline().startswith(b"data: {"))
                 request_id = response.headers["X-Request-ID"]
 
-                document["principals"][0]["disabled"] = True
+                if change == "disable":
+                    document["principals"][0]["disabled"] = True
+                elif change == "remove":
+                    document["principals"].pop(0)
+                else:
+                    document["principals"][0]["token_sha256"] = token_digest(rotated_token)
                 self.write_json("auth-next.json", document).replace(path)
 
-                status, headers, body = self.post(chat(), INFERENCE_TOKEN)
+                status, headers, body = self.post(normal, INFERENCE_TOKEN, path=route)
                 self.assertEqual(status, 401)
                 self.assertEqual(json.loads(body)["error"]["code"], "AUTH_INVALID")
-                denied = self.final_record(headers["X-Request-ID"])
+                denied_id = headers["X-Request-ID"]
+                denied = self.final_record(denied_id)
                 self.assertFalse(denied["delivery"]["attempted"])
-                self.assertEqual(self.post(chat(), second_token)[0], 200)
+                self.assertNotIn(denied_id, {receipt["request_id"] for receipt in self.engine.receipts})
+                other_status, other_headers, _ = self.post(normal, second_token, path=route)
+                self.assertEqual(other_status, 200)
+                other = self.final_record(other_headers["X-Request-ID"])
+                self.assertEqual(other["auth"]["principal_id"], "client-b")
+                self.assertTrue(other["delivery"]["attempted"])
+                if change == "rotate":
+                    self.assertEqual(self.post(normal, rotated_token, path=route)[0], 200)
+                self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 1)
+
+                if request_deadline_s is None:
+                    self.engine.release_stalled_streams()
+                payload = response.read()
             finally:
                 self.engine.release_stalled_streams()
-            self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
         record = self.final_record(request_id)
         self.assertEqual(record["auth"]["principal_id"], "client-a")
-        self.assertEqual(record["final_outcome"], "completed")
+        if request_deadline_s is None:
+            self.assertTrue(payload.endswith(b"data: [DONE]\n\n"))
+            self.assertEqual(record["final_outcome"], "completed")
+        else:
+            self.assertNotIn(b"data: [DONE]", payload)
+            self.assertEqual(record["final_outcome"], "deadline_exceeded")
+        stored = (self.data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
+        for token in (INFERENCE_TOKEN, second_token, rotated_token):
+            self.assertNotIn(token, stored)
+            self.assertNotIn(token_digest(token), stored)
 
     def test_rate_limit_is_shared_by_routes_and_separate_by_principal(self) -> None:
         second_token = "lab-test-second-inference-token"

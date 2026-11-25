@@ -42,6 +42,11 @@ MAX_KEYS = 500
 GATEWAY_FAILURES_BEFORE_ALERT = 2
 SUSPICIOUS_EXEC = {"deny_attempted", "outside_allowlist", "suspect_binary", "exec_from_cache"}
 BAD_HEALTH = {"stale", "error"}
+GAP_SOURCES = frozenset({"observation_feed_tetragon", "observation_feed_hubble"})
+GAP_BACKFILL = {
+    "requested_unverified": "되채움 요청, 완전성 미확인",
+    "not_available": "되채움 불가",
+}
 # A character-class check also accepts credentials, Pod names and addresses.
 # Only known protocol vocabulary may leave the host, including in generic JSON.
 REASON_CODES = frozenset(
@@ -449,6 +454,58 @@ def health_alerts(previous: dict[str, str], current: dict[str, str], first_run: 
     return alerts
 
 
+def closed_gap_alerts(collectors: dict, state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Alert when a writer reports a new closed gap, even after it becomes healthy."""
+    cursors = state.get("closed_gaps")
+    if not isinstance(cursors, dict):
+        cursors = {}
+    state["closed_gaps"] = cursors
+    alerts = []
+    for item in collectors.get("collectors", []):
+        if not isinstance(item, dict) or _code(item.get("source"), GAP_SOURCES) == "OTHER":
+            continue
+        source = item["source"]
+        observed = item.get("last_value")
+        writer = observed.get("writer") if isinstance(observed, dict) else None
+        if not isinstance(writer, dict) or writer.get("configured") is not True:
+            continue
+        updated = _timestamp(writer.get("updated_at"))
+        if not updated:
+            continue
+        gap = writer.get("last_gap")
+        if gap is None:
+            cursors.setdefault(source, "")
+            continue
+        if not isinstance(gap, dict):
+            continue
+        opened = _timestamp(gap.get("opened_at"))
+        closed = _timestamp(gap.get("closed_at"))
+        if not opened or not closed or not opened <= closed <= updated:
+            continue
+        backfill = gap.get("backfill")
+        if not isinstance(backfill, str) or backfill not in GAP_BACKFILL:
+            continue
+        previous = cursors.get(source)
+        if previous is not None and closed <= _timestamp(previous):
+            continue
+        cursors[source] = closed
+        if previous is None:
+            continue  # Baseline the latest historical gap on first observation.
+        origins = {_code(value, ORIGINS) for value in (item.get("data_origin"), observed.get("data_origin"))}
+        alerts.append(
+            _alert(
+                "observation_gap",
+                "warning",
+                f"{_health_name('collector:' + source)} 수집 공백: {GAP_BACKFILL[backfill]}",
+                details={"target": "collector:" + source, "backfill": backfill,
+                         "data_origin": sorted(origins - {"OTHER"})},
+                first_at=opened,
+                last_at=closed,
+            )
+        )
+    return alerts
+
+
 # ---------------------------------------------------------------- one cycle
 
 
@@ -459,6 +516,7 @@ def empty_state() -> dict[str, Any]:
         "cursors": {},
         "totals": {},
         "health": {},
+        "closed_gaps": {},
         "gateway_failures": 0,
         "gateway_down_alerted": False,
         "pending": [],
@@ -534,6 +592,7 @@ def collect(
     current = health_states(status, collectors, summary, tetragon_state, gpu_state)
     previous = state.get("health", {})
     alerts += health_alerts(previous, current, first_run)
+    alerts += closed_gap_alerts(collectors, state)
     # Keep a known outage open through incomplete/no observation. Emit a
     # recovery only after the same source reports healthy again.
     for key, before in previous.items():

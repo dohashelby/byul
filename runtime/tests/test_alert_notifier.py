@@ -158,6 +158,67 @@ class CollectTests(unittest.TestCase):
         self.assertIn("합성 자료 포함", text)
         self.assertEqual(self.run_once(), [])
 
+    def test_closed_gap_between_healthy_polls_is_delivered_once(self):
+        source = "observation_feed_tetragon"
+        observed = {
+            "source": source,
+            "state": "ok",
+            "data_origin": "synthetic",
+            "last_value": {
+                "path": SECRETS[0],
+                "writer": {"configured": True, "updated_at": "2026-11-25T23:00:00Z", "last_gap": None},
+            },
+        }
+        self.gateway.data["/api/collectors"]["collectors"].append(observed)
+        self.assertEqual(notifier.collect(self.gateway, self.state, health_only=True), [])
+        observed["last_value"]["writer"].update(
+            updated_at="2026-11-25T23:00:10Z",
+            last_gap={
+                "opened_at": "2026-11-25T23:00:02Z",
+                "closed_at": "2026-11-25T23:00:04Z",
+                "backfill": "requested_unverified",
+                "gap_id": SECRETS[1],
+            },
+        )
+        alert, = notifier.collect(self.gateway, self.state, health_only=True)
+        self.assertEqual(alert["kind"], "observation_gap")
+        self.assertEqual(alert["details"]["backfill"], "requested_unverified")
+        self.assertEqual(alert["first_at"], "2026-11-25T23:00:02.000000Z")
+        self.assertEqual(alert["last_at"], "2026-11-25T23:00:04.000000Z")
+        body = notifier.payload([alert], "lab", "generic")
+        self.assertIn("합성 자료 포함", body["text"])
+        for private in SECRETS[:2]:
+            self.assertNotIn(private, json.dumps(body))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "alert-state.json"
+            notifier.save_state(path, self.state)
+            self.assertEqual(notifier.collect(self.gateway, notifier.load_state(path), health_only=True), [])
+
+    def test_historical_or_invalid_gap_does_not_alert(self):
+        writer = {
+            "configured": True,
+            "updated_at": "2026-11-25T23:00:05Z",
+            "last_gap": {
+                "opened_at": "2026-11-25T23:00:02Z",
+                "closed_at": "2026-11-25T23:00:04Z",
+                "backfill": "not_available",
+            },
+        }
+        source = "observation_feed_hubble"
+        self.gateway.data["/api/collectors"]["collectors"].append({
+            "source": source, "state": "ok", "last_value": {"writer": writer},
+        })
+        self.assertEqual(notifier.collect(self.gateway, self.state, health_only=True), [])
+        self.assertEqual(self.state["closed_gaps"][source], "2026-11-25T23:00:04.000000Z")
+        writer["last_gap"]["closed_at"] = "2026-11-25T23:00:20Z"
+        self.assertEqual(notifier.collect(self.gateway, self.state, health_only=True), [])
+        writer["last_gap"]["closed_at"] = "2026-11-25T23:00:05Z"
+        writer["last_gap"]["backfill"] = SECRETS[0]
+        self.assertEqual(notifier.collect(self.gateway, self.state, health_only=True), [])
+        writer["last_gap"]["backfill"] = "not_available"
+        alert, = notifier.collect(self.gateway, self.state, health_only=True)
+        self.assertEqual(alert["details"]["backfill"], "not_available")
+
     def test_health_alerts_are_edge_triggered_with_recovery(self):
         self.run_once()
         self.gateway.data["/api/collectors"] = collectors(engine_health="stale", metrics="disconnected")

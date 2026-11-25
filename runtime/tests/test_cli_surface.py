@@ -1,5 +1,6 @@
 """Freeze the existing CLI surface and its fresh-process help behavior."""
 
+import argparse
 import contextlib
 import copy
 import importlib.util
@@ -20,21 +21,50 @@ spec.loader.exec_module(surface)
 
 
 class CliSurfaceContractTests(unittest.TestCase):
-    def test_complete_surface_equals_before(self):
+    def test_legacy_surface_and_approved_install_preflight_addition(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))
         original_path = sys.path[:]
         try:
             with patch.dict(os.environ, {"COLUMNS": "100"}), patch("importlib.metadata.version") as version:
                 version.return_value = "0+contract"
                 actual = surface.dump(ROOT / "src")
+                dump_parser = surface._dump_parser
+
+                def dump_without_preflight(parser, path, out):
+                    if not path:
+                        subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+                        subparsers.choices.pop("install-preflight")
+                        subparsers._choices_actions = [
+                            a for a in subparsers._choices_actions if a.dest != "install-preflight"
+                        ]
+                    dump_parser(parser, path, out)
+
+                with patch.object(surface, "_dump_parser", side_effect=dump_without_preflight):
+                    legacy = surface.dump(ROOT / "src")
         finally:
             sys.path[:] = original_path
-        self.assertEqual(surface.summary(actual)["arguments_total"], 155)
+        self.assertEqual(set(actual["parsers"]) - set(legacy["parsers"]), {"install-preflight"})
+        options = actual["parsers"]["install-preflight"]["actions"]
+        self.assertEqual(
+            {tuple(action["options"]): (action["required"], action["default"], action["choices"]) for action in options},
+            {
+                ("-h", "--help"): (False, "==SUPPRESS==", None),
+                ("--context",): (True, None, None),
+                ("--kubeconfig",): (True, None, None),
+                ("--profile",): (True, None, ["E0", "E1", "E2"]),
+                ("--node-selector",): (False, None, None),
+                ("--cilium-namespace",): (False, "kube-system", None),
+                ("--tetragon-namespace",): (False, "kube-system", None),
+                ("--json",): (False, False, None),
+            },
+        )
+        self.assertEqual(surface.summary(actual)["arguments_total"], 162)
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 155)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
         tools["default"] = str(ROOT / "tools")
-        problems, allowed = surface.compare(before, actual, set(), {"mvp --config"}, {"mvp --kube-context"})
+        problems, allowed = surface.compare(before, legacy, set(), {"mvp --config"}, {"mvp --kube-context"})
         self.assertEqual(problems, [])
         self.assertEqual(len(allowed), 2)
 

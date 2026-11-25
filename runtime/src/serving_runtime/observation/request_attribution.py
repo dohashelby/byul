@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from serving_runtime.enforcement.attribution import timestamp
+from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
 from serving_runtime.observation.engine_receipts import REQUEST_ID
 
 
@@ -82,29 +82,52 @@ def _event_scope(event):
 def _attribution(event, intervals, window):
     identity = event.get("identity")
     actor = "confirmed" if isinstance(identity, dict) and identity.get("state") == "confirmed" else "unknown"
-    request = {"state": "unknown", "basis": None, "candidates": [], "candidate_count": 0, "gateway_window": window}
-    if event.get("data_origin") == "real" and event.get("observation_purpose") != "health_check":
-        scope, observed = _event_scope(event), timestamp(event.get("observed_at"))
-        if scope is not None and observed is not None:
-            matches = [
-                (request_id, upstream_id, session)
-                for lower, upper, request_id, upstream_id, session in intervals.get(scope, ())
-                if lower <= observed <= upper
-            ]
-            if matches:
-                request.update(
-                    state="candidate",
-                    basis="same_pod_node_and_gateway_interval",
-                    candidate_count=len(matches),
-                    candidates=[
-                        {
-                            "request_id": request_id,
-                            "upstream_request_id": upstream_id,
-                            "observation_session_id": session,
-                        }
-                        for request_id, upstream_id, session in matches[:_MAX_CANDIDATES]
-                    ],
-                )
+    request = {
+        "state": "unknown",
+        "basis": None,
+        "candidates": [],
+        "candidate_count": 0,
+        "gateway_window": window,
+        "clock": {"state": "unknown"},
+    }
+    if event.get("data_origin") != "real" or event.get("observation_purpose") == "health_check":
+        return {"actor_state": actor, "request": request}
+    scope, observed = _event_scope(event), timestamp(event.get("observed_at"))
+    if scope is None or observed is None:
+        return {"actor_state": actor, "request": request}
+    sample = identity.get("clock_sample")
+    clock_window = clock_sample_window(sample, node=scope[-1], at=observed)
+    if clock_window is None:
+        return {"actor_state": actor, "request": request}
+
+    earliest, latest = clock_window
+    measured_session = sample["gateway_observation_session_id"]
+    request["clock"] = {
+        "state": "bounded",
+        "evidence_sha256": sample["evidence_sha256"],
+        "gateway_earliest_at": earliest.isoformat(),
+        "gateway_latest_at": latest.isoformat(),
+        "gateway_observation_session_id": measured_session,
+    }
+    matches = [
+        (request_id, upstream_id, session)
+        for lower, upper, request_id, upstream_id, session in intervals.get(scope, ())
+        if session == measured_session and lower <= latest and earliest <= upper
+    ]
+    if matches:
+        request.update(
+            state="candidate",
+            basis="same_pod_node_and_gateway_interval",
+            candidate_count=len(matches),
+            candidates=[
+                {
+                    "request_id": request_id,
+                    "upstream_request_id": upstream_id,
+                    "observation_session_id": session,
+                }
+                for request_id, upstream_id, session in matches[:_MAX_CANDIDATES]
+            ],
+        )
     return {"actor_state": actor, "request": request}
 
 

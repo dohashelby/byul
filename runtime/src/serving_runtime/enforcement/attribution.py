@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
-from typing import Any
 
 SCHEMA = "runtime-tetragon-identities/1.0"
+CLOCK_SAMPLE_SCHEMA = "runtime-node-clock-sample/1.0"
 KERNEL_DATA = [
     {"index": 0, "type": "int", "source": "current_task", "resolve": "tgid", "label": "runtime_pid"},
     {
@@ -35,6 +35,71 @@ def timestamp(value):
         return at if at.tzinfo is not None else None
     except (AttributeError, TypeError, ValueError):
         return None
+
+
+def clock_sample_window(sample, *, node, at):
+    """Validate a node-clock sample and convert an event to Gateway wall time."""
+    if not isinstance(sample, dict) or sample.get("schema_version") != CLOCK_SAMPLE_SCHEMA:
+        return None
+    session, ref = sample.get("gateway_observation_session_id"), sample.get("evidence_sha256")
+    if (
+        not isinstance(node, str)
+        or not node
+        or sample.get("node") != node
+        or not isinstance(session, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", session)
+        or not isinstance(ref, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", ref)
+    ):
+        return None
+    beginning, sampled, ending = (timestamp(sample.get(field)) for field in ("valid_from", "sampled_at", "valid_until"))
+    if (
+        beginning is None
+        or sampled is None
+        or ending is None
+        or not beginning <= sampled <= ending
+        or not beginning <= at <= ending
+        or ending - beginning > timedelta(seconds=30)
+    ):
+        return None
+    lower, upper = sample.get("offset_lower_ms"), sample.get("offset_upper_ms")
+    if (
+        type(lower) is not int
+        or type(upper) is not int
+        or not -60_000 <= lower <= upper <= 60_000
+        or upper - lower > 5_000
+    ):
+        return None
+    try:
+        return at + timedelta(milliseconds=lower), at + timedelta(milliseconds=upper)
+    except OverflowError:
+        return None
+
+
+def _identity_clock_sample(index, *, node, at):
+    # Only configured identity snapshots contribute clock evidence. The raw
+    # Tetragon record may contain arbitrary metadata and is never consulted.
+    samples = index.get("clock_samples")
+    if not isinstance(samples, list) or len(samples) > 256:
+        return None
+    matches = [sample for sample in samples if clock_sample_window(sample, node=node, at=at) is not None]
+    if len(matches) != 1:
+        return None
+    selected = matches[0]
+    return {
+        field: selected[field]
+        for field in (
+            "schema_version",
+            "node",
+            "gateway_observation_session_id",
+            "evidence_sha256",
+            "valid_from",
+            "sampled_at",
+            "valid_until",
+            "offset_lower_ms",
+            "offset_upper_ms",
+        )
+    }
 
 
 def verified_binary_paths(row):
@@ -237,6 +302,9 @@ def bind_event(root: dict, index: dict | None) -> tuple[dict, dict]:
         "exec_id": process.get("exec_id"),
         "sampled_at": index["generated_at"],
     }
+    clock_sample = _identity_clock_sample(index, node=node, at=at)
+    if clock_sample is not None:
+        result["clock_sample"] = clock_sample
     if task:
         result.update(task, ns_pid=row.get("ns_pid"), node_pid=row.get("node_pid"))
     return enriched, result

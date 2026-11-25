@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
+from serving_runtime.enforcement.attribution import CLOCK_SAMPLE_SCHEMA
 from serving_runtime.enforcement.events import ObservationQuery, parse_tetragon
 from serving_runtime.gateway.http_handler import Handler
 from serving_runtime.observation.query import QueryService
@@ -16,14 +17,34 @@ from tests.test_tetragon_attribution import sample
 
 _SCOPE = {"environment": "E1-cluster", "run_id": "first-check"}
 _ENDPOINT = {"namespace": "serving", "pod_name": "engine", "pod_uid": "uid", "node": "node", "source": "direct_pod"}
+_SESSION = "8" * 32
+_MEASUREMENT = {
+    "schema_version": CLOCK_SAMPLE_SCHEMA,
+    "node": _ENDPOINT["node"],
+    "gateway_observation_session_id": _SESSION,
+    "evidence_sha256": "7" * 64,
+    "valid_from": "2026-11-05T23:59:58Z",
+    "sampled_at": "2026-11-06T00:00:01Z",
+    "valid_until": "2026-11-06T00:00:04Z",
+    "offset_lower_ms": 0,
+    "offset_upper_ms": 0,
+}
 
 
-def request(request_id, *, endpoint=None, scope=None, start="2026-11-05T23:59:59Z", end="2026-11-06T00:00:01Z"):
+def request(
+    request_id,
+    *,
+    endpoint=None,
+    scope=None,
+    session=_SESSION,
+    start="2026-11-05T23:59:59Z",
+    end="2026-11-06T00:00:01Z",
+):
     common = {
         **(_SCOPE if scope is None else scope),
         "request_id": request_id,
         "upstream_request_id": "byul-cb-" + request_id,
-        "observation_session_id": "gateway-session",
+        "observation_session_id": session,
         "backend_kind": "vllm",
     }
     return [
@@ -49,8 +70,11 @@ class RequestAttributionTests(TestCase):
         for record in request(request_id, **kwargs):
             self.gateway.append(record)
 
-    def observe(self, *, origin="real"):
+    def observe(self, *, origin="real", clock_samples=(_MEASUREMENT,), raw_clock_sample=None):
         raw, index = sample()
+        index["clock_samples"] = list(clock_samples)
+        if raw_clock_sample is not None:
+            raw["clock_sample"] = raw_clock_sample
         return parse_tetragon(raw, data_origin=origin, identity_index=index, **_SCOPE)
 
     def projected(self, observed):
@@ -76,7 +100,7 @@ class RequestAttributionTests(TestCase):
                 {
                     "request_id": key * 32,
                     "upstream_request_id": "byul-cb-" + key * 32,
-                    "observation_session_id": "gateway-session",
+                    "observation_session_id": _SESSION,
                 }
                 for key in "ab"
             ],
@@ -153,3 +177,59 @@ class RequestAttributionTests(TestCase):
         status, payload = reply.call_args.args
         self.assertEqual(status, 200)
         self.assertEqual(payload["observations"][0]["request_attribution"]["request"]["state"], "candidate")
+
+    def test_unqualified_clock_is_explicitly_unknown_and_raw_event_cannot_supply_it(self):
+        self.append_request("a" * 32)
+        observed = self.observe(clock_samples=(), raw_clock_sample=dict(_MEASUREMENT))
+        self.assertNotIn("clock_sample", observed["identity"])
+        projection = self.projected(observed)
+        self.assertEqual(projection["actor_state"], "confirmed")
+        self.assertEqual(projection["request"]["state"], "unknown")
+        self.assertEqual(projection["request"]["clock"], {"state": "unknown"})
+
+    def test_signed_offset_and_entire_uncertainty_window_include_concurrent_candidates(self):
+        self.append_request("a" * 32, start="2026-11-06T00:00:01.5Z", end="2026-11-06T00:00:01.9Z")
+        self.append_request("b" * 32, start="2026-11-06T00:00:02.1Z", end="2026-11-06T00:00:02.5Z")
+        self.append_request("c" * 32)
+        measured = {**_MEASUREMENT, "offset_lower_ms": 1500, "offset_upper_ms": 2500}
+        request_result = self.projected(self.observe(clock_samples=(measured,)))["request"]
+        self.assertEqual([row["request_id"] for row in request_result["candidates"]], ["a" * 32, "b" * 32])
+        self.assertEqual(
+            request_result["clock"],
+            {
+                "state": "bounded",
+                "evidence_sha256": measured["evidence_sha256"],
+                "gateway_earliest_at": "2026-11-06T00:00:01.500000+00:00",
+                "gateway_latest_at": "2026-11-06T00:00:02.500000+00:00",
+                "gateway_observation_session_id": _SESSION,
+            },
+        )
+        self.query.store.path.unlink()
+        self.append_request("d" * 32, start="2026-11-05T23:59:58.1Z", end="2026-11-05T23:59:58.9Z")
+        measured = {**_MEASUREMENT, "offset_lower_ms": -2000, "offset_upper_ms": -1000}
+        request_result = self.projected(self.observe(clock_samples=(measured,)))["request"]
+        self.assertEqual([row["request_id"] for row in request_result["candidates"]], ["c" * 32, "d" * 32])
+        self.assertEqual(request_result["clock"]["gateway_earliest_at"], "2026-11-05T23:59:58+00:00")
+
+    def test_stale_bad_or_ambiguous_samples_keep_clock_unknown(self):
+        for samples in (
+            ({**_MEASUREMENT, "valid_from": "2026-11-06T00:00:01Z"},),
+            ({**_MEASUREMENT, "valid_until": "2026-11-06T00:00:41Z"},),
+            ({**_MEASUREMENT, "offset_lower_ms": 1},),
+            ({**_MEASUREMENT, "offset_lower_ms": False},),
+            ({**_MEASUREMENT, "offset_upper_ms": 5001},),
+            ({**_MEASUREMENT, "node": "different-node"},),
+            ({**_MEASUREMENT, "evidence_sha256": "claimed"},),
+            (_MEASUREMENT, {**_MEASUREMENT, "evidence_sha256": "6" * 64}),
+        ):
+            with self.subTest(samples=samples):
+                observation = self.observe(clock_samples=samples)
+                self.assertNotIn("clock_sample", observation["identity"])
+                verdict = self.requests.attribute_observations([observation])[0]["request_attribution"]["request"]
+                self.assertEqual(verdict["clock"], {"state": "unknown"})
+
+    def test_known_clock_sample_cannot_join_a_different_gateway_session(self):
+        self.append_request("a" * 32, session="9" * 32)
+        result = self.projected(self.observe())["request"]
+        self.assertEqual(result["clock"]["state"], "bounded")
+        self.assertEqual(result["state"], "unknown")

@@ -45,7 +45,7 @@ class NodeConfigTests(unittest.TestCase):
         run.assert_called_once()
         return run.call_args.args[0]
 
-    def test_all_55_configurable_fields_equal_independent_cli_fixture(self):
+    def test_all_configurable_fields_equal_independent_cli_fixture(self):
         path = DATA / "node_all_fields.toml"
         values = tomllib.loads(path.read_text())
         allowed = {field.name for field in fields(MVPConfig)} - {"host", "policy_bundle"}

@@ -236,6 +236,112 @@ class QueryService:
     def attribute_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return project_request_attribution(observations, self._gateway_store)
 
+    def _external_request_evidence(
+        self,
+        request_id: str,
+        current_session_id: str,
+        gateway_records: list[dict[str, Any]],
+        engine_records: list[dict[str, Any]],
+        final_state: dict[str, Any] | None,
+        backend_kind: str,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], str, str, dict[str, Any] | None]:
+        attempted = final_state.get("delivery", {}).get("attempted") if final_state is not None else None
+        matching_receipts = []
+        live = {
+            "status": "not_available",
+            "queried_at": None,
+            "error": None,
+            "evidence_kind": "not_connected",
+        }
+        evidence_state = "gateway_only"
+        response = final_state.get("delivery", {}).get("response") if final_state is not None else None
+        response_id = final_state.get("delivery", {}).get("backend_receipt") if final_state is not None else None
+        started = next(
+            (r.get("recorded_at") for r in gateway_records if isinstance(r.get("recorded_at"), str)),
+            None,
+        )
+        log = (
+            self._engine_log_lookup(request_id, started)
+            if self._engine_log_lookup is not None and attempted is True
+            else None
+        )
+        if log is not None and log.get("status") != "not_configured":
+            live = {
+                "status": f"engine_log_{log['status']}",
+                "queried_at": log.get("collected_at"),
+                "error": None,
+                "evidence_kind": "engine_log",
+            }
+        if final_state is not None and final_state.get("result") == "INCOMPLETE":
+            evidence_summary = "최종 기록이 없어 Gateway 전달 여부 미확인"
+        elif attempted is False:
+            evidence_summary = "Gateway 미전달 확인, backend 미수신은 미확인(증거원 미연결)"
+        elif attempted is True and response == "completed":
+            evidence_summary = "Gateway 전달·응답 수신, backend 측 수신 기록 미연결"
+        else:
+            evidence_summary = "Gateway 전달 시도, backend 미수신 여부는 미확인(증거원 미연결)"
+        if log is not None and log.get("status") == "observed":
+            # Engine-side evidence: the forwarded ID appeared in the engine's own log.
+            matching_receipts = [
+                {
+                    "request_id": request_id,
+                    "received_at": log.get("observed_at"),
+                    "evidence_kind": "engine_log",
+                }
+            ]
+            evidence_state = "received"
+            evidence_summary = "엔진 로그에서 이 요청 ID 확인"
+        elif log is not None and log.get("status") == "not_observed":
+            # Logs may omit requests (logging options), so this is never "not_received".
+            evidence_summary = "엔진 로그 수집 구간 안에서 이 요청 ID 미발견(로그 설정상 미수신 단정 불가)"
+        elif response_id == "engine_response_id_matched":
+            evidence_summary = "엔진 응답 ID가 Gateway 요청 ID와 일치(엔진 로그 근거는 미연결·미확인)"
+        if self._native_receipt_restore is not None and engine_records:
+            self._native_receipt_restore(engine_records)
+        native = (
+            self._native_receipt_lookup(gateway_records, request_id, current_session_id)
+            if self._native_receipt_lookup is not None
+            else None
+        )
+        if native is None and any(row.get("kind") == "source_qualified_native_receipt" for row in engine_records):
+            evidence_state = "unknown"
+            evidence_summary = "보존된 native 근거의 현재 판본·요청 문맥 검증 미확인"
+        if native is not None:
+            matching_receipts = [native, *native.pop("historical_related_receipts", [])]
+            projection = native["projection"]
+            facts = projection.get("native_projection") or {}
+            physical = (facts.get("anchor") or {}).get("physical_process_binding_verified") is True
+            measured = projection["source_data_origin"] == "MEASURED" and (
+                physical or backend_kind == "sglang" and facts.get("native_termination_verified") is True
+            )
+            evidence_state = "received" if measured else "unknown"
+            historical = native.get("capture_state") == "closed" or native.get("historical_receipt") is True
+            checkpoint = (
+                projection.get("closure_basis") == "live_checkpoint"
+                and projection.get("checkpoint_coverage_verified") is True
+            )
+            evidence_summary = (
+                (
+                    "과거 native 요청 근거, 현재 센서 감시 상태는 별도"
+                    if historical
+                    else "native 요청 checkpoint·범위별 종결 근거"
+                    if checkpoint
+                    else "미봉인 native 요청 관측, 종결·향후 감시는 미확인"
+                )
+                + " ("
+                + projection["source_data_origin"]
+                + ")"
+            )
+            live = {
+                "status": "not_available" if historical else "confirmed" if measured else "unknown",
+                "queried_at": None,
+                "error": None,
+                "evidence_kind": "source_qualified_native_history"
+                if historical
+                else "source_qualified_native_projection",
+            }
+        return matching_receipts, live, evidence_state, evidence_summary, native
+
     def detail(
         self,
         request_id: str,
@@ -270,99 +376,9 @@ class QueryService:
         same_session = any(record.get("observation_session_id") == current_session_id for record in gateway_records)
         native = None
         if backend_kind != "mock":
-            live = {
-                "status": "not_available",
-                "queried_at": None,
-                "error": None,
-                "evidence_kind": "not_connected",
-            }
-            evidence_state = "gateway_only"
-            response = final_state.get("delivery", {}).get("response") if final_state is not None else None
-            response_id = final_state.get("delivery", {}).get("backend_receipt") if final_state is not None else None
-            started = next(
-                (r.get("recorded_at") for r in gateway_records if isinstance(r.get("recorded_at"), str)),
-                None,
+            matching_receipts, live, evidence_state, evidence_summary, native = self._external_request_evidence(
+                request_id, current_session_id, gateway_records, engine_records, final_state, backend_kind,
             )
-            log = (
-                self._engine_log_lookup(request_id, started)
-                if self._engine_log_lookup is not None and attempted is True
-                else None
-            )
-            if log is not None and log.get("status") != "not_configured":
-                live = {
-                    "status": f"engine_log_{log['status']}",
-                    "queried_at": log.get("collected_at"),
-                    "error": None,
-                    "evidence_kind": "engine_log",
-                }
-            if final_state is not None and final_state.get("result") == "INCOMPLETE":
-                evidence_summary = "최종 기록이 없어 Gateway 전달 여부 미확인"
-            elif attempted is False:
-                evidence_summary = "Gateway 미전달 확인, backend 미수신은 미확인(증거원 미연결)"
-            elif attempted is True and response == "completed":
-                evidence_summary = "Gateway 전달·응답 수신, backend 측 수신 기록 미연결"
-            else:
-                evidence_summary = "Gateway 전달 시도, backend 미수신 여부는 미확인(증거원 미연결)"
-            if log is not None and log.get("status") == "observed":
-                # Engine-side evidence: the forwarded ID appeared in the engine's own log.
-                matching_receipts = [
-                    {
-                        "request_id": request_id,
-                        "received_at": log.get("observed_at"),
-                        "evidence_kind": "engine_log",
-                    }
-                ]
-                evidence_state = "received"
-                evidence_summary = "엔진 로그에서 이 요청 ID 확인"
-            elif log is not None and log.get("status") == "not_observed":
-                # Logs may omit requests (logging options), so this is never "not_received".
-                evidence_summary = "엔진 로그 수집 구간 안에서 이 요청 ID 미발견(로그 설정상 미수신 단정 불가)"
-            elif response_id == "engine_response_id_matched":
-                evidence_summary = "엔진 응답 ID가 Gateway 요청 ID와 일치(엔진 로그 근거는 미연결·미확인)"
-            if self._native_receipt_restore is not None and engine_records:
-                self._native_receipt_restore(engine_records)
-            native = (
-                self._native_receipt_lookup(gateway_records, request_id, current_session_id)
-                if self._native_receipt_lookup is not None
-                else None
-            )
-            if native is None and any(row.get("kind") == "source_qualified_native_receipt" for row in engine_records):
-                evidence_state = "unknown"
-                evidence_summary = "보존된 native 근거의 현재 판본·요청 문맥 검증 미확인"
-            if native is not None:
-                matching_receipts = [native, *native.pop("historical_related_receipts", [])]
-                projection = native["projection"]
-                facts = projection.get("native_projection") or {}
-                physical = (facts.get("anchor") or {}).get("physical_process_binding_verified") is True
-                measured = projection["source_data_origin"] == "MEASURED" and (
-                    physical or backend_kind == "sglang" and facts.get("native_termination_verified") is True
-                )
-                evidence_state = "received" if measured else "unknown"
-                historical = native.get("capture_state") == "closed" or native.get("historical_receipt") is True
-                checkpoint = (
-                    projection.get("closure_basis") == "live_checkpoint"
-                    and projection.get("checkpoint_coverage_verified") is True
-                )
-                evidence_summary = (
-                    (
-                        "과거 native 요청 근거, 현재 센서 감시 상태는 별도"
-                        if historical
-                        else "native 요청 checkpoint·범위별 종결 근거"
-                        if checkpoint
-                        else "미봉인 native 요청 관측, 종결·향후 감시는 미확인"
-                    )
-                    + " ("
-                    + projection["source_data_origin"]
-                    + ")"
-                )
-                live = {
-                    "status": "not_available" if historical else "confirmed" if measured else "unknown",
-                    "queried_at": None,
-                    "error": None,
-                    "evidence_kind": "source_qualified_native_history"
-                    if historical
-                    else "source_qualified_native_projection",
-                }
         else:
             live = live_lookup(request_id)
             live_status = live.get("status")

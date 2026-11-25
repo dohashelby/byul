@@ -106,6 +106,8 @@
   "fixtures/observation_exceptions_path.json",
   "--observation-timeline",
   "fixtures/observation_timeline_path.json",
+  "--target-pod-route-port",
+  "8000",
   "--target-pod-snapshot",
   "fixtures/target_pod_snapshot.json",
   "--kube-context",

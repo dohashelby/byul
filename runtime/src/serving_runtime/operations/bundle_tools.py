@@ -20,7 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from serving_runtime.policy.policy_bundle import _strict_json, verify_policy_bundle
+from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, _strict_json, verify_policy_bundle
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.target.target import load_target
 from serving_runtime.policy.approval import _parse_entries
@@ -530,34 +530,9 @@ def _check_deployed_permissions(directory: Path, gid: int = 10000) -> None:
             raise ValueError(f"기존 묶음 소유권·권한 불일치(root:{gid}, 폴더 0750, 파일 0640): {path}")
 
 
-def apply_bundle(
-    bundle_dir: str | None,
-    bundle_root: str,
-    context: str,
-    namespace: str,
-    status_url: str,
-    token_env_file: str | None,
-    *,
-    kubeconfig: str | None = None,
-    dry_run: bool = False,
-    existing: str | None = None,
-    deployment_guard_path: str | None = None,
-) -> dict:
-    parsed_url = urlparse(status_url)
-    if (
-        parsed_url.scheme != "http"
-        or parsed_url.hostname not in {"127.0.0.1", "localhost"}
-        or not parsed_url.port
-        or parsed_url.path not in {"", "/"}
-        or parsed_url.query
-        or parsed_url.fragment
-    ):
-        raise ValueError("--status-url은 로컬 http://127.0.0.1:PORT 형식이어야 합니다")
-    if kubeconfig is not None and not Path(kubeconfig).is_file():
-        raise ValueError("--kubeconfig 파일이 없습니다")
-    if (bundle_dir is None) == (existing is None):
-        raise ValueError("--bundle-dir 또는 --existing 중 하나만 지정해야 합니다")
-    root = Path(bundle_root)
+def _bundle_apply_inputs(
+    root: Path, bundle_dir: str | None, existing: str | None,
+) -> tuple[VerifiedPolicyBundle, str, int]:
     current = root / "current"
     if root.is_dir() and not os.access(root, os.R_OK | os.X_OK):
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다")
@@ -590,6 +565,65 @@ def apply_bundle(
             raise FileExistsError("current.rollback이 이미 있습니다")
     except PermissionError as error:
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다") from error
+    return source, previous, gid
+
+
+def _stage_bundle_for_apply(
+    root: Path, source: VerifiedPolicyBundle, bundle_dir: str, gid: int,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix=".bundle-apply-", dir=root) as temporary:
+        staging = Path(temporary)
+        try:
+            for item in source.files:
+                dest = staging / item.relative_path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(item.content)
+            manifest_raw = (Path(bundle_dir) / "bundle.json").read_bytes()
+            if _sha(manifest_raw) != source.sha256:
+                raise ValueError("원본 bundle.json이 검증 뒤 변경되었습니다")
+            (staging / "bundle.json").write_bytes(manifest_raw)
+            for folder in [staging, *(p for p in staging.rglob("*") if p.is_dir())]:
+                os.chown(folder, 0, gid)
+                folder.chmod(0o750)
+            for file in (p for p in staging.rglob("*") if p.is_file()):
+                os.chown(file, 0, gid)
+                file.chmod(0o640)
+        except PermissionError as error:
+            raise PermissionError(f"root:{gid} 소유권·권한 설정 실패: sudo로 실행해야 합니다") from error
+        _rename_new(staging, root / source.bundle_id)
+    verify_policy_bundle(root / source.bundle_id)
+
+
+def apply_bundle(
+    bundle_dir: str | None,
+    bundle_root: str,
+    context: str,
+    namespace: str,
+    status_url: str,
+    token_env_file: str | None,
+    *,
+    kubeconfig: str | None = None,
+    dry_run: bool = False,
+    existing: str | None = None,
+    deployment_guard_path: str | None = None,
+) -> dict:
+    parsed_url = urlparse(status_url)
+    if (
+        parsed_url.scheme != "http"
+        or parsed_url.hostname not in {"127.0.0.1", "localhost"}
+        or not parsed_url.port
+        or parsed_url.path not in {"", "/"}
+        or parsed_url.query
+        or parsed_url.fragment
+    ):
+        raise ValueError("--status-url은 로컬 http://127.0.0.1:PORT 형식이어야 합니다")
+    if kubeconfig is not None and not Path(kubeconfig).is_file():
+        raise ValueError("--kubeconfig 파일이 없습니다")
+    if (bundle_dir is None) == (existing is None):
+        raise ValueError("--bundle-dir 또는 --existing 중 하나만 지정해야 합니다")
+    root = Path(bundle_root)
+    current = root / "current"
+    source, previous, gid = _bundle_apply_inputs(root, bundle_dir, existing)
 
     def guarded(candidate):
         if deployment_guard_path is not None:
@@ -612,28 +646,8 @@ def apply_bundle(
         return {"bundle_id": source.bundle_id, "previous": previous, "dry_run": True, "deployment_guard": guard_result}
     token = _token(token_env_file)
     inference_token = _token(token_env_file, "RUNTIME_INFERENCE_TOKEN") if deployment_guard_path else None
-    if existing is None:
-        with tempfile.TemporaryDirectory(prefix=".bundle-apply-", dir=root) as temporary:
-            staging = Path(temporary)
-            try:
-                for item in source.files:
-                    dest = staging / item.relative_path
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(item.content)
-                manifest_raw = (Path(bundle_dir) / "bundle.json").read_bytes()
-                if _sha(manifest_raw) != source.sha256:
-                    raise ValueError("원본 bundle.json이 검증 뒤 변경되었습니다")
-                (staging / "bundle.json").write_bytes(manifest_raw)
-                for folder in [staging, *(p for p in staging.rglob("*") if p.is_dir())]:
-                    os.chown(folder, 0, gid)
-                    folder.chmod(0o750)
-                for file in (p for p in staging.rglob("*") if p.is_file()):
-                    os.chown(file, 0, gid)
-                    file.chmod(0o640)
-            except PermissionError as error:
-                raise PermissionError(f"root:{gid} 소유권·권한 설정 실패: sudo로 실행해야 합니다") from error
-            _rename_new(staging, root / source.bundle_id)
-        verify_policy_bundle(root / source.bundle_id)
+    if bundle_dir is not None:
+        _stage_bundle_for_apply(root, source, bundle_dir, gid)
 
     def guarded_status(candidate):
         target_file = next(item for item in candidate.files if item.role == "target")

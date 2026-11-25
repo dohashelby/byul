@@ -460,6 +460,92 @@ class DeploymentGuardTest(unittest.TestCase):
                 run.assert_not_called()
             self.assertEqual((self.root / "current").readlink(), Path("previous"))
 
+    def with_target(self, bundle, target):
+        raw = json.dumps(target).encode()
+        files = tuple(
+            replace(item, content=raw, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+            if item.role == "target" else item
+            for item in bundle.files
+        )
+        return replace(bundle, target_ref=target["target_id"], files=files)
+
+    def test_approved_bundle_must_match_the_installed_gateway_target_before_mutation(self):
+        previous, verified = self.apply_fixture()
+        self.assertEqual(self.verify()["state"], "verified")
+        changes = (
+            {"target_id": "other-engine"},
+            {"kubernetes": {**self.target["kubernetes"], "selector": {"app": "other-engine"}}},
+            {"kubernetes": {**self.target["kubernetes"], "container": "other-engine"}},
+        )
+        for changeset in changes:
+            other = self.with_target(previous, {**self.target, **changeset})
+
+            def verify(path):
+                return other if Path(path).name == "previous" else verified(path)
+
+            for dry_run in (True, False):
+                with (
+                    self.subTest(changes=changeset, dry_run=dry_run),
+                    patch("serving_runtime.operations.bundle_tools.verify_policy_bundle", side_effect=verify),
+                    patch("serving_runtime.operations.bundle_tools._check_deployed_permissions"),
+                    patch("serving_runtime.bridge_update.deployment_guard.verify_deployment_guard") as guard,
+                    patch("serving_runtime.operations.bundle_tools._run") as run,
+                ):
+                    with self.assertRaisesRegex(ValueError, "현재 Gateway 대상"):
+                        self.apply(dry_run=dry_run)
+                    guard.assert_not_called()
+                    run.assert_not_called()
+                self.assertEqual((self.root / "current").readlink(), Path("previous"))
+
+    def test_same_target_scope_allows_an_independently_verified_version(self):
+        previous, verified = self.apply_fixture()
+        old_target = {**self.target, "engine": {**self.target["engine"], "version": "0.30.0"}}
+        old = self.with_target(previous, old_target)
+
+        def verify(path):
+            return old if Path(path).name == "previous" else verified(path)
+
+        with (
+            patch("serving_runtime.operations.bundle_tools.verify_policy_bundle", side_effect=verify),
+            patch("serving_runtime.operations.bundle_tools._check_deployed_permissions"),
+            patch("serving_runtime.bridge_update.deployment_guard.verify_deployment_guard",
+                  side_effect=lambda bundle, path: verify_deployment_guard(bundle, path, now=NOW)),
+            patch("serving_runtime.operations.bundle_tools._run") as run,
+        ):
+            result = self.apply(dry_run=True)
+            run.assert_not_called()
+        self.assertEqual(result["deployment_guard"]["state"], "verified")
+        self.assertEqual((self.root / "current").readlink(), Path("previous"))
+
+    def test_automatic_rollback_refuses_a_changed_workload_even_with_approval(self):
+        previous, verified = self.apply_fixture()
+        changed = self.with_target(previous, {
+            **self.target, "kubernetes": {**self.target["kubernetes"], "selector": {"app": "other-engine"}},
+        })
+        failed = False
+
+        def verify(path):
+            return changed if failed and Path(path).name == "previous" else verified(path)
+
+        def fail_status(*args, **kwargs):
+            nonlocal failed
+            failed = True
+            raise StatusMismatch("candidate did not start")
+
+        with (
+            patch("serving_runtime.operations.bundle_tools.verify_policy_bundle", side_effect=verify),
+            patch("serving_runtime.operations.bundle_tools._check_deployed_permissions"),
+            patch("serving_runtime.bridge_update.deployment_guard.verify_deployment_guard",
+                  return_value={"state": "verified"}) as guard,
+            patch("serving_runtime.operations.bundle_tools._run") as run,
+            patch("serving_runtime.operations.bundle_tools._checked_status", side_effect=fail_status),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "현재 Gateway 대상"):
+                self.apply()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual([call.args[0].bundle_id for call in guard.call_args_list], ["test", "test"])
+        self.assertEqual((self.root / "current").readlink(), Path("test"))
+
     def test_checked_status_requires_current_target_verification_for_guarded_apply(self):
         status = {
             "policy_bundle": {"bundle_id": "test"},

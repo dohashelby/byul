@@ -1,6 +1,6 @@
 # 적용·복귀의 현재 승인과 UPDATE 근거 확인
 
-`serving-runtime bundle deploy --deployment-guard /protected/deployment-guard.json ...`는 현재 외부 승인 목록과 필수 UPDATE 근거를 적용 전과 링크 전환 직전에 확인한다. `--existing` 전환에도 같은 검증을 수행한다. 실패 후 자동 복귀할 때는 이전 묶음을 다시 읽고 현재 guard·승인을 다시 확인한 뒤 링크를 되돌린다. 적용 context/namespace를 승인 target의 Kubernetes 등록과 대조한다. 적용·복귀 후에는 같은 port-forward에서 정확 bundle ID/해시·현재 target 검증·정책 활성·엔진 health를 확인한 뒤 일반 chat canary를 실행한다.
+`serving-runtime bundle deploy --deployment-guard /protected/deployment-guard.json ...`는 현재 외부 승인 목록과 필수 UPDATE 근거를 적용 전과 링크 전환 직전에 확인한다. `--existing` 전환에도 같은 검증을 수행한다. 실패 후 자동 복귀할 때는 이전 묶음을 다시 읽고 현재 guard·승인을 다시 확인한 뒤 링크를 되돌린다. 적용 context/namespace를 승인 target의 Kubernetes 등록과 대조한다. 후보와 원복 묶음의 target_id, context, namespace, Pod selector, container는 현재 Gateway에 설치된 대상과 일치해야 한다. 같은 대상의 승인된 엔진 이미지·판본과 모델 변경은 후보 묶음의 UPDATE 근거로 확인한다. 적용·복귀 후에는 같은 port-forward에서 정확 bundle ID/해시·현재 target 검증·정책 활성·엔진 health를 확인한 뒤 일반 chat canary를 실행한다.
 
 외부 승인 목록이 읽히지 않거나 필수 근거가 없으면 해당 전환을 보류한다. 자동 복귀 대상이 철회·만료됐으면 새 링크를 유지하고 복귀 실패를 보고한다. 상태 조회 불가는 기존과 같이 새 링크를 유지하고 운영자가 확인한다. canary는 해당 target 모델에 최대 8토큰(정책 상한이 더 작으면 그 값)의 일반 요청을 보내고 정상 종료 응답을 확인한다. 기존 token env 파일의 RUNTIME_INFERENCE_TOKEN을 사용하며 canary 결과에는 토큰·응답 원문을 남기지 않고 서버 request ID와 응답 해시를 보존한다. 적용 성공과 정상 복귀의 구조화된 결과를 CLI에 출력한다. 실제 GPU 엔진에서의 canary·파일 소비·정상 복귀 실증은 별도 인수한다.
 

@@ -23,7 +23,7 @@ from urllib.request import Request, urlopen
 
 from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, _strict_json, verify_policy_bundle
 from serving_runtime.policy.policy import load_policy
-from serving_runtime.target.target import load_target
+from serving_runtime.target.target import KubernetesSelector, _parse as _parse_target, load_target
 from serving_runtime.policy.approval import _parse_entries
 from serving_runtime.enforcement.intent import parse_intent
 
@@ -535,9 +535,20 @@ def _check_deployed_permissions(directory: Path, gid: int = 10000) -> None:
             raise ValueError(f"기존 묶음 소유권·권한 불일치(root:{gid}, 폴더 0750, 파일 0640): {path}")
 
 
+def _guarded_target_scope(bundle: VerifiedPolicyBundle) -> tuple[str, KubernetesSelector]:
+    targets = [item for item in bundle.files if item.role == "target"]
+    if len(targets) != 1:
+        raise ValueError("guarded deployment requires one target registration")
+    target = _parse_target(_strict_json(targets[0].content, "target"))
+    selector = target["kubernetes"]
+    if target["target_id"] != bundle.target_ref or selector is None:
+        raise ValueError("guarded deployment requires the bundle target's Kubernetes registration")
+    return target["target_id"], selector
+
+
 def _bundle_apply_inputs(
     root: Path, bundle_dir: str | None, existing: str | None,
-) -> tuple[VerifiedPolicyBundle, str, int]:
+) -> tuple[VerifiedPolicyBundle, str, VerifiedPolicyBundle, int]:
     current = root / "current"
     if root.is_dir() and not os.access(root, os.R_OK | os.X_OK):
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다")
@@ -561,7 +572,8 @@ def _bundle_apply_inputs(
         previous = os.readlink(current)
         if not _ID.fullmatch(previous) or not (root / previous).is_dir():
             raise ValueError("이전 current 대상이 안전한 묶음 폴더가 아닙니다")
-        verify_policy_bundle(root / previous).require_product_gateway_profile()
+        previous_bundle = verify_policy_bundle(root / previous)
+        previous_bundle.require_product_gateway_profile()
         if existing is None and ((root / source.bundle_id).exists() or (root / source.bundle_id).is_symlink()):
             raise FileExistsError("적용 대상 bundle_id가 이미 존재합니다")
         if (root / "current.next").exists() or (root / "current.next").is_symlink():
@@ -570,7 +582,7 @@ def _bundle_apply_inputs(
             raise FileExistsError("current.rollback이 이미 있습니다")
     except PermissionError as error:
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다") from error
-    return source, previous, gid
+    return source, previous, previous_bundle, gid
 
 
 def _stage_bundle_for_apply(
@@ -718,27 +730,32 @@ def _apply_at_root(
         before_link = _link_identity(current)
     except PermissionError:
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다") from None
-    source, previous, gid = _bundle_apply_inputs(root, bundle_dir, existing)
+    source, previous, previous_bundle, gid = _bundle_apply_inputs(root, bundle_dir, existing)
     if before_link is None or previous != before_link[0] or _link_identity(current) != before_link:
         raise BundleStateChanged("검증 도중 current 링크가 바뀌었습니다")
     if expected_current is not None and previous != expected_current:
         raise BundleStateChanged("current 링크가 요청 당시 묶음과 다릅니다")
 
-    def guarded(candidate):
-        if deployment_guard_path is not None:
-            from serving_runtime.bridge_update.deployment_guard import verify_deployment_guard
+    installed_scope = None
+    if deployment_guard_path is not None:
+        if previous_bundle.bundle_id != previous or (root / previous).is_symlink():
+            raise ValueError("current 대상은 bundle_id와 일치하는 실제 묶음 폴더여야 합니다")
+        installed_scope = _guarded_target_scope(previous_bundle)
 
-            targets = [item for item in candidate.files if item.role == "target"]
-            if len(targets) != 1:
-                raise ValueError("guarded deployment requires one target registration")
-            target = _strict_json(targets[0].content, "target")
-            scope = target.get("kubernetes")
-            if not isinstance(scope, dict) or scope.get("context") != context or scope.get("namespace") != namespace:
-                raise ValueError("적용 context/namespace가 승인 target과 다릅니다")
-            result = verify_deployment_guard(candidate, deployment_guard_path)
-            result["deployment_scope"] = {"context": context, "namespace": namespace}
-            return result
-        return None
+    def guarded(candidate):
+        if installed_scope is None:
+            return None
+        from serving_runtime.bridge_update.deployment_guard import verify_deployment_guard
+
+        scope = _guarded_target_scope(candidate)
+        _, selector = scope
+        if (selector.context, selector.namespace) != (context, namespace):
+            raise ValueError("적용 context/namespace가 승인 target과 다릅니다")
+        if scope != installed_scope:
+            raise ValueError("적용 target_id, Pod selector 또는 container가 현재 Gateway 대상과 다릅니다")
+        result = verify_deployment_guard(candidate, deployment_guard_path)
+        result["deployment_scope"] = {"context": context, "namespace": namespace}
+        return result
 
     guard_result = guarded(source)
     token = inference_token = None

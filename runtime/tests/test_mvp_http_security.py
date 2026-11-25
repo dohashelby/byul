@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import ExitStack, closing
+from http.server import BaseHTTPRequestHandler
 import json
 import re
 from pathlib import Path
@@ -201,6 +202,19 @@ class ResourceOrderingTests(unittest.TestCase):
 
 
 class ConnectionCapUnitTests(unittest.TestCase):
+    def test_listener_can_queue_the_supported_32_client_burst(self) -> None:
+        with ExitStack() as stack:
+            server = stack.enter_context(
+                LimitedThreadingHTTPServer(
+                    ("127.0.0.1", 0), BaseHTTPRequestHandler,
+                    max_connections=2, on_connection_rejected=Mock(),
+                )
+            )
+            # Pause accept() so scheduler timing cannot drain the listen queue.
+            for _ in range(32):
+                stack.enter_context(socket.create_connection(server.server_address, timeout=0.5))
+            self.assertEqual(server.connection_status(), {"active": 0, "limit": 2, "rejected": 0})
+
     def test_cap_rejects_without_starting_another_thread(self) -> None:
         class FakeSocket:
             def __init__(self) -> None:

@@ -613,6 +613,10 @@ def create_handler(
 class LimitedThreadingHTTPServer(ThreadingHTTPServer):
     """Thread-per-connection server with a non-blocking hard connection cap."""
 
+    # Leave room for a burst of connects to wait for accept() and reach the
+    # Gateway's HTTP admission checks. Active connections still use the cap.
+    request_queue_size = 128
+
     def __init__(
         self,
         server_address: tuple[str, int],

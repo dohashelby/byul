@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { CHECK_LABELS, enforceReady, type Operations } from "../src/api/operations";
+import { CHECK_LABELS, type Operations } from "../src/api/operations";
 import { BundleApplyRequest, ModeRequests, RuntimeOperationsPage } from "../src/pages/RuntimeOperations";
 import { setOperationToken } from "../src/api/operationSession";
 import { mockApi, renderAt } from "./helpers";
@@ -9,9 +9,6 @@ beforeEach(() => { setOperationToken(""); });
 function enterToken(value = "test-only") {
   fireEvent.change(screen.getByLabelText("운영 토큰"), { target: { value } });
   fireEvent.click(screen.getByRole("button", { name: "토큰 저장" }));
-}
-async function chooseMode(mode: string, policy = "runtime-tg-secret-01", server = "server-01") {
-  fireEvent.change(await screen.findByRole("combobox", { name: `${server} · ${policy} 전환 모드` }), { target: { value: mode } });
 }
 function data(): Operations {
   return { actor: { id: "approver-01", role: "approver" }, items: [{ id: "op-01", server: "server-01", kind: "bundle.apply", state: "requested", requested_by: "operator-01", created_at: new Date().toISOString(), approval_required: true, approvals: [] }],
@@ -31,115 +28,42 @@ it.each([
   expect(!!screen.queryByText(label)).toBe(visible);
   listing.unmount();
   renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await screen.findByRole("combobox", { name: /전환 모드/ });
+  fireEvent.click(screen.getByText("Tetragon 상태 조회"));
+  await screen.findByText(/runtime-tg-secret-01 · monitor/);
   expect(!!screen.queryByText(label)).toBe(visible);
   fireEvent.click(screen.getByText("토큰 지우기"));
   await waitFor(() => expect(screen.queryByText(label)).toBeNull());
 });
 
-it("모든 체크와 최신 에이전트 보고를 요구한다", () => {
-  const agent = data().agents[0];
-  const row = agent.policies[0];
-  expect(enforceReady(agent, row)).toBe(true);
-  for (const key of Object.keys(CHECK_LABELS)) expect(enforceReady(agent, { ...row, checks: { ...row.checks, [key]: false } })).toBe(false);
-  expect(enforceReady({ ...agent, at: new Date(Date.now() - 31_000).toISOString() }, row)).toBe(false);
-});
-
-it("차단은 Sigkill 확인 입력을 요구하고 탐지 복귀는 조건과 독립이다", async () => {
-  mockApi({ "/api/runtime/operations": data() });
-  renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
-  enterToken();
-  expect(screen.getByText(/역할 미확인\(전환 조건 조회 시 확인\)/)).toBeTruthy();
-  expect(screen.queryByText(/현재 역할: 조회 후 확인/)).toBeNull();
-  expect(screen.queryByText(/Sigkill 계열/)).toBeNull();
-  expect(screen.queryByLabelText("Sigkill 확인 입력")).toBeNull();
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await screen.findByRole("combobox", { name: /전환 모드/ });
-  expect(screen.queryByText(/Sigkill 계열/)).toBeNull();
-  expect(screen.queryByLabelText("Sigkill 확인 입력")).toBeNull();
-  expect(screen.getByText(/현재 역할: 승인자/)).toBeTruthy();
-  await chooseMode("enforce");
-  const enforce = await screen.findByRole("button", { name: "차단으로 전환" });
-  expect((enforce as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("Sigkill 확인 입력"), { target: { value: "ENGINE_RESTART" } });
-  expect((enforce as HTMLButtonElement).disabled).toBe(false);
-  expect(screen.getByText(/엔진 종료 → Gateway 503 → 재시작/)).toBeTruthy();
-  fireEvent.click(enforce);
-  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
-  const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST")!;
-  expect(JSON.parse(call[1]!.body as string).confirmation).toBe("ENGINE_RESTART");
-  expect(JSON.parse(call[1]!.body as string).requested_by_role).toBeUndefined();
-});
-
-it("근거가 없으면 차단 버튼을 비활성화한다", async () => {
+it("운영자는 기존 차단 정책을 관측으로만 복귀시킨다", async () => {
   const result = data();
+  result.actor = { id: "operator-01", role: "runtime_operator" };
+  result.agents[0].policies[0].expected.mode = "enforce";
   result.agents[0].policies[0].checks.evidence = false;
   mockApi({ "/api/runtime/operations": result });
   renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
   enterToken();
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await chooseMode("enforce");
-  fireEvent.change(screen.getByLabelText("Sigkill 확인 입력"), { target: { value: "ENGINE_RESTART" } });
-  expect((await screen.findByRole("button", { name: "차단으로 전환" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByText(/미충족 · 방식·spec 해시·커널/)).toBeTruthy();
-});
-
-it.each(["lsm_file_open", "sigkill_fd_install", "override_lsm", "override_syscall", "override_only", "monitor", null])("%s 방식의 enforce 요청 선택에 따라 Sigkill 안내를 표시한다", async method => {
-  const result = data();
-  result.agents[0].policies[0].method = method;
-  const needsConfirmation = ["sigkill_fd_install", "override_lsm", "override_syscall"].includes(method ?? "");
-  mockApi({ "/api/runtime/operations": result });
-  renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
-  enterToken();
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await chooseMode("enforce");
-  expect(!!screen.queryByText(/Sigkill 계열/)).toBe(needsConfirmation);
-  expect(!!screen.queryByLabelText("Sigkill 확인 입력")).toBe(needsConfirmation);
-  expect((screen.getByRole("button", { name: "차단으로 전환" }) as HTMLButtonElement).disabled).toBe(needsConfirmation);
-  if (needsConfirmation) fireEvent.change(screen.getByLabelText("Sigkill 확인 입력"), { target: { value: "ENGINE_RESTART" } });
-  await chooseMode("monitor");
-  expect(screen.queryByText(/Sigkill 계열/)).toBeNull();
+  fireEvent.click(screen.getByText("Tetragon 상태 조회"));
+  expect(await screen.findByText(/runtime-tg-secret-01 · enforce/)).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: /전환 모드/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "차단으로 전환" })).toBeNull();
   expect(screen.queryByLabelText("Sigkill 확인 입력")).toBeNull();
-  expect((screen.getByRole("button", { name: "탐지로 전환" }) as HTMLButtonElement).disabled).toBe(false);
-  await chooseMode("enforce");
-  if (needsConfirmation) expect((screen.getByLabelText("Sigkill 확인 입력") as HTMLInputElement).value).toBe("");
-  await chooseMode("");
-  expect(screen.queryByLabelText("Sigkill 확인 입력")).toBeNull();
-  expect((screen.getByRole("button", { name: "전환 요청" }) as HTMLButtonElement).disabled).toBe(true);
-});
-
-it("다른 정책 선택이나 전환 조건 재조회 시 Sigkill 확인 입력을 초기화한다", async () => {
-  const result = data();
-  result.agents[0].policies.push({ ...result.agents[0].policies[0], name: "policy-02" });
-  mockApi({ "/api/runtime/operations": result });
-  renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
-  enterToken();
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await chooseMode("enforce");
-  fireEvent.change(screen.getByLabelText("Sigkill 확인 입력"), { target: { value: "ENGINE_RESTART" } });
-  await chooseMode("enforce", "policy-02");
-  expect((screen.getByLabelText("Sigkill 확인 입력") as HTMLInputElement).value).toBe("");
-  expect((screen.getByRole("button", { name: "차단으로 전환" }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("Sigkill 확인 입력"), { target: { value: "ENGINE_RESTART" } });
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await waitFor(() => expect(screen.queryByLabelText("Sigkill 확인 입력")).toBeNull());
-  expect(screen.queryByText(/Sigkill 계열/)).toBeNull();
-});
-
-it("monitor 요청은 안전 조건 미충족이어도 Sigkill 확인 없이 기존 요청 형식으로 전송한다", async () => {
-  const result = data();
-  result.agents[0].policies[0].checks.evidence = false;
-  mockApi({ "/api/runtime/operations": result });
-  renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
-  enterToken();
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await chooseMode("monitor");
-  fireEvent.click(screen.getByRole("button", { name: "탐지로 전환" }));
+  fireEvent.click(screen.getByRole("button", { name: "관측 모드로 복귀" }));
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
   const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST")!;
   expect(JSON.parse(call[1]!.body as string)).toEqual({ kind: "tetragon.mode", server: "server-01",
     expected: result.agents[0].policies[0].expected, policy_name: "runtime-tg-secret-01", mode: "monitor" });
+});
+
+it("기존 차단 요청은 승인 버튼 없이 이력에 표시한다", async () => {
+  const result = data();
+  result.items[0].kind = "tetragon.mode";
+  result.items[0].payload = { mode: "enforce" };
+  mockApi({ "/api/runtime/operations": result });
+  renderAt("/runtime/operations", "/runtime/operations", <RuntimeOperationsPage />);
+  enterToken();
+  expect(await screen.findByRole("button", { name: "정책 모드 전환 · server-01" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "승인" })).toBeNull();
 });
 
 it.each(["정책", "운영"])("%s 화면은 보고 시각 기준 판단과 현재 모니터 창을 분리한다", async page => {
@@ -149,7 +73,7 @@ it.each(["정책", "운영"])("%s 화면은 보고 시각 기준 판단과 현�
   mockApi({ "/api/runtime/operations": result });
   renderAt("/runtime/operations", "/runtime/operations", page === "정책" ? <ModeRequests /> : <RuntimeOperationsPage />);
   enterToken();
-  if (page === "정책") fireEvent.click(screen.getByText("전환 조건 조회"));
+  if (page === "정책") fireEvent.click(screen.getByText("Tetragon 상태 조회"));
   const judgment = await screen.findByText("에이전트 판단(보고 시각 17:29:24 기준)");
   expect(judgment.title).toBe("2026-11-06 17:29:24");
   const checks = judgment.parentElement!;
@@ -176,14 +100,13 @@ it.each(["정책", "운영"])("%s 화면에 모니터 창 시작·건수·미검
   mockApi({ "/api/runtime/operations": result });
   renderAt("/runtime/operations", "/runtime/operations", page === "정책" ? <ModeRequests /> : <RuntimeOperationsPage />);
   enterToken();
-  if (page === "정책") fireEvent.click(screen.getByText("전환 조건 조회"));
+  if (page === "정책") fireEvent.click(screen.getByText("Tetragon 상태 조회"));
   expect(await screen.findByText(/node-01 · 창 시작/)).toBeTruthy();
   expect(screen.getByText(/현재 모니터 창 · node-01/)).toBeTruthy();
   expect(screen.getByText(/이벤트 3건 · 검토 2\/3건 · 오탐 1건 · 미검토 있음/)).toBeTruthy();
   expect(screen.getByText(/미충족 · 모니터 기간/)).toBeTruthy();
   if (page === "정책") {
-    await chooseMode("enforce");
-    expect((screen.getByRole("button", { name: "차단으로 전환" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "차단으로 전환" })).toBeNull();
   }
 });
 
@@ -193,7 +116,7 @@ it.each([
   ["live_trial", null, true, true, "확인: 실측 시험으로 확인"],
   [null, "evidence_required", false, false, "미확인: 동일 노드·커널·방식·정책 spec의 실측 시험 필요"],
   [null, "static_unavailable", false, true, "거부: 사전 점검에서 불가 (실측 근거보다 우선)"],
-] as const)("능력 근거 %s / %s에 따라 체크리스트와 차단 버튼을 표시한다", async (basis, reason, capability, evidence, label) => {
+] as const)("능력 근거 %s / %s에 따라 체크리스트를 표시한다", async (basis, reason, capability, evidence, label) => {
   const result = data();
   const agent = result.agents[0];
   const row = agent.policies[0];
@@ -202,15 +125,12 @@ it.each([
   row.capability_reason = reason;
   row.checks.capability = capability;
   row.checks.evidence = evidence;
-  expect(enforceReady(agent, row)).toBe(capability && evidence);
   mockApi({ "/api/runtime/operations": result });
   renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
   enterToken();
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await chooseMode("enforce");
-  fireEvent.change(screen.getByLabelText("Sigkill 확인 입력"), { target: { value: "ENGINE_RESTART" } });
+  fireEvent.click(screen.getByText("Tetragon 상태 조회"));
   expect(await screen.findByText(label)).toBeTruthy();
-  expect((screen.getByRole("button", { name: "차단으로 전환" }) as HTMLButtonElement).disabled).toBe(!(capability && evidence));
+  expect(screen.queryByRole("button", { name: "차단으로 전환" })).toBeNull();
 });
 
 it("요청 목록에 승인과 에이전트 조회 시각을 표시한다", async () => {
@@ -460,22 +380,6 @@ it("오래된 상태 보고에서는 기본 되돌리기를 막고 고급 입력
   expect(JSON.parse(call[1]!.body as string).bundle_id).toBe("manual-previous");
 });
 
-
-it.each([false, true, null])("openat의 실제 Sigkill 포함 여부 %s로 확인을 요구한다", async containsSigkill => {
-  const result = data();
-  const row = result.agents[0].policies[0];
-  row.method = "override_syscall";
-  row.contains_sigkill = containsSigkill;
-  const needsConfirmation = containsSigkill !== false;
-  mockApi({ "/api/runtime/operations": result });
-  renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
-  enterToken();
-  fireEvent.click(screen.getByText("전환 조건 조회"));
-  await chooseMode("enforce");
-  expect(!!screen.queryByLabelText("Sigkill 확인 입력")).toBe(needsConfirmation);
-  expect((screen.getByRole("button", { name: "차단으로 전환" }) as HTMLButtonElement).disabled).toBe(needsConfirmation);
-  if (!needsConfirmation) expect(screen.getByText("파일 열기만 거부, 프로세스 유지")).toBeTruthy();
-});
 
 it.each([false, true])("외부 규칙 적용 폼은 현재 묶음 해시와 명시 Cilium opt-in(%s)을 전송한다", async actual => {
   const result = data(); result.actor = { id: "operator-01", role: "runtime_operator" };

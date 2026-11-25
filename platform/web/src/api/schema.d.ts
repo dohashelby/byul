@@ -1800,7 +1800,7 @@ export interface components {
              */
             code: "OK" | "DRY_RUN" | "STATE_CHANGED" | "VALIDATION_FAILED" | "HASH_MISMATCH" | "APPROVAL_REQUIRED" | "TARGET_MISMATCH" | "SAFETY_REJECTED" | "EXECUTION_FAILED" | "ROLLED_BACK" | "STATUS_UNKNOWN" | "LEASE_EXPIRED";
             /** Reason Code */
-            reason_code?: ("BUNDLE_ROLES_MISSING" | "BUNDLE_INVALID" | "CURRENT_LINK_INVALID" | "STATUS_UNREACHABLE" | "STATUS_MISMATCH") | null;
+            reason_code?: ("BUNDLE_ROLES_MISSING" | "BUNDLE_INVALID" | "CURRENT_LINK_INVALID" | "STATUS_UNREACHABLE" | "STATUS_MISMATCH" | "TETRAGON_OBSERVATION_ONLY") | null;
             /**
              * Started At
              * Format: date-time

@@ -5376,7 +5376,8 @@
                   "BUNDLE_INVALID",
                   "CURRENT_LINK_INVALID",
                   "STATUS_UNREACHABLE",
-                  "STATUS_MISMATCH"
+                  "STATUS_MISMATCH",
+                  "TETRAGON_OBSERVATION_ONLY"
                 ]
               },
               {

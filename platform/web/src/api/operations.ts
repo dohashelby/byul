@@ -33,7 +33,3 @@ export const CHECK_LABELS: Record<string, string> = {
   policy: "정책 enabled·차단 동작", evidence: "방식·spec 해시·커널 일치 시험 근거", capability: "차단 능력 확인 (사전 점검 또는 실측 시험)",
   monitor_period: "모니터 기간·오탐 0 또는 개별 검토", collection: "수집 복구 4조건", allowed_mode: "intent 허용 모드",
 };
-export function enforceReady(agent: AgentState | undefined, row: Readiness | undefined) {
-  const age = Date.now() - Date.parse(agent?.at ?? "");
-  return !!row && age >= 0 && age < 30_000 && Object.keys(CHECK_LABELS).every(k => row.checks[k] === true);
-}

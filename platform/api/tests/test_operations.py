@@ -1,12 +1,14 @@
 """Authorization, immutable audit, lease semantics and the internal agent protocol."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import base64
 import hashlib
 import json
 from pathlib import Path
 import sys
 
 import pytest
+from fastapi import Response
 
 from byul_platform.operations import OperationStore, load_tokens
 
@@ -39,7 +41,7 @@ def test_tokens_validation_and_no_secret_repr(ops):
         load_tokens('[{"id":"duplicate","role":"viewer","sha256":"bad"}]')
 
 
-@pytest.mark.parametrize("reason", [None, "BUNDLE_ROLES_MISSING", "BUNDLE_INVALID", "CURRENT_LINK_INVALID", "STATUS_UNREACHABLE", "STATUS_MISMATCH"])
+@pytest.mark.parametrize("reason", [None, "BUNDLE_ROLES_MISSING", "BUNDLE_INVALID", "CURRENT_LINK_INVALID", "STATUS_UNREACHABLE", "STATUS_MISMATCH", "TETRAGON_OBSERVATION_ONLY"])
 def test_result_optional_safe_reason_code(ops, reason):
     item = request(ops).json()
     path = f"{BASE}/{item['id']}"
@@ -241,7 +243,9 @@ def test_runtime_capability_projection_controls_enforce(ops, classification, pro
     projected = ops.get(BASE, headers=auth("viewer-01")).json()["agents"][0]["policies"][0]
     assert projected["capability_basis"] == basis
     assert projected["capability_reason"] == reason
-    assert enforce(ops, row["expected"]).status_code == (201 if all(row["checks"].values()) else 409)
+    rejected = enforce(ops, row["expected"])
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "TETRAGON_OBSERVATION_ONLY"
 
 
 def test_monitor_window_agent_projection_and_validation(ops):
@@ -285,9 +289,20 @@ def test_runtime_readiness_mixed_monitor_only_snapshot_validates_platform_models
     assert [row.name for row in heartbeat.policies] == [secret["name"]]
 
 
-def test_two_party_approval_and_lab_self_approval(ops):
-    expected = ready(ops)
-    item = enforce(ops, expected).json()
+def test_two_party_approval_and_lab_self_approval(ops, monkeypatch):
+    from byul_platform.routes import operations
+
+    metadata = base64.urlsafe_b64encode(json.dumps({
+        "bundle_id": "new", "bundle_sha256": "a" * 64,
+    }).encode()).decode()
+    monkeypatch.setattr(operations, "export_bundle", lambda *args, **kwargs: Response(
+        b"test bundle", headers={"X-Byul-Bundle-Metadata": metadata},
+    ))
+    inputs = {
+        "kind": "bundle.apply", "policy_id": "policy-01", "policy_revision": 1,
+        "environment_id": "env-01", "environment_revision": 1,
+    }
+    item = request(ops, **inputs).json()
     path = f"{BASE}/{item['id']}"
     assert item["state"] == "requested"
     assert ops.post(path + "/claim", json={}, headers=auth("agent-01")).status_code == 409
@@ -295,10 +310,23 @@ def test_two_party_approval_and_lab_self_approval(ops):
     assert ops.post(path + "/approve", json={}, headers=auth("approver-01")).json()["state"] == "approved"
     state = ops.app.state.byul
     state.settings = replace(state.settings, operation_lab_self_approval=True)
-    second = enforce(ops, expected).json()
+    second = request(ops, **inputs).json()
     approved = ops.post(f"{BASE}/{second['id']}/approve", json={}, headers=auth("operator-01")).json()
     assert approved["approvals"][0]["self_approval"] is True
     assert approved["lab_self_approval"] is True
+
+
+@pytest.mark.parametrize("stage,state,actor", [("approve", "requested", "approver-01"), ("claim", "approved", "agent-01")])
+def test_historical_enforce_requests_remain_visible_but_cannot_advance(ops, stage, state, actor):
+    item = request(ops, **enforcement_payload()).json()
+    item.update(kind="tetragon.mode", state=state, payload={"mode": "enforce"})
+    store = OperationStore(ops.app.state.byul.policies.dir.parent)
+    with store.transaction():
+        store.append({"operation": item})
+    response = ops.post(f"{BASE}/{item['id']}/{stage}", json={}, headers=auth(actor))
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "TETRAGON_OBSERVATION_ONLY"
+    assert ops.get(BASE, headers=auth("viewer-01")).json()["items"][0]["state"] == state
 
 
 def test_heartbeat_last_poll_and_closed_result(ops):
@@ -312,8 +340,7 @@ def test_heartbeat_last_poll_and_closed_result(ops):
 
 
 def test_requested_expiry(ops):
-    expected = ready(ops)
-    item = enforce(ops, expected).json()
+    item = request(ops, **enforcement_payload()).json()
     store = OperationStore(ops.app.state.byul.policies.dir.parent)
     with store.transaction() as (records, _):
         expired = records[item["id"]]
@@ -453,21 +480,19 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
             gateway.stop()
 
 
-@pytest.mark.parametrize('method,contains_sigkill,expected_status', [
-    ('lsm_file_open', False, 201), ('override_syscall', False, 201),
-    ('override_syscall', True, 409), ('override_syscall', None, 409),
-    ('override_lsm', True, 409), ('sigkill_fd_install', True, 409),
+@pytest.mark.parametrize("method,contains_sigkill", [
+    ("lsm_file_open", False), ("override_syscall", False), ("override_syscall", True),
+    ("override_syscall", None), ("override_lsm", True), ("sigkill_fd_install", True),
 ])
-def test_confirmation_follows_actual_sigkill_actions(ops, method, contains_sigkill, expected_status):
+def test_enforce_is_denied_regardless_of_method(ops, method, contains_sigkill):
     expected = ready(ops)
-    row = ops.get(BASE, headers=auth('viewer-01')).json()['agents'][0]['policies'][0]
+    row = ops.get(BASE, headers=auth("viewer-01")).json()["agents"][0]["policies"][0]
     row.update(method=method, contains_sigkill=contains_sigkill)
-    assert ops.post(BASE + '/agent-state', headers=auth('agent-01'),
-                    json={'server': 'server-01', 'policies': [row]}).status_code == 200
-    response = request(ops, kind='tetragon.mode', policy_name=row['name'], mode='enforce', expected=expected)
-    assert response.status_code == expected_status
-    if expected_status == 409:
-        assert response.json()['detail']['code'] == 'CONFIRMATION_REQUIRED'
+    assert ops.post(BASE + "/agent-state", headers=auth("agent-01"),
+                    json={"server": "server-01", "policies": [row]}).status_code == 200
+    rejected = enforce(ops, expected)
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "TETRAGON_OBSERVATION_ONLY"
 
 
 def enforcement_payload(**extra):

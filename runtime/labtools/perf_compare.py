@@ -510,6 +510,10 @@ def _summarize_phase(rows: list[dict[str, Any]], elapsed_s: float, *, included: 
         "output_tokens": {
             "denominator": len(token_values),
             "total": sum(token_values),
+            "per_second": (
+                round(sum(token_values) / elapsed_s, 6)
+                if successful and len(token_values) == len(successful) and elapsed_s > 0 else None
+            ),
             "mean": None if not token_values else round(statistics.fmean(token_values), 6),
         },
     }
@@ -528,13 +532,14 @@ def _run_phase(
     run_index: int,
     request_function: RequestFunction,
     bearer_token: str | None,
+    prompt_offset: int = 0,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     stream = phase == "stream"
     started = time.monotonic_ns()
     rows: list[dict[str, Any]] = []
 
     def issue(request_index: int) -> dict[str, Any]:
-        prompt = plan.prompts[request_index % len(plan.prompts)]
+        prompt = plan.prompts[(prompt_offset + request_index) % len(plan.prompts)]
         payload = {
             "model": plan.model,
             "messages": [{"role": "user", "content": prompt}],
@@ -646,6 +651,56 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _execution_budget(
+    warmup_count: int, normal_count: int, stream_count: int, block_count: int, full_blocks: int,
+) -> dict[str, Any]:
+    budget_matches = (
+        warmup_count == DEFAULT_WARMUP
+        and normal_count == DEFAULT_NORMAL
+        and stream_count == DEFAULT_STREAM
+        and block_count == full_blocks
+    )
+    return {
+        "warmup_per_run": warmup_count,
+        "normal_per_run": normal_count,
+        "stream_per_run": stream_count,
+        "blocks": block_count,
+        "plan_budget": budget_matches,
+        "label": "계획 예산" if budget_matches else "계획 예산 아님",
+        "reference": {
+            "warmup_per_run": DEFAULT_WARMUP,
+            "normal_per_run": DEFAULT_NORMAL,
+            "stream_per_run": DEFAULT_STREAM,
+            "blocks": full_blocks,
+        },
+    }
+
+
+def _plan_metadata(plan: PerfPlan) -> dict[str, Any]:
+    return {
+        "schema": PLAN_SCHEMA,
+        "sha256": plan.source_sha256,
+        "model": plan.model,
+        "max_tokens": plan.max_tokens,
+        "temperature": plan.temperature,
+        "n": plan.n,
+        "concurrency": plan.concurrency,
+        "request_timeout_s": plan.request_timeout_s,
+        "input_bundle": {
+            "sha256": plan.prompt_bundle_sha256,
+            "count": len(plan.prompts),
+            "source": plan.prompt_source,
+        },
+        "modes": {
+            name: {
+                ("engine_url" if name == "DIRECT" else "gateway_url"): mode.gateway_url,
+                "description": mode.description,
+            }
+            for name, mode in plan.modes.items()
+        },
+    }
+
+
 def execute_plan(
     plan: PerfPlan,
     *,
@@ -726,12 +781,6 @@ def execute_plan(
         )
 
     elapsed_s = (time.monotonic_ns() - overall_started) / 1_000_000_000
-    budget_matches = (
-        warmup_count == DEFAULT_WARMUP
-        and normal_count == DEFAULT_NORMAL
-        and stream_count == DEFAULT_STREAM
-        and block_count == len(block_orders)
-    )
     report = {
         "schema": REPORT_SCHEMA,
         "run_id": actual_run_id,
@@ -740,42 +789,8 @@ def execute_plan(
         "wall_duration_s": round(elapsed_s, 6),
         "timing_basis": "client time.monotonic_ns; no cross-host clock subtraction",
         "measurement_type": "builtin",
-        "plan": {
-            "schema": PLAN_SCHEMA,
-            "sha256": plan.source_sha256,
-            "model": plan.model,
-            "max_tokens": plan.max_tokens,
-            "temperature": plan.temperature,
-            "n": plan.n,
-            "concurrency": plan.concurrency,
-            "request_timeout_s": plan.request_timeout_s,
-            "input_bundle": {
-                "sha256": plan.prompt_bundle_sha256,
-                "count": len(plan.prompts),
-                "source": plan.prompt_source,
-            },
-            "modes": {
-                name: {
-                    ("engine_url" if name == "DIRECT" else "gateway_url"): mode.gateway_url,
-                    "description": mode.description,
-                }
-                for name, mode in plan.modes.items()
-            },
-        },
-        "execution_budget": {
-            "warmup_per_run": warmup_count,
-            "normal_per_run": normal_count,
-            "stream_per_run": stream_count,
-            "blocks": block_count,
-            "plan_budget": budget_matches,
-            "label": "계획 예산" if budget_matches else "계획 예산 아님",
-            "reference": {
-                "warmup_per_run": DEFAULT_WARMUP,
-                "normal_per_run": DEFAULT_NORMAL,
-                "stream_per_run": DEFAULT_STREAM,
-                "blocks": len(block_orders),
-            },
-        },
+        "plan": _plan_metadata(plan),
+        "execution_budget": _execution_budget(warmup_count, normal_count, stream_count, block_count, len(block_orders)),
         "comparison_formulas": {
             "latency_increase_pct": "(candidate / baseline - 1) * 100",
             "throughput_decrease_pct": "(1 - candidate / baseline) * 100",

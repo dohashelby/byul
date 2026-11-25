@@ -45,6 +45,27 @@ class CustomerFlowTests(TestCase):
         with patch("labtools.customer_flow.request", side_effect=[*steps[:3], evidence(prior_id, "new")]):
             with self.assertRaisesRegex(ValueError, "prior Gateway session"):
                 check_flow(args, "inference-secret", "viewer-secret")
+        self.assertFalse(result["evidence_export_role_verified"])
+
+        denied = HTTPResponse(403, {}, b"")
+        protected = [
+            *steps[:2],
+            reply({"request_id": request_id}), denied, steps[2],
+            reply({"request_id": prior_id}), denied, steps[3],
+        ]
+        with patch("labtools.customer_flow.request", side_effect=protected) as exchange:
+            result = check_flow(args, "inference-secret", "viewer-secret", "export-secret")
+        self.assertTrue(result["evidence_export_role_verified"])
+        self.assertEqual(
+            [call.kwargs["token"] for call in exchange.call_args_list],
+            ["viewer-secret", "inference-secret", "viewer-secret", "viewer-secret", "export-secret",
+             "viewer-secret", "viewer-secret", "export-secret"],
+        )
+        with patch("labtools.customer_flow.request", side_effect=[*protected[:3], steps[2]]):
+            with self.assertRaisesRegex(ValueError, "accessible without"):
+                check_flow(args, "inference-secret", "viewer-secret", "export-secret")
+        with self.assertRaisesRegex(ValueError, "own credential"):
+            check_flow(args, "inference-secret", "viewer-secret", "viewer-secret")
 
     def test_credentials_require_https_or_local_forward(self):
         self.assertEqual(customer_url("https://customer.example/"), "https://customer.example")

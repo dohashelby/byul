@@ -42,7 +42,7 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" \\
   port-forward deployment/serving-gateway 18080:8080
 ```
 
-앱 HTTPS와 운영 터널에 접근할 수 있는 승인된 인수 런너에서 `SSL_CERT_FILE`을 고객 CA 검증 경로로 지정합니다. `runtime/`에서 다음과 같이 첫 체크포인트를 남깁니다. `TOKEN_ENV`는 추론·조회 토큰을 각각 지정한 0600 파일입니다. `REPORT_DIR`는 보호 폴더이며 결과 파일은 새 이름을 사용합니다.
+앱 HTTPS와 운영 터널에 접근할 수 있는 승인된 인수 런너에서 `SSL_CERT_FILE`을 고객 CA 검증 경로로 지정합니다. `runtime/`에서 다음과 같이 첫 체크포인트를 남깁니다. `TOKEN_ENV`에는 추론·조회 자격을, 별도 `EXPORT_TOKEN_ENV`에는 승인받은 `RUNTIME_EVIDENCE_EXPORT_TOKEN`을 넣습니다. 두 입력은 0600 파일입니다. `REPORT_DIR`를 보호 폴더로 정하고 결과 파일은 새 이름을 사용합니다.
 
 ```sh
 checkpoint() (
@@ -52,12 +52,13 @@ checkpoint() (
     --phase "$phase" --bundle-id "$bundle_id" --bundle-sha256 "$bundle_sha256" \\
     --inference-url "$INFERENCE_URL" --operations-url http://127.0.0.1:18080 \\
     --target-id "$TARGET_ID" --model "$MODEL" --token-env-file "$TOKEN_ENV" \\
+    --evidence-token-env-file "$EXPORT_TOKEN_ENV" \\
     --out "$REPORT_DIR/$phase.json" "$@"
 )
 checkpoint installed "$BASE_ID" "$BASE_SHA"
 ```
 
-인수 코드와 권한 설정 판본을 일치시킵니다. 증거 반출이 독립 권한인 배포에서는 별도 반출 자격을 전달할 수 있는 인수 도구를 쓰고, 운영 조회 자격만으로 반출이 거부되는지도 확인합니다. 고객 앱이 `GET /v1/models`를 쓰는 배포에서는 추론 자격으로 허용 모델 별칭이 반환되는지 확인합니다. 실제 앱 경로에서 스트림이 정상 종료하는지, 같은 앱 주소에서 viewer 토큰을 사용해도 운영 경로가 거부되는지를 별도로 확인합니다. 엔진 직접 연결은 승인된 Gateway 경로만 열려 있는지 확인합니다.
+체크포인트는 운영 조회 자격의 요청 상세 조회, 같은 자격으로 증거 반출 시 HTTP 403, 독립 반출 자격의 증거 다운로드를 확인합니다. 고객 앱이 `GET /v1/models`를 쓰는 배포에서는 추론 자격으로 허용 모델 별칭이 반환되는지 확인합니다. 실제 앱 경로에서 스트림이 정상 종료하는지, 같은 앱 주소에서 viewer 토큰을 사용해도 운영 경로가 거부되는지를 별도로 확인합니다. 엔진 직접 연결은 승인된 Gateway 경로만 열려 있는지 확인합니다.
 
 ## 정책 변경·원복과 사건 확인
 

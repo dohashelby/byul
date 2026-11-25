@@ -23,16 +23,18 @@ def customer_url(value):
     return base
 
 
-def check_flow(args, inference_token, viewer_token):
+def check_flow(args, inference_token, viewer_token, export_token=None):
     inference_url = customer_url(args.inference_url)
     operations_url = customer_url(args.operations_url)
     if re.fullmatch(r"[0-9a-f]{64}", args.bundle_sha256) is None:
         raise ValueError("expected deployment bundle SHA-256")
     if args.phase == "recovered" and not args.previous_request_id:
         raise ValueError("recovery requires a previous request ID")
+    if export_token is not None and export_token in {viewer_token, inference_token}:
+        raise ValueError("evidence export requires its own credential")
 
-    def get(path):
-        reply = request("GET", operations_url + path, token=viewer_token, allow_https=True)
+    def get(path, *, token=viewer_token):
+        reply = request("GET", operations_url + path, token=token, allow_https=True)
         if reply.status != 200:
             raise ValueError(f"operations read returned HTTP {reply.status}")
         return reply, document(reply)
@@ -69,7 +71,15 @@ def check_flow(args, inference_token, viewer_token):
     def evidence(request_id):
         if UUID.fullmatch(request_id) is None:
             raise ValueError("invalid evidence request ID")
-        reply, exported = get(f"/api/requests/{request_id}/evidence")
+        detail = f"/api/requests/{request_id}"
+        if export_token is not None:
+            _, viewed = get(detail)
+            if viewed.get("request_id") != request_id:
+                raise ValueError("the viewer did not receive the requested detail")
+            denied = request("GET", operations_url + detail + "/evidence", token=viewer_token, allow_https=True)
+            if denied.status != 403:
+                raise ValueError("evidence export is accessible without the export role")
+        reply, exported = get(detail + "/evidence", token=export_token or viewer_token)
         state = exported.get("final_state") or {}
         finals = [row for row in exported.get("gateway_records", []) if row.get("phase") == "final"]
         if (
@@ -99,6 +109,7 @@ def check_flow(args, inference_token, viewer_token):
         "target_id": args.target_id,
         "request": new,
         "previous_request": old,
+        "evidence_export_role_verified": export_token is not None,
     }
 
 
@@ -114,6 +125,7 @@ def main() -> int:
     parser.add_argument("--max-tokens", type=int, default=8)
     parser.add_argument("--previous-request-id")
     parser.add_argument("--token-env-file", type=Path, required=True)
+    parser.add_argument("--evidence-token-env-file", type=Path, help="0600 file with RUNTIME_EVIDENCE_EXPORT_TOKEN")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -122,6 +134,8 @@ def main() -> int:
         result = check_flow(
             args, _read_token(args.token_env_file, "RUNTIME_INFERENCE_TOKEN"),
             _read_token(args.token_env_file, "RUNTIME_VIEWER_TOKEN"),
+            _read_token(args.evidence_token_env_file, "RUNTIME_EVIDENCE_EXPORT_TOKEN")
+            if args.evidence_token_env_file is not None else None,
         )
         descriptor = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:

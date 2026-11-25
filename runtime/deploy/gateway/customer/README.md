@@ -1,0 +1,89 @@
+# 고객 Gateway 배포
+
+고객 Gateway는 배포 입력 파일 한 개에서 엔진 연결, 추론 TLS, 자격 Secret, 정책 묶음과 기록 디렉터리를 연결합니다. [입력 예시](customer.example.json)를 복사해 고객 값을 채웁니다. 지정된 고객 namespace에 Cilium과 Tetragon을 준비한 뒤, 운영자가 승인한 사설 HTTPS 주소를 앱에 등록합니다. 기본 운영 조회는 Pod의 loopback에서 시작합니다. 고객 구성은 GPU LAB 배포 패치와 별개로 렌더링할 수 있습니다.
+
+## 설치 전 확인
+
+1. 클러스터의 대상 Gateway·엔진 워커를 지정해 `install-preflight --profile E0|E1|E2`를 실행합니다. Ready 센서가 실제 정책과 엔진 사건을 처리하는지도 현장 인수에서 확인합니다. Gateway 이미지와 엔진 이미지·모델 고정 판본을 기록합니다. Gateway 이미지 입력은 digest로 지정합니다. [클러스터 사전 점검](../../install/README.md#설치-전-클러스터-점검)
+2. 기존 고객 namespace에 운영자가 만든 추론·조회 역할의 `auth.json` Secret과 추론 인증서·키 Secret을 준비합니다. 서버 인증서 SAN은 클라이언트가 사용할 Service DNS 이름과 일치해야 합니다. 운영 계정과 일반 추론 계정은 각각의 자격을 받습니다. 자격 원문을 입력 JSON이나 ConfigMap에 넣지 않습니다. [인증 입력 형식](../../install/첫_설치_준비.md#2-새-인증-입력-생성)
+3. 선택한 Gateway 노드에 `bundle_root`와 기존 `current` 상대 링크, 검토한 `revocations.json`을 준비합니다. 기준·후보의 정책과 대상은 실제 클러스터, namespace, 엔진·모델과 일치해야 합니다. 기존 묶음은 root:GID 10000으로 폴더 0750, 파일 0640을 사용합니다. 외부 승인·UPDATE 증거와 token env 파일은 운영자의 별도 보호 경로에 둡니다. [정책 가드](../../../docs/deployment-evidence-guard.md)
+4. `journal.host_path`를 선택하면 Gateway UID/GID 10000:10000이 쓰는 기존 0700 폴더로 배치를 고정합니다. `journal.existing_pvc`는 해당 namespace의 기존 Bound `ReadWriteOncePod` PVC를 사용합니다. 재연결 노드에는 묶음과 선택한 수집기 경로도 준비합니다. 관측 호스트 폴더는 읽기 전용으로 마운트합니다. 수집기의 `hubble.jsonl`, `tetragon.jsonl`과 각 `.heartbeat.json`을 준비합니다. E1에서 프로세스와 노드 시계 근거를 연결할 때는 같은 폴더에 `tetragon-identities.json`을 둡니다. 대상 확인에는 승인 묶음과 같은 `kube_context`의 읽기 전용 `target-pods.json` 스냅샷이 필요합니다. E1에서 직접 Pod 라우팅을 쓰면 `direct_engine_pod_port`에 실제 엔진 포트를 지정합니다. [Gateway 경로와 기록 저장](../../install/고객_경로와_저장.md)
+
+## 입력과 용량 설정
+
+| 고객 입력 | 바꿀 값 |
+| --- | --- |
+| `engine` | `kind`에 `vllm` 또는 `sglang`, `base_url`에 실제 내부 엔진 주소, `model_map`에 앱 모델과 엔진의 이름을 넣습니다. 엔진 격리와 엔진 연결 보호는 실제 고객 네트워크에서 확인합니다. |
+| `tls_secret` / `auth_secret` | 같은 namespace의 기존 TLS 및 인증 Secret 이름을 지정합니다. 앱 자격과 운영자 조회 자격을 분리합니다. 고객판에서 조회와 증거 반출을 분리할 때는 `auth.json`에 조회 역할과 `GET /api/requests/*/evidence` 전용 `evidence_exporter` 역할을 따로 둡니다. |
+| `client_namespace` / `client_labels` | 추론 허용 원본의 namespace와 Pod 라벨을 지정합니다. Cilium의 기존 허용 정책과 합산한 실제 경로를 확인합니다. |
+| `bundle_root` / `journal` | 노드의 정책 묶음 부모 경로와 기록 저장 위치를 각각 입력합니다. JSON 예시는 호스트 디스크를 사용합니다. 기존 PVC를 쓸 때는 `journal` 객체를 `{"existing_pvc": "승인된-PVC-이름"}`으로 바꿉니다. |
+| `node_selector`, `tolerations` / `resources` | 저장·수집 인프라가 준비된 노드를 선택합니다. 필요한 toleration과 Kubernetes CPU·메모리 요청·제한만 넣습니다. |
+| `capacity` | 활성 추론 `max_concurrent_requests`, 활성 연결 `max_connections`, 헤더·본문 `request_header_timeout_s`·`request_body_timeout_s`, 엔진 중계 `relay_timeout_s`, 스트림 유휴 `stream_idle_timeout_s`, 전체 요청 `request_deadline_s`, 엔진 상태 확인 `status_timeout_s`, 선택형 스트림 유휴 연결 확인 `stream_liveness_interval_s`를 지정할 수 있습니다. |
+
+예시의 `capacity`는 비워 둡니다. 생략하면 현재 Gateway 기본값으로 동작하며 고객 환경의 합격 수치와 운영 기본값은 예비 측정 뒤 정합니다. `status_timeout_s`는 엔진 연결 JSON을 통해 설정합니다. 나머지 값은 `serve --config`가 읽는 TOML에서 적용합니다. 두 곳에 같은 한도를 둘 필요가 없습니다.
+
+토큰과 요청 본문 한도는 승인할 정책 원본의 `runtime.gateway`에서 설정합니다. `allowed_models`, `output_default_tokens`, `output_max_tokens`, `max_body_bytes`는 묶음 빌드 입력입니다. 요청에서 출력 토큰을 생략하면 정책의 `output_default_tokens`를 사용합니다. 지원 정책 판본에서는 `max_context_tokens`, `max_n`, `extra_fields`도 검토합니다. 주체별 빈도 제한은 승인한 `auth.json` 주체의 `rate_limit` 설정을 사용합니다. 설정 변경은 새 정책 묶음과 외부 승인·실측 근거를 거칩니다. [정책 묶음 변환 입력](../../../docs/정책묶음_변환규칙.md)
+
+## 렌더링과 첫 정상 요청
+
+`runtime/`에서 JSON을 렌더링합니다. 출력은 Kubernetes가 읽는 YAML 스트림입니다. 정책과 Secret, PVC 자체는 각 책임자가 관리합니다.
+
+```sh
+python3 -B deploy/gateway/customer/render.py /secure/customer.json > /secure/customer-gateway.yaml &&
+kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f /secure/customer-gateway.yaml &&
+kubectl --context "$BYUL_CONTEXT" apply -f /secure/customer-gateway.yaml &&
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-gateway
+```
+
+생성된 ConfigMap은 두 설정 파일의 해시로 이름을 고정합니다. 파일을 다시 렌더링하면 새 ConfigMap을 참조하고 Gateway를 한 복제본으로 교체합니다. 인증서 회전도 승인된 재시작이 필요합니다. 지정한 클라이언트 Pod에서 인증서를 검증하는 HTTPS 연결과 정상 추론을 확인합니다. 운영자는 로컬 18080에서 별도 조회 경로를 열어 같은 요청 ID의 판정과 처리 엔진을 확인합니다. 이 터널은 Gateway가 재시작한 뒤 다시 연결합니다.
+
+```sh
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" \\
+  port-forward deployment/serving-gateway 18080:8080
+```
+
+앱 HTTPS와 운영 터널에 접근할 수 있는 승인된 인수 런너에서 `SSL_CERT_FILE`을 고객 CA 검증 경로로 지정합니다. `runtime/`에서 다음과 같이 첫 체크포인트를 남깁니다. `TOKEN_ENV`는 추론·조회 토큰을 각각 지정한 0600 파일입니다. `REPORT_DIR`는 보호 폴더이며 결과 파일은 새 이름을 사용합니다.
+
+```sh
+checkpoint() (
+  phase=$1 bundle_id=$2 bundle_sha256=$3
+  shift 3
+  SSL_CERT_FILE="$CA_FILE" .venv/bin/python -m labtools.customer_flow \\
+    --phase "$phase" --bundle-id "$bundle_id" --bundle-sha256 "$bundle_sha256" \\
+    --inference-url "$INFERENCE_URL" --operations-url http://127.0.0.1:18080 \\
+    --target-id "$TARGET_ID" --model "$MODEL" --token-env-file "$TOKEN_ENV" \\
+    --out "$REPORT_DIR/$phase.json" "$@"
+)
+checkpoint installed "$BASE_ID" "$BASE_SHA"
+```
+
+인수 코드와 권한 설정 판본을 일치시킵니다. 증거 반출이 독립 권한인 배포에서는 별도 반출 자격을 전달할 수 있는 인수 도구를 쓰고, 운영 조회 자격만으로 반출이 거부되는지도 확인합니다. 고객 앱이 `GET /v1/models`를 쓰는 배포에서는 추론 자격으로 허용 모델 별칭이 반환되는지 확인합니다. 실제 앱 경로에서 스트림이 정상 종료하는지, 같은 앱 주소에서 viewer 토큰을 사용해도 운영 경로가 거부되는지를 별도로 확인합니다. 엔진 직접 연결은 승인된 Gateway 경로만 열려 있는지 확인합니다.
+
+## 정책 변경·원복과 사건 확인
+
+묶음 루트가 있는 노드의 Python 환경에 BYUL과 UPDATE 모듈을 준비합니다. 가드 파일, 후보 폴더, 기존 기준 묶음, token env 파일을 준비합니다. 이전 묶음에 대한 현재 외부 승인과 UPDATE 근거까지 확인합니다. 후보는 승인한 플랫폼 정책, 서버 대상 값, 관측 intent로 `bundle build`한 뒤 `bundle verify --bundle-dir`로 정책 파일과 묶음 해시를 다시 확인합니다. 가드의 상태 조회용 로컬 18081은 수동 운영 터널 18080과 분리합니다.
+
+```sh
+deploy_bundle() {
+  sudo -E .venv/bin/python -m serving_runtime bundle deploy \\
+    --context "$BYUL_CONTEXT" --namespace "$BYUL_NAMESPACE" --kubeconfig "$KUBECONFIG" \\
+    --bundle-root "$BUNDLE_ROOT" --deployment-guard "$GUARD_FILE" \\
+    --token-env-file "$TOKEN_ENV" --status-url http://127.0.0.1:18081 "$@"
+}
+deploy_bundle --bundle-dir "$CANDIDATE_DIR" --dry-run &&
+deploy_bundle --existing "$BASE_ID" --dry-run
+```
+
+두 검사가 성공하면 승인된 작업 창에서 `deploy_bundle --bundle-dir "$CANDIDATE_DIR"`를 실행합니다. 새 Pod로 운영 포트 전달을 다시 연결하고 `checkpoint applied "$CANDIDATE_ID" "$CANDIDATE_SHA"`로 확인합니다. 이어 `deploy_bundle --existing "$BASE_ID"`를 실행합니다. 기준 정책이 복귀한 Pod에 포트를 다시 연결하고 `checkpoint rolled-back "$BASE_ID" "$BASE_SHA"`를 실행합니다. 각 단계의 적용·조회·추론이 확인되어야 다음 단계로 넘어갑니다.
+
+요청 ID로 보호된 운영 화면이나 `GET /api/requests/{id}`의 대상·정책 해시·최종 판정을 확인합니다. E1에서는 처리 Pod UID·노드와 관측 사건의 후보·확정 상태를 살핍니다. `GET /api/requests/{id}/evidence`에서 승인된 파일을 받아 해시를 대조합니다. 각 체크포인트에는 요청 ID와 증거 파일 해시가 남습니다. [증거 목록과 검증](../../../docs/증거목록_생성과플랫폼연결.md)
+
+## 복구 리허설
+
+이전 Gateway의 정상 요청 ID와 상태, 이전 묶음·저널 백업을 보호 경로에 저장합니다. 실행 중인 Gateway 작성자를 모두 정지한 뒤 백업 사본을 새 보호 디렉터리 또는 기존 PVC에 복원합니다. 기존 기록과 정책을 보존하고 새 저장 위치를 JSON의 `journal`에 입력한 뒤 렌더링합니다. 단일 Gateway를 다시 올리고 실제 배치 노드와 마운트, 이전 요청과 같은 정책의 신규 요청을 확인합니다.
+
+```sh
+checkpoint recovered "$BASE_ID" "$BASE_SHA" --previous-request-id "$PREVIOUS_REQUEST_ID"
+```
+
+복구 체크포인트는 이전·신규 Gateway 세션이 다르고 두 요청의 증거를 모두 조회할 수 있는지 검사합니다. 실제 노드 교체, PVC 재연결과 허용 중단 시간을 함께 기록합니다. [Gateway 백업과 단일 작성자 복구](../../install/README.md#gateway-저널-백업과-복구)

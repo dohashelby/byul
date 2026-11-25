@@ -1,0 +1,109 @@
+"""Check native customer deployment inputs against the runtime's actual config loaders."""
+
+from copy import deepcopy
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+
+import pytest
+
+from serving_runtime.cli import build_parser
+from serving_runtime.cli.mvp import _options_from_args
+from serving_runtime.config.config import MVPConfig
+from serving_runtime.config.node_config import apply_node_defaults
+from serving_runtime.gateway.backend import load_backend_config
+
+
+CUSTOMER = Path(__file__).resolve().parents[1] / "deploy/gateway/customer"
+EXAMPLE = CUSTOMER / "customer.example.json"
+SPEC = importlib.util.spec_from_file_location("customer_gateway_renderer", CUSTOMER / "render.py")
+renderer = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(renderer)
+
+
+def resources(values=None):
+    if values is None:
+        data = subprocess.check_output([sys.executable, "-B", str(CUSTOMER / "render.py"), str(EXAMPLE)], text=True)
+        return [json.loads(document) for document in data.split("---\n")[1:]]
+    return renderer.render(values)
+
+
+@pytest.mark.parametrize("kind", ["vllm", "sglang"])
+def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(tmp_path, kind):
+    values = json.loads(EXAMPLE.read_text())
+    values["engine"]["kind"] = kind
+    if kind == "vllm":
+        network, config, deployment, service = resources()
+    else:
+        values["journal"] = {"existing_pvc": "approved-journal"}
+        values["capacity"] = {"max_connections": 7, "status_timeout_s": 2.5}
+        values["direct_engine_pod_port"] = 8000
+        network, config, deployment, service = resources(values)
+    assert {item["metadata"]["namespace"] for item in (network, config, deployment, service)} == {values["namespace"]}
+    assert deployment["spec"]["replicas"] == 1
+    assert deployment["spec"]["strategy"] == {"type": "Recreate"}
+    pod = deployment["spec"]["template"]["spec"]
+    gateway = pod["containers"][0]
+    assert pod["automountServiceAccountToken"] is False
+    assert gateway["args"] == ["serve", "--config", "/etc/byul/config/node.toml"]
+    assert service["spec"]["type"] == "ClusterIP"
+    assert service["spec"]["ports"] == [{"name": "https", "port": 443, "targetPort": "inference-https"}]
+    ingress = network["spec"]["ingress"][0]
+    assert ingress["from"] == [{
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": values["client_namespace"]}},
+        "podSelector": {"matchLabels": values["client_labels"]},
+    }]
+    assert ingress["ports"] == [{"port": 9443, "protocol": "TCP"}]
+    mounts = {item["name"]: item for item in gateway["volumeMounts"]}
+    volumes = {item["name"]: item for item in pod["volumes"]}
+    assert volumes["config"]["configMap"]["name"] == config["metadata"]["name"]
+    assert config["immutable"]
+    for protected in ("bundles", "auth", "tls", "observation"):
+        assert mounts[protected]["readOnly"]
+    assert mounts["journal"]["readOnly"] is False
+    if kind == "vllm":
+        assert volumes["journal"]["hostPath"] == {"path": values["journal"]["host_path"], "type": "Directory"}
+    else:
+        assert volumes["journal"]["persistentVolumeClaim"] == {"claimName": "approved-journal"}
+
+    assert set(config["data"]) == {"node.toml", "backend.json"}
+    for name, content in config["data"].items():
+        (tmp_path / name).write_text(content)
+    options_text = tomllib.loads(config["data"]["node.toml"])
+    parser = build_parser()
+    cli = ["--config", str(tmp_path / "node.toml")]
+    apply_node_defaults(parser._command_parsers["serve"], cli, production=True)
+    args = parser.parse_args(["serve", *cli])
+    options = _options_from_args(args)
+    options["data_dir"] = args.data_dir
+    config = MVPConfig(**options)
+    backend = load_backend_config(tmp_path / "backend.json")
+    assert config.backend == backend.kind == kind
+    assert config.data_dir == mounts["journal"]["mountPath"]
+    assert config.target_pod_snapshot.startswith(mounts["observation"]["mountPath"] + "/")
+    assert config.gateway_port != config.inference_port
+    assert args.policy_bundle == mounts["bundles"]["mountPath"] + "/current"
+    assert config.require_client_auth
+    if kind == "vllm":
+        assert renderer.CAPACITY_FIELDS.isdisjoint(options_text)
+        assert backend.timeouts == {}
+    else:
+        assert config.max_connections == 7
+        assert config.target_pod_route_port == 8000
+        assert backend.timeouts["status_timeout_s"] == 2.5
+
+
+@pytest.mark.parametrize("change", [
+    {"client_labels": {}},
+    {"gateway_image": "registry.example/byul/gateway:latest"},
+    {"capacity": {"max_concurrent_requests": True}},
+    {"journal": {"host_path": "/srv/byul/customer/bundles/duplicate"}},
+    {"journal": {"host_path": "/srv/duplicate", "existing_pvc": "already-bound"}},
+])
+def test_customer_renderer_rejects_unsafe_or_ambiguous_values(change):
+    values = json.loads(EXAMPLE.read_text())
+    with pytest.raises(ValueError):
+        renderer.render({**deepcopy(values), **change})

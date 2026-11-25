@@ -121,6 +121,8 @@ class Config:
     execute: bool = False
     sudo_bundle_apply: bool = False
     lab_self_approval: bool = False
+    deployment_guard: str | None = None
+    deployment_token_env_file: str | None = None
 
 
 @contextmanager
@@ -504,8 +506,11 @@ class Agent:
         self.check_target(bundle)
         return destination
 
-    def execute_bundle(self, source, existing):
+    def execute_bundle(self, source, existing, expected_current, *, dry_run=False):
         cfg = self.config
+        deployment_tokens = cfg.deployment_token_env_file or cfg.token_env_file
+        if not cfg.deployment_guard or not deployment_tokens:
+            reject("VALIDATION_FAILED")
         if cfg.sudo_bundle_apply:
             command = [
                 "sudo",
@@ -515,7 +520,7 @@ class Agent:
                 "-m",
                 "serving_runtime",
                 "bundle",
-                "apply",
+                "deploy",
                 "--bundle-root",
                 cfg.bundle_root,
                 "--context",
@@ -528,9 +533,14 @@ class Agent:
             command += ["--existing", existing] if existing else ["--bundle-dir", str(source)]
             if cfg.kubeconfig:
                 command += ["--kubeconfig", cfg.kubeconfig]
-            if cfg.token_env_file:
-                command += ["--token-env-file", cfg.token_env_file]
-            command += ["--operation-result"]
+            command += [
+                "--token-env-file", deployment_tokens,
+                "--deployment-guard", cfg.deployment_guard,
+                "--expected-current", expected_current,
+                "--operation-result",
+            ]
+            if dry_run:
+                command.append("--dry-run")
             result = subprocess.run(command, capture_output=True, text=True, timeout=540, check=False)
             # The privileged CLI exposes only typed machine status to this caller.
             try:
@@ -540,19 +550,24 @@ class Agent:
             if result.returncode:
                 if outcome == {"state": "rolled_back", "code": "ROLLED_BACK"}:
                     raise RestoreReported()
-                reject("STATUS_UNKNOWN")
+                if outcome == {"state": "unknown", "code": "STATE_CHANGED"}:
+                    raise bundle_tools.BundleStateChanged()
+                reject("VALIDATION_FAILED" if dry_run else "STATUS_UNKNOWN")
             if outcome != {"state": "succeeded", "code": "OK"}:
                 reject("STATUS_UNKNOWN")
             return
-        bundle_tools.apply_bundle(
+        bundle_tools.deploy_bundle(
             str(source) if source else None,
             cfg.bundle_root,
             cfg.context,
             cfg.namespace,
             cfg.status_url or "http://127.0.0.1:8080",
-            cfg.token_env_file,
+            deployment_tokens,
             kubeconfig=cfg.kubeconfig,
             existing=existing,
+            deployment_guard_path=cfg.deployment_guard,
+            expected_current=expected_current,
+            dry_run=dry_run,
         )
 
     def sync_mode(self, name):
@@ -784,17 +799,7 @@ class Agent:
                 before, intent = self.current()
                 before = self.validate(op, before, intent)
                 if op["kind"] in {"bundle.apply", "bundle.switch"}:
-                    bundle_tools.apply_bundle(
-                        str(source) if source else None,
-                        self.config.bundle_root,
-                        self.config.context,
-                        self.config.namespace,
-                        self.config.status_url or "http://127.0.0.1:8080",
-                        self.config.token_env_file,
-                        kubeconfig=self.config.kubeconfig,
-                        existing=existing,
-                        dry_run=True,
-                    )
+                    self.execute_bundle(source, existing, before["bundle_id"], dry_run=True)
                 report["before"] = before
                 report["steps"].append({"stage": "validation", "state": "passed"})
                 if not self.config.execute:
@@ -825,8 +830,11 @@ class Agent:
                             report.update(state="unknown", code="STATUS_UNKNOWN")
                         report["after"] = self.mode_state(payload["policy_name"], before)
                     else:
-                        self.execute_bundle(source, existing)
+                        self.execute_bundle(source, existing, before2["bundle_id"])
                         report["after"], _ = self.current()
+                        wanted = existing or payload["bundle_id"]
+                        if report["after"]["bundle_id"] != wanted:
+                            raise bundle_tools.BundleStateChanged()
                         report.update(state="succeeded", code="OK")
                         report["steps"].extend(
                             {"stage": stage, "state": "passed"} for stage in ("link", "restart", "status")
@@ -839,12 +847,16 @@ class Agent:
             )
             if error.reason_code:
                 report["reason_code"] = error.reason_code
+        except bundle_tools.BundleStateChanged:
+            report.update(state="unknown" if executing else "failed", code="STATE_CHANGED")
         except bundle_tools.StatusUnavailable:
             report.update(state="unknown", code="STATUS_UNKNOWN")
             report["reason_code"] = "STATUS_UNREACHABLE"
         except RuntimeError as error:
             # apply_bundle explicitly distinguishes rollback and unverified restoration.
-            restored = isinstance(error, RestoreReported) or "이전 링크 복원 및 재시작 완료" in str(error)
+            restored = isinstance(error, RestoreReported) or (
+                isinstance(error, bundle_tools.BundleApplyError) and error.outcome.get("state") == "rolled_back"
+            )
             if restored:
                 try:
                     after, _ = self.current()
@@ -922,6 +934,8 @@ def add_arguments(parser):
     for flag in ("kubeconfig", "token-env-file", "state-file", "review-file", "history-file", "ca-file"):
         parser.add_argument("--" + flag)
     parser.add_argument("--tools-dir", default=Config.tools_dir)
+    parser.add_argument("--deployment-guard", help="묶음 적용·전환용 현재 외부 승인·필수 UPDATE 근거 설정")
+    parser.add_argument("--deployment-token-env-file", help="묶음 검증 배포용 조회·추론 토큰 파일")
     parser.add_argument(
         "--status-url",
         default=Config.status_url,

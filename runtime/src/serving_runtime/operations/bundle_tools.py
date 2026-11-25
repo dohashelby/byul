@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
@@ -261,6 +262,10 @@ def _run(command: list[str]) -> None:
 
 class StatusUnavailable(RuntimeError):
     """No trustworthy status response was obtained after rollout."""
+
+
+class BundleStateChanged(RuntimeError):
+    """Another operation owns the bundle root or changed the expected link."""
 
 
 class StatusMismatch(RuntimeError):
@@ -594,6 +599,77 @@ def _stage_bundle_for_apply(
     verify_policy_bundle(root / source.bundle_id)
 
 
+@contextmanager
+def _deployment_lock(root: Path):
+    # Lock the directory inode shared by the CLI and the agent. There is no
+    # removable lock file that could split concurrent writers.
+    try:
+        descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (FileNotFoundError, NotADirectoryError):
+        raise ValueError(f"묶음 루트를 찾을 수 없습니다: {root}") from None
+    except PermissionError:
+        raise PermissionError("묶음 루트 조회 권한이 없습니다: sudo로 실행해야 합니다") from None
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BundleStateChanged("이 Gateway 묶음의 적용·확인이 이미 진행 중입니다") from None
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _link_identity(path: Path) -> tuple[str, int, int] | None:
+    try:
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            return os.readlink(path), info.st_dev, info.st_ino
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return None
+
+
+def _switch_link(
+    current: Path, temporary: Path, target: str, expected: tuple[str, int, int],
+) -> tuple[str, int, int]:
+    os.symlink(target, temporary)
+    own_link = _link_identity(temporary)
+    try:
+        if own_link is None or own_link[0] != target or _link_identity(current) != expected:
+            raise BundleStateChanged("current 링크가 다른 작업에서 변경되었습니다")
+        os.replace(temporary, current)
+        if _link_identity(current) != own_link:
+            raise BundleStateChanged("current 링크의 적용 소유권을 확인할 수 없습니다")
+        return own_link
+    finally:
+        if own_link is not None and _link_identity(temporary) == own_link:
+            temporary.unlink(missing_ok=True)
+
+
+def deploy_bundle(
+    bundle_dir: str | None,
+    bundle_root: str,
+    context: str,
+    namespace: str,
+    status_url: str,
+    token_env_file: str,
+    *,
+    deployment_guard_path: str,
+    kubeconfig: str | None = None,
+    dry_run: bool = False,
+    existing: str | None = None,
+    expected_current: str | None = None,
+) -> dict:
+    """Deploy or switch to a currently authorized bundle and verify serving."""
+    if not deployment_guard_path or not token_env_file:
+        raise ValueError("배포 검증 파일과 조회·추론 토큰 파일이 필요합니다")
+    return apply_bundle(
+        bundle_dir, bundle_root, context, namespace, status_url, token_env_file,
+        kubeconfig=kubeconfig, dry_run=dry_run, existing=existing,
+        deployment_guard_path=deployment_guard_path, expected_current=expected_current,
+    )
+
+
 def apply_bundle(
     bundle_dir: str | None,
     bundle_root: str,
@@ -606,6 +682,7 @@ def apply_bundle(
     dry_run: bool = False,
     existing: str | None = None,
     deployment_guard_path: str | None = None,
+    expected_current: str | None = None,
 ) -> dict:
     parsed_url = urlparse(status_url)
     if (
@@ -621,9 +698,31 @@ def apply_bundle(
         raise ValueError("--kubeconfig 파일이 없습니다")
     if (bundle_dir is None) == (existing is None):
         raise ValueError("--bundle-dir 또는 --existing 중 하나만 지정해야 합니다")
+    if expected_current is not None and not _ID.fullmatch(expected_current):
+        raise ValueError("expected current bundle ID 형식이 잘못되었습니다")
     root = Path(bundle_root)
+    lock = nullcontext() if dry_run else _deployment_lock(root)
+    with lock:
+        return _apply_at_root(
+            root, bundle_dir, existing, context, namespace, kubeconfig, parsed_url.port,
+            token_env_file, deployment_guard_path, dry_run, expected_current,
+        )
+
+
+def _apply_at_root(
+    root, bundle_dir, existing, context, namespace, kubeconfig, port,
+    token_env_file, deployment_guard_path, dry_run, expected_current,
+):
     current = root / "current"
+    try:
+        before_link = _link_identity(current)
+    except PermissionError:
+        raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다") from None
     source, previous, gid = _bundle_apply_inputs(root, bundle_dir, existing)
+    if before_link is None or previous != before_link[0] or _link_identity(current) != before_link:
+        raise BundleStateChanged("검증 도중 current 링크가 바뀌었습니다")
+    if expected_current is not None and previous != expected_current:
+        raise BundleStateChanged("current 링크가 요청 당시 묶음과 다릅니다")
 
     def guarded(candidate):
         if deployment_guard_path is not None:
@@ -642,12 +741,16 @@ def apply_bundle(
         return None
 
     guard_result = guarded(source)
+    token = inference_token = None
+    if deployment_guard_path is not None:
+        token = _token(token_env_file)
+        inference_token = _token(token_env_file, "RUNTIME_INFERENCE_TOKEN")
+        if token is None or inference_token is None:
+            raise ValueError("guarded deployment requires both viewer and inference tokens")
     if dry_run:
         return {"bundle_id": source.bundle_id, "previous": previous, "dry_run": True, "deployment_guard": guard_result}
-    token = _token(token_env_file)
-    inference_token = _token(token_env_file, "RUNTIME_INFERENCE_TOKEN") if deployment_guard_path else None
-    if deployment_guard_path is not None and (token is None or inference_token is None):
-        raise ValueError("guarded deployment requires both viewer and inference tokens")
+    if deployment_guard_path is None:
+        token = _token(token_env_file)
     if bundle_dir is not None:
         _stage_bundle_for_apply(root, source, bundle_dir, gid)
 
@@ -660,7 +763,7 @@ def apply_bundle(
             context,
             namespace,
             kubeconfig,
-            parsed_url.port,
+            port,
             token,
             candidate.bundle_id,
             expected_target_id=candidate.target_ref,
@@ -670,7 +773,7 @@ def apply_bundle(
             canary_max_tokens=min(8, policy_document["output_max_tokens"]),
         )
 
-    switched = False
+    applied_link = None
     try:
         # Re-read current external authority after staging and immediately
         # before changing the serving link.
@@ -679,19 +782,17 @@ def apply_bundle(
         if staged.sha256 != source.sha256:
             raise ValueError("배치된 묶음이 최초 검증 판본과 다릅니다")
         guard_result = guarded(staged)
-        os.symlink(source.bundle_id, root / "current.next")
-        os.replace(root / "current.next", current)
-        switched = True
-        if os.readlink(current) != source.bundle_id:
-            raise RuntimeError("current 링크 대상 재확인 실패")
+        applied_link = _switch_link(current, root / "current.next", source.bundle_id, before_link)
         base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
         _run(base + ["restart", "deployment/serving-gateway"])
         _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
         if deployment_guard_path is not None:
             final_verification = guarded_status(source)
         else:
-            _checked_status(context, namespace, kubeconfig, parsed_url.port, token, source.bundle_id)
+            _checked_status(context, namespace, kubeconfig, port, token, source.bundle_id)
             final_verification = None
+        if _link_identity(current) != applied_link:
+            raise BundleStateChanged("상태 확인 도중 current 링크가 변경되었습니다")
         return {
             "bundle_id": source.bundle_id,
             "previous": previous,
@@ -699,10 +800,12 @@ def apply_bundle(
             "deployment_guard": guard_result,
             "final_verification": final_verification,
         }
-    except StatusUnavailable:
+    except (StatusUnavailable, BundleStateChanged):
         raise
     except Exception as error:
-        if switched:
+        if applied_link is not None:
+            if _link_identity(current) != applied_link:
+                raise BundleStateChanged("다른 작업이 적용한 current 링크를 원복하지 않습니다") from error
             try:
                 # Rollback is a fresh use of the previous deployment. An old
                 # in-bundle approval cannot override today's revocation.
@@ -711,26 +814,28 @@ def apply_bundle(
                 previous_bundle = verify_policy_bundle(root / previous)
                 previous_bundle.require_product_gateway_profile()
                 previous_guard = guarded(previous_bundle)
-                os.symlink(previous, root / "current.rollback")
-                os.replace(root / "current.rollback", current)
-                if os.readlink(current) != previous:
-                    raise RuntimeError("되돌린 링크 대상 불일치")
+                restored_link = _switch_link(current, root / "current.rollback", previous, applied_link)
                 base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
                 _run(base + ["restart", "deployment/serving-gateway"])
                 _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
                 rollback_verification = guarded_status(previous_bundle) if deployment_guard_path is not None else None
+                if _link_identity(current) != restored_link:
+                    raise BundleStateChanged("원복 확인 도중 current 링크가 변경되었습니다")
+            except BundleStateChanged:
+                raise
             except Exception as rollback_error:
+                observed_link = _link_identity(current)
                 raise BundleApplyError(
                     f"적용 실패; 되돌리기도 실패: {rollback_error}",
                     {
                         "state": "rollback_failed",
                         "candidate_bundle_id": source.bundle_id,
                         "previous_bundle_id": previous,
-                        "current_link": os.readlink(current),
+                        "current_link": observed_link[0] if observed_link else None,
                         "rollback_verified": False,
                     },
                 ) from error
-        if switched:
+        if applied_link is not None:
             raise BundleApplyError(
                 f"적용 실패; 이전 링크 복원 및 재시작 완료: {error}",
                 {

@@ -55,6 +55,9 @@ it("성공하면 묶음 ID와 해시 및 적용 명령을 보여준다", async (
   expect(screen.getByRole("status").textContent).toContain("b".repeat(64));
   expect(screen.getByRole("status").textContent).toContain("--dry-run");
   const command = screen.getByRole("status").querySelector("pre")?.textContent ?? "";
+  expect(command).toContain("serving_runtime bundle deploy");
+  expect(command).toContain("--deployment-guard");
+  expect(command).toContain("--token-env-file");
   expect(command).toContain("--context 'test-context' --namespace 'test-namespace'");
   expect(command).not.toContain("\\n+");
 });

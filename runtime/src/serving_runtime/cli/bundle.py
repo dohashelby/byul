@@ -44,6 +44,8 @@ def _add_apply_arguments(bundle_apply_parser, *, guarded):
         "--deployment-guard", required=guarded, metavar="FILE",
         help="현재 외부 승인·필수 UPDATE 근거를 적용/복귀 전에 검증",
     )
+    if guarded:
+        bundle_apply_parser.add_argument("--expected-current", metavar="ID", help="요청 당시 current 묶음 ID")
 
 
 def _run_verify(args):
@@ -77,10 +79,11 @@ def _run_build(args):
 
 
 def _run_apply(args):
-    from serving_runtime.operations.bundle_tools import apply_bundle
+    from serving_runtime.operations.bundle_tools import BundleStateChanged, apply_bundle, deploy_bundle
 
+    apply = deploy_bundle if args.bundle_command == "deploy" else apply_bundle
     try:
-        result = apply_bundle(
+        result = apply(
             args.bundle_dir,
             args.bundle_root,
             args.context,
@@ -91,18 +94,20 @@ def _run_apply(args):
             dry_run=args.dry_run,
             existing=args.existing,
             deployment_guard_path=args.deployment_guard,
+            expected_current=getattr(args, "expected_current", None),
         )
     except (OSError, ValueError, RuntimeError) as error:
         if args.operation_result:
             restored = getattr(error, "outcome", {}).get("state") == "rolled_back"
-            print(
-                json.dumps(
-                    {
-                        "state": "rolled_back" if restored else "unknown",
-                        "code": "ROLLED_BACK" if restored else "STATUS_UNKNOWN",
-                    }
-                )
-            )
+            if isinstance(error, BundleStateChanged):
+                state, code = "unknown", "STATE_CHANGED"
+            elif restored:
+                state, code = "rolled_back", "ROLLED_BACK"
+            elif args.dry_run and args.bundle_command == "deploy":
+                state, code = "failed", "VALIDATION_FAILED"
+            else:
+                state, code = "unknown", "STATUS_UNKNOWN"
+            print(json.dumps({"state": state, "code": code}))
         else:
             print(f"정책 묶음 적용 실패: {error}", file=sys.stderr)
             if getattr(error, "outcome", None) is not None:

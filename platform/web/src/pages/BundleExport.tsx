@@ -54,7 +54,7 @@ export function BundleExport({ policyId, revisions }: { policyId: string; revisi
   const confirmed = policy.data?.meta.status === "CONFIRMED";
   const context = environment.data?.document.deployment?.kubernetes_context ?? "<ctx>";
   const namespace = environment.data?.document.deployment?.namespace ?? "<ns>";
-  const command = result ? `sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle apply \\\n  --bundle-dir '<받은-묶음-폴더>' --bundle-root /srv/serving/bundles --context ${shellQuote(context)} --namespace ${shellQuote(namespace)} \\\n  --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file '<토큰파일>' --dry-run` : "";
+  const command = result ? `sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy \\\n  --bundle-dir '<받은-묶음-폴더>' --bundle-root /srv/serving/bundles --context ${shellQuote(context)} --namespace ${shellQuote(namespace)} \\\n  --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file '<조회·추론 토큰 파일>' \\\n  --deployment-guard '<운영 승인·검증 근거 설정 파일>' --dry-run` : "";
 
   async function generate() {
     setErrors([]);
@@ -130,7 +130,7 @@ export function BundleExport({ policyId, revisions }: { policyId: string; revisi
       <div className="mono">정책 정규 SHA-256: {result.policy_sha256}</div>
       <div>서버 값 출처: {result.server_values_source === "human_input" ? `사람 입력 (${result.human_input_paths.join(", ")})` : "환경 판본"}</div>
       {result.files.map((f) => <div key={f.role} className="mono">{f.role}: {f.sha256} ({f.bytes} bytes)</div>)}
-      <span>압축을 푼 뒤 아래 dry-run 명령을 서버에서 실행하세요.</span>
+      <span>압축을 푼 뒤 운영 승인·검증 근거와 조회·추론 토큰을 준비하고 서버에서 아래 명령으로 검증하세요.</span>
       <pre style={{ whiteSpace: "pre-wrap" }}>{command}</pre>
       <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(command)}>적용 명령 복사</button>
     </div>}

@@ -460,7 +460,6 @@ class CurrentGatewayTest(unittest.TestCase):
             patch.object(agent, "verified_bundle", return_value=self.bundle),
             patch.object(agent, "check_target"),
             patch.object(agent, "execute_bundle"),
-            patch("serving_runtime.operations.bundle_tools.apply_bundle"),
         ):
             report = agent.process(operation())
         self.assertEqual(
@@ -724,6 +723,48 @@ class TransportFailureTest(unittest.TestCase):
             self.assertEqual(helper.switch_mode.call_count, 1)
 
 
+class GuardedBundleAgentTest(unittest.TestCase):
+    def test_apply_and_switch_use_same_guard_for_preview_and_execution(self):
+        for kind in ("bundle.apply", "bundle.switch"):
+            with self.subTest(kind=kind):
+                op = operation(kind)
+                op["approvals"] = [{"role": "approver", "token_id": "another-person"}]
+                op["payload"].update(archive_sha256="a" * 64, bundle_sha256="b" * 64)
+                client = Mock()
+                cfg = Config(
+                    "server-01", "/fixed-root", "test", "test", execute=True,
+                    deployment_guard="/fixed/guard.json", token_env_file="/fixed/tokens.env",
+                )
+                agent = Agent(client, cfg)
+                old = op["expected"]
+                new = {**old, "bundle_id": "previous"}
+                with (
+                    patch.object(agent, "current", side_effect=[(old, None)] * 3 + [(new, None)]),
+                    patch.object(agent, "unpack", return_value=Path("/source")),
+                    patch.object(agent, "verified_bundle", return_value=Mock(sha256="b" * 64)),
+                    patch.object(agent, "check_target"),
+                    patch("serving_runtime.operations.bundle_tools.deploy_bundle") as deploy,
+                ):
+                    report = agent.process(op)
+                self.assertEqual(report["state"], "succeeded")
+                self.assertEqual(deploy.call_count, 2)
+                self.assertEqual([c.kwargs["dry_run"] for c in deploy.call_args_list], [True, False])
+                for call in deploy.call_args_list:
+                    self.assertEqual(call.kwargs["deployment_guard_path"], "/fixed/guard.json")
+                    self.assertEqual(call.kwargs["expected_current"], "old")
+
+    def test_unconfigured_guard_has_no_legacy_fallback(self):
+        agent = Agent(Mock(), Config("server-01", "/fixed-root", "test", "test"))
+        with (
+            patch("serving_runtime.operations.bundle_tools.apply_bundle") as old_apply,
+            patch("serving_runtime.operations.agent.subprocess.run") as subprocess_run,
+        ):
+            with self.assertRaisesRegex(Rejected, "VALIDATION_FAILED"):
+                agent.execute_bundle(None, "previous", "old")
+        old_apply.assert_not_called()
+        subprocess_run.assert_not_called()
+
+
 class PrivilegedApplyTest(unittest.TestCase):
     def test_privileged_restore_is_reverified_and_output_bounded(self):
         from serving_runtime.operations.agent import RestoreReported
@@ -731,14 +772,27 @@ class PrivilegedApplyTest(unittest.TestCase):
         from serving_runtime.cli import main
         from contextlib import redirect_stdout
 
-        agent = Agent(Mock(), Config("server-01", "/fixed-root", "test", "test", execute=True, sudo_bundle_apply=True))
+        agent = Agent(
+            Mock(), Config("server-01", "/fixed-root", "test", "test", execute=True, sudo_bundle_apply=True,
+                           deployment_guard="/fixed/guard.json", token_env_file="/fixed/viewer.env",
+                           deployment_token_env_file="/fixed/tokens.env"),
+        )
         process = Mock(returncode=1, stdout='{"state":"rolled_back","code":"ROLLED_BACK"}')
         with patch("serving_runtime.operations.agent.subprocess.run", return_value=process) as run:
             with self.assertRaises(RestoreReported):
-                agent.execute_bundle(None, "previous")
+                agent.execute_bundle(None, "previous", "current")
         command = run.call_args.args[0]
         self.assertIn("--operation-result", command)
         self.assertEqual(command[:2], ["sudo", "-n"])
+        self.assertEqual(command[6:8], ["bundle", "deploy"])
+        self.assertEqual(command[command.index("--deployment-guard") + 1], "/fixed/guard.json")
+        self.assertEqual(command[command.index("--expected-current") + 1], "current")
+        self.assertEqual(command[command.index("--token-env-file") + 1], "/fixed/tokens.env")
+        self.assertNotIn("/fixed/viewer.env", command)
+        accepted = Mock(returncode=0, stdout='{"state":"succeeded","code":"OK"}')
+        with patch("serving_runtime.operations.agent.subprocess.run", return_value=accepted) as run:
+            agent.execute_bundle(None, "previous", "current", dry_run=True)
+        self.assertEqual(run.call_args.args[0][-1], "--dry-run")
         output = io.StringIO()
         with (
             patch(

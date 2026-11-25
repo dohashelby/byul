@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import copy
 from datetime import datetime, timezone, timedelta
 import hashlib
@@ -5,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
@@ -19,7 +21,7 @@ except ImportError:
 
 from serving_runtime.bridge_update.deployment_guard import verify_deployment_guard
 from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, VerifiedBundleFile
-from serving_runtime.operations.bundle_tools import apply_bundle
+from serving_runtime.operations.bundle_tools import BundleStateChanged, apply_bundle, deploy_bundle
 
 NOW = datetime(2026, 11, 6, tzinfo=timezone.utc)
 SHA = "a" * 64
@@ -258,10 +260,10 @@ class DeploymentGuardTest(unittest.TestCase):
 
         return previous, verified
 
-    def apply(self):
+    def apply(self, **kwargs):
         token_file = self.root / "tokens.env"
         token_file.write_text("RUNTIME_VIEWER_TOKEN=viewer-test\nRUNTIME_INFERENCE_TOKEN=inference-test\n")
-        return apply_bundle(
+        return deploy_bundle(
             None,
             str(self.root),
             "context",
@@ -270,6 +272,7 @@ class DeploymentGuardTest(unittest.TestCase):
             str(token_file),
             existing="test",
             deployment_guard_path=str(self.path),
+            **kwargs,
         )
 
     def test_apply_fails_before_switch_when_current_evidence_unavailable(self):
@@ -330,6 +333,58 @@ class DeploymentGuardTest(unittest.TestCase):
             self.assertEqual(run.call_count, 4)
             self.assertEqual(status.call_args.args[-1], "previous")
         self.assertEqual((self.root / "current").readlink(), Path("previous"))
+
+    def test_lock_spans_serving_verification_and_rejects_stale_apply(self):
+        _, verified = self.apply_fixture()
+        verifying = threading.Event()
+        resume = threading.Event()
+
+        def status(*_args, **_kwargs):
+            verifying.set()
+            self.assertTrue(resume.wait(3))
+
+        with (
+            patch("serving_runtime.operations.bundle_tools.verify_policy_bundle", side_effect=verified),
+            patch("serving_runtime.operations.bundle_tools._check_deployed_permissions"),
+            patch("serving_runtime.bridge_update.deployment_guard.verify_deployment_guard", return_value={"state": "verified"}),
+            patch("serving_runtime.operations.bundle_tools._run") as run,
+            patch("serving_runtime.operations.bundle_tools._checked_status", side_effect=status),
+            ThreadPoolExecutor(max_workers=1) as worker,
+        ):
+            first = worker.submit(self.apply, expected_current="previous")
+            try:
+                self.assertTrue(verifying.wait(3))
+                with self.assertRaises(BundleStateChanged):
+                    self.apply(expected_current="test")
+            finally:
+                resume.set()
+            self.assertEqual(first.result(timeout=3)["bundle_id"], "test")
+            with self.assertRaises(BundleStateChanged):
+                self.apply(expected_current="previous")
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual((self.root / "current").readlink(), Path("test"))
+
+    def test_failed_old_rollout_cannot_restore_over_a_later_link(self):
+        _, verified = self.apply_fixture()
+        later = self.root / "newer-link"
+        later.symlink_to("later")
+
+        def replace_then_fail(*_args, **_kwargs):
+            later.replace(self.root / "current")
+            raise StatusMismatch("older rollout lost")
+
+        with (
+            patch("serving_runtime.operations.bundle_tools.verify_policy_bundle", side_effect=verified),
+            patch("serving_runtime.operations.bundle_tools._check_deployed_permissions"),
+            patch("serving_runtime.bridge_update.deployment_guard.verify_deployment_guard", return_value={"state": "verified"}),
+            patch("serving_runtime.operations.bundle_tools._run") as run,
+            patch("serving_runtime.operations.bundle_tools._checked_status", side_effect=replace_then_fail),
+        ):
+            with self.assertRaises(BundleStateChanged):
+                self.apply()
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual((self.root / "current").readlink(), Path("later"))
+        self.assertFalse((self.root / "current.rollback").is_symlink())
 
     def test_evidence_artifact_bytes_and_engine_version_are_checked(self):
         artifact = self.root / "raw.txt"

@@ -4,6 +4,7 @@ from contextlib import closing
 import http.client
 import json
 from pathlib import Path
+import select
 import socket
 import tempfile
 import threading
@@ -260,6 +261,48 @@ class StreamingHttpTests(unittest.TestCase):
                 self.assertTrue(payload.endswith(b"data: [DONE]\n\n"))
                 self.assertEqual(payload.replace(comment, b""), engine.stream_transmissions[request_id])
                 self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
+
+    def test_opt_in_liveness_waits_for_upstream_headers_after_write_half_close(self) -> None:
+        engine, gateway, data_dir = self.start_pair(
+            engine_options={"stall_after_events": 0},
+            config_options={"stream_liveness_interval_s": 0.1, "request_deadline_s": 5},
+        )
+        reading_headers = threading.Event()
+        allow_headers = threading.Event()
+        open_stream = gateway._relay._open_stream
+
+        def hold_upstream_headers(call, transport, request_path, pod_dispatch):
+            getresponse = transport.connection.getresponse
+
+            def wait_for_headers():
+                reading_headers.set()
+                if not allow_headers.wait(3):
+                    raise TimeoutError("test did not release the upstream headers")
+                return getresponse()
+
+            transport.connection.getresponse = wait_for_headers
+            return open_stream(call, transport, request_path, pod_dispatch)
+
+        with patch.object(gateway._relay, "_open_stream", side_effect=hold_upstream_headers):
+            with closing(http.client.HTTPConnection(*gateway.address, timeout=3)) as client:
+                client.request(
+                    "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"},
+                )
+                client.sock.shutdown(socket.SHUT_WR)
+                try:
+                    self.assertTrue(reading_headers.wait(2))
+                    readable, _, _ = select.select([client.sock], [], [], 0.25)
+                    self.assertEqual(readable, [], "Gateway sent bytes or closed before upstream headers")
+                finally:
+                    allow_headers.set()
+
+                with closing(client.getresponse()) as response:
+                    self.assertEqual(response.status, 200)
+                    request_id = response.getheader("X-Request-ID")
+                    self.assertEqual(response.readline() + response.readline(), b": byul-liveness\n\n")
+                    engine.release_stalled_streams()
+                    self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+        self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
 
     def test_opt_in_liveness_releases_quiet_disconnected_streams_before_idle_timeout(self) -> None:
         for emitted_events in (0, 1):

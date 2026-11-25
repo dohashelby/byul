@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ from serving_runtime.enforcement.attribution import KERNEL_DATA, SCHEMA
 from serving_runtime.enforcement.tetragon import comparable_spec
 from tools.tetragon_trial import atomic_json, run
 from tools.k8s_observation_feed import check_reader_group
+from tools.tetragon_clock_sample import NODE_CLOCK_COMMAND, make_clock_sample, read_bracket
 
 # The process list is restricted by Kubernetes container IDs before any exe
 # metadata is read. Only argv0 and PATH are used locally to verify an alias;
@@ -104,17 +106,82 @@ done
 
 
 class IdentityCollector:
-    def __init__(self, context, namespace, selector, output, *, runner=run, reader_gid=None):
+    def __init__(
+        self,
+        context,
+        namespace,
+        selector,
+        output,
+        *,
+        runner=run,
+        reader_gid=None,
+        gateway_pod=None,
+        gateway_session=None,
+    ):
+        if (gateway_pod is None) != (gateway_session is None) or (
+            gateway_session is not None and not re.fullmatch(r"[0-9a-f]{32}", gateway_session)
+        ):
+            raise ValueError("clock collection requires the Gateway Pod and its observation session")
+        if gateway_pod is not None and not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", gateway_pod):
+            raise ValueError("invalid Gateway Pod name")
+        self.gateway_pod, self.gateway_session = gateway_pod, gateway_session
         self.context, self.namespace, self.selector = context, namespace, selector
         self.output, self.run = Path(output), runner
         check_reader_group(reader_gid)
         self.reader_gid = reader_gid
 
-    def kube(self, *args, namespace=None):
-        result = self.run(["kubectl", "--context", self.context, "-n", namespace or self.namespace, *args])
+    def kube(self, *args, namespace=None, timeout=None):
+        command = ["kubectl", "--context", self.context, "-n", namespace or self.namespace, *args]
+        result = self.run(command) if timeout is None else self.run(command, timeout=timeout)
         if result.returncode:
             raise ValueError("identity source query failed")
         return result.stdout
+
+    def _node_clock(self, agent):
+        return read_bracket(
+            lambda: self.kube(
+                "exec",
+                agent,
+                "-c",
+                "tetragon",
+                "--",
+                "sh",
+                "-c",
+                NODE_CLOCK_COMMAND,
+                namespace="kube-system",
+                timeout=2,
+            )
+        )
+
+    def _gateway_binding(self, agents):
+        if self.gateway_pod is None:
+            return None
+        try:
+            pod = json.loads(self.kube("get", "pod", self.gateway_pod, "-o", "json", timeout=2))
+            status, metadata = pod["status"], pod["metadata"]
+            node = pod["spec"]["nodeName"]
+            container = next(c for c in status["containerStatuses"] if c.get("name") == "gateway")
+            if (
+                status.get("phase") != "Running"
+                or metadata.get("deletionTimestamp")
+                or not container.get("ready")
+                or not container.get("containerID")
+                or type(container.get("restartCount")) is not int
+            ):
+                return None
+            local_boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+            remote = self._node_clock(agents[node])
+            if remote is None or local_boot != remote.node_boot_id:
+                return None
+            return {
+                "pod_uid": metadata["uid"],
+                "node": node,
+                "container_id": container["containerID"],
+                "restart_count": container["restartCount"],
+                "boot_sha256": hashlib.sha256(local_boot.encode()).hexdigest(),
+            }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+            return None
 
     def collect(self):
         result = {
@@ -165,10 +232,13 @@ class IdentityCollector:
                         "container_id": cid,
                         "container_name": c["name"],
                     }
+            gateway = self._gateway_binding(by_node)
+            clock_samples = []
             for node in sorted({c["node"] for c in containers.values()}):
                 if node not in by_node:
                     raise ValueError("scoped node has no ready Tetragon agent")
                 cids = sorted(cid for cid, c in containers.items() if c["node"] == node)
+                first = self._node_clock(by_node[node]) if gateway is not None else None
                 raw = self.kube(
                     "exec",
                     by_node[node],
@@ -182,6 +252,18 @@ class IdentityCollector:
                     *cids,
                     namespace="kube-system",
                 )
+                if first is not None:
+                    sample = make_clock_sample(
+                        first,
+                        self._node_clock(by_node[node]),
+                        node=node,
+                        session=self.gateway_session,
+                        context=self.context,
+                        agent_uid=next(a["pod_uid"] for a in result["agents"] if a["node"] == node),
+                        gateway=gateway,
+                    )
+                    if sample is not None:
+                        clock_samples.append(sample)
                 if len(raw) > 2 * 1024 * 1024:
                     raise ValueError("identity process snapshot exceeds limit")
                 fields = raw.split("\0")
@@ -210,6 +292,8 @@ class IdentityCollector:
                         "stable": True,
                     }
                     result["records"].append(row)
+            if clock_samples and self._gateway_binding(by_node) == gateway:
+                result["clock_samples"] = clock_samples
             for policy in policies:
                 probes = comparable_spec(policy["spec"]).get("kprobes", [])
                 result["policies"].append(
@@ -224,6 +308,7 @@ class IdentityCollector:
             result.update(
                 state="error", error="scoped process identities could not be verified", records=[], policies=[]
             )
+            result.pop("clock_samples", None)
         result["generated_at"] = datetime.now(timezone.utc).isoformat()
         atomic_json(self.output, result, mode=0o640, reader_gid=self.reader_gid)
         return result
@@ -238,15 +323,29 @@ def main():
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--reader-group", type=int)
     parser.add_argument("--interval", type=float, default=5)
+    parser.add_argument("--clock-gateway-pod", help="Gateway Pod on this Linux host, in --namespace")
+    parser.add_argument("--clock-gateway-session-id", help="current Gateway observation_session_id")
     args = parser.parse_args()
     if args.interval < 1:
         parser.error("interval must be at least one second")
-    collector = IdentityCollector(
-        args.context, args.namespace, args.selector, args.output, reader_gid=args.reader_group
-    )
+    try:
+        collector = IdentityCollector(
+            args.context,
+            args.namespace,
+            args.selector,
+            args.output,
+            reader_gid=args.reader_group,
+            gateway_pod=args.clock_gateway_pod,
+            gateway_session=args.clock_gateway_session_id,
+        )
+    except ValueError as error:
+        parser.error(str(error))
     while True:
         result = collector.collect()
-        print(json.dumps({"state": result["state"], "processes": len(result["records"])}), flush=True)
+        status = {"state": result["state"], "processes": len(result["records"])}
+        if args.clock_gateway_pod is not None:
+            status["clock_samples"] = len(result.get("clock_samples", []))
+        print(json.dumps(status), flush=True)
         if not args.watch:
             return 0 if result["state"] == "ok" else 1
         time.sleep(args.interval)

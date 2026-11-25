@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -82,7 +83,11 @@ def _identity_clock_sample(index, *, node, at):
     samples = index.get("clock_samples")
     if not isinstance(samples, list) or len(samples) > 256:
         return None
-    matches = [sample for sample in samples if clock_sample_window(sample, node=node, at=at) is not None]
+    matches = [
+        sample
+        for sample in samples
+        if clock_sample_window(sample, node=node, at=at) is not None and _clock_sample_digest_matches(sample)
+    ]
     if len(matches) != 1:
         return None
     selected = matches[0]
@@ -100,6 +105,23 @@ def _identity_clock_sample(index, *, node, at):
             "offset_upper_ms",
         )
     }
+
+
+def _clock_sample_digest_matches(sample):
+    if "measurement" not in sample:
+        return True
+    if not isinstance(sample["measurement"], dict):
+        return False
+    try:
+        encoded = json.dumps(
+            {key: value for key, value in sample.items() if key != "evidence_sha256"},
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+    except (ValueError, TypeError, RecursionError):
+        return False
+    return hashlib.sha256(encoded).hexdigest() == sample["evidence_sha256"]
 
 
 def verified_binary_paths(row):

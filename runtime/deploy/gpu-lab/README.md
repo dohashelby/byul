@@ -208,6 +208,10 @@ Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택�
    ```
    selector는 `app in (serving-engine,byul-tetragon-proof,byul-tetragon-sentinel)`이다. 호스트 계정에는 serving-lab Pod·namespaced 정책 조회, kube-system Tetragon Pod 조회·exec 권한이 필요하다. Gateway는 보조 그룹 10010으로 `--tetragon-identities /srv/serving/observation/tetragon-identities.json`을 읽는다. SGLang도 같은 식별 서비스를 사용한다.
 
+   E1 귀속 시험에서 노드 시각을 대조하려면 Gateway가 실행 중인 Linux 노드에서 기존 식별 서비스에 `--clock-gateway-pod <현재 Gateway Pod 이름> --clock-gateway-session-id <현재 관측 세션 ID>`를 함께 추가한다. 세션 ID는 그 Pod의 인증된 `/api/status`에서 `observation_session_id`로 확인한다. 같은 `tetragon-identities.json`을 쓰는 추가 수집기를 실행하지 않는다. Gateway가 재시작하면 현재 Pod와 세션 ID를 다시 확인한다.
+
+   식별 서비스는 Gateway 노드의 부팅 ID와 Gateway Pod·컨테이너 세대를 확인하고, 엔진 노드마다 기존 Tetragon 에이전트를 통해 프로세스 식별 조회 전후의 시각과 가동 시간을 읽는다. `clock_samples`에는 두 시각 읽기의 원자료, 오차 범위와 SHA-256이 들어간다. 시험 근거는 해당 회차에 파일이 갱신되기 전에 별도 증거 폴더로 복사한다. 노드·Gateway 시계가 연속적으로 움직인다는 전제에서 두 읽기 사이의 사건에만 범위를 적용한다. 표본 범위 밖 사건, 수집 시점까지 일치하는 표본을 읽지 못한 사건, 세션 불일치는 귀속을 `unknown`으로 남긴다.
+
    AWS sentinel은 아래 Gateway 이미지와 같은 태그를 사용하며 `imagePullPolicy: Never`, command `/usr/local/bin/python3.12`로 실행한다. 정책은 기존 로컬 후보 `~/.local/state/serving-runtime/tetragon-monitoring/runtime-tg-health-01-sentinel-v2.json`에서 복사했다. 이번 수정 환경에서는 kind API 소켓 접근이 거부되어 현재 live 정책과의 직접 대조는 미확인이다. `TG-HEALTH-01`의 가짜 파일 읽기·Post 전용 범위를 검토한 뒤 배포한다. Tetragon CRD가 먼저 설치되어 있어야 하며 정책은 `runtime-tg-health-01-sentinel-v2`라는 별도 이름을 사용한다. 운영 스트림을 `tools.tetragon_stream`으로 수집한다면 이 정책 이름도 `--policy`에 포함하고, 기대 정책 baseline은 사람이 검토해 갱신한다. 정책 설치만으로 감시 정상이나 복구 완료로 판정하지 않는다.
 
    플랫폼의 `BYUL_OPERATION_MONITOR_SECONDS`는 운영 기본 86400초다. LAB에서만 플랫폼 환경에 `BYUL_OPERATION_MONITOR_SECONDS=60`을 주고 에이전트에도 `--monitor-seconds 60`을 지정한다. 에이전트는 자체 최소 기간과 플랫폼 기간 중 큰 값을 사용하므로 한쪽만 줄이면 60초 창으로 통과하지 않는다.

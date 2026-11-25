@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import select
 import socket
+import struct
 import tempfile
 import threading
 import time
@@ -303,6 +304,45 @@ class StreamingHttpTests(unittest.TestCase):
                     engine.release_stalled_streams()
                     self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
         self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
+
+    def test_opt_in_liveness_releases_confirmed_reset_before_upstream_headers(self) -> None:
+        engine, gateway, data_dir = self.start_pair(
+            engine_options={"header_delay_s": 2.5},
+            config_options={
+                "stream_liveness_interval_s": 0.1, "relay_timeout_s": 3,
+                "request_deadline_s": 5, "max_concurrent_requests": 1,
+            },
+        )
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=3)) as client:
+            client.request(
+                "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"},
+            )
+            deadline = time.monotonic() + 1
+            while not engine.receipts:
+                self.assertLess(time.monotonic(), deadline, "engine did not receive the request")
+                threading.Event().wait(0.01)
+            receipt, = engine.receipts
+            request_id = receipt["request_id"]
+            client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            closed_at = time.monotonic()
+            client.close()
+
+        final = self.final(data_dir, request_id)
+        self.assertIsNotNone(final, "a peer reset must release the relay before upstream headers")
+        self.assertLess(time.monotonic() - closed_at, 1.5)
+        self.assertEqual(final["final_outcome"], "client_disconnected")
+        self.assertEqual(final["decision"]["source"], "client")
+        self.assertEqual(final["decision"]["reason_code"], "CLIENT_DISCONNECTED")
+        self.assertFalse(final["response_started"])
+        self.assertIsNone(final["http_start_status"])
+        self.assertEqual(final["backend_cancel"], "not_applicable")
+        records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
+        self.assertEqual([row["phase"] for row in records if row["request_id"] == request_id],
+                         ["started", "final"])
+        deadline = time.monotonic() + 1
+        while gateway.status()["concurrency"]["in_flight"]:
+            self.assertLess(time.monotonic(), deadline)
+            threading.Event().wait(0.01)
 
     def test_opt_in_liveness_releases_quiet_disconnected_streams_before_idle_timeout(self) -> None:
         for emitted_events in (0, 1):

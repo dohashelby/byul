@@ -1,6 +1,7 @@
-"""Opt-in downstream SSE liveness for an already-open chat response."""
+"""Opt-in downstream connection checks for streaming chat responses."""
 
 from collections.abc import Callable
+import errno
 import socket
 import threading
 import time
@@ -81,3 +82,46 @@ class ChatStreamLiveness:
             except OSError:
                 pass
         self._worker.join()
+
+
+class PendingChatReset:
+    """Observe only a reported peer reset while waiting for upstream headers."""
+
+    def __init__(
+        self,
+        downstream: socket.socket,
+        upstream: socket.socket,
+        interval_s: float,
+        deadline_expired: Callable[[], bool],
+    ) -> None:
+        self._downstream = downstream
+        self._upstream = upstream
+        self._interval_s = min(interval_s, 0.1)
+        self._deadline_expired = deadline_expired
+        self._stop = threading.Event()
+        self.reset = False
+        self._worker = threading.Thread(target=self._watch, name="chat-pending-reset", daemon=True)
+
+    def start(self) -> None:
+        self._worker.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        self._worker.join()
+
+    def _watch(self) -> None:
+        try:
+            while not self._stop.is_set() and not self._deadline_expired():
+                # Kernel pending errors are available without reading or
+                # writing the HTTP/TLS stream. EOF and FIN alone are ignored.
+                error = self._downstream.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if error != 0:
+                    if error == errno.ECONNRESET and not self._stop.is_set() and not self._deadline_expired():
+                        self.reset = True
+                        # The owner closes this request's upstream transport.
+                        self._upstream.shutdown(socket.SHUT_RDWR)
+                    return
+                self._stop.wait(self._interval_s)
+        except OSError:
+            # A missing/closed descriptor provides no new peer evidence.
+            pass

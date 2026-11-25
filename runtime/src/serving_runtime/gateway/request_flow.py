@@ -892,6 +892,8 @@ class RequestFlow:
     ):
         response, request_id = call.response, call.request_id
         completed = final_outcome == "completed"
+        disconnected_before_headers = not response_started and final_outcome == "client_disconnected"
+        http_start_status = 200 if response_started else final_decision.http_status
         self._records.append(
             self._records.build(
                 "final",
@@ -902,14 +904,14 @@ class RequestFlow:
                 response="completed" if completed else "failed",
                 error_code=(None if completed else final_decision.reason_code),
                 stream=True,
-                http_start_status=(200 if response_started else final_decision.http_status),
+                http_start_status=None if disconnected_before_headers else http_start_status,
                 final_outcome=final_outcome,
                 response_started=response_started,
                 backend_cancel=backend_cancel,
                 **({"sglang_response_rid": sglang_rid} if sglang_rid is not None else {}),
             )
         )
-        if not response_started:
+        if not response_started and not disconnected_before_headers:
             response.send_error_decision(
                 final_decision,
                 request_id,

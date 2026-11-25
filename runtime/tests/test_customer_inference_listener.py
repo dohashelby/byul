@@ -1,11 +1,13 @@
 """Exercise the TLS-only inference listener and its operator boundary."""
 
 from contextlib import closing
+import http.client
 import json
 from pathlib import Path
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import tempfile
 import time
@@ -17,6 +19,7 @@ from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.fake_backend import FakeBackend
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.gateway.auth import CHAT_ROUTE, READ_API_ROUTE
+from serving_runtime.observation.store import JsonlStore
 from serving_runtime.policy.policy import load_policy
 
 from test_mvp_auth import DISABLED_TOKEN, INFERENCE_TOKEN, VIEWER_TOKEN, TempFiles, auth_document, chat, policy_document
@@ -138,6 +141,51 @@ class CustomerInferenceListenerTests(TempFiles, unittest.TestCase):
             self.assertEqual(code, 429)
             self.assertEqual(json.loads(response)["error"]["code"], "RATE_LIMIT")
             self.assertFalse(any(item["authorization_present"] for item in self.fake.requests))
+
+    def test_sglang_tls_reset_before_headers_records_only_the_gateway_disconnect(self):
+        self.fake.flavor = "sglang"
+        self.fake.set_mode("header_timeout")
+        self.fake.header_delay_s = 2.5
+        backend_path = self.write_json("sglang-backend.json", {
+            "schema_version": "runtime-backend/1.0", "kind": "sglang", "base_url": self.fake.base_url,
+            "model_map": {"test-model": "backend-test-model"}, "health_path": "/health",
+        })
+        with self.app(backend="sglang", backend_config_path=str(backend_path),
+                      stream_liveness_interval_s=1, relay_timeout_s=3, request_deadline_s=5) as gateway:
+            with closing(http.client.HTTPSConnection(
+                "localhost", gateway.inference_address[1], timeout=3, context=self.context,
+            )) as client:
+                payload = json.dumps({**json.loads(chat()), "stream": True}).encode()
+                client.request("POST", "/v1/chat/completions", body=payload, headers={
+                    "Content-Type": "application/json", "Authorization": "Bearer " + INFERENCE_TOKEN,
+                })
+                deadline = time.monotonic() + 1
+                while not any(row["path"] == "/v1/chat/completions" for row in self.fake.arrivals):
+                    self.assertLess(time.monotonic(), deadline, "adapter did not receive the relayed request")
+                    time.sleep(0.01)
+                client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                closed_at = time.monotonic()
+                client.close()
+
+            deadline = closed_at + 1.5
+            journal = JsonlStore(Path(self.options["data_dir"]) / "gateway_records.jsonl")
+            finals = []
+            while not finals:
+                rows, _ = journal.read_all()
+                finals = [row for row in rows if row["phase"] == "final"]
+                self.assertLess(time.monotonic(), deadline, "reset was held until the upstream header delay")
+                if not finals:
+                    time.sleep(0.01)
+            final, = finals
+            self.assertEqual([row["phase"] for row in rows if row["request_id"] == final["request_id"]],
+                             ["started", "final"])
+            self.assertEqual(final["upstream_request_id"], final["request_id"])
+            self.assertEqual(final["backend_kind"], "sglang")
+            self.assertEqual(final["final_outcome"], "client_disconnected")
+            self.assertFalse(final["response_started"])
+            self.assertIsNone(final["http_start_status"])
+            self.assertEqual(final["backend_cancel"], "not_observed")
+            self.assertNotIn("sglang_response_rid", final["delivery"])
 
     def test_connection_cap_is_shared_during_tls_handshake_and_released(self):
         with self.app(max_connections=1, request_header_timeout_s=0.4) as gateway:

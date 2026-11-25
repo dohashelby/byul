@@ -18,7 +18,7 @@ from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
-from serving_runtime.gateway.stream_liveness import ChatStreamLiveness
+from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
 from serving_runtime.gateway.validator import Decision
 from serving_runtime.gateway.response_privacy import sanitize_response_metadata
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
@@ -66,6 +66,10 @@ _COMPLETION_BODY_LIMIT = _COMPLETION_STREAM_BODY_LIMIT
 
 
 class _RelayDeadline(TimeoutError):
+    pass
+
+
+class _PendingClientReset(Exception):
     pass
 
 
@@ -773,6 +777,13 @@ class Relay:
                     else:
                         liveness = probe
             result = self._chat_stream(call, transport, engine_response, liveness=liveness)
+        except _PendingClientReset:
+            result = (
+                engine_error(499, "CLIENT_DISCONNECTED", "client connection reset before response headers",
+                             allowed, source="client"),
+                "client_disconnected",
+                False,
+            )
         except (TimeoutError, OSError, HTTPException) as error:
             result = self._stream_exception(error, allowed, response_started, watchdog)
         finally:
@@ -826,7 +837,10 @@ class Relay:
             ),
             headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
         )
-        engine_response = connection.getresponse()
+        engine_response = (
+            self._read_chat_headers(call.response, connection, watchdog)
+            if route == CHAT_ROUTE else connection.getresponse()
+        )
         watchdog.watch_response(engine_response)
         if pod_dispatch is not None:
             pod_dispatch.note_response()
@@ -866,6 +880,33 @@ class Relay:
                 False,
             )
         return (engine_response,)
+
+    def _read_chat_headers(self, response, connection, watchdog):
+        interval = self._stream_liveness_interval_s
+        downstream = getattr(response, "connection", None)
+        upstream = getattr(connection, "sock", None)
+        if (
+            interval is None
+            or not isinstance(downstream, socket.socket)
+            or not isinstance(upstream, socket.socket)
+        ):
+            return connection.getresponse()
+        probe = PendingChatReset(downstream, upstream, interval, watchdog.expired)
+        try:
+            probe.start()
+        except RuntimeError:
+            return connection.getresponse()
+
+        engine_response = None
+        try:
+            engine_response = connection.getresponse()
+        finally:
+            probe.close()
+            if probe.reset:
+                if engine_response is not None:
+                    engine_response.close()
+                raise _PendingClientReset() from None
+        return engine_response
 
     def _read_completion_chunk(self, call, transport, engine_response, last_chunk_at, response_socket):
         started_at = call.started_at

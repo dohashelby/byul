@@ -8,7 +8,8 @@ import threading
 from typing import Any, Callable
 
 from serving_runtime.common.clock import utc_now as _utc_now
-from serving_runtime.gateway.backend import upstream_request_id, validated_sglang_response_rid
+from serving_runtime.common.request_ids import validated_sglang_response_rid
+from serving_runtime.gateway.backend import upstream_request_id
 from serving_runtime.policy.policy import PolicyState
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.gateway.validator import Decision

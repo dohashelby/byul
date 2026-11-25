@@ -896,6 +896,38 @@ def revalidation_request(item: dict[str, Any]) -> dict[str, Any]:
 _EVIDENCE_STATES = {"received", "not_received", "unknown", "gateway_only"}
 
 
+def _backend_pod(delivery: dict[str, Any]) -> dict[str, str] | None:
+    pod = _d(delivery.get("backend_pod"))
+    fields = ("namespace", "pod_name", "pod_uid", "node")
+    if delivery.get("attempted") is not True or pod.get("source") != "direct_pod":
+        return None
+    if not all(isinstance(pod.get(key), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}", pod[key]) for key in fields):
+        return None
+    return {"source": "direct_pod", **{key: pod[key] for key in fields}}
+
+
+def _termination_observation(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    evidence_kind = value.get("evidence_kind")
+    digest = value.get("projection_sha256")
+    verified = (
+        value.get("engine_termination") == "verified"
+        and evidence_kind in ("source_qualified_native_history", "source_qualified_native_checkpoint")
+        and isinstance(digest, str)
+        and _HEX64.fullmatch(digest)
+    )
+    disconnect = value.get("client_disconnect")
+    return {
+        "gateway_outcome": _str_or_none(value.get("gateway_outcome")),
+        "client_disconnect": disconnect if disconnect in ("observed", "not_observed") else "unknown",
+        "engine_termination": "verified" if verified else "unconfirmed",
+        "worker_gpu_release": "verified" if verified and value.get("worker_gpu_release") == "verified" else "unconfirmed",
+        "evidence_kind": evidence_kind if verified else None,
+        "projection_sha256": digest if verified else None,
+    }
+
+
 def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     records = [r for r in _l(detail.get("gateway_records")) if isinstance(r, dict)]
     final = pick_gateway_record(records) or {}
@@ -905,6 +937,9 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     auth = _d(final.get("auth"))
     policy = _d(final.get("policy"))
     delivery = _d(final.get("delivery"))
+    backend_pod = _backend_pod(delivery) if final.get("phase") == "final" else None
+    termination = _termination_observation(detail.get("termination_observation"))
+    tetragon_attribution = detail.get("tetragon_attribution")
     receipts = [r for r in _l(detail.get("engine_receipts")) if isinstance(r, dict)]
     live = _d(detail.get("engine_live"))
     corrupt = _d(detail.get("corrupt_lines"))
@@ -953,7 +988,10 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
             "backend_receipt": _str_or_none(delivery.get("backend_receipt")),
             "response": _str_or_none(delivery.get("response")),
             "error_code": _str_or_none(delivery.get("error_code")),
+            **({"backend_pod": backend_pod} if backend_pod is not None else {}),
         },
+        **({"termination_observation": termination} if termination is not None else {}),
+        **({"tetragon_attribution": tetragon_attribution} if isinstance(tetragon_attribution, dict) else {}),
         "stream": _bool(final.get("stream")),
         "http_start_status": _int(final.get("http_start_status")),
         "final_outcome": _str_or_none(final.get("final_outcome")),

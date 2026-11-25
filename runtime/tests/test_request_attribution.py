@@ -1,4 +1,6 @@
 from copy import deepcopy
+from io import BytesIO
+import json
 from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,6 +54,7 @@ def request(
         {
             **common,
             "phase": "final",
+            "decision": {"result": "ALLOWED"},
             "recorded_at": end,
             "delivery": {"attempted": True, "backend_pod": dict(_ENDPOINT if endpoint is None else endpoint)},
         },
@@ -64,7 +67,12 @@ class RequestAttributionTests(TestCase):
         self.addCleanup(directory.cleanup)
         self.gateway = JsonlStore(Path(directory.name) / "gateway_records.jsonl")
         self.query = ObservationQuery(Path(directory.name) / "observations.jsonl")
-        self.requests = QueryService(self.gateway, JsonlStore(Path(directory.name) / "engine.jsonl"), lambda: {})
+        self.requests = QueryService(
+            self.gateway,
+            JsonlStore(Path(directory.name) / "engine.jsonl"),
+            lambda: {},
+            observation_store=self.query.store,
+        )
 
     def append_request(self, request_id, **kwargs):
         for record in request(request_id, **kwargs):
@@ -177,6 +185,66 @@ class RequestAttributionTests(TestCase):
         status, payload = reply.call_args.args
         self.assertEqual(status, 200)
         self.assertEqual(payload["observations"][0]["request_attribution"]["request"]["state"], "candidate")
+
+    def test_authorized_request_detail_and_download_preserve_exact_pod_and_only_event_candidates(self):
+        request_id = "a" * 32
+        other_request = "b" * 32
+        self.append_request(request_id)
+        self.append_request(other_request)
+        self.append_request("c" * 32, endpoint={**_ENDPOINT, "node": "other"})
+        verified = self.observe()
+        self.query.store.append({**verified, "event_key": "d" * 64})
+        self.query.store.append({**self.observe(clock_samples=()), "event_key": "e" * 64})
+        self.query.store.append({**self.observe(origin="synthetic"), "event_key": "f" * 64})
+        handler = object.__new__(Handler)
+        handler.dependencies = SimpleNamespace(
+            queries=self.requests,
+            receipt_lookup=lambda _request_id: {},
+            observation_session_id=_SESSION,
+            authorize_read=Mock(return_value=None),
+        )
+        handler.headers = Message()
+        handler.headers["Authorization"] = "Bearer test-read-token"
+        handler._send_json = Mock()
+        handler.send_response = handler.send_header = handler.end_headers = Mock()
+        handler.wfile = BytesIO()
+
+        handler.path = f"/api/requests/{request_id}"
+        handler.do_GET()
+        status, detail = handler._send_json.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual(detail["final_state"]["delivery"]["backend_pod"], _ENDPOINT)
+        projection = detail["tetragon_attribution"]
+        self.assertEqual(projection["state"], "candidate")
+        self.assertEqual(len(projection["entries"]), 1)
+        entry = projection["entries"][0]
+        self.assertEqual(entry["event_id"], "feed:" + "d" * 64)
+        self.assertEqual(entry["actor_state"], "confirmed")
+        self.assertEqual(entry["request_state"], "candidate")
+        self.assertEqual(entry["candidate_count"], 2)
+        self.assertEqual(entry["clock"]["evidence_sha256"], _MEASUREMENT["evidence_sha256"])
+        self.assertNotIn(other_request, json.dumps(projection))
+        handler.path += "/evidence"
+        handler.do_GET()
+        export = json.loads(handler.wfile.getvalue())
+        self.assertEqual(export["tetragon_attribution"], projection)
+        self.assertEqual(export["final_state"]["delivery"]["backend_pod"], _ENDPOINT)
+        self.assertEqual(handler.dependencies.authorize_read.call_count, 2)
+
+        handler.dependencies.authorize_read.return_value = (401, "AUTH_REQUIRED", "authentication required")
+        handler._send_read_refusal = Mock()
+        handler.wfile = BytesIO()
+        handler.do_GET()
+        handler._send_read_refusal.assert_called_once_with(401, "AUTH_REQUIRED", "authentication required")
+        self.assertEqual(handler.wfile.getvalue(), b"")
+
+    def test_request_detail_with_unqualified_clock_is_unknown(self):
+        request_id = "a" * 32
+        self.append_request(request_id)
+        self.query.store.append({**self.observe(clock_samples=()), "event_key": "d" * 64})
+        detail = self.requests.detail(request_id, lambda _: {}, _SESSION)
+        self.assertEqual(detail["tetragon_attribution"]["state"], "unknown")
+        self.assertEqual(detail["tetragon_attribution"]["entries"], [])
 
     def test_unqualified_clock_is_explicitly_unknown_and_raw_event_cannot_supply_it(self):
         self.append_request("a" * 32)

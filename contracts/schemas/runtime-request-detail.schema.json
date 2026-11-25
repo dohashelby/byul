@@ -101,7 +101,76 @@
         "attempted": { "type": ["boolean", "null"] },
         "backend_receipt": { "type": ["string", "null"] },
         "response": { "type": ["string", "null"] },
-        "error_code": { "type": ["string", "null"] }
+        "error_code": { "type": ["string", "null"] },
+        "backend_pod": {
+          "description": "직접 연결한 엔진 Pod에서 HTTP 응답을 확인한 전달 기록.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "namespace", "pod_name", "pod_uid", "node"],
+          "properties": {
+            "source": { "const": "direct_pod" },
+            "namespace": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
+            "pod_name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
+            "pod_uid": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
+            "node": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" }
+          }
+        }
+      }
+    },
+    "termination_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gateway_outcome", "client_disconnect", "engine_termination", "worker_gpu_release", "evidence_kind", "projection_sha256"],
+      "properties": {
+        "gateway_outcome": { "type": ["string", "null"] },
+        "client_disconnect": { "enum": ["observed", "not_observed", "unknown"] },
+        "engine_termination": { "enum": ["verified", "unconfirmed"] },
+        "worker_gpu_release": { "enum": ["verified", "unconfirmed"] },
+        "evidence_kind": { "enum": ["source_qualified_native_history", "source_qualified_native_checkpoint", null] },
+        "projection_sha256": {
+          "anyOf": [{ "type": "string", "pattern": "^[0-9a-f]{64}$" }, { "type": "null" }]
+        }
+      }
+    },
+    "tetragon_attribution": {
+      "description": "같은 Pod UID·노드 및 측정한 시각 범위와 일치한 사건 후보.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "entries", "gateway_window", "observation_window", "truncated"],
+      "properties": {
+        "state": { "enum": ["candidate", "unknown"] },
+        "gateway_window": { "enum": ["read", "incomplete", "unavailable"] },
+        "observation_window": { "enum": ["read", "incomplete", "unavailable"] },
+        "truncated": { "type": "boolean" },
+        "entries": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event_id", "observed_at", "actor_state", "request_state", "basis", "candidate_count", "clock"],
+            "properties": {
+              "event_id": { "type": "string", "pattern": "^feed:[0-9a-f]{64}$" },
+              "observed_at": { "type": "string", "format": "date-time" },
+              "actor_state": { "const": "confirmed" },
+              "request_state": { "const": "candidate" },
+              "basis": { "const": "same_pod_node_and_gateway_interval" },
+              "candidate_count": { "type": "integer", "minimum": 1 },
+              "clock": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["state", "evidence_sha256", "gateway_earliest_at", "gateway_latest_at", "gateway_observation_session_id"],
+                "properties": {
+                  "state": { "const": "bounded" },
+                  "evidence_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "gateway_earliest_at": { "type": "string", "format": "date-time" },
+                  "gateway_latest_at": { "type": "string", "format": "date-time" },
+                  "gateway_observation_session_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "stream": { "type": ["boolean", "null"] },

@@ -4,9 +4,13 @@ from collections.abc import Callable
 from typing import Any
 
 from serving_runtime.common.clock import utc_now as _utc_now
-from serving_runtime.gateway.backend import validated_sglang_response_rid
+from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.observation.native_receipts import termination_observation
-from serving_runtime.observation.request_attribution import project_request_attribution
+from serving_runtime.observation.request_attribution import (
+    direct_backend_pod,
+    project_request_attribution,
+    project_request_observations,
+)
 from serving_runtime.observation.store import JsonlStore
 
 
@@ -38,6 +42,7 @@ class QueryService:
         engine_log_lookup: Callable[[str, str | None], dict[str, Any]] | None = None,
         native_receipt_lookup: Callable | None = None,
         native_receipt_restore: Callable | None = None,
+        observation_store: JsonlStore | None = None,
     ) -> None:
         self._engine_log_lookup = engine_log_lookup
         self._gateway_store = gateway_store
@@ -46,6 +51,7 @@ class QueryService:
         self._current_session_id = current_session_id
         self._native_receipt_lookup = native_receipt_lookup
         self._native_receipt_restore = native_receipt_restore
+        self._observation_store = observation_store
 
     @staticmethod
     def _group(records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -92,6 +98,7 @@ class QueryService:
             if final is not None and source.get("backend_kind") == "sglang" and delivery.get("attempted") is True
             else None
         )
+        backend_pod = direct_backend_pod(delivery) if final is not None else None
         return {
             "request_id": request_id,
             "recorded_at": source.get("recorded_at"),
@@ -125,6 +132,7 @@ class QueryService:
                 "backend_receipt": delivery.get("backend_receipt"),
                 "response": delivery.get("response"),
                 "error_code": delivery.get("error_code"),
+                **({"backend_pod": backend_pod} if backend_pod is not None else {}),
                 **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
             },
         }
@@ -424,7 +432,18 @@ class QueryService:
             "engine_receipts": matching_receipts,
             "engine_live": live,
             **(
-                {"termination_observation": termination_observation(final_state, native)}
+                {
+                    "termination_observation": termination_observation(final_state, native),
+                    **(
+                        {
+                            "tetragon_attribution": project_request_observations(
+                                request_id, gateway_records, self._observation_store, self._gateway_store
+                            ),
+                        }
+                        if self._observation_store is not None
+                        else {}
+                    ),
+                }
                 if backend_kind in ("vllm", "sglang")
                 else {}
             ),

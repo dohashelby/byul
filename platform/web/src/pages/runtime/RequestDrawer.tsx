@@ -54,8 +54,41 @@ export function NativeTerminationDetail({ d }: { d: RuntimeRequestDetail }) {
   </section>;
 }
 
+function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
+  const termination = d.termination_observation;
+  const attribution = d.tetragon_attribution;
+  const attributionRows: Row[] = attribution
+    ? [["요청 귀속", attribution.state === "candidate" ? `후보 사건 ${attribution.entries.length}건` : "모름"]]
+    : [];
+  if (attribution && (attribution.truncated || attribution.gateway_window !== "read" || attribution.observation_window !== "read")) {
+    attributionRows.push(["조회 범위", "일부 범위만 확인"]);
+  }
+  const processState = { verified: "확인", unconfirmed: "미확인" } as const;
+  const connectionState = { observed: "관측", not_observed: "관측되지 않음", unknown: "모름" } as const;
+  return <>
+    {termination && <section aria-label="연결 종료와 엔진 관측">
+      <h4 className={rt.h4}>연결 종료와 엔진 관측</h4>
+      <Kv rows={[
+        ["클라이언트 연결 종료", connectionState[termination.client_disconnect]],
+        ["엔진 작업 종료", processState[termination.engine_termination]],
+        ["worker GPU 자원 회수", processState[termination.worker_gpu_release]],
+      ]} />
+    </section>}
+    {attribution && <section aria-label="Tetragon 요청 귀속">
+      <h4 className={rt.h4}>Tetragon 요청 귀속</h4>
+      <Kv rows={attributionRows} />
+      {attribution.entries.length > 0 && <ul>{attribution.entries.map((event) => (
+        <li key={event.event_id}>
+          {formatTime(event.observed_at)} · 실행 주체 확인 · 요청 후보 {attribution.gateway_window === "read" ? "" : "최소 "}{event.candidate_count}건 · <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
+        </li>
+      ))}</ul>}
+    </section>}
+  </>;
+}
+
 function Overview({ d }: { d: RuntimeRequestDetail }) {
   const ctx = d.request.context;
+  const pod = d.delivery.backend_pod;
   const response = (value: string | null | undefined) => value == null ? null : ({
     completed: "응답 완료", started: "응답 시작", none: "없음", not_sent: "없음",
     client_disconnected: "클라이언트 연결 끊김",
@@ -71,6 +104,11 @@ function Overview({ d }: { d: RuntimeRequestDetail }) {
     ["HTTP", d.decision.http_status],
   );
   if (d.delivery.attempted === true || d.delivery.response === "completed" || d.delivery.error_code) decision.push(["추론 응답", response(d.delivery.response)]);
+  if (pod) decision.push(
+    ["실제 처리 Pod", `${pod.namespace}/${pod.pod_name}`],
+    ["Pod UID", pod.pod_uid, { mono: true }],
+    ["노드", pod.node],
+  );
   if (d.request.model != null) decision.push(["모델", d.request.model]);
   if (d.http_start_status != null && d.http_start_status !== d.decision.http_status) decision.push(["응답 시작 HTTP", d.http_start_status]);
   if (d.final_outcome && d.final_outcome !== d.delivery.response) decision.push(["최종 결과", response(d.final_outcome)]);
@@ -131,6 +169,7 @@ function Overview({ d }: { d: RuntimeRequestDetail }) {
           ["손상된 줄", `Gateway ${d.corrupt_lines.gateway ?? "–"} · 엔진 ${d.corrupt_lines.engine ?? "–"}`],
         ]} /></div>
       </details>
+      <RequestEvidenceSummary d={d} />
       {termination && <details open={termination.verdict === "위반"}>
         <summary>엔진 실행·종료 근거{termination.verdict === "위반" ? " · 위반" : ""}</summary>
         <NativeTerminationDetail d={d} />

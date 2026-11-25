@@ -14,7 +14,8 @@ from typing import Any, Callable, Protocol
 from urllib.error import URLError
 
 from serving_runtime.gateway.pod_dispatch import PodDispatch
-from serving_runtime.gateway.backend import BackendConfig, upstream_request_id, validated_sglang_response_rid
+from serving_runtime.common.request_ids import validated_sglang_response_rid
+from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.validator import Decision

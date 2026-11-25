@@ -3368,6 +3368,59 @@ export interface components {
                 backend_receipt: string | null;
                 response: string | null;
                 error_code: string | null;
+                /** @description 직접 연결한 엔진 Pod에서 HTTP 응답을 확인한 전달 기록. */
+                backend_pod?: {
+                    /** @constant */
+                    source: "direct_pod";
+                    namespace: string;
+                    pod_name: string;
+                    pod_uid: string;
+                    node: string;
+                };
+            };
+            termination_observation?: {
+                gateway_outcome: string | null;
+                /** @enum {unknown} */
+                client_disconnect: "observed" | "not_observed" | "unknown";
+                /** @enum {unknown} */
+                engine_termination: "verified" | "unconfirmed";
+                /** @enum {unknown} */
+                worker_gpu_release: "verified" | "unconfirmed";
+                /** @enum {unknown} */
+                evidence_kind: "source_qualified_native_history" | "source_qualified_native_checkpoint" | null;
+                projection_sha256: string | null;
+            };
+            /** @description 같은 Pod UID·노드 및 측정한 시각 범위와 일치한 사건 후보. */
+            tetragon_attribution?: {
+                /** @enum {unknown} */
+                state: "candidate" | "unknown";
+                /** @enum {unknown} */
+                gateway_window: "read" | "incomplete" | "unavailable";
+                /** @enum {unknown} */
+                observation_window: "read" | "incomplete" | "unavailable";
+                truncated: boolean;
+                entries: {
+                    event_id: string;
+                    /** Format: date-time */
+                    observed_at: string;
+                    /** @constant */
+                    actor_state: "confirmed";
+                    /** @constant */
+                    request_state: "candidate";
+                    /** @constant */
+                    basis: "same_pod_node_and_gateway_interval";
+                    candidate_count: number;
+                    clock: {
+                        /** @constant */
+                        state: "bounded";
+                        evidence_sha256: string;
+                        /** Format: date-time */
+                        gateway_earliest_at: string;
+                        /** Format: date-time */
+                        gateway_latest_at: string;
+                        gateway_observation_session_id: string;
+                    };
+                }[];
             };
             stream: boolean | null;
             http_start_status: number | null;

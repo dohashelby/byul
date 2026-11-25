@@ -254,6 +254,7 @@ class GatewayApp:
             engine_log_lookup=self._engine_receipts.lookup,
             native_receipt_lookup=self._native_receipts.lookup if self._native_receipts else None,
             native_receipt_restore=self._native_receipts.restore_matching if self._native_receipts else None,
+            observation_store=self._observations.store,
         )
 
     def _init_request_flow_and_retention(self, config):

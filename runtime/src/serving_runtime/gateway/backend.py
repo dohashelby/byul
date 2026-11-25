@@ -57,11 +57,6 @@ def upstream_request_id(kind: str, request_id: str) -> str:
     return request_id
 
 
-def validated_sglang_response_rid(value: object) -> str | None:
-    """Return an opaque SGLang response correlation ID, with no free text."""
-    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) else None
-
-
 def is_valid_credential_value(value: str) -> bool:
     """Return whether a secret is safe to place in an HTTP header value."""
 

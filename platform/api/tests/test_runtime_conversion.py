@@ -609,3 +609,44 @@ def test_lab_report_conversion_preserves_source_schema(contracts, source_schema)
     document = lab_report_doc(payload)
     assert document["report"]["schema"] == source_schema
     assert contracts.errors("runtime-lab-report", document) == []
+
+def test_request_detail_projects_direct_pod_and_gateway_disconnect_without_native_receipts(contracts):
+    request_id = "a" * 32
+    pod = {
+        "namespace": "serving",
+        "pod_name": "engine-6f7",
+        "pod_uid": "23af4955-f91c-47a4-bbb1-8c351b5e0a0d",
+        "node": "worker-2",
+        "source": "direct_pod",
+    }
+    raw = {
+        "request_id": request_id,
+        "backend_kind": "sglang",
+        "gateway_records": [
+            {"phase": "final", "request_id": request_id, "delivery": {"attempted": True, "backend_pod": pod}}
+        ],
+        "termination_observation": {
+            "gateway_outcome": "client_disconnected",
+            "client_disconnect": "observed",
+            "engine_termination": "unconfirmed",
+            "worker_gpu_release": "unconfirmed",
+            "evidence_kind": None,
+            "projection_sha256": None,
+        },
+        "tetragon_attribution": {
+            "state": "unknown",
+            "entries": [],
+            "gateway_window": "read",
+            "observation_window": "read",
+            "truncated": False,
+        },
+    }
+    result = request_detail_doc(raw)
+    assert contracts.errors("runtime-request-detail", result) == []
+    assert result["delivery"]["backend_pod"] == pod
+    assert result["tetragon_attribution"] == raw["tetragon_attribution"]
+    assert result["engine_receipts"]["count"] == 0
+    assert result["termination_observation"] == raw["termination_observation"]
+
+    raw["gateway_records"][0]["delivery"]["attempted"] = False
+    assert "backend_pod" not in request_detail_doc(raw)["delivery"]

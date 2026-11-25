@@ -2,7 +2,7 @@
 
 Reads only the Gateway read API and sends short Korean summaries when
   - the Gateway denies requests (DENIED),
-  - Tetragon detects or blocks (suspicious exec, protected file access) or Hubble drops a flow,
+  - Tetragon observes suspicious exec or protected file access, or Hubble reports a dropped flow,
   - a collector / Tetragon status / GPU status / record store / the Gateway itself goes down, and when it recovers.
 
 Never sent: prompts, responses, tokens, IP addresses, Pod or node names, file paths, request IDs.
@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -94,8 +95,11 @@ SOURCES = frozenset(
         "metrics",
         "record_retention",
         "asset_integrity",
+        "cache_integrity",
+        "native_receipt_observer",
         "observation_feed_tetragon",
         "observation_feed_hubble",
+        "observation_feed_management_listener",
         "cilium_policy",
         "target_pods",
     }
@@ -259,6 +263,12 @@ def _fingerprint(item: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(item, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
+def _observation_fingerprint(item: dict[str, Any]) -> str:
+    # Request attribution is assembled at read time and can change while
+    # the underlying observation and its alert remain the same.
+    return _fingerprint({key: value for key, value in item.items() if key != "request_attribution"})
+
+
 def _span(items: list[dict[str, Any]], key: str) -> tuple[str | None, str | None]:
     times = sorted(at for item in items if (at := _timestamp(item.get(key))))
     return (times[0], times[-1]) if times else (None, None)
@@ -303,7 +313,7 @@ def _tetragon_class(item: dict[str, Any]) -> str | None:
 
 def observation_alerts(response: dict[str, Any], source: str, cursor, total_before: int | None):
     items = [item for item in response.get("observations", []) if isinstance(item, dict)]
-    new, cursor = _new_items(items, "observed_at", _fingerprint, cursor)
+    new, cursor = _new_items(items, "observed_at", _observation_fingerprint, cursor)
     total = (response.get("counts") or {}).get("total")
     alerts = []
     if source == "tetragon":
@@ -427,7 +437,7 @@ def health_alerts(previous: dict[str, str], current: dict[str, str], first_run: 
                     details={"target": key, "state": after, "previous": before},
                 )
             )
-        elif not _is_bad(key, after) and before is not None and _is_bad(key, before):
+        elif after == "ok" and before is not None and _is_bad(key, before):
             alerts.append(
                 _alert(
                     "health_recovered",
@@ -477,8 +487,21 @@ def unreachable(state: dict[str, Any], reason: str) -> list[dict[str, Any]]:
     return []
 
 
+def _optional_health(reader, path):
+    try:
+        return reader.get(path)
+    except GatewayUnavailable:
+        return {"state": "error"}
+
+
 def collect(
-    reader: GatewayReader, state: dict[str, Any], *, request_limit: int = 200, tetragon: bool = True, gpu: bool = True
+    reader: GatewayReader,
+    state: dict[str, Any],
+    *,
+    request_limit: int = 200,
+    tetragon: bool = True,
+    gpu: bool = True,
+    health_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Advance state and return new alerts. Gateway failures become one edge-triggered alert."""
     first_run = not state.get("initialized")
@@ -486,28 +509,37 @@ def collect(
         status = reader.get("/api/status")
         collectors = reader.get("/api/collectors")
         summary = reader.get("/api/summary")
-        denied = reader.get("/api/requests", {"result": "DENIED", "limit": str(request_limit)})
-        obs = {source: reader.get("/api/observations", {"source": source}) for source in ("tetragon", "hubble")}
-        tetragon_state = reader.get("/api/tetragon-status") if tetragon else None
-        gpu_state = reader.get("/api/gpu-status") if gpu else None
+        if not health_only:
+            denied = reader.get("/api/requests", {"result": "DENIED", "limit": str(request_limit)})
+            obs = {source: reader.get("/api/observations", {"source": source}) for source in ("tetragon", "hubble")}
     except GatewayUnavailable as error:
         return unreachable(state, str(error))
+    tetragon_state = _optional_health(reader, "/api/tetragon-status") if tetragon else None
+    gpu_state = _optional_health(reader, "/api/gpu-status") if gpu else None
     alerts = []
     if state.get("gateway_down_alerted"):
         alerts.append(_alert("gateway_reachable", "info", "Gateway 조회 복구"))
     state["gateway_failures"], state["gateway_down_alerted"] = 0, False
 
-    cursors = state.setdefault("cursors", {})
-    totals = state.setdefault("totals", {})
-    found, cursors["denied"] = denied_alerts(denied, None if first_run else cursors.get("denied"), request_limit)
-    alerts += found
-    for source in ("tetragon", "hubble"):
-        found, cursors[source], totals[source] = observation_alerts(
-            obs[source], source, None if first_run else cursors.get(source), totals.get(source)
-        )
+    if not health_only:
+        cursors = state.setdefault("cursors", {})
+        totals = state.setdefault("totals", {})
+        found, cursors["denied"] = denied_alerts(denied, None if first_run else cursors.get("denied"), request_limit)
         alerts += found
+        for source in ("tetragon", "hubble"):
+            found, cursors[source], totals[source] = observation_alerts(
+                obs[source], source, None if first_run else cursors.get(source), totals.get(source)
+            )
+            alerts += found
     current = health_states(status, collectors, summary, tetragon_state, gpu_state)
-    alerts += health_alerts(state.get("health", {}), current, first_run)
+    previous = state.get("health", {})
+    alerts += health_alerts(previous, current, first_run)
+    # Keep a known outage open through incomplete/no observation. Emit a
+    # recovery only after the same source reports healthy again.
+    for key, before in previous.items():
+        after = current.get(key)
+        if _is_bad(key, before) and after != "ok" and (after is None or not _is_bad(key, after)):
+            current[key] = before
     state["health"] = current
     state["initialized"] = True
     return alerts
@@ -623,6 +655,9 @@ def main(argv=None) -> int:
     parser.add_argument("--format", choices=FORMATS, default="slack")
     parser.add_argument("--label", default="lab", help="메시지 앞 서버 구분 이름(영문·숫자)")
     parser.add_argument("--send", action="store_true", help="실제 웹훅 전송. 없으면 보낼 내용만 출력")
+    parser.add_argument(
+        "--health-only", action="store_true", help="가용성·수집 상태·기록 저장소만 조회하고 사건 목록은 읽지 않음"
+    )
     parser.add_argument("--no-tetragon", action="store_true")
     parser.add_argument("--no-gpu", action="store_true")
     parser.add_argument("--watch", action="store_true")
@@ -630,8 +665,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if not LABEL.fullmatch(args.label):
         parser.error("label must be 1-40 letters, digits, '.', '_' or '-'")
-    if args.interval < 5:
-        parser.error("interval must be at least 5 seconds")
+    if not math.isfinite(args.interval) or args.interval < 5:
+        parser.error("interval must be at least 5 seconds and finite")
     env = read_env_file(args.env_file) if args.env_file else {}
     webhook = None
     if args.send:
@@ -657,7 +692,13 @@ def main(argv=None) -> int:
             connection = _port_forward(args.context, args.namespace, args.kubeconfig, 8080)
         try:
             with connection as url:
-                alerts = collect(GatewayReader(url, token), state, tetragon=not args.no_tetragon, gpu=not args.no_gpu)
+                alerts = collect(
+                    GatewayReader(url, token),
+                    state,
+                    tetragon=not args.no_tetragon,
+                    gpu=not args.no_gpu,
+                    health_only=args.health_only,
+                )
         except (
             OSError,
             RuntimeError,

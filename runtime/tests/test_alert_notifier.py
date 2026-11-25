@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from configparser import ConfigParser
+from contextlib import redirect_stderr, redirect_stdout
 import copy
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -8,6 +11,8 @@ import stat
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 from tools import alert_notifier as notifier
 
@@ -194,6 +199,17 @@ class CollectTests(unittest.TestCase):
         self.gateway.data["/api/requests"] = {"requests": [request(RID1, "2026-11-09T02:00:00Z")]}
         self.assertIn("gateway_denied", [a["kind"] for a in self.run_once()])
 
+    def test_mutable_request_attribution_does_not_duplicate_an_observation_alert(self):
+        self.run_once()
+        event = exec_obs("2026-11-09T02:00:10Z")
+        response = self.gateway.data["/api/observations?tetragon"]
+        response["observations"] = [event]
+        self.assertEqual(len(self.run_once()), 1)
+        event["request_attribution"] = {"request": {"state": "candidate", "candidate_count": 2}}
+        self.assertEqual(self.run_once(), [])
+        event["request_attribution"]["request"]["state"] = "unknown"
+        self.assertEqual(self.run_once(), [])
+
     def test_late_observations_are_counted_once(self):
         self.gateway.data["/api/observations?tetragon"]["observations"] = [exec_obs("2026-11-09T02:00:10Z")]
         self.run_once()
@@ -355,6 +371,119 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(notifier.load_state(path)["initialized"])
         path.write_text("{")
         self.assertFalse(notifier.load_state(path)["initialized"])
+
+    def test_optional_health_failure_is_reported_without_losing_other_health(self):
+        gateway = FakeGateway()
+        state = notifier.empty_state()
+        original_get = gateway.get
+
+        def get(path, params=None):
+            if path == "/api/gpu-status":
+                raise notifier.GatewayUnavailable("HTTP_503")
+            return original_get(path, params)
+
+        gateway.get = get
+        gateway.data["/api/collectors"] = collectors(observation_feed_tetragon="stale")
+        found = notifier.collect(gateway, state, health_only=True)
+        self.assertEqual(
+            {alert["details"]["target"] for alert in found},
+            {"collector:observation_feed_tetragon", "gpu_status"},
+        )
+        self.assertEqual(state["gateway_failures"], 0)
+        self.assertEqual(state["cursors"], {})
+        self.assertTrue(all(path not in {"/api/requests", "/api/observations"} for path, _ in gateway.calls))
+
+    def test_service_example_is_opt_in_preview_with_private_state_directory(self):
+        unit = Path(__file__).resolve().parents[1] / "deploy/agent/serving-runtime-alerts.service.example"
+        config = ConfigParser(interpolation=None)
+        self.assertEqual(config.read(unit, encoding="utf-8"), [str(unit)])
+        service = config["Service"]
+        argv = service["ExecStart"].split()
+        self.assertIn("--health-only", argv)
+        self.assertNotIn("--send", argv)
+        self.assertEqual(argv[argv.index("--state") + 1], "/var/lib/serving-runtime-alerts/preview.json")
+        self.assertEqual(service["StateDirectory"], "serving-runtime-alerts")
+        self.assertEqual(service["StateDirectoryMode"], "0700")
+
+    def test_health_cli_retries_durable_alert_without_preview_drain_and_recovers_only_on_ok(self):
+        gateway = FakeGateway()
+        sink_statuses = iter((503, 204, 204))
+        attempts = []
+
+        class Response:
+            def __init__(self, status, data=None):
+                self.status = status
+                self.data = data
+
+            def read(self, _limit):
+                return json.dumps(self.data).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        class LocalTransport:
+            def open(self, req, timeout):
+                endpoint = urlsplit(req.full_url)
+                if endpoint.netloc == "127.0.0.1:9998" and req.get_method() == "POST":
+                    body = json.loads(req.data)
+                    attempts.append(body)
+                    return Response(next(sink_statuses))
+                if endpoint.netloc == "127.0.0.1:9999" and req.get_method() == "GET":
+                    if req.get_header("Authorization") != "Bearer viewer-local":
+                        raise HTTPError(req.full_url, 401, "missing viewer token", {}, None)
+                    return Response(200, gateway.get(endpoint.path))
+                raise AssertionError("unexpected external destination")
+
+        env = self.root / "alerts.env"
+        env.write_text("ALERT_WEBHOOK_URL=http://127.0.0.1:9998/alerts\nRUNTIME_VIEWER_TOKEN=viewer-local\n")
+        env.chmod(0o600)
+        delivery = self.root / "delivery.json"
+        preview = self.root / "preview.json"
+        base = [
+            "--gateway-url",
+            "http://127.0.0.1:9999",
+            "--env-file",
+            str(env),
+            "--health-only",
+            "--format",
+            "generic",
+        ]
+
+        def run(path, *mode):
+            return notifier.main([*base, "--state", str(path), *mode])
+
+        with (
+            patch.object(notifier, "build_opener", return_value=LocalTransport()),
+            redirect_stdout(StringIO()) as preview_output,
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(run(delivery, "--send"), 0)
+            gateway.data["/api/collectors"] = collectors(observation_feed_tetragon="stale")
+            self.assertEqual(run(delivery, "--send"), 1)
+            queued = notifier.load_state(delivery)["pending"]
+            self.assertEqual([row["kind"] for row in queued], ["health_down"])
+            self.assertEqual(run(preview), 0)
+            self.assertEqual(notifier.load_state(delivery)["pending"], queued)
+            self.assertEqual(len(attempts), 1)
+            self.assertIn("health_down", preview_output.getvalue())
+            self.assertEqual(run(delivery, "--send"), 0)
+            self.assertEqual(attempts[0]["alerts"], attempts[1]["alerts"])
+            self.assertFalse(notifier.load_state(delivery)["pending"])
+            gateway.data["/api/collectors"] = collectors(observation_feed_tetragon="never")
+            self.assertEqual(run(delivery, "--send"), 0)
+            self.assertEqual(len(attempts), 2)
+            gateway.data["/api/collectors"] = collectors(observation_feed_tetragon="ok")
+            self.assertEqual(run(delivery, "--send"), 0)
+            self.assertEqual([row["kind"] for row in attempts[-1]["alerts"]], ["health_recovered"])
+            self.assertEqual(run(delivery, "--send"), 0)
+            self.assertEqual(len(attempts), 3)
+        data = json.dumps(attempts)
+        for marker in (*SECRETS, "viewer-local", "127.0.0.1", "free text"):
+            self.assertNotIn(marker, data)
+        self.assertEqual(stat.S_IMODE(delivery.stat().st_mode), 0o600)
 
     def test_send_requires_webhook(self):
         with self.assertRaises(SystemExit):

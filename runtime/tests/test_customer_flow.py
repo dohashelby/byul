@@ -23,11 +23,14 @@ class CustomerFlowTests(TestCase):
         def reply(body, headers=None):
             return HTTPResponse(200, headers or {}, json.dumps(body).encode())
 
-        def evidence(identifier, session):
+        def evidence(identifier, session, bundle_sha=None, generated_at=None):
             return reply({"final_state": {"request_id": identifier, "final_outcome": "completed",
                                           "observation_session_id": session},
                           "gateway_records": [{"phase": "final", "request_id": identifier,
-                                               "target_id": "target-01"}]})
+                                               "target_id": "target-01", "observation_session_id": session,
+                                               "policy_bundle": {"bundle_id": args.bundle_id,
+                                                                 "sha256": bundle_sha or args.bundle_sha256}}],
+                          "generated_at": generated_at})
 
         steps = [
             reply({"policy_bundle": {"bundle_id": args.bundle_id, "sha256": args.bundle_sha256},
@@ -83,6 +86,38 @@ class CustomerFlowTests(TestCase):
                 self.assertEqual(archive.read_bytes(), expected.body)
                 self.assertEqual(entry["download_sha256"], hashlib.sha256(expected.body).hexdigest())
                 self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+
+            # A prior install report binds the completed request independently of download generation time.
+            prior_report = args.evidence_dir / "installed.json"
+            prior_record = {
+                "schema_version": result["schema_version"], "target_id": args.target_id,
+                "bundle_id": args.bundle_id, "bundle_sha256": args.bundle_sha256,
+                "request": result["previous_request"],
+            }
+            prior_report.write_text(json.dumps(prior_record))
+            args.previous_checkpoint = prior_report
+            args.previous_request_id = None
+            del args.evidence_dir
+            with patch("labtools.customer_flow.request", side_effect=[
+                *steps[:3], evidence(prior_id, "old", generated_at="after file recovery"),
+            ]):
+                result = check_flow(args, "inference-secret", "viewer-secret")
+            self.assertTrue(result["previous_checkpoint_verified"])
+            self.assertNotEqual(result["previous_request"]["download_sha256"], prior_record["request"]["download_sha256"])
+            with patch("labtools.customer_flow.request", side_effect=[*steps[:3], evidence(prior_id, "other-old")]):
+                with self.assertRaisesRegex(ValueError, "differs from the previous checkpoint"):
+                    check_flow(args, "inference-secret", "viewer-secret")
+            with patch("labtools.customer_flow.request", side_effect=[
+                *steps[:2], evidence(request_id, "new", bundle_sha="e" * 64),
+            ]):
+                with self.assertRaisesRegex(ValueError, "completed request used a different policy bundle"):
+                    check_flow(args, "inference-secret", "viewer-secret")
+            prior_record["target_id"] = "other-engine"
+            prior_report.write_text(json.dumps(prior_record))
+            with patch("labtools.customer_flow.request") as exchange:
+                with self.assertRaisesRegex(ValueError, "different target"):
+                    check_flow(args, "inference-secret", "viewer-secret")
+                exchange.assert_not_called()
 
     def test_credentials_require_https_or_local_forward(self):
         self.assertEqual(customer_url("https://customer.example/"), "https://customer.example")

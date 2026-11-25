@@ -118,7 +118,13 @@ stat -c '%u:%g %a %n' /journal-pvc /journal-pvc/gateway-journal
 
 두 엔진을 같은 클러스터에 설치할 때는 엔진별 namespace, PVC, Secret, 호스트 묶음·관측 경로와 관측 run ID를 사용합니다. 원래 노드와 복구 노드 모두에서 배포 이미지 digest, 기준 묶음의 `current` 링크와 해시, 갱신 중인 엔진별 읽기 전용 스냅샷을 확인합니다. 한 노드에서 두 대상이 기록할 경우에도 각 Gateway는 자기 PVC의 단일 작성자입니다.
 
-최근 정상 요청 ID와 각 대상의 Pod UID·노드, PVC/PV UID, CSI 볼륨 핸들, 활성 정책 및 묶음 해시를 남깁니다. 승인한 원본 노드가 실제로 종료됐음을 클러스터 밖에서 확인한 뒤 Kubernetes의 비정상 종료 절차를 따릅니다. 이전 연결 해제 뒤 대체 노드로 배치할 때는 고객 입력의 노드 선택만 바꿉니다. 같은 PVC와 볼륨 핸들, 바뀐 Pod UID·노드·Gateway 세션, 이전 요청 상세와 권한별 반출 및 새 HTTPS 추론을 함께 확인합니다. 두 대상이 같은 원본 노드를 쓰는 경우에는 두 볼륨과 두 성공 요청을 각각 확인합니다. [Kubernetes 비정상 노드 종료](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown-handling)
+최근 정상 요청 ID와 각 대상의 Pod UID·노드, PVC/PV UID, CSI 볼륨 핸들, 활성 정책 및 묶음 해시를 남깁니다. 승인한 원본 노드가 실제로 종료됐음을 클러스터 밖에서 확인한 뒤 Kubernetes의 비정상 종료 절차를 따릅니다. 이전 연결 해제 뒤 대체 노드로 배치할 때는 고객 입력의 노드 선택만 바꿉니다. 같은 PVC와 볼륨 핸들, 바뀐 Pod UID·노드·Gateway 세션, 이전 요청 상세와 권한별 반출 및 새 HTTPS 추론을 함께 확인합니다. 장애 직전 각 대상에서 정상 추론 체크포인트를 보관하고, 복구 후 같은 대상의 체크포인트를 입력합니다.
+
+```sh
+checkpoint recovered "$BASE_ID" "$BASE_SHA" --previous-checkpoint "$REPORT_DIR/rolled-back.json"
+```
+
+새 요청 기록의 활성 묶음 해시와 이전 요청의 세션·당시 묶음 해시·최종 레코드 해시를 각각 대조합니다. 새로 내려받은 전체 증거의 생성 시각은 바뀔 수 있어 파일 해시는 다운로드별로 검증합니다. 두 대상이 같은 원본 노드를 쓰는 경우에는 두 볼륨과 두 성공 요청을 각각 확인합니다. [Kubernetes 비정상 노드 종료](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown-handling)
 
 ### 별도 백업으로 복원
 

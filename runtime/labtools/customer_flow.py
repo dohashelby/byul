@@ -25,13 +25,45 @@ def customer_url(value):
     return base
 
 
+def _previous_checkpoint(path, target_id):
+    recorded = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(recorded, dict) or recorded.get("schema_version") != "runtime-customer-checkpoint/1.0"
+        or recorded.get("target_id") != target_id
+    ):
+        raise ValueError("previous checkpoint belongs to a different target or schema")
+    proof = recorded.get("request")
+    if (
+        not isinstance(proof, dict) or not isinstance(proof.get("request_id"), str)
+        or UUID.fullmatch(proof["request_id"]) is None
+        or not isinstance(proof.get("observation_session_id"), str) or not proof["observation_session_id"]
+        or not isinstance(proof.get("bundle_id"), str) or not proof["bundle_id"]
+        or not isinstance(proof.get("bundle_sha256"), str)
+        or re.fullmatch(r"[0-9a-f]{64}", proof["bundle_sha256"]) is None
+        or not isinstance(proof.get("final_record_sha256"), str)
+        or re.fullmatch(r"[0-9a-f]{64}", proof["final_record_sha256"]) is None
+        or (proof.get("bundle_id"), proof.get("bundle_sha256"))
+        != (recorded.get("bundle_id"), recorded.get("bundle_sha256"))
+    ):
+        raise ValueError("previous checkpoint has no verified final request record")
+    return proof
+
+
 def check_flow(args, inference_token, viewer_token, export_token=None):
     inference_url = customer_url(args.inference_url)
     operations_url = customer_url(args.operations_url)
     if re.fullmatch(r"[0-9a-f]{64}", args.bundle_sha256) is None:
         raise ValueError("expected deployment bundle SHA-256")
-    if args.phase == "recovered" and not args.previous_request_id:
-        raise ValueError("recovery requires a previous request ID")
+    previous_request_id = args.previous_request_id
+    previous_checkpoint = getattr(args, "previous_checkpoint", None)
+    prior_proof = None
+    if previous_checkpoint is not None:
+        if args.phase != "recovered" or previous_request_id is not None:
+            raise ValueError("the prior checkpoint is only valid for a recovery without a separate request ID")
+        prior_proof = _previous_checkpoint(previous_checkpoint, args.target_id)
+        previous_request_id = prior_proof["request_id"]
+    if args.phase == "recovered" and not previous_request_id:
+        raise ValueError("recovery requires a previous request ID or checkpoint")
     if export_token is not None and export_token in {viewer_token, inference_token}:
         raise ValueError("evidence export requires its own credential")
     evidence_dir = getattr(args, "evidence_dir", None)
@@ -107,16 +139,32 @@ def check_flow(args, inference_token, viewer_token, export_token=None):
             state.get("request_id") != request_id or state.get("final_outcome") != "completed"
             or len(finals) != 1 or finals[0].get("request_id") != request_id
             or finals[0].get("target_id") != args.target_id
+            or finals[0].get("observation_session_id") != state.get("observation_session_id")
         ):
             raise ValueError("evidence has no matching completed request")
+        final = finals[0]
+        final_bundle = final.get("policy_bundle")
+        if not isinstance(final_bundle, dict):
+            final_bundle = {}
+        final_record = json.dumps(final, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         return {
             "request_id": request_id,
             "observation_session_id": state.get("observation_session_id"),
+            "bundle_id": final_bundle.get("bundle_id"),
+            "bundle_sha256": final_bundle.get("sha256"),
+            "final_record_sha256": hashlib.sha256(final_record).hexdigest(),
             "download_sha256": hashlib.sha256(reply.body).hexdigest(),
         }, reply.body
 
     new, new_bytes = evidence(response_id)
-    old, old_bytes = evidence(args.previous_request_id) if args.previous_request_id is not None else (None, None)
+    if (new["bundle_id"], new["bundle_sha256"]) != (args.bundle_id, args.bundle_sha256):
+        raise ValueError("the completed request used a different policy bundle")
+    old, old_bytes = evidence(previous_request_id) if previous_request_id is not None else (None, None)
+    if prior_proof is not None and any(
+        old[field] != prior_proof[field]
+        for field in ("observation_session_id", "bundle_id", "bundle_sha256", "final_record_sha256")
+    ):
+        raise ValueError("the recovered request differs from the previous checkpoint")
     if new["observation_session_id"] != status["observation_session_id"]:
         raise ValueError("the new request does not belong to the confirmed Gateway session")
     if args.phase == "recovered" and (not old["observation_session_id"] or old["observation_session_id"] == new["observation_session_id"]):
@@ -139,6 +187,7 @@ def check_flow(args, inference_token, viewer_token, export_token=None):
         "target_id": args.target_id,
         "request": new,
         "previous_request": old,
+        "previous_checkpoint_verified": prior_proof is not None,
         "evidence_export_role_verified": export_token is not None,
     }
 
@@ -153,7 +202,9 @@ def main() -> int:
     parser.add_argument("--target-id", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--max-tokens", type=int, default=8)
-    parser.add_argument("--previous-request-id")
+    previous = parser.add_mutually_exclusive_group()
+    previous.add_argument("--previous-request-id")
+    previous.add_argument("--previous-checkpoint", type=Path, help="compare the recovered record with a pre-failure report")
     parser.add_argument("--wait-ready-seconds", type=float, default=0, help="retry status reads before sending one request")
     parser.add_argument("--token-env-file", type=Path, required=True)
     parser.add_argument("--evidence-token-env-file", type=Path, help="0600 file with RUNTIME_EVIDENCE_EXPORT_TOKEN")

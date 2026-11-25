@@ -51,7 +51,10 @@ def clean_path(raw: str | None) -> tuple[str | None, bool]:
 def classify_code_open(record: dict, event: dict, policy, identity: dict | None) -> None:
     """Use the existing phase evidence; execution allowlists do not approve imports."""
     path, valid = clean_path(record.get("path"))
-    record.update(path=path, phase=["unknown"], code_load_verdict="unknown", reason="phase_unavailable")
+    record.update(
+        path=path, phase=["unknown"], phase_evidence_trust="unknown",
+        code_load_verdict="unknown", reason="phase_unavailable",
+    )
     if policy is None:
         return
     process = event.get("process") if isinstance(event.get("process"), dict) else {}
@@ -112,4 +115,4 @@ def apply_collection_evidence(record: dict, heartbeat: dict) -> None:
     if record.get("rule_id") != RULE_ID:
         return
     if not heartbeat.get("configured") or heartbeat.get("state") != "running" or heartbeat.get("open_gap"):
-        record.update(code_load_verdict="unknown", reason="collector_unavailable")
+        record.update(code_load_verdict="unknown", reason="collector_unavailable", phase_evidence_trust="unknown")

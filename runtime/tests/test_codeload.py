@@ -174,7 +174,8 @@ def test_inferring_code_open_maps_to_sup_008_and_contract(tmp_path, engine, suff
     item = parse(raw_event("/cache/hf/modules/demo" + suffix), phase_policy(tmp_path, engine=engine))
     assert item["code_load_verdict"] == "detected"
     assert item["phase"] == ["inferring"] and item["phase_basis"] == ["engine_signal"]
-    assert item["phase_trusted"] == []  # observation signal is not an approval
+    assert item["phase_trusted"] == []
+    assert item["phase_evidence_trust"] == "unverified"
     assert (item["pod_uid"], item["container_name"]) == ("pod-1", "engine")
     event = observation_event(item)
     assert (event["source"], event["category"], event["outcome"], event["phase"]) == (
@@ -190,6 +191,14 @@ def test_inferring_code_open_maps_to_sup_008_and_contract(tmp_path, engine, suff
     assert row["rules"] == ["request_code_selection", "TG-CODE-01", "launch_settings_drift"]
     assert row["sources"] == ["gateway", "tetragon", "target", "revalidation"]
     assert checks_for_record({"rule_id": "TG-CODE-01"}, "gateway") == ["OBS-01"]
+
+
+@pytest.mark.parametrize("basis", ["declared", "test_controller"])
+def test_code_open_retains_trusted_phase_evidence(tmp_path, basis):
+    item = parse(raw_event(), phase_policy(tmp_path, basis=basis))
+    assert item["code_load_verdict"] == "detected"
+    assert item["phase_evidence_trust"] == "trusted"
+    assert observation_event(item)["native"]["record"]["phase_evidence_trust"] == "trusted"
 
 
 @pytest.mark.parametrize(
@@ -246,6 +255,7 @@ def test_phase_collector_gap_stale_and_restart_are_unknown(tmp_path, state, age,
     }
     item = parse(raw_event(), phase_policy(tmp_path, collector=collector))
     assert item["phase"] == ["unknown"] and item["phase_source_error"]
+    assert item["phase_evidence_trust"] == "unknown"
     assert observation_event(item)["outcome"] == "unknown"
 
 
@@ -304,6 +314,7 @@ def test_overlapping_phases_cannot_suppress_detection_as_startup(tmp_path):
     item = parse(raw_event(), policy)
     assert item["phase"] == ["compiling", "inferring"]
     assert item["reason"] == "phase_ambiguous"
+    assert item["phase_evidence_trust"] == "unknown"
     assert observation_event(item)["outcome"] == "unknown"
 
 
@@ -317,6 +328,7 @@ def test_code_rule_cannot_be_configured_to_enforce():
 def test_collection_gap_is_unavailable_and_feed_keeps_status(tmp_path):
     policy = phase_policy(tmp_path)
     item = parse(raw_event(), policy)
+    assert item["phase_evidence_trust"] == "unverified"
     for heartbeat in (
         {},
         {"configured": True, "state": "reconnecting"},
@@ -324,6 +336,7 @@ def test_collection_gap_is_unavailable_and_feed_keeps_status(tmp_path):
     ):
         event = copy.deepcopy(item)
         apply_collection_evidence(event, heartbeat)
+        assert event["phase_evidence_trust"] == "unknown"
         assert observation_event(event)["outcome"] == "unknown"
     feed_path = tmp_path / "feed.jsonl"
     feed_path.write_text(json.dumps(raw_event()) + "\n")

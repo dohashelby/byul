@@ -454,6 +454,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             payload = self.dependencies.observations.query(filters)
+            payload["observations"] = self.dependencies.queries.attribute_observations(payload["observations"])
         except ValueError as error:
             self._send_query_error(400, "INVALID_QUERY", str(error))
             return

@@ -699,9 +699,8 @@ class ObservationQuery:
         "run_id",
     }
 
-    def __init__(self, path: str | Path, *, gateway_store: JsonlStore | None = None) -> None:
+    def __init__(self, path: str | Path) -> None:
         self.store = JsonlStore(path)
-        self._gateway_store = gateway_store
 
     def query(self, filters: dict[str, str] | None = None) -> dict[str, Any]:
         active = dict(filters or {})
@@ -772,10 +771,6 @@ class ObservationQuery:
                 if selected[rule] < 10:
                     observations.append(item)
                     selected[rule] += 1
-        if self._gateway_store is not None:
-            from serving_runtime.observation.request_attribution import project_request_attribution
-
-            observations = project_request_attribution(observations, self._gateway_store)
         return {
             "counts": counts,
             "origins_by_kind": origins_by_kind,

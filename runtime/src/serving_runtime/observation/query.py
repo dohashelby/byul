@@ -6,6 +6,7 @@ import os
 from typing import Any
 
 from serving_runtime.common.clock import utc_now as _utc_now
+from serving_runtime.observation.request_attribution import project_request_attribution
 from serving_runtime.observation.store import JsonlStore
 
 
@@ -232,6 +233,9 @@ class QueryService:
             # back to full per-request scans or expand the current window.
             payload["gateway_records"] = {view["request_id"]: grouped[view["request_id"]] for view in selected}
         return payload
+
+    def attribute_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return project_request_attribution(observations, self._gateway_store)
 
     def detail(
         self,

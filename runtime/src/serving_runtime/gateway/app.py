@@ -217,9 +217,7 @@ class GatewayApp:
             },
         )
         self._engine_store = JsonlStore(Path(config.data_dir) / "engine_receipts.jsonl")
-        self._observations = ObservationQuery(
-            Path(config.data_dir) / "observations.jsonl", gateway_store=self._records.store
-        )
+        self._observations = ObservationQuery(Path(config.data_dir) / "observations.jsonl")
 
     def _init_queries(self, config):
         from serving_runtime.devtools.lab_report import LabReportSource

@@ -1,9 +1,14 @@
 from copy import deepcopy
+from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import Mock
 
 from serving_runtime.enforcement.events import ObservationQuery, parse_tetragon
+from serving_runtime.gateway.http_handler import Handler
+from serving_runtime.observation.query import QueryService
 from serving_runtime.observation.store import JsonlStore
 
 from tests.test_tetragon_attribution import sample
@@ -37,7 +42,8 @@ class RequestAttributionTests(TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.gateway = JsonlStore(Path(directory.name) / "gateway_records.jsonl")
-        self.query = ObservationQuery(Path(directory.name) / "observations.jsonl", gateway_store=self.gateway)
+        self.query = ObservationQuery(Path(directory.name) / "observations.jsonl")
+        self.requests = QueryService(self.gateway, JsonlStore(Path(directory.name) / "engine.jsonl"), lambda: {})
 
     def append_request(self, request_id, **kwargs):
         for record in request(request_id, **kwargs):
@@ -49,7 +55,9 @@ class RequestAttributionTests(TestCase):
 
     def projected(self, observed):
         self.query.store.append(observed)
-        return self.query.query({"source": "tetragon"})["observations"][0]["request_attribution"]
+        return self.requests.attribute_observations(
+            self.query.query({"source": "tetragon"})["observations"]
+        )[0]["request_attribution"]
 
     def test_verified_process_and_concurrent_request_candidates_are_distinct(self):
         self.append_request("a" * 32)
@@ -100,7 +108,8 @@ class RequestAttributionTests(TestCase):
             self.query.store.append(item)
 
         single, fake, unknown = [
-            item["request_attribution"] for item in self.query.query()["observations"]
+            item["request_attribution"]
+            for item in self.requests.attribute_observations(self.query.query()["observations"])
         ]
         self.assertEqual(single["request"]["state"], "candidate")
         self.assertEqual(single["request"]["candidate_count"], 1)
@@ -121,3 +130,26 @@ class RequestAttributionTests(TestCase):
         observed = self.observe()
         observed["observation_purpose"] = "health_check"
         self.assertEqual(self.projected(observed)["request"]["state"], "unknown")
+
+    def test_http_observation_route_exposes_attribution_for_authorized_reads(self):
+        self.append_request("a" * 32)
+        self.query.store.append(self.observe())
+        reply = Mock()
+        dependencies = SimpleNamespace(
+            observations=self.query,
+            queries=self.requests,
+            authorize_read=Mock(return_value=None),
+        )
+        handler = object.__new__(Handler)
+        handler.path = "/api/observations?source=tetragon"
+        handler.dependencies = dependencies
+        handler.headers = Message()
+        handler.headers["Authorization"] = "Bearer test-read-token"
+        handler._send_json = reply
+
+        handler.do_GET()
+
+        dependencies.authorize_read.assert_called_once_with("Bearer test-read-token")
+        status, payload = reply.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["observations"][0]["request_attribution"]["request"]["state"], "candidate")

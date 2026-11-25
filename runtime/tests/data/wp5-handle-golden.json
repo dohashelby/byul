@@ -55313,7 +55313,7 @@
           "response": "failed",
           "error_code": "STREAM_TEST_ERROR",
           "stream": true,
-          "http_start_status": 504,
+          "http_start_status": null,
           "final_outcome": "client_disconnected",
           "response_started": false,
           "backend_cancel": "not_applicable"
@@ -55344,36 +55344,13 @@
             "response": "failed",
             "error_code": "STREAM_TEST_ERROR",
             "stream": true,
-            "http_start_status": 504,
+            "http_start_status": null,
             "final_outcome": "client_disconnected",
             "response_started": false,
             "backend_cancel": "not_applicable"
           }
         ],
         {}
-      ],
-      [
-        "send_error",
-        [
-          {
-            "result": "ERROR",
-            "http_status": 504,
-            "reason_code": "STREAM_TEST_ERROR",
-            "rule_id": null,
-            "message": "request is allowed",
-            "model": "contract-model",
-            "max_tokens": 16,
-            "extra_fields": [],
-            "n": null,
-            "source": "gateway",
-            "engine_http_status": null,
-            "retry_after": null
-          },
-          "contract-request"
-        ],
-        {
-          "extra_headers": null
-        }
       ],
       [
         "release"
@@ -55638,7 +55615,7 @@
           "response": "failed",
           "error_code": "STREAM_TEST_ERROR",
           "stream": true,
-          "http_start_status": 504,
+          "http_start_status": null,
           "final_outcome": "client_disconnected",
           "response_started": false,
           "backend_cancel": "not_observed"
@@ -55669,36 +55646,13 @@
             "response": "failed",
             "error_code": "STREAM_TEST_ERROR",
             "stream": true,
-            "http_start_status": 504,
+            "http_start_status": null,
             "final_outcome": "client_disconnected",
             "response_started": false,
             "backend_cancel": "not_observed"
           }
         ],
         {}
-      ],
-      [
-        "send_error",
-        [
-          {
-            "result": "ERROR",
-            "http_status": 504,
-            "reason_code": "STREAM_TEST_ERROR",
-            "rule_id": null,
-            "message": "request is allowed",
-            "model": "contract-model",
-            "max_tokens": 16,
-            "extra_fields": [],
-            "n": null,
-            "source": "gateway",
-            "engine_http_status": null,
-            "retry_after": null
-          },
-          "contract-request"
-        ],
-        {
-          "extra_headers": null
-        }
       ],
       [
         "release"

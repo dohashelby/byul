@@ -417,14 +417,14 @@ def observe(options):
             return Decision("ALLOWED", 200, "ALLOWED", None, "ok", "contract-model", 16)
         return real_validate(*args, **kwargs)
 
-    def isolation(*args):
+    def isolation(*args, **kwargs):
         events.append(["isolation_status"])
         # State-transition probes deliberately make this gate ready, then fail the later principal/key gate.
         if "cache-unready" in errors:
             return {"ready": False, "unavailable_reason_code": "CACHE_ISOLATION_KEY_MISSING"}
         if errors & {"salt-no-principal", "salt-failure"}:
             return {"ready": True}
-        return module_isolation(*args)
+        return module_isolation(*args, **kwargs)
 
     module_isolation = module.isolation_status
 

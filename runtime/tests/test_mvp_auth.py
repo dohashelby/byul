@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.gateway.auth import (
     CHAT_ROUTE,
+    AuthConfigReader,
     Principal,
     PrincipalRateLimit,
     load_auth,
@@ -123,6 +124,31 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
         self.assertEqual(load_auth(None).state, "not_configured")
         missing = load_auth(Path(self.temporary.name) / "absent.json")
         self.assertEqual((missing.state, missing.error_code), ("error", "AUTH_CONFIG_NOT_FOUND"))
+
+    def test_projected_secret_symlink_switch_loads_new_generation(self) -> None:
+        root = Path(self.temporary.name)
+        initial = root / "initial"
+        initial.mkdir()
+        (initial / "auth.json").write_text(json.dumps(auth_document()), encoding="utf-8")
+        (root / "..data").symlink_to(initial, target_is_directory=True)
+        path = root / "auth.json"
+        path.symlink_to("..data/auth.json")
+        reader = AuthConfigReader(path)
+        snapshot = reader.current()
+        self.assertIs(reader.current(), snapshot)
+        header = f"Bearer {INFERENCE_TOKEN}"
+        self.assertEqual(snapshot.authenticate(header).state, "authenticated")
+
+        revoked = root / "revoked"
+        revoked.mkdir()
+        document = auth_document()
+        document["principals"][0]["disabled"] = True
+        (revoked / "auth.json").write_text(json.dumps(document), encoding="utf-8")
+        next_link = root / "..data-next"
+        next_link.symlink_to(revoked, target_is_directory=True)
+        next_link.replace(root / "..data")
+        self.assertEqual(reader.current().authenticate(header).state, "invalid")
+        self.assertEqual(snapshot.authenticate(header).state, "authenticated")
 
     def test_invalid_configs_become_error_state(self) -> None:
         good = auth_document()["principals"][0]
@@ -330,6 +356,43 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.assertFalse(record["delivery"]["attempted"])
                 self.assertEqual(record["decision"]["reason_code"], reason)
 
+    def test_key_revocation_denies_new_requests_and_allows_open_stream_to_finish(self) -> None:
+        second_token = "lab-test-second-inference-token"
+        document = auth_document()
+        document["principals"].append(
+            {"principal_id": "client-b", "roles": ["inference"], "token_sha256": token_digest(second_token)}
+        )
+        path = self.write_json("auth.json", document)
+        self.engine.stall_after_events = 1
+        self.start(path)
+        stream = dict(json.loads(chat()), stream=True)
+        request = Request(
+            self.url("/v1/chat/completions"),
+            data=json.dumps(stream).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {INFERENCE_TOKEN}"},
+        )
+        with urlopen(request, timeout=3) as response:
+            try:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.readline().startswith(b"data: {"))
+                request_id = response.headers["X-Request-ID"]
+
+                document["principals"][0]["disabled"] = True
+                self.write_json("auth-next.json", document).replace(path)
+
+                status, headers, body = self.post(chat(), INFERENCE_TOKEN)
+                self.assertEqual(status, 401)
+                self.assertEqual(json.loads(body)["error"]["code"], "AUTH_INVALID")
+                denied = self.final_record(headers["X-Request-ID"])
+                self.assertFalse(denied["delivery"]["attempted"])
+                self.assertEqual(self.post(chat(), second_token)[0], 200)
+            finally:
+                self.engine.release_stalled_streams()
+            self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+        record = self.final_record(request_id)
+        self.assertEqual(record["auth"]["principal_id"], "client-a")
+        self.assertEqual(record["final_outcome"], "completed")
+
     def test_rate_limit_is_shared_by_routes_and_separate_by_principal(self) -> None:
         second_token = "lab-test-second-inference-token"
         rate_limit = {"requests_per_minute": 1, "burst": 1}
@@ -458,6 +521,28 @@ class ReadApiAuthTests(AuthHttpBase):
         status_body = json.loads(self.get("/api/status", VIEWER_TOKEN)[2])
         self.assertNotIn("GET /api/*", status_body["auth"]["unprotected"])
         self.assertIn("GET /api/*", status_body["auth"]["protected_routes"])
+
+    def test_revoked_read_key_and_unavailable_config_fail_closed(self) -> None:
+        document = auth_document(route_roles={CHAT_ROUTE: ["inference"], "GET /api/*": ["viewer"]})
+        path = self.write_json("auth.json", document)
+        self.start(path)
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 200)
+
+        document["principals"].pop(1)
+        self.write_json("auth-next.json", document).replace(path)
+        status, _, body = self.get("/api/status", VIEWER_TOKEN)
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (401, "AUTH_INVALID"))
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
+
+        path.unlink()
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 503)
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 503)
+        self.write_json("auth-next.json", {"schema_version": "invalid"}).replace(path)
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 503)
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 503)
+        self.write_json("auth-next.json", document).replace(path)
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 401)
 
     def test_unprotectable_route_still_rejected(self) -> None:
         state = load_auth(

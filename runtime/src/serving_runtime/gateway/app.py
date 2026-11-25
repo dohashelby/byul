@@ -49,7 +49,7 @@ from serving_runtime.policy.approval import (
     HashListApprovalVerifier,
     unavailable_policy_result,
 )
-from serving_runtime.gateway.auth import load_auth
+from serving_runtime.gateway.auth import AuthConfigReader, AuthState
 from serving_runtime.target.pod_routes import PodRoute, select_pod_route
 from serving_runtime.target.target import (
     KubernetesTargetCollector,
@@ -176,7 +176,8 @@ class GatewayApp:
         self._approval_verifier: ApprovalVerifier | None = approval_verifier
         if self._approval_verifier is None and config.policy_approvals_path is not None:
             self._approval_verifier = HashListApprovalVerifier(config.policy_approvals_path)
-        self.auth_state = load_auth(config.auth_config_path)
+        self._auth_reader = AuthConfigReader(config.auth_config_path)
+        self._auth_reader.current()
         self._cache_salt_key = CacheSaltKey.from_environ(cache_salt_environ)
         self._baseline = load_declaration(config.baseline_path, kind="baseline")
         self._manifest = load_declaration(config.manifest_path, kind="manifest")
@@ -668,10 +669,14 @@ class GatewayApp:
             **self._target_inputs(),
         )
 
-    def _cache_isolation_status(self, policy: Any) -> dict[str, Any]:
+    @property
+    def auth_state(self) -> AuthState:
+        return self._auth_reader.current()
+
+    def _cache_isolation_status(self, policy: Any, auth_state: AuthState) -> dict[str, Any]:
         return isolation_status(
             policy.cache_isolation if policy is not None else None,
-            self.auth_state,
+            auth_state,
             self.backend.kind,
             self._cache_salt_key,
         )
@@ -699,7 +704,9 @@ class GatewayApp:
     def gpu_status(self) -> dict[str, Any]:
         return read_gpu_state(self.config.gpu_state_path)
 
-    def policy_status(self) -> dict[str, Any]:
+    def policy_status(self, *, auth_state: AuthState | None = None) -> dict[str, Any]:
+        if auth_state is None:
+            auth_state = self.auth_state
         policy = self.policy_state.policy
         validity = evaluate_policy(
             self.policy_state,
@@ -722,7 +729,7 @@ class GatewayApp:
             "valid_until": policy.valid_until if policy else None,
             "approval_ref": policy.approval_ref if policy else None,
             **self._profile_status(policy),
-            "cache_isolation": self._cache_isolation_status(policy),
+            "cache_isolation": self._cache_isolation_status(policy, auth_state),
             "error_code": self.policy_state.error_code,
             "error_message": self.policy_state.error_message,
         }
@@ -809,13 +816,14 @@ class GatewayApp:
         policy = self.policy_state.policy
         engine = self._status_engine_client.status()
         record_store = self._records.status()
-        policy_runtime = self.policy_status()
+        auth_state = self.auth_state
+        policy_runtime = self.policy_status(auth_state=auth_state)
         baseline = self.baseline_status()
         collectors = self.collectors_status()
         context_capacity = self._engine_context_capacity(policy, self.backend, collectors)
         revalidation = self.revalidation_status()
         target = self.target_status()
-        cache_isolation = self._cache_isolation_status(policy)
+        cache_isolation = policy_runtime["current"]["cache_isolation"]
         return {
             "status": (
                 "ok"
@@ -825,13 +833,13 @@ class GatewayApp:
                 and policy_runtime["history_storage"]["ok"]
                 and revalidation["evaluation_status"]["ok"]
                 and revalidation["storage"]["ok"]
-                and self.auth_state.state != "error"
+                and auth_state.state != "error"
                 and target["gateway_hold"] is None
                 and target["verification"]["state"] == "ok"
                 and cache_isolation["ready"]
                 else "degraded"
             ),
-            "auth": self.auth_state.status(),
+            "auth": auth_state.status(),
             "target": {
                 "registration": target["registration"]["state"],
                 "target_id": target["registration"]["target_id"],

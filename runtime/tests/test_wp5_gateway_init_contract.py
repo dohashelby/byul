@@ -318,7 +318,7 @@ def observe(root, options):
             "Relay",
             "load_revocations",
             "HashListApprovalVerifier",
-            "load_auth",
+            "AuthConfigReader",
             "load_declaration",
             "PolicyHistory",
             "RevalidationRequests",
@@ -422,4 +422,10 @@ GOLDEN = json.loads((Path(__file__).parent / "data/wp5-gateway-init-golden.json"
 
 @pytest.mark.parametrize("case", CASES)
 def test_wp5_gateway_init_contract(case, tmp_path):
-    assert observe(tmp_path / "case", CASES[case]) == GOLDEN[case]
+    expected = GOLDEN[case]
+    attributes = dict(expected["attributes"])
+    if "auth_state" in attributes:
+        attributes.pop("auth_state")
+        attributes["_auth_reader"] = {"type": "AuthConfigReader"}
+    calls = [["AuthConfigReader", *call[1:]] if call[0] == "load_auth" else call for call in expected["calls"]]
+    assert observe(tmp_path / "case", CASES[case]) == {**expected, "attributes": attributes, "calls": calls}

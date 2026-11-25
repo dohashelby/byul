@@ -13,8 +13,11 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import re
+import stat
+from threading import Lock
 from typing import Any
 
 from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
@@ -275,21 +278,57 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
     return auth_ref, tuple(principals), tuple(sorted(route_roles.items()))
 
 
-def load_auth(path: str | Path | None) -> AuthState:
-    """Load the auth config. Any problem becomes an error state (fail closed)."""
+def _file_generation(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
-    if path is None:
-        return not_configured()
-    path_text = str(path)
+
+class AuthConfigReader:
+    """Read the current file generation at each auth check, following Secret volume links."""
+
+    def __init__(self, path: str | Path | None) -> None:
+        self._path = str(path) if path is not None else None
+        self._lock = Lock()
+        self._generation: tuple[int, int, int, int, int] | None = None
+        self._state = not_configured()
+
+    def current(self) -> AuthState:
+        path = self._path
+        if path is None:
+            return self._state
+        with self._lock:
+            try:
+                with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as source:
+                    info = os.fstat(source.fileno())
+                    if not stat.S_ISREG(info.st_mode):
+                        raise OSError("auth config must be a regular file")
+                    generation = _file_generation(info)
+                    if generation == self._generation:
+                        return self._state
+                    raw = source.read()
+                    if generation != _file_generation(os.fstat(source.fileno())):
+                        raise OSError("auth config changed during read")
+            except FileNotFoundError:
+                self._generation = None
+                self._state = _error(path, _utc_now(), "AUTH_CONFIG_NOT_FOUND", "auth config not found")
+            except OSError as error:
+                self._generation = None
+                self._state = _error(
+                    path, _utc_now(), "AUTH_CONFIG_READ_ERROR", f"could not read auth config: {type(error).__name__}"
+                )
+            else:
+                self._state = _parse_auth_bytes(path, raw)
+                self._generation = generation
+            return self._state
+
+
+def load_auth(path: str | Path | None) -> AuthState:
+    """Load the auth config once. Any problem becomes an error state (fail closed)."""
+
+    return AuthConfigReader(path).current()
+
+
+def _parse_auth_bytes(path_text: str, raw: bytes) -> AuthState:
     loaded_at = _utc_now()
-    try:
-        raw = Path(path).read_bytes()
-    except FileNotFoundError:
-        return _error(path_text, loaded_at, "AUTH_CONFIG_NOT_FOUND", "auth config not found")
-    except OSError as error:
-        return _error(
-            path_text, loaded_at, "AUTH_CONFIG_READ_ERROR", f"could not read auth config: {type(error).__name__}"
-        )
     digest = hashlib.sha256(raw).hexdigest()
     try:
         document = json.loads(

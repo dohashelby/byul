@@ -93,6 +93,23 @@ python3 -B deploy/install/gateway_journals.py restore \
 
 실제 교체를 진행하는 운영자는 기존 자료를 별도로 보존하고, 설치기의 Gateway UID 및 설정 GID에 맞게 스테이징 저널의 소유자·권한을 확인한다. 별도 시험 Gateway에 복구본을 연결해 이전 요청·증거 조회와 정상 추론을 확인한 뒤 실제 경로 교체 여부를 결정한다. 수집기 원본·커서, 인증과 승인 정책 파일, 호스트 상태는 각각의 운영 백업에 포함한다. 이전 Gateway 세션과 복구 후 수집 재개 구간은 증거에서 구분한다.
 
+## Gateway 업그레이드와 원복 사전 점검
+
+실제 Gateway 이미지와 소스 판본을 고정하고, 현재 `current`가 가리키는 검증된 묶음 디렉터리와 같은 대상의 후보 묶음을 준비한다. 이미지만 교체하고 정책을 유지할 때는 두 입력에 같은 묶음을 지정한다. 최신 폐기 목록과 위 절의 검증된 저널 백업을 사용한다. 설치된 런타임 Python으로 실행한다.
+
+```sh
+/opt/byul/runtime/.venv/bin/python -B deploy/install/rehearse_gateway_release.py \
+  --rollback-bundle /srv/serving/bundles/retained-reviewed \
+  --candidate-bundle /secure/staged-bundles/candidate-reviewed \
+  --revocations /srv/serving/verification/approved/revocations.json \
+  --journal-backup /secure/backup/gateway-20261125 \
+  --staging /secure/backup/upgrade-rehearsal
+```
+
+이 점검은 묶음의 해시와 유효 기간, Gateway가 사용하는 정책 바이트·승인 목록·폐기 판정을 두 판에 적용한다. 두 정책이 활성화될 수 있을 때 저널 백업의 크기와 해시를 확인해 새 보호 폴더에 복구한다. 성공 출력에는 두 묶음과 폐기 목록의 해시, 복구된 저널 수를 남긴다. 시험 중 배포·운영 링크나 운영 저널을 변경하지 않는다.
+
+실제 작업 전 승인·필수 UPDATE 근거는 기존 `bundle apply --dry-run --deployment-guard`로 대조하고, 이전 이미지 digest와 기동 옵션을 함께 보관한다. 후보판 시험 후 문제가 발생하면 기존 이미지와 승인된 이전 묶음을 함께 복원하는 절차를 검수한다. 실제 재기동 후 정상 추론, 보호된 조회, 기존 요청·증거 보존을 확인한다. [묶음 적용과 복구 절차](../gpu-lab/정책_수동적용_절차.md)
+
 ## Scoped Tetragon stream으로 명시 전환
 
 상태 writer는 설치기의 `serving-runtime-tetragon-status.service` 하나다. root 소유 `/opt/byul/runtime` 코드·venv, `/etc/serving-runtime/kubeconfig`, `/var/lib/serving-runtime/baseline.json`·evidence와 기존 복구 4조건을 유지한다. 이전 LAB `byul-tetragon-status.service`는 설치 중 disable/stop 및 중지 확인 후 canonical unit으로 대체한다. 이전 `/srv/serving/runtime/data`의 baseline·evidence는 삭제·자동 병합하지 않는다. 기존 canonical baseline이 없으면 정상 최초 캡처·검수 절차를 따른다.

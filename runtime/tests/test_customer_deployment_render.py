@@ -101,6 +101,18 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
         assert backend.version_path == "/server_info"
 
 
+def test_customer_cache_isolation_secret_is_referenced_only():
+    values = json.loads(EXAMPLE.read_text())
+    values["cache_salt_secret"] = "customer-salt"
+    _, config, deployment, _ = resources(values)
+    assert "customer-salt" not in json.dumps(config)
+    gateway = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert gateway["env"] == [{
+        "name": "SERVING_RUNTIME_CACHE_SALT_KEY",
+        "valueFrom": {"secretKeyRef": {"name": "customer-salt", "key": "cache_salt_key"}},
+    }]
+
+
 def test_e1_pvc_reattach_preserves_target_resources_and_isolates_engines():
     example = json.loads(EXAMPLE.read_text())
     rendered = {}
@@ -136,6 +148,7 @@ def test_e1_pvc_reattach_preserves_target_resources_and_isolates_engines():
 
 @pytest.mark.parametrize("change", [
     {"client_labels": {}},
+    {"cache_salt_secret": "literal secret value"},
     {"gateway_image": "registry.example/byul/gateway:latest"},
     {"capacity": {"max_concurrent_requests": True}},
     {"journal": {"host_path": "/srv/byul/customer/bundles/duplicate"}},

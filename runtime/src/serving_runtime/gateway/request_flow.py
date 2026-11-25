@@ -128,8 +128,10 @@ class RequestFlow:
         approval_result: Callable[[], ApprovalResult | None] | None = None,
         cache_salt_key: CacheSaltKey | None = None,
         pod_dispatch: Callable[[str], PodDispatch | None] | None = None,
+        sglang_cache_route_verified: Callable[[], bool] | None = None,
     ) -> None:
         self._pod_dispatch = pod_dispatch
+        self._sglang_cache_route_verified = sglang_cache_route_verified or (lambda: False)
         self._auth_state = auth_state or not_configured
         self._target_hold = target_hold or (lambda _policy_target: None)
         self._backend = backend
@@ -542,11 +544,13 @@ class RequestFlow:
             )
             return
 
+        mode = policy.cache_isolation if policy is not None else None
         cache_status = isolation_status(
-            policy.cache_isolation if policy is not None else None,
+            mode,
             auth_state,
             self._backend.kind,
             self._cache_salt_key,
+            sglang_route_verified=mode == "per_principal" and self._sglang_cache_route_verified(),
         )
         if not cache_status["ready"]:
             unavailable_reason = cache_status["unavailable_reason_code"]

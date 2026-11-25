@@ -22,7 +22,9 @@ from serving_runtime.enforcement.tetragon import render_observation_manifests as
 
 from serving_runtime.target.assets import check as check_assets, load_manifest as load_asset_manifest
 from serving_runtime.gateway.backend import BackendConfig, load_backend_config
-from serving_runtime.gateway.cache_isolation import CacheSaltKey, isolation_status
+from serving_runtime.gateway.cache_isolation import (
+    CacheSaltKey, SGLANG_CACHE_ISOLATION_IMAGE, SGLANG_CACHE_ISOLATION_VERSION, isolation_status,
+)
 from serving_runtime.observation.collectors import (
     Collector,
     CollectorManager,
@@ -277,6 +279,8 @@ class GatewayApp:
             approval_result=self._approval_result,
             cache_salt_key=self._cache_salt_key,
             **({"pod_dispatch": self._select_pod_dispatch} if config.target_pod_route_port is not None else {}),
+            **({"sglang_cache_route_verified": self._sglang_cache_route_verified}
+               if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
         )
 
         self._server: LimitedThreadingHTTPServer | None = None
@@ -683,12 +687,26 @@ class GatewayApp:
     def auth_state(self) -> AuthState:
         return self._auth_reader.current()
 
+    def _sglang_cache_route_verified(self) -> bool:
+        registration = self._target.registration
+        return (
+            self.backend.kind == "sglang"
+            and self.config.target_pod_route_port is not None
+            and registration.state == "ok"
+            and registration.engine_kind == "sglang"
+            and registration.engine_version == SGLANG_CACHE_ISOLATION_VERSION
+            and registration.image_digest == SGLANG_CACHE_ISOLATION_IMAGE
+            and bool(self._verified_pod_rows(self._collectors.get("target_pods")))
+        )
+
     def _cache_isolation_status(self, policy: Any, auth_state: AuthState) -> dict[str, Any]:
+        mode = policy.cache_isolation if policy is not None else None
         return isolation_status(
-            policy.cache_isolation if policy is not None else None,
+            mode,
             auth_state,
             self.backend.kind,
             self._cache_salt_key,
+            sglang_route_verified=mode == "per_principal" and self._sglang_cache_route_verified(),
         )
 
     def _target_hold(self, policy_target_id: str | None) -> tuple[str, str] | None:

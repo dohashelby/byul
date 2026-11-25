@@ -45,10 +45,12 @@ def _validate(values):
         "namespace", "gateway_image", "node_selector", "engine", "tls_secret", "auth_secret",
         "client_namespace", "client_labels", "bundle_root", "journal", "observation_host_path", "kube_context",
     }
-    optional = {"direct_engine_pod_port", "capacity", "tolerations", "resources", "observation_scope"}
+    optional = {"direct_engine_pod_port", "capacity", "tolerations", "resources", "observation_scope", "cache_salt_secret"}
     if not isinstance(values, dict) or required - values.keys() or values.keys() - required - optional:
         raise ValueError("customer settings fields do not match the template")
-    for field in ("namespace", "auth_secret", "tls_secret", "client_namespace"):
+    for field in ("namespace", "auth_secret", "tls_secret", "client_namespace", "cache_salt_secret"):
+        if field not in values:
+            continue
         value = values[field]
         if not isinstance(value, str) or len(value) > 63 or not DNS_LABEL.fullmatch(value):
             raise ValueError(f"{field} must be a Kubernetes DNS label")
@@ -193,6 +195,11 @@ def render(values):
         "readinessProbe": {"exec": {"command": ["python3", "-I", "-S", "-c", probe]}, "periodSeconds": 2},
         "volumeMounts": mounts,
     }]
+    if salt_secret := values.get("cache_salt_secret"):
+        containers[0]["env"] = [{
+            "name": "SERVING_RUNTIME_CACHE_SALT_KEY",
+            "valueFrom": {"secretKeyRef": {"name": salt_secret, "key": "cache_salt_key"}},
+        }]
     if values.get("resources"):
         containers[0]["resources"] = values["resources"]
     pod = {

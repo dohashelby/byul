@@ -19,6 +19,12 @@ import pytest
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.fake_backend import FakeBackend
 from serving_runtime.gateway.app import GatewayApp
+from serving_runtime.gateway.auth import token_digest
+from serving_runtime.gateway.cache_isolation import (
+    CACHE_SALT_KEY_ENV,
+    SGLANG_CACHE_ISOLATION_IMAGE,
+    SGLANG_CACHE_ISOLATION_VERSION,
+)
 from serving_runtime.gateway.backend import load_backend_config
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.policy.policy import load_policy
@@ -135,7 +141,7 @@ def wait_until(predicate, message):
     pytest.fail(message)
 
 
-def post(gateway, stream):
+def post(gateway, stream, token=None):
     body = json.dumps(
         {
             "model": "test-model",
@@ -143,10 +149,13 @@ def post(gateway, stream):
             "stream": stream,
         }
     ).encode()
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     request = Request(
         f"http://{gateway.address[0]}:{gateway.address[1]}/v1/chat/completions",
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:
@@ -157,11 +166,14 @@ def post(gateway, stream):
             return error.code, error.headers["X-Request-ID"], error.read()
 
 
-def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, request):
+@pytest.mark.parametrize(("kind", "qualified"), [("vllm", True), ("sglang", True), ("sglang", False)])
+def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, request, kind, qualified):
+    version = SGLANG_CACHE_ISOLATION_VERSION if kind == "sglang" else "fake-vllm-test-0"
+    digest = SGLANG_CACHE_ISOLATION_IMAGE if kind == "sglang" and qualified else DIGEST
     try:
-        service = FakeBackend(port=0).start()
+        service = FakeBackend(port=0, version=version).start()
         request.addfinalizer(service.stop)
-        direct = FakeBackend(port=0).start()
+        direct = FakeBackend(port=0, version=version).start()
         request.addfinalizer(direct.stop)
     except PermissionError as error:
         pytest.skip(f"local sockets are unavailable: {error}")
@@ -172,7 +184,8 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         json.dumps(
             {
                 "schema_version": "runtime-backend/1.0",
-                "kind": "vllm",
+                "kind": kind,
+                "version_path": "/version",
                 "base_url": service.base_url,
                 "model_map": {"test-model": direct.model_id},
             }
@@ -183,7 +196,7 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
             {
                 "schema_version": "runtime-target/1.0",
                 "target_id": "mock-engine-001",
-                "engine": {"kind": "vllm", "version": direct.version, "image_digest": DIGEST},
+                "engine": {"kind": kind, "version": direct.version, "image_digest": digest},
                 "model": {"id": direct.model_id},
                 "kubernetes": {
                     "context": "unit-cluster",
@@ -196,6 +209,7 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
     )
 
     admitted = pod(1, "127.0.0.1")
+    admitted["status"]["containerStatuses"][0]["imageID"] = f"registry/engine@{digest}"
     candidates = [admitted, pod(2, "10.11.0.7", conditions=[{"type": "Ready", "status": "False"}])]
     real_collect = KubernetesTargetCollector.collect
 
@@ -205,11 +219,27 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         )
         return real_collect(collector)
 
+    auth_path = tmp_path / "auth.json"
+    tokens = ["cache-test-token-principal-a", "cache-test-token-principal-b"]
+    auth_path.write_text(json.dumps({
+        "schema_version": "runtime-auth/1.0",
+        "auth_ref": "cache-test",
+        "route_roles": {"POST /v1/chat/completions": ["inference"]},
+        "principals": [
+            {"principal_id": f"principal-{i}", "roles": ["inference"], "token_sha256": token_digest(token)}
+            for i, token in enumerate(tokens)
+        ],
+    }))
+    policy_path = tmp_path / "policy.json"
+    policy = json.loads(POLICY.read_text())
+    policy.update(schema_version="runtime-mvp/1.2", cache_isolation="per_principal")
+    policy_path.write_text(json.dumps(policy))
     config = MVPConfig(
         gateway_port=0,
-        backend="vllm",
+        backend=kind,
         backend_config_path=str(backend_path),
-        policy_path=str(POLICY),
+        policy_path=str(policy_path),
+        auth_config_path=str(auth_path),
         data_dir=str(tmp_path / "data"),
         target_path=str(target_path),
         target_pod_status=True,
@@ -222,12 +252,20 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
     with (
         patch("serving_runtime.target.pod_routes._pod_address", side_effect=lambda raw: raw),
         patch.object(KubernetesTargetCollector, "collect", collect),
-        GatewayApp(config, load_policy(POLICY), backend_config=load_backend_config(backend_path)) as gateway,
+        GatewayApp(
+            config, load_policy(policy_path), backend_config=load_backend_config(backend_path),
+            cache_salt_environ={CACHE_SALT_KEY_ENV: "local-test-salt-key-material-over-32-bytes"},
+        ) as gateway,
     ):
         wait_until(lambda: gateway.target_status()["gateway_hold"] is None, "direct Pod never became ready")
         store = JsonlStore(tmp_path / "data" / "gateway_records.jsonl")
-        for stream in (False, True):
-            status, request_id, body = post(gateway, stream)
+        if not qualified:
+            status, _, body = post(gateway, False, tokens[0])
+            assert (status, json.loads(body)["error"]["code"]) == (503, "CACHE_ISOLATION_UNAVAILABLE")
+            assert service.request_count == direct.request_count == 0
+            return
+        for stream, token in ((False, tokens[0]), (True, tokens[0]), (False, tokens[1])):
+            status, request_id, body = post(gateway, stream, token)
             assert status == 200, body
             record = wait_until(
                 lambda: next(
@@ -244,14 +282,17 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
                 "source": "direct_pod",
             }
         assert service.request_count == service.tokenize_calls == 0
-        assert direct.request_count == direct.tokenize_calls == 2
+        assert direct.request_count == direct.tokenize_calls == 3
+        salts = [item["extra_values"]["cache_salt"] for item in direct.requests]
+        assert salts[0] == salts[1] != salts[2]
+        assert all(salt not in json.dumps(store.read_all()[0]) for salt in salts)
 
         admitted["status"]["conditions"][0]["status"] = "False"
         wait_until(
             lambda: gateway.target_status()["gateway_hold"] is not None,
             "request routing did not react to withdrawal of Ready",
         )
-        status, _, body = post(gateway, False)
+        status, _, body = post(gateway, False, tokens[0])
         assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
         assert service.request_count == 0
-        assert direct.request_count == 2
+        assert direct.request_count == len(salts)

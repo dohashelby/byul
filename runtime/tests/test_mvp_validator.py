@@ -148,7 +148,12 @@ class ValidatorTests(unittest.TestCase):
         cases = [
             (encoded(messages=[]), "INVALID_MESSAGES"),
             (encoded(messages=[{"role": "tool", "content": "x"}]), "INVALID_MESSAGES"),
-            (encoded(messages=[{"role": "user", "content": "x", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "tool", "content": "x", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "developer", "content": "x", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "user", "content": "x", "name": "n", "extra": "x"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "user", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "user", "content": [{"type": "text", "text": "x"}], "name": "n"}]),
+             "INVALID_MESSAGES"),
             (encoded(stream="false"), "INVALID_STREAM"),
             (encoded(n=True), "N_UNSUPPORTED"),
             (encoded(n=2), "N_UNSUPPORTED"),
@@ -157,6 +162,25 @@ class ValidatorTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 decision = self.decide(body)
                 self.assertEqual((decision.http_status, decision.reason_code), (400, reason))
+
+    def test_default_chat_accepts_optional_bounded_message_names(self) -> None:
+        for role, name in (("system", "s"), ("user", "client-01_A"), ("assistant", "a" * 64)):
+            with self.subTest(role=role, length=len(name)):
+                decision = self.decide(encoded(messages=[{"role": role, "content": "x", "name": name}]))
+                self.assertEqual(decision.result, "ALLOWED")
+                self.assertEqual(decision.extra_fields, ())
+
+        for name in ("", "a" * 65, "name.with.dot", "with space", "with\nnewline", "사용자", None, 1, True, ["x"]):
+            with self.subTest(name=name):
+                decision = self.decide(encoded(messages=[{"role": "user", "content": "x", "name": name}]))
+                self.assertEqual((decision.http_status, decision.reason_code), (400, "INVALID_MESSAGES"))
+                self.assertEqual(decision.message, "messages do not match the supported format")
+
+    def test_zeroday_lab_does_not_expand_its_message_allowlist(self) -> None:
+        state = load_policy(EXAMPLE_POLICY.parent / "policy-v1.2-zeroday-lab.json")
+        body = encoded(messages=[{"role": "user", "content": "x", "name": "test-name"}])
+        decision = validate_request(body, "application/json", state)
+        self.assertEqual((decision.http_status, decision.reason_code), (400, "INVALID_MESSAGES"))
 
     def test_unhashable_message_role_is_invalid(self) -> None:
         decision = self.decide(encoded(messages=[{"role": ["user"], "content": "x"}]))

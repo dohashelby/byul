@@ -11,6 +11,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -565,6 +566,49 @@ class ExternalBackendHttpTests(unittest.TestCase):
             detail["evidence_summary"],
             "Gateway 전달·응답 수신, backend 측 수신 기록 미연결",
         )
+
+    def test_named_chat_request_reaches_backend_without_recording_message_names(self) -> None:
+        gateway = self.start_gateway()
+        synthetic_name = "fixture-private-participant-42"
+        message = {"role": "user", "content": "hello", "name": synthetic_name}
+        # Field sets mirror actual named OpenAI SSE and LangChain nonstream SDK requests.
+        cases = (
+            {"model": "test-model", "messages": [message], "stream": True, "stream_options": {"include_usage": True}},
+            {"model": "test-model", "messages": [message], "stream": False},
+        )
+        outbound = []
+        original_request = http.client.HTTPConnection.request
+
+        def observe(connection, method, path, body=None, headers=None, **options):
+            if connection.port == self.fake.address[1] and method == "POST" and path == "/v1/chat/completions":
+                outbound.append(json.loads(body))
+            return original_request(connection, method, path, body=body, headers=headers or {}, **options)
+
+        with patch.object(http.client.HTTPConnection, "request", observe):
+            for request_document in cases:
+                with self.subTest(stream=request_document["stream"]):
+                    status, headers, body = self.request(gateway, json.dumps(request_document).encode())
+                    self.assertEqual(status, 200)
+                    if request_document["stream"]:
+                        self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
+                    self.assertEqual(outbound[-1]["messages"], [message])
+                    self.assertEqual(outbound[-1].get("stream_options"), request_document.get("stream_options"))
+                    self.assertEqual(self.fake.requests[-1]["stream"], request_document["stream"])
+                    request_id = headers["X-Request-ID"]
+                    final = self.final_record(request_id)
+                    self.assertTrue(final["delivery"]["attempted"])
+                    evidence = self.get_json(gateway, f"/api/requests/{request_id}/evidence")
+                    self.assertEqual(evidence["request_id"], request_id)
+                    for record in (self.records(), evidence):
+                        self.assertNotIn(synthetic_name, json.dumps(record))
+            invalid_name = synthetic_name + " invalid"
+            status, headers, body = self.request(gateway, chat_body(messages=[{**message, "name": invalid_name}]))
+            self.assertEqual((status, json.loads(body)["error"]["code"]), (400, "INVALID_MESSAGES"))
+            self.assertNotIn(invalid_name, body.decode())
+            request_id = headers["X-Request-ID"]
+            self.assertFalse(self.final_record(request_id)["delivery"]["attempted"])
+            self.assertNotIn(invalid_name, json.dumps(self.get_json(gateway, f"/api/requests/{request_id}/evidence")))
+        self.assertEqual(len(outbound), len(cases))
 
     def test_stream_is_incremental_and_reaches_done(self) -> None:
         gateway = self.start_gateway()

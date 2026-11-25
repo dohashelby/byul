@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import json
 import math
+import re
 from typing import Any, Literal
 
 from serving_runtime.policy.policy import (
@@ -19,6 +20,7 @@ _CODE_SELECTION_GROUPS = {
     name: group for group in ("code_selection", "input_processors") for name in UNSUPPORTED_ENTRY_GROUPS[group]
 }
 _FIELD_PATH_LIMIT = 256  # Match the route audit's bounded path policy.
+_MESSAGE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 _DEFAULT_SAMPLING_RULES = {
@@ -259,21 +261,29 @@ def _output_limit_field(document: dict[str, Any], profile: str) -> str | Decisio
     return "max_completion_tokens"
 
 
-def _validate_input(document: dict[str, Any], request_kind: str, model: str) -> Decision | None:
+def _validate_input(
+    document: dict[str, Any], request_kind: str, model: str, *, allow_message_names: bool
+) -> Decision | None:
     if request_kind == "chat":
         messages = document.get("messages")
         valid_messages = isinstance(messages, list) and bool(messages)
+        allowed_fields = {"role", "content", "name"} if allow_message_names else {"role", "content"}
         if valid_messages:
             for message in messages:
                 if (
                     not isinstance(message, dict)
-                    or set(message) != {"role", "content"}
+                    or message.keys() - allowed_fields
                     or not isinstance(message.get("role"), str)
                     or message.get("role") not in {"system", "user", "assistant"}
                     or not isinstance(message.get("content"), str)
                 ):
                     valid_messages = False
                     break
+                if "name" in message:
+                    name = message["name"]
+                    if not isinstance(name, str) or _MESSAGE_NAME.fullmatch(name) is None:
+                        valid_messages = False
+                        break
         if not valid_messages:
             return _decision(
                 "INVALID",
@@ -361,7 +371,9 @@ def validate_request(
         return _decision("INVALID", 400, "INVALID_MODEL", "model must be a non-empty string")
     model = model_value
 
-    invalid_input = _validate_input(document, request_kind, model)
+    invalid_input = _validate_input(
+        document, request_kind, model, allow_message_names=policy.profile == "default"
+    )
     if invalid_input is not None:
         return invalid_input
 

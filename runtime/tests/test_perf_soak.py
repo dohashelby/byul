@@ -1,14 +1,28 @@
 import json
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
 from labtools.perf_compare import Mode, PerfPlan
-from labtools.perf_soak import SOAK_SECONDS, record_soak, sample_evidence
+from labtools.perf_soak import SOAK_SECONDS, record_soak, sample_evidence, sample_sensor_resources
 
 
 class SoakTests(TestCase):
+    def test_sensor_samples_use_selected_context_and_keep_missing_values_unknown(self):
+        with patch("labtools.perf_soak.subprocess.run", side_effect=[
+            CompletedProcess([], 0, "cilium-a  21m  143Mi\ncilium-b  0m  81Mi\n", ""),
+            CompletedProcess([], 1, "", "diagnostic with connection details"),
+        ]) as command:
+            metrics = sample_sensor_resources("pilot-1")
+        self.assertEqual(metrics["cilium"]["state"], "sampled")
+        self.assertEqual(metrics["cilium"]["pods"][0], {"name": "cilium-a", "cpu_millicores": 21, "memory_mib": 143})
+        self.assertEqual(metrics["tetragon"]["state"], "unavailable")
+        self.assertNotIn("connection details", json.dumps(metrics))
+        self.assertTrue(all(call.args[0][:5] == ["kubectl", "--context", "pilot-1", "-n", "kube-system"]
+                            for call in command.call_args_list))
+
     def test_evidence_preserves_feed_writer_and_store_state_without_raw_paths(self):
         status = {"observation_session_id": "session", "record_store": {"state": "ok", "data_dir": "/private"}}
         collectors = {"collectors": [{

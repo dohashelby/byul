@@ -11,9 +11,13 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import time
 from typing import Any
 from urllib.parse import urlsplit
+
+from serving_runtime.common.kube_context import validate_kube_context
 
 from labtools.perf_compare import (
     PerfPlan,
@@ -30,6 +34,8 @@ SOAK_SECONDS = 72 * 60 * 60
 SCHEMA = "runtime-perf-soak/1.0"
 EVIDENCE_INTERVAL_SECONDS = 60
 _FEED_NAMES = ("observation_feed_hubble", "observation_feed_tetragon")
+_SENSOR_SELECTORS = {"cilium": "k8s-app=cilium", "tetragon": "app.kubernetes.io/name=tetragon"}
+_SENSOR_METRICS_LINE = re.compile(r"([a-z0-9.-]+)\s+(\d+)m\s+(\d+)Mi")
 
 
 def _append(output, entry: dict[str, Any]) -> None:
@@ -58,10 +64,33 @@ def _read_gateway_document(url: str, route: str, token: str) -> dict[str, Any]:
         connection.close()
 
 
-def sample_evidence(url: str, token: str) -> dict[str, Any]:
+def sample_sensor_resources(context: str) -> dict[str, Any]:
+    result = {}
+    for sensor, selector in _SENSOR_SELECTORS.items():
+        sampled_at = _utc_now()
+        command = ["kubectl", "--context", context, "-n", "kube-system", "top", "pod",
+                   "--selector", selector, "--no-headers", "--request-timeout=4s"]
+        try:
+            response = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            response = None
+        lines = response.stdout.strip().splitlines() if response is not None and response.returncode == 0 else []
+        matches = [_SENSOR_METRICS_LINE.fullmatch(line.strip()) for line in lines]
+        rows = [match.groups() for match in matches if match]
+        if not rows or len(rows) != len(lines) or len({row[0] for row in rows}) != len(rows):
+            result[sensor] = {"state": "unavailable", "read_at": sampled_at}
+            continue
+        result[sensor] = {"state": "sampled", "read_at": sampled_at, "pods": [
+            {"name": pod, "cpu_millicores": int(cpu), "memory_mib": int(memory)}
+            for pod, cpu, memory in rows
+        ]}
+    return result
+
+
+def sample_evidence(url: str, token: str | None, sensor_context: str | None = None) -> dict[str, Any]:
     started_at = _utc_now()
-    status = _read_gateway_document(url, "/api/status", token)
-    collectors = _read_gateway_document(url, "/api/collectors", token)
+    status = _read_gateway_document(url, "/api/status", token) if token is not None else {}
+    collectors = _read_gateway_document(url, "/api/collectors", token) if token is not None else {}
     feeds = dict.fromkeys(_FEED_NAMES)
     for row in collectors.get("collectors") or ():
         if not isinstance(row, dict) or row.get("source") not in _FEED_NAMES:
@@ -82,9 +111,11 @@ def sample_evidence(url: str, token: str) -> dict[str, Any]:
             "writer_gap_open": bool(writer.get("open_gap")) if writer.get("configured") else None,
             "writer_write_failed": recording.get("write_failed"),
         }
+    sensor_resources = sample_sensor_resources(sensor_context) if sensor_context is not None else None
     return {
         "sample_started_at": started_at,
         "sample_finished_at": _utc_now(),
+        "gateway_query_configured": token is not None,
         "gateway_status_available": bool(status),
         "collector_status_available": bool(collectors),
         "observation_session_id": status.get("observation_session_id"),
@@ -94,6 +125,8 @@ def sample_evidence(url: str, token: str) -> dict[str, Any]:
             "state", "last_error_at",
         )},
         "feeds": feeds,
+        "sensor_resources": sensor_resources,
+        "sensor_context": sensor_context,
     }
 
 
@@ -183,6 +216,7 @@ def main() -> int:
     parser.add_argument("--batch-size", default=32, type=int)
     parser.add_argument("--token-env-file", type=Path)
     parser.add_argument("--viewer-token-env-file", type=Path)
+    parser.add_argument("--sensor-kube-context", type=validate_kube_context)
     args = parser.parse_args()
     try:
         with args.release_manifest.open("rb") as manifest:
@@ -196,8 +230,8 @@ def main() -> int:
             plan, mode=args.mode, batch_size=args.batch_size,
             release_sha256=release_sha256, output_path=args.out, bearer_token=token,
             evidence_probe=(
-                (lambda: sample_evidence(plan.modes[args.mode].gateway_url, viewer_token))
-                if viewer_token is not None else None
+                (lambda: sample_evidence(plan.modes[args.mode].gateway_url, viewer_token, args.sensor_kube_context))
+                if viewer_token is not None or args.sensor_kube_context is not None else None
             ),
         )
     except (OSError, PlanError) as error:

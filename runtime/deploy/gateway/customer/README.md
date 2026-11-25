@@ -16,7 +16,7 @@
 | `engine` | `kind`에 `vllm` 또는 `sglang`, `base_url`에 실제 내부 엔진 주소, `model_map`에 앱 모델과 엔진의 이름을 넣습니다. 엔진 격리와 엔진 연결 보호는 실제 고객 네트워크에서 확인합니다. |
 | `tls_secret` / `auth_secret` | 같은 namespace의 기존 TLS 및 인증 Secret 이름을 지정합니다. 앱 자격과 운영자 조회 자격을 분리합니다. 고객판에서 조회와 증거 반출을 분리할 때는 `auth.json`에 조회 역할과 `GET /api/requests/*/evidence` 전용 `evidence_exporter` 역할을 따로 둡니다. |
 | `client_namespace` / `client_labels` | 추론 허용 원본의 namespace와 Pod 라벨을 지정합니다. Cilium의 기존 허용 정책과 합산한 실제 경로를 확인합니다. |
-| `bundle_root` / `journal` | 노드의 정책 묶음 부모 경로와 기록 저장 위치를 각각 입력합니다. JSON 예시는 호스트 디스크를 사용합니다. 기존 PVC를 쓸 때는 `journal` 객체를 `{"existing_pvc": "승인된-PVC-이름"}`으로 바꿉니다. |
+| `bundle_root` / `journal` | 노드의 정책 묶음 부모 경로와 기록 저장 위치를 각각 입력합니다. JSON 예시는 호스트 디스크를 사용합니다. 기존 CSI PVC를 쓸 때는 `journal` 객체에 `{"existing_pvc": "승인된-PVC-이름", "pvc_subpath": "gateway-journal"}`을 지정하고 아래의 준비 절차를 따릅니다. |
 | `node_selector`, `tolerations` / `resources` | 저장·수집 인프라가 준비된 노드를 선택합니다. 필요한 toleration과 Kubernetes CPU·메모리 요청·제한만 넣습니다. |
 | `observation_scope` | E1 요청과 센서 사건을 대조할 때 `environment`와 실행마다 새 `run_id`를 지정합니다. 같은 두 값을 Gateway 요청 저널과 센서 사건 레코드의 범위에 적용합니다. |
 | `capacity` | 활성 추론 `max_concurrent_requests`, 활성 연결 `max_connections`, 헤더·본문 `request_header_timeout_s`·`request_body_timeout_s`, 엔진 중계 `relay_timeout_s`, 스트림 유휴 `stream_idle_timeout_s`, 전체 요청 `request_deadline_s`, 엔진 상태 확인 `status_timeout_s`, 선택형 스트림 유휴 연결 확인 `stream_liveness_interval_s`를 지정할 수 있습니다. |
@@ -97,6 +97,30 @@ deploy_bundle --existing "$BASE_ID" --dry-run
 요청 ID로 보호된 운영 화면이나 `GET /api/requests/{id}`의 대상·정책 해시·최종 판정을 확인합니다. E1에서는 처리 Pod UID·노드와 관측 사건의 후보·확정 상태를 살핍니다. 요청별 스케줄러 종료와 GPU 회수는 해당 근거가 들어온 배포에서 확인합니다. 체크포인트의 요청 ID·파일명·SHA-256은 같은 호출에서 받아 저장한 다운로드 바이트를 가리킵니다. 보고서에 적힌 파일의 해시를 대조합니다. 같은 요청을 다시 내려받으면 응답 생성 시각이 달라질 수 있습니다. [증거 목록과 검증](../../../docs/증거목록_생성과플랫폼연결.md)
 
 ## 복구 리허설
+
+### 기존 CSI 볼륨 준비
+
+Gateway 저널은 UID 10000 소유의 비공개 디렉터리와 파일을 사용합니다. PVC의 루트에 Gateway 저널을 쓰면 kubelet의 볼륨 그룹 권한 변경과 충돌할 수 있습니다. 기존 Bound `ReadWriteOncePod` PVC에서 미리 만든 하위 디렉터리를 `journal.pvc_subpath`에 지정합니다. Gateway 배포는 이때 `fsGroupChangePolicy: OnRootMismatch`를 사용합니다. 운영자가 선정한 CSI 드라이버가 볼륨 소유권을 직접 설정한다면 재연결 때 하위 디렉터리와 파일의 권한을 어떻게 변경하는지 해당 드라이버에서 확인합니다. [Kubernetes 볼륨 권한 정책](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#configure-volume-permission-and-ownership-change-policy-for-pods)
+
+Gateway가 PVC를 쓰기 전에 승인된 유지보수 Pod에서 PVC 루트를 단독으로 마운트합니다. 예시의 `/journal-pvc`는 유지보수 Pod 안의 루트 마운트입니다. 하위 디렉터리 이름은 배포 입력과 같게 둡니다. 기존 저널을 이관할 때는 아래의 빈 디렉터리 생성 대신 검증된 사본을 그 디렉터리 이름으로 복원하고 UID:GID 10000:10000, 디렉터리 0700, 파일 0600을 확인합니다.
+
+```sh
+chown 0:10000 /journal-pvc
+chmod 2770 /journal-pvc
+install -d -o 10000 -g 10000 -m 0700 /journal-pvc/gateway-journal
+chmod 0700 /journal-pvc/gateway-journal
+stat -c '%u:%g %a %n' /journal-pvc /journal-pvc/gateway-journal
+```
+
+유지보수 Pod를 종료하고 볼륨이 분리된 다음 Gateway를 배포합니다. Gateway Pod의 `/var/lib/byul/journals`에서 소유권 10000:10000과 권한 0700을, 작성된 저널 파일에서 권한 0600을 확인합니다. 다른 워커에 연결한 뒤 같은 권한을 다시 확인합니다. 운영 중인 파일시스템의 PVC 루트 권한이 바뀌면 재연결을 시작하기 전에 저장 관리자와 재귀 권한 변경 여부를 확인합니다.
+
+### 노드 장애 후 동일 PVC 확인
+
+두 엔진을 같은 클러스터에 설치할 때는 엔진별 namespace, PVC, Secret, 호스트 묶음·관측 경로와 관측 run ID를 사용합니다. 원래 노드와 복구 노드 모두에서 배포 이미지 digest, 기준 묶음의 `current` 링크와 해시, 갱신 중인 엔진별 읽기 전용 스냅샷을 확인합니다. 한 노드에서 두 대상이 기록할 경우에도 각 Gateway는 자기 PVC의 단일 작성자입니다.
+
+최근 정상 요청 ID와 각 대상의 Pod UID·노드, PVC/PV UID, CSI 볼륨 핸들, 활성 정책 및 묶음 해시를 남깁니다. 승인한 원본 노드가 실제로 종료됐음을 클러스터 밖에서 확인한 뒤 Kubernetes의 비정상 종료 절차를 따릅니다. 이전 연결 해제 뒤 대체 노드로 배치할 때는 고객 입력의 노드 선택만 바꿉니다. 같은 PVC와 볼륨 핸들, 바뀐 Pod UID·노드·Gateway 세션, 이전 요청 상세와 권한별 반출 및 새 HTTPS 추론을 함께 확인합니다. 두 대상이 같은 원본 노드를 쓰는 경우에는 두 볼륨과 두 성공 요청을 각각 확인합니다. [Kubernetes 비정상 노드 종료](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown-handling)
+
+### 별도 백업으로 복원
 
 이전 Gateway의 정상 요청 ID와 상태, 이전 묶음·저널 백업을 보호 경로에 저장합니다. 실행 중인 Gateway 작성자를 모두 정지한 뒤 백업 사본을 새 보호 디렉터리 또는 기존 PVC에 복원합니다. 기존 기록과 정책을 보존하고 새 저장 위치를 JSON의 `journal`에 입력한 뒤 렌더링합니다. 단일 Gateway를 다시 올리고 실제 배치 노드와 마운트, 이전 요청과 같은 정책의 신규 요청을 확인합니다.
 

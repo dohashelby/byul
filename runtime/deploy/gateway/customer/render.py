@@ -74,14 +74,21 @@ def _validate(values):
     if not _absolute(values["bundle_root"]):
         raise ValueError("bundle_root must be an absolute host directory")
     journal = values["journal"]
-    if not isinstance(journal, dict) or set(journal) not in ({"host_path"}, {"existing_pvc"}):
-        raise ValueError("journal requires exactly one of host_path or existing_pvc")
+    if not isinstance(journal, dict) or set(journal) not in (
+        {"host_path"}, {"existing_pvc"}, {"existing_pvc", "pvc_subpath"},
+    ):
+        raise ValueError("journal requires host_path or existing_pvc with an optional pvc_subpath")
     if "host_path" in journal and not _absolute(journal["host_path"]):
         raise ValueError("journal.host_path must be an absolute host directory")
     if "existing_pvc" in journal and (
         not isinstance(journal["existing_pvc"], str) or not DNS_LABEL.fullmatch(journal["existing_pvc"])
     ):
         raise ValueError("journal.existing_pvc must be an existing Kubernetes claim name")
+    if "pvc_subpath" in journal and (
+        not isinstance(journal["pvc_subpath"], str) or len(journal["pvc_subpath"]) > 63
+        or not DNS_LABEL.fullmatch(journal["pvc_subpath"])
+    ):
+        raise ValueError("journal.pvc_subpath must be a single directory name using a DNS label")
     observation = values["observation_host_path"]
     if not _absolute(observation):
         raise ValueError("observation_host_path must be an absolute host directory")
@@ -153,8 +160,11 @@ def render(values):
         volumes.append(_directory("journal", journal["host_path"]))
     else:
         volumes.append({"name": "journal", "persistentVolumeClaim": {"claimName": journal["existing_pvc"]}})
+    journal_mount = _mount("journal", JOURNAL, read_only=False)
+    if "pvc_subpath" in journal:
+        journal_mount["subPath"] = journal["pvc_subpath"]
     mounts = [_mount("config", CONFIG), _mount("bundles", BUNDLES), _mount("auth", AUTH), _mount("tls", TLS),
-              _mount("journal", JOURNAL, read_only=False), _mount("tmp", "/tmp", read_only=False)]
+              journal_mount, _mount("tmp", "/tmp", read_only=False)]
     volumes.append(_directory("observation", values["observation_host_path"]))
     mounts.append(_mount("observation", OBSERVATION))
     if values.get("direct_engine_pod_port") is not None:
@@ -193,6 +203,9 @@ def render(values):
         },
         "containers": containers, "volumes": volumes,
     }
+    if "pvc_subpath" in journal:
+        # Keep kubelet from widening the pre-provisioned private journal directory and its files.
+        pod["securityContext"]["fsGroupChangePolicy"] = "OnRootMismatch"
     if values.get("tolerations"):
         pod["tolerations"] = values["tolerations"]
     peer = {

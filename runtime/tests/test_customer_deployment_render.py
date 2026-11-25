@@ -101,12 +101,48 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
         assert backend.version_path == "/server_info"
 
 
+def test_e1_pvc_reattach_preserves_target_resources_and_isolates_engines():
+    example = json.loads(EXAMPLE.read_text())
+    rendered = {}
+    for kind in ("vllm", "sglang"):
+        values = deepcopy(example)
+        namespace = f"byul-e1-{kind}"
+        values.update(
+            namespace=namespace,
+            node_selector={"kubernetes.io/hostname": "e1-worker-a"},
+            bundle_root=f"/srv/byul/{kind}/bundles",
+            observation_host_path=f"/srv/byul/{kind}/observation",
+            journal={"existing_pvc": f"{kind}-journal", "pvc_subpath": "gateway-journal"},
+        )
+        values["engine"].update(kind=kind, base_url=f"http://serving-engine.{namespace}.svc:8000")
+        initial = resources(values)
+        values["node_selector"] = {"kubernetes.io/hostname": "e1-worker-b"}
+        recovered = resources(values)
+        expected = deepcopy(initial)
+        expected[2]["spec"]["template"]["spec"]["nodeSelector"] = values["node_selector"]
+        assert recovered == expected
+        pod = recovered[2]["spec"]["template"]["spec"]
+        assert pod["securityContext"]["fsGroup"] == 10000
+        assert pod["securityContext"]["fsGroupChangePolicy"] == "OnRootMismatch"
+        journal = next(volume for volume in pod["volumes"] if volume["name"] == "journal")
+        assert journal["persistentVolumeClaim"]["claimName"] == f"{kind}-journal"
+        mount = next(item for item in pod["containers"][0]["volumeMounts"] if item["name"] == "journal")
+        assert mount == {"name": "journal", "mountPath": "/var/lib/byul/journals",
+                         "readOnly": False, "subPath": "gateway-journal"}
+        rendered[kind] = {(item["kind"], item["metadata"]["namespace"], item["metadata"]["name"])
+                          for item in recovered}
+    assert rendered["vllm"].isdisjoint(rendered["sglang"])
+
+
 @pytest.mark.parametrize("change", [
     {"client_labels": {}},
     {"gateway_image": "registry.example/byul/gateway:latest"},
     {"capacity": {"max_concurrent_requests": True}},
     {"journal": {"host_path": "/srv/byul/customer/bundles/duplicate"}},
     {"journal": {"host_path": "/srv/duplicate", "existing_pvc": "already-bound"}},
+    {"journal": {"host_path": "/srv/journal", "pvc_subpath": "gateway-journal"}},
+    {"journal": {"existing_pvc": "already-bound", "pvc_subpath": "../other"}},
+    {"journal": {"existing_pvc": "already-bound", "pvc_subpath": "/absolute"}},
     {"observation_scope": {"environment": "customer-e1"}},
 ])
 def test_customer_renderer_rejects_unsafe_or_ambiguous_values(change):

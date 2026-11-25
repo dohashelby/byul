@@ -251,6 +251,34 @@ class PerfTokenFileTests(unittest.TestCase):
         self.assertEqual(_error_code(None, 401), "AUTH_HTTP_401")
         self.assertEqual(_error_code(None, 403), "ACCESS_HTTP_403")
 
+    def test_application_error_in_http_200_is_excluded_from_success(self) -> None:
+        class Response:
+            status = 200
+            will_close = False
+
+            def __init__(self, text):
+                self.fp = BytesIO(text)
+
+            def readline(self):
+                return self.fp.readline()
+
+            def getheader(self, name):
+                return None
+
+        for streaming, text, expected in (
+            (False, b'{"error":{}}', "INVALID_COMPLETION_RESPONSE"),
+            (True, b'data: {"error":{}}\n\ndata: [DONE]\n', "STREAM_ERROR_RESPONSE"),
+        ):
+            with self.subTest(streaming=streaming):
+                with patch("labtools.perf_compare.http.client.HTTPConnection") as connection:
+                    connection.return_value.getresponse.return_value = Response(text)
+                    row = _request_once(
+                        "http://localhost:8000", {"stream": streaming}, stream=streaming, timeout_s=1,
+                    )
+                self.assertFalse(row["success"])
+                self.assertEqual(row["http_status"], 200)
+                self.assertEqual(row["error_code"], expected)
+
     def test_request_adds_bearer_header_without_exposing_it_in_result(self) -> None:
         captured: dict[str, object] = {}
 

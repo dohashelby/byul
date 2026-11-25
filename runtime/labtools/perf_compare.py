@@ -377,6 +377,8 @@ def _request_once(
             finished_ns = time.monotonic_ns()
             if not isinstance(document, dict):
                 error_code = "INVALID_JSON_RESPONSE"
+            elif not isinstance(document.get("choices"), list) or not document["choices"]:
+                error_code = "INVALID_COMPLETION_RESPONSE"
             else:
                 output_tokens = _usage_tokens(document)
                 success = True
@@ -400,18 +402,23 @@ def _request_once(
                 received_ns = time.monotonic_ns()
                 document = _decode_json(data)
                 if isinstance(document, dict):
+                    if isinstance(document.get("error"), dict):
+                        error_code = "STREAM_ERROR_RESPONSE"
+                        finished_ns = received_ns
+                        break
                     saw_data = True
                     if ttft_ms is None and _has_output_delta(document):
                         ttft_ms = (received_ns - started) / 1_000_000
                 tokens = _usage_tokens(document)
                 if tokens is not None:
                     output_tokens = tokens
-            if not saw_data:
-                error_code = "STREAM_NO_DATA"
-            elif not saw_done:
-                error_code = "STREAM_INCOMPLETE"
-            else:
-                success = True
+            if error_code is None:
+                if not saw_data:
+                    error_code = "STREAM_NO_DATA"
+                elif not saw_done:
+                    error_code = "STREAM_INCOMPLETE"
+                else:
+                    success = True
         # The Gateway releases its concurrency slot only after writing the final
         # record and closing the connection. Wait for that close (outside the
         # measured time) so the next request does not hit a 429 that the client's

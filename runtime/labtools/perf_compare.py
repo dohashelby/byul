@@ -67,8 +67,7 @@ class PerfPlan:
     prompt_bundle_sha256: str
     prompt_source: str
     max_tokens: int
-    # None = not sent. The default Gateway profile (D-09) rejects temperature,
-    # so it may only be set when every mode's policy allows the field.
+    # None omits the option. An explicit value must satisfy all modes' policies.
     temperature: float | None
     n: int
     concurrency: int

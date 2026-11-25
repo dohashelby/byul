@@ -17,7 +17,7 @@ BYUL 전체 기능의 EKS 인수 후보는 관리자 접근이 가능한 Linux E
 
 ## 3. 읽기 점검과 설치 인수
 
-검토한 EKS 운영자용 kubeconfig는 `aws eks get-token`으로 인증한다. 읽기 조회 주체에는 노드 목록과 대상 DaemonSet·CRD 조회에 필요한 권한을 부여한다. 클러스터가 지원하는 EKS access entry와 Kubernetes RBAC로 해당 권한을 지정할 수 있다. 호스트 서비스용 자격과 실행 사용자에서의 API 접근도 별도로 확인한다. [EKS kubeconfig](https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html) · [EKS 접근 항목](https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html)
+검토한 EKS 운영자용 kubeconfig는 `aws eks get-token`으로 인증한다. 읽기 조회 주체에는 노드 목록, 대상 DaemonSet·CRD 조회와 구성요소 이름공간의 Pod 목록 조회에 필요한 권한을 부여한다. 클러스터가 지원하는 EKS access entry와 Kubernetes RBAC로 해당 권한을 지정할 수 있다. 호스트 서비스용 자격과 실행 사용자에서의 API 접근도 별도로 확인한다. [EKS kubeconfig](https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html) · [EKS 접근 항목](https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html)
 
 ```sh
 serving-runtime install-preflight \
@@ -25,7 +25,7 @@ serving-runtime install-preflight \
   --profile E1 --node-selector 'eks.amazonaws.com/nodegroup in (byul-gateway,byul-gpu)' --json
 ```
 
-예시의 프로필과 노드 그룹은 실제 배치에 맞춰 지정한다. 이 명령은 선택한 Ready 노드의 GPU 용량과 클러스터의 Cilium·Tetragon DaemonSet/정책 API를 확인한다. 각 워커에서 [호스트 설치기의 `--dry-run`](README.md)을 실행한다. 전체 기능의 인수에는 다음 증거가 필요하다.
+예시의 프로필과 노드 그룹은 실제 배치에 맞춰 지정한다. 이 명령은 스케줄링 가능한 Ready 노드의 GPU 용량, 클러스터의 Cilium·Tetragon DaemonSet과 정책 API, 선택된 워커별 Cilium·Tetragon Pod 준비 상태를 확인한다. 각 워커에서 [호스트 설치기의 `--dry-run`](README.md)을 실행한다. 전체 기능의 인수에는 다음 증거가 필요하다.
 
 | 항목 | 실환경에서 남길 근거 |
 | --- | --- |

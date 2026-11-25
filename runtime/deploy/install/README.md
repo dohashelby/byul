@@ -63,12 +63,14 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 | 점검 | 확인 기준 | 실패 시 영향 |
 | --- | --- | --- |
 | 노드·GPU | E0는 스케줄링 가능 Ready 노드 1대와 GPU 1장, E1은 Ready 노드 2대와 한 노드의 GPU 1장 이상, E2는 Ready 노드 한 대에 GPU 2장 이상 | 해당 엔진 배치·추론 |
-| Cilium | 정책 CRD 등록 및 DaemonSet 최신 세대의 준비·가용 상태 | 통신 차단 |
-| Tetragon | 이름공간 정책 CRD 등록 및 DaemonSet 최신 세대의 준비·가용 상태 | 엔진 내부 행위 관측 |
+| Cilium | 정책 CRD 등록, 최신 DaemonSet 준비·가용, 각 대상 노드에 준비된 Cilium Pod | 통신 차단 |
+| Tetragon | 이름공간 정책 CRD 등록, 최신 DaemonSet 준비·가용, 각 대상 노드에 준비된 Tetragon Pod | 엔진 내부 행위 관측 |
 
-특정 노드 그룹에 배포한다면 `--node-selector`로 노드 용량 집계 범위를 지정한다. 기본 DaemonSet 이름은 `cilium`, `tetragon`이고, 이름공간은 각각 `kube-system`이다. 이름공간을 달리 설치했다면 `--cilium-namespace`, `--tetragon-namespace`로 지정한다. kubeconfig에 해당 이름공간의 DaemonSet 두 개 조회, 지정 CRD 두 개 조회, 노드 목록 조회 권한이 필요하다. 결과에는 클러스터 이름, 리소스 원문, 자격 증명, kubectl 오류 원문을 출력하지 않는다.
+`--node-selector`로 Gateway·엔진을 배치할 노드를 선택한다. 생략하면 조회한 노드 전체를 점검한다. GPU 용량 집계에는 스케줄링 가능한 Ready 노드를 쓰고, Cilium·Tetragon 상태는 선택된 노드 모두에 표시한다. 기본 DaemonSet 이름은 `cilium`, `tetragon`이고, 이름공간은 각각 `kube-system`이다. 이름공간을 달리 설치했다면 `--cilium-namespace`, `--tetragon-namespace`로 지정한다. 운영자 읽기용 kubeconfig에는 노드 `list`, 지정 CRD·DaemonSet `get`, 두 구성요소 이름공간의 Pod `list` 권한이 필요하다.
 
-종료 코드 0은 위 조회 항목이 모두 충족된 상태, 1은 하나 이상 미충족, 2는 미충족 판정 없이 조회 실패·권한 부족 등으로 하나 이상 확인할 수 없는 상태다. GPU 수는 노드가 보고한 할당 가능 총량이다. 현재 여유 GPU, Pod의 노드 선택·taint 조건, 대상 노드별 센서 연결과 실제 정책·추론은 배포 및 인수 단계에서 확인한다.
+노드별 `worker_coverage`는 해당 DaemonSet UID가 제어하는 할당 Pod를 확인한다. 종료 중이 아닌 Running·Ready Pod가 있으면 `ready`, 할당 Pod가 없으면 `absent`, 할당됐지만 준비된 Pod가 없으면 `unready`, Pod 목록을 확인할 수 없으면 `unknown`이다. 기본 출력은 노드 이름순으로 `worker-1`부터 표시한다. 운영자가 노드를 직접 식별하려면 `--show-node-names`를 명시한다. 클러스터 context, 리소스 원문, 자격 증명, kubectl 오류 원문은 출력하지 않는다.
+
+종료 코드 0은 위 조회 항목이 모두 충족된 상태, 1은 하나 이상 미충족, 2는 미충족 판정 없이 조회 실패·권한 부족 등으로 하나 이상 확인할 수 없는 상태다. GPU 수는 노드가 보고한 할당 가능 총량이다. 현재 여유 GPU, Pod의 노드 선택·taint 조건, 대상 노드별 센서 적재·수집과 실제 정책·추론은 배포 및 인수 단계에서 확인한다.
 
 ## 설치·변경 후 재확인
 

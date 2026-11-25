@@ -63,6 +63,7 @@ class CliSurfaceContractTests(unittest.TestCase):
                 ("--node-selector",): (False, None, None),
                 ("--cilium-namespace",): (False, "kube-system", None),
                 ("--tetragon-namespace",): (False, "kube-system", None),
+                ("--show-node-names",): (False, False, None),
                 ("--json",): (False, False, None),
             },
         )
@@ -85,6 +86,7 @@ class CliSurfaceContractTests(unittest.TestCase):
         counts = surface.summary(actual)["arguments_by_command"]
         self.assertEqual(counts["serve"], counts["mvp"])
         self.assertEqual(counts["bundle deploy"], counts["bundle apply"])
+        self.assertEqual(counts["install-preflight"], 8)
         self.assertEqual(surface.summary(legacy)["arguments_total"], 157)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")

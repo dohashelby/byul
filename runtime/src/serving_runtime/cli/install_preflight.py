@@ -28,6 +28,7 @@ def add_parser(commands):
     parser.add_argument("--node-selector", help="배포 대상 노드의 Kubernetes label selector")
     parser.add_argument("--cilium-namespace", default="kube-system")
     parser.add_argument("--tetragon-namespace", default="kube-system")
+    parser.add_argument("--show-node-names", action="store_true", help="상세 점검 결과에 실제 노드 이름 포함")
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -106,6 +107,85 @@ def _daemonset_check(document, name, feature):
     return Check(name, "ok" if ready else "fail", feature, reason)
 
 
+def _selected_node_names(document):
+    items = document.get("items") if document is not None else None
+    if not isinstance(items, list):
+        return None
+    names = []
+    for node in items:
+        metadata = node.get("metadata") if isinstance(node, dict) else None
+        name = metadata.get("name") if isinstance(metadata, dict) else None
+        if not isinstance(name, str) or not name:
+            return None
+        names.append(name)
+    return sorted(names) if len(set(names)) == len(names) else None
+
+
+def _daemon_pod_states(document, owner_uid, names):
+    items = document.get("items") if document is not None else None
+    if not isinstance(items, list):
+        return None
+    states = dict.fromkeys(names, "absent")
+    for pod in items:
+        spec = pod.get("spec") if isinstance(pod, dict) else None
+        if not isinstance(spec, dict):
+            return None
+        node = spec.get("nodeName")
+        if node is None:
+            continue
+        if not isinstance(node, str):
+            return None
+        if node not in states:
+            continue
+        metadata = pod.get("metadata")
+        owners = metadata.get("ownerReferences", []) if isinstance(metadata, dict) else None
+        if not isinstance(owners, list) or any(not isinstance(owner, dict) for owner in owners):
+            return None
+        if not any(owner.get("kind") == "DaemonSet" and owner.get("controller") is True
+                   and owner.get("uid") == owner_uid for owner in owners):
+            continue
+        status = pod.get("status", {})
+        conditions = status.get("conditions", []) if isinstance(status, dict) else None
+        if not isinstance(conditions, list) or any(not isinstance(c, dict) for c in conditions):
+            return None
+        ready = (
+            not metadata.get("deletionTimestamp")
+            and status.get("phase") == "Running"
+            and any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
+        )
+        if ready:
+            states[node] = "ready"
+        elif states[node] == "absent":
+            states[node] = "unready"
+    return states
+
+
+def _worker_coverage(base, namespace, daemonset, names, show_names, name, feature):
+    if not names:
+        return Check(name, "unknown", feature, "선택된 노드 목록을 확인할 수 없음"), {}
+    metadata = daemonset.get("metadata") if daemonset else None
+    uid = metadata.get("uid") if isinstance(metadata, dict) else None
+    states = None
+    if daemonset == {}:
+        states = dict.fromkeys(names, "absent")
+    elif isinstance(uid, str) and uid:
+        pods = _read(base, ["pods", f"--namespace={namespace}"])
+        states = _daemon_pod_states(pods, uid, names)
+    if states is None:
+        states = dict.fromkeys(names, "unknown")
+    labels = {
+        node if show_names else f"worker-{index}": states[node]
+        for index, node in enumerate(names, 1)
+    }
+    observations = list(states.values())
+    ready, absent, unready, unknown = (observations.count(state) for state in ("ready", "absent", "unready", "unknown"))
+    reason = f"대상 {len(names)}, 준비 {ready}, 없음 {absent}, 준비 안 됨 {unready}, 미확인 {unknown}"
+    status = "unknown" if unknown else "ok"
+    if absent or unready:
+        status = "fail"
+    return Check(name, status, feature, reason), labels
+
+
 def run(args, parser):
     if os.geteuid() == 0:
         parser.error("검토한 읽기용 kubeconfig를 사용해 일반 사용자 권한으로 실행하세요.")
@@ -126,25 +206,37 @@ def run(args, parser):
         if not args.node_selector.strip():
             parser.error("노드 선택자를 지정하거나 옵션을 생략하세요.")
         nodes.append(f"--selector={args.node_selector}")
-    checks = [_node_check(_read(base, nodes), args.profile)]
+    node_document = _read(base, nodes)
+    node_names = _selected_node_names(node_document)
+    checks = [_node_check(node_document, args.profile)]
+    worker_coverage = {}
     for component, namespace, crd, feature in (
         ("cilium", args.cilium_namespace, "ciliumnetworkpolicies.cilium.io", "Cilium 통신 차단"),
         ("tetragon", args.tetragon_namespace, "tracingpoliciesnamespaced.cilium.io", "Tetragon 엔진 행위 관측"),
     ):
         checks.append(_crd_check(_read(base, ["crd", crd]), component + "_policy_api", feature))
-        checks.append(
-            _daemonset_check(
-                _read(base, [f"daemonset/{component}", f"--namespace={namespace}"]), component + "_daemonset", feature
-            )
+        daemonset = _read(base, [f"daemonset/{component}", f"--namespace={namespace}"])
+        checks.append(_daemonset_check(daemonset, component + "_daemonset", feature))
+        coverage, worker_coverage[component] = _worker_coverage(
+            base, namespace, daemonset, node_names, args.show_node_names, component + "_worker_coverage", feature
         )
+        checks.append(coverage)
     status = next((state for state in ("fail", "unknown") if any(c.status == state for c in checks)), "ok")
     if args.json:
         print(json.dumps(
-            {"profile": args.profile, "status": status, "checks": [asdict(c) for c in checks]},
+            {
+                "profile": args.profile,
+                "status": status,
+                "checks": [asdict(c) for c in checks],
+                "worker_coverage": worker_coverage,
+            },
             ensure_ascii=False,
         ))
     else:
         print(f"{args.profile} 설치 전 클러스터 점검 | {status}")
         for check in checks:
             print(f"{check.name} | {check.status} | {check.feature} | {check.reason}")
+        for component, workers in worker_coverage.items():
+            for worker, state in workers.items():
+                print(f"{component} | {worker} | {state}")
     return {"ok": 0, "fail": 1, "unknown": 2}[status]

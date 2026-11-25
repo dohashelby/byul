@@ -41,6 +41,7 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
         values["journal"] = {"existing_pvc": "approved-journal"}
         values["capacity"] = {"max_connections": 7, "status_timeout_s": 2.5}
         values["direct_engine_pod_port"] = 8000
+        values["engine"]["version_path"] = "/server_info"
         network, config, deployment, service = resources(values)
     assert {item["metadata"]["namespace"] for item in (network, config, deployment, service)} == {values["namespace"]}
     assert deployment["spec"]["replicas"] == 1
@@ -87,6 +88,9 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
     assert config.gateway_port != config.inference_port
     assert args.policy_bundle == mounts["bundles"]["mountPath"] + "/current"
     assert config.require_client_auth
+    scope = values["observation_scope"]
+    assert config.environment == config.observation_environment == scope["environment"]
+    assert config.run_id == config.observation_run_id == scope["run_id"]
     if kind == "vllm":
         assert renderer.CAPACITY_FIELDS.isdisjoint(options_text)
         assert backend.timeouts == {}
@@ -94,6 +98,7 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
         assert config.max_connections == 7
         assert config.target_pod_route_port == 8000
         assert backend.timeouts["status_timeout_s"] == 2.5
+        assert backend.version_path == "/server_info"
 
 
 @pytest.mark.parametrize("change", [
@@ -102,6 +107,7 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
     {"capacity": {"max_concurrent_requests": True}},
     {"journal": {"host_path": "/srv/byul/customer/bundles/duplicate"}},
     {"journal": {"host_path": "/srv/duplicate", "existing_pvc": "already-bound"}},
+    {"observation_scope": {"environment": "customer-e1"}},
 ])
 def test_customer_renderer_rejects_unsafe_or_ambiguous_values(change):
     values = json.loads(EXAMPLE.read_text())

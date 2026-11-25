@@ -24,6 +24,7 @@ CAPACITY_FIELDS = {
 }
 IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?")
+SCOPE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
 def _absolute(path):
@@ -44,7 +45,7 @@ def _validate(values):
         "namespace", "gateway_image", "node_selector", "engine", "tls_secret", "auth_secret",
         "client_namespace", "client_labels", "bundle_root", "journal", "observation_host_path", "kube_context",
     }
-    optional = {"direct_engine_pod_port", "capacity", "tolerations", "resources"}
+    optional = {"direct_engine_pod_port", "capacity", "tolerations", "resources", "observation_scope"}
     if not isinstance(values, dict) or required - values.keys() or values.keys() - required - optional:
         raise ValueError("customer settings fields do not match the template")
     for field in ("namespace", "auth_secret", "tls_secret", "client_namespace"):
@@ -94,6 +95,12 @@ def _validate(values):
         raise ValueError("kube_context must be a nonempty context name")
     if port is not None and (type(port) is not int or not 1 <= port <= 65535):
         raise ValueError("direct_engine_pod_port must be a TCP port")
+    scope = values.get("observation_scope")
+    if scope is not None and (
+        not isinstance(scope, dict) or scope.keys() != {"environment", "run_id"}
+        or not all(isinstance(value, str) and SCOPE_ID.fullmatch(value) for value in scope.values())
+    ):
+        raise ValueError("observation_scope requires valid environment and run_id identifiers")
     capacity = values.get("capacity", {})
     if not isinstance(capacity, dict) or capacity.keys() - CAPACITY_FIELDS:
         raise ValueError("unsupported capacity setting")
@@ -152,6 +159,9 @@ def render(values):
     mounts.append(_mount("observation", OBSERVATION))
     if values.get("direct_engine_pod_port") is not None:
         options["target_pod_route_port"] = values["direct_engine_pod_port"]
+    if scope := values.get("observation_scope"):
+        options.update(scope)
+        options.update({f"observation_{key}": value for key, value in scope.items()})
 
     config_text = "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in options.items())
     for table, suffix in (("observation_feeds", ".jsonl"), ("observation_heartbeats", ".heartbeat.json")):

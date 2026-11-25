@@ -1,4 +1,7 @@
+import hashlib
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -66,6 +69,19 @@ class CustomerFlowTests(TestCase):
                 check_flow(args, "inference-secret", "viewer-secret", "export-secret")
         with self.assertRaisesRegex(ValueError, "own credential"):
             check_flow(args, "inference-secret", "viewer-secret", "viewer-secret")
+        with TemporaryDirectory() as folder:
+            args.evidence_dir = Path(folder)
+            args.wait_ready_seconds = 3
+            with patch("labtools.customer_flow.time.sleep"), patch(
+                "labtools.customer_flow.request", side_effect=[HTTPResponse(503, {}, b""), *protected]
+            ) as exchange:
+                result = check_flow(args, "inference-secret", "viewer-secret", "export-secret")
+            self.assertEqual([call.args[0] for call in exchange.call_args_list[:3]], ["GET", "GET", "POST"])
+            for entry, expected in zip((result["request"], result["previous_request"]), (steps[2], steps[3])):
+                archive = args.evidence_dir / entry["download_file"]
+                self.assertEqual(archive.read_bytes(), expected.body)
+                self.assertEqual(entry["download_sha256"], hashlib.sha256(expected.body).hexdigest())
+                self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
 
     def test_credentials_require_https_or_local_forward(self):
         self.assertEqual(customer_url("https://customer.example/"), "https://customer.example")

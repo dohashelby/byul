@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
+import time
 from urllib.parse import urlsplit
 
 from labtools.perf_compare import _gateway_url, _read_token, _utc_now
@@ -32,23 +34,42 @@ def check_flow(args, inference_token, viewer_token, export_token=None):
         raise ValueError("recovery requires a previous request ID")
     if export_token is not None and export_token in {viewer_token, inference_token}:
         raise ValueError("evidence export requires its own credential")
+    evidence_dir = getattr(args, "evidence_dir", None)
+    if evidence_dir is not None and (
+        evidence_dir.is_symlink() or not evidence_dir.is_dir() or evidence_dir.stat().st_mode & 0o077
+    ):
+        raise ValueError("evidence directory must be a private existing directory")
 
-    def get(path, *, token=viewer_token):
-        reply = request("GET", operations_url + path, token=token, allow_https=True)
+    def get(path, *, token=viewer_token, timeout=15):
+        reply = request("GET", operations_url + path, token=token, timeout=timeout, allow_https=True)
         if reply.status != 200:
             raise ValueError(f"operations read returned HTTP {reply.status}")
         return reply, document(reply)
 
-    _, status = get("/api/status")
-    bundle = status.get("policy_bundle") or {}
-    if (bundle.get("bundle_id"), bundle.get("sha256")) != (args.bundle_id, args.bundle_sha256):
-        raise ValueError("Gateway reports a different policy bundle")
-    target = status.get("target") or {}
-    if (
-        target.get("target_id") != args.target_id or target.get("gateway_hold")
-        or (target.get("verification") or {}).get("state") != "ok" or not status.get("observation_session_id")
-    ):
-        raise ValueError("Gateway target is unavailable")
+    wait_seconds = getattr(args, "wait_ready_seconds", 0)
+    if not math.isfinite(wait_seconds) or wait_seconds < 0:
+        raise ValueError("wait-ready-seconds must be finite and nonnegative")
+    ready_deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            timeout = min(15, max(0.001, ready_deadline - time.monotonic())) if wait_seconds else 15
+            _, status = get("/api/status", timeout=timeout)
+            bundle = status.get("policy_bundle") or {}
+            if (bundle.get("bundle_id"), bundle.get("sha256")) != (args.bundle_id, args.bundle_sha256):
+                raise ValueError("Gateway reports a different policy bundle")
+            target = status.get("target") or {}
+            if (
+                target.get("target_id") != args.target_id or target.get("gateway_hold")
+                or (target.get("verification") or {}).get("state") != "ok"
+                or not status.get("observation_session_id")
+            ):
+                raise ValueError("Gateway target is unavailable")
+            break
+        except (OSError, ValueError):
+            remaining = ready_deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(1, remaining))
 
     response = request(
         "POST", inference_url + "/v1/chat/completions", token=inference_token,
@@ -92,14 +113,23 @@ def check_flow(args, inference_token, viewer_token, export_token=None):
             "request_id": request_id,
             "observation_session_id": state.get("observation_session_id"),
             "download_sha256": hashlib.sha256(reply.body).hexdigest(),
-        }
+        }, reply.body
 
-    new = evidence(response_id)
-    old = evidence(args.previous_request_id) if args.previous_request_id is not None else None
+    new, new_bytes = evidence(response_id)
+    old, old_bytes = evidence(args.previous_request_id) if args.previous_request_id is not None else (None, None)
     if new["observation_session_id"] != status["observation_session_id"]:
         raise ValueError("the new request does not belong to the confirmed Gateway session")
     if args.phase == "recovered" and (not old["observation_session_id"] or old["observation_session_id"] == new["observation_session_id"]):
         raise ValueError("recovery evidence does not distinguish the prior Gateway session")
+    if evidence_dir is not None:
+        for label, proof, content in (("current", new, new_bytes), ("previous", old, old_bytes)):
+            if proof is None:
+                continue
+            filename = f"evidence-{response_id}-{label}.json"
+            descriptor = os.open(evidence_dir / filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(content)
+            proof["download_file"] = filename
     return {
         "schema_version": "runtime-customer-checkpoint/1.0",
         "phase": args.phase,
@@ -124,8 +154,10 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--max-tokens", type=int, default=8)
     parser.add_argument("--previous-request-id")
+    parser.add_argument("--wait-ready-seconds", type=float, default=0, help="retry status reads before sending one request")
     parser.add_argument("--token-env-file", type=Path, required=True)
     parser.add_argument("--evidence-token-env-file", type=Path, help="0600 file with RUNTIME_EVIDENCE_EXPORT_TOKEN")
+    parser.add_argument("--evidence-dir", type=Path, help="archive the downloaded bytes in an existing private directory")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:

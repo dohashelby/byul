@@ -17,6 +17,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from serving_runtime.observation.collectors import CollectionFailure
 from serving_runtime.observation.store import JsonlStore, RewriteCommittedError
 
 
@@ -449,4 +450,17 @@ class RecordRetention:
         return None
 
     def collect(self) -> tuple[dict[str, Any], str]:
-        return self.run(), "gateway_local"
+        summary = self.run()
+        if summary["holds"]["state"] == "error":
+            raise CollectionFailure(
+                summary.get("blocked_reason", "retention hold file is unavailable"),
+                last_value=summary,
+                data_origin="gateway_local",
+            )
+        if summary["errors"]:
+            raise CollectionFailure(
+                "retention operation failed",
+                last_value=summary,
+                data_origin="gateway_local",
+            )
+        return summary, "gateway_local"

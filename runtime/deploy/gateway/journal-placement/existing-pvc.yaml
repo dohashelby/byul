@@ -1,0 +1,20 @@
+# JSON Patch. Replace claimName with the existing, Bound ReadWriteOncePod PVC.
+- op: test
+  path: /spec/replicas
+  value: 1
+- op: test
+  path: /spec/strategy/type
+  value: Recreate
+- op: test
+  path: /spec/template/spec/volumes/6
+  value:
+    name: runtime-data
+    hostPath:
+      path: /srv/serving/runtime/data
+      type: Directory
+- op: replace
+  path: /spec/template/spec/volumes/6
+  value:
+    name: runtime-data
+    persistentVolumeClaim:
+      claimName: existing-byul-gateway-journal

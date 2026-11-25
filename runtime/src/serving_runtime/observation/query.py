@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from serving_runtime.common.clock import utc_now as _utc_now
+from serving_runtime.gateway.backend import validated_sglang_response_rid
 from serving_runtime.observation.native_receipts import termination_observation
 from serving_runtime.observation.request_attribution import project_request_attribution
 from serving_runtime.observation.store import JsonlStore
@@ -86,6 +87,11 @@ class QueryService:
             request = {}
         if not isinstance(delivery, dict):
             delivery = {}
+        response_rid = (
+            validated_sglang_response_rid(delivery.get("sglang_response_rid"))
+            if final is not None and source.get("backend_kind") == "sglang" and delivery.get("attempted") is True
+            else None
+        )
         return {
             "request_id": request_id,
             "recorded_at": source.get("recorded_at"),
@@ -119,6 +125,7 @@ class QueryService:
                 "backend_receipt": delivery.get("backend_receipt"),
                 "response": delivery.get("response"),
                 "error_code": delivery.get("error_code"),
+                **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
             },
         }
 

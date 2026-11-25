@@ -239,6 +239,9 @@ class Relay(EventSource):
         self.event("response_receipt", request_id)
         return "external_receipt"
 
+    def response_id_evidence(self, request_id):
+        return self.response_id_receipt(request_id), None
+
     def relay(self, request_id, document, decision, **kwargs):
         self.event("relay", request_id, document, decision, **kwargs)
         reason = self.options.get("buffered_error")

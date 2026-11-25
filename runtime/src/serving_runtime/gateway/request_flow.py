@@ -822,16 +822,21 @@ class RequestFlow:
             return
         return True
 
-    def _stream_receipts_and_cancel(self, request_id, final_outcome, response_started):
-        backend_receipt = (
-            self._engine_client.receipt_not_queried()
-            if final_outcome == "deadline_exceeded"
-            else self._relay.response_id_receipt(request_id)
-            if self._backend.external
-            else self._engine_client.backend_receipt(request_id)
-        )
-        if final_outcome == "deadline_exceeded":
+    def _backend_response_evidence(self, request_id, *, deadline):
+        if deadline:
+            receipt = self._engine_client.receipt_not_queried()
             self._relay.response_id_receipt(request_id)
+            return receipt, None
+        if self._backend.kind == "sglang":
+            return self._relay.response_id_evidence(request_id)
+        if self._backend.external:
+            return self._relay.response_id_receipt(request_id), None
+        return self._engine_client.backend_receipt(request_id), None
+
+    def _stream_receipts_and_cancel(self, request_id, final_outcome, response_started):
+        backend_receipt, sglang_rid = self._backend_response_evidence(
+            request_id, deadline=final_outcome == "deadline_exceeded"
+        )
         abnormal_started = response_started and final_outcome not in {
             "completed",
             "backend_truncated",
@@ -847,10 +852,12 @@ class RequestFlow:
                 if abnormal_started and final_outcome != "deadline_exceeded"
                 else "not_applicable"
             )
-        return backend_receipt, backend_cancel
+        if final_outcome not in ("completed", "client_disconnected"):
+            sglang_rid = None
+        return backend_receipt, backend_cancel, sglang_rid
 
     def _finish_stream_record(
-        self, call, final_decision, final_outcome, response_started, backend_receipt, backend_cancel
+        self, call, final_decision, final_outcome, response_started, backend_receipt, backend_cancel, sglang_rid=None
     ):
         response, request_id = call.response, call.request_id
         completed = final_outcome == "completed"
@@ -868,6 +875,7 @@ class RequestFlow:
                 final_outcome=final_outcome,
                 response_started=response_started,
                 backend_cancel=backend_cancel,
+                **({"sglang_response_rid": sglang_rid} if sglang_rid is not None else {}),
             )
         )
         if not response_started:
@@ -912,9 +920,11 @@ class RequestFlow:
             cache_salt=cache_salt,
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
-        backend_receipt, backend_cancel = self._stream_receipts_and_cancel(request_id, final_outcome, response_started)
+        backend_receipt, backend_cancel, sglang_rid = self._stream_receipts_and_cancel(
+            request_id, final_outcome, response_started
+        )
         self._finish_stream_record(
-            call, final_decision, final_outcome, response_started, backend_receipt, backend_cancel
+            call, final_decision, final_outcome, response_started, backend_receipt, backend_cancel, sglang_rid
         )
 
     def _deliver_buffered_body(
@@ -951,7 +961,9 @@ class RequestFlow:
                 completed = False
         return final_decision, completed, delivery_attempted
 
-    def _finish_buffered_record(self, call, final_decision, backend_receipt, completed, delivery_attempted):
+    def _finish_buffered_record(
+        self, call, final_decision, backend_receipt, completed, delivery_attempted, sglang_rid=None
+    ):
         response, request_id = call.response, call.request_id
         self._records.append(
             self._records.build(
@@ -966,6 +978,7 @@ class RequestFlow:
                 http_start_status=final_decision.http_status,
                 final_outcome=("completed" if completed else final_decision.reason_code),
                 response_started=delivery_attempted,
+                **({"sglang_response_rid": sglang_rid} if sglang_rid is not None else {}),
             )
         )
         if not delivery_attempted:
@@ -990,17 +1003,11 @@ class RequestFlow:
             started_at=acquired_at,
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
-        backend_receipt = (
-            self._engine_client.receipt_not_queried()
-            if final_decision.reason_code == "ENGINE_DEADLINE"
-            else self._relay.response_id_receipt(request_id)
-            if self._backend.external
-            else self._engine_client.backend_receipt(request_id)
+        backend_receipt, sglang_rid = self._backend_response_evidence(
+            request_id, deadline=final_decision.reason_code == "ENGINE_DEADLINE"
         )
-        if final_decision.reason_code == "ENGINE_DEADLINE":
-            self._relay.response_id_receipt(request_id)
         completed = final_decision.result == "ALLOWED" and engine_body is not None
         final_decision, completed, delivery_attempted = self._deliver_buffered_body(
             response, request_id, decision, engine_body, acquired_at, final_decision, completed
         )
-        self._finish_buffered_record(call, final_decision, backend_receipt, completed, delivery_attempted)
+        self._finish_buffered_record(call, final_decision, backend_receipt, completed, delivery_attempted, sglang_rid)

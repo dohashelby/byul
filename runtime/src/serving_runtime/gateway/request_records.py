@@ -8,7 +8,7 @@ import threading
 from typing import Any, Callable
 
 from serving_runtime.common.clock import utc_now as _utc_now
-from serving_runtime.gateway.backend import upstream_request_id
+from serving_runtime.gateway.backend import upstream_request_id, validated_sglang_response_rid
 from serving_runtime.policy.policy import PolicyState
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.gateway.validator import Decision
@@ -135,7 +135,13 @@ class RequestRecords:
         final_outcome: str | None = None,
         response_started: bool = False,
         backend_cancel: str | None = None,
+        sglang_response_rid: str | None = None,
     ) -> dict[str, Any]:
+        response_rid = (
+            validated_sglang_response_rid(sglang_response_rid)
+            if phase == "final" and attempted and self._backend_kind == "sglang"
+            else None
+        )
         policy_state = getattr(self._request_local, "policy_snapshot", None) or self._policy_state()
         policy = policy_state.policy
         return {
@@ -208,6 +214,7 @@ class RequestRecords:
                 "backend_receipt": backend_receipt,
                 "response": response,
                 "error_code": error_code,
+                **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
                 **(
                     {"backend_pod": self._request_local.backend_pod.copy()}
                     if attempted and getattr(self._request_local, "backend_pod", None) is not None

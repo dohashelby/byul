@@ -14,7 +14,7 @@ from typing import Any, Callable, Protocol
 from urllib.error import URLError
 
 from serving_runtime.gateway.pod_dispatch import PodDispatch
-from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
+from serving_runtime.gateway.backend import BackendConfig, upstream_request_id, validated_sglang_response_rid
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.validator import Decision
@@ -83,7 +83,13 @@ def _requested_response_fields(document: dict, allowed: Decision) -> frozenset[s
     )
 
 
-def _sanitize_response_json(body: bytes, requested: frozenset[str], *, reject_error: bool = False) -> bytes:
+def _sanitize_response_json(
+    body: bytes,
+    requested: frozenset[str],
+    *,
+    reject_error: bool = False,
+    observe_response_id: Callable[[object], None] | None = None,
+) -> bytes:
     value = json.loads(
         body.decode("utf-8"), object_pairs_hook=_object_without_duplicates, parse_constant=_reject_json_constant
     )
@@ -97,11 +103,20 @@ def _sanitize_response_json(body: bytes, requested: frozenset[str], *, reject_er
     encoded = body if safe == value else json.dumps(safe, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > _COMPLETION_BODY_LIMIT:
         raise ValueError("sanitized response exceeds byte limit")
+    if observe_response_id is not None:
+        choices = value.get("choices")
+        if isinstance(choices, list) and all(isinstance(choice, dict) for choice in choices):
+            observe_response_id(value.get("id"))
     return encoded
 
 
 def _sanitize_sse_event(
-    event: bytes, requested: frozenset[str], *, chat: bool = False, allow_initial_bom: bool = False
+    event: bytes,
+    requested: frozenset[str],
+    *,
+    chat: bool = False,
+    allow_initial_bom: bool = False,
+    observe_response_id: Callable[[object], None] | None = None,
 ) -> tuple[bytes, bool]:
     # EventSource discards a leading UTF-8 BOM before interpreting field names.
     if allow_initial_bom:
@@ -116,7 +131,7 @@ def _sanitize_sse_event(
     if joined == b"[DONE]":
         return event, True
     try:
-        safe = _sanitize_response_json(joined, requested, reject_error=True)
+        safe = _sanitize_response_json(joined, requested, reject_error=True, observe_response_id=observe_response_id)
     except (UnicodeError, ValueError, RecursionError) as error:
         raise _RelayBadEvent() from error
     if safe == joined:
@@ -339,7 +354,7 @@ def response_id_receipt(request_id: str, value: object, *, backend_kind: str = "
 
     vLLM's OpenAI server names responses ``chatcmpl-<X-Request-Id>`` /
     ``cmpl-<X-Request-Id>`` when the header is honored; other engines may use
-    their own IDs. Only exact forms count as a match; the ID itself is not kept.
+    their own IDs. Only exact forms count as an echo match.
     """
     if not isinstance(value, str) or not value:
         return "engine_response_id_absent"
@@ -354,26 +369,52 @@ def response_id_receipt(request_id: str, value: object, *, backend_kind: str = "
     return "engine_response_id_mismatch"
 
 
+@dataclass
+class _ResponseId:
+    echo_receipt: str | None = None
+    sglang_rid: str | None = None
+    sglang_response_seen: bool = False
+
+
 class _ResponseIds:
-    """Bounded per-request classification; read once by the final record."""
+    """Bounded per-request response metadata; consumed once by the final record."""
 
     def __init__(self, limit: int = 4096, *, backend_kind: str = "unknown") -> None:
         self._backend_kind = backend_kind
-        self._items: OrderedDict[str, str] = OrderedDict()
+        self._items: OrderedDict[str, _ResponseId] = OrderedDict()
         self._limit = limit
         self._lock = threading.Lock()
 
+    def _slot(self, request_id: str) -> _ResponseId:
+        entry = self._items.get(request_id)
+        if entry is None:
+            entry = _ResponseId()
+            self._items[request_id] = entry
+            if len(self._items) > self._limit:
+                self._items.popitem(last=False)
+        return entry
+
     def note(self, request_id: str, value: object) -> None:
         with self._lock:
-            if request_id in self._items:
-                return  # The first chunk decides for streams.
-            self._items[request_id] = response_id_receipt(request_id, value, backend_kind=self._backend_kind)
-            while len(self._items) > self._limit:
-                self._items.popitem(last=False)
+            entry = self._slot(request_id)
+            if entry.echo_receipt is None:
+                entry.echo_receipt = response_id_receipt(request_id, value, backend_kind=self._backend_kind)
 
-    def pop(self, request_id: str) -> str:
+    def note_sglang_response(self, request_id: str, value: object) -> None:
         with self._lock:
-            return self._items.pop(request_id, "not_available")
+            entry = self._slot(request_id)
+            if not entry.sglang_response_seen:
+                entry.sglang_response_seen = True
+                entry.sglang_rid = validated_sglang_response_rid(value)
+            elif value is not None and value != entry.sglang_rid:
+                # A stream can contain multiple engine RIDs (e.g. n > 1).
+                # A single RID would be ambiguous, even if it appeared first.
+                entry.sglang_rid = None
+
+    def pop(self, request_id: str) -> tuple[str, str | None]:
+        with self._lock:
+            entry = self._items.pop(request_id, None)
+        return (entry.echo_receipt or "not_available", entry.sglang_rid) if entry else ("not_available", None)
 
 
 class _StreamResponseId:
@@ -419,6 +460,7 @@ class _StreamCall:
     started_at: float
     route: str
     cache_salt: str | None
+    observe_response_id: Callable[[object], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -447,7 +489,16 @@ class Relay:
 
     def response_id_receipt(self, request_id: str) -> str:
         """Return and forget the engine response ID classification (not_available if none)."""
+        return self.response_id_evidence(request_id)[0]
+
+    def response_id_evidence(self, request_id: str) -> tuple[str, str | None]:
+        """Consume echo status and, when available, the same response's SGLang RID."""
         return self._response_ids.pop(request_id)
+
+    def _sglang_response_id_observer(self, request_id: str) -> Callable[[object], None] | None:
+        if self._backend.kind != "sglang":
+            return None
+        return lambda value: self._response_ids.note_sglang_response(request_id, value)
 
     def _backend_label(self) -> str:
         return "mock engine" if self._backend.kind == "mock" else "backend"
@@ -571,6 +622,8 @@ class Relay:
             if watchdog.finish():
                 raise _RelayDeadline()
             self._response_ids.note(request_id, parsed.get("id") if isinstance(parsed, dict) else None)
+            if self._backend.kind == "sglang" and isinstance(parsed, dict) and "error" not in parsed:
+                self._response_ids.note_sglang_response(request_id, parsed.get("id"))
             return allowed, body
         except _RelayOversize:
             return (engine_error(502, "ENGINE_BAD_RESPONSE", "backend returned an oversized response", allowed), None)
@@ -664,7 +717,16 @@ class Relay:
             response.start_stream_response(request_id)
             on_response_started()
 
-        call = _StreamCall(response, request_id, document, allowed, started_at, route, cache_salt)
+        call = _StreamCall(
+            response,
+            request_id,
+            document,
+            allowed,
+            started_at,
+            route,
+            cache_salt,
+            self._sglang_response_id_observer(request_id),
+        )
         transport = _StreamTransport(connection, watchdog, start_response, lambda: response_started)
         try:
             opened = self._open_stream(call, transport, request_path, pod_dispatch)
@@ -883,7 +945,11 @@ class Relay:
         watchdog, start_response = (transport.watchdog, transport.start_response)
         _response_started = transport.response_started
         try:
-            safe_event, _ = _sanitize_sse_event(event, _requested_response_fields(document, allowed))
+            safe_event, _ = _sanitize_sse_event(
+                event,
+                _requested_response_fields(document, allowed),
+                observe_response_id=call.observe_response_id,
+            )
             emitted_size += len(safe_event)
             if emitted_size > _COMPLETION_STREAM_BODY_LIMIT:
                 raise _RelayBadEvent()
@@ -1028,6 +1094,7 @@ class Relay:
                     _requested_response_fields(document, allowed),
                     chat=True,
                     allow_initial_bom=first_sse_event,
+                    observe_response_id=call.observe_response_id,
                 )
                 first_sse_event = False
                 has_data = any(line.startswith(b"data:") for line in safe_event.splitlines())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, closing
+from email.message import Message
 from http.server import BaseHTTPRequestHandler
 import json
 import re
@@ -21,6 +22,7 @@ from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.enforcement.events import ObservationQuery
 from serving_runtime.gateway.http_handler import (
+    Handler,
     HandlerDependencies,
     LimitedThreadingHTTPServer,
     _DeadlineReader,
@@ -170,6 +172,26 @@ class ResourceOrderingTests(unittest.TestCase):
             stored, corrupt = records.store.read_all()
             self.assertEqual(corrupt, [])
             self.assertEqual(stored[-1]["auth"]["principal_id"], "client-a")
+
+    def test_duplicate_body_length_is_rejected_before_reading_or_delivery(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            principal = Principal("client-a", ("inference",), "")
+            flow, records = self.flow(temporary, auth=AuthResult("authenticated", principal), target_hold=None)
+            handler = object.__new__(Handler)
+            handler.headers = Message()
+            response = _Response(body())
+            for _ in range(2):
+                handler.headers["Content-Length"] = str(len(response.payload))
+            response.request_header = handler.request_header
+            response.read_request_body = Mock(side_effect=AssertionError("unexpected body read"))
+
+            flow.chat(response, "d" * 32)
+
+            self.assertEqual(response.sent[0].http_status, 400)
+            self.assertEqual(response.sent[0].reason_code, "INVALID_CONTENT_LENGTH")
+            response.read_request_body.assert_not_called()
+            stored, _ = records.store.read_all()
+            self.assertFalse(stored[-1]["delivery"]["attempted"])
 
     def test_full_concurrency_returns_429_without_tokenize(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

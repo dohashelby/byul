@@ -244,12 +244,13 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def request_header(self, name: str) -> str | None:
-        if name.casefold() == "authorization":
+        header = name.casefold()
+        if header in {"authorization", "content-length"}:
             values = self.headers.get_all(name, [])
             if len(values) > 1:
-                # Avoid accepting a credential according to one of several
-                # incompatible duplicate-header joining rules.
-                return "duplicate-authorization-header"
+                # A singleton credential or body length must be unambiguous.
+                # Feed an invalid value into the existing admission check.
+                return f"duplicate-{header}-header"
         return self.headers.get(name)
 
     def read_request_body(self, length: int) -> bytes:

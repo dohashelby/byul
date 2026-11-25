@@ -195,6 +195,7 @@ class IdentityCollector:
             "records": [],
             "policies": [],
             "agents": [],
+            "node_coverage": [],
         }
         try:
             pods = json.loads(self.kube("get", "pods", "-l", self.selector, "-o", "json"))["items"]
@@ -202,9 +203,12 @@ class IdentityCollector:
                 self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json", namespace="kube-system")
             )["items"]
             by_node = {}
+            agent_uids = {}
             policies = json.loads(self.kube("get", "tracingpoliciesnamespaced", "-o", "json"))["items"]
             label_keys = {k for p in policies for k in p.get("spec", {}).get("podSelector", {}).get("matchLabels", {})}
             for agent in agents:
+                if agent["metadata"].get("deletionTimestamp"):
+                    continue
                 state = next(
                     (s for s in agent.get("status", {}).get("containerStatuses", []) if s.get("name") == "tetragon"), {}
                 )
@@ -212,6 +216,7 @@ class IdentityCollector:
                 if not state.get("ready") or node in by_node:
                     raise ValueError("identity agent is unavailable or ambiguous")
                 by_node[node] = agent["metadata"]["name"]
+                agent_uids[node] = agent["metadata"]["uid"]
                 result["agents"].append(
                     {"node": node, "pod_uid": agent["metadata"]["uid"], "restart_count": state.get("restartCount")}
                 )
@@ -223,6 +228,8 @@ class IdentityCollector:
                     cid = str(c.get("containerID", "")).removeprefix("containerd://")
                     if not re.fullmatch(r"[a-f0-9]{64}", cid) or not c.get("state", {}).get("running"):
                         continue
+                    if cid in containers:
+                        raise ValueError("scoped container is ambiguous")
                     containers[cid] = {
                         "node": pod["spec"]["nodeName"],
                         "namespace": self.namespace,
@@ -232,12 +239,27 @@ class IdentityCollector:
                         "container_id": cid,
                         "container_name": c["name"],
                     }
+            containers_by_node = {}
+            for cid, container in containers.items():
+                containers_by_node.setdefault(container["node"], set()).add(cid)
+            coverage_by_node = {
+                node: {
+                    "node": node,
+                    "agent_pod_uid": agent_uids.get(node),
+                    "scoped_container_count": len(containers_by_node[node]),
+                    "sampled_container_count": None,
+                    "process_count": None,
+                    "clock_sample": False,
+                }
+                for node in sorted(containers_by_node)
+            }
+            result["node_coverage"] = list(coverage_by_node.values())
             gateway = self._gateway_binding(by_node)
             clock_samples = []
-            for node in sorted({c["node"] for c in containers.values()}):
+            for node, coverage in coverage_by_node.items():
                 if node not in by_node:
                     raise ValueError("scoped node has no ready Tetragon agent")
-                cids = sorted(cid for cid, c in containers.items() if c["node"] == node)
+                cids = containers_by_node[node]
                 first = self._node_clock(by_node[node]) if gateway is not None else None
                 raw = self.kube(
                     "exec",
@@ -249,7 +271,7 @@ class IdentityCollector:
                     "-c",
                     PROC_SCAN,
                     "byul-proc-scan",
-                    *cids,
+                    *sorted(cids),
                     namespace="kube-system",
                 )
                 if first is not None:
@@ -259,7 +281,7 @@ class IdentityCollector:
                         node=node,
                         session=self.gateway_session,
                         context=self.context,
-                        agent_uid=next(a["pod_uid"] for a in result["agents"] if a["node"] == node),
+                        agent_uid=agent_uids[node],
                         gateway=gateway,
                     )
                     if sample is not None:
@@ -269,10 +291,12 @@ class IdentityCollector:
                 fields = raw.split("\0")
                 if fields[-1] != "" or (len(fields) - 1) % 9:
                     raise ValueError("identity process snapshot is incomplete")
+                sampled_containers = set()
+                node_records = []
                 for i in range(0, len(fields) - 1, 9):
                     cid, pid, ns, ticks, npid, binary, hz, file_id, alias = fields[i : i + 9]
                     if (
-                        cid not in containers
+                        cid not in cids
                         or not re.fullmatch(r"pid:\[\d+\]", ns)
                         or not binary.startswith("/")
                         or not re.fullmatch(r"\d+:\d+", file_id)
@@ -291,9 +315,15 @@ class IdentityCollector:
                         "binary_aliases": [{"path": alias, "file_id": file_id}] if alias else [],
                         "stable": True,
                     }
-                    result["records"].append(row)
+                    node_records.append(row)
+                    sampled_containers.add(cid)
+                result["records"].extend(node_records)
+                coverage["sampled_container_count"] = len(sampled_containers)
+                coverage["process_count"] = len(node_records)
             if clock_samples and self._gateway_binding(by_node) == gateway:
                 result["clock_samples"] = clock_samples
+                for sample in clock_samples:
+                    coverage_by_node[sample["node"]]["clock_sample"] = True
             for policy in policies:
                 probes = comparable_spec(policy["spec"]).get("kprobes", [])
                 result["policies"].append(
@@ -309,6 +339,8 @@ class IdentityCollector:
                 state="error", error="scoped process identities could not be verified", records=[], policies=[]
             )
             result.pop("clock_samples", None)
+            for coverage in result["node_coverage"]:
+                coverage["clock_sample"] = False
         result["generated_at"] = datetime.now(timezone.utc).isoformat()
         atomic_json(self.output, result, mode=0o640, reader_gid=self.reader_gid)
         return result

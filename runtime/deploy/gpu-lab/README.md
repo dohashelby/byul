@@ -208,7 +208,9 @@ Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택�
    ```
    selector는 `app in (serving-engine,byul-tetragon-proof,byul-tetragon-sentinel)`이다. 호스트 계정에는 serving-lab Pod·namespaced 정책 조회, kube-system Tetragon Pod 조회·exec 권한이 필요하다. Gateway는 보조 그룹 10010으로 `--tetragon-identities /srv/serving/observation/tetragon-identities.json`을 읽는다. SGLang도 같은 식별 서비스를 사용한다.
 
-   E1 귀속 시험에서 노드 시각을 대조하려면 Gateway가 실행 중인 Linux 노드에서 기존 식별 서비스에 `--clock-gateway-pod <현재 Gateway Pod 이름> --clock-gateway-session-id <현재 관측 세션 ID>`를 함께 추가한다. 세션 ID는 그 Pod의 인증된 `/api/status`에서 `observation_session_id`로 확인한다. 같은 `tetragon-identities.json`을 쓰는 추가 수집기를 실행하지 않는다. Gateway가 재시작하면 현재 Pod와 세션 ID를 다시 확인한다.
+   E1에서는 식별 스냅샷의 `node_coverage`에서 선택된 실행 중 컨테이너 수, 프로세스를 확인한 컨테이너 수, 관측 프로세스 수와 Tetragon Pod UID를 노드별로 확인한다. 프로세스 수 `0`은 그 노드의 스캔에서 일치한 프로세스를 찾지 못한 결과이고, `null`은 스캔 결과를 얻지 못한 상태다. 스냅샷 전체가 `error`이면 노드별 수치는 장애 진단에만 사용한다. 이벤트 스트림 상태는 별도로 `tetragon.heartbeat.json`의 `processes`와 `open_gap`에서 확인한다.
+
+   E1 귀속 시험에서 노드 시각을 대조하려면 Gateway가 실행 중인 Linux 노드에서 기존 식별 서비스에 `--clock-gateway-pod <현재 Gateway Pod 이름> --clock-gateway-session-id <현재 관측 세션 ID>`를 함께 추가한다. 세션 ID는 그 Pod의 인증된 `/api/status`에서 `observation_session_id`로 확인한다. 시각 표본이 저장된 노드는 `clock_sample: true`로 표시된다. 초 단위 센서 시계에서 사건 구간을 충분히 좁히지 못하면 시각 표본 없이 프로세스 자료만 남을 수 있다. 같은 `tetragon-identities.json`을 쓰는 추가 수집기를 실행하지 않는다. Gateway가 재시작하면 현재 Pod와 세션 ID를 다시 확인한다.
 
    식별 서비스는 Gateway 노드의 부팅 ID와 Gateway Pod·컨테이너 세대를 확인하고, 엔진 노드마다 기존 Tetragon 에이전트를 통해 프로세스 식별 조회 전후의 시각과 가동 시간을 읽는다. `clock_samples`에는 두 시각 읽기의 원자료, 오차 범위와 SHA-256이 들어간다. 시험 근거는 해당 회차에 파일이 갱신되기 전에 별도 증거 폴더로 복사한다. 노드·Gateway 시계가 연속적으로 움직인다는 전제에서 두 읽기 사이의 사건에만 범위를 적용한다. 표본 범위 밖 사건, 수집 시점까지 일치하는 표본을 읽지 못한 사건, 세션 불일치는 귀속을 `unknown`으로 남긴다.
 

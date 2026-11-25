@@ -18,6 +18,7 @@ from tests.test_tetragon_attribution import AT, CID, sample
 _BOOT = "390dea70-1cdd-4ffa-b8c2-8db114812b63"
 _OTHER_BOOT = "490dea70-1cdd-4ffa-b8c2-8db114812b63"
 _SESSION = "8" * 32
+_SECOND_CID = "f" * 64
 _BASE = int(AT.timestamp()) * 1_000_000_000
 _NS_PER_MS = 1_000_000
 _SCOPE = {"node": "node", "session": _SESSION, "context": "kind-test", "agent_uid": "worker-agent-uid", "gateway": {}}
@@ -135,9 +136,14 @@ class ClockMathTests(TestCase):
 
 
 class ClockCollectorTests(TestCase):
-    def collect(self, output, *, gateway_boot=_BOOT, restart_after=False):
+    def collect(
+        self, output, *, gateway_boot=_BOOT, restart_after=False, second_worker=None, missing_second_agent=False
+    ):
         calls = []
         gateway_reads = 0
+        workers = {"node": CID}
+        if second_worker is not None:
+            workers["node-2"] = _SECOND_CID
 
         def runner(command, *, timeout=None):
             nonlocal gateway_reads
@@ -167,30 +173,38 @@ class ClockCollectorTests(TestCase):
                             "spec": {"nodeName": node},
                             "status": {"containerStatuses": [{"name": "tetragon", "ready": True, "restartCount": 0}]},
                         }
-                        for node in ("node", "gateway-node")
+                        for node in ("gateway-node", *workers.keys())
+                        if node != "node-2" or not missing_second_agent
                     ]
                 }
             elif "tracingpoliciesnamespaced" in command:
                 value = {"items": []}
             elif PROC_SCAN in command:
-                value = "\0".join([CID, "77", "pid:[123]", "1000", "12", "/bin/python3", "100", "7:123", "", ""])
+                cid = command[-1]
+                if cid == _SECOND_CID and second_worker == "empty":
+                    value = ""
+                else:
+                    if cid == _SECOND_CID and second_worker == "wrong_cid":
+                        cid = CID
+                    value = "\0".join([cid, "77", "pid:[123]", "1000", "12", "/bin/python3", "100", "7:123", "", ""])
             else:
                 value = {
                     "items": [
                         {
-                            "metadata": {"name": "engine", "uid": "uid", "labels": {}},
-                            "spec": {"nodeName": "node"},
+                            "metadata": {"name": f"engine-{node}", "uid": f"pod-{node}", "labels": {}},
+                            "spec": {"nodeName": node},
                             "status": {
                                 "phase": "Running",
                                 "containerStatuses": [
                                     {
                                         "name": "engine",
-                                        "containerID": "containerd://" + CID,
+                                        "containerID": "containerd://" + cid,
                                         "state": {"running": True},
                                     }
                                 ],
                             },
                         }
+                        for node, cid in workers.items()
                     ]
                 }
             return SimpleNamespace(returncode=0, stdout=value if isinstance(value, str) else json.dumps(value))
@@ -206,9 +220,10 @@ class ClockCollectorTests(TestCase):
         )
         first, last = pair(0)
         gateway_probe = replace(first, node_boot_id=gateway_boot)
+        worker_probes = (first, last) * (len(workers) - int(missing_second_agent))
         with (
             patch.object(Path, "read_text", return_value=_BOOT),
-            patch.object(collector, "_node_clock", side_effect=(gateway_probe, first, last, gateway_probe)) as probes,
+            patch.object(collector, "_node_clock", side_effect=(gateway_probe, *worker_probes, gateway_probe)) as probes,
         ):
             result = collector.collect()
         return result, calls, [call.args[0] for call in probes.call_args_list]
@@ -234,6 +249,55 @@ class ClockCollectorTests(TestCase):
                 self.assertEqual(result["state"], "ok")
                 self.assertEqual(len(result["records"]), 1)
                 self.assertNotIn("clock_samples", result)
+                self.assertFalse(result["node_coverage"][0]["clock_sample"])
+
+    def test_coverage_binds_both_workers_to_their_scoped_agent(self):
+        with TemporaryDirectory() as directory:
+            result, calls, _ = self.collect(Path(directory) / "identities.json", second_worker="present")
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual([r["node"] for r in result["records"]], ["node", "node-2"])
+        self.assertEqual([s["node"] for s in result["clock_samples"]], ["node", "node-2"])
+        self.assertEqual(
+            [(command[6], command[-1]) for command, _ in calls if PROC_SCAN in command],
+            [("node-agent", CID), ("node-2-agent", _SECOND_CID)],
+        )
+        self.assertEqual(
+            result["node_coverage"],
+            [
+                {
+                    "node": node,
+                    "agent_pod_uid": node + "-agent-uid",
+                    "scoped_container_count": 1,
+                    "sampled_container_count": 1,
+                    "process_count": 1,
+                    "clock_sample": True,
+                }
+                for node in ("node", "node-2")
+            ],
+        )
+
+    def test_no_process_observed_is_distinct_from_unavailable_or_wrong_node(self):
+        for second_worker, missing_agent in (("empty", False), ("wrong_cid", False), ("present", True)):
+            with self.subTest(second_worker=second_worker, missing_agent=missing_agent), TemporaryDirectory() as directory:
+                result, _, _ = self.collect(
+                    Path(directory) / "identities.json",
+                    second_worker=second_worker,
+                    missing_second_agent=missing_agent,
+                )
+                first, second = result["node_coverage"]
+                self.assertEqual(first["process_count"], 1)
+                self.assertEqual(second["scoped_container_count"], 1)
+                self.assertEqual(second["agent_pod_uid"], None if missing_agent else "node-2-agent-uid")
+                if second_worker == "empty":
+                    self.assertEqual(result["state"], "ok")
+                    self.assertEqual(second["sampled_container_count"], 0)
+                    self.assertEqual(second["process_count"], 0)
+                else:
+                    self.assertEqual(result["state"], "error")
+                    self.assertEqual(result["records"], [])
+                    self.assertNotIn("clock_samples", result)
+                    self.assertIsNone(second["process_count"])
+                    self.assertFalse(any(row["clock_sample"] for row in result["node_coverage"]))
 
     def test_node_probe_uses_only_trusted_agent_and_two_second_deadline(self):
         result = SimpleNamespace(returncode=0, stdout=f"{_BOOT}\n1.01\n{_BASE}\n")

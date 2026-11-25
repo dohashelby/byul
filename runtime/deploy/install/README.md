@@ -78,6 +78,21 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 
 근거: [AWS 5회차](../../docs/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../docs/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../docs/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../docs/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
 
+## Gateway 저널 백업과 복구
+
+유지보수 창에서 정상 요청을 마친 뒤 Gateway의 모든 작성자를 중지한다. 배포의 `--data-dir`과 실제 노드의 마운트를 대조한 뒤 아래 명령을 실행한다. 예시의 `/secure/backup`은 실행 계정이 관리하는 기존 보호 디렉터리다. 백업과 스테이징 전체를 민감 기록으로 다룬다.
+
+```sh
+python3 -B deploy/install/gateway_journals.py backup \
+  --source /srv/serving/runtime/data --destination /secure/backup/gateway-20261125
+python3 -B deploy/install/gateway_journals.py restore \
+  --source /secure/backup/gateway-20261125 --destination /secure/backup/restored-20261125
+```
+
+백업은 요청·거부·엔진 응답·관측·대상·정책·재검증·보존 이력의 존재하는 JSONL 파일과 크기·SHA-256 목록을 생성한다. 항목 이름은 고정 목록으로 확인한다. 기존 폴더를 덮어쓰는 동작은 거부한다. 전달 시 백업 목록의 출처를 서명 또는 별도 승인 경로로 확인한다. 복구 명령은 사본의 해시와 크기를 대조한 뒤 제한된 권한의 스테이징을 만든다.
+
+실제 교체를 진행하는 운영자는 기존 자료를 별도로 보존하고, 설치기의 Gateway UID 및 설정 GID에 맞게 스테이징 저널의 소유자·권한을 확인한다. 별도 시험 Gateway에 복구본을 연결해 이전 요청·증거 조회와 정상 추론을 확인한 뒤 실제 경로 교체 여부를 결정한다. 수집기 원본·커서, 인증과 승인 정책 파일, 호스트 상태는 각각의 운영 백업에 포함한다. 이전 Gateway 세션과 복구 후 수집 재개 구간은 증거에서 구분한다.
+
 ## Scoped Tetragon stream으로 명시 전환
 
 상태 writer는 설치기의 `serving-runtime-tetragon-status.service` 하나다. root 소유 `/opt/byul/runtime` 코드·venv, `/etc/serving-runtime/kubeconfig`, `/var/lib/serving-runtime/baseline.json`·evidence와 기존 복구 4조건을 유지한다. 이전 LAB `byul-tetragon-status.service`는 설치 중 disable/stop 및 중지 확인 후 canonical unit으로 대체한다. 이전 `/srv/serving/runtime/data`의 baseline·evidence는 삭제·자동 병합하지 않는다. 기존 canonical baseline이 없으면 정상 최초 캡처·검수 절차를 따른다.

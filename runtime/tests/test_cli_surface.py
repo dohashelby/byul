@@ -87,17 +87,28 @@ class CliSurfaceContractTests(unittest.TestCase):
         self.assertEqual(counts["serve"], counts["mvp"])
         self.assertEqual(counts["bundle deploy"], counts["bundle apply"])
         self.assertEqual(counts["install-preflight"], 8)
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 157)
+        liveness = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--stream-liveness-interval"]
+        )
+        self.assertEqual(
+            (liveness["required"], liveness["default"], liveness["type"], liveness["metavar"]),
+            (False, None, "float", "SECONDS"),
+        )
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 158)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
         tools["default"] = str(ROOT / "tools")
         problems, allowed = surface.compare(
-            before, legacy, set(), {"mvp --config", "mvp --target-pod-route-port", "mvp --require-client-auth"},
+            before,
+            legacy,
+            set(),
+            {"mvp --config", "mvp --target-pod-route-port", "mvp --require-client-auth", "mvp --stream-liveness-interval"},
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 4)
+        self.assertEqual(len(allowed), 5)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

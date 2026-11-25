@@ -14,6 +14,8 @@
   "2.5",
   "--stream-idle-timeout",
   "2.5",
+  "--stream-liveness-interval",
+  "0.5",
   "--request-deadline",
   "2.5",
   "--max-concurrency",

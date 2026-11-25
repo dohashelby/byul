@@ -18,6 +18,7 @@ from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
+from serving_runtime.gateway.stream_liveness import ChatStreamLiveness
 from serving_runtime.gateway.validator import Decision
 from serving_runtime.gateway.response_privacy import sanitize_response_metadata
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
@@ -481,11 +482,14 @@ class Relay:
         relay_timeout_s: float,
         stream_idle_timeout_s: float,
         request_deadline_s: float,
+        *,
+        stream_liveness_interval_s: float | None = None,
     ) -> None:
         self._backend = backend
         self._relay_timeout_s = relay_timeout_s
         self._stream_idle_timeout_s = stream_idle_timeout_s
         self._request_deadline_s = request_deadline_s
+        self._stream_liveness_interval_s = stream_liveness_interval_s
         self._response_ids = _ResponseIds(backend_kind=backend.kind)
 
     def response_id_receipt(self, request_id: str) -> str:
@@ -705,6 +709,7 @@ class Relay:
         watchdog = DeadlineWatchdog(connection, deadline_at)
         watchdog.start()
         response_started = False
+        liveness = None
 
         def start_response() -> None:
             nonlocal response_started
@@ -752,12 +757,49 @@ class Relay:
                     response_started,
                 )
 
-            return self._chat_stream(call, transport, engine_response)
+            if self._stream_liveness_interval_s is not None:
+                downstream = getattr(response, "connection", None)
+                upstream_socket = self._upstream_stream_socket(connection, engine_response)
+                if isinstance(downstream, socket.socket) and isinstance(upstream_socket, socket.socket):
+                    probe = ChatStreamLiveness(
+                        response.write_stream_chunk, downstream, upstream_socket,
+                        self._stream_liveness_interval_s, watchdog.expired,
+                    )
+                    try:
+                        probe.start()
+                    except RuntimeError:
+                        # Thread exhaustion must not change the established stream contract.
+                        pass
+                    else:
+                        liveness = probe
+            result = self._chat_stream(call, transport, engine_response, liveness=liveness)
         except (TimeoutError, OSError, HTTPException) as error:
-            return self._stream_exception(error, allowed, response_started, watchdog)
+            result = self._stream_exception(error, allowed, response_started, watchdog)
         finally:
+            if liveness is not None:
+                liveness.close()
             watchdog.cancel()
             connection.close()
+        if liveness is not None and liveness.error is not None:
+            return self._liveness_failure(liveness.error, allowed)
+        return result
+
+    @staticmethod
+    def _upstream_stream_socket(connection, response):
+        if connection.sock is not None:
+            return connection.sock
+        raw = getattr(getattr(response, "fp", None), "raw", None)
+        return getattr(raw, "_sock", None)
+
+    @staticmethod
+    def _liveness_failure(error, allowed):
+        if isinstance(error, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            code, outcome, source = "CLIENT_DISCONNECTED", "client_disconnected", "client"
+        elif is_timeout(error):
+            code, outcome, source = "STREAM_WRITE_TIMEOUT", "write_timeout", "gateway"
+        else:
+            code, outcome, source = "STREAM_RELAY_ERROR", "relay_error", "gateway"
+        return engine_error(200, code, outcome.replace("_", " "), allowed, source=source), outcome, True
 
     def _open_stream(self, call, transport, request_path, pod_dispatch=None):
         request_id, document, allowed, route, cache_salt = (
@@ -1080,7 +1122,9 @@ class Relay:
                 break
         return self._completion_result(call, transport, code, outcome)
 
-    def _chat_events(self, call, transport, chunk, pending_event, first_sse_event, saw_done, saw_chunk):
+    def _chat_events(
+        self, call, transport, chunk, pending_event, first_sse_event, saw_done, saw_chunk, *, liveness=None
+    ):
         response, document, allowed = (call.response, call.document, call.allowed)
         watchdog = transport.watchdog
         pending_event += chunk
@@ -1101,7 +1145,10 @@ class Relay:
                 has_data = any(line.startswith(b"data:") for line in safe_event.splitlines())
                 if (terminal and (saw_done or not saw_chunk)) or (saw_done and has_data):
                     raise _RelayBadEvent()
-                response.write_stream_chunk(safe_event)
+                if liveness is None:
+                    response.write_stream_chunk(safe_event)
+                else:
+                    liveness.write(safe_event, terminal=terminal)
                 saw_done = saw_done or terminal
                 saw_chunk = saw_chunk or (has_data and not terminal)
         except _RelayBadEvent:
@@ -1129,7 +1176,7 @@ class Relay:
             True,
         )
 
-    def _chat_stream(self, call, transport, engine_response):
+    def _chat_stream(self, call, transport, engine_response, *, liveness=None):
         request_id, allowed = (call.request_id, call.allowed)
         connection, watchdog = (transport.connection, transport.watchdog)
         line_buffer = b""
@@ -1140,11 +1187,7 @@ class Relay:
         saw_done = False
         saw_chunk = False
         last_chunk_at = time.monotonic()
-        response_socket = connection.sock
-        if response_socket is None:
-            response_file = getattr(engine_response, "fp", None)
-            response_raw = getattr(response_file, "raw", None)
-            response_socket = getattr(response_raw, "_sock", None)
+        response_socket = self._upstream_stream_socket(connection, engine_response)
         while True:
             read = self._read_chat_chunk(call, transport, engine_response, last_chunk_at, response_socket)
             if len(read) == 4:
@@ -1169,7 +1212,7 @@ class Relay:
                 code, outcome = "ENGINE_BAD_RESPONSE", "oversized_chat_stream"
                 break
             pending_event, first_sse_event, saw_done, saw_chunk, failure = self._chat_events(
-                call, transport, chunk, pending_event, first_sse_event, saw_done, saw_chunk
+                call, transport, chunk, pending_event, first_sse_event, saw_done, saw_chunk, liveness=liveness
             )
             if failure is not None:
                 code, outcome = failure

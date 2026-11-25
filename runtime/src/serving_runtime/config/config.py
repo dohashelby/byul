@@ -94,6 +94,7 @@ class MVPConfig:
     policy_bundle: dict[str, Any] | None = None
     cilium_timeout_s: float = 10.0
     require_client_auth: bool = False
+    stream_liveness_interval_s: float | None = None
 
     def __post_init__(self) -> None:
         if self.backend not in {"mock", "vllm", "sglang"}:
@@ -106,6 +107,9 @@ class MVPConfig:
             raise ValueError("relay_timeout_s must be positive")
         if not positive_finite(self.stream_idle_timeout_s):
             raise ValueError("stream_idle_timeout_s must be positive")
+        liveness_interval = self.stream_liveness_interval_s
+        if liveness_interval is not None and (not positive_finite(liveness_interval) or liveness_interval < 0.1):
+            raise ValueError("stream_liveness_interval_s must be finite and at least 0.1 seconds")
         if not positive_finite(self.request_deadline_s):
             raise ValueError("request_deadline_s must be positive")
         if (

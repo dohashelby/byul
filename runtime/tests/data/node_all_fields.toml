@@ -6,6 +6,7 @@ backend_config_path = "fixtures/backend_config_path.json"
 policy_path = "fixtures/policy_path.json"
 relay_timeout_s = 2.5
 stream_idle_timeout_s = 2.5
+stream_liveness_interval_s = 0.5
 request_deadline_s = 2.5
 max_concurrent_requests = 4
 max_connections = 32

@@ -162,11 +162,15 @@ class GatewayApp:
         self._engine_client = EngineClient(self.backend, self.relay_timeout_s)
         self.status_timeout_s = self.backend.timeouts.get("status_timeout_s", 5.0)
         self._status_engine_client = EngineClient(self.backend, self.status_timeout_s)
+        relay_options = {}
+        if config.stream_liveness_interval_s is not None:
+            relay_options["stream_liveness_interval_s"] = config.stream_liveness_interval_s
         self._relay = Relay(
             self.backend,
             self.relay_timeout_s,
             self.stream_idle_timeout_s,
             self.request_deadline_s,
+            **relay_options,
         )
 
     def _init_state_files(self, config, policy_state, approval_verifier, cache_salt_environ):

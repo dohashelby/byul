@@ -39,6 +39,13 @@ def _add_arguments_1(mvp_parser, *, production):
     mvp_parser.add_argument("--relay-timeout", type=float, default=5.0, metavar="SECONDS")
     mvp_parser.add_argument("--stream-idle-timeout", type=float, default=30.0, metavar="SECONDS")
     mvp_parser.add_argument("--request-deadline", type=float, default=300.0, metavar="SECONDS")
+    mvp_parser.add_argument(
+        "--stream-liveness-interval",
+        dest="stream_liveness_interval_s",
+        type=float,
+        metavar="SECONDS",
+        help="chat 스트림 응답 헤더 뒤 유휴 시 연결 확인 SSE 주석 간격(기본 꺼짐)",
+    )
     mvp_parser.add_argument("--max-concurrency", type=int, default=2, metavar="N")
     mvp_parser.add_argument("--max-connections", type=int, default=64, metavar="N")
     mvp_parser.add_argument("--request-header-timeout", type=float, default=5.0, metavar="SECONDS")
@@ -188,6 +195,7 @@ def _options_from_args(args):
         "backend_config_path": args.backend_config,
         "relay_timeout_s": args.relay_timeout,
         "stream_idle_timeout_s": args.stream_idle_timeout,
+        "stream_liveness_interval_s": args.stream_liveness_interval_s,
         "request_deadline_s": args.request_deadline,
         "max_concurrent_requests": args.max_concurrency,
         "max_connections": args.max_connections,

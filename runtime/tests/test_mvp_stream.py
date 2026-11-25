@@ -237,6 +237,92 @@ class StreamingHttpTests(unittest.TestCase):
         finally:
             engine.release_stalled_streams()
 
+    def test_opt_in_liveness_keeps_full_and_half_closed_streams_intact(self) -> None:
+        for half_close in (False, True):
+            with self.subTest(half_close=half_close):
+                engine, gateway, data_dir = self.start_pair(
+                    engine_options={"stall_after_events": 0, "split_writes": True},
+                    config_options={"stream_liveness_interval_s": 0.1, "stream_idle_timeout_s": 2},
+                )
+                with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                    client.request(
+                        "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"}
+                    )
+                    if half_close:
+                        client.sock.shutdown(socket.SHUT_WR)
+                    with closing(client.getresponse()) as response:
+                        self.assertEqual(response.status, 200)
+                        request_id = response.getheader("X-Request-ID")
+                        comment = response.readline() + response.readline()
+                        self.assertEqual(comment, b": byul-liveness\n\n")
+                        engine.release_stalled_streams()
+                        payload = comment + response.read()
+                self.assertTrue(payload.endswith(b"data: [DONE]\n\n"))
+                self.assertEqual(payload.replace(comment, b""), engine.stream_transmissions[request_id])
+                self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
+
+    def test_opt_in_liveness_releases_quiet_disconnected_streams_before_idle_timeout(self) -> None:
+        for emitted_events in (0, 1):
+            with self.subTest(emitted_events=emitted_events):
+                engine, gateway, data_dir = self.start_pair(
+                    engine_options={"stall_after_events": emitted_events, "stream_interval_s": 0},
+                    config_options={
+                        "stream_liveness_interval_s": 0.1,
+                        "stream_idle_timeout_s": 4,
+                        "request_deadline_s": 6,
+                        "max_concurrent_requests": 1,
+                    },
+                )
+                with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                    client.request(
+                        "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"}
+                    )
+                    with closing(client.getresponse()) as response:
+                        self.assertEqual(response.status, 200)
+                        request_id = response.getheader("X-Request-ID")
+                        if emitted_events:
+                            self.assertTrue(response.readline().startswith(b"data: {"))
+                        else:
+                            self.assertFalse(engine.stream_transmissions.get(request_id))
+                began = time.monotonic()
+                final = self.final(data_dir, request_id)
+                self.assertIsNotNone(final, "client disconnect should finish before upstream idle timeout")
+                self.assertLess(time.monotonic() - began, 2)
+                self.assertTrue(final["response_started"])
+                self.assertEqual(final["final_outcome"], "client_disconnected")
+                self.assertEqual(final["decision"]["source"], "client")
+                self.assertEqual(final["decision"]["reason_code"], "CLIENT_DISCONNECTED")
+                self.assertEqual(final["backend_cancel"], "not_observed")
+
+                deadline = time.monotonic() + 1
+                while gateway.status()["concurrency"]["in_flight"] != 0:
+                    self.assertLess(time.monotonic(), deadline)
+                    threading.Event().wait(0.01)
+                with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                    client.request(
+                        "POST", "/v1/chat/completions", body=body(stream=False),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with closing(client.getresponse()) as response:
+                        self.assertEqual(response.status, 200)
+                        response.read()
+                engine.release_stalled_streams()
+
+    def test_opt_in_liveness_does_not_reset_upstream_idle_deadline(self) -> None:
+        _, gateway, data_dir = self.start_pair(
+            engine_options={"stall_after_events": 0},
+            config_options={"stream_liveness_interval_s": 0.1, "stream_idle_timeout_s": 0.35},
+        )
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+            client.request("POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"})
+            with closing(client.getresponse()) as response:
+                self.assertEqual(response.status, 200)
+                request_id = response.getheader("X-Request-ID")
+                payload = response.read()
+        self.assertIn(b": byul-liveness\n\n", payload)
+        self.assertNotIn(b"data:", payload)
+        self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "idle_timeout")
+
     def test_stream_policy_denials_do_not_reach_engine(self) -> None:
         engine, gateway, _ = self.start_pair()
         base = f"http://{gateway.address[0]}:{gateway.address[1]}"

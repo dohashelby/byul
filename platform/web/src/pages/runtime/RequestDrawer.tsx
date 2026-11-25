@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 // 요청 상세 드로어. 삭제된 runtime 대시보드 renderDetail()의 구성을 그대로 옮기고, platform의 증거 목록 탭을 더했다.
 import type { ReactNode } from "react";
+import { ApiError } from "../../api/client";
 import { useRequestDetail } from "../../api/hooks";
 import type { RuntimeRequestDetail } from "../../api/types";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
@@ -10,7 +11,7 @@ import { OriginBadge, EnumBadge } from "../../components/Badges";
 import { Short, Time } from "../../components/Value";
 import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, GATEWAY_REASON, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";
-import { nativeTermination } from "../../lib/nativeTermination";
+import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
 
 type Row = [string, ReactNode, { mono?: boolean; problem?: boolean }?];
 
@@ -64,16 +65,23 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
     attributionRows.push(["조회 범위", "일부 범위만 확인"]);
   }
   const processState = { verified: "확인", unconfirmed: "미확인" } as const;
-  const connectionState = { observed: "관측", not_observed: "관측되지 않음", unknown: "모름" } as const;
+  const cancelDelivery = d.backend_kind === "mock" && d.backend_cancel === "mock_engine_recorded"
+    ? "모의 엔진에서 기록"
+    : d.backend_cancel === "not_applicable" ? "해당 없음" : "미확인";
+  const scheduler = measuredSchedulerTermination(d.request_id, d.native.engine_receipts, d.backend_kind);
+  const connectionState = { observed: "Gateway 관측", not_observed: "관측되지 않음", unknown: "모름" } as const;
   return <>
-    {termination && <section aria-label="연결 종료와 엔진 관측">
+    {(termination || d.backend_kind === "vllm" || d.backend_kind === "sglang" || d.backend_cancel === "mock_engine_recorded") && (
+      <section aria-label="연결 종료와 엔진 관측">
       <h4 className={rt.h4}>연결 종료와 엔진 관측</h4>
       <Kv rows={[
-        ["클라이언트 연결 종료", connectionState[termination.client_disconnect]],
-        ["엔진 작업 종료", processState[termination.engine_termination]],
-        ["worker GPU 자원 회수", processState[termination.worker_gpu_release]],
+        ["클라이언트 연결 종료", connectionState[termination?.client_disconnect ?? "unknown"]],
+        ["엔진 취소 전달", cancelDelivery],
+        ["스케줄러 작업 종료", scheduler],
+        ["엔진 작업 종료", processState[termination?.engine_termination ?? "unconfirmed"]],
+        ["worker GPU 자원 회수", processState[termination?.worker_gpu_release ?? "unconfirmed"]],
       ]} />
-    </section>}
+    </section>)}
     {attribution && <section aria-label="Tetragon 요청 귀속">
       <h4 className={rt.h4}>Tetragon 요청 귀속</h4>
       <Kv rows={attributionRows} />
@@ -152,7 +160,6 @@ function Overview({ d }: { d: RuntimeRequestDetail }) {
             ["응답", d.delivery.response], ["오류 코드", d.delivery.error_code, { mono: true }],
             ["HTTP 시작 상태", d.http_start_status], ["최종 결과", d.final_outcome, { mono: true }],
             ["엔진 HTTP", d.decision.engine_http_status],
-            ["backend 취소", d.backend_cancel === "mock_engine_recorded" ? "모의 엔진 기록 (실제 엔진 취소 확인 아님)" : d.backend_cancel],
           ]} />
           <ol className={rt.timeline}>{d.timeline.map((t, i) => <li key={i}>
             <div className={rt.phase}>{label(TIMELINE_PHASE, t.phase)}</div>
@@ -183,49 +190,55 @@ function Overview({ d }: { d: RuntimeRequestDetail }) {
 
 export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useRequestDetail(id);
+  if (!q.data || q.isError) {
+    const bounded = q.error instanceof ApiError && q.error.code === "REQUEST_WINDOW_INCOMPLETE";
+    return <DetailPanel
+      title="요청 상세"
+      subtitle={<span className="mono">{id}</span>}
+      onClose={onClose}
+      tabs={[{ id: "detail", label: "상세", content: bounded
+        ? <p role="status">조회 범위에서 이 요청의 존재 여부를 확인할 수 없습니다.</p>
+        : <Query q={q}>{() => null}</Query> }]}
+    />;
+  }
+  const res = q.data;
+  const evidence = res.evidence ?? [];
   return (
-    <Query q={q}>
-      {(res) => {
-        const evidence = res.evidence ?? [];
-        return (
-        <DetailPanel
-          title="요청 상세"
-          subtitle={<span className="mono">{id}</span>}
-          onClose={onClose}
-          tabs={[
-            {
-              id: "detail",
-              label: "상세",
-              content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
-            },
-            { id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> },
-            {
-              id: "evidence",
-              label: `증거 목록 ${evidence.length}`,
-              content:
-                evidence.length === 0 ? (
-                  <StateView kind="empty" detail="이 요청을 가리키는 증거 목록 항목이 없습니다." />
-                ) : (
-                  <div className="stack">
-                    {evidence.map((ev) => (
-                      <KeyValue
-                        key={ev.evidence_id}
-                        items={[
-                          ["증거 ID", <span className="mono">{ev.evidence_id}</span>],
-                          ["경로", <span className="mono">{ev.path}</span>],
-                          ["SHA-256", <Short value={ev.sha256} n={16} />],
-                          ["수집", <Time iso={ev.collected_at} />],
-                          ["자료 등급", <OriginBadge origin={ev.data_origin} />],
-                        ]}
-                      />
-                    ))}
-                  </div>
-                ),
-            },
-          ]}
-        />
-        );
-      }}
-    </Query>
+    <DetailPanel
+      title="요청 상세"
+      subtitle={<span className="mono">{id}</span>}
+      onClose={onClose}
+      tabs={[
+        {
+          id: "detail",
+          label: "상세",
+          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
+        },
+        { id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> },
+        {
+          id: "evidence",
+          label: `증거 목록 ${evidence.length}`,
+          content:
+            evidence.length === 0 ? (
+              <StateView kind="empty" detail="이 요청을 가리키는 증거 목록 항목이 없습니다." />
+            ) : (
+              <div className="stack">
+                {evidence.map((ev) => (
+                  <KeyValue
+                    key={ev.evidence_id}
+                    items={[
+                      ["증거 ID", <span className="mono">{ev.evidence_id}</span>],
+                      ["경로", <span className="mono">{ev.path}</span>],
+                      ["SHA-256", <Short value={ev.sha256} n={16} />],
+                      ["수집", <Time iso={ev.collected_at} />],
+                      ["자료 등급", <OriginBadge origin={ev.data_origin} />],
+                    ]}
+                  />
+                ))}
+              </div>
+            ),
+        },
+      ]}
+    />
   );
 }

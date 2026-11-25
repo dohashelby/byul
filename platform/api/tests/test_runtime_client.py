@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from byul_platform.accounts import AccountStore
 from byul_platform.config import Settings
 from byul_platform.main import create_app
 from byul_platform.sources.runtime import LiveRuntimeSource, RuntimeClient, RuntimeUnauthorized, RuntimeUnavailable
@@ -83,6 +84,47 @@ def test_runtime_client_sends_only_get(live_client, fake):
     assert all(p.startswith("/api/") for _, p, _ in fake.calls)
     assert not any("/v1/" in p for _, p, _ in fake.calls)
     assert {auth for _, _, auth in fake.calls} == {f"Bearer {TOKEN}"}
+
+
+def test_request_export_uses_same_platform_viewer_session_and_gateway_read_token(tmp_path, fake, monkeypatch):
+    real_init = RuntimeClient.__init__
+
+    def init(self, base_url, token, **kw):
+        real_init(self, base_url, token, transport=httpx.MockTransport(fake))
+
+    monkeypatch.setattr(RuntimeClient, "__init__", init)
+    accounts = tmp_path / "accounts.json"
+    app = create_app(Settings(
+        runtime_base_url="http://runtime.test",
+        runtime_viewer_token=TOKEN,
+        web_dist=tmp_path / "x",
+        login_enabled=True,
+        accounts_file=accounts,
+    ))
+    password = AccountStore(accounts).create("evidence-viewer", "viewer")
+    detail = f"/api/runtime/requests/{EVIDENCE_ID}"
+    download = detail + "/evidence"
+    with TestClient(app) as client:
+        fake.calls.clear()
+        for path in (detail, download):
+            denied = client.get(path, headers={"Authorization": f"Bearer {TOKEN}"})
+            assert denied.status_code == 401
+            assert denied.json()["detail"]["code"] == "AUTH_REQUIRED"
+        assert not fake.calls
+
+        login = client.post("/api/auth/login", json={"username": "evidence-viewer", "password": password})
+        assert login.status_code == 200
+        assert login.json()["user"]["role"] == "viewer"
+        assert client.get(detail).status_code == 200
+        exported = client.get(download)
+        assert exported.status_code == 200
+        assert exported.headers["Content-Disposition"] == f'attachment; filename="evidence-{EVIDENCE_ID}.json"'
+        assert exported.json() == fake.evidence[EVIDENCE_ID]
+        assert fake.calls == [
+            ("GET", f"/api/requests/{EVIDENCE_ID}", f"Bearer {TOKEN}"),
+            ("GET", f"/api/requests/{EVIDENCE_ID}/evidence", f"Bearer {TOKEN}"),
+        ]
+        assert TOKEN not in exported.text
 
 
 @pytest.mark.parametrize("value", ["not_connected", "error", "unknown", "monitor", "monitor_only", "enforce", "mixed"])

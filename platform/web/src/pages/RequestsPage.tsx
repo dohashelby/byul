@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
 import { Badge, EnumBadge, OriginBadge } from "../components/Badges";
@@ -13,6 +13,7 @@ import { matchesTarget, uniq, useEnvTarget } from "../lib/filters";
 import { inRange } from "../lib/time";
 import { useGlobalFilters, useParams } from "../lib/url";
 
+const REQUEST_ID = /^[0-9a-f]{32}$/;
 const FILTER_KEYS = ["q", "outcome", "model", "reason", "stream", "run"] as const;
 
 type Saved = { name: string; query: string };
@@ -91,7 +92,20 @@ export function RequestsPage() {
   const [params, patch] = useParams();
   const { range } = useGlobalFilters();
   const { env, targetRef } = useEnvTarget();
-  const selected = params.get("sel");
+  const linkedId = params.get("sel");
+  const selected = linkedId && REQUEST_ID.test(linkedId) ? linkedId : null;
+  const [lookup, setLookup] = useState("");
+  const [lookupError, setLookupError] = useState(false);
+  const openRequest = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const id = lookup.trim().toLowerCase();
+    if (!REQUEST_ID.test(id)) {
+      setLookupError(true);
+      return;
+    }
+    setLookupError(false);
+    patch({ sel: id });
+  };
   const [saved, setSaved] = useState<Saved[]>(loadSaved);
   const filters = Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k)]));
 
@@ -124,12 +138,31 @@ export function RequestsPage() {
 
   return (
     <div className="page">
+      <PageHead title="요청 목록">
+        <Segmented value={filters.outcome} onChange={(v) => patch({ outcome: v })} options={REQUEST_SERIES.map((x) => ({ value: x.key, label: x.label }))} />
+      </PageHead>
+      <form onSubmit={openRequest} className="row wrap">
+        <input
+          className="input mono"
+          placeholder="32자리 요청 ID"
+          aria-label="전체 요청 ID"
+          aria-invalid={lookupError || undefined}
+          aria-describedby={lookupError ? "request-id-error" : undefined}
+          value={lookup}
+          spellCheck={false}
+          onChange={(event) => {
+            setLookup(event.target.value);
+            setLookupError(false);
+          }}
+        />
+        <button className="btn btn-small" type="submit">ID로 조회</button>
+      </form>
+      {(lookupError || (linkedId !== null && !selected)) && (
+        <p id="request-id-error" className="small notice" role="alert">요청 ID는 32자리 16진수입니다.</p>
+      )}
       <Query q={q}>
         {(data) => (
           <>
-            <PageHead title="요청 목록">
-              <Segmented value={filters.outcome} onChange={(v) => patch({ outcome: v })} options={REQUEST_SERIES.map((x) => ({ value: x.key, label: x.label }))} />
-            </PageHead>
             <FilterBar>
               <input
                 className="input"
@@ -179,12 +212,12 @@ export function RequestsPage() {
                 storageKey="requests-v3"
                 empty={<p className="muted" style={{ margin: 0, padding: "24px 0", textAlign: "center" }}>{filters.outcome ? `${REQUEST_RESULT[filters.outcome]?.label ?? filters.outcome} 요청 기록 없음. 필터와 기간을 확인하세요.` : "요청 기록 없음. 수집 상태와 기간을 확인하세요."}</p>}
               />
-              {selected && <RequestDrawer id={selected} onClose={() => patch({ sel: null })} />}
             </div>
             <InvalidRows items={data.invalid} what="요청 기록" />
           </>
         )}
       </Query>
+      {selected && <RequestDrawer key={selected} id={selected} onClose={() => patch({ sel: null })} />}
     </div>
   );
 }

@@ -1,6 +1,7 @@
-import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { RuntimeRequestDetail } from "../src/api/types";
+import { RequestsPage } from "../src/pages/RequestsPage";
 import { RequestDrawer } from "../src/pages/runtime/RequestDrawer";
 import { SOURCE, mockApi, renderAt } from "./helpers";
 
@@ -60,8 +61,64 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     renderRequest(detail);
     const section = within(await screen.findByRole("region", { name: "연결 종료와 엔진 관측" }));
     expect(section.getByText("클라이언트 연결 종료").parentElement?.textContent).toContain("관측");
+    expect(section.getByText("엔진 취소 전달").parentElement?.textContent).toContain("미확인");
+    expect(section.getByText("스케줄러 작업 종료").parentElement?.textContent).toContain("미확인");
     expect(section.getByText("엔진 작업 종료").parentElement?.textContent).toContain("미확인");
     expect(section.getByText("worker GPU 자원 회수").parentElement?.textContent).toContain("미확인");
     expect(screen.queryByRole("region", { name: "요청별 native 종결" })).toBeNull();
+  });
+});
+
+
+describe("정확한 요청 ID 조회", () => {
+  const page = "/runtime/requests";
+  const detailPath = `/api/runtime/requests/${sample.request_id}`;
+  const detailResponse = {
+    row: null, event: null, event_invalid: null, detail: sample, detail_invalid: null, evidence: [], source: SOURCE,
+  };
+
+  it("opens a deep link while the recent list is still pending", async () => {
+    const fetch = vi.fn((input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/runtime/requests") return new Promise<Response>(() => undefined);
+      return Promise.resolve(new Response(JSON.stringify(path === detailPath ? detailResponse : { items: [] })));
+    });
+    vi.stubGlobal("fetch", fetch);
+    renderAt(`${page}?sel=${sample.request_id}&period=1h&outcome=denied&env=other`, page, <RequestsPage />);
+    const panel = within(await screen.findByRole("complementary", { name: "상세" }));
+    expect(await panel.findByRole("heading", { name: "요청 상세" })).toBeTruthy();
+    const download = await panel.findByRole("link", { name: "증거 파일 내려받기" });
+    expect(download.getAttribute("href")).toBe(detailPath + "/evidence");
+    expect(fetch.mock.calls.some(([input]) => String(input) === detailPath)).toBe(true);
+  });
+
+  it("validates the whole ID and opens the exact path despite an empty filtered list", async () => {
+    const calls = mockApi({
+      "/api/runtime/requests": { items: [], invalid: [], truncated: true, source: SOURCE },
+      [detailPath]: detailResponse,
+    });
+    renderAt(`${page}?period=1h&outcome=denied&q=another`, page, <RequestsPage />);
+    const input = screen.getByRole("textbox", { name: "전체 요청 ID" });
+    fireEvent.change(input, { target: { value: "a123" } });
+    fireEvent.click(screen.getByRole("button", { name: "ID로 조회" }));
+    expect(screen.getByText("요청 ID는 32자리 16진수입니다.")).toBeTruthy();
+    expect(calls.some(call => call.url.startsWith("/api/runtime/requests/"))).toBe(false);
+
+    fireEvent.change(input, { target: { value: ` ${sample.request_id.toUpperCase()} ` } });
+    fireEvent.click(screen.getByRole("button", { name: "ID로 조회" }));
+    expect(await screen.findByRole("link", { name: "증거 파일 내려받기" })).toBeTruthy();
+    expect(calls.some(call => call.url === detailPath && call.method === "GET")).toBe(true);
+  });
+
+  it("keeps a bounded-window lookup open and separate from a missing request", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === detailPath
+      ? new Response(JSON.stringify({ detail: { code: "REQUEST_WINDOW_INCOMPLETE", message: "bounded" } }), { status: 503 })
+      : new Response(JSON.stringify({ items: [], invalid: [], truncated: true, source: SOURCE }))));
+    renderAt(`${page}?sel=${sample.request_id}`, page, <RequestsPage />);
+    const panel = within(await screen.findByRole("complementary", { name: "상세" }));
+    expect(await panel.findByText("조회 범위에서 이 요청의 존재 여부를 확인할 수 없습니다.")).toBeTruthy();
+    expect(panel.queryByText("항목 미발견")).toBeNull();
+    fireEvent.click(panel.getByRole("button", { name: "상세 닫기" }));
+    expect(screen.queryByRole("complementary", { name: "상세" })).toBeNull();
   });
 });

@@ -110,6 +110,13 @@ describe("정확한 요청 ID 조회", () => {
     expect(calls.some(call => call.url === detailPath && call.method === "GET")).toBe(true);
   });
 
+  it("omits the download when Platform denies the export permission", async () => {
+    mockApi({ [detailPath]: { ...detailResponse, can_export_evidence: false } });
+    renderAt(`${page}?sel=${sample.request_id}`, page, <RequestsPage />);
+    await screen.findByRole("region", { name: "요청 판정 요약" });
+    expect(screen.queryByRole("link", { name: "증거 파일 내려받기" })).toBeNull();
+  });
+
   it("keeps a bounded-window lookup open and separate from a missing request", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === detailPath
       ? new Response(JSON.stringify({ detail: { code: "REQUEST_WINDOW_INCOMPLETE", message: "bounded" } }), { status: 503 })

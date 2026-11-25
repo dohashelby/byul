@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from fastapi.responses import Response
 
+from ..accounts import EVIDENCE_EXPORTER_ROLE
 from ..models import (
     LabReportResponse,
     PhaseTimelineResponse,
@@ -17,7 +18,7 @@ from ..models import (
     RuntimeEventList,
     RuntimeStatusResponse,
 )
-from ..sources.runtime import RuntimeNotFound, RuntimeWindowIncomplete, request_row
+from ..sources.runtime import RuntimeNotFound, RuntimeUnauthorized, RuntimeWindowIncomplete, request_row
 from ..tetragon_models import TetragonSnapshot, TetragonStatusResponse
 from ..gpu_models import GpuSnapshot, GpuStatusResponse
 from pydantic import ValidationError
@@ -60,8 +61,13 @@ def requests(state: AppState = Depends(get_state)) -> dict[str, Any]:
     return {"items": rows, "invalid": invalid, "source": state.source("runtime"), "truncated": batch.source_windows.get("gateway", {}).get("truncated", batch.truncated)}
 
 
+def _is_evidence_exporter(request: Request) -> bool:
+    account = getattr(request.state, "account", None)
+    return isinstance(account, dict) and account.get("role") == EVIDENCE_EXPORTER_ROLE
+
+
 @router.get("/requests/{request_id}", response_model=RequestDetail)
-def request_detail(request_id: str, state: AppState = Depends(get_state)) -> dict[str, Any]:
+def request_detail(request_id: str, request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     try:
         result = state.runtime.request_detail(request_id)
     except RuntimeWindowIncomplete:
@@ -85,6 +91,9 @@ def request_detail(request_id: str, state: AppState = Depends(get_state)) -> dic
         "detail": detail,
         "detail_invalid": detail_invalid,
         "evidence": evidence_for_refs(state, {f"req:{request_id}"}),
+        "can_export_evidence": not state.settings.protect_evidence_export or (
+            state.settings.evidence_export_configured and _is_evidence_exporter(request)
+        ),
         "source": state.source("runtime"),
     }
 
@@ -94,18 +103,35 @@ def request_detail(request_id: str, state: AppState = Depends(get_state)) -> dic
     response_class=Response,
     responses={200: {"content": {"application/json": {}}, "description": "runtime 증거 JSON 파일(그대로 전달)"}},
 )
-def request_evidence(request_id: str, state: AppState = Depends(get_state)) -> Response:
+def request_evidence(request_id: str, request: Request, state: AppState = Depends(get_state)) -> Response:
     """runtime의 요청 증거 JSON을 내려받는다. 내용은 runtime이 만든 그대로다(본문·자격정보 없음)."""
+    protected = state.settings.protect_evidence_export
+    if protected:
+        if not state.settings.login_enabled:
+            raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
+        if not _is_evidence_exporter(request):
+            raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 내보내기 권한이 필요합니다"})
+        if not state.settings.evidence_export_configured:
+            raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
     try:
         body = state.runtime.request_evidence(request_id)
     except RuntimeWindowIncomplete:
         raise HTTPException(503,detail={"code":"REQUEST_WINDOW_INCOMPLETE","message":"제한된 검색 범위에서 요청 근거를 확인하지 못했습니다.","source_available":True,"request_id":request_id}) from None
     except RuntimeNotFound:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "증거가 없습니다"}) from None
+    except RuntimeUnauthorized:
+        if not protected:
+            raise
+        raise HTTPException(502, detail={
+            "code": "RUNTIME_EVIDENCE_EXPORT_UNAUTHORIZED", "message": "런타임이 증거 내보내기 자격정보를 거부했습니다",
+        }) from None
     return Response(
         content=body,
         media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="evidence-{request_id}.json"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="evidence-{request_id}.json"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

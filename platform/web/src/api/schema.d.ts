@@ -1701,6 +1701,11 @@ export interface components {
             detail_invalid?: components["schemas"]["InvalidItem"] | null;
             /** Evidence */
             evidence?: components["schemas"]["EvidenceItem"][];
+            /**
+             * Can Export Evidence
+             * @default true
+             */
+            can_export_evidence: boolean;
             source: components["schemas"]["SourceInfo"];
         };
         /** RequestList */

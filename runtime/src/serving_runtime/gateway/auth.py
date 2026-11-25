@@ -28,7 +28,8 @@ CHAT_ROUTE = "POST /v1/chat/completions"
 COMPLETIONS_ROUTE = "POST /v1/completions"
 # All read-only query APIs (status, requests, evidence, observations, ...).
 READ_API_ROUTE = "GET /api/*"
-PROTECTED_ROUTES = frozenset({CHAT_ROUTE, COMPLETIONS_ROUTE, READ_API_ROUTE})
+EVIDENCE_EXPORT_ROUTE = "GET /api/requests/*/evidence"
+PROTECTED_ROUTES = frozenset({CHAT_ROUTE, COMPLETIONS_ROUTE, READ_API_ROUTE, EVIDENCE_EXPORT_ROUTE})
 # The chat route must always be covered; /v1/completions falls back to the
 # inference role when a config does not list it; read APIs are protected only
 # when the config lists them, so existing configs keep their behaviour.
@@ -116,21 +117,29 @@ class AuthState:
         return self.state == "ok" and READ_API_ROUTE in dict(self.route_roles)
 
     def authorize_read(self, authorization: str | None) -> tuple[int, str, str] | None:
-        """Return (status, code, message) when a read API request must be refused."""
+        return self._authorize_api_role(authorization, READ_API_ROUTE)
+
+    def authorize_evidence_export(self, authorization: str | None) -> tuple[int, str, str] | None:
+        route = EVIDENCE_EXPORT_ROUTE if self.roles_for(EVIDENCE_EXPORT_ROUTE) else READ_API_ROUTE
+        return self._authorize_api_role(authorization, route)
+
+    def _authorize_api_role(self, authorization: str | None, route: str) -> tuple[int, str, str] | None:
+        """Return a refusal for an API request requiring a configured role."""
 
         if self.state == "not_configured":
             return None
         if self.state != "ok":
             # The config is unreadable, so whether reads were protected is unknown.
             return (503, "AUTH_UNAVAILABLE", "authentication configuration is unavailable")
-        if not self.read_api_protected:
+        roles = self.roles_for(route)
+        if not roles:
             return None
         result = self.authenticate(authorization)
         if result.state == "missing":
             return (401, "AUTH_REQUIRED", "authentication is required")
         if result.state != "authenticated" or result.principal is None:
             return (401, "AUTH_INVALID", "authentication failed")
-        if not set(self.roles_for(READ_API_ROUTE)) & set(result.principal.roles):
+        if not set(roles).intersection(result.principal.roles):
             return (403, "ROLE_NOT_ALLOWED", "principal role is not allowed for this route")
         return None
 
@@ -275,6 +284,10 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
         # Configs written before /v1/completions existed keep working: that
         # route stays protected with its default inference role.
         route_roles.setdefault(COMPLETIONS_ROUTE, DEFAULT_ROUTE_ROLES[COMPLETIONS_ROUTE])
+        if EVIDENCE_EXPORT_ROUTE in route_roles:
+            readers = route_roles.get(READ_API_ROUTE)
+            if not readers or set(readers).intersection(route_roles[EVIDENCE_EXPORT_ROUTE]):
+                raise ValueError("evidence export requires separate read API and export roles")
     return auth_ref, tuple(principals), tuple(sorted(route_roles.items()))
 
 

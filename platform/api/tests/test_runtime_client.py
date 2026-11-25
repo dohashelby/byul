@@ -119,12 +119,81 @@ def test_request_export_uses_same_platform_viewer_session_and_gateway_read_token
         exported = client.get(download)
         assert exported.status_code == 200
         assert exported.headers["Content-Disposition"] == f'attachment; filename="evidence-{EVIDENCE_ID}.json"'
+        assert exported.headers["Cache-Control"] == "no-store"
         assert exported.json() == fake.evidence[EVIDENCE_ID]
         assert fake.calls == [
             ("GET", f"/api/requests/{EVIDENCE_ID}", f"Bearer {TOKEN}"),
             ("GET", f"/api/requests/{EVIDENCE_ID}/evidence", f"Bearer {TOKEN}"),
         ]
         assert TOKEN not in exported.text
+
+
+@pytest.mark.parametrize("export_token", [None, TOKEN, "separate-export-token", "rejected-export-token"])
+def test_protected_export_requires_exporter_role_and_distinct_upstream_token(tmp_path, fake, monkeypatch, export_token):
+    real_init = RuntimeClient.__init__
+
+    def gateway(request):
+        response = fake(request)
+        if request.headers.get("Authorization") == "Bearer rejected-export-token":
+            return httpx.Response(403, json={"error": {"code": "ROLE_NOT_ALLOWED"}})
+        return response
+
+    def init(self, base_url, token, **kw):
+        real_init(self, base_url, token, transport=httpx.MockTransport(gateway))
+
+    monkeypatch.setattr(RuntimeClient, "__init__", init)
+    accounts_path = tmp_path / "accounts.json"
+    app = create_app(Settings(
+        runtime_base_url="http://runtime.test", runtime_viewer_token=TOKEN,
+        runtime_evidence_export_token=export_token, protect_evidence_export=True,
+        web_dist=tmp_path / "x", login_enabled=True, accounts_file=accounts_path,
+    ))
+    accounts = AccountStore(accounts_path)
+    passwords = {role: accounts.create(role, role) for role in ("viewer", "evidence_exporter")}
+    detail = f"/api/runtime/requests/{EVIDENCE_ID}"
+    download = detail + "/evidence"
+    with TestClient(app) as client:
+        fake.calls.clear()
+        assert client.get(download).status_code == 401
+        assert not fake.calls
+        for role, password in (("viewer", passwords["viewer"]), ("admin", "admin")):
+            assert client.post("/api/auth/login", json={"username": role, "password": password}).status_code == 200
+            assert client.get(detail).json()["can_export_evidence"] is False
+            denied = client.get(download)
+            assert denied.status_code == 403
+            assert denied.json()["detail"]["code"] == "EVIDENCE_EXPORT_FORBIDDEN"
+        assert all(not path.endswith("/evidence") for _, path, _ in fake.calls)
+
+        credentials = {"username": "evidence_exporter", "password": passwords["evidence_exporter"]}
+        assert client.post("/api/auth/login", json=credentials).status_code == 200
+        ready = export_token is not None and export_token != TOKEN
+        assert client.get(detail).json()["can_export_evidence"] is ready
+        fake.calls.clear()
+        result = client.get(download)
+        if ready:
+            if export_token == "rejected-export-token":
+                assert result.status_code == 502
+                assert result.json()["detail"]["code"] == "RUNTIME_EVIDENCE_EXPORT_UNAUTHORIZED"
+            else:
+                assert result.status_code == 200
+                assert result.json() == fake.evidence[EVIDENCE_ID]
+            assert fake.calls == [("GET", f"/api/requests/{EVIDENCE_ID}/evidence", f"Bearer {export_token}")]
+            assert export_token not in result.text
+        else:
+            assert result.status_code == 503
+            assert result.json()["detail"]["code"] == "EVIDENCE_EXPORT_UNAVAILABLE"
+            assert not fake.calls
+
+
+def test_export_config_is_fail_closed_without_platform_login(tmp_path):
+    with TestClient(create_app(Settings(
+        runtime_base_url="http://runtime.test", runtime_viewer_token=TOKEN,
+        runtime_evidence_export_token="separate-export-token", protect_evidence_export=True,
+        web_dist=tmp_path / "x", login_enabled=False,
+    ))) as client:
+        result = client.get(f"/api/runtime/requests/{EVIDENCE_ID}/evidence")
+    assert result.status_code == 503
+    assert result.json()["detail"]["code"] == "EVIDENCE_EXPORT_UNAVAILABLE"
 
 
 @pytest.mark.parametrize("value", ["not_connected", "error", "unknown", "monitor", "monitor_only", "enforce", "mixed"])

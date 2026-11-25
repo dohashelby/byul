@@ -29,6 +29,8 @@ class Settings:
     examples_override: Path | None = None
     runtime_base_url: str | None = None
     runtime_viewer_token: str | None = field(default=None, repr=False)
+    protect_evidence_export: bool = False
+    runtime_evidence_export_token: str | None = field(default=None, repr=False)
     update_reports_dir: Path | None = None
     update_dir: Path = REPO_ROOT / "update"
     update_python: Path | None = None
@@ -54,6 +56,16 @@ class Settings:
     cookie_secure: bool = False
 
     @property
+    def evidence_export_configured(self) -> bool:
+        return bool(
+            self.login_enabled
+            and self.runtime_base_url
+            and self.runtime_viewer_token
+            and self.runtime_evidence_export_token
+            and self.runtime_evidence_export_token != self.runtime_viewer_token
+        )
+
+    @property
     def examples_dir(self) -> Path:
         """예시 모드가 읽는 폴더. BYUL_EXAMPLES_DIR로 데모 자료(byul_platform.demo) 폴더를 줄 수 있다."""
         return self.examples_override or self.contracts_dir / "examples"
@@ -71,6 +83,8 @@ class Settings:
             web_dist=_path("BYUL_WEB_DIST") or DEFAULT_WEB_DIST,
             runtime_base_url=os.environ.get("RUNTIME_BASE_URL", "").strip() or None,
             runtime_viewer_token=os.environ.get("RUNTIME_VIEWER_TOKEN", "").strip() or None,
+            protect_evidence_export=os.environ.get("BYUL_PROTECT_EVIDENCE_EXPORT") == "1",
+            runtime_evidence_export_token=os.environ.get("RUNTIME_EVIDENCE_EXPORT_TOKEN", "").strip() or None,
             update_reports_dir=_path("UPDATE_REPORTS_DIR"),
             update_dir=_path("BYUL_UPDATE_DIR") or REPO_ROOT / "update",
             update_python=_path("BYUL_UPDATE_PYTHON"),

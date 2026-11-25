@@ -1,7 +1,7 @@
 // 로그인 상태. 세션은 HttpOnly 쿠키라 화면은 사용자 정보와 CSRF 값만 안다.
 import { useSyncExternalStore } from "react";
 
-export type AuthRole = "admin" | "approver" | "runtime_operator" | "viewer";
+export type AuthRole = "admin" | "approver" | "runtime_operator" | "viewer" | "evidence_exporter";
 export type AuthUser = { id: string; role: AuthRole; default_password: boolean; must_change: boolean; password_change_required: boolean };
 export type AuthState =
   | { status: "loading" }
@@ -111,6 +111,7 @@ export const ROLE_NAMES: Record<AuthRole, string> = {
   approver: "승인자",
   runtime_operator: "운영자",
   viewer: "조회자",
+  evidence_exporter: "증거 내보내기",
 };
 
 /** 시험용: 상태를 직접 넣는다. */

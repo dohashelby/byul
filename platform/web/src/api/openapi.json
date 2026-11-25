@@ -5009,6 +5009,11 @@
             "type": "array",
             "title": "Evidence"
           },
+          "can_export_evidence": {
+            "type": "boolean",
+            "title": "Can Export Evidence",
+            "default": true
+          },
           "source": {
             "$ref": "#/components/schemas/SourceInfo"
           }

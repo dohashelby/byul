@@ -94,7 +94,7 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
   </>;
 }
 
-function Overview({ d }: { d: RuntimeRequestDetail }) {
+function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolean }) {
   const ctx = d.request.context;
   const pod = d.delivery.backend_pod;
   const response = (value: string | null | undefined) => value == null ? null : ({
@@ -181,9 +181,11 @@ function Overview({ d }: { d: RuntimeRequestDetail }) {
         <summary>엔진 실행·종료 근거{termination.verdict === "위반" ? " · 위반" : ""}</summary>
         <NativeTerminationDetail d={d} />
       </details>}
-      <a className={rt.download} href={`/api/runtime/requests/${encodeURIComponent(d.request_id)}/evidence`} download={`evidence-${d.request_id}.json`}>
-        증거 파일 내려받기
-      </a>
+      {canExport && (
+        <a className={rt.download} href={`/api/runtime/requests/${encodeURIComponent(d.request_id)}/evidence`} download={`evidence-${d.request_id}.json`}>
+          증거 파일 내려받기
+        </a>
+      )}
     </div>
   );
 }
@@ -212,7 +214,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
         {
           id: "detail",
           label: "상세",
-          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
+          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} canExport={res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
         },
         { id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> },
         {

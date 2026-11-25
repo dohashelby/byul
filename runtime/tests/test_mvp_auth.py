@@ -4,19 +4,22 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from io import BytesIO
 from email.message import Message
 import json
 from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.gateway.auth import (
     CHAT_ROUTE,
+    EVIDENCE_EXPORT_ROUTE,
     READ_API_ROUTE,
     AuthConfigReader,
     Principal,
@@ -116,6 +119,61 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
         self.assertEqual(status["disabled_principal_count"], 1)
         self.assertNotIn("sha256", status)
         self.assertNotIn(token_digest(INFERENCE_TOKEN), json.dumps(status))
+
+    def test_export_role_is_separate_from_viewer_and_legacy_is_compatible(self) -> None:
+        exporter = "lab-test-evidence-export-token-0001"
+        document = auth_document(route_roles={
+            CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"], EVIDENCE_EXPORT_ROUTE: ["evidence_exporter"],
+        })
+        document["principals"].append({
+            "principal_id": "exporter", "roles": ["evidence_exporter"], "token_sha256": token_digest(exporter),
+        })
+        state = self.load(document)
+        self.assertEqual(state.state, "ok")
+        viewer_header = "Bearer " + VIEWER_TOKEN
+        exporter_header = "Bearer " + exporter
+        self.assertIsNone(state.authorize_read(viewer_header))
+        self.assertEqual(state.authorize_read(exporter_header)[0], 403)
+        self.assertEqual(state.authorize_evidence_export(viewer_header)[0], 403)
+        self.assertEqual(state.authorize_evidence_export(None)[0], 401)
+        self.assertIsNone(state.authorize_evidence_export(exporter_header))
+
+        handler = object.__new__(Handler)
+        request_id = "a" * 32
+        handler.path = f"/api/requests/{request_id}/evidence"
+        handler.headers = Message()
+        handler.headers["Authorization"] = viewer_header
+        handler.dependencies = SimpleNamespace(
+            authorize_read=state.authorize_read, authorize_evidence_export=state.authorize_evidence_export,
+            queries=SimpleNamespace(detail=Mock(return_value={"request_id": request_id})),
+            receipt_lookup=Mock(), observation_session_id="session",
+        )
+        handler._send_read_refusal = Mock()
+        handler.send_response, handler.send_header, handler.end_headers = Mock(), Mock(), Mock()
+        handler.wfile = BytesIO()
+        handler.do_GET()
+        handler._send_read_refusal.assert_called_once()
+        handler.dependencies.queries.detail.assert_not_called()
+
+        handler.headers = Message()
+        handler.headers["Authorization"] = exporter_header
+        handler.do_GET()
+        self.assertEqual(json.loads(handler.wfile.getvalue()), {"request_id": request_id})
+        handler.send_response.assert_called_once_with(200)
+
+        document["route_roles"].pop(EVIDENCE_EXPORT_ROUTE)
+        legacy = self.load(document)
+        self.assertIsNone(legacy.authorize_evidence_export(viewer_header))
+        self.assertEqual(legacy.authorize_evidence_export(exporter_header)[0], 403)
+
+    def test_export_role_requires_an_independent_protected_view_route(self) -> None:
+        for read_roles in (None, ["viewer", "evidence_exporter"]):
+            roles = {CHAT_ROUTE: ["inference"], EVIDENCE_EXPORT_ROUTE: ["evidence_exporter"]}
+            if read_roles is not None:
+                roles[READ_API_ROUTE] = read_roles
+            state = self.load(auth_document(route_roles=roles))
+            self.assertEqual(state.state, "error")
+            self.assertEqual(state.authorize_evidence_export("Bearer " + VIEWER_TOKEN)[0], 503)
 
     def test_route_roles_default_to_inference(self) -> None:
         document = auth_document()

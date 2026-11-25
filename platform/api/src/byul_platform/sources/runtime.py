@@ -1290,8 +1290,12 @@ class LiveRuntimeSource:
     DETAIL_WORKERS = 8
     FINAL_EVENT_TTL = 60.0
 
-    def __init__(self, client: RuntimeClient, base_url: str, cache_ttl: float = 2.5) -> None:
+    def __init__(
+        self, client: RuntimeClient, base_url: str, cache_ttl: float = 2.5, *,
+        evidence_client: RuntimeClient | None = None, protect_evidence_export: bool = False,
+    ) -> None:
         self.client = client
+        self._evidence_client = evidence_client if protect_evidence_export else client
         self.detail = base_url
         self._cache = _TTLCache(cache_ttl)
         # 목록 전용 캐시: 상세/증거를 보관하지 않고 현재 목록의 final 사건만 유지한다.
@@ -1500,8 +1504,10 @@ class LiveRuntimeSource:
     def request_evidence(self, request_id: str) -> bytes:
         if not _REQUEST_ID.fullmatch(request_id):
             raise RuntimeNotFound(request_id)
+        if self._evidence_client is None:
+            raise RuntimeUnavailable("request evidence export credential is unavailable")
         try:
-            return self.client.get_bytes(f"/api/requests/{request_id}/evidence")
+            return self._evidence_client.get_bytes(f"/api/requests/{request_id}/evidence")
         except (RuntimeNotFound,RuntimeWindowIncomplete):
             self._invalidate_final_events(request_id)
             raise

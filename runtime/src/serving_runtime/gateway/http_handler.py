@@ -135,6 +135,7 @@ class HandlerDependencies:
     models: Callable[[str | None], tuple[int, dict, dict[str, str] | None]] = lambda _header: (
         404, {"error": {"code": "NOT_FOUND"}}, None
     )
+    authorize_evidence_export: Callable[[str | None], tuple[int, str, str] | None] | None = None
     record_rejected: Callable[[str, str, str, int, str], None] = lambda *_args: None
     route_rejections: Callable[..., dict[str, Any]] = lambda **_kwargs: {
         "items": [],
@@ -520,6 +521,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Disposition", f'attachment; filename="evidence-{request_id}.json"')
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -537,7 +539,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(status, document, extra_headers=headers)
             return
         if path.startswith("/api/"):
-            refusal = self.dependencies.authorize_read(self.request_header("Authorization"))
+            authorize = self.dependencies.authorize_read
+            if path.startswith("/api/requests/") and path.endswith("/evidence"):
+                authorize = getattr(self.dependencies, "authorize_evidence_export", None) or authorize
+            refusal = authorize(self.request_header("Authorization"))
             if refusal is not None:
                 status, code, message = refusal
                 if not self._known_path():

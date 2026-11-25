@@ -999,6 +999,7 @@ class GatewayApp:
             ),
             authorize_read=lambda header: self.auth_state.authorize_read(header),
             models=self._request_flow.models,
+            authorize_evidence_export=lambda header: self.auth_state.authorize_evidence_export(header),
             record_rejected=self._route_rejections.record,
             route_rejections=self._route_rejections.query,
         )

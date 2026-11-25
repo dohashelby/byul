@@ -494,8 +494,9 @@ class UpdateExecutionService:
         # Known server credentials and common credential assignments must not reach the UI.
         secrets = [value for key, value in os.environ.items()
                    if re.search(r"(?:TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY|PRIVATE_KEY)", key, re.I) and len(value) >= 4]
-        if self.settings.runtime_viewer_token:
-            secrets.append(self.settings.runtime_viewer_token)
+        secrets.extend(value for value in (
+            self.settings.runtime_viewer_token, self.settings.runtime_evidence_export_token,
+        ) if value)
         try:
             config = tomllib.loads((self._folder(record["id"]) / "inputs/config.toml").read_text(encoding="utf-8"))
         except (OSError, ValueError):

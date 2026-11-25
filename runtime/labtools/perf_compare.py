@@ -2,7 +2,8 @@
 """Run the fixed three-block Gateway performance comparison from plan v1.4.
 
 The tool never changes a runtime mode.  B0, B1, and B2 must already be
-available at the three Gateway URLs in the input plan.  Prompt and response
+available at the Gateway URLs in the input plan. The optional DIRECT mode
+uses a separate engine endpoint without forwarding Gateway credentials. Prompt and response
 text is used in memory only and is not written to any output artifact.
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import hashlib
 import http.client
@@ -37,6 +38,13 @@ BLOCK_ORDERS = (
     ("B1", "B2", "B0"),
     ("B2", "B0", "B1"),
 )
+DIRECT_BLOCK_ORDERS = (
+    ("DIRECT", "B0", "B2", "B1"),
+    ("B0", "B1", "DIRECT", "B2"),
+    ("B1", "B2", "B0", "DIRECT"),
+    ("B2", "DIRECT", "B1", "B0"),
+)
+CONCURRENCY_STEPS = (1, 2, 4, 8, 16, 32)
 _TOKEN = re.compile(r"[\x21-\x7e]{16,512}")
 
 
@@ -170,20 +178,25 @@ def load_plan(path: str | Path) -> PerfPlan:
         raise PlanError(f"schema must be {PLAN_SCHEMA}")
 
     raw_modes = document["modes"]
-    if not isinstance(raw_modes, dict) or set(raw_modes) != {"B0", "B1", "B2"}:
-        raise PlanError("modes must contain exactly B0, B1, and B2")
+    gateway_modes = {"B0", "B1", "B2"}
+    if not isinstance(raw_modes, dict) or set(raw_modes) not in (gateway_modes, gateway_modes | {"DIRECT"}):
+        raise PlanError("modes must contain B0, B1, B2 and optionally DIRECT")
     modes: dict[str, Mode] = {}
-    for name in ("B0", "B1", "B2"):
+    for name in ("B0", "B1", "B2", "DIRECT"):
+        if name not in raw_modes:
+            continue
         item = raw_modes[name]
-        if not isinstance(item, dict) or set(item) != {"gateway_url", "description"}:
-            raise PlanError(f"modes.{name} must contain gateway_url and description")
+        url_field = "engine_url" if name == "DIRECT" else "gateway_url"
+        if not isinstance(item, dict) or set(item) != {url_field, "description"}:
+            raise PlanError(f"modes.{name} must contain {url_field} and description")
         description = item["description"]
         if not isinstance(description, str) or not description.strip():
             raise PlanError(f"modes.{name}.description must be a non-empty string")
-        modes[name] = Mode(
-            _gateway_url(item["gateway_url"], f"modes.{name}.gateway_url"),
-            description,
-        )
+        modes[name] = Mode(_gateway_url(item[url_field], f"modes.{name}.{url_field}"), description)
+    if "DIRECT" in modes and any(
+        modes["DIRECT"].gateway_url == modes[name].gateway_url for name in gateway_modes
+    ):
+        raise PlanError("DIRECT must have a separate endpoint")
 
     model = document["model"]
     if not isinstance(model, str) or not model.strip():
@@ -302,6 +315,18 @@ def _decode_json(raw: bytes) -> object | None:
         return None
 
 
+def _has_output_delta(document: object) -> bool:
+    if not isinstance(document, dict) or not isinstance(document.get("choices"), list):
+        return False
+    for choice in document["choices"]:
+        if not isinstance(choice, dict) or not isinstance(choice.get("delta"), dict):
+            continue
+        value = choice["delta"].get("content")
+        if isinstance(value, str) and value:
+            return True
+    return False
+
+
 def _request_once(
     gateway_url: str,
     payload: dict[str, Any],
@@ -321,6 +346,7 @@ def _request_once(
     request_id: str | None = None
     output_tokens: int | None = None
     error_code: str | None = None
+    error_source: str | None = None
     success = False
     finished_ns: int | None = None
     try:
@@ -344,6 +370,9 @@ def _request_once(
             document = _decode_json(_read_body(response))
             finished_ns = time.monotonic_ns()
             error_code = _error_code(document, status)
+            error = document.get("error") if isinstance(document, dict) else None
+            if isinstance(error, dict) and error.get("source") in ("gateway", "engine"):
+                error_source = error["source"]
         elif not stream:
             document = _decode_json(_read_body(response))
             finished_ns = time.monotonic_ns()
@@ -369,10 +398,12 @@ def _request_once(
                     break
                 if not data:
                     continue
-                if not saw_data:
-                    ttft_ms = (time.monotonic_ns() - started) / 1_000_000
-                    saw_data = True
+                received_ns = time.monotonic_ns()
                 document = _decode_json(data)
+                if isinstance(document, dict):
+                    saw_data = True
+                    if ttft_ms is None and _has_output_delta(document):
+                        ttft_ms = (received_ns - started) / 1_000_000
                 tokens = _usage_tokens(document)
                 if tokens is not None:
                     output_tokens = tokens
@@ -398,6 +429,7 @@ def _request_once(
         "http_status": status,
         "request_id": request_id,
         "error_code": error_code,
+        "error_source": error_source,
         "e2e_ms": round(e2e_ms, 6),
         "ttft_ms": None if ttft_ms is None else round(ttft_ms, 6),
         "output_tokens": output_tokens,
@@ -438,6 +470,7 @@ def _latency_stats(values: list[float]) -> dict[str, Any]:
         "mean_ms": None if not values else round(statistics.fmean(values), 6),
         "p50_ms": None if not values else round(_percentile(values, 0.50) or 0.0, 6),
         "p95_ms": None if not values else round(_percentile(values, 0.95) or 0.0, 6),
+        "p99_ms": None if not values else round(_percentile(values, 0.99) or 0.0, 6),
     }
 
 
@@ -445,6 +478,8 @@ def _summarize_phase(rows: list[dict[str, Any]], elapsed_s: float, *, included: 
     successful = [row for row in rows if row["success"]]
     error_codes: dict[str, int] = {}
     http_statuses: dict[str, int] = {}
+    gateway_concurrency_rejections = 0
+    other_gateway_rejections = 0
     for row in rows:
         if row["http_status"] is not None:
             key = str(row["http_status"])
@@ -452,12 +487,20 @@ def _summarize_phase(rows: list[dict[str, Any]], elapsed_s: float, *, included: 
         if not row["success"]:
             key = row["error_code"] or "UNKNOWN_ERROR"
             error_codes[key] = error_codes.get(key, 0) + 1
+            if row["mode"] != "DIRECT" and row.get("error_source") == "gateway":
+                if row["http_status"] == 429 and key == "CONCURRENCY_LIMIT":
+                    gateway_concurrency_rejections += 1
+                elif isinstance(row["http_status"], int) and 400 <= row["http_status"] < 500:
+                    other_gateway_rejections += 1
     token_values = [row["output_tokens"] for row in successful if isinstance(row["output_tokens"], int)]
     return {
         "included_in_metrics": included,
         "attempted": len(rows),
         "successful": len(successful),
         "errors": len(rows) - len(successful),
+        "gateway_concurrency_rejections": gateway_concurrency_rejections,
+        "other_gateway_client_rejections": other_gateway_rejections,
+        "other_errors": len(rows) - len(successful) - gateway_concurrency_rejections - other_gateway_rejections,
         "error_codes": dict(sorted(error_codes.items())),
         "http_statuses": dict(sorted(http_statuses.items())),
         "wall_duration_s": round(elapsed_s, 6),
@@ -574,14 +617,17 @@ def _phase_comparison(baseline: dict[str, Any], candidate: dict[str, Any], *, st
 
 
 def build_block_comparisons(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Calculate B1/B2 changes from the B0 run in the same block."""
+    """Compare Gateway modes against B0 and, when present, the direct engine."""
 
     by_mode = {run["mode"]: run for run in runs}
     result: dict[str, Any] = {}
-    for candidate_name in ("B1", "B2"):
+    pairs = [("B1", "B0"), ("B2", "B0")]
+    if "DIRECT" in by_mode:
+        pairs.extend((mode, "DIRECT") for mode in ("B0", "B1", "B2"))
+    for candidate_name, baseline_name in pairs:
         candidate = by_mode[candidate_name]
-        baseline = by_mode["B0"]
-        result[f"{candidate_name}_vs_B0"] = {
+        baseline = by_mode[baseline_name]
+        result[f"{candidate_name}_vs_{baseline_name}"] = {
             "normal": _phase_comparison(
                 baseline["phases"]["normal"],
                 candidate["phases"]["normal"],
@@ -606,7 +652,7 @@ def execute_plan(
     warmup_count: int = DEFAULT_WARMUP,
     normal_count: int = DEFAULT_NORMAL,
     stream_count: int = DEFAULT_STREAM,
-    block_count: int = len(BLOCK_ORDERS),
+    block_count: int | None = None,
     request_function: RequestFunction = _request_once,
     run_id: str | None = None,
     bearer_token: str | None = None,
@@ -620,8 +666,11 @@ def execute_plan(
     ):
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise ValueError(f"{name} must be a non-negative integer")
-    if not isinstance(block_count, int) or isinstance(block_count, bool) or not 1 <= block_count <= 3:
-        raise ValueError("block_count must be 1, 2, or 3")
+    block_orders = DIRECT_BLOCK_ORDERS if "DIRECT" in plan.modes else BLOCK_ORDERS
+    if block_count is None:
+        block_count = len(block_orders)
+    if not isinstance(block_count, int) or isinstance(block_count, bool) or not 1 <= block_count <= len(block_orders):
+        raise ValueError(f"block_count must be between 1 and {len(block_orders)}")
 
     actual_run_id = run_id or (datetime.now(timezone.utc).strftime("perf-%Y%m%dT%H%M%S.%fZ-") + uuid4().hex[:8])
     started_at = _utc_now()
@@ -629,7 +678,7 @@ def execute_plan(
     blocks: list[dict[str, Any]] = []
     raw_rows: list[dict[str, Any]] = []
     run_index = 0
-    for block_index, order in enumerate(BLOCK_ORDERS[:block_count], start=1):
+    for block_index, order in enumerate(block_orders[:block_count], start=1):
         runs: list[dict[str, Any]] = []
         for mode_name in order:
             run_index += 1
@@ -648,7 +697,7 @@ def execute_plan(
                     block_index=block_index,
                     run_index=run_index,
                     request_function=request_function,
-                    bearer_token=bearer_token,
+                    bearer_token=None if mode_name == "DIRECT" else bearer_token,
                 )
                 phases[phase] = summary
                 run_rows.extend(rows)
@@ -659,7 +708,7 @@ def execute_plan(
                     "run_index": run_index,
                     "mode": mode_name,
                     "description": plan.modes[mode_name].description,
-                    "gateway_url": plan.modes[mode_name].gateway_url,
+                    ("engine_url" if mode_name == "DIRECT" else "gateway_url"): plan.modes[mode_name].gateway_url,
                     "status": "ok" if error_total == 0 else "failed",
                     "error_total": error_total,
                     "phases": phases,
@@ -681,7 +730,7 @@ def execute_plan(
         warmup_count == DEFAULT_WARMUP
         and normal_count == DEFAULT_NORMAL
         and stream_count == DEFAULT_STREAM
-        and block_count == len(BLOCK_ORDERS)
+        and block_count == len(block_orders)
     )
     report = {
         "schema": REPORT_SCHEMA,
@@ -707,7 +756,7 @@ def execute_plan(
             },
             "modes": {
                 name: {
-                    "gateway_url": mode.gateway_url,
+                    ("engine_url" if name == "DIRECT" else "gateway_url"): mode.gateway_url,
                     "description": mode.description,
                 }
                 for name, mode in plan.modes.items()
@@ -724,12 +773,12 @@ def execute_plan(
                 "warmup_per_run": DEFAULT_WARMUP,
                 "normal_per_run": DEFAULT_NORMAL,
                 "stream_per_run": DEFAULT_STREAM,
-                "blocks": len(BLOCK_ORDERS),
+                "blocks": len(block_orders),
             },
         },
         "comparison_formulas": {
-            "latency_increase_pct": "(candidate / B0 - 1) * 100",
-            "throughput_decrease_pct": "(1 - candidate / B0) * 100",
+            "latency_increase_pct": "(candidate / baseline - 1) * 100",
+            "throughput_decrease_pct": "(1 - candidate / baseline) * 100",
         },
         "blocks": blocks,
         "external_measurements": {
@@ -777,8 +826,9 @@ def report_markdown(report: dict[str, Any]) -> str:
         f"- 실행 ID: `{report['run_id']}`",
         f"- 측정기: `{report['measurement_type']}`",
         f"- 실행 예산: **{report['execution_budget']['label']}**",
-        "- B0도 엔진 직접 호출이 아니라 계획에 적은 같은 Gateway 경유 URL을 사용함",
+        "- B0는 Gateway 경유, DIRECT는 엔진에 직접 연결",
         "- 실제 수치는 정식 GPU 환경에서 산출하며, 작은 실행 결과는 절차 확인용임",
+        "- 동시 한도 429와 그 밖의 Gateway 4xx는 JSON 집계에서 별도 확인",
         "- 프롬프트·응답 원문 미저장(입력은 SHA-256과 개수만 기록)",
         "",
     ]
@@ -887,7 +937,7 @@ def write_outputs(report: dict[str, Any], raw: dict[str, Any], output_dir: str |
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="운영자가 준비한 B0/B1/B2 Gateway URL로 고정 3블록 성능 비교를 실행합니다."
+        description="운영자가 준비한 Gateway B0/B1/B2와 선택적인 엔진 직접 호출을 비교합니다."
     )
     parser.add_argument("plan", help="runtime-perf-plan/1.0 JSON")
     parser.add_argument("--out-dir", required=True, help="배타 생성할 보고서 폴더")
@@ -901,9 +951,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--blocks",
         type=int,
-        choices=(1, 2, 3),
-        default=3,
-        help="고정 순서 목록의 앞 N개 블록만 실행(기본 3)",
+        choices=(1, 2, 3, 4),
+        help="앞 N개 블록만 실행(기본 전체)",
+    )
+    parser.add_argument(
+        "--concurrency-sweep",
+        action="store_true",
+        help="동시 요청 1·2·4·8·16·32를 측정하고 단계별 보고서를 저장",
     )
     return parser
 
@@ -913,23 +967,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         plan = load_plan(args.plan)
         bearer_token = _read_inference_token(Path(args.token_env_file).expanduser()) if args.token_env_file else None
-        report, raw = execute_plan(
-            plan,
-            warmup_count=args.warmup_count,
-            normal_count=args.normal_count,
-            stream_count=args.stream_count,
-            block_count=args.blocks,
-            bearer_token=bearer_token,
-        )
-        paths = write_outputs(report, raw, args.out_dir)
+        steps = CONCURRENCY_STEPS if args.concurrency_sweep else (plan.concurrency,)
+        passed = True
+        for concurrency in steps:
+            report, raw = execute_plan(
+                replace(plan, concurrency=concurrency),
+                warmup_count=args.warmup_count,
+                normal_count=args.normal_count,
+                stream_count=args.stream_count,
+                block_count=args.blocks,
+                bearer_token=bearer_token,
+            )
+            output_dir = Path(args.out_dir)
+            if args.concurrency_sweep:
+                output_dir = output_dir / f"concurrency-{concurrency:02d}"
+            paths = write_outputs(report, raw, output_dir)
+            print(f"JSON 보고서: {paths['report_json']}")
+            print(f"Markdown 요약: {paths['summary_markdown']}")
+            print(f"원시 요청 표: {paths['raw_json']}")
+            print(report["execution_budget"]["label"])
+            passed = passed and all(block["status"] == "ok" for block in report["blocks"])
     except (OSError, PlanError, ValueError) as error:
         print(f"성능 비교 실패: {error}", file=os.sys.stderr)
         return 1
-    print(f"JSON 보고서: {paths['report_json']}")
-    print(f"Markdown 요약: {paths['summary_markdown']}")
-    print(f"원시 요청 표: {paths['raw_json']}")
-    print(report["execution_budget"]["label"])
-    return 0 if all(block["status"] == "ok" for block in report["blocks"]) else 3
+    return 0 if passed else 3
 
 
 if __name__ == "__main__":

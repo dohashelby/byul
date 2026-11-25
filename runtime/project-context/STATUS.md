@@ -797,3 +797,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - 기준 `byul_runtime` / `fa4ad4541232fd8c6aff015a99e0d2ab424f96dd`의 기존 미커밋 작업 위에서 `tools/selected_runtime_check.py`, `tests/test_selected_runtime_check.py`와 이 상태 기록만 수정했다. 새 파일·커밋·push 없음.
 - `validate_windows()`는 플랫폼과 같은 `checklist_data.CHECKS`의 중복 없는 `TG-` 규칙 수로 Tetragon 한도 `50 + 10 * 규칙 수`를 검증한다. 정수 한도와 반환 수 범위, 기존 total/truncated 검증을 유지한다. isolated 관측 fixture는 rule_id가 없어 반환 50건·전체 60건 기대값을 유지했다. 한도 경계·타입·규칙 중복 회귀 시험을 추가했다.
 - 시험: `UV_CACHE_DIR=/tmp/byul-selected-runtime-uv-xObe7g UV_OFFLINE=1 PYTHONPATH=runtime:runtime/tests:runtime/src:update/src:platform/api/src uv run --project platform/api --frozen --with-editable ./runtime --with-editable ./update python -m pytest -q runtime/tests/test_selected_runtime_check.py --import-mode=importlib --basetemp=/tmp/byul-selected-runtime-after-20261111` → **26 통과·6 실패**. 기본 uv 캐시가 읽기 전용이어서 `/tmp`에 캐시를 복사했다. 6건 모두 소켓 생성 `PermissionError: [Errno 1] Operation not permitted`이며 요청한 두 HTTP 통합 시험도 실제 검증에 도달하지 못했다. 소켓 허용 환경에서 재시험 필요. `git diff --check` 통과.
+
+## 2026-11-25 E1 고객 체크포인트 반출 자격
+
+- Gateway `b9d5af2d`의 SGLang E1 설치 시험에서 고객 체크포인트가 반출 파일의 `RUNTIME_EVIDENCE_EXPORT_TOKEN`을 거부했다. 공통 파일 파서의 기존 추론·조회 키 범위를 유지하고, 고객 체크포인트가 별도 반출 파일에 지정한 키 하나만 읽도록 수정했다.
+- 실제 CLI 인수와 0600 파일을 쓰는 회귀시험을 추가했다. 읽기 키를 반출 파일에 섞으면 실패한다. 고객 흐름 3건, 성능 비교 12건, 장시간 측정 도구 4건이 통과했다. 클러스터의 Gateway·SGLang 이미지와 앞선 성능 시험 데이터는 기존 판본을 사용한다.

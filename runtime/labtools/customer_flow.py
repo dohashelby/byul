@@ -163,11 +163,14 @@ def main() -> int:
     try:
         if args.max_tokens <= 0:
             raise ValueError("max-tokens must be positive")
+        export_token = None
+        if args.evidence_token_env_file is not None:
+            export_key = "RUNTIME_EVIDENCE_EXPORT_TOKEN"
+            export_token = _read_token(args.evidence_token_env_file, export_key, allowed_keys=frozenset({export_key}))
         result = check_flow(
             args, _read_token(args.token_env_file, "RUNTIME_INFERENCE_TOKEN"),
             _read_token(args.token_env_file, "RUNTIME_VIEWER_TOKEN"),
-            _read_token(args.evidence_token_env_file, "RUNTIME_EVIDENCE_EXPORT_TOKEN")
-            if args.evidence_token_env_file is not None else None,
+            export_token,
         )
         descriptor = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:

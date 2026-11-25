@@ -248,7 +248,12 @@ def _read_inference_token(path: Path) -> str:
     return _read_token(path, "RUNTIME_INFERENCE_TOKEN")
 
 
-def _read_token(path: Path, key_name: str) -> str:
+def _read_token(
+    path: Path,
+    key_name: str,
+    *,
+    allowed_keys: frozenset[str] = frozenset({"RUNTIME_INFERENCE_TOKEN", "RUNTIME_VIEWER_TOKEN"}),
+) -> str:
     try:
         information = path.stat()
         raw = path.read_text(encoding="utf-8")
@@ -261,10 +266,7 @@ def _read_token(path: Path, key_name: str) -> str:
         if not line or line.lstrip().startswith("#"):
             continue
         key, separator, value = line.partition("=")
-        if separator != "=" or key not in {
-            "RUNTIME_INFERENCE_TOKEN",
-            "RUNTIME_VIEWER_TOKEN",
-        }:
+        if separator != "=" or key not in allowed_keys:
             raise PlanError("token env file has an unsupported line")
         if key in values or _TOKEN.fullmatch(value) is None:
             raise PlanError("token env file has a duplicate key or invalid token")

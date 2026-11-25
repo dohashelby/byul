@@ -1,4 +1,5 @@
 import hashlib
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from labtools.customer_flow import check_flow, customer_url
+from labtools.customer_flow import check_flow, customer_url, main
 from labtools.selected_runtime_check import HTTPResponse
 
 
@@ -88,3 +89,27 @@ class CustomerFlowTests(TestCase):
         self.assertEqual(customer_url("http://127.0.0.1:18080/"), "http://127.0.0.1:18080")
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             customer_url("http://customer.example")
+
+    def test_cli_reads_only_the_export_credential_from_its_file(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            tokens, export, report = (root / path for path in ("tokens.env", "export.env", "report.json"))
+            inference_token, viewer_token, export_token = (role * 4 for role in ("inference", "viewer", "export"))
+            tokens.write_text(f"RUNTIME_INFERENCE_TOKEN={inference_token}\nRUNTIME_VIEWER_TOKEN={viewer_token}\n")
+            export.write_text(f"RUNTIME_EVIDENCE_EXPORT_TOKEN={export_token}\n")
+            for path in (tokens, export):
+                path.chmod(0o600)
+            argv = [
+                "customer_flow", "--phase", "installed", "--inference-url", "https://customer.example",
+                "--operations-url", "http://127.0.0.1:18080", "--bundle-id", "bundle-01",
+                "--bundle-sha256", "f" * 64, "--target-id", "target-01", "--model", "model",
+                "--token-env-file", str(tokens), "--evidence-token-env-file", str(export), "--out", str(report),
+            ]
+            with patch("sys.argv", argv), patch("labtools.customer_flow.check_flow", return_value={}) as check:
+                self.assertEqual(main(), 0)
+                self.assertEqual(check.call_args.args[1:], (inference_token, viewer_token, export_token))
+                export.write_text(export.read_text() + f"RUNTIME_VIEWER_TOKEN={viewer_token}\n")
+                check.reset_mock()
+                with patch("sys.stderr", new_callable=StringIO), self.assertRaises(SystemExit):
+                    main()
+                check.assert_not_called()

@@ -18,6 +18,8 @@ from typing import Callable, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from serving_runtime.common.node_capacity import ready_gpu_counts
+
 try:
     from tools.tetragon_capability import collect_capabilities
 except ModuleNotFoundError:  # direct ``python labtools/aws_lab_preflight.py``
@@ -400,27 +402,19 @@ def collect(
     if nodes is None:
         checks.append(_check("node_gpu", "unknown", error))
     else:
-        ready_nodes = [
-            n
-            for n in nodes.get("items", [])
-            if any(
-                c.get("type") == "Ready" and c.get("status") == "True"
-                for c in n.get("status", {}).get("conditions", [])
-            )
-        ]
         try:
-            allocatable = sum(
-                int(n.get("status", {}).get("allocatable", {}).get("nvidia.com/gpu", 0)) for n in ready_nodes
+            gpu_counts = ready_gpu_counts(nodes)
+        except ValueError:
+            checks.append(_check("node_gpu", "unknown", "노드 또는 GPU 응답 형식 오류"))
+        else:
+            allocatable = sum(gpu_counts)
+            checks.append(
+                _check(
+                    "node_gpu",
+                    "ok" if allocatable >= 1 else "fail",
+                    f"Ready 노드 {len(gpu_counts)}; 할당 가능 GPU {allocatable}",
+                )
             )
-        except (ValueError, TypeError):
-            allocatable = 0
-        checks.append(
-            _check(
-                "node_gpu",
-                "ok" if ready_nodes and allocatable >= 1 else "fail",
-                f"Ready 노드 {len(ready_nodes)}; 할당 가능 GPU {allocatable}",
-            )
-        )
     images: dict[str, tuple[str, str]] = {}
     for name, container in (("serving-engine", "engine"), ("serving-gateway", "gateway")):
         pods, error = _json_command(

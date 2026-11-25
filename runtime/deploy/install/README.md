@@ -51,6 +51,25 @@ baseline이 없을 때만 `--capture-baseline`을 사용한다. runtime-agent로
 
 Lab 보고서는 자동 생성하지 않는다. [GPU LAB의 보고서 생성 절차](../gpu-lab/README.md#대시보드-상태와-lab-보고서-연결)에 따라 운영자가 유지보수 시 실행하고 `lab-reports`에 0640 최소 JSON을 게시한다. 새 설치·아직 시험하지 않은 환경은 Gateway API에서 `missing`이다. 코드·상태 서비스·Gateway 이미지를 같은 판으로 갱신하고 수집기 재시작 뒤 Gateway 경로와 그룹 읽기를 확인한다.
 
+## 설치 전 클러스터 점검
+
+설치할 Kubernetes에 Cilium·Tetragon을 준비한 뒤, 일반 사용자로 명령을 실행한다. 조회 대상 context와 신뢰하는 읽기용 kubeconfig를 직접 지정한다. 호스트 설치기의 `--dry-run`도 각 대상 노드에서 실행해 systemd·권한·BPF LSM·baseline 전제를 확인한다.
+
+```sh
+serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
+  --context customer-cluster --profile E1 --json
+```
+
+| 점검 | 확인 기준 | 실패 시 영향 |
+| --- | --- | --- |
+| 노드·GPU | E0는 스케줄링 가능 Ready 노드 1대와 GPU 1장, E1은 Ready 노드 2대와 한 노드의 GPU 1장 이상, E2는 Ready 노드 한 대에 GPU 2장 이상 | 해당 엔진 배치·추론 |
+| Cilium | 정책 CRD 등록 및 DaemonSet 최신 세대의 준비·가용 상태 | 통신 차단 |
+| Tetragon | 이름공간 정책 CRD 등록 및 DaemonSet 최신 세대의 준비·가용 상태 | 엔진 내부 행위 관측 |
+
+기본 DaemonSet 이름은 `cilium`, `tetragon`이고, 이름공간은 각각 `kube-system`이다. 이름공간을 달리 설치했다면 `--cilium-namespace`, `--tetragon-namespace`로 지정한다. kubeconfig에 해당 이름공간의 DaemonSet 두 개 조회, 지정 CRD 두 개 조회, 노드 목록 조회 권한이 필요하다. 결과에는 클러스터 이름, 리소스 원문, 자격 증명, kubectl 오류 원문을 출력하지 않는다.
+
+종료 코드 0은 위 조회 항목이 모두 충족된 상태, 1은 하나 이상 미충족, 2는 미충족 판정 없이 조회 실패·권한 부족 등으로 하나 이상 확인할 수 없는 상태다. GPU 수는 노드가 보고한 할당 가능 총량이다. 현재 여유 GPU, Pod의 노드 선택·taint 조건, 대상 노드별 센서 연결과 실제 정책·추론은 배포 및 인수 단계에서 확인한다.
+
 ## 되돌리기
 
 설치 전 `/etc/systemd/system/serving-runtime-{agent,tetragon-status,monitor-window}.service`, `/etc/sudoers.d/serving-runtime-agent`, `/etc/serving-runtime`, `/opt/byul/runtime`, 관련 폴더 소유자·권한 및 세 서비스의 활성/enable 상태를 root 전용 장소에 백업한다. 토큰이 포함된 백업은 출력하거나 Git에 넣지 않는다.

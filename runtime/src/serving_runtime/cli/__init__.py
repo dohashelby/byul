@@ -16,6 +16,7 @@ from . import revalidation as _revalidation
 from . import auth as _auth
 from . import metrics_check as _metrics_check
 from . import enforce as _enforce
+from . import install_preflight as _install_preflight
 
 __all__ = ["main", "build_parser"]
 
@@ -32,6 +33,7 @@ _COMMANDS = {
     "auth": _auth,
     "metrics-check": _metrics_check,
     "enforce": _enforce,
+    "install-preflight": _install_preflight,
 }
 
 
@@ -54,6 +56,7 @@ def build_parser():
     child_parsers["auth"] = _auth.add_parser(commands)
     child_parsers["metrics-check"] = _metrics_check.add_parser(commands)
     child_parsers["enforce"] = _enforce.add_parser(commands)
+    child_parsers["install-preflight"] = _install_preflight.add_parser(commands)
     parser._command_parsers = child_parsers
     return parser
 
@@ -84,7 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command is not None:
         context = (
             parser._command_parsers[args.command]
-            if args.command in {"assets", "revalidation", "auth", "enforce"}
+            if args.command in {"assets", "revalidation", "auth", "enforce", "install-preflight"}
             else parser
         )
         return command.run(args, context)

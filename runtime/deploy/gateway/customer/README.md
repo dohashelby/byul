@@ -20,7 +20,7 @@
 | `node_selector`, `tolerations` / `resources` | 저장·수집 인프라가 준비된 노드를 선택합니다. 필요한 toleration과 Kubernetes CPU·메모리 요청·제한만 넣습니다. |
 | `capacity` | 활성 추론 `max_concurrent_requests`, 활성 연결 `max_connections`, 헤더·본문 `request_header_timeout_s`·`request_body_timeout_s`, 엔진 중계 `relay_timeout_s`, 스트림 유휴 `stream_idle_timeout_s`, 전체 요청 `request_deadline_s`, 엔진 상태 확인 `status_timeout_s`, 선택형 스트림 유휴 연결 확인 `stream_liveness_interval_s`를 지정할 수 있습니다. |
 
-예시의 `capacity`는 비워 둡니다. 생략하면 현재 Gateway 기본값으로 동작하며 고객 환경의 합격 수치와 운영 기본값은 예비 측정 뒤 정합니다. `status_timeout_s`는 엔진 연결 JSON을 통해 설정합니다. 나머지 값은 `serve --config`가 읽는 TOML에서 적용합니다. 두 곳에 같은 한도를 둘 필요가 없습니다.
+예시의 `capacity`는 비워 둡니다. 생략하면 현재 Gateway 기본값을 사용합니다. 이 판본에서 `max_concurrent_requests`는 2건이고 `relay_timeout_s`는 5초입니다. 고객 배포에서 다른 값을 시험할 때는 사전에 이 입력에 명시하고 대표 모델·부하와 함께 기록합니다. 고객 환경의 합격 수치와 운영 기본값은 예비 측정 뒤 정합니다. `status_timeout_s`는 엔진 연결 JSON을 통해 설정합니다. 나머지 값은 `serve --config`가 읽는 TOML에서 적용합니다.
 
 토큰과 요청 본문 한도는 승인할 정책 원본의 `runtime.gateway`에서 설정합니다. `allowed_models`, `output_default_tokens`, `output_max_tokens`, `max_body_bytes`는 묶음 빌드 입력입니다. 요청에서 출력 토큰을 생략하면 정책의 `output_default_tokens`를 사용합니다. 지원 정책 판본에서는 `max_context_tokens`, `max_n`, `extra_fields`도 검토합니다. 주체별 빈도 제한은 승인한 `auth.json` 주체의 `rate_limit` 설정을 사용합니다. 설정 변경은 새 정책 묶음과 외부 승인·실측 근거를 거칩니다. [정책 묶음 변환 입력](../../../docs/정책묶음_변환규칙.md)
 

@@ -110,6 +110,31 @@ python3 -B deploy/install/gateway_journals.py restore \
 
 실제 작업 전 승인·필수 UPDATE 근거는 기존 `bundle apply --dry-run --deployment-guard`로 대조하고, 이전 이미지 digest와 기동 옵션을 함께 보관한다. 후보판 시험 후 문제가 발생하면 기존 이미지와 승인된 이전 묶음을 함께 복원하는 절차를 검수한다. 실제 재기동 후 정상 추론, 보호된 조회, 기존 요청·증거 보존을 확인한다. [묶음 적용과 복구 절차](../gpu-lab/정책_수동적용_절차.md)
 
+## Prometheus 운영 지표
+
+기존 Gateway 읽기 전용 자격으로 한 번 수집하고 node_exporter의 textfile 디렉터리에 게시한다. Gateway의 보호된 API를 사용하므로 Prometheus에서 Gateway의 관리 포트를 새로 공개할 필요가 없다.
+
+```sh
+cd /opt/byul/runtime
+.venv/bin/python -B -m tools.runtime_metrics \
+  --gateway-url http://127.0.0.1:18080 \
+  --viewer-env-file /secure/viewer.env \
+  --output /var/lib/node_exporter/textfile_collector/byul-runtime.prom
+```
+
+예시는 기존 로컬 Gateway 연결을 사용한다. 신뢰하는 HTTPS 주소도 지정할 수 있다. `viewer.env`에는 파일 소유자만 읽을 수 있는 `RUNTIME_VIEWER_TOKEN`을 둔다. 수집 계정에 출력 디렉터리 쓰기, node_exporter 계정에 읽기를 부여한다. node_exporter의 `--collector.textfile.directory`가 같은 디렉터리를 가리키도록 하고 운영 스케줄러가 단일 실행을 예를 들어 30초마다 호출하도록 설정한다. [node_exporter textfile 수집](https://github.com/prometheus/node_exporter#textfile-collector)
+
+| 지표 | 해석 |
+| --- | --- |
+| `byul_runtime_gateway_record_window_requests{result="DENIED"}` | 남아 있는 요청 저널 조회 범위의 정책 거부 건수. `INVALID`, `ENGINE_REJECTED`, `ERROR`도 별도로 집계 |
+| `byul_runtime_gateway_record_window_incomplete` | 조회 제한이나 손상으로 저널 건수가 일부만 포함될 수 있음 |
+| `byul_runtime_gateway_duration_window_p95_seconds` | 최근 요청에서 현재 Gateway 세션의 시작·완료 기록이 연결된 성공 요청의 내부 경과 시간. `--sample-limit` 기본 100, 최대 200. 성공 쌍이 없으면 지연 지표는 비워 두고 표본 수를 0으로 표시 |
+| `byul_runtime_collector_state` | 각 등록 수집기의 현재 상태. Tetragon·Hubble 등 소스와 상태의 고정 라벨만 사용 |
+| `byul_runtime_metrics_read_success` | 각 상태·요약·요청 API의 성공 여부. 일부 API 실패 때 실패한 API의 이전 값이 제거되고 실행은 종료 코드 1을 반환 |
+| `byul_runtime_metrics_collection_timestamp_seconds` | 최근 파일 갱신 시각. 스케줄러 또는 출력 실패 감시에는 현재 시각과 이 값을 대조 |
+
+요청 건수는 저널 보존에 따라 줄 수 있는 gauge다. 지연은 Gateway 내부 기록의 시각 차이이며, 클라이언트 종단 지연과 첫 토큰 지연은 별도 성능 시험에서 잰다. 텍스트 출력에 주소, 정책 내용, 요청 ID, 자격 정보는 포함하지 않는다.
+
 ## Scoped Tetragon stream으로 명시 전환
 
 상태 writer는 설치기의 `serving-runtime-tetragon-status.service` 하나다. root 소유 `/opt/byul/runtime` 코드·venv, `/etc/serving-runtime/kubeconfig`, `/var/lib/serving-runtime/baseline.json`·evidence와 기존 복구 4조건을 유지한다. 이전 LAB `byul-tetragon-status.service`는 설치 중 disable/stop 및 중지 확인 후 canonical unit으로 대체한다. 이전 `/srv/serving/runtime/data`의 baseline·evidence는 삭제·자동 병합하지 않는다. 기존 canonical baseline이 없으면 정상 최초 캡처·검수 절차를 따른다.

@@ -17,11 +17,14 @@ _METADATA_OPTIONS = {
     "prompt_token_ids": frozenset({"return_token_ids", "return_tokens_as_token_ids"}),
     "input_token_ids": frozenset({"return_token_ids", "return_tokens_as_token_ids"}),
     "output_token_ids": frozenset({"return_token_ids", "return_tokens_as_token_ids"}),
+    "response_token_ids": frozenset({"return_token_ids"}),
     "token_ids": frozenset({"return_token_ids", "return_tokens_as_token_ids"}),
     "prompt_logprobs": frozenset({"prompt_logprobs"}),
     "prompt_log_probs": frozenset({"prompt_logprobs"}),
     "logprobs": frozenset({"logprobs"}),
     "private_debug": frozenset(),
+    "hidden_states": frozenset(),
+    "meta_info": frozenset(),
     "kv_transfer_params": frozenset(),
 }
 

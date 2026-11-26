@@ -74,6 +74,28 @@ class AssetIntegrityTests(unittest.TestCase):
         self.assertFalse(result["intact"])
         self.assertEqual(result["counts"]["unreadable"], 1)
 
+    def test_verify_cli_uses_exact_digest_and_model_root(self) -> None:
+        approved = load_manifest(self.manifest_path)["manifest_sha256"]
+        scenarios = [
+            (approved, self.model, 0, "ASSET_VERIFIED"),
+            ("f" * 64, self.model, 1, "ASSET_APPROVAL_MISMATCH"),
+            (approved, self.base, 1, "ASSET_ROOT_MISMATCH"),
+        ]
+        for digest, root, code, reason in scenarios:
+            with self.subTest(reason=reason), redirect_stdout(io.StringIO()) as output:
+                result = main(["assets", "verify", "--manifest", str(self.manifest_path),
+                               "--manifest-sha256", digest, "--root", str(root)])
+                self.assertEqual(result, code)
+                self.assertEqual(json.loads(output.getvalue()), {"intact": code == 0, "reason_code": reason})
+        (self.model / "config.json").write_text('{"a": 2}', encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as output:
+            result = main(["assets", "verify", "--manifest", str(self.manifest_path),
+                           "--manifest-sha256", approved, "--root", str(self.model)])
+        self.assertEqual(result, 1)
+        self.assertEqual(json.loads(output.getvalue()), {
+            "intact": False, "reason_code": "ASSET_CONTENT_MISMATCH",
+        })
+
     def test_unwalked_root_reports_unknown_walk_counts(self) -> None:
         document = load_manifest(self.manifest_path)
         roots = (self.base / "missing", self.base / "not-a-directory")

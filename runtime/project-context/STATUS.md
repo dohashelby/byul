@@ -834,3 +834,5 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - Gateway 고객 배포에서 필요한 Secret 키만 마운트하고 역할별 Secret을 분리한다. Kubernetes에 저장된 배포·Pod·Service·NetworkPolicy·PVC를 고객 배포 입력과 대조하는 읽기 전용 검사와, 복구 전 저널 백업의 소유권·모드·파일 목록·해시 검사를 제공한다.
 - 관측 단계는 확인된 컨테이너 세대와 일치할 때 사용한다. 알림 전송 시도와 수신 서버의 HTTP 수락을 남기고 미리보기에서 운영 전송 상태를 유지한다. 파일 해시 검사에 읽기 전후 경로와 파일 세대 대조를 추가했다.
 - `python -m labtools.revocation_window`는 E1 전용 폐기 키 하나를 비활성화한 성공 응답과 최초 `AUTH_INVALID` 401을 한 프로세스의 단조 시계로 잰다. 승인된 클러스터·네임스페이스·Secret UID, 활성 배포 묶음, 조회·대조·폐기용 키를 지정한다. Secret 업데이트는 UID·resourceVersion·이전 내용이 모두 맞을 때만 진행한다. 90초 및 정확한 Gateway 원장의 엔진 미전달이 현장 합격 조건이다.
+
+- 모델 후보 배포에는 승인 인벤토리 문서의 SHA-256과 엔진과 동일한 읽기 전용 볼륨을 확인하는 마지막 init container를 제공한다. 파일·승인 문서 불일치는 컨테이너 기동 전 실패로 처리한다. 실제 모델과 기동 후 모델 경로 변경의 알림·보류는 별도 확인한다.

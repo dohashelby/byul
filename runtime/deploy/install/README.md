@@ -252,3 +252,16 @@ PYVERIFY
 `GATEWAY_DATA_GID=12000`처럼 그룹을 바꿔 설치하면 설치기가 번들 루트를 `root:12000`, 모드 `2750`으로 준비합니다. 번들 적용·기존 번들 검증은 이 루트의 그룹을 사용합니다. 기본값은 10000입니다. 루트가 root 소유가 아니거나 그룹이 0이면 적용을 거부합니다. 그룹을 바꿀 때는 Gateway와 서비스의 그룹 설정도 같은 설치 입력으로 준비하세요.
 
 보존 결과의 `over_size_limit_after`는 enforce 모드에서는 작업 뒤 관리 저널의 실제 크기로 계산합니다. report_only 모드에서는 삭제 계획을 반영한 예상값입니다. 삭제가 hold 오류로 막히거나 실패해도 enforce 결과에는 남은 실제 크기를 반영합니다.
+
+### 모델 기동 전 승인 목록 확인
+
+엔진 Deployment JSON과 `/models` 기준으로 검토한 승인 목록을 준비한다. 승인 목록 파일을 읽기 전용 ConfigMap의 `manifest.json`으로 공급하고, 별도로 검토한 SHA-256을 렌더러에 지정한다. 다음 명령은 로컬 JSON을 생성한다.
+
+```sh
+python3 deploy/install/model_asset_gate.py \
+  --deployment "$ENGINE_DEPLOYMENT_JSON" --image "$VERIFIER_OCI_DIGEST" \
+  --config-map "$APPROVED_MODEL_CONFIG_MAP" --manifest-sha256 "$APPROVED_MANIFEST_SHA256" \
+  > "$RENDERED_ENGINE_DEPLOYMENT_JSON"
+```
+
+추가한 init container는 엔진과 같은 읽기 전용 모델 볼륨을 검사하고, 승인 목록·경로·파일 대조가 실패하면 종료 코드 1을 반환한다. 같은 Pod의 엔진 시작은 init container가 성공해야 진행한다. 실제 시험에서는 승인 사본의 정상 기동과 다른 격리 사본의 소비 전 기동 보류 각각에서 상태와 검사 사유를 수집한다. 실행 중 파일 변경의 관측과 보류는 별도 검증한다.

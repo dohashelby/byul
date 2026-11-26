@@ -40,9 +40,9 @@ expected_engine_pod_uids = ["<current verified engine Pod UID>"]
 ```sh
 guard select --pack "$REVIEWED_PACK" --env "$ENV" --policy "$POL" \
   --config "$CONFIG" --store "$STORE"
-guard run --plan "$PLAN" --config "$CONFIG" --store "$STORE"
-guard judge --plan "$PLAN" --config "$CONFIG" --store "$STORE"
-guard report --plan "$PLAN" --config "$CONFIG" --store "$STORE" --json "$REPORT"
+guard run --plan "$PLAN" --pack "$REVIEWED_PACK" --config "$CONFIG" --store "$STORE"
+guard judge --plan "$PLAN" --pack "$REVIEWED_PACK" --config "$CONFIG" --store "$STORE"
+guard report --plan "$PLAN" --pack "$REVIEWED_PACK" --config "$CONFIG" --store "$STORE" --json "$REPORT"
 guard evidence export --store "$STORE" --from-report "$REPORT" --output "$BUNDLE_ZIP"
 ```
 

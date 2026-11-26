@@ -11,6 +11,7 @@ import stat
 import time
 
 import yaml
+import obs11_capture
 
 from guard.adapters.engine_profiles import supports
 from guard.adapters.model_inventory import inventory
@@ -229,7 +230,8 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
             or any(port.get("hostPort") for port in container.get("ports", []))):
         raise ValueError("MAIN_ORDINARY_POD_SCOPE_UNVERIFIED")
     if role == "probe":
-        if (container["name"] != "probe" or container.get("command") != ["sleep", "infinity"]
+        if (container["name"] != "probe" or (container.get("command") != ["sleep", "infinity"]
+                                             and not obs11_capture.validate_probe(spec, container))
                 or container.get("args") or container.get("env")
                 or any(volume.get("hostPath") is not None for volume in spec.get("volumes", []))):
             raise ValueError("MAIN_ORDINARY_PROBE_SCOPE_UNVERIFIED")
@@ -262,7 +264,7 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
         raise ValueError("MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED")
 
 
-def render_side(host_root, run, release, model):
+def render_side(host_root, run, release, model, *, collection_probe=False):
     raw, probe_raw, metadata = lab.render(
         UPDATE / "tests/fixtures/aws-handoff-20261026", generation="v2-default", profile="reference",
         run_id=run, engine_image=release["image"], engine_version=release["version"],
@@ -271,6 +273,8 @@ def render_side(host_root, run, release, model):
     )
     deployment, service = yaml.safe_load_all(raw)
     probe = yaml.safe_load(probe_raw)
+    if collection_probe:
+        obs11_capture.prepare_probe(probe)
     template = deployment["spec"]["template"]
     for pod in (template, probe):
         spec = pod["spec"]

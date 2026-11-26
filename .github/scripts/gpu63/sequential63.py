@@ -30,6 +30,8 @@ from tools.j02_run_config import _row, dumps_toml
 from tools.mvp_live_readiness import audit as live_audit, SCHEMA as INDEX_SCHEMA
 
 import stock_capture as stock
+import full_supply_inputs
+import obs11_capture
 
 EXCLUDED_TP2 = frozenset({"SUP-06", "REQ-14", "REQ-16", "REQ-21", "LIF-08", "LIF-11"})
 
@@ -41,7 +43,7 @@ def scope(pack):
     return sorted(active - EXCLUDED_TP2)
 
 
-def policy(pack, deadline):
+def policy(pack, deadline, *, requested=None):
     paths = [stock.UPDATE / "docs/dev-1" / filename for filename in
              ("mvp-enterprise-policy-20261116.json", "mvp-enterprise-policy-20261118.json")]
     base, amendment = [json.loads(path.read_bytes()) for path in paths]
@@ -59,7 +61,7 @@ def policy(pack, deadline):
     # current identity mappings stay missing and are reported by the product.
     return Policy(id=new_id("POL"), data_origin=DataOrigin.DECLARED, status=PolicyStatus.DRAFT,
                   pack=pack.ref(), values=values,
-                  scope={"include": sorted(selected), "exclude": sorted(EXCLUDED_TP2)},
+                  scope={"include": sorted(selected if requested is None else requested), "exclude": sorted(EXCLUDED_TP2)},
                   valid_from=utcnow() - timedelta(minutes=1), valid_until=deadline,
                   source_document_sha256=sha256(canonical_json([base, amendment])).hexdigest()).seal()
 
@@ -78,7 +80,7 @@ def configuration(pack, target_path, pol, *, canary_prefix="GUARD_GPU63_CANARY")
     return result
 
 
-def audit_each_input(index, folder, pack, side):
+def audit_each_input(index, folder, pack, side, *, requested=None):
     rows = []
     for source in index["inputs"]:
         path = stock.save(folder, "preflight-source-" + source["check_id"] + ".json", {**index, "inputs": [source]})
@@ -92,15 +94,21 @@ def audit_each_input(index, folder, pack, side):
                                         for frame in traceback.extract_tb(error.__traceback__)],
                    "actual_results": None, "engine_executed": False}
         rows.append(row)
+    wanted = scope(pack) if requested is None else requested
     return {"schema": "byul-single-gpu-per-check-input-preflight/1", "side": side, "rows": rows,
-            "requested_checks": scope(pack), "engine_executed": False,
-            "all_rows_preserved": len(rows) == len(scope(pack))}
+            "requested_checks": wanted, "engine_executed": False, "all_rows_preserved": len(rows) == len(wanted)}
 
 
-def run_side(root, folder, side, captured, pack, pol):
+def run_side(root, folder, side, captured, pack, pol, *, full_records=False, supply_configs=()):
     env = captured["environment"]
     target_path = captured["target_path"]
     cfg = configuration(pack, target_path, pol, canary_prefix="GUARD_GPU63_" + root.name.replace("-", "_").upper())
+    requested = list(pol.scope.include)
+    if full_records:
+        if captured.get("obs11_session"):
+            cfg.setdefault("run_binding", {})["OBS-11"] = {"record_session": captured["obs11_session"]}
+        supply = full_supply_inputs.bind_inputs(cfg, supply_configs, pack, env, pol, side)
+        stock.save(folder, "full-supply-inputs.json", supply)
     _validate_canary_policy((cfg,), pol, "validation")
     cfg, private_keys = _credentials(cfg, "roles")
     runtime_environ = cfg.pop("_runtime_environ")
@@ -111,17 +119,17 @@ def run_side(root, folder, side, captured, pack, pol):
     cfg_path = stock.save(folder, "guard.toml", dumps_toml(cfg).encode())
     policy_path = stock.save(folder, "policy.json", pol.model_dump(mode="json"))
     index = {"schema": INDEX_SCHEMA, "pack_ref": pack.ref().model_dump(mode="json"), "inputs": []}
-    for cid in scope(pack):
+    for cid in requested:
         index["inputs"].append({"check_id": cid, "side": side, **{
             role: {"path": str(path), "sha256": sha256(path.read_bytes()).hexdigest()}
             for role, path in (("environment", captured["environment_path"]),
                                ("policy", policy_path), ("configuration", cfg_path))}})
     index_path = stock.save(folder, "current-input-sources.json", index)
-    stock.save(folder, "live-input-preflight.json", audit_each_input(index, folder, pack, side))
+    stock.save(folder, "live-input-preflight.json", audit_each_input(index, folder, pack, side, requested=requested))
     preparation = [_row(pack, cid, side, cfg, env, pol.values.get(cid, {}), policy_ref=pol.ref())
-                   for cid in scope(pack)]
+                   for cid in requested]
     stock.save(folder, "check-preparation.json", {"side": side, "rows": preparation,
-               "requested_checks": scope(pack), "excluded_tp2": sorted(EXCLUDED_TP2)})
+               "requested_checks": requested, "excluded_tp2": sorted(EXCLUDED_TP2)})
 
     store = Store(root / "stores" / side)
     put_pack(store, pack.path)
@@ -135,7 +143,7 @@ def run_side(root, folder, side, captured, pack, pol):
     evidence = run_plan(store, pack, plan, rc)
     attempted = {item.check_id for item in evidence}
     selected = {item.check_id for item in plan.items if item.selected}
-    if attempted != selected or attempted & EXCLUDED_TP2 or not attempted <= set(scope(pack)):
+    if attempted != selected or attempted & EXCLUDED_TP2 or not attempted <= set(requested):
         raise ValueError("EXECUTED_SCOPE_MISMATCH")
     as_of = utcnow()
     judged = judge_plan(store, pack, plan, as_of, attempt_id=rc.attempt_id,
@@ -149,13 +157,13 @@ def run_side(root, folder, side, captured, pack, pol):
             "evidence_ref": item.ref().model_dump(mode="json"),
             "cleanup_errors": item.execution.cleanup_errors} for item in evidence}
     for item in plan.items:
-        if item.check_id in set(scope(pack)) and not item.selected:
+        if item.check_id in requested and not item.selected:
             rows[item.check_id] = {"check_id": item.check_id, "execution_status": "NOT_SELECTED",
                                   "reason": str(item.not_selected_reason)}
-    if set(rows) != set(scope(pack)):
-        raise ValueError("ALL_63_DISPOSITION_ROWS_REQUIRED")
+    if set(rows) != set(requested):
+        raise ValueError("ALL_REQUESTED_DISPOSITION_ROWS_REQUIRED")
     summary = {"side": side, "version": env.engine.version, "mode": "audit",
-               "source_main": stock.SOURCE_TREE, "requested": len(scope(pack)),
+               "source_main": stock.SOURCE_TREE, "requested": len(requested),
                "excluded_tp2": sorted(EXCLUDED_TP2), "plan_ref": plan.ref().model_dump(mode="json"),
                "report_ref": rpt.ref().model_dump(mode="json"), "official": rpt.official,
                "counts": dict(Counter(row["execution_status"] for row in rows.values())),
@@ -176,9 +184,11 @@ def execute(args):
     captures_dir = export / "capture"
     captures_dir.mkdir(mode=0o700)
     pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
-    selected = scope(pack)
+    selected = list(full_supply_inputs.REQUESTED) if args.full_record_checks else scope(pack)
+    if not set(selected) <= set(scope(pack)):
+        raise ValueError("FULL_RECORD_CHECK_SCOPE_CHANGED")
     deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
-    pol = policy(pack, deadline)
+    pol = policy(pack, deadline, requested=selected)
     stock.save(export, "policy.json", pol.model_dump(mode="json"))
     approved, releases = stock.preflight(args.reference)
     model = stock.require_model(root, args.model_root, approved)
@@ -191,7 +201,8 @@ def execute(args):
         try:
             context, expected_devices = stock.verify_host(args.kubeconfig, releases)
             run = root.name + "-" + side
-            metadata, deployment, probe, cache = stock.render_side(root, run, release, args.model_root)
+            metadata, deployment, probe, cache = stock.render_side(root, run, release, args.model_root,
+                                                                   collection_probe=args.full_record_checks)
             cache.mkdir(mode=0o700, parents=True)
             os.chown(cache, 2000, 0)
             (cache / "home").mkdir(mode=0o700)
@@ -220,9 +231,24 @@ def execute(args):
                     stock.add_network_policy(args.kubeconfig, run, name, spec)
             stock.save(folder, "network-isolation.json", stock.verify_network(args.kubeconfig, run, serving=True))
             stock.save(folder, "startup-prefix-status.json", {"error": prefix_error})
-            phase = "product-all-63-" + side
+            supply_configs = []
+            if args.full_record_checks:
+                phase = "OBS-11-" + side
+                print(phase, flush=True)
+                try:
+                    captured["obs11_session"] = obs11_capture.capture(args.kubeconfig, captured, folder, pol.values["OBS-11"])
+                except (ValueError, RuntimeError, OSError) as exc:
+                    stock.save(folder, "obs11-preparation-error.json", {"error": str(exc)[:240], "frames": [
+                        {"file": Path(f.filename).name, "line": f.lineno, "function": f.name}
+                        for f in traceback.extract_tb(exc.__traceback__)]})
+                stock.verify_generation(args.kubeconfig, run, uid, metadata, probe["metadata"]["name"],
+                                        account_uid, captured, identities)
+                supply_configs, discovered = full_supply_inputs.inventory(args.supply_root)
+                stock.save(folder, "supply-file-inventory.json", discovered)
+            phase = ("product-full-records-" if args.full_record_checks else "product-all-63-") + side
             print(phase, flush=True)
-            summaries[side] = run_side(root, folder, side, captured, pack, pol)
+            summaries[side] = run_side(root, folder, side, captured, pack, pol,
+                                       full_records=args.full_record_checks, supply_configs=supply_configs)
             stock.verify_generation(args.kubeconfig, run, uid, metadata, probe["metadata"]["name"],
                                     account_uid, captured, identities)
             phases[side] = {"phase": phase, "report_published": True}
@@ -239,7 +265,8 @@ def execute(args):
                 stock.save(export, "cleanup-unverified.json", phases)
                 raise ValueError("SINGLE_GPU_RELEASE_BEFORE_NEXT_SIDE_UNVERIFIED")
             stock.save(export, side + "-phase.json", phases[side])
-    result = {"schema": "byul-single-gpu-63-result/1", "source_main": stock.SOURCE_TREE,
+    result = {"schema": ("byul-single-gpu-full-records/1" if args.full_record_checks else "byul-single-gpu-63-result/1"),
+              "source_main": stock.SOURCE_TREE,
               "requested_checks": selected, "excluded_tp2": sorted(EXCLUDED_TP2),
               "sequential_single_gpu": True, "reports_are_separate_audits": True,
               "phases": phases, "sides": summaries}
@@ -253,4 +280,8 @@ if __name__ == "__main__":
     parser.add_argument("--kubeconfig", required=True, type=Path)
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--model-root", required=True, type=Path)
+    parser.add_argument("--full-record-checks", action="store_true",
+                        help="Run OBS-11 and all twelve TP1 supply checks at their original scope")
+    parser.add_argument("--supply-root", action="append", type=Path, default=[],
+                        help="Owned directory containing existing guard TOML files and role manifests")
     raise SystemExit(0 if execute(parser.parse_args()) else 2)

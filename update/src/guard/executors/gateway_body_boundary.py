@@ -6,6 +6,7 @@ import http.client
 import os
 from pathlib import Path
 import re
+import socket
 import ssl
 import time
 from urllib.parse import urlsplit
@@ -26,14 +27,33 @@ _HEX = re.compile(r"[0-9a-f]{64}")
 _REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def _json_exchange(url, *, token, body=None, tls=None):
+class _LoopbackHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, authority_port, *, bridge_port, timeout, context):
+        super().__init__(host, authority_port, timeout=timeout, context=context)
+        self._bridge_port = bridge_port
+        self._tls_context = context
+
+    def connect(self):
+        raw = socket.create_connection(("127.0.0.1", self._bridge_port), self.timeout)
+        try:
+            self.sock = self._tls_context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
+
+
+def _json_exchange(url, *, token, body=None, tls=None, loopback_port=None):
     target = urlsplit(url)
     headers = {"Authorization": "Bearer " + token, "Accept": "application/json",
                "Accept-Encoding": "identity", "Connection": "close"}
     if body is not None:
         headers.update({"Content-Type": "application/json", "Content-Length": str(len(body))})
     if target.scheme == "https" and tls is not None:
-        connection = http.client.HTTPSConnection(target.hostname, target.port, timeout=4, context=tls)
+        if loopback_port is None:
+            connection = http.client.HTTPSConnection(target.hostname, target.port, timeout=4, context=tls)
+        else:
+            connection = _LoopbackHTTPSConnection(target.hostname, target.port, bridge_port=loopback_port,
+                                                   timeout=4, context=tls)
     elif target.scheme == "http" and tls is None and target.hostname == "127.0.0.1":
         connection = http.client.HTTPConnection(target.hostname, target.port, timeout=4)
     else:
@@ -107,7 +127,8 @@ class GatewayBodyBoundaryExecutor:
         required = {"inference_url", "operations_url", "ca_file", "inference_token_env", "viewer_token_env",
                     "bundle_id", "bundle_sha256", "policy_sha256", "target_id", "target_sha256",
                     "expected_engine_pod_uids"}
-        if not isinstance(cfg, dict) or set(cfg) != required:
+        optional = {"inference_loopback_port"}
+        if not isinstance(cfg, dict) or not required <= cfg.keys() <= required | optional:
             raise ValueError("GATEWAY_BODY_CONFIGURATION_INVALID")
         if any(not isinstance(cfg[name], str) or not _HEX.fullmatch(cfg[name])
                for name in ("bundle_sha256", "policy_sha256", "target_sha256")):
@@ -115,6 +136,10 @@ class GatewayBodyBoundaryExecutor:
         if any(not isinstance(cfg[name], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", cfg[name])
                for name in ("bundle_id", "target_id")):
             raise ValueError("GATEWAY_BODY_IDENTIFIER_INVALID")
+        if "inference_loopback_port" in cfg:
+            port = cfg["inference_loopback_port"]
+            if type(port) is not int or not 1 <= port <= 65_535:
+                raise ValueError("GATEWAY_BODY_BRIDGE_PORT_INVALID")
         ca = Path(cfg["ca_file"])
         if not ca.is_absolute() or not ca.is_file():
             raise ValueError("GATEWAY_BODY_CUSTOMER_CA_REQUIRED")
@@ -188,12 +213,16 @@ class GatewayBodyBoundaryExecutor:
         rows = []
         active_scope = False
         diagnostic = None
+        bridge = self.cfg.get("inference_loopback_port")
+        transport = {} if bridge is None else {"loopback_port": bridge}
         try:
             session = self._preflight(ops, viewer, env, engine_pods)
             for name, length in (("before", len(sample)), ("limit", limit), ("over", limit + 1),
                                  ("after", len(sample))):
                 payload = sample + b" " * (length - len(sample))
-                code, request_id, response = self._exchange(url + INFERENCE, token=inference, body=payload, tls=trust)
+                code, request_id, response = self._exchange(
+                    url + INFERENCE, token=inference, body=payload, tls=trust, **transport,
+                )
                 if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
                     raise ValueError("GATEWAY_BODY_REQUEST_ID_MISSING")
                 request_sha = sha256_hex(request_id.encode("ascii"))

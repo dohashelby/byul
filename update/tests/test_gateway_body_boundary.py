@@ -174,3 +174,21 @@ def test_stdlib_exchange_sends_exact_body_and_bounds_read_without_following_redi
     assert connection.request.call_args.kwargs["headers"]["Content-Length"] == str(len(payload))
     response.read.assert_called_once_with(gateway_body_boundary.MAX_REPLY + 1)
     connection.close.assert_called_once()
+
+
+def test_tls_bridge_dials_only_loopback_and_keeps_the_customer_sni(monkeypatch):
+    context = gateway_body_boundary.ssl.create_default_context()
+    raw = Mock()
+    wrapped = Mock()
+    dial = Mock(return_value=raw)
+    handshake = Mock(return_value=wrapped)
+    monkeypatch.setattr(gateway_body_boundary.socket, "create_connection", dial)
+    monkeypatch.setattr(context, "wrap_socket", handshake)
+    connection = gateway_body_boundary._LoopbackHTTPSConnection(
+        "gateway.example.invalid", 443, bridge_port=18443, timeout=4, context=context,
+    )
+    connection.connect()
+    dial.assert_called_once_with(("127.0.0.1", 18443), 4)
+    handshake.assert_called_once_with(raw, server_hostname="gateway.example.invalid")
+    assert connection.sock is wrapped and connection.host == "gateway.example.invalid"
+    assert context.check_hostname

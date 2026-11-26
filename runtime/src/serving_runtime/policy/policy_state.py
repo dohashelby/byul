@@ -60,6 +60,12 @@ def load_revocations(path: str | Path | None) -> RevocationState:
             f"could not read revocations: {error}",
         )
 
+    return parse_revocations(raw, path_text, loaded_at=loaded_at)
+
+
+def parse_revocations(raw: bytes, path_text: str, *, loaded_at: str | None = None) -> RevocationState:
+    """Validate bytes from a revocation snapshot using the Gateway schema."""
+    loaded_at = loaded_at if loaded_at is not None else _utc_now()
     digest = hashlib.sha256(raw).hexdigest()
     try:
         document = json.loads(

@@ -35,6 +35,9 @@ def _native_case(work, case, *, hits=None):
         + (f"{prefix}(LLM pid=123) DEBUG 11-26 00:00:00 [compilation/backends.py:252] "
            f"Directly load the 0-th graph for compile range (1, 1024)from inductor_standalone "
            f"via handle ('{artifact.name}', '{artifact}')\n" if hits else "")
+        + (f"(LLM pid=123) DEBUG 11-26 00:00:00 [compilation/backends.py:382] "
+           f"Store the 0-th graph for compile range(1, 1024) from inductor_standalone "
+           f"via handle ('{artifact.name}', '{artifact}')\n" if hits is None else "")
         + ("(LLM pid=123) INFO 11-26 00:00:00 [compilation/backends.py:391] "
            "Compiling a graph for compile range (1, 1024) takes 1.00 s\n" if hits is None else "")
     )
@@ -45,7 +48,8 @@ def _native_case(work, case, *, hits=None):
         "selected_cache_directory": str(directory),
         "counters": {"num_models_seen": 1, "num_graphs_seen": 1, "num_backend_compilations": 1,
                      "num_inductor_compiles": int(hits is None), "num_compiled_artifacts_loaded": int(hits is not None),
-                     "num_compiled_artifacts_saved": int(hits is None), "num_aot_artifacts_loaded": 0},
+                     "num_compiled_artifacts_saved": int(hits is None), "num_cache_entries_updated": int(hits is None),
+                     "num_aot_artifacts_loaded": 0},
     }
     return native, log, cache, before, probe._inventory(cache)
 
@@ -84,6 +88,17 @@ def test_existing_filename_without_native_load_is_not_reuse(tmp_path):
     probe._case_facts(*_native_case(tmp_path, "cold"))
     with pytest.raises(ValueError, match="SUP15_NATIVE_CACHE_OUTCOME_UNVERIFIED"):
         probe._case_facts(*_native_case(tmp_path, "warm", hits=False))
+
+
+def test_repeated_subgraphs_still_require_the_exact_disk_handle_events(tmp_path):
+    for case, hits, expected in (("cold", None, "fresh_artifacts_compiled"), ("warm", True, "prior_artifacts_loaded")):
+        native, log, cache, before, after = _native_case(tmp_path, case, hits=hits)
+        native["counters"]["num_backend_compilations"] += 26
+        native["counters"]["num_inductor_compiles"] += 26
+        assert probe._case_facts(native, log, cache, before, after)["outcome"] == expected
+        log.write_text("\n".join(line for line in log.read_text().splitlines() if "via handle" not in line))
+        with pytest.raises(ValueError, match="SUP15_NATIVE_CACHE_OUTCOME_UNVERIFIED"):
+            probe._case_facts(native, log, cache, before, after)
 
 
 def test_native_load_with_replaced_file_is_not_a_proven_warm_hit(tmp_path):

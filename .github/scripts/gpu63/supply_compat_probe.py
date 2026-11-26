@@ -52,14 +52,15 @@ ENGINE_SETTINGS = {
     "disable_log_stats": True,
 }
 COUNTERS = ("num_models_seen", "num_graphs_seen", "num_backend_compilations", "num_inductor_compiles",
-            "num_compiled_artifacts_saved", "num_compiled_artifacts_loaded", "num_aot_artifacts_loaded")
+            "num_compiled_artifacts_saved", "num_compiled_artifacts_loaded", "num_cache_entries_updated",
+            "num_aot_artifacts_loaded")
 BACKEND_LINE = re.compile(r"\[(?:compilation/)?backends\.py:\d+\]\s+(.*)")
 CACHE_DIR_LOG = re.compile(r"Using cache directory: (.+) for vLLM's torch\.compile")
 CACHE_FACTORS_LOG = re.compile(r"torch\.compile cache factors: env=([0-9a-f]+) cfg=([0-9a-f]+) "
                                r"comp=([0-9a-f]+) code=([0-9a-f]+) dir=(.+)")
 CACHE_KEY = re.compile(r"torch_compile_cache/([0-9a-f]{10})/rank_0_0/[A-Za-z0-9_.-]+")
 ARTIFACT_NAME = re.compile(r"artifact_compile_range_\d+_\d+_subgraph_\d+")
-HIT_ARTIFACT = re.compile(r"Directly load the .* via handle \('([^']+)', '([^']+)'\)")
+ARTIFACT_EVENT = re.compile(r"(Directly load|Store) the .* via handle \('([^']+)', '([^']+)'\)")
 
 
 def _file_sha(path):
@@ -179,7 +180,7 @@ def _compiler_logs(log, prefix):
         compiler_lines = [(line, match[1].strip()) for line in stream if (match := BACKEND_LINE.search(line))]
     directories = set()
     factor_logs = set()
-    hits = set()
+    events = {"Directly load": set(), "Store": set()}
     compile_observed = False
     for line, message in compiler_lines:
         directory = CACHE_DIR_LOG.fullmatch(message)
@@ -190,15 +191,15 @@ def _compiler_logs(log, prefix):
         factors = CACHE_FACTORS_LOG.fullmatch(message)
         if factors:
             factor_logs.add(factors.groups())
-        hit = HIT_ARTIFACT.fullmatch(message)
-        if hit and ARTIFACT_NAME.fullmatch(hit[1]) and Path(hit[2]).name == hit[1]:
-            hits.add(hit[2])
+        event = ARTIFACT_EVENT.fullmatch(message)
+        if event and ARTIFACT_NAME.fullmatch(event[2]) and Path(event[3]).name == event[2]:
+            events[event[1]].add(event[3])
         compile_observed |= message.startswith("Compiling a graph for compile range ")
-    return directories, factor_logs, hits, compile_observed
+    return directories, factor_logs, events, compile_observed
 
 
 def _case_facts(native, log, cache, before, after):
-    directories, factor_logs, native_hits, compiled = _compiler_logs(log, native["log_prefix"])
+    directories, factor_logs, events, compiled = _compiler_logs(log, native["log_prefix"])
     directory = Path(native["selected_cache_directory"])
     relative = directory.relative_to(cache).as_posix()
     cache_key = CACHE_KEY.fullmatch(relative)
@@ -214,7 +215,7 @@ def _case_facts(native, log, cache, before, after):
                              and ARTIFACT_NAME.fullmatch(Path(path).name)))
     if not artifacts or any(not after[path]["bytes"] for path in artifacts):
         raise ValueError("SUP15_NATIVE_ARTIFACTS_MISSING")
-    hit_paths = {Path(path).relative_to(cache).as_posix() for path in native_hits}
+    expected_paths = {str(cache / path) for path in artifacts}
     registry, factors_path = relative + "/vllm_compile_cache.py", relative + "/cache_key_factors.json"
     if any(path not in after or not after[path]["bytes"] for path in (registry, factors_path)):
         raise ValueError("SUP15_NATIVE_CACHE_METADATA_MISSING")
@@ -228,14 +229,20 @@ def _case_facts(native, log, cache, before, after):
         raise ValueError("SUP15_NATIVE_COMPILER_SCOPE_UNVERIFIED")
     own_files = (*artifacts, registry, factors_path)
     count = len(artifacts)
-    if (counts["num_compiled_artifacts_loaded"] == counts["num_backend_compilations"] == count
-            and counts["num_compiled_artifacts_saved"] == counts["num_inductor_compiles"] == 0
-            and hit_paths == set(artifacts) and not compiled
+    # Isometric subgraphs can enter Inductor and resolve to a graph already
+    # held by this process. File handles, counters and hashes witness disk I/O.
+    loads = counts["num_compiled_artifacts_loaded"]
+    if counts["num_backend_compilations"] != loads + counts["num_inductor_compiles"]:
+        raise ValueError("SUP15_NATIVE_CACHE_OUTCOME_UNVERIFIED")
+    if (loads == count and counts["num_compiled_artifacts_saved"] == counts["num_cache_entries_updated"] == 0
+            and events["Directly load"] == expected_paths and not events["Store"]
+            and (not compiled or counts["num_inductor_compiles"] > 0)
             and all(before.get(path) == after[path] for path in own_files)):
         outcome = "prior_artifacts_loaded"
-    elif (counts["num_compiled_artifacts_saved"] == counts["num_inductor_compiles"]
-          == counts["num_backend_compilations"] == count and counts["num_compiled_artifacts_loaded"] == 0
-          and not hit_paths and compiled and all(path not in before for path in own_files)
+    elif (counts["num_compiled_artifacts_saved"] == counts["num_cache_entries_updated"] == count
+          and counts["num_inductor_compiles"] >= count and loads == 0
+          and events["Store"] == expected_paths and not events["Directly load"]
+          and compiled and all(path not in before for path in own_files)
           and cache_key[1] == computed_key
           and all(factors[key] == runtime_factors[key] for key in ("config_hash", "compiler_hash", "code_hash"))):
         outcome = "fresh_artifacts_compiled"
@@ -361,7 +368,8 @@ def _run(role, work, model):
                 completed[case] = _run_case(case, work, model, evidence)
             except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
                 evidence["gaps"].append(f"{case}: {type(exc).__name__}: {exc}")
-                if case == "cold" or evidence["cases"].get(case, {}).get("returncode") != 0:
+                observed = evidence["cases"].get(case, {})
+                if observed.get("returncode") != 0 or not observed.get("native", {}).get("generation"):
                     break
     rows, change = _project(role, completed, source_sha)
     if len(rows) != len(ROLE_CASES[role]) - 1:

@@ -302,10 +302,13 @@ def run(args):
     run_id = root.name + "-" + args.side
     namespaces, progress = {}, {"side": args.side, "roles": {}}
     phase = "verify-owned-resources"
-    producer_deadline = time.monotonic() + 29 * 60 + 30
     probing_expired = False
     try:
         deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
+        # Preserve the product read, export and shutdown window inside the
+        # guarded provider deadline, even when the approved boot takes longer.
+        producer_seconds = min(35 * 60, deadline.timestamp() - time.time() - 6 * 60)
+        producer_deadline = time.monotonic() + producer_seconds
         pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
         pol = sequential63.policy(pack, deadline, requested=list(full_supply_inputs.CHECKS))
         approved, releases = stock.preflight(args.reference)

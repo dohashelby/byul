@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import time
 import traceback
 import zipfile
 
 from guard.collectors.lifecycle import prepare_assets
+from guard.executors.kubernetes_supply_boot import SupplyBootReader, record_path
 from guard.executors.supply_boot_contract import validate_record
 from guard.models import DataOrigin, Environment, canonical_json, load_pack, new_id
 from guard.runtime.kubernetes_binding import validate_capture_target, verify_owned_pod
@@ -40,6 +42,7 @@ def bundle(directory, reference):
 
 def engine_pod(run, image, model_root, scratch, assets, lifecycle_data):
     paths = [("model", "/models", model_root, True), ("work", "/case-work", scratch, False),
+             ("control", "/case-control", scratch.parent / "case-control", True),
              ("assets", "/guard-lifecycle", assets, True), ("journals", "/guard-lifecycle/data", lifecycle_data, False)]
     volumes = [{"name": name, "hostPath": {"path": str(path), "type": "Directory"}} for name, _, path, _ in paths]
     mounts = [{"name": name, "mountPath": dest, "readOnly": ro} for name, dest, _, ro in paths]
@@ -50,9 +53,12 @@ def engine_pod(run, image, model_root, scratch, assets, lifecycle_data):
     env = {**stock.OFFLINE_ENV, "VLLM_USE_V2_MODEL_RUNNER": "0", "VLLM_NO_USAGE_STATS": "1",
            "DO_NOT_TRACK": "1", "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
            "HF_XET_HIGH_PERFORMANCE": "0", "HOME": "/case-work/home", "VLLM_WORKER_MULTIPROC_METHOD": "spawn"}
-    designation = {"name": "engine", "image": image, "imagePullPolicy": "Never", "command": ["/bin/sleep", "infinity"],
-                   "workingDir": "/case-work", "resources": {"requests": {"nvidia.com/gpu": "1"},
-                       "limits": {"nvidia.com/gpu": "1"}}, "volumeMounts": mounts,
+    cpu_request, cpu_limit, memory_request, memory_limit = stock.lab.PROFILES["reference"]
+    designation = {"name": "engine", "image": image, "imagePullPolicy": "Never",
+                   "command": ["python3", "-I", "-B", "/guard-tools/producer.pyz", "--serve"],
+                   "workingDir": "/case-work", "resources": {
+                       "requests": {"nvidia.com/gpu": "1", "cpu": cpu_request, "memory": memory_request},
+                       "limits": {"nvidia.com/gpu": "1", "cpu": cpu_limit, "memory": memory_limit}}, "volumeMounts": mounts,
                    "env": [{"name": k, "value": v} for k, v in env.items()] + [
                        {"name": "BYUL_POD_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}}],
                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
@@ -66,8 +72,16 @@ def engine_pod(run, image, model_root, scratch, assets, lifecycle_data):
 
 
 def snapshot(kube, run, uid):
-    ns = stock.owned_namespace(kube, run, uid)
-    pod = stock.read(kube, "-n", run, "get", "pod", "engine")
+    deadline = time.monotonic() + 65
+    while True:
+        try:
+            ns = stock.owned_namespace(kube, run, uid)
+            pod = stock.read(kube, "-n", run, "get", "pod", "engine")
+            break
+        except ValueError as error:
+            if str(error) != "MAIN_OWNED_PROCESS_UNAVAILABLE" or time.monotonic() >= deadline:
+                raise
+            time.sleep(3)
     binding = stock.inputs._binding(pod, ns, "engine", "serving-engine")
     return binding, verify_owned_pod(pod, ns["metadata"], binding, run)
 
@@ -88,9 +102,74 @@ def invoke(kube, run, command, *, stdin=None, timeout=1200):
     return json.loads(result.stdout.decode().splitlines()[-1])
 
 
+def read_receipt(scratch, session, name):
+    opened = []
+    try:
+        parent = os.open(scratch, os.O_DIRECTORY | os.O_NOFOLLOW)
+        opened.append(parent)
+        for leaf in ("receipts", session):
+            parent = os.open(leaf, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            opened.append(parent)
+        file = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+        with os.fdopen(file, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 2000 or info.st_size > 4 * 1024 * 1024:
+                raise ValueError("INVALID_POD_RECEIPT")
+            raw = stream.read(info.st_size + 1)
+        if len(raw) != info.st_size:
+            raise ValueError("POD_RECEIPT_CHANGED")
+        return json.loads(raw)
+    except FileNotFoundError:
+        return None
+    finally:
+        for descriptor in reversed(opened):
+            os.close(descriptor)
+
+
+def wait_receipt(control, scratch, request, timeout):
+    name = request["session"]
+    temp = control / (name + ".staged")
+    with temp.open("xb") as stream:
+        stream.write(canonical_json(request))
+    temp.chmod(0o444)
+    os.link(temp, control / (name + ".json"))
+    temp.unlink()
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        result = read_receipt(scratch, name, "producer-receipt.json")
+        if result is not None:
+            return {key:value for key,value in result.items() if key != "raw_result"}
+        failure = read_receipt(scratch, name, "producer-error.json")
+        if failure is not None:
+            raise ValueError("POD_PRODUCER_ERROR " + json.dumps(failure)[:700])
+        time.sleep(0.8)
+    raise TimeoutError("POD_ROLE_TIME_BUDGET")
+
+
+def verified_read(target, env, prepared_file, receipt, *, timeout=100):
+    manifest = json.loads(prepared_file.read_bytes())
+    engine = target["kubernetes"]["engine"]
+    deadline = time.monotonic() + timeout
+    while True:
+        reader = SupplyBootReader(target, env, manifest, duration=45)
+        try:
+            reader.snapshot()
+            raw, provenance = reader.read_file(reader, target, container=engine["container"], image=engine["image"],
+                                              path=record_path(manifest["session"]))
+            if provenance["owner_binding_verified"] is not True or sha256(raw).hexdigest() != receipt["record_sha256"]:
+                raise ValueError("ORIGINAL_LIVE_FILE_BYTES_CHANGED")
+            return True
+        except Exception as error:
+            if time.monotonic() >= deadline:
+                detail = {**error_details(error), "transport":reader.report()}
+                raise RuntimeError("ORIGINAL_FILE_READ_RETRY_EXHAUSTED " + json.dumps(detail, default=str)[:1800]) from error
+            time.sleep(3)
+
+
 def retain_case_files(receipt, case, destination):
     destination.mkdir(mode=0o700)
-    paths = [(receipt / name, name) for name in ("boot-record.json", "producer-receipt.json", "stdout.log", "stderr.log")]
+    paths = [(receipt / name, name) for name in ("boot-record.json", "producer-receipt.json", "producer-error.json",
+                                                  "stdout.log", "stderr.log")]
     if case.is_dir():
         paths += [(p, "case/" + str(p.relative_to(case))) for p in case.glob("*")
                   if p.suffix in (".json", ".log") and p.is_file()]
@@ -154,7 +233,7 @@ def run(args):
     run_id = root.name + "-" + args.side
     namespaces, progress = {}, {"side": args.side, "roles": {}}
     phase = "verify-owned-resources"
-    producer_deadline = time.monotonic() + 28 * 60
+    producer_deadline = time.monotonic() + 29 * 60 + 30
     probing_expired = False
     try:
         deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
@@ -173,9 +252,11 @@ def run(args):
         stock.save(folder, "network-isolation.json", stock.verify_network(kube, run_id, serving=False))
         phase = "start-release"
         scratch, assets, journals = [root / name for name in ("case-work", "native-assets", "native-journals")]
-        for path in (scratch, assets, journals):
+        control = root / "case-control"
+        for path in (scratch, assets, journals, control):
             path.mkdir(mode=0o755)
         assets.chmod(0o755)
+        control.chmod(0o755)
         (assets / "data").mkdir()
         (scratch / "home").mkdir(mode=0o700)
         for path in (scratch, scratch / "home", journals):
@@ -230,8 +311,7 @@ def run(args):
                                "target_sha256": sha256(target_path.read_bytes()).hexdigest(), "producer_sha256": digest,
                                "policy": pol.values.get(cid, {}), **native}
                     try:
-                        receipt = invoke(kube, run_id, ["python3", "-I", "-B", "/guard-tools/producer.pyz"],
-                                         stdin=canonical_json(request), timeout=min(1200, allowance))
+                        receipt = wait_receipt(control, scratch, request, timeout=min(1200, allowance))
                         progress["roles"][phase] = receipt
                     finally:
                         role_out = folder / "roles" / phase
@@ -246,10 +326,12 @@ def run(args):
                     if (receipt["pod_uid"] != binding["pod_uid"] or receipt["session"] != session
                             or receipt["producer_sha256"] != digest or receipt["role"] != role or receipt["check_id"] != cid):
                         raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
+                    if receipt.get("published") and (cid == "LIF-02" and role == "normal" or cid == "SUP-15" and role == "challenge"):
+                        progress["roles"][phase]["original_reader_checked"] = verified_read(target, env, prepared, receipt)
                     roles[role] = {"target": str(target_path), "prepared": str(prepared)}
                 except Exception as error:
                     progress["roles"].setdefault(phase, {}).update(error_details(error))
-                    if isinstance(error, subprocess.TimeoutExpired) or time.monotonic() >= producer_deadline:
+                    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) or time.monotonic() >= producer_deadline:
                         probing_expired = True
                 if snapshot(kube, run_id, uid) != (binding, owner):
                     raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
@@ -257,6 +339,18 @@ def run(args):
             if len(roles) == 2:
                 configs["check_config"][cid] = roles
                 configs["run_binding"][cid] = {"record_producer": str(archive)}
+            if cid == "SUP-12" and len(configs["check_config"]) >= 3:
+                # Keep an original EVD/RPT for the already closed records even if the node later restarts.
+                checkpoint = export / "before-model-boots"
+                checkpoint.mkdir()
+                partial_cfg = stock.save(checkpoint, "role-inputs.toml", dumps_toml(configs).encode())
+                checkpoint_root = root / "before-model-boots"
+                checkpoint_root.mkdir()
+                try:
+                    progress["before_model_boots"] = sequential63.run_side(checkpoint_root, checkpoint, args.side,
+                                                captured, pack, pol, supply_configs=[partial_cfg])
+                except Exception as error:
+                    progress["before_model_boots_error"] = error_details(error)
         phase = "original-product"
         print(phase, flush=True)
         config = stock.save(folder, "role-inputs.toml", dumps_toml(configs).encode())

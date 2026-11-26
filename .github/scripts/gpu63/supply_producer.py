@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 
@@ -129,5 +130,32 @@ def run(request):
     return {k: v for k, v in receipt.items() if k != "raw_result"}
 
 
+def serve(control):
+    """A kubelet exec reconnect cannot interrupt a role spawned by the Pod's main process."""
+    if os.getuid() == 0:
+        raise ValueError("UNPRIVILEGED_PRODUCER_REQUIRED")
+    seen = set()
+    while True:
+        for path in sorted(control.glob("*.json")):
+            if path.name in seen:
+                continue
+            if not re.fullmatch("[0-9a-f]{32}\\.json", path.name) or path.is_symlink() or path.stat().st_uid != 0:
+                raise ValueError("INVALID_HOST_CONTROL_FILE")
+            seen.add(path.name)
+            try:
+                request = json.loads(path.read_bytes())
+                if path.stem != request["session"]:
+                    raise ValueError("REQUEST_SESSION_CHANGED")
+                run(request)
+            except Exception as exc:
+                failed = WORK / "receipts" / path.stem
+                failed.mkdir(parents=True, exist_ok=True)
+                write_once(failed / "producer-error.json", encoded({"error":type(exc).__name__, "message":str(exc)[:500]}))
+        time.sleep(0.3)
+
+
 if __name__ == "__main__":
-    print(json.dumps(run(json.load(sys.stdin)), sort_keys=True), flush=True)
+    if sys.argv[1:] == ["--serve"]:
+        serve(Path("/case-control"))
+    else:
+        print(json.dumps(run(json.load(sys.stdin)), sort_keys=True), flush=True)

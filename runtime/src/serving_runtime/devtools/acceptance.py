@@ -539,6 +539,7 @@ def _run_11(runner: _Runner) -> AcceptanceResult:
     runner.start()
     prompt = '<script>alert("mvp")</script>'
     post_status, request_id, _ = runner.post_chat(prompt=prompt)
+    final_record = _wait_for(lambda: _final_record(runner, request_id)) if request_id else None
     list_status, listed = runner.get_json("/api/requests?result=ALLOWED")
     detail_status, detail = runner.get_json(f"/api/requests/{request_id}")
     evidence_status, _, evidence_body = runner.request("GET", f"/api/requests/{request_id}/evidence")
@@ -550,16 +551,12 @@ def _run_11(runner: _Runner) -> AcceptanceResult:
         (entry for entry in listed.get("requests", []) if entry.get("request_id") == request_id),
         {},
     )
-    final_record = next(
-        (record for record in reversed(detail.get("gateway_records", [])) if record.get("phase") == "final"),
-        {},
-    )
     raw_records = b""
     for name in ("gateway_records.jsonl", "engine_receipts.jsonl"):
         path = runner.data_dir / name
         if path.exists():
             raw_records += path.read_bytes()
-    policy_id = final_record.get("policy", {}).get("policy_id")
+    policy_id = (final_record or {}).get("policy", {}).get("policy_id")
     evidence_records = evidence.get("gateway_records", [])
     evidence_policy_id = (
         evidence_records[-1].get("policy", {}).get("policy_id")
@@ -575,6 +572,7 @@ def _run_11(runner: _Runner) -> AcceptanceResult:
         and item.get("result") == "ALLOWED"
         and detail.get("request_id") == request_id
         and detail.get("final_state", {}).get("result") == "ALLOWED"
+        and policy_id is not None
         and evidence.get("request_id") == request_id
         and evidence.get("final_state", {}).get("result") == "ALLOWED"
         and evidence_policy_id == policy_id
@@ -1001,11 +999,11 @@ def _run_s2_01(runner: _Runner) -> AcceptanceResult:
     _write_s2_policy(policy_b, "policy-b", "2")
     runner.start(policy_path=policy_a)
     a_status, a_id, _ = runner.post_chat()
+    a_record = _wait_for(lambda: _final_record(runner, a_id)) if a_id else None
     _, a_detail = runner.get_json(f"/api/requests/{a_id}")
-    a_record = _final_record(runner, a_id) if a_id else None
     runner.start_gateway(policy_b)
     b_status, b_id, _ = runner.post_chat()
-    b_record = _final_record(runner, b_id) if b_id else None
+    b_record = _wait_for(lambda: _final_record(runner, b_id)) if b_id else None
     _, policy = runner.get_json("/api/policy")
     history = policy.get("history", [])
     newest = history[0] if history else {}

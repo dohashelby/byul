@@ -30,7 +30,11 @@ class CliSurfaceContractTests(unittest.TestCase):
                 actual = surface.dump(ROOT / "src")
                 dump_parser = surface._dump_parser
 
-                additions = {"": {"install-preflight", "serve"}, "bundle": {"deploy", "prepare-targets"}}
+                additions = {
+                    "": {"install-preflight", "serve"},
+                    "bundle": {"deploy", "prepare-targets"},
+                    "assets": {"verify"},
+                }
 
                 def dump_without_additions(parser, path, out):
                     if path in additions:
@@ -46,7 +50,15 @@ class CliSurfaceContractTests(unittest.TestCase):
                     legacy = surface.dump(ROOT / "src")
         finally:
             sys.path[:] = original_path
-        self.assertEqual(set(actual["parsers"]) - set(legacy["parsers"]), {"install-preflight", "serve", "bundle deploy", "bundle prepare-targets"})
+        self.assertEqual(
+            set(actual["parsers"]) - set(legacy["parsers"]),
+            {"install-preflight", "serve", "bundle deploy", "bundle prepare-targets", "assets verify"},
+        )
+        asset_flags = {
+            flag: row for row in actual["parsers"]["assets verify"]["actions"] for flag in row["options"]
+        }
+        for flag in ("--manifest", "--manifest-sha256", "--root"):
+            self.assertTrue(asset_flags[flag]["required"])
         prepare_flags = {
             flag: row for row in actual["parsers"]["bundle prepare-targets"]["actions"] for flag in row["options"]
         }

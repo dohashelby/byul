@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.fake_backend import FakeBackend
 from serving_runtime.gateway.app import GatewayApp
-from serving_runtime.gateway.auth import CHAT_ROUTE, READ_API_ROUTE
+from serving_runtime.gateway.auth import CHAT_ROUTE, EVIDENCE_EXPORT_ROUTE, READ_API_ROUTE, token_digest
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.policy.policy import load_policy
 
@@ -99,6 +99,125 @@ class CustomerInferenceListenerTests(TempFiles, unittest.TestCase):
                         "data": [{"id": "test-model", "object": "model", "created": 0, "owned_by": "byul"}],
                     })
             self.assertEqual(self.fake.request_count, 0)
+
+    def test_customer_https_roles_routes_and_grants_connect_to_exact_records(self):
+        for kind in ("vllm", "sglang"):
+            with self.subTest(engine=kind):
+                self.check_customer_https_roles_routes_and_grants(kind)
+
+    def check_customer_https_roles_routes_and_grants(self, kind):
+        other_token = "lab-test-customer-second-model-token"
+        exporter = "lab-test-customer-exporter-key"
+        document = auth_document(route_roles={
+            CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"], EVIDENCE_EXPORT_ROUTE: ["evidence_exporter"],
+        })
+        document["principals"].extend((
+            {"principal_id": "client-b", "roles": ["inference"], "allowed_models": ["other-model"],
+             "token_sha256": token_digest(other_token)},
+            {"principal_id": "exporter", "roles": ["evidence_exporter"], "token_sha256": token_digest(exporter)},
+        ))
+        auth_path = self.write_json("role-boundary-auth.json", document)
+        backend = json.loads(Path(self.options["backend_config_path"]).read_text())
+        backend["kind"] = self.fake.flavor = kind
+        backend["version_path"] = "/version" if kind == "vllm" else "/server_info"
+        backend["model_map"]["other-model"] = backend["model_map"]["test-model"]
+        backend_path = self.write_json("role-boundary-backend.json", backend)
+        chat_path = "/v1/chat/completions"
+        completion_path = "/v1/completions"
+        initial_requests = self.fake.request_count
+        journal = Path(self.temporary.name) / f"role-boundaries-{kind}"
+
+        with self.app(
+            backend=kind, auth_config_path=str(auth_path), backend_config_path=str(backend_path), data_dir=str(journal),
+        ) as gateway:
+            def send(path, token, *, tls=True, body=None, method="GET"):
+                headers = {"Authorization": f"Bearer {token}"} if token else {}
+                if body is not None:
+                    headers.update({
+                        "Content-Type": "application/json", "X-Forwarded-For": "192.0.2.10",
+                        "X-Forwarded-Host": "example.invalid", "X-Forwarded-Proto": "https",
+                    })
+                if tls:
+                    conn = http.client.HTTPSConnection("localhost", gateway.inference_address[1], context=self.context, timeout=3)
+                else:
+                    conn = http.client.HTTPConnection(*gateway.address, timeout=3)
+                with closing(conn):
+                    conn.request(method, path, body=body, headers=headers)
+                    with conn.getresponse() as response:
+                        return response.status, response.getheader("X-Request-ID"), json.load(response)
+
+            wire_rejection_ids = set()
+            for path, method in (("/v1/responses", "POST"), ("/tokenize", "POST"), ("/api/status", "GET")):
+                code, request_id, reply = send(
+                    path, INFERENCE_TOKEN, method=method, body=chat() if method == "POST" else None,
+                )
+                self.assertEqual((code, reply["error"]["code"]), (404, "INFERENCE_ROUTE_NOT_FOUND"))
+                self.assertIsNotNone(request_id)
+                wire_rejection_ids.add(request_id)
+            code, _, audit = send("/api/route-rejections", VIEWER_TOKEN, tls=False)
+            self.assertEqual(code, 200)
+            audited = {row["request_id"] for row in audit["items"] if not row["forwarded_to_engine"]}
+            self.assertEqual(len(wire_rejection_ids), 3)
+            self.assertTrue(wire_rejection_ids <= audited)
+            self.assertEqual(self.fake.request_count, initial_requests)
+
+            for token, model in ((INFERENCE_TOKEN, "test-model"), (other_token, "other-model")):
+                code, _, models = send("/v1/models", token)
+                self.assertEqual(code, 200)
+                self.assertEqual([row["id"] for row in models["data"]], [model])
+            for token in (INFERENCE_TOKEN, exporter):
+                self.assertEqual(send("/api/status", token, tls=False)[0], 403)
+            self.assertEqual(send("/api/status", VIEWER_TOKEN, tls=False)[0], 200)
+
+            joined = []
+            for path, token, body, status, principal, reason in (
+                (chat_path, INFERENCE_TOKEN, chat(), 200, "client-a", "REQUEST_ALLOWED"),
+                (completion_path, other_token, json.dumps({"model": "other-model", "prompt": "hello"}).encode(),
+                 200, "client-b", "REQUEST_ALLOWED"),
+                (chat_path, VIEWER_TOKEN, chat(), 403, "viewer-a", "ROLE_NOT_ALLOWED"),
+                (chat_path, DISABLED_TOKEN, chat(), 401, None, "AUTH_INVALID"),
+                (chat_path, INFERENCE_TOKEN, chat("other-model"), 403, "client-a", "PRINCIPAL_MODEL_NOT_ALLOWED"),
+            ):
+                code, request_id, reply = send(path, token, body=body, method="POST")
+                self.assertEqual(code, status)
+                if code != 200:
+                    self.assertEqual(reply["error"]["code"], reason)
+                joined.append((request_id, status, principal, reason))
+
+            document["principals"][0]["allowed_models"] = ["other-model"]
+            self.write_json("role-boundary-auth-next.json", document).replace(auth_path)
+            self.assertEqual([row["id"] for row in send("/v1/models", INFERENCE_TOKEN)[2]["data"]], ["other-model"])
+            code, old, _ = send(chat_path, INFERENCE_TOKEN, method="POST", body=chat())
+            self.assertEqual(code, 403)
+            joined.append((old, 403, "client-a", "PRINCIPAL_MODEL_NOT_ALLOWED"))
+            code, current, _ = send(chat_path, INFERENCE_TOKEN, method="POST", body=chat("other-model"))
+            self.assertEqual(code, 200)
+            joined.append((current, 200, "client-a", "REQUEST_ALLOWED"))
+
+            actual = {entry["request_id"]: entry for entry in self.fake.requests[initial_requests:]}
+            expected_ids = {rid: ("byul-cb-" + rid if kind == "vllm" else rid) for rid, _, _, _ in joined}
+            self.assertEqual(set(actual), {expected_ids[rid] for rid, code, _, _ in joined if code == 200})
+            self.assertTrue(all(not entry["authorization_present"] and entry["x_forwarded_host"] is None
+                                for entry in actual.values()))
+            for rid, status, principal, reason in joined:
+                deadline = time.monotonic() + 2
+                while True:
+                    code, _, detail = send("/api/requests/" + rid, VIEWER_TOKEN, tls=False)
+                    if code == 200 and any(row["phase"] == "final" for row in detail["gateway_records"]):
+                        break
+                    self.assertLess(time.monotonic(), deadline, "expected a final record for the exact customer request")
+                    time.sleep(0.01)
+                final, = (row for row in detail["gateway_records"] if row["phase"] == "final")
+                self.assertEqual(
+                    (final["request_id"], final["decision"]["reason_code"], final["auth"]["principal_id"],
+                     final["delivery"]["attempted"]),
+                    (rid, reason, principal, status == 200),
+                )
+                self.assertEqual(final["upstream_request_id"], expected_ids[rid])
+            evidence = f"/api/requests/{current}/evidence"
+            self.assertEqual(send(evidence, exporter)[0], 404)
+            self.assertEqual(send(evidence, VIEWER_TOKEN, tls=False)[0], 403)
+            self.assertEqual(send(evidence, exporter, tls=False)[0], 200)
 
     def test_https_accepts_only_authenticated_inference_and_shares_rate_limits(self):
         with self.app() as gateway:

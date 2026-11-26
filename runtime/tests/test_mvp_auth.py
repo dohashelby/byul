@@ -552,6 +552,15 @@ class AuthGatewayHttpTests(AuthHttpBase):
         limiter = PrincipalRateLimiter(lambda: now_ns)
         with patch("serving_runtime.gateway.request_flow.PrincipalRateLimiter", return_value=limiter):
             self.start(self.write_json("auth.json", document), max_concurrent_requests=1)
+
+        def wait_for_slot_release() -> None:
+            # Reading the last HTTP bytes or the final record can precede the
+            # request thread's release of the single concurrency slot.
+            deadline = time.monotonic() + 2
+            while self.gateway._concurrency.status()["in_flight"]:
+                self.assertLess(time.monotonic(), deadline, "the previous request kept its concurrency slot")
+                time.sleep(0.01)
+
         for token, model, code in (
             (None, "test-model", 401),
             (VIEWER_TOKEN, "test-model", 403),
@@ -562,6 +571,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
         status, headers, _ = self.post(chat(), INFERENCE_TOKEN)
         self.assertEqual(status, 200)
         self.final_record(headers["X-Request-ID"])
+        wait_for_slot_release()
         before = self.receipts()
 
         completion = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
@@ -576,6 +586,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
         self.assertEqual(record["decision"]["rule_id"], "principal_rate_limit")
         self.assertEqual(record["auth"]["principal_id"], "client-a")
         self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
+        wait_for_slot_release()
 
         now_ns = 60 * 1_000_000_000
         self.engine.stall_after_events = 1
@@ -599,6 +610,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.engine.release_stalled_streams()
             self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
             self.assertEqual(self.final_record(response.headers["X-Request-ID"])["final_outcome"], "completed")
+        wait_for_slot_release()
         self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 0)
         self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
 

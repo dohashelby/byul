@@ -279,6 +279,45 @@ class StreamingHttpTests(unittest.TestCase):
                     self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
                 self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
 
+    def test_httpx_pool_has_no_mixed_response_after_pending_or_idle_timeout(self) -> None:
+        import httpx
+
+        for state in ("waiting_for_headers", "waiting_for_next_event"):
+            with self.subTest(state=state):
+                pending = state == "waiting_for_headers"
+                fixture = {"header_delay_s": 0.8} if pending else {"stall_after_events": 1}
+                engine, gateway, data_dir = self.start_pair(
+                    engine_options=fixture,
+                    config_options={"relay_timeout_s": .35, "stream_idle_timeout_s": .3,
+                                    "max_concurrent_requests": 1},
+                )
+                with httpx.Client(base_url=f"http://{gateway.address[0]}:{gateway.address[1]}",
+                                  limits=httpx.Limits(max_connections=1), timeout=2) as client:
+                    content_type = {"Content-Type": "application/json"}
+                    with client.stream("POST", "/v1/chat/completions", content=body(), headers=content_type) as first:
+                        first_id = first.headers["X-Request-ID"]
+                        self.assertEqual(first.status_code, 504 if pending else 200)
+                        response = first.read()
+                        if pending:
+                            error = json.loads(response)["error"]
+                            self.assertEqual(error["code"], "ENGINE_TIMEOUT")
+                            self.assertEqual(error["request_id"], first_id)
+                        else:
+                            self.assertIn(b"data: ", response)
+                            self.assertNotIn(b"[DONE]", response)
+                    final = self.final(data_dir, first_id)
+                    self.assertEqual(final["final_outcome"], "ENGINE_TIMEOUT" if pending else "idle_timeout")
+                    self.assertEqual(final["delivery"]["response"], "failed")
+                    engine.header_delay_s = 0
+                    after = client.post("/v1/chat/completions", content=body(stream=False), headers=content_type)
+                    self.assertEqual(after.status_code, 200)
+                    second_id = after.headers["X-Request-ID"]
+                    self.assertNotEqual(second_id, first_id)
+                    self.assertEqual(after.json()["choices"][0]["message"]["content"], "mock response")
+                    self.assertNotIn(first_id, after.text)
+                    self.assertEqual(self.final(data_dir, second_id)["final_outcome"], "completed")
+                engine.release_stalled_streams()
+
     def test_closed_client_with_no_upstream_events_releases_slot_at_idle_timeout(self) -> None:
         engine, gateway, data_dir = self.start_pair(
             engine_options={"stall_after_events": 0},

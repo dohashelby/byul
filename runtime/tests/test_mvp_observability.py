@@ -763,6 +763,55 @@ class FeedReconnectTests(unittest.TestCase):
     def gaps(self) -> list[dict]:
         return [json.loads(line) for line in self.group.gap_path.read_text(encoding="utf-8").splitlines()]
 
+    def test_combined_cli_reports_gateway_paths_while_writing_to_spool(self) -> None:
+        paths = {kind: self.root / "gateway-mount" / f"{kind}.jsonl" for kind in ("hubble", "tetragon")}
+        args = ["--context", EXPECTED_CONTEXT, "--target-namespace", "serving",
+                "--output-dir", str(self.root / "spool")]
+        for kind, path in paths.items():
+            args += [f"--{kind}-heartbeat-feed-path", str(path)]
+        run = self.helper.run
+        with (
+            patch.object(self.helper, "run", side_effect=lambda *a, **kw: run(*a, max_ticks=0, **kw)),
+            patch.object(self.helper, "assert_safe_context"),
+            patch.object(self.helper, "_wait_for_hubble"),
+            patch.object(self.helper, "_start", side_effect=self.fake_start),
+        ):
+            self.assertEqual(self.helper.main(args), 0)
+        for kind, path in paths.items():
+            with self.subTest(kind=kind):
+                self.assertTrue((self.root / "spool" / f"{kind}.jsonl").is_file())
+                heartbeat = json.loads((self.root / "spool" / f"{kind}.heartbeat.json").read_text())
+                self.assertEqual((heartbeat["feed_path"], heartbeat["state"]), (str(path), "stopped"))
+                self.assertFalse(path.parent.exists())
+
+    def test_gateway_rejects_host_path_then_accepts_mounted_feed_path(self) -> None:
+        physical = self.root / "hubble.jsonl"
+        physical.touch()
+        mount = self.root / "gateway-mount"
+        mount.mkdir()
+        visible = mount / physical.name
+        os.link(physical, visible)
+        heartbeat = self.root / "hubble.heartbeat.json"
+        consumer = ObservationFeed(
+            kube_context=EXPECTED_CONTEXT, kind="hubble", path=visible, data_dir=self.root / "data",
+            data_origin="real", environment=None, run_id=None, heartbeat_path=heartbeat,
+        )
+        started = self.helper._utc_now()
+        sources = [("collector", FakeProcess())]
+        self.helper.write_heartbeats({"hubble": (heartbeat, physical, started, sources)}, state="running")
+        with self.assertRaisesRegex(ValueError, "does not match the feed path"):
+            consumer.collect()
+        self.helper.write_heartbeats({"hubble": (heartbeat, visible, started, sources)}, state="running")
+        value, _ = consumer.collect()
+        self.assertEqual(value["writer"]["state"], "running")
+
+    def test_noncanonical_heartbeat_paths_are_rejected(self) -> None:
+        parser = self.helper.build_parser()
+        args = ["--context", EXPECTED_CONTEXT, "--target-namespace", "serving", "--output-dir", str(self.root)]
+        for value in ("hubble.jsonl", "/var/lib/../hubble.jsonl", "/var//lib/hubble.jsonl"):
+            with self.subTest(value=value), self.assertRaises(SystemExit):
+                parser.parse_args([*args, "--hubble-heartbeat-feed-path", value])
+
     def test_restart_closes_prior_gap_only_after_successful_start(self) -> None:
         for kind in ("hubble", "tetragon"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:

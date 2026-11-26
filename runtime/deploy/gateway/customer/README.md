@@ -35,9 +35,16 @@ SGLang의 `per_principal`은 0.5.23 E1 승인 이미지 `sha256:f7876bef696ccf9c
 센서와 대상 스냅샷 수집은 Gateway와 같은 노드의 `observation_host_path`에 연결합니다. 승인된 수집용 Kubernetes 자격으로 `runtime/`에서 다음 명령을 실행합니다. `ENGINE_SELECTOR`와 `ENGINE_CONTAINER`는 승인 묶음의 `target.json` 값입니다. 파일은 Gateway의 그룹 10000에서 읽을 수 있어야 합니다.
 
 ```sh
-.venv/bin/python -B -m tools.k8s_observation_feed --kube-context "$BYUL_CONTEXT" --target-namespace "$BYUL_NAMESPACE" --target-selector "$ENGINE_SELECTOR" --target-container "$ENGINE_CONTAINER" --output-dir "$OBSERVATION_DIR" --reader-group 10000 --hubble-only
-.venv/bin/python -B -m tools.tetragon_stream --context "$BYUL_CONTEXT" --namespace "$BYUL_NAMESPACE" --policy "$TETRAGON_POLICY" --output "$OBSERVATION_DIR" --reader-group 10000
+.venv/bin/python -B -m tools.k8s_observation_feed --kube-context "$BYUL_CONTEXT" \
+  --target-namespace "$BYUL_NAMESPACE" --target-selector "$ENGINE_SELECTOR" --target-container "$ENGINE_CONTAINER" \
+  --output-dir "$OBSERVATION_DIR" --hubble-heartbeat-feed-path /var/lib/byul/observation/hubble.jsonl \
+  --reader-group 10000 --hubble-only
+.venv/bin/python -B -m tools.tetragon_stream --context "$BYUL_CONTEXT" --namespace "$BYUL_NAMESPACE" \
+  --policy "$TETRAGON_POLICY" --output "$OBSERVATION_DIR" \
+  --heartbeat-feed-path /var/lib/byul/observation/tetragon.jsonl --reader-group 10000
 ```
+
+수집기는 JSONL과 heartbeat를 호스트의 `OBSERVATION_DIR`에 씁니다. 위 경로 옵션은 heartbeat의 `feed_path`에 Gateway가 마운트해서 읽는 절대 경로를 기록합니다. 실제 Gateway 설정의 feed 경로와 정확히 같아야 합니다. 경로 옵션을 생략하면 기존대로 수집기 출력 파일 경로를 기록합니다.
 
 두 수집 명령은 별도 터미널이나 서비스로 실행합니다. E1에서 시각을 대조할 때는 현재 Gateway Pod와 `/api/status`의 `observation_session_id`를 기준으로 `tools.tetragon_identities`의 `--clock-gateway-pod`, `--clock-gateway-session-id`, `--reader-group 10000`을 지정하고 `tetragon-identities.json`을 같은 경로에 씁니다. Gateway 재시작 후 새 세션으로 다시 수집합니다. 실제 노드별 시각 표본과 센서 상태를 확인합니다. [Tetragon 프로세스 귀속과 상태 확인](../../../docs/Tetragon_운영귀속_복구_20261106.md)
 

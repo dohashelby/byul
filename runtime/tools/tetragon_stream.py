@@ -35,7 +35,7 @@ class StreamScopeError(ValueError):
     """An absent/ambiguous policy scope requires configuration, not retries."""
 
 
-def discovery_pending(output, context, opened_at, gap_id, *, first):
+def discovery_pending(output, context, opened_at, gap_id, *, first, heartbeat_feed_path: Path | None = None):
     output = Path(output).absolute()
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
     feed._share(output, directory=True)
@@ -59,7 +59,7 @@ def discovery_pending(output, context, opened_at, gap_id, *, first):
             "schema": "runtime-observation-feed-heartbeat/1.0",
             "kind": "tetragon",
             "kube_context": context,
-            "feed_path": str(output / "tetragon.jsonl"),
+            "feed_path": str(output / "tetragon.jsonl" if heartbeat_feed_path is None else heartbeat_feed_path),
             "started_at": opened_at,
             "updated_at": _utc_now(),
             "state": "reconnecting",
@@ -124,11 +124,12 @@ class AgentEpochGuard:
 
 
 class TetragonStream:
-    def __init__(self, context, namespace, policies, output, *, runner=run):
+    def __init__(self, context, namespace, policies, output, *, heartbeat_feed_path: Path | None = None, runner=run):
         if not policies or any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", p) for p in policies):
             raise ValueError("explicit policy names are required")
         self.context, self.namespace, self.policies = context, namespace, sorted(set(policies))
         self.output = Path(output).absolute()
+        self.heartbeat_feed_path = heartbeat_feed_path
         self.run = (lambda command: run(command, timeout=5)) if runner is run else runner
         self.guard = AgentEpochGuard(context, runner=self.run)
         self.tag = "byul-tetragon-stream-" + uuid4().hex
@@ -201,6 +202,7 @@ class TetragonStream:
         self.group = _FeedGroup(
             "tetragon",
             feed_path=self.output / "tetragon.jsonl",
+            heartbeat_feed_path=self.heartbeat_feed_path,
             heartbeat_path=self.output / "tetragon.heartbeat.json",
             gap_path=self.output / "tetragon.gaps.jsonl",
             children=[
@@ -291,6 +293,10 @@ def main():
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--policy", action="append", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--heartbeat-feed-path", type=feed._heartbeat_feed_path_argument, metavar="ABSOLUTE_PATH",
+        help="Gateway에서 읽는 Tetragon feed 절대 경로 (기본: 물리 출력 파일 경로)",
+    )
     parser.add_argument("--reader-group", type=int)
     args = parser.parse_args()
     feed.check_reader_group(args.reader_group)
@@ -309,7 +315,9 @@ def main():
     pending = False
     try:
         while not shutdown[0] and not stop_requested.is_set():
-            stream = TetragonStream(args.context, args.namespace, args.policy, args.output)
+            stream = TetragonStream(
+                args.context, args.namespace, args.policy, args.output, heartbeat_feed_path=args.heartbeat_feed_path,
+            )
             stream.stop_requested = stop_requested
             try:
                 stream.start()
@@ -318,7 +326,10 @@ def main():
                 raise
             except (OSError, RuntimeError, ValueError, KeyError, TypeError):
                 stream.close()
-                discovery_pending(args.output, args.context, opened_at, gap_id, first=not pending)
+                discovery_pending(
+                    args.output, args.context, opened_at, gap_id,
+                    first=not pending, heartbeat_feed_path=args.heartbeat_feed_path,
+                )
                 pending = True
                 stop_requested.wait(3)
         while stream is not None and not shutdown[0] and not stop_requested.wait(1):

@@ -436,6 +436,13 @@ def _rfc3339_seconds(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _heartbeat_feed_path_argument(value: str) -> Path:
+    path = Path(value)
+    if path.anchor != "/" or not path.name or ".." in path.parts or str(path) != value or "\x00" in value:
+        raise argparse.ArgumentTypeError("heartbeat feed path must be a canonical absolute file path")
+    return path
+
+
 def write_heartbeats(
     specifications: dict[
         str,
@@ -513,11 +520,13 @@ class _FeedGroup:
         heartbeat_path: Path,
         gap_path: Path,
         children: list[_Child],
+        heartbeat_feed_path: Path | None = None,
         health_check: Callable[[], list[dict[str, object]]] | None = None,
         supports_backfill: bool = True,
     ) -> None:
         self.kind = kind
         self.feed_path = feed_path
+        self.heartbeat_feed_path = feed_path if heartbeat_feed_path is None else heartbeat_feed_path
         self.heartbeat_path = heartbeat_path
         self.gap_path = gap_path
         self.children = children
@@ -1286,7 +1295,7 @@ class _Supervisor:
         for group in self.groups:
             state = final_state or ("running" if group.state == "running" else group.state)
             write_heartbeats(
-                {group.kind: (group.heartbeat_path, group.feed_path, group.started_at, group.processes())},
+                {group.kind: (group.heartbeat_path, group.heartbeat_feed_path, group.started_at, group.processes())},
                 state=state,
                 extra={group.kind: {**group.heartbeat_extra(), "kube_context": self.context}},
             )
@@ -1298,6 +1307,8 @@ def run(
     *,
     include_forwarded: bool = False,
     hubble_only: bool = False,
+    hubble_heartbeat_feed_path: Path | None = None,
+    tetragon_heartbeat_feed_path: Path | None = None,
     max_ticks: int | None = None,
     reader_gid: int | None = None,
     target_selector: tuple[tuple[str, str], ...] | None = None,
@@ -1346,6 +1357,7 @@ def run(
         hubble_group = _FeedGroup(
             "hubble",
             feed_path=hubble_path,
+            heartbeat_feed_path=hubble_heartbeat_feed_path,
             heartbeat_path=output_dir / "hubble.heartbeat.json",
             gap_path=output_dir / "hubble.gaps.jsonl",
             children=[
@@ -1371,6 +1383,7 @@ def run(
         tetragon_group = _FeedGroup(
             "tetragon",
             feed_path=tetragon_path,
+            heartbeat_feed_path=tetragon_heartbeat_feed_path,
             heartbeat_path=output_dir / "tetragon.heartbeat.json",
             gap_path=output_dir / "tetragon.gaps.jsonl",
             children=[
@@ -1459,6 +1472,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="명시적으로 사용할 Kubernetes context (필수)",
     )
     parser.add_argument("--output-dir", required=True, type=Path)
+    for kind in ("hubble", "tetragon"):
+        parser.add_argument(
+            f"--{kind}-heartbeat-feed-path",
+            type=_heartbeat_feed_path_argument,
+            metavar="ABSOLUTE_PATH",
+            help=f"Gateway에서 읽는 {kind} feed 절대 경로 (기본: 물리 출력 파일 경로)",
+        )
     parser.add_argument(
         "--hubble-only", action="store_true", help="scoped tetragon_stream과 병행할 때 legacy Tetragon writer를 끔"
     )
@@ -1517,6 +1537,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.kube_context,
             include_forwarded=args.include_forwarded,
             hubble_only=args.hubble_only,
+            hubble_heartbeat_feed_path=args.hubble_heartbeat_feed_path,
+            tetragon_heartbeat_feed_path=args.tetragon_heartbeat_feed_path,
             reader_gid=args.reader_group,
             target_selector=target_selector,
             target_namespace=args.target_namespace,

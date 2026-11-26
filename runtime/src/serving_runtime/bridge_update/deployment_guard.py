@@ -33,7 +33,7 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
     # this opt-in adapter; the dependency-free LAB runtime stays available.
     try:
         from guard.models.objects import Result, Evidence, Environment, Plan, Policy
-        from guard.models.base import Ref
+        from guard.models.base import Ref, weakest_origin
         from guard.models.checkdef import load_pack
         from guard.models.hashing import canonical_json
     except ImportError as error:
@@ -204,12 +204,19 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             or evidence.execution.executor.name != items[0].executor
         ):
             raise ValueError(f"{framework_id}: selected executable plan item missing")
+        # UPDATE preserves the declared policy origin on the aggregate result.
+        # A bound result must still represent measured execution and verification.
+        expected_origin = (
+            weakest_origin([evidence.data_origin, update_policy.data_origin, plan.data_origin])
+            if update_policy is not None else "MEASURED"
+        )
         if (
             str(result.verdicts.security) != "PASS"
             or result.missing_observations
             or result.exception is not None
             or str(result.verification_level) != "MEASURED"
-            or str(result.data_origin) != "MEASURED"
+            or str(result.data_origin) not in {"MEASURED", "DECLARED"}
+            or result.data_origin != expected_origin
             or str(evidence.data_origin) != "MEASURED"
             or str(evidence.execution.status) != "COMPLETED"
             or evidence.execution.operator is not None

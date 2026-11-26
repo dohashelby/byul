@@ -47,6 +47,7 @@
 - sealed RES→EVD→ENV/PLAN의 정확 Ref와 지정 PACK Ref, 실제 선택한 검사 ID·side.
 - `1.1`에서 검토된 PACK의 실제 파일·Ref, 활성 CHK의 원 ID·판본·실행기·판정기 및 판정 설정 해시를 확인한다. 승인 묶음의 원본 정책 해시, 확인된 UPDATE POL의 원문 해시, PLAN의 POL Ref를 잇는다. 단일 감사의 결과 또는 버전 비교의 후보 결과를 전환 대상에 사용한다.
 - MEASURED security PASS와 누락 관측/예외 없음, 완료 실행·성공 정상 대조·청소 오류 없음.
+- `1.1`은 완료된 EVD와 검증 수준을 `MEASURED`로 확인한다. RESULT의 전체 출처는 UPDATE가 기록한 EVD·POL·PLAN 중 가장 약한 등급과 일치해야 한다. 사람이 승인한 `DECLARED` 정책의 출처는 그대로 보존한다.
 - 시험 엔진 이름/판본/image digest·모델 ID/revision/전체 inventory hash, 원실행 시작·종료·판정시각과 근거의 최대 나이.
 - EVD가 참조한 artifact의 실제 bytes·크기·해시와 지정 artifact_root 내부 경로.
 

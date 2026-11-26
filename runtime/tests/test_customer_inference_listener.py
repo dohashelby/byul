@@ -142,6 +142,46 @@ class CustomerInferenceListenerTests(TempFiles, unittest.TestCase):
             self.assertEqual(json.loads(response)["error"]["code"], "RATE_LIMIT")
             self.assertFalse(any(item["authorization_present"] for item in self.fake.requests))
 
+    def test_e1_body_limit_accepts_exact_bytes_and_rejects_one_more_for_both_engines(self):
+        path = "/v1/chat/completions"
+        payload = chat()
+        for engine in ("vllm", "sglang"):
+            self.fake.flavor = engine
+            backend = json.loads(Path(self.options["backend_config_path"]).read_text())
+            config = self.write_json(f"{engine}-boundary-backend.json", {**backend, "kind": engine})
+            for limit in (32768, 65536):
+                with self.subTest(engine=engine, limit=limit):
+                    self.policy = self.write_json(
+                        f"{engine}-{limit}-policy.json",
+                        {**policy_document(), "max_body_bytes": limit},
+                    )
+                    journal = Path(self.temporary.name) / f"boundary-{engine}-{limit}"
+                    with self.app(backend=engine, backend_config_path=str(config), data_dir=str(journal)) as gateway:
+                        body = payload + b" " * (limit - len(payload))
+                        before = self.fake.request_count
+                        for sent, expected in ((body, 200), (body + b" ", 413), (payload, 200)):
+                            with closing(http.client.HTTPSConnection(
+                                "localhost", gateway.inference_address[1], timeout=4, context=self.context,
+                            )) as client:
+                                client.request("POST", path, sent, {
+                                    "Content-Type": "application/json", "Authorization": f"Bearer {INFERENCE_TOKEN}",
+                                })
+                                with client.getresponse() as reply:
+                                    rid, response = reply.getheader("X-Request-ID"), reply.read()
+                                    self.assertEqual(reply.status, expected)
+                                self.assertIsNotNone(rid)
+                                if expected == 413:
+                                    self.assertEqual(json.loads(response)["error"]["code"], "BODY_TOO_LARGE")
+                                    self.assertEqual(self.fake.request_count, before + 1)
+                            detail_status, detail_body = self.request(
+                                gateway.address, f"/api/requests/{rid}", tls=False, token=VIEWER_TOKEN,
+                            )
+                            self.assertEqual(detail_status, 200)
+                            detail = json.loads(detail_body)["final_state"]
+                            self.assertEqual(detail["request_id"], rid)
+                            self.assertIs(detail["delivery"]["attempted"], expected == 200)
+                        self.assertEqual(self.fake.request_count, before + 2)
+
     def test_customer_default_generation_contract_on_both_engine_routes(self):
         common = {"model": "test-model", "stream": True, "temperature": 0.7, "top_p": 0.9, "seed": 7}
         chat_path, completion_path = "/v1/chat/completions", "/v1/completions"

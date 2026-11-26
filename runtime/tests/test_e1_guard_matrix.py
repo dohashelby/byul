@@ -59,7 +59,7 @@ def sealed_fixture(bundle, target, folder, now, pack):
         model={**target["model"], "inventory_sha256": inventory},
     ).seal()
     plan = Plan(
-        id=f"plan-{bundle.bundle_id}", mode="audit", inventory_complete={}, **common,
+        id=f"plan-{bundle.bundle_id}", mode="audit", inventory_complete={}, **{**common, "data_origin": "DECLARED"},
         inputs={"pack": pack.ref(), "environments": [env.ref()], "policy": update_policy.ref()},
         items=[{"check_id": definition.id, "check_revision": definition.revision, "applicability": "APPLICABLE",
                 "selected": True, "reason": "fixture", "priority": "P0", "executor": definition.executor}],
@@ -75,7 +75,7 @@ def sealed_fixture(bundle, target, folder, now, pack):
         judge={"name": definition.judge.plugin, "version": "1",
                "params_sha256": hashlib.sha256(canonical_json(definition.judge.params)).hexdigest()},
         verdicts={"security": "PASS", "functional": "PASS", "performance": "UNKNOWN"},
-        verification_level="MEASURED", **common,
+        verification_level="MEASURED", **{**common, "data_origin": "DECLARED"},
     ).seal()
     return {
         "bundle_sha256": bundle.sha256,

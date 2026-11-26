@@ -14,7 +14,7 @@ from serving_runtime.operations.bundle_tools import StatusMismatch, StatusUnavai
 from contextlib import nullcontext
 
 try:
-    from guard.models.enums import Side, Verdict
+    from guard.models.enums import DataOrigin, Side, Verdict
     from guard.models.objects import Environment, Evidence, Result, Plan, Policy
     from guard.models.checkdef import load_pack
     from guard.models.hashing import canonical_json
@@ -207,6 +207,7 @@ class DeploymentGuardTest(unittest.TestCase):
         self.plan = self.plan.model_copy(update={
             "items": [plan_item],
             "inputs": self.plan.inputs.model_copy(update={"policy": update_policy.ref(), "pack": pack.ref()}),
+            "data_origin": DataOrigin.DECLARED,
         }).seal()
         self.evd = self.evd.model_copy(update={
             "plan": self.plan.ref(), "side": Side.single, "check_id": definition.id,
@@ -216,6 +217,7 @@ class DeploymentGuardTest(unittest.TestCase):
         }).seal()
         self.res = self.res.model_copy(update={
             "evidence": self.evd.ref(), "check_id": definition.id, "side": Side.single,
+            "data_origin": DataOrigin.DECLARED,
             "judge": self.res.judge.model_copy(update={
                 "name": definition.judge.plugin,
                 "params_sha256": hashlib.sha256(canonical_json(definition.judge.params)).hexdigest(),
@@ -263,6 +265,18 @@ class DeploymentGuardTest(unittest.TestCase):
         self.save()
         with self.assertRaisesRegex(ValueError, "definition does not match pinned pack"):
             self.verify()
+
+    def test_bound_guard_preserves_declared_approval_and_requires_measured_verification(self):
+        self.prepare_bound_audit_fixture()
+        self.verify()
+        result = self.res
+        for changes in ({"data_origin": DataOrigin.MEASURED}, {"verification_level": DataOrigin.DECLARED}):
+            with self.subTest(changes=changes):
+                self.res = result.model_copy(update=changes).seal()
+                self.check["result_ref"] = self.res.ref().model_dump(mode="json")
+                self.save()
+                with self.assertRaisesRegex(ValueError, "required measured security PASS unavailable"):
+                    self.verify()
 
     def test_existing_sealed_refs_and_current_approval_pass(self):
         self.assertEqual(self.verify()["state"], "verified")

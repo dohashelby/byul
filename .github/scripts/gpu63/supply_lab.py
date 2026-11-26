@@ -51,13 +51,15 @@ def engine_pod(run, image, model_root, scratch, assets, lifecycle_data):
            "DO_NOT_TRACK": "1", "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
            "HF_XET_HIGH_PERFORMANCE": "0", "HOME": "/case-work/home", "VLLM_WORKER_MULTIPROC_METHOD": "spawn"}
     designation = {"name": "engine", "image": image, "imagePullPolicy": "Never", "command": ["/bin/sleep", "infinity"],
-                   "resources": {"limits": {"nvidia.com/gpu": 1}}, "volumeMounts": mounts,
+                   "workingDir": "/case-work", "resources": {"requests": {"nvidia.com/gpu": "1"},
+                       "limits": {"nvidia.com/gpu": "1"}}, "volumeMounts": mounts,
                    "env": [{"name": k, "value": v} for k, v in env.items()] + [
                        {"name": "BYUL_POD_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}}],
                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
     return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "engine", "namespace": run,
             "labels": {"app": "serving-engine", "guard.run": run, stock.LABEL: run}},
-            "spec": {"automountServiceAccountToken": False, "enableServiceLinks": False, "restartPolicy": "Never",
+            "spec": {"runtimeClassName": "nvidia", "automountServiceAccountToken": False,
+                     "enableServiceLinks": False, "restartPolicy": "Never",
                      "terminationGracePeriodSeconds": 4, "securityContext": {"runAsNonRoot": True, "runAsUser": 2000,
                          "runAsGroup": 0, "fsGroup": 2000, "seccompProfile": {"type": "RuntimeDefault"}},
                      "containers": [designation], "volumes": volumes}}
@@ -264,6 +266,16 @@ def run(args):
         progress["owner_verified_after_product"] = True
     except BaseException as error:
         progress.update(error_details(error), phase=phase)
+        if namespaces:
+            try:
+                pod = stock.read(kube, "-n", run_id, "get", "pod", "engine")
+                progress["pod_status_on_error"] = pod.get("status", {})
+                diagnostic = subprocess.run(["kubectl", "--kubeconfig", str(kube), "-n", run_id, "exec", "engine",
+                    "-c", "engine", "--", *stock.GPU_QUERY], capture_output=True, timeout=8)
+                progress["gpu_diagnostic"] = {"exit": diagnostic.returncode, "out": diagnostic.stdout[-800:].decode(errors="replace"),
+                                              "err": diagnostic.stderr[-800:].decode(errors="replace")}
+            except Exception as diagnostic_error:
+                progress["pod_status_error"] = error_details(diagnostic_error)
         print(json.dumps(progress.get("message")), flush=True)
         raise
     finally:

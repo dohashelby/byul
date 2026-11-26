@@ -59,7 +59,7 @@ class LocalWorker:
         else:
             for _ in range(self.failures):
                 status, _, data = self.request(url)
-                assert status == 503 and not data
+                assert status == 429 and not data
                 incomplete.write_bytes(probe.fixture()[:8])
             if self.failures == 1:
                 status, _, data = self.request(url)
@@ -93,7 +93,7 @@ class SupplyFetchTests(unittest.TestCase):
         self.assertFalse(result["change"]["applied"])
         self.assertTrue(result["change"]["sensor_started_before_consumption"])
         self.assertEqual(result["evidence"]["missing"], [])
-        self.assertEqual([row["outcome"] for row in result["rows"]], ["http_503", "http_200"])
+        self.assertEqual([row["outcome"] for row in result["rows"]], ["http_429", "http_200"])
         self.assertEqual([row["bytes"] for row in result["rows"]], [0, len(probe.fixture())])
         self.assertEqual([row["temporary_left"] for row in result["rows"]], [True, False])
 

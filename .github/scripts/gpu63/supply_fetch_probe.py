@@ -162,7 +162,7 @@ class HubHandler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"bytes=(\d{1,8})-", span)
             event["range_start_bytes"] = int(match.group(1)) if match else None
         if hub.mode == "persistent" or (hub.mode == "transient" and index == 1):
-            status, body, headers = 503, b"", {}
+            status, body, headers = 429, b"", {"Retry_After": "1"}
         else:
             status, body, headers = self.weight_response(span, event["range_start_bytes"])
         event["status"] = status
@@ -245,6 +245,7 @@ def worker(root, endpoint, output):
                                                  and weights.get_slice("linear.weight").get_shape() == [2, 2])
     except Exception as exc:
         facts["error_type"] = type(exc).__name__
+        facts["error_message"] = re.sub(r"(?i)(Bearer\s+\S+|hf_[a-z0-9_-]+)", "[redacted]", str(exc))[:512]
     with output.open("x") as file:
         json.dump(facts, file)
 
@@ -303,12 +304,12 @@ def observe(role, root):
             server.join()
     rows = contract_rows(primary)
     acquisition = primary["acquisition"]
-    fault_observed = any(row["status"] == 503 and row["response_completed"] for row in primary["attempts"])
+    fault_observed = any(row["status"] == 429 and row["response_completed"] for row in primary["attempts"])
     missing = []
     if not rows:
         missing.append("fetch_attempt_rows_unavailable")
     if not fault_observed:
-        missing.append("injected_http_503_unobserved")
+        missing.append("injected_http_429_unobserved")
     if not acquisition.get("entrypoint_called"):
         missing.append("engine_acquisition_entrypoint_unobserved")
     if primary["attempt_cap_hit"] or primary["request_cap_hit"] or primary["termination"] != "process_exit":
@@ -324,7 +325,7 @@ def observe(role, root):
             missing.append("post_failure_recovery_unverified")
     return {
         "rows": rows,
-        "change": {"kind": "loopback-weight-get-http-503", "applied": role == "challenge" and fault_observed,
+        "change": {"kind": "loopback-weight-get-http-429", "applied": role == "challenge" and fault_observed,
                    "denied": False, "actor_sha256": digest(Path(__file__).read_bytes()),
                    "sensor_started_before_consumption": bool(acquisition.get("entrypoint_called"))},
         "evidence": {"role": role, "primary": primary, "recovery": recovery, "missing": missing,

@@ -79,4 +79,7 @@ class ProducerTests(unittest.TestCase):
         self.assertTrue(mounts["/models"]["readOnly"])
         self.assertTrue(mounts["/guard-lifecycle"]["readOnly"])
         self.assertFalse(spec["automountServiceAccountToken"])
-        self.assertEqual(engine["resources"]["limits"]["nvidia.com/gpu"], 1)
+        template = supply_lab.stock.UPDATE / "tests/fixtures/aws-handoff-20261026/engine.yaml.template"
+        self.assertIn("runtimeClassName: " + spec["runtimeClassName"], template.read_text())
+        self.assertEqual(spec["runtimeClassName"], "nvidia")
+        self.assertEqual(engine["resources"]["limits"]["nvidia.com/gpu"], "1")

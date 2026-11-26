@@ -109,6 +109,7 @@ def check_host_gpu(kube, releases, folder):
     kernel = os.uname().release
     query = command(*stock.GPU_QUERY)
     if query["exit"] != 0:
+        component_host(kube, releases)
         versions = {}
         for directory in sorted(Path("/lib/modules").iterdir()):
             if directory.is_dir():
@@ -129,6 +130,11 @@ def check_host_gpu(kube, releases, folder):
         print("host-driver-check " + kernel + " " + str(query.get("err", ""))[:240], flush=True)
         current = versions.get(kernel, {})
         if current.get("vermagic", {}).get("out", "").split()[:1] == [kernel]:
+            pods = stock.read(kube, "get", "pods", "--all-namespaces")["items"]
+            if any("nvidia.com/gpu" in c.get("resources", {}).get("limits", {})
+                   for p in pods if p.get("status", {}).get("phase") in ("Pending", "Running")
+                   for c in p["spec"]["containers"]):
+                raise ValueError("ANOTHER_GPU_ALLOCATION_PRESENT")
             stock.save(folder, "installed-driver-initialization.json",
                        {name:command("modprobe", "--", name) for name in ("nvidia", "nvidia_uvm")})
         # Driver device discovery may complete after kubelet and the control plane become ready.
@@ -312,7 +318,7 @@ def run(args):
                 raise
             context, devices = component_host(kube, releases), set()
             physical_gpu = False
-            print("No physical GPU. Running only installed acquisition and reader components.", flush=True)
+            print("GPU driver unavailable. Running installed acquisition and reader components without a GPU allocation.", flush=True)
         progress["physical_gpu"] = physical_gpu
         release = releases[args.side]
         namespace = stock.create(kube, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
@@ -342,6 +348,14 @@ def run(args):
                                      physical_gpu=physical_gpu))
         stock.kube(kube, "-n", run_id, "wait", "pod/engine", "--for=condition=Ready", "--timeout=135s", timeout=142)
         binding, owner = snapshot(kube, run_id, uid)
+        live_spec = stock.read(kube, "-n", run_id, "get", "pod", "engine")
+        live_gpu = live_spec["spec"]["containers"][0]["resources"]["limits"].get("nvidia.com/gpu", "0")
+        runtime_class = live_spec["spec"].get("runtimeClassName")
+        if (live_spec["metadata"]["uid"] != binding["pod_uid"] or int(live_gpu) != int(physical_gpu)
+                or runtime_class != ("nvidia" if physical_gpu else None)):
+            raise ValueError("ADMITTED_POD_GPU_ASSIGNMENT_CHANGED")
+        stock.save(folder, "assigned-resources.json", {"uid":binding["pod_uid"], "assigned_gpus":int(live_gpu),
+                                                     "runtimeClass":runtime_class})
         kubexec = ("-n", run_id, "exec", "engine", "-c", "engine", "--")
         version = stock.kube(kube, *kubexec, "python3", "-I", "-S", "-B", "-c", stock.VERSION_PROGRAM).decode().strip()
         device = gpu_model = driver = None

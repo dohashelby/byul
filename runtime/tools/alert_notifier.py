@@ -11,14 +11,16 @@ Only counts, reason codes, rule IDs and fixed state words leave the host.
 Event alerts are cursor based: the first run records the current position and does not
 replay the backlog. Health alerts are edge triggered (ok -> bad, bad -> ok). Undelivered
 alerts stay in a bounded queue in the 0600 state file and are retried on the next cycle.
+The same state keeps bounded HTTP acceptance receipts for local inspection.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -38,6 +40,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 SCHEMA = "runtime-alert/1.0"
 STATE_SCHEMA = "runtime-alert-state/1.0"
 MAX_PENDING = 200
+MAX_RECEIPTS = 32
+RECEIPT_OUTCOMES = ("receiver_accepted", "receiver_unconfirmed")
+ALERT_REF = re.compile(r"[a-f0-9]{24}")
 MAX_KEYS = 500
 GATEWAY_FAILURES_BEFORE_ALERT = 2
 SUSPICIOUS_EXEC = {"deny_attempted", "outside_allowlist", "suspect_binary", "exec_from_cache"}
@@ -521,6 +526,8 @@ def empty_state() -> dict[str, Any]:
         "gateway_down_alerted": False,
         "pending": [],
         "dropped": 0,
+        "mode": None,
+        "delivery_receipts": [],
     }
 
 
@@ -634,7 +641,10 @@ def payload(alerts: list[dict[str, Any]], label: str, fmt: str) -> dict[str, Any
         return {"text": text}
     if fmt == "discord":
         return {"content": text[:1900], "allowed_mentions": {"parse": []}}
-    return {"schema_version": SCHEMA, "label": label, "sent_at": _now(), "alerts": alerts, "text": text}
+    return {
+        "schema_version": SCHEMA, "label": label, "sent_at": _now(), "alerts": alerts,
+        "alert_refs": [_fingerprint(alert) for alert in alerts], "text": text,
+    }
 
 
 def deliver(url: str, body: dict[str, Any], opener=None, timeout: float = 10) -> bool:
@@ -654,7 +664,13 @@ def queue(state: dict[str, Any], alerts: list[dict[str, Any]]) -> None:
     state["dropped"] = int(state.get("dropped", 0)) + overflow
 
 
-def flush(state: dict[str, Any], send: Callable[[list[dict[str, Any]]], bool], batch: int = 20) -> int:
+def flush(
+    state: dict[str, Any],
+    send: Callable[[list[dict[str, Any]]], bool],
+    batch: int = 20,
+    *,
+    checkpoint: Callable[[list[dict[str, Any]], bool, str], None] | None = None,
+) -> int:
     """Send pending alerts in batches; stop at the first failure and keep the rest."""
     sent = 0
     if state.get("dropped"):
@@ -664,11 +680,60 @@ def flush(state: dict[str, Any], send: Callable[[list[dict[str, Any]]], bool], b
         state["dropped"] = 0
     while state.get("pending"):
         part = state["pending"][:batch]
-        if not send(part):
+        attempted_at = _now()
+        accepted = send(part)
+        if accepted:
+            state["pending"] = state["pending"][batch:]
+            sent += len(part)
+        if checkpoint is not None:
+            checkpoint(part, accepted, attempted_at)
+        if not accepted:
             break
-        state["pending"] = state["pending"][batch:]
-        sent += len(part)
     return sent
+
+
+def record_delivery(state: dict[str, Any], alerts: list[dict[str, Any]], accepted: bool, attempted_at: str) -> None:
+    receipts = state["delivery_receipts"]
+    receipts.append({
+        "attempted_at": attempted_at,
+        "recorded_at": _now(),
+        "outcome": "receiver_accepted" if accepted else "receiver_unconfirmed",
+        "alert_refs": [_fingerprint(alert) for alert in alerts],
+    })
+    del receipts[:-MAX_RECEIPTS]
+
+
+def delivery_status(state: dict[str, Any]) -> dict[str, Any]:
+    receipts = []
+    for item in state["delivery_receipts"][-MAX_RECEIPTS:]:
+        if not isinstance(item, dict) or item.get("outcome") not in RECEIPT_OUTCOMES:
+            continue
+        attempted, recorded = _timestamp(item.get("attempted_at")), _timestamp(item.get("recorded_at"))
+        refs = item.get("alert_refs")
+        if (
+            not attempted or not recorded or not isinstance(refs, list) or not 0 < len(refs) <= 20
+            or not all(isinstance(ref, str) and ALERT_REF.fullmatch(ref) for ref in refs)
+        ):
+            continue
+        receipts.append({
+            "attempted_at": attempted, "recorded_at": recorded, "outcome": item["outcome"], "alert_refs": refs,
+        })
+    return {
+        "schema_version": "runtime-alert-delivery-status/1.0",
+        "mode": state["mode"] if state["mode"] in ("send", "preview") else "unknown",
+        "pending": len(state["pending"]),
+        "pending_alert_refs": [_fingerprint(item) for item in state["pending"][:MAX_PENDING] if isinstance(item, dict)],
+        "recent_delivery_attempts": receipts,
+    }
+
+
+@contextmanager
+def state_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".lock")
+    with os.fdopen(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), "w") as file:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+        yield
 
 
 # ---------------------------------------------------------------- state file
@@ -683,7 +748,11 @@ def load_state(path: Path) -> dict[str, Any]:
         return empty_state()  # unreadable state: restart from the current position, never replay
     if not isinstance(value, dict) or value.get("schema_version") != STATE_SCHEMA:
         return empty_state()
-    return {**empty_state(), **value}
+    state = {**empty_state(), **value}
+    for key in ("delivery_receipts", "pending"):
+        if not isinstance(state[key], list):
+            state[key] = []
+    return state
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
@@ -707,6 +776,7 @@ def main(argv=None) -> int:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--gateway-url", help="Gateway 주소(예: 포트포워드한 http://127.0.0.1:18080)")
     target.add_argument("--context", help="kubectl context(매 주기 Gateway 포트포워드)")
+    target.add_argument("--delivery-status", action="store_true", help="전송 상태 파일의 수신 결과를 로컬에서 조회")
     parser.add_argument("--namespace", default="serving")
     parser.add_argument("--kubeconfig")
     parser.add_argument("--env-file", type=Path, help="0600 파일: ALERT_WEBHOOK_URL, 선택 RUNTIME_VIEWER_TOKEN")
@@ -722,6 +792,11 @@ def main(argv=None) -> int:
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--interval", type=float, default=30)
     args = parser.parse_args(argv)
+    if args.delivery_status:
+        if args.send or args.watch:
+            parser.error("--delivery-status is a local read and cannot watch or send")
+        print(json.dumps(delivery_status(load_state(args.state)), ensure_ascii=False))
+        return 0
     if not LABEL.fullmatch(args.label):
         parser.error("label must be 1-40 letters, digits, '.', '_' or '-'")
     if not math.isfinite(args.interval) or args.interval < 5:
@@ -741,45 +816,64 @@ def main(argv=None) -> int:
             return True
         return deliver(webhook, body)
 
+    transient = None
     while True:
-        state = load_state(args.state)
-        if args.gateway_url:
-            connection = nullcontext(args.gateway_url)
-        else:
-            from serving_runtime.operations.bundle_tools import _port_forward
+        with state_lock(args.state):
+            state = load_state(args.state)
+            if webhook and state["mode"] == "preview":
+                parser.error("send mode needs a separate state file")
+            persist = bool(webhook) or state["mode"] == "preview" or not args.state.exists()
+            if not persist:
+                # Treat existing unmarked files as possible delivery state.
+                # Preview can still watch with its own in-memory cursors.
+                if transient is None:
+                    transient = empty_state()
+                state = transient
+            state["mode"] = "send" if webhook else "preview"
+            if args.gateway_url:
+                connection = nullcontext(args.gateway_url)
+            else:
+                from serving_runtime.operations.bundle_tools import _port_forward
 
-            connection = _port_forward(args.context, args.namespace, args.kubeconfig, 8080)
-        try:
-            with connection as url:
-                alerts = collect(
-                    GatewayReader(url, token),
-                    state,
-                    tetragon=not args.no_tetragon,
-                    gpu=not args.no_gpu,
-                    health_only=args.health_only,
-                )
-        except (
-            OSError,
-            RuntimeError,
-            subprocess.SubprocessError,
-        ):  # port-forward could not start (StatusUnavailable is a RuntimeError)
-            alerts = unreachable(state, "PORT_FORWARD_FAILED")
-        queue(state, alerts)
-        save_state(args.state, state)  # Persist cursors and retry queue before network delivery.
-        sent = flush(state, send)
-        save_state(args.state, state)
-        print(
-            json.dumps(
-                {
-                    "new": len(alerts),
-                    "sent": sent,
-                    "pending": len(state["pending"]),
-                    "mode": "send" if webhook else "dry_run",
-                }
-            ),
-            file=sys.stderr,
-            flush=True,
-        )
+                connection = _port_forward(args.context, args.namespace, args.kubeconfig, 8080)
+            try:
+                with connection as url:
+                    alerts = collect(
+                        GatewayReader(url, token),
+                        state,
+                        tetragon=not args.no_tetragon,
+                        gpu=not args.no_gpu,
+                        health_only=args.health_only,
+                    )
+            except (
+                OSError,
+                RuntimeError,
+                subprocess.SubprocessError,
+            ):  # port-forward could not start (StatusUnavailable is a RuntimeError)
+                alerts = unreachable(state, "PORT_FORWARD_FAILED")
+            queue(state, alerts)
+            if persist:
+                save_state(args.state, state)  # Persist cursors and retry queue before network delivery.
+
+            def checkpoint(part, accepted, attempted_at):
+                record_delivery(state, part, accepted, attempted_at)
+                save_state(args.state, state)
+
+            sent = flush(state, send, checkpoint=checkpoint if webhook else None)
+            if persist and not webhook:
+                save_state(args.state, state)
+            print(
+                json.dumps(
+                    {
+                        "new": len(alerts),
+                        "sent": sent,
+                        "pending": len(state["pending"]),
+                        "mode": "send" if webhook else "dry_run",
+                    }
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
         if not args.watch:
             return 0 if not state["pending"] else 1
         time.sleep(args.interval)

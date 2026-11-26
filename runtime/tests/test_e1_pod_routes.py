@@ -26,6 +26,8 @@ from serving_runtime.gateway.cache_isolation import (
     SGLANG_CACHE_ISOLATION_VERSION,
 )
 from serving_runtime.gateway.backend import load_backend_config
+from serving_runtime.gateway.engine_client import EngineClient
+from serving_runtime.gateway.response_timeout import DeadlineWatchdog
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.target.pod_routes import pod_generation_sha256, ready_pod_routes, select_pod_route
@@ -167,8 +169,17 @@ def post(gateway, stream, token=None):
             return error.code, error.headers["X-Request-ID"], error.read()
 
 
-@pytest.mark.parametrize(("kind", "qualified"), [("vllm", True), ("sglang", True), ("sglang", False)])
-def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, request, kind, qualified):
+@pytest.mark.parametrize(
+    ("kind", "qualified", "withdraw_at"),
+    [
+        ("vllm", True, None),
+        ("sglang", True, None),
+        ("sglang", False, None),
+        ("vllm", True, "tokenizer_connected"),
+        ("sglang", True, "tokenizer_counted"),
+    ],
+)
+def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, request, kind, qualified, withdraw_at):
     version = SGLANG_CACHE_ISOLATION_VERSION if kind == "sglang" else "fake-vllm-test-0"
     digest = SGLANG_CACHE_ISOLATION_IMAGE if kind == "sglang" and qualified else DIGEST
     try:
@@ -264,6 +275,45 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
             status, _, body = post(gateway, False, tokens[0])
             assert (status, json.loads(body)["error"]["code"]) == (503, "CACHE_ISOLATION_UNAVAILABLE")
             assert service.request_count == direct.request_count == 0
+            return
+        if withdraw_at is not None:
+            original_connect = DeadlineWatchdog.connect
+            original_count = EngineClient.count_input_tokens
+
+            def withdraw():
+                admitted["status"]["conditions"][0]["status"] = "False"
+                wait_until(
+                    lambda: gateway.target_status()["gateway_hold"] is not None,
+                    "the collector did not withdraw the Pod before resuming the request",
+                )
+
+            def connect(watchdog):
+                original_connect(watchdog)
+                if watchdog.connection.port == direct.address[1] and withdraw_at == "tokenizer_connected":
+                    withdraw()
+
+            def count(client, *args, **kwargs):
+                result = original_count(client, *args, **kwargs)
+                if withdraw_at == "tokenizer_counted":
+                    withdraw()
+                return result
+
+            with patch.object(DeadlineWatchdog, "connect", connect), patch.object(EngineClient, "count_input_tokens", count):
+                status, request_id, body = post(gateway, False, tokens[0])
+            record = wait_until(
+                lambda: next(
+                    (row for row in store.read_all()[0] if row["request_id"] == request_id and row["phase"] == "final"),
+                    None,
+                ),
+                "final Gateway record was not written",
+            )
+            expected = "CONTEXT_CHECK_UNAVAILABLE" if withdraw_at == "tokenizer_connected" else "TARGET_UNAVAILABLE"
+            assert (status, json.loads(body)["error"]["code"]) == (503, expected)
+            assert record["delivery"]["attempted"] is False
+            assert record["delivery"].get("backend_pod") is None
+            assert direct.tokenize_calls == int(withdraw_at == "tokenizer_counted")
+            assert direct.request_count == service.request_count == service.tokenize_calls == 0
+            assert gateway.status()["concurrency"]["in_flight"] == 0
             return
         for stream, token in ((False, tokens[0]), (True, tokens[0]), (False, tokens[1])):
             status, request_id, body = post(gateway, stream, token)

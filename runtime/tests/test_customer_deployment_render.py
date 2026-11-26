@@ -51,10 +51,12 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
     pod = deployment["spec"]["template"]["spec"]
     gateway = pod["containers"][0]
     assert pod["automountServiceAccountToken"] is False
+    assert pod["enableServiceLinks"] is False
     assert gateway["args"] == ["serve", "--config", "/etc/byul/config/node.toml"]
     assert service["spec"]["type"] == "ClusterIP"
     assert service["spec"]["ports"] == [{"name": "https", "port": 443, "targetPort": "inference-https"}]
-    ingress = network["spec"]["ingress"][0]
+    ingress, = network["spec"]["ingress"]
+    assert network["spec"]["podSelector"] == {"matchLabels": {"app": "serving-gateway"}}
     assert ingress["from"] == [{
         "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": values["client_namespace"]}},
         "podSelector": {"matchLabels": values["client_labels"]},
@@ -64,6 +66,8 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
     volumes = {item["name"]: item for item in pod["volumes"]}
     assert volumes["config"]["configMap"]["name"] == config["metadata"]["name"]
     assert config["immutable"]
+    assert volumes["auth"]["secret"]["items"] == [{"key": "auth.json", "path": "auth.json"}]
+    assert volumes["tls"]["secret"]["items"] == [{"key": "tls.crt", "path": "tls.crt"}, {"key": "tls.key", "path": "tls.key"}]
     for protected in ("bundles", "auth", "tls", "observation"):
         assert mounts[protected]["readOnly"]
     assert mounts["journal"]["readOnly"] is False
@@ -198,3 +202,11 @@ def test_customer_renderer_rejects_unsafe_or_ambiguous_values(change):
     values = json.loads(EXAMPLE.read_text())
     with pytest.raises(ValueError):
         renderer.render({**deepcopy(values), **change})
+
+
+
+@pytest.mark.parametrize("reused", ("auth_secret", "tls_secret"))
+def test_customer_renderer_requires_an_independent_cache_salt_secret(reused):
+    values = json.loads(EXAMPLE.read_text())
+    with pytest.raises(ValueError, match="require separate Secrets"):
+        renderer.render({**values, "cache_salt_secret": values[reused]})

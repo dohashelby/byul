@@ -13,6 +13,7 @@ from urllib.request import urlopen
 
 from serving_runtime.gateway.backend import BackendConfig, parse_prometheus_metrics
 from serving_runtime.common.clock import utc_now as _utc_now
+from serving_runtime.gateway.pod_dispatch import PodDispatch
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 
 
@@ -42,9 +43,10 @@ class RequestDeadlineExceeded(TimeoutError):
 class EngineClient:
     """Perform non-completion HTTP calls to the configured backend."""
 
-    def __init__(self, backend: BackendConfig, timeout_s: float) -> None:
+    def __init__(self, backend: BackendConfig, timeout_s: float, *, pod_dispatch: PodDispatch | None = None) -> None:
         self.backend = backend
         self.timeout_s = timeout_s
+        self._pod_dispatch = pod_dispatch
         # Last seen value of each counter sample, to detect engine restarts.
         self._counter_last: dict[tuple[str, str, str], float] = {}
         self._counter_last_reset: dict[str, dict[str, Any]] = {}
@@ -77,6 +79,8 @@ class EngineClient:
         watchdog.start()
         try:
             watchdog.connect()
+            if self._pod_dispatch is not None:
+                self._pod_dispatch.verify_peer(connection)
             connection.request(method, request_path, body=body, headers=headers)
             response = connection.getresponse()
             watchdog.watch_response(response)

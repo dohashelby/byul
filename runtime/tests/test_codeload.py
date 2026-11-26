@@ -160,10 +160,21 @@ def test_default_code_policy_identity_index_can_classify_kernel_only_event(tmp_p
         {"label": "runtime_start_ns", "size_arg": "10005000000"},
         {"label": "runtime_pidns", "uint_arg": 123},
     ]
-    result = parse(raw, phase_policy(tmp_path), identity_index=index)
+    collector = {
+        "state": "running", "context": "test", "namespace": "serving-lab",
+        "container_id": "containerd://" + "a" * 64, "pod_name": "serving-engine-demo", "pod_uid": "pod-1",
+        "written_at": AT.isoformat(), "last_log_at": AT.isoformat(), "log_delivery_lag_seconds": 0,
+    }
+    result = parse(raw, phase_policy(tmp_path, collector=collector), identity_index=index)
     assert result["identity"]["state"] == "confirmed"
     assert result["identity"]["source"] == "kernel_task_procfs"
     assert result["code_load_verdict"] == "detected"
+    collector["container_id"] = "containerd://" + "b" * 64
+    restarted = parse(raw, phase_policy(tmp_path, collector=collector), identity_index=index)
+    assert restarted["identity"]["state"] == "confirmed"
+    assert restarted["code_load_verdict"] == "unknown"
+    assert restarted["phase_evidence_trust"] == "unknown"
+    assert restarted["phase_source_error"] == "container_scope_mismatch"
     event.pop("data")
     assert parse(raw, phase_policy(tmp_path), identity_index=index)["code_load_verdict"] == "unknown"
 

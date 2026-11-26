@@ -14,3 +14,14 @@ def identity_scope_ref(context, namespace, pod_uid, container_id):
         return None
     values[-1] = cid
     return hashlib.sha256(json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def confirmed_identity_scope_ref(identity, pod):
+    """Only classification backed by the protected actor index has a live scope."""
+    if not isinstance(identity, dict) or identity.get("state") != "confirmed" or not isinstance(pod, dict):
+        return None
+    if identity.get("pod_uid") != pod.get("uid"):
+        return None
+    return identity_scope_ref(
+        identity.get("context"), pod.get("namespace"), identity.get("pod_uid"), identity.get("container_id"),
+    )

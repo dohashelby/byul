@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -45,6 +46,43 @@ class GatewayJournalBackupTests(unittest.TestCase):
         self.assertEqual(self.stage.stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.stage / self.request.name).stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.live / "private-config.json").read_text(), "never-export-this")
+
+    def verify(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = tool.main(["verify", "--source", str(self.backup), *args])
+        return code, output.getvalue()
+
+    def test_verify_checks_permissions_and_hash_without_creating_a_copy(self):
+        self.assertEqual(self.invoke("backup", self.live, self.backup)[0], 0)
+        returned, output = self.verify("--owner-uid", str(os.geteuid()))
+        self.assertEqual(returned, 0)
+        self.assertIn("2개", output)
+        self.assertNotIn("synthetic", output)
+        self.assertFalse(self.stage.exists())
+        self.assertEqual(self.verify("--owner-uid", str(os.geteuid() + 1))[0], 1)
+        for path, private_mode in (
+            (self.backup, 0o700), (self.backup / tool.MANIFEST, 0o600), (self.backup / self.request.name, 0o600)
+        ):
+            with self.subTest(path=path.name):
+                path.chmod(private_mode | 0o040)
+                self.assertEqual(self.verify()[0], 1)
+                path.chmod(private_mode)
+        self.assertEqual(self.verify()[0], 0)
+        (self.backup / self.request.name).write_bytes(self.request.read_bytes().replace(b"1", b"2"))
+        self.assertEqual(self.verify()[0], 1)
+        self.assertFalse(self.stage.exists())
+
+    def test_verify_rejects_directory_and_file_links(self):
+        self.assertEqual(self.invoke("backup", self.live, self.backup)[0], 0)
+        original = self.backup
+        self.backup = original.with_name("redirect")
+        self.backup.symlink_to(original, target_is_directory=True)
+        self.assertEqual(self.verify()[0], 1)
+        self.backup = original
+        backed_file = self.backup / self.request.name
+        backed_file.unlink()
+        backed_file.symlink_to(self.request)
+        self.assertEqual(self.verify()[0], 1)
 
     def test_tampering_aborts_staging_and_preserves_live_and_backup(self):
         self.assertEqual(self.invoke("backup", self.live, self.backup)[0], 0)

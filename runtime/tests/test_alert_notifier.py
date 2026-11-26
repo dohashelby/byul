@@ -532,6 +532,10 @@ class ConfigTests(unittest.TestCase):
             self.assertIn("health_down", preview_output.getvalue())
             self.assertEqual(run(delivery, "--send"), 0)
             self.assertEqual(attempts[0]["alerts"], attempts[1]["alerts"])
+            self.assertEqual(attempts[0]["alert_refs"], attempts[1]["alert_refs"])
+            receipts = notifier.load_state(delivery)["delivery_receipts"]
+            self.assertEqual([r["outcome"] for r in receipts], ["receiver_unconfirmed", "receiver_accepted"])
+            self.assertTrue(all(r["alert_refs"] == attempts[0]["alert_refs"] for r in receipts))
             self.assertFalse(notifier.load_state(delivery)["pending"])
             gateway.data["/api/collectors"] = collectors(observation_feed_tetragon="never")
             self.assertEqual(run(delivery, "--send"), 0)
@@ -545,6 +549,81 @@ class ConfigTests(unittest.TestCase):
         for marker in (*SECRETS, "viewer-local", "127.0.0.1", "free text"):
             self.assertNotIn(marker, data)
         self.assertEqual(stat.S_IMODE(delivery.stat().st_mode), 0o600)
+
+    def test_preview_cannot_modify_live_or_legacy_queue(self):
+        alert = notifier._alert("gateway_denied", "warning", "Gateway 요청 차단", count=1)
+        for mode in ("send", None):
+            with self.subTest(mode=mode):
+                path = self.root / f"receipt-{mode}.json"
+                state = notifier.empty_state()
+                notifier.queue(state, [alert])
+                if mode is None:
+                    state.pop("mode")
+                else:
+                    state["mode"] = mode
+                notifier.save_state(path, state)
+                before = path.read_bytes()
+                with (patch.object(notifier, "collect", return_value=[alert]),
+                      patch.object(notifier, "deliver") as deliver,
+                      redirect_stdout(StringIO()) as output,
+                      redirect_stderr(StringIO())):
+                    self.assertEqual(notifier.main(["--gateway-url", "http://127.0.0.1:1",
+                                                    "--state", str(path), "--format", "generic"]), 0)
+                    self.assertIn("gateway_denied", output.getvalue())
+                    deliver.assert_not_called()
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_delivery_status_is_read_only_and_allowlisted(self):
+        path = self.root / "status.json"
+        state = notifier.empty_state()
+        state["mode"] = "send"
+        alert = notifier._alert("gateway_denied", "warning", "Gateway 요청 차단", count=1)
+        notifier.queue(state, [alert])
+        notifier.record_delivery(state, [alert], False, notifier._now())
+        state["delivery_receipts"] += [{"outcome": [], "alert_refs": [SECRETS[0]]}]
+        notifier.save_state(path, state)
+        before = path.read_bytes()
+        with (redirect_stdout(StringIO()) as output,
+              patch.object(notifier, "GatewayReader") as reader,
+              patch.object(notifier, "deliver") as deliver):
+            self.assertEqual(notifier.main(["--delivery-status", "--state", str(path)]), 0)
+        reader.assert_not_called()
+        deliver.assert_not_called()
+        self.assertEqual(path.read_bytes(), before)
+        status = json.loads(output.getvalue())
+        self.assertEqual(status["pending"], 1)
+        receipt, = status["recent_delivery_attempts"]
+        self.assertEqual(receipt["outcome"], "receiver_unconfirmed")
+        self.assertEqual(receipt["alert_refs"], status["pending_alert_refs"])
+        self.assertNotIn(SECRETS[0], output.getvalue())
+
+    def test_send_checkpoints_each_accepted_batch_before_next_attempt(self):
+        path = self.root / "send.json"
+        env = self.root / "local.env"
+        env.write_text("ALERT_WEBHOOK_URL=http://127.0.0.1:9998/alerts\n")
+        env.chmod(0o600)
+        alerts = [notifier._alert("gateway_denied", "warning", "Gateway 요청 차단", count=i)
+                  for i in range(21)]
+        with (patch.object(notifier, "collect", return_value=alerts),
+              patch.object(notifier, "deliver", side_effect=[True, RuntimeError("interrupted")])):
+            with self.assertRaises(RuntimeError):
+                notifier.main(["--gateway-url", "http://127.0.0.1:1", "--state", str(path),
+                               "--send", "--env-file", str(env), "--format", "generic"])
+        state = notifier.load_state(path)
+        self.assertEqual(state["pending"], alerts[20:])
+        found, = state["delivery_receipts"]
+        self.assertEqual(found["outcome"], "receiver_accepted")
+        self.assertEqual(len(found["alert_refs"]), 20)
+
+    def test_delivery_receipt_history_is_bounded(self):
+        state = notifier.empty_state()
+        alerts = [notifier._alert("gateway_denied", "warning", "Gateway 요청 차단", count=i)
+                  for i in range(notifier.MAX_RECEIPTS + 1)]
+        for alert in alerts:
+            notifier.record_delivery(state, [alert], True, notifier._now())
+        receipts = notifier.delivery_status(state)["recent_delivery_attempts"]
+        self.assertEqual(len(receipts), notifier.MAX_RECEIPTS)
+        self.assertEqual(receipts[0]["alert_refs"], notifier.payload([alerts[1]], "test", "generic")["alert_refs"])
 
     def test_send_requires_webhook(self):
         with self.assertRaises(SystemExit):

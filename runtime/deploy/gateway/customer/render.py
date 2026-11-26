@@ -57,8 +57,9 @@ def _validate(values):
         value = values[field]
         if not isinstance(value, str) or len(value) > 63 or not DNS_LABEL.fullmatch(value):
             raise ValueError(f"{field} must be a Kubernetes DNS label")
-    if values["auth_secret"] == values["tls_secret"]:
-        raise ValueError("auth and TLS require separate Secrets")
+    secret_names = [values[field] for field in ("auth_secret", "tls_secret", "cache_salt_secret") if field in values]
+    if len(set(secret_names)) != len(secret_names):
+        raise ValueError("auth, TLS and cache salt require separate Secrets")
     if not isinstance(values["gateway_image"], str) or not IMAGE.fullmatch(values["gateway_image"]):
         raise ValueError("gateway_image must use an immutable SHA-256 digest")
     if not _selector(values["node_selector"]) or not _selector(values["client_labels"]):
@@ -159,8 +160,10 @@ def render(values):
     }
     volumes = [
         _directory("bundles", values["bundle_root"]),
-        {"name": "auth", "secret": {"secretName": values["auth_secret"], "defaultMode": 0o440}},
-        {"name": "tls", "secret": {"secretName": values["tls_secret"], "defaultMode": 0o440}},
+        {"name": "auth", "secret": {"secretName": values["auth_secret"], "defaultMode": 0o440,
+                                    "items": [{"key": "auth.json", "path": "auth.json"}]}},
+        {"name": "tls", "secret": {"secretName": values["tls_secret"], "defaultMode": 0o440,
+                                   "items": [{"key": name, "path": name} for name in ("tls.crt", "tls.key")]}},
     ]
     journal = values["journal"]
     if "host_path" in journal:
@@ -210,7 +213,7 @@ def render(values):
     if values.get("resources"):
         containers[0]["resources"] = values["resources"]
     pod = {
-        "nodeSelector": values["node_selector"], "automountServiceAccountToken": False,
+        "nodeSelector": values["node_selector"], "automountServiceAccountToken": False, "enableServiceLinks": False,
         "securityContext": {
             "runAsNonRoot": True, "runAsUser": 10000, "runAsGroup": 10000, "fsGroup": 10000,
             "supplementalGroups": [10010], "seccompProfile": {"type": "RuntimeDefault"},

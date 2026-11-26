@@ -228,7 +228,7 @@ class RequestFlow:
                 if name in document and name not in excluded
             }
             engine_client = (
-                EngineClient(pod_dispatch.backend, self._engine_client.timeout_s)
+                EngineClient(pod_dispatch.backend, self._engine_client.timeout_s, pod_dispatch=pod_dispatch)
                 if pod_dispatch is not None
                 else self._engine_client
             )
@@ -273,6 +273,8 @@ class RequestFlow:
                 decision,
                 source="gateway",
             )
+        if pod_dispatch is not None and not pod_dispatch.is_current(pod_dispatch.pod):
+            return engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
         total = input_tokens + (decision.max_tokens or 0)
         exceeded = total > context_limit
         self._records.set_context(

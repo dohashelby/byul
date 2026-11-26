@@ -91,6 +91,21 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 
 근거: [AWS 5회차](../../docs/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../docs/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../docs/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../docs/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
 
+## 고객 Gateway 배포 뒤 실제 명세 점검
+
+고객 Gateway가 Ready이고 이전 작성자가 내려간 뒤, 배포에 쓴 JSON과 같은 namespace의 Kubernetes 조회 목록을 대조한다. 조회 목록에는 의도한 서비스 외에도 해당 Pod를 선택하는 Service와 ingress NetworkPolicy가 들어갈 수 있어 이름이나 앱 라벨로 미리 걸러내지 않는다.
+
+```sh
+umask 077
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" \
+  get deployment,replicaset,pod,service,networkpolicy,pvc -o json > "$REPORT_DIR/admitted-objects.json"
+python3 -B deploy/install/check_customer_admitted.py \
+  --settings "$CUSTOMER_SETTINGS" --inventory "$REPORT_DIR/admitted-objects.json" \
+  > "$REPORT_DIR/admitted-result.json"
+```
+
+결과 JSON은 Deployment→ReplicaSet→Ready Pod, 한 작성자·Recreate, 허용 컨테이너·권한·Secret 투영과 마운트, HTTPS 443 Service와 앱의 namespace·라벨, 선택한 PVC의 Bound·ReadWriteOncePod를 대조한다. 선택된 Pod를 추가로 노출하는 Service나 ingress 허용 규칙이 있으면 실패한다. 배포가 진행 중이면 끝난 뒤 목록을 새로 조회한다. 별도 보고서에는 실제 프로세스 권한과 파일·장치, Cilium 정책·흐름, 저장소 보호를 남긴다. `admitted-objects.json`은 운영자 보호 경로에 두고 공유 결과에는 `admitted-result.json`만 쓴다.
+
 ## Gateway 저널 백업과 복구
 
 유지보수 창에서 정상 요청을 마친 뒤 Gateway의 모든 작성자를 중지한다. 배포의 `--data-dir`과 실제 노드의 마운트를 대조한 뒤 아래 명령을 실행한다. 예시의 `/secure/backup`은 실행 계정이 관리하는 기존 보호 디렉터리다. 백업과 스테이징 전체를 민감 기록으로 다룬다.
@@ -98,11 +113,13 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 ```sh
 python3 -B deploy/install/gateway_journals.py backup \
   --source /srv/serving/runtime/data --destination /secure/backup/gateway-20261125
+python3 -B deploy/install/gateway_journals.py verify \
+  --source /secure/backup/gateway-20261125
 python3 -B deploy/install/gateway_journals.py restore \
   --source /secure/backup/gateway-20261125 --destination /secure/backup/restored-20261125
 ```
 
-백업은 요청·거부·엔진 응답·관측·대상·정책·재검증·보존 이력의 존재하는 JSONL 파일과 크기·SHA-256 목록을 생성한다. 항목 이름은 고정 목록으로 확인한다. 기존 폴더를 덮어쓰는 동작은 거부한다. 전달 시 백업 목록의 출처를 서명 또는 별도 승인 경로로 확인한다. 복구 명령은 사본의 해시와 크기를 대조한 뒤 제한된 권한의 스테이징을 만든다.
+백업은 요청·거부·엔진 응답·관측·대상·정책·재검증·보존 이력의 존재하는 JSONL 파일과 크기·SHA-256 목록을 생성한다. 항목 이름은 고정 목록으로 확인한다. 기존 폴더를 덮어쓰는 동작은 거부한다. 전달 시 백업 목록의 출처를 서명 또는 별도 승인 경로로 확인한다. 읽기 전용 `verify`는 사본의 크기·해시, 백업 폴더 0700과 목록·저널 파일 0600, 실행 UID의 소유권을 확인한다. 승인된 별도 소유자를 확인할 때는 `--owner-uid`를 지정한다. 검증 출력에는 파일 내용이나 경로 대신 확인한 저널 수를 남긴다. 복구 명령은 사본의 해시와 크기를 대조한 뒤 제한된 권한의 스테이징을 만든다. 실제 사본에 적용한 저장소 암호화, 복호화 권한과 운영 역할은 해당 저장소의 설정 및 감사 자료로 확인한다.
 
 실제 교체를 진행하는 운영자는 기존 자료를 별도로 보존하고, 설치기의 Gateway UID 및 설정 GID에 맞게 스테이징 저널의 소유자·권한을 확인한다. 별도 시험 Gateway에 복구본을 연결해 이전 요청·증거 조회와 정상 추론을 확인한 뒤 실제 경로 교체 여부를 결정한다. 수집기 원본·커서, 인증과 승인 정책 파일, 호스트 상태는 각각의 운영 백업에 포함한다. 이전 Gateway 세션과 복구 후 수집 재개 구간은 증거에서 구분한다.
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import posixpath
 import unicodedata
 
+from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
+
 from .intent import EnforcementIntent
 
 RULE_ID = "TG-CODE-01"
@@ -83,7 +85,8 @@ def classify_code_open(record: dict, event: dict, policy, identity: dict | None)
     # Reuse heartbeat, Pod generation, interval and engine-signal checks. Only
     # phase evidence is copied; binary approval/exception verdicts are discarded.
     phase = policy.classify_exec(
-        binary=record["binary"], parent=None, image=None, observed_at=record["observed_at"], pod_uid=pod["uid"]
+        binary=record["binary"], parent=None, image=None, observed_at=record["observed_at"], pod_uid=pod["uid"],
+        scope_ref=confirmed_identity_scope_ref(identity, pod),
     )
     record.update({key: value for key, value in phase.items() if key.startswith("phase")})
     file_args = [

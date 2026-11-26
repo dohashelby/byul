@@ -1,4 +1,4 @@
-"""Back up stopped Gateway journals and restore them into a new staging directory."""
+"""Back up, verify, and stage the restoration of Gateway journals."""
 
 import argparse
 from contextlib import contextmanager
@@ -82,18 +82,23 @@ def new_private_file(path):
         os.fsync(stream.fileno())
 
 
-def copy_journal(directory_fd, name, destination):
+def journal_digest(source, info, target=None):
     digest = hashlib.sha256()
-    with regular_file(directory_fd, name) as (source, info), new_private_file(destination / name) as target:
-        remaining = info.st_size
-        while remaining:
-            chunk = source.read(min(remaining, 1024 * 1024))
-            if not chunk:
-                raise ValueError("저널 크기가 읽는 동안 줄었습니다.")
-            digest.update(chunk)
+    remaining = info.st_size
+    while remaining:
+        chunk = source.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise ValueError("저널 크기가 읽는 동안 줄었습니다.")
+        digest.update(chunk)
+        if target is not None:
             target.write(chunk)
-            remaining -= len(chunk)
+        remaining -= len(chunk)
     return {"bytes": info.st_size, "sha256": digest.hexdigest()}
+
+
+def copy_journal(directory_fd, name, destination):
+    with regular_file(directory_fd, name) as (source, info), new_private_file(destination / name) as target:
+        return journal_digest(source, info, target)
 
 
 def journal_inventory(descriptor):
@@ -117,8 +122,15 @@ def backup(data_dir, backup_dir):
     return len(files)
 
 
-def read_manifest(source):
+def require_private(info, owner_uid, mode):
+    if info.st_uid != owner_uid or stat.S_IMODE(info.st_mode) != mode:
+        raise ValueError("백업의 소유자 또는 권한이 보호 설정과 일치하지 않습니다.")
+
+
+def read_manifest(source, *, owner_uid=None):
     with regular_file(source, MANIFEST) as (stream, info):
+        if owner_uid is not None:
+            require_private(info, owner_uid, 0o600)
         if info.st_size > 8192:
             raise ValueError("백업 목록이 너무 큽니다.")
         manifest = json.loads(stream.read(8193))
@@ -142,6 +154,25 @@ def read_manifest(source):
     return files
 
 
+def verify(backup_dir, owner_uid):
+    with directory(backup_dir) as source:
+        before = os.fstat(source)
+        require_private(before, owner_uid, 0o700)
+        manifest_before = identity(os.stat(MANIFEST, dir_fd=source, follow_symlinks=False))
+        journals_before = journal_inventory(source)
+        files = read_manifest(source, owner_uid=owner_uid)
+        for name, expected in files.items():
+            with regular_file(source, name) as (stream, info):
+                require_private(info, owner_uid, 0o600)
+                if info.st_size != expected["bytes"] or journal_digest(stream, info) != expected:
+                    raise ValueError("저널 해시 또는 크기가 백업 목록과 일치하지 않습니다.")
+        if (identity(os.fstat(source)) != identity(before)
+                or identity(os.stat(MANIFEST, dir_fd=source, follow_symlinks=False)) != manifest_before
+                or journal_inventory(source) != journals_before):
+            raise ValueError("검증 중 백업 파일이 변경되었습니다.")
+    return len(files)
+
+
 def restore(backup_dir, staging_dir):
     with directory(backup_dir) as source:
         files = read_manifest(source)
@@ -154,25 +185,40 @@ def restore(backup_dir, staging_dir):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("backup", "restore"))
+    parser.add_argument("operation", choices=("backup", "verify", "restore"))
     parser.add_argument("--source", type=Path, required=True, help="정지한 Gateway 자료 또는 백업 폴더")
-    parser.add_argument("--destination", type=Path, required=True, help="아직 존재하지 않는 백업 또는 스테이징 폴더")
+    parser.add_argument("--destination", type=Path, help="새 백업 또는 스테이징 폴더")
+    parser.add_argument("--owner-uid", type=int, help="verify가 확인할 백업 소유자 UID (기본값: 실행 UID)")
     args = parser.parse_args(argv)
+    verifying = args.operation == "verify"
+    if verifying and args.destination is not None:
+        parser.error("verify에는 --destination을 쓸 수 없습니다.")
+    if not verifying and (args.destination is None or args.owner_uid is not None):
+        parser.error("backup/restore에는 --destination이 필요하며 --owner-uid는 verify에서만 사용합니다.")
+    if args.owner_uid is not None and args.owner_uid < 0:
+        parser.error("--owner-uid는 0 이상이어야 합니다.")
     try:
         source = args.source.absolute()
-        destination = args.destination.absolute()
-        if source.is_symlink() or destination.is_symlink():
+        if source.is_symlink():
             raise ValueError("입력과 출력에 심볼릭 링크를 사용할 수 없습니다.")
-        source = source.resolve(strict=True)
-        parent = destination.parent.resolve(strict=True)
-        if parent.is_relative_to(source):
-            raise ValueError("출력 폴더는 원본 폴더 외부에 있어야 합니다.")
-        operation = backup if args.operation == "backup" else restore
-        count = operation(source, parent / destination.name)
+        if verifying:
+            owner_uid = os.geteuid() if args.owner_uid is None else args.owner_uid
+            count = verify(source.parent.resolve(strict=True) / source.name, owner_uid)
+        else:
+            source = source.resolve(strict=True)
+            destination = args.destination.absolute()
+            if destination.is_symlink():
+                raise ValueError("입력과 출력에 심볼릭 링크를 사용할 수 없습니다.")
+            parent = destination.parent.resolve(strict=True)
+            if parent.is_relative_to(source):
+                raise ValueError("출력 폴더는 원본 폴더 외부에 있어야 합니다.")
+            operation = backup if args.operation == "backup" else restore
+            count = operation(source, parent / destination.name)
     except (OSError, ValueError, RecursionError):
         print("저널 작업 실패. 원본 정지 상태, 경로·권한, 백업 목록과 해시를 확인하세요.")
         return 1
-    print(f"Gateway 저널 {count}개 {'백업' if args.operation == 'backup' else '복구 스테이징'} 완료")
+    label = {"backup": "백업", "verify": "백업 검증", "restore": "복구 스테이징"}[args.operation]
+    print(f"Gateway 저널 {count}개 {label} 완료")
     return 0
 
 

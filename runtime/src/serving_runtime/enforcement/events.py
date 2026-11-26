@@ -9,6 +9,7 @@ import re
 from typing import Any, Iterable
 
 from serving_runtime.common.clock import utc_now as _utc_now
+from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
 from serving_runtime.observation.store import JsonlStore
 
 
@@ -351,6 +352,7 @@ def parse_tetragon(
                     image=_image_digest(event.get("process")),
                     observed_at=observed_at,
                     pod_uid=(raw_process["pod"].get("uid") if isinstance(raw_process.get("pod"), dict) else None),
+                    scope_ref=confirmed_identity_scope_ref(identity, raw_process.get("pod")),
                 )
             )
         elif exec_policy is not None and "pod" in raw_process and not isinstance(raw_process["pod"], dict):

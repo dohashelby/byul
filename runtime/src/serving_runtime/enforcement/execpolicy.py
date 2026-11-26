@@ -21,6 +21,8 @@ import re
 import threading
 from typing import Any
 
+from serving_runtime.observation.identity_scope import identity_scope_ref
+
 from .intent import PHASES, EnforcementIntent, IntentError, _reject_constant, _unique_object
 
 
@@ -553,6 +555,7 @@ class ExecPolicy:
         image: str | None,
         observed_at: str,
         pod_uid: str | None = None,
+        scope_ref: str | None = None,
     ) -> dict[str, Any]:
         # Tetragon supplies the execve argument. Compare it exactly: lexical
         # normalization could turn an attacker-controlled path into an allowlisted one.
@@ -582,6 +585,14 @@ class ExecPolicy:
                     else "pod_uid_mismatch"
                 ),
             )
+        elif collector is not None:
+            collector_scope = identity_scope_ref(
+                collector.get("context"), collector.get("namespace"), collector["pod_uid"], collector.get("container_id")
+            )
+            if collector_scope is None or scope_ref is None:
+                timeline, timeline_error = (), "container_scope_unavailable"
+            elif scope_ref != collector_scope:
+                timeline, timeline_error = (), "container_scope_mismatch"
         entries = [entry for entry in timeline if at is not None and entry.active(at)]
         active = sorted({entry.phase for entry in entries})
         bases = sorted({entry.basis for entry in entries})

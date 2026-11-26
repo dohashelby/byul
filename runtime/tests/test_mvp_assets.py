@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.request import urlopen
@@ -52,6 +53,26 @@ class AssetIntegrityTests(unittest.TestCase):
         self.assertEqual(result["counts"]["changed"], 1)
         self.assertEqual(result["counts"]["missing"], 1)
         self.assertEqual(result["extra_files"], ["new.txt"])
+
+    def test_path_identity_disagreement_cannot_report_intact(self) -> None:
+        from serving_runtime.target import assets
+
+        manifest = load_manifest(self.manifest_path)
+        real_stat = os.stat
+
+        def inconsistent_inventory(path, *args, **kwargs):
+            info = real_stat(path, *args, **kwargs)
+            if path == "sub/weights.bin" and "dir_fd" in kwargs:
+                return SimpleNamespace(
+                    st_dev=info.st_dev, st_ino=info.st_ino + 1, st_mode=info.st_mode,
+                    st_size=info.st_size, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                )
+            return info
+
+        with patch.object(assets.os, "stat", side_effect=inconsistent_inventory):
+            result = check(manifest)
+        self.assertFalse(result["intact"])
+        self.assertEqual(result["counts"]["unreadable"], 1)
 
     def test_unwalked_root_reports_unknown_walk_counts(self) -> None:
         document = load_manifest(self.manifest_path)

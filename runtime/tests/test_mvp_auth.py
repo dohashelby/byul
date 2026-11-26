@@ -594,6 +594,55 @@ class AuthGatewayHttpTests(AuthHttpBase):
         status_text = json.dumps(self.status()["auth"])
         self.assertNotIn(token_digest(INFERENCE_TOKEN), status_text)
 
+    def test_model_inventory_and_generation_follow_current_principal_grants(self) -> None:
+        other_token = "lab-test-other-model-inference-token"
+        document = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
+        document["principals"].append(
+            {
+                "principal_id": "client-b",
+                "roles": ["inference"],
+                "token_sha256": token_digest(other_token),
+                "allowed_models": ["other-model"],
+            }
+        )
+        path = self.write_json("auth.json", document)
+        self.start(path, require_client_auth=True)
+
+        def inventory(token):
+            request = Request(self.url("/v1/models"), headers={"Authorization": f"Bearer {token}"})
+            with urlopen(request, timeout=3) as response:
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                return [model["id"] for model in json.load(response)["data"]]
+
+        self.assertEqual(inventory(INFERENCE_TOKEN), ["test-model"])
+        self.assertEqual(inventory(other_token), ["other-model"])
+        for token, principal, model in (
+            (INFERENCE_TOKEN, "client-a", "test-model"),
+            (other_token, "client-b", "other-model"),
+        ):
+            status, headers, _ = self.post(chat(model), token)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.final_record(headers["X-Request-ID"])["auth"]["principal_id"], principal)
+
+        document["principals"][0]["allowed_models"] = ["other-model"]
+        self.write_json("auth-next.json", document).replace(path)
+        self.assertEqual(inventory(INFERENCE_TOKEN), ["other-model"])
+        self.assertEqual(inventory(other_token), ["other-model"])
+        completions = "/v1/completions"
+        retired = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
+        status, headers, body = self.post(retired, INFERENCE_TOKEN, path=completions)
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (403, "PRINCIPAL_MODEL_NOT_ALLOWED"))
+        denied_id = headers["X-Request-ID"]
+        self.assertFalse(self.final_record(denied_id)["delivery"]["attempted"])
+        self.assertNotIn(denied_id, {receipt["request_id"] for receipt in self.engine.receipts})
+
+        allowed = json.dumps({"model": "other-model", "prompt": "hello"}).encode()
+        for token in (INFERENCE_TOKEN, other_token):
+            status, headers, _ = self.post(allowed, token, path=completions)
+            self.assertEqual(status, 200)
+            receipt, = (entry for entry in self.engine.receipts if entry["request_id"] == headers["X-Request-ID"])
+            self.assertEqual(receipt["model"], "other-model")
+
     def test_broken_auth_config_fails_closed_as_error(self) -> None:
         self.start(self.write_json("auth.json", {"schema_version": "runtime-auth/1.0"}))
         status, headers, body = self.post(chat(), INFERENCE_TOKEN)

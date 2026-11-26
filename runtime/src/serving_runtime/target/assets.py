@@ -169,7 +169,18 @@ def _open_root(root: Path) -> int:
     info = _root_lstat(root)
     if info is None or not stat.S_ISDIR(info.st_mode):
         raise NotADirectoryError(str(root))
-    return os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if not os.path.samestat(info, os.fstat(descriptor)):
+            raise OSError("asset root changed before opening")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def _file_version(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _inspect_relative(root_descriptor: int, relative: str) -> FileInfo:
@@ -212,7 +223,14 @@ def _inspect_relative(root_descriptor: int, relative: str) -> FileInfo:
                 raise _SymlinkFound(relative) from error
             raise
         try:
-            return inspect_open_file(descriptor)
+            version = _file_version(info)
+            if version != _file_version(os.fstat(descriptor)):
+                raise OSError("asset changed before opening")
+            observed = inspect_open_file(descriptor)
+            current = os.stat(relative, dir_fd=root_descriptor, follow_symlinks=False)
+            if version != _file_version(current):
+                raise OSError("asset path changed during inspection")
+            return observed
         finally:
             os.close(descriptor)
     finally:
@@ -238,9 +256,13 @@ def snapshot(root: str | Path) -> dict[str, Any]:
     files = []
     root_descriptor = _open_root(root_path)
     try:
+        if not os.path.samestat(root_info, os.fstat(root_descriptor)):
+            raise ValueError("asset root changed during snapshot")
         for relative in regular:
             info = _inspect_relative(root_descriptor, relative)
             files.append({"path": relative, "sha256": info.sha256, "size": info.size_bytes})
+        if not os.path.samestat(root_info, _root_lstat(root_path)):
+            raise ValueError("asset root changed during snapshot")
     finally:
         os.close(root_descriptor)
     if not files:
@@ -260,6 +282,9 @@ def check(manifest: dict[str, Any]) -> dict[str, Any]:
     if root_info is not None and stat.S_ISDIR(root_info.st_mode):
         try:
             root_descriptor = _open_root(root)
+            if not os.path.samestat(root_info, os.fstat(root_descriptor)):
+                os.close(root_descriptor)
+                root_descriptor = None
         except OSError:
             root_descriptor = None
     for entry in manifest["files"]:
@@ -290,7 +315,13 @@ def check(manifest: dict[str, Any]) -> dict[str, Any]:
         os.close(root_descriptor)
     expected = {entry["path"] for entry in manifest["files"]}
     if root_info is not None and stat.S_ISDIR(root_info.st_mode):
-        regular, links, walk_errors, walk_error_count = _walk(root)
+        try:
+            regular, links, walk_errors, walk_error_count = _walk(root)
+            if not os.path.samestat(root_info, _root_lstat(root)):
+                raise OSError("asset root changed during checking")
+        except (OSError, ValueError) as error:
+            regular, links = [], []
+            walk_errors, walk_error_count = [{"path": ".", "error": type(error).__name__}], 1
         extra = [path for path in regular if path not in expected]
         extra_links = [path for path in links if path not in expected]
         extra_file_count: int | None = len(extra)

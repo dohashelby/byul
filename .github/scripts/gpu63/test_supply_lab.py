@@ -86,3 +86,13 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(spec["runtimeClassName"], "nvidia")
         self.assertEqual(engine["resources"]["limits"]["nvidia.com/gpu"], "1")
         self.assertEqual(engine["resources"]["limits"]["memory"], "24Gi")
+
+    def test_component_only_pod_has_no_gpu_assignment(self):
+        pod = supply_lab.engine_pod("test", "img", Path("/approved"), Path("/job/trials"),
+                                    Path("/job/assets"), Path("/job/journals"), physical_gpu=False)
+        spec = pod["spec"]
+        self.assertNotIn("runtimeClassName", spec)
+        container, = spec["containers"]
+        self.assertNotIn("nvidia.com/gpu", container["resources"]["limits"])
+        self.assertNotIn("nvidia.com/gpu", container["resources"]["requests"])
+        self.assertIn({"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"}, container["env"])

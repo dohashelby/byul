@@ -40,7 +40,7 @@ def bundle(directory, reference):
     return archive, sources
 
 
-def engine_pod(run, image, model_root, scratch, assets, lifecycle_data):
+def engine_pod(run, image, model_root, scratch, assets, lifecycle_data, *, physical_gpu=True):
     paths = [("model", "/models", model_root, True), ("work", "/case-work", scratch, False),
              ("control", "/case-control", scratch.parent / "case-control", True),
              ("assets", "/guard-lifecycle", assets, True), ("journals", "/guard-lifecycle/data", lifecycle_data, False)]
@@ -62,13 +62,19 @@ def engine_pod(run, image, model_root, scratch, assets, lifecycle_data):
                    "env": [{"name": k, "value": v} for k, v in env.items()] + [
                        {"name": "BYUL_POD_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}}],
                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
-    return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "engine", "namespace": run,
+    pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "engine", "namespace": run,
             "labels": {"app": "serving-engine", "guard.run": run, stock.LABEL: run}},
             "spec": {"runtimeClassName": "nvidia", "automountServiceAccountToken": False,
                      "enableServiceLinks": False, "restartPolicy": "Never",
                      "terminationGracePeriodSeconds": 4, "securityContext": {"runAsNonRoot": True, "runAsUser": 2000,
                          "runAsGroup": 0, "fsGroup": 2000, "seccompProfile": {"type": "RuntimeDefault"}},
                      "containers": [designation], "volumes": volumes}}
+    if not physical_gpu:
+        pod["spec"].pop("runtimeClassName")
+        for limits in designation["resources"].values():
+            limits.pop("nvidia.com/gpu")
+        designation["env"].append({"name":"NVIDIA_VISIBLE_DEVICES","value":"void"})
+    return pod
 
 
 def snapshot(kube, run, uid):
@@ -89,6 +95,63 @@ def snapshot(kube, run, uid):
 def error_details(error):
     return {"error": type(error).__name__, "message": str(error)[:640], "frames": [
         {"file": Path(frame.filename).name, "line": frame.lineno} for frame in traceback.extract_tb(error.__traceback__)]}
+
+
+def check_host_gpu(kube, releases, folder):
+    def command(*args):
+        try:
+            p = subprocess.run(args, capture_output=True, timeout=12)
+            return {"exit": p.returncode, "out": p.stdout.decode(errors="replace")[-8000:],
+                    "err": p.stderr.decode(errors="replace")[-1400:]}
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"exit": None, "error": str(exc)[:512]}
+
+    kernel = os.uname().release
+    query = command(*stock.GPU_QUERY)
+    if query["exit"] != 0:
+        versions = {}
+        for directory in sorted(Path("/lib/modules").iterdir()):
+            if directory.is_dir():
+                versions[directory.name] = {k:command("modinfo", "-k", directory.name, "-F", k, "nvidia")
+                                             for k in ("filename", "version", "vermagic", "signer")}
+        state = {"kernel":kernel, "nvidia_smi":query, "installed_kernel_modules":versions,
+                 "dkms":command("dkms", "status"), "gpu_pci":command("lspci", "-nnk", "-d", "10de:"),
+                 "driver_packages":command("dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Package} ${Version}\\n",
+                                           "nvidia-driver*", "nvidia-dkms*", "linux-modules-nvidia*",
+                                           "linux-headers*aws*", "nvidia-kernel-common*"),
+                 "loaded_driver":command("cat","/proc/driver/nvidia/version"),
+                 "kernel_messages":command("journalctl","-k","--no-pager","--grep","NVRM|[Nn]vidia","-n","28"),
+                 "known_installed_kernels":command("journalctl","-k","--no-pager","--grep","^Linux version","-n","5"),
+                 "offline_vendor_builds":[str(p) for p in sorted(Path("/var/lib/dkms").glob("nvidia*/*/*/*/module/nvidia.ko*"))][:32],
+                 "boot_files":[p.name for p in sorted(Path("/boot").glob("vmlinuz-*"))],
+                 "device_nodes":[p.name for p in sorted(Path("/dev").glob("nvidia*"))]}
+        stock.save(folder, "host-driver-diagnostic.json", state)
+        print("host-driver-check " + kernel + " " + str(query.get("err", ""))[:240], flush=True)
+        current = versions.get(kernel, {})
+        if current.get("vermagic", {}).get("out", "").split()[:1] == [kernel]:
+            stock.save(folder, "installed-driver-initialization.json",
+                       {name:command("modprobe", "--", name) for name in ("nvidia", "nvidia_uvm")})
+        # Driver device discovery may complete after kubelet and the control plane become ready.
+        for _ in range(22):
+            query = command(*stock.GPU_QUERY)
+            if query["exit"] == 0:
+                break
+            time.sleep(4)
+        stock.save(folder, "host-driver-final-query.json", query)
+        if query["exit"] != 0:
+            raise ValueError("PHYSICAL_GPU_UNAVAILABLE_AFTER_INSTALLED_DRIVER_CHECK")
+    return stock.verify_host(kube, releases)
+
+
+def component_host(kube, releases):
+    context = stock.kube(kube, "config", "current-context", limit=256).decode().strip()
+    retained = stock.read(kube, "-n", "serving-lab", "get", "deployment", "serving-engine")
+    images = stock.command("ctr", "-n", "k8s.io", "images", "ls").decode().splitlines()[1:]
+    resident = {parts[0]:parts[2] for line in images if len(parts := line.split()) >= 3}
+    if (sha256(context.encode()).hexdigest() != stock.CONTEXT_SHA or retained["spec"]["replicas"] != 0
+            or any(resident.get(x["image"]) != x["image"].rsplit("@", 1)[1] for x in releases.values())):
+        raise ValueError("COMPONENT_HOST_BINDING_UNAVAILABLE")
+    return context
 
 
 def invoke(kube, run, command, *, stdin=None, timeout=1200):
@@ -241,7 +304,16 @@ def run(args):
         pol = sequential63.policy(pack, deadline, requested=list(full_supply_inputs.CHECKS))
         approved, releases = stock.preflight(args.reference)
         stock.save(folder, "model-inventory.json", stock.require_model(root, args.model_root, approved))
-        context, devices = stock.verify_host(kube, releases)
+        physical_gpu = True
+        try:
+            context, devices = check_host_gpu(kube, releases, folder)
+        except ValueError as error:
+            if str(error) != "PHYSICAL_GPU_UNAVAILABLE_AFTER_INSTALLED_DRIVER_CHECK":
+                raise
+            context, devices = component_host(kube, releases), set()
+            physical_gpu = False
+            print("No physical GPU. Running only installed acquisition and reader components.", flush=True)
+        progress["physical_gpu"] = physical_gpu
         release = releases[args.side]
         namespace = stock.create(kube, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
             "name": run_id, "labels": {"byul.lab/owned": "true", stock.LABEL: run_id, "guard.run": run_id}}})
@@ -266,18 +338,23 @@ def run(args):
         cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run_id},
               "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in sources.items()}}
         stock.kube(kube, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
-        stock.create(kube, engine_pod(run_id, release["image"], args.model_root, scratch, assets, journals))
+        stock.create(kube, engine_pod(run_id, release["image"], args.model_root, scratch, assets, journals,
+                                     physical_gpu=physical_gpu))
         stock.kube(kube, "-n", run_id, "wait", "pod/engine", "--for=condition=Ready", "--timeout=135s", timeout=142)
         binding, owner = snapshot(kube, run_id, uid)
         kubexec = ("-n", run_id, "exec", "engine", "-c", "engine", "--")
         version = stock.kube(kube, *kubexec, "python3", "-I", "-S", "-B", "-c", stock.VERSION_PROGRAM).decode().strip()
-        (device, gpu_model, driver), = stock.gpu_rows(stock.kube(kube, *kubexec, *stock.GPU_QUERY))
-        if {device} != devices or version != release["version"]:
+        device = gpu_model = driver = None
+        if physical_gpu:
+            (device, gpu_model, driver), = stock.gpu_rows(stock.kube(kube, *kubexec, *stock.GPU_QUERY))
+        if (physical_gpu and {device} != devices) or version != release["version"]:
             raise ValueError("INSTALLED_ENGINE_GPU_BINDING_CHANGED")
         env = Environment(id=new_id("ENV"), data_origin=DataOrigin.DECLARED,
             engine={"name": "vllm", "version": version, "image_digest": release["image"]},
-            runtime={"gpu_count": 1, "nodes": 1, "tp_groups": 1, "tp_size": 1, "pp_size": 1, "dp_size": 1,
-                     "gpu_model": gpu_model, "driver": driver, "platform": "Linux x86_64 Kubernetes owned supply preparation"},
+            runtime={"gpu_count": int(physical_gpu), "nodes": 1, "tp_groups": 1, "tp_size": 1 if physical_gpu else None,
+                     "pp_size": 1 if physical_gpu else None, "dp_size": 1 if physical_gpu else None,
+                     "gpu_model": gpu_model, "driver": driver, "platform": "Linux x86_64 Kubernetes owned supply preparation"
+                     if physical_gpu else "Linux x86_64 Kubernetes exact OCI acquisition and reader components, no GPU assigned"},
             model={"id": stock.MODEL, "revision": stock.REVISION, "inventory_sha256": stock.MODEL_INVENTORY}).seal()
         target = {"schema": "guard-kubernetes-lifecycle-target/1", "run_id": run_id, "lab": True,
                   "environment_ref": env.ref().model_dump(mode="json"), "kubernetes": {"context": context, "engine": binding}}
@@ -286,7 +363,7 @@ def run(args):
         captured = {"environment": env, "environment_path": stock.save(folder, "environment.json", env.model_dump(mode="json")),
                     "target_path": target_path}
         stock.save(folder, "engine-identity.json", {"owner": owner, "version": version, "gpu": gpu_model,
-                   "driver": driver, "gpu_uuid_sha256": sha256(device.encode()).hexdigest(), "producer": digest})
+                   "driver": driver, "gpu_uuid_sha256": sha256(device.encode()).hexdigest() if device else None, "producer": digest})
         phase = "passive-observation"
         try:
             passive = invoke(kube, run_id, ["python3", "-I", "-B", "/guard-tools/supply_baseline_probe.py",
@@ -295,7 +372,10 @@ def run(args):
         except Exception as error:
             stock.save(folder, "passive-observation-error.json", error_details(error))
         configs = {"check_config": {}, "run_binding": {}}
-        for cid in (args.cases or supply_producer.CASES):
+        cases = list(args.cases or supply_producer.CASES)
+        if not physical_gpu:
+            cases = [cid for cid in cases if cid in ("LIF-02", "PLT-03", "PLT-05", "SUP-12")]
+        for cid in cases:
             roles = {}
             for role in ("normal", "challenge"):
                 phase = cid + "-" + role
@@ -339,7 +419,7 @@ def run(args):
             if len(roles) == 2:
                 configs["check_config"][cid] = roles
                 configs["run_binding"][cid] = {"record_producer": str(archive)}
-            if cid == "SUP-12" and len(configs["check_config"]) >= 3:
+            if cid == "SUP-12" and len(configs["check_config"]) >= 3 and physical_gpu:
                 # Keep an original EVD/RPT for the already closed records even if the node later restarts.
                 checkpoint = export / "before-model-boots"
                 checkpoint.mkdir()

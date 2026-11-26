@@ -156,6 +156,15 @@ class QueryService:
             normalized.append(item)
         return normalized
 
+    @staticmethod
+    def _public_records(records):
+        return [
+            {**record, "delivery": {k: v for k, v in delivery.items() if k != "backend_generation_sha256"}}
+            if isinstance(delivery := record.get("delivery"), dict) and "backend_generation_sha256" in delivery
+            else record
+            for record in records
+        ]
+
     def _read_gateway_window(self):
         records, corrupt, truncated = self._gateway_store.read_recent()
         return self._group(self._normalize(records)), corrupt, truncated
@@ -245,7 +254,9 @@ class QueryService:
         if include_records:
             # Same authorized, bounded journal snapshot as the list. Never fall
             # back to full per-request scans or expand the current window.
-            payload["gateway_records"] = {view["request_id"]: grouped[view["request_id"]] for view in selected}
+            payload["gateway_records"] = {
+                view["request_id"]: self._public_records(grouped[view["request_id"]]) for view in selected
+            }
         return payload
 
     def attribute_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -427,7 +438,7 @@ class QueryService:
         return {
             "request_id": request_id,
             "backend_kind": backend_kind,
-            "gateway_records": gateway_records,
+            "gateway_records": self._public_records(gateway_records),
             "final_state": final_state,
             "engine_receipts": matching_receipts,
             "engine_live": live,

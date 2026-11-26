@@ -53,7 +53,7 @@ from serving_runtime.policy.approval import (
     unavailable_policy_result,
 )
 from serving_runtime.gateway.auth import AuthConfigReader, AuthState
-from serving_runtime.target.pod_routes import PodRoute, select_pod_route
+from serving_runtime.target.pod_routes import PodRoute, pod_generation_sha256, select_pod_route
 from serving_runtime.target.target import (
     KubernetesTargetCollector,
     TargetPodSnapshotCollector,
@@ -549,7 +549,8 @@ class GatewayApp:
         return route in (PodRoute(**row) for row in rows)
 
     def _record_routed_pod(self, route):
-        self._records.set_backend_pod(route.evidence())
+        generation = pod_generation_sha256(route.pod_uid, route.container_id, route.image_digest, route.restart_count)
+        self._records.set_backend_pod(route.evidence(), generation)
 
     def _approval_result(self) -> ApprovalResult | None:
         if self._approval_verifier is None:

@@ -53,9 +53,11 @@ class RequestRecords:
         self._request_local.policy_snapshot = None
         self._request_local.target_snapshot = None
         self._request_local.backend_pod = None
+        self._request_local.backend_generation_sha256 = None
 
-    def set_backend_pod(self, pod: dict[str, str]) -> None:
+    def set_backend_pod(self, pod: dict[str, str], generation_sha256: str | None) -> None:
         self._request_local.backend_pod = dict(pod)
+        self._request_local.backend_generation_sha256 = generation_sha256
 
     def bind_context(self, policy_state: PolicyState) -> None:
         """Freeze the admission policy and target generation for this request.
@@ -217,7 +219,10 @@ class RequestRecords:
                 "error_code": error_code,
                 **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
                 **(
-                    {"backend_pod": self._request_local.backend_pod.copy()}
+                    {
+                        "backend_pod": self._request_local.backend_pod.copy(),
+                        "backend_generation_sha256": self._request_local.backend_generation_sha256,
+                    }
                     if attempted and getattr(self._request_local, "backend_pod", None) is not None
                     else {}
                 ),

@@ -6,6 +6,8 @@ from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
 from ipaddress import ip_address
+import json
+import re
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +21,7 @@ class PodRoute:
     node: str
     container_id: str
     image_digest: str
+    restart_count: int | None = None
 
     def evidence(self) -> dict[str, str]:
         return {
@@ -28,6 +31,22 @@ class PodRoute:
             "node": self.node,
             "source": "direct_pod",
         }
+
+
+def pod_generation_sha256(pod_uid, container_id, image_digest, restart_count) -> str | None:
+    """Fingerprint a Pod's engine generation without exporting container IDs."""
+    if (
+        not _canonical_uid(pod_uid)
+        or not isinstance(container_id, str)
+        or re.fullmatch(r"[a-z0-9_-]+://[0-9a-f]{64}", container_id) is None
+        or not isinstance(image_digest, str)
+        or re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest) is None
+        or type(restart_count) is not int
+        or restart_count < 0
+    ):
+        return None
+    values = ["byul-pod-generation/1", pod_uid, container_id, image_digest, restart_count]
+    return sha256(json.dumps(values, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
 def _pod_address(raw: object) -> str | None:
@@ -106,7 +125,10 @@ def _read_candidate(
         or not container_id
     ):
         return None
-    return PodRoute(address, namespace, name, uid, node, container_id, image_digest)
+    restart_count = engine.get("restartCount")
+    if type(restart_count) is not int or restart_count < 0:
+        restart_count = None
+    return PodRoute(address, namespace, name, uid, node, container_id, image_digest, restart_count)
 
 
 def ready_pod_routes(

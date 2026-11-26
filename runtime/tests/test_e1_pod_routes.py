@@ -28,7 +28,7 @@ from serving_runtime.gateway.cache_isolation import (
 from serving_runtime.gateway.backend import load_backend_config
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.policy.policy import load_policy
-from serving_runtime.target.pod_routes import ready_pod_routes, select_pod_route
+from serving_runtime.target.pod_routes import pod_generation_sha256, ready_pod_routes, select_pod_route
 from serving_runtime.target.target import (
     POD_SNAPSHOT_SCHEMA,
     KubernetesSelector,
@@ -63,7 +63,8 @@ def pod(number, address, **status_overrides):
                     "ready": True,
                     "state": {"running": {}},
                     "imageID": f"registry/engine@{DIGEST}",
-                    "containerID": f"containerd://engine-{number}",
+                    "containerID": f"containerd://{number:064x}",
+                    "restartCount": 0,
                 }
             ],
             **status_overrides,
@@ -281,6 +282,9 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
                 "node": "node-1",
                 "source": "direct_pod",
             }
+            assert record["delivery"]["backend_generation_sha256"] == pod_generation_sha256(
+                str(UUID(int=1)), f"containerd://{1:064x}", digest, 0,
+            )
         assert service.request_count == service.tokenize_calls == 0
         assert direct.request_count == direct.tokenize_calls == 3
         salts = [item["extra_values"]["cache_salt"] for item in direct.requests]

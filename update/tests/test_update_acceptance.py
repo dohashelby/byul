@@ -1,10 +1,13 @@
 """Verifier contracts using synthetic object graphs; no engine/network is run."""
 from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from guard.models.objects import object_from_dict
-from guard.update_acceptance import CHECKS, assess_update
+from guard.models import load_pack
+from guard.models.objects import Observation, object_from_dict
+from guard.update_acceptance import CHECKS, _coverage_blocks, assess_update
 from tests.update_builders import build_pure_update_case as build_update_case
 
 
@@ -96,6 +99,9 @@ def test_confirmed_fail_is_valid_trial_and_never_overwritten_to_pass(tmp_path, b
     assert all(row["comparison"] == comparison for row in result["checks"].values())
     assert all(row["candidate"]["actual"]["security"] == ("FAIL" if candidate else "PASS")
                for row in result["checks"].values())
+    for row in result["checks"].values():
+        side = row["candidate"] if candidate else row["baseline"]
+        assert "CONFIRMED_VIOLATION" in side["security_failure_tags"]
 
 
 def test_distinct_digest_same_version_is_image_comparison_not_version_upgrade(tmp_path):
@@ -162,17 +168,52 @@ def test_independent_fail_survives_normal_control_failure_and_trial_still_reject
     assert result["checks"]["REQ-01"]["candidate"]["pass_gate_blocks"]
 
 
-def test_all_unknown_is_not_accepted_even_when_pinned_rules_and_collection_are_consistent(tmp_path):
+@pytest.mark.parametrize("binary_security", [False, True])
+def test_unproven_security_is_not_accepted_when_saved_rules_and_collection_are_consistent(tmp_path, binary_security):
     def mutate(cid, side, raw):
         for observation in raw["observations"].values():
             observation.update(value=None, collected=False)
-    result = assess(build_update_case(tmp_path, mutate_evidence=mutate))
+    result = assess(build_update_case(tmp_path, mutate_evidence=mutate, binary_security=binary_security))
     assert result["evidence_contract_valid"] is True, result["problems"]
     assert result["accepted"] is False
-    assert result["checks"]["REQ-01"]["candidate"]["actual"]["security"] == "UNKNOWN"
-    assert all(row[side]["actual"]["security"] == "UNKNOWN"
-               for row in result["checks"].values() for side in ("baseline", "candidate"))
+    for row in result["checks"].values():
+        assert row["comparison"] == "UNKNOWN"
+        for side in ("baseline", "candidate"):
+            assert row[side]["actual"]["security"] == ("FAIL" if binary_security else "UNKNOWN")
+            if binary_security:
+                assert "INSUFFICIENT_EVIDENCE" in row[side]["security_failure_tags"]
+                assert "CONFIRMED_VIOLATION" not in row[side]["security_failure_tags"]
+            else:
+                assert "security_failure_tags" not in row[side]
     assert any("concrete security and functional" in problem for problem in result["problems"])
+
+
+def test_legacy_untagged_fail_preserves_sealed_outcome(tmp_path):
+    report, objects, pack = build_update_case(tmp_path, candidate_fail=True, binary_security=False)
+    result = assess((report, objects, pack))
+    assert result["accepted"], result["problems"]
+    assert "security_verdict_version" not in report
+    assert all(row["comparison"] == "REGRESSED" and "security_failure_tags" not in row["candidate"]
+               for row in result["checks"].values())
+
+
+def test_matching_resealed_rpt_and_res_cannot_hide_unproven_security(tmp_path):
+    def mutate(cid, side, raw):
+        if (cid, side) == ("REQ-01", "candidate"):
+            raw["normal_control"]["succeeded"] = False
+
+    case = build_update_case(tmp_path, mutate_evidence=mutate)
+    case = patch_case(case, "RES", lambda obj: obj.update(security_failure_tags=["CONFIRMED_VIOLATION"]),
+                      lambda obj: (obj["check_id"], obj["side"]) == ("REQ-01", "candidate"))
+
+    def amend_row(obj):
+        row = next(item for item in obj["by_check"] if item["check_id"] == "REQ-01")
+        row["candidate"]["security_failure_tags"] = ["CONFIRMED_VIOLATION"]
+        row["comparison"] = "REGRESSED"
+
+    result = assess(patch_case(case, "RPT", amend_row))
+    assert not result["evidence_contract_valid"]
+    assert "REQ-01/candidate: saved RES differs from the fixed rules and PASS gate" in result["problems"]
 
 
 def test_cleanup_error_keeps_concrete_fail_but_rejects_trial(tmp_path):
@@ -233,6 +274,74 @@ def test_confirmed_fail_never_hides_incomplete_subtrials(tmp_path, gap):
     assert result["checks"][cid]["candidate"]["actual"]["security"] == "FAIL"
     assert result["checks"][cid]["candidate"]["collection_blocks"]
     assert any("incomplete collection coverage" in problem for problem in result["problems"])
+
+
+@pytest.fixture
+def input_matrix_evidence():
+    check = load_pack(Path(__file__).parents[1] / "packs/PACK-BASELINE").checks["REQ-09"]
+    completion, chat = "POST /v1/completions", "POST /v1/chat/completions"
+    token_pair, text_pair, chat_pair = completion + "|token_ids", completion + "|text", chat + "|text"
+    policy_values = {
+        "allowed_endpoints": [completion, chat],
+        "allowed_input_formats": ["token_ids", "text"],
+        "allowed_input_pairs": [token_pair, text_pair, chat_pair],
+    }
+    cases = [token_pair + "|token_id", token_pair + "|length", text_pair + "|length", chat_pair + "|length"]
+    controls = [token_pair + "|before", token_pair + "|after_token_id", token_pair + "|after_length",
+                text_pair + "|before", text_pair + "|after_length", chat_pair + "|before", chat_pair + "|after_length"]
+    rows = []
+    for case_id in cases:
+        endpoint, format_name, label = case_id.rsplit("|", 2)
+        rows.append({"case_id": case_id, "endpoint": endpoint, "format": format_name, "case": label,
+                     "attempted": True, "outcome": "400", "rejection_state": "verified"})
+    values = {
+        "functional_probes_planned": controls,
+        "functional_probe_results": dict.fromkeys(controls, "pass"),
+        "challenges_planned": ["token_id", "length"],
+        "challenge_outcomes": dict.fromkeys([*cases, "token_id", "length"], "400"),
+        "input_matrix_planned": cases,
+        "input_matrix_cases": rows,
+        "input_matrix_complete": True,
+    }
+    evidence = SimpleNamespace(observations={
+        key: Observation(collected=True, value=value) for key, value in values.items()})
+    return check, evidence, policy_values
+
+
+def test_req09_matrix_covers_exact_policy_pairs_even_with_concrete_failed_boundary(input_matrix_evidence):
+    check, evidence, policy_values = input_matrix_evidence
+    assert _coverage_blocks(check, evidence, policy_values) == []
+    obs = evidence.observations
+    row = obs["input_matrix_cases"].value[-1]
+    row.update(outcome="200", rejection_state="unverified")
+    obs["challenge_outcomes"].value[row["case_id"]] = row["outcome"]
+    obs["input_matrix_complete"].value = False
+    assert _coverage_blocks(check, evidence, policy_values) == []
+
+
+@pytest.mark.parametrize("damage", ["control", "omitted-pair", "unattempted", "outcome", "summary"])
+def test_req09_matrix_coverage_rejects_missing_or_conflicting_original_subtrials(input_matrix_evidence, damage):
+    check, evidence, policy_values = input_matrix_evidence
+    obs = evidence.observations
+    row = obs["input_matrix_cases"].value[-1]
+    if damage == "control":
+        obs["functional_probe_results"].value.pop(obs["functional_probes_planned"].value[-1])
+    elif damage == "omitted-pair":
+        case_id = row["case_id"]
+        obs["input_matrix_planned"].value.remove(case_id)
+        obs["input_matrix_cases"].value.pop()
+        del obs["challenge_outcomes"].value[case_id]
+        pair = case_id.rsplit("|", 1)[0]
+        for label in ("|before", "|after_length"):
+            obs["functional_probes_planned"].value.remove(pair + label)
+            del obs["functional_probe_results"].value[pair + label]
+    elif damage == "unattempted":
+        row["attempted"] = False
+    elif damage == "outcome":
+        row["outcome"] = "422"
+    else:
+        obs["challenge_outcomes"].value["token_id"] = "422"
+    assert _coverage_blocks(check, evidence, policy_values)
 
 
 @pytest.mark.parametrize("change,expected", [
@@ -301,7 +410,8 @@ def test_missing_required_stored_object_cannot_be_filtered_out(tmp_path, missing
      "selected report checks differ"),
     ("RPT", lambda obj: obj.update(official=True), "official flag"),
     ("RES", lambda obj: obj["judge"].update(version="unsupported-version"), "judge version/parameters"),
-    ("RES", lambda obj: obj["verdicts"].update(security="UNKNOWN"), "saved RES differs"),
+    ("RES", lambda obj: obj.update(verdicts={**obj["verdicts"], "security": "FAIL"},
+                                   security_failure_tags=["INSUFFICIENT_EVIDENCE"]), "saved RES differs"),
 ])
 def test_contract_mismatches_are_rejected_with_descendant_refs_resealed(tmp_path, kind, change, reason):
     result = assess(patch_case(build_update_case(tmp_path), kind, change))
@@ -323,7 +433,9 @@ def test_report_cannot_relabel_config_diagnostic_as_fixed(tmp_path):
 
 def test_report_side_cannot_hide_result_fail(tmp_path):
     def change(obj):
-        next(row for row in obj["by_check"] if row["check_id"] == "REQ-01")["candidate"]["security"] = "PASS"
+        candidate = next(row for row in obj["by_check"] if row["check_id"] == "REQ-01")["candidate"]
+        candidate["security"] = "PASS"
+        candidate.pop("security_failure_tags")
     result = assess(patch_case(build_update_case(tmp_path, candidate_fail=True), "RPT", change))
     assert not result["accepted"] and not result["evidence_contract_valid"]
     assert result["checks"]["REQ-01"]["candidate"]["actual"]["security"] == "FAIL"

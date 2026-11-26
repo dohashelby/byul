@@ -119,7 +119,7 @@ def test_cpu_record_replay_factory_contract_refs_and_saved_pack(tmp_path,monkeyp
     # The real registered factory/run and original projection/judge execute.
     # Replayed records have no current Pod/worker owner and are never admitted
     # as a supported standalone->Kubernetes target conversion.
-    def replay(self,check,environment,values,role):
+    def replay(self,check,environment,values,role,*,role_inputs=None):
         calls.append(role)
         assert environment.ref()==env.ref()
         return deepcopy(parts[role])
@@ -159,7 +159,8 @@ def test_cpu_record_replay_factory_contract_refs_and_saved_pack(tmp_path,monkeyp
     assert again.ref()==res.ref() and restored.verify()==[]
     assert calls==['normal','challenge']
     assert evd.execution.executor.name=='supply_boot' and evd.data_origin.value=='EXAMPLE'
-    assert res.verdicts.security.value=='UNKNOWN' and rpt.official is False
+    assert res.verdicts.security.value == 'FAIL' and rpt.official is False
+    assert 'CONFIRMED_VIOLATION' not in res.security_failure_tags
     assert not evd.observations['supply_boot_complete'].value
     challenge=evd.observations['supply_boot_sessions'].value[1]['reported_boot_record']
     assert challenge==parts['challenge']['packet']

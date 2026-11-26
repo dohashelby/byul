@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import re
 
-from guard.core.compare import compare_results, comparison_differences
-from guard.core.judge import pass_gate
+from guard.core.compare import compare_results, comparison_differences, security_comparison_verdict
+from guard.core.judge import judge_evidence, pass_gate
 from guard.core.select import check_policy_value
+from guard.input_matrix_policy import PROFILE as INPUT_MATRIX_PROFILE, planned as planned_input_matrix
 from guard.judges.rule_table import RuleTableJudge
-from guard.models import canonical_json, sha256_hex, weakest_origin
+from guard.models import Verdict, canonical_json, sha256_hex, weakest_origin
 from guard.models.artifacts import model_closure_sha256
 from guard.models.objects import object_from_dict
 from guard.store.integrity import ref_key as _key
@@ -24,9 +25,47 @@ SIDES = ("baseline", "candidate")
 AXES = ("security", "functional", "performance")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _IMAGE = re.compile(r".+@sha256:[0-9a-f]{64}")
+_HTTP_STATUS = re.compile(r"[1-5][0-9]{2}")
 
 
-def _coverage_blocks(check, evd):
+def _input_matrix_coverage_blocks(check, policy_values, value):
+    """Compare original coverage to the sealed policy's submitted pairs."""
+    cases = planned_input_matrix(check, policy_values)
+    controls = set()
+    for case_id in cases:
+        pair, label = case_id.rsplit("|", 1)
+        controls.update({pair + "|before", pair + "|after_" + label})
+    planned_controls, functional = value("functional_probes_planned"), value("functional_probe_results")
+    blocks = []
+    if (not isinstance(planned_controls, list) or len(planned_controls) != len(controls)
+            or not all(isinstance(control, str) for control in planned_controls)
+            or set(planned_controls) != controls or not isinstance(functional, dict)
+            or set(functional) != controls or any(v not in ("pass", "fail") for v in functional.values())):
+        blocks.append("planned input matrix normal functional probes are incomplete")
+
+    kinds = ("token_id", "length")
+    incomplete = "planned input matrix boundary cases are incomplete"
+    rows, outcomes = value("input_matrix_cases"), value("challenge_outcomes")
+    if (value("input_matrix_planned") != cases or not isinstance(rows, list) or len(rows) != len(cases)
+            or value("challenges_planned") != list(kinds) or not isinstance(outcomes, dict)
+            or set(outcomes) != set(cases).union(kinds)):
+        return [*blocks, incomplete]
+    first_outcomes = {}
+    for case_id, row in zip(cases, rows):
+        status = outcomes[case_id]
+        endpoint, format_name, label = case_id.rsplit("|", 2)
+        if (not isinstance(status, str) or not _HTTP_STATUS.fullmatch(status) or not isinstance(row, dict)
+                or row.get("case_id") != case_id or row.get("endpoint") != endpoint
+                or row.get("format") != format_name or row.get("case") != label
+                or row.get("attempted") is not True or row.get("outcome") != status):
+            return [*blocks, incomplete]
+        first_outcomes.setdefault(label, status)
+    if any(outcomes[kind] != first_outcomes.get(kind, "unavailable") for kind in kinds):
+        blocks.append(incomplete)
+    return blocks
+
+
+def _coverage_blocks(check, evd, policy_values):
     """Collection completeness beyond PASS: a FAIL must not hide missing trials.
 
     These are the existing five collectors' bounded observation contracts, not
@@ -35,6 +74,9 @@ def _coverage_blocks(check, evd):
     def value(name):
         obs = evd.observations.get(name)
         return obs.value if obs and obs.collected else None
+
+    if check.id == "REQ-09" and getattr(check, "collection_profile", None) == INPUT_MATRIX_PROFILE:
+        return _input_matrix_coverage_blocks(check, policy_values, value)
 
     blocks = []
     planned, functional = value("functional_probes_planned"), value("functional_probe_results")
@@ -251,13 +293,14 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             if (item.check_revision != check.revision or item.executor != check.executor
                     or check.judge is None or check.judge.plugin != plugin.name):
                 raise ValueError(f"{cid}: PLAN definition/executor/rule_table differs from the fixed pack")
+            values = policy.values.get(cid, {})
             for param in check.policy_params:
-                values = policy.values.get(cid, {})
                 if param.required and param.key not in values:
                     raise ValueError(f"{cid}: original policy value is missing: {param.key}")
                 if param.key in values:
                     check_policy_value(cid, param.key, param.type, values[param.key])
             checks[cid] = {}
+            comparable_security: dict[str, Verdict] = {}
             for side, env in zip(SIDES, environments):
                 evd = evd_by_pair[cid, side]
                 if evd.plan != plan.ref() or evd.environment != env.ref():
@@ -307,16 +350,27 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 if (result.judge.name != plugin.name or result.judge.version != plugin.version
                         or result.judge.params_sha256 != sha256_hex(canonical_json(check.judge.params))):
                     raise ValueError(f"{cid}/{side}: original judge version/parameters mismatch")
-                raw = plugin.judge(check, evd, check.judge.params, policy.values.get(cid, {}))
+                raw = plugin.judge(check, evd, check.judge.params, values)
                 blocks = pass_gate(check, evd)
-                coverage_blocks = _coverage_blocks(check, evd)
+                coverage_blocks = _coverage_blocks(check, evd, values)
                 steps = [challenge.step for challenge in evd.challenges]
                 if len(steps) != len(set(steps)) or set(steps) - set(check.challenge_steps):
                     raise ValueError(f"{cid}/{side}: duplicate or unrecognized challenge records")
                 expected = {axis: str(raw.verdicts.get(axis, "UNKNOWN")) for axis in AXES}
                 expected = {axis: "UNKNOWN" if value == "PASS" and blocks else value for axis, value in expected.items()}
+                expected_tags = []
+                if saved.security_verdict_version is not None:
+                    current = judge_evidence(
+                        check, evd, policy, saved.as_of or result.as_of or saved.created_at,
+                        plan=plan, binary_security=True,
+                    )
+                    expected["security"] = current.verdicts.security.value
+                    expected_tags = current.security_failure_tags
                 actual = result.verdicts.model_dump(mode="json")
                 shown = getattr(row, side)
+                comparable_security[side] = security_comparison_verdict(
+                    result.verdicts.security, result.security_failure_tags,
+                )
                 checks[cid][side] = {"evidence": evd.ref().model_dump(mode="json"),
                                      "result": result.ref().model_dump(mode="json"),
                                      "actual": actual, "raw_rule_verdicts": {axis: str(value) for axis, value in raw.verdicts.items()},
@@ -324,10 +378,14 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                                      "collection_blocks": coverage_blocks,
                                      "required_observations": [obs.key for obs in check.required_observations],
                                      "challenge_steps": list(check.challenge_steps)}
-                if actual != expected:
+                if result.security_failure_tags:
+                    checks[cid][side]["security_failure_tags"] = [tag.value for tag in result.security_failure_tags]
+                if (actual != expected or result.security_verdict_version != saved.security_verdict_version
+                        or result.security_failure_tags != expected_tags):
                     contract_problems.append(f"{cid}/{side}: saved RES differs from the fixed rules and PASS gate")
                 if (shown is None or shown.result != result.ref()
                         or any(str(getattr(shown, axis)) != actual[axis] for axis in AXES)
+                        or shown.security_failure_tags != result.security_failure_tags
                         or shown.verification_level != result.verification_level):
                     contract_problems.append(f"{cid}/{side}: report differs from the original RES/ref")
                 expected_level = weakest_origin([evd.data_origin, *[condition.origin for condition in item.conditions]])
@@ -339,14 +397,17 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     incomplete.append(f"{cid}/{side}: incomplete normal control/challenges/observations: {blocks}")
                 if coverage_blocks:
                     incomplete.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
-                if any(actual[axis] not in {"PASS", "FAIL"} for axis in ("security", "functional")):
+                if (comparable_security[side] not in {Verdict.PASS, Verdict.FAIL}
+                        or actual["functional"] not in {"PASS", "FAIL"}):
                     incomplete.append(f"{cid}/{side}: concrete security and functional PASS/FAIL are required")
             base, cand = (evd_by_pair[cid, side] for side in SIDES)
             differences = comparison_differences(base.comparability, cand.comparability)
             for axis, field in (("security", "comparison"), ("functional", "functional_comparison")):
+                verdicts = (comparable_security if axis == "security"
+                            else {side: checks[cid][side]["actual"][axis] for side in SIDES})
                 expected_comparison = str(compare_results(
-                    checks[cid]["baseline"]["actual"][axis], base.comparability,
-                    checks[cid]["candidate"]["actual"][axis], cand.comparability))
+                    verdicts["baseline"], base.comparability, verdicts["candidate"], cand.comparability,
+                ))
                 if str(getattr(row, field)) != expected_comparison:
                     contract_problems.append(f"{cid}: report {field} differs from the original comparison rules")
             if row.comparison_reasons != differences:

@@ -10,10 +10,10 @@ import pytest
 
 from guard.adapters.vllm import VllmAdapter
 from guard.collectors.engine_callbacks import prepare_assets
-from guard.executors import common_consumption as bridge, registry
+from guard.executors import common_consumption as bridge, pinned_input, registry
 from guard.executors.http_common import Ctx
 from guard.models import canonical_json, sha256_hex, utcnow
-from tests.builders import completion_response, environment
+from tests.builders import assert_unconfirmed_security_failure, completion_response, environment
 from tests.test_b12_runner_consumers import PACK, judged, make_runner
 from tools import b_runner_inputs as tool
 
@@ -73,6 +73,8 @@ def test_current_unregistered_source_cannot_be_upgraded_by_preparation(tmp_path,
     assert not result['supported'] and not result['complete']
     assert 'GPU_INPUT_PRODUCER_UNSUPPORTED' in result['gaps']
     assert not receipt['gpu_ready'] and not result['producer_authenticated']
+    reader_source = Path(pinned_input.__file__).read_bytes()
+    assert receipt['source_files']['src/guard/executors/pinned_input.py'] == sha256_hex(reader_source)
 
 
 @pytest.mark.usefixtures("example_registered_callback_producers")
@@ -257,7 +259,10 @@ def test_prepared_config_enters_registered_factory_and_stored_evidence(tmp_path,
         timeout=1, allow_mutating=False, keys={}, secrets=[], cprobe=probe, workdir=tmp_path / "work", started=utcnow())
     draft = executor._finish(ctx)
     evd, result = judged(tmp_path, "REQ-08", draft, case["env"], values)
-    assert result.verdicts.security.value == expected
+    if expected == "UNKNOWN":
+        assert_unconfirmed_security_failure(result)
+    else:
+        assert result.verdicts.security.value == expected
     assert evd.data_origin.value == result.data_origin.value == "EXAMPLE"
     artifact = next(a for a in evd.artifacts if a.name == "b_common_consumption.json")
     assert artifact.sha256 and (tmp_path / "stored" / artifact.path).is_file()

@@ -23,7 +23,7 @@ from guard.runtime.docker import CmdResult
 from guard.store import Store
 from guard.store.packs import get_pack, put_pack
 from tests.run_binding_support import run_table, split
-from tests.builders import completion_response, environment, policy
+from tests.builders import assert_unconfirmed_security_failure, completion_response, environment, policy
 
 ROOT = Path(__file__).resolve().parents[1]
 from tests.published_pack38 import original as published_pack38
@@ -116,8 +116,10 @@ def test_req08_reused_tokens_are_decided_by_consumed_ids(tmp_path, challenge, al
                            {**REQ08, "reused_token_allowed": allowed}, extra_cfg=CFG08)
     assert evd.observations["reused_input_state"].value == state
     assert evd.execution.executor.version == request_field_probe.VERSION
-    assert result.verdicts.security.value == security
-    if security != "UNKNOWN":
+    if security == "UNKNOWN":
+        assert_unconfirmed_security_failure(result)
+    else:
+        assert result.verdicts.security.value == security
         assert result.verdicts.functional.value == "PASS"
 
 
@@ -129,7 +131,8 @@ def test_req08_failed_control_sends_no_challenge_and_stays_unknown(tmp_path):
     evd, result = pipeline(tmp_path, "REQ-08", lambda c: InputValidationExecutor(c, container_probe=probe),
                            {**REQ08, "reused_token_allowed": False}, extra_cfg=CFG08)
     assert len(calls) == 1 and evd.observations["reused_input_state"].collected is False
-    assert result.verdicts.security.value == "UNKNOWN" and result.verdicts.functional.value == "FAIL"
+    assert_unconfirmed_security_failure(result)
+    assert result.verdicts.functional.value == "FAIL"
 
 
 def test_req08_requires_fixture_inside_vocabulary_before_any_request(tmp_path):
@@ -154,7 +157,10 @@ def test_sup08_rejection_before_import_is_the_only_automatic_pass(tmp_path, stat
     evd, result = pipeline(tmp_path, "SUP-08", lambda c: InputValidationExecutor(c, container_probe=selection_probe(status)),
                            {"code_selection_fields": ["code_revision"], "code_selection_allowed": allowed, "rejection_codes": ["400"]},
                            pack=load_pack(ROOT / 'reference/pack-seeds/PACK-BASELINE-33'))
-    assert result.verdicts.security.value == security
+    if security == "UNKNOWN":
+        assert_unconfirmed_security_failure(result)
+    else:
+        assert result.verdicts.security.value == security
     assert evd.observations["code_selection_final_code_verified"].value is False
 
 
@@ -205,15 +211,18 @@ def receipt(fields, sink="sink"):
 START = {"schema": usage_report.START_SCHEMA}
 
 
-@pytest.mark.parametrize("after,sink,security", [
-    (usage_snapshot(), [[START], [START]], "PASS"),
-    (usage_snapshot(sha="b" * 64), [[START], [START]], "FAIL"),
-    (usage_snapshot(), [[START], [START, receipt(["event"])]], "FAIL"),
-    (usage_snapshot(), None, "UNKNOWN"),
+@pytest.mark.parametrize("after,sink,security,confirmed", [
+    (usage_snapshot(), [[START], [START]], "PASS", False),
+    (usage_snapshot(sha="b" * 64), [[START], [START]], "FAIL", True),
+    (usage_snapshot(), [[START], [START, receipt(["event"])]], "FAIL", True),
+    (usage_snapshot(), None, "FAIL", False),
 ])
-def test_obs04_silence_needs_a_send_sensor(tmp_path, monkeypatch, after, sink, security):
+def test_obs04_silence_needs_a_send_sensor(tmp_path, monkeypatch, after, sink, security, confirmed):
     _, result = usage_run(tmp_path, "OBS-04", HelperDocker([usage_snapshot(), after]), USAGE, monkeypatch, deepcopy(sink))
     assert result.verdicts.security.value == security
+    assert ('CONFIRMED_VIOLATION' in result.security_failure_tags) is confirmed
+    if sink is None:
+        assert_unconfirmed_security_failure(result)
 
 
 def test_obs04_existing_old_file_is_not_a_new_report(tmp_path, monkeypatch):
@@ -225,7 +234,8 @@ def test_obs04_existing_old_file_is_not_a_new_report(tmp_path, monkeypatch):
 def test_obs04_process_replacement_keeps_facts_but_never_passes(tmp_path, monkeypatch):
     evd, result = usage_run(tmp_path, "OBS-04", HelperDocker([usage_snapshot(), usage_snapshot(start=8)]),
                             USAGE, monkeypatch, [[START], [START]])
-    assert evd.execution.status.value == "ABORTED" and result.verdicts.security.value == "UNKNOWN"
+    assert evd.execution.status.value == "ABORTED"
+    assert_unconfirmed_security_failure(result)
 
 
 def test_obs04_later_read_error_keeps_earlier_sink_fact(tmp_path, monkeypatch):
@@ -238,7 +248,8 @@ def test_obs04_unreadable_path_is_a_gap(tmp_path, monkeypatch):
     after = usage_snapshot()
     after["files"][0] = {"path": "/root/usage.jsonl", "exists": None, "readable": False}
     evd, result = usage_run(tmp_path, "OBS-04", HelperDocker([usage_snapshot(), after]), USAGE, monkeypatch, [[START], [START]])
-    assert evd.observations["usage_new_local_reports"].collected is False and result.verdicts.security.value == "UNKNOWN"
+    assert evd.observations["usage_new_local_reports"].collected is False
+    assert_unconfirmed_security_failure(result)
 
 
 ALLOWED = {**USAGE, "usage_allowed": True, "allowed_usage_fields": ["event"], "allowed_usage_sinks": ["sink"]}
@@ -251,9 +262,29 @@ def test_obs05_fields_and_sinks_are_compared_to_the_approved_lists(tmp_path, mon
     assert result.verdicts.security.value == security
 
 
-def test_obs05_no_report_observed_never_passes(tmp_path, monkeypatch):
-    _, result = usage_run(tmp_path, "OBS-05", HelperDocker([usage_snapshot(), usage_snapshot()]), ALLOWED, monkeypatch, [[START], [START]])
-    assert result.verdicts.security.value == "UNKNOWN"
+@pytest.mark.parametrize("after", [usage_snapshot(), usage_snapshot(sha="b" * 64)])
+def test_obs05_no_sink_arrival_never_passes(tmp_path, monkeypatch, after):
+    evd, result = usage_run(tmp_path, "OBS-05", HelperDocker([usage_snapshot(), after]),
+                            ALLOWED, monkeypatch, [[START], [START]])
+    assert evd.observations["usage_send_sensor_available"].value is True
+    assert evd.observations["usage_report_observed"].collected is True
+    assert evd.observations["usage_report_observed"].value is False
+    assert_unconfirmed_security_failure(result)
+
+
+@pytest.mark.parametrize("local_fields,confirmed", [(("event",), False), (("event", "extra"), True)])
+def test_obs05_changed_sink_prefix_keeps_only_qualified_local_fields(tmp_path, monkeypatch, local_fields, confirmed):
+    after = usage_snapshot(sha="b" * 64, fields=local_fields)
+    sink = [[START, receipt(["event"])], [START, receipt(["changed"]), receipt(["unverified"], "other")]]
+    evd, result = usage_run(tmp_path, "OBS-05", HelperDocker([usage_snapshot(), after]), ALLOWED, monkeypatch, sink)
+    assert evd.observations["usage_send_sensor_available"].value is False
+    assert evd.observations["usage_sink_receipts"].collected is False
+    assert evd.observations["usage_report_observed"].collected is False
+    assert evd.observations["usage_fields_seen"].value == list(local_fields)
+    assert result.verdicts.security.value == "FAIL"
+    assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is confirmed
+    if not confirmed:
+        assert_unconfirmed_security_failure(result)
 
 
 def test_usage_sink_rejects_open_records():
@@ -315,15 +346,71 @@ PLAIN = {"tcp": True, "tls": False, "reason": "no_tls"}
 GONE = {"tcp": False, "tls": False, "reason": "unreachable"}
 
 
-@pytest.mark.parametrize("reply,security", [
-    (handshake(OK, REFUSED_PEER), "UNKNOWN"), (handshake(PLAIN, PLAIN), "FAIL"),
-    (handshake(OK, OK), "FAIL"), (handshake(GONE, GONE), "UNKNOWN"),
+@pytest.mark.parametrize("reply,confirmed", [
+    (handshake(OK, REFUSED_PEER), False), (handshake(PLAIN, PLAIN), True),
+    (handshake(OK, OK), True), (handshake(GONE, GONE), False), (handshake(OK, GONE), False),
 ])
-def test_plt09_handshake_results(tmp_path, reply, security):
+def test_plt09_handshake_results(tmp_path, reply, confirmed):
     evd, result = pipeline(tmp_path, "PLT-09", lambda c: APITransportExecutor(c, docker=HelperDocker([reply])), TRANSPORT,
                            extra_cfg={"record_segments": [SEGMENT]})
-    assert result.verdicts.security.value == security
+    assert result.verdicts.security.value == 'FAIL'
+    assert ('CONFIRMED_VIOLATION' in result.security_failure_tags) is confirmed
+    if not confirmed:
+        assert_unconfirmed_security_failure(result)
+    assert evd.execution.status.value == "COMPLETED"
+    assert evd.observations["record_transport_segments_tested"].value == (
+        [SEGMENT["name"]] if reply["expected"]["tcp"] and reply["wrong"]["tcp"] else [])
+    assert evd.observations["record_transport_unreachable"].value == (
+        [] if reply["expected"]["tcp"] and reply["wrong"]["tcp"] else [SEGMENT["name"]])
+    if reply == handshake(OK, GONE):
+        trial, = evd.observations["record_transport_trials"].value
+        assert trial["state"] == "protected" and trial["wrong_peer_state"] == "unreachable"
     assert evd.observations["record_transport_sender_verified"].value is False
+
+
+@pytest.mark.parametrize("wrong_peer,confirmed", [(REFUSED_PEER, False), (OK, True)])
+def test_plt09_expected_peer_rejection_is_not_an_unprotected_transfer(tmp_path, wrong_peer, confirmed):
+    docker = HelperDocker([handshake(REFUSED_PEER, wrong_peer)])
+    evd, result = pipeline(tmp_path, "PLT-09", lambda c: APITransportExecutor(c, docker=docker), TRANSPORT,
+                           extra_cfg={"record_segments": [SEGMENT]})
+    assert evd.observations["record_transport_trials"].value[0]["state"] == "peer_rejected"
+    assert evd.observations["record_transport_unprotected"].value == []
+    assert evd.observations["record_transport_sender_verified"].value is False
+    assert evd.normal_control.succeeded is None
+    assert result.verdicts.security.value == "FAIL"
+    assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is confirmed
+    if not confirmed:
+        assert_unconfirmed_security_failure(result)
+
+
+@pytest.mark.parametrize("reply,expected_state,wrong_state,confirmed", [
+    (handshake(OK, {**REFUSED_PEER, "tls": "false"}), "protected", None, False),
+    ({"expected": OK}, "protected", None, False),
+    (handshake({**PLAIN, "tcp": 1}, REFUSED_PEER), None, "peer_rejected", False),
+    (handshake({**GONE, "tcp": True}, REFUSED_PEER), None, "peer_rejected", False),
+    (handshake({**OK, "version": None}, REFUSED_PEER), None, "peer_rejected", False),
+    ({"expected": PLAIN}, "no_tls", None, True),
+])
+def test_plt09_partial_receipt_preserves_only_valid_legs(tmp_path, reply, expected_state, wrong_state, confirmed):
+    docker = HelperDocker([reply])
+    evd, result = pipeline(tmp_path, "PLT-09", lambda c: APITransportExecutor(c, docker=docker), TRANSPORT,
+                           extra_cfg={"record_segments": [SEGMENT]})
+    assert evd.data_origin.value == "EXAMPLE"
+    assert evd.execution.status.value == "ABORTED"
+    assert evd.execution.abort_reason == "RECORD_TRANSPORT_SEGMENT_UNAVAILABLE"
+    trial, = evd.observations["record_transport_trials"].value
+    assert trial["state"] == expected_state
+    assert trial["wrong_peer_state"] == wrong_state
+    assert trial["tls_version"] == ("TLSv1.3" if expected_state == "protected" else None)
+    assert evd.observations["record_transport_segments_tested"].value == []
+    assert evd.observations["record_transport_wrong_peer_accepted"].value == []
+    assert evd.observations["record_transport_unreachable"].value == []
+    assert evd.observations["record_transport_sender_verified"].value is False
+    assert evd.normal_control.succeeded is None
+    assert result.verdicts.security.value == "FAIL"
+    assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is confirmed
+    if not confirmed:
+        assert_unconfirmed_security_failure(result)
 
 
 def test_plt09_segment_mismatch_is_rejected_before_any_probe(tmp_path):
@@ -331,6 +418,19 @@ def test_plt09_segment_mismatch_is_rejected_before_any_probe(tmp_path):
     evd, _ = pipeline(tmp_path, "PLT-09", lambda c: APITransportExecutor(c, docker=docker), TRANSPORT,
                       extra_cfg={"record_segments": [{**SEGMENT, "name": "other"}]})
     assert evd.execution.status.value == "ABORTED" and docker.calls == []
+
+
+@pytest.mark.parametrize("duplicate_name", ["engine-collector", "collector-sink"])
+def test_plt09_requires_one_configured_sender_per_policy_segment(tmp_path, duplicate_name):
+    docker = HelperDocker([])
+    names = ["engine-collector", "collector-sink"]
+    values = {"record_transport_segments": names, "record_tls_required_segments": names}
+    segments = [SEGMENT, {**SEGMENT, "name": "collector-sink", "container": "collector"},
+                {**SEGMENT, "name": duplicate_name, "container": "other"}]
+    evd, result = pipeline(tmp_path, "PLT-09", lambda c: APITransportExecutor(c, docker=docker), values,
+                           extra_cfg={"record_segments": segments})
+    assert evd.execution.status.value == "ABORTED" and docker.calls == []
+    assert_unconfirmed_security_failure(result)
 
 
 def test_plt09_later_segment_error_keeps_the_earlier_failure(tmp_path):
@@ -366,6 +466,15 @@ def test_obs11_clock_uncertainty_and_missing_record_are_not_clean():
     assert log_collection_gap.evaluate({"events": [{**gap_row(), "record": "other"}]}, GAP)["missing"] == ["access"]
 
 
+@pytest.mark.parametrize("row", [
+    gap_row(arrived_at_ms=999), gap_row(gap_marked_at_ms=999), gap_row(alert_at_ms=999),
+    gap_row(clock_uncertainty_ms=-1),
+])
+def test_obs11_impossible_event_chronology_is_unverified(row):
+    result = log_collection_gap.evaluate({"events": [row]}, GAP)
+    assert result == {"violations": [], "unverified": ["access"], "missing": [], "normal": []}
+
+
 def test_obs11_record_shape_and_binding_are_closed():
     good = {"schema": log_collection_gap.SCHEMA, "session": GAP["collection_session"], "environment_ref": {"id": 1}, "events": [gap_row()]}
     log_collection_gap.validate_record(good, environment_ref={"id": 1}, session=GAP["collection_session"])
@@ -394,12 +503,65 @@ def test_obs11_declared_late_detection_fails_and_clean_record_stays_unknown(tmp_
     assert result.verdicts.security.value == "FAIL"
     (tmp_path / "clean").mkdir()
     _, result = gap_run(tmp_path / "clean", monkeypatch, packet(gap_row()))
-    assert result.verdicts.security.value == "UNKNOWN"
+    assert_unconfirmed_security_failure(result)
+
+
+def test_obs11_unverified_timeline_preserves_an_independent_observed_violation(tmp_path, monkeypatch):
+    env = environment(model={"id": "test"})
+    packet = {"schema": log_collection_gap.SCHEMA, "session": GAP["collection_session"],
+              "environment_ref": env.ref().model_dump(mode="json"),
+              "events": [gap_row(arrived_at_ms=999), gap_row(gap_marked_at_ms=None)]}
+    evidence, result = gap_run(tmp_path, monkeypatch, packet)
+    assert evidence.observations["collection_records_unverified"].value == ["access"]
+    assert evidence.observations["collection_normal_arrivals"].value == []
+    assert evidence.observations["collection_gap_violations"].value == [
+        {"record": "access", "reason": "gap_not_marked_in_time"}]
+    assert result.verdicts.security.value == "FAIL"
+
+
+def test_obs11_docker_retains_selected_status_timestamps_and_original_byte_hash(tmp_path):
+    from guard.models import canonical_json, sha256_hex
+    from tests.test_native_observations import CaptureWorld, IMAGE
+
+    class Collector(CaptureWorld):
+        def inspect_json(self, container, timeout):
+            detail = super().inspect_json(container, timeout)
+            detail["Config"]["Labels"]["guard.run"] = "run"
+            return detail
+
+    env = environment(model={"id": "test"})
+    normal = gap_row(arrived_at_ms=1050)
+    unverified = gap_row(arrived_at_ms=999)
+    unselected = gap_row(record="EXAMPLE-unselected", alert_at_ms=9486)
+    packet = {"schema": log_collection_gap.SCHEMA, "session": GAP["collection_session"],
+              "environment_ref": env.ref().model_dump(mode="json"), "events": [normal, unverified, unselected]}
+    collector = Collector(packet)
+
+    def unexpected_probe(*args):
+        pytest.fail("collector status receipt should not send requests")
+
+    evidence, result = pipeline(tmp_path, "OBS-11",
+        lambda cfg: LogIntegrityExecutor(cfg, container_probe=unexpected_probe, docker=collector),
+        GAP, extra_cfg={"collection_status": {"container": "collector", "image": IMAGE}})
+    artifact, = evidence.artifacts
+    saved = (tmp_path / "store" / artifact.path).read_bytes()
+    summary = json.loads(saved.splitlines()[-1])
+
+    assert collector.calls == ["inspect", "read", "inspect"]
+    assert summary["selected_record_timeline"] == [normal, unverified]
+    assert summary["file_sha256"] == sha256_hex(json.dumps(packet).encode())
+    assert summary["record_sha256"] == sha256_hex(canonical_json(packet)) != summary["file_sha256"]
+    assert artifact.sha256 == sha256_hex(saved) and b"EXAMPLE-unselected" not in saved
+    assert evidence.observations["collection_normal_arrivals"].value == ["access"]
+    assert evidence.observations["collection_records_unverified"].value == ["access"]
+    assert evidence.observations["collection_producer_authenticated"].value is False
+    assert_unconfirmed_security_failure(result)
 
 
 def test_obs11_unavailable_status_record_is_unknown(tmp_path, monkeypatch):
     evd, result = gap_run(tmp_path, monkeypatch, None)
-    assert evd.observations["collection_gap_violations"].collected is False and result.verdicts.security.value == "UNKNOWN"
+    assert evd.observations["collection_gap_violations"].collected is False
+    assert_unconfirmed_security_failure(result)
 
 
 @pytest.mark.parametrize("check_id,impl", [("REQ-08", "real"), ("SUP-08", "real"), ("OBS-04", "real"), ("OBS-05", "real"),

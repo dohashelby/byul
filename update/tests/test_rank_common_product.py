@@ -17,7 +17,7 @@ from guard.executors.kubernetes_rank_failure import KubernetesRankFailureExecuto
 from guard.executors.lifecycle_common_input_consumption import attach_inputs
 from guard.models import canonical_json, load_pack, sha256_hex, utcnow
 from guard.store import Store
-from tests.builders import environment, policy
+from tests.builders import assert_unconfirmed_security_failure, environment, policy
 from tests.test_rank_rpc_fault_producer import capture_example
 from tests.test_rank_rpc_product_binding import example
 from tools.mvp_versions import versions
@@ -91,7 +91,8 @@ def test_common_record_reaches_exact_product_refs_and_restores_as_unknown(tmp_pa
     store = Store.read_only(tmp_path / 'store'); evidence, = store.iter_kind('EVD'); result, = store.iter_kind('RES')
     assert evidence.data_origin.value == 'EXAMPLE' and evidence.execution.status.value == 'ABORTED'
     assert not evidence.normal_control.attempted and evidence.normal_control.succeeded is None
-    assert all(getattr(result.verdicts, key).value == 'UNKNOWN' for key in ('security', 'functional', 'performance'))
+    assert_unconfirmed_security_failure(result)
+    assert result.verdicts.functional == result.verdicts.performance == "UNKNOWN"
     assert evidence.observations['activation_scope_complete'].value is False
     assert set(evidence.observations) == {o.key for o in pack.checks['LIF-08'].required_observations}
     assert not evidence.observations['activation_violations'].value
@@ -145,7 +146,9 @@ def test_update_compares_two_exact_partial_inputs_without_starting_an_engine(tmp
         assert evd.execution.abort_reason == 'RANK_RECORD_INPUT_QUESTION_SCOPE_INCOMPLETE' and not evd.execution.cleanup_errors
         row, = evd.observations['activation_steps'].value[-1]['records']
         assert row['record']['environment_ref'] == store.resolve(evd.environment).ref().model_dump(mode='json')
-    assert all(getattr(r.verdicts, axis).value == 'UNKNOWN' for r in results for axis in ('security', 'functional', 'performance'))
+    for result in results:
+        assert_unconfirmed_security_failure(result)
+        assert result.verdicts.functional == result.verdicts.performance == "UNKNOWN"
 
 
 @pytest.mark.parametrize('damage', ['target', 'prepared', 'session', 'kind', 'origin', 'file', 'extra'])
@@ -171,6 +174,30 @@ def test_unbound_record_configuration_is_rejected_or_captured_as_gap_before_io(t
         draft = executor.run(check, env, effective, None, tmp_path / 'evd')
         assert not draft.observations['activation_scope_complete'].value and draft.data_origin.value == 'EXAMPLE'
         assert any('B_COMMON_INPUT_' in r for r in draft.observations['activation_missing'].value)
+
+
+def test_record_only_run_reads_each_submitted_file_once(tmp_path, monkeypatch):
+    env, _, cfg, values, _ = world(tmp_path)
+    pack = load_pack(ROOT / "packs/PACK-BASELINE")
+    check = pack.checks["LIF-08"]
+    _, effective = run_binding.effective_values(check, cfg, env, values,
+        side="baseline", attempt_id="EXAMPLE", issued_at=utcnow())
+    originals = {Path(cfg["target"]), Path(cfg["prepared"]),
+                 Path(cfg["common_inputs"]["records"]["rank-fault"])}
+    reads = []
+    original_open = Path.open
+
+    def trace_open(path, *args, **kwargs):
+        if path in originals and kwargs.get("mode", args[0] if args else "r") == "rb":
+            reads.append(path)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", trace_open)
+    draft = KubernetesRankFailureExecutor(cfg, common_records=True).run(check, env, effective, None, tmp_path / "evd")
+    assert len(reads) == len(originals) and set(reads) == originals
+    report = draft.observations["activation_steps"].value[-1]
+    assert len(report["records"]) == 1
+    assert "B_COMMON_INPUT_PREPARED_RUNTIME_UNVERIFIED" in report["gaps"]
 
 
 def test_existing_native_configuration_does_not_accept_record_mode(tmp_path):

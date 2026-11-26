@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from urllib.parse import urlsplit
 
 import pytest
@@ -151,7 +151,7 @@ def test_invalid_policy_is_refused_before_io(check, unsafe):
 
 
 def test_stdlib_exchange_sends_exact_body_and_bounds_read_without_following_redirect(monkeypatch):
-    connection = Mock()
+    connection = MagicMock()
     response = connection.getresponse.return_value.__enter__.return_value
     response.status = 307
     response.read.return_value = b'{"status":"redirect"}'

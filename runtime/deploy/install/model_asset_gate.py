@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 
 
@@ -28,10 +28,18 @@ def render(deployment, *, image, config_map, manifest_sha256):
     mount, = [m for m in engine["volumeMounts"] if m["mountPath"] == "/models"]
     if mount.get("readOnly") is not True or "subPathExpr" in mount:
         raise ValueError("the engine model mount must be read-only with a fixed path")
+    model_path = PurePosixPath(mount["mountPath"])
+    if any(PurePosixPath(other["mountPath"]).is_relative_to(model_path)
+           for other in engine["volumeMounts"] if other is not mount):
+        raise ValueError("another engine mount overlaps the verified model tree")
     volumes = spec["volumes"]
     if sum(v["name"] == mount["name"] for v in volumes) != 1:
         raise ValueError("model volume does not match the engine mount")
     initializers = spec.setdefault("initContainers", [])
+    peers = spec["containers"] + [item for item in initializers if item.get("restartPolicy") == "Always"]
+    if any(other["name"] == mount["name"] and other.get("readOnly") is not True
+           for peer in peers for other in peer.get("volumeMounts", [])):
+        raise ValueError("a running container has a writable mount of the model volume")
     if any(v["name"] == NAME for v in volumes) or any(i["name"] == NAME for i in initializers):
         raise ValueError("deployment already uses the model gate name")
     volumes.append({"name": NAME, "configMap": {

@@ -1,4 +1,5 @@
 from importlib.util import module_from_spec, spec_from_file_location
+from copy import deepcopy
 from pathlib import Path
 from unittest import TestCase
 
@@ -34,6 +35,21 @@ class ModelAssetGateTests(TestCase):
                 self.assertEqual(len(pod["initContainers"]), 1)
                 with self.assertRaisesRegex(ValueError, "already uses"):
                     gate.render(changed, image=IMAGE, config_map="model-approved", manifest_sha256="b" * 64)
+                shadow = deepcopy(original)
+                shadow_pod = shadow["spec"]["template"]["spec"]
+                shadow_pod["containers"][0]["volumeMounts"].append(
+                    {"name": "adapter", "mountPath": "/models/adapter", "readOnly": True}
+                )
+                with self.assertRaisesRegex(ValueError, "overlaps"):
+                    gate.render(shadow, image=IMAGE, config_map="model-approved", manifest_sha256="b" * 64)
+                writer = deepcopy(original)
+                writer_pod = writer["spec"]["template"]["spec"]
+                writer_pod["initContainers"].append({
+                    "name": "writer", "restartPolicy": "Always",
+                    "volumeMounts": [{"name": "model", "mountPath": "/data"}],
+                })
+                with self.assertRaisesRegex(ValueError, "writable mount"):
+                    gate.render(writer, image=IMAGE, config_map="model-approved", manifest_sha256="b" * 64)
                 mount["readOnly"] = False
                 with self.assertRaisesRegex(ValueError, "read-only"):
                     gate.render(original, image=IMAGE, config_map="model-approved", manifest_sha256="b" * 64)

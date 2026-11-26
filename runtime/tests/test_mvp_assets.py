@@ -54,6 +54,15 @@ class AssetIntegrityTests(unittest.TestCase):
         self.assertEqual(result["counts"]["missing"], 1)
         self.assertEqual(result["extra_files"], ["new.txt"])
 
+    def test_model_inventory_refuses_unapproved_special_file(self) -> None:
+        os.mkfifo(self.model / "unexpected")
+        result = check(load_manifest(self.manifest_path))
+        self.assertFalse(result["intact"])
+        self.assertEqual(result["walk_error_count"], 1)
+        self.assertEqual(result["walk_errors"][0]["path"], "unexpected")
+        with self.assertRaisesRegex(ValueError, "traversal was incomplete"):
+            snapshot(self.model)
+
     def test_path_identity_disagreement_cannot_report_intact(self) -> None:
         from serving_runtime.target import assets
 
@@ -258,6 +267,30 @@ class AssetIntegrityTests(unittest.TestCase):
         while asset_item()["last_value"]["intact"] and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(asset_item()["last_value"]["counts"]["changed"], 1)
+
+        def read_asset_conditions():
+            with urlopen(f"http://{host}:{port}/api/revalidation", timeout=3) as response:
+                return [row for row in json.load(response)["requests"] if row["trigger"] == "asset_changed"]
+
+        deadline = time.monotonic() + 5
+        conditions = read_asset_conditions()
+        while not conditions and time.monotonic() < deadline:
+            time.sleep(0.05)
+            conditions = read_asset_conditions()
+        changed, = conditions
+        self.assertEqual(changed["condition_state"], "current")
+        self.assertEqual(changed["data_origin"], "local_file")
+        self.assertEqual(changed["evidence"]["paths"]["changed"], ["config.json"])
+        self.assertEqual(changed["evidence"]["manifest_sha256"], load_manifest(self.manifest_path)["manifest_sha256"])
+
+        (self.model / "config.json").write_text('{"a": 1}', encoding="utf-8")
+        deadline = time.monotonic() + 5
+        current, = read_asset_conditions()
+        while current["current_evidence_present"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+            current, = read_asset_conditions()
+        self.assertEqual(current["revalidation_id"], changed["revalidation_id"])
+        self.assertEqual(current["last_event"], "condition_cleared")
 
     def test_large_asset_check_does_not_delay_status_or_engine_health(self) -> None:
         large = self.model / "large.bin"

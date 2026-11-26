@@ -162,6 +162,8 @@ def _walk(
                 links.append(relative)
             elif stat.S_ISREG(mode):
                 regular.append(relative)
+            else:
+                record_error(OSError("unsupported asset file type"), relative)
     return sorted(regular), sorted(links), walk_errors, walk_error_count
 
 
@@ -212,6 +214,8 @@ def _inspect_relative(root_descriptor: int, relative: str) -> FileInfo:
         info = os.stat(parts[-1], dir_fd=directory_descriptor, follow_symlinks=False)
         if stat.S_ISLNK(info.st_mode):
             raise _SymlinkFound(relative)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("asset must be a regular file")
         try:
             descriptor = os.open(
                 parts[-1],

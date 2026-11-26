@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.mock_engine import MockEngine
+from serving_runtime.gateway.http_handler import Handler, LimitedThreadingHTTPServer
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.gateway.relay import sse_done
 from serving_runtime.observation.store import JsonlStore
@@ -131,8 +132,8 @@ class StreamingHttpTests(unittest.TestCase):
         return engine, gateway, data_dir
 
     @staticmethod
-    def final(data_dir: Path, request_id: str) -> dict[str, object] | None:
-        deadline = time.monotonic() + 2
+    def final(data_dir: Path, request_id: str, *, timeout: float = 2) -> dict[str, object] | None:
+        deadline = time.monotonic() + timeout
         wake = threading.Event()
         while time.monotonic() < deadline:
             records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
@@ -183,6 +184,82 @@ class StreamingHttpTests(unittest.TestCase):
         records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
         phases = [record["phase"] for record in records if record["request_id"] == request_id]
         self.assertEqual(phases, ["started", "response_started", "final"])
+
+    def test_nonreading_tcp_client_releases_slot_without_blocking_normal_requests(self) -> None:
+        _, gateway, data_dir = self.start_pair(
+            engine_options={"stream_events": 2000, "stream_interval_s": 0},
+            config_options={"request_deadline_s": 2.5},
+        )
+        pressure = threading.Event()
+        finished_blocked_write = threading.Event()
+        accept = LimitedThreadingHTTPServer.get_request
+        write = Handler.write_stream_chunk
+        with closing(socket.socket()) as reader:
+            reader.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            reader.settimeout(4)
+            reader.bind(("127.0.0.1", 0))
+            client_port = reader.getsockname()[1]
+
+            def accept_with_test_buffer(server):
+                connection, address = accept(server)
+                if address[1] == client_port:
+                    connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+                return connection, address
+
+            def observe_write(handler, chunk):
+                if handler.client_address[1] != client_port or select.select([], [handler.connection], [], 0)[1]:
+                    return write(handler, chunk)
+                began = time.monotonic()
+                pressure.set()
+                try:
+                    return write(handler, chunk)
+                finally:
+                    if time.monotonic() - began >= 0.1:
+                        finished_blocked_write.set()
+
+            # Set the accepted socket's buffer independently of the product's
+            # deadline logic. The client reads headers only, without prefetching.
+            with (
+                patch.object(LimitedThreadingHTTPServer, "get_request", accept_with_test_buffer),
+                patch.object(Handler, "write_stream_chunk", observe_write),
+            ):
+                reader.connect(gateway.address)
+                payload = body()
+                reader.sendall(
+                    b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n"
+                    b"Content-Type: application/json\r\nContent-Length: "
+                    + str(len(payload)).encode() + b"\r\n\r\n" + payload
+                )
+                headers = bytearray()
+                while not headers.endswith(b"\r\n\r\n"):
+                    byte = reader.recv(1)
+                    self.assertTrue(byte, "Gateway must send response headers before blocking")
+                    headers.extend(byte)
+                self.assertIn(b" 200 ", headers.split(b"\r\n", 1)[0])
+                request_id = next(line.split(b": ", 1)[1].decode() for line in headers.split(b"\r\n")
+                                  if line.lower().startswith(b"x-request-id: "))
+                self.assertTrue(pressure.wait(1.5), "the real downstream TCP socket must become non-writable")
+                self.assertEqual(gateway.status()["concurrency"]["in_flight"], 1)
+
+                def normal_request():
+                    with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as connection:
+                        connection.request("POST", "/v1/chat/completions", body(stream=False),
+                                           {"Content-Type": "application/json"})
+                        with closing(connection.getresponse()) as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(json.loads(response.read())["choices"][0]["message"]["content"],
+                                             "mock response")
+                            return response.getheader("X-Request-ID")
+
+                self.assertNotEqual(normal_request(), request_id)
+                self.assertEqual(gateway.status()["concurrency"]["in_flight"], 1)
+                self.assertTrue(finished_blocked_write.wait(3))
+                final = self.final(data_dir, request_id, timeout=4)
+                self.assertIsNotNone(final)
+                self.assertEqual(final["decision"]["reason_code"], "STREAM_DEADLINE")
+                self.assertEqual(final["final_outcome"], "deadline_exceeded")
+                self.assertEqual(gateway.status()["concurrency"]["in_flight"], 0)
+                self.assertNotEqual(normal_request(), request_id)
 
     def test_stream_accepts_client_write_half_close(self) -> None:
         _, gateway, data_dir = self.start_pair(engine_options={"header_delay_s": 0.1})

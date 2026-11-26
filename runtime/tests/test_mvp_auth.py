@@ -337,6 +337,7 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
 
     def start(
         self, auth_path: Path | None, *, require_client_auth: bool = False, request_deadline_s: float = 300,
+        max_concurrent_requests: int = 2,
     ) -> GatewayApp:
         config = MVPConfig(
             gateway_port=0,
@@ -346,6 +347,7 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
             auth_config_path=str(auth_path) if auth_path else None,
             require_client_auth=require_client_auth,
             request_deadline_s=request_deadline_s,
+            max_concurrent_requests=max_concurrent_requests,
         )
         try:
             gateway = GatewayApp(config, load_policy(self.policy_path), self.engine.address).start()
@@ -546,7 +548,10 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 "rate_limit": rate_limit,
             }
         )
-        self.start(self.write_json("auth.json", document))
+        now_ns = 0
+        limiter = PrincipalRateLimiter(lambda: now_ns)
+        with patch("serving_runtime.gateway.request_flow.PrincipalRateLimiter", return_value=limiter):
+            self.start(self.write_json("auth.json", document), max_concurrent_requests=1)
         for token, model, code in (
             (None, "test-model", 401),
             (VIEWER_TOKEN, "test-model", 403),
@@ -564,12 +569,37 @@ class AuthGatewayHttpTests(AuthHttpBase):
         self.assertEqual(status, 429)
         error = json.loads(body)["error"]
         self.assertEqual((error["code"], error["type"]), ("RATE_LIMIT", "rate_limit_error"))
-        self.assertGreaterEqual(int(headers["Retry-After"]), 1)
+        self.assertEqual(int(headers["Retry-After"]), 60)
         self.assertEqual(self.receipts(), before)
         record = self.final_record(headers["X-Request-ID"])
         self.assertFalse(record["delivery"]["attempted"])
         self.assertEqual(record["decision"]["rule_id"], "principal_rate_limit")
         self.assertEqual(record["auth"]["principal_id"], "client-a")
+        self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
+
+        now_ns = 60 * 1_000_000_000
+        self.engine.stall_after_events = 1
+        streamed = dict(json.loads(chat()), stream=True)
+        active = Request(
+            self.url("/v1/chat/completions"), data=json.dumps(streamed).encode(),
+            headers={"Authorization": f"Bearer {INFERENCE_TOKEN}", "Content-Type": "application/json"},
+        )
+        with urlopen(active, timeout=4) as response:
+            try:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.readline().startswith(b"data: {"))
+                self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 1)
+                status, headers, body = self.post(completion, second_token, path="/v1/completions")
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (429, "CONCURRENCY_LIMIT"))
+                limited = self.final_record(headers["X-Request-ID"])
+                self.assertEqual(limited["auth"]["principal_id"], "client-b")
+                self.assertFalse(limited["delivery"]["attempted"])
+                self.assertNotIn(headers["X-Request-ID"], {receipt["request_id"] for receipt in self.engine.receipts})
+            finally:
+                self.engine.release_stalled_streams()
+            self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+            self.assertEqual(self.final_record(response.headers["X-Request-ID"])["final_outcome"], "completed")
+        self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 0)
         self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
 
     def test_principal_model_restriction_and_success(self) -> None:

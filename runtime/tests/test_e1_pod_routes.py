@@ -6,6 +6,7 @@ from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -144,6 +145,15 @@ def wait_until(predicate, message):
     pytest.fail(message)
 
 
+def final_record(store, request_id):
+    return wait_until(
+        lambda: next(
+            (row for row in store.read_all()[0] if row["request_id"] == request_id and row["phase"] == "final"), None,
+        ),
+        "final Gateway record was not written",
+    )
+
+
 def post(gateway, stream, token=None):
     body = json.dumps(
         {
@@ -183,9 +193,9 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
     version = SGLANG_CACHE_ISOLATION_VERSION if kind == "sglang" else "fake-vllm-test-0"
     digest = SGLANG_CACHE_ISOLATION_IMAGE if kind == "sglang" and qualified else DIGEST
     try:
-        service = FakeBackend(port=0, version=version).start()
+        service = FakeBackend(port=0, version=version, flavor=kind).start()
         request.addfinalizer(service.stop)
-        direct = FakeBackend(port=0, version=version).start()
+        direct = FakeBackend(port=0, version=version, flavor=kind).start()
         request.addfinalizer(direct.stop)
     except PermissionError as error:
         pytest.skip(f"local sockets are unavailable: {error}")
@@ -197,7 +207,7 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
             {
                 "schema_version": "runtime-backend/1.0",
                 "kind": kind,
-                "version_path": "/version",
+                "version_path": "/server_info" if kind == "sglang" else "/version",
                 "base_url": service.base_url,
                 "model_map": {"test-model": direct.model_id},
             }
@@ -264,9 +274,9 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
     with (
         patch("serving_runtime.target.pod_routes._pod_address", side_effect=lambda raw: raw),
         patch.object(KubernetesTargetCollector, "collect", collect),
+        patch.dict(os.environ, {CACHE_SALT_KEY_ENV: "local-test-salt-key-material-over-32-bytes"}),
         GatewayApp(
             config, load_policy(policy_path), backend_config=load_backend_config(backend_path),
-            cache_salt_environ={CACHE_SALT_KEY_ENV: "local-test-salt-key-material-over-32-bytes"},
         ) as gateway,
     ):
         wait_until(lambda: gateway.target_status()["gateway_hold"] is None, "direct Pod never became ready")
@@ -300,13 +310,7 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
 
             with patch.object(DeadlineWatchdog, "connect", connect), patch.object(EngineClient, "count_input_tokens", count):
                 status, request_id, body = post(gateway, False, tokens[0])
-            record = wait_until(
-                lambda: next(
-                    (row for row in store.read_all()[0] if row["request_id"] == request_id and row["phase"] == "final"),
-                    None,
-                ),
-                "final Gateway record was not written",
-            )
+            record = final_record(store, request_id)
             expected = "CONTEXT_CHECK_UNAVAILABLE" if withdraw_at == "tokenizer_connected" else "TARGET_UNAVAILABLE"
             assert (status, json.loads(body)["error"]["code"]) == (503, expected)
             assert record["delivery"]["attempted"] is False
@@ -318,13 +322,7 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         for stream, token in ((False, tokens[0]), (True, tokens[0]), (False, tokens[1])):
             status, request_id, body = post(gateway, stream, token)
             assert status == 200, body
-            record = wait_until(
-                lambda: next(
-                    (row for row in store.read_all()[0] if row["request_id"] == request_id and row["phase"] == "final"),
-                    None,
-                ),
-                "final Gateway record was not written",
-            )
+            record = final_record(store, request_id)
             assert record["delivery"]["backend_pod"] == {
                 "namespace": NAMESPACE,
                 "pod_name": "engine-1",
@@ -340,6 +338,34 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         salts = [item["extra_values"]["cache_salt"] for item in direct.requests]
         assert salts[0] == salts[1] != salts[2]
         assert all(salt not in json.dumps(store.read_all()[0]) for salt in salts)
+        assert gateway.status()["cache_isolation"] == {
+            "mode": "per_principal", "ready": True, "unavailable_reason_code": None,
+        }
+
+        for stream, failure, expected_error, endpoint, http_status in (
+            (False, "tokenize_failure", "TokenizeHTTPError", "/tokenize", 503),
+            (True, "tokenize_response_body", "ValueError", None, None),
+        ):
+            before = [event for event in direct.arrivals if event["method"] == "POST"]
+            fault = True if failure == "tokenize_failure" else b'{"count": null}'
+            with patch.object(direct, failure, fault), patch.object(direct, "tokenize_failure_status", 503):
+                status, failed_id, result = post(gateway, stream, tokens[0])
+            assert (status, json.loads(result)["error"]["code"]) == (503, "CONTEXT_CHECK_UNAVAILABLE")
+            failed = final_record(store, failed_id)
+            assert failed["decision"]["source"] == "gateway"
+            assert failed["delivery"]["attempted"] is False and failed["delivery"].get("backend_pod") is None
+            assert failed["request"]["context"] == {
+                "limit": policy["max_context_tokens"], "input_tokens": None, "result": "unavailable",
+                "error": expected_error, "endpoint": endpoint, "http_status": http_status,
+            }
+            assert [event for event in direct.arrivals if event["method"] == "POST"] == before + [
+                {"method": "POST", "path": "/tokenize"},
+            ]
+            assert not [event for event in service.arrivals if event["method"] == "POST"]
+            assert gateway.status()["concurrency"]["in_flight"] == 0
+        status, recovery_id, _ = post(gateway, False, tokens[1])
+        assert status == 200
+        assert final_record(store, recovery_id)["delivery"]["backend_pod"]["pod_uid"] == str(UUID(int=1))
 
         admitted["status"]["conditions"][0]["status"] = "False"
         wait_until(
@@ -349,4 +375,4 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         status, _, body = post(gateway, False, tokens[0])
         assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
         assert service.request_count == 0
-        assert direct.request_count == len(salts)
+        assert direct.request_count == len(salts) + 1

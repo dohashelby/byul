@@ -127,11 +127,18 @@ def test_customer_phase_timeline_changes_only_node_config_and_immutable_config_r
     assert enabled == expected
 
 
-def test_customer_cache_isolation_secret_is_referenced_only():
+@pytest.mark.parametrize("kind", ["vllm", "sglang"])
+def test_customer_cache_isolation_secret_is_referenced_only(kind):
     values = json.loads(EXAMPLE.read_text())
+    values["engine"]["kind"] = kind
+    if kind == "sglang":
+        values["engine"]["version_path"] = "/server_info"
+        values["direct_engine_pod_port"] = 8000
+    _, base_config, base_deployment, _ = resources(values)
     values["cache_salt_secret"] = "customer-salt"
     _, config, deployment, _ = resources(values)
-    assert "customer-salt" not in json.dumps(config)
+    assert base_config == config
+    assert base_deployment["spec"]["template"]["spec"]["containers"][0].get("env", []) == []
     gateway = deployment["spec"]["template"]["spec"]["containers"][0]
     assert gateway["env"] == [{
         "name": "SERVING_RUNTIME_CACHE_SALT_KEY",

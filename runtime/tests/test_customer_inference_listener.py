@@ -142,6 +142,76 @@ class CustomerInferenceListenerTests(TempFiles, unittest.TestCase):
             self.assertEqual(json.loads(response)["error"]["code"], "RATE_LIMIT")
             self.assertFalse(any(item["authorization_present"] for item in self.fake.requests))
 
+    def test_customer_default_generation_contract_on_both_engine_routes(self):
+        common = {"model": "test-model", "stream": True, "temperature": 0.7, "top_p": 0.9, "seed": 7}
+        chat_path, completion_path = "/v1/chat/completions", "/v1/completions"
+        message = {"role": "user", "name": "customer", "content": "Reply in one word."}
+        named_chat = {**common, "messages": [message], "max_completion_tokens": 16, "stop": ["end"],
+                      "stream_options": {"include_usage": True}}
+        text = {**common, "prompt": "Reply in one word.", "max_completion_tokens": 32, "stop": "end"}
+        self.policy = self.write_json("policy.json", {
+            **policy_document(), "schema_version": "runtime-mvp/1.1",
+        })
+
+        def submit(port, path, document):
+            with closing(http.client.HTTPSConnection("localhost", port, timeout=4, context=self.context)) as client:
+                client.request("POST", path, json.dumps(document), {
+                    "Content-Type": "application/json", "Authorization": f"Bearer {INFERENCE_TOKEN}",
+                })
+                with client.getresponse() as response:
+                    request_id = response.getheader("X-Request-ID")
+                    self.assertIsNotNone(request_id)
+                    return response.status, request_id, response.read()
+
+        for kind in ("vllm", "sglang"):
+            with self.subTest(engine=kind):
+                self.fake.flavor = kind
+                original_backend = Path(self.options["backend_config_path"])
+                backend_path = self.write_json(f"{kind}-normal-backend.json", {
+                    **json.loads(original_backend.read_text()), "kind": kind,
+                })
+                journal = Path(self.temporary.name) / f"journal-{kind}"
+                with self.app(backend=kind, backend_config_path=str(backend_path), data_dir=str(journal)) as gateway:
+                    port = gateway.inference_address[1]
+                    for path, payload, output_field in (
+                        (chat_path, named_chat, "max_completion_tokens" if kind == "sglang" else "max_tokens"),
+                        (completion_path, text, "max_tokens"),
+                    ):
+                        status, request_id, received = submit(port, path, payload)
+                        self.assertEqual(status, 200)
+                        self.assertIn(b"data: [DONE]", received)
+                        relayed = self.fake.requests[-1]
+                        self.assertEqual((relayed["route"], relayed[output_field]), (
+                            "POST " + path, payload["max_completion_tokens"],
+                        ))
+                        other = "max_tokens" if output_field == "max_completion_tokens" else "max_completion_tokens"
+                        self.assertIsNone(relayed[other])
+                        for field in ("temperature", "top_p", "seed", "stop"):
+                            self.assertEqual(relayed["extra_values"][field], payload[field])
+                        if path == chat_path:
+                            self.assertEqual(relayed["extra_values"]["stream_options"], {"include_usage": True})
+
+                    prior_count = self.fake.request_count
+                    rejected = {}
+                    for path, payload, status, reason in (
+                        (chat_path, {**named_chat, "max_tokens": 16}, 400, "CONFLICTING_OUTPUT_LIMIT"),
+                        (completion_path, {**text, "max_completion_tokens": 33}, 403, "MAX_TOKENS_EXCEEDED"),
+                        (chat_path, {**named_chat, "n": 2}, 400, "N_UNSUPPORTED"),
+                        (completion_path, {**text, "top_p": 0}, 400, "INVALID_EXTRA_FIELD"),
+                        (chat_path, {**named_chat, "response_format": {"type": "json_object"}}, 400, "UNSUPPORTED_FIELD"),
+                        (chat_path, {**named_chat, "tools": []}, 400, "UNSUPPORTED_FIELD"),
+                    ):
+                        actual, request_id, received = submit(port, path, payload)
+                        self.assertEqual((actual, json.loads(received)["error"]["code"]), (status, reason))
+                        rejected[request_id] = reason
+                    self.assertEqual(self.fake.request_count, prior_count)
+                rows, corrupt = JsonlStore(journal / "gateway_records.jsonl").read_all()
+                self.assertFalse(corrupt)
+                finals = {row["request_id"]: row for row in rows if row["phase"] == "final"}
+                for request_id, reason in rejected.items():
+                    self.assertEqual(finals[request_id]["decision"]["reason_code"], reason)
+                    self.assertFalse(finals[request_id]["delivery"]["attempted"])
+
     def test_sglang_tls_reset_before_headers_records_only_the_gateway_disconnect(self):
         self.fake.flavor = "sglang"
         self.fake.set_mode("header_timeout")

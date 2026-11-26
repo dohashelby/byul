@@ -28,7 +28,7 @@ SGLang의 `per_principal`은 0.5.23 E1 승인 이미지 `sha256:f7876bef696ccf9c
 
 예시의 `capacity`는 비워 둡니다. 생략하면 현재 Gateway 기본값을 사용합니다. 이 판본에서 `max_concurrent_requests`는 2건이고 `relay_timeout_s`는 5초입니다. 고객 배포에서 다른 값을 시험할 때는 사전에 이 입력에 명시하고 대표 모델·부하와 함께 기록합니다. 고객 환경의 합격 수치와 운영 기본값은 예비 측정 뒤 정합니다. `status_timeout_s`는 엔진 연결 JSON을 통해 설정합니다. 나머지 값은 `serve --config`가 읽는 TOML에서 적용합니다.
 
-토큰과 요청 본문 한도는 승인할 정책 원본의 `runtime.gateway`에서 설정합니다. `allowed_models`, `output_default_tokens`, `output_max_tokens`, `max_body_bytes`는 묶음 빌드 입력입니다. 요청에서 출력 토큰을 생략하면 정책의 `output_default_tokens`를 사용합니다. 지원 정책 판본에서는 `max_context_tokens`, `max_n`, `extra_fields`도 검토합니다. 주체별 빈도 제한은 승인한 `auth.json` 주체의 `rate_limit` 설정을 사용합니다. 설정 변경은 새 정책 묶음과 외부 승인·실측 근거를 거칩니다. [정책 묶음 변환 입력](../../../docs/정책묶음_변환규칙.md)
+토큰과 요청 본문 한도는 승인할 정책 원본의 `runtime.gateway`에서 설정합니다. `allowed_models`, `output_default_tokens`, `output_max_tokens`, `max_body_bytes`는 묶음 빌드 입력입니다. 요청에서 출력 토큰을 생략하면 정책의 `output_default_tokens`를 사용합니다. 지원 정책 판본에서는 `max_context_tokens`, `max_n`, `extra_fields`도 검토합니다. 주체별 빈도 제한은 승인한 `auth.json`에 설정합니다. 토큰 상한과 캐시 정책을 바꾸려면 새 정책 묶음과 해당 배포 승인 근거를 사용합니다. [자격·주체별 빈도·토큰·캐시 설정](요청_및_캐시_설정.md) · [정책 묶음 입력](../../../docs/정책묶음_변환규칙.md)
 
 ## 렌더링과 첫 정상 요청
 

@@ -6,6 +6,7 @@ approvals or outcomes are exported as deployment or acceptance evidence.
 
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -27,8 +28,8 @@ from test_bundle_tools import _a4_root_lstat
 import test_target_policy_selection as selection_case
 
 
-CHECK = "CHK-SUP-003"
-PACK = {"kind": "PACK", "id": "PACK-TEST-FIXTURE", "revision": 1, "sha256": "e" * 64}
+CHECK = "CHK-REQ-008"
+PACK_PATH = Path(__file__).resolve().parents[2] / "update/packs/PACK-BASELINE"
 VIEWER = "fixture-e1-viewer-001"
 INFERENCE = "fixture-e1-inference-001"
 
@@ -38,13 +39,20 @@ def write(path, value):
     return str(path)
 
 
-def sealed_fixture(bundle, target, folder, now):
-    from guard.models.objects import Environment, Evidence, Plan, Result
+def sealed_fixture(bundle, target, folder, now, pack):
+    from guard.models.hashing import canonical_json
+    from guard.models.objects import Environment, Evidence, Plan, Policy, Result
 
     folder.mkdir()
     common = {"created_at": now, "data_origin": "MEASURED"}
     engine = target["engine"]
     inventory = "a" * 64 if engine["kind"] == "vllm" else "b" * 64
+    definition = pack.checks["REQ-08"]
+    update_policy = Policy(
+        id=f"pol-{bundle.bundle_id}", data_origin="DECLARED", created_at=now, status="CONFIRMED",
+        confirmed_by="local fixture", confirmed_at=now, pack=pack.ref(),
+        source_document_sha256=bundle.policy_ref["sha256"],
+    ).seal()
     env = Environment(
         id=f"env-{bundle.bundle_id}", **common,
         engine={"name": engine["kind"], "version": engine["version"], "image_digest": engine["image_digest"]},
@@ -52,22 +60,20 @@ def sealed_fixture(bundle, target, folder, now):
     ).seal()
     plan = Plan(
         id=f"plan-{bundle.bundle_id}", mode="audit", inventory_complete={}, **common,
-        inputs={"pack": PACK, "environments": [env.ref()], "policy": {
-            "kind": "POL", "id": bundle.policy_ref["policy_id"], "revision": int(bundle.policy_ref["policy_version"]),
-            "sha256": bundle.policy_ref["sha256"],
-        }},
-        items=[{"check_id": "SUP-03", "check_revision": 1, "applicability": "APPLICABLE", "selected": True,
-                "reason": "fixture", "priority": "P0", "executor": "fixture"}],
+        inputs={"pack": pack.ref(), "environments": [env.ref()], "policy": update_policy.ref()},
+        items=[{"check_id": definition.id, "check_revision": definition.revision, "applicability": "APPLICABLE",
+                "selected": True, "reason": "fixture", "priority": "P0", "executor": definition.executor}],
     ).seal()
     evidence = Evidence(
-        id=f"evd-{bundle.bundle_id}", check_id="SUP-03", side="candidate", plan=plan.ref(), environment=env.ref(),
-        execution={"status": "COMPLETED", "executor": {"name": "fixture", "version": "1", "config_sha256": "c" * 64},
+        id=f"evd-{bundle.bundle_id}", check_id=definition.id, side="single", plan=plan.ref(), environment=env.ref(),
+        execution={"status": "COMPLETED", "executor": {"name": definition.executor, "version": "1", "config_sha256": "c" * 64},
                    "started_at": now - timedelta(seconds=2), "finished_at": now - timedelta(seconds=1)},
         normal_control={"attempted": True, "succeeded": True}, **common,
     ).seal()
     result = Result(
-        id=f"res-{bundle.bundle_id}", check_id="SUP-03", side="candidate", evidence=evidence.ref(),
-        judge={"name": "fixture", "version": "1", "params_sha256": "c" * 64},
+        id=f"res-{bundle.bundle_id}", check_id=definition.id, side="single", evidence=evidence.ref(),
+        judge={"name": definition.judge.plugin, "version": "1",
+               "params_sha256": hashlib.sha256(canonical_json(definition.judge.params)).hexdigest()},
         verdicts={"security": "PASS", "functional": "PASS", "performance": "UNKNOWN"},
         verification_level="MEASURED", **common,
     ).seal()
@@ -77,7 +83,7 @@ def sealed_fixture(bundle, target, folder, now):
         "model_inventory_sha256": inventory,
         "valid_from": (now - timedelta(minutes=2)).isoformat(),
         "valid_until": (now + timedelta(hours=1)).isoformat(),
-        "revoked": False, "artifact_root": str(folder),
+        "revoked": False, "artifact_root": str(folder), "update_policy_path": write(folder / "pol.json", update_policy.to_dict()),
         "checks": {CHECK: {
             "result_path": write(folder / "res.json", result.to_dict()),
             "result_ref": result.ref().model_dump(mode="json"),
@@ -90,6 +96,9 @@ def sealed_fixture(bundle, target, folder, now):
 
 def test_two_target_guarded_deploy_and_restore_matrix():
     pytest.importorskip("guard.models.objects")
+    from guard.models.checkdef import load_pack
+
+    pack = load_pack(PACK_PATH)
     fixture = selection_case.TargetPolicySelectionTest()
     fixture.setUp()
     with ExitStack() as cleanup:
@@ -125,7 +134,7 @@ def test_two_target_guarded_deploy_and_restore_matrix():
                     policy_path, bundle_tools._sha(bundle_tools._canonical(document)), str(target_server),
                     str(root / f"{engine}-intent.json"), str(folder), bundle_id,
                 )
-                records[bundle_id] = sealed_fixture(bundle, target, root / f"fixture-{bundle_id}", now)
+                records[bundle_id] = sealed_fixture(bundle, target, root / f"fixture-{bundle_id}", now, pack)
                 policy_file = next(item for item in bundle.files if item.role == "gateway_policy")
                 entries[bundle_id] = {
                     "policy_id": bundle.policy_ref["policy_id"], "policy_version": version,
@@ -156,8 +165,9 @@ def test_two_target_guarded_deploy_and_restore_matrix():
         def publish(live_records=None, live_entries=None):
             write(approvals, {"schema_version": "runtime-policy-approvals/1.0",
                               "entries": list((entries if live_entries is None else live_entries).values())})
-            write(guard_path, {"schema_version": "runtime-deployment-guard/1.0", "approvals_path": str(approvals),
-                               "pack_ref": PACK, "required_checks": {CHECK: "SUP-03"}, "max_evidence_age_s": 3600,
+            write(guard_path, {"schema_version": "runtime-deployment-guard/1.1", "approvals_path": str(approvals),
+                               "pack_ref": pack.ref().model_dump(mode="json"), "pack_path": str(PACK_PATH),
+                               "required_checks": {CHECK: "REQ-08"}, "max_evidence_age_s": 3600,
                                "records": list((records if live_records is None else live_records).values())})
 
         def synthetic_pods(collector):

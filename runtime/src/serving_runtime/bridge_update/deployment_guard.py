@@ -204,23 +204,6 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             or evidence.execution.executor.name != items[0].executor
         ):
             raise ValueError(f"{framework_id}: selected executable plan item missing")
-        if update_policy is not None:
-            definition = definitions[framework_id]
-            audit = str(plan.mode) == "audit"
-            side = "single" if audit else "candidate"
-            environments = plan.inputs.environments
-            if (
-                plan.inputs.policy != update_policy.ref() or str(result.side) != side
-                or len(environments) != (1 if audit else 2) or evidence.environment != environments[-1]
-                or result.evaluation_mode == "carryover"
-            ):
-                raise ValueError(f"{framework_id}: UPDATE evidence belongs to a different policy or deployment side")
-            if (
-                items[0].check_revision != definition.revision or items[0].executor != definition.executor
-                or result.judge.name != definition.judge.plugin
-                or result.judge.params_sha256 != hashlib.sha256(canonical_json(definition.judge.params)).hexdigest()
-            ):
-                raise ValueError(f"{framework_id}: executed UPDATE definition does not match pinned pack")
         if (
             str(result.verdicts.security) != "PASS"
             or result.missing_observations
@@ -254,6 +237,23 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             or environment.model.inventory_sha256 != record["model_inventory_sha256"]
         ):
             raise ValueError(f"{framework_id}: tested engine/model/version mismatch")
+        if update_policy is not None:
+            definition = definitions[framework_id]
+            audit = str(plan.mode) == "audit"
+            side = "single" if audit else "candidate"
+            environments = plan.inputs.environments
+            if (
+                plan.inputs.policy != update_policy.ref() or str(result.side) != side
+                or len(environments) != (1 if audit else 2) or evidence.environment != environments[-1]
+                or result.evaluation_mode == "carryover"
+            ):
+                raise ValueError(f"{framework_id}: UPDATE evidence belongs to a different policy or deployment side")
+            if (
+                items[0].check_revision != definition.revision or items[0].executor != definition.executor
+                or result.judge.name != definition.judge.plugin
+                or result.judge.params_sha256 != hashlib.sha256(canonical_json(definition.judge.params)).hexdigest()
+            ):
+                raise ValueError(f"{framework_id}: executed UPDATE definition does not match pinned pack")
         for artifact in evidence.artifacts:
             relative = Path(artifact.path)
             if relative.is_absolute() or ".." in relative.parts:

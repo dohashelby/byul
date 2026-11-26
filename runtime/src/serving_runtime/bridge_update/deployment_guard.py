@@ -28,6 +28,37 @@ def _read(path):
     return _strict_json(Path(path).read_bytes(), path)
 
 
+_BODY_EXECUTOR = "gateway_body_boundary"
+_BODY_PROFILE = "gateway-http-body-boundary-v1"
+_BODY_LIMIT = "gateway_http_body_max_bytes"
+
+
+def _verify_body_binding(raw, executor, bundle, target_file, policy_file, limit, canonical_json):
+    """Bind the observed Gateway deployment to the exact policy being promoted."""
+    error = "UPDATE Gateway body evidence does not match the approved deployment"
+    if len(raw) > 65536 or type(limit) is not int:
+        raise ValueError(error)
+    artifact = _strict_json(raw, "Gateway body evidence")
+    config = artifact.get("execution_config") if isinstance(artifact, dict) else None
+    if not isinstance(config, dict) or not isinstance(config.get("scope"), dict):
+        raise ValueError(error)
+    scope = config["scope"]
+    pods = scope.get("expected_engine_pod_uids")
+    if (
+        artifact.get("scope") is not True
+        or artifact.get("profile") != _BODY_PROFILE
+        or artifact.get(_BODY_LIMIT) != limit
+        or config != {"profile": _BODY_PROFILE, _BODY_LIMIT: limit, "scope": {
+            "bundle_id": bundle.bundle_id, "bundle_sha256": bundle.sha256,
+            "policy_sha256": policy_file.sha256, "target_id": bundle.target_ref, "target_sha256": target_file.sha256,
+            "expected_engine_pod_uids": pods,
+        }}
+        or not isinstance(pods, list) or not pods
+        or hashlib.sha256(canonical_json(config)).hexdigest() != executor.config_sha256
+    ):
+        raise ValueError(error)
+
+
 def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, now: datetime | None = None) -> dict:
     # Reuse UPDATE object validation and canonical Ref/hash semantics only in
     # this opt-in adapter; the dependency-free LAB runtime stays available.
@@ -261,6 +292,13 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
                 or result.judge.params_sha256 != hashlib.sha256(canonical_json(definition.judge.params)).hexdigest()
             ):
                 raise ValueError(f"{framework_id}: executed UPDATE definition does not match pinned pack")
+        body_check = items[0].executor == _BODY_EXECUTOR
+        if body_check and (
+            update_policy is None
+            or update_policy.values.get(internal_id) != {_BODY_LIMIT: policy.get("max_body_bytes")}
+        ):
+            raise ValueError(f"{framework_id}: UPDATE limit differs from the approved Gateway limit")
+        body_artifacts = 0
         for artifact in evidence.artifacts:
             relative = Path(artifact.path)
             if relative.is_absolute() or ".." in relative.parts:
@@ -271,6 +309,14 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             raw = path.read_bytes()
             if len(raw) != artifact.bytes or hashlib.sha256(raw).hexdigest() != artifact.sha256:
                 raise ValueError("required evidence artifact missing or changed")
+            if body_check and artifact.collector == _BODY_PROFILE:
+                _verify_body_binding(
+                    raw, evidence.execution.executor, bundle, target_file, policy_file,
+                    policy.get("max_body_bytes"), canonical_json,
+                )
+                body_artifacts += 1
+        if body_check and body_artifacts != 1:
+            raise ValueError(f"{framework_id}: exactly one bound Gateway body artifact is required")
         checked_refs[framework_id] = result.ref().model_dump(mode="json")
     return {
         "state": "verified",

@@ -10,6 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
+from types import SimpleNamespace
 from serving_runtime.operations.bundle_tools import StatusMismatch, StatusUnavailable, _checked_status, _normal_canary
 from contextlib import nullcontext
 
@@ -21,7 +22,7 @@ try:
 except ImportError:
     Verdict = None
 
-from serving_runtime.bridge_update.deployment_guard import verify_deployment_guard
+from serving_runtime.bridge_update.deployment_guard import _verify_body_binding, verify_deployment_guard
 from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, VerifiedBundleFile
 from serving_runtime.operations.bundle_tools import BundleStateChanged, apply_bundle, deploy_bundle
 
@@ -31,6 +32,35 @@ SHA = "a" * 64
 
 @unittest.skipIf(Verdict is None, "UPDATE package is required for the deployment guard profile")
 class DeploymentGuardTest(unittest.TestCase):
+    def test_body_boundary_evidence_is_bound_to_compiled_policy_and_target(self):
+        files = {item.role: item for item in self.bundle.files}
+        target, policy = files["target"], files["gateway_policy"]
+        config = {"profile": "gateway-http-body-boundary-v1", "gateway_http_body_max_bytes": 4096, "scope": {
+            "bundle_id": self.bundle.bundle_id, "bundle_sha256": self.bundle.sha256,
+            "policy_sha256": policy.sha256, "target_id": self.bundle.target_ref, "target_sha256": target.sha256,
+            "expected_engine_pod_uids": ["7fe14bf3-9c69-4eee-8a4f-3ccc498d034a"],
+        }}
+        artifact = {"profile": config["profile"], "gateway_http_body_max_bytes": 4096,
+                    "scope": True, "execution_config": config}
+
+        def verify(document, executor_config, maximum=4096):
+            executor = SimpleNamespace(config_sha256=hashlib.sha256(canonical_json(executor_config)).hexdigest())
+            _verify_body_binding(
+                canonical_json(document), executor, self.bundle, target, policy, maximum, canonical_json,
+            )
+
+        verify(artifact, config)
+        for field in ("policy_sha256", "target_sha256", "bundle_sha256"):
+            with self.subTest(field=field):
+                other = copy.deepcopy(config)
+                other["scope"][field] = "c" * 64
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    verify({**artifact, "execution_config": other}, other)
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            verify(artifact, {})
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            verify(artifact, config, maximum=8192)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

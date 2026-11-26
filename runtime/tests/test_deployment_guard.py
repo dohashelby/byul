@@ -14,8 +14,10 @@ from serving_runtime.operations.bundle_tools import StatusMismatch, StatusUnavai
 from contextlib import nullcontext
 
 try:
-    from guard.models.enums import Verdict
-    from guard.models.objects import Environment, Evidence, Result, Plan
+    from guard.models.enums import Side, Verdict
+    from guard.models.objects import Environment, Evidence, Result, Plan, Policy
+    from guard.models.checkdef import load_pack
+    from guard.models.hashing import canonical_json
 except ImportError:
     Verdict = None
 
@@ -187,6 +189,80 @@ class DeploymentGuardTest(unittest.TestCase):
 
     def verify(self):
         return verify_deployment_guard(self.bundle, str(self.path), now=NOW)
+
+    def prepare_bound_audit_fixture(self):
+        pack_path = Path(__file__).resolve().parents[2] / "update/packs/PACK-BASELINE"
+        pack = load_pack(pack_path)
+        definition = pack.checks["REQ-08"]
+        update_policy = Policy(
+            id="fixture-update-policy", data_origin="DECLARED", created_at=NOW,
+            status="CONFIRMED", pack=pack.ref(), confirmed_by="local fixture", confirmed_at=NOW,
+            source_document_sha256=self.bundle.policy_ref["sha256"],
+        ).seal()
+        policy_path = self.root / "update-policy.json"
+        policy_path.write_text(json.dumps(update_policy.to_dict()))
+        plan_item = self.plan.items[0].model_copy(update={
+            "check_id": definition.id, "check_revision": definition.revision, "executor": definition.executor,
+        })
+        self.plan = self.plan.model_copy(update={
+            "items": [plan_item],
+            "inputs": self.plan.inputs.model_copy(update={"policy": update_policy.ref(), "pack": pack.ref()}),
+        }).seal()
+        self.evd = self.evd.model_copy(update={
+            "plan": self.plan.ref(), "side": Side.single, "check_id": definition.id,
+            "execution": self.evd.execution.model_copy(update={"executor": self.evd.execution.executor.model_copy(
+                update={"name": definition.executor}
+            )}),
+        }).seal()
+        self.res = self.res.model_copy(update={
+            "evidence": self.evd.ref(), "check_id": definition.id, "side": Side.single,
+            "judge": self.res.judge.model_copy(update={
+                "name": definition.judge.plugin,
+                "params_sha256": hashlib.sha256(canonical_json(definition.judge.params)).hexdigest(),
+            }),
+        }).seal()
+        self.check["result_ref"] = self.res.ref().model_dump(mode="json")
+        self.guard.update(
+            schema_version="runtime-deployment-guard/1.1", pack_path=str(pack_path),
+            pack_ref=pack.ref().model_dump(mode="json"), required_checks={definition.framework_id: definition.id},
+        )
+        self.guard["records"][0].update(update_policy_path=str(policy_path), checks={definition.framework_id: self.check})
+        self.save()
+        return definition, update_policy, policy_path
+
+    def test_bound_guard_checks_policy_source_and_active_pack_definition(self):
+        definition, update_policy, policy_path = self.prepare_bound_audit_fixture()
+        self.assertEqual(self.verify()["results"][definition.framework_id], self.check["result_ref"])
+        changed_policy = update_policy.model_copy(update={"source_document_sha256": "1" * 64}).seal()
+        policy_path.write_text(json.dumps(changed_policy.to_dict()))
+        with self.assertRaisesRegex(ValueError, "approved bundle source"):
+            self.verify()
+        policy_path.write_text(json.dumps(update_policy.to_dict()))
+        for framework, internal in (("CHK-SUP-014", "SUP-14"), (definition.framework_id, "PLT-10")):
+            self.guard["required_checks"] = {framework: internal}
+            self.guard["records"][0]["checks"] = {framework: self.check}
+            self.save()
+            with self.assertRaisesRegex(ValueError, "active UPDATE executor and judge"):
+                self.verify()
+
+    def test_bound_guard_rejects_a_wrong_side_or_judge_even_if_objects_are_sealed(self):
+        self.prepare_bound_audit_fixture()
+        original_result, original_evidence = self.res, self.evd
+        self.evd = self.evd.model_copy(update={"side": Side.baseline}).seal()
+        self.res = self.res.model_copy(update={"side": Side.baseline, "evidence": self.evd.ref()}).seal()
+        self.check["result_ref"] = self.res.ref().model_dump(mode="json")
+        self.save()
+        with self.assertRaisesRegex(ValueError, "different policy or deployment side"):
+            self.verify()
+
+        self.evd = original_evidence
+        self.res = original_result.model_copy(update={
+            "judge": original_result.judge.model_copy(update={"params_sha256": "1" * 64}),
+        }).seal()
+        self.check["result_ref"] = self.res.ref().model_dump(mode="json")
+        self.save()
+        with self.assertRaisesRegex(ValueError, "definition does not match pinned pack"):
+            self.verify()
 
     def test_existing_sealed_refs_and_current_approval_pass(self):
         self.assertEqual(self.verify()["state"], "verified")

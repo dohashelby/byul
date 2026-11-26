@@ -32,20 +32,22 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
     # Reuse UPDATE object validation and canonical Ref/hash semantics only in
     # this opt-in adapter; the dependency-free LAB runtime stays available.
     try:
-        from guard.models.objects import Result, Evidence, Environment, Plan
+        from guard.models.objects import Result, Evidence, Environment, Plan, Policy
         from guard.models.base import Ref
+        from guard.models.checkdef import load_pack
+        from guard.models.hashing import canonical_json
     except ImportError as error:
         raise ValueError("deployment guard requires the existing BYUL UPDATE package") from error
     checked = now or datetime.now(timezone.utc)
     if checked.tzinfo is None or checked.utcoffset() is None:
         raise ValueError("guard now must include timezone")
-    guard = _fields(
-        _read(guard_path),
-        {"schema_version", "approvals_path", "pack_ref", "required_checks", "max_evidence_age_s", "records"},
-        "guard",
-    )
-    if guard["schema_version"] != "runtime-deployment-guard/1.0":
+    guard = _read(guard_path)
+    schema = guard.get("schema_version") if isinstance(guard, dict) else None
+    if schema not in ("runtime-deployment-guard/1.0", "runtime-deployment-guard/1.1"):
         raise ValueError("unsupported deployment guard schema")
+    bound_pack = schema == "runtime-deployment-guard/1.1"
+    guard_fields = {"schema_version", "approvals_path", "pack_ref", "required_checks", "max_evidence_age_s", "records"}
+    _fields(guard, guard_fields | ({"pack_path"} if bound_pack else set()), "guard")
     age = guard["max_evidence_age_s"]
     if type(age) is not int or age <= 0:
         raise ValueError("max_evidence_age_s must be a positive integer")
@@ -103,7 +105,7 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             "revoked",
             "checks",
             "artifact_root",
-        },
+        } | ({"update_policy_path"} if bound_pack else set()),
         "record",
     )
     if record["revoked"] is not False:
@@ -139,6 +141,36 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             raise ValueError("UPDATE evidence object hash mismatch")
         return value
 
+    definitions = {}
+    update_policy = None
+    if bound_pack:
+        pack_path = guard["pack_path"]
+        if not isinstance(pack_path, str) or not Path(pack_path).is_absolute():
+            raise ValueError("pack_path must be absolute")
+        pack = load_pack(Path(pack_path))
+        if pack.ref() != pack_ref or not pack.reviewed or target.get("engine", {}).get("kind") not in pack.manifest.engines:
+            raise ValueError("reviewed UPDATE pack does not match the approved pack and engine")
+        for framework_id, internal_id in requirements.items():
+            definition = pack.checks.get(internal_id)
+            if (
+                definition is None or definition.id != internal_id or definition.retired
+                or definition.framework_id != framework_id or not definition.executor or definition.judge is None
+            ):
+                raise ValueError(f"{framework_id}: active UPDATE executor and judge definition required")
+            definitions[framework_id] = definition
+        update_policy = load_object(record["update_policy_path"], Policy)
+        if (
+            str(update_policy.status) != "CONFIRMED"
+            or str(update_policy.data_origin) == "EXAMPLE"
+            or update_policy.pack != pack_ref
+            or not update_policy.confirmed_by or update_policy.confirmed_at is None
+            or update_policy.confirmed_at.utcoffset() is None or update_policy.confirmed_at > checked
+            or (update_policy.valid_from is not None and checked < update_policy.valid_from)
+            or (update_policy.valid_until is not None and checked >= update_policy.valid_until)
+            or update_policy.source_document_sha256 != bundle.policy_ref["sha256"]
+        ):
+            raise ValueError("UPDATE policy does not match the approved bundle source and validity")
+
     for framework_id, internal_id in requirements.items():
         source = _fields(
             checks[framework_id],
@@ -172,6 +204,23 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             or evidence.execution.executor.name != items[0].executor
         ):
             raise ValueError(f"{framework_id}: selected executable plan item missing")
+        if update_policy is not None:
+            definition = definitions[framework_id]
+            audit = str(plan.mode) == "audit"
+            side = "single" if audit else "candidate"
+            environments = plan.inputs.environments
+            if (
+                plan.inputs.policy != update_policy.ref() or str(result.side) != side
+                or len(environments) != (1 if audit else 2) or evidence.environment != environments[-1]
+                or result.evaluation_mode == "carryover"
+            ):
+                raise ValueError(f"{framework_id}: UPDATE evidence belongs to a different policy or deployment side")
+            if (
+                items[0].check_revision != definition.revision or items[0].executor != definition.executor
+                or result.judge.name != definition.judge.plugin
+                or result.judge.params_sha256 != hashlib.sha256(canonical_json(definition.judge.params)).hexdigest()
+            ):
+                raise ValueError(f"{framework_id}: executed UPDATE definition does not match pinned pack")
         if (
             str(result.verdicts.security) != "PASS"
             or result.missing_observations
@@ -224,4 +273,5 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
         "pack_ref": pack_ref.model_dump(mode="json"),
         "results": checked_refs,
         "approval": approval.status(),
+        **({"update_policy_ref": update_policy.ref().model_dump(mode="json")} if update_policy is not None else {}),
     }

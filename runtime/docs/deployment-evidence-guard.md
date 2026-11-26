@@ -10,10 +10,11 @@
 
 ```json
 {
-  "schema_version": "runtime-deployment-guard/1.0",
+  "schema_version": "runtime-deployment-guard/1.1",
   "approvals_path": "/protected/current-policy-approvals.json",
-  "pack_ref": {"kind": "PACK", "id": "PACK-BASELINE", "revision": 33, "sha256": "팩의 정확한 해시"},
-  "required_checks": {"CHK-SUP-003": "SUP-03"},
+  "pack_ref": {"kind": "PACK", "id": "PACK-BASELINE", "revision": 39, "sha256": "팩의 정확한 해시"},
+  "pack_path": "/protected/update-export/PACK-BASELINE",
+  "required_checks": {"CHK-REQ-008": "REQ-08"},
   "max_evidence_age_s": 3600,
   "records": [{
     "bundle_sha256": "검토한 bundle.json bytes 해시",
@@ -23,8 +24,9 @@
     "valid_until": "2026-11-07T00:00:00Z",
     "revoked": false,
     "artifact_root": "/protected/update-export",
+    "update_policy_path": "/protected/update-export/pol.json",
     "checks": {
-      "CHK-SUP-003": {
+      "CHK-REQ-008": {
         "result_path": "/protected/update-export/res.json",
         "result_ref": {"kind": "RES", "id": "실제 결과 ID", "revision": 1, "sha256": "실제 seal 해시"},
         "evidence_path": "/protected/update-export/evd.json",
@@ -36,13 +38,14 @@
 }
 ```
 
-위 문서는 구조 예시다. CHK→내부 ID는 고정팩의 실제 `framework_id`·질문·실행 범위를 대조해 채택한다. 필수 목록을 비우거나 팩 검사 하나의 결과를 다른 CHK 전체 완료로 확대하지 않는다.
+위 문서는 구조 예시다. CHK→내부 ID는 고정팩의 실제 `framework_id`·질문·실행 범위를 대조해 채택한다. E1 인수 자료는 `1.1` 형식으로 준비한다. 기존 `1.0` 가드 파일은 이전 배포 절차와의 호환용으로 계속 읽는다.
 
 검증 범위:
 
 - 외부 승인 목록의 정확한 gateway policy bytes·ID·판본·approval_ref·기간, 정책 자체의 유효기간.
 - 정확한 bundle/target bytes, 현재 record의 유효기간·철회, 필수 CHK의 누락·중복 연결.
 - sealed RES→EVD→ENV/PLAN의 정확 Ref와 지정 PACK Ref, 실제 선택한 검사 ID·side.
+- `1.1`에서 검토된 PACK의 실제 파일·Ref, 활성 CHK의 원 ID·판본·실행기·판정기 및 판정 설정 해시를 확인한다. 승인 묶음의 원본 정책 해시, 확인된 UPDATE POL의 원문 해시, PLAN의 POL Ref를 잇는다. 단일 감사의 결과 또는 버전 비교의 후보 결과를 전환 대상에 사용한다.
 - MEASURED security PASS와 누락 관측/예외 없음, 완료 실행·성공 정상 대조·청소 오류 없음.
 - 시험 엔진 이름/판본/image digest·모델 ID/revision/전체 inventory hash, 원실행 시작·종료·판정시각과 근거의 최대 나이.
 - EVD가 참조한 artifact의 실제 bytes·크기·해시와 지정 artifact_root 내부 경로.

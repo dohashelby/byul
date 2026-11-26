@@ -65,6 +65,17 @@ def now_ms():
     return time.time_ns() // 1_000_000
 
 
+def close_outage(events, values, arrivals, *, clock=now_ms, sleep=time.sleep):
+    """Evaluate the dependent presence check after the full policy window, before recovery."""
+    end = max(event["event_at_ms"] + max(values[key][event["record"]] for key in
+              ("collection_deadline_ms", "detection_deadline_ms", "alert_deadline_ms"))
+              for event in events.values())
+    while (remaining := end + 1 - clock()) > 0:
+        sleep(min(remaining / 1000, 0.25))
+    return {"policy_window_end_ms": end, "checked_at_ms": clock(),
+            "results": {event_id: "PASS" if event_id in arrivals else "UNKNOWN" for event_id in events}}
+
+
 class Collector:
     def __init__(self, command, session, sink):
         # Retain events emitted while the Kubernetes watch request is opening.
@@ -139,11 +150,14 @@ def capture(kubeconfig, captured, folder, values):
     normal = Collector(logs, session, folder / "obs11-normal-sink.jsonl")
     try:
         ids = emit("normal")
-        await_ids(ids, lambda: normal.arrivals)
+        delivered = await_ids(ids, lambda: normal.arrivals)
+        if normal.process.poll() is not None:
+            raise RuntimeError("OBS11_NORMAL_COLLECTOR_ALREADY_STOPPED")
     finally:
         normal.stop()
     receipts.update(normal.arrivals)
-    transitions.append({"collector_stopped_at_ms": now_ms(), "returncode": normal.process.returncode})
+    transitions.append({"collector_stopped_at_ms": now_ms(), "running_before_stop": True,
+                        "all_normal_events_delivered": delivered, "returncode": normal.process.returncode})
     outage = emit("outage")
     if not await_ids(outage, history):
         raise RuntimeError("OBS11_INDEPENDENT_SOURCE_UNAVAILABLE")
@@ -161,6 +175,11 @@ def capture(kubeconfig, captured, folder, values):
     if observed_gaps:
         await_ids(set(observed_gaps), alerts)
     reported_alerts = alerts()
+    outage_events = {key: value for key, value in history().items() if key in outage}
+    if set(outage_events) != outage:
+        raise RuntimeError("OBS11_INDEPENDENT_SOURCE_CHANGED")
+    outage_check = close_outage(outage_events, values, receipts)
+    transitions.append({"outage_presence_check": outage_check})
     resumed = Collector(logs, session, folder / "obs11-recovered-sink.jsonl")
     try:
         recovered = emit("recovered")
@@ -177,7 +196,8 @@ def capture(kubeconfig, captured, folder, values):
     decisions = {}
     for event_id, event in events.items():
         # The dependent presence check consumes only the forwarding sink.
-        decisions[event_id] = "PASS" if event_id in receipts else "UNKNOWN"
+        decisions[event_id] = (outage_check["results"][event_id] if event_id in outage
+                               else "PASS" if event_id in receipts else "UNKNOWN")
         uncertainty = math.ceil(max(abs(event["clock_offset_ns"] - offset)
                                     for offset in (clock_offset, offset_after)) / 1_000_000) + 1
         rows.append({"record": event["record"], "event_at_ms": event["event_at_ms"],

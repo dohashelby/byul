@@ -70,6 +70,8 @@ def configuration(pack, target_path, pol, *, canary_prefix="GUARD_GPU63_CANARY")
     names = sorted({pack.checks[cid].executor for cid in scope(pack) if pack.checks[cid].executor})
     result = {"adapter": {"name": "vllm"}, "executors": {name: "kubernetes" for name in names}}
     for name in names:
+        if name == "supply_boot":
+            continue
         result[name] = {"target": str(target_path)}
     allowed = pol.values.get("REQ-01", {}).get("allowed_callers")
     if type(allowed) is not list or not allowed or any(type(role) is not str for role in allowed):
@@ -99,14 +101,14 @@ def audit_each_input(index, folder, pack, side, *, requested=None):
             "requested_checks": wanted, "engine_executed": False, "all_rows_preserved": len(rows) == len(wanted)}
 
 
-def run_side(root, folder, side, captured, pack, pol, *, full_records=False, supply_configs=()):
+def run_side(root, folder, side, captured, pack, pol, *, supply_configs=()):
     env = captured["environment"]
     target_path = captured["target_path"]
     cfg = configuration(pack, target_path, pol, canary_prefix="GUARD_GPU63_" + root.name.replace("-", "_").upper())
     requested = list(pol.scope.include)
-    if full_records:
-        if captured.get("obs11_session"):
-            cfg.setdefault("run_binding", {})["OBS-11"] = {"record_session": captured["obs11_session"]}
+    if captured.get("obs11_session"):
+        cfg.setdefault("run_binding", {})["OBS-11"] = {"record_session": captured["obs11_session"]}
+    if set(requested).intersection(full_supply_inputs.CHECKS):
         supply = full_supply_inputs.bind_inputs(cfg, supply_configs, pack, env, pol, side)
         stock.save(folder, "full-supply-inputs.json", supply)
     _validate_canary_policy((cfg,), pol, "validation")
@@ -202,7 +204,7 @@ def execute(args):
             context, expected_devices = stock.verify_host(args.kubeconfig, releases)
             run = root.name + "-" + side
             metadata, deployment, probe, cache = stock.render_side(root, run, release, args.model_root,
-                                                                   collection_probe=args.full_record_checks)
+                                                                   collection_probe="OBS-11" in selected)
             cache.mkdir(mode=0o700, parents=True)
             os.chown(cache, 2000, 0)
             (cache / "home").mkdir(mode=0o700)
@@ -232,7 +234,7 @@ def execute(args):
             stock.save(folder, "network-isolation.json", stock.verify_network(args.kubeconfig, run, serving=True))
             stock.save(folder, "startup-prefix-status.json", {"error": prefix_error})
             supply_configs = []
-            if args.full_record_checks:
+            if "OBS-11" in selected:
                 phase = "OBS-11-" + side
                 print(phase, flush=True)
                 try:
@@ -243,12 +245,12 @@ def execute(args):
                         for f in traceback.extract_tb(exc.__traceback__)]})
                 stock.verify_generation(args.kubeconfig, run, uid, metadata, probe["metadata"]["name"],
                                         account_uid, captured, identities)
-                supply_configs, discovered = full_supply_inputs.inventory(args.supply_root)
+            if set(selected).intersection(full_supply_inputs.CHECKS):
+                supply_configs, discovered = full_supply_inputs.inventory(args.supply_root or [root.parent])
                 stock.save(folder, "supply-file-inventory.json", discovered)
             phase = ("product-full-records-" if args.full_record_checks else "product-all-63-") + side
             print(phase, flush=True)
-            summaries[side] = run_side(root, folder, side, captured, pack, pol,
-                                       full_records=args.full_record_checks, supply_configs=supply_configs)
+            summaries[side] = run_side(root, folder, side, captured, pack, pol, supply_configs=supply_configs)
             stock.verify_generation(args.kubeconfig, run, uid, metadata, probe["metadata"]["name"],
                                     account_uid, captured, identities)
             phases[side] = {"phase": phase, "report_published": True}

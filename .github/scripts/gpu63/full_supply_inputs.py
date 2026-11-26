@@ -45,7 +45,8 @@ def _role_inputs(source, check, env, pol, side, base):
     binding = run_binding.run_config(source, check.id)
     if not binding and not any(role in executor for role in ROLES):
         return None
-    if set(executor) != set(ROLES) or set(binding) != {"record_producer"}:
+    if (type(binding) is not dict or set(binding) != {"record_producer"} or not set(ROLES) <= set(executor)
+            or set(executor) - {*ROLES, "kubectl_binary", "max_duration_seconds", "target"}):
         raise ValueError("FULL_ROLE_INPUTS_REQUIRED")
     roles = {}
     for role in ROLES:

@@ -30,6 +30,18 @@ class FullRecordTests(unittest.TestCase):
         spec["volumes"][0]["hostPath"] = {"path": "/"}
         self.assertFalse(obs11_capture.validate_probe(spec, spec["containers"][0]))
 
+    def test_a_catchup_after_recovery_cannot_reverse_the_outage_decision(self):
+        times = [0]
+        captured = {"normal": 0}
+        deadlines = {"collection_deadline_ms": {"access": 5000}, "detection_deadline_ms": {"access": 5000},
+                     "alert_deadline_ms": {"access": 10000}}
+        decision = obs11_capture.close_outage({"lost": {"event_at_ms": 12, "record": "access"}}, deadlines,
+                                              captured, clock=lambda: times[0],
+                                              sleep=lambda seconds: times.__setitem__(0, times[0] + round(seconds * 1000)))
+        captured["lost"] = times[0] + 1
+        self.assertGreater(decision["checked_at_ms"], 10012)
+        self.assertEqual(decision["results"], {"lost": "UNKNOWN"})
+
     def test_original_role_files_roundtrip_through_both_product_versions(self):
         image = "registry.example/test@sha256:" + "a" * 64
         for side, version in stock.RELEASES.items():

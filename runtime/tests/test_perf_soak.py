@@ -6,10 +6,37 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from labtools.perf_compare import Mode, PerfPlan
-from labtools.perf_soak import SOAK_SECONDS, record_soak, sample_evidence, sample_sensor_resources
+from labtools.perf_soak import SOAK_SECONDS, main, record_soak, sample_evidence, sample_sensor_resources
 
 
 class SoakTests(TestCase):
+    def test_cli_samples_protected_operations_url_separately_from_inference(self):
+        inference = "https://inference.example"
+        operations = "http://127.0.0.1:18080"
+        plan = PerfPlan(
+            "plan", {"B2": Mode(inference, "B2")}, "model",
+            ("sample",), "input", "file", 8, None, 1, 1, 1,
+        )
+        with TemporaryDirectory() as directory:
+            release = Path(directory) / "release.json"
+            release.write_text("{}")
+            arguments = [
+                "perf_soak", "plan.json", "--mode", "B2",
+                "--release-manifest", str(release), "--out", str(release.with_name("soak.jsonl")),
+                "--viewer-token-env-file", "viewer.env", "--operations-url", operations + "/",
+            ]
+            with (
+                patch("sys.argv", arguments),
+                patch("labtools.perf_soak.load_plan", return_value=plan),
+                patch("labtools.perf_soak._read_token", return_value="viewer-token"),
+                patch("labtools.perf_soak.record_soak") as workload,
+                patch("labtools.perf_soak.sample_evidence") as evidence,
+            ):
+                self.assertEqual(main(), 0)
+                self.assertEqual(workload.call_args.args[0].modes["B2"].gateway_url, inference)
+                workload.call_args.kwargs["evidence_probe"]()
+                evidence.assert_called_once_with(operations, "viewer-token", None)
+
     def test_sensor_samples_use_selected_context_and_keep_missing_values_unknown(self):
         with patch("labtools.perf_soak.subprocess.run", side_effect=[
             CompletedProcess([], 0, "cilium-a  21m  143Mi\ncilium-b  0m  81Mi\n", ""),

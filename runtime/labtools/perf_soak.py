@@ -22,6 +22,7 @@ from serving_runtime.common.kube_context import validate_kube_context
 from labtools.perf_compare import (
     PerfPlan,
     PlanError,
+    _gateway_url,
     _read_inference_token,
     _read_token,
     _request_once,
@@ -216,6 +217,7 @@ def main() -> int:
     parser.add_argument("--batch-size", default=32, type=int)
     parser.add_argument("--token-env-file", type=Path)
     parser.add_argument("--viewer-token-env-file", type=Path)
+    parser.add_argument("--operations-url", help="Protected Gateway base URL for status and collector queries")
     parser.add_argument("--sensor-kube-context", type=validate_kube_context)
     args = parser.parse_args()
     try:
@@ -226,11 +228,19 @@ def main() -> int:
             _read_token(args.viewer_token_env_file, "RUNTIME_VIEWER_TOKEN") if args.viewer_token_env_file else None
         )
         plan = load_plan(args.plan)
+        if args.operations_url is not None and viewer_token is None:
+            raise PlanError("--operations-url requires --viewer-token-env-file")
+        operations_url = (
+            _gateway_url(args.operations_url, "--operations-url")
+            if args.operations_url is not None else None
+        )
         record_soak(
             plan, mode=args.mode, batch_size=args.batch_size,
             release_sha256=release_sha256, output_path=args.out, bearer_token=token,
             evidence_probe=(
-                (lambda: sample_evidence(plan.modes[args.mode].gateway_url, viewer_token, args.sensor_kube_context))
+                (lambda: sample_evidence(
+                    operations_url or plan.modes[args.mode].gateway_url, viewer_token, args.sensor_kube_context
+                ))
                 if viewer_token is not None or args.sensor_kube_context is not None else None
             ),
         )

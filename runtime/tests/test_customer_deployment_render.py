@@ -32,17 +32,19 @@ def resources(values=None):
 
 
 @pytest.mark.parametrize("kind", ["vllm", "sglang"])
-def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(tmp_path, kind):
+@pytest.mark.parametrize("phase_timeline", [False, True])
+def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(tmp_path, kind, phase_timeline):
     values = json.loads(EXAMPLE.read_text())
     values["engine"]["kind"] = kind
-    if kind == "vllm":
-        network, config, deployment, service = resources()
-    else:
+    if kind == "sglang":
         values["journal"] = {"existing_pvc": "approved-journal"}
         values["capacity"] = {"max_connections": 7, "status_timeout_s": 2.5}
         values["direct_engine_pod_port"] = 8000
         values["engine"]["version_path"] = "/server_info"
-        network, config, deployment, service = resources(values)
+    if phase_timeline:
+        values["phase_timeline"] = True
+    rendered_values = None if kind == "vllm" and not phase_timeline else values
+    network, config, deployment, service = resources(rendered_values)
     assert {item["metadata"]["namespace"] for item in (network, config, deployment, service)} == {values["namespace"]}
     assert deployment["spec"]["replicas"] == 1
     assert deployment["spec"]["strategy"] == {"type": "Recreate"}
@@ -85,6 +87,11 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
     assert config.backend == backend.kind == kind
     assert config.data_dir == mounts["journal"]["mountPath"]
     assert config.target_pod_snapshot.startswith(mounts["observation"]["mountPath"] + "/")
+    if phase_timeline:
+        assert config.observation_timeline_path == mounts["observation"]["mountPath"] + "/phase-timeline.json"
+    else:
+        assert "observation_timeline_path" not in options_text
+        assert config.observation_timeline_path is None
     assert config.gateway_port != config.inference_port
     assert args.policy_bundle == mounts["bundles"]["mountPath"] + "/current"
     assert config.require_client_auth
@@ -99,6 +106,25 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
         assert config.target_pod_route_port == 8000
         assert backend.timeouts["status_timeout_s"] == 2.5
         assert backend.version_path == "/server_info"
+
+
+def test_customer_phase_timeline_changes_only_node_config_and_immutable_config_reference():
+    values = json.loads(EXAMPLE.read_text())
+    default = resources(values)
+    assert resources({**values, "phase_timeline": False}) == default
+    enabled = resources({**values, "phase_timeline": True})
+    expected = deepcopy(default)
+    config = expected[1]
+    node = tomllib.loads(config["data"]["node.toml"])
+    node["observation_timeline_path"] = "/var/lib/byul/observation/phase-timeline.json"
+    assert tomllib.loads(enabled[1]["data"]["node.toml"]) == node
+    config["data"]["node.toml"] = enabled[1]["data"]["node.toml"]
+    new_config_name = enabled[1]["metadata"]["name"]
+    assert new_config_name != config["metadata"]["name"]
+    config["metadata"]["name"] = new_config_name
+    volumes = expected[2]["spec"]["template"]["spec"]["volumes"]
+    next(volume for volume in volumes if volume["name"] == "config")["configMap"]["name"] = new_config_name
+    assert enabled == expected
 
 
 def test_customer_cache_isolation_secret_is_referenced_only():
@@ -157,6 +183,9 @@ def test_e1_pvc_reattach_preserves_target_resources_and_isolates_engines():
     {"journal": {"existing_pvc": "already-bound", "pvc_subpath": "../other"}},
     {"journal": {"existing_pvc": "already-bound", "pvc_subpath": "/absolute"}},
     {"observation_scope": {"environment": "customer-e1"}},
+    {"phase_timeline": "true"},
+    {"phase_timeline": 1},
+    {"phase_timeline": None},
 ])
 def test_customer_renderer_rejects_unsafe_or_ambiguous_values(change):
     values = json.loads(EXAMPLE.read_text())

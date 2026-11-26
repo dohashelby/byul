@@ -48,6 +48,10 @@ SGLang의 `per_principal`은 0.5.23 E1 승인 이미지 `sha256:f7876bef696ccf9c
 
 두 수집 명령은 별도 터미널이나 서비스로 실행합니다. E1에서 시각을 대조할 때는 현재 Gateway Pod와 `/api/status`의 `observation_session_id`를 기준으로 `tools.tetragon_identities`의 `--clock-gateway-pod`, `--clock-gateway-session-id`, `--reader-group 10000`을 지정하고 `tetragon-identities.json`을 같은 경로에 씁니다. Gateway 재시작 후 새 세션으로 다시 수집합니다. 실제 노드별 시각 표본과 센서 상태를 확인합니다. [Tetragon 프로세스 귀속과 상태 확인](../../../docs/Tetragon_운영귀속_복구_20261106.md)
 
+단일 엔진 Pod의 단계 로그를 함께 확인하려면 고객 입력에 `"phase_timeline": true`를 추가합니다. Gateway는 기존 읽기 전용 관측 마운트의 `phase-timeline.json`을 사용합니다. 승인 묶음의 적용된 `enforcement_intent`와 기존 수집 자격의 해당 엔진 Pod 로그 읽기 권한을 먼저 확인합니다. 단계 분류에는 단계 규칙을 지원하는 intent 판본을 사용합니다.
+
+같은 폴더에 이미 쓰는 Hubble·대상 스냅샷 수집 명령에 `--phase-timeline --phase-engine "$BYUL_ENGINE"`을 추가합니다. `BYUL_ENGINE`은 `vllm` 또는 `sglang`입니다. 별도 명령을 같은 폴더에서 병행하면 대상 스냅샷 작성이 겹칩니다. 운영 API `/api/phase-timeline`에서 파일 상태와 시각을 확인합니다. 대상이 여러 Pod이면 수집기는 `multiple_targets`를 표시합니다. 현재 엔진 로그에서 얻은 `engine_signal`의 단계 신뢰 상태는 `unverified`입니다. 수집 오류나 신선한 근거가 없는 분류는 `unknown`입니다.
+
 `runtime/`에서 JSON을 렌더링합니다. 출력은 Kubernetes가 읽는 YAML 스트림입니다. 정책과 Secret, PVC 자체는 각 책임자가 관리합니다.
 
 ```sh

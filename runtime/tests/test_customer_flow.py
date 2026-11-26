@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from labtools.customer_flow import check_flow, customer_url, main
+from labtools.customer_flow import GatewayPolicyUnavailable, check_flow, customer_url, main
 from labtools.selected_runtime_check import HTTPResponse
 
 
@@ -34,6 +34,7 @@ class CustomerFlowTests(TestCase):
 
         steps = [
             reply({"policy_bundle": {"bundle_id": args.bundle_id, "sha256": args.bundle_sha256},
+                   "policy_state": {"gateway_active": True},
                    "target": {"target_id": args.target_id, "verification": {"state": "ok"}},
                    "observation_session_id": "new"}),
             reply({"choices": [{"finish_reason": "stop", "message": {"content": "Hello."}}]},
@@ -118,6 +119,25 @@ class CustomerFlowTests(TestCase):
                 with self.assertRaisesRegex(ValueError, "different target"):
                     check_flow(args, "inference-secret", "viewer-secret")
                 exchange.assert_not_called()
+
+    def test_ready_target_with_unknown_revocations_does_not_send_inference(self):
+        args = SimpleNamespace(
+            phase="installed", inference_url="https://inference.example", operations_url="http://127.0.0.1:8080",
+            bundle_id="bundle-01", bundle_sha256="f" * 64, target_id="target-01", previous_request_id=None,
+        )
+        status = {
+            "policy_bundle": {"bundle_id": args.bundle_id, "sha256": args.bundle_sha256},
+            "policy_state": {"gateway_active": False, "reason_code": "POLICY_REVOCATION_UNKNOWN"},
+            "target": {"target_id": args.target_id, "verification": {"state": "ok"}},
+            "observation_session_id": "new",
+        }
+        response = HTTPResponse(200, {}, json.dumps(status).encode())
+        with patch("labtools.customer_flow.request", return_value=response) as exchange:
+            with self.assertRaises(GatewayPolicyUnavailable):
+                check_flow(args, "inference-secret", "viewer-secret")
+        exchange.assert_called_once_with(
+            "GET", "http://127.0.0.1:8080/api/status", token="viewer-secret", timeout=15, allow_https=True,
+        )
 
     def test_credentials_require_https_or_local_forward(self):
         self.assertEqual(customer_url("https://customer.example/"), "https://customer.example")

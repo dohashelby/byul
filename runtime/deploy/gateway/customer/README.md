@@ -126,9 +126,11 @@ stat -c '%u:%g %a %n' /journal-pvc /journal-pvc/gateway-journal
 
 ### 노드 장애 후 동일 PVC 확인
 
-두 엔진을 같은 클러스터에 설치할 때는 엔진별 namespace, PVC, Secret, 호스트 묶음·관측 경로와 관측 run ID를 사용합니다. 원래 노드와 복구 노드 모두에서 배포 이미지 digest, 기준 묶음의 `current` 링크와 해시, 갱신 중인 엔진별 읽기 전용 스냅샷을 확인합니다. 한 노드에서 두 대상이 기록할 경우에도 각 Gateway는 자기 PVC의 단일 작성자입니다.
+두 엔진을 같은 클러스터에 설치할 때는 엔진별 namespace, PVC, Secret, 호스트 묶음·관측 경로와 관측 run ID를 사용합니다. 원래 노드와 복구 노드 모두에서 배포 이미지 digest, 기준 묶음의 `current` 링크와 해시, 갱신 중인 엔진별 읽기 전용 스냅샷을 확인합니다. 각 노드의 `bundle_root/revocations.json`에는 같은 대상의 최신 철회 파일을 준비합니다. 이 파일은 묶음 디렉터리와 저널 PVC 밖에 있으므로 두 노드에서 현재 승인본의 해시와 Gateway 읽기 권한을 확인합니다. 한 노드에서 두 대상이 기록할 경우에도 각 Gateway는 자기 PVC의 단일 작성자입니다.
 
 최근 정상 요청 ID와 각 대상의 Pod UID·노드, PVC/PV UID, CSI 볼륨 핸들, 활성 정책 및 묶음 해시를 남깁니다. 승인한 원본 노드가 실제로 종료됐음을 클러스터 밖에서 확인한 뒤 Kubernetes의 비정상 종료 절차를 따릅니다. 이전 연결 해제 뒤 대체 노드로 배치할 때는 고객 입력의 노드 선택만 바꿉니다. 같은 PVC와 볼륨 핸들, 바뀐 Pod UID·노드·Gateway 세션, 이전 요청 상세와 권한별 반출 및 새 HTTPS 추론을 함께 확인합니다. 장애 직전 각 대상에서 정상 추론 체크포인트를 보관하고, 복구 후 같은 대상의 체크포인트를 입력합니다.
+
+새 Gateway의 보호된 `/api/status`에서 `policy_state.gateway_active`가 `true`인지 확인합니다. `POLICY_REVOCATION_UNKNOWN`이면 보호된 `/api/policy`에서 철회 파일의 읽기 상태를 확인합니다. 최신 승인 파일을 준비하고 Gateway를 다시 시작한 뒤 체크포인트를 실행합니다.
 
 ```sh
 checkpoint recovered "$BASE_ID" "$BASE_SHA" --previous-checkpoint "$REPORT_DIR/rolled-back.json"

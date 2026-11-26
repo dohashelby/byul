@@ -17,6 +17,10 @@ from labtools.perf_compare import _gateway_url, _read_token, _utc_now
 from labtools.selected_runtime_check import UUID, document, header, json_body, request
 
 
+class GatewayPolicyUnavailable(ValueError):
+    """The expected policy bundle is installed but cannot admit requests."""
+
+
 def customer_url(value):
     base = _gateway_url(value, "customer endpoint")
     url = urlsplit(base)
@@ -89,6 +93,8 @@ def check_flow(args, inference_token, viewer_token, export_token=None):
             bundle = status.get("policy_bundle") or {}
             if (bundle.get("bundle_id"), bundle.get("sha256")) != (args.bundle_id, args.bundle_sha256):
                 raise ValueError("Gateway reports a different policy bundle")
+            if (status.get("policy_state") or {}).get("gateway_active") is not True:
+                raise GatewayPolicyUnavailable("Gateway policy is inactive")
             target = status.get("target") or {}
             if (
                 target.get("target_id") != args.target_id or target.get("gateway_hold")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import json
+import socket
 import threading
 import time
 from typing import Callable, Protocol
@@ -1004,6 +1005,11 @@ class RequestFlow:
         self, call, final_decision, backend_receipt, completed, delivery_attempted, sglang_rid=None
     ):
         response, request_id = call.response, call.request_id
+        reset_before_headers = (not delivery_attempted and final_decision.http_status == 499
+                                and final_decision.reason_code == "CLIENT_DISCONNECTED")
+        final_outcome = "completed" if completed else final_decision.reason_code
+        if reset_before_headers:
+            final_outcome = "client_disconnected"
         self._records.append(
             self._records.build(
                 "final",
@@ -1014,13 +1020,13 @@ class RequestFlow:
                 response="completed" if completed else "failed",
                 error_code=None if completed else final_decision.reason_code,
                 stream=False,
-                http_start_status=final_decision.http_status,
-                final_outcome=("completed" if completed else final_decision.reason_code),
+                http_start_status=None if reset_before_headers else final_decision.http_status,
+                final_outcome=final_outcome,
                 response_started=delivery_attempted,
                 **({"sglang_response_rid": sglang_rid} if sglang_rid is not None else {}),
             )
         )
-        if not delivery_attempted:
+        if not delivery_attempted and not reset_before_headers:
             response.send_error_decision(
                 final_decision,
                 request_id,
@@ -1033,6 +1039,7 @@ class RequestFlow:
     def _relay_buffered_and_record(self, call, prepared, acquired_at):
         response, request_id, route = call.response, call.request_id, call.route
         document, decision, cache_salt = prepared.document, prepared.decision, prepared.cache_salt
+        downstream = getattr(response, "connection", None)
         final_decision, engine_body = self._relay.relay(
             request_id,
             document,
@@ -1040,6 +1047,7 @@ class RequestFlow:
             route=route,
             cache_salt=cache_salt,
             started_at=acquired_at,
+            **({"downstream": downstream} if isinstance(downstream, socket.socket) else {}),
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
         backend_receipt, sglang_rid = self._backend_response_evidence(

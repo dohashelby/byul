@@ -526,6 +526,7 @@ class Relay:
         cache_salt: str | None = None,
         started_at: float | None = None,
         pod_dispatch: PodDispatch | None = None,
+        downstream: socket.socket | None = None,
     ) -> tuple[Decision, bytes | None]:
         started_at = time.monotonic() if started_at is None else started_at
         deadline_at = started_at + self._request_deadline_s
@@ -554,7 +555,7 @@ class Relay:
                 ),
                 headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
             )
-            engine_response = connection.getresponse()
+            engine_response = self._read_upstream_headers(downstream, connection, watchdog)
             watchdog.watch_response(engine_response)
             if pod_dispatch is not None:
                 pod_dispatch.note_response()
@@ -638,6 +639,9 @@ class Relay:
             return (engine_error(502, "ENGINE_BAD_RESPONSE", "backend returned an oversized response", allowed), None)
         except _RelayDeadline:
             return (engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", allowed), None)
+        except _PendingClientReset:
+            return engine_error(499, "CLIENT_DISCONNECTED", "client connection reset before response headers",
+                                allowed, source="client"), None
         except (TimeoutError, OSError, HTTPException) as error:
             if watchdog.expired():
                 return (engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", allowed), None)
@@ -838,7 +842,7 @@ class Relay:
             headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
         )
         engine_response = (
-            self._read_chat_headers(call.response, connection, watchdog)
+            self._read_upstream_headers(getattr(call.response, "connection", None), connection, watchdog)
             if route == CHAT_ROUTE else connection.getresponse()
         )
         watchdog.watch_response(engine_response)
@@ -881,9 +885,8 @@ class Relay:
             )
         return (engine_response,)
 
-    def _read_chat_headers(self, response, connection, watchdog):
+    def _read_upstream_headers(self, downstream, connection, watchdog):
         interval = self._stream_liveness_interval_s
-        downstream = getattr(response, "connection", None)
         upstream = getattr(connection, "sock", None)
         if (
             interval is None

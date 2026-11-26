@@ -460,6 +460,48 @@ class StreamingHttpTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             threading.Event().wait(0.01)
 
+    def test_opt_in_liveness_releases_buffered_reset_and_preserves_half_close(self) -> None:
+        engine, gateway, data_dir = self.start_pair(
+            engine_options={"header_delay_s": 2.5},
+            config_options={
+                "stream_liveness_interval_s": 0.1, "relay_timeout_s": 4,
+                "request_deadline_s": 5, "max_concurrent_requests": 1,
+            },
+        )
+        headers = {"Content-Type": "application/json"}
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=4)) as client:
+            client.request("POST", "/v1/chat/completions", body(stream=False), headers)
+            deadline = time.monotonic() + 1
+            while not engine.receipts:
+                self.assertLess(time.monotonic(), deadline, "engine did not receive the buffered request")
+                threading.Event().wait(0.01)
+            request_id = engine.receipts[0]["request_id"]
+            client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            reset_at = time.monotonic()
+            client.close()
+        final = self.final(data_dir, request_id, timeout=1.5)
+        self.assertIsNotNone(final, "buffered relay held the slot after a confirmed peer reset")
+        self.assertLess(time.monotonic() - reset_at, 1.5)
+        self.assertEqual(final["decision"]["source"], "client")
+        self.assertEqual(final["decision"]["reason_code"], "CLIENT_DISCONNECTED")
+        self.assertEqual(final["final_outcome"], "client_disconnected")
+        self.assertFalse(final["response_started"])
+        self.assertIsNone(final["http_start_status"])
+        deadline = time.monotonic() + 1
+        while gateway.status()["concurrency"]["in_flight"]:
+            self.assertLess(time.monotonic(), deadline)
+            threading.Event().wait(0.01)
+
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=4)) as client:
+            client.request("POST", "/v1/chat/completions", body(stream=False), headers)
+            client.sock.shutdown(socket.SHUT_WR)
+            with closing(client.getresponse()) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.read())["choices"][0]["message"]["content"], "mock response")
+                successor = response.getheader("X-Request-ID")
+        self.assertNotEqual(successor, request_id)
+        self.assertEqual(self.final(data_dir, successor)["final_outcome"], "completed")
+
     def test_opt_in_liveness_releases_quiet_disconnected_streams_before_idle_timeout(self) -> None:
         for emitted_events in (0, 1):
             with self.subTest(emitted_events=emitted_events):

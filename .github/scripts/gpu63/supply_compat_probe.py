@@ -259,12 +259,16 @@ def _project(role, cases, actor_sha):
     challenge_applied = False
     if cold and cold["facts"]["outcome"] == "fresh_artifacts_compiled":
         base = cold["facts"]
+        paths = (*base["artifacts"], base["registry"], str(Path(base["registry"]).with_name("cache_key_factors.json")))
+        persistent = {path: cold["after"][path] for path in paths}
         for case in ROLE_CASES[role][1:]:
             if case not in cases:
                 continue
             run = cases[case]
             facts = run["facts"]
             expected_option, expected_prefix = CASE_SETTINGS[case]
+            if any(run["before"].get(path) != observed for path, observed in persistent.items()):
+                continue
             if (run["native"]["size_asserts"] is not expected_option
                     or run["native"]["log_prefix"] != expected_prefix
                     or run["native"]["pid"] == cold["native"]["pid"]
@@ -279,6 +283,8 @@ def _project(role, cases, actor_sha):
             same_saved_factors = facts["factors"] == base["factors"]
             same_runtime_factors = facts["runtime_factors"] == base["runtime_factors"]
             same_output = run["native"]["generation"] == cold["native"]["generation"]
+            if reused and set(facts["artifacts"]) != set(base["artifacts"]):
+                continue
             if relevant:
                 # The isolated pre-existing namespace is the cold run's generation.
                 # Numerical agreement alone does not validate a stale assertion policy.

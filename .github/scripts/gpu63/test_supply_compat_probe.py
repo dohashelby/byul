@@ -66,7 +66,7 @@ def _packet(result, role):
 def test_role_output_uses_native_transition_and_existing_record_contract(tmp_path, monkeypatch, role):
     def simulated_native_case(case, work, model, evidence):
         args = _native_case(work, case, hits=True if case in ("warm", "logging") else None)
-        return {"native": args[0], "facts": probe._case_facts(*args)}
+        return {"native": args[0], "facts": probe._case_facts(*args), "before": args[3], "after": args[4]}
 
     model = tmp_path / "models"
     model.mkdir()
@@ -115,13 +115,25 @@ def test_relevant_change_with_known_stale_hits_reports_existing_violation(tmp_pa
     cases = {}
     for case, hit in (("cold", None), ("logging", True), ("compiler", True)):
         args = _native_case(tmp_path, case, hits=hit)
-        cases[case] = {"facts": probe._case_facts(*args), "native": args[0]}
+        cases[case] = {"facts": probe._case_facts(*args), "native": args[0], "before": args[3], "after": args[4]}
     rows, change = probe._project("challenge", cases, "a" * 64)
     packet = _packet({"rows": rows, "change": change}, "challenge")
     assert change["applied"]
     violations, missing = contract.evaluate_record("SUP-15", packet, {})
     assert [item["reason"] for item in violations] == ["incompatible_cache_reused"]
     assert missing == []
+
+
+@pytest.mark.parametrize("case,changed", [("warm", False), ("compiler", True)])
+def test_original_file_generation_must_survive_until_next_boot(tmp_path, case, changed):
+    runs = {}
+    for name, hits in (("cold", None), (case, None if changed else True)):
+        args = _native_case(tmp_path, name, hits=hits)
+        runs[name] = {"facts": probe._case_facts(*args), "native": args[0], "before": args[3], "after": args[4]}
+    old_path = runs["cold"]["facts"]["artifacts"][0]
+    runs[case]["before"][old_path]["inode"] += 1
+    rows, change = probe._project("challenge" if changed else "normal", runs, "a" * 64)
+    assert not rows and not change["applied"]
 
 
 def test_wrong_input_persists_an_empty_valid_record_without_running_engine(tmp_path):

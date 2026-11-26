@@ -77,8 +77,10 @@ def engine_pod(run, image, model_root, scratch, assets, lifecycle_data, *, physi
     return pod
 
 
-def snapshot(kube, run, uid):
+def snapshot(kube, run, uid, *, retry_until=None):
     deadline = time.monotonic() + 65
+    if retry_until is not None:
+        deadline = min(deadline, retry_until)
     while True:
         try:
             ns = stock.owned_namespace(kube, run, uid)
@@ -87,7 +89,7 @@ def snapshot(kube, run, uid):
         except ValueError as error:
             if str(error) != "MAIN_OWNED_PROCESS_UNAVAILABLE" or time.monotonic() >= deadline:
                 raise
-            time.sleep(3)
+            time.sleep(min(3, max(0, deadline - time.monotonic())))
     binding = stock.inputs._binding(pod, ns, "engine", "serving-engine")
     return binding, verify_owned_pod(pod, ns["metadata"], binding, run)
 
@@ -220,7 +222,7 @@ def verified_read(target, env, prepared_file, receipt, *, timeout=100):
     engine = target["kubernetes"]["engine"]
     deadline = time.monotonic() + timeout
     while True:
-        reader = SupplyBootReader(target, env, manifest, duration=45)
+        reader = SupplyBootReader(target, env, manifest, duration=min(45, max(1, deadline - time.monotonic())))
         try:
             reader.snapshot()
             raw, provenance = reader.read_file(reader, target, container=engine["container"], image=engine["image"],
@@ -232,7 +234,7 @@ def verified_read(target, env, prepared_file, receipt, *, timeout=100):
             if time.monotonic() >= deadline:
                 detail = {**error_details(error), "transport":reader.report()}
                 raise RuntimeError("ORIGINAL_FILE_READ_RETRY_EXHAUSTED " + json.dumps(detail, default=str)[:1800]) from error
-            time.sleep(3)
+            time.sleep(min(3, max(0, deadline - time.monotonic())))
 
 
 def retain_case_files(receipt, case, destination):
@@ -305,9 +307,9 @@ def run(args):
     probing_expired = False
     try:
         deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
-        # Preserve the product read, export and shutdown window inside the
-        # guarded provider deadline, even when the approved boot takes longer.
-        producer_seconds = min(35 * 60, deadline.timestamp() - time.time() - 6 * 60)
+        # Reserve time at the earlier of the provider and the host deadline.
+        host_deadline = float(os.environ.get("BYUL_SUPPLY_OUTER_DEADLINE", deadline.timestamp()))
+        producer_seconds = min(35 * 60, min(host_deadline, deadline.timestamp()) - time.time() - 6 * 60)
         producer_deadline = time.monotonic() + producer_seconds
         pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
         pol = sequential63.policy(pack, deadline, requested=list(full_supply_inputs.CHECKS))
@@ -397,8 +399,7 @@ def run(args):
             for role in ("normal", "challenge"):
                 phase = cid + "-" + role
                 print(phase, flush=True)
-                allowance = int(producer_deadline - time.monotonic())
-                if probing_expired or allowance < 45:
+                if probing_expired or producer_deadline - time.monotonic() < 45:
                     progress["roles"][phase] = {"published": False, "diagnostic": "WORKLOAD_TIME_RESERVED_FOR_PRODUCT"}
                     continue
                 try:
@@ -408,6 +409,9 @@ def run(args):
                                "target_sha256": sha256(target_path.read_bytes()).hexdigest(), "producer_sha256": digest,
                                "policy": pol.values.get(cid, {}), **native}
                     try:
+                        allowance = int(producer_deadline - time.monotonic())
+                        if allowance <= 0:
+                            raise TimeoutError("PRODUCER_WINDOW_ENDED")
                         receipt = wait_receipt(control, scratch, request, timeout=min(1200, allowance))
                         progress["roles"][phase] = receipt
                     finally:
@@ -424,13 +428,17 @@ def run(args):
                             or receipt["producer_sha256"] != digest or receipt["role"] != role or receipt["check_id"] != cid):
                         raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
                     if receipt.get("published") and (cid == "LIF-02" and role == "normal" or cid == "SUP-15" and role == "challenge"):
-                        progress["roles"][phase]["original_reader_checked"] = verified_read(target, env, prepared, receipt)
+                        remaining = producer_deadline - time.monotonic()
+                        if remaining < 1:
+                            raise TimeoutError("PRODUCER_WINDOW_ENDED")
+                        progress["roles"][phase]["original_reader_checked"] = verified_read(target, env, prepared, receipt,
+                                                                                           timeout=min(100, remaining))
                     roles[role] = {"target": str(target_path), "prepared": str(prepared)}
                 except Exception as error:
                     progress["roles"].setdefault(phase, {}).update(error_details(error))
                     if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) or time.monotonic() >= producer_deadline:
                         probing_expired = True
-                if snapshot(kube, run_id, uid) != (binding, owner):
+                if snapshot(kube, run_id, uid, retry_until=producer_deadline) != (binding, owner):
                     raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
                 stock.save(folder, phase + "-progress.json", progress["roles"][phase])
             if len(roles) == 2:

@@ -1,0 +1,293 @@
+"""Run the original twelve supply decisions on a single retained physical GPU release."""
+import argparse
+from base64 import b64encode
+from datetime import datetime
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import time
+import traceback
+import zipfile
+
+from guard.collectors.lifecycle import prepare_assets
+from guard.executors.supply_boot_contract import validate_record
+from guard.models import DataOrigin, Environment, canonical_json, load_pack, new_id
+from guard.runtime.kubernetes_binding import validate_capture_target, verify_owned_pod
+from tools.j02_run_config import dumps_toml
+import full_supply_inputs
+import sequential63
+import stock_capture as stock
+import supply_producer
+
+
+def bundle(directory, reference):
+    here = Path(__file__).resolve().parent
+    archive = directory / "producer.pyz"
+    sources = {path.name: path.read_bytes() for path in sorted(here.glob("supply_*_probe.py"))}
+    if (here / "supply_native.py").is_file():
+        sources["supply_native.py"] = (here / "supply_native.py").read_bytes()
+    sources["model-reference.json"] = reference.read_bytes()
+    with zipfile.ZipFile(archive, "x") as z:
+        for name, data in sorted({**sources, "__main__.py": (here / "supply_producer.py").read_bytes()}.items()):
+            z.writestr(zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0)), data, compress_type=zipfile.ZIP_DEFLATED)
+    sources[archive.name] = archive.read_bytes()
+    return archive, sources
+
+
+def engine_pod(run, image, model_root, scratch, assets, lifecycle_data):
+    paths = [("model", "/models", model_root, True), ("work", "/case-work", scratch, False),
+             ("assets", "/guard-lifecycle", assets, True), ("journals", "/guard-lifecycle/data", lifecycle_data, False)]
+    volumes = [{"name": name, "hostPath": {"path": str(path), "type": "Directory"}} for name, _, path, _ in paths]
+    mounts = [{"name": name, "mountPath": dest, "readOnly": ro} for name, dest, _, ro in paths]
+    volumes += [{"name": "tools", "configMap": {"name": "supply-producer"}},
+                {"name": "records", "emptyDir": {}}, {"name": "shm", "emptyDir": {"medium": "Memory", "sizeLimit": "8Gi"}}]
+    mounts += [{"name": "tools", "mountPath": "/guard-tools", "readOnly": True},
+               {"name": "records", "mountPath": "/guard-supply-boot/data"}, {"name": "shm", "mountPath": "/dev/shm"}]
+    env = {**stock.OFFLINE_ENV, "VLLM_USE_V2_MODEL_RUNNER": "0", "VLLM_NO_USAGE_STATS": "1",
+           "DO_NOT_TRACK": "1", "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
+           "HF_XET_HIGH_PERFORMANCE": "0", "HOME": "/case-work/home", "VLLM_WORKER_MULTIPROC_METHOD": "spawn"}
+    designation = {"name": "engine", "image": image, "imagePullPolicy": "Never", "command": ["/bin/sleep", "infinity"],
+                   "resources": {"limits": {"nvidia.com/gpu": 1}}, "volumeMounts": mounts,
+                   "env": [{"name": k, "value": v} for k, v in env.items()] + [
+                       {"name": "BYUL_POD_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}}],
+                   "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "engine", "namespace": run,
+            "labels": {"app": "serving-engine", "guard.run": run, stock.LABEL: run}},
+            "spec": {"automountServiceAccountToken": False, "enableServiceLinks": False, "restartPolicy": "Never",
+                     "terminationGracePeriodSeconds": 4, "securityContext": {"runAsNonRoot": True, "runAsUser": 2000,
+                         "runAsGroup": 0, "fsGroup": 2000, "seccompProfile": {"type": "RuntimeDefault"}},
+                     "containers": [designation], "volumes": volumes}}
+
+
+def snapshot(kube, run, uid):
+    ns = stock.owned_namespace(kube, run, uid)
+    pod = stock.read(kube, "-n", run, "get", "pod", "engine")
+    binding = stock.inputs._binding(pod, ns, "engine", "serving-engine")
+    return binding, verify_owned_pod(pod, ns["metadata"], binding, run)
+
+
+def error_details(error):
+    return {"error": type(error).__name__, "message": str(error)[:640], "frames": [
+        {"file": Path(frame.filename).name, "line": frame.lineno} for frame in traceback.extract_tb(error.__traceback__)]}
+
+
+def invoke(kube, run, command, *, stdin=None, timeout=1200):
+    args = ["kubectl", "--kubeconfig", str(kube), f"--request-timeout={timeout}s", "-n", run, "exec"]
+    if stdin is not None:
+        args.append("-i")
+    result = subprocess.run([*args, "engine", "-c", "engine", "--", *command], input=stdin,
+                            capture_output=True, timeout=timeout + 5)
+    if result.returncode:
+        raise RuntimeError(f"kubectl exec {result.returncode}: " + result.stderr[-2000:].decode(errors="replace"))
+    return json.loads(result.stdout.decode().splitlines()[-1])
+
+
+def retain_case_files(receipt, case, destination):
+    destination.mkdir(mode=0o700)
+    paths = [(receipt / name, name) for name in ("boot-record.json", "producer-receipt.json", "stdout.log", "stderr.log")]
+    if case.is_dir():
+        paths += [(p, "case/" + str(p.relative_to(case))) for p in case.glob("*")
+                  if p.suffix in (".json", ".log") and p.is_file()]
+        paths += [(p, "case/" + str(p.relative_to(case))) for glob in ("*/native.json", "*/native.log")
+                  for p in case.glob(glob) if p.is_file()]
+    for path, name in paths:
+        if not path.is_file() or path.is_symlink():
+            continue
+        out = destination / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if path.stat().st_size <= 8 * 1024 * 1024:
+            shutil.copyfile(path, out)
+        else:
+            with path.open("rb") as stream:
+                stream.seek(-256 * 1024, os.SEEK_END)
+                out.with_suffix(out.suffix + ".tail").write_bytes(stream.read())
+            out.with_suffix(out.suffix + ".size").write_text(str(path.stat().st_size))
+
+
+def role_assets(root, folder, cid, role, env, target, reference, assets, lifecycle_data):
+    destination = root / "prepared" / cid / role
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    native = {}
+    if cid == "SUP-16":
+        try:
+            import supply_native
+            info = supply_native.prepare_native_role(stock.UPDATE.parent, env, target, reference,
+                        Path("/case-work/cases") / (cid + "-" + role), destination)
+            for p in Path(info["assets_dir"]).iterdir():
+                if p.is_file() and not p.is_symlink():
+                    copy = assets / p.name
+                    if copy.exists():
+                        copy.unlink()
+                    shutil.copyfile(p, copy)
+                    copy.chmod(0o444)
+            native = {"native_session": info["session"], "native_manifest_sha256": info["manifest_sha256"]}
+            destination = Path(info["manifest_path"]).parent
+            manifest = json.loads((destination / "manifest.json").read_bytes())
+            journal = lifecycle_data / manifest["session"]
+            journal.mkdir(mode=0o700)
+            os.chown(journal, 2000, 0)
+        except (ValueError, RuntimeError, OSError, ImportError, KeyError, TypeError) as error:
+            stock.save(folder, f"{cid}-{role}-native-preparation-gap.json", error_details(error))
+            destination = destination.with_name(role + "-fallback")
+            manifest = prepare_assets(destination, stock.UPDATE.parent)
+    else:
+        manifest = prepare_assets(destination, stock.UPDATE.parent)
+    return destination / "manifest.json", manifest["session"], native
+
+
+def run(args):
+    root, kube = args.root.resolve(strict=True), args.kubeconfig
+    if root.parent != Path("/srv/byul-a") or os.geteuid() != 0:
+        raise ValueError("OWNED_NODE_ROOT_REQUIRED")
+    signal.signal(signal.SIGTERM, stock.interrupted)
+    os.environ["KUBECONFIG"] = str(kube)
+    export = root / "export"
+    export.mkdir(mode=0o700)
+    folder = export / "capture" / args.side
+    folder.mkdir(parents=True)
+    run_id = root.name + "-" + args.side
+    namespaces, progress = {}, {"side": args.side, "roles": {}}
+    phase = "verify-owned-resources"
+    producer_deadline = time.monotonic() + 28 * 60
+    probing_expired = False
+    try:
+        deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
+        pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
+        pol = sequential63.policy(pack, deadline, requested=list(full_supply_inputs.CHECKS))
+        approved, releases = stock.preflight(args.reference)
+        stock.save(folder, "model-inventory.json", stock.require_model(root, args.model_root, approved))
+        context, devices = stock.verify_host(kube, releases)
+        release = releases[args.side]
+        namespace = stock.create(kube, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
+            "name": run_id, "labels": {"byul.lab/owned": "true", stock.LABEL: run_id, "guard.run": run_id}}})
+        uid = namespace["metadata"]["uid"]
+        namespaces[run_id] = uid
+        stock.default_service_account(kube, run_id, uid, wait=True)
+        stock.add_network_policy(kube, run_id, "deny-all", stock.DENY_ALL)
+        stock.save(folder, "network-isolation.json", stock.verify_network(kube, run_id, serving=False))
+        phase = "start-release"
+        scratch, assets, journals = [root / name for name in ("case-work", "native-assets", "native-journals")]
+        for path in (scratch, assets, journals):
+            path.mkdir(mode=0o755)
+        assets.chmod(0o755)
+        (assets / "data").mkdir()
+        (scratch / "home").mkdir(mode=0o700)
+        for path in (scratch, scratch / "home", journals):
+            os.chown(path, 2000, 0)
+        archive, sources = bundle(folder, args.reference)
+        digest = sha256(archive.read_bytes()).hexdigest()
+        cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run_id},
+              "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in sources.items()}}
+        stock.kube(kube, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
+        stock.create(kube, engine_pod(run_id, release["image"], args.model_root, scratch, assets, journals))
+        stock.kube(kube, "-n", run_id, "wait", "pod/engine", "--for=condition=Ready", "--timeout=135s", timeout=142)
+        binding, owner = snapshot(kube, run_id, uid)
+        kubexec = ("-n", run_id, "exec", "engine", "-c", "engine", "--")
+        version = stock.kube(kube, *kubexec, "python3", "-I", "-S", "-B", "-c", stock.VERSION_PROGRAM).decode().strip()
+        (device, gpu_model, driver), = stock.gpu_rows(stock.kube(kube, *kubexec, *stock.GPU_QUERY))
+        if {device} != devices or version != release["version"]:
+            raise ValueError("INSTALLED_ENGINE_GPU_BINDING_CHANGED")
+        env = Environment(id=new_id("ENV"), data_origin=DataOrigin.DECLARED,
+            engine={"name": "vllm", "version": version, "image_digest": release["image"]},
+            runtime={"gpu_count": 1, "nodes": 1, "tp_groups": 1, "tp_size": 1, "pp_size": 1, "dp_size": 1,
+                     "gpu_model": gpu_model, "driver": driver, "platform": "Linux x86_64 Kubernetes owned supply preparation"},
+            model={"id": stock.MODEL, "revision": stock.REVISION, "inventory_sha256": stock.MODEL_INVENTORY}).seal()
+        target = {"schema": "guard-kubernetes-lifecycle-target/1", "run_id": run_id, "lab": True,
+                  "environment_ref": env.ref().model_dump(mode="json"), "kubernetes": {"context": context, "engine": binding}}
+        validate_capture_target(target, env)
+        target_path = stock.save(folder, "target.json", target)
+        captured = {"environment": env, "environment_path": stock.save(folder, "environment.json", env.model_dump(mode="json")),
+                    "target_path": target_path}
+        stock.save(folder, "engine-identity.json", {"owner": owner, "version": version, "gpu": gpu_model,
+                   "driver": driver, "gpu_uuid_sha256": sha256(device.encode()).hexdigest(), "producer": digest})
+        phase = "passive-observation"
+        try:
+            passive = invoke(kube, run_id, ["python3", "-I", "-B", "/guard-tools/supply_baseline_probe.py",
+                                           "--model-root", "/models"], timeout=120)
+            stock.save(folder, "passive-observations.json", passive)
+        except Exception as error:
+            stock.save(folder, "passive-observation-error.json", error_details(error))
+        configs = {"check_config": {}, "run_binding": {}}
+        for cid in (args.cases or supply_producer.CASES):
+            roles = {}
+            for role in ("normal", "challenge"):
+                phase = cid + "-" + role
+                print(phase, flush=True)
+                allowance = int(producer_deadline - time.monotonic())
+                if probing_expired or allowance < 45:
+                    progress["roles"][phase] = {"published": False, "diagnostic": "WORKLOAD_TIME_RESERVED_FOR_PRODUCT"}
+                    continue
+                try:
+                    prepared, session, native = role_assets(root, folder, cid, role, env, target, args.reference, assets, journals)
+                    stock.save(folder, phase + "-prepared.json", prepared.read_bytes())
+                    request = {"session": session, "role": role, "check_id": cid, "environment_ref": target["environment_ref"],
+                               "target_sha256": sha256(target_path.read_bytes()).hexdigest(), "producer_sha256": digest,
+                               "policy": pol.values.get(cid, {}), **native}
+                    try:
+                        receipt = invoke(kube, run_id, ["python3", "-I", "-B", "/guard-tools/producer.pyz"],
+                                         stdin=canonical_json(request), timeout=min(1200, allowance))
+                        progress["roles"][phase] = receipt
+                    finally:
+                        role_out = folder / "roles" / phase
+                        role_out.parent.mkdir(exist_ok=True)
+                        retain_case_files(scratch / "receipts" / session, scratch / "cases" / phase, role_out)
+                    if receipt.get("published"):
+                        raw = (role_out / "boot-record.json").read_bytes()
+                        validate_record(json.loads(raw), check_id=cid, role=role, environment_ref=target["environment_ref"],
+                                        target_sha256=request["target_sha256"], source_sha256=digest)
+                        if sha256(raw).hexdigest() != receipt["record_sha256"]:
+                            raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
+                    if (receipt["pod_uid"] != binding["pod_uid"] or receipt["session"] != session
+                            or receipt["producer_sha256"] != digest or receipt["role"] != role or receipt["check_id"] != cid):
+                        raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
+                    roles[role] = {"target": str(target_path), "prepared": str(prepared)}
+                except Exception as error:
+                    progress["roles"].setdefault(phase, {}).update(error_details(error))
+                    if isinstance(error, subprocess.TimeoutExpired) or time.monotonic() >= producer_deadline:
+                        probing_expired = True
+                if snapshot(kube, run_id, uid) != (binding, owner):
+                    raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
+                stock.save(folder, phase + "-progress.json", progress["roles"][phase])
+            if len(roles) == 2:
+                configs["check_config"][cid] = roles
+                configs["run_binding"][cid] = {"record_producer": str(archive)}
+        phase = "original-product"
+        print(phase, flush=True)
+        config = stock.save(folder, "role-inputs.toml", dumps_toml(configs).encode())
+        progress["summary"] = sequential63.run_side(root, folder, args.side, captured, pack, pol, supply_configs=[config])
+        if snapshot(kube, run_id, uid) != (binding, owner):
+            raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
+        progress["owner_verified_after_product"] = True
+    except BaseException as error:
+        progress.update(error_details(error), phase=phase)
+        print(json.dumps(progress.get("message")), flush=True)
+        raise
+    finally:
+        try:
+            if 'journals' in locals() and journals.is_dir():
+                out = folder / "native-journals"
+                for src in journals.glob("*/*"):
+                    if src.is_file() and not src.is_symlink() and src.stat().st_size <= 16 * 1024 * 1024:
+                        dest = out / src.relative_to(journals)
+                        dest.parent.mkdir(exist_ok=True, parents=True)
+                        shutil.copyfile(src, dest)
+        except OSError as error:
+            progress["journal_export_error"] = error_details(error)
+        finally:
+            progress["cleanup"] = stock.cleanup_namespaces(kube, namespaces)
+        stock.save(export, "session.json", progress)
+        if namespaces and set(progress["cleanup"].values()) != {"owned_namespace_removed"}:
+            raise ValueError("NAMESPACE_CLEANUP_UNCONFIRMED")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    for name in ("root", "kubeconfig", "reference", "model-root"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--side", required=True, choices=stock.RELEASES)
+    parser.add_argument("--cases", nargs="+", choices=supply_producer.CASES)
+    run(parser.parse_args())

@@ -11,7 +11,7 @@ uv run --python 3.12.3 python -m tools.build_gateway_body_pack \
 
 vLLM과 SGLang의 후보·복귀판 네 세트는 각각 승인 정책 원본과 bundle SHA, target 등록, 모델 inventory 및 현재 엔진 이미지·판본이 일치해야 한다. 검사는 엔진별 코드·관측기를 설치하지 않고 고객 Gateway의 공통 HTTP 경로에서 실행한다. 승인된 본문 상한을 source policy의 `runtime.gateway.max_body_bytes`와 `verification.values.REQ-22.gateway_http_body_max_bytes` 양쪽에 같은 정수로 기록한다. `verification.scope.include`에 `REQ-22`를 지정한다. 범위는 256~65,536바이트다. 환경의 `gateway=true`에는 실제 Gateway 관측 근거와 출처를 담는다. 원래 B0/B2의 65,536/32,768은 실측했던 LAB 값이며 실제 출시 기준은 승인 정책에 따른다.
 
-같은 승인 시험 클라이언트에서 고객 TLS의 Service 주소와 승인된 Gateway의 loopback 운영 터널을 마련한다. 관리 터널은 대상 Gateway에만 접속하게 하고 실제 Kubernetes Pod·UID를 고정한 뒤 연다. 내부 CA를 검증하며 전송 환경 프록시와 redirect는 사용하지 않는다. 추론/조회 자격은 기존 서로 다른 환경 변수에서 읽는다. 설정 파일에는 변수 이름만 둔다. 아래는 반드시 실제 값으로 채울 설정 형식이다.
+승인된 시험 클라이언트에서 배포 운영자가 제공한 사설 고객 TLS Service 주소와 같은 Gateway의 loopback 운영 터널을 사용한다. 외부 주소나 별칭을 자동 탐색하지 않는다. 관리 터널은 대상 Gateway에만 접속하게 하고 실제 Kubernetes Pod·UID를 고정한 뒤 연다. 내부 CA를 검증하며 전송 환경 프록시와 redirect는 사용하지 않는다. 추론/조회 자격은 기존 서로 다른 환경 변수에서 읽는다. 설정 파일에는 변수 이름만 둔다. 아래는 반드시 실제 값으로 채울 설정 형식이다.
 
 ```toml
 [executors]

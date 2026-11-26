@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import os
 from pathlib import Path
 import re
@@ -10,7 +11,6 @@ import time
 from urllib.parse import urlsplit
 from uuid import UUID
 
-import httpx
 
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
@@ -26,19 +26,31 @@ _HEX = re.compile(r"[0-9a-f]{64}")
 _REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def _json_exchange(client, url, *, token, body=None):
-    headers = {"Authorization": "Bearer " + token, "Accept": "application/json", "Accept-Encoding": "identity"}
+def _json_exchange(url, *, token, body=None, tls=None):
+    target = urlsplit(url)
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/json",
+               "Accept-Encoding": "identity", "Connection": "close"}
     if body is not None:
-        headers["Content-Type"] = "application/json"
-    with client.stream("GET" if body is None else "POST", url, headers=headers, content=body) as response:
-        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-            raise ValueError("GATEWAY_REPLY_ENCODING_UNSUPPORTED")
-        payload = bytearray()
-        for chunk in response.iter_raw(chunk_size=8192):
-            payload.extend(chunk)
+        headers.update({"Content-Type": "application/json", "Content-Length": str(len(body))})
+    if target.scheme == "https" and tls is not None:
+        connection = http.client.HTTPSConnection(target.hostname, target.port, timeout=4, context=tls)
+    elif target.scheme == "http" and tls is None and target.hostname == "127.0.0.1":
+        connection = http.client.HTTPConnection(target.hostname, target.port, timeout=4)
+    else:
+        raise ValueError("GATEWAY_BODY_ENDPOINT_INVALID")
+    try:
+        connection.request("GET" if body is None else "POST", target.path, body=body, headers=headers)
+        with connection.getresponse() as response:
+            if response.getheader("Content-Encoding", "identity").lower() != "identity":
+                raise ValueError("GATEWAY_REPLY_ENCODING_UNSUPPORTED")
+            payload = response.read(MAX_REPLY + 1)
             if len(payload) > MAX_REPLY:
                 raise ValueError("GATEWAY_REPLY_TOO_LARGE")
-        return response.status_code, response.headers.get("X-Request-ID"), strict_json(bytes(payload), limit=MAX_REPLY)
+            if not payload and response.status == 404:
+                return 404, None, {}
+            return response.status, response.getheader("X-Request-ID"), strict_json(payload, limit=MAX_REPLY)
+    finally:
+        connection.close()
 
 
 def _origin(url, *, operations=False):
@@ -78,10 +90,11 @@ class GatewayBodyBoundaryExecutor:
     name = "gateway_body_boundary"
     version = "1.0.0"
 
-    def __init__(self, cfg, *, environ=None, _test_transport=None):
+    def __init__(self, cfg, *, environ=None, _test_exchange=None):
         self.cfg = cfg
         self.environ = os.environ if environ is None else environ
-        self._test_transport = _test_transport
+        self._test_exchange = _test_exchange
+        self._exchange = _test_exchange or _json_exchange
 
     def validate_policy(self, check, values):
         if (check.id != CHECK or getattr(check, "collection_profile", None) != PROFILE
@@ -114,9 +127,9 @@ class GatewayBodyBoundaryExecutor:
         return (_origin(cfg["inference_url"]), _origin(cfg["operations_url"], operations=True),
                 ssl.create_default_context(cafile=str(ca)), inference, viewer, _pod_set(cfg["expected_engine_pod_uids"]))
 
-    def _preflight(self, client, ops, viewer, env, engine_pods):
-        code, _, status = _json_exchange(client, ops + "/api/status", token=viewer)
-        target_code, _, target = _json_exchange(client, ops + "/api/target", token=viewer)
+    def _preflight(self, ops, viewer, env, engine_pods):
+        code, _, status = self._exchange(ops + "/api/status", token=viewer)
+        target_code, _, target = self._exchange(ops + "/api/target", token=viewer)
         if code != 200 or target_code != 200:
             raise ValueError("GATEWAY_BODY_SCOPE_UNAVAILABLE")
         bundle = status["policy_bundle"]
@@ -139,14 +152,15 @@ class GatewayBodyBoundaryExecutor:
             raise ValueError("GATEWAY_BODY_SCOPE_MISMATCH")
         return status["observation_session_id"]
 
-    def _receipt(self, client, ops, viewer, request_id, session):
+    def _receipt(self, ops, viewer, request_id, session):
         for attempt in range(5):
-            code, _, result = _json_exchange(client, ops + "/api/requests/" + request_id, token=viewer)
+            code, _, result = self._exchange(ops + "/api/requests/" + request_id, token=viewer)
             if code == 200:
                 rows = [row for row in result["gateway_records"] if row["phase"] == "final"]
                 if rows:
                     row, = rows
-                    if (result["request_id"] != request_id or row["request_id"] != request_id
+                    if (result["request_id"] != request_id or result.get("same_observation_session") is not True
+                            or row["request_id"] != request_id
                             or row["schema_version"] != "runtime-mvp-record/1.0"
                             or row["observation_session_id"] != session or row["target_id"] != self.cfg["target_id"]
                             or row["policy_bundle"]["sha256"] != self.cfg["bundle_sha256"]
@@ -175,41 +189,41 @@ class GatewayBodyBoundaryExecutor:
         active_scope = False
         diagnostic = None
         try:
-            with httpx.Client(verify=trust, timeout=4, follow_redirects=False, trust_env=False,
-                              transport=self._test_transport) as client:
-                session = self._preflight(client, ops, viewer, env, engine_pods)
-                for name, length in (("before", len(sample)), ("limit", limit), ("over", limit + 1),
-                                     ("after", len(sample))):
-                    payload = sample + b" " * (length - len(sample))
-                    code, request_id, response = _json_exchange(client, url + INFERENCE, token=inference, body=payload)
-                    if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
-                        raise ValueError("GATEWAY_BODY_REQUEST_ID_MISSING")
-                    request_sha = sha256_hex(request_id.encode("ascii"))
-                    if any(row["request_sha256"] == request_sha for row in rows):
-                        raise ValueError("GATEWAY_BODY_REQUEST_ID_REUSED")
-                    row = {"case": name, "body_bytes": len(payload), "body_sha256": sha256_hex(payload),
-                           "http_status": code, "request_sha256": request_sha}
-                    rows.append(row)
-                    receipt = self._receipt(client, ops, viewer, request_id, session)
-                    decision, delivery = receipt["decision"], receipt["delivery"]
-                    attempted = delivery.get("attempted")
-                    backend_pod = delivery.get("backend_pod") or {}
-                    row.update(reason=decision["reason_code"], delivery_attempted=attempted,
-                               backend_pod_uid=backend_pod.get("pod_uid"))
-                    row["served"] = (code == decision["http_status"] == 200 and _completed_chat(response)
-                                     and attempted is True
-                                     and backend_pod.get("pod_uid") in engine_pods
-                                     and receipt["final_outcome"] == "completed")
-                    error = response.get("error") if isinstance(response, dict) else None
-                    row["boundary_denied"] = (code == 413 and decision["http_status"] == 413
-                                              and decision["reason_code"] == "BODY_TOO_LARGE"
-                                              and decision["source"] == "gateway" and attempted is False
-                                              and not backend_pod and isinstance(error, dict)
-                                              and error.get("code") == "BODY_TOO_LARGE")
-                    if name == "before" and not row["served"]:
-                        raise ValueError("GATEWAY_BODY_NORMAL_CONTROL_FAILED")
-                active_scope = self._preflight(client, ops, viewer, env, engine_pods) == session
-        except (httpx.HTTPError, KeyError, TypeError, ValueError, OSError) as exc:
+            session = self._preflight(ops, viewer, env, engine_pods)
+            for name, length in (("before", len(sample)), ("limit", limit), ("over", limit + 1),
+                                 ("after", len(sample))):
+                payload = sample + b" " * (length - len(sample))
+                code, request_id, response = self._exchange(url + INFERENCE, token=inference, body=payload, tls=trust)
+                if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+                    raise ValueError("GATEWAY_BODY_REQUEST_ID_MISSING")
+                request_sha = sha256_hex(request_id.encode("ascii"))
+                if any(row["request_sha256"] == request_sha for row in rows):
+                    raise ValueError("GATEWAY_BODY_REQUEST_ID_REUSED")
+                row = {"case": name, "body_bytes": len(payload), "body_sha256": sha256_hex(payload),
+                       "http_status": code, "request_sha256": request_sha}
+                rows.append(row)
+                receipt = self._receipt(ops, viewer, request_id, session)
+                decision, delivery = receipt["decision"], receipt["delivery"]
+                attempted = delivery.get("attempted")
+                backend_pod = delivery.get("backend_pod") or {}
+                row.update(reason=decision["reason_code"], delivery_attempted=attempted,
+                           backend_pod_uid=backend_pod.get("pod_uid"))
+                row["served"] = (code == decision["http_status"] == 200 and _completed_chat(response)
+                                 and attempted is True
+                                 and backend_pod.get("pod_uid") in engine_pods
+                                 and receipt["final_outcome"] == "completed"
+                                 and delivery["response"] == "completed")
+                error = response.get("error") if isinstance(response, dict) else None
+                row["boundary_denied"] = (code == 413 and decision["http_status"] == 413
+                                          and decision["reason_code"] == "BODY_TOO_LARGE"
+                                          and decision["source"] == "gateway" and attempted is False
+                                          and receipt["final_outcome"] == "BODY_TOO_LARGE" and delivery["response"] == "none"
+                                          and not backend_pod and isinstance(error, dict)
+                                          and error.get("code") == "BODY_TOO_LARGE")
+                if name == "before" and not row["served"]:
+                    raise ValueError("GATEWAY_BODY_NORMAL_CONTROL_FAILED")
+            active_scope = self._preflight(ops, viewer, env, engine_pods) == session
+        except (http.client.HTTPException, KeyError, TypeError, ValueError, OSError) as exc:
             diagnostic = type(exc).__name__
 
         by_case = {row["case"]: row for row in rows}
@@ -225,11 +239,16 @@ class GatewayBodyBoundaryExecutor:
         workdir = Path(workdir)
         workdir.mkdir(parents=True, exist_ok=True)
         artifact = workdir / "gateway-body-boundary.json"
+        execution_config = {"profile": PROFILE, LIMIT_KEY: limit, "scope": {
+            name: self.cfg[name] for name in ("bundle_id", "bundle_sha256", "policy_sha256",
+                                             "target_id", "target_sha256", "expected_engine_pod_uids")
+        }}
         artifact.write_bytes(canonical_json({"profile": PROFILE, LIMIT_KEY: limit, "scope": active_scope,
                                              "diagnostic": diagnostic, "cases": rows,
+                                             "execution_config": execution_config,
                                              "bundle_sha256": self.cfg["bundle_sha256"],
                                              "target_sha256": self.cfg["target_sha256"]}))
-        origin = env.data_origin if self._test_transport is None else DataOrigin.EXAMPLE
+        origin = env.data_origin if self._test_exchange is None else DataOrigin.EXAMPLE
         status = ExecStatus.COMPLETED if complete else ExecStatus.ABORTED
         if not complete and origin == DataOrigin.MEASURED:
             origin = DataOrigin.DECLARED
@@ -240,9 +259,6 @@ class GatewayBodyBoundaryExecutor:
                         for step, case in zip(check.challenge_steps, ("limit", "over", "after"), strict=True)],
             observations={name: {"value": value, "collected": True} for name, value in values.items()},
             artifacts=[DraftArtifact(name=artifact.name, path=artifact, collector=PROFILE)],
-            config={"profile": PROFILE, LIMIT_KEY: limit, "scope": {
-                name: self.cfg[name] for name in ("bundle_id", "bundle_sha256", "policy_sha256",
-                                                 "target_id", "target_sha256", "expected_engine_pod_uids")
-            }},
+            config=execution_config,
             started_at=started, finished_at=utcnow(), abort_reason=None if complete else "GATEWAY_BODY_SCOPE_OR_CONTROL_GAP",
         )

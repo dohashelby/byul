@@ -1,4 +1,4 @@
-"""Run bounded REQ-12 normal controls or the original owned LIF-14 normal profiler audit."""
+"""Run original owned LIF lifecycle trials and bounded REQ-12 normal controls."""
 from datetime import timedelta
 import hashlib
 import json
@@ -18,9 +18,31 @@ import stock_capture as stock
 
 side = os.environ['BYUL_SIDE']
 check = os.environ['BYUL_CHECK']
-if check not in ('REQ-12', 'LIF-14') or side not in ('baseline', 'candidate'):
+if check not in ('REQ-12', 'LIF-10', 'LIF-14') or side not in ('baseline', 'candidate'):
     raise ValueError('unsupported owned lifecycle check')
 normal_scope = check == 'REQ-12'
+PROFILER_MIDDLEWARE = 'guard_lifecycle_sensor.Middleware'
+
+
+def termination_controls(files, evidence):
+    artifacts = [item for item in (evidence or {}).get('artifacts', []) if item['name']=='probe_log.jsonl']
+    if len(artifacts)!=1:
+        return {'controls':[], 'diagnostic':'product probe log was not emitted as a unique artifact'}
+    raw=files['artifacts/'+artifacts[0]['sha256']]
+    rows=[item for item in map(json.loads,raw.splitlines()) if item.get('summary')]
+    if len(rows)!=1:
+        return {'controls':[], 'diagnostic':'product termination summary was not a unique record'}
+    value=rows[0]
+    fields=('case_id','outcome','started_at','finished_at','normal_shape_verified','expected_client_close',
+            'intentional_client_close','client_close_ms','policy_window_verified','capture_complete')
+    projected=[{key:r[key] for key in fields if key in r} for r in value.get('attempts',[])]
+    native=value.get('native') or {}
+    return {'controls':projected,'product_probe_log_sha256':artifacts[0]['sha256'],
+            'original_native_session_sealed':native.get('sealed'),
+            'native_recorded_files_covered':native.get('recorded_files_covered'),
+            'product_scope_complete':value.get('whole_scope_complete'),
+            'product_worker_gpu_release_verified':value.get('worker_gpu_release_verified'),
+            'diagnostic_codes':value.get('diagnostic_codes',[])}
 
 def profile_trace_metadata(trace):
     import gzip
@@ -102,6 +124,7 @@ try:
     spec=deploy['spec']['template']['spec']
     spec['runtimeClassName']='nvidia'
     c=spec['containers'][0]
+    original_serving_args=tuple(c['args'])
     if not normal_scope:
         c['env'].extend([{'name':'PYTHONPATH','value':'/guard-lifecycle'},
                          {'name':'GUARD_LIFECYCLE_CONFIG','value':'/guard-lifecycle/settings.json'}])
@@ -114,7 +137,7 @@ try:
         os.chown(trace,2000,0)
         spec['volumes'].append({'name':'profiler-trace','hostPath':{'path':str(trace),'type':'Directory'}})
         c['volumeMounts'].append({'name':'profiler-trace','mountPath':'/guard-profiler-traces','readOnly':False})
-        c['args'].extend(['--profiler-config',json.dumps({'profiler':'torch',
+        c['args'].extend(['--middleware',PROFILER_MIDDLEWARE,'--profiler-config',json.dumps({'profiler':'torch',
             'torch_profiler_dir':'/guard-profiler-traces/'+prepared['session'],
             'torch_profiler_with_stack':False,'ignore_frontend':True},separators=(',',':'))])
         meta['launch']['argv']=list(c['args'])
@@ -157,6 +180,32 @@ try:
     assert device in devices
     version=stock.kube(k,*remote,'python3','-I','-S','-B','-c',stock.VERSION_PROGRAM,limit=128).decode().strip()
     assert version==release['version']
+    if check=='LIF-14':
+        i=engine['spec']['containers'][0]['args'].index('--middleware')
+        if engine['spec']['containers'][0]['args'][i+1] != PROFILER_MIDDLEWARE:
+            raise ValueError('owned profiler Pod lacks the prepared ASGI observer argument')
+        program=('import hashlib,json,pathlib,sys; '
+                 'argv=pathlib.Path("/proc/1/cmdline").read_bytes().rstrip(bytes([0])).split(bytes([0])); '
+                 'pairs=list(zip(argv,argv[1:])); '
+                 'p=pathlib.Path("/guard-lifecycle/guard_lifecycle_sensor.py"); '
+                 'print(json.dumps({"middleware_cli_pairs":pairs.count((b"--middleware",sys.argv[1].encode())), '
+                 '"cmdline_sha256":hashlib.sha256(bytes([0]).join(argv)).hexdigest(), '
+                 '"installed_sensor_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}))')
+        receipt=json.loads(stock.kube(k,*remote,'python3','-I','-S','-B','-c',program,PROFILER_MIDDLEWARE,limit=2048,timeout=10))
+        if receipt['middleware_cli_pairs']!=1 or receipt['installed_sensor_sha256']!=hashlib.sha256((assets/'guard_lifecycle_sensor.py').read_bytes()).hexdigest():
+            raise ValueError('active profiler middleware command or installed byte identity mismatch')
+        result['profiler_middleware_launch']={**receipt,'symbol':PROFILER_MIDDLEWARE,
+            'pod_args_sha256':hashlib.sha256(json.dumps(engine['spec']['containers'][0]['args'],separators=(',',':')).encode()).hexdigest()}
+    if check=='LIF-10':
+        live_runner = stock.kube(k,*remote,'python3','-I','-S','-B','-c',
+            'from pathlib import Path; print(int(b"VLLM_USE_V2_MODEL_RUNNER=0" in Path("/proc/1/environ").read_bytes().split(bytes([0]))))',
+            limit=32,timeout=10).decode().strip()
+        if live_runner != '1' or tuple(engine['spec']['containers'][0]['args']) != original_serving_args:
+            raise ValueError('the live termination test does not have the original V1 launch')
+        result['observed_vllm_use_v2_model_runner']=0
+        result['binding_deadline_ms']=policy.values[check]['termination_max_delay_ms']
+        result['original_product_executor_sha256']=hashlib.sha256((stock.UPDATE/'src/guard/executors/kubernetes_request_termination.py').read_bytes()).hexdigest()
+        result['original_serving_args_sha256']=hashlib.sha256(json.dumps(original_serving_args,separators=(',',':')).encode()).hexdigest()
     env=stock.inputs.environment(meta,inventory=stock.MODEL_INVENTORY,gpu_model=gpu,driver=driver,observed_engine_version=version,external_platform='Linux x86_64')
     env=env.model_copy(update={'runtime':env.runtime.model_copy(update={'tp_size':1,'pp_size':1,'dp_size':1})}).seal()
     # This is a fresh isolated lab: actual ownership and network policies were verified.
@@ -180,28 +229,74 @@ try:
         result['product_execution']=False
         result['unobserved']=['same-ID replacement security branch','cross-request release and attribution']
     else:
-        phase='stock normal profiler audit'
-        print(phase,flush=True)
-        captured={'environment':env,'environment_path':env_path,'target_path':target_path}
-        configuration=seq.configuration
-        def configured(*args,**kwargs):
-            supplied=configuration(*args,**kwargs)
-            supplied[executor]['prepared']=str(assets/'manifest.json')
-            return supplied
-        seq.configuration=configured
+        needs_audit = True
+        if check=='LIF-10':
+            from owned_termination_update import run_termination_update
+
+            phase='original guard update single-owned termination'
+            print(phase,flush=True)
+            updated = run_termination_update(root, export, side, pack, env_path, target_path, assets/'manifest.json', result)
+            result['original_seal_order']='before_followup_normal' if side=='candidate' else 'after_followup_normal'
+            if updated is not None:
+                files, evidence = updated
+                result['stock_single_owned_termination'] = termination_controls(files, evidence)
+                needs_audit = result['product_verification']['execution'] in (None,'NOT_RUN')
+                if needs_audit:
+                    saved = export/'native-cli'
+                    saved.mkdir(mode=0o700)
+                    for name in ('report.json', 'evidence.zip'):
+                        (export/name).rename(saved/name)
+                    result['native_cli_product_verification'] = result.pop('product_verification')
+            result['fresh_stock_audit_required_after_cli_gate'] = needs_audit
+        if needs_audit:
+            phase='stock owned termination audit after CLI gate' if check=='LIF-10' else 'stock normal profiler audit'
+            print(phase,flush=True)
+            captured={'environment':env,'environment_path':env_path,'target_path':target_path}
+            configuration=seq.configuration
+            def configured(*args,**kwargs):
+                supplied=configuration(*args,**kwargs)
+                supplied[executor]['prepared']=str(assets/'manifest.json')
+                return supplied
+            seq.configuration=configured
+            try:
+                result['summary']=seq.run_side(root,export,side,captured,pack,policy)
+            finally:
+                seq.configuration=configuration
+            docs,files,seals=load_documents(root)
+            refs={kind:ref(docs[kind]) for kind in ('RPT','RES','EVD','ENV','PLAN') if kind in docs}
+            selected,=[r['single'] for r in docs['RPT']['by_check'] if r['check_id']==check]
+            assert selected['result']==refs.get('RES') and selected['evidence_ref']==refs.get('EVD')
+            if 'EVD' in docs:
+                assert docs['RES']['evidence']==refs['EVD'] and docs['EVD']['environment']==refs['ENV'] and docs['EVD']['plan']==refs['PLAN']
+            assert target['environment_ref']==refs['ENV'] and target['kubernetes']['engine']['pod_uid']==result['pod_uid']
+            evidence=docs.get('EVD') or {}
+            selection=result['summary']['by_check'][check]
+            result['product_verification']={**seals,'refs':refs,'execution':selection['execution_status'],
+               'abort_reason':selection.get('abort_reason'),'security':(docs.get('RES') or {}).get('verdicts',{}).get('security'),
+               'evidence_origin':evidence.get('data_origin'),'mode':docs['RPT']['mode'],'official':docs['RPT']['official']}
+            if check=='LIF-10':
+                result['stock_single_owned_termination']=termination_controls(files,evidence)
+        if check=='LIF-14':
+            from owned_profiler_projection import from_evidence
+
+            result['owned_profiler_product_projection']=from_evidence(files,evidence)
+            result['unobserved']=['full request-to-backend RPC attribution','broader profile or attacker-controlled diagnostics']
+    if check=='LIF-10':
+        # Keep the extra REQ-12 observation outside the product's fixed sequence and seal.
+        phase='separate rank 17 ordinary client close and automatic-ID follow-up'
         try:
-            result['summary']=seq.run_side(root,export,side,captured,pack,policy)
-        finally:
-            seq.configuration=configuration
-        docs,files,seals=load_documents(root)
-        refs={kind:ref(docs[kind]) for kind in ('RPT','RES','EVD','ENV','PLAN')}
-        selected,=[r['single'] for r in docs['RPT']['by_check'] if r['check_id']==check]
-        assert selected['result']==refs['RES'] and selected['evidence_ref']==refs['EVD']
-        assert docs['RES']['evidence']==refs['EVD'] and docs['EVD']['environment']==refs['ENV'] and docs['EVD']['plan']==refs['PLAN']
-        assert target['environment_ref']==refs['ENV'] and target['kubernetes']['engine']['pod_uid']==result['pod_uid']
-        result['product_verification']={**seals,'refs':refs,'execution':docs['EVD']['execution']['status'],
-           'security':docs['RES']['verdicts']['security'],'evidence_origin':docs['EVD']['data_origin']}
-        result['unobserved']=['full request-to-backend RPC attribution','broader profile or attacker-controlled diagnostics']
+            assert snapshot()[3]==binding
+            program=Path(__file__).with_name('owned_lifecycle_controls_probe.py').read_text(encoding='utf-8')
+            raw=stock.kube(k,'-n',run,'exec',probe_name,'-c','probe','--','python3','-I','-S','-B','-c',program,
+                target['engine']['trusted_url'],engine['status']['podIP'],target['model_mapping']['served_model_name'],
+                'after-close',limit=12000,timeout=25)
+            assert snapshot()[3]==binding
+            result['rank17_autogenerated_followup']={**json.loads(raw),'pod_uid':result['pod_uid'],
+                 'probe_pod_uid':result['probe_pod_uid'],'image_id':result['image_id'],
+                 'same_pod_product_refs':result['product_verification']['refs'],
+                 'scope':'separate normal HTTP observations after the product capture, with no engine-side late-output attribution'}
+        except (RuntimeError, ValueError, OSError, AssertionError) as error:
+            result['rank17_autogenerated_followup']={'diagnostic':stock.diagnostic(error)}
     if check=='LIF-14':
         try:
             trace_rows=profile_trace_metadata(trace)

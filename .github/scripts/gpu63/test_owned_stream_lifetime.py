@@ -1,0 +1,160 @@
+import json
+import weakref
+
+import pytest
+
+from owned_lifetime_assessment import full_assessment, ownership_timeline, socket_followup
+from owned_stream_observer import Resources
+from owned_stream_poll import client_origin, endpoint_key, read_probe_receipt, receipt_origin, validate_registration
+from owned_stream_probe_observer import request_identity, reviewed_lines, sha, stock_source
+from owned_tcp_diag import SocketIdentity
+
+
+class Resource:
+    pass
+
+
+def test_resource_tracking_does_not_keep_objects_alive():
+    saved = Resources()
+    body_writer = Resource()
+    watcher = weakref.ref(body_writer)
+    saved.remember("asgi_stream_writer", body_writer)
+    assert saved.inventory()["asgi_stream_writer"]["count"] == 1
+    del body_writer
+    assert watcher() is None
+    assert saved.inventory()["asgi_stream_writer"]["reference_state"] == "released"
+    assert saved.inventory()["response_transport"]["count"] is None
+
+
+def test_unobservable_weak_reference_is_not_a_zero():
+    sap = Resources()
+    sap.remember("asgi_body_iterator", object())
+    row = sap.inventory()["asgi_body_iterator"]
+    assert row["reference_state"] == "weakref_unavailable" and row["count"] is None
+
+
+def tick(state, start, end, status="present"):
+    return {"state": state, "status": status, "start_ns": start, "end_ns": end}
+
+
+def test_client_clock_interval_is_bounded_by_kernel_samples():
+    rows = [tick("ESTABLISHED", 15, 17), tick("CLOSE_WAIT", 18, 21), tick("LAST_ACK", 25, 27)]
+    origin = client_origin(rows, matching_clock=True)
+    assert origin == {"kind": "client_endpoint_kernel_transition_bracket", "lower_ns": 18,
+                      "upper_ns": 27, "first_transition": "LAST_ACK", "width_ns": 9}
+    assert client_origin(rows, matching_clock=False) is None
+
+
+def test_failed_lookup_does_not_anchor_client_close():
+    records = [tick("ESTABLISHED", 10, 12), tick(None, 20, 21, "access_error"), tick(None, 22, 23, "absent")]
+    assert client_origin(records, matching_clock=True) is None
+
+
+def test_registration_accepts_only_named_pods_and_exact_peers():
+    socket_info = SocketIdentity(3, "10.12.0.8", 8000, "10.12.0.9", 30256, 12, 55).json()
+    cfg = {"session": "test", "namespace_uid": "n", "engine_pod_uid": "engine", "probe_pod_uid": "probe",
+           "engine_ip": "10.12.0.8", "probe_ip": "10.12.0.9"}
+    obj = {"session": "test", "pod_uid": "engine", "probe_pod_uid": "probe", "namespace_uid": "n",
+           "connection_sha256": "2"*64, "request_sha256": "3"*64, "socket": socket_info}
+    assert validate_registration(obj, cfg).cookie == 12
+    with pytest.raises(ValueError, match="outside"):
+        validate_registration({**obj, "probe_pod_uid": "other"}, cfg)
+    with pytest.raises(ValueError, match="outside"):
+        validate_registration({**obj, "socket": {**socket_info, "peer_address": "10.12.0.10"}}, cfg)
+
+
+DEADLINE = {"earliest_ns": 100, "latest_ns": 110}
+
+
+def observations(*samples):
+    return [{"mono_ns": stamp + 1, "sample_started_monotonic_ns": stamp, "phase": "resource", "value": value}
+            for stamp, value in samples]
+
+
+def evaluate(*samples):
+    return ownership_timeline(observations(*samples), lambda row: row["value"], DEADLINE)
+
+
+def test_first_zero_after_window_does_not_establish_timely_release():
+    row = evaluate((12, 1), (20, 1), (125, 0))
+    assert row["status"] == "release_interval_crosses_deadline"
+    assert row["release_interval_ns"] == {"lower": 20, "upper": 126}
+    assert evaluate((12, 1), (115, 1), (125, 0))["status"] == "released_after_deadline"
+
+
+def test_missing_boundary_stays_unknown_and_positive_at_boundary_stays_retained():
+    assert evaluate((12, 1), (75, 0), (115, None))["status"] == "deadline_state_unobserved"
+    assert evaluate((12, 1), (75, 0), (115, 0))["status"] == "released_within_deadline"
+    assert evaluate((12, 1), (75, 0), (115, 1))["status"] == "retained_at_or_after_deadline"
+    assert evaluate((12, 0), (115, 0))["status"] == "empty_in_samples_through_deadline"
+
+
+def test_only_a_real_exact_absence_ends_post_deadline_retention():
+    last = tick("TIME_WAIT", 120, 121, "time_wait")
+    failed = tick(None, 140, 141, "access_error")
+    absent = tick(None, 155, 156, "absent")
+    row = socket_followup([last, failed], DEADLINE, {"reason": "horizon_reached_with_lookup_uncertainty"})
+    assert row["status"] == "disappearance_unconfirmed" and row["first_exact_absence_after_last_owned"] is None
+    row = socket_followup([last, failed, absent], DEADLINE, {})
+    assert row["first_exact_absence_is_after_five_second_window"] and row["intervening_lookup_failures"] == ["access_error"]
+    assert row["disappearance_interval_ns"] == {"lower": 120, "upper": 156}
+
+
+def test_whole_result_is_derived_from_owned_components_and_both_exact_endpoints():
+    solved = {"window": {"status": "absent_observed_within_window"}}
+    case = {"status": "independent_observation_collected", "http": {"case_id": "case"},
+            "endpoints": {"engine": solved, "probe": solved},
+            "resource_assessment": {"components": {"flow": {"status": "released_within_deadline"}},
+                                    "counts_and_queues": {"bytes": {"status": "empty_in_samples_through_deadline"}}}}
+    assert full_assessment([case])["whole_resource_reclamation_verified"]
+    case["endpoints"]["probe"] = {"window": {"status": "control_block_at_or_after_deadline"}}
+    result = full_assessment([case])
+    assert not result["whole_resource_reclamation_verified"]
+    assert result["by_case"]["case"]["observed_retention_at_or_after_deadline"] == {"tcp_probe": "control_block_at_or_after_deadline"}
+
+
+def test_verified_stock_probe_sites_and_the_same_scoped_request():
+    raw = ('sockets[index] = tracked\ntracked.shutdown(socket.SHUT_RDWR)\ntracked.close()\n'
+           'response.close()\nconn.close()\noutput.update(client_closed=True, client_close_ms=milliseconds(),\nx=1)\n')
+    wrapper = f"exec(compile({raw!r}, 'guard-stream-probe', 'exec'), {{'__name__':'__main__'}})"
+    assert stock_source(wrapper, sha(raw.encode())) == raw
+    assert reviewed_lines(raw) == {1: "opened", 2: "shutdown_start", 3: "tracked_close_start",
+                                   4: "response_close_start", 5: "http_connection_close_start", 6: "close_block_end"}
+    with pytest.raises(ValueError, match="digest"):
+        stock_source(wrapper, "0" * 64)
+    token = "byul-lif04-" + "f" * 32 + "-slow-close"
+    req = {"id": "lif04-slow-close", "host": "10.12.0.8", "port": 8000, "path": "/v1/completions",
+           "method": "POST", "headers": {"X-Request-Id": token}}
+    assert request_identity(req, {"engine_ip": "10.12.0.8"}) == (req["id"], sha(token.encode()))
+    assert request_identity({**req, "port": 8001}, {"engine_ip": "10.12.0.8"}) is None
+
+
+def test_intentional_close_prefers_whole_stock_close_block_after_live_control():
+    fd = {"kind": "client_fd_close_call", "lower_ns": 20, "upper_ns": 24}
+    explicit = {"kind": "client_explicit_close_block", "lower_ns": 18, "upper_ns": 26}
+    row = {"case_id": "lif04-slow-close", "initial_diagnostic": {"end_ns": 15, "status": "present"},
+           "client_fd_close_interval": fd, "client_explicit_close_interval": explicit}
+    assert receipt_origin(row) == explicit
+    assert receipt_origin({**row, "case_id": "lif04-normal"}) == fd
+    assert receipt_origin({**row, "initial_diagnostic": {"end_ns": 30, "status": "present"}}) is None
+    assert receipt_origin({**row, "initial_diagnostic": {"end_ns": 15, "status": "access_error"}}) is None
+
+
+def test_probe_join_uses_exact_mirror_and_run_binding_without_request_secret(tmp_path):
+    server = SocketIdentity(3, "10.12.0.8", 8000, "10.12.0.9", 30256, 12, 55).json()
+    client = SocketIdentity(4, "10.12.0.9", 30256, "10.12.0.8", 8000, 13, 66).json()
+    key = endpoint_key("10.12.0.9", 30256, "10.12.0.8", 8000)
+    cfg = {"session": "session", "namespace_uid": "ns", "probe_pod_uid": "probe", "reviewed_probe_source_sha256": "source",
+           "probe_observer_sha256": "observer"}
+    clock = {"time_namespace": 18}
+    row = {"socket": client, "endpoint_key": key, "probe_request_header_sha256": "9" * 64, "session": "session", "clock": clock,
+           "namespace_uid": "ns", "pod_uid": "probe", "probe_source_sha256": "source", "probe_observer_sha256": "observer"}
+    path = tmp_path / f"client-{key}.json"
+    path.write_text(json.dumps(row))
+    registration = {"socket": server, "request_sha256": "1" * 64}
+    assert read_probe_receipt(registration, cfg, clock, 4, tmp_path) == row
+    assert read_probe_receipt(registration, cfg, clock, 5, tmp_path) is None
+    path.write_text(json.dumps({**row, "socket": {**client, "local_port": 30257}}))
+    assert read_probe_receipt(registration, cfg, clock, 4, tmp_path) is None
+    path.write_text(json.dumps({"endpoint_key": key, "tuple_reuse_observed": True}))
+    assert read_probe_receipt(registration, cfg, clock, 4, tmp_path) is None

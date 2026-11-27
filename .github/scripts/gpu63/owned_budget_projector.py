@@ -40,9 +40,24 @@ def kv_observations(rows):
     counters = [c for c in raw_counters if all(type(c.get(k)) is int and c[k] >= 0 for k in ('before_refcount', 'after_refcount'))]
     reached_zero = [c for c in counters if c['before_refcount'] > 0 and c['after_refcount'] == 0]
 
-    allocated_tokens = {token for r in allocations for token in r.get('allocated_owned_block_tokens', ())}
-    freed_tokens = {c['block_hmac_sha256'] for c in reached_zero if c.get('block_hmac_sha256')}
-    verified_tokens = allocated_tokens & freed_tokens if allocated_tokens else None
+    positive_allocations = {}
+    for row in allocations:
+        values = counts(row.get('returned_allocation_by_group'))
+        returned = row.get('monotonic_ns')
+        if values is not None and sum(values) > 0 and type(returned) is int:
+            for token in row.get('allocated_owned_block_tokens', ()):
+                positive_allocations.setdefault(token, returned)
+    verified_tokens = set()
+    for row in freed:
+        started = row.get('call_start_monotonic_ns')
+        if type(started) is not int:
+            continue
+        for counter in row['before_reference_counters']:
+            token = counter.get('block_hmac_sha256')
+            if (token in positive_allocations and positive_allocations[token] <= started
+                    and type(counter.get('before_refcount')) is int and counter['before_refcount'] > 0
+                    and type(counter.get('after_refcount')) is int and counter['after_refcount'] == 0):
+                verified_tokens.add(token)
     return {
         'kv_calls': [r for r in rows if r['point'] in ('allocate_slots', 'free', 'pop_blocks_for_free')],
         'kv_allocation_return_observed': bool(allocated_by_group),
@@ -53,7 +68,7 @@ def kv_observations(rows):
         'physical_references_decremented_but_retained_in_free_calls': sum(c['before_refcount'] > c['after_refcount'] > 0 for c in counters) if counters else None,
         'physical_references_unchanged_in_free_calls': sum(c['before_refcount'] == c['after_refcount'] for c in counters) if counters else None,
         'unverified_free_reference_comparisons': len(raw_counters) - len(counters),
-        'allocated_block_tokens_reaching_zero': sorted(verified_tokens) if verified_tokens is not None else None,
+        'allocated_block_tokens_reaching_zero': sorted(verified_tokens) if positive_allocations else None,
         'deferred_pops': sum(r['point']=='pop_blocks_for_free' for r in closes),
     }
 

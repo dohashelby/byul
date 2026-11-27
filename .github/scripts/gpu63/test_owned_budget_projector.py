@@ -81,3 +81,22 @@ def test_observed_zero_allocation_and_unchanged_shared_reference_do_not_prove_po
     assert result['physical_references_reaching_zero_in_free_calls'] == 0
     assert result['physical_references_unchanged_in_free_calls'] == 1
     assert result['missing_requested_observations'] == []
+
+
+@pytest.mark.parametrize('free_entry,expected',[(25,['owned-block']),(24,[]),(None,[])])
+def test_same_block_pair_requires_positive_allocation_before_or_at_free_entry(observation, free_entry, expected):
+    rows, run = observation
+    free = next(row for row in rows if row['point']=='free')
+    free['call_start_monotonic_ns'] = free_entry
+    result = run()
+    assert result['allocated_block_tokens_reaching_zero'] == expected
+    if free_entry is not None:
+        assert result['physical_references_reaching_zero_in_free_calls'] == 1
+    else:
+        assert result['physical_references_reaching_zero_in_free_calls'] is None
+
+
+def test_zero_allocation_does_not_claim_a_same_token_pair(observation):
+    rows, run = observation
+    next(row for row in rows if row['point']=='allocate_slots')['returned_allocation_by_group']=[0]
+    assert run()['allocated_block_tokens_reaching_zero'] is None

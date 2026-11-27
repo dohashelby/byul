@@ -94,6 +94,9 @@ try:
     profile_id=profiles.get(check,{'baseline':29,'candidate':12})[side]
     if check=='LIF-14':
         assert policy.values[check]['profiler_case']=='normal'
+        result['required_profiler_worker_ranks']=[int(rank) for rank in policy.values[check]['profiler_required_ranks']]
+        if result['required_profiler_worker_ranks']!=[0,1]:
+            raise ValueError('the declared original profiler ranks differ')
 
     profile=f'vllm-native-lifecycle-metadata/{profile_id}'
     if not normal_scope:

@@ -3,8 +3,8 @@ import weakref
 
 import pytest
 
-from owned_lifetime_assessment import full_assessment, ownership_timeline, socket_followup
-from owned_stream_observer import Resources
+from owned_lifetime_assessment import CASE_IDS, full_assessment, ownership_timeline, socket_followup
+from owned_stream_observer import COUNT_FIELDS, RESOURCE_NAMES, Resources
 from owned_stream_poll import client_origin, endpoint_key, read_probe_receipt, receipt_origin, validate_registration
 from owned_stream_probe_observer import request_identity, reviewed_lines, sha, stock_source
 from owned_tcp_diag import SocketIdentity
@@ -100,17 +100,67 @@ def test_only_a_real_exact_absence_ends_post_deadline_retention():
     assert row["disappearance_interval_ns"] == {"lower": 120, "upper": 156}
 
 
+def test_time_wait_then_listener_reports_lookup_transition_without_implying_reclamation():
+    sample = tick("TIME_WAIT", 121, 122, "time_wait")
+    other = tick(None, 124, 125, "identity_changed") | {"cookie_errno": 2}
+    bogus = tick(None, 126, 127, "listener_reply")
+    fallback = tick(None, 130, 131, "listener_reply") | {"cookie_errno": 2}
+    repeated = tick(None, 137, 138, "listener_reply") | {"cookie_errno": 2}
+    result = socket_followup([sample, other, bogus, fallback, repeated], DEADLINE, {})
+    assert result["status"] == "disappearance_unconfirmed" and result["first_exact_absence_after_last_owned"] is None
+    observed = result["time_wait_then_listener_fallback"]
+    assert observed["first_listener_fallback"] == fallback
+    assert observed["last_listener_fallback"] == repeated
+    assert observed["connected_lookup_transition_interval_ns"] == {"lower": 121, "upper": 131}
+    assert len(observed["listener_fallback_samples"]) == 2
+    assert observed["proves_exact_absence_or_memory_release"] is False
+
+
+def complete_cases():
+    cases = []
+    for case in CASE_IDS:
+        cases.append({"status": "independent_observation_collected", "http": {"case_id": case},
+                      "endpoints": {role: {"window": {"status": "absent_observed_within_window", "positive_control": True}}
+                                    for role in ("engine", "probe")},
+                      "resource_assessment": {
+                          "components": {key: {"status": "released_within_deadline"} for key in RESOURCE_NAMES}
+                                        | {"response_debug_buffer": {"status": "conditional_inactive"}},
+                          "counts_and_queues": {key: {"status": "empty_in_samples_through_deadline"} for key in COUNT_FIELDS}}})
+    return cases
+
+
 def test_whole_result_is_derived_from_owned_components_and_both_exact_endpoints():
-    solved = {"window": {"status": "absent_observed_within_window"}}
-    case = {"status": "independent_observation_collected", "http": {"case_id": "case"},
-            "endpoints": {"engine": solved, "probe": solved},
-            "resource_assessment": {"components": {"flow": {"status": "released_within_deadline"}},
-                                    "counts_and_queues": {"bytes": {"status": "empty_in_samples_through_deadline"}}}}
-    assert full_assessment([case])["whole_resource_reclamation_verified"]
-    case["endpoints"]["probe"] = {"window": {"status": "control_block_at_or_after_deadline"}}
-    result = full_assessment([case])
+    cases = complete_cases()
+    assert full_assessment(cases)["whole_resource_reclamation_verified"]
+    first = cases[0]
+    first["endpoints"]["probe"]["window"]["status"] = "control_block_at_or_after_deadline"
+    result = full_assessment(cases)
     assert not result["whole_resource_reclamation_verified"]
-    assert result["by_case"]["case"]["observed_retention_at_or_after_deadline"] == {"tcp_probe": "control_block_at_or_after_deadline"}
+    assert result["by_case"][CASE_IDS[0]]["observed_retention_at_or_after_deadline"] == {"tcp_probe": "control_block_at_or_after_deadline"}
+
+
+def test_whole_result_requires_every_original_case_without_duplicates_or_extras():
+    cases = complete_cases()
+    assert full_assessment(cases[:1])["missing_case_ids"] == list(CASE_IDS[1:])
+    partial = full_assessment(cases + [cases[0], {"http": {"case_id": "unexpected"}}])
+    assert not partial["whole_resource_reclamation_verified"]
+    assert partial["duplicate_case_ids"] == [CASE_IDS[0]]
+    assert partial["unexpected_case_ids"] == ["unexpected"]
+    assert not partial["by_case"][CASE_IDS[0]]["whole_resource_reclamation_verified"]
+
+
+def test_whole_result_reports_required_component_names_counts_and_positive_controls():
+    cases = complete_cases()
+    case = cases[0]
+    case["resource_assessment"]["components"].pop("response_debug_buffer")
+    case["resource_assessment"]["counts_and_queues"].pop("owned_pipeline_entries")
+    case["endpoints"]["engine"]["window"]["positive_control"] = False
+    case["endpoints"]["probe"]["window"].pop("positive_control")
+    result = full_assessment(cases)
+    assert not result["whole_resource_reclamation_verified"]
+    assert result["by_case"][CASE_IDS[0]]["missing_same_generation_positive_controls"] == ["engine", "probe"]
+    assert result["by_case"][CASE_IDS[0]]["missing_producer_fields"] == {
+        "components": ["response_debug_buffer"], "counts_and_queues": ["owned_pipeline_entries"]}
 
 
 def test_verified_stock_probe_sites_and_the_same_scoped_request():

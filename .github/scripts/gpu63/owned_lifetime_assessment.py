@@ -1,5 +1,13 @@
 """Project sampled per-connection ownership without treating a gap as release."""
 
+from collections import Counter
+import errno
+
+from owned_stream_observer import COUNT_FIELDS, RESOURCE_NAMES
+
+
+CASE_IDS = ("lif04-normal-before", "lif04-normal", "lif04-slow", "lif04-slow-close", "lif04-normal-after")
+REQUIRED_COMPONENTS = (*RESOURCE_NAMES, "response_debug_buffer")
 
 def sample_point(row, value):
     return {"start_ns": row.get("sample_started_monotonic_ns", row["mono_ns"]),
@@ -62,23 +70,51 @@ def socket_followup(rows, deadline, stop):
         reason = stop.get("reason", "followup_finished_without_terminal_exact_sample")
     else:
         status, reason = "owned_positive_unavailable", "no_same_cookie_positive_on_this_endpoint"
+    last_time_wait = next((row for row in reversed(rows) if row["status"] == "time_wait"), None)
+    listener_replies = [row for row in rows if last_time_wait and row["start_ns"] >= last_time_wait["end_ns"]
+                        and row["status"] == "listener_reply" and row.get("cookie_errno") == errno.ENOENT]
+    fallback = None
+    if listener_replies:
+        fallback = {"status": "connected_state_no_longer_resolved_by_this_exact_lookup",
+                    "last_same_cookie_time_wait": last_time_wait,
+                    "first_listener_fallback": listener_replies[0],
+                    "last_listener_fallback": listener_replies[-1],
+                    "listener_fallback_samples": [{"start_ns": row["start_ns"], "end_ns": row["end_ns"]}
+                                                  for row in listener_replies],
+                    "connected_lookup_transition_interval_ns": {"lower": last_time_wait["start_ns"],
+                                                                "upper": listener_replies[0]["end_ns"]},
+                    "proves_exact_absence_or_memory_release": False}
     return {"status": status, "last_owned_sample": last, "first_exact_absence_after_last_owned": absent,
             "first_exact_absence_is_after_five_second_window": bool(after),
             "disappearance_interval_ns": {"lower": last["start_ns"], "upper": absent["end_ns"]} if absent else None,
             "right_censored_or_uncertain_reason": reason, "intervening_lookup_failures": failures,
-            "last_sample": rows[-1] if rows else None, "stop": stop}
+            "last_sample": rows[-1] if rows else None, "stop": stop, "time_wait_then_listener_fallback": fallback}
 
 
 def full_assessment(cases):
+    case_ids = [case["http"]["case_id"] for case in cases]
+    counts = Counter(case_ids)
+    missing_cases = [case for case in CASE_IDS if not counts[case]]
+    duplicate_cases = sorted(case for case, count in counts.items() if count > 1)
+    unexpected_cases = sorted(set(counts).difference(CASE_IDS))
     results = {}
     for case in cases:
+        case_id = case["http"]["case_id"]
+        if case_id not in CASE_IDS or case_id in results:
+            continue
         app = case.get("resource_assessment", {})
         endpoints = case.get("endpoints", {})
         gaps, retained = {}, {}
+        if counts[case_id] > 1:
+            gaps["case_id"] = "duplicate_case_id"
         if case["status"] != "independent_observation_collected":
             gaps["request_binding"] = case["status"]
+        missing_controls = []
         for role in ("engine", "probe"):
             window = endpoints.get(role, {}).get("window", {})
+            if window.get("positive_control") is not True:
+                missing_controls.append(role)
+                gaps[f"tcp_{role}_positive_control"] = "same_generation_positive_unavailable"
             result = window.get("status", "unobserved")
             if result in KERNEL_RESIDUAL:
                 retained[f"tcp_{role}"] = result
@@ -87,20 +123,33 @@ def full_assessment(cases):
                 sample = window.get("first_observation_at_or_after_deadline") or {}
                 if sample.get("status") in ("present", "time_wait"):
                     retained[f"tcp_{role}"] = sample["status"]
-        for category in ("components", "counts_and_queues"):
-            for resource, observation in app.get(category, {}).items():
-                status = observation["status"]
+        missing_fields, extra_fields = {}, {}
+        for category, required in (("components", REQUIRED_COMPONENTS), ("counts_and_queues", COUNT_FIELDS)):
+            observed = app.get(category, {})
+            missing_fields[category] = [name for name in required if name not in observed]
+            extra_fields[category] = sorted(set(observed).difference(required))
+            for resource in missing_fields[category]:
+                gaps[resource] = "required_observation_missing"
+            for resource in extra_fields[category]:
+                gaps[resource] = "unexpected_observation_field"
+            for resource in required:
+                if resource not in observed:
+                    continue
+                status = observed[resource].get("status", "observation_status_missing")
                 if status in APP_RESIDUAL:
                     retained[resource] = status
                 elif status not in APP_COMPLETE:
                     gaps[resource] = status
-        if not app.get("components") or not app.get("counts_and_queues"):
-            gaps["application_inventory"] = "unobserved"
-        results[case["http"]["case_id"]] = {
+        results[case_id] = {
             "whole_resource_reclamation_verified": not gaps and not retained,
             "observed_retention_at_or_after_deadline": retained,
             "unconfirmed_resources_or_observations": gaps,
+            "missing_producer_fields": missing_fields, "unexpected_producer_fields": extra_fields,
+            "missing_same_generation_positive_controls": missing_controls,
         }
-    return {"whole_resource_reclamation_verified": bool(results) and all(
-                case["whole_resource_reclamation_verified"] for case in results.values()),
+    return {"whole_resource_reclamation_verified": not (missing_cases or duplicate_cases or unexpected_cases) and
+                all(case["whole_resource_reclamation_verified"] for case in results.values()),
+            "required_case_ids": list(CASE_IDS), "missing_case_ids": missing_cases,
+            "duplicate_case_ids": duplicate_cases, "unexpected_case_ids": unexpected_cases,
+            "required_producer_fields": {"components": list(REQUIRED_COMPONENTS), "counts_and_queues": list(COUNT_FIELDS)},
             "by_case": results}

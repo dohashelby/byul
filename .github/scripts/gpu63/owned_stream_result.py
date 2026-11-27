@@ -12,13 +12,12 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from owned_lifetime_assessment import full_assessment, ownership_timeline, socket_followup
+from owned_lifetime_assessment import CASE_IDS, full_assessment, ownership_timeline, socket_followup
 from owned_stream_observer import COUNT_FIELDS, RESOURCE_NAMES
 from owned_stream_poll import client_origin, read_client_origin, read_probe_receipt, receipt_origin, validate_registration, write_atomic
 from owned_tcp_diag import SKMEM_FIELDS, assess
 
 
-CASE_IDS = ("lif04-normal-before", "lif04-normal", "lif04-slow", "lif04-slow-close", "lif04-normal-after")
 STORE_QUERY = "SELECT id, revision, kind, content_sha256, body FROM objects ORDER BY id, revision"
 
 

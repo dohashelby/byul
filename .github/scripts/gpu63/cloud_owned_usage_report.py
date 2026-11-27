@@ -1,4 +1,4 @@
-"""Run one ordinary product check on an uninstrumented owned stock Pod."""
+"""Run one bounded check on an uninstrumented owned stock Pod."""
 
 import hashlib
 import json
@@ -47,7 +47,7 @@ def main(source_sha256, *, check='OBS-04'):
     ready_snapshot, read_source = stock.ready_snapshot, source_receipt
     if check == 'REQ-07':
         from owned_req07_template_scope import render_template_side, ready_snapshot, source_receipt as read_source
-    elif check != 'OBS-04':
+    elif check not in {'OBS-04', 'PLT-07'}:
         raise ValueError('STOCK_CHECK_UNSUPPORTED')
     run_prefix = check.replace('-', '').lower() + '-stock-'
     side = os.environ['BYUL_SIDE']
@@ -122,9 +122,16 @@ def main(source_sha256, *, check='OBS-04'):
                       stock_env_matches=True, report_opt_out_env={row['name']: row.get('value') for row in container['env']
                         if row['name'] in {'DO_NOT_TRACK', 'VLLM_NO_USAGE_STATS', 'XDG_CONFIG_HOME'}},
                       env_ref=env.ref().model_dump(mode='json'))
-        result['source'] = read_source(env, target)
-        print('verified stock launch; starting', check, 'product', flush=True)
-        result['product'] = run_normal(check, root, side, pack, env, target, policy=policy)
+        if check == 'PLT-07':
+            from owned_cilium_endpoint_status import collect_owned_endpoint_status
+
+            print('verified stock launch; reading owned Cilium endpoint', flush=True)
+            result['supplemental'] = collect_owned_endpoint_status(cli, env, target, export)
+            result['product'] = None
+        else:
+            result['source'] = read_source(env, target)
+            print('verified stock launch; starting', check, 'product', flush=True)
+            result['product'] = run_normal(check, root, side, pack, env, target, policy=policy)
         result['network_after'] = stock.verify_network(cli, name, serving=True)
         _, _, _, final_bindings, final_identity = ready_snapshot(cli, name, uid, meta, probe_name)
         deployment = stock.read(cli, '-n', name, 'get', 'deployment', 'serving-engine')

@@ -9,7 +9,7 @@ import stock_capture as stock
 from owned_termination_update import run_owned_update, sha
 
 
-NORMAL = frozenset({'OBS-02', 'PLT-02', 'PLT-06', 'OBS-04', 'REQ-20', 'REQ-09', 'REQ-10'})
+NORMAL = frozenset({'OBS-02', 'PLT-02', 'PLT-06', 'OBS-04', 'REQ-20', 'REQ-09', 'REQ-10', 'REQ-07'})
 
 
 def bound_inputs(meta, namespace, engine, probe, context, *, version, gpu, driver):
@@ -19,13 +19,16 @@ def bound_inputs(meta, namespace, engine, probe, context, *, version, gpu, drive
     target = stock.inputs.target(env, meta, namespace, engine, probe, context=context, observed_engine_version=version)
     if target['lab'] or target['kubernetes']['engine']['pod_uid'] != engine['metadata']['uid']:
         raise ValueError('owned group product target identity mismatch')
+    chat_template = target['comparison_config']['launch']['chat_template'] if 'chat_template' in meta else None
     target['engine']['command'] = list(meta['launch']['command'])
     target['comparison_config']['launch'] = {'argv': list(meta['launch']['argv']),
           'max_model_len':meta['max_model_len'], 'offline_env': stock.OFFLINE_ENV.copy()}
+    if chat_template is not None:
+        target['comparison_config']['launch']['chat_template'] = chat_template
     return env, target
 
 
-def run_normal(check, root, side, pack, env, target):
+def run_normal(check, root, side, pack, env, target, *, policy=None):
     if check not in NORMAL:
         raise ValueError('only the reviewed bounded ordinary product scope is enabled')
     result = {'version':env.engine.version,'pod_uid':target['kubernetes']['engine']['pod_uid'],
@@ -35,14 +38,16 @@ def run_normal(check, root, side, pack, env, target):
     export = own / 'export'
     export.mkdir(mode=0o700, parents=True)
     try:
-        policy = seq.policy(pack, utcnow()+timedelta(minutes=8), requested=[check])
+        if policy is None:
+            policy = seq.policy(pack, utcnow()+timedelta(minutes=8), requested=[check])
         stock.save(export,'declared-policy.json',policy.model_dump(mode='json'))
         if check in ('REQ-20',):
             target = {**target, 'startup_log_prefix':stock.capture_startup_log_prefix(target,env)}
         env_path = stock.save(export,'environment.json',env.model_dump(mode='json'))
         target_path = stock.save(export,'target.json',target)
+        option = 'req07_normal_only' if check == 'REQ-07' else stock.NORMAL_CHECKS[check]
         run_owned_update(own, export, side, pack, env_path, target_path, result,
-            check_id=check, options={stock.NORMAL_CHECKS[check]:True}, counterpart_root=root.parent)
+            check_id=check, options={option:True}, counterpart_root=root.parent)
     except (ValueError,OSError,RuntimeError,TypeError,KeyError) as error:
         result['product_attempt_error'] = {'type':type(error).__name__,'message':stock.diagnostic(error)}
     result['export_scope'] = str(own.relative_to(root))

@@ -13,6 +13,9 @@ RUNNERS = {
                'owned_stream_observer.py', 'owned_stream_poll.py', 'owned_tcp_diag.py', 'owned_lifetime_assessment.py'),
     'LIF-14': ('cloud_owned_lifecycle_controls', 'owned_profiler_projection.py', 'owned_lifecycle_controls_probe.py', 'owned_stream_result.py',
                'owned_stream_observer.py', 'owned_stream_poll.py', 'owned_tcp_diag.py', 'owned_lifetime_assessment.py'),
+    'OBS-04-stock': ('cloud_owned_usage_report', 'owned_rank_product_scope.py', 'owned_termination_update.py'),
+    'REQ-07-normal': ('cloud_owned_usage_report', 'owned_rank_product_scope.py', 'owned_termination_update.py',
+                      'owned_req07_template_scope.py'),
     '19-35': ('cloud_owned_rank_group', 'owned_rank_group_probe.py', 'owned_rank_group_route_sensor.py', 'owned_rank_group_debug_read.py',
               'owned_rank_copy_probe.py','owned_rank_policy_inputs.py','owned_rank_product_scope.py','owned_termination_update.py'),
     '36-52': ('cloud_owned_rank_group', 'owned_rank_group_probe.py', 'owned_rank_group_route_sensor.py', 'owned_rank_group_debug_read.py',
@@ -35,6 +38,8 @@ def main():
     print('SOURCES =', repr(sources))
     print('SOURCE_SHA256 =', repr({name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}))
     bindings = {'OWNED_GROUP': args.check} if args.check in ('19-35','36-52') else {}
+    if args.check == 'REQ-07-normal':
+        bindings['OWNED_STOCK_CHECK'] = 'REQ-07'
     if args.check in ('53','54'):
         bindings['OWNED_TAIL_RANK'] = int(args.check)
     print('BINDINGS =', repr(bindings))

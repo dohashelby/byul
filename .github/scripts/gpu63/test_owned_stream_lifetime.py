@@ -7,6 +7,7 @@ from owned_lifetime_assessment import CASE_IDS, full_assessment, ownership_timel
 from owned_stream_observer import COUNT_FIELDS, RESOURCE_NAMES, Resources
 from owned_stream_poll import client_origin, endpoint_key, read_probe_receipt, receipt_origin, validate_registration
 from owned_stream_probe_observer import request_identity, reviewed_lines, sha, stock_source
+from owned_stream_result import original_call_points
 from owned_tcp_diag import SocketIdentity
 
 
@@ -55,7 +56,7 @@ def test_registration_accepts_only_named_pods_and_exact_peers():
     cfg = {"session": "test", "namespace_uid": "n", "engine_pod_uid": "engine", "probe_pod_uid": "probe",
            "engine_ip": "10.12.0.8", "probe_ip": "10.12.0.9"}
     obj = {"session": "test", "pod_uid": "engine", "probe_pod_uid": "probe", "namespace_uid": "n",
-           "connection_sha256": "2"*64, "request_sha256": "3"*64, "socket": socket_info}
+           "connection_sha256": "2"*64, "case_id": "lif04-slow-close", "native_request_call_sha256": "3"*64, "socket": socket_info}
     assert validate_registration(obj, cfg).cookie == 12
     with pytest.raises(ValueError, match="outside"):
         validate_registration({**obj, "probe_pod_uid": "other"}, cfg)
@@ -175,8 +176,9 @@ def test_verified_stock_probe_sites_and_the_same_scoped_request():
     token = "byul-lif04-" + "f" * 32 + "-slow-close"
     req = {"id": "lif04-slow-close", "host": "10.12.0.8", "port": 8000, "path": "/v1/completions",
            "method": "POST", "headers": {"X-Request-Id": token}}
-    assert request_identity(req, {"engine_ip": "10.12.0.8"}) == (req["id"], sha(token.encode()))
+    assert request_identity(req, {"engine_ip": "10.12.0.8"}) == req["id"]
     assert request_identity({**req, "port": 8001}, {"engine_ip": "10.12.0.8"}) is None
+    assert request_identity({**req, "id": "lif04-normal"}, {"engine_ip": "10.12.0.8"}) is None
 
 
 def test_intentional_close_prefers_whole_stock_close_block_after_live_control():
@@ -198,13 +200,26 @@ def test_probe_join_uses_exact_mirror_and_run_binding_without_request_secret(tmp
            "probe_observer_sha256": "observer"}
     clock = {"time_namespace": 18}
     row = {"socket": client, "endpoint_key": key, "probe_request_header_sha256": "9" * 64, "session": "session", "clock": clock,
-           "namespace_uid": "ns", "pod_uid": "probe", "probe_source_sha256": "source", "probe_observer_sha256": "observer"}
+           "namespace_uid": "ns", "pod_uid": "probe", "probe_source_sha256": "source", "probe_observer_sha256": "observer",
+           "case_id": "lif04-slow-close", "initial_diagnostic": {"status": "present", "request_sha256": "omit"}}
     path = tmp_path / f"client-{key}.json"
     path.write_text(json.dumps(row))
-    registration = {"socket": server, "request_sha256": "1" * 64}
-    assert read_probe_receipt(registration, cfg, clock, 4, tmp_path) == row
+    registration = {"socket": server, "case_id": "lif04-slow-close"}
+    projected = read_probe_receipt(registration, cfg, clock, 4, tmp_path)
+    assert projected["case_id"] == row["case_id"] and projected["socket"] == client
+    assert "probe_request_header_sha256" not in projected and "request_sha256" not in projected["initial_diagnostic"]
+    assert read_probe_receipt({**registration, "case_id": "lif04-slow"}, cfg, clock, 4, tmp_path) is None
     assert read_probe_receipt(registration, cfg, clock, 5, tmp_path) is None
     path.write_text(json.dumps({**row, "socket": {**client, "local_port": 30257}}))
     assert read_probe_receipt(registration, cfg, clock, 4, tmp_path) is None
     path.write_text(json.dumps({"endpoint_key": key, "tuple_reuse_observed": True}))
     assert read_probe_receipt(registration, cfg, clock, 4, tmp_path) is None
+
+
+def test_stock_hash_is_consumed_in_memory_only_for_one_native_call_and_connection():
+    trial = {'case_id':'lif04-normal','request_id_sha256':'product-only-identity'}
+    enter = {'phase':'REQUEST_ENTER','request_sha256':'product-only-identity','connection_sha256':'tag','call_sha256':'call'}
+    different = {**enter,'request_sha256':'other','connection_sha256':'other-tag','call_sha256':'other-call'}
+    assert original_call_points([trial], [different,enter]) == {'lif04-normal':('tag','call')}
+    assert original_call_points([trial], [enter,enter]) == {}
+    assert original_call_points([trial,{**trial,'case_id':'lif04-slow'}], [enter]) == {}

@@ -4,9 +4,9 @@ from collections import Counter
 import errno
 
 from owned_stream_observer import COUNT_FIELDS, RESOURCE_NAMES
+from owned_stream_poll import CASE_IDS
 
 
-CASE_IDS = ("lif04-normal-before", "lif04-normal", "lif04-slow", "lif04-slow-close", "lif04-normal-after")
 REQUIRED_COMPONENTS = (*RESOURCE_NAMES, "response_debug_buffer")
 
 def sample_point(row, value):

@@ -6,7 +6,6 @@ import ast
 import hashlib
 import json
 import os
-import re
 import socket
 import sys
 import time
@@ -14,11 +13,10 @@ import weakref
 from pathlib import Path
 from types import CodeType
 
-from owned_stream_poll import ASSETS, PROBE_DATA, clock_identity, endpoint_key, write_atomic
+from owned_stream_poll import ASSETS, CASE_IDS, PROBE_DATA, case_from_header, clock_identity, endpoint_key, write_atomic
 from owned_tcp_diag import ExactDiagnostic, identify_open_socket, observe
 
 
-SLOTS = ("normal-before", "normal", "slow", "slow-close", "normal-after")
 FILENAME = "guard-stream-probe"
 
 
@@ -65,16 +63,13 @@ def reviewed_lines(source):
 
 def request_identity(request, config):
     case = request.get("id")
-    if type(case) is not str or not case.startswith("lif04-"):
-        return None
-    slot = case.removeprefix("lif04-")
-    if (slot not in SLOTS or request.get("host") != config["engine_ip"] or request.get("port") != 8000
+    if (case not in CASE_IDS or request.get("host") != config["engine_ip"] or request.get("port") != 8000
             or request.get("path") != "/v1/completions" or request.get("method") != "POST"):
         return None
     token = next((v for k, v in request["headers"].items() if k.lower() == "x-request-id"), None)
-    if type(token) is not str or re.fullmatch(r"byul-lif04-[0-9a-f]{32}-" + re.escape(slot), token) is None:
+    if type(token) is not str or not token.isascii() or case_from_header(token.encode("ascii")) != case:
         return None
-    return case, sha(token.encode())
+    return case
 
 
 def interval(kind, lower, upper):
@@ -130,16 +125,15 @@ class ProbeObserver:
             previous = None
         if previous is not None and (previous.get("tuple_reuse_observed") is True
                 or previous["socket"] != row["socket"]
-                or previous["probe_request_header_sha256"] != row["probe_request_header_sha256"]):
+                or previous["case_id"] != row["case_id"]):
             write_atomic(path, {"endpoint_key": row["endpoint_key"], "tuple_reuse_observed": True})
         else:
             write_atomic(path, row)
 
     def opened(self, sock, request):
-        selected = request_identity(request, self.config)
-        if selected is None:
+        case = request_identity(request, self.config)
+        if case is None:
             return None
-        case, treatment = selected
         identity = identify_open_socket(sock)
         if (identity.local_address != self.config["probe_ip"] or identity.peer_address != self.config["engine_ip"]
                 or identity.peer_port != 8000):
@@ -155,7 +149,7 @@ class ProbeObserver:
             positive = {"start_ns": stamp, "end_ns": stamp, "status": "diagnostic_setup_error", "errno": exc.errno}
         row = {"session": self.config["session"], "pod_uid": self.config["probe_pod_uid"], "clock": self.clock,
                "namespace_uid": self.config["namespace_uid"], "pid": os.getpid(), "case_id": case,
-               "probe_request_header_sha256": treatment, "socket": identity.json(), "initial_diagnostic": positive,
+               "socket": identity.json(), "initial_diagnostic": positive,
                "endpoint_key": endpoint_key(identity.local_address, identity.local_port, identity.peer_address, identity.peer_port),
                "probe_source_sha256": self.expected, "probe_observer_sha256": self.build_sha256,
                "stdlib_socket_sha256": self.stdlib_close_sha256, "stock_close_calls": {}}

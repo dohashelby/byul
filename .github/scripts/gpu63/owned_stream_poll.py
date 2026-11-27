@@ -21,6 +21,8 @@ ASSETS = Path("/guard-owned-stream")
 ENGINE_DATA = Path("/guard-owned-engine")
 PROBE_DATA = Path("/guard-owned-probe")
 CONNECTION = re.compile("[0-9a-f]{64}")
+CASE_IDS = ("lif04-normal-before", "lif04-normal", "lif04-slow", "lif04-slow-close", "lif04-normal-after")
+REQUEST_CASE = re.compile(rb"byul-lif04-[0-9a-f]{32}-(normal-before|normal|slow|slow-close|normal-after)")
 OPEN_CLIENT = frozenset(("ESTABLISHED", "CLOSE_WAIT"))
 CLOSED_CLIENT_STATES = frozenset(("FIN_WAIT_1", "FIN_WAIT_2", "CLOSING", "LAST_ACK", "CLOSE", "TIME_WAIT"))
 NS_PER_MS = 1_000_000
@@ -87,6 +89,47 @@ def endpoint_key(local_address, local_port, peer_address, peer_port):
     return hashlib.sha256(packed.encode("ascii")).hexdigest()
 
 
+def case_from_header(value):
+    match = REQUEST_CASE.fullmatch(value) if type(value) is bytes else None
+    return "lif04-" + match[1].decode("ascii") if match is not None else None
+
+
+def select_fields(row, names):
+    return {key: row[key] for key in names if key in row}
+
+
+def project_probe_receipt(receipt, client):
+    kept = select_fields(receipt, ("session", "pod_uid", "namespace_uid", "pid", "case_id", "endpoint_key",
+                                  "probe_source_sha256", "probe_observer_sha256", "stdlib_socket_sha256",
+                                  "fd_close_enter_monotonic_ns"))
+    kept["socket"] = client.json()
+    kept["clock"] = select_fields(receipt["clock"], ("time_namespace", "time_offsets_sha256"))
+    diagnostic = receipt["initial_diagnostic"]
+    kept["initial_diagnostic"] = select_fields(diagnostic, ("start_ns", "end_ns", "status", "state", "expiry_ms", "errno",
+        "cookie_errno", "tuple_errno", "receive_queue_bytes", "send_queue_bytes", "fd_association"))
+    for key, names in (("skmem_bytes", ("rmem_alloc", "wmem_alloc", "fwd_alloc", "wmem_queued", "optmem", "backlog")),
+                       ("skmem_capacity_bytes", ("rcvbuf", "sndbuf")), ("meminfo_bytes", ("rmem", "wmem", "fmem", "tmem"))):
+        if key in diagnostic:
+            kept["initial_diagnostic"][key] = select_fields(diagnostic[key], names) if diagnostic[key] is not None else None
+    if "skmem_drops_packets" in diagnostic:
+        kept["initial_diagnostic"]["skmem_drops_packets"] = diagnostic["skmem_drops_packets"]
+    kept["stock_close_calls"] = select_fields(receipt.get("stock_close_calls", {}), ("shutdown_start", "tracked_close_start",
+        "response_close_start", "http_connection_close_start", "close_block_end"))
+    for name in ("client_explicit_close_interval", "client_fd_close_interval"):
+        if name in receipt:
+            kept[name] = select_fields(receipt[name], ("kind", "lower_ns", "upper_ns", "width_ns"))
+    return kept
+
+
+def project_registration(document, identity):
+    result = select_fields(document, ("connection_sha256", "native_request_call_sha256", "case_id", "session", "namespace_uid",
+        "pod_uid", "probe_pod_uid", "registered_monotonic_ns", "registration_finished_monotonic_ns", "pid", "process_start_ticks", "protocol"))
+    result["socket"] = identity.json()
+    result["clock"] = select_fields(document["clock"], ("time_namespace", "time_offsets_sha256"))
+    result["protocol_source"] = select_fields(document.get("protocol_source", {}), ("file", "sha256", "symbol", "reviewed_protocol_attributes"))
+    return result
+
+
 def read_probe_receipt(registration, config, clock, netns, directory=PROBE_DATA):
     server = SocketIdentity(**registration["socket"])
     key = endpoint_key(server.peer_address, server.peer_port, server.local_address, server.local_port)
@@ -99,13 +142,14 @@ def read_probe_receipt(registration, config, clock, netns, directory=PROBE_DATA)
     client = SocketIdentity(**receipt["socket"])
     if (receipt["clock"] != clock or receipt["session"] != config["session"]
             or receipt["pod_uid"] != config["probe_pod_uid"] or receipt["namespace_uid"] != config["namespace_uid"]
-            or receipt["endpoint_key"] != key or not CONNECTION.fullmatch(receipt["probe_request_header_sha256"])
+            or receipt["endpoint_key"] != key or receipt.get("case_id") not in CASE_IDS
+            or receipt["case_id"] != registration.get("case_id")
             or receipt["probe_source_sha256"] != config["reviewed_probe_source_sha256"]
             or receipt["probe_observer_sha256"] != config["probe_observer_sha256"] or client.netns != netns
             or (client.local_address, client.local_port, client.peer_address, client.peer_port) !=
                (server.peer_address, server.peer_port, server.local_address, server.local_port)):
         return None
-    return receipt
+    return project_probe_receipt(receipt, client)
 
 
 def receipt_origin(receipt):
@@ -137,7 +181,8 @@ def validate_registration(document, config):
             or document["namespace_uid"] != config["namespace_uid"]
             or document["probe_pod_uid"] != config["probe_pod_uid"]
             or not CONNECTION.fullmatch(document["connection_sha256"])
-            or not CONNECTION.fullmatch(document.get("request_sha256", ""))
+            or document.get("case_id") not in CASE_IDS
+            or not CONNECTION.fullmatch(document.get("native_request_call_sha256", ""))
             or socket_id.local_address != config["engine_ip"] or socket_id.local_port != 8000
             or socket_id.peer_address != config["probe_ip"]):
         raise ValueError("socket registration outside the authorized Pods")

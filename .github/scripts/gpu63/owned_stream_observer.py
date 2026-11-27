@@ -14,7 +14,7 @@ import time
 import weakref
 from pathlib import Path
 
-from owned_stream_poll import ASSETS, ENGINE_DATA, NS_PER_MS, clock_identity, read_client_origin, write_atomic
+from owned_stream_poll import ASSETS, ENGINE_DATA, NS_PER_MS, case_from_header, clock_identity, read_client_origin, write_atomic
 from owned_tcp_diag import identify_open_socket
 
 
@@ -172,8 +172,15 @@ class Observer:
             self.config = config
             self.session = config["session"]
 
-    def register(self, tag, transport, treatment):
+    def register(self, tag, call, transport, cycle):
         self.ensure_config()
+        scope = getattr(cycle, "scope", None)
+        if type(scope) is not dict or scope.get("path") != "/v1/completions":
+            raise ValueError("owned observation request path differs")
+        ids = [v for k,v in scope["headers"] if k.lower()==b"x-request-id"]
+        case = case_from_header(ids[0]) if len(ids) == 1 else None
+        if case is None:
+            raise ValueError("owned observation case unavailable")
         protocol = transport.get_protocol()
         kind = name(protocol)
         if kind not in ("uvicorn.protocols.http.httptools_impl.HttpToolsProtocol",
@@ -195,7 +202,7 @@ class Observer:
         if (identity.local_address, identity.local_port, identity.peer_address) != (
                 self.config["engine_ip"], 8000, self.config["probe_ip"]):
             raise ValueError("socket peers differ from authorized test Pods")
-        document = {"connection_sha256": tag, "request_sha256": treatment, "socket": identity.json(),
+        document = {"connection_sha256": tag, "native_request_call_sha256": call, "case_id": case, "socket": identity.json(),
                     "session": self.session, "namespace_uid": self.config["namespace_uid"], "pod_uid": self.owner_uid,
                     "probe_pod_uid": self.config["probe_pod_uid"], "registered_monotonic_ns": start,
                     "registration_finished_monotonic_ns": time.monotonic_ns(), "clock": self.clock,
@@ -313,11 +320,11 @@ class Observer:
             tag = entry.get("connection", "") if type(entry) is dict else ""
             if code is not self.emitter or phase not in PHASES or not HEX.fullmatch(tag):
                 return
-            treatment = context.get("request")
+            call = context.get("call")
             resources = self.connections.get(tag)
-            if (resources is None and phase == "REQUEST_ENTER" and isinstance(treatment, str)
-                    and HEX.fullmatch(treatment) and len(self.connections) < 5):
-                resources = self.register(tag, context["transport"], treatment)
+            if (resources is None and phase == "REQUEST_ENTER" and type(call) is str
+                    and HEX.fullmatch(call) and len(self.connections) < 5):
+                resources = self.register(tag, call, context["transport"], context["cycle"])
             if resources is None:
                 return
             if phase == "REQUEST_ENTER":

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from owned_lifetime_assessment import CASE_IDS, full_assessment, ownership_timeline, socket_followup
 from owned_stream_observer import COUNT_FIELDS, RESOURCE_NAMES
-from owned_stream_poll import client_origin, read_client_origin, read_probe_receipt, receipt_origin, validate_registration, write_atomic
+from owned_stream_poll import client_origin, project_registration, read_client_origin, read_probe_receipt, receipt_origin, validate_registration, write_atomic
 from owned_tcp_diag import SKMEM_FIELDS, assess
 
 
@@ -126,6 +126,20 @@ def choose_row(records, field):
     return next((row for row in records if row.get("phase") == field), None)
 
 
+def original_call_points(trials, samples):
+    """Consume the stock request fingerprint in memory and return only call/tag pairs."""
+    points = {}
+    for trial in trials:
+        fingerprint = trial.get("request_id_sha256")
+        selected = [(r["connection_sha256"], r["call_sha256"]) for r in samples
+                    if r["phase"] == "REQUEST_ENTER" and fingerprint is not None and r.get("request_sha256") == fingerprint
+                    and r.get("call_sha256") and r.get("connection_sha256")]
+        if len(selected) == 1:
+            points[trial["case_id"]] = selected[0]
+    counts = Counter(points.values())
+    return {case: point for case, point in points.items() if counts[point] == 1}
+
+
 def resource_assessment(records, deadline, app_debug, nonstream):
     if not records:
         return {}
@@ -184,20 +198,23 @@ def build_report(root, config, run_metadata):
     device = {role: rows(path, "tcp-journal.jsonl")
               for role, path in (("engine", engine_dir), ("probe", probe_dir))}
     gauges = rows(engine_dir, "resources-*.jsonl")
-    registries = [json.loads(p.read_bytes()) for p in sorted(engine_dir.glob("owned-*.json"))]
-    for r in registries:
-        identity = validate_registration(r, config)
-        if identity.netns != readiness["engine"]["netns"] or r["clock"] != readiness["engine"]["clock"]:
+    registries = []
+    for p in sorted(engine_dir.glob("owned-*.json")):
+        row = json.loads(p.read_bytes())
+        identity = validate_registration(row, config)
+        if identity.netns != readiness["engine"]["netns"] or row["clock"] != readiness["engine"]["clock"]:
             raise ValueError("registration clock or namespace differs from the kernel observer")
+        registries.append(project_registration(row, identity))
     product_samples = (packet.get("projection") or {}).get("samples", [])
-    product_points = {(row["connection_sha256"], row.get("call_sha256"), row["phase"]) for row in product_samples}
+    product_points = original_call_points(packet["trials"], product_samples)
     cases = []
     for trial in packet["trials"]:
-        request_hash = trial["request_id_sha256"]
+        case_id = trial["case_id"]
         http_fields = ("case_id", "outcome", "started_at", "finished_at", "client_close_ms", "read_count",
                        "read_pause_count", "read_observations", "intentional_client_close", "event_stream")
-        case = {"http": {key: trial.get(key) for key in http_fields}, "request_sha256": request_hash}
-        found = [row for row in registries if row["request_sha256"] == request_hash]
+        case = {"http": {key: trial.get(key) for key in http_fields}}
+        found = [row for row in registries if row["case_id"] == case_id
+                 and (row["connection_sha256"], row["native_request_call_sha256"]) == product_points.get(case_id)]
         if len(found) != 1:
             cases.append({**case, "status": "request_socket_binding_unresolved", "matching_registrations": len(found)})
             continue
@@ -206,7 +223,7 @@ def build_report(root, config, run_metadata):
         track = sorted((row for row in gauges if row.get("connection_sha256") == tag and row["event"] == "resources"),
                        key=lambda row: row["mono_ns"])
         anchor = choose_row(track, "REQUEST_ENTER")
-        if not anchor or (tag, anchor["product_call_sha256"], "REQUEST_ENTER") not in product_points:
+        if not anchor or (tag, anchor["product_call_sha256"]) != product_points.get(case_id):
             cases.append({**case, "status": "product_native_call_anchor_unresolved", "socket_registration": reg})
             continue
         probe_journal = [r for r in device["probe"] if r.get("connection_sha256") == tag]
@@ -241,7 +258,7 @@ def build_report(root, config, run_metadata):
                       "native_product_request_call_sha256": anchor["product_call_sha256"],
                       "five_second_window_origin": origin, "client_kernel_close_origin": kernel_origin,
                       "client_actual_close_observation": direct_origin, "probe_process_observation": probe_receipt,
-                      "product_probe_join_basis": "owned_pod_uids_clock_and_reverse_tcp_tuple_plus_native_product_call",
+                      "product_probe_join_basis": "case_and_owned_pod_uids_clock_and_reverse_tcp_tuple_plus_native_product_call_and_tag",
                       "server_close_observation": supplemental_origin,
                       "endpoints": endpoints,
                       "resource_assessment": resource_assessment(track, endpoints["engine"]["window"].get("deadline"), debug,

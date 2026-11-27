@@ -1,0 +1,72 @@
+{
+  "native_reference_sha256": {
+    "vllm_native_release_rows.json": "44e91dfdf203b10f6f4410978bb85a4ee288d1613923d19984fdce2a7492687e",
+    "vllm_rank_ipc_hooks.py": "8cc51c530fcda852bbad5a008a92b62733f0d93845d4a5b4c7173c9a844744d5",
+    "vllm_rank_request_identity.py": "fa5844902c2d49b77ad9dd3e76a96c530c675f781d90bc5f55bd2b7d9142d09d",
+    "vllm_termination_projection.py": "6f058708e336da9ae86958a9e0a426625cd1dda28eb47be8acb69abd91e4cad0"
+  },
+  "releases": {
+    "0.30.0": {
+      "image_digest": "sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "layer_digests": [
+        "sha256:d6aca52e827f67977dea6763dc76847102a9b582bd926cd51dc7c739aea235de",
+        "sha256:0e2088e80f24a13d1913f8aff73b950572d47a550dd5f5ca66703ce03fa7aafd",
+        "sha256:df21006c3cea3d7f874f496a3fcf88b4a6c209eda23e9a89815c1482463b49ac",
+        "sha256:4c9be88c471d026617be63a33d8b24c48fbc75b2679c52070e70dd53739c21cc",
+        "sha256:b28e8d8123782709c18c6d3835e4d2c7935886fc0cc7cd007bfded0fcfbeaec0",
+        "sha256:c4e0d1789b0ec2956a0d723b93a7a9616b2c9fd054b55908335f56a9e0bf7874",
+        "sha256:8ba2e81f6cfdbdac8667af61f69843326f48516265ca07a172af1a71345f7603",
+        "sha256:38df1ab86f60db00c12d760dd3a62507e1ec948483e3212634e15c94d7fdbfe9",
+        "sha256:64f463222af78aeb1f4fbc6b61139d6b86d67763aba2e420b8dd8e2f59a933db",
+        "sha256:8f7451f008ff19c4d1a36a2b211f7274f3dc20f09cc5bca43abcb507f411944a",
+        "sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1",
+        "sha256:573620a6ecbf2c45d03db06218908b2f4582fc98e63b7e25e25e326e809cbcb5"
+      ],
+      "manifest": "sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "original_image_release_profile": "vllm-native-lifecycle-metadata/35",
+      "source_sha256": {
+        "vllm.v1.core.block_pool": "34c2fd67148cecb7763ff49ad694a57073759b0fa67572a4270dc995b4acf8fc",
+        "vllm.v1.core.kv_cache_coordinator": "bf342f79f2bc8d6acb69d3becefb334509e84cae888d42bbd421a8dc8ca9eca3",
+        "vllm.v1.core.kv_cache_manager": "58800535eda854580d84e1025bf32fe01b2a43ce0bba501b4f3d125e4f2c8afa",
+        "vllm.v1.core.kv_cache_utils": "2666c9f113584e52e7521058efd2c0d9598544559dc942d3a3da87001a3fedf2",
+        "vllm.v1.core.sched.output": "3a66c8efaefe10c572f6f33cf1f8aa4610758c945130cad62eb9f7331005677c",
+        "vllm.v1.core.sched.scheduler": "c1db45f3bbad3a875dd8638331b8870c4380ac1ab4734265ba5c863833a82884",
+        "vllm.v1.core.single_type_kv_cache_manager": "0233531d85aeced9e57a38c76d83db970519c92902b7e55484390cb2b64985bf",
+        "vllm.v1.engine.input_processor": "c8abd8e4e14d99929d45a7ff3b2a74898269c5e2a7fa30b826623ee85e4ce813",
+        "vllm.v1.request": "da610d5203e72d2d524adc5fb39df11502a23520f2f31d9a44cf13d343f9c25d"
+      }
+    },
+    "0.31.0": {
+      "image_digest": "sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "layer_digests": [
+        "sha256:1fb976d1b204b977333f478f55affd0982a739c89f901d7db188dd4c3793dfbe",
+        "sha256:1d5c9aae57142001449b6c931fed9a1c9e52b81246f1fafe25c94c2191b4726a",
+        "sha256:affba5925edca129b46fa08e7050704a20f598f7cfdb2a0282f456baa2d14e99",
+        "sha256:11318e4a0b28010ff626ff1e048c1fc49932a1906c1543f491b21c04d3884985",
+        "sha256:9d000adb9213387c01780cb6d3969f6b79b511bda7c1bfe578fa3b350e6104c8",
+        "sha256:a3af769137fc1b36da0bdfdc0e22663b7ff7753d2865a6dda618b40accdc2152",
+        "sha256:20dd3fbb60d0435d75bf42e63c6e68dd725ac402bc4707ce995e7194e3854e2c",
+        "sha256:0eb2fd79865e8781e1a97bd9b49a4c488fbfe922d2f6429a98a05c8fac7692b0",
+        "sha256:60bd59c48bd8bc19713052704431b9b946550b7177011d007f4edcf402422e01",
+        "sha256:c966f50d9781d39a12717e91d92d2235a3e32a49a5a22f445d68d82a12a0fb40",
+        "sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1",
+        "sha256:5b9d5238b143670ad04e79811e88d8f3215680436a80a0cbe7db33106aba51ee",
+        "sha256:30530efd7061ec4f5a1a5f179219c218fc72c486dd215339940b33f7455eb26b"
+      ],
+      "manifest": "sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "original_image_release_profile": "vllm-native-lifecycle-metadata/36",
+      "source_sha256": {
+        "vllm.v1.core.block_pool": "05c73052934a9d4664ccd5df562ce71011278d9a511932da102ef2efff00e934",
+        "vllm.v1.core.kv_cache_coordinator": "6a1e00227b981a7bb6108a42db0e446c716f789274f40c63eb9a6ce4d699ddcb",
+        "vllm.v1.core.kv_cache_manager": "bd9bf46a2101f9368d4941867415a239d18d95e0b956f82f885ce25e10e69f3b",
+        "vllm.v1.core.kv_cache_utils": "1b20c836aece4982dd87f7e06e14f5ae07a1fc2636101074cfad11584b1a0dcf",
+        "vllm.v1.core.sched.output": "972e0bc8e7af1f4262ac73f660f6b8f798ba780f86c031a9c8a7f10cbfaad3a8",
+        "vllm.v1.core.sched.scheduler": "f820bee4f42b878b262a30f3728a97d7413477b2a277748e20f2528ac2ec2f2a",
+        "vllm.v1.core.single_type_kv_cache_manager": "3a3cb20bd6aa1e0ad46471fc9e5e01ee5797ab4bb759e00ef5fb309d2830db13",
+        "vllm.v1.engine.input_processor": "d79601e4a053a7bacb0d6a23e273348435e4ab70c6a315dcccb2d428ed57d96b",
+        "vllm.v1.request": "dd7c30bf8b0894dc123a739c299c0133566f8cc075b081e45905f1c29506e69d"
+      }
+    }
+  },
+  "schema": "byul-owned-budget-oci-review/1"
+}

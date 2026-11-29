@@ -12,7 +12,7 @@
     "tools": {
       "enabled": true,
       "required_role": "tool_use",
-      "allowed_tool_names": ["get_weather", "search_docs", "get_ticket"],
+      "allowed_tool_names": ["get_order", "search_docs", "get_ticket"],
       "max_tools": 16,
       "max_tool_definition_bytes": 8192,
       "max_total_definition_bytes": 32768,

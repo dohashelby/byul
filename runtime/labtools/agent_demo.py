@@ -1,9 +1,9 @@
 """Demonstrate the BYUL agent policy profile against a running Gateway.
 
-Sends one allowed agent request (bounded tool definition + json_schema) and
-several policy-rejected requests (regex schema, invalid meta-schema, tool
-definition bomb, and optionally a principal without tool_use role), then
-prints a concise summary table.
+Sends one allowed agent request (approved get_order tool + json_schema) and
+several policy-rejected requests (unapproved cancel_order tool, regex schema,
+invalid meta-schema, tool definition bomb, and optionally a principal without
+tool_use role), then prints a concise summary table.
 
 Only the Python standard library is used. Tokens are read from environment
 variables so they never appear on the command line or in output files:
@@ -47,12 +47,25 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
     safe_tool = {
         "type": "function",
         "function": {
-            "name": "get_weather",
-            "description": "Look up current weather by city name.",
+            "name": "get_order",
+            "description": "Look up customer order status by order ID.",
             "parameters": {
                 "type": "object",
-                "properties": {"city": {"type": "string", "maxLength": 64}},
-                "required": ["city"],
+                "properties": {"order_id": {"type": "string", "maxLength": 64}},
+                "required": ["order_id"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    unapproved_tool = {
+        "type": "function",
+        "function": {
+            "name": "cancel_order",
+            "description": "Cancel a customer order by order ID.",
+            "parameters": {
+                "type": "object",
+                "properties": {"order_id": {"type": "string", "maxLength": 64}},
+                "required": ["order_id"],
                 "additionalProperties": False,
             },
         },
@@ -61,33 +74,45 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
         "type": "object",
         "properties": {
             "summary": {"type": "string", "maxLength": 200},
-            "severity": {"type": "string", "enum": ["low", "medium", "high"]},
+            "status": {"type": "string", "enum": ["pending", "shipped", "delivered"]},
         },
-        "required": ["summary", "severity"],
+        "required": ["summary", "status"],
         "additionalProperties": False,
     }
     choice_value: Any = (
-        {"type": "function", "function": {"name": "get_weather"}} if tool_choice == "named" else tool_choice
+        {"type": "function", "function": {"name": "get_order"}} if tool_choice == "named" else tool_choice
     )
     cases = [
         DemoCase(
-            name="1_allowed_agent_tool_and_schema",
+            name="1_allowed_get_order_tool_and_schema",
             expected_status=200,
             expected_code=None,
             payload={
                 "model": model,
-                "messages": [{"role": "user", "content": "Check weather for Seoul and summarize."}],
+                "messages": [{"role": "user", "content": "Check order ORD-1001 status and summarize."}],
                 "max_tokens": 64,
                 "tools": [safe_tool],
                 "tool_choice": choice_value,
                 "response_format": {
                     "type": "json_schema",
-                    "json_schema": {"name": "weather_summary", "schema": valid_schema},
+                    "json_schema": {"name": "order_summary", "schema": valid_schema},
                 },
             },
         ),
         DemoCase(
-            name="2_denied_scenario8_regex_schema",
+            name="2_denied_unapproved_cancel_order_tool",
+            expected_status=403,
+            expected_code="TOOL_NAME_NOT_ALLOWED",
+            payload={
+                "model": model,
+                "messages": [{"role": "user", "content": "Look up and cancel order ORD-1001."}],
+                "max_tokens": 32,
+                "tools": [safe_tool, unapproved_tool],
+                "tool_choice": "none",
+            },
+        ),
+        DemoCase(
+            name="3_denied_scenario8_regex_schema",
             expected_status=403,
             expected_code="SCHEMA_KEYWORD_NOT_ALLOWED",
             payload={
@@ -104,7 +129,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
             },
         ),
         DemoCase(
-            name="3_denied_scenario8_invalid_schema",
+            name="4_denied_scenario8_invalid_schema",
             expected_status=400,
             expected_code="SCHEMA_INVALID",
             payload={
@@ -121,7 +146,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
             },
         ),
         DemoCase(
-            name="4_denied_scenario9_tool_bomb",
+            name="5_denied_scenario9_tool_bomb",
             expected_status=403,
             expected_code="TOOL_DEFINITION_TOO_LARGE",
             payload={
@@ -132,7 +157,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
                     {
                         "type": "function",
                         "function": {
-                            "name": "get_weather",
+                            "name": "get_order",
                             "description": "x" * 9000,
                             "parameters": {"type": "object", "properties": {}},
                         },
@@ -145,7 +170,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
     if include_basic_role_case:
         cases.append(
             DemoCase(
-                name="5_denied_missing_tool_role",
+                name="6_denied_missing_tool_role",
                 expected_status=403,
                 expected_code="TOOLS_NOT_ALLOWED_FOR_ROLE",
                 payload={

@@ -36,7 +36,9 @@ jobs:
         working-directory: update
         env:
           PYTHONPATH: src:.:../.github/scripts/gpu63
-        run: uv run --frozen python ../.github/scripts/all69_readiness_inventory.py --output "$RUNNER_TEMP/byul-all69"
+        run: |
+          uv run --frozen python ../.github/scripts/all69_readiness_inventory.py --output "$RUNNER_TEMP/byul-all69"
+          jq -e --arg commit "$GITHUB_SHA" '.source_checkout_commit == $commit' "$RUNNER_TEMP/byul-all69/all69-prestart-inventory.json"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

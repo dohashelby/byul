@@ -46,9 +46,11 @@ jobs:
         working-directory: update
         env:
           PYTHONPATH: src:.:../.github/scripts/gpu63
-        run: uv run --frozen python ../.github/scripts/gpu63/input_requirements.py --out ../gpu63-input-requirements.json
+        run: |
+          uv run --frozen python ../.github/scripts/gpu63/input_requirements.py --out "$RUNNER_TEMP/gpu63-input-requirements.json"
+          jq -e --arg commit "$GITHUB_SHA" '.source_checkout_commit == $commit' "$RUNNER_TEMP/gpu63-input-requirements.json"
       - uses: actions/upload-artifact@v6
         with:
           name: gpu63-input-requirements
-          path: gpu63-input-requirements.json
+          path: ${{ runner.temp }}/gpu63-input-requirements.json
           retention-days: 7

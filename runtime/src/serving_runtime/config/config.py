@@ -43,6 +43,9 @@ class MVPConfig:
     stream_idle_timeout_s: float = 30.0
     request_deadline_s: float = 300.0
     max_concurrent_requests: int = 2
+    # Fair waiting for inference slots (VTC order). 0 keeps immediate 429.
+    fair_queue_wait_s: float = 0.0
+    fair_queue_max_waiting: int = 16
     max_connections: int = 64
     request_header_timeout_s: float = 5.0
     request_body_timeout_s: float = 10.0
@@ -132,6 +135,18 @@ class MVPConfig:
             or self.max_concurrent_requests <= 0
         ):
             raise ValueError("max_concurrent_requests must be a positive integer")
+        if (
+            isinstance(self.fair_queue_wait_s, bool)
+            or not isinstance(self.fair_queue_wait_s, (int, float))
+            or not (0.0 <= float(self.fair_queue_wait_s) <= 60.0)
+        ):
+            raise ValueError("fair_queue_wait_s must be between 0 and 60 seconds")
+        if (
+            not isinstance(self.fair_queue_max_waiting, int)
+            or isinstance(self.fair_queue_max_waiting, bool)
+            or self.fair_queue_max_waiting < 0
+        ):
+            raise ValueError("fair_queue_max_waiting must be a non-negative integer")
         if (
             not isinstance(self.max_connections, int)
             or isinstance(self.max_connections, bool)

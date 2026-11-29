@@ -66,6 +66,8 @@ from serving_runtime.observation.query import QueryService
 from serving_runtime.gateway.relay import Relay
 from serving_runtime.observation.retention import RecordRetention
 from serving_runtime.policy.revalidation import RevalidationRequests
+from serving_runtime.enforcement.attribution import snapshot_clock_resolver
+from serving_runtime.gateway.fair_queue import FairSlotPool
 from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.route_rejections import RouteRejections
@@ -262,10 +264,26 @@ class GatewayApp:
             native_receipt_lookup=self._native_receipts.lookup if self._native_receipts else None,
             native_receipt_restore=self._native_receipts.restore_matching if self._native_receipts else None,
             observation_store=self._observations.store,
+            **(
+                {
+                    "late_clock": snapshot_clock_resolver(
+                        config.tetragon_identities_path, lambda: getattr(self, "_tetragon_context", None)
+                    )
+                }
+                if config.tetragon_identities_path
+                else {}
+            ),
         )
 
     def _init_request_flow_and_retention(self, config):
-        self._concurrency = ConcurrencyLimiter(config.max_concurrent_requests)
+        if config.fair_queue_wait_s > 0.0:
+            self._concurrency = FairSlotPool(
+                config.max_concurrent_requests,
+                wait_s=config.fair_queue_wait_s,
+                max_waiting=config.fair_queue_max_waiting,
+            )
+        else:
+            self._concurrency = ConcurrencyLimiter(config.max_concurrent_requests)
         self._request_flow = RequestFlow(
             self.backend,
             lambda: self.policy_state,

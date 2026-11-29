@@ -18,6 +18,7 @@ ALIASES = {
     "stream_idle_timeout_s": "stream_idle_timeout",
     "request_deadline_s": "request_deadline",
     "max_concurrent_requests": "max_concurrency",
+    "fair_queue_wait_s": "fair_queue_wait",
     "request_header_timeout_s": "request_header_timeout",
     "request_body_timeout_s": "request_body_timeout",
     "revocations_path": "revocations",

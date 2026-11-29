@@ -38,73 +38,247 @@ def timestamp(value):
         return None
 
 
-def clock_sample_window(sample, *, node, at):
-    """Validate a node-clock sample and convert an event to Gateway wall time."""
+# A node-clock sample is measured over a short bracket (two node clock reads on
+# the Gateway host). Between two samples of the same node and session the
+# offset can only have drifted by the clock frequency error, which Linux bounds
+# at 500 ppm (adjtimex). Bridging uses that bound in both directions and
+# requires the two widened intervals to agree, so a clock step between the two
+# samples makes them disagree and leaves the event unknown (interval clock
+# reasoning as in Marzullo, "Maintaining the time in a distributed system").
+CLOCK_MAX_DRIFT_PPM = 500
+CLOCK_MAX_BRIDGE = timedelta(seconds=30)
+_CLOCK_MAX_WINDOW = timedelta(seconds=30)
+_CLOCK_MAX_WIDTH_MS = 5_000
+
+
+def clock_sample_check(sample, *, node, at):
+    """Validate one sample for an event and return ``(window, rejection_reason)``."""
     if not isinstance(sample, dict) or sample.get("schema_version") != CLOCK_SAMPLE_SCHEMA:
-        return None
+        return None, "schema"
     session, ref = sample.get("gateway_observation_session_id"), sample.get("evidence_sha256")
+    if not isinstance(node, str) or not node or sample.get("node") != node:
+        return None, "node_mismatch"
     if (
-        not isinstance(node, str)
-        or not node
-        or sample.get("node") != node
-        or not isinstance(session, str)
+        not isinstance(session, str)
         or not re.fullmatch(r"[0-9a-f]{32}", session)
         or not isinstance(ref, str)
         or not re.fullmatch(r"[0-9a-f]{64}", ref)
     ):
-        return None
+        return None, "reference_invalid"
     beginning, sampled, ending = (timestamp(sample.get(field)) for field in ("valid_from", "sampled_at", "valid_until"))
-    if (
-        beginning is None
-        or sampled is None
-        or ending is None
-        or not beginning <= sampled <= ending
-        or not beginning <= at <= ending
-        or ending - beginning > timedelta(seconds=30)
-    ):
-        return None
+    if beginning is None or sampled is None or ending is None or not beginning <= sampled <= ending:
+        return None, "validity_invalid"
+    if ending - beginning > _CLOCK_MAX_WINDOW:
+        return None, "validity_too_long"
+    if at is None or not beginning <= at <= ending:
+        return None, "event_outside_validity"
     lower, upper = sample.get("offset_lower_ms"), sample.get("offset_upper_ms")
-    if (
-        type(lower) is not int
-        or type(upper) is not int
-        or not -60_000 <= lower <= upper <= 60_000
-        or upper - lower > 5_000
-    ):
-        return None
+    if type(lower) is not int or type(upper) is not int or not -60_000 <= lower <= upper <= 60_000:
+        return None, "offset_invalid"
+    if upper - lower > _CLOCK_MAX_WIDTH_MS:
+        return None, "offset_too_wide"
     try:
-        return at + timedelta(milliseconds=lower), at + timedelta(milliseconds=upper)
+        return (at + timedelta(milliseconds=lower), at + timedelta(milliseconds=upper)), None
     except OverflowError:
-        return None
+        return None, "offset_invalid"
+
+
+def clock_sample_window(sample, *, node, at):
+    """Validate a node-clock sample and convert an event to Gateway wall time."""
+    window, _reason = clock_sample_check(sample, node=node, at=at)
+    return window
+
+
+_SAMPLE_FIELDS = (
+    "schema_version",
+    "node",
+    "gateway_observation_session_id",
+    "evidence_sha256",
+    "valid_from",
+    "sampled_at",
+    "valid_until",
+    "offset_lower_ms",
+    "offset_upper_ms",
+)
+
+
+def _derived_reference(kind, samples):
+    encoded = (kind + ":" + ",".join(sorted(sample["evidence_sha256"] for sample in samples))).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _well_formed_for_node(sample, node):
+    """True when a sample is valid for its own bracket (ignoring the event time)."""
+    if not isinstance(sample, dict):
+        return False
+    anchor = timestamp(sample.get("valid_from"))
+    window, _reason = clock_sample_check(sample, node=node, at=anchor)
+    return window is not None and _clock_sample_digest_matches(sample)
+
+
+def _combine_direct(matches, at):
+    """Intersect samples that all cover the event; None when they disagree."""
+    sessions = {sample["gateway_observation_session_id"] for sample in matches}
+    if len(sessions) != 1:
+        return None, "session_conflict"
+    lower = max(sample["offset_lower_ms"] for sample in matches)
+    upper = min(sample["offset_upper_ms"] for sample in matches)
+    if lower > upper:
+        return None, "samples_disagree"
+    valid_from = max(timestamp(sample["valid_from"]) for sample in matches)
+    valid_until = min(timestamp(sample["valid_until"]) for sample in matches)
+    sampled = min(max(max(timestamp(sample["sampled_at"]) for sample in matches), valid_from), valid_until)
+    combined = {
+        "schema_version": CLOCK_SAMPLE_SCHEMA,
+        "node": matches[0]["node"],
+        "gateway_observation_session_id": sessions.pop(),
+        "evidence_sha256": _derived_reference("intersection", matches),
+        "valid_from": valid_from.isoformat(),
+        "sampled_at": sampled.isoformat(),
+        "valid_until": valid_until.isoformat(),
+        "offset_lower_ms": lower,
+        "offset_upper_ms": upper,
+        "derivation": "intersection",
+        "constituent_evidence_sha256": sorted(sample["evidence_sha256"] for sample in matches),
+    }
+    return combined, None
+
+
+def _drift_ms(span):
+    microseconds = span.days * 86_400_000_000 + span.seconds * 1_000_000 + span.microseconds
+    # ceil(span * ppm / 1e6) in milliseconds, plus one for rounding.
+    return -(-microseconds * CLOCK_MAX_DRIFT_PPM // 1_000_000_000) + 1
+
+
+def _bridge(before, after, at):
+    """Bound the offset at ``at`` from the nearest samples on each side."""
+    if before["gateway_observation_session_id"] != after["gateway_observation_session_id"]:
+        return None, "session_conflict"
+    gap_start, gap_end = timestamp(before["valid_until"]), timestamp(after["valid_from"])
+    if gap_end - gap_start > CLOCK_MAX_BRIDGE:
+        return None, "bridge_gap_too_long"
+    widen_before = _drift_ms(at - gap_start)
+    widen_after = _drift_ms(gap_end - at)
+    lower = max(before["offset_lower_ms"] - widen_before, after["offset_lower_ms"] - widen_after)
+    upper = min(before["offset_upper_ms"] + widen_before, after["offset_upper_ms"] + widen_after)
+    if lower > upper:
+        return None, "samples_disagree"
+    if upper - lower > _CLOCK_MAX_WIDTH_MS:
+        return None, "offset_too_wide"
+    bridged = {
+        "schema_version": CLOCK_SAMPLE_SCHEMA,
+        "node": before["node"],
+        "gateway_observation_session_id": before["gateway_observation_session_id"],
+        "evidence_sha256": _derived_reference("bridge", (before, after)),
+        "valid_from": gap_start.isoformat(),
+        "sampled_at": gap_start.isoformat(),
+        "valid_until": gap_end.isoformat(),
+        "offset_lower_ms": lower,
+        "offset_upper_ms": upper,
+        "derivation": "bridged",
+        "max_drift_ppm": CLOCK_MAX_DRIFT_PPM,
+        "constituent_evidence_sha256": sorted((before["evidence_sha256"], after["evidence_sha256"])),
+    }
+    return bridged, None
+
+
+def resolve_clock_sample(index, *, node, at):
+    """Find clock evidence for one event and explain the outcome.
+
+    Returns ``(sample_or_None, resolution)``. ``resolution`` counts how many
+    samples were considered and why they were not usable, without copying any
+    measurement details.
+    """
+    resolution = {"node_samples": 0, "derivation": None, "reason": None, "rejections": {}}
+    samples = index.get("clock_samples") if isinstance(index, dict) else None
+    if not isinstance(samples, list) or not samples:
+        resolution["reason"] = "no_samples"
+        return None, resolution
+    if len(samples) > 256:
+        resolution["reason"] = "too_many_samples"
+        return None, resolution
+    rejections = resolution["rejections"]
+    node_samples, matches = [], []
+    for sample in samples:
+        if isinstance(sample, dict) and sample.get("node") != node:
+            continue
+        window, reason = clock_sample_check(sample, node=node, at=at)
+        if window is not None and not _clock_sample_digest_matches(sample):
+            window, reason = None, "digest_mismatch"
+        if window is not None:
+            node_samples.append(sample)
+            matches.append(sample)
+            continue
+        if reason == "event_outside_validity" and _well_formed_for_node(sample, node):
+            node_samples.append(sample)
+        rejections[reason] = rejections.get(reason, 0) + 1
+    resolution["node_samples"] = len(node_samples)
+    if matches:
+        if len(matches) == 1:
+            selected, reason = matches[0], None
+            resolution["derivation"] = "direct"
+        else:
+            selected, reason = _combine_direct(matches, at)
+            resolution["derivation"] = "intersection" if selected is not None else None
+        if selected is None:
+            resolution["reason"] = reason
+            return None, resolution
+        return {field: selected[field] for field in _SAMPLE_FIELDS} | {
+            key: selected[key] for key in ("derivation", "constituent_evidence_sha256") if key in selected
+        }, resolution
+    if at is None:
+        resolution["reason"] = "event_time_invalid"
+        return None, resolution
+    before = [sample for sample in node_samples if timestamp(sample["valid_until"]) < at]
+    after = [sample for sample in node_samples if timestamp(sample["valid_from"]) > at]
+    if not before or not after:
+        resolution["reason"] = "not_bracketed"
+        return None, resolution
+    nearest_before = max(before, key=lambda sample: timestamp(sample["valid_until"]))
+    nearest_after = min(after, key=lambda sample: timestamp(sample["valid_from"]))
+    bridged, reason = _bridge(nearest_before, nearest_after, at)
+    if bridged is None:
+        resolution["reason"] = reason
+        return None, resolution
+    resolution["derivation"] = "bridged"
+    return bridged, resolution
+
+
+def snapshot_clock_resolver(path, context_supplier, *, cache_s=1.0, monotonic=None):
+    """Return ``resolve(node, at)`` that reads clock samples from the identity snapshot.
+
+    Used at query time for events collected before a later sample could
+    bracket them. The snapshot is the same configured, validated file the
+    collector reads; nothing from the raw event is trusted.
+    """
+    import threading
+    import time
+
+    monotonic = monotonic or time.monotonic
+    lock = threading.Lock()
+    cache = {"read_at": None, "index": None, "context": None}
+
+    def resolve(node, at):
+        context = context_supplier()
+        if not isinstance(context, str) or not context:
+            return None, {"node_samples": 0, "derivation": None, "reason": "identity_context_unavailable", "rejections": {}}
+        with lock:
+            now = monotonic()
+            if cache["read_at"] is None or now - cache["read_at"] > cache_s or cache["context"] != context:
+                cache.update(read_at=now, index=read_identities(path, context=context), context=context)
+            index = cache["index"]
+        if not isinstance(index, dict) or index.get("state") != "ok":
+            return None, {"node_samples": 0, "derivation": None, "reason": "identity_snapshot_unavailable", "rejections": {}}
+        return resolve_clock_sample(index, node=node, at=at)
+
+    return resolve
 
 
 def _identity_clock_sample(index, *, node, at):
     # Only configured identity snapshots contribute clock evidence. The raw
     # Tetragon record may contain arbitrary metadata and is never consulted.
-    samples = index.get("clock_samples")
-    if not isinstance(samples, list) or len(samples) > 256:
-        return None
-    matches = [
-        sample
-        for sample in samples
-        if clock_sample_window(sample, node=node, at=at) is not None and _clock_sample_digest_matches(sample)
-    ]
-    if len(matches) != 1:
-        return None
-    selected = matches[0]
-    return {
-        field: selected[field]
-        for field in (
-            "schema_version",
-            "node",
-            "gateway_observation_session_id",
-            "evidence_sha256",
-            "valid_from",
-            "sampled_at",
-            "valid_until",
-            "offset_lower_ms",
-            "offset_upper_ms",
-        )
-    }
+    sample, _resolution = resolve_clock_sample(index, node=node, at=at)
+    return sample
 
 
 def _clock_sample_digest_matches(sample):
@@ -324,9 +498,10 @@ def bind_event(root: dict, index: dict | None) -> tuple[dict, dict]:
         "exec_id": process.get("exec_id"),
         "sampled_at": index["generated_at"],
     }
-    clock_sample = _identity_clock_sample(index, node=node, at=at)
+    clock_sample, clock_resolution = resolve_clock_sample(index, node=node, at=at)
     if clock_sample is not None:
         result["clock_sample"] = clock_sample
+    result["clock_sample_resolution"] = clock_resolution
     if task:
         result.update(task, ns_pid=row.get("ns_pid"), node_pid=row.get("node_pid"))
     return enriched, result

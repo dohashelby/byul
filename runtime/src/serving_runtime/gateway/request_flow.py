@@ -16,7 +16,13 @@ from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.gateway.engine_client import EngineClient
 from serving_runtime.gateway.engine_client import RequestDeadlineExceeded, TokenizeHTTPError
 from serving_runtime.gateway.pod_dispatch import PodDispatch
-from serving_runtime.gateway.rate_limit import PrincipalRateLimiter
+from serving_runtime.gateway.fair_queue import REFUSED_QUEUE_FULL, REFUSED_QUEUE_TIMEOUT
+from serving_runtime.gateway.rate_limit import (
+    REASON_PRINCIPAL_CONCURRENCY,
+    REASON_PRINCIPAL_RATE,
+    REASON_PRINCIPAL_TOKENS,
+    PrincipalRateLimiter,
+)
 from serving_runtime.policy.policy import PolicyState
 from serving_runtime.policy.policy_state import RevocationState, evaluate_policy
 from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
@@ -203,6 +209,7 @@ class RequestFlow:
         request_kind: str,
         deadline_at: float | None = None,
         pod_dispatch: PodDispatch | None = None,
+        on_input_tokens: Callable[[int], None] | None = None,
     ) -> Decision | None:
         policy = policy_snapshot.policy
         if policy is None or policy.max_context_tokens is None:
@@ -278,6 +285,8 @@ class RequestFlow:
             return engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
         total = input_tokens + (decision.max_tokens or 0)
         exceeded = total > context_limit
+        if on_input_tokens is not None and not exceeded:
+            on_input_tokens(input_tokens)
         self._records.set_context(
             {
                 "limit": context_limit,
@@ -404,9 +413,9 @@ class RequestFlow:
         if prepared is None:
             return
         decision, stream = prepared.decision, prepared.stream
-        admitted, retry_after = self._principal_rates.admit(prepared.principal, self._concurrency.try_acquire)
-        if not admitted:
-            self._reject_limit(response, request_id, decision, stream, retry_after)
+        admission = self._principal_rates.admit_request(prepared.principal, self._slot_acquirer(prepared.principal))
+        if not admission.admitted:
+            self._reject_limit(response, request_id, decision, stream, admission.retry_after, admission.reason)
             return
 
         acquired_at = time.monotonic()
@@ -436,6 +445,7 @@ class RequestFlow:
             self._relay_buffered_and_record(call, prepared, acquired_at)
         finally:
             self._concurrency.release()
+            self._principal_rates.release(prepared.principal)
 
     def _read_content_length(self, response, request_id):
         if response.request_header("Transfer-Encoding") is not None:
@@ -768,15 +778,62 @@ class RequestFlow:
         (cache_salt,) = derived
         return _PreparedRequest(policy_snapshot, decision, document, stream, cache_salt, principal=principal)
 
-    def _reject_limit(self, response, request_id, decision, stream, retry_after):
-        if retry_after is None:
+    def _refund_unused_output(self, prepared, decision, engine_body) -> None:
+        """True up the token charge with the engine's reported completion tokens.
+
+        Only a buffered JSON body with an integer ``usage.completion_tokens``
+        is trusted; streams and unreadable bodies keep the full reservation.
+        """
+        if not decision.max_tokens or not isinstance(engine_body, (bytes, bytearray)):
+            return
+        try:
+            usage = json.loads(engine_body).get("usage")
+        except (ValueError, AttributeError, RecursionError):
+            return
+        completion = usage.get("completion_tokens") if isinstance(usage, dict) else None
+        if type(completion) is not int or completion < 0:
+            return
+        unused = decision.max_tokens - completion
+        if unused <= 0:
+            return
+        self._principal_rates.refund_tokens(prepared.principal, unused)
+        refund_flow = getattr(self._concurrency, "refund", None)
+        if refund_flow is not None:
+            refund_flow(prepared.principal.principal_id if prepared.principal is not None else None, unused)
+
+    def _slot_acquirer(self, principal):
+        """Return the slot request for this call: fair waiting when enabled."""
+        acquire_fair = getattr(self._concurrency, "acquire_fair", None)
+        if acquire_fair is None or not getattr(self._concurrency, "waits", False):
+            return self._concurrency.try_acquire
+        flow_id = principal.principal_id if principal is not None else None
+        return lambda: acquire_fair(flow_id)
+
+    def _reject_limit(self, response, request_id, decision, stream, retry_after, reason=None):
+        if reason in (REFUSED_QUEUE_FULL, REFUSED_QUEUE_TIMEOUT):
+            reason_code = "CONCURRENCY_LIMIT"
+            rule_id = reason
+            message = (
+                "fair queue is full" if reason == REFUSED_QUEUE_FULL else "no inference slot became free in time"
+            )
+            retry_after = 1
+        elif reason == REASON_PRINCIPAL_CONCURRENCY:
+            reason_code = "CONCURRENCY_LIMIT"
+            rule_id = REASON_PRINCIPAL_CONCURRENCY
+            message = "principal concurrent request limit reached"
+            retry_after = retry_after or 1
+        elif reason == REASON_PRINCIPAL_TOKENS:
+            reason_code = "RATE_LIMIT"
+            rule_id = REASON_PRINCIPAL_TOKENS
+            message = "principal token budget exceeded"
+        elif retry_after is None:
             reason_code = "CONCURRENCY_LIMIT"
             rule_id = "max_concurrent_requests"
             message = "maximum concurrent requests reached"
             retry_after = 1
         else:
             reason_code = "RATE_LIMIT"
-            rule_id = "principal_rate_limit"
+            rule_id = REASON_PRINCIPAL_RATE
             message = "principal request rate exceeded"
         limited = Decision(
             result="DENIED",
@@ -804,6 +861,7 @@ class RequestFlow:
             prepared.stream,
             prepared.cache_salt,
         )
+        counted_input: list[int] = []
         context_decision = self._context_decision(
             request_id,
             document,
@@ -812,6 +870,7 @@ class RequestFlow:
             request_kind,
             acquired_at + self._relay.request_deadline_s,
             prepared.pod_dispatch,
+            on_input_tokens=counted_input.append,
         )
         if context_decision is not None:
             self.finish_without_relay(
@@ -822,6 +881,13 @@ class RequestFlow:
                 stream=stream,
             )
             return
+        # Charge the request's token cost to the principal's budget: counted
+        # input tokens (zero when no context check ran) plus requested output.
+        token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
+        self._principal_rates.charge_tokens(prepared.principal, token_cost)
+        charge_flow = getattr(self._concurrency, "charge", None)
+        if charge_flow is not None:
+            charge_flow(prepared.principal.principal_id if prepared.principal is not None else None, token_cost)
         if cache_salt is not None:
             self._records.mark_cache_isolation_applied()
         started = self._records.build(
@@ -1053,6 +1119,7 @@ class RequestFlow:
         backend_receipt, sglang_rid = self._backend_response_evidence(
             request_id, deadline=final_decision.reason_code == "ENGINE_DEADLINE"
         )
+        self._refund_unused_output(prepared, decision, engine_body)
         completed = final_decision.result == "ALLOWED" and engine_body is not None
         final_decision, completed, delivery_attempted = self._deliver_buffered_body(
             response, request_id, decision, engine_body, acquired_at, final_decision, completed

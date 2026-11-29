@@ -1,0 +1,94 @@
+{
+  "schema": "byul-fairness-load/1",
+  "label": "fair-queue",
+  "started_at_epoch": 1795884382.321,
+  "settings": {
+    "duration": 15.0,
+    "heavy_concurrency": 4,
+    "heavy_max_tokens": 256,
+    "heavy_prompt_repeat": 5,
+    "heavy_backoff": 0.1,
+    "light_interval": 1.2,
+    "light_max_tokens": 16,
+    "model": "test-model"
+  },
+  "heavy": {
+    "sent": 24,
+    "succeeded": 24,
+    "refused": {},
+    "transport_errors": 0,
+    "success_rate": 1.0,
+    "ttft_ms": {
+      "p50": 1938.12,
+      "p95": 2950.81,
+      "p99": 2958.06
+    },
+    "e2e_ms": {
+      "p50": 2950.34,
+      "p95": 3960.6,
+      "p99": 3967.94
+    },
+    "mean_e2e_ms": 2964.48
+  },
+  "light": {
+    "sent": 13,
+    "succeeded": 13,
+    "refused": {},
+    "transport_errors": 0,
+    "success_rate": 1.0,
+    "ttft_ms": {
+      "p50": 537.42,
+      "p95": 906.88,
+      "p99": 1012.42
+    },
+    "e2e_ms": {
+      "p50": 1547.51,
+      "p95": 1917.13,
+      "p99": 2022.21
+    },
+    "mean_e2e_ms": 1538.7
+  },
+  "request_ids": {
+    "heavy": [
+      "5a87d3dc904549d9b10d73fc1d5d6fd1",
+      "8d361811d590413db53beaf563c66401",
+      "ef16045b97b04ba9a911c5c08aabed21",
+      "0542e5652fe44b5ebbf6eb52a235be46",
+      "34de63b0fdfe4f349834a1e94b19f6d1",
+      "c1029c26c3e44d7b8f7621cfa3bb04ba",
+      "95104615ba2e4d71a9f967bdd850e2f7",
+      "dce73ef368204a4ebde845c931d109ed",
+      "1700de03838145a0ade037006c494b57",
+      "300870ce3ff14088b67a4dd2c3d220ad",
+      "e70e2f6357194ad7b05bda801fcb208f",
+      "1049b360d29a449ea627ef83f02c7265",
+      "a428495c11ef4f4fb3e4d1131d881520",
+      "c1c22884069e4ab0b82f5a364c634a93",
+      "dbf3a5316b2a4a09afae421cc0443536",
+      "7681546867544c7e9dac0e3230ea9b6f",
+      "819ea787c81a474dba7c727b8bf27647",
+      "fbbdb2c554224f60838553dee3b86a45",
+      "70bc73de0ade46cf82324a2c6fd58fed",
+      "121242db8fb2417cbaddac602e08b8a7",
+      "53844fbece3545a38380bdf25ca476a5",
+      "25ef4e8691c14a9fb33f37af9a254354",
+      "9276aee31a1f406aa07b304b11f1d0e2",
+      "fd770d2984f54ab693bd12c6458682c2"
+    ],
+    "light": [
+      "fe01ecf8770749dc8152d25823a73008",
+      "722ab37554384d59b079b298b290924a",
+      "b5306dad4bb8427fae4d4201c456eca4",
+      "743de26791734aaf81754aeadffa77a4",
+      "6f69f34f4c22457087fe9ec31ac460ee",
+      "c7cd1e3937784993b03b6f0a36b6f17e",
+      "9dbe1a2b3cdd48d7a748a2987f5c756f",
+      "abb9df96f2ba4a0fbd8a5194d3141cfe",
+      "c2586894b578441c85dd3f33b14cac5a",
+      "fe84d24ab5644afb914c9831028fe633",
+      "6723777e910c48b09063463f2dc69fd2",
+      "34d27ca9563c41cc9ee9db03e3fa2fa9",
+      "5e234ae410d9483f8244a8b613dfa51c"
+    ]
+  }
+}

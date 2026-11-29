@@ -23,6 +23,7 @@ OPTIONS = {
     "retention_max_age_days": "--retention-max-age-days",
     "retention_interval_s": "--retention-interval",
     "cilium_timeout_s": None,
+    "fair_queue_wait_s": "--fair-queue-wait",
 }
 BAD = ["nan", "inf", "-inf"]
 

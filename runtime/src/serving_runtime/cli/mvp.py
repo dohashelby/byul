@@ -51,6 +51,8 @@ def _add_arguments_1(mvp_parser, *, production):
         help="chat 스트림 응답 헤더 뒤 유휴 시 연결 확인 SSE 주석 간격(기본 꺼짐)",
     )
     mvp_parser.add_argument("--max-concurrency", type=int, default=2, metavar="N")
+    mvp_parser.add_argument("--fair-queue-wait", type=float, default=0.0, metavar="SECONDS")
+    mvp_parser.add_argument("--fair-queue-max-waiting", type=int, default=16, metavar="N")
     mvp_parser.add_argument("--max-connections", type=int, default=64, metavar="N")
     mvp_parser.add_argument("--request-header-timeout", type=float, default=5.0, metavar="SECONDS")
     mvp_parser.add_argument("--request-body-timeout", type=float, default=10.0, metavar="SECONDS")
@@ -205,6 +207,8 @@ def _options_from_args(args):
         "stream_liveness_interval_s": args.stream_liveness_interval_s,
         "request_deadline_s": args.request_deadline,
         "max_concurrent_requests": args.max_concurrency,
+        "fair_queue_wait_s": args.fair_queue_wait,
+        "fair_queue_max_waiting": args.fair_queue_max_waiting,
         "max_connections": args.max_connections,
         "request_header_timeout_s": args.request_header_timeout,
         "request_body_timeout_s": args.request_body_timeout,

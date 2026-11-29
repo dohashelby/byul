@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -20,6 +20,10 @@ from tools.tetragon_clock_sample import NODE_CLOCK_COMMAND, make_clock_sample, r
 # metadata is read. Only argv0 and PATH are used locally to verify an alias;
 # neither arguments nor environment values are returned in the snapshot.
 # Re-read start time, cgroup, exe and file identity to fence exit/exec races.
+# Clock samples kept across snapshots (seconds) and per node.
+CLOCK_HISTORY_S = 300
+CLOCK_HISTORY_PER_NODE = 64
+
 PROC_SCAN = r"""
 root=/procRoot
 allowed="$*"
@@ -117,7 +121,14 @@ class IdentityCollector:
         reader_gid=None,
         gateway_pod=None,
         gateway_session=None,
+        clock_history_s=CLOCK_HISTORY_S,
     ):
+        if not 0 <= clock_history_s <= 3600:
+            raise ValueError("clock history must be between 0 and 3600 seconds")
+        self.clock_history_s = clock_history_s
+        # Recent clock samples kept across snapshots so an event that falls
+        # between two short measurement brackets can still be bounded.
+        self._clock_history = []
         if (gateway_pod is None) != (gateway_session is None) or (
             gateway_session is not None and not re.fullmatch(r"[0-9a-f]{32}", gateway_session)
         ):
@@ -129,6 +140,46 @@ class IdentityCollector:
         self.output, self.run = Path(output), runner
         check_reader_group(reader_gid)
         self.reader_gid = reader_gid
+
+    def _retain_clock_samples(self, new_samples, gateway, agent_uids):
+        """Merge this cycle's samples with recent ones from the same session.
+
+        A kept sample must come from the same Gateway binding, the same
+        Tetragon agent on its node, and this observation session. Older than
+        ``clock_history_s`` is dropped; at most CLOCK_HISTORY_PER_NODE per node
+        and 256 in total (the reader's limit) are kept, newest first.
+        """
+        if gateway is None:
+            self._clock_history = []
+            return []
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=self.clock_history_s)
+        seen, kept = set(), []
+        fresh = {id(sample) for sample in new_samples}
+        for sample in [*new_samples, *self._clock_history]:
+            measurement = sample.get("measurement") or {}
+            ref = sample.get("evidence_sha256")
+            until = datetime.fromisoformat(sample["valid_until"])
+            if (
+                ref in seen
+                or (id(sample) not in fresh and until < cutoff)
+                or measurement.get("gateway") != gateway
+                or measurement.get("tetragon_pod_uid") != agent_uids.get(sample.get("node"))
+                or sample.get("gateway_observation_session_id") != self.gateway_session
+            ):
+                continue
+            seen.add(ref)
+            kept.append(sample)
+        kept.sort(key=lambda sample: sample["valid_until"], reverse=True)
+        per_node, limited = {}, []
+        for sample in kept:
+            count = per_node.get(sample["node"], 0)
+            if count >= CLOCK_HISTORY_PER_NODE or len(limited) >= 256:
+                continue
+            per_node[sample["node"]] = count + 1
+            limited.append(sample)
+        limited.sort(key=lambda sample: (sample["node"], sample["valid_from"]))
+        self._clock_history = limited
+        return list(limited)
 
     def kube(self, *args, namespace=None, timeout=None):
         command = ["kubectl", "--context", self.context, "-n", namespace or self.namespace, *args]
@@ -320,10 +371,15 @@ class IdentityCollector:
                 result["records"].extend(node_records)
                 coverage["sampled_container_count"] = len(sampled_containers)
                 coverage["process_count"] = len(node_records)
-            if clock_samples and self._gateway_binding(by_node) == gateway:
+            if self._gateway_binding(by_node) == gateway:
+                clock_samples = self._retain_clock_samples(clock_samples, gateway, agent_uids)
+            else:
+                clock_samples = []
+            if clock_samples:
                 result["clock_samples"] = clock_samples
                 for sample in clock_samples:
-                    coverage_by_node[sample["node"]]["clock_sample"] = True
+                    if sample["node"] in coverage_by_node:
+                        coverage_by_node[sample["node"]]["clock_sample"] = True
             for policy in policies:
                 probes = comparable_spec(policy["spec"]).get("kprobes", [])
                 result["policies"].append(
@@ -357,6 +413,12 @@ def main():
     parser.add_argument("--interval", type=float, default=5)
     parser.add_argument("--clock-gateway-pod", help="Gateway Pod on this Linux host, in --namespace")
     parser.add_argument("--clock-gateway-session-id", help="current Gateway observation_session_id")
+    parser.add_argument(
+        "--clock-history",
+        type=float,
+        default=CLOCK_HISTORY_S,
+        help="seconds of recent clock samples kept in each snapshot (0 keeps only the current cycle)",
+    )
     args = parser.parse_args()
     if args.interval < 1:
         parser.error("interval must be at least one second")
@@ -369,6 +431,7 @@ def main():
             reader_gid=args.reader_group,
             gateway_pod=args.clock_gateway_pod,
             gateway_session=args.clock_gateway_session_id,
+            clock_history_s=args.clock_history,
         )
     except ValueError as error:
         parser.error(str(error))

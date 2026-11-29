@@ -16,6 +16,10 @@ LEGACY_KEYS = (
     "enable_multimodal",
 )
 # Defaults for vLLM 0.31.0 and SGLang 0.5.22, only for applicable flags.
+# Rechecked against the vLLM v0.34.0 source (62d4bc3c): trust_remote_code,
+# revision, code_revision and tokenizer_revision keep these defaults in
+# vllm/config/model.py and vllm/engine/arg_utils.py. trust_request_mm_kwargs
+# was not found in those two files at v0.34.0 and needs a separate check.
 DEFAULTS = {
     "vllm": {
         "trust_remote_code": False,

@@ -334,7 +334,8 @@ class RequestAttributionTests(TestCase):
             ({**_MEASUREMENT, "offset_upper_ms": 5001},),
             ({**_MEASUREMENT, "node": "different-node"},),
             ({**_MEASUREMENT, "evidence_sha256": "claimed"},),
-            (_MEASUREMENT, {**_MEASUREMENT, "evidence_sha256": "6" * 64}),
+            # Two samples that both cover the event but disagree on the offset.
+            (_MEASUREMENT, {**_MEASUREMENT, "evidence_sha256": "6" * 64, "offset_lower_ms": 100, "offset_upper_ms": 200}),
         ):
             with self.subTest(samples=samples):
                 observation = self.observe(clock_samples=samples)

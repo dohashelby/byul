@@ -64,6 +64,10 @@ def token_digest(token: str) -> str:
 class PrincipalRateLimit:
     requests_per_minute: int
     burst: int
+    # Optional fairness controls. Unset means the original behavior.
+    max_concurrent: int | None = None
+    tokens_per_minute: int | None = None
+    token_burst: int | None = None
 
 
 @dataclass(frozen=True)
@@ -204,14 +208,30 @@ def _string_list(value: object, pattern: re.Pattern[str], where: str) -> tuple[s
     return tuple(value)
 
 
+_RATE_LIMIT_REQUIRED = frozenset({"requests_per_minute", "burst"})
+_RATE_LIMIT_OPTIONAL = frozenset({"max_concurrent", "tokens_per_minute", "token_burst"})
+
+
 def _parse_rate_limit(value: object, where: str) -> PrincipalRateLimit:
     if (
         not isinstance(value, dict)
-        or set(value) != {"requests_per_minute", "burst"}
+        or not _RATE_LIMIT_REQUIRED <= set(value)
+        or not set(value) <= _RATE_LIMIT_REQUIRED | _RATE_LIMIT_OPTIONAL
         or any(type(number) is not int or number <= 0 for number in value.values())
     ):
-        raise ValueError(f"{where}.rate_limit must contain positive integers requests_per_minute and burst")
-    return PrincipalRateLimit(value["requests_per_minute"], value["burst"])
+        raise ValueError(
+            f"{where}.rate_limit must contain positive integers requests_per_minute and burst, "
+            "and may add positive integers max_concurrent, tokens_per_minute and token_burst"
+        )
+    if "token_burst" in value and "tokens_per_minute" not in value:
+        raise ValueError(f"{where}.rate_limit.token_burst requires tokens_per_minute")
+    return PrincipalRateLimit(
+        value["requests_per_minute"],
+        value["burst"],
+        max_concurrent=value.get("max_concurrent"),
+        tokens_per_minute=value.get("tokens_per_minute"),
+        token_burst=value.get("token_burst", value.get("tokens_per_minute")),
+    )
 
 
 def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[tuple[str, tuple[str, ...]], ...]]:

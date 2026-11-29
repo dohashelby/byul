@@ -1,6 +1,7 @@
 """Project request candidates from a bounded Gateway journal and Tetragon identity."""
 
 from collections import defaultdict
+from datetime import timedelta
 import re
 
 from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
@@ -8,6 +9,10 @@ from serving_runtime.observation.engine_receipts import REQUEST_ID
 
 
 _MAX_CANDIDATES = 20
+# A request cannot live longer than the Gateway request deadline (300 s by
+# default). Exclusivity needs the retained journal to start at least this long
+# before the event, so no overlapping request can have started outside it.
+MAX_REQUEST_LIFETIME = timedelta(seconds=330)
 _MAX_REQUEST_OBSERVATIONS = 20
 _EVENT_KEY = re.compile(r"[0-9a-f]{64}")
 _POD_KEYS = ("namespace", "pod_name", "pod_uid", "node")
@@ -134,7 +139,98 @@ def _request_intervals(gateway_store):
         ):
             if "unpaired_gateway_records" not in coverage["reasons"]:
                 coverage["reasons"].append("unpaired_gateway_records")
+            if partial := _partial_interval(phases, request_id, session):
+                by_scope[_PARTIAL].append(partial)
     return by_scope, counts, window, coverage
+
+
+# Key in the interval map for requests whose journal records are incomplete.
+_PARTIAL = ("__partial__",)
+
+
+def _partial_interval(phases, request_id, session):
+    """Describe a request seen only partly in the read window.
+
+    A ``started`` record without a ``final`` is a request that may still be in
+    flight (or whose final record is outside the window); its Pod is not known
+    yet. A ``final`` without ``started`` has a known Pod but an unknown start.
+    Neither becomes a candidate, but both can overlap an event, so they block
+    any exclusivity claim and are reported as possible requests.
+    """
+    started = [item for item in phases if item.get("phase") == "started"]
+    finals = [item for item in phases if item.get("phase") == "final"]
+    scope = _key((started or finals)[0].get("environment"), (started or finals)[0].get("run_id"))
+    if scope is None:
+        return None
+    lower = min((at for item in started if (at := timestamp(item.get("recorded_at"))) is not None), default=None)
+    upper = max((at for item in finals if (at := timestamp(item.get("recorded_at"))) is not None), default=None)
+    if started and lower is None:
+        return None
+    pod = None
+    for item in finals:
+        pod = direct_backend_pod(item.get("delivery")) or pod
+    pod_scope = (*scope, *(pod[name] for name in _POD_KEYS)) if pod else None
+    kind = "open" if started and not finals else ("start_unknown" if finals and not started else "ambiguous")
+    return {
+        "scope": scope,
+        "pod_scope": pod_scope,
+        "lower": lower,
+        "upper": upper if not started or finals else None,
+        "request_id": request_id,
+        "session": session,
+        "kind": kind,
+    }
+
+
+def _partial_overlaps(partials, scope, session, earliest, latest):
+    """Partial requests in this event's Pod (or unknown Pod) and session that may overlap it."""
+    matches = []
+    for partial in partials:
+        if partial["session"] != session or partial["scope"] != scope[:2]:
+            continue
+        if partial["pod_scope"] is not None and partial["pod_scope"] != scope:
+            continue
+        if partial["lower"] is not None and partial["lower"] > latest:
+            continue
+        if partial["upper"] is not None and partial["upper"] < earliest:
+            continue
+        matches.append(partial)
+    return matches
+
+
+def _exclusivity(request, coverage, partial_matches, earliest, latest, window, max_lifetime):
+    """Decide whether the single candidate was the only request in flight.
+
+    ``sole_in_flight`` is an exclusion statement: no other qualified request in
+    the read journal could have been in flight in this Pod at the event's
+    Gateway time. It is not a causal proof; journal continuity stays a caveat.
+    """
+    reasons = []
+    if request["state"] != "candidate":
+        return {"state": "unknown", "reasons": ["no_candidate"]}
+    if request["candidate_count"] != 1:
+        return {"state": "not_sole", "reasons": ["multiple_candidates"]}
+    if partial_matches:
+        reasons.append("partial_requests_overlap")
+    if window != "read":
+        reasons.append("gateway_window_" + window)
+    if coverage is None:
+        reasons.append("gateway_coverage_unavailable")
+    else:
+        if coverage.get("journal_order") == "nonmonotonic":
+            reasons.append("gateway_journal_nonmonotonic")
+        retained = coverage.get("retained_time_range") or {}
+        first, last = timestamp(retained.get("earliest_at")), timestamp(retained.get("latest_at"))
+        if first is None or last is None:
+            reasons.append("gateway_time_range_unknown")
+        else:
+            if earliest - first < max_lifetime:
+                reasons.append("journal_starts_too_close_to_event")
+            if latest > last:
+                reasons.append("journal_ends_before_event")
+    if reasons:
+        return {"state": "unknown", "reasons": reasons}
+    return {"state": "sole_in_flight", "reasons": [], "caveats": ["gateway_journal_continuity_unverified"]}
 
 
 def _event_scope(event):
@@ -151,7 +247,8 @@ def _event_scope(event):
     )
 
 
-def _attribution(event, intervals, interval_counts, window):
+def _attribution(event, intervals, interval_counts, window, coverage=None, *, late_clock=None,
+                 max_lifetime=MAX_REQUEST_LIFETIME):
     identity = event.get("identity")
     actor = "confirmed" if isinstance(identity, dict) and identity.get("state") == "confirmed" else "unknown"
     request = {
@@ -189,6 +286,19 @@ def _attribution(event, intervals, interval_counts, window):
         request["reason"] = "event_time_invalid"
         return result
     sample = identity.get("clock_sample")
+    resolution = identity.get("clock_sample_resolution")
+    if sample is None and late_clock is not None:
+        # The identity snapshot at query time may hold samples recorded after
+        # this event was collected; they can bracket it now.
+        late_sample, late_resolution = late_clock(scope[-1], observed)
+        if late_sample is not None:
+            sample = late_sample
+            request["clock_late_bound"] = True
+        resolution = late_resolution or resolution
+    if isinstance(resolution, dict):
+        request["clock_resolution"] = {
+            key: resolution.get(key) for key in ("node_samples", "derivation", "reason", "rejections")
+        }
     clock_window = clock_sample_window(sample, node=scope[-1], at=observed)
     if clock_window is None:
         request["reason"] = "clock_sample_missing" if sample is None else "clock_sample_unusable"
@@ -203,12 +313,25 @@ def _attribution(event, intervals, interval_counts, window):
         "gateway_latest_at": latest.isoformat(),
         "gateway_observation_session_id": measured_session,
     }
+    if sample.get("derivation") in ("intersection", "bridged"):
+        request["clock_derivation"] = sample["derivation"]
     same_session = [interval for interval in same_pod if interval[-1] == measured_session]
     counts["same_session_count"] = len(same_session)
     matches = [interval for interval in same_session if interval[0] <= latest and earliest <= interval[1]]
     counts["time_overlap_count"] = len(matches)
+    partial_matches = _partial_overlaps(intervals.get(_PARTIAL, ()), scope, measured_session, earliest, latest)
+    request["partial_overlap_count"] = len(partial_matches)
+    if partial_matches:
+        # Possible requests whose journal records are incomplete. They are
+        # listed so an investigator does not miss them, never as candidates.
+        request["possible_partial_requests"] = [
+            {"request_id": item["request_id"], "kind": item["kind"], "pod_known": item["pod_scope"] is not None}
+            for item in partial_matches[:_MAX_CANDIDATES]
+        ]
     if not matches:
-        if window == "unavailable":
+        if partial_matches:
+            request["reason"] = "only_partial_requests_overlap"
+        elif window == "unavailable":
             request["reason"] = "gateway_journal_unavailable"
         elif not counts["gateway_interval_count"]:
             request["reason"] = "no_qualified_gateway_intervals"
@@ -229,23 +352,38 @@ def _attribution(event, intervals, interval_counts, window):
             for _, _, request_id, upstream_id, session in matches[:_MAX_CANDIDATES]
         ],
     )
+    request["exclusivity"] = _exclusivity(request, coverage, partial_matches, earliest, latest, window, max_lifetime)
     return result
 
 
-def project_request_attribution(events, gateway_store):
+def _coverage_summary(coverage):
+    return {
+        "state": coverage.get("state"),
+        "journal_order": coverage.get("journal_order"),
+        "retained_time_range": coverage.get("retained_time_range"),
+        "continuity": coverage.get("continuity"),
+        "reasons": list(coverage.get("reasons", [])),
+    }
+
+
+def project_request_attribution(events, gateway_store, *, late_clock=None):
     """Expose concurrent candidates without asserting a causal request link."""
     if not any(item.get("source") == "tetragon" for item in events):
         return events
-    intervals, counts, window, _ = _request_intervals(gateway_store)
-    return [
-        {**item, "request_attribution": _attribution(item, intervals, counts, window)}
-        if item.get("source") == "tetragon"
-        else item
-        for item in events
-    ]
+    intervals, counts, window, coverage = _request_intervals(gateway_store)
+    summary = _coverage_summary(coverage)
+    projected = []
+    for item in events:
+        if item.get("source") != "tetragon":
+            projected.append(item)
+            continue
+        attribution = _attribution(item, intervals, counts, window, coverage, late_clock=late_clock)
+        attribution["request"]["gateway_coverage"] = summary
+        projected.append({**item, "request_attribution": attribution})
+    return projected
 
 
-def project_request_observations(request_id, gateway_records, observation_store, gateway_store):
+def project_request_observations(request_id, gateway_records, observation_store, gateway_store, *, late_clock=None):
     """Return bounded references to Tetragon events that match this request's interval."""
     projection = {
         "state": "unknown",
@@ -293,7 +431,9 @@ def project_request_observations(request_id, gateway_records, observation_store,
             or _event_scope(event) != scope
         ):
             continue
-        attribution = _attribution(event, intervals, counts, projection["gateway_window"])
+        attribution = _attribution(
+            event, intervals, counts, projection["gateway_window"], gateway_coverage, late_clock=late_clock
+        )
         request = attribution["request"]
         clock = request["clock"]
         if clock["state"] != "bounded":
@@ -320,6 +460,10 @@ def project_request_observations(request_id, gateway_records, observation_store,
                 "reason": request["reason"],
                 "counts": request["counts"],
                 "clock": clock,
+                "exclusivity": request.get("exclusivity", {"state": "unknown", "reasons": ["no_candidate"]}),
+                "partial_overlap_count": request.get("partial_overlap_count", 0),
+                **({"clock_derivation": request["clock_derivation"]} if "clock_derivation" in request else {}),
+                **({"clock_late_bound": True} if request.get("clock_late_bound") else {}),
             }
         )
         seen.add(event_key)

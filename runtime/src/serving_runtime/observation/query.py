@@ -43,7 +43,9 @@ class QueryService:
         native_receipt_lookup: Callable | None = None,
         native_receipt_restore: Callable | None = None,
         observation_store: JsonlStore | None = None,
+        late_clock: Callable | None = None,
     ) -> None:
+        self._late_clock = late_clock
         self._engine_log_lookup = engine_log_lookup
         self._gateway_store = gateway_store
         self._engine_store = engine_store
@@ -260,7 +262,7 @@ class QueryService:
         return payload
 
     def attribute_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return project_request_attribution(observations, self._gateway_store)
+        return project_request_attribution(observations, self._gateway_store, late_clock=self._late_clock)
 
     def _external_request_evidence(
         self,
@@ -448,7 +450,11 @@ class QueryService:
                     **(
                         {
                             "tetragon_attribution": project_request_observations(
-                                request_id, gateway_records, self._observation_store, self._gateway_store
+                                request_id,
+                                gateway_records,
+                                self._observation_store,
+                                self._gateway_store,
+                                late_clock=self._late_clock,
                             ),
                         }
                         if self._observation_store is not None

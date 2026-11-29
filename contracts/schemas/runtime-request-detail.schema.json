@@ -118,6 +118,45 @@
               }
             }
           ]
+        },
+        "tools": {
+          "description": "agent 프로필에서 허용된 도구 정의 요약(이름·개수·크기·tool_choice 모드만, 설명·파라미터 본문 제외).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["names", "count", "definition_bytes", "tool_choice"],
+          "properties": {
+            "names": { "type": "array", "items": { "type": "string" } },
+            "count": { "type": "integer", "minimum": 0 },
+            "definition_bytes": { "type": "integer", "minimum": 0 },
+            "tool_choice": { "enum": ["none", "named", "required", "auto", null] }
+          }
+        },
+        "structured_output": {
+          "description": "agent 프로필에서 허용된 json_schema 요약(정규화 SHA-256·크기·깊이·속성 수·모드만, 스키마 본문 제외).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["sha256", "bytes", "depth", "properties", "mode"],
+          "properties": {
+            "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+            "bytes": { "type": "integer", "minimum": 0 },
+            "depth": { "type": "integer", "minimum": 0 },
+            "properties": { "type": "integer", "minimum": 0 },
+            "mode": { "enum": ["limits", "registered"] }
+          }
+        },
+        "priority": {
+          "description": "엔진 scheduling_policy=priority 기준선에서 Gateway가 계산해 주입한 요청 우선순위 요약.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["value", "service_class", "class_base", "usage_penalty", "aging_bonus", "waited_ms"],
+          "properties": {
+            "value": { "type": "integer", "minimum": 0 },
+            "service_class": { "enum": ["interactive", "standard", "batch"] },
+            "class_base": { "type": "integer", "minimum": 0 },
+            "usage_penalty": { "type": "integer", "minimum": 0 },
+            "aging_bonus": { "type": "integer", "minimum": 0 },
+            "waited_ms": { "type": "number", "minimum": 0 }
+          }
         }
       }
     },
@@ -162,6 +201,17 @@
             "pod_name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
             "pod_uid": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
             "node": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" }
+          }
+        },
+        "response_tool_calls": {
+          "description": "엔진 응답에서 관측된 tool_calls 함수 이름과 허용 목록 외 호출 표시(인자 본문 제외).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["names", "unallowed_names", "unallowed_detected"],
+          "properties": {
+            "names": { "type": "array", "items": { "type": "string" } },
+            "unallowed_names": { "type": "array", "items": { "type": "string" } },
+            "unallowed_detected": { "type": "boolean" }
           }
         }
       }

@@ -119,7 +119,7 @@ def test_reviewed_termination_requires_the_pinned_target_and_native_recording(
     env = environment(engine={"name": "vllm", "version": version, "image_digest": release_profile(version)["images"][0]},
                       model={"id": "EXAMPLE-model", "revision": "EXAMPLE-revision"})
     peer = environment(id="ENV-PEER")
-    policy_values = {"termination_max_delay_ms": 1, "termination_required_scopes": ["request"]}
+    policy_values = {"termination_max_delay_ms": 1, "termination_required_scopes": ["frontend_request"]}
     approved = policy(pack.ref(), values={"LIF-10": policy_values})
     envs = [env, peer] if side is Side.baseline else [peer, env]
     plan = select(pack, envs, approved, mode=Mode.update)

@@ -223,7 +223,7 @@ issued_at: RFC3339
 - **새 팩 @36**: `tools/overrides`에서 승인된 B2 키만 빼고 해당 점검 revision을 올린다. 판정 규칙·필수 관측은 그대로다. @35는 보존한다(append-only). 1단계와 같이 수집 프로필 문자열은 바꾸지 않고 정의의 키 선언으로 판별한다(7.4-1).
 - **정책 이전**: `tools/migrate_policy_run_binding.py`를 단계 인자(`--stage 2`)로 넓힌다. 키를 빼면서 **빠진 값을 실행기 설정 후보로 출력**한다(세션·세대·시각 offset·PLT-07·08 결합 파일). 이 출력은 운영자가 확인할 DRAFT다. 원 POL은 남는다.
 - **과거 결과**: @34·@35 PLAN·EVD·RES는 보존본으로 그대로 재판정된다. @35 결과를 @36으로 옮기지 않는다.
-- **개발 도구**: `tools/dev1_k3d_cpu_lab.py`, `tools/b12_tp2_inputs.py`·`b12_tp2_verify.py`(`runtime_refs.scenario`·`selection`), `gpu18_prototype/` 사례가 B2 값을 정책에 쓴다. @36 경로에서는 같은 값을 실행기 설정으로 쓴다. @35용 출력은 유지한다.
+- **개발 도구**: `tools/dev1_k3d_cpu_lab.py`, `tools/b12_tp2_inputs.py`·`b12_tp2_verify.py`(`runtime_refs.scenario`·`selection`)가 B2 값을 정책에 쓴다. @36 경로에서는 같은 값을 실행기 설정으로 쓴다. @35용 출력은 유지한다.
 - **웹 입력**: `import_byul_inputs.py`와 platform 정책 양식에는 B2 키가 없다(`platform/`·`contracts/` grep에서 B2 키 이름은 나오지 않음. `observation_session`은 runtime 계약의 `observation_session_id` 일부다). 바꿀 것이 없다.
 
 ### 7.8 구현 범위 (승인 시)

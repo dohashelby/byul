@@ -1,6 +1,7 @@
 """Exact candidate identity arrives after baseline stops; no future IDs or mutation."""
 from copy import deepcopy
 import json
+from pathlib import Path
 import socket
 import subprocess
 from types import SimpleNamespace
@@ -11,10 +12,11 @@ from typer.testing import CliRunner
 from guard import application
 from guard.adapters.vllm import VllmAdapter
 from guard.cli import app
+from guard.configuration import REVIEW_ALL_SELECTED, REVIEWED_NORMAL_OPTION, for_side, reviewed_check_settings
+from guard.core.select import select
 from guard.executors import registry
 from guard.executors.kubernetes_request_binding import KubernetesRequestBindingExecutor
-from guard.models import canonical_json, sha256_hex
-from guard.models import ExecStatus
+from guard.models import DataOrigin, ExecStatus, Mode, Side, canonical_json, load_pack, sha256_hex
 from guard.runtime.kubernetes_transition import KubernetesTransition
 from guard.store import Store
 from tests.builders import baseline_pack, policy, T0
@@ -110,6 +112,90 @@ def test_baseline_transition_allows_unimplemented_checks_but_requires_completed_
     assert application._baseline_ran_without_abort(rows(ExecStatus.COMPLETED,ExecStatus.NOT_RUN))
     assert not application._baseline_ran_without_abort(rows(ExecStatus.NOT_RUN))
     assert not application._baseline_ran_without_abort(rows(ExecStatus.COMPLETED,ExecStatus.ABORTED))
+
+
+@pytest.mark.parametrize("case", ["collection-gap", "unexpected-abort", "cleanup-error", "no-measurement", "still-running"])
+def test_reviewed_collection_failures_do_not_skip_an_independently_bound_candidate(tmp_path, monkeypatch, case):
+    pair = Pair(stop=case != "still-running")
+    clock = Clock()
+    pack = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
+    failures = {
+        "LIF-10": "TERMINATION_OBSERVATION_INCOMPLETE",
+        "OBS-11": "COLLECTION_STATUS_UNAVAILABLE",
+        "OBS-03": "EXECUTOR_FAILURE",
+    }
+    if case == "unexpected-abort":
+        failures["LIF-10"] = failures["OBS-11"] = "EXECUTOR_FAILURE"
+    checks = [*failures, "PLT-01"]
+    implementations = {pack.checks[check].executor: "kubernetes" for check in checks}
+    pol = policy(pack.ref(), scope={"include": checks})
+    plan = select(pack, pair.envs, pol, mode=Mode.update)
+    targets = {side: tmp_path / f"{side}.json" for side in ("baseline", "candidate")}
+    targets["baseline"].write_bytes(canonical_json(pair.worlds[0].target))
+    config = {
+        "update": {"mode": "external", "kubernetes_candidate_binding": "after_baseline", "allowed_checks": checks,
+                   REVIEWED_NORMAL_OPTION: True, REVIEW_ALL_SELECTED: True},
+        "executors": implementations,
+        "check_config": {check: selectors for check in checks if (selectors := reviewed_check_settings(check))},
+        "sides": {},
+    }
+    for i, (side, path) in enumerate(targets.items(), 1):
+        sections = {name: {"target": str(path)} for name in implementations}
+        sections["request_termination"]["prepared"] = str(tmp_path / f"{side}-recording.json")
+        sections["run_binding"] = {"OBS-11": {"record_session": f"{i:032x}"}}
+        config["sides"][side] = sections
+
+    def publish_candidate(delay):
+        clock.sleep(delay)
+        if not targets["candidate"].exists():
+            targets["candidate"].write_bytes(canonical_json(pair.worlds[1].target))
+
+    def transition(environments, side_configs, options):
+        return KubernetesTransition(environments, side_configs, runner=pair.runner, clock=clock,
+                                    sleep=publish_candidate, timeout=.04, poll_interval=.01,
+                                    candidate_binding=options["kubernetes_candidate_binding"])
+
+    monkeypatch.setattr(application, "_kubernetes_transition", transition)
+
+    def row(cfg, side, check, reason, origin=DataOrigin.EXAMPLE, *, cleanup_errors=()):
+        status = ExecStatus.ABORTED if reason is not None else ExecStatus.COMPLETED
+        return SimpleNamespace(check_id=check, side=side, data_origin=origin, execution=SimpleNamespace(
+            status=status, abort_reason=reason, attempt_id=cfg.attempt_id, cleanup_errors=cleanup_errors))
+
+    def fake_dispatch(store, pack, plan, cfg, *, only_side):
+        current = cfg.side_configs[only_side.value]
+        if only_side == Side.baseline:
+            # Stand-ins used solely for the gate. No measured fixture is persisted as EVD.
+            origin = DataOrigin.EXAMPLE if case == "no-measurement" else DataOrigin.MEASURED
+            cleanup = ("FIXTURE_CLEANUP_UNVERIFIED",) if case == "cleanup-error" else ()
+            return [row(cfg, only_side, check, reason, cleanup_errors=cleanup if check == "OBS-11" else ())
+                    for check, reason in failures.items()] + [row(cfg, only_side, "PLT-01", None, origin)]
+        if current.abort_reason is None:
+            assert pair.candidate_polls > 0
+            assert current.kubernetes_target_pins == dict.fromkeys(
+                implementations, sha256_hex(canonical_json(pair.worlds[1].target)))
+        return [row(cfg, only_side, check, current.abort_reason or current.check_abort_reasons.get(check))
+                for check in checks]
+
+    monkeypatch.setattr(application, "run_plan_locked", fake_dispatch)
+    side_inputs = {side: for_side(config, side) for side in targets}
+    store = Store(tmp_path / "store")
+    rows, _, errors, _, _ = application._run_update_sides(
+        store, pack, plan, pair.envs, config, tmp_path, ("external", side_inputs, {}), [],
+        False, {}, {}, None)
+    original = {entry.check_id: entry.execution.abort_reason for entry in rows if entry.side == Side.baseline}
+    candidate = {entry.check_id: entry.execution.abort_reason for entry in rows if entry.side == Side.candidate}
+    assert original == {**failures, "PLT-01": None}
+    if case in {"collection-gap", "unexpected-abort"}:
+        blocked = "REVIEWED_NORMAL_BASELINE_CHECK_ABORTED"
+        independent = None if case == "collection-gap" else blocked
+        assert candidate == {"LIF-10": independent, "OBS-11": independent, "OBS-03": blocked, "PLT-01": None}
+        assert not errors
+    else:
+        reason = "BASELINE_EXECUTION_FAILED" if case == "cleanup-error" else "KUBERNETES_TRANSITION_UNVERIFIED"
+        assert candidate == dict.fromkeys(checks, reason)
+        assert pair.candidate_polls == 0
+    assert pair.calls and all("get" in call for call in pair.calls)
 
 
 def test_selected_target_hash_is_consumed_by_real_registry_before_any_io(tmp_path,monkeypatch):

@@ -18,7 +18,7 @@ from guard.core.run import RunConfig, run_plan
 from guard.core.select import select
 from guard.executors import registry
 from guard.executors.base import DraftArtifact, EvidenceDraft
-from guard.models import DataOrigin, ExecStatus, Side, canonical_json, sha256_hex
+from guard.models import DataOrigin, ExecStatus, Side, canonical_json, load_pack, sha256_hex
 from guard.store import Store
 from tests.builders import T0, baseline_pack, environment, policy, req01_obs
 from tests.run_binding_support import run_locked_update_trial
@@ -105,10 +105,18 @@ def test_audit_scope_rejects_a_side_setting_before_dispatch(case):
         run_plan(case.store, case.pack, case.plan, cfg)
 
 
-@pytest.mark.parametrize("checks", ["REQ-01", [None], ["missing"], ["SUP-01"], ["REQ-01", "REQ-01"]])
-def test_audit_scope_rejects_invalid_or_retired_check_ids(case, checks):
+@pytest.mark.parametrize("checks", ["REQ-01", [None], ["missing"], ["REQ-01", "REQ-01"]])
+def test_audit_scope_rejects_invalid_check_ids(case, checks):
     with pytest.raises(ValueError, match="AUDIT_ALLOWED_CHECKS_INVALID"):
         audit_allowed_checks({"audit": {"allowed_checks": checks}}, case.pack)
+
+
+def test_audit_scope_checks_retirement_in_the_loaded_pack(case):
+    cfg = {"audit": {"allowed_checks": ["SUP-01"]}}
+    assert audit_allowed_checks(cfg, case.pack) == {"SUP-01"}  # Active in the revision 31 seed.
+    current = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
+    with pytest.raises(ValueError, match="AUDIT_ALLOWED_CHECKS_INVALID"):
+        audit_allowed_checks(cfg, current)
 
 
 def test_check_abort_preserves_completed_evidence_and_respects_update_scope(case, monkeypatch):

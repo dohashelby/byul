@@ -21,7 +21,8 @@ from guard.executors.base import EvidenceDraft
 from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks,
                                  CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR,
                                  BOOT_IDENTITY_OPTIONS, BOOT_IDENTITY_SCOPE_ERROR, boot_identity_requested,
-                                 REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION, REVIEW_ALL_SELECTED,
+                                 REVIEWED_NORMAL_OPTION, REVIEWED_NORMAL_PATH_UNAVAILABLE, REVIEW_ALL_SELECTED,
+                                 reviewed_dispatch_scope, reviewed_normal_executors,
                                  INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR,
                                  SUP05_CONFIG_PARSER_OPTION, approved_config_parser_requested,
                                  kubernetes_bound_option, cilium_egress_status_requested,
@@ -302,11 +303,16 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
             record_path = record_targets.get((side.value, item.check_id))
             record_target_snapshots = {record_path: None} if record_path is not None else None
             retry_snapshot_digests = {} if record_path is not None and item.check_id == "LIF-12" else None
+            reviewed_record_files = ({} if bound_external_update and check.id in {"OBS-01", "PLT-12"}
+                                     and requested.get("update", {}).get(REVIEW_ALL_SELECTED) is True else None)
+            termination_files = ({} if bound_external_update and check.id == "LIF-10"
+                                 and requested.get("update", {}).get(REVIEWED_NORMAL_OPTION) is True else None)
             verify_recipe(record_reads=record_reads, target_snapshots=record_target_snapshots,
                           transition_manifests=transition_manifests, initialization_digests=initialization_digests,
                           response_route_digests=response_route_digests, supply_record_digests=supply_record_digests,
                           missing_native_route_prepared_sides=missing_route_prepared, rank_common_files=rank_common_files,
-                          record_access_digests=record_access_digests, retry_snapshot_digests=retry_snapshot_digests)
+                          record_access_digests=record_access_digests, retry_snapshot_digests=retry_snapshot_digests,
+                          reviewed_record_file_hashes=reviewed_record_files, reviewed_termination_file_hashes=termination_files)
             side_cfg = cfg.side_configs.get(side.value, cfg)
             adapter_factory = registry.adapter_factory(side_cfg.adapter)
             adapter = adapter_factory() if adapter_factory else None
@@ -344,7 +350,8 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
                                rank_common_files=rank_common_files.get(side.value),
                                record_access_digests=record_access_digests,
                                record_target_bytes=record_target_snapshots[record_path] if record_target_snapshots else None,
-                               retry_snapshot_files=retry_snapshot_digests.get(side.value) if retry_snapshot_digests else None)
+                               retry_snapshot_files=retry_snapshot_digests.get(side.value) if retry_snapshot_digests else None,
+                               reviewed_record_files=reviewed_record_files, reviewed_termination_files=termination_files)
             try:
                 store.put(evd)
             except Exception:
@@ -373,7 +380,7 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
              transition_manifests=None, initialization_digests=None, response_route_digests=None,
              supply_record_digests=None, native_route_prepared_absent=False, rank_common_files=None,
              record_access_digests=None, record_target_bytes=None, retry_snapshot_files=None,
-             prebound_external_update=False, approval_sha256=None) -> Evidence:
+             prebound_external_update=False, approval_sha256=None, reviewed_record_files=None, reviewed_termination_files=None) -> Evidence:
     binding = None
 
     def stopped(status: ExecStatus, reason: str, executor_info: ExecutorInfo | None = None) -> Evidence:
@@ -385,8 +392,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
             **_empty_evidence_parts(check),
         ).seal()
 
-    if cfg.raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True and check.id not in REVIEWED_NORMAL_CASES:
-        return stopped(ExecStatus.NOT_RUN, "REVIEWED_NORMAL_PATH_UNAVAILABLE")
+    if check.id not in reviewed_dispatch_scope(cfg.raw, {check.id}):
+        return stopped(ExecStatus.NOT_RUN, REVIEWED_NORMAL_PATH_UNAVAILABLE)
     factory, reason = _executor_for_item(item, cfg, env, allowed_checks=allowed_checks,
         scope_reason=AUDIT_CHECK_OUTSIDE_SCOPE if plan.mode == Mode.audit else UPDATE_CHECK_OUTSIDE_SCOPE)
     if reason:
@@ -403,6 +410,9 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
     check_hashes = (raw or {}).get("_kubernetes_target_sha256_by_check")
     section = (raw or {}).get(item.executor)
     option = kubernetes_bound_option(check.id, section)
+    reviewed_record = check.id in {"OBS-01", "PLT-12"} and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
+    if reviewed_record and (plan.inputs.execution_recipe_sha256 is None or reviewed_record_files is None):
+        return stopped(ExecStatus.NOT_RUN, "RUN_BINDING_REVIEWED_RECORD_RECIPE_UNAVAILABLE")
     if (response_route_digests is not None and check.id == 'REQ-13' and check.executor == 'response_content'
             and cfg.executors[item.executor] == 'kubernetes' and type(section) is dict):
         from guard.executors.kubernetes_response_content import GATEWAY_TARGET_REQUIRED, ROUTE_TARGET_CHANGED
@@ -417,7 +427,14 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
             return stopped(ExecStatus.NOT_RUN, GATEWAY_TARGET_REQUIRED)
     retry_target = None
     locked_record_target = check.id in {"LIF-12", "OBS-11"} and type(section) is dict and section.get(option) is True
-    if locked_record_target:
+    staged_collection_status = (locked_record_target and check.id == "OBS-11"
+                                and plan.inputs.execution_recipe_sha256 is not None and not prebound_external_update
+                                and item.executor in reviewed_normal_executors(cfg.raw))
+    if staged_collection_status:
+        stage_pin = (cfg.kubernetes_target_pins or {}).get(item.executor)
+        if type(stage_pin) is not str or re.fullmatch(r"[0-9a-f]{64}", stage_pin) is None:
+            return stopped(ExecStatus.NOT_RUN, "RUN_BINDING_COLLECTION_STATUS_TARGET_UNAVAILABLE")
+    elif locked_record_target:
         if check.id == "LIF-12":
             from guard.executors.kubernetes_retry_records import snapshot_target_sha256
             unavailable = "RUN_BINDING_RETRY_SNAPSHOT_TARGET_UNAVAILABLE"
@@ -568,16 +585,25 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
                     raise run_binding.RunBindingUnavailable('RUN_BINDING_RANK_COMMON_FILES_UNAVAILABLE')
                 raw = {**raw, '_rank_common_files': rank_common_files}
                 target_options['expected_rank_prepared_file'] = rank_common_files['prepared']
+            run_cfg = run_binding.run_config(cfg.raw, check.id)
             computed_binding, policy_values = run_binding.effective_values(
                 check, raw.get(item.executor, {}), env, policy_values, side=str(common["side"].value),
                 attempt_id=cfg.attempt_id, issued_at=staged_issued_at or utcnow(),
                 valid_from=policy_validity[0], valid_until=policy_validity[1],
-                run_cfg=run_binding.run_config(cfg.raw, check.id), policy_ref=plan.inputs.policy, **target_options)
+                run_cfg=run_cfg, policy_ref=plan.inputs.policy, **target_options)
             if retry_target is not None:
                 if policy_values.get("retry_target_sha256") != retry_target:
                     raise run_binding.RunBindingUnavailable("RUN_BINDING_RETRY_SNAPSHOT_TARGET_CHANGED")
                 if any(policy_values.get(key) != digest for key, digest in retry_snapshot_files.items()):
                     raise run_binding.RunBindingUnavailable("RUN_BINDING_RETRY_SNAPSHOT_FILES_CHANGED")
+            if reviewed_record:
+                sources = {"record_producer_sha256": run_cfg["record_producer"]}
+                if check.id == "PLT-12":
+                    sources["copy_inventory_sha256"] = section["copy_inventory"]
+                for key, path in sources.items():
+                    digest = reviewed_record_files.get(str(Path(path)))
+                    if digest is None or computed_binding["files"].get(key) != digest:
+                        raise run_binding.RunBindingUnavailable("RUN_BINDING_REVIEWED_RECORD_FILES_CHANGED")
             binding = computed_binding
         except ValueError as exc:
             code = str(exc) if str(exc).startswith("RUN_BINDING_") else "RUN_BINDING_UNAVAILABLE"
@@ -607,12 +633,19 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
             if (type(target_pin) is not str or re.fullmatch(r"[0-9a-f]{64}", target_pin) is None
                     or not reviewed_normal_dispatch.eligible(check, raw.get(item.executor), executor)):
                 return stopped(ExecStatus.NOT_RUN, "REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
-            input_gap = reviewed_normal_dispatch.required_input_gap(check, env, policy_values, executor, target_pin)
+            prepared_pin = None
+            if check.id == "LIF-10" and plan.inputs.execution_recipe_sha256 and reviewed_termination_files is not None:
+                prepared_pin = reviewed_termination_files.get((common["side"].value, str(Path(section["prepared"]))))
+            input_gap = reviewed_normal_dispatch.required_input_gap(
+                check, env, policy_values, executor, target_pin, prepared_sha256=prepared_pin)
             if input_gap:
                 return stopped(ExecStatus.NOT_RUN, input_gap)
+            if staged_collection_status:
+                binding["files"]["collection_target_sha256"] = target_pin
             with reviewed_normal_dispatch.invocation(store, check, env, executor, plan, cfg.attempt_id,
-                                                     common["side"].value, binding, target_pin):
-                draft = executor.run(check, env, policy_values, adapter, workdir)
+                                                     common["side"].value, binding, target_pin, prepared_sha256=prepared_pin):
+                run_options = {"expected_prepared_sha256": prepared_pin} if prepared_pin is not None else {}
+                draft = executor.run(check, env, policy_values, adapter, workdir, **run_options)
         else:
             draft = executor.run(check, env, policy_values, adapter, workdir)
         if not isinstance(draft, EvidenceDraft):

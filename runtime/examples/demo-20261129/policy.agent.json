@@ -1,0 +1,51 @@
+{
+  "schema_version": "runtime-mvp/1.3",
+  "policy_id": "demo-agent-lab-001",
+  "policy_version": "1",
+  "target_id": "vllm-lab-target",
+  "allowed_models": ["test-model"],
+  "output_default_tokens": 128,
+  "output_max_tokens": 512,
+  "max_body_bytes": 131072,
+  "profile": "agent",
+  "field_opening": {
+    "tools": {
+      "enabled": true,
+      "required_role": "tool_use",
+      "allowed_tool_names": ["get_weather", "search_docs", "get_ticket"],
+      "max_tools": 16,
+      "max_tool_definition_bytes": 8192,
+      "max_total_definition_bytes": 32768,
+      "tool_choice": ["none", "named", "required", "auto"],
+      "parallel_tool_calls": true
+    },
+    "structured_output": {
+      "enabled": true,
+      "required_role": "json_output",
+      "mode": "limits",
+      "limits": {
+        "max_schema_bytes": 16384,
+        "max_depth": 8,
+        "max_properties": 64,
+        "max_enum_items": 64,
+        "allowed_keywords": [
+          "type",
+          "properties",
+          "required",
+          "items",
+          "enum",
+          "const",
+          "minimum",
+          "maximum",
+          "minLength",
+          "maxLength",
+          "minItems",
+          "maxItems",
+          "additionalProperties",
+          "description",
+          "title"
+        ]
+      }
+    }
+  }
+}

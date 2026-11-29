@@ -1,0 +1,41 @@
+{
+  "schema_version": "runtime-auth/1.0",
+  "auth_ref": "demo-20261129-example",
+  "principals": [
+    {
+      "principal_id": "demo-agent-app",
+      "roles": ["inference", "tool_use", "json_output"],
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "principal_id": "demo-basic-app",
+      "roles": ["inference"],
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+    },
+    {
+      "principal_id": "demo-heavy-app",
+      "roles": ["inference"],
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+      "rate_limit": {
+        "requests_per_minute": 120,
+        "burst": 10,
+        "max_concurrent": 1,
+        "tokens_per_minute": 20000,
+        "token_burst": 20000
+      }
+    },
+    {
+      "principal_id": "demo-light-app",
+      "roles": ["inference"],
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+      "rate_limit": {
+        "requests_per_minute": 120,
+        "burst": 10
+      }
+    }
+  ],
+  "route_roles": {
+    "POST /v1/chat/completions": ["inference"],
+    "GET /api/*": ["inference"]
+  }
+}

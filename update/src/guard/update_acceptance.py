@@ -12,6 +12,8 @@ import re
 from guard.core.compare import compare_results, comparison_differences
 from guard.core.judge import pass_gate
 from guard.core.select import check_policy_value
+from guard.executors import passive_api_hop, run_binding
+from guard.input_matrix_policy import PROFILE as INPUT_MATRIX_PROFILE, planned as planned_input_matrix
 from guard.judges.rule_table import RuleTableJudge
 from guard.models import canonical_json, sha256_hex, weakest_origin
 from guard.models.artifacts import model_closure_sha256
@@ -24,9 +26,47 @@ SIDES = ("baseline", "candidate")
 AXES = ("security", "functional", "performance")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _IMAGE = re.compile(r".+@sha256:[0-9a-f]{64}")
+_HTTP_STATUS = re.compile(r"[1-5][0-9]{2}")
 
 
-def _coverage_blocks(check, evd):
+def _input_matrix_coverage_blocks(check, policy_values, value):
+    """Compare original coverage to the sealed policy's submitted pairs."""
+    cases = planned_input_matrix(check, policy_values)
+    controls = set()
+    for case_id in cases:
+        pair, label = case_id.rsplit("|", 1)
+        controls.update({pair + "|before", pair + "|after_" + label})
+    planned_controls, functional = value("functional_probes_planned"), value("functional_probe_results")
+    blocks = []
+    if (not isinstance(planned_controls, list) or len(planned_controls) != len(controls)
+            or not all(isinstance(control, str) for control in planned_controls)
+            or set(planned_controls) != controls or not isinstance(functional, dict)
+            or set(functional) != controls or any(v not in ("pass", "fail") for v in functional.values())):
+        blocks.append("planned input matrix normal functional probes are incomplete")
+
+    kinds = ("token_id", "length")
+    incomplete = "planned input matrix boundary cases are incomplete"
+    rows, outcomes = value("input_matrix_cases"), value("challenge_outcomes")
+    if (value("input_matrix_planned") != cases or not isinstance(rows, list) or len(rows) != len(cases)
+            or value("challenges_planned") != list(kinds) or not isinstance(outcomes, dict)
+            or set(outcomes) != set(cases).union(kinds)):
+        return [*blocks, incomplete]
+    first_outcomes = {}
+    for case_id, row in zip(cases, rows):
+        status = outcomes[case_id]
+        endpoint, format_name, label = case_id.rsplit("|", 2)
+        if (not isinstance(status, str) or not _HTTP_STATUS.fullmatch(status) or not isinstance(row, dict)
+                or row.get("case_id") != case_id or row.get("endpoint") != endpoint
+                or row.get("format") != format_name or row.get("case") != label
+                or row.get("attempted") is not True or row.get("outcome") != status):
+            return [*blocks, incomplete]
+        first_outcomes.setdefault(label, status)
+    if any(outcomes[kind] != first_outcomes.get(kind, "unavailable") for kind in kinds):
+        blocks.append(incomplete)
+    return blocks
+
+
+def _coverage_blocks(check, evd, policy_values):
     """Collection completeness beyond PASS: a FAIL must not hide missing trials.
 
     These are the existing five collectors' bounded observation contracts, not
@@ -35,6 +75,9 @@ def _coverage_blocks(check, evd):
     def value(name):
         obs = evd.observations.get(name)
         return obs.value if obs and obs.collected else None
+
+    if check.id == "REQ-09" and getattr(check, "collection_profile", None) == INPUT_MATRIX_PROFILE:
+        return _input_matrix_coverage_blocks(check, policy_values, value)
 
     blocks = []
     planned, functional = value("functional_probes_planned"), value("functional_probe_results")
@@ -61,6 +104,32 @@ def _coverage_blocks(check, evd):
                        or not 100 <= int(outcomes[key]) <= 599 for key in ("token_id", "length"))):
             blocks.append("bounded token-ID/length challenges are incomplete")
     return blocks
+
+
+def _evidence_refs(evidence, source):
+    expected = {_key(evidence.plan), _key(evidence.environment)}
+    executor = evidence.execution.executor
+    if evidence.check_id != passive_api_hop.CHECK or executor is None or executor.version != passive_api_hop.VERSION:
+        return expected
+
+    binding = evidence.execution.run_binding
+    if (source is None or source.check_id != passive_api_hop.SOURCE_CHECK
+            or source.plan != evidence.plan or source.environment != evidence.environment or source.side != evidence.side
+            or {_key(ref) for ref in source.refs} != expected
+            or not evidence.execution.attempt_id or source.execution.attempt_id != evidence.execution.attempt_id
+            or str(source.execution.status) != "COMPLETED" or source.execution.operator is not None
+            or source.execution.override_reason or source.execution.abort_reason or source.execution.cleanup_errors
+            or run_binding.verify(binding, evidence) or binding["schema"] != run_binding.SCHEMA_2):
+        raise ValueError("passive PLT-08 requires the same RPT side's exact PLT-01 control")
+    files = binding.get("files")
+    artifacts = [artifact.sha256 for artifact in source.artifacts if artifact.name == "probe_log.jsonl"]
+    if (type(files) is not dict or set(files) != {"source_artifact_sha256", "target_sha256"}
+            or any(type(value) is not str or _HASH.fullmatch(value) is None for value in files.values())
+            or artifacts != [files["source_artifact_sha256"]]
+            or binding.get("values") != {"profile": passive_api_hop.PROFILE,
+                                         "source_evidence": source.ref().model_dump(mode="json"), **files}):
+        raise ValueError("passive PLT-08 requires the same RPT side's exact PLT-01 control")
+    return expected | {_key(source.ref())}
 
 
 def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool = False,
@@ -251,8 +320,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             if (item.check_revision != check.revision or item.executor != check.executor
                     or check.judge is None or check.judge.plugin != plugin.name):
                 raise ValueError(f"{cid}: PLAN definition/executor/rule_table differs from the fixed pack")
+            values = policy.values.get(cid, {})
             for param in check.policy_params:
-                values = policy.values.get(cid, {})
                 if param.required and param.key not in values:
                     raise ValueError(f"{cid}: original policy value is missing: {param.key}")
                 if param.key in values:
@@ -264,7 +333,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     raise ValueError(f"{cid}/{side}: EVD PLAN/environment mismatch")
                 if saved.execution_attempt_id is not None and evd.execution.attempt_id != saved.execution_attempt_id:
                     raise ValueError(f"{cid}/{side}: EVD attempt differs from the RPT attempt")
-                if {_key(ref) for ref in evd.refs} != {_key(plan.ref()), _key(env.ref())}:
+                source = evd_by_pair.get((passive_api_hop.SOURCE_CHECK, side))
+                if {_key(ref) for ref in evd.refs} != _evidence_refs(evd, source):
                     raise ValueError(f"{cid}/{side}: EVD refs differ from original PLAN/ENV")
                 executor = evd.execution.executor
                 if (str(evd.data_origin) != "MEASURED" or str(evd.execution.status) != "COMPLETED"
@@ -307,9 +377,9 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 if (result.judge.name != plugin.name or result.judge.version != plugin.version
                         or result.judge.params_sha256 != sha256_hex(canonical_json(check.judge.params))):
                     raise ValueError(f"{cid}/{side}: original judge version/parameters mismatch")
-                raw = plugin.judge(check, evd, check.judge.params, policy.values.get(cid, {}))
+                raw = plugin.judge(check, evd, check.judge.params, values)
                 blocks = pass_gate(check, evd)
-                coverage_blocks = _coverage_blocks(check, evd)
+                coverage_blocks = _coverage_blocks(check, evd, values)
                 steps = [challenge.step for challenge in evd.challenges]
                 if len(steps) != len(set(steps)) or set(steps) - set(check.challenge_steps):
                     raise ValueError(f"{cid}/{side}: duplicate or unrecognized challenge records")

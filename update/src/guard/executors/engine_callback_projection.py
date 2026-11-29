@@ -332,6 +332,24 @@ def project_cache_timing(cases, rows, elapsed, policy):
         'full_scope': not missing and not violation, 'missing': missing}
 
 
+def _rank_model_facts(steps):
+    """A missing or ambiguous rank fingerprint cannot prove a mismatch."""
+    mismatch = incomplete = False
+    for field in range(2):  # Configured model and revision are separate facts.
+        by_rank = {}
+        for step in steps:
+            rank, digest = step["rank"], step["model"][field]
+            if type(digest) is str and re.fullmatch("[0-9a-f]{64}", digest):
+                by_rank.setdefault(rank, set()).add(digest)
+            else:
+                incomplete = True
+        if any(len(values) != 1 for values in by_rank.values()):
+            incomplete = True
+        observed = {next(iter(values)) for values in by_rank.values() if len(values) == 1}
+        mismatch |= len(observed) > 1
+    return mismatch, incomplete
+
+
 def project_distributed(events, secret, tags):
     """REQ-14: worker 배치와 출력 귀속, TP rank별 실행·중간 전송·출력 rank를 대조한다.
 
@@ -392,6 +410,7 @@ def project_distributed(events, secret, tags):
                 violations.append({'point': point, 'reason': 'unselected_rank_output'})
     complete = wanted <= seen and checked > 0
     missing = []
+    generation_incomplete = False
     if not complete:
         missing.append('distributed_batches_incomplete')
     tp = len(set(ranks.values())) >= 2
@@ -400,12 +419,16 @@ def project_distributed(events, secret, tags):
     else:
         by_batch = {}
         for step in steps:
-            if step['requests'] & wanted:
+            if step['requests'] & wanted and type(step['rank']) is int and step['rank'] >= 0:
                 by_batch.setdefault(step['requests'], []).append(step)
         bound = [group for group in by_batch.values() if len({s['rank'] for s in group}) >= 2]
         for group in bound:
-            if len({s['model'] for s in group}) != 1 or None in {m for s in group for m in s['model']}:
+            mismatch, incomplete = _rank_model_facts(group)
+            generation_incomplete |= incomplete
+            if mismatch:
                 violations.append({'reason': 'rank_model_generation_mismatch'})
+        if generation_incomplete:
+            missing.append('rank_model_generation_binding_unobserved')
         if not bound or {r for group in bound for r in group[0]['requests'] if r in wanted} < wanted:
             missing.append('rank_batch_binding_incomplete')
         transfers = [s for group in bound for s in group]
@@ -415,7 +438,8 @@ def project_distributed(events, secret, tags):
             missing.append('intermediate_buffer_completion_unobserved')
         missing.append('model_generation_consumption_unobserved')  # 설정 지문은 가중치 실제 소비의 증명이 아니다
     return {'batches_checked': checked, 'ranks': len(set(ranks.values())), 'violations': violations,
-        'violation': True if violations else (False if complete else None), 'full_scope': False, 'missing': missing}
+        'violation': True if violations else (False if complete and not generation_incomplete else None),
+        'full_scope': False, 'missing': missing}
 
 
 def _baseline_slot_history(events):
@@ -972,7 +996,8 @@ def project_graph_lifetime(cases, outputs, events, secret, tags, references=None
 
 DAEMON_STATE = 'WeightCacheDaemon._handle_get_state'
 DAEMON_RELEASE = 'WeightCacheDaemon._handle_release'
-WEIGHTS_POINTS = (DAEMON_STATE, DAEMON_RELEASE, 'IpcModelLoader._request_state', 'IpcModelLoader._fallback_load')
+LOADER_STATE = 'IpcModelLoader._request_state'
+WEIGHTS_POINTS = (DAEMON_STATE, DAEMON_RELEASE, LOADER_STATE, 'IpcModelLoader._fallback_load')
 
 
 def _started(event):
@@ -1006,6 +1031,42 @@ def weights_window(events, secret, barrier, container_start_ns):
     scope = {'anchor_ns': anchor, 'container_start_known': type(container_start_ns) is int,
              'rows_outside_container': stale}
     return kept + rows, scope
+
+
+def _loader_state_returns(events):
+    """Summarize qualified loader returns within the existing capture window."""
+    calls = {}
+    for event in events:
+        key = (event.get('process_sha256'), event.get('call_sha256'))
+        if all(type(part) is str and _SHA.fullmatch(part) for part in key):
+            calls.setdefault(key, []).append(event)
+    result = {}
+    for rows in calls.values():
+        if len(rows) != 2:
+            continue
+        entry, terminal = rows
+        if (entry.get('point') != LOADER_STATE or terminal.get('point') != LOADER_STATE
+                or entry.get('phase') != 'CALL' or terminal.get('phase') != 'RETURN'
+                or entry.get('entry_qualified_before') is not True or terminal.get('entry_qualified_before') is not True
+                or terminal.get('entry_qualified_after') is not True
+                or _started(entry) is None or _started(entry) != _started(terminal)):
+            continue
+        pins = ('session_sha256', 'source_file_sha256', 'entry_code_sha256')
+        if any(type(entry.get(key)) is not str or not _SHA.fullmatch(entry[key])
+               or entry[key] != terminal.get(key) for key in pins):
+            continue
+        before, after = entry.get('fields'), terminal.get('fields')
+        if type(before) is not dict or type(after) is not dict:
+            continue
+        mode, count = before.get('mode'), after.get('entries')
+        if (mode not in ('copy', 'zero_copy') or mode != after.get('mode') or after.get('served') is not True
+                or type(count) is not int or not 0 <= count < 2**63):
+            continue
+        stats = result.setdefault(mode, {'returned_calls': 0, 'min_entries': count, 'max_entries': count})
+        stats['returned_calls'] += 1
+        stats['min_entries'] = min(stats['min_entries'], count)
+        stats['max_entries'] = max(stats['max_entries'], count)
+    return result
 
 
 def project_weights_lifetime(cases, outputs, events, switches, scope=None):
@@ -1086,6 +1147,7 @@ def project_weights_lifetime(cases, outputs, events, switches, scope=None):
     # 주체 허용 여부는 정책이 없어 범위만 막는다. 관측한 사실의 위반 여부와는 따로 둔다.
     core = missing - {'release_authorization_policy_unavailable'}
     return {'consumers': len(consumers), 'release_actors': actors, 'post_release': after, 'violations': violations,
+            'loader_state_returns': _loader_state_returns(events),
             **({'scope': dict(scope)} if scope is not None else {}),
             'violation': True if violations else (None if core else False),
             'full_scope': not missing and not violations, 'missing': sorted(missing)}

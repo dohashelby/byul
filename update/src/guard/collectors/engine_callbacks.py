@@ -85,14 +85,30 @@ def prepare_assets(output, *, lab_faults=False, lab_kernel_checks=False, request
     return manifest
 
 
-def load_prepared(path):
-    """Accept only assets built from this product's exact callback sources."""
-    root = Path(path)
-    root = root if root.is_dir() else root.parent
-    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+def load_prepared(path, *, bounded_read=None):
+    """Accept exact shipped callback sources; a bounded reader pins the named manifest path."""
+    path = Path(path)
+    if bounded_read is None:
+        root = path if path.is_dir() else path.parent
+        manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    else:
+        from guard.runtime.bounded import strict_json
+
+        if path.name != 'manifest.json':
+            raise ValueError('ENGINE_CALLBACK_PREPARED_INVALID')
+        root = path.parent
+        manifest = strict_json(bounded_read(path, limit=262144), limit=262144)
+        if type(manifest) is not dict:
+            raise ValueError('ENGINE_CALLBACK_PREPARED_INVALID')
+
+    def read_asset(name, length):
+        return (root / name).read_bytes() if bounded_read is None else bounded_read(root / name, limit=length)
+
+    sources = _sources()
     if (manifest.get('schema') != SCHEMA or manifest.get('profile') != sensor.PROFILE
-            or manifest.get('assets') != _source_hashes(_sources())
-            or any(hashlib.sha256((root / n).read_bytes()).hexdigest() != d for n, d in manifest['assets'].items())):
+            or manifest.get('assets') != _source_hashes(sources)
+            or any(hashlib.sha256(read_asset(name, len(sources[name]))).hexdigest() != digest
+                   for name, digest in manifest['assets'].items())):
         raise ValueError('ENGINE_CALLBACK_PREPARED_INVALID')
     return manifest
 

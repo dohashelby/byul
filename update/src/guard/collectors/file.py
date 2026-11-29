@@ -23,15 +23,18 @@ def load_bounded_json(path: str | Path) -> Any:
         return strict_json(stream.read(limit + 1), limit=limit)
 
 
-def _read(path: Path) -> dict[str, Any]:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+def _read(path: Path, *, raw: bytes | None = None) -> dict[str, Any]:
+    text = (Path(path).read_text(encoding="utf-8") if raw is None
+            else raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"))
+    data = yaml.safe_load(text) or {}
     if not isinstance(data, dict):
         raise ValueError(f"{path}: top level must be a mapping")
     return data
 
 
-def load_environment(path: Path) -> Environment:
-    data = _read(path)
+def load_environment(path: Path, *, raw: bytes | None = None) -> Environment:
+    """Load the environment file or parse its already-verified bytes."""
+    data = _read(path, raw=raw)
     if data.get("kind") == "ENV":
         obj = Environment.model_validate(data)
         if not obj.hash_ok():
@@ -40,15 +43,15 @@ def load_environment(path: Path) -> Environment:
     origin = DataOrigin(data.get("data_origin", "DECLARED"))
     shorthand_origin = DataOrigin.EXAMPLE if origin == DataOrigin.EXAMPLE else DataOrigin.DECLARED
     facts: dict[str, dict] = {}
-    for key, raw in (data.get("facts") or {}).items():
-        if isinstance(raw, dict):
-            fv = dict(raw)
+    for key, fact in (data.get("facts") or {}).items():
+        if isinstance(fact, dict):
+            fv = dict(fact)
             fv.setdefault("source", f"{Path(path).name}#facts.{key}")
             if fv.get("value") is not None:
                 fv.setdefault("origin", shorthand_origin)
         else:
-            fv = {"value": raw}
-            if raw is not None:
+            fv = {"value": fact}
+            if fact is not None:
                 fv.update(origin=shorthand_origin, source=f"{Path(path).name}#facts.{key}")
         facts[key] = fv
     return Environment(
@@ -62,8 +65,9 @@ def load_environment(path: Path) -> Environment:
     ).seal()
 
 
-def load_policy(path: Path, pack: Pack) -> Policy:
-    data = _read(path)
+def load_policy(path: Path, pack: Pack, *, raw: bytes | None = None) -> Policy:
+    """Load the policy file or parse its already-verified bytes."""
+    data = _read(path, raw=raw)
     if data.get("kind") == "POL":
         obj = Policy.model_validate(data)
         if not obj.hash_ok() or obj.pack != pack.ref():

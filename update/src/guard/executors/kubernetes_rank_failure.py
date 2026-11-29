@@ -11,12 +11,55 @@ from .lifecycle_session import capture_session
 from .rank_failure_contract import PROFILE,normalize_policy,stamp
 
 
+ACTIVATION_OBSERVATIONS = {'activation_steps', 'activation_violations', 'activation_missing', 'activation_scope_complete'}
+
+
+def _activation_observations(projection, trials, diagnostics, packet):
+    calls = {(row['recording'], row['pid'], row['start_ticks'], row['call_sha256']) for row in projection['calls']
+        if row['point'] == 'MultiprocExecutor.execute_model' and row['phase'] == 'RETURN'
+        and row['source_process_binding_observed']}
+    native = [row for row in projection['samples']
+        if row['point'] == 'MultiprocExecutor.execute_model' and row['phase'] == 'RETURN'
+        and row['returned_kind'] == 'value'
+        and (row['recording'], row['pid'], row['start_ticks'], row['call_sha256']) in calls]
+    source_recordings = {}
+    for index, recording in enumerate((packet or {}).get('recordings', [])):
+        capture = recording.get('capture') or {}
+        summary, provenance = capture.get('summary', {}), capture.get('provenance', {})
+        if (summary.get('recording_closed') is True and summary.get('discarded_tail_bytes') == 0
+                and provenance.get('owner_binding_verified') is True
+                and metadata.fingerprint(provenance.get('capture_sha256'))):
+            source_recordings[index] = provenance['capture_sha256']
+    attributed = [row for row in native if row['recording'] in source_recordings]
+    controls = [row for row in trials if row['case_id'] in {'lif08-normal-before', 'lif08-normal-after'}
+        and row.get('binding_verified') is True and row.get('policy_window_verified') is True
+        and row.get('capture_complete') is True and row.get('normal_shape_verified') is True]
+    # These are independently observed facts. The native return did not identify the client control.
+    steps = [{'step': 'native-rank-executor-value-return', 'source_recording_sha256': source_recordings[row['recording']],
+              **{key: row[key] for key in ('call_sha256', 'source_sha256', 'recording', 'seq',
+                                         'operation_started_ns', 'operation_finished_ns')}} for row in attributed]
+    steps += [{'step': 'direct-rank-normal-control', **row} for row in controls]
+    missing = set(diagnostics)
+    missing.update(f"{row['kind']}:{row['reason']}" if row.get('kind') is not None else row['reason']
+                   for row in projection['missing'])
+    if len(attributed) != len(native):
+        missing.add('RANK_NATIVE_EXECUTOR_VALUE_SOURCE_UNVERIFIED')
+    if not attributed:
+        missing.add('RANK_NATIVE_EXECUTOR_VALUE_RETURN_UNAVAILABLE')
+    if len(controls) != 2:
+        missing.add('RANK_BOUNDED_NORMAL_CONTROL_PAIR_UNAVAILABLE')
+    return {'activation_steps': steps, 'activation_violations': [], 'activation_missing': sorted(missing),
+            'activation_scope_complete': False}
+
+
 class KubernetesRankFailureExecutor(HttpCheckExecutor):
     name='rank_failure';version='0.1.0';requires_roles=False;requires_route_scope=False;functional_via='engine'
 
-    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None,common_records=False):
+    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None,common_records=False,
+                 expected_common_files=None):
         super().__init__(cfg,environ=environ);self.runner=runner;self.expected_target=expected_target_sha256
         self.common_records=common_records
+        self.expected_common_files=expected_common_files
         if common_records:self.version='0.1.0-common-input'
 
     def validate_policy(self,check,values):
@@ -27,7 +70,8 @@ class KubernetesRankFailureExecutor(HttpCheckExecutor):
         if self.common_records:
             from .rank_common_input import run_records
             self.validate_policy(check,policy_values)
-            return run_records(check,env,policy_values,self.cfg,workdir,expected_target_sha256=self.expected_target)
+            return run_records(check,env,policy_values,self.cfg,workdir,expected_target_sha256=self.expected_target,
+                               expected_files=self.expected_common_files)
         from guard.collectors.lifecycle import load_prepared
         self.validate_policy(check,policy_values)
         try:
@@ -92,6 +136,8 @@ class KubernetesRankFailureExecutor(HttpCheckExecutor):
         observations={'rank_observation_trials':trials,'rank_native_samples':projection['samples'],'rank_native_calls':projection['calls'],
             'rank_failure_candidates':projection['source_failure_candidates'],'rank_fault_cases':projection['fault_cases'],'rank_missing':projection['missing'],
             'rank_producer_authenticated':False,'rank_normal_all_ranks_verified':False,'rank_upper_client_receipt_verified':False,'rank_scope_complete':False}
+        if ACTIVATION_OBSERVATIONS <= {item.key for item in ctx.check.required_observations}:
+            observations.update(_activation_observations(projection, trials, diagnostics, packet))
         return {k:{'value':v,'collected':True} for k,v in observations.items()},{'attempted':bool(trials and trials[0]['attempted']),
             'succeeded':None,'detail':'Closed normal probes and selected mp source facts; four independent fault activations, all-rank normal computation and upper receipt unverified.'},[],summary
 

@@ -106,7 +106,7 @@ def _is_release_variant(profile):
 
 
 def _configured_dependencies(profile):
-    return configured.startup_assets(profile) | configured.stream_assets(profile)
+    return configured.startup_assets(profile) | configured.stream_assets(profile) | configured.approved_file_read_assets(profile)
 
 
 def _release_variant_dependencies(profile):
@@ -121,44 +121,20 @@ def _release_variant_dependencies(profile):
     }
 
 
-def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fault_control_target_sha256=None):
-    selected = release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
-    if selected is None:
-        raise ValueError("LIFECYCLE_PROFILE_UNAVAILABLE")
-    if selected is fault_sensor:
-        if not fault_control.fingerprint(fault_control_target_sha256):raise ValueError('FAULT_CONTROL_TARGET_REQUIRED')
-    elif fault_control_target_sha256 is not None:raise ValueError('FAULT_CONTROL_PROFILE_REQUIRED')
-    selected_profile = profile if selected in (configured, release_observation) else selected.PROFILE
-    from guard.collectors import model_read_scope as scope_contract
-    if selected_profile in _MODEL_READ_PROFILES:
-        if model_read_scope is None:raise ValueError('MODEL_READ_SCOPE_REQUIRED')
-        scope,scope_raw=scope_contract.load_scope(model_read_scope)
-    elif model_read_scope is not None:raise ValueError('MODEL_READ_SCOPE_PROFILE_MISMATCH')
-    output = Path(output).absolute()
-    if any(parent.is_symlink() or parent.is_junction() or (parent/".git").exists() for parent in output.parents):
-        raise ValueError("LIFECYCLE_OUTPUT_IN_REPOSITORY")
-    output = reserve_output(output, protected=[Path(repository)])
-    session = uuid.uuid4().hex
-    key_raw = None
-    if configured.request_binding(selected_profile) or selected is release_observation:
-        key_raw = json.dumps({'schema': 'guard-lifecycle-request-key/1', 'session': session,
-            'key_hex': secrets.token_hex(32)}, sort_keys=True, separators=(',', ':')).encode()
-    source = (configured.render_source(profile, **({'request_key_sha256': hashlib.sha256(key_raw).hexdigest()}
-        if key_raw is not None else {})) if selected is configured else
-        release_observation.render_source(release_observation.variant_for(profile),
-            request_key_sha256=hashlib.sha256(key_raw).hexdigest())
-        if selected is release_observation else Path(selected.__file__).read_bytes())
-    digest = hashlib.sha256(source).hexdigest()
-    config = {"schema":sensor.CONFIG_SCHEMA, "session":session,
-        "output_dir":"/guard-lifecycle/data/"+session,
-        "control_path":"/guard-lifecycle/data/"+session+"/SEALED"}
-    bootstrap = (
+def _observer_settings(session):
+    directory = "/guard-lifecycle/data/" + session
+    return {"schema": sensor.CONFIG_SCHEMA, "session": session, "output_dir": directory,
+            "control_path": directory + "/SEALED"}
+
+
+def _observer_bootstrap(sensor_sha256):
+    return (
         "import hashlib,pathlib,sys,types\n"
         "def _guard_lifecycle_start():\n"
         "    try:\n"
         "        path=pathlib.Path('/guard-lifecycle/guard_lifecycle_sensor.py')\n"
         "        raw=path.read_bytes()\n"
-        f"        if hashlib.sha256(raw).hexdigest()!={digest!r}: return\n"
+        f"        if hashlib.sha256(raw).hexdigest()!={sensor_sha256!r}: return\n"
         "        module=types.ModuleType('guard_lifecycle_sensor')\n"
         "        module.__file__=str(path)\n"
         "        exec(compile(raw,str(path),'exec'),module.__dict__)\n"
@@ -168,7 +144,45 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         "        pass\n"
         "_guard_lifecycle_start()\n"
     ).encode()
-    values = {"guard_lifecycle_sensor.py":source, "sitecustomize.py":bootstrap,
+
+
+def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fault_control_target_sha256=None):
+    selected = release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
+    if selected is None:
+        raise ValueError("LIFECYCLE_PROFILE_UNAVAILABLE")
+    if selected is fault_sensor:
+        if not fault_control.fingerprint(fault_control_target_sha256):raise ValueError('FAULT_CONTROL_TARGET_REQUIRED')
+    elif fault_control_target_sha256 is not None:raise ValueError('FAULT_CONTROL_PROFILE_REQUIRED')
+    selected_profile = profile if selected in (configured, release_observation) else selected.PROFILE
+    from guard.collectors import model_read_scope as scope_contract
+    approved_file_read = configured.approved_file_read(selected_profile)
+    model_read = approved_file_read or selected_profile in _MODEL_READ_PROFILES
+    if model_read:
+        if model_read_scope is None:raise ValueError('MODEL_READ_SCOPE_REQUIRED')
+        scope,scope_raw=scope_contract.load_scope(model_read_scope)
+        if approved_file_read and not scope['hash_model_bytes']:
+            raise ValueError('APPROVED_FILE_READ_HASH_REQUIRED')
+    elif model_read_scope is not None:raise ValueError('MODEL_READ_SCOPE_PROFILE_MISMATCH')
+    output = Path(output).absolute()
+    if any(parent.is_symlink() or parent.is_junction() or (parent/".git").exists() for parent in output.parents):
+        raise ValueError("LIFECYCLE_OUTPUT_IN_REPOSITORY")
+    output = reserve_output(output, protected=[Path(repository)])
+    session = uuid.uuid4().hex
+    deployed_scope = scope_contract.deploy_scope(scope, scope_raw, session) if model_read else None
+    key_raw = None
+    if configured.request_binding(selected_profile) or selected is release_observation:
+        key_raw = json.dumps({'schema': 'guard-lifecycle-request-key/1', 'session': session,
+            'key_hex': secrets.token_hex(32)}, sort_keys=True, separators=(',', ':')).encode()
+    source = (configured.render_source(profile,
+        request_key_sha256=hashlib.sha256(key_raw).hexdigest() if key_raw is not None else None,
+        model_read_scope_sha256=hashlib.sha256(deployed_scope).hexdigest() if approved_file_read else None)
+        if selected is configured else
+        release_observation.render_source(release_observation.variant_for(profile),
+            request_key_sha256=hashlib.sha256(key_raw).hexdigest())
+        if selected is release_observation else Path(selected.__file__).read_bytes())
+    digest = hashlib.sha256(source).hexdigest()
+    config = _observer_settings(session)
+    values = {"guard_lifecycle_sensor.py":source, "sitecustomize.py":_observer_bootstrap(digest),
               "settings.json":(json.dumps(config,sort_keys=True,indent=2)+"\n").encode()}
     if key_raw is not None:
         values['request-binding-key.json'] = key_raw
@@ -176,8 +190,7 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         base_raw=Path(sensor.__file__).read_bytes();iteration_raw=Path(weight_sensor.__file__).read_bytes()
         if (hashlib.sha256(base_raw).hexdigest()!=read_sensor.BASE8_SHA256 or hashlib.sha256(iteration_raw).hexdigest()!=read_sensor.ITERATION16_SHA256):
             raise ValueError('LIFECYCLE_FILE_READ_DEPENDENCY_UNAVAILABLE')
-        deployed=scope_contract.deploy_scope(scope,scope_raw,session)
-        values.update({'guard_lifecycle_base.py':base_raw,'guard_weight_iteration.py':iteration_raw,'model-read-scope.json':deployed})
+        values.update({'guard_lifecycle_base.py':base_raw,'guard_weight_iteration.py':iteration_raw,'model-read-scope.json':deployed_scope})
         if selected_profile in _MAPPING_PROFILES:
             scope_module=Path(read_sensor.__file__).read_bytes()
             if hashlib.sha256(scope_module).hexdigest()!=mapping_sensor.SCOPE17_SHA256:raise ValueError('SAFE_OPEN_MAPPING_SCOPE_DEPENDENCY_UNAVAILABLE')
@@ -220,6 +233,8 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
             if hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError('BASELINE_STARTUP_DEPENDENCY_UNAVAILABLE')
             values[filename] = raw
+        if approved_file_read:
+            values['model-read-scope.json'] = deployed_scope
     elif selected is init_release:
         for filename,module in (('guard_lifecycle_base.py',sensor),('guard_lifecycle_release.py',release_sensor),('guard_initialization.py',init_sensor)):
             raw=Path(module.__file__).read_bytes()
@@ -269,7 +284,7 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         "source_sha256":profiles.source_hashes(selected_profile), "engine_started":False,
         "image_contents_verified":False, "product_connected":False}
     if selected is fault_sensor:manifest['fault_control_target_sha256']=fault_control_target_sha256
-    if selected_profile in _MODEL_READ_PROFILES:manifest['model_read_scope']=scope_contract.scope_summary(scope)
+    if model_read:manifest['model_read_scope']=scope_contract.scope_summary(scope)
     with (output/"manifest.json").open("x",encoding="utf-8",newline="\n") as stream:
         json.dump(manifest,stream,sort_keys=True,indent=2)
         stream.write("\n")
@@ -326,11 +341,14 @@ def _request_binding_key_hex(raw, session, *, status=None):
     return key['key_hex']
 
 
-def load_prepared(path):
+def load_prepared(path, *, expected_sha256=None):
     path = Path(path)
-    with path.open("rb") as stream:
-        raw_manifest = stream.read(262145)
-        manifest = strict_json(raw_manifest, limit=262144)
+    if expected_sha256 is None:
+        with path.open("rb") as stream:
+            raw_manifest = stream.read(262145)
+    else:
+        raw_manifest = read_sensor.dependency(path, expected_sha256)
+    manifest = strict_json(raw_manifest, limit=262144)
     profile = manifest.get('profile') if type(manifest) is dict else None
     if type(profile) is not str:
         raise ValueError("LIFECYCLE_ASSETS_INVALID")
@@ -338,10 +356,12 @@ def load_prepared(path):
                        "engine_started", "image_contents_verified", "product_connected"}
     if profile == fault_sensor.PROFILE:
         expected_fields.add('fault_control_target_sha256')
-    if profile in _MODEL_READ_PROFILES:
+    approved_file_read = configured.approved_file_read(profile)
+    model_read = approved_file_read or profile in _MODEL_READ_PROFILES
+    if model_read:
         expected_fields.add('model_read_scope')
     if (set(manifest) != expected_fields
-            or (profile not in _MODEL_READ_PROFILES and len(raw_manifest) > 16384)
+            or (not model_read and len(raw_manifest) > 16384)
             or manifest["schema"] != "guard-lifecycle-assets/1"
             or profile not in profiles.SCHEMAS
             or manifest["public_commit"] != profiles.public_commit(profile)
@@ -365,6 +385,7 @@ def load_prepared(path):
     configured_dependencies = _configured_dependencies(profile)
     requires_key = configured.request_binding(profile) or release_variant
     source_supported = False
+    bootstrap = None
     for name, expected in manifest["assets"].items():
         if (type(expected) is not dict or set(expected) != {"sha256","bytes"}
                 or type(expected["bytes"]) is not int or not 0 < expected["bytes"] <= 262144
@@ -415,10 +436,17 @@ def load_prepared(path):
         if profile in _MODEL_READ_PROFILES:
             required={'guard_lifecycle_base.py':read_sensor.BASE8_SHA256,'guard_weight_iteration.py':read_sensor.ITERATION16_SHA256,**({'guard_file_read_scope.py':mapping_sensor.SCOPE17_SHA256} if profile in _MAPPING_PROFILES else {})}.get(name)
             if required is not None and actual_sha256!=required:raise ValueError('LIFECYCLE_FILE_READ_DEPENDENCY_UNAVAILABLE')
-            if name=='model-read-scope.json':
-                from guard.collectors.model_read_scope import scope_summary
-                value=read_sensor.validate_scope(strict_json(raw,limit=262144),session=manifest['session'])
-                if scope_summary(value)!=manifest['model_read_scope']:raise ValueError('MODEL_READ_SCOPE_MANIFEST_MISMATCH')
+        if model_read and name == 'model-read-scope.json':
+            from guard.collectors.model_read_scope import scope_summary
+            value = read_sensor.validate_scope(strict_json(raw, limit=262144), session=manifest['session'])
+            if (scope_summary(value) != manifest['model_read_scope']
+                    or approved_file_read and not value['hash_model_bytes']):
+                raise ValueError('MODEL_READ_SCOPE_MANIFEST_MISMATCH')
+        if approved_file_read and name == 'settings.json':
+            if strict_json(raw, limit=4096) != _observer_settings(manifest['session']):
+                raise ValueError('APPROVED_FILE_READ_SETTINGS_MISMATCH')
+        if approved_file_read and name == 'sitecustomize.py':
+            bootstrap = raw
         if profile in _STARTUP_PROFILES:
             startup_pin = {
                 'guard_lifecycle_base.py': startup_sensor.BASE8_SHA256,
@@ -434,10 +462,23 @@ def load_prepared(path):
         if name == "guard_lifecycle_sensor.py":
             source_supported = profiles.asset_supported(manifest["profile"], raw,
                 **({'request_key_sha256': manifest['assets']['request-binding-key.json']['sha256']}
-                   if requires_key else {}))
+                   if requires_key else {}),
+                **({'model_read_scope_sha256': manifest['assets']['model-read-scope.json']['sha256']}
+                   if approved_file_read else {}))
     if not source_supported:
         raise ValueError("LIFECYCLE_ASSET_VERSION_UNAVAILABLE")
+    if approved_file_read and bootstrap != _observer_bootstrap(manifest['assets']['guard_lifecycle_sensor.py']['sha256']):
+        raise ValueError('APPROVED_FILE_READ_BOOTSTRAP_MISMATCH')
     return manifest
+
+
+def load_initialization_prepared(path, env, *, expected_sha256=None):
+    """Validate locally prepared initialization assets against the declared ENV."""
+    from guard.adapters.vllm_release_profiles import validate_initialization_preparation
+
+    prepared = load_prepared(path, expected_sha256=expected_sha256)
+    validate_initialization_preparation(env, prepared['profile'])
+    return prepared
 
 
 def request_header_fingerprint(manifest_path, prepared, header):
@@ -498,10 +539,16 @@ def validate_session_binding(env,target,source,prepared):
             raise ValueError('LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED') from None
     if configured.contains(prepared['profile']):
         try:
-            require(env.engine.name, env.engine.version, 'configured_lifecycle_rows')
-            if not configured.matches(prepared['profile'], env.engine.name, env.engine.version,
-                                      env.engine.image_digest, env.runtime.platform):
-                raise ValueError('PROFILE_UNREVIEWED')
+            if configured.approved_file_read(prepared['profile']):
+                if not configured.approved_file_read_matches(env, prepared):
+                    raise ValueError('PROFILE_UNREVIEWED')
+                from guard.collectors.model_read_scope import validate_binding as validate_read_scope
+                validate_read_scope(prepared, env, target)
+            else:
+                require(env.engine.name, env.engine.version, 'configured_lifecycle_rows')
+                if not configured.matches(prepared['profile'], env.engine.name, env.engine.version,
+                                          env.engine.image_digest, env.runtime.platform):
+                    raise ValueError('PROFILE_UNREVIEWED')
         except ValueError:
             raise ValueError('LIFECYCLE_CONFIGURED_ENGINE_UNSUPPORTED') from None
     validate_owned_source(**source)

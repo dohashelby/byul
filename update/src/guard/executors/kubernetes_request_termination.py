@@ -48,8 +48,9 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})
     configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification'})
 
-    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
+    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None,expected_target_file_sha256=None):
         super().__init__(cfg,environ=environ);self.runner=runner;self.expected_target_sha256=expected_target_sha256
+        self.expected_target_file_sha256=expected_target_file_sha256
 
     def validate_policy(self,check,values):
         consumer=self._consumer(check)
@@ -57,6 +58,12 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         if check.id!=self.check_id or getattr(check,"collection_profile",None)!=self.collection_profile:
             raise ValueError("TERMINATION_PROFILE_UNSUPPORTED")
         self.policy_normalizer(values)
+
+    def prepared_retry_records(self, check, env, values, *, expected_target_sha256=None):
+        if type(self) is not KubernetesRequestTerminationExecutor or check.id != 'LIF-12':
+            raise ValueError('RETRY_PROFILE_UNSUPPORTED')
+        consumer = self._consumer(check)
+        consumer.prepared_retry_records(check, env, values, expected_target_sha256=expected_target_sha256)
 
     def _consumer(self,check):
         # Only the public dispatcher selects consumers; subclasses never redispatch.
@@ -73,6 +80,10 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             raise ValueError('TERMINATION_PROFILE_UNSUPPORTED')
         implementation=branches[key]
         if implementation is None:return self
+        if implementation is KubernetesRetryRecordExecutor:
+            return implementation(self.common_input_config(),runner=self.runner,environ=self._environ,
+                expected_target_sha256=self.expected_target_sha256,
+                expected_target_file_sha256=self.expected_target_file_sha256)
         return implementation(self.common_input_config(),runner=self.runner,environ=self._environ,
             expected_target_sha256=self.expected_target_sha256)
 

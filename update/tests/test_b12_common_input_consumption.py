@@ -214,6 +214,44 @@ def test_scoped_record_reuses_recipe_bytes_only_while_file_matches(tmp_path, mon
     assert len(reads) == int(mode == 'changed')
 
 
+@pytest.mark.parametrize("mode", ["stable", "prepared-replaced", "recipe-replaced", "recipe-absent"])
+def test_pinned_common_record_reuses_only_the_verified_file_identity(tmp_path, monkeypatch, mode):
+    from guard.collectors import check_observations
+    from guard.executors import lifecycle_common_input_consumption as consumer
+
+    _, _, _, record, _, descriptor = inputs(tmp_path / "input", "process-device-provider")
+    path = Path(descriptor["records"]["process-device-provider"])
+    raw = path.read_bytes()
+    expected = {"path": str(path.absolute()), "sha256": sha256_hex(raw)}
+    reads, recipe = {}, {}
+    if mode == "prepared-replaced":
+        assert consumer._read(path, reads=reads, expected_file=expected) == (record, expected["sha256"])
+    elif mode == "recipe-absent":
+        path.unlink()
+        recipe[path] = check_observations.VerifiedRecord(None)
+        path.write_bytes(raw)
+    else:
+        recipe[path] = check_observations.VerifiedRecord(expected["sha256"], raw, check_observations.path_identity(path))
+    if mode.endswith("-replaced"):
+        replacement = path.with_name("replacement.json")
+        replacement.write_bytes(raw)
+        replacement.replace(path)
+
+    original_open = Path.open
+    def no_fallback(candidate, *args, **kwargs):
+        if candidate == path:
+            pytest.fail("pinned record reopened after custody changed")
+        return original_open(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", no_fallback)
+    with check_observations.bind(recipe, {}):
+        if mode == "stable":
+            assert consumer._read(path, reads=reads, expected_file=expected) == (record, expected["sha256"])
+        else:
+            with pytest.raises(ValueError, match="^B_COMMON_INPUT_FILE_CHANGED$"):
+                consumer._read(path, reads=reads, expected_file=expected)
+
+
 @pytest.mark.parametrize("mode,expected_reads,expected_decodes", [
     ("separate", 5, 2),
     ("shared", 3, 1),

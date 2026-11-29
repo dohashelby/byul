@@ -15,7 +15,8 @@ from guard.executors import registry
 from guard.executors.container_config import collect_kubernetes_process_permissions, read_kubernetes_process_observations
 from guard.executors.http_common import Ctx
 from guard.executors.kubernetes_credential_exposure import KubernetesCredentialExposureExecutor
-from guard.models import ExecStatus, Verdict, canonical_json, sha256_hex
+from guard.executors.kubernetes_ipc_product import KubernetesIPCProductExecutor
+from guard.models import ExecStatus, Verdict, canonical_json, load_pack, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
 from guard.runtime.kubernetes_process import SCHEMA, SOURCE_SHA256
 from guard.store import Store
@@ -128,6 +129,97 @@ def context(tmp_path, *, kind="normal", mode=None, normal_mode=None):
               policy_values=PERMISSION_VALUES, timeout=1, allow_mutating=False, keys={}, secrets=[],
               cprobe=transport, workdir=tmp_path, started=T0)
     return ctx, world
+
+
+@pytest.mark.parametrize('coverage', ['single-complete', 'multiple-complete', 'partial'])
+def test_approved_ipc_path_metadata_uses_owned_reader_without_any_connection(tmp_path, monkeypatch, coverage):
+    ctx, world = context(tmp_path)
+    pack = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE')
+    check = pack.checks['PLT-02']
+    protected = '/run/fixture/engine.sock'
+    second_path = '/run/fixture/second.sock'
+    partial = coverage == 'partial'
+    selected_paths = [protected] if coverage == 'single-complete' else [protected, second_path]
+    values = {'protected_unix_paths': selected_paths, 'allowed_ipc_uids': ['1000']}
+    target_path = tmp_path / 'target.json'
+    target_path.write_bytes(canonical_json(ctx.target))
+    target_hash = sha256_hex(target_path.read_bytes())
+
+    def limited_runner(argv, **kwargs):
+        result = world.runner(argv, **kwargs)
+        if 'exec' in argv:
+            assert json.loads(kwargs['input_bytes']) == {'candidate_paths': selected_paths}
+            if partial:
+                observed = json.loads(result['stdout_bytes'])
+                observed['candidate_metadata'][1].update(state='unavailable',
+                    metadata_identity_stable=False, path_chain_sha256=None, diagnostic_codes=['PATH_METADATA_UNAVAILABLE'])
+                result['stdout_bytes'] = canonical_json(observed)
+        return result
+
+    def wrong_lane(*args, **kwargs):
+        pytest.fail('A connection collector selected the protected-path metadata path')
+
+    monkeypatch.setattr('guard.executors.kubernetes_ipc_product.collect_kubernetes_unix_ipc', wrong_lane)
+    config = {'target': str(target_path), 'protected_path_metadata_only': True}
+    executor = KubernetesIPCProductExecutor(config, runner=limited_runner, expected_target_sha256=target_hash)
+    draft = executor.run(check, ctx.env, values, ctx.adapter, tmp_path / 'work')
+    assert draft.status == (ExecStatus.ABORTED if partial else ExecStatus.COMPLETED)
+    assert draft.data_origin.value == 'EXAMPLE'
+    assert draft.abort_reason == ('KUBERNETES_IPC_PATH_METADATA_UNAVAILABLE' if partial else None)
+    assert world.process_reads == 1 and not world.packets
+    rows = draft.observations['unix_ipc_trials'].value
+    assert [row['path_sha256'] for row in rows] == [sha256_hex(path.encode()) for path in
+                                                   ([protected] if partial else selected_paths)]
+    assert all(row['state'] == 'absent_in_reader_namespace' and row['access_tested'] is False for row in rows)
+    assert not draft.normal_control.attempted
+    assert not draft.observations['unix_ipc_violations'].collected
+    assert draft.observations['ipc_scope_complete'].value is False
+    summary = draft.artifacts[0].path.read_text()
+    assert all(value not in summary for value in (protected, second_path, PRIVATE))
+    capture = json.loads(summary.splitlines()[-1])
+    assert capture['uncollected_path_sha256'] == ([sha256_hex(second_path.encode())] if partial else [])
+    assert ('IPC_PATH_METADATA_UNAVAILABLE' in capture['diagnostic_codes']) is partial
+
+    invalid = KubernetesIPCProductExecutor(config, runner=limited_runner, expected_target_sha256='f' * 64)
+    with pytest.raises(ValueError, match='KUBERNETES_IPC_PRODUCT_CONFIGURATION_INVALID'):
+        invalid.run(check, ctx.env, values, ctx.adapter, tmp_path / 'wrong-target')
+    assert world.process_reads == 1
+
+
+@pytest.mark.parametrize('case,error', [
+    ('ordinary', None),
+    ('zero-duration', 'KUBERNETES_IPC_PRODUCT_CONFIGURATION_INVALID'),
+    ('foreign-model-revision', 'KUBERNETES_HTTP_BINDING_UNAVAILABLE'),
+    ('changed-target-pin', 'KUBERNETES_IPC_PRODUCT_CONFIGURATION_INVALID'),
+    ('missing-marker', 'KUBERNETES_IPC_PATH_METADATA_CONFIGURATION_INVALID'),
+])
+def test_protected_paths_preparation_checks_saved_target_without_collecting(tmp_path, monkeypatch, case, error):
+    def forbidden(*args, **kwargs):
+        pytest.fail('PLT-02 preparation must not contact the target or read processes')
+
+    monkeypatch.setattr(KubernetesHTTP, '_verify', forbidden)
+    monkeypatch.setattr(KubernetesHTTP, '__call__', forbidden)
+    monkeypatch.setattr(KubernetesHTTP, 'process_snapshot', forbidden)
+    env, target = full_inputs()
+    target['lab'] = False
+    if case == 'foreign-model-revision':
+        target['model_mapping']['revision'] = ('1' if env.model.revision == '0' * 40 else '0') * 40
+    raw = canonical_json(target)
+    target_path = tmp_path / 'saved-target.json'
+    target_path.write_bytes(raw)
+    digest = sha256_hex(raw)
+    cfg = {'target': str(target_path), 'max_duration_seconds': 0 if case == 'zero-duration' else 30}
+    if case != 'missing-marker':
+        cfg['protected_path_metadata_only'] = True
+    executor = KubernetesIPCProductExecutor(cfg, runner=forbidden, expected_target_sha256=digest)
+    expected = 'f' * 64 if case == 'changed-target-pin' else digest
+    check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['PLT-02']
+    values = {'protected_unix_paths': ['/run/fixture/engine.sock'], 'allowed_ipc_uids': ['1000']}
+    if error is None:
+        executor.prepared_protected_paths(check, env, values, expected_target_sha256=expected)
+    else:
+        with pytest.raises(ValueError, match=f'^{error}$'):
+            executor.prepared_protected_paths(check, env, values, expected_target_sha256=expected)
 
 
 @pytest.mark.parametrize("kind,expected", [("normal", Verdict.UNKNOWN), ("root", Verdict.FAIL),

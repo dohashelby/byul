@@ -163,6 +163,31 @@ def test_even_sealed_original_requires_consistent_bound_control_metadata(origina
         subject.read_passive_api_hop(Store.read_only(store.root), **scope)
 
 
+@pytest.mark.parametrize('mutation', ['missing', 'duplicate', 'wrong-route', 'outcome'])
+def test_passive_hop_requires_the_persisted_functional_receipt(original, mutation):
+    store, source, scope, world = original
+    old, = source.artifacts
+    rows = [json.loads(line) for line in (store.root / old.path).read_bytes().splitlines()]
+    index, = (i for i, row in enumerate(rows) if row.get('via') == 'functional-engine')
+    if mutation == 'missing':
+        del rows[index]
+    elif mutation == 'duplicate':
+        rows.insert(index, rows[index].copy())
+    elif mutation == 'wrong-route':
+        rows[index]['route'] = 'POST /v1/chat/completions'
+    else:
+        rows[index]['outcome'] = 503
+    # Keep the original positive summary and EVD observations. The store
+    # validates content integrity, while the reader must validate consistency.
+    artifact = store.put_artifact(b'\n'.join(canonical_json(row) for row in rows) + b'\n')
+    updated = old.model_copy(update={'path': artifact.path, 'sha256': artifact.sha256, 'bytes': artifact.bytes})
+    alternate = source.model_copy(update={'revision': source.revision + 1, 'artifacts': [updated]}).seal()
+    store.put(alternate)
+    with pytest.raises(subject.PassiveApiHopUnavailable, match='PASSIVE_API_HOP_ARTIFACT_UNVERIFIED'):
+        subject.read_passive_api_hop(Store.read_only(store.root), **{**scope, 'source_ref': alternate.ref()})
+    assert len(world.packets) == world.process_reads == 1
+
+
 def test_passive_draft_inherits_both_sides_and_never_runs_a_normal_control(paired_original):
     check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['PLT-08']
     _, baseline, baseline_scope, _ = paired_original[Side.baseline]

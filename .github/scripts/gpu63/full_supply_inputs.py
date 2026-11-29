@@ -14,6 +14,7 @@ from tools.mvp_a_input_preflight import _read
 
 CHECKS = tuple(sorted(set(CHECK_PROFILES) - {"SUP-06"}))
 REQUESTED = ("OBS-11", *CHECKS)
+ROLE_INPUTS_FILENAME = "role-inputs.toml"
 
 
 def inventory(roots):
@@ -28,7 +29,7 @@ def inventory(roots):
                 path = Path(directory) / name
                 if name == "boot-record.json":
                     records.append(str(path))
-                if name.endswith(".toml") and ("guard" in name or "supply" in name):
+                if name.endswith(".toml") and (name == ROLE_INPUTS_FILENAME or "guard" in name or "supply" in name):
                     configs.append(path)
     return sorted(set(configs)), {"searched_roots": [str(r) for r in roots], "closed_record_files": sorted(records),
                                  "candidate_config_count": len(set(configs)), "unreadable": sorted(unreadable)}

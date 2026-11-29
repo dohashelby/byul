@@ -448,7 +448,7 @@ def run(args):
                 # Keep an original EVD/RPT for the already closed records even if the node later restarts.
                 checkpoint = export / "before-model-boots"
                 checkpoint.mkdir()
-                partial_cfg = stock.save(checkpoint, "role-inputs.toml", dumps_toml(configs).encode())
+                partial_cfg = stock.save(checkpoint, full_supply_inputs.ROLE_INPUTS_FILENAME, dumps_toml(configs).encode())
                 checkpoint_root = root / "before-model-boots"
                 checkpoint_root.mkdir()
                 try:
@@ -458,7 +458,7 @@ def run(args):
                     progress["before_model_boots_error"] = error_details(error)
         phase = "original-product"
         print(phase, flush=True)
-        config = stock.save(folder, "role-inputs.toml", dumps_toml(configs).encode())
+        config = stock.save(folder, full_supply_inputs.ROLE_INPUTS_FILENAME, dumps_toml(configs).encode())
         progress["summary"] = sequential63.run_side(root, folder, args.side, captured, pack, pol, supply_configs=[config])
         if snapshot(kube, run_id, uid) != (binding, owner):
             raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")

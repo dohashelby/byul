@@ -6,6 +6,13 @@ from .vllm import REQUEST_BINDING_GPU_IMAGE
 # The tagged final runtime stages install the vLLM wheel into system Python.
 # The collector verifies these files inside the selected container at runtime.
 _SOURCE_ROOT = "/usr/local/lib/python3.12/dist-packages/vllm"
+_AOT_LOG_PATTERN = (
+    r"(?P<time>[0-9T:.Z-]{20,30}) (?P<process>\([A-Za-z0-9_-]{1,40} pid=[1-9][0-9]{0,8}\) )?"
+    r"INFO [0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} "
+    r"\[decorators\.py:(?P<line>[0-9]{1,5})\] "
+    r"(?:saved AOT compiled function to|(?P<load>Directly load AOT compilation from path)) "
+    r"(?P<path>/cache/vllm/torch_compile_cache/torch_aot_compile/[a-f0-9]{64}/rank_0_0)/model"
+)
 _SOURCE_PROFILES = {
     "0.30.0": {
         "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
@@ -13,6 +20,7 @@ _SOURCE_PROFILES = {
         "line": 5416,
         "graph_capture_line": 6929,
         "compile_backend": ("fa4bff8920b363efbbde9456f135fa9d2c004a5bde1898877f177418b2d8b008", 1094),
+        "compile_aot": ("cab6962e8a1fead59c75f5ed8cb4732f9e5441ff972030c2f4b1c4ba0c58de3c", 719, 313),
         "safetensors_reader": {
             "file_sha256": {
                 "model_executor/model_loader/weight_utils.py":
@@ -38,6 +46,7 @@ _SOURCE_PROFILES = {
         "line": 5354,
         "graph_capture_line": 6854,
         "compile_backend": ("16af622b799f22f30eaa1c78f7ccca9d54c7c72785ad89e90c87e859bf8ef876", 1090),
+        "compile_aot": ("ebbb909015f31c9d71cddef6718dc77459e05e3c70f49383f6b639595272c8a7", 717, 312),
         "safetensors_reader": {
             "file_sha256": {
                 "model_executor/model_loader/weight_utils.py":
@@ -102,7 +111,7 @@ def compile_cache_profile(env):
     if profile is None:
         raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
     backend_sha256, directory_line = profile["compile_backend"]
-    return {
+    source = {
         "file_sha256": {
             "compilation/backends.py": backend_sha256,
             "compilation/monitor.py": "43b24c5cb1bc4d32dc979f3222596905c7b3acc58415328a234402e6edc76abf",
@@ -114,6 +123,15 @@ def compile_cache_profile(env):
         "relative_directory_pattern": "torch_compile_cache/[0-9a-f]{10}/rank_0_0/backbone",
         "artifact_name": "vllm_compile_cache.py",
     }
+    if aot := profile.get("compile_aot"):
+        source_sha256, save_line, load_line = aot
+        source["aot"] = {
+            "file_sha256": {"compilation/decorators.py": source_sha256},
+            "save_call_linenumber": save_line,
+            "load_call_linenumber": load_line,
+            "log_pattern": _AOT_LOG_PATTERN,
+        }
+    return source
 
 
 def safetensors_reader_profile(env):

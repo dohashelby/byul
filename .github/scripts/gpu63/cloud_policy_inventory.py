@@ -1,7 +1,7 @@
 """Link retained cloud-run metadata, policy inputs and original evidence without external I/O."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -62,6 +62,20 @@ FILES = ("environment.json", "policy.json", "target.json", "plan.json", "report.
 FILE_BOUND = 8 * 1024**2
 ARCHIVE_BOUND = 256 * 1024**2
 HEX = re.compile(r"[a-f0-9]{64}")
+PAIRED_SCOPES = ("REQ-02", "PLT-12")
+PAIRED_FILES = ("guard-report.json", "guard-evidence.zip")
+PAIRED_OBSERVATIONS = {
+    "REQ-02": (
+        ("route_events", "native_route_events", "native_route_associations"),
+        ("route_producer_authenticated", "native_route_authorization_verified",
+         "route_authorization_scope_complete", "native_route_scope_complete"),
+    ),
+    "PLT-12": (
+        ("copy_inventory_declarations", "copy_event_declarations", "copy_record_snapshots"),
+        ("copy_producer_authenticated", "copy_issuer_verified", "copy_membership_verified",
+         "copy_treatment_verified", "copy_reuse_enforcer_verified", "copy_scope_complete"),
+    ),
+}
 
 
 def checksum(raw):
@@ -82,8 +96,15 @@ def document(raw):
 def extract_known(path):
     """Read only fixed archive names. Tar members are streamed and never extracted to disk."""
     names = {f"capture/{side}/{name}" for side in SIDES for name in FILES}
+    paired_names = {f"{cid.lower()}/{name}" for cid in PAIRED_SCOPES for name in PAIRED_FILES}
     if path.is_dir():
         result = {}
+        for name in paired_names:
+            item = path / name
+            if item.is_file():
+                if item.resolve() != item.absolute():
+                    raise ValueError("EXPORT_SYMLINK_DISALLOWED")
+                result[name] = _read(item, max_bytes=FILE_BOUND)[0]
         for name in names:
             side, basename = name.split("/")[1:]
             paired_file = basename if basename in {"policy.json", "plan.json", "report.json", "evidence.zip"} else (
@@ -100,6 +121,7 @@ def extract_known(path):
         return result
     if path.resolve() != path.absolute() or not path.is_file() or path.stat().st_size > ARCHIVE_BOUND:
         raise ValueError("EXPORT_ARCHIVE_DISALLOWED")
+    names.update(paired_names)
     result, total = {}, 0
     with tarfile.open(path, mode="r|*") as archive:
         for index, member in enumerate(archive):
@@ -137,12 +159,14 @@ def zip_member(bundle, manifest, name):
     return raw
 
 
-def bound_objects(raw, report, plan, env, side="single"):
-    """Check only exact EVD/RES refs named by the original report."""
-    outcomes = {}
+@contextmanager
+def bound_store(raw):
     with ZipFile(BytesIO(raw)) as bundle:
-        names = bundle.namelist()
-        if len(names) > 1024 or len(set(names)) != len(names) or bundle.getinfo("manifest.json").file_size > FILE_BOUND:
+        members = bundle.infolist()
+        names = {member.filename for member in members}
+        if (len(members) > 1024 or len(names) != len(members)
+                or sum(member.file_size for member in members) > ARCHIVE_BOUND
+                or bundle.getinfo("manifest.json").file_size > FILE_BOUND):
             raise ValueError("EVIDENCE_ARCHIVE_BOUND")
         manifest = document(bundle.read("manifest.json"))
         if manifest.get("format") != "guard-store-bundle/1":
@@ -155,56 +179,149 @@ def bound_objects(raw, report, plan, env, side="single"):
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, FILE_BOUND)
 
             def find(reference, cls):
-                row = connection.execute("SELECT body FROM objects WHERE id=? AND revision=? AND kind=?",
-                                         (reference["id"], reference["revision"], reference["kind"])).fetchone()
-                if row is None:
-                    raise ValueError("EVIDENCE_REF_MISSING")
-                obj = checked_obj(row[0].encode(), cls)
+                matches = connection.execute("SELECT body FROM objects WHERE id=? AND revision=? AND kind=? LIMIT 2",
+                                             (reference["id"], reference["revision"], reference["kind"])).fetchall()
+                if len(matches) != 1:
+                    raise ValueError("EVIDENCE_REF_AMBIGUOUS" if matches else "EVIDENCE_REF_MISSING")
+                obj = checked_obj(matches[0][0].encode(), cls)
                 if ref(obj) != reference:
                     raise ValueError("EVIDENCE_REF_MISMATCH")
                 return obj
 
-            report_refs = {entry.sha256 for entry in report.refs}
-            for row in report.to_dict()["by_check"]:
-                cid, outcome = row["check_id"], row.get(side)
-                if cid not in IDS or outcome is None or outcome.get("result") is None:
-                    continue
-                try:
-                    result_ref = outcome["result"]
-                    res = find(result_ref, Result)
-                    evidence_ref = outcome.get("evidence_ref") or res.evidence.model_dump(mode="json")
-                    if {evidence_ref["sha256"], result_ref["sha256"]} - report_refs:
-                        raise ValueError("EVIDENCE_REF_UNBOUND")
-                    evd = find(evidence_ref, Evidence)
-                    if (evd.check_id != cid or res.check_id != cid or evd.plan != plan.ref()
-                            or evd.environment != env.ref() or res.evidence != evd.ref()
-                            or evd.side.value != side or res.side.value != side
-                            or outcome.get("execution_status", evd.execution.status.value) != evd.execution.status.value
-                            or res.verdicts.security.value != outcome["security"]):
-                        raise ValueError("EVIDENCE_RELATION_MISMATCH")
-                    artifacts = []
-                    for attachment in evd.artifacts:
-                        name = f"artifacts/{attachment.sha256}"
-                        if not HEX.fullmatch(attachment.sha256):
-                            raise ValueError("EVIDENCE_ARTIFACT_REF_INVALID")
-                        content = zip_member(bundle, manifest, name)
-                        if len(content) != attachment.bytes or checksum(content) != attachment.sha256:
-                            raise ValueError("EVIDENCE_ARTIFACT_REF_MISMATCH")
-                        artifacts.append({"name": attachment.name, "member": name, "sha256": checksum(content),
-                                          "bytes": len(content)})
-                    reason = (evd.execution.abort_reason or "").partition(":")[0]
-                    outcomes[cid] = {"evidence_ref": evidence_ref, "result_ref": result_ref,
-                                     "execution_status": evd.execution.status.value, "security": outcome["security"],
-                                     "security_failure_tags": outcome.get("security_failure_tags", []),
-                                     "data_origin": evd.data_origin.value, "normal_attempted": evd.normal_control.attempted,
-                                     "challenge_attempted": any(item.attempted for item in evd.challenges),
-                                     "collected_observations": sorted(key for key, value in evd.observations.items()
-                                                                      if value.collected),
-                                     "abort_code": reason if re.fullmatch(r"[A-Z][A-Z_0-9]{0,100}", reason) else None,
-                                     "artifacts": artifacts}
-                except (KeyError, TypeError, ValueError, OSError, sqlite3.Error) as error:
-                    outcomes[cid] = {"error": error_code(error)}
+            yield bundle, manifest, find
+
+
+def bound_objects(raw, report, plan, env, side="single"):
+    """Check only exact EVD/RES refs named by the original report."""
+    with bound_store(raw) as store:
+        return report_rows(*store, report, plan, env, side)
+
+
+def report_rows(bundle, manifest, find, report, plan, env, side, check_id=None):
+    outcomes = {}
+    report_refs = [entry.model_dump(mode="json") for entry in report.refs]
+    manifest_refs = [entry.model_dump(mode="json") for entry in report.inputs_manifest] if check_id else []
+    for row in report.to_dict()["by_check"]:
+        cid, outcome = row["check_id"], row.get(side)
+        if (cid not in IDS or (check_id is not None and cid != check_id)
+                or outcome is None or outcome.get("result") is None):
+            continue
+        try:
+            result_ref = outcome["result"]
+            res = find(result_ref, Result)
+            evidence_ref = outcome.get("evidence_ref") or res.evidence.model_dump(mode="json")
+            if evidence_ref not in report_refs or result_ref not in report_refs:
+                raise ValueError("EVIDENCE_REF_UNBOUND")
+            if check_id and (evidence_ref not in manifest_refs or result_ref not in manifest_refs):
+                raise ValueError("PAIRED_ROW_MANIFEST_MISMATCH")
+            evd = find(evidence_ref, Evidence)
+            if check_id and ([link for link in res.refs if link.kind == "POL"] != [plan.inputs.policy]
+                             or evd.ref() not in res.refs or res.evaluation_mode is not None):
+                raise ValueError("PAIRED_RESULT_POLICY_MISMATCH")
+            if (evd.check_id != cid or res.check_id != cid or evd.plan != plan.ref()
+                    or evd.environment != env.ref() or res.evidence != evd.ref()
+                    or evd.side.value != side or res.side.value != side
+                    or outcome.get("execution_status", evd.execution.status.value) != evd.execution.status.value
+                    or res.verdicts.security.value != outcome["security"]):
+                raise ValueError("EVIDENCE_RELATION_MISMATCH")
+            artifacts = []
+            for attachment in evd.artifacts:
+                name = f"artifacts/{attachment.sha256}"
+                if not HEX.fullmatch(attachment.sha256):
+                    raise ValueError("EVIDENCE_ARTIFACT_REF_INVALID")
+                content = zip_member(bundle, manifest, name)
+                if len(content) != attachment.bytes or checksum(content) != attachment.sha256:
+                    raise ValueError("EVIDENCE_ARTIFACT_REF_MISMATCH")
+                artifacts.append({"name": attachment.name, "member": name, "sha256": checksum(content),
+                                  "bytes": len(content)})
+            reason = (evd.execution.abort_reason or "").partition(":")[0]
+            outcomes[cid] = {"evidence_ref": evidence_ref, "result_ref": result_ref,
+                             "execution_status": evd.execution.status.value, "security": outcome["security"],
+                             "security_failure_tags": outcome.get("security_failure_tags", []),
+                             "data_origin": evd.data_origin.value, "normal_attempted": evd.normal_control.attempted,
+                             "challenge_attempted": any(item.attempted for item in evd.challenges),
+                             "collected_observations": sorted(key for key, value in evd.observations.items()
+                                                              if value.collected),
+                             "abort_code": reason if re.fullmatch(r"[A-Z][A-Z_0-9]{0,100}", reason) else None,
+                             "artifacts": artifacts}
+            if check_id in PAIRED_OBSERVATIONS:
+                lists, flags = PAIRED_OBSERVATIONS[check_id]
+                counts, observed = {}, {}
+                for key, observation in evd.observations.items():
+                    if observation.collected and key in lists and type(observation.value) is list:
+                        counts[key] = len(observation.value)
+                    if observation.collected and key in flags and type(observation.value) is bool:
+                        observed[key] = observation.value
+                outcomes[cid]["execution_attempt_id"] = evd.execution.attempt_id
+                outcomes[cid]["retained_observation_counts"] = counts
+                outcomes[cid]["retained_observation_flags"] = observed
+        except (KeyError, TypeError, ValueError, OSError, sqlite3.Error) as error:
+            outcomes[cid] = {"error": error_code(error)}
     return outcomes
+
+
+def inspect_paired_scope(files, cid):
+    """Read a check-scoped historical bundle without treating it as deployment input."""
+    raws = {name: files[f"{cid.lower()}/{name}"] for name in PAIRED_FILES
+            if f"{cid.lower()}/{name}" in files}
+    result = {"files": {name: {"sha256": checksum(raw), "bytes": len(raw)} for name, raw in raws.items()},
+              "deployment_target_verified": False, "report_bundle_verified": False, "sides": {}}
+    try:
+        if set(raws) != set(PAIRED_FILES):
+            raise ValueError("PAIRED_REPORT_OR_EVIDENCE_MISSING")
+        report = checked_obj(raws["guard-report.json"], Report)
+        result["report_ref"] = ref(report)
+        report_rows_by_check = {row.check_id: row for row in report.by_check}
+        if (report.mode.value != "update" or len(report_rows_by_check) != len(report.by_check)
+                or cid not in report_rows_by_check or not report_rows_by_check[cid].selected
+                or report_rows_by_check[cid].carried_over is not None):
+            raise ValueError("PAIRED_REPORT_SCOPE_MISMATCH")
+        with bound_store(raws["guard-evidence.zip"]) as (bundle, manifest, find):
+            stored_report = find(ref(report), Report)
+            if stored_report != report:
+                raise ValueError("PAIRED_REPORT_STORE_MISMATCH")
+            result["report_bundle_verified"] = True
+            inputs = report.inputs_manifest
+            plans = [item for item in inputs if item.kind == "PLAN"]
+            if len(plans) != 1:
+                raise ValueError("PAIRED_PLAN_REF_MISSING_OR_AMBIGUOUS")
+            plan = find(plans[0].model_dump(mode="json"), Plan)
+            plan_items = {item.check_id: item for item in plan.items}
+            if (len(plan_items) != len(plan.items) or cid not in plan_items or not plan_items[cid].selected
+                    or plan_items[cid].carried_over is not None):
+                raise ValueError("PAIRED_PLAN_SELECTION_MISMATCH")
+            policy = find(plan.inputs.policy.model_dump(mode="json"), Policy)
+            env_refs = plan.inputs.environments
+            if (plan.mode != report.mode or len(env_refs) != 2 or env_refs[0] == env_refs[1]
+                    or plan.inputs.pack != policy.pack or report.policy_status != policy.status
+                    or any(item not in inputs or item not in report.refs
+                           for item in (plan.ref(), policy.ref(), policy.pack, *env_refs))):
+                raise ValueError("PAIRED_PLAN_INPUTS_MISMATCH")
+            known_versions = versions()
+            sides = {}
+            for side, env_ref in zip(SIDES, env_refs):
+                expected = known_versions[side]
+                env = find(env_ref.model_dump(mode="json"), Environment)
+                if (env.engine.name, env.engine.version, env.engine.image_digest) != (
+                        expected["engine"], expected["version"], expected["image"]):
+                    raise ValueError("PAIRED_RELEASE_MISMATCH")
+                row = report_rows(bundle, manifest, find, report, plan, env, side, cid).get(cid, {})
+                if "error" in row:
+                    raise ValueError(row["error"])
+                if not row:
+                    raise ValueError("PAIRED_ROW_MISSING")
+                sides[side] = {"environment_ref": ref(env), "version": env.engine.version, "row": row}
+            attempts = {side["row"]["execution_attempt_id"] for side in sides.values()}
+            if (len(attempts) != 1 or not all(attempts)
+                    or (report.execution_attempt_id is not None and report.execution_attempt_id not in attempts)):
+                raise ValueError("PAIRED_EXECUTION_ATTEMPT_MISMATCH")
+            result.update(sides=sides, plan_ref=ref(plan), policy_ref=ref(policy), official=report.official,
+                          report_data_origin=report.data_origin.value, policy_status=policy.status.value,
+                          shared_execution_attempt_id=next(iter(attempts)),
+                          execution_attempt_anchored_in_report=report.execution_attempt_id is not None)
+    except (KeyError, TypeError, ValueError, OSError, BadZipFile, sqlite3.Error) as error:
+        result["error"] = error_code(error)
+    return result
 
 
 def error_code(error):
@@ -359,7 +476,12 @@ def inventory(exports, *, policy_path=None, supplied=None):
         runtime_inputs = input_audit(policy_path, supplied or {},
                                      {side: env for side, (_, env, _) in inspected.items()},
                                      {side: target for side, (_, _, target) in inspected.items()})
-        groups.append({"source": str(export), "sides": sides, "runtime_policy_inputs": runtime_inputs})
+        group = {"source": str(export), "sides": sides, "runtime_policy_inputs": runtime_inputs}
+        scopes = {cid: inspect_paired_scope(files, cid) for cid in PAIRED_SCOPES
+                  if any(f"{cid.lower()}/{name}" in files for name in PAIRED_FILES)}
+        if scopes:
+            group["retained_paired_scopes"] = scopes
+        groups.append(group)
     return {"schema": "byul-retained-cloud-evidence-inventory/1",
             "rank_source": {"sheet": "전체 범위와 근거", "range": "A31:C62"},
             "ordered_scope": [{"rank": rank, "check_id": cid, "evidence_family": family, "requires": needed}

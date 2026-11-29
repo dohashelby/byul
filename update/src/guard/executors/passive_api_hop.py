@@ -200,6 +200,15 @@ def _read_summary(store, source):
     decoded = [strict_json(line, limit=_MAX_ARTIFACT_BYTES) for line in lines]
     summaries = [row for row in decoded if type(row) is dict and row.get('summary') is True]
     _require(len(summaries) == 1 and summaries[0] is decoded[-1], code)
+    # PLT-01 writes its functional outcome before the final transport summary.
+    # A sealed, internally inconsistent artifact cannot establish the hop.
+    controls = [row for row in decoded[:-1] if type(row) is dict and row.get('via') == 'functional-engine']
+    _require(len(controls) == 1, code)
+    control, = controls
+    _require(control.get('origin') == 'trusted' and control.get('key') == 'allowed'
+             and control.get('method') == 'POST' and control.get('route') == LOGICAL_ID.removeprefix('func|')
+             and control.get('basis') == 'http' and type(control.get('outcome')) is int and control['outcome'] == 200,
+             code)
     return summaries[0], artifact.sha256
 
 

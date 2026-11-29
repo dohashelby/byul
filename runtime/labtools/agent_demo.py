@@ -1,9 +1,10 @@
 """Demonstrate the BYUL agent policy profile against a running Gateway.
 
-Sends one allowed agent request (approved get_order tool + json_schema) and
+Sends one allowed agent request (approved get_order tool + tool_choice) and
 several policy-rejected requests (unapproved cancel_order tool, regex schema,
 invalid meta-schema, tool definition bomb, and optionally a principal without
-tool_use role), then prints a concise summary table.
+tool_use role), prints each case's Korean title and result immediately, then
+prints a concise summary table.
 
 Only the Python standard library is used. Tokens are read from environment
 variables so they never appear on the command line or in output files:
@@ -31,6 +32,7 @@ from urllib.request import Request, urlopen
 @dataclass(frozen=True)
 class DemoCase:
     name: str
+    title_ko: str
     expected_status: int
     expected_code: str | None
     payload: dict[str, Any]
@@ -70,37 +72,26 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
             },
         },
     }
-    valid_schema = {
-        "type": "object",
-        "properties": {
-            "summary": {"type": "string", "maxLength": 200},
-            "status": {"type": "string", "enum": ["pending", "shipped", "delivered"]},
-        },
-        "required": ["summary", "status"],
-        "additionalProperties": False,
-    }
     choice_value: Any = (
         {"type": "function", "function": {"name": "get_order"}} if tool_choice == "named" else tool_choice
     )
     cases = [
         DemoCase(
-            name="1_allowed_get_order_tool_and_schema",
+            name="1_allowed_get_order_tool",
+            title_ko="주문 조회 도구만 요청",
             expected_status=200,
             expected_code=None,
             payload={
                 "model": model,
-                "messages": [{"role": "user", "content": "Check order ORD-1001 status and summarize."}],
+                "messages": [{"role": "user", "content": "Check order ORD-1001 status."}],
                 "max_tokens": 64,
                 "tools": [safe_tool],
                 "tool_choice": choice_value,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": "order_summary", "schema": valid_schema},
-                },
             },
         ),
         DemoCase(
             name="2_denied_unapproved_cancel_order_tool",
+            title_ko="미승인 주문 취소 도구 포함 요청",
             expected_status=403,
             expected_code="TOOL_NAME_NOT_ALLOWED",
             payload={
@@ -113,6 +104,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
         ),
         DemoCase(
             name="3_denied_scenario8_regex_schema",
+            title_ko="허용되지 않은 정규식(pattern) 스키마 요청",
             expected_status=403,
             expected_code="SCHEMA_KEYWORD_NOT_ALLOWED",
             payload={
@@ -130,6 +122,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
         ),
         DemoCase(
             name="4_denied_scenario8_invalid_schema",
+            title_ko="잘못된 형식의 스키마 요청",
             expected_status=400,
             expected_code="SCHEMA_INVALID",
             payload={
@@ -147,6 +140,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
         ),
         DemoCase(
             name="5_denied_scenario9_tool_bomb",
+            title_ko="과도하게 큰 도구 정의 요청",
             expected_status=403,
             expected_code="TOOL_DEFINITION_TOO_LARGE",
             payload={
@@ -171,6 +165,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
         cases.append(
             DemoCase(
                 name="6_denied_missing_tool_role",
+                title_ko="도구 사용 역할 없는 사용자 요청",
                 expected_status=403,
                 expected_code="TOOLS_NOT_ALLOWED_FOR_ROLE",
                 payload={
@@ -264,6 +259,19 @@ def format_table(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def format_progress_line(index: int, total: int, case: DemoCase, row: dict[str, Any]) -> str:
+    status = row["actual_status"]
+    code = row["actual_code"]
+    if status == 200:
+        outcome = "200 통과"
+    elif status is not None:
+        detail = f" ({code})" if code and code not in ("-", "ALLOWED") else ""
+        outcome = f"{status} 거부{detail}"
+    else:
+        outcome = f"오류 ({code})"
+    return f"[{index}/{total}] {case.title_ko} → {outcome}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run BYUL agent profile allow/deny demo cases.")
     parser.add_argument("--url", required=True, help="Gateway base URL (e.g. http://127.0.0.1:8080)")
@@ -287,17 +295,20 @@ def main(argv: list[str] | None = None) -> int:
 
     context = _ssl_context(args.ca)
     cases = build_cases(args.model, tool_choice=args.tool_choice, include_basic_role_case=bool(basic_token))
-    rows = [
-        run_case(
+    rows: list[dict[str, Any]] = []
+    total = len(cases)
+    for idx, case in enumerate(cases, start=1):
+        row = run_case(
             args.url,
             basic_token if case.use_basic_token else agent_token,
             case,
             context=context,
             timeout=args.timeout,
         )
-        for case in cases
-    ]
-    print(format_table(rows))
+        rows.append(row)
+        print(format_progress_line(idx, total, case, row), flush=True)
+    print(flush=True)
+    print(format_table(rows), flush=True)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             json.dump({"url": args.url, "model": args.model, "results": rows}, handle, indent=2)

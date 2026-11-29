@@ -1382,9 +1382,9 @@
       "reviewed_at": "2026-11-29T10:50:28+00:00"
     },
     {
-      "manifest_sha256": "465985de12ea28a215c9e41085091fc1077f29aa750419b463a1a2ec7036f2ec",
+      "manifest_sha256": "c381c85b9f6b2e72d59013bbb9f424b9acfa1a1837fc0b0ac652a111bc409064",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-29T12:17:58+00:00"
+      "reviewed_at": "2026-11-29T12:29:56+00:00"
     }
   ]
 }

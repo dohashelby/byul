@@ -7,7 +7,7 @@ import stat
 
 from guard.configuration import (
     KUBERNETES_BOUND_CHECK_OPTIONS, STAGED_PASSIVE_HOP_EXECUTORS, for_check, merge_config, staged_observer_executors,
-    reviewed_dispatch_scope,
+    reviewed_entry_scope,
 )
 from guard.models import DataOrigin, Environment, Evidence, ExecStatus, Kind, Mode, Plan, Policy, Side, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
@@ -63,7 +63,7 @@ def validate_scope(pack, configurations, allowed_checks, *, plan=None, explicitl
         return False
     required = {CHECK, SOURCE_CHECK}
     _require(len(configurations) == 2, 'PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID')
-    scopes = [reviewed_dispatch_scope(raw, allowed_checks) for raw in configurations]
+    scopes = [reviewed_entry_scope(raw, allowed_checks) for raw in configurations]
     _require(all(scope is not None and required <= scope
                  and {cid for cid in scope if pack.checks[cid].executor == EXECUTOR} == {CHECK}
                  for scope in scopes), 'PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID')

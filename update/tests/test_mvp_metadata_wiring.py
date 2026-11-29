@@ -2332,10 +2332,13 @@ def test_reviewed_batch_reads_only_selected_audit_and_copy_records(tmp_path, sou
         assert coverage['unregistered_check_ids'] == []
     assert len(ready['check_support']) == 6 and not ready['ready'] and not candidate.exists()
     input_rows = {row['check']: row['detail'] for row in ready['checks'] if row['check'].startswith('inputs:')}
-    assert {label: detail for label, detail in input_rows.items() if '/OBS-09' not in label} == {
+    assert {label: detail for label, detail in input_rows.items() if label.rsplit('/', 1)[-1].removeprefix('inputs:') in configured} == {
         f'inputs:candidate/{check}': 'REVIEWED_RECORD_CANDIDATE_TARGET_DEFERRED' for check in configured}
-    # OBS-09 is now prepared like any selected check; this fixture gives it no executor.
-    assert {label for label in input_rows if '/OBS-09' in label} <= {f'inputs:{side}/OBS-09' for side in sides}
+    # Unconfigured checks (OBS-09, and PLT-12 without its snapshot mode) are now
+    # prepared like any selected check and may report only their own inputs.
+    unconfigured = set(checks) - configured
+    assert all(label.rsplit('/', 1)[-1].removeprefix('inputs:') in unconfigured
+               for label in input_rows if label.rsplit('/', 1)[-1].removeprefix('inputs:') not in configured)
 
     store = Store(tmp_path / 'store')
     put_pack(store, pack.path)
@@ -2496,7 +2499,7 @@ def test_obs11_reviewed_campaign_reads_each_current_side_and_leaves_obs09_to_its
 
     readiness = application.update_readiness(pack, envs, pol, cfg)
     # OBS-09 is prepared like any selected check; only its own inputs may be reported.
-    assert all('/OBS-09' in row['check'] for row in readiness['checks']
+    assert all(row['check'].endswith('OBS-09') for row in readiness['checks']
                if row['check'].startswith('inputs:') and not row['ok']), readiness
     assert {row['check_id'] for row in readiness['check_support']} == set(checks)
     assert all(not row['runtime_qualified'] for row in readiness['check_support'])

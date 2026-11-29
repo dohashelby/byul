@@ -180,6 +180,43 @@ def reviewed_dispatch_scope(raw, declared_checks):
     return declared_checks
 
 
+def reviewed_entry_scope(raw, declared_checks):
+    """Declared checks that use a reviewed normal entry in an all-selected campaign.
+
+    Dispatch no longer uses this subset. The bounded normal-only validators
+    compare their executor siblings within it, so a sibling check of the same
+    executor runs on its ordinary path instead of invalidating the campaign.
+    """
+    update = raw.get("update", {}) if type(raw) is dict else None
+    if type(update) is dict and update.get(REVIEW_ALL_SELECTED) is True and declared_checks is not None:
+        implementations = raw.get("executors")
+        optional = set()
+        if type(implementations) is dict:
+            optional.update(cid for cid, name in REVIEWED_PREPARED_CASES.items()
+                            if implementations.get(name) == "kubernetes")
+            overlays = raw.get(CHECK_CONFIG)
+            if type(overlays) is dict:
+                optional.update(cid for cid, (name, option) in REVIEWED_RECORD_CASES.items()
+                                if implementations.get(name) == "kubernetes"
+                                and type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
+        return frozenset(declared_checks) & (REVIEWED_NORMAL_CASES.keys() | optional)
+    return declared_checks
+
+
+REVIEWED_OPTION_SHARED_WITH_SIBLING = "REVIEWED_NORMAL_OPTION_SHARED_WITH_SIBLING"
+
+
+def _reject_shared_normal_options(raw, pack, scoped_checks, siblings):
+    """A normal-only option in a shared executor section would reach siblings."""
+    for check_id in scoped_checks:
+        executor = pack.checks[check_id].executor
+        option = KUBERNETES_BOUND_CHECK_OPTIONS.get(check_id)
+        base = raw.get(executor)
+        if (option is not None and type(base) is dict and option in base
+                and any(pack.checks[sibling].executor == executor for sibling in siblings)):
+            raise ValueError(REVIEWED_OPTION_SHARED_WITH_SIBLING)
+
+
 def update_allowed_checks(raw, pack):
     """Read the common execution allowlist without changing PLAN selection."""
     sides = raw.get("sides", {})
@@ -514,7 +551,9 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
         options = raw.get("update", {})
         if type(options) is dict and {REVIEWED_NORMAL_OPTION, REVIEW_ALL_SELECTED} & options.keys() and not campaign:
             raise ValueError("REVIEWED_NORMAL_CAMPAIGN_SCOPE_INVALID")
-        allowed_checks = reviewed_dispatch_scope(raw, declared_checks)
+        allowed_checks = reviewed_entry_scope(raw, declared_checks)
+        siblings = (set(declared_checks) - set(allowed_checks)
+                    if campaign and declared_checks is not None and allowed_checks is not None else set())
         if parser_mode:
             _validate_normal_option_placement(raw, SUP05_CONFIG_PARSER_OPTION,
                 {(CHECK_CONFIG, "SUP-05", SUP05_CONFIG_PARSER_OPTION)}, NORMAL_FILE_READS_SCOPE_ERROR)
@@ -718,6 +757,8 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                         or (type(bindings) is dict and "OBS-04" in bindings)):
                     raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
                 scoped["OBS-04"] = (local, None)
+        if siblings:
+            _reject_shared_normal_options(raw, pack, scoped, siblings)
         scopes.append(scoped)
         gateway_modes.append(scoped.get("OBS-01", ({}, None))[0].get(GATEWAY_RECORD_SNAPSHOT_OPTION) is True)
     for check_id, (_, _, scope_error) in _NORMAL_ONLY_CASES.items():

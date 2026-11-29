@@ -35,6 +35,7 @@ def for_side(config, side):
 
 
 CHECK_CONFIG = "check_config"
+AUDIT_CHECK_OUTSIDE_SCOPE = "AUDIT_CHECK_OUTSIDE_EXECUTION_SCOPE"
 UPDATE_CHECK_OUTSIDE_SCOPE = "UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE"
 GATEWAY_RECORD_SNAPSHOT_OPTION = "gateway_record_snapshot_only"
 CILIUM_EGRESS_STATUS_OPTION = "cilium_egress_status_only"
@@ -97,6 +98,19 @@ KUBERNETES_BOUND_CHECK_OPTIONS = {
 }
 REVIEWED_NORMAL_OPTION = "reviewed_normal_campaign"
 REVIEW_ALL_SELECTED = "review_all_selected_checks"
+REVIEWED_NORMAL_PATH_UNAVAILABLE = "REVIEWED_NORMAL_PATH_UNAVAILABLE"
+REVIEWED_PREPARED_CASES = {"LIF-10": "request_termination"}
+REVIEWED_RECORD_CASES = {
+    "OBS-01": ("required_event_record", RECORD_SNAPSHOT_OPTIONS["OBS-01"]),
+    "OBS-11": ("log_integrity", COLLECTION_STATUS_SNAPSHOT_OPTION),
+    "PLT-12": ("required_event_record", RECORD_SNAPSHOT_OPTIONS["PLT-12"]),
+}
+REVIEWED_RECORD_BINDINGS = {
+    "OBS-01": {"record_session", "record_producer", "test_actors"},
+    "OBS-11": {"record_session"},
+    "PLT-12": {"record_session", "record_producer"},
+}
+REVIEWED_RECORD_FILES = {"PLT-12": "copy_inventory"}
 REVIEWED_NORMAL_CASES = {
     check: (executor, SUP05_CONFIG_PARSER_OPTION if check == "SUP-05" else option)
     for check, (executor, option, _) in _NORMAL_ONLY_CASES.items()
@@ -119,7 +133,9 @@ REVIEWED_NORMAL_CASES.update({
 
 
 def reviewed_check_settings(check_id):
-    _, option = REVIEWED_NORMAL_CASES[check_id]
+    if check_id in REVIEWED_PREPARED_CASES:
+        return {}
+    _, option = REVIEWED_NORMAL_CASES.get(check_id) or REVIEWED_RECORD_CASES[check_id]
     if option is None:
         return {}
     return {option: "local-containerd-v1" if check_id == "SUP-04" else True}
@@ -140,18 +156,37 @@ def reviewed_normal_executors(raw):
             or any(type(check) is not str for check in allowed)
             or not review_all and not set(allowed) <= REVIEWED_NORMAL_CASES.keys()
             or len(allowed) != len(set(allowed)) or ("PLT-08" in allowed and "PLT-01" not in allowed)
-            or any(key in raw for key in ("lab_activation", "record_attestation", "run_binding"))):
+            or any(key in raw for key in ("lab_activation", "record_attestation"))):
         return set()
     runnable = reviewed_dispatch_scope(raw, frozenset(allowed))
+    bindings = raw.get("run_binding")
+    record_checks = runnable & REVIEWED_RECORD_CASES.keys()
+    if record_checks:
+        if type(bindings) is not dict or bindings.keys() != record_checks:
+            return set()
+        if any(type(bindings[cid]) is not dict or bindings[cid].keys() != REVIEWED_RECORD_BINDINGS[cid]
+               for cid in record_checks):
+            return set()
+    elif "run_binding" in raw:
+        return set()
     expected = {cid: settings for cid in runnable if (settings := reviewed_check_settings(cid))}
-    executors = {REVIEWED_NORMAL_CASES[cid][0] for cid in runnable}
+    for cid in record_checks & REVIEWED_RECORD_FILES.keys():
+        key = REVIEWED_RECORD_FILES[cid]
+        path = raw[CHECK_CONFIG][cid].get(key)
+        if type(path) is not str or not path:
+            return set()
+        expected[cid][key] = path
+    prepared_executors = {REVIEWED_PREPARED_CASES[cid] for cid in runnable & REVIEWED_PREPARED_CASES.keys()}
+    executors = {REVIEWED_NORMAL_CASES[cid][0] for cid in runnable & REVIEWED_NORMAL_CASES.keys()} | prepared_executors
+    executors.update(REVIEWED_RECORD_CASES[cid][0] for cid in record_checks)
     if (raw.get(CHECK_CONFIG) != expected or raw.get("executors") != dict.fromkeys(executors, "kubernetes")):
         return set()
     targets = set()
     for name in executors:
         settings = raw.get(name)
-        if (type(settings) is not dict or set(settings) != {"target"}
-                or type(settings["target"]) is not str or not settings["target"]):
+        keys = {"target", "prepared"} if name in prepared_executors else {"target"}
+        if (type(settings) is not dict or settings.keys() != keys
+                or any(type(settings[key]) is not str or not settings[key] for key in keys)):
             return set()
         targets.add(settings["target"])
     return executors if len(targets) == 1 else set()
@@ -161,7 +196,17 @@ def reviewed_dispatch_scope(raw, declared_checks):
     """Keep the original mode checks scoped to their explicitly reviewed entry points."""
     update = raw.get("update", {}) if type(raw) is dict else None
     if type(update) is dict and update.get(REVIEW_ALL_SELECTED) is True and declared_checks is not None:
-        return declared_checks & REVIEWED_NORMAL_CASES.keys()
+        implementations = raw.get("executors")
+        optional = set()
+        if type(implementations) is dict:
+            optional.update(cid for cid, name in REVIEWED_PREPARED_CASES.items()
+                            if implementations.get(name) == "kubernetes")
+            overlays = raw.get(CHECK_CONFIG)
+            if type(overlays) is dict:
+                optional.update(cid for cid, (name, option) in REVIEWED_RECORD_CASES.items()
+                                if implementations.get(name) == "kubernetes"
+                                and type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
+        return declared_checks & (REVIEWED_NORMAL_CASES.keys() | optional)
     return declared_checks
 
 
@@ -181,11 +226,26 @@ def update_allowed_checks(raw, pack):
         raise ValueError("UPDATE_CONFIGURATION_INVALID")
     if "allowed_checks" not in options:
         return None
-    check_ids = options["allowed_checks"]
+    return _allowed_check_ids(options["allowed_checks"], pack, "UPDATE_ALLOWED_CHECKS_INVALID")
+
+
+def audit_allowed_checks(raw, pack):
+    sides = raw.get("sides", {})
+    if isinstance(sides, dict) and any(isinstance(side, dict) and "audit" in side for side in sides.values()):
+        raise ValueError("AUDIT_ALLOWED_CHECKS_MUST_BE_COMMON")
+    options = raw.get("audit", {})
+    if type(options) is not dict:
+        raise ValueError("AUDIT_CONFIGURATION_INVALID")
+    if "allowed_checks" not in options:
+        return None
+    return _allowed_check_ids(options["allowed_checks"], pack, "AUDIT_ALLOWED_CHECKS_INVALID")
+
+
+def _allowed_check_ids(check_ids, pack, error):
     if (type(check_ids) is not list
             or any(type(cid) is not str or cid not in pack.checks or pack.checks[cid].retired for cid in check_ids)
             or len(set(check_ids)) != len(check_ids)):
-        raise ValueError("UPDATE_ALLOWED_CHECKS_INVALID")
+        raise ValueError(error)
     return frozenset(check_ids)
 
 # Host inputs consumed by executors or run-binding validation. Remote paths
@@ -589,7 +649,8 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                     or {cid for cid in allowed_checks if pack.checks[cid].executor == executor} != {"OBS-11"}
                     or raw.get("executors", {}).get(executor) != "kubernetes"
                     or update.get("mode", "external") != "external"
-                    or update.get("kubernetes_candidate_binding", "prebound") != "prebound"
+                    or (executor not in campaign
+                        and update.get("kubernetes_candidate_binding", "prebound") != "prebound")
                     or raw.get("lab_activation") or raw.get("record_attestation")
                     or type(status_binding) is not dict or set(status_binding) != {"record_session"}):
                 raise ValueError(status_error)

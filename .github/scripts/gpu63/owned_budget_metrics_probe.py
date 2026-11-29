@@ -1,13 +1,12 @@
 """Read narrow serving metrics from the exact owned GPU QA Pod."""
 
+from http.client import HTTPConnection, HTTPException
 import ipaddress
 import json
 import math
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 from urllib.parse import urlsplit
 
 
@@ -52,20 +51,23 @@ def collect(url, expected_ip, count):
             parts.scheme, parts.hostname, parts.port, parts.path, parts.query, parts.fragment, parts.username, parts.password
     ) != ('http', str(ip), 8000, '', '', '', None, None):
         raise ValueError('metrics target is outside the verified engine Pod')
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     rows = []
     for i in range(count):
         stamp = {'utc_start_ns': time.time_ns(), 'monotonic_start_ns': time.monotonic_ns()}
+        source = HTTPConnection(str(ip), port=8000, timeout=2)
         try:
-            with opener.open(urllib.request.Request(url + '/metrics', headers={'Connection': 'close'}), timeout=2) as response:
-                raw = response.read(1048577)
-                if len(raw) > 1048576:
-                    raise ValueError('metrics response exceeds the capture limit')
-            observed = {'http_status': response.status, 'verified_numeric_series': read_series(raw)}
-        except urllib.error.HTTPError as error:
-            observed = {'http_status': error.code}
-        except (OSError, UnicodeError, ValueError) as error:
+            source.request('GET', '/metrics', headers={'Connection': 'close'})
+            with source.getresponse() as response:
+                observed = {'http_status': response.status}
+                if 200 <= response.status < 300:
+                    raw = response.read(1048577)
+                    if len(raw) > 1048576:
+                        raise ValueError('metrics response exceeds the capture limit')
+                    observed['verified_numeric_series'] = read_series(raw)
+        except (HTTPException, OSError, UnicodeError, ValueError) as error:
             observed = {'error': type(error).__name__}
+        finally:
+            source.close()
         rows.append({**stamp, **observed, 'utc_finish_ns': time.time_ns(), 'monotonic_finish_ns': time.monotonic_ns()})
         if i + 1 < count:
             time.sleep(0.8)

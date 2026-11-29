@@ -1,0 +1,66 @@
+name: Single GPU 63 execution preparation
+
+on:
+  push:
+    branches: [main, codex/single-gpu-63-20261126]
+    paths:
+      - ".github/workflows/gpu63-single.yml"
+      - ".github/scripts/gpu63/**"
+      - "update/release/reviewed-source.json"
+  pull_request:
+    paths:
+      - ".github/workflows/gpu63-single.yml"
+      - ".github/scripts/gpu63/**"
+      - "update/release/reviewed-source.json"
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12.3"
+      - run: python -m pip install uv==0.12.11
+      - run: uv sync --frozen
+        working-directory: update
+      - name: Regenerate the pinned product inventory and compare its bytes
+        working-directory: update
+        env:
+          PYTHONPATH: src:.
+        run: |
+          uv run --frozen python tools/verify_req10_consumption.py --write
+          git diff --exit-code -- release/reviewed-source.json
+      - name: Verify session stop boundaries and all 63 execution scope
+        working-directory: update
+        env:
+          PYTHONPATH: src:.:../.github/scripts/gpu63
+        run: uv run --frozen python -m pytest -q ../.github/scripts/gpu63
+      - name: Verify reviewed batch dispatch and the versioned checklist
+        working-directory: update
+        env:
+          PYTHONPATH: src:.
+        run: |
+          uv run --frozen python -m tools.checklist_status --check
+          uv run --frozen python -m pytest -q --basetemp "$RUNNER_TEMP/byul-reviewed-pytest" \
+            tests/test_checklist_status.py tests/test_reviewed_normal_dispatch.py tests/test_request_termination_executor23.py \
+            tests/test_kubernetes_deferred_binding.py tests/test_mvp_metadata_wiring.py tests/test_run.py \
+            -k 'checklist_status or reviewed or staged_termination or termination_observation_abort or audit_scope or bound_audit'
+      - name: Export static per-check input requirements
+        working-directory: update
+        env:
+          PYTHONPATH: src:.:../.github/scripts/gpu63
+        run: |
+          uv run --frozen python ../.github/scripts/gpu63/input_requirements.py --out "$RUNNER_TEMP/gpu63-input-requirements.json"
+          jq -e --arg commit "$GITHUB_SHA" '.source_checkout_commit == $commit' "$RUNNER_TEMP/gpu63-input-requirements.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gpu63-input-requirements
+          path: ${{ runner.temp }}/gpu63-input-requirements.json
+          retention-days: 7

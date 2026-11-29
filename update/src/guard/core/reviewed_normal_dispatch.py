@@ -3,8 +3,10 @@
 from contextlib import contextmanager
 import inspect
 from pathlib import Path
+import re
 
-from guard.configuration import REVIEWED_NORMAL_CASES, reviewed_check_settings
+from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_PREPARED_CASES, REVIEWED_RECORD_CASES,
+                                 REVIEWED_RECORD_FILES, reviewed_check_settings)
 from guard.models import canonical_json, sha256_hex, utcnow
 
 
@@ -12,14 +14,18 @@ _TYPES = {
     "LIF-01": ("kubernetes_normal_startup_load", "KubernetesNormalStartupLoadExecutor"),
     "LIF-03": ("kubernetes_normal_request_latency", "KubernetesNormalRequestLatencyExecutor"),
     "LIF-04": ("kubernetes_stream_buffer", "KubernetesStreamBufferExecutor"),
+    "LIF-10": ("kubernetes_request_termination", "KubernetesRequestTerminationExecutor"),
+    "OBS-01": ("kubernetes_observation", "KubernetesRequiredEventExecutor"),
     "OBS-02": ("kubernetes_normal_serving_readiness", "KubernetesNormalServingReadinessExecutor"),
     "OBS-03": ("kubernetes_log_analysis", "KubernetesLogAnalysisExecutor"),
     "OBS-04": ("kubernetes_usage_report", "kubernetes_boundary_egress.<locals>.Dispatch"),
+    "OBS-11": ("kubernetes_log_integrity", "KubernetesLogIntegrityExecutor"),
     "PLT-01": ("kubernetes_container_config", "KubernetesContainerConfigExecutor"),
     "PLT-02": ("kubernetes_ipc_product", "KubernetesIPCProductExecutor"),
     "PLT-04": ("kubernetes_credential_exposure", "KubernetesCredentialExposureExecutor"),
     "PLT-06": ("kubernetes_ipc_product", "KubernetesIPCProductExecutor"),
     "PLT-07": ("kubernetes_passive_egress_policy", "KubernetesPassiveEgressPolicyExecutor"),
+    "PLT-12": ("kubernetes_observation", "KubernetesRequiredEventExecutor"),
     "REQ-07": ("kubernetes_template_supply", "KubernetesTemplateSupplyExecutor"),
     "REQ-09": ("kubernetes_normal_token_input", "KubernetesNormalTokenInputExecutor"),
     "REQ-10": ("kubernetes_sampling", "KubernetesSamplingExecutor"),
@@ -37,20 +43,49 @@ _TYPES = {
 
 
 def eligible(check, settings, executor):
-    if check.id not in REVIEWED_NORMAL_CASES or check.id not in _TYPES or type(settings) is not dict:
+    if check.id not in _TYPES or type(settings) is not dict:
         return False
-    name, _ = REVIEWED_NORMAL_CASES[check.id]
+    name = REVIEWED_PREPARED_CASES.get(check.id)
+    fields = {"target", "prepared"} if name is not None else {"target"}
+    if check.id in REVIEWED_RECORD_FILES:
+        fields.add(REVIEWED_RECORD_FILES[check.id])
+    if name is None:
+        name, _ = REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_RECORD_CASES[check.id]
     module, typename = _TYPES[check.id]
     cls = type(executor)
     expected = reviewed_check_settings(check.id)
-    return (name == check.executor and type(settings.get("target")) is str
-            and settings == {"target": settings["target"], **expected}
-            and all(type(settings[key]) is type(value) for key, value in expected.items())
+    return (name == check.executor and settings.keys() == fields | expected.keys()
+            and all(type(settings[key]) is str and settings[key] for key in fields)
+            and all(type(settings[key]) is type(value) and settings[key] == value for key, value in expected.items())
             and cls.__module__ == "guard.executors." + module and cls.__qualname__ == typename)
 
 
-def required_input_gap(check, env, values, executor, target_sha256):
+def required_input_gap(check, env, values, executor, target_sha256, *, prepared_sha256=None):
     """Validate required declarations using the existing read-only preparation."""
+    if check.id == "LIF-10":
+        if values.get("termination_target_sha256") != target_sha256:
+            return "TERMINATION_TARGET_CHANGED"
+        if type(prepared_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", prepared_sha256):
+            return "TERMINATION_PREPARED_UNAVAILABLE"
+        try:
+            executor.prepared_recording(expected_sha256=prepared_sha256)
+        except ValueError as exc:
+            return str(exc)
+        return None
+    if check.id == "OBS-11":
+        try:
+            executor.prepared_collection_status(check, env, values, expected_target_sha256=target_sha256)
+        except (OSError, ValueError):
+            return "RUN_BINDING_COLLECTION_STATUS_TARGET_UNAVAILABLE"
+        return None
+    if check.id in {"OBS-01", "PLT-12"}:
+        prepare = (executor.prepared_record_snapshot if check.id == "OBS-01"
+                   else executor.prepared_copy_record_snapshot)
+        try:
+            prepare(check, env, values, expected_target_sha256=target_sha256)
+        except (OSError, ValueError) as exc:
+            return str(exc) if isinstance(exc, ValueError) else "REVIEWED_NORMAL_REQUIRED_INPUT_UNVERIFIED"
+        return None
     if check.id in {"REQ-07", "SUP-03"}:
         from guard.collectors.file import load_bounded_json
         from guard.executors.template_supply_approval import validate_policy
@@ -81,7 +116,7 @@ def required_input_gap(check, env, values, executor, target_sha256):
 
 @contextmanager
 def invocation(store, check, env, executor, plan, attempt, side, binding, target_sha256, *,
-               projection=None, source_evidence=None):
+               projection=None, source_evidence=None, prepared_sha256=None):
     root = Path(store.root) / "reviewed-normal-dispatch" / attempt / check.id / side
     root.mkdir(parents=True, exist_ok=False)
     method = type(executor).run if projection is None else projection
@@ -94,6 +129,8 @@ def invocation(store, check, env, executor, plan, attempt, side, binding, target
                "source_evidence": source_evidence.model_dump(mode="json") if source_evidence is not None else None,
                "actual_method": method.__qualname__, "actual_source_sha256": sha256_hex(source.read_bytes()),
                "target_sha256": target_sha256, "execution_binding": binding, "entered_utc": utcnow().isoformat()}
+    if prepared_sha256 is not None:
+        receipt["prepared_sha256"] = prepared_sha256
     with (root / "entered.json").open("xb") as stream:
         stream.write(canonical_json(receipt))
     result = "returned"

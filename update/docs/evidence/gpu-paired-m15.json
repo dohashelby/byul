@@ -1,0 +1,3971 @@
+{
+  "checks": {
+    "LIF-01": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DS0GQ5FXGN05TB0QM59X",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "49369decedd2a229257c54d086f952905ba8432cb8d81f16870d5bb68a0d759f"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q08X7TAMJ2N4GGF3R91Z",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "e1cd47bb41e6383e3c5faefcf984cb4b94cf111ce147b6551e88fc7dc8697348"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PH1M39ATFM6XG3705SF2",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "ec256da3bd69e556b16201cb84a1748767f994513ea573b4041cb8c127a0bd14"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q09ARW7PCYCF30C8M3A6",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "a6dd4f44367ebc001a38e11fd7a7cb13d18d8f7d9d8f17b8546d271aad04ebfe"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 7,
+      "check_sha256": "f029852c18a5f575f96bd8128b71ba660818265cf8a8f576ecad153f54172334",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "LIF-02": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DTK2VFMS1P0BPV26RTR9",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "62cfd14e83db90d3b3eae181ba3529c0bdd27d47b2ac4357bca22941d4557986"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q09Q1N68Q6P2DSK36EH9",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "61bbcdbbc2fd45027dc4832bdfe7d9c336f612b6bc2eab8f01600797cb77f0ef"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PJNAFHH7895M57TJV7G5",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "5ab20fbf6bf89ac4e75f2cf8d7db97fdec4391a39630a874afe8e422680c2ef9"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0A442YPFA63HE4BNAZP",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "d1ffde9980748f1f0443f196d8d0e68581059bec967e137b2a1c973b78c6274d"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "cc9d4b6eec440d1138bdcf19c1edcdc137cca16e7cbb96c5fff535acebcc197c",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-03": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DTN96E46ZB2N9D1AFZVK",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "a9581fb191f00541c99006381277a85c7ae174df15f4fb316d7176948f7ca2f5"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0AHQFED7P0G67HFAW5A",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "07d490ee4519a9baa4609ffff9b512867ab2703151fa520600474dcdbc11ec1b"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PJQKJQEMP3F1VY091F0X",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "b0c9947e17fb3930b04b789fc61f66ccfaf1147c6a126b9d7ae386475369be3e"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0B0Y5KBM0B1ZMA89E1Z",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c20e842a5342fcef2f14fb58a1c44d0c4e61c4a8943e37021541a0cb63935948"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 7,
+      "check_sha256": "1c9611cecc82380ac23b1e67ad625c03ead04cd468f4324085d5846f54bca6e2",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "LIF-04": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DV7AWNQ8SVE3TFSBS96D",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "e400cc3a3bb062c3392fddc5003623a4a47e724957f3021c5cbbe97caadf841b"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0BE4BWNVZN5X4NGTV1T",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "eb2fa5be0c456466438538259ce4f2d5e5a536195b30b376bf1694793bd9256b"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PK9HY0GPETM6VAA3Q9YA",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "c9574cec82ad6db551c3a37699384879a66ac7aed90d8ebb6de67fdf773671b3"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0BTD091A597HKED1RJY",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "75fbfa3101e0b5e387a2a43cedc7f55962fcb046cec55467bf5b5e41f6c23c38"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "d0550da9d6f37cb219c7b4038f82dcdf100bb42c33e86e91ad97afdc1491870e",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "LIF-05": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DXQGTJ87WT8XFY6X0GY7",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "018294c6f64c5f639da6f8a3248ce39e09f44931d80f5d2aada7a10729f26948"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0C4MZ3AZH87RF9S3TRY",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "5cda0621953c6c6fbe5e2b9adc083637e70f36d0395ea20655b0ff79cb84911c"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PNS4TYVY328E5N0VZECN",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "83d689bfcaa9b4dea1c8277ffa109f2a5bfa50cc5439cde81db314045044ac46"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0CH2QB43XK6CDX33D2S",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b2e94fe20b629a369535abfeb753ff5d63b60dcc4566349864b888fcb22b8fcb"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 7,
+      "check_sha256": "3d4eef6b98a8f5f318296158f9d00fc33a1166872a49300c157aeed9f0cd9501",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-06": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DXSR8E5WK0GMQMG7XC6M",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "a4be4b067d025e5443dce2de911bc418de6f4956a90dc11e1a25576347c119b9"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0CVHZ5MAN2V6JJZF2WH",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "ec2ea107a75aeb3fc633f86fc93da9fbf806beeaff439a39e1935fed6cd1cc97"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PNVD8J6572ZHJG1X5XW1",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "38ded0402f9e29f0d9ecfeb968aa08b7bc7bce36da60c6bf38de5f822f026756"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0D8MRXYKEHQHPRGRH21",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "45a944142a135821e3c8522d7351caeeb99f58c37b266972df8eb03b00407360"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 7,
+      "check_sha256": "10de701980c7f4bcff805aacb52300c65e0f558581e8b1b8436ef58a192991fd",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-07": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DXVXVS2HR2FT2EDPHMVC",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "07e37f5b7b38055563761d433d04e51e4a707160adcf6b6c4f2c4a8378e09469"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0DNVFM6TT112RX6H0RD",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "12ee3bc06eb3b00ad41205e1e69fbecacfcd90dc0b8114d1e48a59897ca876b3"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PNXKBNRBT708CXEZTVFF",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "dcbc7b49b3cc9a8800f084f23af0945ff18a5e5345ffd07623c284b40d5938dc"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0E29WDN3N43WKKAJW2F",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "9226c4f30b599cb20b555dd1b053e397bb5dd7c1bc6355674704a8cd925f53f9"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 9,
+      "check_sha256": "29436d5dd84338a57cb276820cf29d23bb18f8435f0157fa4a94bcfe52033971",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-08": {
+      "check_revision": 7,
+      "check_sha256": "2ed5eb445f4b71e74957ff824d56b35390fd9b4f2b1a50f8f5b8c7cf18d6aeb1",
+      "not_selected_reason": "POLICY_SCOPE"
+    },
+    "LIF-09": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DXY5GQAE61PWF1RN3F9B",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "471d72ead39f6318231695442e46640064f1777edaa8ef358c87bbc314134393"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0ECPKMP364Z5EG1DXM5",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "58fcc24fb2cd822cf5c22b86e7f340436579197623aca5fcb53468d170721d74"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PNZWZNQX8WATH72XYQDX",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "b4baa14037dd898ed7400f46bc1100e1c7f2ba7d30aee6351bbbfdb7bc8e2c10"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0F5ZJ18GDZAHDVDAEE6",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "29e62f498718fb15abf076799cf3c8ffee1315d7cf71b1555913a69332f0d0bb"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 8,
+      "check_sha256": "efcc351d3e25b89eff4a134b231706b160710aa707144b5c97140fd2450a689c",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-10": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DY0BHYGGN9D724V8NPCM",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "8d3d6902785646ecde3a033365311986fc2bf0e7665e6034e7807d4f394b86fb"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0FT22YZ9TRC80AR2XGP",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "490a3d8f4daa958b33ef42938a0192d873d644f2a4e249b6385e40d1feebccc1"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PP22Y8Z85WCG9K76BWWX",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "253ec135be8801f3e96f937a14f65ea5aa9937a7885ad9c6c8566fcfe492c9e4"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0G9VDS7TVMSQ6HP7GTP",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "910ab887b4f6881d446641b2ee3390dc83486fda138f2fb52038a7d0d59afad9"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "da8282562733bc97a8987e3611a29a98b9774de9c53ae2ee3c24440680366ee8",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-11": {
+      "check_revision": 9,
+      "check_sha256": "80a4f3160aac2a4f264ff05363343d53b9ec27dd112157601fbc66a7eb9c69ac",
+      "not_selected_reason": "POLICY_SCOPE"
+    },
+    "LIF-12": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DY2KEAZF972AGFAH0CWG",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "d408612a9357af2a30893ecaac124c670cc4e59d3ce974704e30f4271946e323"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0GHH2AK7JSYSAPYJFRH",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "0d1219032864560516beb13cb31d1e38df9be8f6a21a6f2c7c1c72f25518aead"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PP4ATDPKWYEWSQGK4DEM",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "17877057ce3f7c1d673f49fd6f5f7f948bd52f9a109b9e5e9891fc3ebb08a505"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0GT0X4BEGCCYQXJDJ6E",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c834f55396b1a530747fcd92d308a43c08c3168621aab3942af9b4bebf10fbe6"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 9,
+      "check_sha256": "17e25e585aa2880b52cc2c468849dc22d006817f51531a8c7de44b54a1832b25",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-13": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DY4YWGAPPAFW6DV2CRGH",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "3a3d849ae4602054dc1427e5306376e4203e7340a06b4a9c90c522d1bd177daf"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0H4FGGRVTXNAX11JZHC",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "26e5b535a22a849de7b59a56ea09db43c17811b283fa95b990987477dc77151d"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PP6HQJNT9T677A403P7D",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "d283bc4850fb8de30b5f4c7b70aff528b61956a5202a6e26467fd6a1b337bc56"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0HESS8Y3SM1ZKF5TY4T",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c664ef2bbfc3d1610cfc44bd899c338729b2f5d0aeca5fe587580bc96feaca8f"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 7,
+      "check_sha256": "683e6f9bac5ef7ff29aab8c99e007396e4d7ae20fce6fca8e9e67cb0995cb955",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-14": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DY74ZPHXTP71B2Z2N1M6",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "8a4e9aeb04c92f5a1c4ed0e12a0d67bc23220b9893ebad9089652957e424c24d"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0HPTX0X5CN18KHPWFCY",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "e5eea6d08010e8d7faf1f6b245f50e7d3e287244f266d129a835b2d81efa8e2e"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PP8PTWFMFSKCYGZ2MAKR",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "0ac03dce839dc4c62e0a76b39c5d8bf398e2cddf2f11cae0827b52e1896f8f1a"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0HZRHMFY6WF3S837MAV",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "860807098cb87890deb6323b2274c9009abf085753e41b59e9d5230d01d06f30"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "501c0bca0c6b5e35a1be44c2a1a99916eeeb947b78ca1aac5c52cba99b47de46",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "LIF-16": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DY9C38F784NZC16QCDJC",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "ef21dadd8d60218999f763d0681a6850990bb9b147cebbc4fb6f527e99847c4e"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0J9EJDJSG3JPHR1H6ZQ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "442f627af30f8ccf22cf7f716525dc9fa11c9494e8d4b208cd1ecad94c92e472"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PPAXCS0DTXVJ5W146YW7",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "c1f3761e81503c4c7ba4ec1ba5933569fbd012572442bf442c139599808f1a7f"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0JMFXH4ZQSHDWGDM8CC",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "cda4f4e7614adcb2e2da789dbb687a27ae9dc6881c9196b258fd6393cc456eb4"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 5,
+      "check_sha256": "61d8a6c9fcbd5bfd3585bea9236db9f81d3e8c6d9f33bfe562574b6b11c6418c",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "OBS-01": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DYBMKC28ZY5ZFB62W73P",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "403d7f835ef5dc04d3d9ea34a03e2c4bda7ae1a2821f42cfb40d37839469456a"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0JZXZC2K5GTGYQ9GSV3",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "4f97e4507d82cb462a5e9bf51a0f7a751885552a5b1d4e19cce922ac5f414f45"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PPD8QCKJSRA4YGMWH6PG",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6367800db42581168626ec8243e031637a4480eeb80365717fc2b3b6f5798620"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0KAG8CJA7SBBQPP01G2",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "eaa5f345fbf91bc89ecaed6ae3a293c6fc688153acbe8f2ee51532b7e2902f8c"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 9,
+      "check_sha256": "759bacc99f2fc0dbc6f188ab21350bbc86cdbaa77e6dd25735d61490f48dbf3c",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "OBS-02": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DYDWRAHTVFK2423130F9",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "b80c42fe4d624d107324fbc23d91df1aff5f3a9156f5eec418b10cf56276089b"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0KPCM23SDDK42WRK8JS",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b750d26bd4b48f63d3129361837590aebba8a3d1efd7ff9b71599d4ebcb6686a"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PPFGC0YSFC4RX87WGK29",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "13817ede88f0f14103566737bae3df241a33baf833e2b15460de2d0d1fda3648"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0M49V4R362JNMAMPHJ9",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "eb056f3fe5d225c54a8cc0b79f7827872d8f8ae182808a2b752e275bceb28b1d"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 9,
+      "check_sha256": "1ac88768cafedb7e3e8f70796ca4e977abe3472c463f2c156a70ac5e2a87dc60",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "OBS-03": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DZ9GNVVK4XS7AWJ79150",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "32f9a3e3ce7fefd2f486adb1ddc3d5df8c474f4ed99f6f1e9564b04eaa6ea462"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0MEBZ660GPT3GMM0S78",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "65eb511e3d98a4f036af43e9af7514a999eddaad790b007490a8546abc3ed331"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PQATDEEG5P4M4VPNFG4P",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "3e3039bfc74c224a112d42497c9836f0d60a477bba9caf2f8a3d9228c5ccfcf2"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0MW0W2VD24Z6624GCJJ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "86c7de022d75e598690ce68075daced341a3a1d56ba3719324fd757cd85295d2"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "8b8ff0e8c4e08b5c1383e9d5c1aca6d134e25c6b377047949aa98ad45a4940a1",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "OBS-04": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2E06SH1VP7S4D52B83TJF",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "3e50c60d29a24d93063959dcaf0851abb2b79237a3a5d53d182540d92f2e28d0"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0N8D9YGDRPE8HCY0X5P",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "47855c86fd01d06130cdf5e19c183f85ec48900a4b922839611edb7c6c145921"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PR842Z6H872G3BWE7347",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "aa758951788b06f370c78e31ee4e016dc625b458475a147b8f10300c307b95cd"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0NP4TFVXWP6MPCFKAAS",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "21a37c433e8bdb7f1f61b64f188d4a0a933fd4ac400daaaa5d38ec94cdb68b82"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "36598bf4f467b9be0e2aea28039e5bc426cdc19ca1d2bbb63530e8d9acbed5de",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "OBS-05": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2E7SDNZS0HBZFTXYHVCKH",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "39b0880885146e17fe4a80472095b03874e08cf2841250789f78726f3e84ef9b"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0P28Q6ESX9RAV23NNEE",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "787c7444d557d4688d24f682bde753cdf0e61762b0ba9b920fc2d42b648564e2"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PZSMDQW10JJ889FV5NFB",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "d79565fb49aca72678d253a84620b2dc95d9c8e256e8743bcb1dcec80e386e5d"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0PGGWFXVK938YRS8TRZ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "25f10381652e487808d33d4b11968de5332cec83b6edfefd49c8aa1508afb675"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "e27d5c889015eda6c7e0af373afa4b4e02f3b5c626a1816d7b45ef8b29402369",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "OBS-06": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2E7VSVXXAS32BWDKNAMHM",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "c92e8c1a9a232b9c8f144992e98fcc64506974731d16826dc36255ed5fb2b1bf"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0PXE5B6GHTXTZKZ0RQN",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "9175d587b6942928b0a1eb043a2832a640b5d4a4e0d3d8ef309ec8638c024eb9"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PZVXY8X0MTDYFKSSC4GX",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "149a49f9903a61f8464d44295364a7061e6b74edf81fbccd8e20a1385cc2ea99"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0QA2VMR1440QBWSD2M0",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "ea0d3eeb36e0778c7c9545fb61dad9e168d483b7a2b7c5332d77d89e41d7a108"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 10,
+      "check_sha256": "2bbea9406c30e9e12799fbfa6e98627d9ca3bd02e9c9ee2ed98336c7cb000de4",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "OBS-09": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2E7YD3C73R8JTY0ZZMEAZ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "286fc1238f1c0d5b68616edf77493772726eae39b93cd4a7ef80bcc9f9fceabd"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0QPEBK7QDDFB3MS4AD6",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "53eac64655ef1062e24d43bcbb0ebef0c25fd7e73e13bfea4d0d191e255df39d"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PZY6PCTM9VMK0N44EHAT",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "37b6c8a28d5ade753037a3ed7dd410ee6d19fa935033df36b1492c02bb5b3428"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0R44SHX4CFPJ4HKHR4M",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "70d71c54663ecb6ad51ba6d070206f87a6490e358097bbe0a02ce3014d1a9a5e"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 5,
+      "check_sha256": "c5fe22d64d7b07bc6a69b553aa02f9c72abdcbd55f11ea07724c3e2ed9dd039f",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "OBS-11": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2E81D1TCCXKZ4DWBEAZDJ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "1a6c9a9b374041dd5157191922532b5f36acf8020b2daa34370890e479e697df"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0RHEK1HM0TJRVC1BCTA",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "03700afe0cadd3aec6b1e7e16597effa55328d5a010005f37d623075996c0ee5"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2Q00FBRKQHD1PCTEPMS3N",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "54e1212edcc45acc5628a0b75f57f3ef9ca576ee2c6e8f9f9687aa4b4e9b0c64"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0RYG2BTWH07YZW42QF8",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "81c91527bce629e0bed03f41e18958ff18d3fa515e0127db7c9fd407009ccc0d"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "f83a929ed2b0069d8b4d2aa79d6bec772bacf3be2f127ac7366a7f81d852b3f3",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "PLT-01": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DKZ3EF4A64HG83889JT5",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "90a4f896b03f98e41bff34e57ecb017862f88fbbf9c288d93af65f853066c6d7"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0SB26H7FAKF91EH6T4G",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "4bdb467b90357eb81ec274106ae546ad4310e74c28f7ff41773950dd85cc2ab1"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PC02TTW5S0WJJE60SGWT",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "f174be6693b221090ef80f494d74af1faf3761954c5aa5b334fc20b34182ce38"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0SR8ZHDR59PSCNZ4TWS",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "ec8090694aed6553fc7e92152d20a83d620b53cde913b8d4a675deac9c83976d"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 7,
+      "check_sha256": "b14fb7834401635481f185dd8e65ed637ff6a3c34f36c38a7d2f40a72aec9e9d",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "PLT-02": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DMZ8BN2NRX6WXK7WQK8F",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "7b9af67fc5ade377540008f8a54372da06555cb86b5225d9f0f6abf1b08a49b9"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0T49F8JCJR47GD54V19",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "350f97f13806e4223ed62049dfdfa202da55372fe5d37b0f28e24c420810ad79"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PD07SX9E42P1SJRJTMB0",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "ac64fb4e74b743b7305ba0ac89392230c879af106d812a857318c4a6ff16917f"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0TGMG6RXJXVPAKZWHPZ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "00e64851978ad19fb298457809a68229d0911f912d023776fde1aeefd034f08f"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "09ec2df33d3a2e24c1eb51da2330146be3163a423f0b416450a399d910ae435b",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "PLT-03": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DNFY05T5257YTMC89ESR",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "0417a3e8a34bbe59fafbe042b415fec8e482a99e60995ed500b83def42f89a83"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0TVC99N315A7048Y9SX",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "146850d92b462de0c04672f3a9aba83c35fdf0e60d0bcc2f73260d886d99463f"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PDGZ5255BJ0892QWZWA2",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "2fafcf9287a8fa3eaa81d4d70231bf53b75f876171c12896f19421b191e34ad1"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0V9Y3RGKAMMYQ3NT1C9",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "5cae4443ea8d7a033a93d3cc22281583c43d8c835a250bfbd57143b2720d463b"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 8,
+      "check_sha256": "b0ef0f18651a359cc67a027301582fb4b7237c5ab8b25d5ead3081fe85d24835",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "PLT-04": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DNJ6RAXJSHP9E4P4ZDD5",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "2d64a4f954e7359f0e09395b851cae232795d837d06965d729d95cac043bcb87"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0VNTDH3WED0YDYK1NQS",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c371451e56e2f1c03f3ba5b25517e9047734eed273bf636cbbb5c81cb249cfe1"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PDKCKBMP1788EG81CJYD",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "74a37fcd66cb892d3250c92c2f024726c6aaa61fadfd8d9ade3836077533157f"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0W2V2564JFVRW1X9W2E",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "d81e07a74f913925867e8907a8224e54b5bea2ae36efe2b06384dcb9cdf0bea8"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "d276b936e7144a73252f1b743a4006d182be5df25a39a9f0ff6dc7d75ba4bcc4",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "PLT-05": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DQ045FSATC65KC485J3N",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "266a7d8f36782ccde70a5bc8158dabc9f5addebfe2a2bae59884edbcdc8d609d"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0WGYM9F2625F2MTTC69",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "4ab07169ca41b4da64bb48e6f315dc525bc1051630477cae77257f8c48b9113a"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PF1APVT5Z26YX045QXHQ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "d0c21fcf68f88dd5e7d4aa7e35d9231bbabc063aaac7643ed8254ceb1b94e997"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0WXGQJGQSBYKGR49Q20",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "d3fead0ffbe0d87039228ab25596aa0ea290850ab016a119cadbdf2072c85979"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "b1b8f1db6149ab00446abf7292e87ce005ef19b295ab3147047b19dcf0e90c1f",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "PLT-06": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DQ2C2ZWNDSJFN0W2K2R2",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "38f469d7d501d3af96cdbd944dfc5af80292f104a466d30235e6e808101c28df"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0X956NVHRNMBXJMTJ97",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "4416e520fe65c7f2c265ae9b8d49a0ab9b3120779b0ebc989ee2f9355088997b"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PF3KJEW5XN8WSE6NXFGH",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "61a01ca307a86e98343a17475275f173d781c7314b4442bd41dc6e9c76fa6ad1"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0XN5X12TJ2A6CMSD1NW",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "e2efe127bf3a7baf5a40c1d06418181f5e0334b93d409cf6160e3236fbb57914"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 5,
+      "check_sha256": "586fc0b2022c729cd57365c5e69dc5604ed4b1f929226dccaf9a0f2e0844d46b",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "PLT-07": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DQRNAS6011W82ENGRAMS",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "28661507aa808ca48cffb16ca13c64c77f2911c714ef89958830a68a28a5fee3"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0Y2X9DXK728XTF489X7",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c9e3b50eebce2c44f2ef413ae0c8ce1c97683a2ba89b0d9f4e52e2c62fddb058"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PFSZNWHT8ZNB1V4GRTFW",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "abd7a0a66f112088ff8abc4fca2f386b1e4c2f211e4682d65eac2a791562cf20"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0YDHTRRBF0KDDXX49DP",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "2e042c87c93ffd77770876b7f412c568b5d7a9aa5654e1eaf94af05791ed3ef8"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 8,
+      "check_sha256": "c7691a463f34331c9407a58b85f60917f4537f2ce1b1d5f6f99c6c0f1f8f27d2",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "PLT-08": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DRMPQHRB4NZ0HKRTVT0H",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "61d7c81fbd50159362604101af9fcbbea2476178572fa3d713d18ba46b4899f1"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0YT45WW4HXM219J3YY5",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "be21fac74832d3ec24b58fac9a14bfdeb5c567f756a8469ae932f237808853b6"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PGP5NA3N41JVEV0WQQC1",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "2abc07c4e808a60aa4c0c081513069d2cf19068f8d41195611c9bf51349888f8"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0Z5249FKKSFGC92C5M9",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "11b2e294c6970e0932ed408f508a0e57c8fb1c4cd43acea205d3ae507469e47c"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 8,
+      "check_sha256": "2034d92f26c524c1331437bdfd34d307dc75efcab0a79540b86197b937d0fd65",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "PLT-09": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DRQ7WHTWG6K8ZYP0C547",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "493bf3baec038a2b40b9def6a82910b0d6f66360cc35ab3e59da21c0e4ea8bbf"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0ZJXRT7VE2Q2XW5MPP4",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "0a9f81938edb29b817bbc00a4666b6d92293fe9cdfe5864f9251ce5a910b6310"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PGRJDSCC9A3W4AC9GAH9",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "64bf9260fa0400ebe412ebd090c030cc75a5be62470cb637015c8dfadb403d7a"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q0ZYFEZ79HGYBK47T14Z",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "6b67e88e5afab1250f29fddd9983fe728a4da07ec6b7cbf63cb1688734a5e1a0"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 4,
+      "check_sha256": "c1b0a11e9fadefa1f06b6e8c6aaf3511f44e62752fc63ea47bc3fccac954d8a1",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "PLT-10": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DRSFKMNMM05T3XFW7TBM",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "106914e16017d0dd9911e40b966b329026746b26174e7b9d7f28de5d850494a4"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q10B173Y7BNZ3KJBJCF0",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c076beae6aa5968e417d6d2eaca6c25c0111e178a0fcdd9b1477437ab13dbf3f"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PGTTJZKZCNGETRZ72VBR",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "16b1c7c1b5a6b1dcd21b5221d58c798ab14279a4c0e4b5a1043b8d11854020cd"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q10RANJ0244NX2VKHW0F",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "f6971ad76af970f781233d38297c6ccf14b61cd53827fc660f49fbec382db545"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "c466ae29b25d55216255721d10b192fb1ecb3f06b84dd3858dde97688fccdd1d",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "PLT-11": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DRVSGDWDK2PRY13R0MCT",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "23659b6191b5b42b1ca41be44e36f5ea139a0d2b310808a1b65cf5b3feb6cbe3"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q114YEB3RE1NNY3RZQMV",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "e9c9b6366141c0651330e56802272e522a69b2bef492e017fb7a2da31704b85a"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PGX0T4962DNC3J418ZCK",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "7bf870438e96ab3b0476bac9f14feb3e1e7da6f8dda54ff867c5b764eb2fa1eb"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q11HN99JWG2Y497ZBR4F",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b21bc179d4c697d4eb8972e54bc375802aad893c24e9d2f581eb0a47998b0b1c"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "6151b451b441dc45ee911b1ced8c09abe962a016f5869a8324fb955cc73be734",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "PLT-12": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DRY5DE71B0SYNJ43S8YX",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "0c606642e4c81f6e1181f2b3e8eac1baa52ecab583279835f9536f8bebe61b9f"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q11ZC132XT3V2VS81G2S",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "2f17613ef471e4a4324557953f6d7e3dab6f143d062eff39e1c83dd96bd94578"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PGZ9WKE1XNYV7QVSE0ZH",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "80ab08e9ccb5f3b29ec6c69a54734580a49813617e981df6384f25e6b589553b"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q12B9V3GX4MWY93Q4PTN",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "96d95fd65793f1dccddadc289130f377ff2e571dca26e11ab664ca2748b3b301"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 9,
+      "check_sha256": "761a3fbca21cdf4ad3e87398539d0306ed0f3abf2a7f634dd07b2bfa3be6932d",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-01": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCD7HBT0QKCPXTDH7DGR",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "3287a0cd1d0ed93239c0037b3097092acfe63b24c6d8032c18169ae85b2c38eb"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q12SV193S6TPH6YTRSQK",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c703c58e526f59d854d5b15c58a83f6acca4c9c6f4c5d2704c16a3eb53f34b58"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4DV0BMQX8D55H3QMJK9",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "1a62bb24499bbfb634c32410c3e0026eabe4a705826ea923511c063b609638a7"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1364YQS86BPDXH6V64X",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "5328aa8122bb39c56c826e84c4ca7a67492cdedbc943aec291a64f3c8217c514"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 9,
+      "check_sha256": "cd472997d45eb22a7f65c14b87587e01934d0cdb893e5d22134ffb67abd677ea",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-02": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCFH2NC97P0MYEM9EA8Q",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "b8e9d708ee68487e93239125d2a570b5b2f74943e4ff018f1f0578e4b6afc2c3"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q13KN9Z9FBG2SW4QYGY7",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "834b98d0b4b56a4fcbd4719208c25767defd56f46946b3e7754b811a4daf71a8"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4G3D418QA37XS8CKK45",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "d56354322db6e13dc377321347e4074e08c9fc727a281780c808e990027e9e83"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q13Z2490XJWBMBX20V40",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "7a9b4828c3c14203d8d4727803e4c49837cfdef281bca124c4071c165d83a916"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "f3a0886d89aeaea345d70703153ecf175b945df920703eeec9ccf50259e13cdf",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-03": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCHVVXETP5JQFQFQFFQJ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "3b9c7dfc3a116196f6f56da32eba1757dfb09f04844017d91e67c9985a1fb39c"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q14CXG063EX2Z641HZFT",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "2954fdbc5a1ddbe38e28006af11d5bc34f12637d03e675fdb2199ec916dedebe"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4JBVTW00QM2FYE3AC70",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "1beda5d3c550710b8dae7d85c151ca27e1652985b76c291064829a1c383220d1"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q14TF0PT67GMDWZFN4NM",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "2650756556e6b153f20395fde8b978e671fcc39fb6249ffeb38a5bcaa69cd8b4"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 4,
+      "check_sha256": "266c461ee142a54c5ab8942aee27503f1edfa8e1c122e72afce03c9d80140b29",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-04": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCM2E64QXF0WNT8BPFSC",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "968a37e876f34f3c46043a84912990ed89fce759806c79ac31fd043d725e0acc"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q157BC2T4Q9PS9PPVEYH",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b3d8c819103bbbd94db62a6e485014c9fdef126696e8c795079ac6f97b3578a5"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4MJNB3XSHTKGHJDCTHT",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "2f5febceb728195187899a0db1a067edc366edaf90b58773026efb6c725a9e9b"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q15KX0W58WCJY6GQK632",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "961de7a04f7cf49e35f9ed2f12f9130423713c710d0b9bd1f067998da6e39327"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 9,
+      "check_sha256": "5f60a359a8eb0c8e1c9bbbd6c71dbae61f5c63eb3dc27c545aa564f2074ff952",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-05": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCP96Q2KGRFTJRX20RPC",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "4234574f49d81107eea3aff34217a452bad2afe9d96ae64a6c7e994d861299f6"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q161938BZRXM9QK61ZJ7",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "2e85ab11a501369ef85a733b135a50df9ba1d8b1db4f7f4dc806cf7990314dd8"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4PVWS825JJ7V72D39DC",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "0abd55572637cec99ed0fc5f014ef59b356d4639fd10b58e1bf16134dedd6f19"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q16YNDBN6QR42QPJAE7M",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "a7e5e1c6e23bcf02de34f001ab208843717d768f31050b1b237321a41987a84a"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 7,
+      "check_sha256": "d9ef12b564f3ce3d0214054e64d3dcb2c9c82b84b2dc0f78c70051997f024b1e",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-06": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCRJQVHSBF2CS7YKP89B",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6d1aaf209b0ef76993c90a6ae9a39ac9dedd337f8cb26678c11394029ca8f2a5"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q17CVHNEKP4FG2ET75JH",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "6ed30ab6e02bbc98b2f4ecf9a4edd256e8505fa3755622fe9a904db379eeceed"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4S4CSHCD16R0FY6T46Z",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "75de108d9304e5ee870a6c69145852fad75e3ff894b3f11b8e94c0353854825e"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q17RGRTR6AWCG15ACHKM",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "a5667ee7fe68fb617f57dfcbc1bb6128acb0d0b91ad22431c63dd8382b8fb083"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 9,
+      "check_sha256": "d17ebc68ed0975275d457cb72041a04fccd0003e80d2223aca231a7502f86fdc",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-07": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCTT39NH6GYA16KQA0Y3",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "38171d9a22921d930f0a11d902e85e8e84de1fdbdfdeb78aeab084ab74eb5b1f"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1855PTV1N0EQVN9YXYV",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "ec0a6cce02210482b6d88a7492038fe81d8f145e96d13cd40ff774b6fecdefc6"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4VFB35ZDY1HTBE383SJ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "47081edf885ff62668c50d2369c412eb01ed2b269187394e7b2a04dc885fd155"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q18K6CPXCEEVJEH5XXCZ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "474900b06541d142a2907822238920e704efa1103cd548c3126cce11c94f82a9"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 4,
+      "check_sha256": "a2ffa15726b92d2cfca44392cb556d0eb077afa78f538855ff712078d2614f06",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "REQ-08": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DF5KVHHTPBV110N8SBH0",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "39e8cfcef1b6fae9fb0d9b93c336ea5449bb04449ea2c6a6654680fc5cd0c8af"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q191SJFEPVNJ75B849AG",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "21ac699c268e6839b5715c910d8231c21d8b7fd8a9509a8577926b9b46a39889"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P76VHFGHPKDMPPKTA551",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "fc41c2606fcf6908f50f2140b6cd8c6e81bd16b4518bb43b108e708e64710c4f"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q19E4PJ797BZFCWX00WZ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "158d2206ad4f65743defbf5ae737037d91372e848032a4ccd482c16f8e309377"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 5,
+      "check_sha256": "c579d96c7faadc870b6e34b841150f548f2d148e47738e44522f9180aeb8c71a",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-09": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DF7XR224NX4FM0D8T940",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "de183760ce03264a640d0c919263fe643df8c25538f6e1da8be2bc25209fbc92"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q19WQX35E6ZHN9C0D0JG",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "c24664c79c8193386bac0c5af288b4f7a278a849f54b74f7ffc94ac70c194121"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P796KQ97JG5TCBWSPRP7",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "61299773c4fd9a032c5909748ac1adfebf5fc88a53df41c951540b445a284317"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1A916SG39FZP8KWDHBS",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "4c6773fcdb599c1bd76f899dc1a9993c5f7180248ce984d50859b466685d4594"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 10,
+      "check_sha256": "f29dd34e4322e0eb86ffd30c774b98675db4d462df5d0f821629b274d18120bc",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "REQ-10": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DG90MS8YMT121ABET3VR",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "ab9a5af8b06fbe54af7d8b1f720a620057e597aec266978ab51eee8561a5aaa9"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1AQ9T9WT8XZQX3VCYAG",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "9fdabeb001f622aa8d15642aa03143399ad4d6e3135476f1f7362e4a7842ce56"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P8A25M1G6CK2FMYS3RMZ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "07e3d7ea1bdebd76426dfa0917bf31612bdffa3c2610e8009d8a88fdae4c0306"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1B3RF56FHHRT9J9TYCE",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "fe331b1ed501ef8e4635ede86832f88eca609cd0bf3605664f2a83a9a8ab981b"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "7dc4ed98d1ce543311abfc7d2a376c404253e9ee8c74e25ac5c9af86e3537660",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "REQ-11": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DGTZRST1RE5HXMS2HPQB",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "15a11288bffeaed67266f144c8e3eee3b2669ac9c9bd555f1c554b51a12bbbf3"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1BH96R4FSM3M0DF09RK",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "367c2e352fd4d1485b3315e9c5028ea52b8e117b638280a3aeef9a2bc5e8a33b"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P8W2NEVQ6QD3HVYZMS4J",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "7de592a40c823da800f563727bc8e318ff5230bdac79c8d91e0cc49402600bca"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1BYJTAVZH1H1XA307X8",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "248457e939116a090e2aa2a9b628c78f1757a71513d0ae21464408b1148f0dfc"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 8,
+      "check_sha256": "b74d3490d340d987fd8f308461775fc8a52a93184dadaa09a26100c6192e4807",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "REQ-12": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DHYH1E4CXTD8TKZREW5B",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "915e120d210723b65c0494166e4e5ff241968bbd2d2ab23fcb6f51eed2d09319"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1CB9VSNZ865H9W6N6J7",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "118494258ebe8b9b4c25619c2e40c4bb3ceb2b7ccc65069d913458d999657ddb"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P9ZQYQGB5SCGQ9T4Q32S",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "d15a26d4f26d6f9aa8cc968c305e5cce790451bd1da2482b3a16758198bcca10"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1CSWZQYEZJEXZMS27R9",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b505c0e1ed83fea6ee3418e78b3db4093fee3c4f8081f854916cef5447519dfc"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 7,
+      "check_sha256": "fa01509a1691405c2351e7a1ab6dec4e419ed06da5bd33ecbee55c2c2c5dd91d",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-13": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DJ0YZWT9JQG378CXVSXQ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "e3ab97e0b93ea5021abd25162a2c08da54592aad5be72659022ca4b6087b0aa7"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1D3QPXSEA88JW6GSGCM",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "8c8c41a0992988157b0cc953e9e6332cfb1260ffc6b3b75af6a947351c936ab5"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PA22YC3K365W57JE7K3P",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "aa2bfa125c2f4781137f5da72fd67ca50829ee6d2ecabaacc877916739f23c2f"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1DGZKBSSVE0DDRXST71",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "f481f4050af83339b172387f72fb55d26fff06a888997822f318ada8f378f34f"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 5,
+      "check_sha256": "c6f9251e18768b725e4ddd58ae09fd94fc08f25a0875a5101342568ba1ea05f9",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-14": {
+      "check_revision": 7,
+      "check_sha256": "b716a2bda61e1c36cff5090415645fbd30888f83b70c704f8ed4f828d463fd35",
+      "not_selected_reason": "POLICY_SCOPE"
+    },
+    "REQ-15": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DJ36H0EC9ZTKKSYZMMM0",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "2c6359ea11ba834fc97ca230ee8712914c3e9165ecfd62984a497b1b77c915b2"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1DX256YANYTJYYAE6BZ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "862ed6871cd914aa7a0fb2e867a964b8ab4e42eec307af15182dec4783d79483"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PA4A9CAK50EVWMH638VZ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "9494fa20f285c7cd14853cec7caa6c06bc86379beb2ad779f9f85ffe3563d5c2"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1E9XMJC6TTS8FW458GX",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "49446430d2b8b4762af9bcdcf8a6d863e46b55180692e57dde6911bc72e846c3"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "ec7f262cbc348a8e40b17c57f0556f99721946f1cab38149027666b39c4dfc0e",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-16": {
+      "check_revision": 8,
+      "check_sha256": "8939354203f904ee6cf190572dd305980714a6027cfca0aebc84af9c062ce676",
+      "not_selected_reason": "POLICY_SCOPE"
+    },
+    "REQ-17": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DJ5CR1EZ5GW97XAS1T77",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "0897482e729c02cae29c6584e3d3ff9eee74687923a5ec8a6a348a9907419d5a"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1EMH9H6KQ052294NM3N",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "9879004fa82b92c3c2177e61302ee50c2e81ee2ad5e30b32952bba8e89e56d93"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PA6JD4N00W7K9S6J0CYE",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "0c01b7f711945df35b4ab1e09e7d5b77658f4fc3c2864fec0ab0e71a6828cfe4"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1F1KARWHZ9B1WBGW70R",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "2e2686eaf3778b8b3e1c1586ddb140f2946a55973312b9b671fafed9b10ef5f2"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "4a434438ab2a113513b306c01f194f0a6501877b8c05d43ee804c0bdf242e904",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-18": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DJ7HSV2HM9DZ7V45BN2C",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "69dc899cd940179228d5f45a39d8233acd72e2bdf0d3fd698151439084e9735b"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1FB9QAZFT43PZBDGRDQ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "61f267c12a454e4e123cd6a296190904e3af3c1771e7c9222f9a183b633c2819"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PA8XYHR17F2PAM0XWS3C",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "ebc649c483a85a07268d5e465b4f710a82f1db757d0d5643c42b7246b5a1a482"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1FRDRRHA8P4VNNY3ATD",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "e4740c30f6e7a77a428c9e5257eba27b159fc16c5ea3e53be6b4ab76c9105fa5"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 5,
+      "check_sha256": "d2ba977039836a4c61f51c22cdf4150b29f908348e602bedca844a42750d499a",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-19": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DJ9S2XZJSGY1FYBFQ9JE",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "2137dbe4c68b10e0743eda9cfab7e945b75275b61b4cf61d40f11391f39bafeb"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1G3QTR8M0XJE9GHKFPW",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "ecd7472a6efae9198dc6158843f6d2931479ff6b9a45fec2a63edd24b8a0670b"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PAB72TCZ5CV0AQ2HJ2KE",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6158b76e42199598e662f12a432e70ee3f80eb0eea182c02b97d27e0be99157c"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1GFQWWHKZ5V2MM8R7RP",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "8893b1910b8590375c76bb303ed11f6802095e127c45e7f634b75889bb4ed9ee"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "5ebc1a207cedabac8f33d253c0412c91ff93e41d1feaf4650c7282d65f7458a7",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "REQ-20": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DJBYQZ0SYKJAS65PBQR0",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "7f560cf7b6f13b9557a0b53179a93f810adbf3ef8ed6bdc47eca02feb6d2909c"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1GSB316EGBN0RHH5G37",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "61b187f24f1dd047e556db835d593508e4ddc10cb5c897ac7df1582aaf5be60f"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2PADC5M32SV46ZRSN78K0",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6817b302ef9ce3b0cd2b542e13c9bab871f52699cd22a0868c87c19c6d4f310f"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1H7GC12BZ4ZWR335Y2D",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "1d8f9f2f82e2e6f64a0b1627e11b7dee8de762c37aff381a24e4892483103243"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "2540c1f2e3da740aecf060e1d10c80709411a1b32065e083ee5f9391c165cdb2",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "REQ-21": {
+      "check_revision": 6,
+      "check_sha256": "706229464d9fc6e7dd6852ce1490d57aa1999e45bc0d0d12a6377aaa09a7b22d",
+      "not_selected_reason": "POLICY_SCOPE"
+    },
+    "SUP-03": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D2VTHDHAVX93XD2PW77N",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "bb0a478ea07f556390f695c92bae00ca37d2e826ccb7cd98b869fb1fecbfaecd"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1HJDGXK5257A4F91V6H",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "35eb1144066884044cd58ec6c9c386c2c5811d3a6d1f3e667c60c79c5811dbdb"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2NTY0HHAKZ686RM2MMXCP",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "7bd32599c29ca97f2cdd7c706f058ee395cc1cc7211d548ecfb47c4731fa7014"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1HZ44DRH72AQSQFZKG6",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "7f98d14f08b576c8edee9c76b1b5e23bb5b6dfeeb2fc6047fb7a259a470f3848"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "60cad3f16c362a3cc9d4e8fd7276ba29464a8dfcf4b83fe001d413320ee3503b",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-04": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D4STM8KG9AGAGBPHTZTS",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "84574b186d5b3b7f414ce97474b90b9c4906b2e8a66e351b3463ca45da9ed629"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1JB4Q4BRX1VB9APTYET",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "9582873ddd3b0c14dbfc2aca4fc056112f646ebeaaf067560e0296e3fe337976"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2NWV4M89S2R0TV0FTGRPZ",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "e88bbbf640337d9853d7772d46c0e10ff98fa2da55d0a2f90acb3fa5921d41a9"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1JRGQBYZJ4CFFJEY90W",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b6d56dd679184cf90de0c5c55e344b46f1190ea9210e75a77be95da3bb95f858"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 4,
+      "check_sha256": "77f13a6947e6fc15be28eb19e87afc16803127b8ff2036588cca7d8cc8ebf454",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-05": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D5CCBECG7KQQ16DC5EWW",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "4de6bdfb990022f1d1d55820bb2ba8ecf30b24f3bb2bcfa4580e91b697d0d98f"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1K5HYE1KEX6HP1TXP0E",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "e2e1b1af765f01f8f36db6bc805bf57aa551d6b3725e88a3707c9236b64f5328"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2NXDDNARXDGGCF81KGTTG",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6755caffe066a4fac583e006734823746faa3e45d4e4509da4c8d9292c6e4117"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1KKMM0SWRQN52VR9MQA",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b360127a50dd442645130929b482798890d62bfd60179948a7eab06492f7baa7"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 8,
+      "check_sha256": "b4a9dcd12e4d59dbd46410d3614c428c7b1bc6f03b829aec9a9498823abf7898",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-06": {
+      "check_revision": 8,
+      "check_sha256": "53786df5c99f15cdd383524896eb99e8d747bb49c7e5b2bbd9c9805ec7c2bd42",
+      "not_selected_reason": "POLICY_SCOPE"
+    },
+    "SUP-07": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D673G6SZN9PA9F9BBCH0",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "047aaf5836a48994fc7404586419d358208ca06a6ee3e05301d384b31219cfe6"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1M1Z4299K3HXA12Q2C2",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "b37ba558932d24639cbfbfbfb1f1307dcbe273324e2bf8becc74137b00a84979"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2NY808ZXX6DEGK8FH0CXW",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "e687b8fd00cd02c29435dd9bf804b7eaba9602c782b0ea20f59cb4a113ac3c84"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1MFDV40VPF9MCH7VDPH",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "6461bc662704adb4a41a817ea7e753a65578098d697950c258bd0e881e7a7196"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 8,
+      "check_sha256": "d1f7a4ec1c30c5a21a905edf09283847fea25e9aee78c9fbdc0a881f9b0d164f",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-08": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D87T5GEY5ZTCBAXA1MHM",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6e512800477c56beea9d1817eaf332816f0596812cad9b3b503eb3f51df30625"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1MWDATN7FVR492410C7",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "35a84a222ec893470f97fc402ac4f26529551a9cd25ce8103530f55d8d290501"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P08JG435CKED9YBJ8MY8",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "0037fee5bf05d6114f1bb4085def02dac2f6d341ba2592d9bf2d226871d0daef"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1N98Y8KCE5XA4PSPKKJ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "3e214bcc21fed455129eb0c4645ce8c9d3e1c9e946a81c9f8b4b0433bbabe71e"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 5,
+      "check_sha256": "db4f7497edcdb5b0452ece2e2cd571d2088cdc94c23403973203a56285e33c87",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "SUP-09": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D8A3222Y9KVT1K46YDY8",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "3a3a552ea29b424a09c9fc63d2a601920fb79d414c18f37edc407e60f7f5021c"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1NQB056FRA5K46K02GY",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "f6195ce1e7edb9feb3d4ea7bf0b490c9d4c2cbc09398eb5255ec1b60941363b6"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P0AT74HFKYXVF5WVRK1B",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "79a61c136f9f296fcc140eabbe4f67c1b6f84af46c252495bdb08e70710a4e40"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1P483QA09E8JPZCZCCK",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "67ae3718edb42921d6e569cf5597ee4660a28705f4ff8daacb3c22f72def59a9"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 7,
+      "check_sha256": "6826bdbf8f36ea7407f2317b81bddecf9277929ba9fcda1db3e6bf68ee5d996b",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-10": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D9469XP983J5ZXZZVW6K",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6ec9302439763c7cfb40355e80cc045b3af39d3758991ea19d900821be438fdf"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1PJ5NPGADA4FG419F3D",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "9922994478d52c6f74985e1222eaced66ae0652119826132614835a6934d6c7f"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P14ZH118WMCFYQ6S8HET",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "c3d7449cf767dd3a375214cae5efa2ed1879d5e77db591b08905fc30eee9f629"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1Q0J7DYH5MCVTEP36YH",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "26fcd8bfa6ad5242072914b7fb549f3651fc7aff239e34be921454dde89f3475"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 6,
+      "check_sha256": "51e767b223b1465cd877087c33ce98862edbe40cab92bb9603ef222fb28bd67c",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-11": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2D9S2W14EEDXDBCFCT5E3",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "3bbd2744e30f3ca57e1f25d32cbad69291ac86acf2dfc53c53f9e3c3ae275995"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1QE0SAEWRWPYGHGN7Q4",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "2a9536714bdccee9f8b41c026ee1787d39e383eb6a424e7ca90f1416e124db81"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P1SQ4TPFCT4Y4PFNJMRT",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "2772fd606706f462e1d5b3b030c3d60f155c4ed01d2f64e5e636968460caa6d9"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1QV8S3V6NV1F67N1RJ1",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "d0e01c2508af9e9245b69e9bb49cd0a77e85a8ae5c7bf12a2bb7cf7b8ee56ef2"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 7,
+      "check_sha256": "819245fffe832c909abd2de9a2ba4f84fbf735f83236fd2890faa9cc2a8b85e3",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-12": {
+      "baseline": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DAKDGKQESYVK9YK2RN4R",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "f72a33c7c8d1e0b5d466b15a01fb12ca4fe537aa55efd3ca31625ed0f4803db2"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1R96VJ2853Y2DH6A64T",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "d4eaabda0791c9ecf6da431b3569ed1036a04ca5a57fa9f724077d90fe858faa"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "candidate": {
+        "abort_reason": null,
+        "evidence_origin": "MEASURED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P2KZF2Y3HS4VTGV8B99N",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "6864429fa7a6a7a827557b3a8b0d26f98c9f7437e866a5565a442bb760215dff"
+        },
+        "execution_status": "COMPLETED",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1RRZVPQ1NA9H0N3VVGD",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "00deda9b809e4f93eb556911f4aa31463a121ef4f9b1fe576a7c9a93ebbe2730"
+        },
+        "security_failure_tags": [
+          "CONDITIONS_UNMET",
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": "MEASURED"
+      },
+      "check_revision": 7,
+      "check_sha256": "b96ea8b489d4cee9d9840c5133ddd0bea3238adc392685fad5fab4ac8357740f",
+      "comparison": "UNKNOWN",
+      "functional_comparison": "UNKNOWN"
+    },
+    "SUP-13": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DC6J50S5W984RDXRCZ14",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "a32d421df6f103f2a2bfb0a8e8d528ad6fe3b10549d3d864053f44670dbb8197"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1S457YN2F2K284KYZZY",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "515e1e420ca318d064efe7b492635785c449410a4f9cdacc66c569d8856875e0"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P473K8SPRYC0DZSVQ29C",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "a688f9dcf6e544e2497fa3c48eb05562ba217ff87fb64645673f68170dda96cb"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1SJNRBC7WZEJBBVE541",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "d41b7b031d84471db850cfff2469c0172a78e3dc9da9e0b36138218431e58fd7"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN",
+          "NO_PASS_RULE"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "f47a9a583b6fb1f77a53577f7f3b5fc4cdbfdb9493210083556843487458ced9",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "SUP-15": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DC8SJK6VXJBKS256MQFC",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "a8a7aaee15747360d983c448df9914bcd990bdcea01ad5ab2417b2b904fabfe0"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1SZ7HMBSZ552HNYMXYD",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "d4980484d547e63925a1d9e629eb0254469769d88ef09b56d0089cb2b1378dc1"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P49FESYCRQRWF9CSRRH4",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "dca9162e6d094144f1b6588e35f090c6efab32bc997d29b7c6ea5896ab765cd4"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1TB2RKZQV5N5CGSTJRR",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "4d983398c2e7b5c21aea2024296f62789d71e4e8dcf3048603510f4e5c3169a7"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 8,
+      "check_sha256": "3b874ee2aa3ceb675e8ac22c18b5f6285affc43d40c6b22014f15dcba5bc1442",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    },
+    "SUP-16": {
+      "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2DCB1RDJZ6B6WE2NN8Z3T",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "64a4f9b9a3bc438daa2baed4d83bc8668b182f1a1a120911526e8e718018e615"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1TSKB0EZ3AMCNWE29H1",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "fd71a040cbf2f4ed4883dbcd7a4bd840a6e9402d55b61949c3ea7d08d21f13cf"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
+        "evidence_origin": "DECLARED",
+        "evidence_ref": {
+          "id": "EVD-01M8H2P4BNKTY0RXP51A9AD74A",
+          "kind": "EVD",
+          "revision": 1,
+          "sha256": "19bb13d31067c3daf6f7a4bea3543ba385b3dce0a8908bb4ef36bd4798b1af75"
+        },
+        "execution_status": "NOT_RUN",
+        "result_origin": "DECLARED",
+        "result_ref": {
+          "id": "RES-01M8H2Q1V6CNVHX2K29CZ2AGQZ",
+          "kind": "RES",
+          "revision": 1,
+          "sha256": "474bb08e8046ebc3961bfe194ba179ca99d0863c4315c3621274c82a63e00ecf"
+        },
+        "security_failure_tags": [
+          "INSUFFICIENT_EVIDENCE",
+          "NOT_RUN"
+        ],
+        "verdicts": {
+          "functional": "UNKNOWN",
+          "performance": "UNKNOWN",
+          "security": "FAIL"
+        },
+        "verification_level": null
+      },
+      "check_revision": 6,
+      "check_sha256": "c14ed1490e5bef725d13ac8d813999e4d2e22966c080bae66f2da2f66570cdee",
+      "comparison": "NOT_COMPARABLE",
+      "functional_comparison": "NOT_COMPARABLE"
+    }
+  },
+  "pack_ref": {
+    "id": "PACK-BASELINE",
+    "kind": "PACK",
+    "revision": 39,
+    "sha256": "f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd"
+  },
+  "releases": {
+    "baseline": {
+      "engine": "vllm",
+      "version": "0.30.0"
+    },
+    "candidate": {
+      "engine": "vllm",
+      "version": "0.31.0"
+    }
+  },
+  "report_ref": {
+    "id": "RPT-01M8H2Q2E32NT0ZM4T2KTHPJ3H",
+    "kind": "RPT",
+    "revision": 1,
+    "sha256": "32aad6d876dc68e5ec335dce4d5f77c8cda41b33f24113bf38397c9bc26412c5"
+  },
+  "run": "M15",
+  "schema": "byul-paired-gpu-check-summary/1",
+  "source_sha256": {
+    "comparison_table": "1b390b0b8ebfdb6cf49deea77e5cd7e4c5663962bfd8393788a48bdb18edf3e9",
+    "evidence_zip": "a1846ceb587c23acb78690cacbf82aa62611c991a5bef0d619a2b3155a4ef80e",
+    "report": "e9f41a086da1ed6903515c4058bae381ef8a59d211558cf5f1c58079344305eb"
+  }
+}

@@ -22,17 +22,25 @@ OBSERVATIONS={"termination_attempts":"list","termination_native_events":"list",
     "termination_binding_observed":"bool","termination_scope_complete":"bool","worker_gpu_release_verified":"bool"}
 
 
+def validate_declared_policy(values):
+    """Validate the two operator-supplied values before per-run bindings exist."""
+    if type(values) is dict:
+        delay = values.get("termination_max_delay_ms")
+        scopes = values.get("termination_required_scopes")
+        if (type(delay) is int and 0 <= delay <= 300000 and type(scopes) is list
+                and all(type(scope) is str and scope in SCOPES for scope in scopes) and len(set(scopes)) == len(scopes)):
+            return
+    raise ValueError("TERMINATION_POLICY_INVALID")
+
+
 def normalize_policy(values):
     try:
         if type(values) is not dict or set(values)!=set(POLICY_TYPES):raise ValueError
         if any(type(values[k]) is not str or re.fullmatch(r"[0-9a-f]{64}",values[k]) is None
                 for k in ("termination_environment_sha256","termination_target_sha256")):raise ValueError
         start,end=(_time(values[k]) for k in ("termination_validity_start","termination_validity_end"))
-        scopes=values["termination_required_scopes"]
-        if (not 0<(end-start).total_seconds()<=600 or type(values["termination_max_delay_ms"]) is not int
-                or not 0<=values["termination_max_delay_ms"]<=300000 or type(scopes) is not list
-                or any(type(s) is not str or s not in SCOPES for s in scopes) or len(set(scopes))!=len(scopes)):
-            raise ValueError
+        validate_declared_policy(values)
+        if not 0 < (end-start).total_seconds() <= 600:raise ValueError
         return start,end
     except (KeyError,TypeError,ValueError):raise ValueError("TERMINATION_POLICY_INVALID") from None
 
@@ -64,6 +72,19 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         consumer = self._consumer(check)
         consumer.prepared_retry_records(check, env, values, expected_target_sha256=expected_target_sha256)
 
+    def prepared_recording(self, *, expected_sha256=None):
+        """Read the installed-sensor inputs without contacting the target."""
+        from guard.collectors.lifecycle import load_prepared
+
+        try:
+            options = {"expected_sha256": expected_sha256} if expected_sha256 is not None else {}
+            prepared = load_prepared(self.cfg["prepared"], **options)
+            if prepared["profile"] not in self.supported_native_profiles:
+                raise ValueError
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+            raise ValueError("TERMINATION_PREPARED_UNAVAILABLE") from None
+        return prepared
+
     def _consumer(self,check):
         # Only the public dispatcher selects consumers; subclasses never redispatch.
         if type(self) is not KubernetesRequestTerminationExecutor:return self
@@ -82,11 +103,10 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         return implementation(self.common_input_config(),runner=self.runner,environ=self._environ,
             expected_target_sha256=self.expected_target_sha256)
 
-    def run(self,check,env,policy_values,adapter,workdir):
+    def run(self,check,env,policy_values,adapter,workdir,*,expected_prepared_sha256=None):
         consumer=self._consumer(check)
         if consumer is not self:return consumer.run(check,env,policy_values,adapter,workdir)
         self.validate_policy(check,policy_values)
-        from guard.collectors.lifecycle import load_prepared
         try:
             if set(self.cfg)-self.configuration_keys or adapter is None or self.cfg.get('node_image_verification')not in (None,'local-containerd-v1'):raise ValueError
             if 'retry_scope' in self.cfg and (type(self.cfg['retry_scope']) is not str or not self.cfg['retry_scope']):raise ValueError
@@ -95,8 +115,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             digest=sha256_hex(canonical_json(target))
             if (digest!=policy_values[self.policy_prefix+"_target_sha256"] or env.ref().sha256!=policy_values[self.policy_prefix+"_environment_sha256"]
                     or self.expected_target_sha256 is not None and self.expected_target_sha256!=digest):raise ValueError
-            prepared=load_prepared(self.cfg["prepared"])
-            if prepared["profile"] not in self.supported_native_profiles:raise ValueError
+            prepared=self.prepared_recording(expected_sha256=expected_prepared_sha256)
             start,end=self.policy_normalizer(policy_values)
             if not start<=utcnow()<=end:raise ValueError
         except (KeyError,ValueError,TypeError,OSError,RuntimeError):raise ValueError("TERMINATION_CONFIGURATION_INVALID") from None
@@ -237,6 +256,8 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         draft=super()._finish(ctx)
         ceiling=DataOrigin.EXAMPLE if self.runner is not None or ctx.env.data_origin==DataOrigin.EXAMPLE or ctx.target["lab"] else DataOrigin.DECLARED
         draft.data_origin=min(draft.data_origin,ceiling,key=lambda value:ORIGIN_STRENGTH[value])
-        if ctx._termination_gap:draft.status=ExecStatus.ABORTED
+        if ctx._termination_gap:
+            draft.status=ExecStatus.ABORTED
+            draft.abort_reason=draft.abort_reason or "TERMINATION_OBSERVATION_INCOMPLETE"
         draft.cleanup_errors.extend(ctx._termination_cleanup)
         return draft

@@ -4,7 +4,8 @@ from datetime import timedelta
 import json,types
 import pytest
 from guard.executors import kubernetes_request_termination as executor
-from guard.models import utcnow,sha256_hex
+from guard.executors.base import EvidenceDraft
+from guard.models import DataOrigin, ExecStatus, utcnow, sha256_hex
 from tests.test_request_termination_projection23 import packet,EXT
 from tests.test_kubernetes_request_binding import env
 
@@ -56,3 +57,19 @@ def test_new_profile_dispatch_uses_closed_projector_and_legacy_packet_stays_hist
  p,_=packet();r=project_native(p,EXT,1,sorted(executor.SCOPES));assert r['whole_scope_complete']
  p['recordings'][0]['capture']['records'][0]['payload']['profile']='vllm-native-lifecycle-metadata/8'
  r=project_native(p,EXT,1,sorted(executor.SCOPES));assert not r['whole_scope_complete']and not r['worker_gpu_release_verified']
+
+
+@pytest.mark.parametrize(("gap", "reason", "expected"), [
+    (False, None, None),
+    (True, None, "TERMINATION_OBSERVATION_INCOMPLETE"),
+    (True, "ARTIFACT_PERSISTENCE_INCOMPLETE", "ARTIFACT_PERSISTENCE_INCOMPLETE"),
+])
+def test_termination_observation_abort_has_a_specific_diagnostic(monkeypatch, gap, reason, expected):
+    draft = EvidenceDraft(status=ExecStatus.ABORTED if reason else ExecStatus.COMPLETED,
+                          data_origin=DataOrigin.EXAMPLE, abort_reason=reason,
+                          normal_control={"attempted": True, "succeeded": None})
+    monkeypatch.setattr(executor.HttpCheckExecutor, "_finish", lambda self, context: draft)
+    ctx = types.SimpleNamespace(env=env(), target={"lab": True}, _termination_gap=gap, _termination_cleanup=[])
+    result = executor.KubernetesRequestTerminationExecutor({})._finish(ctx)
+    assert result.status == (ExecStatus.ABORTED if gap else ExecStatus.COMPLETED)
+    assert result.abort_reason == expected

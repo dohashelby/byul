@@ -38,6 +38,20 @@ def _closed_list(value,allowed):
         and len(set(value))==len(value))
 
 
+def validate_declared_policy(values):
+    """Check event selection, required fields and delay independently of an execution binding."""
+    try:
+        delay = values['observation_max_delay_ms']
+        events = values['observation_required_events']
+        fields = values['observation_required_fields']
+        if (type(delay) is not int or not 0 <= delay <= 300000 or not _closed_list(events, EVENTS)
+                or not _closed_list(fields, FIELDS) or not MANDATORY_FIELDS.issubset(fields)
+                or 'APPROVAL' in events and 'approval_sha256' not in fields):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('OBSERVATION_POLICY_INVALID') from None
+
+
 def normalize_policy(values, *, allow_missing_denied_actor=False):
     """Explicit caller inputs; no policy, actor, or source approval is invented."""
     try:
@@ -51,11 +65,8 @@ def normalize_policy(values, *, allow_missing_denied_actor=False):
         if (type(values['observation_session']) is not str or re.fullmatch(r'[0-9a-f]{32}',values['observation_session']) is None
                 or values['observation_allowed_actor_sha256']==values.get(denied_key)):raise ValueError
         start,end=(_time(values[k]) for k in ('observation_validity_start','observation_validity_end'))
-        delay=values['observation_max_delay_ms'];events=values['observation_required_events'];fields=values['observation_required_fields']
-        if (not 0<(end-start).total_seconds()<=600 or type(delay) is not int or not 0<=delay<=300000
-                or not _closed_list(events,EVENTS) or not _closed_list(fields,FIELDS)
-                or not MANDATORY_FIELDS.issubset(fields)
-                or 'APPROVAL' in events and 'approval_sha256' not in fields):raise ValueError
+        if not 0<(end-start).total_seconds()<=600:raise ValueError
+        validate_declared_policy(values)
         return start,end
     except (KeyError,TypeError,ValueError,OverflowError):
         raise ValueError('OBSERVATION_POLICY_INVALID') from None

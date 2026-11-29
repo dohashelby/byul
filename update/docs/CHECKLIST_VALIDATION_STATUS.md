@@ -8,7 +8,7 @@
 - `supported_implementations`는 registry에 등록된 구현을 그대로 표시한다. `real`과 `kubernetes`는 서로 대체하지 않고, 공용 `fake`와 CPU 전용 구현은 연결 수에 넣지 않는다.
 - `current_pack_actual_status`는 현행 점검 정의와 동일한 GPU 기록 중 가장 강한 수준을 표시한다. 원 질문 전체 완료는 별도 검증이 필요하다. 팩32 기록은 정의가 바뀌지 않은 점검에만 반영하고, REQ-11의 팩32 기록은 이력으로 남긴다. M15는 검증한 CheckDef 바이트가 현행 파일과 일치할 때만 반영한다. M15의 `NOT_RUN`과 TP2 미선택 행은 과거 부분 실측을 대체하지 않는다.
 - `GPU_PARTIAL_MEASURED`는 MEASURED 실행이 있음, `GPU_PARTIAL_EXAMPLE`은 실제 GPU 실행이지만 EXAMPLE 등급, `GPU_COMPONENT_DECLARED_ONLY`는 구성요소 직접 시험의 DECLARED 기록뿐, `GPU_ATTEMPTED_NOT_COLLECTED`는 중단 기록뿐이라는 뜻이다. `gpu_runs`에 실행별 정확 RES/EVD Ref와 판정을 그대로 남긴다.
-- `m15_baseline_*`와 `m15_candidate_*`는 판본별 실행 상태와 원래 결과·증거 Ref를 표시한다. TP2 미선택 행의 두 Ref 칸은 비어 있다. `gpu_runs`에는 검증 수준, EVD·RES 출처, 보안·기능·성능 판정과 실패 태그가 있다. `m15_comparison`과 `m15_functional_comparison`은 공식 보고서의 비교 판정을 그대로 표시한다.
+- `m15_baseline_*`와 `m15_candidate_*`는 판본별 실행 상태, 보안·기능·성능 판정, 검증 수준, 중단 사유, 결과·증거 Ref를 표시한다. TP2 미선택 행에는 `m15_not_selected_reason`에 계획의 제외 사유가 남는다. `gpu_runs`에는 EVD·RES 출처와 실패 태그도 있다. `m15_comparison`과 `m15_functional_comparison`은 공식 보고서의 비교 판정을 표시한다.
 - `phase1_owner`는 1단계 분담(실행기 파일 소유, `DECISIONS.md` 2026-11-04)에서 계산하고, `phase1_state`는 담당별 파일 `docs/phase1/dev-1.yaml`·`docs/phase1/gpu.yaml`에서 읽는다. 각 담당은 자기 파일만 고친다.
 - `historical_pack_revisions`와 EVD/RES는 구조화된 과거 CPU 선별 기록(팩17·18·19)에서만 읽는다. 팩21·22의 후속 두 이미지 결과는 원래 자동화표의 `historical_verification`·`remaining_scope`와 [실측 문서](UPDATE_VALIDATION.md)를 함께 따른다.
 - 공개 요약은 검증에 필요한 Ref·SHA-256·결과를 보존한다. 전체 증거 체인은 보존 원본으로 대조한다. [M15 공개 요약](evidence/gpu-paired-m15.json)

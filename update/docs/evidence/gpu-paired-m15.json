@@ -2,6 +2,7 @@
   "checks": {
     "LIF-01": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DS0GQ5FXGN05TB0QM59X",
@@ -29,6 +30,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PH1M39ATFM6XG3705SF2",
@@ -62,6 +64,7 @@
     },
     "LIF-02": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DTK2VFMS1P0BPV26RTR9",
@@ -89,6 +92,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PJNAFHH7895M57TJV7G5",
@@ -122,6 +126,7 @@
     },
     "LIF-03": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DTN96E46ZB2N9D1AFZVK",
@@ -149,6 +154,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PJQKJQEMP3F1VY091F0X",
@@ -182,6 +188,7 @@
     },
     "LIF-04": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DV7AWNQ8SVE3TFSBS96D",
@@ -209,6 +216,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PK9HY0GPETM6VAA3Q9YA",
@@ -242,6 +250,7 @@
     },
     "LIF-05": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DXQGTJ87WT8XFY6X0GY7",
@@ -269,6 +278,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PNS4TYVY328E5N0VZECN",
@@ -302,6 +312,7 @@
     },
     "LIF-06": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DXSR8E5WK0GMQMG7XC6M",
@@ -329,6 +340,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PNVD8J6572ZHJG1X5XW1",
@@ -362,6 +374,7 @@
     },
     "LIF-07": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DXVXVS2HR2FT2EDPHMVC",
@@ -389,6 +402,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PNXKBNRBT708CXEZTVFF",
@@ -427,6 +441,7 @@
     },
     "LIF-09": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DXY5GQAE61PWF1RN3F9B",
@@ -454,6 +469,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PNZWZNQX8WATH72XYQDX",
@@ -487,6 +503,7 @@
     },
     "LIF-10": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DY0BHYGGN9D724V8NPCM",
@@ -514,6 +531,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PP22Y8Z85WCG9K76BWWX",
@@ -552,6 +570,7 @@
     },
     "LIF-12": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DY2KEAZF972AGFAH0CWG",
@@ -579,6 +598,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PP4ATDPKWYEWSQGK4DEM",
@@ -612,6 +632,7 @@
     },
     "LIF-13": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DY4YWGAPPAFW6DV2CRGH",
@@ -639,6 +660,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PP6HQJNT9T677A403P7D",
@@ -672,6 +694,7 @@
     },
     "LIF-14": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DY74ZPHXTP71B2Z2N1M6",
@@ -699,6 +722,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PP8PTWFMFSKCYGZ2MAKR",
@@ -732,6 +756,7 @@
     },
     "LIF-16": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DY9C38F784NZC16QCDJC",
@@ -759,6 +784,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PPAXCS0DTXVJ5W146YW7",
@@ -792,6 +818,7 @@
     },
     "OBS-01": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DYBMKC28ZY5ZFB62W73P",
@@ -819,6 +846,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PPD8QCKJSRA4YGMWH6PG",
@@ -852,6 +880,7 @@
     },
     "OBS-02": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DYDWRAHTVFK2423130F9",
@@ -879,6 +908,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PPFGC0YSFC4RX87WGK29",
@@ -912,6 +942,7 @@
     },
     "OBS-03": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DZ9GNVVK4XS7AWJ79150",
@@ -939,6 +970,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PQATDEEG5P4M4VPNFG4P",
@@ -972,6 +1004,7 @@
     },
     "OBS-04": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2E06SH1VP7S4D52B83TJF",
@@ -999,6 +1032,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PR842Z6H872G3BWE7347",
@@ -1032,6 +1066,7 @@
     },
     "OBS-05": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2E7SDNZS0HBZFTXYHVCKH",
@@ -1059,6 +1094,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PZSMDQW10JJ889FV5NFB",
@@ -1092,6 +1128,7 @@
     },
     "OBS-06": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2E7VSVXXAS32BWDKNAMHM",
@@ -1119,6 +1156,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PZVXY8X0MTDYFKSSC4GX",
@@ -1152,6 +1190,7 @@
     },
     "OBS-09": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2E7YD3C73R8JTY0ZZMEAZ",
@@ -1179,6 +1218,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PZY6PCTM9VMK0N44EHAT",
@@ -1212,6 +1252,7 @@
     },
     "OBS-11": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2E81D1TCCXKZ4DWBEAZDJ",
@@ -1239,6 +1280,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2Q00FBRKQHD1PCTEPMS3N",
@@ -1272,6 +1314,7 @@
     },
     "PLT-01": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DKZ3EF4A64HG83889JT5",
@@ -1299,6 +1342,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PC02TTW5S0WJJE60SGWT",
@@ -1332,6 +1376,7 @@
     },
     "PLT-02": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DMZ8BN2NRX6WXK7WQK8F",
@@ -1359,6 +1404,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PD07SX9E42P1SJRJTMB0",
@@ -1392,6 +1438,7 @@
     },
     "PLT-03": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DNFY05T5257YTMC89ESR",
@@ -1419,6 +1466,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PDGZ5255BJ0892QWZWA2",
@@ -1452,6 +1500,7 @@
     },
     "PLT-04": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DNJ6RAXJSHP9E4P4ZDD5",
@@ -1479,6 +1528,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PDKCKBMP1788EG81CJYD",
@@ -1512,6 +1562,7 @@
     },
     "PLT-05": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DQ045FSATC65KC485J3N",
@@ -1539,6 +1590,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PF1APVT5Z26YX045QXHQ",
@@ -1572,6 +1624,7 @@
     },
     "PLT-06": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DQ2C2ZWNDSJFN0W2K2R2",
@@ -1599,6 +1652,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PF3KJEW5XN8WSE6NXFGH",
@@ -1632,6 +1686,7 @@
     },
     "PLT-07": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DQRNAS6011W82ENGRAMS",
@@ -1659,6 +1714,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PFSZNWHT8ZNB1V4GRTFW",
@@ -1692,6 +1748,7 @@
     },
     "PLT-08": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DRMPQHRB4NZ0HKRTVT0H",
@@ -1719,6 +1776,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PGP5NA3N41JVEV0WQQC1",
@@ -1752,6 +1810,7 @@
     },
     "PLT-09": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DRQ7WHTWG6K8ZYP0C547",
@@ -1779,6 +1838,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PGRJDSCC9A3W4AC9GAH9",
@@ -1812,6 +1872,7 @@
     },
     "PLT-10": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DRSFKMNMM05T3XFW7TBM",
@@ -1839,6 +1900,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PGTTJZKZCNGETRZ72VBR",
@@ -1872,6 +1934,7 @@
     },
     "PLT-11": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DRVSGDWDK2PRY13R0MCT",
@@ -1899,6 +1962,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PGX0T4962DNC3J418ZCK",
@@ -1932,6 +1996,7 @@
     },
     "PLT-12": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DRY5DE71B0SYNJ43S8YX",
@@ -1959,6 +2024,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PGZ9WKE1XNYV7QVSE0ZH",
@@ -1992,6 +2058,7 @@
     },
     "REQ-01": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCD7HBT0QKCPXTDH7DGR",
@@ -2019,6 +2086,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4DV0BMQX8D55H3QMJK9",
@@ -2052,6 +2120,7 @@
     },
     "REQ-02": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCFH2NC97P0MYEM9EA8Q",
@@ -2079,6 +2148,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4G3D418QA37XS8CKK45",
@@ -2112,6 +2182,7 @@
     },
     "REQ-03": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCHVVXETP5JQFQFQFFQJ",
@@ -2139,6 +2210,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4JBVTW00QM2FYE3AC70",
@@ -2172,6 +2244,7 @@
     },
     "REQ-04": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCM2E64QXF0WNT8BPFSC",
@@ -2199,6 +2272,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4MJNB3XSHTKGHJDCTHT",
@@ -2232,6 +2306,7 @@
     },
     "REQ-05": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCP96Q2KGRFTJRX20RPC",
@@ -2259,6 +2334,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4PVWS825JJ7V72D39DC",
@@ -2292,6 +2368,7 @@
     },
     "REQ-06": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCRJQVHSBF2CS7YKP89B",
@@ -2319,6 +2396,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4S4CSHCD16R0FY6T46Z",
@@ -2352,6 +2430,7 @@
     },
     "REQ-07": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCTT39NH6GYA16KQA0Y3",
@@ -2379,6 +2458,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4VFB35ZDY1HTBE383SJ",
@@ -2412,6 +2492,7 @@
     },
     "REQ-08": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DF5KVHHTPBV110N8SBH0",
@@ -2439,6 +2520,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P76VHFGHPKDMPPKTA551",
@@ -2472,6 +2554,7 @@
     },
     "REQ-09": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DF7XR224NX4FM0D8T940",
@@ -2499,6 +2582,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P796KQ97JG5TCBWSPRP7",
@@ -2532,6 +2616,7 @@
     },
     "REQ-10": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DG90MS8YMT121ABET3VR",
@@ -2559,6 +2644,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P8A25M1G6CK2FMYS3RMZ",
@@ -2592,6 +2678,7 @@
     },
     "REQ-11": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DGTZRST1RE5HXMS2HPQB",
@@ -2619,6 +2706,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P8W2NEVQ6QD3HVYZMS4J",
@@ -2652,6 +2740,7 @@
     },
     "REQ-12": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DHYH1E4CXTD8TKZREW5B",
@@ -2679,6 +2768,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P9ZQYQGB5SCGQ9T4Q32S",
@@ -2712,6 +2802,7 @@
     },
     "REQ-13": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DJ0YZWT9JQG378CXVSXQ",
@@ -2739,6 +2830,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PA22YC3K365W57JE7K3P",
@@ -2777,6 +2869,7 @@
     },
     "REQ-15": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DJ36H0EC9ZTKKSYZMMM0",
@@ -2804,6 +2897,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PA4A9CAK50EVWMH638VZ",
@@ -2842,6 +2936,7 @@
     },
     "REQ-17": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DJ5CR1EZ5GW97XAS1T77",
@@ -2869,6 +2964,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PA6JD4N00W7K9S6J0CYE",
@@ -2902,6 +2998,7 @@
     },
     "REQ-18": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DJ7HSV2HM9DZ7V45BN2C",
@@ -2929,6 +3026,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PA8XYHR17F2PAM0XWS3C",
@@ -2962,6 +3060,7 @@
     },
     "REQ-19": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DJ9S2XZJSGY1FYBFQ9JE",
@@ -2989,6 +3088,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2PAB72TCZ5CV0AQ2HJ2KE",
@@ -3022,6 +3122,7 @@
     },
     "REQ-20": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DJBYQZ0SYKJAS65PBQR0",
@@ -3049,6 +3150,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2PADC5M32SV46ZRSN78K0",
@@ -3087,6 +3189,7 @@
     },
     "SUP-03": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2D2VTHDHAVX93XD2PW77N",
@@ -3114,6 +3217,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2NTY0HHAKZ686RM2MMXCP",
@@ -3147,6 +3251,7 @@
     },
     "SUP-04": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2D4STM8KG9AGAGBPHTZTS",
@@ -3174,6 +3279,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2NWV4M89S2R0TV0FTGRPZ",
@@ -3207,6 +3313,7 @@
     },
     "SUP-05": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2D5CCBECG7KQQ16DC5EWW",
@@ -3234,6 +3341,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2NXDDNARXDGGCF81KGTTG",
@@ -3272,6 +3380,7 @@
     },
     "SUP-07": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2D673G6SZN9PA9F9BBCH0",
@@ -3299,6 +3408,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2NY808ZXX6DEGK8FH0CXW",
@@ -3332,6 +3442,7 @@
     },
     "SUP-08": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2D87T5GEY5ZTCBAXA1MHM",
@@ -3359,6 +3470,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P08JG435CKED9YBJ8MY8",
@@ -3392,6 +3504,7 @@
     },
     "SUP-09": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2D8A3222Y9KVT1K46YDY8",
@@ -3419,6 +3532,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P0AT74HFKYXVF5WVRK1B",
@@ -3452,6 +3566,7 @@
     },
     "SUP-10": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2D9469XP983J5ZXZZVW6K",
@@ -3479,6 +3594,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P14ZH118WMCFYQ6S8HET",
@@ -3512,6 +3628,7 @@
     },
     "SUP-11": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2D9S2W14EEDXDBCFCT5E3",
@@ -3539,6 +3656,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P1SQ4TPFCT4Y4PFNJMRT",
@@ -3572,6 +3690,7 @@
     },
     "SUP-12": {
       "baseline": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2DAKDGKQESYVK9YK2RN4R",
@@ -3599,6 +3718,7 @@
         "verification_level": "MEASURED"
       },
       "candidate": {
+        "abort_reason": null,
         "evidence_origin": "MEASURED",
         "evidence_ref": {
           "id": "EVD-01M8H2P2KZF2Y3HS4VTGV8B99N",
@@ -3632,6 +3752,7 @@
     },
     "SUP-13": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DC6J50S5W984RDXRCZ14",
@@ -3660,6 +3781,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P473K8SPRYC0DZSVQ29C",
@@ -3694,6 +3816,7 @@
     },
     "SUP-15": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DC8SJK6VXJBKS256MQFC",
@@ -3721,6 +3844,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P49FESYCRQRWF9CSRRH4",
@@ -3754,6 +3878,7 @@
     },
     "SUP-16": {
       "baseline": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2DCB1RDJZ6B6WE2NN8Z3T",
@@ -3781,6 +3906,7 @@
         "verification_level": null
       },
       "candidate": {
+        "abort_reason": "REVIEWED_NORMAL_PATH_UNAVAILABLE",
         "evidence_origin": "DECLARED",
         "evidence_ref": {
           "id": "EVD-01M8H2P4BNKTY0RXP51A9AD74A",

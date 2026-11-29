@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
@@ -58,8 +59,11 @@ def _project_side(store, report, plan, row, side, env_ref, expected):
              and expected["RES"] == _ref(res.ref()) and expected["status"] == evd.execution.status.value
              and expected["origin"] == evd.data_origin.value and expected["security"] == res.verdicts.security.value
              and expected["product_reason"] == evd.execution.abort_reason, f"comparison_side_values:{label}")
+    _require(evd.execution.abort_reason is None or
+             re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", evd.execution.abort_reason), f"non_public_abort_reason:{label}")
     return {
         "execution_status": evd.execution.status.value,
+        "abort_reason": evd.execution.abort_reason,
         "verification_level": res.verification_level,
         "evidence_origin": evd.data_origin.value,
         "result_origin": res.data_origin.value,

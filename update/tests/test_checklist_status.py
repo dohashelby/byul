@@ -240,12 +240,17 @@ def test_m15_csv_preserves_126_exact_result_and_evidence_refs_and_unselected_row
         paired = {run["side"]: run for run in json.loads(row["gpu_runs"]) if run["source"] == M15_SUMMARY.as_posix()}
         assert set(paired) == set(counts)
         assert row["m15_comparison"] == (check.get("comparison") or "")
+        assert row["m15_not_selected_reason"] == (check.get("not_selected_reason") or "")
         assert row["m15_functional_comparison"] == (check.get("functional_comparison") or "")
         for side, run in paired.items():
             status = row[f"m15_{side}_status"]
             counts[side][status] += 1
             assert row[f"m15_{side}_version"] == run["version"] == source["releases"][side]["version"]
             assert run["current_definition"] and run["execution_status"] == status
+            for axis in ("security", "functional", "performance"):
+                assert row[f"m15_{side}_{axis}"] == (run["verdicts"] or {}).get(axis, "")
+            assert row[f"m15_{side}_verification_level"] == (run["verification_level"] or "")
+            assert row[f"m15_{side}_abort_reason"] == ("REVIEWED_NORMAL_PATH_UNAVAILABLE" if status == "NOT_RUN" else "")
             if status == "TP2_NOT_SELECTED":
                 excluded.add(cid)
                 assert run["not_selected_reason"] == "POLICY_SCOPE" and run["verdicts"] is None
@@ -296,6 +301,8 @@ def test_m15_matches_check_bytes_even_when_the_revision_label_stays_the_same(tmp
 @pytest.mark.parametrize("cid,field,value,message", [
     ("OBS-03", "evidence_origin", "EXAMPLE", "m15_completed_verification"),
     ("REQ-05", "verification_level", "MEASURED", "m15_unfinished_verification"),
+    ("REQ-05", "abort_reason", None, "m15_abort_reason"),
+    ("LIF-04", "abort_reason", "EXAMPLE_CODE", "m15_abort_reason"),
 ])
 def test_m15_rejects_inconsistent_verification_levels(tmp_path, cid, field, value, message):
     source = json.loads((ROOT / M15_SUMMARY).read_bytes())

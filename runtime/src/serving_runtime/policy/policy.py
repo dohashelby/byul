@@ -440,6 +440,12 @@ def _parse_structured_output(value: object) -> StructuredOutputPolicy:
                 raise ValueError(
                     "field_opening.structured_output.limits.allowed_keywords must be a non-empty list of unique strings"
                 )
+            unsupported_kw = sorted(set(raw_kw) - set(DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS))
+            if unsupported_kw:
+                raise ValueError(
+                    "field_opening.structured_output.limits.allowed_keywords contains unsupported keyword(s): "
+                    + ", ".join(unsupported_kw)
+                )
             allowed_keywords = tuple(raw_kw)
 
     registered_sha256: tuple[str, ...] = ()

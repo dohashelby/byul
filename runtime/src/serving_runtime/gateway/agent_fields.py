@@ -278,16 +278,31 @@ def validate_json_schema(
         if "additionalProperties" in node and isinstance(node["additionalProperties"], dict):
             stack.append((node["additionalProperties"], depth + 1))
 
-    if _jsonschema is not None:
+    validator_cls = getattr(_jsonschema, "Draft202012Validator", None) if _jsonschema is not None else None
+    if validator_cls is not None:
+        schema_error_cls = getattr(getattr(_jsonschema, "exceptions", None), "SchemaError", None)
         try:
-            _jsonschema.Draft202012Validator.check_schema(schema)
-        except Exception:
+            validator_cls.check_schema(schema)
+        except Exception as error:
+            if isinstance(schema_error_cls, type) and issubclass(schema_error_cls, BaseException) and isinstance(error, schema_error_cls):
+                return SchemaCheckResult(
+                    False,
+                    400,
+                    "SCHEMA_INVALID",
+                    "field_opening.structured_output.meta_schema",
+                    "schema failed Draft 2020-12 meta-schema validation",
+                    sha256=digest,
+                    schema_bytes=schema_bytes,
+                    depth=max_depth_seen,
+                    properties_count=total_properties,
+                    enum_items_count=total_enum_items,
+                )
             return SchemaCheckResult(
                 False,
-                400,
-                "SCHEMA_INVALID",
+                500,
+                "SCHEMA_VALIDATOR_ERROR",
                 "field_opening.structured_output.meta_schema",
-                "schema failed Draft 2020-12 meta-schema validation",
+                f"schema meta-validator error: {type(error).__name__}",
                 sha256=digest,
                 schema_bytes=schema_bytes,
                 depth=max_depth_seen,
@@ -545,8 +560,9 @@ def validate_agent_fields(
                     enforce_registration=False,
                 )
                 if not param_check.ok:
+                    res = "ERROR" if param_check.http_status >= 500 else ("INVALID" if param_check.http_status == 400 else "DENIED")
                     return _fail(
-                        "INVALID" if param_check.http_status == 400 else "DENIED",
+                        res,
                         param_check.http_status,
                         param_check.reason_code,
                         f"tool {name} parameters: {param_check.message}",
@@ -706,8 +722,9 @@ def validate_agent_fields(
             return _fail("INVALID", 400, "SCHEMA_INVALID", "response_format.json_schema.schema is required")
         check = validate_json_schema(wrapper["schema"], structured_policy, enforce_registration=True)
         if not check.ok:
+            res = "ERROR" if check.http_status >= 500 else ("INVALID" if check.http_status == 400 else "DENIED")
             return _fail(
-                "INVALID" if check.http_status == 400 else "DENIED",
+                res,
                 check.http_status,
                 check.reason_code,
                 check.message,

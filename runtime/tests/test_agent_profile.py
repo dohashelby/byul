@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import types
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -136,6 +137,27 @@ class AgentPolicyLoadingTests(unittest.TestCase):
         self.assertEqual(state.policy.field_opening.tools.allowed_tool_names, ("search_docs", "get_ticket"))
         self.assertEqual(state.policy.field_opening.tools.max_tools, 4)
         self.assertEqual(state.policy.field_opening.structured_output.max_depth, 4)
+
+    def test_m2_allowed_keywords_restricted_to_supported_subset(self) -> None:
+        # Narrowing to a subset of the 15 default keywords is allowed
+        narrow = _load_policy_doc(
+            _base_policy_doc(
+                field_opening={"structured_output": {"limits": {"allowed_keywords": ["type", "properties", "required"]}}}
+            )
+        )
+        self.assertTrue(narrow.ok, narrow.error_message)
+
+        # Adding unsupported keywords (anyOf, allOf, not, pattern, $ref) is rejected at policy load
+        for bad_kw in ("anyOf", "allOf", "not", "pattern", "$ref"):
+            with self.subTest(keyword=bad_kw):
+                state = _load_policy_doc(
+                    _base_policy_doc(
+                        field_opening={"structured_output": {"limits": {"allowed_keywords": ["type", bad_kw]}}}
+                    )
+                )
+                self.assertFalse(state.ok)
+                self.assertEqual(state.error_code, "INVALID_POLICY")
+                self.assertIn("unsupported keyword", state.error_message or "")
 
 
 class AgentValidatorTests(unittest.TestCase):
@@ -463,6 +485,65 @@ class AgentValidatorTests(unittest.TestCase):
                             principal_roles=self.both_roles,
                         )
                         self.assertEqual((d_inv.result, d_inv.http_status, d_inv.reason_code), ("INVALID", 400, "SCHEMA_INVALID"))
+
+    def test_m1_legacy_jsonschema_and_unexpected_validator_error(self) -> None:
+        import serving_runtime.gateway.agent_fields as agent_fields
+
+        # Legacy jsonschema module (e.g. 3.2.0) without Draft202012Validator
+        legacy_mod = types.SimpleNamespace(exceptions=types.SimpleNamespace(SchemaError=ValueError))
+        with patch.object(agent_fields, "_jsonschema", legacy_mod):
+            ok_dec = validate_request(
+                _chat_body(
+                    response_format={
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "ok_schema",
+                            "schema": {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]},
+                        },
+                    }
+                ),
+                "application/json",
+                self.agent_state,
+                principal_roles=self.both_roles,
+            )
+            self.assertEqual((ok_dec.result, ok_dec.http_status), ("ALLOWED", 200))
+
+            bad_dec = validate_request(
+                _chat_body(
+                    response_format={
+                        "type": "json_schema",
+                        "json_schema": {"name": "bad_schema", "schema": {"type": "not_a_type"}},
+                    }
+                ),
+                "application/json",
+                self.agent_state,
+                principal_roles=self.both_roles,
+            )
+            self.assertEqual((bad_dec.result, bad_dec.http_status, bad_dec.reason_code), ("INVALID", 400, "SCHEMA_INVALID"))
+
+        # Unexpected exception inside check_schema must be classified as SCHEMA_VALIDATOR_ERROR (500), not SCHEMA_INVALID
+        class _BrokenValidator:
+            @staticmethod
+            def check_schema(_schema):
+                raise RuntimeError("boom")
+
+        broken_mod = types.SimpleNamespace(
+            Draft202012Validator=_BrokenValidator,
+            exceptions=types.SimpleNamespace(SchemaError=ValueError),
+        )
+        with patch.object(agent_fields, "_jsonschema", broken_mod):
+            err_dec = validate_request(
+                _chat_body(
+                    response_format={
+                        "type": "json_schema",
+                        "json_schema": {"name": "ok_schema", "schema": {"type": "object"}},
+                    }
+                ),
+                "application/json",
+                self.agent_state,
+                principal_roles=self.both_roles,
+            )
+            self.assertEqual((err_dec.result, err_dec.http_status, err_dec.reason_code), ("ERROR", 500, "SCHEMA_VALIDATOR_ERROR"))
 
 
 class AgentGatewayEndToEndTests(unittest.TestCase):

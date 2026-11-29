@@ -68,22 +68,23 @@ class EngineAuditPluginTests(unittest.TestCase):
     def test_stage_recording_privacy_and_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"
-            writer = AuditSpanWriter(log_path)
-            engine = _MockEngine()
-            report1 = install_audit_hooks(self._specs(engine), writer)
-            self.assertEqual(report1.hooked_stages, ("chat_template_render", "tokenize", "media_fetch"))
-            # Installing a second time must be idempotent
-            report2 = install_audit_hooks(self._specs(engine), writer)
-            self.assertEqual(report2.hooked_stages, ())
-            self.assertEqual(report2.skipped_stages, ("chat_template_render", "tokenize", "media_fetch"))
+            with AuditSpanWriter(log_path) as writer:
+                engine = _MockEngine()
+                report1 = install_audit_hooks(self._specs(engine), writer)
+                self.assertEqual(report1.hooked_stages, ("chat_template_render", "tokenize", "media_fetch"))
+                # Installing a second time must be idempotent
+                report2 = install_audit_hooks(self._specs(engine), writer)
+                self.assertEqual(report2.hooked_stages, ())
+                self.assertEqual(report2.skipped_stages, ("chat_template_render", "tokenize", "media_fetch"))
 
-            async def run_flow() -> None:
-                with request_context("chatcmpl-req-abc-123"):
-                    rendered = await engine.render_chat_request([{"role": "user", "content": "SECRET_PROMPT_BODY"}])
-                    engine._tokenize_prompt(rendered)
-                    await engine.load_from_url_async("https://cdn.example.com/img.png?token=SECRET_URL_TOKEN", local_port=54321)
+                async def run_flow() -> None:
+                    with request_context("chatcmpl-req-abc-123"):
+                        rendered = await engine.render_chat_request([{"role": "user", "content": "SECRET_PROMPT_BODY"}])
+                        engine._tokenize_prompt(rendered)
+                        await engine.load_from_url_async("https://cdn.example.com/img.png?token=SECRET_URL_TOKEN", local_port=54321)
 
-            asyncio.run(run_flow())
+                asyncio.run(run_flow())
+                writer.flush()
 
             raw = log_path.read_text(encoding="utf-8")
             # Privacy: no prompt body, URL query token, or image bytes in audit log
@@ -106,13 +107,14 @@ class EngineAuditPluginTests(unittest.TestCase):
     def test_exception_recorded_without_leaking_error_message(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"
-            writer = AuditSpanWriter(log_path)
-            engine = _MockEngine()
-            install_audit_hooks(self._specs(engine), writer)
+            with AuditSpanWriter(log_path) as writer:
+                engine = _MockEngine()
+                install_audit_hooks(self._specs(engine), writer)
 
-            with request_context("chatcmpl-err-999"):
-                with self.assertRaises(ValueError):
-                    engine._tokenize_prompt("TRIGGER_ERROR")
+                with request_context("chatcmpl-err-999"):
+                    with self.assertRaises(ValueError):
+                        engine._tokenize_prompt("TRIGGER_ERROR")
+                writer.flush()
 
             raw = log_path.read_text(encoding="utf-8")
             self.assertNotIn("SECRET_PROMPT_IN_EXCEPTION_MSG", raw)
@@ -124,18 +126,19 @@ class EngineAuditPluginTests(unittest.TestCase):
     def test_async_interleaving_preserves_per_request_id_and_net_key(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"
-            writer = AuditSpanWriter(log_path)
-            engine = _MockEngine()
-            install_audit_hooks(self._specs(engine), writer)
+            with AuditSpanWriter(log_path) as writer:
+                engine = _MockEngine()
+                install_audit_hooks(self._specs(engine), writer)
 
-            async def worker(req_id: str, port: int) -> None:
-                with request_context(req_id):
-                    await engine.load_from_url_async(f"https://host-{port}.example.com/a.png", local_port=port)
+                async def worker(req_id: str, port: int) -> None:
+                    with request_context(req_id):
+                        await engine.load_from_url_async(f"https://host-{port}.example.com/a.png", local_port=port)
 
-            async def run_both() -> None:
-                await asyncio.gather(worker("chatcmpl-A", 50001), worker("chatcmpl-B", 50002))
+                async def run_both() -> None:
+                    await asyncio.gather(worker("chatcmpl-A", 50001), worker("chatcmpl-B", 50002))
 
-            asyncio.run(run_both())
+                asyncio.run(run_both())
+                writer.flush()
             rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
             by_req = {r["gateway_request_id"]: r["net_key"]["local_port"] for r in rows}
             self.assertEqual(by_req, {"A": 50001, "B": 50002})
@@ -150,29 +153,57 @@ class EngineAuditPluginTests(unittest.TestCase):
     def test_log_rotation_bounds_file_size(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"
-            writer = AuditSpanWriter(log_path, max_bytes=512, backup_count=2)
-            engine = _MockEngine()
-            install_audit_hooks([HookSpec(engine, "_tokenize_prompt", "tokenize")], writer)
-            with request_context("chatcmpl-rot"):
-                for _ in range(15):
-                    engine._tokenize_prompt("hello")
+            with AuditSpanWriter(log_path, max_bytes=512, backup_count=2) as writer:
+                engine = _MockEngine()
+                install_audit_hooks([HookSpec(engine, "_tokenize_prompt", "tokenize")], writer)
+                with request_context("chatcmpl-rot"):
+                    for _ in range(15):
+                        engine._tokenize_prompt("hello")
+                writer.flush()
             self.assertTrue(log_path.exists())
             self.assertTrue(Path(f"{log_path}.1").exists())
             self.assertFalse(Path(f"{log_path}.3").exists())
 
+    def test_queue_full_drops_without_blocking(self) -> None:
+        import queue as _q
+
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            with AuditSpanWriter(log_path, max_queue_size=1) as writer:
+                # Replace queue with a saturated dummy queue to verify non-blocking drop
+                saturated: _q.Queue[str | None] = _q.Queue(maxsize=1)
+                saturated.put_nowait("occupied")
+                orig_q = writer._queue
+                writer._queue = saturated
+                try:
+                    ok = writer.write_span(
+                        stage="tokenize",
+                        request_id="chatcmpl-drop",
+                        start_mono_ns=1,
+                        end_mono_ns=2,
+                        start_wall="2026-11-29T00:00:00+00:00",
+                        end_wall="2026-11-29T00:00:00+00:00",
+                        outcome="ok",
+                    )
+                    self.assertFalse(ok)
+                    self.assertEqual(writer.dropped_spans, 1)
+                finally:
+                    writer._queue = orig_q
+
     def test_overhead_within_budget(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"
-            writer = AuditSpanWriter(log_path)
-            engine = _MockEngine()
-            install_audit_hooks([HookSpec(engine, "_tokenize_prompt", "tokenize", input_extractor=lambda p: p)], writer)
+            with AuditSpanWriter(log_path) as writer:
+                engine = _MockEngine()
+                install_audit_hooks([HookSpec(engine, "_tokenize_prompt", "tokenize", input_extractor=lambda p: p)], writer)
 
-            latencies_us: list[float] = []
-            with request_context("chatcmpl-bench"):
-                for i in range(500):
-                    t0 = time.perf_counter_ns()
-                    engine._tokenize_prompt(f"prompt-{i}")
-                    latencies_us.append((time.perf_counter_ns() - t0) / 1000.0)
+                latencies_us: list[float] = []
+                with request_context("chatcmpl-bench"):
+                    for i in range(500):
+                        t0 = time.perf_counter_ns()
+                        engine._tokenize_prompt(f"prompt-{i}")
+                        latencies_us.append((time.perf_counter_ns() - t0) / 1000.0)
+                writer.flush()
             median_us = statistics.median(latencies_us)
             p95_us = sorted(latencies_us)[int(len(latencies_us) * 0.95)]
             # Generous CI-safe ceiling (5 ms) while recording actual microsecond latency

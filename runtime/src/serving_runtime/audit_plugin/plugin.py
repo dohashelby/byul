@@ -18,9 +18,10 @@ import inspect
 import json
 import os
 from pathlib import Path
+import queue
 import threading
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, TextIO
 
 
 AUDIT_SCHEMA_VERSION = "engine-audit-span/1.0"
@@ -81,7 +82,14 @@ def _digest_input(value: object) -> tuple[int, str]:
 
 
 class AuditSpanWriter:
-    """Thread-safe rotating JSONL writer for engine audit spans."""
+    """Thread-safe rotating JSONL writer for engine audit spans.
+
+    By default (``async_write=True``), ``write_span`` enqueues a span into a
+    bounded in-memory queue and returns in microseconds so the vLLM asyncio
+    event loop is never blocked by disk I/O or log rotation. A dedicated
+    background thread drains batches to a persistent file handle and tracks
+    file size in memory (no per-span ``open``/``stat`` syscalls).
+    """
 
     def __init__(
         self,
@@ -92,39 +100,134 @@ class AuditSpanWriter:
         backup_count: int = 3,
         plugin_sha256: str | None = None,
         runtime_fail_closed: bool = False,
+        async_write: bool = True,
+        max_queue_size: int = 8192,
+        batch_size: int = 64,
     ) -> None:
         if max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
         if backup_count < 0:
             raise ValueError("backup_count must be non-negative")
+        if max_queue_size <= 0:
+            raise ValueError("max_queue_size must be positive")
         self.path = Path(path)
         self.engine = engine
         self.max_bytes = max_bytes
         self.backup_count = backup_count
         self.plugin_sha256 = plugin_sha256 or compute_file_sha256(__file__)
         self.runtime_fail_closed = runtime_fail_closed
+        self.async_write = async_write
+        self._batch_size = max(1, batch_size)
         self._lock = threading.Lock()
         self.dropped_spans = 0
         self.written_spans = 0
+        self._closed = False
         # Fail-closed at startup: verify output directory and file can be opened.
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", encoding="utf-8"):
-            pass
+        self._fh: TextIO = open(self.path, "a", encoding="utf-8")
+        self._current_bytes = self.path.stat().st_size if self.path.exists() else 0
+
+        self._queue: queue.Queue[str | None] | None = None
+        self._worker: threading.Thread | None = None
+        if self.async_write:
+            self._queue = queue.Queue(maxsize=max_queue_size)
+            self._worker = threading.Thread(
+                target=self._drain_loop,
+                name="byul-audit-writer",
+                daemon=True,
+            )
+            self._worker.start()
+
+    def __enter__(self) -> "AuditSpanWriter":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def _rotate_locked(self) -> None:
-        if not self.path.exists():
+        if self._current_bytes < self.max_bytes:
             return
-        if self.path.stat().st_size < self.max_bytes:
-            return
+        self._fh.flush()
+        self._fh.close()
         if self.backup_count == 0:
             self.path.unlink(missing_ok=True)
-            return
-        for idx in range(self.backup_count - 1, 0, -1):
-            src = Path(f"{self.path}.{idx}")
-            dst = Path(f"{self.path}.{idx + 1}")
-            if src.exists():
-                src.replace(dst)
-        self.path.replace(Path(f"{self.path}.1"))
+        else:
+            for idx in range(self.backup_count - 1, 0, -1):
+                src = Path(f"{self.path}.{idx}")
+                dst = Path(f"{self.path}.{idx + 1}")
+                if src.exists():
+                    src.replace(dst)
+            if self.path.exists():
+                self.path.replace(Path(f"{self.path}.1"))
+        self._fh = open(self.path, "a", encoding="utf-8")
+        self._current_bytes = 0
+
+    def _write_lines_locked(self, lines: list[str]) -> None:
+        for line in lines:
+            self._rotate_locked()
+            self._fh.write(line)
+            self._current_bytes += len(line.encode("utf-8"))
+            self.written_spans += 1
+        self._fh.flush()
+
+    def _drain_loop(self) -> None:
+        assert self._queue is not None
+        q = self._queue
+        while True:
+            first = q.get()
+            if first is None:
+                q.task_done()
+                return
+            batch = [first]
+            stop_after = False
+            for _ in range(self._batch_size - 1):
+                try:
+                    nxt = q.get_nowait()
+                except queue.Empty:
+                    break
+                if nxt is None:
+                    stop_after = True
+                    break
+                batch.append(nxt)
+            try:
+                with self._lock:
+                    self._write_lines_locked(batch)
+            except OSError:
+                with self._lock:
+                    self.dropped_spans += len(batch)
+            finally:
+                for _ in range(len(batch)):
+                    q.task_done()
+                if stop_after:
+                    q.task_done()
+                    return
+
+    def flush(self, timeout: float = 2.0) -> None:
+        """Wait for queued spans to be written to disk."""
+        if self._queue is not None:
+            deadline = time.monotonic() + timeout
+            while self._queue.unfinished_tasks > 0 and time.monotonic() < deadline:
+                time.sleep(0.002)
+        with self._lock:
+            if not self._fh.closed:
+                self._fh.flush()
+
+    def close(self) -> None:
+        """Flush pending spans and close the persistent file handle."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        if self._queue is not None and self._worker is not None:
+            try:
+                self._queue.put(None, timeout=1.0)
+            except queue.Full:
+                pass
+            self._worker.join(timeout=2.0)
+        with self._lock:
+            if not self._fh.closed:
+                self._fh.flush()
+                self._fh.close()
 
     def write_span(
         self,
@@ -162,13 +265,19 @@ class AuditSpanWriter:
             "net_key": dict(net_key) if net_key is not None else None,
         }
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+        if self._queue is not None:
+            try:
+                self._queue.put_nowait(line)
+                return True
+            except queue.Full:
+                with self._lock:
+                    self.dropped_spans += 1
+                if self.runtime_fail_closed:
+                    raise OSError("audit span queue is full")
+                return False
         try:
             with self._lock:
-                self._rotate_locked()
-                with open(self.path, "a", encoding="utf-8") as handle:
-                    handle.write(line)
-                    handle.flush()
-                self.written_spans += 1
+                self._write_lines_locked([line])
             return True
         except OSError:
             with self._lock:

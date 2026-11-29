@@ -41,7 +41,16 @@ DEFAULT_ROUTE_ROLES = {
 METHOD = "bearer_sha256"
 
 _TOP_LEVEL = {"schema_version", "auth_ref", "principals", "route_roles"}
-_PRINCIPAL_FIELDS = {"principal_id", "roles", "token_sha256", "allowed_models", "disabled", "rate_limit"}
+_PRINCIPAL_FIELDS = {
+    "principal_id",
+    "roles",
+    "token_sha256",
+    "allowed_models",
+    "disabled",
+    "rate_limit",
+    "service_class",
+}
+SERVICE_CLASSES = frozenset({"interactive", "standard", "batch"})
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _ROLE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -78,6 +87,7 @@ class Principal:
     allowed_models: tuple[str, ...] | None = None
     disabled: bool = False
     rate_limit: PrincipalRateLimit | None = None
+    service_class: str = "standard"
 
 
 @dataclass(frozen=True)
@@ -278,7 +288,12 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
         if not isinstance(disabled, bool):
             raise ValueError(f"{where}.disabled must be a boolean")
         rate_limit = _parse_rate_limit(item["rate_limit"], where) if "rate_limit" in item else None
-        principals.append(Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit))
+        service_class = item.get("service_class", "standard")
+        if not isinstance(service_class, str) or service_class not in SERVICE_CLASSES:
+            raise ValueError(f"{where}.service_class must be interactive, standard, or batch")
+        principals.append(
+            Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit, service_class)
+        )
     ids = [principal.principal_id for principal in principals]
     if len(ids) != len(set(ids)):
         raise ValueError("principal_id values must be unique")

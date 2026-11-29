@@ -53,6 +53,7 @@ EXTENDED_DEFAULTS = {
         "vllm_plugins_mode": "default",
         "vllm_max_n_sequences": 16384,
         "vllm_media_url_allow_redirects": True,
+        "scheduling_policy": "fcfs",
     },
     "sglang": {
         "enable_lora": False,
@@ -71,7 +72,8 @@ BOOL_KEYS = {"trust_remote_code", "trust_request_mm_kwargs", "enable_multimodal"
     key for values in EXTENDED_DEFAULTS.values() for key, value in values.items() if type(value) is bool
 }
 ENUMS = {"tool_server_mode": {"disabled", "demo", "configured"},
-         "vllm_plugins_mode": {"default", "disabled", "allowlisted"}}
+         "vllm_plugins_mode": {"default", "disabled", "allowlisted"},
+         "scheduling_policy": {"fcfs", "priority"}}
 INT_MIN = {"vllm_max_n_sequences": 1, "media_url_max_file_size_mb": 0}
 MODALITIES = {"image", "video", "audio"}
 MEDIA_OPTIONS = {"count", "num_frames", "width", "height"}
@@ -83,6 +85,7 @@ VALUE_ARGS = {
         "allowed-local-media-path": "allowed_local_media_path_configured",
         "allowed-media-domains": "allowed_media_domains_configured",
         "limit-mm-per-prompt": "limit_mm_per_prompt",
+        "scheduling-policy": "scheduling_policy",
     },
     "sglang": {
         "lora-paths": "lora_modules_configured",
@@ -221,6 +224,8 @@ def _extend_value(key: str, raw: str, engine: str):
         return bool(raw) if raw or key == "allowed_local_media_path_configured" else None
     if key == "tool_server_mode":
         return "demo" if raw == "demo" else "configured" if raw else None
+    if key == "scheduling_policy":
+        return raw if raw in ENUMS["scheduling_policy"] else None
     if key in INT_MIN:
         value = int(raw) if re.fullmatch(r"[0-9]{1,10}", raw) else None
         return value if _number(value, INT_MIN[key]) else None

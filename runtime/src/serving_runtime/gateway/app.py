@@ -300,6 +300,7 @@ class GatewayApp:
             **({"sglang_cache_route_verified": self._sglang_cache_route_verified}
                if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
             auto_tool_choice_enabled=self._auto_tool_choice_enabled,
+            scheduling_policy_priority=self._scheduling_policy_is_priority,
         )
 
         self._server: LimitedThreadingHTTPServer | None = None
@@ -827,6 +828,25 @@ class GatewayApp:
                 "option.enable_auto_tool_choice",
             ):
                 if self._baseline.fields.get(key) is True:
+                    return True
+        return False
+
+    def _scheduling_policy_is_priority(self) -> bool:
+        """Inject Gateway-computed priority only when the engine baseline uses priority scheduling."""
+        registration = self._target.registration
+        if (
+            registration.state == "ok"
+            and isinstance(registration.launch_settings, dict)
+            and registration.launch_settings.get("scheduling_policy") == "priority"
+        ):
+            return True
+        if self._baseline.state == "ok":
+            for key in (
+                "scheduling_policy",
+                "launch_settings.scheduling_policy",
+                "option.scheduling_policy",
+            ):
+                if self._baseline.fields.get(key) == "priority":
                     return True
         return False
 

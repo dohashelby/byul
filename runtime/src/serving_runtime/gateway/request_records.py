@@ -54,6 +54,10 @@ class RequestRecords:
         self._request_local.target_snapshot = None
         self._request_local.backend_pod = None
         self._request_local.backend_generation_sha256 = None
+        self._request_local.priority = None
+
+    def set_priority(self, priority: dict[str, Any] | None) -> None:
+        self._request_local.priority = deepcopy(priority) if priority is not None else None
 
     def set_backend_pod(self, pod: dict[str, str], generation_sha256: str | None) -> None:
         self._request_local.backend_pod = dict(pod)
@@ -216,6 +220,11 @@ class RequestRecords:
                 **(
                     {"structured_output": deepcopy(decision.schema_meta)}
                     if decision.schema_meta is not None
+                    else {}
+                ),
+                **(
+                    {"priority": deepcopy(self._request_local.priority)}
+                    if getattr(self._request_local, "priority", None) is not None
                     else {}
                 ),
             },

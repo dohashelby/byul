@@ -12,6 +12,7 @@ from typing import Callable, Protocol
 from serving_runtime.policy.approval import ApprovalResult
 from serving_runtime.gateway.agent_fields import summarize_response_tool_calls
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE, AuthState, Principal, not_configured
+from serving_runtime.gateway.priority import compute_request_priority
 from serving_runtime.gateway.cache_isolation import CacheSaltKey, isolation_status, unavailable_message
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.gateway.engine_client import EngineClient
@@ -117,6 +118,7 @@ class _PreparedRequest:
     cache_salt: str | None
     pod_dispatch: PodDispatch | None = None
     principal: Principal | None = None
+    priority: int | None = None
 
 
 class RequestFlow:
@@ -138,10 +140,12 @@ class RequestFlow:
         pod_dispatch: Callable[[str], PodDispatch | None] | None = None,
         sglang_cache_route_verified: Callable[[], bool] | None = None,
         auto_tool_choice_enabled: Callable[[], bool] | None = None,
+        scheduling_policy_priority: Callable[[], bool] | None = None,
     ) -> None:
         self._pod_dispatch = pod_dispatch
         self._sglang_cache_route_verified = sglang_cache_route_verified or (lambda: False)
         self._auto_tool_choice_enabled = auto_tool_choice_enabled or (lambda: False)
+        self._scheduling_policy_priority = scheduling_policy_priority or (lambda: False)
         self._auth_state = auth_state or not_configured
         self._target_hold = target_hold or (lambda _policy_target: None)
         self._backend = backend
@@ -421,12 +425,26 @@ class RequestFlow:
         if prepared is None:
             return
         decision, stream = prepared.decision, prepared.stream
+        wait_started = time.monotonic()
         admission = self._principal_rates.admit_request(prepared.principal, self._slot_acquirer(prepared.principal))
         if not admission.admitted:
             self._reject_limit(response, request_id, decision, stream, admission.retry_after, admission.reason)
             return
 
         acquired_at = time.monotonic()
+        waited_s = max(0.0, acquired_at - wait_started)
+        if self._scheduling_policy_priority():
+            fair_status_fn = getattr(self._concurrency, "fair_status", None)
+            counters = fair_status_fn().get("counters", {}) if fair_status_fn is not None else {}
+            principal = prepared.principal
+            prio = compute_request_priority(
+                principal.service_class if principal is not None else None,
+                principal.principal_id if principal is not None else None,
+                counters if isinstance(counters, dict) else None,
+                waited_s,
+            )
+            self._records.set_priority(prio.record())
+            prepared = replace(prepared, priority=prio.priority)
         try:
             if self._pod_dispatch is not None:
                 dispatch = self._pod_dispatch(request_id)
@@ -1044,6 +1062,7 @@ class RequestFlow:
             record_response_started,
             route=route,
             cache_salt=cache_salt,
+            **({"priority": prepared.priority} if prepared.priority is not None else {}),
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
         backend_receipt, backend_cancel, sglang_rid = self._stream_receipts_and_cancel(
@@ -1138,6 +1157,7 @@ class RequestFlow:
             decision,
             route=route,
             cache_salt=cache_salt,
+            **({"priority": prepared.priority} if prepared.priority is not None else {}),
             started_at=acquired_at,
             **({"downstream": downstream} if isinstance(downstream, socket.socket) else {}),
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),

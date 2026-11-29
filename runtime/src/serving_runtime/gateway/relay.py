@@ -311,6 +311,7 @@ def relay_payload(
     stream: bool,
     route: str = CHAT_ROUTE,
     cache_salt: str | None = None,
+    priority: int | None = None,
 ) -> bytes:
     relay_document: dict[str, Any] = {}
     # Policy-approved extra fields keep the client's original value; the
@@ -332,10 +333,12 @@ def relay_payload(
     )
     if allowed.n is not None and allowed.n > 1:
         relay_document["n"] = allowed.n
-    # The client cannot supply this field in per-principal mode. Write the
-    # derived Gateway value after every client-controlled field.
+    # The client cannot supply these fields. Write the derived Gateway values
+    # after every client-controlled field.
     if cache_salt is not None:
         relay_document["cache_salt"] = cache_salt
+    if priority is not None:
+        relay_document["priority"] = priority
     return json.dumps(relay_document, ensure_ascii=False).encode("utf-8")
 
 
@@ -513,6 +516,7 @@ class _StreamCall:
     cache_salt: str | None
     observe_response_id: Callable[[object], None] | None = None
     observe_tool_calls: Callable[[dict[str, Any]], None] | None = None
+    priority: int | None = None
 
 
 @dataclass(frozen=True)
@@ -578,6 +582,7 @@ class Relay:
         *,
         route: str = CHAT_ROUTE,
         cache_salt: str | None = None,
+        priority: int | None = None,
         started_at: float | None = None,
         pod_dispatch: PodDispatch | None = None,
         downstream: socket.socket | None = None,
@@ -606,6 +611,7 @@ class Relay:
                     stream=False,
                     route=route,
                     cache_salt=cache_salt,
+                    priority=priority,
                 ),
                 headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
             )
@@ -762,6 +768,7 @@ class Relay:
         *,
         route: str = CHAT_ROUTE,
         cache_salt: str | None = None,
+        priority: int | None = None,
         pod_dispatch: PodDispatch | None = None,
     ) -> tuple[Decision, str, bool]:
         path = "/v1/chat/completions" if route == CHAT_ROUTE else "/v1/completions"
@@ -799,6 +806,7 @@ class Relay:
             cache_salt,
             self._sglang_response_id_observer(request_id),
             self._tool_call_observer(request_id) if route == CHAT_ROUTE else None,
+            priority=priority,
         )
         transport = _StreamTransport(connection, watchdog, start_response, lambda: response_started)
         try:
@@ -897,6 +905,7 @@ class Relay:
                 stream=True,
                 route=route,
                 cache_salt=cache_salt,
+                priority=call.priority,
             ),
             headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
         )

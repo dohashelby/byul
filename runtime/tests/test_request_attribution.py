@@ -39,6 +39,7 @@ def request(
     endpoint=None,
     scope=None,
     session=_SESSION,
+    backend_kind="vllm",
     start="2026-11-05T23:59:59Z",
     end="2026-11-06T00:00:01Z",
 ):
@@ -47,7 +48,7 @@ def request(
         "request_id": request_id,
         "upstream_request_id": "byul-cb-" + request_id,
         "observation_session_id": session,
-        "backend_kind": "vllm",
+        "backend_kind": backend_kind,
     }
     return [
         {**common, "phase": "started", "recorded_at": start, "delivery": {"attempted": False}},
@@ -97,11 +98,16 @@ class RequestAttributionTests(TestCase):
         self.append_request("c" * 32, endpoint={**_ENDPOINT, "node": "different-node"})
         self.append_request("d" * 32, endpoint={**_ENDPOINT, "pod_uid": "recreated"})
         self.append_request("e" * 32, scope={**_SCOPE, "run_id": "other-run"})
+        self.append_request("f" * 32, endpoint={**_ENDPOINT, "source": "service"})
         observed = self.observe()
         projection = self.projected(observed)
         self.assertEqual(projection["actor_state"], "confirmed")
         self.assertEqual(projection["request"]["state"], "candidate")
         self.assertEqual(projection["request"]["candidate_count"], 2)
+        self.assertEqual(projection["request"]["counts"], {
+            "gateway_interval_count": 5, "same_pod_node_count": 2, "same_session_count": 2,
+            "time_overlap_count": 2, "limited_to_read_window": False,
+        })
         self.assertEqual(
             projection["request"]["candidates"],
             [
@@ -149,6 +155,28 @@ class RequestAttributionTests(TestCase):
         self.assertEqual(unknown["actor_state"], "unknown")
         self.assertEqual(unknown["request"]["state"], "unknown")
 
+    def test_sglang_counts_two_then_one_and_keeps_missing_clock_unknown(self):
+        self.append_request("a" * 32, backend_kind="sglang")
+        self.append_request("b" * 32, backend_kind="sglang")
+        observed = self.observe()
+        result = self.projected(observed)["request"]
+        self.assertEqual((result["state"], result["reason"], result["candidate_count"]), ("candidate", "time_overlap", 2))
+
+        self.gateway.path.unlink()
+        self.append_request("a" * 32, backend_kind="sglang")
+        self.append_request("b" * 32, backend_kind="sglang", end="2026-11-05T23:59:59Z")
+        result = self.requests.attribute_observations([observed])[0]["request_attribution"]["request"]
+        self.assertEqual((result["state"], result["candidate_count"]), ("candidate", 1))
+        self.assertEqual(result["counts"], {
+            "gateway_interval_count": 2, "same_pod_node_count": 2, "same_session_count": 2,
+            "time_overlap_count": 1, "limited_to_read_window": False,
+        })
+        unqualified = self.observe(clock_samples=())
+        result = self.requests.attribute_observations([unqualified])[0]["request_attribution"]
+        self.assertEqual(result["actor_state"], "confirmed")
+        self.assertEqual(result["request"]["reason"], "clock_sample_missing")
+        self.assertEqual(result["request"]["state"], "unknown")
+
     def test_corrupt_gateway_tail_leaves_candidate_count_as_a_lower_bound(self):
         self.append_request("a" * 32)
         with self.gateway.path.open("a") as output:
@@ -156,6 +184,11 @@ class RequestAttributionTests(TestCase):
         outcome = self.projected(self.observe())
         self.assertEqual(outcome["request"]["state"], "candidate")
         self.assertEqual(outcome["request"]["gateway_window"], "incomplete")
+        self.assertTrue(outcome["request"]["counts"]["limited_to_read_window"])
+        details = self.requests.detail("a" * 32, lambda _: {}, _SESSION)["tetragon_attribution"]
+        self.assertIn("corrupt_records", details["coverage"]["gateway"]["reasons"])
+        self.assertEqual(details["coverage"]["gateway"]["read"]["corrupt_record_count"], 1)
+        self.assertEqual(details["coverage"]["observation"]["continuity"], "unverified")
 
     def test_health_check_has_unknown_request(self):
         self.append_request("a" * 32)
@@ -202,6 +235,7 @@ class RequestAttributionTests(TestCase):
             receipt_lookup=lambda _request_id: {},
             observation_session_id=_SESSION,
             authorize_read=Mock(return_value=None),
+            authorize_evidence_export=Mock(return_value=(403, "FORBIDDEN", "evidence export required")),
         )
         handler.headers = Message()
         handler.headers["Authorization"] = "Bearer test-read-token"
@@ -225,13 +259,22 @@ class RequestAttributionTests(TestCase):
         self.assertEqual(entry["clock"]["evidence_sha256"], _MEASUREMENT["evidence_sha256"])
         self.assertNotIn(other_request, json.dumps(projection))
         handler.path += "/evidence"
+        handler._send_read_refusal = Mock()
+        handler.do_GET()
+        handler._send_read_refusal.assert_called_once_with(403, "FORBIDDEN", "evidence export required")
+        self.assertEqual(handler.wfile.getvalue(), b"")
+
+        handler.dependencies.authorize_evidence_export.return_value = None
+        handler.headers.replace_header("Authorization", "Bearer test-export-token")
         handler.do_GET()
         export = json.loads(handler.wfile.getvalue())
         self.assertEqual(export["tetragon_attribution"], projection)
         self.assertEqual(export["final_state"]["delivery"]["backend_pod"], _ENDPOINT)
-        self.assertEqual(handler.dependencies.authorize_read.call_count, 2)
+        self.assertNotIn(other_request, json.dumps(export))
+        handler.dependencies.authorize_read.assert_called_once_with("Bearer test-read-token")
+        handler.dependencies.authorize_evidence_export.assert_called_with("Bearer test-export-token")
 
-        handler.dependencies.authorize_read.return_value = (401, "AUTH_REQUIRED", "authentication required")
+        handler.dependencies.authorize_evidence_export.return_value = (401, "AUTH_REQUIRED", "authentication required")
         handler._send_read_refusal = Mock()
         handler.wfile = BytesIO()
         handler.do_GET()
@@ -245,6 +288,9 @@ class RequestAttributionTests(TestCase):
         detail = self.requests.detail(request_id, lambda _: {}, _SESSION)
         self.assertEqual(detail["tetragon_attribution"]["state"], "unknown")
         self.assertEqual(detail["tetragon_attribution"]["entries"], [])
+        self.assertEqual(detail["tetragon_attribution"]["reasons"], ["clock_sample_missing"])
+        coverage = detail["tetragon_attribution"]["coverage"]["observation"]
+        self.assertEqual((coverage["state"], coverage["continuity"]), ("incomplete", "unverified"))
 
     def test_unqualified_clock_is_explicitly_unknown_and_raw_event_cannot_supply_it(self):
         self.append_request("a" * 32)

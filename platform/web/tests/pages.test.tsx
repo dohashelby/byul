@@ -157,6 +157,38 @@ describe("사건 로그", () => {
     expect(within(panel).queryByText("거부 확인")).toBeNull();
   });
 
+  it("Tetragon 사건은 후보 1건과 해당 요청 링크를 보여준다", async () => {
+    const sample = EVENTS.find((event) => event.source === "tetragon")!;
+    const rid = "a".repeat(32);
+    const event = {
+      ...sample,
+      native: {
+        ...sample.native,
+        record: {
+          ...sample.native.record,
+          request_attribution: {
+            actor_state: "confirmed",
+            request: {
+              state: "candidate", reason: "time_overlap", candidate_count: 1, gateway_window: "read",
+              counts: { gateway_interval_count: 2, same_pod_node_count: 2, same_session_count: 2,
+                time_overlap_count: 1, limited_to_read_window: false },
+              candidates: [{ request_id: rid }],
+            },
+          },
+        },
+      },
+    };
+    mockApi({
+      "/api/runtime/events": { items: [event], invalid: [], source: SOURCE, truncated: false },
+      "/api/environments": EMPTY_LIST,
+    });
+    renderAt(`/runtime/events?sel=${event.event_id}`, "/runtime/events", <EventsPage />);
+    const panel = within(await screen.findByRole("complementary", { name: "상세" }));
+    expect(panel.getByText("후보 1건")).toBeTruthy();
+    expect(panel.getByText(/시각 겹침 1건/)).toBeTruthy();
+    expect(panel.getByRole("link", { name: rid }).getAttribute("href")).toBe(`/runtime/requests?sel=${rid}`);
+  });
+
   it("형식 오류 항목을 버리지 않고 따로 보여준다", async () => {
     mockApi({
       "/api/runtime/events": {

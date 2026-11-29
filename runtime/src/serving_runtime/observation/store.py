@@ -141,6 +141,17 @@ class JsonlStore:
         self, *, max_bytes: int = 4 * 1024 * 1024, max_records: int = 4096
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
         """Read only a protected stable tail; omitted history remains explicit."""
+        rows, corrupt, truncated, _ = self.read_recent_with_metadata(max_bytes=max_bytes, max_records=max_records)
+        return rows, corrupt, truncated
+
+    def read_recent_with_metadata(
+        self, *, max_bytes: int = 4 * 1024 * 1024, max_records: int = 4096
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, dict[str, Any]]:
+        """Describe one stable file read, independently of sensor collection coverage.
+
+        Offsets delimit the raw bytes read before partial lines or rows are
+        discarded. A clean read to offset zero describes only the current file.
+        """
         if (
             type(max_bytes) is not int
             or not 0 < max_bytes <= 4 * 1024 * 1024
@@ -179,23 +190,30 @@ class JsonlStore:
             except FileNotFoundError:
                 if opened:
                     raise OSError("record journal disappeared during bounded read") from None
-                return [], [], False
-        truncated = offset > 0
+                return [], [], False, {
+                    "file_state": "missing", "file_bytes": None,
+                    "read_start_offset": None, "read_end_offset": None,
+                    "byte_limit_hit": False, "record_limit_hit": False,
+                    "incomplete_final_line": False, "corrupt_record_count": 0,
+                    "retained_record_count": 0,
+                }
+        byte_limit_hit = offset > 0
+        incomplete_final_line = bool(raw and not raw.endswith(b"\n"))
         corrupt = []
         if offset:
             boundary = raw.find(b"\n")
             raw = raw[boundary + 1 :] if boundary >= 0 else b""
-        if raw and not raw.endswith(b"\n"):
+        if incomplete_final_line:
             boundary = raw.rfind(b"\n")
             raw = raw[: boundary + 1] if boundary >= 0 else b""
-            truncated = True
             corrupt.append({"line": None, "reason": "incomplete trailing JSONL record"})
         # Bound list allocation too: millions of tiny lines must not produce
         # millions of Python objects before the row ceiling is applied.
         parts = raw.rsplit(b"\n", max_records + 1)[:-1]
-        if len(parts) > max_records:
+        record_limit_hit = len(parts) > max_records
+        if record_limit_hit:
             parts = parts[-max_records:]
-            truncated = True
+        truncated = byte_limit_hit or record_limit_hit or incomplete_final_line
         lines = [part + b"\n" for part in parts]
         rows = []
         for index, line in enumerate(lines):
@@ -206,7 +224,14 @@ class JsonlStore:
                 rows.append(value)
             except (UnicodeDecodeError, ValueError, RecursionError) as error:
                 corrupt.append({"line": None if truncated else index + 1, "reason": type(error).__name__})
-        return rows, corrupt, truncated
+        return rows, corrupt, truncated, {
+            "file_state": "read", "file_bytes": before.st_size,
+            "read_start_offset": offset, "read_end_offset": before.st_size,
+            "byte_limit_hit": byte_limit_hit, "record_limit_hit": record_limit_hit,
+            "incomplete_final_line": incomplete_final_line,
+            "corrupt_record_count": len(corrupt) - int(incomplete_final_line),
+            "retained_record_count": len(rows),
+        }
 
     def read_matching_request(self, request_id: str):
         """Bounded-memory reverse search of retained original request rows.

@@ -639,7 +639,24 @@ def test_request_detail_projects_direct_pod_and_gateway_disconnect_without_nativ
             "gateway_window": "read",
             "observation_window": "read",
             "truncated": False,
+            "reasons": ["clock_sample_missing"],
+            "coverage": {
+                "observation": {
+                    "state": "unavailable",
+                    "read": {"file_state": "missing", "file_bytes": None, "read_start_offset": None, "read_end_offset": None},
+                    "retained_time_range": {"earliest_at": None, "latest_at": None},
+                    "journal_order": "unknown",
+                    "continuity": "unverified",
+                    "reasons": ["sensor_continuity_unverified", "journal_missing"],
+                },
+            },
         },
+    }
+    raw["tetragon_attribution"]["coverage"]["gateway"] = {
+        **raw["tetragon_attribution"]["coverage"]["observation"],
+        "state": "incomplete",
+        "read": {"file_state": "read", "file_bytes": 512, "read_start_offset": 0, "read_end_offset": 512},
+        "reasons": ["gateway_journal_continuity_unverified"],
     }
     result = request_detail_doc(raw)
     assert contracts.errors("runtime-request-detail", result) == []

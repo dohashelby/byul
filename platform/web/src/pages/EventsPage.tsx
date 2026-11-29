@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useResults, useRuntimeEvents } from "../api/hooks";
 import type { RuntimeEvent } from "../api/types";
@@ -16,6 +16,7 @@ import { carry, useGlobalFilters, useParams } from "../lib/url";
 import p from "./pages.module.css";
 import { EventWindowNote } from "./runtime/EventWindowNote";
 import { sameEventContext } from "../lib/eventScope";
+import { attributionCountsText, attributionReason, candidateLabel, eventRequestAttribution } from "../lib/tetragonAttribution";
 
 const FACETS = [
   { key: "source", title: "출처", get: (e: RuntimeEvent) => e.source, table: SOURCE },
@@ -174,6 +175,7 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
   const runResults = e.scope.run_id ? (results.data?.items ?? []).filter((r) => r.plan_ref.id === e.scope.run_id) : [];
 
   const link = (path: string, extra: Record<string, string>) => `${path}${carry(params, extra)}`;
+  const attribution = e.source === "tetragon" ? eventRequestAttribution(e.native.record) : undefined;
 
   return (
     <DetailPanel
@@ -212,6 +214,18 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
                 ["run_id", <Value v={e.scope.run_id} mono />],
                 ["관측 세션", <Value v={e.scope.observation_session_id} mono />],
                 ["request_id", <Value v={e.scope.request_id} mono />],
+                ...(attribution ? [
+                  ["실행 주체", attribution.actorConfirmed ? "확인" : "모름"] as [string, ReactNode],
+                  ["요청 귀속", <div key="request-attribution">
+                    <strong>{attribution.state === "candidate" && attribution.candidateCount !== undefined
+                      ? candidateLabel(attribution.candidateCount, attribution.limited) : "모름"}</strong>
+                    {attribution.reason && <p className="small muted">{attributionReason(attribution.reason)}</p>}
+                    {attribution.counts && <p className="small muted">{attributionCountsText(attribution.counts)}</p>}
+                    {attribution.ids.length > 0 && <ul aria-label="후보 요청 ID">
+                      {attribution.ids.map((rid) => <li key={rid}><Link className="mono" to={link("/runtime/requests", { sel: rid })}>{rid}</Link></li>)}
+                    </ul>}
+                  </div>] as [string, ReactNode],
+                ] : []),
                 ["자료 등급", <OriginBadge origin={e.data_origin} detail={e.origin_detail} />],
                 ["원래 출처 값", <Value v={e.origin_detail} mono />],
                 ["관련 점검", e.related_checks?.length ? e.related_checks.join(", ") : <Value v={null} />],

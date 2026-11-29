@@ -5,6 +5,55 @@
   "description": "runtime /api/requests/{id}를 화면용으로 옮긴 것. 판정·적용 정책·전달·Gateway 기록 흐름·엔진 수신 증거를 담는다. 프롬프트·응답 본문·자격정보·추가 필드 값은 원래 저장하지 않으므로 없다. 원본은 native에 그대로 둔다.",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "attribution_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gateway_interval_count", "same_pod_node_count", "same_session_count", "time_overlap_count", "limited_to_read_window"],
+      "properties": {
+        "gateway_interval_count": { "type": "integer", "minimum": 0 },
+        "same_pod_node_count": { "type": "integer", "minimum": 0 },
+        "same_session_count": { "type": "integer", "minimum": 0 },
+        "time_overlap_count": { "type": "integer", "minimum": 0 },
+        "limited_to_read_window": { "type": "boolean" }
+      }
+    },
+    "attribution_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "read", "retained_time_range", "journal_order", "continuity", "reasons"],
+      "properties": {
+        "state": { "enum": ["incomplete", "unavailable"] },
+        "read": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "file_state": { "enum": ["read", "missing"] },
+            "file_bytes": { "type": ["integer", "null"], "minimum": 0 },
+            "read_start_offset": { "type": ["integer", "null"], "minimum": 0 },
+            "read_end_offset": { "type": ["integer", "null"], "minimum": 0 },
+            "byte_limit_hit": { "type": "boolean" },
+            "record_limit_hit": { "type": "boolean" },
+            "incomplete_final_line": { "type": "boolean" },
+            "corrupt_record_count": { "type": "integer", "minimum": 0 },
+            "retained_record_count": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "retained_time_range": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["earliest_at", "latest_at"],
+          "properties": {
+            "earliest_at": { "$ref": "common.schema.json#/$defs/nullable_timestamp" },
+            "latest_at": { "$ref": "common.schema.json#/$defs/nullable_timestamp" }
+          }
+        },
+        "journal_order": { "enum": ["nondecreasing", "nonmonotonic", "unknown"] },
+        "continuity": { "const": "unverified" },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
   "required": ["schema_version", "request_id", "event_id", "outcome", "environment", "run_id", "backend_kind", "decision", "request", "auth", "policy", "delivery", "stream", "http_start_status", "final_outcome", "backend_cancel", "timeline", "evidence_state", "evidence_summary", "engine_receipts", "engine_live", "same_observation_session", "corrupt_lines", "data_origin", "origin_detail", "native"],
   "properties": {
     "schema_version": { "const": "byul-runtime-request-detail/0.1" },
@@ -142,6 +191,16 @@
         "gateway_window": { "enum": ["read", "incomplete", "unavailable"] },
         "observation_window": { "enum": ["read", "incomplete", "unavailable"] },
         "truncated": { "type": "boolean" },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gateway", "observation"],
+          "properties": {
+            "gateway": { "$ref": "#/$defs/attribution_coverage" },
+            "observation": { "$ref": "#/$defs/attribution_coverage" }
+          }
+        },
         "entries": {
           "type": "array",
           "maxItems": 20,
@@ -156,6 +215,8 @@
               "request_state": { "const": "candidate" },
               "basis": { "const": "same_pod_node_and_gateway_interval" },
               "candidate_count": { "type": "integer", "minimum": 1 },
+              "reason": { "const": "time_overlap" },
+              "counts": { "$ref": "#/$defs/attribution_counts" },
               "clock": {
                 "type": "object",
                 "additionalProperties": false,

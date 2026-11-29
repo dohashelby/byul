@@ -15,7 +15,14 @@ set -eu
 boot=$(cat /proc/sys/kernel/random/boot_id)
 uptime=$(cut -d ' ' -f 1 /proc/uptime)
 wall=$(date -u +%s%N 2>/dev/null) || wall=
-case "$wall" in ''|*[!0-9]*) wall=$(date -u +%s);; esac
+case "$wall" in ''|*[!0-9]*) wall=;; esac
+if [ "${#wall}" -ne 19 ] && [ -x /bin/bash ]; then
+    micros=$(unset BASH_ENV ENV; LC_ALL=C /bin/bash --noprofile --norc -c 'printf "%s" "${EPOCHREALTIME-}"') || micros=
+    case "$micros" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]) wall=$micros;;
+    esac
+fi
+if [ -z "$wall" ]; then wall=$(date -u +%s); fi
 printf '%s\\n%s\\n%s\\n' "$boot" "$uptime" "$wall"
 """
 _MS = 1_000_000
@@ -56,17 +63,23 @@ def read_bracket(read_node, *, stamp=_stamp):
     if (
         not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot)
         or not re.fullmatch(r"[0-9]{1,10}\.[0-9]{2}", uptime)
-        or not re.fullmatch(r"(?:[0-9]{10}|[0-9]{19})", wall)
+        or not re.fullmatch(r"(?:[0-9]{10}(?:\.[0-9]{6})?|[0-9]{19})", wall)
     ):
         return None
     uptime_seconds, centiseconds = (int(part) for part in uptime.split("."))
-    wall_precision = _SECOND if len(wall) == 10 else 1
+    seconds, decimal, micros = wall.partition(".")
+    if decimal:
+        wall_ns = int(seconds) * _SECOND + int(micros) * 1_000
+        wall_precision = 1_000
+    else:
+        wall_precision = _SECOND if len(wall) == 10 else 1
+        wall_ns = int(wall) * wall_precision
     return Bracket(
         gateway_before_ns,
         gateway_after_ns,
         mono_before_ns,
         mono_after_ns,
-        int(wall) * wall_precision,
+        wall_ns,
         wall_precision,
         uptime_seconds * _SECOND + centiseconds * 10 * _MS,
         boot,

@@ -633,7 +633,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
         stored = (self.data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
         for secret in (INFERENCE_TOKEN, VIEWER_TOKEN, token_digest(INFERENCE_TOKEN)):
             self.assertNotIn(secret, stored)
-        status_text = json.dumps(self.status()["auth"])
+        status_text = json.dumps(self.gateway.status()["auth"])
         self.assertNotIn(token_digest(INFERENCE_TOKEN), status_text)
 
     def test_model_inventory_and_generation_follow_current_principal_grants(self) -> None:
@@ -715,11 +715,13 @@ class ReadApiAuthTests(AuthHttpBase):
             with closing(error):
                 return error.code, dict(error.headers), error.read()
 
-    def test_read_apis_open_unless_configured(self) -> None:
+    def test_read_apis_deny_missing_role_when_auth_is_configured(self) -> None:
         self.start(self.write_json("auth.json", auth_document()))
-        status, _, body = self.get("/api/status")
-        self.assertEqual(status, 200)
-        self.assertIn("GET /api/*", json.loads(body)["auth"]["unprotected"])
+        for token in (None, INFERENCE_TOKEN, VIEWER_TOKEN):
+            with self.subTest(token_supplied=token is not None):
+                status, _, body = self.get("/api/status", token)
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (403, "AUTH_READ_ROLE_REQUIRED"))
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
 
     def test_configured_read_protection(self) -> None:
         document = auth_document(route_roles={CHAT_ROUTE: ["inference"], "GET /api/*": ["viewer"]})

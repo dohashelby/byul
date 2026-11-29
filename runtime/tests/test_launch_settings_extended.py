@@ -1,0 +1,178 @@
+"""D7 reviewed-image settings, protected snapshot transport, and remediation."""
+import json
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+import pytest
+from referencing import Registry, Resource
+
+from serving_runtime.policy.revalidation import RevalidationRequests
+from serving_runtime.target.launch_settings import (
+    LEGACY_KEYS,
+    REVIEWED_IMAGES,
+    comparison_rows,
+    observe,
+)
+from serving_runtime.target.target import summarize_pods
+from test_launch_settings import pod
+from tools.k8s_observation_feed import _reduce_pod
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PRIVATE = "D7_PRIVATE_VALUE_MUST_NOT_SURVIVE"
+VLLM_ARGS = [
+    "--enable-lora", "--lora-modules", f"adapter=/private/{PRIVATE}",
+    "--lora-target-modules", PRIVATE, "--enable-auto-tool-choice",
+    "--tool-server", f"tool-{PRIVATE}.internal:9000", "--language-model-only",
+    "--enable-mm-embeds", "--allowed-local-media-path", f"/private/{PRIVATE}",
+    "--allowed-media-domains", f"media-{PRIVATE}.internal",
+    "--limit-mm-per-prompt", '{"image":0,"video":{"count":1,"num_frames":16}}',
+]
+VLLM_ENV = [
+    {"name": "VLLM_ALLOW_RUNTIME_LORA_UPDATING", "value": "true"},
+    {"name": "VLLM_PLUGINS", "value": PRIVATE},
+    {"name": "VLLM_MAX_N_SEQUENCES", "value": "4"},
+    {"name": "VLLM_MEDIA_URL_ALLOW_REDIRECTS", "value": "0"},
+    {"name": "SECRET_SAMPLE", "value": PRIVATE},
+]
+SGLANG_ARGS = [
+    "--lora-paths", f"adapter=/private/{PRIVATE}", "--lora-target-modules", "q_proj",
+    "--tool-call-parser", "qwen3_coder", "--tool-server", "demo",
+    "--allowed-media-domains", f"media-{PRIVATE}.internal",
+    "--limit-mm-data-per-request", '{"image":2}', "--media-url-max-file-size-mb", "16",
+]
+VLLM_OBSERVED = {
+    "enable_lora": True, "lora_modules_configured": True, "lora_target_modules_configured": True,
+    "enable_auto_tool_choice": True, "tool_server_mode": "configured", "language_model_only": True,
+    "enable_mm_embeds": True, "allowed_local_media_path_configured": True,
+    "allowed_media_domains_configured": True, "limit_mm_per_prompt": {"image": 0, "video": {"count": 1, "num_frames": 16}},
+    "vllm_allow_runtime_lora_updating": True, "vllm_plugins_mode": "allowlisted",
+    "vllm_max_n_sequences": 4, "vllm_media_url_allow_redirects": False,
+}
+SGLANG_OBSERVED = {
+    "enable_lora": True, "lora_modules_configured": True, "lora_target_modules_configured": True,
+    "tool_call_parser_configured": True, "tool_server_mode": "demo", "allowed_media_domains_configured": True,
+    "limit_mm_per_prompt": {"image": 2}, "media_url_max_file_size_mb": 16,
+}
+
+
+def live_pod(engine, args=(), env=()):
+    command = ["vllm", "serve"] if engine == "vllm" else ["python3", "-m", "sglang.launch_server"]
+    raw = pod(list(args), command=command)
+    raw["spec"]["containers"][0]["env"] = list(env)
+    raw["status"]["containerStatuses"][0]["imageID"] = (
+        f"docker.io/library/reviewed@{REVIEWED_IMAGES[engine]}"
+    )
+    return raw
+
+
+def snapshot(engine, raw):
+    reduced = _reduce_pod(raw, "engine")
+    assert PRIVATE not in json.dumps(reduced)
+    assert set(reduced["spec"]["containers"][0]) == {"name", "launch_settings"}
+    direct = summarize_pods({"items": [raw]}, "engine", engine)
+    transported = summarize_pods({"items": [reduced]}, "engine", engine)
+    assert direct["launch_settings"] == transported["launch_settings"]
+    return {"state": "ok", "last_value": transported, "data_origin": "kubernetes_api"}
+
+
+def approved_contract(settings):
+    schema = json.loads((ROOT / "contracts/schemas/environment.schema.json").read_bytes())
+    environment = json.loads((ROOT / "contracts/examples/environment.json").read_bytes())
+    environment["schema_version"] = "byul-environment/0.2"
+    environment["deployment"]["launch_settings"] = settings
+    common = json.loads((ROOT / "contracts/schemas/common.schema.json").read_bytes())
+    registry = Registry().with_resource(common["$id"], Resource.from_contents(common))
+    return list(Draft202012Validator(schema, registry=registry).iter_errors(environment))
+
+
+@pytest.mark.parametrize(
+    "engine,args,env,changed",
+    [("vllm", VLLM_ARGS, VLLM_ENV, VLLM_OBSERVED), ("sglang", SGLANG_ARGS, [], SGLANG_OBSERVED)],
+)
+def test_reviewed_settings_drift_revalidates_and_clears_after_restore(tmp_path, engine, args, env, changed):
+    initial = snapshot(engine, live_pod(engine))
+    changed_snapshot = snapshot(engine, live_pod(engine, args, env))
+    observed = changed_snapshot["last_value"]["launch_settings"]["settings"]
+    assert all(observed[key] == {"state": "observed", "value": value} for key, value in changed.items())
+    unapproved = {row["field"]: row for row in comparison_rows({}, changed_snapshot, engine)}
+    assert all(unapproved[f"launch_settings.{field}"]["state"] == "unapproved" for field in changed)
+    approved = {name: initial["last_value"]["launch_settings"]["settings"][name]["value"] for name in changed}
+    assert not approved_contract(approved) and not approved_contract(changed)
+    requests = RevalidationRequests(tmp_path)
+    context = dict(observation_session_id="d7", target_id=engine, policy={})
+
+    def apply(snapshot_value, expected):
+        rows = comparison_rows(approved, snapshot_value, engine)
+        compared = {row["field"]: row for row in rows}
+        assert all(compared[f"launch_settings.{field}"]["state"] == expected for field in changed)
+        requests.observe_baseline({"rows": rows}, **context)
+
+    apply(initial, "match")
+    assert requests.summary()["current_condition_count"] == 0
+    apply(changed_snapshot, "drift")
+    assert requests.summary()["current_condition_count"] == len(changed)
+    apply(initial, "match")
+    assert requests.summary()["current_condition_count"] == 0
+    assert PRIVATE not in json.dumps(requests.summary())
+    assert all(PRIVATE not in path.read_text() for path in tmp_path.glob("*.jsonl"))
+
+
+def test_old_snapshot_retains_legacy_values_without_new_default_approval():
+    raw = live_pod("vllm", ["--trust-remote-code"])
+    old = observe(raw["spec"]["containers"][0], "vllm")["settings"]
+    reduced = _reduce_pod(raw, "engine")
+    reduced["spec"]["containers"][0]["launch_settings"]["vllm"] = {
+        "source": "kubernetes_spec",
+        "settings": {key: old[key] for key in LEGACY_KEYS},
+    }
+    result = summarize_pods({"items": [reduced]}, "engine", "vllm")["launch_settings"]["settings"]
+    assert result["trust_remote_code"] == {"state": "observed", "value": True}
+    assert result["vllm_plugins_mode"] == {"state": "unknown", "value": None}
+
+
+def test_new_field_requires_image_and_supported_launcher():
+    for change in ("different_image", "suffix", "wrapper", "implicit_entrypoint"):
+        raw = live_pod("vllm", ["--enable-lora"])
+        if change == "different_image":
+            raw["status"]["containerStatuses"][0]["imageID"] = REVIEWED_IMAGES["sglang"]
+        elif change == "suffix":
+            raw["status"]["containerStatuses"][0]["imageID"] += "-invalid"
+        elif change == "wrapper":
+            raw["spec"]["containers"][0]["command"] = ["/opt/unknown/configure"]
+        else:
+            spec = raw["spec"]["containers"][0]
+            spec["args"] = spec.pop("command") + spec["args"]
+        value = snapshot("vllm", raw)
+        rows = comparison_rows({"enable_lora": False}, value, "vllm")
+        assert next(row for row in rows if row["field"] == "launch_settings.enable_lora")["state"] == "unknown"
+
+
+def test_reduced_snapshot_cannot_substitute_provenance_or_new_value():
+    raw = live_pod("vllm", VLLM_ARGS, VLLM_ENV)
+    reduced = _reduce_pod(raw, "engine")
+    c = reduced["spec"]["containers"][0]
+    candidate = c["launch_settings"]["vllm"]
+    candidate["settings"]["tool_server_mode"]["value"] = PRIVATE
+    view = summarize_pods({"items": [reduced]}, "engine", "vllm")["launch_settings"]["settings"]
+    assert view["tool_server_mode"] == {"state": "unknown", "value": None}
+    assert PRIVATE not in json.dumps(view)
+    candidate["image_digest"] = REVIEWED_IMAGES["sglang"]
+    candidate["settings"]["tool_server_mode"]["value"] = "configured"
+    view = summarize_pods({"items": [reduced]}, "engine", "vllm")["launch_settings"]["settings"]
+    assert view["tool_server_mode"] == {"state": "unknown", "value": None}
+
+
+def test_new_ambiguous_or_indirect_values_are_unknown():
+    raw = live_pod("vllm", ["--limit-mm-per-prompt.image=2", "--tool-server=$(MISSING)"],
+                   [{"name": "VLLM_PLUGINS", "valueFrom": {"configMapKeyRef": {"name": PRIVATE, "key": "value"}}}])
+    raw["spec"]["containers"][0]["envFrom"] = [{"configMapRef": {"name": PRIVATE}}]
+    items = snapshot("vllm", raw)["last_value"]["launch_settings"]["settings"]
+    for field in ("limit_mm_per_prompt", "tool_server_mode", "vllm_plugins_mode", "vllm_max_n_sequences"):
+        assert items[field] == {"state": "unknown", "value": None}
+
+
+@pytest.mark.parametrize("value", [{"tool_server_mode": PRIVATE}, {"vllm_max_n_sequences": True},
+                                   {"limit_mm_per_prompt": {"image": {"count": 1, "path": PRIVATE}}}])
+def test_new_approval_cannot_store_values_outside_allowlist(value):
+    assert approved_contract(value)

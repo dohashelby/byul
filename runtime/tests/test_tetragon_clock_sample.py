@@ -49,9 +49,10 @@ def pair(offset):
 
 
 class ClockMathTests(TestCase):
-    def test_read_brackets_remote_node_in_gateway_time_and_accepts_seconds_fallback(self):
+    def test_read_brackets_remote_node_in_gateway_time_and_preserves_precision(self):
         for raw, expected_ns, expected_precision in (
             (str(_BASE + 123), _BASE + 123, 1),
+            (f"{_BASE // 1_000_000_000}.123456", _BASE + 123_456_000, 1_000),
             (str(_BASE // 1_000_000_000), _BASE, 1_000_000_000),
         ):
             with self.subTest(raw=raw):
@@ -61,6 +62,27 @@ class ClockMathTests(TestCase):
                     bracket,
                     Bracket(_BASE - 101, _BASE + 143, 11, 255, expected_ns, expected_precision, 123_450_000_000, _BOOT),
                 )
+
+    def test_microsecond_probe_qualifies_an_interval_inside_one_wall_second(self):
+        readings = pair(0)
+        raw_seconds = str(_BASE // 1_000_000_000)
+
+        def read_pair(wall_times):
+            results = []
+            for bracket, uptime, wall in zip(readings, ("1.00", "1.10"), wall_times):
+                stamps = iter(
+                    [
+                        (bracket.gateway_before_ns, bracket.gateway_mono_before_ns),
+                        (bracket.gateway_after_ns, bracket.gateway_mono_after_ns),
+                    ]
+                )
+                results.append(read_bracket(lambda: f"{_BOOT}\n{uptime}\n{wall}\n", stamp=lambda: next(stamps)))
+            return make_clock_sample(*results, **_SCOPE)
+
+        self.assertIsNone(read_pair((raw_seconds, raw_seconds)))
+        qualified = read_pair((f"{raw_seconds}.000000", f"{raw_seconds}.100000"))
+        self.assertEqual(qualified["valid_from"], (AT + timedelta(microseconds=1)).isoformat())
+        self.assertEqual(qualified["valid_until"], (AT + timedelta(microseconds=99_999)).isoformat())
 
     def test_offset_sign_rounding_and_rfc3339_validity_bounds(self):
         for offset, expected in ((1_300_000_000, (1199, 1421)), (-1_300_000_000, (-1401, -1179))):

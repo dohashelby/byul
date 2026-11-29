@@ -649,17 +649,29 @@ def _reduce_pod(item: object, engine_container: str | None = None) -> dict[str, 
         spec["nodeName"] = source_spec["nodeName"]
     if isinstance(source_spec.get("hostNetwork"), bool):
         spec["hostNetwork"] = source_spec["hostNetwork"]
-    from serving_runtime.target.launch_settings import observe
+    from serving_runtime.target.launch_settings import observe, reviewed_image_id
 
+    source_status = item.get("status") if isinstance(item.get("status"), dict) else {}
+    statuses = source_status.get("containerStatuses")
+    statuses = (
+        [row for row in statuses if isinstance(row, dict) and row.get("name") == engine_container]
+        if isinstance(statuses, list)
+        else []
+    )
+    image_digest = reviewed_image_id(statuses[0].get("imageID")) if len(statuses) == 1 else None
     containers = source_spec.get("containers")
     if isinstance(containers, list):
         spec["containers"] = [
-            {"name": c["name"], "launch_settings": {engine: observe(c, engine) for engine in ("vllm", "sglang")}}
+            {
+                "name": c["name"],
+                "launch_settings": {
+                    engine: observe(c, engine, image_digest=image_digest) for engine in ("vllm", "sglang")
+                },
+            }
             for c in containers
             if isinstance(c, dict) and c.get("name") == engine_container
         ]
 
-    source_status = item.get("status") if isinstance(item.get("status"), dict) else {}
     status: dict[str, object] = {}
     for name in ("phase", "startTime", "podIP"):
         value = source_status.get(name)

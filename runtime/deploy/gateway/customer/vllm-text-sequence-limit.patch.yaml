@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-engine
+spec:
+  template:
+    spec:
+      containers:
+        - name: engine
+          env:
+            - name: VLLM_MAX_N_SEQUENCES
+              value: "1"

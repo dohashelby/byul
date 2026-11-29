@@ -26,7 +26,7 @@ from typing import Any, Callable
 from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.observation.store import JsonlStore
-from serving_runtime.target.launch_settings import observe as observe_launch_settings, validate_settings
+from serving_runtime.target.launch_settings import observe as observe_launch_settings, reviewed_image_id, validate_settings
 from serving_runtime.target.pod_routes import ready_pod_routes
 
 
@@ -339,7 +339,9 @@ def summarize_pods(document: object, container: str, engine_kind: str | None = N
                 "start_time": _text(status.get("startTime")),
                 "deleting": metadata.get("deletionTimestamp") is not None,
                 "container": container_view,
-                "launch_settings": observe_launch_settings(engine_spec, engine_kind),
+                "launch_settings": observe_launch_settings(
+                    engine_spec, engine_kind, image_digest=reviewed_image_id(matched.get("imageID")) if matched else None
+                ),
             }
         )
     pods.sort(key=lambda pod: pod["name"] or "")

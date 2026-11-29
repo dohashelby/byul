@@ -11569,6 +11569,28 @@
               "truncated": {
                 "type": "boolean"
               },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "coverage": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "gateway",
+                  "observation"
+                ],
+                "properties": {
+                  "gateway": {
+                    "$ref": "#/components/schemas/RuntimeRequestDetail_attribution_coverage"
+                  },
+                  "observation": {
+                    "$ref": "#/components/schemas/RuntimeRequestDetail_attribution_coverage"
+                  }
+                }
+              },
               "entries": {
                 "type": "array",
                 "maxItems": 20,
@@ -11605,6 +11627,12 @@
                     "candidate_count": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "reason": {
+                      "const": "time_overlap"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RuntimeRequestDetail_attribution_counts"
                     },
                     "clock": {
                       "type": "object",
@@ -11833,6 +11861,143 @@
                   "type": "object"
                 }
               }
+            }
+          }
+        }
+      },
+      "RuntimeRequestDetail_attribution_counts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "gateway_interval_count",
+          "same_pod_node_count",
+          "same_session_count",
+          "time_overlap_count",
+          "limited_to_read_window"
+        ],
+        "properties": {
+          "gateway_interval_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "same_pod_node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "same_session_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "time_overlap_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limited_to_read_window": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RuntimeRequestDetail_attribution_coverage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "read",
+          "retained_time_range",
+          "journal_order",
+          "continuity",
+          "reasons"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "incomplete",
+              "unavailable"
+            ]
+          },
+          "read": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "file_state": {
+                "enum": [
+                  "read",
+                  "missing"
+                ]
+              },
+              "file_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "read_start_offset": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "read_end_offset": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "byte_limit_hit": {
+                "type": "boolean"
+              },
+              "record_limit_hit": {
+                "type": "boolean"
+              },
+              "incomplete_final_line": {
+                "type": "boolean"
+              },
+              "corrupt_record_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "retained_record_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "retained_time_range": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "earliest_at",
+              "latest_at"
+            ],
+            "properties": {
+              "earliest_at": {
+                "$ref": "#/components/schemas/Common_nullable_timestamp"
+              },
+              "latest_at": {
+                "$ref": "#/components/schemas/Common_nullable_timestamp"
+              }
+            }
+          },
+          "journal_order": {
+            "enum": [
+              "nondecreasing",
+              "nonmonotonic",
+              "unknown"
+            ]
+          },
+          "continuity": {
+            "const": "unverified"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

@@ -608,6 +608,12 @@ class ExternalBackendHttpTests(unittest.TestCase):
             request_id = headers["X-Request-ID"]
             self.assertFalse(self.final_record(request_id)["delivery"]["attempted"])
             self.assertNotIn(invalid_name, json.dumps(self.get_json(gateway, f"/api/requests/{request_id}/evidence")))
+            image = {"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": "https://example.invalid/fixture.png"}},
+            ]}
+            status, headers, body = self.request(gateway, chat_body(messages=[image]))
+            self.assertEqual((status, json.loads(body)["error"]["code"]), (400, "INVALID_MESSAGES"))
+            self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
         self.assertEqual(len(outbound), len(cases))
 
     def test_stream_is_incremental_and_reaches_done(self) -> None:

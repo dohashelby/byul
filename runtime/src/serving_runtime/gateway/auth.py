@@ -31,8 +31,8 @@ READ_API_ROUTE = "GET /api/*"
 EVIDENCE_EXPORT_ROUTE = "GET /api/requests/*/evidence"
 PROTECTED_ROUTES = frozenset({CHAT_ROUTE, COMPLETIONS_ROUTE, READ_API_ROUTE, EVIDENCE_EXPORT_ROUTE})
 # The chat route must always be covered; /v1/completions falls back to the
-# inference role when a config does not list it; read APIs are protected only
-# when the config lists them, so existing configs keep their behaviour.
+# inference role when a config does not list it. Configured auth requires an
+# explicit role to read the operations API.
 REQUIRED_ROUTES = frozenset({CHAT_ROUTE})
 DEFAULT_ROUTE_ROLES = {
     CHAT_ROUTE: ("inference",),
@@ -133,7 +133,7 @@ class AuthState:
             return (503, "AUTH_UNAVAILABLE", "authentication configuration is unavailable")
         roles = self.roles_for(route)
         if not roles:
-            return None
+            return (403, "AUTH_READ_ROLE_REQUIRED", "configure roles for GET /api/*")
         result = self.authenticate(authorization)
         if result.state == "missing":
             return (401, "AUTH_REQUIRED", "authentication is required")
@@ -158,7 +158,7 @@ class AuthState:
             "route_roles": {route: list(roles) for route, roles in self.route_roles},
             "protected_routes": sorted(route for route, _ in self.route_roles),
             # 화면은 byul platform이 맡는다. Gateway는 정적 화면을 서빙하지 않는다.
-            "unprotected": [] if self.read_api_protected else ["GET /api/*"],
+            "unprotected": [] if self.configured else ["GET /api/*"],
             "error_code": self.error_code,
             "error_message": self.error_message,
         }

@@ -28,10 +28,15 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     const eventId = "feed:" + "a".repeat(64);
     const observedAt = "2026-11-25T07:33:21Z";
     detail.tetragon_attribution = {
-      state: "candidate", gateway_window: "read", observation_window: "read", truncated: false,
+      state: "candidate", gateway_window: "incomplete", observation_window: "read", truncated: false,
       entries: [{
         event_id: eventId, observed_at: observedAt, actor_state: "confirmed", request_state: "candidate",
         basis: "same_pod_node_and_gateway_interval", candidate_count: 2,
+        reason: "time_overlap",
+        counts: {
+          gateway_interval_count: 4, same_pod_node_count: 3, same_session_count: 3,
+          time_overlap_count: 2, limited_to_read_window: true,
+        },
         clock: {
           state: "bounded", evidence_sha256: "b".repeat(64), gateway_earliest_at: observedAt,
           gateway_latest_at: observedAt, gateway_observation_session_id: "c".repeat(32),
@@ -44,10 +49,32 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     expect(screen.getByText("worker-2")).toBeTruthy();
     const section = within(screen.getByRole("region", { name: "Tetragon 요청 귀속" }));
     expect(section.getByText("후보 사건 1건")).toBeTruthy();
-    expect(section.getByText(/요청 후보 2건/)).toBeTruthy();
+    expect(section.getByText(/읽은 범위에서 후보 2건/)).toBeTruthy();
+    expect(section.getByText(/같은 Pod·노드 3건/)).toBeTruthy();
     expect(section.getByRole("link", { name: "사건 기록" }).getAttribute("href")).toBe(
       `/runtime/events?sel=${encodeURIComponent(eventId)}`,
     );
+  });
+
+  it("shows a missing clock separately from unverified sensor continuity", async () => {
+    const detail = structuredClone(sample);
+    const retained = { earliest_at: "2026-11-25T07:33:20Z", latest_at: "2026-11-25T07:33:21Z" };
+    detail.tetragon_attribution = {
+      state: "unknown", gateway_window: "read", observation_window: "read", truncated: false,
+      entries: [], reasons: ["clock_sample_missing"],
+      coverage: {
+        gateway: { state: "incomplete", read: null, retained_time_range: retained, journal_order: "nondecreasing",
+          continuity: "unverified", reasons: ["gateway_journal_continuity_unverified"] },
+        observation: { state: "incomplete", read: null, retained_time_range: retained, journal_order: "nondecreasing",
+          continuity: "unverified", reasons: ["sensor_continuity_unverified"] },
+      },
+    };
+    renderRequest(detail);
+    const section = within(await screen.findByRole("region", { name: "Tetragon 요청 귀속" }));
+    expect(section.getByText("모름")).toBeTruthy();
+    expect(section.getByText("노드 시계 보정 표본 없음")).toBeTruthy();
+    expect(section.getByText(/센서 수집 연속성 미확인/)).toBeTruthy();
+    expect(section.queryByText("일부 범위만 확인")).toBeNull();
   });
 
   it("shows Gateway disconnect even with no native receipt", async () => {

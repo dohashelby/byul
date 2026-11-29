@@ -71,3 +71,18 @@ API 459 통과·2 실패·1 skip이다. API 실패는 소켓 1건과 기존 gate
 web 작업자 1개 시험 216건·빌드, 기존 venv의 contracts check(13 스키마·11 예시),
 `git diff --check`는 통과했다. 명령은 `/tmp/byul-d7-test-commands.txt`에 남겼다.
 실제 kind/AWS·엔진 프로세스 시험과 다른 판본 기본값 확인은 수행하지 않았다.
+
+## 검증 이미지의 추가 관측
+
+11/28 관측 추가는 실제 Kubernetes container imageID가 다음 리뷰 지문과 일치하고 명시 원래 진입점이 확인될 때 적용한다. 이미지 이름이나 tag만으로는 추가 키를 판정하지 않는다.
+
+- vLLM 0.34.0, sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484. LoRA 사용·모듈 지정 여부, 자동 도구 선택·도구 서버 모드, 언어 전용·멀티모달 임베딩, 로컬 미디어 경로·원격 도메인 제한 지정 여부와 모달별 제한을 읽는다. 허용 환경 변수는 VLLM_ALLOW_RUNTIME_LORA_UPDATING, VLLM_PLUGINS, VLLM_MAX_N_SEQUENCES, VLLM_MEDIA_URL_ALLOW_REDIRECTS 네 개다. VLLM_PLUGINS의 default/disabled/allowlisted는 선언 모드다. 일반 플러그인 그룹과 HTTP endpoint 그룹은 기본 동작이 다르다. [태그 엔진 플래그](https://docs.vllm.ai/en/v0.34.0/cli/serve/) · [태그 환경 변수 소스](https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/envs.py) · [태그 플러그인 로더](https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/plugins/__init__.py)
+- SGLang 0.5.23, sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5. LoRA 사용, lora-paths·lora-target-modules 지정 여부, 도구 파서 지정과 서버 모드, 원격 미디어 도메인 제한 여부·모달별 개수·다운로드 크기를 읽는다. lora-paths가 있으면 LoRA가 활성화되는 판본 규칙을 적용한다. enable-multimodal 생략은 모델에 따라 해석되므로 이 판본에서 unknown이다. vLLM 전용 키는 not_applicable이다. [태그 LoRA](https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/arg_groups/fields/lora.py) · [태그 미디어](https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/arg_groups/fields/mm.py) · [태그 서빙](https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/arg_groups/fields/serving.py)
+
+승인 문서와 호스트 축약 스냅샷에는 주소·경로·플러그인 이름·LoRA 이름이나 임의 JSON 설정을 넣지 않는다. 다음 값만 남긴다.
+
+- 경로·도메인·모듈·도구 파서는 지정 여부를 나타내는 bool이다. 같은 지정 여부 안에서 주소·경로·모듈 이름의 변경은 이 지표로 구분할 수 없다.
+- 도구 서버 모드는 disabled, demo, configured 중 하나다. 플러그인은 default, disabled, allowlisted다.
+- 숫자에는 시퀀스 한도, 미디어 크기와 허용 JSON 필드의 모달별 개수·크기만 포함한다. 암호, 저장소 위치와 토큰 값이 포함된 설정은 원본에서 남기지 않는다.
+
+envFrom·참조·치환식이나 애매한 옵션 표현 때문에 실제 선언을 확인할 수 없는 필드는 unknown이다. 새로운 키의 명시 승인이 없으면 unapproved이며, 기본값 이탈이 관측되면 기존 재검증 흐름을 사용한다. 과거 스냅샷의 여섯 기존 키는 그대로 해석하고 추가 키는 unknown 또는 not_applicable로 둔다. 이번 검증은 로컬 Pod 원본/축약/환경 계약과 재검증 상태 전환에 한정했다.

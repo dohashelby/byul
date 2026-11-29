@@ -150,6 +150,151 @@
                         "boolean",
                         "null"
                       ]
+                    },
+                    "enable_lora": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "lora_modules_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "lora_target_modules_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "enable_auto_tool_choice": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "tool_call_parser_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "language_model_only": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "enable_mm_embeds": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "allowed_local_media_path_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "allowed_media_domains_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "vllm_allow_runtime_lora_updating": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "vllm_media_url_allow_redirects": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "vllm_plugins_mode": {
+                      "enum": [
+                        "default",
+                        "disabled",
+                        "allowlisted",
+                        null
+                      ]
+                    },
+                    "tool_server_mode": {
+                      "enum": [
+                        "disabled",
+                        "demo",
+                        "configured",
+                        null
+                      ]
+                    },
+                    "vllm_max_n_sequences": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "media_url_max_file_size_mb": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "limit_mm_per_prompt": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^(image|video|audio)$": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2147483647
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "count"
+                              ],
+                              "properties": {
+                                "count": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                },
+                                "num_frames": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                },
+                                "width": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                },
+                                "height": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
                     }
                   }
                 }

@@ -3408,6 +3408,11 @@ export interface components {
                 /** @enum {unknown} */
                 observation_window: "read" | "incomplete" | "unavailable";
                 truncated: boolean;
+                reasons?: string[];
+                coverage?: {
+                    gateway: components["schemas"]["RuntimeRequestDetail_attribution_coverage"];
+                    observation: components["schemas"]["RuntimeRequestDetail_attribution_coverage"];
+                };
                 entries: {
                     event_id: string;
                     /** Format: date-time */
@@ -3419,6 +3424,9 @@ export interface components {
                     /** @constant */
                     basis: "same_pod_node_and_gateway_interval";
                     candidate_count: number;
+                    /** @constant */
+                    reason?: "time_overlap";
+                    counts?: components["schemas"]["RuntimeRequestDetail_attribution_counts"];
                     clock: {
                         /** @constant */
                         state: "bounded";
@@ -3473,6 +3481,38 @@ export interface components {
                 gateway_records: Record<string, never>[];
                 engine_receipts: Record<string, never>[];
             };
+        };
+        RuntimeRequestDetail_attribution_counts: {
+            gateway_interval_count: number;
+            same_pod_node_count: number;
+            same_session_count: number;
+            time_overlap_count: number;
+            limited_to_read_window: boolean;
+        };
+        RuntimeRequestDetail_attribution_coverage: {
+            /** @enum {unknown} */
+            state: "incomplete" | "unavailable";
+            read: {
+                /** @enum {unknown} */
+                file_state?: "read" | "missing";
+                file_bytes?: number | null;
+                read_start_offset?: number | null;
+                read_end_offset?: number | null;
+                byte_limit_hit?: boolean;
+                record_limit_hit?: boolean;
+                incomplete_final_line?: boolean;
+                corrupt_record_count?: number;
+                retained_record_count?: number;
+            } | null;
+            retained_time_range: {
+                earliest_at: components["schemas"]["Common_nullable_timestamp"];
+                latest_at: components["schemas"]["Common_nullable_timestamp"];
+            };
+            /** @enum {unknown} */
+            journal_order: "nondecreasing" | "nonmonotonic" | "unknown";
+            /** @constant */
+            continuity: "unverified";
+            reasons: string[];
         };
         /**
          * 런타임 상태 스냅샷 (runtime → platform)

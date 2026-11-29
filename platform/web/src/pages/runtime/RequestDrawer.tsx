@@ -12,6 +12,7 @@ import { Short, Time } from "../../components/Value";
 import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, GATEWAY_REASON, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";
 import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
+import { attributionCountsText, attributionReason, candidateLabel } from "../../lib/tetragonAttribution";
 
 type Row = [string, ReactNode, { mono?: boolean; problem?: boolean }?];
 
@@ -64,6 +65,20 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
   if (attribution && (attribution.truncated || attribution.gateway_window !== "read" || attribution.observation_window !== "read")) {
     attributionRows.push(["조회 범위", "일부 범위만 확인"]);
   }
+  if (attribution?.reasons?.length) {
+    attributionRows.push(["판정 근거", attribution.reasons.map(attributionReason).join(" · ")]);
+  }
+  if (attribution?.coverage) {
+    for (const [name, item] of [
+      ["Gateway 기록", attribution.coverage.gateway], ["센서 기록", attribution.coverage.observation],
+    ] as const) {
+      const { earliest_at, latest_at } = item.retained_time_range;
+      attributionRows.push([name, [
+        earliest_at && latest_at ? `${formatTime(earliest_at)} ~ ${formatTime(latest_at)}` : undefined,
+        ...item.reasons.map(attributionReason),
+      ].filter(Boolean).join(" · ")]);
+    }
+  }
   const processState = { verified: "확인", unconfirmed: "미확인" } as const;
   const cancelDelivery = d.backend_kind === "mock" && d.backend_cancel === "mock_engine_recorded"
     ? "모의 엔진에서 기록"
@@ -87,7 +102,10 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
       <Kv rows={attributionRows} />
       {attribution.entries.length > 0 && <ul>{attribution.entries.map((event) => (
         <li key={event.event_id}>
-          {formatTime(event.observed_at)} · 실행 주체 확인 · 요청 후보 {attribution.gateway_window === "read" ? "" : "최소 "}{event.candidate_count}건 · <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
+          {formatTime(event.observed_at)} · 실행 주체 확인 · {candidateLabel(
+            event.candidate_count, event.counts?.limited_to_read_window ?? attribution.gateway_window !== "read",
+          )} · <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
+          {event.counts && <p className="small muted">{attributionCountsText(event.counts)}</p>}
         </li>
       ))}</ul>}
     </section>}

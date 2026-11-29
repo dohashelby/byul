@@ -251,3 +251,49 @@ def test_rb3_requires_one_model_and_explicit_supply_identity(tmp_path):
     assert 'PLT-05' not in filled and document['values']['PLT-05'] == {'supply_allowed_identities': ['web-approved-identity']}
     with pytest.raises(ValueError, match='DRAFT_POLICY_REQUIRED'):
         tool.rb3_draft_values({'status': 'CONFIRMED', 'values': {}}, environments, sources, base=tmp_path)
+
+
+def _write_envs(tmp_path, version='0.31.0'):
+    for side in tool.SIDES:
+        env = environment(engine={'name': 'vllm', 'version': version}, model={'id': 'm', 'revision': 'r'})
+        (tmp_path / (side + '-env.json')).write_text(json.dumps(env.to_dict()))
+
+
+def test_without_declared_executors_every_registered_kubernetes_executor_is_selected(tmp_path):
+    from guard.executors import registry
+    _write_envs(tmp_path)
+    declared = {'sides': {side: {'env': side + '-env.json'} for side in tool.SIDES}}
+    (tmp_path / 'spec.yaml').write_text(yaml.safe_dump(declared))
+    tool.main([str(tmp_path / 'spec.yaml'), '--out', str(tmp_path / 'out')])
+    result = json.loads((tmp_path / 'out/report.json').read_text())
+    selected = tomllib.loads((tmp_path / 'out/guard.toml').read_text())['executors']
+    assert result['executors_selected'] == 'kubernetes_auto'
+    assert selected and set(selected.values()) == {'kubernetes'}
+    assert all(registry.resolve_executor(name, 'kubernetes', engine='vllm', version='0.31.0') is not None
+               for name in selected)
+    assert 'log_analysis' not in selected
+    rows = {(r['side'], r['check_id']): r for r in result['rows']}
+    assert rows['baseline', 'OBS-03']['status'] == 'UNKNOWN_RECORDED'
+    # Only executors without a registered Kubernetes implementation stay unselected.
+    for row in result['rows']:
+        if row.get('reasons') == ['EXECUTOR_IMPLEMENTATION_NOT_SELECTED']:
+            assert row['kubernetes_registered'] is False
+    # Selecting never fills a verdict: no row becomes READY_STATIC without its inputs.
+    assert result['counts'].get('READY_STATIC', 0) < len(result['rows'])
+
+
+def test_declared_executors_are_kept_exactly_and_auto_selection_needs_both_sides():
+    assert tool.build_config({'executors': {'direct_route': 'fake'}}, None, {'role_route': 'kubernetes'})['executors'] == {
+        'direct_route': 'fake'}
+    assert tool.build_config({}, None, {'role_route': 'kubernetes'})['executors'] == {'role_route': 'kubernetes'}
+    from guard.models import load_pack
+    pack = load_pack(tool.ROOT / 'packs/PACK-BASELINE')
+    one = [environment(engine={'name': 'vllm', 'version': '0.31.0'})]
+    assert tool.kubernetes_executors(pack, one, tool.j02_checks()) == {}
+
+
+def test_auto_selected_executors_receive_the_discovered_target(tmp_path):
+    config = tool.build_config({'sides': {}}, {'baseline': tmp_path / 't.json'},
+                               {'direct_route': 'kubernetes', 'supply_boot': 'kubernetes'})
+    assert config['sides']['baseline']['direct_route']['target'] == str(tmp_path / 't.json')
+    assert 'supply_boot' not in config['sides']['baseline']

@@ -51,10 +51,6 @@ def classify_path(path: str, rules: dict[str, Any]) -> tuple[list[str], bool]:
     return sorted(categories), False
 
 
-def _entrypoint(path: str) -> str | None:
-    return get_source_analysis('vllm').entrypoint(path)
-
-
 def _literal_routes(raw: bytes, path: str) -> list[dict]:
     """문자열 decorator만 관측한다. 동적 등록·include_router·인증 의미는 추정하지 않는다."""
     if not path.endswith(".py"):

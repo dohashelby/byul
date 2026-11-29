@@ -223,7 +223,7 @@ issued_at: RFC3339
 - **새 팩 @36**: `tools/overrides`에서 승인된 B2 키만 빼고 해당 점검 revision을 올린다. 판정 규칙·필수 관측은 그대로다. @35는 보존한다(append-only). 1단계와 같이 수집 프로필 문자열은 바꾸지 않고 정의의 키 선언으로 판별한다(7.4-1).
 - **정책 이전**: `tools/migrate_policy_run_binding.py`를 단계 인자(`--stage 2`)로 넓힌다. 키를 빼면서 **빠진 값을 실행기 설정 후보로 출력**한다(세션·세대·시각 offset·PLT-07·08 결합 파일). 이 출력은 운영자가 확인할 DRAFT다. 원 POL은 남는다.
 - **과거 결과**: @34·@35 PLAN·EVD·RES는 보존본으로 그대로 재판정된다. @35 결과를 @36으로 옮기지 않는다.
-- **개발 도구**: `tools/dev1_k3d_cpu_lab.py`, `tools/b12_tp2_inputs.py`·`b12_tp2_verify.py`(`runtime_refs.scenario`·`selection`), `gpu18_prototype/` 사례가 B2 값을 정책에 쓴다. @36 경로에서는 같은 값을 실행기 설정으로 쓴다. @35용 출력은 유지한다.
+- **개발 도구**: `tools/dev1_k3d_cpu_lab.py`, `tools/b12_tp2_inputs.py`·`b12_tp2_verify.py`(`runtime_refs.scenario`·`selection`)가 B2 값을 정책에 쓴다. @36 경로에서는 같은 값을 실행기 설정으로 쓴다. @35용 출력은 유지한다.
 - **웹 입력**: `import_byul_inputs.py`와 platform 정책 양식에는 B2 키가 없다(`platform/`·`contracts/` grep에서 B2 키 이름은 나오지 않음. `observation_session`은 runtime 계약의 `observation_session_id` 일부다). 바꿀 것이 없다.
 
 ### 7.8 구현 범위 (승인 시)
@@ -365,6 +365,12 @@ J02의 여러 실행기를 한 설정에 넣어도 기존 baseline 종료·candi
 전환이 확인한 target 해시는 이 두 HTTP 실행기에만 전달한다. supply_boot의 역할별 대상이나 lifecycle의 세대별 대상처럼 다른 실행기의 파일에 덮어씌우지 않는다. 실행 전 파일 교체 거부, `after_baseline`의 모든 후보 target 신규 파일 요구, baseline API 종료·candidate Ready 확인은 유지한다. API 종료는 GPU 해제나 실제 보안 PASS를 뜻하지 않는다.
 
 M-A 파일 사전 점검도 공통·쪽별 설정 뒤 `for_check()`를 적용해 제품이 실제로 읽는 점검별 target/prepared를 검사한다. 사전 점검의 결과를 실환경 자격이나 실행 완료로 올리지 않는다.
+
+### 11.5 실행기 자동 선택 (2026-11-16)
+
+배치는 쿠버네티스만 지원한다(2026-11-16 사용자 결정). 그래서 J02 명세에 `executors`를 적지 않으면 `tools/j02_run_config.py`가 J02 점검이 쓰는 실행기 중 양쪽 ENV의 엔진·판본에 쿠버네티스 구현이 등록된 것을 모두 `kubernetes`로 고른다. 한쪽 판본에만 등록된 실행기는 고르지 않는다(양쪽 실행기 집합이 달라지므로). OBS-03 `log_analysis`처럼 원인을 기록한 부재도 고르지 않는다. `--discover`의 target은 고른 실행기 중 target을 받는 구역에 채운다.
+
+명세에 `executors`를 적으면 그 표를 그대로 쓴다. 보고서의 `executors_selected`가 `declared`인지 `kubernetes_auto`인지 남긴다. 자동 선택은 구현 이름만 정한다. 빠진 target·설정·정책 값은 계속 MISSING_INPUT으로 보고하고, 판정이나 실행 자격을 만들지 않는다. `guard update`의 미기재 실행기 처리(NOT_RUN)는 바꾸지 않았다.
 
 ## 12. RB2-J 결정 반영 (2026-11-14)
 

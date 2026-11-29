@@ -1,3 +1,30 @@
+## 2026-11-19 — REQ-09 정상 토큰 입력 관측 준비
+
+- 소유 파드에서 고정 문장을 토큰화하고 반환된 ID로 일반 요청을 한 번 실행하는 REQ-09 선택 경로를 추가했다. 양쪽 대상과 선언된 모델 입력 한도를 대조한다. 경계값 거부와 작업자의 토큰 소비는 별도 증거가 필요하다.
+- `82ed480b`의 UPDATE에서 기존 네이티브 입력 생산자 소스 자격 검사 15개가 실패했다. `5dd9cf44`에서 REQ-09 관측기를 전용 모듈로 옮기고 기존 자격에 쓰이는 두 소스 파일을 원본 바이트로 복원했다. 정확 소스 637개와 실행 파일을 `byul-a-paired-normal-token-input-isolated-030-031-20261119.qecHf2`에 고정했다.
+- 69개 PLAN 중 13개 정상 관측을 준비했다. 준비본을 만들 때 같은 커밋의 Linux 두 검사가 진행 중이었고, AWS 실측은 시작하지 않았다. [UPDATE](https://github.com/dohashelby/byul/actions/runs/44418339536) · [Runtime](https://github.com/dohashelby/byul/actions/runs/44418339205)
+- 이후 `5dd9cf44`의 Linux UPDATE에서 15,075개 통과와 기존 34개 건너뜀을 확인했다. Runtime도 통과했다. 사용자의 AWS 기본 프로필 로그인 갱신 후 A가 같은 EC2의 최종 중지 상태를 조회해야 실측을 진행할 수 있다.
+
+## 2026-11-19 — 7ba285eb 실측 반출과 Kubernetes 실행 환경 교정
+
+- `7ba285eb`의 Linux UPDATE에서 15,044개 통과와 기존 34개 건너뜀을 확인했다. Runtime CI도 통과했다. 같은 소유 L4의 두 V1 판본에서 고정 모델과 정상 HTTP 200을 확인했다. [UPDATE](https://github.com/dohashelby/byul/actions/runs/44396731918) · [Runtime](https://github.com/dohashelby/byul/actions/runs/44396731819)
+- 공식 RPT `RPT-01M7R8XHBK3YT2VRKTD586452V@1`의 양쪽 각각 실측 완료 5개, 중단 5개, `NOT_RUN` 59개를 원본으로 보존했다. LIF-04, OBS-04, PLT-06은 양쪽 모두 중단됐고 LIF-04의 메모리 표본은 없다. 실행 부모에 `KUBECONFIG`가 빠져 있었고 명시 경로를 상속한 소유 namespace 조회만 성공했다. `byul-a-paired-normal-stream-030-031-20261119.JCBL4Y`의 원본 반출 31개 파일과 양쪽 138개 EVD를 검증했다.
+- 임시 namespace 삭제, GPU 유휴, 기존 서버 workload 유휴, 임시 SSH 규칙 철회와 기존 보안 그룹 복원을 확인했다. 일반 EC2 중지 요청을 수락한 뒤 읽기 전용 확인 중 AWS 로그인 토큰이 만료됐다. 최종 인스턴스 상태는 인증 복구 뒤 확인한다.
+- `d0c0ea7c`는 승인 옵션을 사용한 일반 REQ-10 완료 요청을 별도 선택할 수 있다. Linux UPDATE에서 15,057개 통과와 34개 건너뜀, Runtime 통과를 확인했다. 해시 고정 실행기는 제품 시작 전에 Kubernetes 설정 상속과 동일 소유 namespace 조회를 확인한다. 준비 상태는 아직 실측 결과와 별개다. [UPDATE](https://github.com/dohashelby/byul/actions/runs/44401237955) · [Runtime](https://github.com/dohashelby/byul/actions/runs/44401238106)
+
+## 2026-11-19 — OBS-01 원본 게이트웨이 연결과 LIF-04 정상 관측 준비
+
+- 보존된 linux/amd64 Gateway OCI의 생산자 파일이 검토한 Git 원본과 같은지 대조했다. 양쪽 ENV, 고정 판본과 모델, Runtime 정책·승인·폐기 목록, 소유 Gateway의 실제 세대를 함께 확인하는 준비 경로와 OBS-01 정상 final 행 읽기를 연결했다. 실제 두 세대의 동시 입회, 발행된 Runtime 정책 묶음과 현재 요청·세션이 필요하다.
+- LIF-04의 일반 SSE와 소유 컨테이너의 메모리 표본을 명시적으로 선택한다. 기존 10개와 LIF-04를 담은 69개 PLAN 준비를 `7ba285eb` 소스 636개와 실행 스크립트 해시로 고정했다. 실측 범위는 현재 원본 보고서에서 양쪽 각각 10개다.
+- `de51fc94` Runtime CI는 통과했다. UPDATE에서 15,039개가 통과했고 LIF-04의 단언 다섯 개가 관측 객체 접근 오류로 실패했다. 수정 커밋의 Linux 검사 결과는 이 문서의 후속 실측 항목에 기록했다.
+
+## 2026-11-19 — 0.30.0 → 0.31.0 A 제한 실측과 원본 반출
+
+- `93f6811c`의 Linux UPDATE CI에서 15,004개 통과와 기존 34개 건너뜀을 확인했다. Runtime CI도 같은 커밋에서 통과했다. [UPDATE](https://github.com/dohashelby/byul/actions/runs/44381278049) · [Runtime](https://github.com/dohashelby/byul/actions/runs/44381278127)
+- 같은 소유 Kubernetes L4 랩에서 고정 V1 두 판본을 같은 Qwen 모델과 승인 정책으로 실행했다. 공식 RPT `RPT-01M7R3XW2M6QNW7X5W5NA1MABX@1`의 69개 중 양쪽 각각 10개 실측 완료, 59개 `NOT_RUN`, 중단 0개다. 비교는 `UNKNOWN` 10개와 `NOT_COMPARABLE` 59개이고, 양쪽 보안 판정은 각각 `UNKNOWN` 69개다. `byul-a-paired-ipc-hop-030-031-20261119.tlBjDh`에 원본 보고서, 증거 ZIP, 138개 EVD·RES 연결의 검증 결과를 보존했다.
+- 추가된 PLT-02는 각 소유 파드의 지정 경로 부재를 관측했다. PLT-08은 같은 PLAN과 실행의 PLT-01 원본 정상 요청 기록을 추가 요청 없이 연결했다. 두 점검의 보안 판정은 `UNKNOWN`이다. 임시 네임스페이스 삭제와 GPU 유휴 상태를 확인했고 05:09:34 KST에 같은 EC2의 중지, 공인 IP 부재, 기존 인바운드 규칙 및 EBS·ENI·보안 그룹 신원 보존을 검증했다.
+- OBS-01과 PLT-12는 실제 생산자가 남긴 세션 기록이 필요하고, OBS-11은 실제 수집 세션 상태 기록이 필요하다. 각 제품 입력과 원 기록을 확인한 뒤 남은 항목의 관측 범위를 갱신한다.
+
 ## 2026-11-24 — stream·release variant 공용 fixture 분리
 
 - 외부 임시 디렉터리, writer, 봉인된 lifecycle 기록을 공용 fixture로 옮겼다. stream과 release variant 시험은 `conftest.py`에 등록된 이름을 요청한다. 기존 시험 모듈에서 가져오는 fixture 이름은 동일한 테스트 범위에서 계속 사용할 수 있다.

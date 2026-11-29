@@ -21,6 +21,34 @@ uv run python -m tools.mvp_live_readiness --write-template /outside/selected-sou
 
 봉인된 ENV의 MVP 엔진/이미지·GPU 기본 사실, 정책 범위/필수 값/타입, 쪽·점검별 설정, real/kubernetes 구현의 판본별 가용성, target의 정확 ENV Ref, 기존 실행 결합을 확인한다. fake/common-input은 실제 능동 실행 입력으로 받지 않는다. EXAMPLE 파일의 형식이 맞아도 실제 자격으로 올리지 않는다. 파일 결합이 유효해도 `ready_for_execution`, `live_target_verified`, `input_preflight_passed`, `engine_executed`는 false이고 결과는 null이다. 실제 노드에서 기존 `guard prepare-update`가 필요하다.
 
+## OBS-01 Gateway 기록 준비
+
+`tools.mvp_gateway_preparation`은 검토한 linux/amd64 Gateway OCI와 Runtime에서 발행한 정책 묶음을 이용해 현재 판본 쌍의 선언을 준비한다. Linux에서 설치된 UPDATE 환경에 Runtime 소스를 넣어 실행한다.
+
+```bash
+cd update
+PYTHONPATH=../runtime/src:src:. python -m tools.mvp_gateway_preparation prepare \
+  --inputs /outside/pair-inputs.json --archive /outside/gateway-amd64-manifest.tar \
+  --revocations /outside/revocations.json --revocations-sha256 <published-revocations-sha256> \
+  --output /outside/gateway-preparation
+```
+
+입력의 `baseline`, `candidate` 각각에 현재 `environment`, `target`, 발행된 Runtime `bundle` 디렉터리, 해당 `bundle_sha256`, 소유 세션의 `auth_secret` 이름을 넣는다. 각 bundle의 target 등록에는 해당 판본과 고정 이미지 digest, 모델 별칭과 snapshot revision이 필요하다. 양쪽은 같은 Runtime 정책과 모델을 사용하며 Runtime의 승인 목록과 폐기 목록 검사를 통과해야 한다. Guard 비교용 POL과 Runtime Gateway 정책은 별도 입력이다.
+
+출력은 새 디렉터리의 Gateway 준비 receipt, 양쪽 선언 및 OCI의 정확 `request_records.py`를 포함한다. 실제 기동 시에는 해당 세대의 엔진으로만 허용되는 egress 격리를 먼저 확인한다. Gateway는 loopback을 쓰고 저널을 각 Pod의 임시 볼륨에 저장한다. 실제로 입회한 소유 namespace, Gateway Pod 및 불변 ConfigMap의 저장 스냅샷을 준비 receipt와 대조해 원래 엔진 target에 Gateway 신원을 추가한다.
+
+```bash
+PYTHONPATH=../runtime/src:src:. python -m tools.mvp_gateway_preparation bind \
+  --side baseline --preparation /outside/gateway-preparation/preparation.json \
+  --preparation-sha256 <saved-preparation-sha256> --environment /outside/baseline-environment.json \
+  --namespace /outside/baseline-namespace.json --pod /outside/baseline-gateway-pod.json \
+  --configuration /outside/baseline-gateway-configmap.json --output /outside/baseline-gateway-binding
+```
+
+후보도 같은 절차로 별도 결합한다. `tools.mvp_metadata_wiring --gateway-record-inputs`는 양쪽 각각의 실제 Gateway 발행 `record_session`, 검토한 `record_producer` 경로와 `test_actors` 해시를 받는다. 각 쪽의 `gateway_record_source`에는 `bind`가 만든 세 필드와 독립적으로 선택한 정상 응답의 `request_sha256`을 넣는다. 수집 시점에 양쪽 엔진·Gateway 세대가 모두 입회된 `prebound` 구성만 이 경로를 선택할 수 있다. 정상 final 행 한 건의 읽기 결과는 부분 관측이며 거부, 원 생산자 인증, 사건 도착 시각 및 보안 판정은 확인이 필요하다.
+
+`tools.mvp_metadata_wiring --normal-stream-buffer`는 LIF-04의 일반 SSE 수신과 소유 컨테이너 메모리 표본을 별도로 선택한다. 정확한 target과 기존 정책 결합으로 기준·후보 순차 실행을 준비할 수 있다. 느린 수신 조건, 디버그 동작 및 자원 반환은 관측 범위 밖이다.
+
 ## 2026-11-16 확인 범위
 
 - main `3aab9c8c`에 기반한 기동/프로파일러 준비의 오래된 공통 헬퍼 SHA를 현재의 정확 bytes로 갱신했다. `/31`·`/32`에 쓰는 private 의존성의 `_bytes`·`_codes`·`_function` 의미를 변경 이력과 대조했다. 변조/심볼릭 링크/재해시 거부 관문과 과거 준비물·실측·생산자 등록은 바꾸지 않는다.

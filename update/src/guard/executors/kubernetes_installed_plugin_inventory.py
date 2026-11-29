@@ -244,18 +244,25 @@ def _valid_entry_fingerprints(row):
             and members == sorted(members) and sha256_hex(canonical_json(members)) == row["entries_sha256"])
 
 
-def _inventory(transport, expected_name, expected):
+def _inventory(transport, expected_name, expected, progress=None):
+    if progress is None:
+        progress = {}
+    progress["stage"] = "owner_before"
     before = transport._verify(capture_snapshot=True)["engine"]
     engine = transport.binding["engine"]
     remaining = min(5, transport.deadline - transport.clock())
     if remaining <= 0:
         raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
+    progress["stage"] = "metadata_capture"
     result = transport._call([f"--namespace={engine['namespace']}", "exec", engine["pod"],
         f"--container={engine['container']}", "--", "python3", "-I", "-S", "-B", "-c", _PROGRAM,
         str(remaining), expected_name, expected], cap=_CAP, budget=remaining)
+    progress["stage"] = "owner_after"
+    progress["isolated_reader_returned_unavailable"] = type(result) is dict and result.get("unavailable") is True
     after = transport._verify(capture_snapshot=True)["engine"]
     if before["metadata"]["uid"] != after["metadata"]["uid"]:
         raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
+    progress["stage"] = "metadata_validation"
     if (type(result) is not dict or set(result) != {"schema", "roots_sha256", "root_count", "distribution_count",
                                                       "distributions_sha256", "engine_distribution_sha256", "groups"}
             or result["schema"] != _SCHEMA or result["engine_distribution_sha256"] != expected
@@ -275,6 +282,7 @@ def _inventory(transport, expected_name, expected):
             raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
     if sum(row["entry_count"] for row in result["groups"]) > _LIMITS["entry_point_count"]:
         raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
+    progress["stage"] = "complete"
     return result
 
 
@@ -335,9 +343,11 @@ class KubernetesInstalledPluginInventoryExecutor:
 
         expected_name = sha256_hex(canonical_json(env.engine.name))
         expected = sha256_hex(canonical_json([env.engine.name, env.engine.version]))
+        progress = {}
         try:
-            sample = _inventory(transport, expected_name, expected)
-        except (KubernetesBindingError, KeyError, OSError, TypeError, ValueError):
+            sample = _inventory(transport, expected_name, expected, progress)
+        except (KubernetesBindingError, KeyError, OSError, TypeError, ValueError) as exc:
+            progress["failure_kind"] = type(exc).__name__
             sample = None
         report = transport.report()
         cleanup = list(report["cleanup_errors"])
@@ -353,7 +363,8 @@ class KubernetesInstalledPluginInventoryExecutor:
             path = Path(workdir) / "installed_plugin_inventory.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as stream:
-                stream.write(canonical_json({"observed_session": session if collected else None, "missing": missing}))
+                stream.write(canonical_json({"observed_session": session if collected else None, "missing": missing,
+                    "collection_progress": {**progress, "transport_gap": report["collection_gap"]}}))
             artifacts.append(DraftArtifact(name=path.name, path=path, collector=f"{self.name}/{self.version}"))
         except OSError:
             cleanup.append("SUP10_INVENTORY_ARTIFACT_UNAVAILABLE")

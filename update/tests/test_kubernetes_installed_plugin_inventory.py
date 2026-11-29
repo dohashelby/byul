@@ -129,6 +129,9 @@ def test_sup10_exact_isolated_reader_reports_only_bound_installation_metadata(tm
     assert all(text not in raw for text in ("private-entry", "private-member", "private_fixture", "private-venv", "private-distribution", *GROUPS))
     assert not list((tmp_path / "private-venv").rglob("*.pyc"))
     doc = json.loads(raw)
+    assert doc["collection_progress"]["stage"] == (
+        "complete" if collected else "owner_after" if fault == "owner-changed" else "metadata_validation")
+    assert type(doc["collection_progress"]["transport_gap"]) is bool
     if collected:
         sample = doc["observed_session"]["inventory"]
         assert sample["engine_distribution_sha256"] == sha256_hex(canonical_json(["vllm", version]))

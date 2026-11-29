@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from guard.configuration import UPDATE_CHECK_OUTSIDE_SCOPE
+from guard.configuration import AUDIT_CHECK_OUTSIDE_SCOPE, UPDATE_CHECK_OUTSIDE_SCOPE, audit_allowed_checks
 from guard.core import run as module
 from guard.core.execution_recipe import bind_recipe
 from guard.core.run import RunConfig, run_plan
@@ -70,6 +70,45 @@ def case(tmp_path, monkeypatch):
         return rows
     return SimpleNamespace(store=store, pack=pack, plan=plan, env=env, draft=draft,
                            executor=executor, invoke=invoke, add_files=add_files)
+
+
+@pytest.mark.parametrize("allowed", [[], ["REQ-01"]])
+def test_bound_audit_preserves_selection_and_limits_executor_dispatch(case, monkeypatch, allowed):
+    calls = []
+    def record_call(check, *_):
+        calls.append(check.id)
+        return case.draft
+    monkeypatch.setattr(case.executor, "run", record_call)
+    raw = {"executors": {"direct_route": "unit"}, "audit": {"allowed_checks": allowed}}
+    pol = case.store.resolve(case.plan.inputs.policy)
+    plan = bind_recipe(select(case.pack, [case.env], pol), raw, [case.env])
+    case.store.put(plan)
+    evidence, = run_plan(case.store, case.pack, plan, RunConfig(raw=raw, executors=raw["executors"]))
+    assert plan.item("REQ-01").selected and calls == allowed
+    if allowed:
+        assert evidence.execution.status == ExecStatus.COMPLETED
+    else:
+        assert evidence.execution.status == ExecStatus.NOT_RUN
+        assert evidence.execution.abort_reason == AUDIT_CHECK_OUTSIDE_SCOPE
+        assert evidence.execution.executor is None and not evidence.normal_control.attempted
+
+
+def test_audit_scope_requires_a_bound_recipe(case):
+    cfg = RunConfig(raw={"audit": {"allowed_checks": []}})
+    with pytest.raises(ValueError, match="AUDIT_ALLOWED_CHECKS_REQUIRE_BOUND_AUDIT"):
+        run_plan(case.store, case.pack, case.plan, cfg)
+
+
+def test_audit_scope_rejects_a_side_setting_before_dispatch(case):
+    cfg = RunConfig(raw={"sides": {"baseline": {"audit": {"allowed_checks": []}}}})
+    with pytest.raises(ValueError, match="AUDIT_ALLOWED_CHECKS_MUST_BE_COMMON"):
+        run_plan(case.store, case.pack, case.plan, cfg)
+
+
+@pytest.mark.parametrize("checks", ["REQ-01", [None], ["missing"], ["SUP-01"], ["REQ-01", "REQ-01"]])
+def test_audit_scope_rejects_invalid_or_retired_check_ids(case, checks):
+    with pytest.raises(ValueError, match="AUDIT_ALLOWED_CHECKS_INVALID"):
+        audit_allowed_checks({"audit": {"allowed_checks": checks}}, case.pack)
 
 
 def test_check_abort_preserves_completed_evidence_and_respects_update_scope(case, monkeypatch):

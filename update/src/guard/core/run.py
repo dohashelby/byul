@@ -18,7 +18,8 @@ from typing import Any
 from guard.collectors import check_observations
 from guard.executors import passive_api_hop, registry
 from guard.executors.base import EvidenceDraft
-from guard.configuration import (CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR,
+from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks,
+                                 CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR,
                                  BOOT_IDENTITY_OPTIONS, BOOT_IDENTITY_SCOPE_ERROR, boot_identity_requested,
                                  REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION, REVIEW_ALL_SELECTED,
                                  INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR,
@@ -95,9 +96,10 @@ def _empty_evidence_parts(check: CheckDef) -> dict[str, Any]:
     }
 
 
-def _executor_for_item(item: PlanItem, cfg: RunConfig, env=None, *, allowed_checks=None):
+def _executor_for_item(item: PlanItem, cfg: RunConfig, env=None, *, allowed_checks=None,
+                       scope_reason=UPDATE_CHECK_OUTSIDE_SCOPE):
     if allowed_checks is not None and item.check_id not in allowed_checks:
-        return None, UPDATE_CHECK_OUTSIDE_SCOPE
+        return None, scope_reason
     if Gap.NO_EXECUTOR in item.gaps:
         return None, "NO_EXECUTOR: check has no automated executor (manual test required)"
     if item.executor not in cfg.executors:
@@ -231,7 +233,9 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
     if plan.inputs.pack != pack.ref():
         raise ValueError("plan was made with a different pack revision")
     requested = cfg.requested if cfg.requested is not None else cfg.raw
-    allowed_checks = None
+    allowed_checks = audit_allowed_checks(requested, pack)
+    if allowed_checks is not None and (plan.mode != Mode.audit or not plan.inputs.execution_recipe_sha256):
+        raise ValueError("AUDIT_ALLOWED_CHECKS_REQUIRE_BOUND_AUDIT")
     if plan.mode == Mode.update:
         allowed_checks = update_allowed_checks(requested, pack)
         if requested.get("update", {}).get(REVIEW_ALL_SELECTED) is True and allowed_checks != {
@@ -383,7 +387,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
 
     if cfg.raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True and check.id not in REVIEWED_NORMAL_CASES:
         return stopped(ExecStatus.NOT_RUN, "REVIEWED_NORMAL_PATH_UNAVAILABLE")
-    factory, reason = _executor_for_item(item, cfg, env, allowed_checks=allowed_checks)
+    factory, reason = _executor_for_item(item, cfg, env, allowed_checks=allowed_checks,
+        scope_reason=AUDIT_CHECK_OUTSIDE_SCOPE if plan.mode == Mode.audit else UPDATE_CHECK_OUTSIDE_SCOPE)
     if reason:
         return stopped(ExecStatus.NOT_RUN, reason)
     abort_reason = cfg.abort_reason or cfg.check_abort_reasons.get(check.id)

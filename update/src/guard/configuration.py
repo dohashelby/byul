@@ -35,6 +35,7 @@ def for_side(config, side):
 
 
 CHECK_CONFIG = "check_config"
+AUDIT_CHECK_OUTSIDE_SCOPE = "AUDIT_CHECK_OUTSIDE_EXECUTION_SCOPE"
 UPDATE_CHECK_OUTSIDE_SCOPE = "UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE"
 GATEWAY_RECORD_SNAPSHOT_OPTION = "gateway_record_snapshot_only"
 CILIUM_EGRESS_STATUS_OPTION = "cilium_egress_status_only"
@@ -181,11 +182,26 @@ def update_allowed_checks(raw, pack):
         raise ValueError("UPDATE_CONFIGURATION_INVALID")
     if "allowed_checks" not in options:
         return None
-    check_ids = options["allowed_checks"]
+    return _allowed_check_ids(options["allowed_checks"], pack, "UPDATE_ALLOWED_CHECKS_INVALID")
+
+
+def audit_allowed_checks(raw, pack):
+    sides = raw.get("sides", {})
+    if isinstance(sides, dict) and any(isinstance(side, dict) and "audit" in side for side in sides.values()):
+        raise ValueError("AUDIT_ALLOWED_CHECKS_MUST_BE_COMMON")
+    options = raw.get("audit", {})
+    if type(options) is not dict:
+        raise ValueError("AUDIT_CONFIGURATION_INVALID")
+    if "allowed_checks" not in options:
+        return None
+    return _allowed_check_ids(options["allowed_checks"], pack, "AUDIT_ALLOWED_CHECKS_INVALID")
+
+
+def _allowed_check_ids(check_ids, pack, error):
     if (type(check_ids) is not list
             or any(type(cid) is not str or cid not in pack.checks or pack.checks[cid].retired for cid in check_ids)
             or len(set(check_ids)) != len(check_ids)):
-        raise ValueError("UPDATE_ALLOWED_CHECKS_INVALID")
+        raise ValueError(error)
     return frozenset(check_ids)
 
 # Host inputs consumed by executors or run-binding validation. Remote paths

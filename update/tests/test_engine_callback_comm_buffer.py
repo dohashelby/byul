@@ -6,10 +6,12 @@ custom op만 대역으로 둔다. rank 두 개는 서로 다른 프로세스 신
 from __future__ import annotations
 
 import itertools
+from hashlib import sha256
 from types import SimpleNamespace
 
 from guard.adapters import vllm_comm_buffer_callback as cb
 from guard.adapters import vllm_engine_callback_sensor as sensor
+from guard.adapters import vllm_worker_shard_callback as worker_shard
 from guard.executors import engine_callback_projection as projection
 from tests.test_cache_callback import source_module
 
@@ -100,6 +102,65 @@ def test_real_custom_allreduce_code_across_a_restart_completes_scope(tmp_path):
     inits = [r for r in rows if r['point'] == 'CustomAllreduce.__init__' and r['phase'] == 'RETURN']
     assert all(r['fields']['live'] and r['fields']['world_size'] == 2 for r in inits)
     assert '0x7f' not in str(rows) and not any(type(v) is int and v > 2**40 for r in inits for v in r['fields'].values())
+    coverage = {r['process_sha256']: r for r in result['rank_process_coverage']}
+    assert set(coverage) == {r['process_sha256'] for r in inits}
+    for row in inits:
+        observed = coverage[row['process_sha256']]
+        assert observed['rank'] == row['fields']['rank'] and observed['world_size'] == 2
+        assert 'active_constructor_observed' in observed['observations']
+        assert 'completion_fence_observed' in observed['observations']
+
+
+def test_rank_coverage_requires_same_call_and_keeps_distinct_owners(tmp_path):
+    rows = []
+    old = Rank(tmp_path, 0, rows, process='old')
+    old.start().close()
+    new = Rank(tmp_path, 1, rows, process='new')
+    new.start().all_reduce(SimpleNamespace(device=SimpleNamespace(type='cpu')), out=None, registered=False)
+    finished = rows[-1]
+    assert finished['point'] == 'CustomAllreduce.all_reduce' and finished['phase'] == 'RETURN'
+
+    def coverage(events):
+        result = projection.project_comm_buffer(CASES, {'b': 'o', 'a': 'o'}, events)
+        return {row['rank']: (row['process_sha256'], row['observations']) for row in result['rank_process_coverage']}
+
+    old_owner = rows[0]['process_sha256']
+    new_owner = finished['process_sha256']
+    assert old_owner != new_owner
+    assert coverage(rows) == {
+        0: (old_owner, ['active_constructor_observed', 'close_return_observed']),
+        1: (new_owner, ['active_constructor_observed', 'completion_fence_observed']),
+    }
+    for events in (rows[:-1], [*rows, finished], [
+        *rows[:-1], {**finished, 'fields': {**finished['fields'], 'rank': 0}},
+    ]):
+        assert coverage(events) == {
+            0: (old_owner, ['active_constructor_observed', 'close_return_observed']),
+            1: (new_owner, ['active_constructor_observed']),
+        }
+
+
+def test_rank_close_coverage_requires_the_enabled_native_handle_to_clear(tmp_path):
+    rows = []
+    rank = Rank(tmp_path, 0, rows)
+    rank.start().close()
+    entry, terminal = [row for row in rows if row.get('point') == 'CustomAllreduce.close']
+    assert entry['phase'] == 'CALL' and terminal['phase'] == 'RETURN'
+    assert entry['fields']['live'] is True and terminal['fields']['live'] is False
+    assert terminal['fields']['handle_sha256'] == rank.callbacks.comm.fingerprint(0)
+    observed, = projection._communicator_rank_coverage(rows)
+    assert observed['observations'] == ['active_constructor_observed', 'close_return_observed']
+
+    for changed, fields in (
+        (entry, {'disabled': True}),
+        (entry, {'handle_sha256': None}),
+        (terminal, {'disabled': True}),
+        (terminal, {'handle_sha256': None}),
+        (terminal, {'handle_sha256': entry['fields']['handle_sha256']}),
+    ):
+        altered = [{**row, 'fields': {**row['fields'], **fields}} if row is changed else row for row in rows]
+        observed, = projection._communicator_rank_coverage(altered)
+        assert observed['observations'] == ['active_constructor_observed']
 
 
 def test_closed_communicator_used_is_a_violation(tmp_path):
@@ -130,6 +191,38 @@ def test_single_gpu_leaves_the_communicator_inactive(tmp_path):
     rank = Rank(tmp_path, 0, rows, world=1, process='solo'); rank.start()
     result = projection.project_comm_buffer(CASES, {'b': 'o', 'a': 'o'}, rows)
     assert 'tensor_parallel_communicator_inactive' in result['missing'] and result['violation'] is None
+
+
+def test_disabled_constructor_ranks_require_a_qualified_pair_in_the_prepared_session(tmp_path):
+    rows = []
+    # The frozen producer keeps the known rank when an unsupported topology leaves it disabled.
+    for rank in (0, 1):
+        Rank(tmp_path, rank, rows, world=3, process='inactive').start()
+    session = sha256(b'a' * 32).hexdigest()
+
+    def summarize(events):
+        result = projection.project_comm_buffer(CASES, {'b': 'o', 'a': 'o'}, events)
+        assert result['violation'] is None and result['full_scope'] is False
+        assert 'tensor_parallel_communicator_inactive' in result['missing']
+        return projection.disabled_communicator_ranks(events, session)
+
+    assert summarize(rows) == [0, 1]
+    first_call, first_return, *other_rank = rows
+    shard_rows = [{**event, 'schema': worker_shard.SCHEMA, 'point': worker_shard.PREPARE}
+                  for event in (first_call, first_return)]
+    assert summarize([first_call, first_return, *shard_rows, *other_rank]) == [0, 1]
+    assert summarize([first_call, *shard_rows, *other_rank]) == [1]
+    assert summarize([first_call, *other_rank]) == [1]
+    assert summarize([first_call, first_return, first_return, *other_rank]) == [1]
+    for replacement in (
+        {'session_sha256': 'b' * 64}, {'process_sha256': 'b' * 64}, {'call_sha256': 'b' * 64},
+        {'source_file_sha256': 'b' * 64}, {'entry_code_sha256': 'b' * 64}, {'schema': 'other'},
+        {'entry_qualified_after': False}, {'phase': 'RAISE'},
+        {'fields': {**first_return['fields'], 'rank': False}},
+    ):
+        assert summarize([first_call, {**first_return, **replacement}, *other_rank]) == [1]
+    for replacement in ({'schema': 'other'}, {'source_file_sha256': 'b' * 64}):
+        assert summarize([{**first_call, **replacement}, {**first_return, **replacement}, *other_rank]) == [1]
 
 
 def test_changed_answer_after_restart_alone_stays_unknown(tmp_path):

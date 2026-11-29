@@ -27,14 +27,14 @@ CHECK_IDS = frozenset({"LIF-03", "LIF-05", "LIF-06", "LIF-07", "LIF-09", "LIF-10
 MAX_BYTES = check_observations.MAX_RECORD_BYTES
 
 
-def _read(path, *, reads=None, expected_file=None):
+def _read(path, *, reads=None, expected_file=None, byte_limit=MAX_BYTES):
     path = Path(path)
     if expected_file is not None and str(path.absolute()) != expected_file["path"]:
         raise ValueError("B_COMMON_INPUT_FILE_CHANGED")
     if any(p.is_symlink() for p in (path, *path.parents)):
         raise ValueError("B_COMMON_INPUT_SYMLINK")
     before = path.stat()
-    if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_BYTES:
+    if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= byte_limit:
         raise ValueError("B_COMMON_INPUT_FILE_BOUND")
     recipe_record = check_observations.recipe_record(path)
     if recipe_record is not None and (recipe_record.sha256 is None or expected_file is not None and (
@@ -55,7 +55,7 @@ def _read(path, *, reads=None, expected_file=None):
         if verified is not None:
             return verified
     with path.open("rb") as stream:
-        raw = stream.read(MAX_BYTES + 1)
+        raw = stream.read(byte_limit + 1)
     after = path.stat()
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
             after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
@@ -64,7 +64,7 @@ def _read(path, *, reads=None, expected_file=None):
     if (recipe_record is not None and file_sha != recipe_record.sha256
             or expected_file is not None and file_sha != expected_file["sha256"]):
         raise ValueError("B_COMMON_INPUT_FILE_CHANGED")
-    record = strict_json(raw, limit=MAX_BYTES), file_sha
+    record = strict_json(raw, limit=byte_limit), file_sha
     if reads is not None and check_observations.identity(before) == check_observations.identity(after):
         reads[path] = (check_observations.identity(after), record)
     return record

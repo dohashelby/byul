@@ -135,6 +135,13 @@ def collect(inputs,*,duration=180,max_file_bytes=1024**3,binary="kubectl",reader
         row={"path_sha256":path,"reference_sha256":reference["reference_sha256"],"reference_bytes":reference["reference_bytes"],
             "capture":None,"owner_binding_verified":False,"native_owner_match":False,"content_matches_reference":None,
             "capture_verified":False,"diagnostic_codes":[]}
+        if reference["reference_bytes"] > max_file_bytes:
+            code = "WEIGHT_REFERENCE_EXCEEDS_READ_LIMIT"
+            row["diagnostic_codes"].append(code)
+            diagnostics.append(code)
+            gap = True
+        # The bound applies to the actual file. A smaller replacement can still
+        # provide useful mismatch evidence, and must never match this reference.
         try:
             packet,owner,stable=reader.read(inputs["container"],inputs["image"],context["model_root"],reference["relative"],max_file_bytes)
             from guard.executors.weight_file_capture import validate_packet_body

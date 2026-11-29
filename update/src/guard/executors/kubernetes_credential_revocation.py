@@ -80,7 +80,23 @@ class KubernetesCredentialRevocationExecutor(HttpCheckExecutor):
                         prepared=ctx._revocation_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
                     if not packet.get('recorded_files_covered'):diagnostics.append('CREDENTIAL_REVOCATION_NATIVE_COVERAGE_UNAVAILABLE')
                 except Exception:diagnostics.append('CREDENTIAL_REVOCATION_CAPTURE_UNAVAILABLE')
-        projection=project(packet,trials,ctx.policy_values);http=ctx.cprobe.report();read_report=reader.report() if reader else None
+        projection=project(packet,trials,ctx.policy_values)
+        report_errors = []
+        try:
+            http = ctx.cprobe.report()
+        except Exception:
+            code = 'CREDENTIAL_REVOCATION_HTTP_REPORT_UNAVAILABLE'
+            report_errors.append(code)
+            http = {'collection_gap': True, 'cleanup_errors': [code]}
+        read_report = None
+        if reader is not None:
+            try:
+                read_report = reader.report()
+            except Exception:
+                report_errors.append('CREDENTIAL_REVOCATION_READER_REPORT_UNAVAILABLE')
+                read_report = {'collection_gap': True, 'parent_cleanup_unverified': True}
+        diagnostics.extend(report_errors)
+        ctx._revocation_report_errors = report_errors
         if not any(r['unique_source_process_invocation_observed'] for r in projection['bindings']):
             diagnostics.append('CREDENTIAL_REVOCATION_NATIVE_AUTH_BINDING_UNAVAILABLE')
         ctx._revocation_cleanup=list(http['cleanup_errors'])
@@ -99,4 +115,7 @@ class KubernetesCredentialRevocationExecutor(HttpCheckExecutor):
             'succeeded':None,'detail':'Closed selected credential samples and native auth/handler facts; declared issuer event/provider propagation/pre-event normal/connection receipt/principal unverified.'},[],summary
 
     def _finish(self, ctx):
-        return super()._finish(ctx).finish_collection(DataOrigin.EXAMPLE, ctx._revocation_gap, ctx._revocation_cleanup)
+        draft = super()._finish(ctx).finish_collection(DataOrigin.EXAMPLE, ctx._revocation_gap, ctx._revocation_cleanup)
+        if draft.abort_reason is None and ctx._revocation_report_errors:
+            draft.abort_reason = '; '.join(ctx._revocation_report_errors)
+        return draft

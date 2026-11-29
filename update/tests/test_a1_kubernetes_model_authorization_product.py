@@ -22,7 +22,7 @@ from guard.runtime import kubernetes_http as http
 from guard.store import Store
 from tests.run_binding_support import for_pack
 from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
-from tests.test_kubernetes_lifecycle import group,target as native_target,World as NativeWorld
+from tests.test_kubernetes_lifecycle import capture as capture_existing,group,target as native_target,World as NativeWorld
 from tests.test_lifecycle_capture import case,external,revised
 from tests.test_lifecycle_sensor import writer_factory
 from tests.test_kubernetes_sampling import World as PodWorld,inputs as pod_inputs
@@ -141,6 +141,60 @@ def inputs(tmp_path,group,target,mode):
     return world,values,pack,receipt
 
 
+def test_req05_closed_normal_model_records_keep_exact_source_positions(tmp_path, group, native_target):
+    world, values, _, _ = inputs(tmp_path, group, native_target, "normal")
+    request = "EXAMPLE-saved-ordinary-model-request"
+    world.add_native(request)
+    target = {**native_target, "environment_ref": group.env.ref().model_dump(mode="json")}
+    packet, _ = capture_existing(group, target)
+    assert packet["recorded_files_covered"] is True
+    start, _, grants, retired = model.normalize_policy(values)
+    attempt = {"case_id": "req05-model-before", "role": "allowed", "request_id_sha256": sha256_hex(request.encode()),
+               "attempted": True, "binding_verified": True, "policy_window_verified": True,
+               "normal_shape_verified": True, "started_at": start.isoformat()}
+
+    def candidate():
+        trials, conflicts, retired_uses = model.project_native(packet, [attempt], grants=grants, retired=retired,
+            principals={"allowed": values["allowed_principal_sha256"]})
+        assert not conflicts and not retired_uses and not trials[0]["final_model_identity_verified"]
+        projected, = trials[0]["configured_model_candidates"]
+        return projected
+
+    capture = packet["recordings"][0]["capture"]
+    positions = {row["payload"]["point"]: row["seq"] for row in capture["records"] if row["event"] == "NATIVE"}
+    digest = sha256_hex(group.raw_by_pid[42])
+    linked = candidate()
+    assert linked["normal_source_receipt"] == {
+        "request_assignment": {"recording_sha256": digest, "event_seq": positions["InputProcessor.assign_request_id"]},
+        "model_forward": {"recording_sha256": digest, "event_seq": positions["GPUModelRunner._model_forward"]},
+        "model_loader": {"recording_sha256": digest, "event_seqs": [positions["BaseModelLoader.load_model"]]},
+    }
+
+    domains = packet["request_index"]["domains"]
+    domain = next(domain for domain in domains.values() if any(
+        row.get("asgi_request_sha256") == attempt["request_id_sha256"] for row in domain["assignments"]))
+    assignment, = (row for row in domain["assignments"] if row.get("asgi_request_sha256") == attempt["request_id_sha256"])
+    other = deepcopy(packet["recordings"][assignment["event"][0]])
+    other_capture = other["capture"]
+    other_capture["provenance"]["capture_sha256"] = sha256_hex(b"another saved assignment recording")
+    clock = {**domain["clock"], "time_namespace": domain["clock"]["time_namespace"] + 1}
+    other_capture["records"][0]["payload"]["context"].update(clock)
+    other_assignment = {**assignment, "event": [len(packet["recordings"]), assignment["event"][1]]}
+    other_domain = {"owner_sha256": domain["owner_sha256"], "clock": clock}
+    other_key = sha256_hex(canonical_json(other_domain))
+    packet["recordings"].append(other)
+    domains[other_key] = {**other_domain, "assignments": [other_assignment], "model_observations": []}
+
+    assert candidate() == {key: value for key, value in linked.items() if key != "normal_source_receipt"}
+    del domains[other_key]
+    packet["recordings"].pop()
+    assert candidate() == linked
+
+    capture["summary"]["recording_closed"] = False
+    assert "normal_source_receipt" not in candidate()
+    assert world.sent == []
+
+
 @pytest.mark.parametrize("mode",["normal","denied-response","retired","native-unlinked","native-one-missing",
     "native-partial","native-census-gap","before-shape","after-timeout","http-cleanup","wrong-response-id",
     "engine-replaced","seal-failure","attachment","actual-lab-false"])
@@ -231,6 +285,66 @@ def test_explicit_policy_closes_unsupported_values_before_io(tmp_path,group,nati
     else:
         entry="a"*64+":"+"b"*64+":2026-10-29T00:00:00Z";values["retired_model_revisions"]=[entry,entry]
     with pytest.raises(ValueError,match="MODEL_AUTHORIZATION_POLICY_INVALID"):model.normalize_policy(values)
+
+
+@pytest.mark.parametrize('mode', [
+    'normal', 'foreign-revision', 'foreign-model-mapping', 'stock-target', 'matching-scope', 'foreign-scope',
+])
+def test_prepared_model_authorization_requires_the_selected_target_and_revision_without_io(
+        tmp_path, group, native_target, monkeypatch, mode):
+    if mode in {'matching-scope', 'foreign-scope'}:
+        env = group.env.model_copy(deep=True)
+        env.model.inventory_sha256 = 'e' * 64
+        group.env = env.seal()
+    world, values, pack, _ = inputs(
+        tmp_path, group, native_target, 'actual-lab-false' if mode == 'stock-target' else 'normal')
+    if mode == 'foreign-model-mapping':
+        world.target['model_mapping']['repository_id'] = 'EXAMPLE-unrelated-model'
+        values['model_target_sha256'] = sha256_hex(canonical_json(world.target))
+    target = tmp_path / 'target.json'
+    target.write_bytes(canonical_json(world.target))
+    prepared_path = tmp_path / 'prepared/manifest.json'
+    if mode in {'matching-scope', 'foreign-scope'}:
+        from guard.adapters import vllm_file_read_sensor
+        from guard.collectors.lifecycle import prepare_assets
+        from tests.test_a1_file_read_sensor import scope_value
+
+        scoped_target = deepcopy(native_target)
+        scoped_target['environment_ref'] = group.env.ref().model_dump(mode='json')
+        if mode == 'foreign-scope':
+            scoped_target['run_id'] = 'example-previous'
+        scope = scope_value(tmp_path / 'example.safetensors', env=group.env, target=scoped_target)
+        scope_path = tmp_path / 'scope.json'
+        scope_path.write_bytes(canonical_json(scope))
+        prepared_dir = tmp_path / 'scoped-prepared'
+        prepare_assets(prepared_dir, Path(__file__).resolve().parents[2],
+                       profile=vllm_file_read_sensor.PROFILE, model_read_scope=scope_path)
+        prepared_path = prepared_dir / 'manifest.json'
+    executor = model.KubernetesModelAuthorizationExecutor({
+        'target': str(target), 'prepared': str(prepared_path),
+        'roles': {'allowed': 'EXAMPLE_ALLOWED', 'denied': 'EXAMPLE_DENIED'},
+    }, environ={})
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('preparation must not resolve credentials or contact the target')
+
+    monkeypatch.setattr(executor, 'keys', forbidden)
+    monkeypatch.setattr(model.KubernetesHTTP, '_call', forbidden)
+    monkeypatch.setattr(model.KubernetesLifecycleReader, '_request', forbidden)
+    check = pack.checks['REQ-05']
+    expected_target_sha256 = values['model_target_sha256']
+    if mode == 'foreign-revision':
+        principal, model_sha256, _ = values['selected_model_grants'][0].split(':')
+        prior_revision_sha256 = sha256_hex(b'EXAMPLE prior revision')
+        values['selected_model_grants'] = [':'.join((principal, model_sha256, prior_revision_sha256))]
+        executor.validate_policy(check, values)
+        with pytest.raises(ValueError, match='MODEL_AUTHORIZATION_CONFIGURATION_INVALID'):
+            executor.run(check, group.env, values, object(), tmp_path / 'work')
+    if mode in {'foreign-revision', 'foreign-model-mapping', 'stock-target', 'foreign-scope'}:
+        with pytest.raises(ValueError, match='MODEL_AUTHORIZATION_CONFIGURATION_INVALID'):
+            executor.prepared_model_authorization(check, group.env, values, expected_target_sha256=expected_target_sha256)
+    else:
+        executor.prepared_model_authorization(check, group.env, values, expected_target_sha256=expected_target_sha256)
 
 
 @pytest.mark.parametrize("damage",["id","path","header","credential","model","stream","max-tokens","message",

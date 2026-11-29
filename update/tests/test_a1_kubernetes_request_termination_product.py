@@ -99,6 +99,62 @@ def inputs(tmp_path,group,target,mode):
     return world,values,pack,receipt
 
 
+@pytest.mark.parametrize('issue', [None, 'initialization-profile', 'model-revision', 'non-lab-target',
+                                    'expired-window', 'offline-reference', 'prepared-pin-mismatch'])
+def test_lif10_preparation_checks_local_assets_and_owner_declaration(tmp_path, group, native_target, monkeypatch, issue):
+    from guard.adapters.vllm_initialization_sensor import PROFILE as INITIALIZATION_PROFILE
+    from guard.collectors.lifecycle import prepare_assets
+
+    world, values, _, _ = inputs(tmp_path, group, native_target, 'normal')
+    prepared = tmp_path / 'prepared'
+    target = deepcopy(world.target)
+    if issue == 'initialization-profile':
+        prepared = tmp_path / 'initialization-prepared'
+        prepare_assets(prepared, Path(__file__).resolve().parents[2], profile=INITIALIZATION_PROFILE)
+    elif issue == 'model-revision':
+        target['model_mapping']['revision'] = 'EXAMPLE-other-revision'
+    elif issue == 'non-lab-target':
+        target['lab'] = False
+    checked_at = None
+    if issue in {'expired-window', 'offline-reference'}:
+        prior = utcnow() - timedelta(hours=1)
+        values['termination_validity_start'] = (prior - timedelta(minutes=1)).isoformat()
+        values['termination_validity_end'] = (prior + timedelta(minutes=1)).isoformat()
+        if issue == 'offline-reference':
+            checked_at = prior
+    raw = canonical_json(target)
+    path = tmp_path / 'target.json'
+    path.write_bytes(raw)
+    values['termination_target_sha256'] = sha256_hex(raw)
+    manifest_path = prepared / 'manifest.json'
+    prepared_pin = None
+    if issue in {'offline-reference', 'prepared-pin-mismatch'}:
+        manifest_raw = manifest_path.read_bytes()
+        prepared_pin = sha256_hex(manifest_raw)
+        if issue == 'prepared-pin-mismatch':
+            manifest_path.write_bytes(manifest_raw + b'\n')
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Local termination preparation must not perform a runtime operation')
+
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    executor = termination.KubernetesRequestTerminationExecutor({
+        'target': str(path), 'prepared': str(manifest_path),
+    }, runner=forbidden)
+    check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['LIF-10']
+    if issue in {None, 'offline-reference'}:
+        executor.prepared_termination_inputs(check, group.env, values, expected_target_sha256=sha256_hex(raw),
+                                             expected_prepared_sha256=prepared_pin, checked_at=checked_at)
+        if issue == 'offline-reference':
+            with pytest.raises(ValueError, match='^TERMINATION_CONFIGURATION_INVALID$'):
+                executor.run(check, group.env, values, object(), tmp_path / 'work')
+    else:
+        with pytest.raises(ValueError, match='^TERMINATION_CONFIGURATION_INVALID$'):
+            executor.prepared_termination_inputs(check, group.env, values, expected_target_sha256=sha256_hex(raw),
+                                                 expected_prepared_sha256=prepared_pin)
+
+
 @pytest.mark.parametrize('mode',['normal','after-timeout','seal-failure','http-cleanup','attachment','native-unlinked',
     'native-one-missing','native-partial','before-shape','already-finished','wrong-response-id','close-unverified','engine-replaced','actual-lab-false'])
 def test_registered_cli_native_deadline_candidates_and_exact_ref_roundtrip(tmp_path,group,native_target,monkeypatch,mode):

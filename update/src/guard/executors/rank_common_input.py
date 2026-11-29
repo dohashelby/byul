@@ -39,7 +39,8 @@ def run_records(check, env, values, cfg, workdir, *, expected_target_sha256=None
         if (type(cfg) is not dict or set(cfg) != {'input_mode', 'target', 'prepared', 'common_inputs'}
                 or cfg['input_mode'] != 'common-records' or not env.hash_ok()):
             raise ValueError
-        target, _ = _read(cfg['target'])
+        expected_target_file = expected_files['target'] if expected_files is not None and 'target' in expected_files else None
+        target, _ = _read(cfg['target'], expected_file=expected_target_file)
         expected = expected_files['prepared'] if expected_files is not None else None
         prepared, _ = _read(cfg['prepared'], reads=prepared_reads, expected_file=expected)
         descriptor = cfg['common_inputs']

@@ -1,4 +1,5 @@
 """OBS-04·05 Kubernetes 전송: 원 usage_report의 판정을 그대로 쓰고 읽기만 Kubernetes 고정 프로그램으로 바꾼다."""
+from base64 import b64encode
 import builtins
 import io
 import json
@@ -15,7 +16,7 @@ from guard.executors import kubernetes_usage_report as module
 from guard.executors.kubernetes_lifecycle_capture import KubernetesCaptureError
 from guard.executors.owned_capture import _FILE_READER, MAX_BYTES
 from guard.executors.registry import EXECUTORS
-from guard.executors.usage_report import SETTINGS, _READER
+from guard.executors.usage_report import RECEIPT_SCHEMA, SETTINGS, START_SCHEMA, _READER
 from guard.models import DataOrigin, ExecStatus, canonical_json, load_pack, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
 from tests.builders import T0, evidence, policy
@@ -340,6 +341,160 @@ def test_local_usage_preparation_checks_saved_target_without_collecting(tmp_path
     else:
         with pytest.raises(ValueError, match=f'^{error}$'):
             executor.prepared_local_observation(check, env, LOCAL_VALUES, expected_target_sha256=digest)
+
+
+@pytest.mark.parametrize('mode', [
+    'new-receipt', 'unchanged', 'owner-unavailable', 'rotated-file', 'missing-target', 'wrong-run', 'lab-target',
+    'wait-exceeds-budget', 'wait-fills-budget', 'receiver-container-alias', 'receiver-ip-alias',
+    'receiver-engine-location-alias', 'receiver-probe-location-alias', 'receiver-name-other-namespace',
+    'report-error', 'report-untyped', 'receipt-clock-regressed', 'negative-receipt-time', 'negative-receipt-bytes',
+    'unterminated-followup', 'malformed-followup',
+])
+def test_obs05_owned_receiver_only_never_sends_a_request(tmp_path, monkeypatch, mode):
+    def forbidden(*args, **kwargs):
+        pytest.fail('receiver-only collection must not verify an HTTP route or send inference')
+
+    monkeypatch.setattr(KubernetesHTTP, '_verify', forbidden)
+    monkeypatch.setattr(KubernetesHTTP, '__call__', forbidden)
+    env, target = full_inputs()
+    target['lab'] = mode == 'lab-target'
+    sink = {'schema': 'guard-kubernetes-lifecycle-target/1', 'environment_ref': target['environment_ref'], 'lab': False,
+            'run_id': target['kubernetes']['run_id'] if mode != 'wrong-run' else 'other-run',
+            'kubernetes': {'context': target['kubernetes']['context'], 'engine': {**target['kubernetes']['engine'],
+                'pod': 'fixture-receiver', 'pod_uid': 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'container': 'sink',
+                'container_id': 'containerd://' + '3' * 64, 'pod_ip': '127.0.0.3'}}}
+    sink_owner = sink['kubernetes']['engine']
+    if mode == 'receiver-container-alias':
+        sink_owner['container_id'] = target['kubernetes']['probe']['container_id']
+    elif mode == 'receiver-ip-alias':
+        sink_owner['pod_ip'] = target['kubernetes']['engine']['pod_ip']
+    elif mode in {'receiver-engine-location-alias', 'receiver-probe-location-alias'}:
+        sender = target['kubernetes']['engine' if mode == 'receiver-engine-location-alias' else 'probe']
+        sink_owner.update({field: sender[field] for field in ('namespace', 'namespace_uid', 'pod')})
+    elif mode == 'receiver-name-other-namespace':
+        sink_owner.update(pod=target['kubernetes']['engine']['pod'], namespace='fixture-other-ns',
+                          namespace_uid='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')
+    target_path, sink_path = tmp_path / 'target.json', tmp_path / 'sink.json'
+    target_path.write_bytes(canonical_json(target))
+    sink_path.write_bytes(canonical_json(sink))
+    cfg = {'target': str(target_path), 'sink_target': str(sink_path), 'sink_target_sha256': sha256_hex(canonical_json(sink)),
+           module.RECEIVER_ONLY_OPTION: True, 'usage_wait_seconds': 0}
+    if mode == 'missing-target':
+        cfg.pop('sink_target')
+    elif mode == 'wait-exceeds-budget':
+        cfg.pop('usage_wait_seconds')
+        cfg['max_duration_seconds'] = 1
+    elif mode == 'wait-fills-budget':
+        cfg.update(max_duration_seconds=5, usage_wait_seconds=5)
+    allowed = {'usage_allowed': True, 'usage_report_paths': PATHS, 'usage_settings_fresh_process': True,
+               'allowed_usage_fields': ['event'], 'allowed_usage_sinks': ['fixture-receiver']}
+    pack = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE')
+    check = pack.checks['OBS-05']
+    calls = []
+    receipt = {'schema': RECEIPT_SCHEMA, 'received_monotonic_ns': 1, 'sink': 'fixture-receiver',
+               'fields': ['event'], 'bytes': 12}
+    new_arrival = mode in {'new-receipt', 'receiver-name-other-namespace'}
+
+    class ReceiverReader:
+        binding = {'engine': {'container': 'sink'}}
+
+        def exec_bounded(self, container, argv, *, timeout, max_bytes):
+            assert container == 'sink' and argv == ['python3', '-c', _FILE_READER, module.SINK_PATH, str(MAX_BYTES)]
+            assert timeout == 5 and max_bytes == 2 * MAX_BYTES
+            calls.append(argv[-2])
+            rows = [{'schema': START_SCHEMA}]
+            if mode == 'receipt-clock-regressed':
+                rows.append({**receipt, 'received_monotonic_ns': 2})
+            if len(calls) == 2 and (new_arrival or mode in {'rotated-file', 'report-error', 'report-untyped',
+                                                            'unterminated-followup'}):
+                rows.append(receipt)
+            elif len(calls) == 2 and mode in {'receipt-clock-regressed', 'negative-receipt-time', 'negative-receipt-bytes'}:
+                fields = {'negative-receipt-time': {'received_monotonic_ns': -1}, 'negative-receipt-bytes': {'bytes': -1}}
+                rows.append({**receipt, **fields.get(mode, {})})
+            raw = b''.join(canonical_json(row) + b'\n' for row in rows)
+            if len(calls) == 2 and mode == 'unterminated-followup':
+                raw = raw[:-1]
+            elif len(calls) == 2 and mode == 'malformed-followup':
+                raw += b'{"schema":\n'
+            identity = {'device': 1, 'inode': 3 if len(calls) == 2 and mode == 'rotated-file' else 2,
+                        'size': len(raw), 'mtime_ns': 1, 'ctime_ns': 1}
+            value = {'schema': 'guard-container-file/2', 'source_complete': True, 'file_identity_stable': True,
+                     'truncated': False, 'nofollow_components': True, 'regular_file': True,
+                     'raw_retained_bytes': len(raw), 'raw_retained_sha256': sha256_hex(raw),
+                     'raw_base64': b64encode(raw).decode(), 'file_before': identity, 'file_after': identity, 'path_after': identity}
+            return SimpleNamespace(returncode=0, stdout=canonical_json(value).decode(),
+                owner_before={field: sink_owner[field] for field in ('namespace', 'pod')},
+                owner_binding_verified=mode != 'owner-unavailable', capture={'complete': True, 'bounded_at_source': True,
+                'timed_out': False, 'truncated': False})
+
+        def report(self):
+            if mode == 'report-error':
+                raise RuntimeError('EXAMPLE report unavailable')
+            if mode == 'report-untyped':
+                return {'collection_gap': 0}
+            return {'collection_gap': False}
+
+    def reader_for_target(self, ctx, selected, **kwargs):
+        assert kwargs == {'sink': True, 'external_receiver': True} and selected == sink
+        return ReceiverReader()
+
+    monkeypatch.setattr(module.KubernetesUsageReportExecutor, '_reader', reader_for_target)
+    executor = module.kubernetes_boundary_egress(cfg, expected_target_sha256=sha256_hex(canonical_json(target)))
+    if mode in {'missing-target', 'wrong-run', 'lab-target', 'wait-exceeds-budget', 'wait-fills-budget',
+                'receiver-container-alias', 'receiver-ip-alias', 'receiver-engine-location-alias',
+                'receiver-probe-location-alias'}:
+        monkeypatch.setattr(module.KubernetesUsageReportExecutor, '_transport', forbidden)
+        with pytest.raises(ValueError, match='KUBERNETES_USAGE_CONFIGURATION_INVALID'):
+            executor.prepared_receiver_observation(check, env, allowed)
+        with pytest.raises(ValueError, match='KUBERNETES_USAGE_CONFIGURATION_INVALID'):
+            executor.run(check, env, allowed, VllmAdapter(), tmp_path / 'work')
+        assert not calls
+        return
+    executor.prepared_receiver_observation(check, env, allowed)
+    assert not calls
+    draft = executor.run(check, env, allowed, VllmAdapter(), tmp_path / 'work')
+    assert draft.status == (ExecStatus.COMPLETED if new_arrival else ExecStatus.ABORTED)
+    assert len(calls) == (1 if mode == 'owner-unavailable' else 2)
+    assert not draft.normal_control.attempted and not draft.challenges
+    assert draft.observations['usage_sink_receipts'].value == ([receipt] if new_arrival else {'unchanged': []}.get(mode))
+    assert not draft.observations['usage_report_observed'].collected
+    assert not draft.observations['functional_probe_results'].collected
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    assert summary['receiver_target_sha256'] == cfg['sink_target_sha256']
+    if mode in {'unterminated-followup', 'malformed-followup'}:
+        header = canonical_json({'schema': START_SCHEMA}) + b'\n'
+        raw = header + (canonical_json(receipt) if mode == 'unterminated-followup' else b'{"schema":\n')
+        before, after = (summary['receiver_snapshots'][stage] for stage in ('before', 'after'))
+        assert before['capture_sha256'] == sha256_hex(header) and before['receipt_count'] == 0
+        assert after['capture_sha256'] == sha256_hex(raw) and after['receipt_count'] is None
+        assert before['owner_sha256'] == after['owner_sha256']
+        assert before['file_identity_sha256'] == after['file_identity_sha256']
+        assert summary['diagnostic_codes'] == ['USAGE_RECEIVER_FOLLOWUP_UNAVAILABLE']
+        assert not draft.observations['usage_sink_receipts'].collected
+        assert draft.observations['usage_send_sensor_available'].value is False
+    if mode in {'report-error', 'report-untyped'}:
+        header = canonical_json({'schema': START_SCHEMA}) + b'\n'
+        received = header + canonical_json(receipt) + b'\n'
+        assert summary['receiver_snapshots']['before']['capture_sha256'] == sha256_hex(header)
+        assert summary['receiver_snapshots']['after']['capture_sha256'] == sha256_hex(received)
+        assert summary['receiver_snapshots']['after']['receipt_count'] == 1
+        assert summary['receiver_transport'] is None
+        assert summary['diagnostic_codes'] == ['USAGE_RECEIVER_TRANSPORT_REPORT_UNAVAILABLE']
+        assert draft.cleanup_errors == ['USAGE_RECEIVER_PARENT_CLEANUP_UNVERIFIED']
+        assert not draft.observations['usage_sink_receipts'].collected
+        assert draft.observations['usage_send_sensor_available'].value is False
+    if mode in {'receipt-clock-regressed', 'negative-receipt-time', 'negative-receipt-bytes'}:
+        error = ('USAGE_RECEIVER_RECEIPT_CLOCK_REGRESSION' if mode == 'receipt-clock-regressed'
+                 else 'USAGE_RECEIVER_RECEIPT_COUNTER_INVALID')
+        assert summary['diagnostic_codes'] == [error]
+        assert set(summary['receiver_snapshots']) == {'before', 'after'}
+        assert not draft.observations['usage_sink_receipts'].collected
+        assert draft.observations['usage_send_sensor_available'].value is False
+    observations = {key: value.model_dump() for key, value in draft.observations.items()}
+    result = judge_evidence(check, evidence(status=draft.status, check_id='OBS-05', observations=observations,
+                                          normal=draft.normal_control.model_dump()),
+                            policy(pack.ref(), values={'OBS-05': allowed}), T0)
+    assert result.verdicts.security.value == 'UNKNOWN'
 
 
 @pytest.mark.parametrize('mode,completed,collected,verdict', [

@@ -1,5 +1,6 @@
 """Full LIF11 definition, selected census/independent FAIL and canonical Ref flow."""
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import ast,json,socket,subprocess,time
 from pathlib import Path
 import pytest
@@ -101,6 +102,74 @@ def inputs(tmp_path,group,target,mode,branch):
     derive(baseline_pack().path,tmp_path/'pack');return world,selected,pol,load_pack(tmp_path/'pack')
 
 
+@pytest.mark.parametrize(('branch', 'other_branch'), [
+    ('runtime-failure', 'partial-initialization'), ('partial-initialization', 'runtime-failure'),
+])
+def test_lif11_preparation_requires_the_profile_for_the_selected_branch(
+        tmp_path, group, native_target, monkeypatch, branch, other_branch):
+    from guard.executors.kubernetes_resource_recovery import KubernetesResourceRecoveryExecutor
+
+    world, selected, policy_values, _ = inputs(tmp_path, group, native_target, 'released-descriptors', branch)
+    target_path = tmp_path / 'target.json'
+    selection_path = tmp_path / 'selection.json'
+    target_path.write_bytes(canonical_json(world.target))
+    selection_path.write_bytes(canonical_json(selected))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Local recovery preparation must not perform a runtime operation')
+
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    executor = KubernetesResourceRecoveryExecutor({
+        'target': str(target_path), 'prepared': str(group.manifest_path), 'selection': str(selection_path),
+    }, runner=forbidden)
+    check = baseline_pack().checks['LIF-11']
+    target_pin = policy_values['recovery_target_sha256']
+    executor.prepared_recovery_inputs(check, group.env, policy_values, expected_target_sha256=target_pin)
+    with pytest.raises(ValueError, match='^RESOURCE_RECOVERY_CONFIGURATION_INVALID$'):
+        executor.prepared_recovery_inputs(check, group.env, {**policy_values, 'recovery_branch': other_branch},
+                                          expected_target_sha256=target_pin)
+
+
+def test_lif11_offline_reference_clock_uses_the_declared_policy_interval(
+        tmp_path, group, native_target, monkeypatch):
+    from guard.executors import kubernetes_resource_recovery as recovery
+
+    world, selected, values, older_pack = inputs(
+        tmp_path, group, native_target, 'released-descriptors', 'partial-initialization')
+    target_path = tmp_path / 'target.json'
+    selection_path = tmp_path / 'selection.json'
+    target_path.write_bytes(canonical_json(world.target))
+    selection_path.write_bytes(canonical_json(selected))
+    reference = datetime(2026, 11, 20, 12, tzinfo=timezone.utc)
+    expired = reference + timedelta(hours=1)
+    values.update(recovery_phase='restarted-normal', recovery_validity_start=reference.isoformat(),
+                  recovery_validity_end=(reference + timedelta(minutes=2)).isoformat(),
+                  recovery_required_absent_after=(reference + timedelta(seconds=30)).isoformat(),
+                  recovery_require_absent_kinds=['unix-socket', 'posix-shm-fd'])
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Offline recovery verification must not perform a runtime operation')
+
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    monkeypatch.setattr(recovery, 'utcnow', lambda: expired)
+    executor = recovery.KubernetesResourceRecoveryExecutor({
+        'target': str(target_path), 'prepared': str(group.manifest_path), 'selection': str(selection_path),
+    }, runner=forbidden)
+    check = baseline_pack().checks['LIF-11']
+    executor.prepared_recovery_inputs(check, group.env, values, checked_at=reference)
+    invalid = '^RESOURCE_RECOVERY_CONFIGURATION_INVALID$'
+    with pytest.raises(ValueError, match=invalid):
+        executor.prepared_recovery_inputs(check, group.env, values, checked_at=expired)
+    with pytest.raises(ValueError, match=invalid):
+        executor.prepared_recovery_inputs(check, group.env, values)
+    with pytest.raises(ValueError, match=invalid):
+        executor.prepared_recovery_inputs(older_pack.checks['LIF-11'], group.env, values, checked_at=reference)
+    with pytest.raises(ValueError, match=invalid):
+        executor.run(check, group.env, values, object(), tmp_path / 'invalid-runtime')
+
+
 @pytest.mark.parametrize('branch',['runtime-failure','partial-initialization'])
 @pytest.mark.parametrize('mode',['released-descriptors','retained','conditional','before-deadline','fd-reused','pid-reused','census-failure',
     'invalid-census','clock-skew','engine-replaced','seal-failure','native-one-missing','native-partial','attachment','http-cleanup',
@@ -166,6 +235,29 @@ def test_full_two_branches_and_original_76_definition_bytes_remain(tmp_path):
         if p.is_file() and p.relative_to(seed.path).as_posix() not in {'pack.yaml','checks/LIF-11.yaml'}:assert p.read_bytes()==(pack.path/p.relative_to(seed.path)).read_bytes()
 
 
+@pytest.mark.parametrize(('start_delta_ns', 'end_delta_ns', 'qualified'), [
+    (0, 0, True), (-1, 0, False), (0, 1, False),
+])
+def test_lif11_selected_census_custody_uses_the_recorded_policy_interval(start_delta_ns, end_delta_ns, qualified):
+    from guard.executors.kubernetes_resource_recovery import _selected_census_sources
+
+    selected = selection()
+    end = T0 + timedelta(seconds=1)
+    observed = packet(selected)
+    observed['started_wall_ns'] = int(T0.timestamp()) * 10**9 + start_delta_ns
+    observed['finished_wall_ns'] = int(end.timestamp()) * 10**9 + end_delta_ns
+    observed['finished_monotonic_ns'] = (observed['started_monotonic_ns']
+                                         + observed['finished_wall_ns'] - observed['started_wall_ns'])
+    row = {'collected': True, 'owner_binding_verified': True, 'clock_window_verified': True,
+           'selection_sha256': sha256_hex(canonical_json(selected)), 'probe_source_sha256': sha256_hex(census_source().encode()),
+           'started_at': T0.isoformat(), 'finished_at': end.isoformat(), 'packet': observed}
+    original_sha256 = sha256_hex(canonical_json(observed))
+
+    receipts = _selected_census_sources(None, row, selected, 'a' * 64, T0, end)
+    assert [receipt['packet_sha256'] for receipt in receipts] == ([original_sha256] if qualified else [])
+    assert sha256_hex(canonical_json(row['packet'])) == original_sha256
+
+
 @pytest.mark.parametrize('mode', ['released-descriptors', 'retained', 'census-failure', 'initial-binding-failure',
                                  'clock-skew', 'wrong-census-source'])
 def test_baseline_keeps_the_selected_census_without_a_whole_recovery_verdict(tmp_path, group, native_target, monkeypatch, mode):
@@ -218,7 +310,7 @@ def test_baseline_keeps_the_selected_census_without_a_whole_recovery_verdict(tmp
     before = None if mode == 'initial-binding-failure' else 'match'
     assert all(row['before_status'] == before for row in resources.values())
     after = {'released-descriptors': 'absent', 'retained': 'match', 'census-failure': None,
-             'initial-binding-failure': 'match', 'clock-skew': None, 'wrong-census-source': 'absent'}
+             'initial-binding-failure': 'match', 'clock-skew': None, 'wrong-census-source': None}
     assert all(resources[row['id']]['after_status'] == after[mode] for row in selected['resources'])
     expected_stages = (['after'] if mode == 'initial-binding-failure'
                        else ['before'] if mode in {'census-failure', 'clock-skew', 'wrong-census-source'}
@@ -239,6 +331,12 @@ def test_baseline_keeps_the_selected_census_without_a_whole_recovery_verdict(tmp
     if mode == 'initial-binding-failure':
         assert world.census_count == 1 and draft.status.value == 'ABORTED'
         assert not any(row['same_selected_baseline_observed'] for row in resources.values())
+    if mode == 'wrong-census-source':
+        assert not any(row['selected_absent_observed'] or row['same_selected_baseline_observed']
+                       for row in resources.values())
+        assert 'selected_census_source_binding_unavailable:after' in observations['activation_missing']['value']
+        assert all(row['after_status'] == 'absent' for row in summary['projection']['rows'])
+        assert summary['censuses'][1]['probe_source_sha256'] == sha256_hex(b'EXAMPLE inconsistent source')
     assert observations['activation_missing']['value']
     assert observations['activation_violations']['value'] is None
     assert not observations['activation_violations']['collected']

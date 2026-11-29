@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from itertools import pairwise
 from posixpath import normpath
 import re
 import time
@@ -25,10 +26,13 @@ from .kubernetes_lifecycle_capture import (
 )
 from .kubernetes_normal_startup_load import _source_profile, _verify_launch
 from .owned_capture import _FILE_READER, MAX_BYTES, validate_file_result
-from .usage_report import PROFILES, SETTINGS, SILENCE_PROFILE, START_SCHEMA, UsageReportExecutor, _READER, new_reports
+from .usage_report import PROFILES, SCOPE_PROFILE, SETTINGS, SILENCE_PROFILE, START_SCHEMA, UsageReportExecutor, _READER, new_reports, receipts
 
 SINK_PATH = "/guard-usage/receipts.jsonl"
 CONFIG_KEYS = {"target", "sink_target", "kubectl_binary", "max_duration_seconds", "usage_wait_seconds", "local_observation_only"}
+RECEIVER_ONLY_OPTION = "usage_receiver_observation_only"
+RECEIVER_ONLY_KEYS = (CONFIG_KEYS - {"local_observation_only"}) | {RECEIVER_ONLY_OPTION, "sink_target_sha256"}
+RECEIVER_ONLY_PROFILE = "kubernetes-owned-usage-receiver-only-v1"
 _SNAPSHOT_BYTES = 262144
 # 고정 읽기만 하므로 lifecycle 센서 세션이 없다. reader 초기화에 쓰는 자리 값이며 어떤 기록 경로도 이 값으로 열지 않는다.
 _NO_SESSION = "0" * 32
@@ -251,16 +255,20 @@ def _complete_control(result):
 
 
 class _UsageReader(KubernetesLifecycleReader):
-    def __init__(self, target, env, *, paths=None, sink=False, binary, duration, runner, local_transport=None):
+    def __init__(self, target, env, *, paths=None, sink=False, binary, duration, runner, local_transport=None,
+                 external_receiver=False):
         self._local = local_transport is not None
+        if external_receiver and (not sink or self._local or target.get("lab") is not False):
+            raise KubernetesCaptureError()
         if self._local:
             if (sink or local_transport.profile != USAGE_CONTROL_PROFILE or target.get("lab") is not False
                     or local_transport.target_sha256 != sha256_hex(canonical_json(target))):
                 raise KubernetesCaptureError()
             binding = local_transport.binding
         else:
-            binding = validate_capture_target(target, env)
-        self._initialize(binding, target, {"session": _NO_SESSION}, binary=binary, duration=duration, runner=runner)
+            binding = validate_capture_target(target, env, require_lab=not external_receiver)
+        self._initialize(binding, target, {"session": _NO_SESSION}, binary=binary, duration=duration, runner=runner,
+                         read_only=external_receiver)
         self._paths, self._sink = list(paths or []), sink
         program = _LOCAL_READER if self._local else _READER
         self.programs["usage"] = program
@@ -321,7 +329,10 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         self.runner, self.expected_target = runner, expected_target_sha256
 
     def validate_policy(self, check, values):
-        if type(self.cfg) is not dict or set(self.cfg) - CONFIG_KEYS:
+        if type(self.cfg) is not dict:
+            raise ValueError("KUBERNETES_USAGE_CONFIGURATION_INVALID")
+        receiver_only = RECEIVER_ONLY_OPTION in self.cfg
+        if set(self.cfg) - (RECEIVER_ONLY_KEYS if receiver_only else CONFIG_KEYS):
             raise ValueError("KUBERNETES_USAGE_CONFIGURATION_INVALID")
         super().validate_policy(check, values)
         if "local_observation_only" in self.cfg and (
@@ -331,6 +342,17 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                 or values["usage_allowed"] is not False
                 or not set(values["usage_report_paths"]) <= _REPORT_PATHS):
             raise ValueError("KUBERNETES_USAGE_LOCAL_SCOPE_UNSUPPORTED")
+        if receiver_only and (self.cfg[RECEIVER_ONLY_OPTION] is not True or check.id != "OBS-05"
+                or getattr(check, "collection_profile", None) != SCOPE_PROFILE or values["usage_allowed"] is not True
+                or not values["allowed_usage_sinks"] or "sink_target" not in self.cfg
+                or type(self.cfg.get("sink_target_sha256")) is not str
+                or re.fullmatch(r"[a-f0-9]{64}", self.cfg["sink_target_sha256"]) is None):
+            raise ValueError("KUBERNETES_USAGE_RECEIVER_SCOPE_UNSUPPORTED")
+        if receiver_only:
+            wait = self.cfg.get("usage_wait_seconds", 5)
+            duration = self.cfg.get("max_duration_seconds", 120)
+            if type(duration) not in (int, float) or not wait < duration:
+                raise ValueError("KUBERNETES_USAGE_RECEIVER_BUDGET_UNSUPPORTED")
 
     def _validate_targets(self, target, sink, env, *, expected_target_sha256=None):
         local = self.cfg.get("local_observation_only") is True
@@ -350,13 +372,45 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         return KubernetesHTTP(target, env, duration=duration, binary=self.cfg.get("kubectl_binary", "kubectl"),
                               runner=self.runner, profile=USAGE_CONTROL_PROFILE)
 
-    def _read_local_target(self):
+    def _read_local_target(self, key="target"):
         from guard.adapters.vllm_file_read_sensor import dependency
 
-        target = strict_json(dependency(self.cfg["target"], None), limit=65536)
+        target = strict_json(dependency(self.cfg[key], None), limit=65536)
         if type(target) is not dict:
             raise ValueError
         return target
+
+    def _receiver_targets(self, env, *, expected_target_sha256=None):
+        target = self._read_local_target()
+        sink = self._read_local_target("sink_target")
+        pins = [pin for pin in (self.expected_target, expected_target_sha256) if pin is not None]
+        target_digest = sha256_hex(canonical_json(target))
+        target_binding = target["kubernetes"]
+        sink_binding = sink["kubernetes"]
+        sink_owner = sink_binding["engine"]
+        sink_location = (sink_owner["namespace"], sink_owner["pod"])
+        sender_owners = (target_binding["engine"], target_binding["probe"])
+        if (not pins or any(pin != target_digest for pin in pins)
+                or target.get("lab") is not False or sink.get("lab") is not False
+                or sink["run_id"] != target_binding["run_id"] or sink_binding["context"] != target_binding["context"]
+                or any((owner["namespace"], owner["pod"]) == sink_location
+                       or any(owner[field] == sink_owner[field] for field in ("pod_uid", "container_id", "pod_ip"))
+                       for owner in sender_owners)
+                or sha256_hex(canonical_json(sink)) != self.cfg["sink_target_sha256"]):
+            raise ValueError
+        validate_capture_target(sink, env, require_lab=False)
+        return target, sink
+
+    def prepared_receiver_observation(self, check, env, values, *, expected_target_sha256=None):
+        """Validate the two pinned declarations without conducting a collection."""
+        try:
+            self.validate_policy(check, values)
+            if self.cfg.get(RECEIVER_ONLY_OPTION) is not True:
+                raise ValueError
+            target, _ = self._receiver_targets(env, expected_target_sha256=expected_target_sha256)
+        except (KeyError, TypeError, ValueError, OSError):
+            raise ValueError("KUBERNETES_USAGE_CONFIGURATION_INVALID") from None
+        self._transport(target, env, self.cfg.get("max_duration_seconds", 120))
 
     def prepared_local_observation(self, check, env, values, *, expected_target_sha256=None):
         """Qualify only the saved OBS-04 local target declaration, without a collection."""
@@ -380,9 +434,14 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
             if getattr(check, "collection_profile", None) not in PROFILES or adapter is None:
                 raise ValueError
             self.validate_policy(check, policy_values)
-            target = self._read_local_target() if self.cfg.get("local_observation_only") is True else load_bounded_json(self.cfg["target"])
-            sink = load_bounded_json(self.cfg["sink_target"]) if "sink_target" in self.cfg else None
-            local = self._validate_targets(target, sink, env)
+            receiver_only = self.cfg.get(RECEIVER_ONLY_OPTION) is True
+            if receiver_only:
+                target, sink = self._receiver_targets(env)
+                local = False
+            else:
+                target = self._read_local_target() if self.cfg.get("local_observation_only") is True else load_bounded_json(self.cfg["target"])
+                sink = load_bounded_json(self.cfg["sink_target"]) if "sink_target" in self.cfg else None
+                local = self._validate_targets(target, sink, env)
         except (KeyError, TypeError, ValueError, OSError):
             raise ValueError("KUBERNETES_USAGE_CONFIGURATION_INVALID") from None
         duration = self.cfg.get("max_duration_seconds", 120)
@@ -390,7 +449,10 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
                   timeout=10.0, allow_mutating=False, keys={}, secrets=[], cprobe=_ControlAlias(transport), workdir=workdir, started=utcnow())
         ctx._usage_duration = duration
-        if local:
+        if receiver_only:
+            ctx._usage_sink_target = sink
+            ctx.http_probe_profile = RECEIVER_ONLY_PROFILE
+        elif local:
             ctx.http_probe_profile = USAGE_CONTROL_PROFILE
         else:
             ctx._usage_engine_target = {"schema": "guard-kubernetes-lifecycle-target/1", "run_id": target["kubernetes"]["run_id"],
@@ -398,6 +460,12 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                 "kubernetes": {"context": target["kubernetes"]["context"], "engine": target["kubernetes"]["engine"]}}
             ctx._usage_sink_target = sink
         draft = self._finish(ctx)
+        if receiver_only:
+            draft.data_origin = min(draft.data_origin, DataOrigin.DECLARED, key=ORIGIN_STRENGTH.get)
+            draft.cleanup_errors.extend(ctx._usage_receiver_cleanup)
+            if ctx._usage_gap:
+                draft.abort_reason = "KUBERNETES_USAGE_RECEIVER_COLLECTION_INCOMPLETE"
+            return draft
         transport_report = transport.report()
         draft.cleanup_errors.extend(transport_report["cleanup_errors"])
         if local:
@@ -412,6 +480,8 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         return draft
 
     def collect(self, ctx):
+        if self.cfg.get(RECEIVER_ONLY_OPTION) is True:
+            return self._collect_receiver(ctx)
         if self.cfg.get("local_observation_only") is not True:
             return super().collect(ctx)
 
@@ -547,6 +617,79 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         except (AttributeError, ValueError, TypeError, OSError):
             return None, "USAGE_LOCAL_PROJECTION_INVALID", None
 
+    def _collect_receiver(self, ctx):
+        reader = self._reader(ctx, ctx._usage_sink_target, sink=True, external_receiver=True)
+        snapshots, diagnostics = {}, []
+        for stage in ("before", "after"):
+            if stage == "after":
+                time.sleep(self.cfg.get("usage_wait_seconds", 5))
+            try:
+                snapshot = self._sink_capture(reader)
+                if type(snapshot["owner"]) is not dict or not snapshot["owner"]:
+                    raise KubernetesCaptureError()
+                snapshots[stage] = snapshot
+                if not snapshot["raw"].endswith(b"\n"):
+                    raise ValueError("USAGE_SINK_RECORD_INVALID")
+                rows = self._sink_records(snapshot["raw"])
+                receipts(rows[1:])
+                snapshot["rows"] = rows
+            except (AttributeError, ValueError, TypeError, OSError):
+                diagnostics.append("USAGE_RECEIVER_" + ("BASELINE" if stage == "before" else "FOLLOWUP") + "_UNAVAILABLE")
+                break
+
+        arrived = None
+        if len(snapshots) == 2 and all("rows" in snapshot for snapshot in snapshots.values()):
+            before, after = snapshots["before"], snapshots["after"]
+            if (before["owner"] != after["owner"] or before["file"] != after["file"]
+                    or not after["raw"].startswith(before["raw"])):
+                diagnostics.append("USAGE_RECEIVER_CONTINUITY_UNVERIFIED")
+            else:
+                recorded_receipts = after["rows"][1:]
+                timestamps = [row["received_monotonic_ns"] for row in recorded_receipts]
+                if any(timestamp < 0 for timestamp in timestamps) or any(row["bytes"] < 0 for row in recorded_receipts):
+                    diagnostics.append("USAGE_RECEIVER_RECEIPT_COUNTER_INVALID")
+                elif any(earlier > later for earlier, later in pairwise(timestamps)):
+                    diagnostics.append("USAGE_RECEIVER_RECEIPT_CLOCK_REGRESSION")
+                else:
+                    arrived = after["rows"][len(before["rows"]):]
+                    if not arrived:
+                        diagnostics.append("USAGE_RECEIVER_NO_NEW_RECEIPT")
+        try:
+            report = reader.report()
+            collection_gap = report["collection_gap"]
+            parent_cleanup_unverified = report.get("parent_cleanup_unverified", False)
+            if type(collection_gap) is not bool or type(parent_cleanup_unverified) is not bool:
+                raise ValueError
+        except Exception:
+            report = None
+            arrived = None
+            parent_cleanup_unverified = True
+            diagnostics.append("USAGE_RECEIVER_TRANSPORT_REPORT_UNAVAILABLE")
+        else:
+            if collection_gap or parent_cleanup_unverified:
+                arrived = None
+                diagnostics.append("USAGE_RECEIVER_TRANSPORT_INCOMPLETE")
+        ctx._usage_gap = bool(diagnostics)
+        ctx._usage_receiver_cleanup = (["USAGE_RECEIVER_PARENT_CLEANUP_UNVERIFIED"]
+                                       if parent_cleanup_unverified else [])
+        observations = {spec.key: {"value": None, "collected": False} for spec in ctx.check.required_observations}
+        observations.update({"usage_policy_forbidden": {"value": False, "collected": True},
+                             "usage_sink_receipts": {"value": arrived, "collected": arrived is not None},
+                             "usage_send_sensor_available": {"value": arrived is not None, "collected": True}})
+        summary = {"diagnostic_codes": diagnostics, "receiver_transport": report,
+                   "receiver_target_sha256": sha256_hex(canonical_json(ctx._usage_sink_target)),
+                   "receiver_snapshots": {stage: {
+                       "owner_sha256": sha256_hex(canonical_json(snapshot["owner"])),
+                       "file_identity_sha256": sha256_hex(canonical_json(snapshot["file"])),
+                       "capture_sha256": sha256_hex(snapshot["raw"]),
+                       "receipt_count": len(snapshot["rows"]) - 1 if "rows" in snapshot else None,
+                   } for stage, snapshot in snapshots.items()},
+                   "producer_authenticated": False, "engine_sender_binding_verified": False,
+                   "fixture": {"profile": SCOPE_PROFILE, "scope": "owned-receiver-only",
+                               "reader_sha256": sha256_hex(_FILE_READER.encode())}}
+        normal = {"attempted": False, "succeeded": None, "detail": "Owned receiver records observed separately from inference."}
+        return observations, normal, [], summary
+
     def _reader(self, ctx, target, **kwargs):
         return _UsageReader(target, ctx.env, binary=self.cfg.get("kubectl_binary", "kubectl"),
                             duration=ctx._usage_duration, runner=self.runner, **kwargs)
@@ -567,11 +710,19 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         if ctx._usage_sink_target is None:
             return None
         reader = self._reader(ctx, ctx._usage_sink_target, sink=True)
+        return self._sink_records(self._sink_capture(reader)["raw"])
+
+    def _sink_capture(self, reader):
         result = reader.exec_bounded(reader.binding["engine"]["container"], ["python3", "-c", _FILE_READER, SINK_PATH, str(MAX_BYTES)],
                                      timeout=5, max_bytes=2 * MAX_BYTES)
-        raw, _ = validate_file_result(result, max_bytes=MAX_BYTES)
+        raw, file_identity = validate_file_result(result, max_bytes=MAX_BYTES)
         if result.owner_binding_verified is not True:
             raise KubernetesCaptureError()
+        return {"raw": raw, "owner": result.owner_before,
+                "file": {field: file_identity[field] for field in ("device", "inode")}}
+
+    @staticmethod
+    def _sink_records(raw):
         # 원 read_owned_jsonl과 같은 경계: 1..64행, 행마다 16 KiB 이하 JSON 객체.
         lines = raw.split(b"\n")
         if lines[-1] == b"":
@@ -598,6 +749,11 @@ def kubernetes_boundary_egress(cfg, *, environ=None, expected_target_sha256=None
             executor = KubernetesUsageReportExecutor(self.cfg, runner=self.runner, environ=environ,
                                                      expected_target_sha256=self.expected_target)
             executor.prepared_local_observation(check, env, values, expected_target_sha256=expected_target_sha256)
+
+        def prepared_receiver_observation(self, check, env, values, *, expected_target_sha256=None):
+            executor = KubernetesUsageReportExecutor(self.cfg, runner=self.runner, environ=environ,
+                                                     expected_target_sha256=self.expected_target)
+            executor.prepared_receiver_observation(check, env, values, expected_target_sha256=expected_target_sha256)
 
         def run(self, check, env, policy_values, adapter, workdir):
             if getattr(check, "collection_profile", None) not in PROFILES:

@@ -67,11 +67,18 @@ class KubernetesRetryRecordExecutor(HttpCheckExecutor):
         if check.id != 'LIF-12' or getattr(check, 'collection_profile', None) != contract.PROFILE:
             raise ValueError('RETRY_PROFILE_UNSUPPORTED')
         contract.normalize_policy(values)
+        sealed_scope = self._uses_sealed_scope(check)
         if RETRY_RECORD_SNAPSHOT_OPTION in self.cfg:
-            from .run_binding import stages_for
-            if (self.cfg[RETRY_RECORD_SNAPSHOT_OPTION] is not True or check.executor != self.name
-                    or stages_for(check) != (1, 2, 3, 4) or contract.DECISION_KEY not in values):
+            if (self.cfg[RETRY_RECORD_SNAPSHOT_OPTION] is not True or not sealed_scope
+                    or contract.DECISION_KEY not in values):
                 raise ValueError('RETRY_PROFILE_UNSUPPORTED')
+        if sealed_scope and contract.DECISION_KEY not in values:
+            raise ValueError('RETRY_POLICY_INVALID')
+
+    def _uses_sealed_scope(self, check):
+        from .run_binding import stages_for
+
+        return check.executor == self.name and stages_for(check) == (1, 2, 3, 4)
 
     def _validate_configuration(self, env):
         if set(self.cfg) - {'target', 'retry_scope', 'prepared', 'kubectl_binary', 'max_duration_seconds',
@@ -124,13 +131,9 @@ class KubernetesRetryRecordExecutor(HttpCheckExecutor):
 
     def prepared_retry_records(self, check, env, values, *, expected_target_sha256=None):
         """Validate the sealed LIF-12 local declarations without reading a record or calling the target."""
-        from .run_binding import stages_for
-
         self.validate_policy(check, values)
-        if check.executor != self.name or stages_for(check) != (1, 2, 3, 4):
+        if not self._uses_sealed_scope(check):
             raise ValueError('RETRY_PROFILE_UNSUPPORTED')
-        if contract.DECISION_KEY not in values:
-            raise ValueError('RETRY_POLICY_INVALID')
         try:
             self._validate_configuration(env)
             if env.ref().sha256 != values['retry_environment_sha256']:
@@ -155,7 +158,7 @@ class KubernetesRetryRecordExecutor(HttpCheckExecutor):
             start, end = contract.normalize_policy(policy_values)
             if env.ref().sha256 != policy_values['retry_environment_sha256'] or not start <= utcnow() <= end:
                 raise ValueError
-            if self.cfg.get(RETRY_RECORD_SNAPSHOT_OPTION) is True:
+            if self._uses_sealed_scope(check):
                 target = self._read_stable_target()
             else:
                 target = load_bounded_json(self.cfg['target'])
@@ -171,6 +174,7 @@ class KubernetesRetryRecordExecutor(HttpCheckExecutor):
     def collect(self, ctx):
         values = ctx.policy_values
         start, end = contract.normalize_policy(values)
+        snapshot_only = self.cfg.get(RETRY_RECORD_SNAPSHOT_OPTION) is True
         reader, snapshots, collection, diagnostics, cleanup = None, [], [], [], []
 
         def collect_stage(stage):
@@ -182,13 +186,26 @@ class KubernetesRetryRecordExecutor(HttpCheckExecutor):
                 role = reader.binding['engine']
                 raw, provenance = reader.read_file(reader, ctx.target, container=role['container'], image=role['image'],
                     path='/guard-observation/data/' + values['retry_session'] + '/required-events.json')
+                read_finished = utcnow()
                 packet = contract.validate_record(strict_json(raw, limit=MAX_BYTES),
                     environment_ref=ctx.env.ref().model_dump(mode='json'), target_sha256=values['retry_target_sha256'],
                     values=values, scope=ctx._retry_scope)
-                if provenance.get('owner_binding_verified') is not True or not start <= utcnow() <= end:
+                digest = sha256_hex(raw)
+                checked_at = utcnow()
+                if (provenance.get('owner_binding_verified') is not True or not start <= read_finished <= checked_at <= end
+                        or provenance.get('capture_sha256') != digest or provenance.get('bytes') != len(raw)):
                     raise ValueError
-                row.update(collected=True, file_bytes_sha256=sha256_hex(raw), file_bytes=len(raw), owner_binding_verified=True)
-                snapshots.append({'stage': stage, 'packet': packet})
+                row.update(collected=True, file_bytes_sha256=digest, file_bytes=len(raw), owner_binding_verified=True,
+                           collected_at=read_finished.isoformat())
+                recorded_at = contract.stamp(packet['recorded_at'])
+                previous = snapshots[-1]['packet'] if snapshot_only and snapshots else None
+                if recorded_at > read_finished:
+                    diagnostics.append('RETRY_RECORD_TIMESTAMP_AFTER_READ:' + stage)
+                elif (previous is not None and packet['snapshot_generation'] == previous['snapshot_generation']
+                        and recorded_at < contract.stamp(previous['recorded_at'])):
+                    diagnostics.append('RETRY_RECORD_TIMESTAMP_REGRESSED:' + stage)
+                else:
+                    snapshots.append({'stage': stage, 'packet': packet})
             except Exception:
                 diagnostics.append('RETRY_RECORD_UNAVAILABLE')
             collection.append(row)
@@ -196,7 +213,7 @@ class KubernetesRetryRecordExecutor(HttpCheckExecutor):
         try:
             reader = RequiredEventReader(ctx.cprobe, ctx.target, values['retry_session'],
                 binary=self.cfg.get('kubectl_binary', 'kubectl'), duration=self.cfg.get('max_duration_seconds', 120),
-                runner=self.runner or capture_pipes, snapshot_only=self.cfg.get(RETRY_RECORD_SNAPSHOT_OPTION) is True)
+                runner=self.runner or capture_pipes, snapshot_only=snapshot_only)
             reader.snapshot()
             collect_stage('before')
             reader.snapshot()
@@ -233,11 +250,25 @@ class KubernetesRetryRecordExecutor(HttpCheckExecutor):
             'retry_records_collected': bool(snapshots), 'retry_producer_authenticated': False, 'automatic_retry_verified': False,
             'retry_nonoccurrence_verified': False, 'retry_previous_work_termination_verified': False,
             'retry_cost_enforcement_verified': False, 'retry_scope_complete': False}
+        # Pack 39 retains the verified file reads without treating the producer's
+        # declarations as independent observations of retry or resource usage.
+        steps = [{'step': 'owned-retry-record-snapshot', 'target_sha256': values['retry_target_sha256'],
+                  'scope_sha256': values['retry_scope_sha256'], 'configured_source_sha256': values['retry_record_source_sha256'],
+                  'stage': row['stage'], 'file_bytes_sha256': row['file_bytes_sha256'], 'file_bytes': row['file_bytes'],
+                  'collected_at': row['collected_at'], 'owner_binding_verified': True}
+                 for row in collection if row['collected']]
+        missing = sorted(set(diagnostics + projected['missing'] + projected['conflicts']
+                             + projected['unverified'] + cleanup))
+        evidence = {key: {'value': value, 'collected': True} for key, value in observations.items()}
+        evidence.update(activation_steps={'value': steps or None, 'collected': bool(steps)},
+                        activation_missing={'value': missing, 'collected': True},
+                        activation_violations={'value': None, 'collected': False},
+                        activation_scope_complete={'value': False, 'collected': True})
         normal = {'attempted': False, 'succeeded': None,
             'detail': 'Read-only declarations; actual retry/normal control/trigger/previous work/cost enforcement are independently unverified.'}
         challenges = [{'step': step, 'attempted': False, 'observations': {'retry_scope_complete': False}}
                       for step in ctx.check.challenge_steps]
-        return {key: {'value': value, 'collected': True} for key, value in observations.items()}, normal, challenges, summary
+        return evidence, normal, challenges, summary
 
     def _finish(self, ctx):
         draft = super()._finish(ctx)

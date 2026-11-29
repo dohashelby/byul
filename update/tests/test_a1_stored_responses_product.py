@@ -7,14 +7,15 @@ import json,socket,subprocess,sys
 import pytest
 from typer.testing import CliRunner
 from guard.cli import app
-from guard.models import canonical_json,load_pack,sha256_hex,utcnow
+from guard.models import DataOrigin, ExecStatus, canonical_json,load_pack,sha256_hex,utcnow
 from guard.store import Store
 from guard.runtime import kubernetes_http as http
 from guard.runtime.bounded import capture_pipes
 from guard.runtime.kubernetes_stored_response_scope import OwnedResponseScope,normalize_scope
 from guard.runtime.kubernetes_stored_responses import KubernetesStoredResponsesHTTP
-from guard.adapters.vllm_stored_responses import REVIEWED_SOURCES
+from guard.adapters.vllm_stored_responses import REVIEWED_SOURCES, reviewed_receipt_sources
 from guard.executors import kubernetes_stored_responses as product
+from guard.executors import stored_response_contract as contract
 from tests.run_binding_support import for_pack, run_table_toml
 from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_kubernetes_routes import inputs as route_inputs,World as RouteWorld
@@ -100,6 +101,147 @@ def inputs(tmp_path,mode='enforced',*,origins=None,operations=None):
         'stored_retention':'retain-owned-lab-objects'}
     receipt=derive(baseline_pack().path,tmp_path/'pack');pack=load_pack(tmp_path/'pack')
     return env,world,values,pack,receipt
+
+
+@pytest.mark.parametrize(('version','mode'), [
+    ('0.30.0','matching'), ('0.31.0','matching'), ('0.30.0','wrong-release-source'),
+    ('0.31.0','missing-image'), ('0.31.0','missing-role'), ('0.31.0','wrong-policy'), ('0.31.0','owner-replaced'),
+    ('0.31.0','environment-revision-type'), ('0.31.0','policy-revision-type'),
+    ('0.31.0','offline-as-of'), ('0.31.0','receipt-attachment'), ('0.31.0','receipt-existing-attachment'),
+    ('0.31.0','receipt-report-unavailable'), ('0.31.0','receipt-report-unavailable-with-cleanup'),
+])
+def test_req06_saved_receipts_check_both_roles_without_http(tmp_path, monkeypatch, version, mode):
+    image = 'docker.io/vllm/vllm-openai@sha256:' + {
+        '0.30.0': '5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40',
+        '0.31.0': 'a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b',
+    }[version]
+    env, target = route_inputs()
+    engine = env.engine.model_copy(update={'version': version, 'image_digest': None if mode == 'missing-image' else image})
+    env = env.model_copy(update={'engine': engine}).seal()
+    env_ref = env.ref().model_dump(mode='json')
+    target.update(lab=False, environment_ref=env_ref, observed_version=version)
+    target['engine']['image_digest'] = image
+    target['kubernetes']['engine'].update(image=image, image_id=image)
+    target_path = tmp_path / 'current-target.json'
+    target_path.write_bytes(canonical_json(target))
+    target_digest = sha256_hex(target_path.read_bytes())
+    selected_sources = REVIEWED_SOURCES if mode in {'wrong-release-source', 'missing-image'} else reviewed_receipt_sources(env)
+    now = utcnow()
+    if mode == 'offline-as-of':
+        now -= timedelta(minutes=5)
+    pack = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE')
+    check = pack.checks['REQ-06']
+    policy_ref = policy(pack.ref(), scope={'include': ['REQ-06']}, values={}).ref().model_dump(mode='json')
+    receipt = {'schema': contract.RECEIPT_SCHEMA, 'environment_ref': env_ref, 'target_sha256': target_digest,
+        'session_sha256': sha256_hex(SESSION.encode()), 'identity_policy_sha256': '9' * 64, 'policy_ref': policy_ref,
+        'sources': selected_sources, 'recorded_at': (now-timedelta(seconds=1)).isoformat(),
+        'reads': [{'origin':'gateway', 'role_alias':role, 'object_sha256':sha256_hex(f'object-{role}'.encode()),
+                   'request_sha256':sha256_hex(f'request-{role}'.encode()), 'response_sha256':sha256_hex(f'response-{role}'.encode()),
+                   'outcome':200, 'capture_complete':True} for role in ('A','B')]}
+    if mode == 'missing-role':
+        receipt['reads'].pop()
+    if mode == 'wrong-policy':
+        receipt['policy_ref'] = {**policy_ref, 'revision': policy_ref['revision'] + 1}
+    if mode == 'environment-revision-type':
+        receipt['environment_ref'] = {**env_ref, 'revision': float(env_ref['revision'])}
+    if mode == 'policy-revision-type':
+        receipt['policy_ref'] = {**policy_ref, 'revision': float(policy_ref['revision'])}
+    values = {'stored_environment_sha256':env.ref().sha256, 'stored_target_sha256':target_digest,
+        'stored_session':SESSION, 'stored_identity_policy_sha256':'9'*64,
+        **{f'stored_{key}_source_sha256':sha for key,sha in selected_sources.items()},
+        'stored_validity_start':(now-timedelta(seconds=5)).isoformat(), 'stored_validity_end':(now+timedelta(minutes=1)).isoformat(),
+        'stored_origins':['gateway'], 'stored_operations':['read'], 'stored_retention':'retain-owned-lab-objects',
+        contract.RECEIPT_BINDING:sha256_hex(canonical_json(receipt)), contract.RECEIPT_POLICY_REF:policy_ref}
+    world = RouteWorld(target)
+    world.changed = mode == 'owner-replaced'
+    cleanup_unverified = mode == 'receipt-report-unavailable-with-cleanup'
+    report_failed = mode == 'receipt-report-unavailable' or cleanup_unverified
+
+    def metadata_only(argv, **kwargs):
+        assert 'exec' not in argv and 'input_bytes' not in kwargs
+        result = world.runner(argv, **kwargs)
+        if cleanup_unverified:
+            result['capture']['pipes_closed'] = False
+        return result
+
+    class NoCredentials(dict):
+        def get(self, *args, **kwargs):
+            pytest.fail('saved observations must not resolve credentials')
+
+    executor = product.KubernetesStoredResponsesExecutor(
+        {'target':str(target_path), contract.RECEIPT_ONLY:True, contract.RECEIPT_SETTING:receipt},
+        runner=metadata_only, environ=NoCredentials(), expected_target_sha256=target_digest)
+    assert executor.keys() == {}
+    if mode == 'offline-as-of':
+        executor.prepared_receipt_only(check, env, values, checked_at=now)
+        with pytest.raises(ValueError, match='STORED_RESPONSE_RECEIPT_CONFIGURATION_INVALID'):
+            executor.prepared_receipt_only(check, env, values)
+        assert world.calls == []
+        return
+    if mode in {'wrong-release-source', 'missing-image', 'missing-role', 'wrong-policy'}:
+        error = ('STORED_RESPONSE_RECEIPT_IMAGE_UNQUALIFIED' if mode == 'missing-image'
+                 else 'STORED_RESPONSE_(POLICY|RECEIPT)_INVALID')
+        with pytest.raises(ValueError, match=error):
+            executor.prepared_receipt_only(check, env, values)
+        assert world.calls == []
+        return
+    if mode in {'environment-revision-type', 'policy-revision-type'}:
+        with pytest.raises(ValueError, match='^STORED_RESPONSE_RECEIPT_INVALID$'):
+            executor.prepared_receipt_only(check, env, values)
+        with pytest.raises(ValueError, match='^STORED_RESPONSE_RECEIPT_INVALID$'):
+            executor.run(check, env, values, None, tmp_path / 'evidence')
+        assert world.calls == [] and not world.packets
+        return
+    executor.prepared_receipt_only(check, env, values)
+    assert world.calls == []
+    workdir = tmp_path / 'evidence'
+    attachment = workdir / 'stored_response_owner_read.json'
+    if mode == 'receipt-attachment':
+        open_file = Path.open
+
+        def fail_receipt_attachment(path, *args, **kwargs):
+            if path == attachment:
+                raise OSError(PRIVATE)
+            return open_file(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'open', fail_receipt_attachment)
+    if mode == 'receipt-existing-attachment':
+        workdir.mkdir()
+        attachment.write_bytes(b'EXAMPLE prior receipt')
+    if report_failed:
+        def unavailable_report(_transport):
+            raise RuntimeError(PRIVATE)
+
+        monkeypatch.setattr(product.KubernetesRoutesHTTP, 'report', unavailable_report)
+    result = executor.run(check, env, values, None, workdir)
+    assert world.calls and not world.packets and not result.normal_control.attempted
+    assert result.status == (ExecStatus.COMPLETED if mode == 'matching' else ExecStatus.ABORTED)
+    assert result.data_origin == DataOrigin.EXAMPLE
+    attachment_failed = mode in {'receipt-attachment', 'receipt-existing-attachment'}
+    reads_retained = mode in {'matching', 'receipt-report-unavailable'} or attachment_failed
+    assert result.observations['stored_effects'].collected is reads_retained
+    assert result.observations['stored_object_owner_verified'].value is False
+    assert result.observations['stored_scope_complete'].value is False
+    if attachment_failed:
+        assert result.abort_reason == 'ARTIFACT_CAPTURE_INCOMPLETE' and not result.artifacts
+        assert result.observations['stored_effects'].value == receipt['reads']
+        assert result.observations['stored_objects'].collected
+        assert result.observations['stored_producer_authenticated'].value is False
+    if mode == 'receipt-existing-attachment':
+        assert attachment.read_bytes() == b'EXAMPLE prior receipt'
+    if report_failed:
+        report_gap = 'STORED_RESPONSE_RECEIPT_REPORT_UNAVAILABLE'
+        assert report_gap in result.observations['stored_missing'].value
+        expected_gap = 'STORED_RESPONSE_RECEIPT_OWNER_UNVERIFIED' if cleanup_unverified else report_gap
+        assert result.abort_reason == expected_gap
+        assert result.cleanup_errors == (['KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED'] if cleanup_unverified else [])
+        raw = attachment.read_bytes()
+        assert PRIVATE.encode() not in raw
+        retained = json.loads(raw)
+        expected_reads = receipt['reads'] if reads_retained else None
+        assert retained['generation_verified'] is reads_retained
+        assert retained['owner_read_receipts'] == result.observations['stored_effects'].value == expected_reads
+        assert not retained['producer_authenticated']
 
 
 @pytest.mark.parametrize('mode',['enforced','vulnerable','store-disabled','synchronous','missing-id','wrong-id','partial','late-restart',

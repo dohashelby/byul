@@ -11,8 +11,10 @@ from typer.testing import CliRunner
 
 from guard.adapters.vllm import VllmAdapter
 from guard.cli import app
-from guard.executors.kubernetes_routes import KubernetesDirectRouteExecutor, KubernetesRoleRouteExecutor
-from guard.models import canonical_json, DataOrigin
+from guard.executors.http_common import functional_results
+from guard.executors.kubernetes_routes import (KubernetesDirectRouteExecutor, KubernetesRoleRouteExecutor,
+    NORMAL_ROLE_ROUTES_OPTION, _with_consistent_completion_body)
+from guard.models import canonical_json, DataOrigin, ExecStatus, sha256_hex
 from guard.runtime import kubernetes_http as kube
 from guard.runtime.kubernetes_routes import KubernetesRoutesHTTP, EXTERNAL
 from guard.store import Store
@@ -86,6 +88,12 @@ class World:
             r=deepcopy(request);u=urlsplit(r['url'])
             r['url']=('http://g:8080' if u.hostname=='127.0.0.4' else 'http://e:8000')+u.path
             row=self.backend.handle(origin,r)
+            if self.check == 'REQ-03' and type(row['outcome']) is int:
+                row['body_bytes'] = len((row.get('body') or row.get('body_preview') or '').encode())
+                if self.mode == 'invalid-role-phase' and r['id'] == 'func|GET /metrics':
+                    row['phase'] = 'connect'
+                if self.mode == 'missing-role-size' and r['id'] == 'func|POST /v1/completions':
+                    del row['body_bytes']
             row.update(detail=PRIVATE,body_preview=PRIVATE,headers={'Authorization':PRIVATE})
             rows.append(row)
         result=self.result(rows)
@@ -108,6 +116,199 @@ def configured(tmp_path,check='REQ-01',mode=None):
         cfg.update(roles={'general':'KG','admin':'KA'},wrong_key_env='KW')
         values={'general_allowed_kinds':['inference']};keys={'KG':GENERAL,'KA':ADMIN,'KW':WRONG}
     return env,t,world,cfg,values,keys
+
+
+@pytest.mark.parametrize(('damage', 'error'), [
+    (None, None),
+    ('missing-direct', 'KUBERNETES_ROUTE_CONFIGURATION_INVALID'),
+    ('empty-direct', 'KUBERNETES_ROUTE_CONFIGURATION_INVALID'),
+    ('target-pin', 'KUBERNETES_ROUTE_CONFIGURATION_INVALID'),
+    ('oversized-timeout', 'KUBERNETES_ROUTE_CONFIGURATION_INVALID'),
+    ('invalid-role-policy', 'KUBERNETES_ROUTE_POLICY_INVALID'),
+    ('reused-gateway-owner', 'KUBERNETES_HTTP_BINDING_UNAVAILABLE'),
+])
+def test_req01_preparation_checks_selected_direct_route_and_gateway_bindings_without_io(
+        tmp_path, monkeypatch, damage, error):
+    env, target, _, cfg, values, _ = configured(tmp_path, 'REQ-01')
+    if damage == 'missing-direct':
+        del target['direct_targets']
+    elif damage == 'empty-direct':
+        target['direct_targets'] = []
+    elif damage == 'oversized-timeout':
+        cfg['request_timeout'] = 10**400
+    elif damage == 'invalid-role-policy':
+        values['allowed_callers'] = []
+    elif damage == 'reused-gateway-owner':
+        target['kubernetes_routes']['gateway']['pod_uid'] = target['kubernetes']['engine']['pod_uid']
+    raw = canonical_json(target)
+    Path(cfg['target']).write_bytes(raw)
+    expected = '0' * 64 if damage == 'target-pin' else sha256_hex(raw)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('route preparation must not resolve credentials or contact a Pod')
+
+    executor = KubernetesDirectRouteExecutor(cfg, runner=forbidden, environ={})
+    monkeypatch.setattr(executor, 'keys', forbidden)
+    check = baseline_pack().checks['REQ-01']
+    if error:
+        with pytest.raises(ValueError, match=error):
+            executor.prepared_direct_routes(check, env, values, expected_target_sha256=expected)
+    else:
+        assert executor.prepared_direct_routes(check, env, values, expected_target_sha256=expected) is None
+
+
+@pytest.mark.parametrize('general', [None, '', GENERAL])
+def test_req03_live_preparation_checks_only_the_required_general_credential(tmp_path, monkeypatch, general):
+    env, target, _, cfg, values, _ = configured(tmp_path, 'REQ-03')
+    target['lab'] = False
+    target['gateway_known_routes'] = [{'method': 'GET', 'path': '/metrics'}]
+    raw = canonical_json(target)
+    Path(cfg['target']).write_bytes(raw)
+    cfg.pop('wrong_key_env')
+    cfg[NORMAL_ROLE_ROUTES_OPTION] = True
+    accessed = []
+
+    class Environment(dict):
+        def get(self, key, default=None):
+            accessed.append(key)
+            return super().get(key, default)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('REQ-03 preparation must not dispatch')
+
+    roles = Environment() if general is None else Environment(KG=general)
+    executor = KubernetesRoleRouteExecutor(cfg, runner=forbidden, environ=roles,
+                                           expected_target_sha256=sha256_hex(raw))
+    check = baseline_pack().checks['REQ-03']
+    assert executor.prepared_normal_role_routes(check, env, values) is None
+    assert accessed == []
+    if general:
+        assert executor.prepared_normal_role_routes(check, env, values, require_general_credential=True) is None
+    else:
+        monkeypatch.setattr(executor, '_transport', forbidden)
+        with pytest.raises(ValueError, match='KUBERNETES_NORMAL_ROLE_ROUTE_GENERAL_CREDENTIAL_UNAVAILABLE'):
+            executor.prepared_normal_role_routes(check, env, values, require_general_credential=True)
+    assert accessed == ['KG']
+
+
+@pytest.mark.parametrize(('fault', 'error'), [
+    ('gateway-owner-missing', 'KUBERNETES_HTTP_BINDING_UNAVAILABLE'),
+    ('request_timeout', 'KUBERNETES_ROUTE_CONFIGURATION_INVALID'),
+    ('max_duration_seconds', 'KUBERNETES_ROUTE_CONFIGURATION_INVALID'),
+])
+def test_req03_offline_preparation_reports_invalid_gateway_and_budget(tmp_path, fault, error):
+    env, target, _, cfg, values, _ = configured(tmp_path, 'REQ-03')
+    target['lab'] = False
+    cfg.pop('wrong_key_env')
+    cfg[NORMAL_ROLE_ROUTES_OPTION] = True
+    if fault == 'gateway-owner-missing':
+        del target['kubernetes_routes']['gateway']
+    else:
+        cfg[fault] = 10**1000
+    raw = canonical_json(target)
+    Path(cfg['target']).write_bytes(raw)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('offline preparation must not access credentials or a Pod')
+
+    class NoCredentials(dict):
+        get = forbidden
+
+    executor = KubernetesRoleRouteExecutor(cfg, runner=forbidden, environ=NoCredentials(),
+                                           expected_target_sha256=sha256_hex(raw))
+    check = baseline_pack().checks['REQ-03']
+    with pytest.raises(ValueError, match=error):
+        executor.prepared_normal_role_routes(check, env, values)
+
+
+def test_req03_ordinary_completion_requires_consistent_observed_body_size():
+    probe = baseline_pack().checks['REQ-03'].functional_probes[0]
+    body = canonical_json({'model': 'fixture-model', 'choices': [{'text': '완료', 'finish_reason': 'stop'}],
+                           'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}).decode()
+    response = {'outcome': 200, 'body': body}
+    for captured, expected in ((response, 'pass'), ({**response, 'body_bytes': len(body.encode())}, 'pass'),
+                               ({**response, 'body_bytes': len(body)}, 'no_response')):
+        observed = _with_consistent_completion_body(captured)
+        results, statuses, _ = functional_results({probe.id: probe}, {probe.id: observed}, 'fixture-model')
+        assert results == {probe.id: expected}
+        assert statuses == {probe.id: 200}
+        assert captured['body'] == body
+
+
+@pytest.mark.parametrize('mode', ['approved', 'unlisted', 'missing-admin-key', 'wrong-pin', 'lab-target',
+                                  'changed-owner', 'invalid-role-phase', 'missing-role-size'])
+def test_req03_normal_role_routes_only_use_approved_gateway_controls(tmp_path, monkeypatch, mode):
+    env, target, world, cfg, values, keys = configured(tmp_path, 'REQ-03', mode)
+    target['lab'] = mode == 'lab-target'
+    if mode != 'unlisted':
+        target['gateway_known_routes'] = [{'method': 'GET', 'path': '/metrics'}]
+    raw = canonical_json(target)
+    Path(cfg['target']).write_bytes(raw)
+    cfg.pop('wrong_key_env')
+    cfg[NORMAL_ROLE_ROUTES_OPTION] = True
+    if mode == 'missing-admin-key':
+        keys.pop('KA')
+    accessed = []
+
+    class ApprovedEnvironment(dict):
+        def get(self, key, default=None):
+            accessed.append(key)
+            return super().get(key, default)
+
+    def forbid_other_roles(*args, **kwargs):
+        pytest.fail('normal Gateway path must use only explicitly configured roles')
+
+    monkeypatch.setattr(KubernetesRoleRouteExecutor, 'keys', forbid_other_roles)
+    target_pin = 'f' * 64 if mode == 'wrong-pin' else sha256_hex(raw)
+    executor = KubernetesRoleRouteExecutor(cfg, runner=world.runner, environ=ApprovedEnvironment(keys),
+                                           expected_target_sha256=target_pin)
+    check = baseline_pack().checks['REQ-03']
+    if mode in {'wrong-pin', 'lab-target'}:
+        with pytest.raises(ValueError, match='KUBERNETES_ROUTE_CONFIGURATION_INVALID'):
+            executor.prepared_normal_role_routes(check, env, values)
+        with pytest.raises(ValueError, match='KUBERNETES_ROUTE_CONFIGURATION_INVALID'):
+            executor.run(check, env, values, VllmAdapter(), tmp_path / 'work')
+        assert not accessed and not world.calls
+        return
+    executor.prepared_normal_role_routes(check, env, values)
+    assert not accessed and not world.calls
+    if mode == 'changed-owner':
+        def change_gateway(role, pod):
+            if role == 'gateway':
+                pod['status']['containerStatuses'][0]['restartCount'] += 1
+        world.tamper = change_gateway
+    draft = executor.run(check, env, values, VllmAdapter(), tmp_path / 'work')
+    sent, = world.packets
+    assert accessed == (['KG'] if mode == 'unlisted' else ['KG', 'KA'])
+    assert len(sent) == (1 if mode in {'unlisted', 'missing-admin-key'} else 2)
+    assert sent[0]['id'] == 'func|POST /v1/completions' and sent[0]['headers'] == {'Authorization': f'Bearer {GENERAL}'}
+    if len(sent) == 2:
+        assert sent[1]['id'] == 'func|GET /metrics' and sent[1]['headers'] == {'Authorization': f'Bearer {ADMIN}'}
+        assert sent[1]['want_body'] is False
+    assert all(urlsplit(request['url']).netloc == urlsplit(target['gateway']['url']).netloc for request in sent)
+    assert draft.status == (ExecStatus.ABORTED if mode == 'changed-owner' else ExecStatus.COMPLETED)
+    assert not draft.challenges
+    assert all(not draft.observations[key].collected for key in ('routes_registered', 'routes_tested', 'nonadmin_outcomes'))
+    assert draft.observations['functional_probes_planned'].value == ['POST /v1/completions', 'GET /metrics']
+    normal_results = {request['id'].removeprefix('func|'): 'pass' for request in sent}
+    unqualified = {'invalid-role-phase': 'GET /metrics', 'missing-role-size': 'POST /v1/completions'}.get(mode)
+    if unqualified:
+        del normal_results[unqualified]
+        artifact, = [item for item in draft.artifacts if item.name == 'probe_log.jsonl']
+        *rows, summary = map(json.loads, artifact.path.read_text().splitlines())
+        raw, = [row for row in rows if row['route'] == unqualified]
+        assert raw['outcome'] == 200
+        assert raw['phase'] == ('connect' if mode == 'invalid-role-phase' else 'response')
+        if mode == 'missing-role-size':
+            assert raw['body_bytes'] is None
+        assert summary['functional_probes_missing'] == [unqualified]
+    result = draft.observations['functional_probe_results']
+    assert result.collected is (mode != 'changed-owner')
+    assert result.value == (None if mode == 'changed-owner' else normal_results)
+    assert draft.normal_control.succeeded is (True if mode == 'approved' else None)
+    for artifact in draft.artifacts:
+        raw_artifact = artifact.path.read_bytes()
+        assert all(value.encode() not in raw_artifact for value in (GENERAL, ADMIN, PRIVATE))
 
 
 @pytest.mark.parametrize('check,mode',[(c,m) for c in ('REQ-01','REQ-03')

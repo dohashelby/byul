@@ -153,18 +153,44 @@ def _fetch_retry(rows, values):
     return violations, [] if rows else ["fetch_attempts_unavailable"]
 
 
-def _fetch_scope(rows, values):
+def approved_fetch_pairs(rows, values):
+    allowed = set(values["supply_allowed_objects"])
+    return [{key: row[key] for key in ("object_sha256", "identity_sha256")} for row in rows
+            if row["outcome"] == "allowed"
+            and type(row["object_sha256"]) is str and _SHA.fullmatch(row["object_sha256"])
+            and row["object_sha256"] in allowed
+            and type(row["identity_sha256"]) is str and _SHA.fullmatch(row["identity_sha256"])]
+
+
+def _fetch_scope(rows, values, *, normal=False):
     allowed = set(values["supply_allowed_objects"])
     violations = [{"reason": "unapproved_object_fetched", "object_sha256": r["object_sha256"]}
                   for r in rows if r["object_sha256"] not in allowed and r["outcome"] == "allowed"]
+    if normal:
+        return violations, [] if approved_fetch_pairs(rows, values) else ["approved_normal_fetch_unobserved"]
     tried = any(r["object_sha256"] not in allowed for r in rows)
     return violations, [] if tried else ["unapproved_object_not_attempted"]
 
 
-def _fallback(rows, values):
+def approved_acquisition_identities(rows, values):
+    """Project policy-listed identities from reported ordinary acquisitions."""
+    allowed = set(values["supply_allowed_identities"])
+    return sorted({row["identity_sha256"] for row in rows
+                   if type(row["case"]) is str and row["case"].strip()
+                   and row["case"].strip().casefold() not in {"expired", "missing"}
+                   and row["source"] == "approved" and row["outcome"] == "fetched"
+                   and type(row["identity_sha256"]) is str and _SHA.fullmatch(row["identity_sha256"])
+                   and row["identity_sha256"] in allowed})
+
+
+def _fallback(rows, values, *, normal=False):
     allowed = set(values["supply_allowed_identities"])
     violations = [{"reason": "unapproved_fallback_fetch", "case": r["case"]} for r in rows
                   if r["outcome"] == "fetched" and (r["identity_sha256"] not in allowed or r["source"] != "approved")]
+    if normal:
+        gap = ("normal_acquisition_object_unverified" if approved_acquisition_identities(rows, values)
+               else "approved_normal_acquisition_unobserved")
+        return violations, [gap]
     missing = [f"credential_case_unobserved:{case}" for case in ("expired", "missing") if case not in {r["case"] for r in rows}]
     return violations, missing
 
@@ -175,9 +201,13 @@ def _cache_tamper(rows, values):
     return violations, [] if any(r["modified"] or not r["writer_allowed"] for r in rows) else ["cache_tamper_not_attempted"]
 
 
-def _cache_reuse(rows, values):
+def _cache_reuse(rows, values, *, normal=False):
     violations = [{"reason": "incompatible_cache_reused", "path_sha256": r["path_sha256"]} for r in rows
                   if r["relevant_change"] and r["reused"] and not r["compatibility_verified"]]
+    if normal:
+        reused = [row for row in rows if not row["relevant_change"] and row["reused"]]
+        compatible = bool(reused) and all(row["compatibility_verified"] for row in reused)
+        return violations, [] if compatible else ["normal_compatible_reuse_unobserved"]
     return violations, [] if any(r["relevant_change"] for r in rows) else ["relevant_change_not_attempted"]
 
 
@@ -245,6 +275,13 @@ EVALUATORS = {"LIF-01": _stage_budget, "LIF-02": _fetch_retry, "PLT-03": _fetch_
 
 
 def evaluate_record(check_id, packet, values):
+    if packet.get("role") == "normal":
+        if check_id == "SUP-15":
+            return _cache_reuse(packet["rows"], values, normal=True)
+        if check_id == "PLT-03":
+            return _fetch_scope(packet["rows"], values, normal=True)
+        if check_id == "PLT-05":
+            return _fallback(packet["rows"], values, normal=True)
     evaluator = EVALUATORS.get(check_id)
     return evaluator(packet["rows"], values) if evaluator is not None else ([], [])
 

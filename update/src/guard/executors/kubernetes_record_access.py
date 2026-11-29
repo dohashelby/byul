@@ -42,7 +42,7 @@ def _policy_ref(value):
     return deepcopy(raw)
 
 
-def _inputs(env, target, subjects, expected_policy_ref, binary, duration, timeout, injected):
+def _inputs(env, target, subjects, expected_policy_ref, binary, duration, timeout, injected, *, require_lab=True):
     if injected and env.data_origin != DataOrigin.EXAMPLE:
         raise ValueError('RECORD_ACCESS_INJECTION_REQUIRES_EXAMPLE')
     if type(binary) is not str or not binary or binary.startswith('-') or any(c.isspace() or ord(c) < 32 for c in binary):
@@ -50,7 +50,7 @@ def _inputs(env, target, subjects, expected_policy_ref, binary, duration, timeou
     for value, maximum in ((duration, 300), (timeout, 5)):
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
             raise ValueError('RECORD_ACCESS_BUDGET_INVALID')
-    binding = validate_target(target, env)
+    binding = validate_target(target, env, require_lab=require_lab)
     ref = _policy_ref(expected_policy_ref)
     if (type(subjects) is not dict or set(subjects) != {'schema', 'environment_ref', 'target_sha256', 'policy_ref', 'subjects'}
             or subjects['schema'] != 'guard-record-access-subjects/1'

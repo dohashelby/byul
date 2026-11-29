@@ -11,8 +11,10 @@ import pytest
 
 from guard.adapters import vllm_profiler_sensor as sensor
 from guard.collectors.lifecycle import prepare_assets, load_prepared
+from guard.core.run import _normalize
 from guard.executors import kubernetes_profiler_control as product
-from guard.models import canonical_json, sha256_hex, utcnow
+from guard.executors.base import EvidenceDraft
+from guard.models import canonical_json, load_pack, sha256_hex, utcnow
 from guard.runtime.kubernetes_http import KubernetesBindingError
 from guard.runtime.kubernetes_profiler_control import KubernetesProfilerControlHTTP, SLOTS, CONTROL_PATHS
 from tests.test_kubernetes_request_binding import target as http_target, env as http_env
@@ -20,6 +22,33 @@ from tests.test_kubernetes_sampling import World as PodWorld
 from tests.test_lifecycle_capture import external
 from tests.test_lifecycle_sensor import CONTEXT
 from tests.test_a1_profiler_sensor import make_world, PRIVATE
+
+
+def test_official_profiler_evidence_keeps_scope_gaps_from_saved_observations():
+    known_gaps = product._gap_observations(
+        ['required_profiler_worker_rank_unavailable', 'cross_process_API_RPC_worker_causality_unverified'],
+        ['PROFILER_CONTROL_CAPTURE_UNAVAILABLE:final'],
+        ['control_scope_and_owner_are_operator_declarations', 'cross_process_API_RPC_worker_causality_unverified',
+         'independent_backend_stop_trace_and_transfer_unverified', 'next_start_API_success_is_not_next_backend_collection'],
+    )
+    values = {**known_gaps, 'activation_violations': [], 'activation_scope_complete': False}
+    draft = EvidenceDraft(status='ABORTED', data_origin='EXAMPLE',
+        normal_control={'attempted': True, 'succeeded': True},
+        observations={key: {'value': value, 'collected': True} for key, value in values.items()})
+    check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['LIF-14']
+
+    observed = _normalize(check, draft)['observations']
+    assert observed['activation_missing'] == {'value': [
+        'PROFILER_CONTROL_CAPTURE_UNAVAILABLE:final',
+        'control_scope_and_owner_are_operator_declarations',
+        'cross_process_API_RPC_worker_causality_unverified',
+        'independent_backend_stop_trace_and_transfer_unverified',
+        'next_start_API_success_is_not_next_backend_collection',
+        'required_profiler_worker_rank_unavailable',
+    ], 'collected': True}
+    assert 'profiler_control_missing' not in observed
+    assert observed['activation_violations']['value'] == []
+    assert observed['activation_scope_complete']['value'] is False
 
 
 class World(PodWorld):
@@ -180,14 +209,77 @@ def test_policy_and_target_preconditions_reject_before_start(tmp_path, external,
     assert world.stages == []
 
 
-def test_same_time_or_different_request_identity_cannot_join_api_calls(tmp_path, external, monkeypatch):
+@pytest.mark.parametrize('change', ['normal', 'manifest-missing', 'different-model', 'transport-duration',
+                                    'expected-target', 'expired', 'offline-reference'])
+def test_canonical_profiler_preparation_uses_the_local_runtime_bindings(tmp_path, external, monkeypatch, change):
+    from guard.executors.kubernetes_profiler_observation import KubernetesProfilerObservationExecutor
+
+    env, world, cfg, values = inputs(tmp_path, external, monkeypatch)
+    pin = values['profiler_target_sha256']; checked_at = None
+    if change == 'manifest-missing':
+        cfg['prepared'] = str(external / 'missing.json')
+    if change == 'different-model':
+        target = deepcopy(world.target)
+        target['model_mapping']['revision'] = 'EXAMPLE-other-revision'
+        raw = canonical_json(target)
+        Path(cfg['target']).write_bytes(raw)
+        pin = values['profiler_target_sha256'] = sha256_hex(raw)
+    if change == 'transport-duration':
+        cfg['max_duration_seconds'] = 301
+    if change == 'expected-target':
+        pin = '0' * 64
+    if change in {'expired', 'offline-reference'}:
+        past = utcnow() - timedelta(hours=1)
+        values['profiler_validity_start'] = (past - timedelta(minutes=1)).isoformat()
+        values['profiler_validity_end'] = (past + timedelta(minutes=1)).isoformat()
+        if change == 'offline-reference':
+            checked_at = past
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Readiness must not perform HTTP, read private request bindings or contact a Pod')
+
+    monkeypatch.setattr(KubernetesProfilerControlHTTP, 'perform', forbidden)
+    monkeypatch.setattr(product.KubernetesLifecycleReader, 'snapshot', forbidden)
+    monkeypatch.setattr(product.KubernetesLifecycleReader, 'seal_session', forbidden)
+    monkeypatch.setattr('guard.collectors.lifecycle.request_header_fingerprint', forbidden)
+    executor = KubernetesProfilerObservationExecutor(cfg, runner=forbidden)
+    check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['LIF-14']
+    if change in {'normal', 'offline-reference'}:
+        executor.prepared_profiler_inputs(check, env, values, expected_target_sha256=pin, checked_at=checked_at)
+        if change == 'offline-reference':
+            with pytest.raises(ValueError, match='^PROFILER_CONTROL_CONFIGURATION_INVALID$'):
+                executor.run(check, env, values, None, tmp_path / 'work')
+    else:
+        with pytest.raises(ValueError, match='^PROFILER_CONTROL_CONFIGURATION_INVALID$'):
+            executor.prepared_profiler_inputs(check, env, values, expected_target_sha256=pin)
+    assert not world.stages
+
+
+@pytest.mark.parametrize('gap', ['different-request', 'outside-policy', 'missing-policy-window'])
+def test_profiler_api_joins_require_request_identity_and_selected_policy_window(tmp_path, external, monkeypatch, gap):
     draft, world, values = run(tmp_path, external, monkeypatch, 'normal')
     artifact = json.loads(draft.artifacts[0].path.read_bytes())
     trials = deepcopy(artifact['trials'])
-    for trial in trials: trial['request_id_sha256'] = '0' * 64
-    projection = product.project_captures(artifact['captures'], trials)
-    assert projection['api_links'] == []
-    assert any('unique_binding_unavailable' in item for item in projection['missing'])
+    valid = product.project_captures(artifact['captures'], trials, require_policy_window=True)
+    assert {row['case_id'] for row in valid['api_links'] if row['http_status_matches']} == set(CONTROL_PATHS)
+    if gap == 'different-request':
+        for trial in trials:
+            trial['request_id_sha256'] = '0' * 64
+    else:
+        next_start = next(trial for trial in trials if trial['case_id'] == 'next-start')
+        if gap == 'outside-policy':
+            next_start['policy_window_verified'] = False
+        else:
+            del next_start['policy_window_verified']
+
+    projection = product.project_captures(artifact['captures'], trials, require_policy_window=True)
+    if gap == 'different-request':
+        assert projection['api_links'] == []
+        assert any('unique_binding_unavailable' in item for item in projection['missing'])
+    else:
+        assert {row['case_id'] for row in projection['api_links']} == set(CONTROL_PATHS) - {'next-start'}
+        assert 'profiler_control_api_policy_window_unverified:next-start' in projection['missing']
+        assert projection['backend_cycles'] == valid['backend_cycles']
 
 
 @pytest.mark.parametrize('change', ['missing-scope', 'missing-owner', 'unknown-scope', 'false-scope', 'empty-owner',

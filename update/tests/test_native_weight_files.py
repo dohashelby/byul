@@ -234,6 +234,31 @@ def test_file_capture_retains_successes_and_negative_observations_without_promot
     assert ROOT not in json.dumps(value) and CANARY not in json.dumps(value)
 
 
+@pytest.mark.parametrize("replacement", [False, True])
+def test_manifest_file_above_read_limit_preserves_smaller_file_evidence(inputs, replacement):
+    declared = deepcopy(inputs.value)
+    declared["files"][sha(ROOT + "/a.bin")]["reference_bytes"] = 3_988_609_112
+
+    class BoundedReader(Reader):
+        def read(self, container, image, root, relative, limit):
+            if relative == "a.bin" and not replacement:
+                self.calls.append(relative)
+                raise OSError("file exceeds the reader limit")
+            return super().read(container, image, root, relative, limit)
+
+    reader = BoundedReader(inputs.owner)
+    result = collector.collect(declared, reader=reader)
+
+    assert reader.calls == ["a.bin", "b.bin"]
+    assert result["collection_gap"] and not result["whole_run_coverage_verified"]
+    assert "WEIGHT_REFERENCE_EXCEEDS_READ_LIMIT" in result["diagnostic_codes"]
+    large, small = result["files"]
+    assert "WEIGHT_REFERENCE_EXCEEDS_READ_LIMIT" in large["diagnostic_codes"]
+    assert large["capture_verified"] is replacement
+    assert large["content_matches_reference"] is (False if replacement else None)
+    assert small["capture_verified"] and small["content_matches_reference"]
+
+
 @pytest.mark.parametrize("field,value",[("session","0"*32),("transport",[]),("native_session_sha256","0"*64),
     ("model_manifest_sha256","0"*64),("model_root","/models/../private"),("unexpected",True)])
 def test_context_rejects_mismatched_or_unsafe_input_before_runtime(inputs,field,value):

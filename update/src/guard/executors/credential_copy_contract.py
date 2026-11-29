@@ -20,6 +20,8 @@ OBSERVATIONS={'copy_inventory_declarations':'list','copy_record_snapshots':'list
  'copy_producer_authenticated':'bool','copy_membership_verified':'bool','copy_treatment_verified':'bool',
  'copy_reuse_enforcer_verified':'bool','copy_issuer_verified':'bool','copy_scope_complete':'bool'}
 DECISION_KEY='copy_treatments'
+SNAPSHOT_RECEIPT='copy_snapshot_receipt'
+SNAPSHOT_BINDING='copy_snapshot_receipt_sha256'
 DECISION_FIELDS=('required_action','deadline_at','retention_exception')
 INVENTORY_FIELDS=frozenset({'schema','credential_family_id','policy_sha256','copies'})
 COPY_FIELDS=frozenset({'copy_id','generation','location_id','location_kind','recipient_id','required_action','deadline_at','retention_exception'})
@@ -53,11 +55,25 @@ def restrictions(value):
     return type(value) is list and len(value)<=len(RESTRICTIONS) and all(type(v) is str and v in RESTRICTIONS for v in value) and len(value)==len(set(value))
 
 
+def snapshot_window(receipt):
+    """Bounds declared by the owner of the already collected snapshot."""
+    if (type(receipt) is not dict or receipt.keys() != {'file_sha256', 'observed_from', 'recorded_at'}
+            or not fingerprint(receipt['file_sha256'])):
+        raise ValueError('COPY_SNAPSHOT_RECEIPT_INVALID')
+    start, end = stamp(receipt['observed_from']), stamp(receipt['recorded_at'])
+    if not 0 <= (end - start).total_seconds() <= 600:
+        raise ValueError('COPY_SNAPSHOT_RECEIPT_INVALID')
+    return start, end
+
+
 def normalize_policy(values):
     try:
         # @38 (RB3-Q4): per-copy treatment decisions are the enterprise's policy key; the inventory must repeat them.
-        if type(values) is not dict or set(values) not in (set(POLICY_TYPES),set(POLICY_TYPES)|{DECISION_KEY}):raise ValueError
+        required = POLICY_TYPES.keys()
+        if type(values) is not dict or not required <= values.keys() <= required | {DECISION_KEY, SNAPSHOT_BINDING}:
+            raise ValueError
         if DECISION_KEY in values:validate_treatments(values[DECISION_KEY])
+        if SNAPSHOT_BINDING in values and not fingerprint(values[SNAPSHOT_BINDING]):raise ValueError
         for key in ('copy_environment_sha256','copy_target_sha256','copy_inventory_sha256','copy_policy_sha256','copy_record_source_sha256'):
             if not fingerprint(values[key]):raise ValueError
         if not opaque(values['copy_record_session']):raise ValueError
@@ -141,8 +157,10 @@ def inventory_claims(events):
     return [event for event in events if event['type'] == 'COPY_INVENTORY_CLAIM']
 
 
-def project(inventory,snapshots,values,*,inventory_only=False):
+def project(inventory,snapshots,values,*,inventory_only=False,observation_window=None):
     start,end=normalize_policy(values)
+    if observation_window is not None:
+        start, end = observation_window
     result={'inventory':inventory['copies'],'events':[],'treatment_candidates':[],'reuse_candidates':[],
         'issuer_declarations':[],'missing':[],'conflicts':[],
         'producer_authenticated':False,'actual_copy_membership_verified':False,'actual_treatment_verified':False,
@@ -155,6 +173,9 @@ def project(inventory,snapshots,values,*,inventory_only=False):
         if not packet['declared_complete']:result['missing'].append('copy_producer_declared_partial')
         events = packet['events']
         seqs = sorted({row['seq'] for row in events})
+        # Separate snapshots may repeat history. A single snapshot cannot reuse a sequence.
+        if len(seqs) != len(events):
+            result['conflicts'].append('copy_event_sequence_conflict')
         if seqs and seqs != list(range(len(seqs))):
             result['missing'].append('copy_declared_event_sequence_gap')
         for row in events:

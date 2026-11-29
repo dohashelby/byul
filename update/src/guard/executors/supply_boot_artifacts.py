@@ -53,13 +53,17 @@ def persist(workdir, summary, collected, collector):
     return artifacts, errors
 
 
-def persist_normal_file_read_sources(workdir, captured, selected, collector):
+def persist_normal_file_read_sources(workdir, captured, bindings, collector):
     """Retain only exact, admitted normal-session recording bytes."""
     from .lifecycle_capture import canonical_row
 
-    artifacts, errors, names = [], [], {}
+    artifacts, errors = [], []
     workdir = Path(workdir)
-    for number in sorted(set(selected)):
+    by_recording = {}
+    for binding in bindings:
+        number = binding["source_events"][0][0]
+        by_recording.setdefault(number, []).append(binding)
+    for number in sorted(by_recording):
         recording = captured["recordings"][number]
         capture = recording["capture"]
         provenance, summary, rows = capture["provenance"], capture["summary"], capture["records"]
@@ -83,5 +87,6 @@ def persist_normal_file_read_sources(workdir, captured, selected, collector):
             errors.append("SUPPLY_BOOT_NORMAL_SOURCE_ARTIFACT_UNAVAILABLE")
             continue
         artifacts.append(DraftArtifact(name=name, path=path, collector=collector))
-        names[number] = name
-    return artifacts, sorted(set(errors)), names
+        for binding in by_recording[number]:
+            binding["recording_artifact"] = name
+    return artifacts, sorted(set(errors))

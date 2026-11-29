@@ -191,6 +191,26 @@ def test_source_process_and_object_transfer_tampering_never_forms_a_chain(tmp_pa
     assert projection._slot_sampling_lineage(w.rows[prior:])['chains'] == []
 
 
+@pytest.mark.parametrize(('phase', 'clock', 'offset'), [
+    ('CALL', 'operation_finished_ns', 1),
+    ('RETURN', 'operation_started_ns', -1),
+])
+def test_sampler_projection_rejects_inconsistent_call_pair_clocks(tmp_path, phase, clock, offset):
+    w = setup(tmp_path)
+    add(w, 'byul-cb-' + '5' * 32)
+    sample(w)
+    assert len(projection._slot_sampling_lineage(w.rows)['chains']) == 1
+
+    rows = deepcopy(w.rows)
+    event = next(row for row in rows if row['point'] == sampling.FORWARD_POINT and row['phase'] == phase)
+    event[clock] += offset
+    assert 0 <= event['operation_started_ns'] <= event['operation_finished_ns'] < 2**63
+
+    projected = projection._slot_sampling_lineage(rows)
+    assert projected['chains'] == []
+    assert 'sampling_unique_successful_call_pair_unavailable' in projected['missing']
+
+
 def test_stimulus_uses_the_actual_native_argument_contract_without_tolerance(tmp_path):
     params_module = source('vllm.sampling_params', ('SamplingParams._verify_args',),
         'c43343b437b675d4ed5dd16479636db1f621a3a408a30b81817923913419aa62', tmp_path)

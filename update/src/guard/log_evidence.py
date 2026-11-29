@@ -19,7 +19,10 @@ from guard.core.judge import judge_evidence, pass_gate
 from guard.executors import kubernetes_log_analysis, passive_api_hop, run_binding
 from guard.executors.kubernetes_log_integrity import SOURCE_PROFILE as K8S_NATIVE_SOURCE_PROFILE
 from guard.executors.log_analysis_contract import LEGACY_JSON_PROFILE, STRICT_JSON_PROFILE, analyze_log_captures, strict_json_loads
-from guard.executors.log_integrity_contract import PLANNED_CASES, analyze_integrity_capture
+from guard.executors.log_integrity_contract import (
+    NORMAL_CONTROL_CASES, NORMAL_CONTROL_EXECUTOR_VERSION, PLANNED_CASES,
+    analyze_integrity_capture, normal_log_controls_confirmed, reviewed_normal_log_contract,
+)
 from guard.executors.log_integrity_parser import MAX_CAPTURE_BYTES, PROFILE, TRUSTED_FIELDS
 from guard.executors.log_projection import PROFILE as LOG_PROJECTION_PROFILE, validate_projection
 from guard.executors.native_projection import (SCHEMA as NATIVE_SCHEMA, PROFILE as NATIVE_PROJECTION_PROFILE,
@@ -33,8 +36,9 @@ from guard.validation_evidence import _ARTIFACT, _DIGEST, _directory, _unlinked,
 
 SCHEMA = "guard-log-evidence-audit/1"
 CHECKS = {"OBS-03": "log_analysis", "OBS-09": "log_integrity"}
-_NATIVE_PROJECTION_VERSIONS = frozenset({"0.3.0", "0.3.1", "0.3.1+k8s.1", "0.3.1+k8s.2"})
-_K8S_NATIVE_RECEIPT_VERSION = "0.3.1+k8s.2"
+_K8S_NATIVE_RECEIPT_VERSIONS = frozenset({"0.3.1+k8s.2", NORMAL_CONTROL_EXECUTOR_VERSION})
+_NATIVE_PROJECTION_VERSIONS = frozenset({"0.3.0", "0.3.1", "0.3.1+k8s.1"}) | _K8S_NATIVE_RECEIPT_VERSIONS
+_K8S_LOG_ARTIFACT_WRITER_VERSIONS = _K8S_NATIVE_RECEIPT_VERSIONS | {"0.3.1+k8s.1"}
 _K8S_NATIVE_RECEIPT_FILES = frozenset({"probe_log.jsonl", "log_integrity_samples.json", "log_integrity_events.json",
                                       "log_integrity_display.html"})
 MAX_JSON_BYTES = 16 * 1024**2
@@ -66,6 +70,22 @@ def _artifact(store, evd, name):
             != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
         raise ValueError("log replay artifact bytes differ from pinned evidence")
     return data
+
+
+def _aborted_obs09_artifacts(evd, version):
+    """Describe already verified storage by known artifact role and writer."""
+    collector = f"log_integrity/{version}"
+    retained, missing, unverified = [], [], []
+    for name in sorted(_K8S_NATIVE_RECEIPT_FILES):
+        matches = [item for item in evd.artifacts if item.name == name]
+        if not matches:
+            missing.append(name)
+        elif len(matches) != 1 or matches[0].collector != collector:
+            unverified.append(name)
+        else:
+            item = matches[0]
+            retained.append({"name": name, "sha256": item.sha256, "bytes": item.bytes})
+    return {"retained": retained, "missing": missing, "unverified": unverified}
 
 
 def _normal_obs03_metadata(store, evd, values):
@@ -181,24 +201,39 @@ def _persisted_text(capture):
             raise ValueError("persisted stderr capture hash/byte count differs")
 
 
-def _replay_native_for_environment(sample, environment):
+def _replay_native_for_environment(sample, environment, *, live_contract_required=False):
     from guard.adapters.engine_provider import get_provider
 
     try:
         provider = get_provider(environment.engine.name)
     except ValueError:
         provider = None
+    normal_contract = None
+    if live_contract_required:
+        reviewed_normal = reviewed_normal_log_contract(environment.engine)
+        if reviewed_normal is not None and sample.get("native_contract_sha256") == sha256_hex(canonical_json(reviewed_normal)):
+            normal_contract = reviewed_normal
+    if live_contract_required and normal_contract is None:
+        live_contract = (provider.evidence_contract("native_log_contract", environment.engine.image_digest,
+                                                    environment.engine.version) if provider is not None else None)
+        if type(live_contract) is not dict or sample.get("native_contract_sha256") != sha256_hex(canonical_json(live_contract)):
+            raise ValueError("saved normal log contract differs from the reviewed live environment")
     profile = (provider.evidence_contract("native_log_replay_profile", environment.engine.image_digest,
                                          environment.engine.version) if provider is not None else None)
     reviewed_images = (environment.engine.image_digest,)
     if profile is not None:
-        if sample.get("native_contract_sha256") != sha256_hex(canonical_json(profile["contract"])):
+        if normal_contract is None and sample.get("native_contract_sha256") != sha256_hex(canonical_json(profile["contract"])):
             raise ValueError("saved native contract differs from the reviewed environment")
         reviewed_images = profile.get("image_spellings", reviewed_images)
+    logging_profile = "request-info-v1" if normal_contract is None else normal_contract["profile"]
     for field in ("source_identity_before", "source_identity_after"):
         identity = sample.get(field)
         if identity is not None and (type(identity) is not dict or identity.get("image") not in reviewed_images):
             raise ValueError("saved native identity differs from the pinned environment")
+        if identity is not None and identity.get("logging_profile") != logging_profile:
+            raise ValueError("saved native identity differs from the reviewed logging profile")
+    if normal_contract is not None:
+        return replay_native(sample, request_logger_line=normal_contract["request_logger_line"])
     if profile is None:
         return replay_native(sample)
     return replay_native(sample, request_logger_line=profile["request_logger_line"])
@@ -207,8 +242,10 @@ def _replay_native_for_environment(sample, environment):
 def _kubernetes_obs09_source_pins(store, evd, sample):
     """Join the saved Kubernetes writer's retained-source receipt to its projection."""
     artifacts = {item.name: item for item in evd.artifacts}
-    collector = f"log_integrity/{_K8S_NATIVE_RECEIPT_VERSION}"
-    if (len(evd.artifacts) != len(artifacts) or set(artifacts) != _K8S_NATIVE_RECEIPT_FILES
+    version = evd.execution.executor.version
+    collector = f"log_integrity/{version}"
+    if (version not in _K8S_NATIVE_RECEIPT_VERSIONS
+            or len(evd.artifacts) != len(artifacts) or set(artifacts) != _K8S_NATIVE_RECEIPT_FILES
             or any(item.collector != collector for item in artifacts.values())):
         raise ValueError("saved Kubernetes log attachments differ from their writer")
     parts = _artifact(store, evd, "probe_log.jsonl").split(b"\n", 32)
@@ -264,10 +301,12 @@ def _obs09(store, evd, sample, values, environment):
     capture, trials = sample["capture"], sample["trials"]
     projected = sample.get("schema") == NATIVE_SCHEMA
     version = evd.execution.executor.version
+    normal_only = version == NORMAL_CONTROL_EXECUTOR_VERSION
+    planned = NORMAL_CONTROL_CASES if normal_only else PLANNED_CASES
     if projected:
         if version not in _NATIVE_PROJECTION_VERSIONS:
             raise ValueError("saved native projection differs from executor version")
-        analysis = _replay_native_for_environment(sample, environment)
+        analysis = _replay_native_for_environment(sample, environment, live_contract_required=normal_only)
     elif version == "0.2.1":
         _persisted_text(capture)
     else:
@@ -275,8 +314,10 @@ def _obs09(store, evd, sample, values, environment):
     if (not isinstance(trials, list) or len(trials) > 12
             or len({trial["case"] for trial in trials}) != len(trials)):
         raise ValueError("invalid bounded native trial inventory")
+    if normal_only and tuple(trial["case"] for trial in trials) != NORMAL_CONTROL_CASES:
+        raise ValueError("saved normal log trial order differs")
     for trial in trials:
-        if (trial["case"] not in PLANNED_CASES or not isinstance(trial["request_id"], str)
+        if (trial["case"] not in planned or not isinstance(trial["request_id"], str)
                 or len(trial["request_id"].encode("utf-8")) > 512):
             raise ValueError("invalid native trial identity")
         response_match = (trial.get("normal_generation") == "pass"
@@ -313,14 +354,19 @@ def _obs09(store, evd, sample, values, environment):
             != sample.get("collection_sha256")):
         raise ValueError("native collection digest differs")
     gaps = analysis["gaps"]
+    normal_controls = (normal_log_controls_confirmed(analysis, capture) if normal_only
+                       else analysis["normal_inference"] and analysis["normal_logs"])
+    if normal_only and (not normal_controls or not evd.normal_control.attempted
+                        or evd.normal_control.succeeded is not True):
+        raise ValueError("saved normal log controls are incomplete")
     obs = {"log_collector_profile": PROFILE, "log_client_request_id_trust": "untrusted_correlation",
            "log_trusted_fields": list(TRUSTED_FIELDS), "log_identity_verified": analysis["stable"],
            "log_required_trusted_fields": [field for field in values["required_trusted_fields"] if field in TRUSTED_FIELDS],
            "log_collection_complete": not gaps, "log_boundaries_preserved": analysis["boundaries"],
            "log_trusted_fields_preserved": analysis["fields_preserved"], "log_display_verified": sample["display_verified"] if projected else displayed,
-           "log_trials_planned": list(PLANNED_CASES), "log_trials_reached": analysis["reached"],
+           "log_trials_planned": list(planned), "log_trials_reached": analysis["reached"],
            "log_security_violations": analysis["violations"], "log_coverage_gaps": gaps,
-           "normal_controls": analysis["normal_inference"] and analysis["normal_logs"],
+           "normal_controls": normal_controls,
            "functional_probes_planned": ["before", "after"], "functional_probe_results": analysis["controls"]}
     return obs, not gaps
 
@@ -516,8 +562,12 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             if evd.environment != expected_env or (plan.mode.value == "audit") != (evd.side.value == "single"):
                 raise ValueError("log evidence side and PLAN environment differ")
             executor = evd.execution.executor
-            if (evd.execution.operator is not None or executor is None or executor.name != CHECKS[evd.check_id]
-                    or evd.execution.status.value != "COMPLETED"):
+            if evd.execution.operator is not None or executor is None or executor.name != CHECKS[evd.check_id]:
+                raise ValueError("completed automated log evidence is required")
+            execution = evd.execution.status.value
+            aborted_obs09 = (execution == "ABORTED" and evd.check_id == "OBS-09"
+                             and executor.version in _K8S_LOG_ARTIFACT_WRITER_VERSIONS)
+            if execution != "COMPLETED" and not aborted_obs09:
                 raise ValueError("completed automated log evidence is required")
             results = [value for value in fixed if value.kind == "RES" and value.evidence == evd.ref()]
             if len(results) != 1:
@@ -537,6 +587,12 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
                     or any(getattr(side_row, axis) != getattr(res.verdicts, axis)
                            for axis in ("security", "functional", "performance"))):
                 raise ValueError("report verdicts differ from the pinned result")
+            if aborted_obs09:
+                reported = (side_row.evidence_ref, side_row.execution_status, side_row.data_origin)
+                if reported not in ((None, None, None), (evd.ref(), evd.execution.status, evd.data_origin)):
+                    raise ValueError("report evidence status or origin differs from the pinned evidence")
+                row["aborted_log_artifacts"] = _aborted_obs09_artifacts(evd, executor.version)
+                raise ValueError("completed automated log evidence is required")
             values = policy.values.get(check.id, {})
             if check.id == "OBS-03" and executor.version == kubernetes_log_analysis.KubernetesLogAnalysisExecutor.version:
                 row.update(status="NORMAL_METADATA_VALIDATED", replay_basis="stored_normal_capture_metadata",
@@ -582,8 +638,10 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             else:
                 obs, complete = _obs09(store, evd, sample, values, resolve(expected_env))
                 if sample.get("schema") == NATIVE_SCHEMA:
-                    if executor.version == _K8S_NATIVE_RECEIPT_VERSION:
+                    if executor.version in _K8S_NATIVE_RECEIPT_VERSIONS:
                         native_source_pins = _kubernetes_obs09_source_pins(store, evd, sample)
+                    if executor.version == NORMAL_CONTROL_EXECUTOR_VERSION and native_source_pins is None:
+                        raise ValueError("saved normal log source receipt is missing")
                     row["replay_basis"] = "stored_native_predicate_transcript"
                     row["raw_source_replayed"] = False
                     row["original_native_parser_replayed"] = False

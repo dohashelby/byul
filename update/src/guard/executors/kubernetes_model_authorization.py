@@ -78,6 +78,12 @@ def _digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _lifecycle_target(target, env, binding):
+    return {"schema": "guard-kubernetes-lifecycle-target/1", "lab": target["lab"],
+        "run_id": binding["run_id"], "environment_ref": env.ref().model_dump(mode="json"),
+        "kubernetes": {"context": binding["context"], "engine": binding["engine"]}}
+
+
 class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
     name = "model_authorization"
     version = "0.1.0"
@@ -95,37 +101,66 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
             raise ValueError("MODEL_AUTHORIZATION_PROFILE_UNSUPPORTED")
         normalize_policy(values)
 
-    def run(self, check, env, policy_values, adapter, workdir):
-        self.validate_policy(check, policy_values)
+    def _transport(self, target, env, runner):
+        return KubernetesHTTP(target, env, duration=self.cfg.get("max_duration_seconds", 120),
+            binary=self.cfg.get("kubectl_binary", "kubectl"), runner=runner, profile=MODEL_AUTHORIZATION_PROFILE)
+
+    def _model_inputs(self, env, values, *, expected_target_sha256=None):
         # Asset preparation imports application helpers; defer until registry loading is complete.
         from guard.collectors.lifecycle import load_prepared
         try:
-            if set(self.cfg) - {"target", "prepared", "roles", "kubectl_binary", "max_duration_seconds"} or adapter is None:
+            if set(self.cfg) - {"target", "prepared", "roles", "kubectl_binary", "max_duration_seconds"}:
                 raise ValueError
             if set(self.roles()) != {"allowed", "denied"}:
                 raise ValueError
             if any(type(v) is not str or not v for v in (env.model.id, env.model.revision)):
                 raise ValueError
-            keys = self.keys()
             target = load_bounded_json(self.cfg["target"])
             target_hash = sha256_hex(canonical_json(target))
-            if (target_hash != policy_values["model_target_sha256"]
-                    or policy_values["model_environment_sha256"] != env.ref().sha256
-                    or self._expected_target_sha256 is not None and self._expected_target_sha256 != target_hash):
+            pins = (self._expected_target_sha256, expected_target_sha256)
+            if (target_hash != values["model_target_sha256"]
+                    or values["model_environment_sha256"] != env.ref().sha256
+                    or any(pin is not None and pin != target_hash for pin in pins)):
                 raise ValueError
             prepared = load_prepared(self.cfg["prepared"])
-            validity_start, validity_end, grants, _ = normalize_policy(policy_values)
+            validity_start, validity_end, grants, _ = normalize_policy(values)
             if not validity_start <= utcnow() <= validity_end:
                 raise ValueError
             pair = (_digest(env.model.id), _digest(env.model.revision))
-            if ((policy_values["allowed_principal_sha256"], *pair) not in grants
-                    or (policy_values["denied_principal_sha256"], *pair) in grants):
+            if ((values["allowed_principal_sha256"], *pair) not in grants
+                    or (values["denied_principal_sha256"], *pair) in grants):
                 raise ValueError
         except (ValueError, TypeError, KeyError, OSError, RuntimeError):
             raise ValueError("MODEL_AUTHORIZATION_CONFIGURATION_INVALID") from None
-        transport = KubernetesHTTP(target, env, duration=self.cfg.get("max_duration_seconds", 120),
-            binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self._kubectl_runner,
-            profile=MODEL_AUTHORIZATION_PROFILE)
+        return target, prepared
+
+    def prepared_model_authorization(self, check, env, values, *, expected_target_sha256=None):
+        """Check grants and the reader's owned target and assets without connecting."""
+        self.validate_policy(check, values)
+        target, prepared = self._model_inputs(env, values, expected_target_sha256=expected_target_sha256)
+
+        def offline_runner(*args, **kwargs):
+            raise RuntimeError("MODEL_AUTHORIZATION_PREPARATION_IO_UNAVAILABLE")
+
+        try:
+            transport = self._transport(target, env, offline_runner)
+            native_target = _lifecycle_target(target, env, transport.binding)
+            KubernetesLifecycleReader(native_target, env, prepared,
+                binary=self.cfg.get("kubectl_binary", "kubectl"), duration=self.cfg.get("max_duration_seconds", 120),
+                runner=offline_runner)
+        except (KeyError, OSError, OverflowError, RuntimeError, TypeError, ValueError):
+            raise ValueError("MODEL_AUTHORIZATION_CONFIGURATION_INVALID") from None
+
+    def run(self, check, env, policy_values, adapter, workdir):
+        self.validate_policy(check, policy_values)
+        if adapter is None:
+            raise ValueError("MODEL_AUTHORIZATION_CONFIGURATION_INVALID")
+        target, prepared = self._model_inputs(env, policy_values)
+        try:
+            keys = self.keys()
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError):
+            raise ValueError("MODEL_AUTHORIZATION_CONFIGURATION_INVALID") from None
+        transport = self._transport(target, env, self._kubectl_runner)
         ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
             timeout=10, allow_mutating=False, keys=keys, secrets=[v for v in keys.values() if v],
             cprobe=transport, workdir=workdir, started=utcnow())
@@ -140,9 +175,7 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
             "final_model_identity_verified": False, "principal_identity_verified": False,
             "retirement_scope_complete": False, "alternative_selectors_scope_complete": False}
         reader = None; packet = None; replies = {}
-        native_target = {"schema": "guard-kubernetes-lifecycle-target/1", "lab": ctx.target["lab"],
-            "run_id": ctx.cprobe.binding["run_id"], "environment_ref": ctx.env.ref().model_dump(mode="json"),
-            "kubernetes": {"context": ctx.cprobe.binding["context"], "engine": ctx.cprobe.binding["engine"]}}
+        native_target = _lifecycle_target(ctx.target, ctx.env, ctx.cprobe.binding)
         token = uuid.uuid4().hex
         try:
             reader = KubernetesLifecycleReader(native_target, ctx.env, ctx._model_prepared,

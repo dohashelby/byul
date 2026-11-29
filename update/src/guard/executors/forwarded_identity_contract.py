@@ -2,10 +2,13 @@
 from datetime import datetime
 from copy import deepcopy
 import re
-from guard.models import canonical_json,sha256_hex
+from guard.models import Ref,canonical_json,sha256_hex
+from guard.runtime.kubernetes_forwarded_identity import KINDS
 
 PROFILE='kubernetes-forwarded-identity-observation-v1'
 SCHEMA='guard-forwarded-identity-observations/1'
+NORMAL_RECEIPT_SCHEMA = 'guard-forwarded-identity-normal-receipt/1'
+NORMAL_RECEIPT_POLICY_REF = 'forwarded_receipt_policy_ref'
 POLICY_TYPES={'forwarded_environment_sha256':'str','forwarded_target_sha256':'str','forwarded_session':'str',
     'forwarded_gateway_source_sha256':'str','forwarded_engine_source_sha256':'str','forwarded_identity_policy_sha256':'str',
     'forwarded_validity_start':'str','forwarded_validity_end':'str'}
@@ -27,9 +30,16 @@ def stamp(v):
     return t
 
 
-def normalize_policy(v):
+def normalize_policy(v, *, receipt_only=False):
     try:
-        if type(v) is not dict or set(v)!=set(POLICY_TYPES):raise ValueError
+        keys = set(POLICY_TYPES) | ({NORMAL_RECEIPT_POLICY_REF} if receipt_only else set())
+        if type(v) is not dict or set(v) != keys:raise ValueError
+        if receipt_only:
+            raw_ref = v[NORMAL_RECEIPT_POLICY_REF]
+            if type(raw_ref) is not dict:raise ValueError
+            ref = Ref.model_validate(raw_ref, strict=True)
+            if ref.kind != 'POL' or not ref.id.startswith('POL-') or ref.revision < 1 or not fingerprint(ref.sha256):
+                raise ValueError
         if any(not fingerprint(v[k]) for k in POLICY_TYPES if k.endswith('_sha256')):raise ValueError
         if type(v['forwarded_session']) is not str or re.fullmatch('[0-9a-f]{32}',v['forwarded_session']) is None:raise ValueError
         start,end=(stamp(v[k]) for k in ('forwarded_validity_start','forwarded_validity_end'))
@@ -38,16 +48,47 @@ def normalize_policy(v):
     except (ValueError,TypeError,KeyError):raise ValueError('FORWARDED_IDENTITY_POLICY_INVALID') from None
 
 
-def validate_record(v,*,role,environment_ref,target_sha256,run_sha256,session,source_sha256,policy_sha256,header_contract,forbidden_values=()):
+def validate_normal_receipt(receipt, *, environment_ref, target_sha256, run_sha256, values, read_started):
+    """Verify the scope of a separately pinned, already observed ordinary operation."""
+    expected = {
+        'schema': NORMAL_RECEIPT_SCHEMA, 'environment_ref': environment_ref,
+        'target_sha256': target_sha256, 'run_sha256': run_sha256,
+        'session': values['forwarded_session'], 'identity_policy_sha256': values['forwarded_identity_policy_sha256'],
+        'policy_ref': values[NORMAL_RECEIPT_POLICY_REF],
+    }
+    hashes = ('request_sha256', 'operation_sha256', 'claim_sha256', 'header_name_sha256')
+    fields = set(expected) | set(hashes) | {'field_kind', 'started_at', 'finished_at', 'record_file_sha256'}
+    if (type(receipt) is not dict or set(receipt) != fields
+            or any(canonical_json(receipt[key]) != canonical_json(value) for key, value in expected.items())
+            or any(not fingerprint(receipt[key]) for key in hashes)
+            or type(receipt['field_kind']) is not str or receipt['field_kind'] not in KINDS
+            or type(receipt['record_file_sha256']) is not dict or set(receipt['record_file_sha256']) != set(PHASES)
+            or any(not fingerprint(value) for value in receipt['record_file_sha256'].values())
+            or len(set(receipt['record_file_sha256'].values())) != len(PHASES)):
+        raise ValueError('FORWARDED_IDENTITY_NORMAL_RECEIPT_INVALID')
+    start, end = normalize_policy(values, receipt_only=True)
+    observed_start, observed_end = stamp(receipt['started_at']), stamp(receipt['finished_at'])
+    if (not observed_start <= observed_end <= read_started or not start <= read_started <= end
+            or (read_started - observed_start).total_seconds() > (end - start).total_seconds()):
+        raise ValueError('FORWARDED_IDENTITY_NORMAL_RECEIPT_INVALID')
+    return receipt
+
+
+def validate_record(v,*,role,environment_ref,target_sha256,run_sha256,session,source_sha256,policy_sha256,
+                    header_contract=None,forbidden_values=(),receipt_header=None):
     try:
+        if (header_contract is None) == (receipt_header is None):raise ValueError
+        header_sha256, field_kind = ((sha256_hex(header_contract['header_name'].lower().encode()),
+                                      header_contract['field_kind']) if receipt_header is None else receipt_header)
+        if not fingerprint(header_sha256) or type(field_kind) is not str or field_kind not in KINDS:raise ValueError
         if (role not in PHASES or type(v) is not dict or set(v)!={'schema','role','environment_ref','target_sha256','run_sha256','session',
                 'producer_source_sha256','producer_authenticated','identity_policy_sha256','header_name_sha256','field_kind',
                 'source_ended','dropped_events','events'} or v['schema']!=SCHEMA or v['role']!=role
                 or canonical_json(v['environment_ref'])!=canonical_json(environment_ref) or v['target_sha256']!=target_sha256
                 or v['run_sha256']!=run_sha256 or v['session']!=session or v['producer_source_sha256']!=source_sha256
                 or v['producer_authenticated'] is not False or v['identity_policy_sha256']!=policy_sha256
-                or v['header_name_sha256']!=sha256_hex(header_contract['header_name'].lower().encode())
-                or v['field_kind']!=header_contract['field_kind'] or type(v['source_ended']) is not bool
+                or v['header_name_sha256']!=header_sha256
+                or v['field_kind']!=field_kind or type(v['source_ended']) is not bool
                 or type(v['dropped_events']) is not int or not 0<=v['dropped_events']<=2**31-1
                 or type(v['events']) is not list or len(v['events'])>64):raise ValueError
         def strings(item):

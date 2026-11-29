@@ -7,10 +7,13 @@ import shutil
 import socket
 import subprocess
 import sys
+from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 from guard.adapters import vllm_lifecycle_sensor as sensor
+from guard.adapters.vllm import VllmAdapter
 from guard.cli import app
+from guard.collectors.lifecycle import prepare_assets
 from guard.executors import kubernetes_request_attempts as attempts
 from guard.models import canonical_json,load_pack,sha256_hex,utcnow
 from guard.runtime import kubernetes_http as http
@@ -94,6 +97,218 @@ def inputs(tmp_path,group,target,mode):
         'attempt_validity_start':(now-timedelta(minutes=1)).isoformat(),'attempt_validity_end':(now+timedelta(minutes=1)).isoformat()}
     shutil.copytree(group.manifest_path.parent,tmp_path/'prepared')
     return world,values,pack,receipt
+
+
+@pytest.mark.parametrize('mode', ['complete', 'partial', 'other-clock', 'incomplete-census', 'incomplete-file-tail',
+                                  'unverified-file-owner', 'preflight-blocked', 'unapproved-profile',
+                                  'scheduler-before-assignment', 'scheduler-tied-across-files'])
+@pytest.mark.parametrize('profile', [attempts.attempt_sensor.PROFILE, attempts.release_sensor.PROFILE])
+def test_normal_only_attempts_keep_read_only_native_scope(tmp_path, group, native_target, monkeypatch, mode, profile):
+    normal_cases = ['req12-normal-first', 'req12-normal-repeat']
+    world, values, pack, _ = inputs(tmp_path, group, native_target, 'actual-lab-false')
+    target_path = tmp_path / 'target.json'
+    target_path.write_bytes(canonical_json(world.target))
+    assets_path = tmp_path / 'native-attempt'
+    repository = Path(__file__).resolve().parents[2]
+    prepared = prepare_assets(assets_path, repository, profile=profile)
+    captured, snapshots = [], []
+    context = {'pid': 42, 'start_ticks': 10, 'boot_sha256': '1' * 64, 'pid_namespace': 3,
+               'time_namespace': 4, 'time_offsets_sha256': '2' * 64}
+
+    def runner(argv, **kwargs):
+        if 'exec' not in argv or 'input_bytes' not in kwargs:
+            return world.runner(argv, **kwargs)
+        request, = json.loads(kwargs['input_bytes'])['requests']
+        assert snapshots == [True]
+        assert request['id'] in normal_cases and request['mode'] == 'json'
+        assert request['body']['stream'] is False and request['body']['max_tokens'] == 1
+        assert 'read_profile' not in request
+        result = world.runner(argv, **kwargs)
+        if mode == 'partial' and request['id'] == normal_cases[1]:
+            response, = json.loads(result['stdout_bytes'])
+            response['outcome'] = 503
+            result['stdout_bytes'] = canonical_json([response])
+        return result
+
+    class Reader:
+        owner_identity = read_file = image_check = None
+
+        def __init__(self, target, env, assets, *, read_only, request_attempts_normal_only, **kwargs):
+            assert read_only is True and request_attempts_normal_only is True and target['lab'] is False
+            assert assets['session'] == prepared['session']
+            assert env.ref().sha256 == values['attempt_environment_sha256']
+            self.binding = target['kubernetes']
+
+        def snapshot(self):
+            if mode == 'preflight-blocked':
+                raise ValueError('fixture reader unavailable')
+            snapshots.append(True)
+
+        def seal_session(self):
+            pytest.fail('normal-only collector must not seal the session')
+
+        def report(self):
+            return {'collection_gap': False}
+
+    def capture(reader, target, **kwargs):
+        assert snapshots == [True]
+        captured.append(kwargs['prepared']['session'])
+        assignment_rows = [{'event': 'START', 'seq': 0, 'monotonic_ns': 0,
+                            'payload': {'profile': profile, 'context': context}}]
+        scheduler_context = {**context, 'pid': 43, 'time_namespace': 9 if mode == 'other-clock' else 4}
+        scheduler_rows = [{'event': 'START', 'seq': 0, 'monotonic_ns': 0,
+                           'payload': {'profile': profile, 'context': scheduler_context}}]
+        recorded = world.sent[:1] if mode == 'partial' else world.sent
+        for i, request in enumerate(recorded, start=1):
+            external = sha256_hex(request['headers']['X-Request-Id'].encode())
+            session = sha256_hex(request['body']['session_id'].encode())
+            native = sha256_hex(f'fixture-attempt-{i}'.encode())
+            assignment_clock = i * 10
+            scheduler_offset = ({'scheduler-before-assignment': -1, 'scheduler-tied-across-files': 0}.get(mode, 2)
+                                if i == 1 else 2)
+            assignment_rows.extend([
+                {'event': 'NATIVE', 'seq': i * 2 - 1, 'monotonic_ns': assignment_clock,
+                 'payload': {'point': 'InputProcessor.assign_request_id', 'phase': 'RETURN',
+                    'requests': [{'request_sha256': native}], 'metadata': {'external_request_sha256': external, 'asgi_request_sha256': external}}},
+                {'event': 'SELECTION', 'seq': i * 2, 'monotonic_ns': assignment_clock + 1,
+                 'payload': {'point': 'InputProcessor.assign_request_id', 'phase': 'RETURN',
+                    'metadata': {'request_selection': {'asgi_request_sha256': external, 'session_observed': True,
+                        'selected_session_sha256': session, 'entry_path_sha256': sha256_hex(b'/v1/completions'),
+                        'entry_method_sha256': sha256_hex(b'POST'), 'request_id_observed': True,
+                        'selected_request_id_sha256': native, 'asgi_invocation_sha256': sha256_hex(f'fixture-invocation-{i}'.encode())}}}},
+            ])
+            scheduler_rows.append({'event': 'NATIVE', 'seq': i, 'monotonic_ns': assignment_clock + scheduler_offset, 'payload': {
+                'point': 'Scheduler._free_request_blocks', 'phase': 'RETURN', 'metadata': {}, 'requests': [
+                    {'request_sha256': native, 'request_present': False, 'output_state_present': None, 'batch_row_present': None}]}})
+        return {'recorded_files_covered': mode != 'incomplete-census', 'recordings': [
+            {'session_owner_match': True, 'listed_file_identity_match': True,
+             'capture': {'records': rows, 'process_context_verified': True,
+                         'summary': {'recording_closed': False,
+                                     'incomplete_final_row': mode == 'incomplete-file-tail' and index == 1,
+                                     'discarded_tail_bytes': int(mode == 'incomplete-file-tail' and index == 1)},
+                         'provenance': {'owner': {'pid_namespace': 3}, 'capture_sha256': str(3 + index) * 64,
+                                        'owner_binding_verified': not (mode == 'unverified-file-owner' and index == 1)}}}
+            for index, rows in enumerate((assignment_rows, scheduler_rows))]}
+
+    monkeypatch.setattr(attempts, 'KubernetesLifecycleReader', Reader)
+    monkeypatch.setattr(attempts, 'capture_session', capture)
+    manifest_path = (tmp_path / 'prepared' if mode == 'unapproved-profile' else assets_path) / 'manifest.json'
+    executor = attempts.KubernetesRequestTerminationExecutor({attempts.NORMAL_ONLY_OPTION: True,
+        'target': str(target_path), 'prepared': str(manifest_path)}, runner=runner)
+    workdir = tmp_path / 'work'
+    if mode == 'unapproved-profile':
+        with pytest.raises(ValueError, match='TERMINATION_CONFIGURATION_INVALID'):
+            executor.run(pack.checks['REQ-12'], group.env, values, VllmAdapter(), workdir)
+        assert not snapshots and not captured and not world.sent and not workdir.exists()
+        return
+    draft = executor.run(pack.checks['REQ-12'], group.env, values, VllmAdapter(), workdir)
+    summary = json.loads((workdir / 'probe_log.jsonl').read_text().splitlines()[-1])
+    observations = draft.observations
+
+    count = 0 if mode == 'preflight-blocked' else 2
+    assert [request['id'] for request in world.sent] == normal_cases[:count]
+    assert captured == ([] if mode == 'preflight-blocked' else [prepared['session']])
+    assert not draft.challenges and summary['whole_scope_complete'] is False
+    assert observations['activation_scope_complete'].value is False
+    assert observations['automatic_retry_verified'].value is False
+    assert observations['late_delivery_verified'].value is False
+    assert observations['activation_violations'].value == []
+    assert draft.normal_control.attempted is bool(count)
+    assert draft.normal_control.succeeded is (mode != 'partial' if count else None)
+    steps = observations['activation_steps'].value
+    assert [step['step'] for step in steps] == (normal_cases if count else [])
+    scheduler_cases = {'complete': normal_cases, 'partial': normal_cases[:1], 'incomplete-census': normal_cases,
+                       'scheduler-before-assignment': normal_cases[1:], 'scheduler-tied-across-files': normal_cases[1:]}.get(mode, [])
+    assert summary['normal_scheduler_cases'] == scheduler_cases
+    assert [step['step'] for step in steps if step['scheduler_observed']] == scheduler_cases
+    assert (attempts.NORMAL_NATIVE_GAP in summary['diagnostic_codes']) is (scheduler_cases != normal_cases)
+    if mode == 'complete':
+        for index, step in enumerate(steps, start=1):
+            assert step['scheduler_source_receipt'] == {
+                'request_assignment': {'recording_sha256': '3' * 64, 'event_seq': index * 2 - 1},
+                'scheduler_event': {'recording_sha256': '4' * 64, 'event_seq': index},
+            }
+    else:
+        assert all('scheduler_source_receipt' not in step for step in steps)
+    if mode in {'incomplete-file-tail', 'unverified-file-owner', 'scheduler-before-assignment', 'scheduler-tied-across-files'}:
+        trials = observations['request_attempt_trials'].value
+        assert all(row['normal_shape_verified'] and row['capture_complete'] and row['response_body_sha256']
+                   for row in trials)
+    assert len(observations['request_attempt_native_events'].value) == (1 if mode == 'partial' else count)
+    assert draft.status.value == ('COMPLETED' if mode == 'complete' else 'ABORTED')
+    if count:
+        assert summary['native']['sealed'] is False
+
+
+@pytest.mark.parametrize(('assignment_seq', 'scheduler_seq', 'qualified'), [(1, 2, True), (2, 1, False)])
+def test_normal_scheduler_receipt_uses_same_recording_sequence_to_order_equal_ticks(
+        assignment_seq, scheduler_seq, qualified):
+    capture = {'records': [{'seq': seq, 'monotonic_ns': 10} for seq in range(3)],
+               'summary': {'incomplete_final_row': False, 'discarded_tail_bytes': 0},
+               'provenance': {'owner_binding_verified': True, 'capture_sha256': '3' * 64}}
+    match = ({'recording': 0, 'seq': assignment_seq}, {'recording': 0, 'seq': scheduler_seq})
+    receipt = attempts._normal_scheduler_source_receipt({'recordings': [{'capture': capture}]}, match)
+    assert receipt == ({'request_assignment': {'recording_sha256': '3' * 64, 'event_seq': assignment_seq},
+                        'scheduler_event': {'recording_sha256': '3' * 64, 'event_seq': scheduler_seq}}
+                       if qualified else None)
+
+
+@pytest.mark.parametrize('mode', ['approved', 'offline-as-of', 'lab-target', 'target-pin', 'unapproved-profile',
+                                  'model-mapping', 'duration'])
+def test_normal_attempt_readiness_checks_local_bindings_without_contacting_target(
+        tmp_path, group, native_target, monkeypatch, mode):
+    world, values, pack, _ = inputs(tmp_path, group, native_target, 'actual-lab-false')
+    target = deepcopy(world.target)
+    if mode == 'lab-target':
+        target['lab'] = True
+    if mode == 'model-mapping':
+        target.pop('model_mapping')
+    target_path = tmp_path / 'target.json'
+    target_path.write_bytes(canonical_json(target))
+    values['attempt_target_sha256'] = sha256_hex(canonical_json(target))
+    expected = '0' * 64 if mode == 'target-pin' else values['attempt_target_sha256']
+    assets_path = tmp_path / 'prepared'
+    if mode != 'unapproved-profile':
+        assets_path = tmp_path / 'native-attempt'
+        prepare_assets(assets_path, Path(__file__).resolve().parents[2], profile=attempts.attempt_sensor.PROFILE)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('normal readiness must not initialize a reader or start a process')
+
+    monkeypatch.setattr(attempts, 'KubernetesLifecycleReader', forbidden)
+    monkeypatch.setattr('subprocess.Popen', forbidden)
+    cfg = {attempts.NORMAL_ONLY_OPTION: True, 'target': str(target_path), 'prepared': str(assets_path / 'manifest.json')}
+    if mode == 'duration':
+        cfg['max_duration_seconds'] = 301
+    executor = attempts.KubernetesRequestAttemptsExecutor(cfg, runner=forbidden)
+    check = pack.checks['REQ-12']
+    if mode == 'approved':
+        executor.prepared_normal_attempts(check, group.env, values, expected_target_sha256=expected)
+    elif mode == 'offline-as-of':
+        checked_at = utcnow() - timedelta(hours=1)
+        values['attempt_validity_start'] = (checked_at - timedelta(minutes=1)).isoformat()
+        values['attempt_validity_end'] = (checked_at + timedelta(minutes=1)).isoformat()
+        executor.prepared_normal_attempts(check, group.env, values, expected_target_sha256=expected,
+                                          checked_at=checked_at)
+        with pytest.raises(ValueError, match='^REQUEST_ATTEMPT_NORMAL_INPUTS_INVALID$'):
+            executor.prepared_normal_attempts(check, group.env, values, expected_target_sha256=expected)
+        workdir = tmp_path / 'runtime'
+        with pytest.raises(ValueError, match='^TERMINATION_CONFIGURATION_INVALID$'):
+            executor.run(check, group.env, values, object(), workdir)
+        assert not workdir.exists()
+    else:
+        with pytest.raises(ValueError, match='REQUEST_ATTEMPT_NORMAL_INPUTS_INVALID'):
+            executor.prepared_normal_attempts(check, group.env, values, expected_target_sha256=expected)
+
+
+@pytest.mark.parametrize('settings', [
+    {attempts.NORMAL_ONLY_OPTION: value} for value in (False, 'true', 1, None)
+] + [{attempts.NORMAL_ONLY_OPTION: True, 'common_inputs': {}}])
+def test_normal_only_attempts_configuration_requires_explicit_true(settings):
+    check = SimpleNamespace(id='REQ-12', collection_profile=attempts.PROFILE)
+    executor = attempts.KubernetesRequestAttemptsExecutor(settings)
+    with pytest.raises(ValueError, match='REQUEST_ATTEMPT_NORMAL_ONLY_CONFIGURATION_INVALID'):
+        executor.validate_policy(check, {})
 
 
 @pytest.mark.parametrize('mode',['normal','native-unlinked','shared-invocation','duplicate-native','native-one-missing','native-partial',

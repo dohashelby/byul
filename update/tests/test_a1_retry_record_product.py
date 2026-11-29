@@ -1,6 +1,7 @@
 """LIF12 existing registry/owned file/CLI/exact Ref; fake Pod and producer only."""
 import base64
 from copy import deepcopy
+from datetime import timedelta
 import json
 from pathlib import Path
 import socket
@@ -9,6 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from guard.cli import app
+from guard.core.run import _normalize
 from guard.executors import kubernetes_retry_records as retry_executor
 from guard.executors.kubernetes_request_termination import KubernetesRequestTerminationExecutor
 from guard.executors.owned_capture import _FILE_READER, MAX_BYTES
@@ -96,8 +98,11 @@ def inputs(tmp_path,mode='normal'):
     ('target-pin', 'RETRY_CONFIGURATION_INVALID'),
     ('over-budget', 'KUBERNETES_HTTP_BINDING_UNAVAILABLE'),
     ('legacy-stage', 'RETRY_PROFILE_UNSUPPORTED'),
+    ('missing-decision', 'RETRY_POLICY_INVALID'),
+    ('indirect-target', 'RETRY_CONFIGURATION_INVALID'),
 ])
 def test_retry_readiness_uses_the_exact_owned_scope_without_collecting(tmp_path, monkeypatch, case, error):
+    from guard.adapters.vllm import VllmAdapter
     from guard.models.checkdef import PolicyParam
 
     def forbidden(*args, **kwargs):
@@ -122,6 +127,11 @@ def test_retry_readiness_uses_the_exact_owned_scope_without_collecting(tmp_path,
     target_path = tmp_path / 'saved-target.json'
     target_path.write_bytes(canonical_json(world.target))
     digest = sha256_hex(target_path.read_bytes())
+    if case == 'missing-decision':
+        del values[decision_key]
+    elif case == 'indirect-target':
+        original = target_path.rename(tmp_path / 'original-target.json')
+        target_path.symlink_to(original.name)
     cfg = {'target': str(target_path), 'retry_scope': str(scope_path),
            'prepared': str(tmp_path / 'inert-prepared-declaration.json'),
            'max_duration_seconds': 301 if case == 'over-budget' else 30}
@@ -136,6 +146,10 @@ def test_retry_readiness_uses_the_exact_owned_scope_without_collecting(tmp_path,
     else:
         with pytest.raises(ValueError, match=f'^{error}$'):
             executor.prepared_retry_records(check, environment, values, expected_target_sha256=digest)
+    if case in {'missing-decision', 'indirect-target'}:
+        with pytest.raises(ValueError, match=f'^{error}$'):
+            executor.run(check, environment, values, VllmAdapter(), tmp_path / 'work')
+        assert world.reads == 0 and world.sent == []
 
 
 def test_retry_snapshot_scope_keeps_sibling_executors_out_of_the_option():
@@ -156,17 +170,21 @@ def test_retry_snapshot_scope_keeps_sibling_executors_out_of_the_option():
             bounded_metadata_scopes([{**cfg, **unsafe}, cfg], pack, allowed)
 
 
-@pytest.mark.parametrize("pin,target_problem", [
-    ("exact", None), ("missing", None), ("different", None),
-    ("exact", "missing"), ("exact", "changed"), ("exact", "symlink"),
-    ("exact", "prepared-owner"), ("exact", "prepared-environment"),
+@pytest.mark.parametrize("pin,target_problem,record_mode", [
+    ("exact", None, "normal"), ("exact", None, "final-missing"), ("exact", None, "final-digest-mismatch"),
+    ("exact", None, "final-future-record"), ("exact", None, "final-backdated-record"),
+    ("exact", None, "same-time-reread"),
+    ("missing", None, "normal"), ("different", None, "normal"),
+    ("exact", "missing", "normal"), ("exact", "changed", "normal"), ("exact", "symlink", "normal"),
+    ("exact", "prepared-owner", "normal"), ("exact", "prepared-environment", "normal"),
 ])
-def test_normal_retry_snapshot_reads_only_the_independently_pinned_owner(tmp_path, pin, target_problem):
+def test_normal_retry_snapshot_reads_only_the_independently_pinned_owner(
+        tmp_path, monkeypatch, pin, target_problem, record_mode):
     from guard.adapters.vllm import VllmAdapter
     from guard.configuration import RETRY_RECORD_SNAPSHOT_OPTION
     from guard.models import DataOrigin
 
-    environment, world, scope, values, _, _, scope_path = inputs(tmp_path)
+    environment, world, scope, values, _, _, scope_path = inputs(tmp_path, record_mode)
     world.target["lab"] = False
     values[retry_executor.contract.DECISION_KEY] = deepcopy(scope["limits"])
     digest = sha256_hex(canonical_json(world.target))
@@ -177,6 +195,33 @@ def test_normal_retry_snapshot_reads_only_the_independently_pinned_owner(tmp_pat
     prepared_binding = retry_executor.contract.TARGET_BINDING_KEY
     if target_problem in {"prepared-owner", "prepared-environment"}:
         cfg[prepared_binding] = {"environment_ref": environment.ref().model_dump(mode="json"), "target_sha256": digest}
+    if record_mode == "final-digest-mismatch":
+        read_file = retry_executor.RequiredEventReader.read_file
+
+        def altered_receipt(*args, **kwargs):
+            raw, provenance = read_file(*args, **kwargs)
+            if world.reads == 2:
+                provenance = {**provenance, "capture_sha256": "0" * 64}
+            return raw, provenance
+
+        monkeypatch.setattr(retry_executor.RequiredEventReader, "read_file", altered_receipt)
+    if record_mode in {"final-future-record", "final-backdated-record", "same-time-reread"}:
+        observed_at = utcnow()
+        produce = world._packet
+        monkeypatch.setattr(retry_executor, "utcnow", lambda: observed_at)
+
+        def timed_packet():
+            packet = produce()
+            packet["recorded_at"] = observed_at.isoformat()
+            if world.reads == 2 and record_mode == "final-future-record":
+                packet["recorded_at"] = (observed_at + timedelta(milliseconds=5)).isoformat()
+                packet["snapshot_generation"] = "b" * 32
+            elif world.reads == 2 and record_mode == "final-backdated-record":
+                packet["recorded_at"] = (observed_at - timedelta(milliseconds=5)).isoformat()
+                packet["events"] = []
+            return packet
+
+        monkeypatch.setattr(world, "_packet", timed_packet)
     selected_pin = {"exact": digest, "missing": None, "different": "0" * 64}[pin]
     executor = KubernetesRequestTerminationExecutor(cfg, runner=world.runner, expected_target_sha256=selected_pin)
     check = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE").checks["LIF-12"]
@@ -215,6 +260,35 @@ def test_normal_retry_snapshot_reads_only_the_independently_pinned_owner(tmp_pat
     assert draft.observations["retry_records_collected"].value is True
     assert draft.observations["automatic_retry_verified"].value is False
     assert draft.observations["retry_scope_complete"].value is False
+    canonical = _normalize(check, draft)["observations"]
+    missing_file = record_mode in {"final-missing", "final-digest-mismatch"}
+    expected_stages = ["before"] if missing_file else ["before", "after"]
+    steps = canonical["activation_steps"]["value"]
+    assert [step["stage"] for step in steps] == expected_stages
+    collection = [row for row in draft.observations["retry_collection"].value if row["collected"]]
+    for step, row in zip(steps, collection, strict=True):
+        assert step == {"step": "owned-retry-record-snapshot", "target_sha256": digest,
+                        "scope_sha256": values["retry_scope_sha256"],
+                        "configured_source_sha256": values["retry_record_source_sha256"],
+                        "stage": row["stage"], "file_bytes_sha256": row["file_bytes_sha256"],
+                        "file_bytes": row["file_bytes"], "collected_at": row["collected_at"],
+                        "owner_binding_verified": True}
+    assert canonical["activation_scope_complete"]["value"] is False
+    assert canonical["activation_violations"] == {"value": None, "collected": False}
+    missing = canonical["activation_missing"]["value"]
+    assert ("RETRY_RECORD_UNAVAILABLE" in missing) is missing_file
+    assert ("RETRY_RECORD_TIMESTAMP_AFTER_READ:after" in missing) is (record_mode == "final-future-record")
+    assert ("RETRY_RECORD_TIMESTAMP_REGRESSED:after" in missing) is (record_mode == "final-backdated-record")
+    admitted = draft.observations["retry_record_snapshots"].value
+    if record_mode in {"final-future-record", "final-backdated-record"}:
+        assert draft.status.value == "ABORTED"
+        assert [row["stage"] for row in admitted] == ["before"]
+        assert steps[0]["file_bytes_sha256"] != steps[1]["file_bytes_sha256"]
+        assert "record_snapshot_generation_changed" not in draft.observations["retry_conflicts"].value
+    if record_mode == "same-time-reread":
+        assert [row["stage"] for row in admitted] == ["before", "after"]
+        assert admitted[0]["packet"] == admitted[1]["packet"]
+        assert steps[0]["file_bytes_sha256"] == steps[1]["file_bytes_sha256"]
 
 
 @pytest.mark.parametrize('mode',['normal','unresolved','declared-forbidden','declared-cost','manual-only','missing-event',

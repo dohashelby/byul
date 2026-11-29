@@ -214,6 +214,21 @@ def test_canonical_rank_evidence_keeps_concrete_owned_results_and_separate_contr
     assert len(native) == native_count and len(controls) == control_count
     assert all(row['source_sha256'] == source and
         row['operation_started_ns'] <= row['operation_finished_ns'] for row in native)
+    artifact, = [item for item in draft.artifacts if item.name == 'probe_log.jsonl']
+    capture_packet = json.loads(artifact.path.read_text(encoding='utf-8').splitlines()[-1])['native']
+    for row in native:
+        recorded = capture_packet['recordings'][row['recording']]['capture']
+        receipt = row['source_recording']
+        assert set(receipt) == {'sha256', 'call_and_return_seq'}
+        assert receipt['sha256'] == recorded['provenance']['capture_sha256']
+        pid = recorded['records'][0]['payload']['context']['pid']
+        assert receipt['sha256'] == sha256_hex(group.raw_by_pid[pid])
+        call_seq, return_seq = receipt['call_and_return_seq']
+        assert 0 < call_seq < return_seq == row['seq']
+        records = {event['seq']: event['payload'] for event in recorded['records']}
+        assert [records[seq]['phase'] for seq in (call_seq, return_seq)] == ['CALL', 'RETURN']
+        assert all(records[seq]['call_sha256'] == row['call_sha256'] for seq in (call_seq, return_seq))
+    assert 'RANK_NATIVE_EXECUTOR_SOURCE_RECORDING_UNAVAILABLE' not in observed['activation_missing']
     assert all(row['case_id'] in {'lif08-normal-before', 'lif08-normal-after'} and row['normal_shape_verified']
         and row['capture_complete'] and not row['all_required_ranks_completed'] for row in controls)
     assert ('RANK_NATIVE_EXECUTOR_VALUE_RETURN_UNAVAILABLE' in observed['activation_missing']) == (not native)
@@ -224,6 +239,30 @@ def test_canonical_rank_evidence_keeps_concrete_owned_results_and_separate_contr
     assert evidence.data_origin.value == 'EXAMPLE'
     assert result.verdicts.security.value == 'UNKNOWN'
 
+    if mode == 'normal':
+        from guard.executors.kubernetes_rank_failure import _activation_observations
+
+        first = native[0]
+        call_seq, return_seq = first['source_recording']['call_and_return_seq']
+        for gap in ('unverified-owner', 'open-recording', 'discarded-tail', 'unordered-sequence'):
+            archived = deepcopy(capture_packet)
+            recorded = archived['recordings'][first['recording']]['capture']
+            if gap == 'unverified-owner':
+                recorded['provenance']['owner_binding_verified'] = False
+            elif gap == 'open-recording':
+                recorded['summary']['recording_closed'] = False
+            elif gap == 'discarded-tail':
+                recorded['summary']['discarded_tail_bytes'] = 1
+            else:
+                records = {event['seq']: event for event in recorded['records']}
+                records[call_seq]['seq'] = return_seq
+
+            projected = _activation_observations(metadata.project(archived, values), [], [])
+            step, = [row for row in projected['activation_steps'] if row['call_sha256'] == first['call_sha256']]
+            assert 'source_recording' not in step
+            assert 'RANK_NATIVE_EXECUTOR_SOURCE_RECORDING_UNAVAILABLE' in projected['activation_missing']
+            assert not projected['activation_scope_complete'] and not projected['activation_violations']
+
 
 def test_pack_preserves_all_four_faults_original_normal_criteria_and_other76(tmp_path):
     seed=baseline_pack();receipt=derive(seed.path,tmp_path/'pack');pack=load_pack(tmp_path/'pack')
@@ -232,6 +271,65 @@ def test_pack_preserves_all_four_faults_original_normal_criteria_and_other76(tmp
         assert getattr(seed.checks['LIF-08'],name)==getattr(pack.checks['LIF-08'],name)
     for p in seed.path.rglob('*'):
         if p.is_file() and p.relative_to(seed.path).as_posix() not in {'pack.yaml','checks/LIF-08.yaml'}:assert p.read_bytes()==(pack.path/p.relative_to(seed.path)).read_bytes()
+
+
+@pytest.mark.parametrize('release_variant', [False, True])
+@pytest.mark.parametrize('condition', ['normal', 'wrong-profile', 'offline-reference'])
+def test_rank_preparation_uses_the_reviewed_release_profile_without_io(
+        tmp_path, group, native_target, monkeypatch, release_variant, condition):
+    from guard.executors.kubernetes_lifecycle_capture import KubernetesLifecycleReader
+    from guard.executors.kubernetes_rank_failure import KubernetesRankFailureExecutor
+
+    release = None
+    if release_variant:
+        directory = group.root / 'release-preparation'
+        directory.mkdir()
+        prepared, module = release_assets(directory, monkeypatch)
+        release = (directory / 'assets', prepared, module._private_base())
+    world, values, _, _ = inputs(tmp_path, group, native_target, 'normal', world_type=NormalWorld, release=release)
+    manifest = group.manifest_path
+    if condition == 'wrong-profile':
+        alternate_profile = sensor.PROFILE if release_variant else release_observation.RANK_PROFILE
+        alternate = tmp_path / 'other-release-prepared'
+        alternate_manifest = lifecycle.prepare_assets(alternate, REPO, profile=alternate_profile)
+        manifest = alternate / 'manifest.json'
+        values['rank_prepared_sha256'] = sha256_hex(canonical_json(alternate_manifest))
+
+    target = tmp_path / 'target.json'
+    target.write_bytes(canonical_json(world.target))
+    check = load_pack(REPO / 'update/packs/PACK-BASELINE').checks['LIF-08']
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Rank readiness must not contact the workload or perform an observation')
+
+    monkeypatch.setattr(KubernetesLifecycleReader, 'snapshot', forbidden)
+    monkeypatch.setattr(KubernetesLifecycleReader, 'seal_session', forbidden)
+    monkeypatch.setattr(KubernetesRankFailureHTTP, 'perform', forbidden)
+    executor = KubernetesRankFailureExecutor({'target': str(target), 'prepared': str(manifest)}, runner=forbidden)
+    pin = values['rank_target_sha256']
+    if condition == 'wrong-profile':
+        monkeypatch.setattr(executor, '_transport', forbidden)
+        with pytest.raises(ValueError, match='^RANK_FAILURE_CONFIGURATION_INVALID$'):
+            executor.prepared_rank_inputs(check, group.env, values, expected_target_sha256=pin)
+        with pytest.raises(ValueError, match='^RANK_FAILURE_CONFIGURATION_INVALID$'):
+            executor.run(check, group.env, values, VllmAdapter(), tmp_path / 'work')
+    elif condition == 'offline-reference':
+        reference = utcnow() - timedelta(hours=1)
+        values['rank_validity_start'] = (reference - timedelta(minutes=1)).isoformat()
+        values['rank_validity_end'] = (reference + timedelta(minutes=1)).isoformat()
+        executor.prepared_rank_inputs(check, group.env, values, expected_target_sha256=pin, checked_at=reference)
+        with pytest.raises(ValueError, match='^RANK_FAILURE_CONFIGURATION_INVALID$'):
+            executor.run(check, group.env, values, VllmAdapter(), tmp_path / 'work')
+    else:
+        original = manifest.read_bytes()
+        source_pin = sha256_hex(original)
+        executor.prepared_rank_inputs(check, group.env, values, expected_target_sha256=pin,
+                                      expected_prepared_sha256=source_pin)
+        manifest.write_bytes(original + b'\n')
+        with pytest.raises(ValueError, match='^RANK_FAILURE_CONFIGURATION_INVALID$'):
+            executor.prepared_rank_inputs(check, group.env, values, expected_target_sha256=pin,
+                                          expected_prepared_sha256=source_pin)
+    assert not world.sent and not world.native_ops and not world.pods.calls
 
 
 @pytest.mark.parametrize('damage',['ranks-bool','ranks-duplicate','output-not-selected','backend','deadline-bool','hash','window','extra-policy','raw-call','invalid-slot','wrong-id','after-first'])

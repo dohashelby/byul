@@ -3,6 +3,7 @@ import uuid
 from guard.collectors.file import load_bounded_json
 from guard.adapters import vllm_rank_failure_sensor as sensor,vllm_rank_failure_metadata as metadata
 from guard.adapters import vllm_release_observation_sensor as release_observation,vllm_lifecycle_profiles as profiles
+from guard.adapters.engine_profiles import supports
 from guard.models import DataOrigin,ExecStatus,canonical_json,sha256_hex,utcnow
 from guard.runtime.kubernetes_rank_failure import KubernetesRankFailureHTTP,PROFILE as HTTP_PROFILE,SLOTS
 from .http_common import Ctx,HttpCheckExecutor
@@ -15,7 +16,7 @@ ACTIVATION_OBSERVATIONS = {'activation_steps', 'activation_violations', 'activat
 
 
 def _activation_observations(projection, trials, diagnostics):
-    calls = {(row['recording'], row['pid'], row['start_ticks'], row['call_sha256']) for row in projection['calls']
+    calls = {(row['recording'], row['pid'], row['start_ticks'], row['call_sha256']): row for row in projection['calls']
         if row['point'] == 'MultiprocExecutor.execute_model' and row['phase'] == 'RETURN'
         and row['source_process_binding_observed']}
     native = [row for row in projection['samples']
@@ -25,13 +26,22 @@ def _activation_observations(projection, trials, diagnostics):
     controls = [row for row in trials if row['case_id'] in {'lif08-normal-before', 'lif08-normal-after'}
         and row.get('binding_verified') is True and row.get('policy_window_verified') is True
         and row.get('capture_complete') is True and row.get('normal_shape_verified') is True]
-    # These are independently observed facts. The native return did not identify the client control.
-    steps = [{'step': 'native-rank-executor-value-return', **{key: row[key] for key in (
-        'call_sha256', 'source_sha256', 'recording', 'seq', 'operation_started_ns', 'operation_finished_ns')}} for row in native]
-    steps += [{'step': 'direct-rank-normal-control', **row} for row in controls]
     missing = set(diagnostics)
     missing.update(f"{row['kind']}:{row['reason']}" if row.get('kind') is not None else row['reason']
                    for row in projection['missing'])
+    # The source recording identifies the native call. The HTTP control is a separate observation.
+    steps = []
+    for row in native:
+        key = (row['recording'], row['pid'], row['start_ticks'], row['call_sha256'])
+        step = {'step': 'native-rank-executor-value-return', **{field: row[field] for field in (
+            'call_sha256', 'source_sha256', 'recording', 'seq', 'operation_started_ns', 'operation_finished_ns')}}
+        receipt = calls[key].get('source_recording')
+        if receipt is None:
+            missing.add('RANK_NATIVE_EXECUTOR_SOURCE_RECORDING_UNAVAILABLE')
+        else:
+            step['source_recording'] = receipt
+        steps.append(step)
+    steps += [{'step': 'direct-rank-normal-control', **row} for row in controls]
     if not native:
         missing.add('RANK_NATIVE_EXECUTOR_VALUE_RETURN_UNAVAILABLE')
     if len(controls) != 2:
@@ -54,35 +64,83 @@ class KubernetesRankFailureExecutor(HttpCheckExecutor):
         if check.id!='LIF-08' or getattr(check,'collection_profile',None)!=PROFILE:raise ValueError('RANK_FAILURE_PROFILE_UNSUPPORTED')
         normalize_policy(values)
 
+    def _local_inputs(self, env, values, *, expected_target_sha256=None, expected_prepared_sha256=None,
+                      checked_at=None):
+        from guard.collectors.lifecycle import load_prepared
+
+        try:
+            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds'}:raise ValueError
+            if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
+            engine = env.engine
+            if not supports(engine.name, engine.version, 'rank_failure'):
+                raise ValueError
+            expected_profile = (release_observation.RANK_PROFILE if supports(engine.name, engine.version, 'rank_release_rows')
+                                else sensor.PROFILE)
+            target=load_bounded_json(self.cfg['target'])
+            target_hash = sha256_hex(canonical_json(target))
+            prepared = load_prepared(self.cfg['prepared'], expected_sha256=expected_prepared_sha256)
+            start, end = normalize_policy(values)
+            pins = (self.expected_target, expected_target_sha256)
+            observed_at = utcnow() if checked_at is None else checked_at
+            if (target_hash!=values['rank_target_sha256'] or env.ref().sha256!=values['rank_environment_sha256']
+                    or any(pin is not None and pin != target_hash for pin in pins) or prepared['profile'] != expected_profile
+                    or sha256_hex(canonical_json(prepared))!=values['rank_prepared_sha256'] or not start <= observed_at <= end):raise ValueError
+        except (KeyError,ValueError,TypeError,RuntimeError,OSError):raise ValueError('RANK_FAILURE_CONFIGURATION_INVALID') from None
+        return target, prepared
+
+    def _transport(self, target, env, *, runner):
+        return KubernetesRankFailureHTTP(target, env, runner=runner, duration=self.cfg.get('max_duration_seconds', 120),
+                                         binary=self.cfg.get('kubectl_binary', 'kubectl'))
+
+    @staticmethod
+    def _native_target(target, env, binding):
+        return {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': target['lab'], 'run_id': binding['run_id'],
+                'environment_ref': env.ref().model_dump(mode='json'),
+                'kubernetes': {'context': binding['context'], 'engine': binding['engine']}}
+
+    def _reader(self, target, env, prepared, *, runner):
+        return KubernetesLifecycleReader(target, env, prepared, runner=runner,
+            binary=self.cfg.get('kubectl_binary', 'kubectl'), duration=self.cfg.get('max_duration_seconds', 120))
+
+    def prepared_rank_inputs(self, check, env, values, *, expected_target_sha256=None,
+                             expected_prepared_sha256=None, checked_at=None):
+        """Validate both local binding constructors without collecting or dispatching."""
+        if self.common_records:
+            raise ValueError('RANK_FAILURE_PROFILE_UNSUPPORTED')
+        self.validate_policy(check, values)
+        target, prepared = self._local_inputs(env, values, expected_target_sha256=expected_target_sha256,
+                                              expected_prepared_sha256=expected_prepared_sha256,
+                                              checked_at=checked_at)
+
+        def offline_runner(*args, **kwargs):
+            raise RuntimeError('RANK_FAILURE_READINESS_IO_UNAVAILABLE')
+
+        try:
+            transport = self._transport(target, env, runner=offline_runner)
+            self._reader(self._native_target(target, env, transport.binding), env, prepared, runner=offline_runner)
+        except (KeyError, ValueError, TypeError, RuntimeError, OSError, OverflowError):
+            raise ValueError('RANK_FAILURE_CONFIGURATION_INVALID') from None
+
     def run(self,check,env,policy_values,adapter,workdir):
+        self.validate_policy(check,policy_values)
         if self.common_records:
             from .rank_common_input import run_records
-            self.validate_policy(check,policy_values)
             return run_records(check,env,policy_values,self.cfg,workdir,expected_target_sha256=self.expected_target,
                                expected_files=self.expected_common_files)
-        from guard.collectors.lifecycle import load_prepared
-        self.validate_policy(check,policy_values)
-        try:
-            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds'} or adapter is None:raise ValueError
-            if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
-            target=load_bounded_json(self.cfg['target'])
-            target_hash=sha256_hex(canonical_json(target));prepared=load_prepared(self.cfg['prepared']);start,end=normalize_policy(policy_values)
-            if (target_hash!=policy_values['rank_target_sha256'] or env.ref().sha256!=policy_values['rank_environment_sha256']
-                    or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,release_observation.RANK_PROFILE}
-                    or sha256_hex(canonical_json(prepared))!=policy_values['rank_prepared_sha256'] or not start<=utcnow()<=end):raise ValueError
-        except (KeyError,ValueError,TypeError,RuntimeError,OSError):raise ValueError('RANK_FAILURE_CONFIGURATION_INVALID') from None
-        transport=KubernetesRankFailureHTTP(target,env,runner=self.runner,duration=self.cfg.get('max_duration_seconds',120),binary=self.cfg.get('kubectl_binary','kubectl'))
+        if adapter is None:
+            raise ValueError('RANK_FAILURE_CONFIGURATION_INVALID')
+        target, prepared = self._local_inputs(env, policy_values)
+        transport = self._transport(target, env, runner=self.runner)
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,allow_mutating=False,
             keys={'none':None},secrets=[],cprobe=transport,workdir=workdir,started=utcnow(),http_probe_profile=HTTP_PROFILE)
         ctx._rank_prepared=prepared;return self._finish(ctx)
 
     def collect(self,ctx):
         start,end=normalize_policy(ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[]
-        native_target={'schema':'guard-kubernetes-lifecycle-target/1','lab':ctx.target['lab'],'run_id':ctx.cprobe.binding['run_id'],
-            'environment_ref':ctx.env.ref().model_dump(mode='json'),'kubernetes':{'context':ctx.cprobe.binding['context'],'engine':ctx.cprobe.binding['engine']}}
+        native_target = self._native_target(ctx.target, ctx.env, ctx.cprobe.binding)
         try:
-            reader=KubernetesLifecycleReader(native_target,ctx.env,ctx._rank_prepared,runner=self.runner,
-                binary=self.cfg.get('kubectl_binary','kubectl'),duration=self.cfg.get('max_duration_seconds',120));reader.snapshot()
+            reader = self._reader(native_target, ctx.env, ctx._rank_prepared, runner=self.runner)
+            reader.snapshot()
             for slot in SLOTS:
                 if slot.startswith('observe-') and not trials[0].get('normal_shape_verified'):continue
                 row={'case_id':'lif08-'+slot,'request_id_sha256':sha256_hex(('byul-lif08-'+token+'-'+slot).encode()),

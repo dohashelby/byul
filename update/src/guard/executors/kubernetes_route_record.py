@@ -9,7 +9,7 @@ import re
 from guard.models import DataOrigin, canonical_json, sha256_hex, utcnow
 from guard.models.objects import Observation
 from guard.runtime.bounded import capture_pipes
-from guard.runtime.kubernetes_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
+from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP, REQUEST_BINDING_PROFILE
 from .composite_collection import merge_drafts, select_policy, sub_check
 from .kubernetes_container_config import KubernetesContainerConfigExecutor
 from .kubernetes_fixed_record import FixedRecordProfile, FixedRecordReader
@@ -141,6 +141,29 @@ class KubernetesRouteRecordExecutor(KubernetesContainerConfigExecutor):
             raise ValueError("KUBERNETES_ROUTE_POLICY_INVALID")
         normalize_policy(values)
 
+    def prepared_route_record_only(self, check, env, values):
+        """Validate the bound stored-record input without reading any Pod or native session."""
+        from guard.adapters.vllm_file_read_sensor import dependency
+        from .run_binding import native_route_preparation_missing, stages_for
+
+        self.validate_policy(check, values)
+        try:
+            if (check.collection_profile != COMPOSITE_PROFILE or stages_for(check) != (1, 2)
+                    or set(values) != set(POLICY_TYPES) - {FILE_KEY}
+                    or set(self.cfg) - {"target", "kubectl_binary", "max_duration_seconds", "native_route"}
+                    or not native_route_preparation_missing(self.cfg)
+                    or env.ref().sha256 != values["route_environment_sha256"]):
+                raise ValueError
+            target = strict_json(dependency(self.cfg["target"], None), limit=65536)
+            reader = KubernetesRouteReader(target, env, values["route_session"],
+                binary=self.cfg.get("kubectl_binary", "kubectl"),
+                duration=self.cfg.get("max_duration_seconds", 30), runner=self._kubectl_runner)
+            if (reader.target_sha256 != values["route_target_sha256"]
+                    or self._expected_target_sha256 not in (None, reader.target_sha256)):
+                raise ValueError
+        except (AttributeError, KeyError, KubernetesBindingError, OSError, OverflowError, TypeError, ValueError):
+            raise ValueError("KUBERNETES_ROUTE_CONFIGURATION_INVALID") from None
+
     def run(self, check, env, policy_values, adapter, workdir):
         if getattr(check, "collection_profile", None) != COMPOSITE_PROFILE:
             return super().run(check, env, policy_values, adapter, workdir)
@@ -208,7 +231,11 @@ class KubernetesRouteRecordExecutor(KubernetesContainerConfigExecutor):
                     or provenance.get("owner_binding_verified") is not True or not start <= utcnow() <= end):
                 raise ValueError
             packet = strict_json(raw)
-            record = validate_capture(packet, kind="route", env_ref=ctx.env.ref().model_dump(mode="json"),
+            environment_ref = ctx.env.ref().model_dump(mode="json")
+            if (type(packet) is not dict
+                    or canonical_json(packet.get("environment_ref")) != canonical_json(environment_ref)):
+                raise ValueError
+            record = validate_capture(packet, kind="route", env_ref=environment_ref,
                                       run_id=reader.binding["run_id"], image=reader.binding["engine"]["image"])
             summary["record"] = {**record, "file_bytes_sha256": provenance["capture_sha256"],
                                  "file_bytes": provenance["bytes"], "file_identity": provenance["file_identity"],

@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import CodeType, FunctionType, ModuleType, SimpleNamespace
 
+import pytest
+
 from guard.adapters import vllm_engine_callback_sensor as sensor
 from guard.adapters import vllm_kernel_bounds_callback as kb
 from guard.executors import engine_callback_projection as projection
@@ -142,7 +144,86 @@ def test_real_input_preparation_code_across_the_block_boundary_completes_scope(t
     assert result['violation'] is False and result['full_scope'] is True and result['hardware_memory_checker'] is False
     calls = [r for r in rows if r['point'] in kb.TARGETS[kb.MODULE] and r['phase'] == 'CALL']
     assert len(calls) == 4 and all(r['entry_qualified_before'] for r in calls)
+    kernel_rows = [row for row in rows if row['schema'] == kb.SCHEMA]
+    assert {row['source_file_sha256'] for row in kernel_rows} == {kb.SOURCES[kb.MODULE]}
     assert 'reference' not in str(calls)  # 비교용 원 범위는 엔진 밖으로 나가지 않는다.
+
+
+@pytest.mark.parametrize(('field', 'replacement'), [
+    ('session_sha256', 'a' * 64),
+    ('point', 'prepare_pos_seq_lens'),
+    ('source_file_sha256', 'b' * 64),
+    ('entry_code_sha256', 'c' * 64),
+    ('schema', 'other-observer'),
+    ('entry_qualified_before', False),
+    ('phase', 'RAISE'),
+])
+def test_kernel_completion_requires_matching_terminal_receipt(tmp_path, field, replacement):
+    result, rows = run(tmp_path)
+    assert result['full_scope'] is True
+    terminal = next(row for row in rows if row['point'] == 'prepare_prefill_inputs' and row['phase'] == 'RETURN')
+    terminal[field] = replacement
+
+    projected = projection.project_kernel_bounds(CASES, rows, SECRET, TAGS)
+
+    assert projected['covered_cases'] == ['long']
+    assert projected['violation'] is None
+    assert 'kernel_terminal_unobserved' in projected['missing']
+
+
+def test_kernel_completion_excludes_duplicate_terminal_receipts(tmp_path):
+    result, rows = run(tmp_path)
+    assert result['full_scope'] is True
+    terminal = next(row for row in rows if row['point'] == 'prepare_prefill_inputs' and row['phase'] == 'RETURN')
+
+    projected = projection.project_kernel_bounds(CASES, [*rows, terminal.copy()], SECRET, TAGS)
+
+    assert projected['covered_cases'] == ['long']
+    assert 'kernel_terminal_unobserved' in projected['missing']
+
+
+def test_saved_kernel_receipt_requires_consistent_call_and_return_timestamps():
+    identity = {'schema': kb.SCHEMA, 'point': 'prepare_prefill_inputs', 'session_sha256': 'a' * 64,
+                'process_sha256': 'b' * 64, 'call_sha256': 'c' * 64, 'entry_code_sha256': 'd' * 64,
+                'source_file_sha256': next(iter(kb.KernelBoundsObserver.sources[kb.MODULE])),
+                'entry_qualified_before': True, 'operation_started_ns': 10}
+    call = {**identity, 'phase': 'CALL', 'operation_finished_ns': 10, 'fields': {'plan': {}}}
+    returned = {**identity, 'phase': 'RETURN', 'entry_qualified_after': True, 'operation_finished_ns': 11,
+                'fields': {'gpu_completion': True}}
+    cases = [{'case_id': 'saved-ordinary'}]
+    normal = projection.project_kernel_bounds(cases, [call, returned], SECRET, {})
+    assert normal['calls'] == 1 and 'kernel_terminal_unobserved' not in normal['missing']
+    assert normal['violation'] is None and normal['full_scope'] is False
+
+    for rows in ([{**call, 'operation_finished_ns': 11}, returned],
+                 [call, {**returned, 'operation_started_ns': 11}],
+                 [call, {**returned, 'operation_finished_ns': 9}]):
+        partial = projection.project_kernel_bounds(cases, rows, SECRET, {})
+        assert partial['calls'] == 1 and 'kernel_terminal_unobserved' in partial['missing']
+        assert partial['violation'] is None and partial['full_scope'] is False
+
+
+def test_kernel_completion_ignores_rows_from_other_observers(tmp_path):
+    result, rows = run(tmp_path)
+    terminal = next(row for row in rows if row['point'] == 'prepare_prefill_inputs' and row['phase'] == 'RETURN')
+    unrelated_row = {**terminal, 'schema': 'other-observer'}
+
+    assert projection.project_kernel_bounds(CASES, [*rows, unrelated_row], SECRET, TAGS) == result
+
+
+@pytest.mark.parametrize('source', [list(kb.KernelBoundsObserver.sources[kb.MODULE]), 'd' * 64])
+def test_kernel_unresolved_source_remains_a_partial_observation(tmp_path, source):
+    result, rows = run(tmp_path)
+    assert result['full_scope'] is True
+    for row in rows:
+        if row['schema'] == kb.SCHEMA:
+            row['source_file_sha256'] = source
+
+    projected = projection.project_kernel_bounds(CASES, rows, SECRET, TAGS)
+
+    assert projected['calls'] == result['calls'] == 4
+    assert projected['covered_cases'] == []
+    assert 'kernel_terminal_unobserved' in projected['missing']
 
 
 def test_uninitialized_padding_is_a_violation(tmp_path):

@@ -44,6 +44,11 @@ class World(BaseWorld):
         additions=deepcopy(world.observer.recorded)
         if self.mode=='mp-unobserved':additions=[r for r in additions if r['event']!='INITIALIZATION']
         if self.mode=='invalid-native':next(r['payload'] for r in additions if r['event']=='INITIALIZATION')['service_gate_verified']=True
+        if self.mode == 'mismatched-ready-handle':
+            returned = next(row['payload'] for row in additions if row['event'] == 'INITIALIZATION'
+                and row['payload']['point'] == 'WorkerProc.wait_for_response_handle_ready'
+                and row['payload']['phase'] == 'RETURN' and row['payload']['expected_handles'][0]['rank'] == 0)
+            returned['returned_handles'][0]['rank'] = 1
         def change(rows):
             rows[-1:-1]=additions;rows[-1]['monotonic_ns']=max(rows[-1]['monotonic_ns'],additions[-1]['monotonic_ns'])
         self.group.raw_by_pid[42]=revised(self.group.raw_by_pid[42],change)
@@ -172,6 +177,8 @@ def test_registered_cli_preparation_and_aggregate_claims_exact_refs(tmp_path,gro
 @pytest.mark.parametrize(('check_id', 'mode', 'profile'), [
     ('LIF-07', 'normal', sensor.PROFILE), ('LIF-09', 'normal', init_release.PROFILE),
     ('LIF-07', 'dead-process', sensor.PROFILE), ('LIF-09', 'before-shape', sensor.PROFILE),
+    ('LIF-07', 'normal', init_release.PROFILE), ('LIF-07', 'recovered-normal', init_release.PROFILE),
+    ('LIF-07', 'dead-process', init_release.PROFILE), ('LIF-07', 'mismatched-ready-handle', init_release.PROFILE),
 ])
 def test_canonical_initialization_evidence_preserves_bound_positive_steps(tmp_path, group, native_target, monkeypatch,
                                                                        check_id, mode, profile):
@@ -202,6 +209,33 @@ def test_canonical_initialization_evidence_preserves_bound_positive_steps(tmp_pa
     artifact, = [item for item in draft.artifacts if item.name == 'probe_log.jsonl']
     summary = json.loads(artifact.path.read_text().splitlines()[-1])
     assert summary['summary'] is True
+    parent_receipts = [row for row in observed['activation_steps'] if row['step'] == 'native-parent-ready-response-return']
+    expected_parent_ranks = []
+    if check_id == 'LIF-07' and profile == init_release.PROFILE and mode != 'dead-process':
+        expected_parent_ranks = [1] if mode == 'mismatched-ready-handle' else [0, 1]
+    assert sorted(row['rank'] for row in parent_receipts) == expected_parent_ranks
+    for row in parent_receipts:
+        receipt = row['source_recording']
+        recording = summary['native']['recordings'][row['recording']]
+        capture = recording['capture']
+        assert receipt['sha256'] == capture['provenance']['capture_sha256']
+        assert capture['provenance']['owner_binding_verified'] and capture['process_context_verified']
+        assert capture['summary']['recording_closed'] and capture['summary']['discarded_tail_bytes'] == 0
+        assert not receipt['image_digest_verified']
+        assert recording['session_owner_match'] and recording['listed_file_identity_match']
+        assert row['parent_pid'] == recording['pid'] and row['parent_start_ticks'] == recording['start_ticks']
+        assert row['source_sha256'] == source and row['declared_phase'] == values['init_phase']
+        first, last = receipt['call_and_return_seq']
+        assert first < last
+        records = {item['seq']: item for item in capture['records']}
+        for seq, phase in ((first, 'CALL'), (last, 'RETURN')):
+            payload = records[seq]['payload']
+            assert payload['phase'] == phase and payload['point'] == 'WorkerProc.wait_for_response_handle_ready'
+            assert payload['call_sha256'] == row['call_sha256'] and payload['response_status'] == row['status'] == 'READY'
+        assert records[first]['monotonic_ns'] <= row['operation_started_ns'] <= row['operation_finished_ns'] <= records[last]['monotonic_ns']
+        assert not any(row[key] for key in ('worker_send_verified', 'cross_process_group_verified',
+                                            'all_model_loads_verified', 'service_gate_verified'))
+    assert not any(row['step'] == 'native-worker-ready-send-return' for row in observed['activation_steps'])
     for row in native:
         receipt = row['source_recording']
         assert set(receipt) == {'sha256', 'aggregate_call_and_return_seq', 'ready_call_and_return_seq'}

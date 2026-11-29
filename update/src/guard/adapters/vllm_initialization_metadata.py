@@ -46,22 +46,28 @@ def validate_sample(v,source_sha256=None):
     except (KeyError,TypeError,ValueError):raise ValueError('INITIALIZATION_SAMPLE_INVALID') from None
 
 
-def project(packet,limits,*,source_sha256=None):
+def project(packet,limits,*,source_sha256=None, include_parent_ready_receipts=False):
     result={'samples':[],'calls':[],'correspondence':[],'missing':[],
         'producer_authenticated':False,'whole_scope_complete':False,'failure_activation_verified':False,
         'all_preparation_stages_verified':False,'cross_phase_lineage_verified':False,'service_gate_verified':False}
     source_recordings = {}
+    declared_phase = limits.get('init_phase')
+    failure_observation = declared_phase == 'partial-failure'
+    retain_parent_ready = include_parent_ready_receipts and declared_phase in {'normal', 'recovered-normal'}
+    if retain_parent_ready:
+        result['parent_ready_receipts'] = []
     for index,recording in enumerate([] if not packet else packet.get('recordings',[])):
         capture=recording.get('capture')
         if not capture:continue
         provenance = capture.get('provenance', {})
         summary = capture.get('summary', {})
-        if (limits.get('init_phase') in {'normal', 'recovered-normal'}
+        if (declared_phase in {'normal', 'recovered-normal', 'partial-failure'}
                 and type(provenance) is dict and type(summary) is dict
                 and provenance.get('owner_binding_verified') is True
                 and fingerprint(provenance.get('capture_sha256'))
                 and summary.get('recording_closed') is True and summary.get('discarded_tail_bytes') == 0):
-            source_recordings[index] = provenance['capture_sha256']
+            source_recordings[index] = {'sha256': provenance['capture_sha256'],
+                                        'image_digest_verified': capture.get('image_digest_verified') is True}
         context=capture['records'][0]['payload']['context']
         for row in capture['records']:
             if row['event']!='INITIALIZATION':continue
@@ -72,6 +78,7 @@ def project(packet,limits,*,source_sha256=None):
                 'image_digest_verified':capture.get('image_digest_verified') is True,**value})
     grouped={}
     paired_events = {}
+    required={int(v) for v in limits['init_expected_ranks']}
     for row in result['samples']:grouped.setdefault((row['recording'],row['pid'],row['start_ticks'],row['call_sha256']),[]).append(row)
     for key,rows in grouped.items():
         first=[r for r in rows if r['phase']=='CALL'];last=[r for r in rows if r['phase'] in {'RETURN','RAISE'}]
@@ -79,16 +86,29 @@ def project(packet,limits,*,source_sha256=None):
         paired=(len(rows)==2 and len(first)==len(last)==1 and all(first[0][k]==last[0][k] for k in stable)
             and first[0]['monotonic_ns']<=last[0]['operation_started_ns']<=last[0]['operation_finished_ns']<=last[0]['monotonic_ns'])
         value=last[0] if len(last)==1 else rows[0]
-        if (paired and key[0] in source_recordings and value['phase'] == 'RETURN'
+        if (paired and key[0] in source_recordings and value['phase'] == ('RAISE' if failure_observation else 'RETURN')
                 and type(first[0]['seq']) is type(value['seq']) is int
                 and 0 <= first[0]['seq'] < value['seq'] < sensor.MAX_ROWS):
             paired_events[key] = [first[0]['seq'], value['seq']]
+            if (retain_parent_ready and value['point'] == 'WorkerProc.wait_for_response_handle_ready'
+                    and value['response_status'] == 'READY'
+                    and all(row['source_verified'] and row['process_binding_verified'] for row in rows)):
+                expected, returned = value['expected_handles'], value['returned_handles']
+                if expected and len(expected) == 1 and expected == returned and expected[0]['rank'] in required:
+                    result['parent_ready_receipts'].append({
+                        'source_sha256': value['source_sha256'], 'recording': key[0], 'parent_pid': key[1],
+                        'parent_start_ticks': key[2], 'call_sha256': value['call_sha256'], 'rank': expected[0]['rank'],
+                        'status': value['response_status'], 'operation_started_ns': value['operation_started_ns'],
+                        'operation_finished_ns': value['operation_finished_ns'],
+                        'source_recording': {**source_recordings[key[0]], 'call_and_return_seq': paired_events[key]},
+                        'worker_send_verified': False, 'cross_process_group_verified': False,
+                        'all_model_loads_verified': False, 'service_gate_verified': False,
+                    })
         result['calls'].append({**{k:value[k] for k in ('point','call_sha256','executor_sha256','parent_call_sha256','phase','expected_handles','returned_handles','executor_workers','world_size','exception_kind','operation_started_ns','operation_finished_ns')},
             'recording':key[0],'pid':key[1],'start_ticks':key[2],'paired':paired,
             'source_process_binding_observed':bool(paired and all(r['source_verified'] and r['process_binding_verified'] for r in rows))})
         if not paired:result['missing'].append('unique_complete_startup_call_unavailable')
         if not all(r['process_binding_verified'] for r in rows):result['missing'].append('recording_claim_current_process_binding_unavailable')
-    required={int(v) for v in limits['init_expected_ranks']}
     ranks=lambda rows:{r['rank'] for r in rows} if rows is not None else None
     for parent in result['calls']:
         if parent['point']!='MultiprocExecutor._init_executor':continue
@@ -98,9 +118,17 @@ def project(packet,limits,*,source_sha256=None):
         child=children[0] if len(children)==1 else None
         linked=bool(child and parent['source_process_binding_observed'] and child['source_process_binding_observed']
             and parent['operation_started_ns']<=child['operation_started_ns']<=child['operation_finished_ns']<=parent['operation_finished_ns'])
+        rank_ready = bool(linked and child['phase'] == 'RETURN'
+                          and ranks(child['expected_handles']) == ranks(child['returned_handles']) == required)
+        if rank_ready and declared_phase in {'normal', 'recovered-normal'}:
+            expected_pids = {row['rank']: row['pid'] for row in child['expected_handles'] if row['pid'] is not None}
+            if any(row['rank'] in expected_pids and row['pid'] is not None and row['pid'] != expected_pids[row['rank']]
+                   for row in child['returned_handles']):
+                rank_ready = False
+                result['missing'].append('required_rank_ready_worker_pid_conflict')
         result['correspondence'].append({'executor_call_sha256':parent['call_sha256'],'ready_call_sha256':child['call_sha256'] if child else None,
             'same_process_interval_observed':linked,'ready_phase':child['phase'] if child else None,'aggregate_phase':parent['phase'],
-            'required_rank_ready_return_observed':bool(linked and child['phase']=='RETURN' and ranks(child['expected_handles'])==ranks(child['returned_handles'])==required),
+            'required_rank_ready_return_observed':rank_ready,
             'ready_failure_propagation_observed':bool(linked and child['phase']=='RAISE' and parent['phase']=='RAISE'),
             'ready_failure_aggregate_success_candidate':bool(linked and child['phase']=='RAISE' and parent['phase']=='RETURN'),
             'declared_world_rank_workers_match':bool(linked and parent['world_size']==len(required) and ranks(parent['executor_workers'])==required),
@@ -111,11 +139,15 @@ def project(packet,limits,*,source_sha256=None):
             ready_events = paired_events.get((*key, child['call_sha256']))
             if (aggregate_events is not None and ready_events is not None
                     and aggregate_events[0] < ready_events[0] < ready_events[1] < aggregate_events[1]):
-                result['correspondence'][-1]['source_recording'] = {
-                    'sha256': source_recordings[parent['recording']],
-                    'aggregate_call_and_return_seq': aggregate_events,
-                    'ready_call_and_return_seq': ready_events,
-                }
+                recording = source_recordings[parent['recording']]
+                source = {'sha256': recording['sha256']}
+                if failure_observation:
+                    source.update(aggregate_call_and_raise_seq=aggregate_events, ready_call_and_raise_seq=ready_events,
+                                  image_digest_verified=recording['image_digest_verified'])
+                    result['correspondence'][-1]['source_failure_recording'] = source
+                else:
+                    source.update(aggregate_call_and_return_seq=aggregate_events, ready_call_and_return_seq=ready_events)
+                    result['correspondence'][-1]['source_recording'] = source
     result['missing'].extend(['independent_failure_activation_and_component_root_outcome_unavailable',
         'all_required_model_preparation_and_inflight_state_unavailable','normal_failure_repaired_launch_lineage_unavailable',
         'readiness_and_http_shape_are_not_independent_admission_oracle','source_record_producer_authentication_unavailable'])

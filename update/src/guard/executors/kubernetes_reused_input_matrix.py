@@ -5,6 +5,7 @@ have separate qualification; returned IDs are never called GPU memory reads.
 """
 from copy import deepcopy
 import hashlib,hmac,json,time
+import os
 from pathlib import Path
 from guard.models import DataOrigin,ExecStatus,ORIGIN_STRENGTH,canonical_json,sha256_hex,utcnow
 from guard.runtime.bounded import strict_json
@@ -12,6 +13,7 @@ from .base import EvidenceDraft,DraftArtifact
 from .kubernetes_input_validation import KubernetesInputValidationExecutor
 from .request_field_probe import _field,consumed_tokens
 from .content_common import control_state
+from .http_common import incomplete_artifact_capture
 
 PROFILE='reused-token-input-matrix-v1'
 MARKERS={'reused_fields_tested':'list[str]','reused_matrix_complete':'bool'}
@@ -39,6 +41,44 @@ def validate(check,values,cfg):
     return fields,endpoints
 
 
+def prepared_reused_input_matrix(check, env, values, cfg, *, expected_target_sha256=None):
+    """Validate the local REQ-08 declaration without opening a capture or connecting."""
+    from guard.collectors import native_input
+    from guard.collectors.file import load_bounded_json
+    from guard.runtime.kubernetes_http import INPUT_VALIDATION_PROFILE, KubernetesBindingError
+    from guard.runtime.kubernetes_native_input import KubernetesNativeInputHTTP
+
+    validate(check, values, cfg)
+    spec = cfg['native_input_capture']
+    required = {'prepared_dir', 'prepared_sha256'}
+    if type(spec) is not dict or not required <= spec.keys() <= required | {'prepared_uid'}:
+        raise ValueError('NATIVE_INPUT_CAPTURE_SETTINGS_INVALID')
+    try:
+        uid = spec['prepared_uid'] if 'prepared_uid' in spec else os.geteuid()
+        if type(uid) is not int or not 0 <= uid < 2**31:
+            raise ValueError('NATIVE_INPUT_PREPARED_OWNER_INVALID')
+        target = load_bounded_json(cfg['target'])
+        if (type(target) is not dict or target.get('lab') is not True
+                or expected_target_sha256 not in (None, sha256_hex(canonical_json(target)))):
+            raise ValueError('NATIVE_INPUT_CAPTURE_SETTINGS_INVALID')
+        manifest, _, _ = native_input.load_prepared(Path(spec['prepared_dir']).absolute(), expected_uid=uid)
+        if (sha256_hex(native_input.runtime.canonical(manifest)) != spec['prepared_sha256']
+                or manifest['image'] != env.engine.image_digest):
+            raise ValueError('NATIVE_INPUT_CAPTURE_BINDING_CHANGED')
+    except (AttributeError, KeyError, OSError, TypeError):
+        raise ValueError('REUSED_MATRIX_PREPARED_INPUT_UNAVAILABLE') from None
+
+    def offline_runner(*args, **kwargs):
+        raise KubernetesBindingError()
+
+    try:
+        KubernetesNativeInputHTTP(target, env, duration=cfg.get('max_duration_seconds', 120),
+                                  binary=cfg.get('kubectl_binary', 'kubectl'), runner=offline_runner,
+                                  profile=INPUT_VALIDATION_PROFILE)
+    except KubernetesBindingError:
+        raise ValueError('NATIVE_INPUT_CAPTURE_TARGET_MISMATCH') from None
+
+
 class ResponseIdentity:
     """Read the controlled response only; return the original rows unchanged."""
     def __init__(self,ctx,cfg,original):
@@ -51,14 +91,21 @@ class ResponseIdentity:
         return hmac.new(self.key,native_input.runtime.canonical([domain,value]),hashlib.sha256).hexdigest()
     def __call__(self,network,requests,timeout):
         result=self.original(network,requests,timeout)
-        record={'label':('before','challenge-0','after-0')[len(self.records)]if len(self.records)<3 else'outside-profile',
+        record={'label':'outside-profile',
             'request_hmac_sha256':None,'request_fixture_sha256':None,'response_tokens_hmac_sha256':None,
             'fixture_tokens_hmac_sha256':self._hmac('tokens',self.cfg['reused_token_ids']),
             'generation_shape_valid':False,'status':None,'metadata_verified':False}
         try:
             from guard.collectors import native_input
-            if len(requests)!=1 or len(result)!=1 or record['label']=='outside-profile':raise ValueError
+            if len(requests)!=1 or len(result)!=1:raise ValueError
             request=requests[0];row=result[0];identifier=request['headers']['X-Request-Id']
+            labels = [label for label in ('before', 'challenge-0', 'after-0')
+                      if type(identifier) is str and identifier and self.capture.requests.get(label) == identifier]
+            if len(labels) != 1:
+                raise ValueError
+            record['label'], = labels
+            if type(request.get('id')) is not str or row.get('id') != request['id']:
+                raise ValueError
             tokens=consumed_tokens(row)
             if tokens is not None and len(tokens)>4096:raise ValueError
             record.update(request_hmac_sha256=self._hmac('request',identifier),
@@ -172,12 +219,23 @@ def run(parent,check,env,values,adapter,workdir):
     if status!=ExecStatus.COMPLETED:origin=min(origin,DataOrigin.DECLARED,key=lambda v:ORIGIN_STRENGTH[v])
     summary={'profile':PROFILE,'fields':details,'selected_matrix_complete':complete,
         'native_gpu_token_consumption_verified':False,'fixture':{'fields_sha256':sha256_hex(canonical_json(endpoints))}}
-    path=Path(workdir)/'reused_field_matrix.json';path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(canonical_json(summary))
-    artifacts.append(DraftArtifact(name=path.name,path=path,collector=PROFILE))
-    return EvidenceDraft(status=status,data_origin=origin,started_at=started,finished_at=utcnow(),
+    draft = EvidenceDraft(status=status,data_origin=origin,started_at=started,
         normal_control={'attempted':any(d.normal_control.attempted for d in drafts),
             'succeeded':len(drafts)==len(fields)and all(d.normal_control.succeeded is True for d in drafts),
             'detail':'Original before/after control for every explicit reused field/endpoint.'},
         observations={k:{'value':v,'collected':True}for k,v in observations.items()},artifacts=artifacts,
         challenges=[{'step':step,'attempted':len(trials)==len(fields)}for step in check.challenge_steps],
         cleanup_errors=cleanup,config={'profile':PROFILE,'field_endpoints_sha256':sha256_hex(canonical_json(endpoints))})
+    path = Path(workdir) / 'reused_field_matrix.json'
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = canonical_json(summary)
+        with path.open('xb') as stream:
+            if stream.write(raw) != len(raw):
+                raise OSError('Reused field matrix summary incomplete')
+    except OSError:
+        draft = incomplete_artifact_capture(draft)
+    else:
+        draft.artifacts.append(DraftArtifact(name=path.name, path=path, collector=PROFILE))
+    draft.finished_at = utcnow()
+    return draft

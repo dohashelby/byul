@@ -91,6 +91,8 @@ def test_original_record_bytes_and_reported_failure_recovery_are_preserved(tmp_p
         assert [(r['error_type'],r['reader_returned_any_tensor'],r['yield_count']) for r in rows]==[
             ('SafetensorError',False,0),(None,True,196)]
         assert 'normal:native_consumption_unavailable' in value.observations['supply_boot_missing'].value
+    else:
+        assert not value.observations['supply_boot_normal_verified'].value
     normalized=__import__('guard.core.run',fromlist=['_normalize'])._normalize(check,value)
     assert normalized['observations']['supply_boot_sessions']['value']==sessions
     assert not value.observations['supply_boot_complete'].value

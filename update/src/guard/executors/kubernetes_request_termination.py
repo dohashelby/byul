@@ -9,6 +9,7 @@ from guard.adapters.vllm_request_termination import SCOPES, project_native
 from guard.models import DataOrigin, ExecStatus, ORIGIN_STRENGTH, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import KubernetesHTTP, TERMINATION_PROFILE,SGLANG_TERMINATION_PROFILE
+from guard.runtime.response_evidence import complete_body
 from .http_common import Ctx, HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
@@ -35,6 +36,50 @@ def normalize_policy(values):
             raise ValueError
         return start,end
     except (KeyError,TypeError,ValueError):raise ValueError("TERMINATION_POLICY_INVALID") from None
+
+
+def _ordinary_control_steps(replies, transport, start, end):
+    """Retain each completed ordinary request with its own transport result."""
+    binding = transport.get("binding")
+    requests = transport.get("requests")
+    if type(binding) is not dict or not binding or type(requests) is not list:
+        return []
+    binding_sha256 = sha256_hex(canonical_json(binding))
+    if transport.get("binding_sha256") != binding_sha256:
+        return []
+
+    steps = []
+    digest_fields = ("request_id_sha256", "request_body_sha256", "response_body_sha256")
+    for slot in ("before", "after"):
+        case_id = "lif10-" + slot
+        row = replies.get(slot, {})
+        receipts = [item for item in requests if type(item) is dict and item.get("id") == case_id]
+        if (row.get("case_id") != case_id or type(row.get("outcome")) is not int or row["outcome"] != 200
+                or len(receipts) != 1
+                or any(row.get(flag) is not True for flag in ("attempted", "normal_shape_verified",
+                                                              "capture_complete", "policy_window_verified"))):
+            continue
+        receipt, = receipts
+        if (type(receipt.get("outcome")) is not int or receipt["outcome"] != row["outcome"]
+                or receipt.get("binding_verified_before_after") is not True
+                or receipt.get("capture_complete") is not True or type(row.get("response_body_bytes")) is not int
+                or not 0 < row["response_body_bytes"] <= 128 * 1024
+                or any(type(row.get(key)) is not str or re.fullmatch(r"[0-9a-f]{64}", row[key]) is None
+                       for key in digest_fields)):
+            continue
+        try:
+            started_at, finished_at = _time(row.get("started_at")), _time(row.get("finished_at"))
+        except ValueError:
+            continue
+        if not start <= started_at <= finished_at <= end:
+            continue
+        if steps and (started_at < _time(steps[0]["finished_at"])
+                      or row["request_id_sha256"] == steps[0]["request_id_sha256"]):
+            continue
+        fields = (*digest_fields, "case_id", "outcome", "started_at", "finished_at", "response_body_bytes")
+        steps.append({"step": "direct-termination-normal-control", "owner_binding_sha256": binding_sha256,
+                      **{key: row[key] for key in fields}})
+    return steps
 
 
 from .lifecycle_common_input_consumption import LifecycleCommonInputConsumer
@@ -82,27 +127,72 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         return implementation(self.common_input_config(),runner=self.runner,environ=self._environ,
             expected_target_sha256=self.expected_target_sha256)
 
-    def run(self,check,env,policy_values,adapter,workdir):
-        consumer=self._consumer(check)
-        if consumer is not self:return consumer.run(check,env,policy_values,adapter,workdir)
-        self.validate_policy(check,policy_values)
+    def _runtime_inputs(self, env, policy_values, *, expected_target_sha256=None, expected_prepared_sha256=None,
+                        checked_at=None):
         from guard.collectors.lifecycle import load_prepared
+
         try:
-            if set(self.cfg)-self.configuration_keys or adapter is None or self.cfg.get('node_image_verification')not in (None,'local-containerd-v1'):raise ValueError
+            if set(self.cfg)-self.configuration_keys or self.cfg.get('node_image_verification')not in (None,'local-containerd-v1'):raise ValueError
             if 'retry_scope' in self.cfg and (type(self.cfg['retry_scope']) is not str or not self.cfg['retry_scope']):raise ValueError
             if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
             target=load_bounded_json(self.cfg["target"])
             digest=sha256_hex(canonical_json(target))
+            pins = (self.expected_target_sha256, expected_target_sha256)
             if (digest!=policy_values[self.policy_prefix+"_target_sha256"] or env.ref().sha256!=policy_values[self.policy_prefix+"_environment_sha256"]
-                    or self.expected_target_sha256 is not None and self.expected_target_sha256!=digest):raise ValueError
-            prepared=load_prepared(self.cfg["prepared"])
+                    or any(pin is not None and pin != digest for pin in pins)):raise ValueError
+            prepared_path = self.cfg['prepared']
+            prepared = (load_prepared(prepared_path) if expected_prepared_sha256 is None
+                        else load_prepared(prepared_path, expected_sha256=expected_prepared_sha256))
             if prepared["profile"] not in self.supported_native_profiles:raise ValueError
             start,end=self.policy_normalizer(policy_values)
-            if not start<=utcnow()<=end:raise ValueError
+            observed_at = utcnow() if checked_at is None else checked_at
+            if not start <= observed_at <= end:raise ValueError
         except (KeyError,ValueError,TypeError,OSError,RuntimeError):raise ValueError("TERMINATION_CONFIGURATION_INVALID") from None
         selected_transport=SGLANG_TERMINATION_PROFILE if prepared["profile"]=="sglang-native-lifecycle-metadata/1"else self.transport_profile
-        transport=KubernetesHTTP(target,env,duration=self.cfg.get("max_duration_seconds",120),runner=self.runner,
-            binary=self.cfg.get("kubectl_binary","kubectl"),profile=selected_transport)
+        return target, prepared, selected_transport
+
+    def _termination_transport(self, target, env, profile, *, runner):
+        return KubernetesHTTP(target, env, duration=self.cfg.get("max_duration_seconds", 120), runner=runner,
+            binary=self.cfg.get("kubectl_binary", "kubectl"), profile=profile)
+
+    @staticmethod
+    def _termination_native_target(target, env, binding):
+        return {"schema": "guard-kubernetes-lifecycle-target/1", "lab": target["lab"],
+                "run_id": binding["run_id"], "environment_ref": env.ref().model_dump(mode="json"),
+                "kubernetes": {"context": binding["context"], "engine": binding["engine"]}}
+
+    def _termination_reader(self, target, env, prepared, *, runner):
+        return KubernetesLifecycleReader(target, env, prepared, runner=runner,
+            binary=self.cfg.get("kubectl_binary", "kubectl"), duration=self.cfg.get("max_duration_seconds", 120),
+            node_image_verification=self.cfg.get("node_image_verification"))
+
+    def prepared_termination_inputs(self, check, env, values, *, expected_target_sha256=None,
+                                    expected_prepared_sha256=None, checked_at=None):
+        """Validate local LIF-10 input declarations without contacting the cluster."""
+        if type(self) is not KubernetesRequestTerminationExecutor or check.id != "LIF-10":
+            raise ValueError("TERMINATION_PROFILE_UNSUPPORTED")
+        self.validate_policy(check, values)
+        target, prepared, profile = self._runtime_inputs(env, values, expected_target_sha256=expected_target_sha256,
+            expected_prepared_sha256=expected_prepared_sha256, checked_at=checked_at)
+
+        def offline_runner(*args, **kwargs):
+            raise RuntimeError("TERMINATION_READINESS_IO_UNAVAILABLE")
+
+        try:
+            transport = self._termination_transport(target, env, profile, runner=offline_runner)
+            native_target = self._termination_native_target(target, env, transport.binding)
+            self._termination_reader(native_target, env, prepared, runner=offline_runner)
+        except (KeyError, ValueError, TypeError, OSError, RuntimeError):
+            raise ValueError("TERMINATION_CONFIGURATION_INVALID") from None
+
+    def run(self,check,env,policy_values,adapter,workdir):
+        consumer=self._consumer(check)
+        if consumer is not self:return consumer.run(check,env,policy_values,adapter,workdir)
+        self.validate_policy(check,policy_values)
+        if adapter is None:
+            raise ValueError("TERMINATION_CONFIGURATION_INVALID")
+        target, prepared, selected_transport = self._runtime_inputs(env, policy_values)
+        transport = self._termination_transport(target, env, selected_transport, runner=self.runner)
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,
             allow_mutating=False,keys={"none":None},secrets=[],cprobe=transport,workdir=workdir,started=utcnow(),
             http_probe_profile=selected_transport)
@@ -114,15 +204,12 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         summary={"profile":PROFILE,"attempts":[],"native":None,"diagnostic_codes":[],
             "fixture":{"profile":PROFILE},"scope":"one selected client disconnect; controller/worker/ref claims remain separate",
             "worker_gpu_release_verified":False,"whole_scope_complete":False}
-        native_target={"schema":"guard-kubernetes-lifecycle-target/1","lab":ctx.target["lab"],
-            "run_id":ctx.cprobe.binding["run_id"],"environment_ref":ctx.env.ref().model_dump(mode="json"),
-            "kubernetes":{"context":ctx.cprobe.binding["context"],"engine":ctx.cprobe.binding["engine"]}}
+        native_target = self._termination_native_target(ctx.target, ctx.env, ctx.cprobe.binding)
         reader=None;packet=None;replies={};token=uuid.uuid4().hex
         request_sha=None;request_hmac=None;sealed=False;seal_attempted=False
         modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"}
         try:
-            reader=KubernetesLifecycleReader(native_target,ctx.env,ctx._termination_prepared,
-                runner=self.runner,binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120),node_image_verification=self.cfg.get("node_image_verification"))
+            reader = self._termination_reader(native_target, ctx.env, ctx._termination_prepared, runner=self.runner)
             reader.snapshot()
             for slot in ("before","disconnect","after"):
                 if modern and slot=="after" and replies.get("disconnect",{}).get("attempted"):
@@ -176,6 +263,10 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                         row["normal_shape_verified"]=(type(value) is dict and value.get("model")==ctx.api_model
                             and type(value.get("choices")) is list and 1<=len(value["choices"])<=8
                             and all(type(c) is dict and type(c.get("text")) is str for c in value["choices"]))
+                        if (row["normal_shape_verified"]
+                                and (response.get("id"), response.get("method"), response.get("mode"))
+                                == (row["case_id"], "POST", "json") and complete_body(response) is not None):
+                            row.update(response_body_sha256=response["body_sha256"], response_body_bytes=response["body_bytes"])
                     if slot!="disconnect" and not row["normal_shape_verified"]:summary["diagnostic_codes"].append("TERMINATION_NORMAL_CONTROL_UNVERIFIED")
                 except Exception:summary["diagnostic_codes"].append("TERMINATION_PROBE_UNAVAILABLE")
                 finally:
@@ -222,8 +313,9 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "termination_scope_complete":False,"worker_gpu_release_verified":False}
         case_complete=bool(sealed and replies.get("before",{}).get("normal_shape_verified")and replies.get("after",{}).get("normal_shape_verified")and replies.get("disconnect",{}).get("expected_client_close")and all(r.get("policy_window_verified")for r in summary["attempts"])and not summary["http_transport"]["collection_gap"])
         full=bool(modern and case_complete and projected["whole_scope_complete"])
+        ordinary_controls = _ordinary_control_steps(replies, summary["http_transport"], start, end)
         values.update(termination_scope_complete=full,worker_gpu_release_verified=bool(full and projected["worker_gpu_release_verified"]),
-            activation_steps=projected.get("activation_steps",projected["scope_status"]),
+            activation_steps=[*projected.get("activation_steps",projected["scope_status"]), *ordinary_controls],
             activation_violations=projected.get("activation_violations",[])if case_complete else[],
             activation_missing=projected.get("activation_missing",["legacy_native_full_resource_evidence"])+([]if case_complete else["termination_procedure_incomplete"]),activation_scope_complete=bool(modern and case_complete and projected.get('activation_scope_complete',False)))
         summary["whole_scope_complete"]=full;summary["worker_gpu_release_verified"]=values["worker_gpu_release_verified"]

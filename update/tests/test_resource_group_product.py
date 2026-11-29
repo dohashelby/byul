@@ -1,5 +1,6 @@
 """EXAMPLE CLI evidence retains residual namespace references and closed gates."""
 from copy import deepcopy
+from datetime import timedelta
 import json
 from pathlib import Path
 import sys
@@ -13,17 +14,74 @@ from guard.adapters import resource_recovery_probe as selected_probe
 from guard.cli import app
 from guard.core.judge import judge_evidence
 from guard.core.run import _normalize
+from guard.executors.kubernetes_resource_recovery import _namespace_observations
 from guard.executors.registry import build_executor
 from guard.models import DataOrigin, Evidence, canonical_json, load_pack, sha256_hex, utcnow
 from guard.runtime import kubernetes_http as http
 from guard.runtime import resource_group_source
 from guard.store import Store
 from tests.builders import dummy_ref, policy,T0
-from tests.test_a1_resource_recovery_product import inputs
+from tests.test_a1_resource_recovery_product import inputs, selection
 from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_lifecycle_capture import case,external
 from tests.test_lifecycle_sensor import writer_factory
 from tests.test_resource_group_probe import owned_child
+
+
+@pytest.mark.parametrize(('stage', 'status', 'complete', 'start_delta_ns', 'end_delta_ns', 'accepted'), [
+    ('after', 'absent', True, 0, 0, True),
+    ('after', 'replaced', True, 0, 0, True),
+    ('after', 'replaced', False, 0, 0, False),
+    ('before', 'absent', True, 0, 0, False),
+    ('after', 'absent', True, -1, 0, False),
+    ('after', 'replaced', True, 0, 1, False),
+])
+def test_lif11_preserves_only_a_complete_after_census_of_original_owners(
+        stage, status, complete, start_delta_ns, end_delta_ns, accepted):
+    owner = selection()['owners'][0]
+    owner_id, original = owner['id'], owner['context']
+    scope = {'schema': probe.SELECTION_SCHEMA, 'owners': [{'id': owner_id, 'context': original}]}
+    scope_sha256 = sha256_hex(probe.canonical(scope))
+    observer = {**original, 'pid': original['pid'] + 1}
+    contexts = [observer]
+    if status == 'replaced':
+        contexts.append({**original, 'start_ticks': original['start_ticks'] + 1})
+    end = T0 + timedelta(seconds=1)
+    packet = {
+        'schema': probe.SCHEMA, 'selection_sha256': scope_sha256, 'observer': observer,
+        'started_wall_ns': int(T0.timestamp()) * 10**9 + start_delta_ns,
+        'finished_wall_ns': int(end.timestamp()) * 10**9 + end_delta_ns,
+        'started_monotonic_ns': 1, 'finished_monotonic_ns': 1 + 10**9 + end_delta_ns - start_delta_ns,
+        'namespace_scan_complete': complete, 'explicit_pid_subset': False,
+        'processes': [{'pid': context['pid'], 'context': context, 'parent_pid': 1, 'stable': True,
+                       'generation_stable': True, 'diagnostic_codes': []} for context in contexts],
+        'owners': [{'id': owner_id, 'status': status}],
+        'references': [{'pid': observer['pid'], 'start_ticks': observer['start_ticks'],
+                        'kind': 'socket', 'device': 1, 'inode': 200, 'fd': 7}],
+        'named_shm': [], 'diagnostic_codes': [] if complete else ['RESOURCE_GROUP_SCAN_INCOMPLETE'],
+        'unix_filesystem_paths_removed_verified': False, 'gpu_release_verified': False,
+        'whole_group_recovery_verified': False, 'producer_authenticated': False,
+        'resource_contents_read': False, 'processes_signalled': False,
+    }
+    assert probe.validate_result(packet, scope) == packet
+    row = {
+        'stage': stage, 'collected': True, 'owner_binding_verified': True, 'clock_window_verified': True,
+        'started_at': T0.isoformat(), 'finished_at': end.isoformat(), 'packet': packet,
+        'selection_sha256': scope_sha256, 'probe_source_sha256': resource_group_source.GROUP_SHA256,
+        'context_source_sha256': resource_group_source.SELECTED_SHA256,
+    }
+    target_sha256 = sha256_hex(b'EXAMPLE selected target')
+    result = _namespace_observations([row], scope, target_sha256, T0, end)
+
+    if accepted:
+        step, = result
+        assert step['selected_owner_statuses'] == {owner_id: status}
+        assert step['packet_sha256'] == sha256_hex(canonical_json(packet))
+        assert step['target_sha256'] == target_sha256 and step['selection_sha256'] == scope_sha256
+        assert step['held_references'] == [] and step['matched_owner_ids'] == []
+        assert step['global_release_verified'] is False and step['producer_authenticated'] is False
+    else:
+        assert result == []
 
 
 @pytest.mark.parametrize('mode',['retained-alias','collection-error','incomplete','owner-clock-invalid'])

@@ -219,6 +219,18 @@ def test_actual_fresh_binding_requires_genuine_asgi_disconnect_for_termination_a
         assert projected['anchor']['asgi_request_sha256'] == request
         assert {event['scope'] for event in projected['events']} == {'asgi_transport'}
         assert projected['scope_status'][0]['termination_verified'] is False
+        saved = deepcopy(packet)
+        saved_rows = saved['recordings'][0]['capture']['records']
+        original_return = next(row for row in saved_rows if row['event'] == 'ASGI' and row['payload']['phase'] == 'APP_RETURN')
+        invocation = original_return['payload']['asgi_invocation_sha256']
+        assert invocation == projected['anchor']['asgi_invocation_sha256']
+        other_invocation = ('1' if invocation[0] == '0' else '0') + invocation[1:]
+        other_return = {**original_return, 'seq': saved_rows[-1]['seq'], 'monotonic_ns': saved_rows[-1]['monotonic_ns'],
+                        'payload': {**original_return['payload'], 'asgi_invocation_sha256': other_invocation}}
+        saved_rows[-1]['seq'] += 1
+        saved_rows.insert(-1, other_return)
+        replayed = project_termination(saved, request, 500, ['asgi_transport'], request_hmac=request)
+        assert replayed['events'] == projected['events'] and replayed['scope_status'] == projected['scope_status']
     else:
         assert projected['anchor'] is None and projected['events'] == []
     assert not projected['worker_gpu_release_verified'] and not projected['whole_scope_complete']

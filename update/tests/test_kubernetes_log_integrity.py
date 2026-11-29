@@ -3,6 +3,7 @@
 kubectl은 부르지 않는다. 엔진 응답과 vLLM 원 형식 로그 줄은 기존 OBS-09 시험 대역을 쓰고,
 요청은 실제 전송 검증기(_log_integrity_request)를 통과해야 한다.
 """
+from base64 import b64encode
 from copy import deepcopy
 from contextlib import redirect_stdout
 import io
@@ -22,7 +23,7 @@ from guard.executors import kubernetes_log_integrity as module
 from guard.executors.kubernetes_lifecycle_capture import supervised_source
 from guard.executors.log_integrity import _ENV
 from guard.executors.registry import EXECUTORS
-from guard.models import Verdict, canonical_json, sha256_hex
+from guard.models import DataOrigin, Verdict, canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
 from pathlib import Path
 
@@ -55,8 +56,10 @@ class Stream:
         if self.mode == 'missing':
             text = text.split('\n', 2)[-1]
         complete = self.mode != 'incomplete'
-        return {'returncode': 0 if complete else -1, 'stdout_bytes': text.encode(), 'stderr_bytes': b'',
-                'capture': {'complete': complete}}
+        raw = text.encode()
+        return {'returncode': 0 if complete else -1, 'stdout_bytes': raw, 'stderr_bytes': b'',
+                'capture': {'schema': 'guard-attach-capture/1', 'complete': complete,
+                            'stdout_bytes': len(raw), 'stdout_sha256': sha256_hex(raw)}}
 
 
 class Transport:
@@ -103,9 +106,17 @@ class Transport:
         return {'cleanup_errors': []}
 
 
-def run(tmp_path, monkeypatch, *, changes=None, identity=None, definition=None, values=None, status=None, attach='exact'):
+def run(tmp_path, monkeypatch, *, changes=None, identity=None, definition=None, values=None, status=None, attach='exact',
+        normal_only=False, engine=None, log_profile=None, adapter=None, origin=DataOrigin.EXAMPLE):
     world = World(**(changes or {}))
+    engine = engine or {'name': 'vllm', 'version': '0.31.0', 'image_digest': IMAGE}
+    env = environment(engine=engine, model={'id': 'fixture-model'}, origin=origin)
     data = target(); data['kubernetes'] = {'run_id': 'EXAMPLE-log-run'}
+    data['engine']['image_digest'] = engine['image_digest']
+    if log_profile is not None:
+        data['comparison_config']['launch']['log_profile'] = log_profile
+    if normal_only:
+        data.update(lab=False, environment_ref=env.ref().model_dump(mode='json'))
     path = tmp_path / 'target.json'; path.write_text(json.dumps(data), encoding='utf-8')
     fake = Transport(world, identity=identity, status=status, attach=attach)
     monkeypatch.setattr(module, 'KubernetesHTTP', lambda *a, **k: fake)
@@ -113,12 +124,175 @@ def run(tmp_path, monkeypatch, *, changes=None, identity=None, definition=None, 
         assert ctx.cprobe is fake
         if status is None:
             raise KubernetesBindingError()
-        return status, _status_capture(canonical_json(status))
+        raw = canonical_json(status)
+        return raw, _status_capture(raw)
     monkeypatch.setattr(module, '_read_collection_status', read_status)
-    executor = module.KubernetesLogIntegrityExecutor({'target': str(path), 'request_timeout': 1})
-    env = environment(engine={'name': 'vllm', 'version': '0.31.0', 'image_digest': IMAGE}, model={'id': 'fixture-model'})
-    draft = executor.run(definition or check(), env, deepcopy(VALUES if values is None else values), VllmAdapter(), tmp_path / 'work')
+    config = {'target': str(path), 'request_timeout': 1}
+    if normal_only:
+        config[module.NORMAL_LOG_CONTROLS_OPTION] = True
+    executor = module.KubernetesLogIntegrityExecutor(config)
+    draft = executor.run(definition or check(), env, deepcopy(VALUES if values is None else values),
+        adapter if adapter is not None else VllmAdapter(), tmp_path / 'work')
     return draft, fake, env
+
+
+def test_normal_only_correlates_two_owned_request_logs(tmp_path, monkeypatch):
+    draft, fake, _ = run(tmp_path, monkeypatch, normal_only=True)
+    assert fake.validated == ['before', 'after']
+    assert draft.status == 'COMPLETED'
+    assert draft.normal_control.succeeded is True
+    assert draft.observations['log_trials_planned'].value == ['before', 'after']
+    assert draft.observations['log_trials_reached'].value == ['before', 'after']
+    assert draft.observations['log_collection_complete'].value is False
+    assert all(not challenge.attempted for challenge in draft.challenges)
+    assert judge(draft).verdicts['security'] != Verdict.PASS
+
+
+@pytest.mark.parametrize('live_registered', [True, False])
+def test_normal_only_uses_reviewed_logger_line_after_live_registration(tmp_path, monkeypatch, live_registered):
+    from guard.adapters.engine_provider import NATIVE_LOG_REPLAY_BASELINE_IMAGE, get_provider
+
+    image = NATIVE_LOG_REPLAY_BASELINE_IMAGE
+    version = '0.30.0'
+    engine = {'name': 'vllm', 'version': version, 'image_digest': image}
+    reviewed = get_provider(engine['name']).evidence_contract('native_log_replay_profile', image, version)
+    original_probe = Transport.__call__
+
+    def ordinary_probe(self, network, requests, timeout):
+        response = original_probe(self, network, requests, timeout)
+        self.world.lines[:] = [line.replace('request_logger.py:65', 'request_logger.py:63') for line in self.world.lines]
+        return response
+
+    adapter = VllmAdapter()
+    if live_registered:
+        monkeypatch.setattr(VllmAdapter, 'native_log_contract',
+                            lambda self, digest, release: reviewed['contract'] if (digest, release) == (image, version) else None)
+    else:
+        # A caller's matching profile cannot activate a release absent from the environment's live registry.
+        monkeypatch.setattr(adapter, 'native_log_contract', lambda digest, release: reviewed['contract'])
+    monkeypatch.setattr(Transport, '__call__', ordinary_probe)
+    draft, fake, _ = run(tmp_path, monkeypatch, normal_only=True, engine=engine,
+        log_profile=reviewed['contract'], identity={'image': image, 'image_id': image}, adapter=adapter)
+
+    assert fake.validated == (['before', 'after'] if live_registered else [])
+    assert draft.status == ('COMPLETED' if live_registered else 'ABORTED')
+    assert draft.normal_control.succeeded is live_registered
+    if live_registered:
+        sample, = [artifact for artifact in draft.artifacts if artifact.name == 'log_integrity_samples.json']
+        saved = json.loads(sample.path.read_bytes())['capture']
+        assert saved['analysis']['normal_logs'] is True
+
+
+def test_normal_only_requires_verified_log_capture(tmp_path, monkeypatch):
+    draft, fake, _ = run(tmp_path, monkeypatch, normal_only=True, attach=None)
+    assert fake.validated == ['before', 'after']
+    assert draft.status == 'ABORTED'
+    assert draft.abort_reason == 'OWNED_NORMAL_LOG_CONTROLS_UNVERIFIED'
+    assert draft.normal_control.succeeded is False
+
+
+def version_bound_normal_log_input(monkeypatch, *, scenario="matched"):
+    from logging import Formatter, INFO, LogRecord
+
+    from guard.adapters.engine_provider import NATIVE_LOG_REPLAY_BASELINE_IMAGE, get_provider
+    from guard.executors.log_integrity_contract import NORMAL_LOG_PROFILE
+
+    image, version = "docker.io/" + NATIVE_LOG_REPLAY_BASELINE_IMAGE, "0.30.0"
+    provider = get_provider("vllm")
+    replay = provider.evidence_contract("native_log_replay_profile", image, version)
+    prefix = "(%(processName)s pid=%(process)d) "
+    profile = {**replay["contract"], "profile": NORMAL_LOG_PROFILE, "version": "2", "request_logger_line": 63,
+               "environment": {**_ENV, "VLLM_LOGGING_PREFIX": prefix}}
+    evidence_contract = type(provider).evidence_contract
+
+    def reviewed(self, name, *args):
+        if name == "native_log_normal_contract" and args == (image, version):
+            return profile
+        return evidence_contract(self, name, *args)
+
+    monkeypatch.setattr(type(provider), "evidence_contract", reviewed)
+    record = LogRecord("vllm", INFO, "request_logger.py", 63, "", (), None)
+    record.processName, record.process = "APIServer", 42
+    rendered_prefix = "" if scenario == "missing-rendered-prefix" else Formatter(prefix).format(record)
+    original_probe = Transport.__call__
+
+    def ordinary_probe(self, network, requests, timeout):
+        response = original_probe(self, network, requests, timeout)
+        lines = []
+        for index, line in enumerate(self.world.lines):
+            timestamp, _, raw = line.partition(" ")
+            raw = raw.removeprefix("(APIServer pid=42) ").replace("request_logger.py:65", "request_logger.py:63")
+            row_prefix = rendered_prefix
+            if scenario == "different-process" and index == 1:
+                row_prefix = row_prefix.replace("pid=42", "pid=43")
+            lines.append(timestamp + " " + row_prefix + raw)
+        self.world.lines[:] = lines
+        return response
+
+    monkeypatch.setattr(Transport, "__call__", ordinary_probe)
+    actual_environment = _ENV if scenario == "wrong-environment" else profile["environment"]
+    declared_profile = {**profile, "request_logger_line": 65} if scenario == "wrong-contract" else profile
+    return {"normal_only": True, "engine": {"name": "vllm", "version": version, "image_digest": image},
+            "log_profile": declared_profile, "identity": {"image": image, "image_id": image, "env": actual_environment}}
+
+
+@pytest.mark.parametrize("scenario,dispatched", [
+    ("matched", True), ("missing-rendered-prefix", True), ("different-process", True),
+    ("wrong-environment", False), ("wrong-contract", False),
+])
+def test_normal_only_requires_exact_logging_environment_and_native_process_prefix(tmp_path, monkeypatch, scenario, dispatched):
+    inputs = version_bound_normal_log_input(monkeypatch, scenario=scenario)
+    draft, transport, _ = run(tmp_path, monkeypatch, **inputs)
+    matched = scenario == "matched"
+
+    assert transport.validated == (["before", "after"] if dispatched else [])
+    assert transport.attached == int(dispatched)
+    assert draft.status == ("COMPLETED" if matched else "ABORTED")
+    assert draft.normal_control.succeeded is matched
+    if dispatched:
+        sample = next(item for item in draft.artifacts if item.name == "log_integrity_samples.json")
+        saved = json.loads(sample.path.read_bytes())["capture"]
+        assert saved["source_identity_before"]["logging_profile"] == inputs["log_profile"]["profile"]
+        assert saved["analysis"]["normal_logs"] is (scenario != "missing-rendered-prefix")
+
+
+def test_normal_only_rejects_retained_rows_from_failed_log_read(tmp_path, monkeypatch):
+    read = Transport.engine_logs
+
+    def failed_read(self, since, cap):
+        return {**read(self, since, cap), 'returncode': 1}
+
+    monkeypatch.setattr(Transport, 'engine_logs', failed_read)
+    draft, fake, _ = run(tmp_path, monkeypatch, normal_only=True)
+    assert fake.validated == ['before', 'after']
+    assert draft.status == 'ABORTED'
+    assert draft.normal_control.succeeded is False
+
+
+@pytest.mark.parametrize(('issue', 'injected'), [('raised', False), ('string', False), ('invalid-item', True)])
+def test_normal_only_keeps_completed_capture_when_transport_report_is_unavailable(tmp_path, monkeypatch, issue, injected):
+    def report(_transport):
+        if issue == 'raised':
+            raise RuntimeError('EXAMPLE unavailable report')
+        return {'cleanup_errors': 'EXAMPLE invalid report' if issue == 'string' else [0]}
+
+    monkeypatch.setattr(Transport, 'report', report)
+    monkeypatch.setattr(Transport, 'injected', injected)
+    inputs = version_bound_normal_log_input(monkeypatch)
+    draft, transport, _ = run(tmp_path, monkeypatch, origin=DataOrigin.DECLARED, **inputs)
+
+    assert transport.validated == ['before', 'after']
+    assert draft.status == 'ABORTED'
+    assert draft.data_origin is (DataOrigin.EXAMPLE if injected else DataOrigin.DECLARED)
+    assert draft.cleanup_errors == ['OWNED_NORMAL_LOG_TRANSPORT_REPORT_UNAVAILABLE']
+    assert draft.normal_control.succeeded is True
+    assert draft.observations['log_identity_verified'].value is True
+    artifacts = {item.name: item.path for item in draft.artifacts}
+    assert set(artifacts) == {'probe_log.jsonl', 'log_integrity_display.html', 'log_integrity_events.json',
+                             'log_integrity_samples.json'}
+    saved = json.loads(artifacts['log_integrity_samples.json'].read_bytes())['capture']
+    assert saved['analysis']['normal_logs'] is True
+    assert all(b'EXAMPLE unavailable report' not in path.read_bytes() for path in artifacts.values())
 
 
 def test_real_executor_through_kubernetes_reads_passes_the_original_judge(tmp_path, monkeypatch):
@@ -287,10 +461,12 @@ def test_obs11_preparation_checks_declarations_without_collecting_status(tmp_pat
             executor.run(gap_check(), env, values, VllmAdapter(), tmp_path / 'work')
 
 
-@pytest.mark.parametrize(('change', 'snapshot'), [
-    (None, False), (None, True), ('changed-owner', False), ('duplicate-field', False), ('oversize', False),
+@pytest.mark.parametrize(('change', 'snapshot', 'status_pin'), [
+    (None, False, None), (None, True, None), (None, True, 'match'), (None, True, 'changed-bytes'),
+    (None, True, 'invalid-bytes'), ('changed-owner', False, None), ('duplicate-field', False, None),
+    ('oversize', False, None),
 ])
-def test_obs11_run_rechecks_the_prepared_target_before_reading_status(tmp_path, monkeypatch, change, snapshot):
+def test_obs11_run_rechecks_the_prepared_target_before_reading_status(tmp_path, monkeypatch, change, snapshot, status_pin):
     env, declaration = _saved_status_target('candidate')
     if snapshot:
         declaration['lab'] = False
@@ -298,6 +474,10 @@ def test_obs11_run_rechecks_the_prepared_target_before_reading_status(tmp_path, 
     raw = canonical_json(declaration)
     path.write_bytes(raw)
     digest = sha256_hex(raw)
+    row = {'record': 'request', 'event_at_ms': 10, 'arrived_at_ms': 11, 'gap_marked_at_ms': None,
+           'alert_at_ms': None, 'dependent_result': None, 'clock_uncertainty_ms': 1}
+    document = status(env, [row])
+    record_bytes = canonical_json(document) + b'\n'
 
     def forbidden(*args, **kwargs):
         pytest.fail('OBS-11 fixture dispatched runtime I/O')
@@ -308,6 +488,13 @@ def test_obs11_run_rechecks_the_prepared_target_before_reading_status(tmp_path, 
         assert module.snapshot_target_sha256(raw, env) == digest
         with pytest.raises(ValueError):
             module.snapshot_target_sha256(raw.decode(), env)
+    if status_pin:
+        settings[module.COLLECTION_STATUS_FILE_SHA256] = sha256_hex(record_bytes)
+    if status_pin == 'changed-bytes':
+        record_bytes += b'\n'
+        assert json.loads(record_bytes) == document
+    elif status_pin == 'invalid-bytes':
+        record_bytes = b'{'
     executor = module.KubernetesLogIntegrityExecutor(settings, runner=forbidden, expected_target_sha256=digest)
     monkeypatch.setattr(module, '_read_collection_status', forbidden)
     definition = gap_check()
@@ -327,33 +514,52 @@ def test_obs11_run_rechecks_the_prepared_target_before_reading_status(tmp_path, 
             executor.run(definition, env, GAP_VALUES, VllmAdapter(), tmp_path / 'work')
         return
 
-    row = {'record': 'request', 'event_at_ms': 10, 'arrived_at_ms': 11, 'gap_marked_at_ms': None,
-           'alert_at_ms': None, 'dependent_result': None, 'clock_uncertainty_ms': 1}
-    document = status(env, [row])
-    record_bytes = canonical_json(document) + b'\n'
     read_sessions = []
 
     def read_status(ctx, session):
         assert ctx._collection_target == declaration and ctx.cprobe.target_sha256 == digest
         assert ctx.env.ref() == env.ref()
         read_sessions.append(session)
-        return document, _status_capture(record_bytes)
+        return record_bytes, _status_capture(record_bytes)
 
     monkeypatch.setattr(module, '_read_collection_status', read_status)
     draft = executor.run(definition, env, GAP_VALUES, VllmAdapter(), tmp_path / 'work')
     assert read_sessions == [GAP_VALUES['collection_session']]
-    assert draft.status.value == 'COMPLETED' and draft.data_origin.value == 'EXAMPLE'
-    assert draft.observations['collection_normal_arrivals'].value == ['request']
     summary = json.loads(draft.artifacts[0].path.read_text(encoding='utf-8').splitlines()[-1])
     assert summary['file_sha256'] == sha256_hex(record_bytes)
+    if status_pin:
+        assert summary['expected_file_sha256'] == settings[module.COLLECTION_STATUS_FILE_SHA256]
+        assert draft.artifacts[0].collector.endswith('+k8s.3')
+    if status_pin in {'changed-bytes', 'invalid-bytes'}:
+        assert draft.status.value == 'ABORTED'
+        assert not draft.observations['collection_normal_arrivals'].collected
+        assert summary['diagnostic_codes'] == ['COLLECTION_STATUS_FILE_SHA256_MISMATCH']
+        assert summary['capture_receipt'] is None and summary['record_sha256'] is None
+        return
+    assert draft.status.value == 'COMPLETED' and draft.data_origin.value == 'EXAMPLE'
+    assert draft.observations['collection_normal_arrivals'].value == ['request']
     assert summary['capture_receipt'] == _status_capture(record_bytes)
     assert summary['record_sha256'] == sha256_hex(canonical_json(document))
     assert summary['selected_record_timeline'] == [row] and not summary['producer_authenticated']
+    if status_pin == 'match':
+        key = module.COLLECTION_STATUS_FILE_SHA256
+        second_session = 'b' * 32
+        record_bytes = canonical_json({**document, 'session': second_session}) + b'\n'
+        other_settings = {**settings, key: sha256_hex(record_bytes)}
+        alternate = module.KubernetesLogIntegrityExecutor(other_settings, runner=forbidden, expected_target_sha256=digest)
+        other_draft = alternate.run(definition, env, {**GAP_VALUES, 'collection_session': second_session},
+                                    VllmAdapter(), tmp_path / 'other-work')
+        assert other_draft.status.value == 'COMPLETED' and read_sessions[-1] == second_session
+        assert settings[key] != other_settings[key]
+        assert draft.config['settings'][key] == settings[key]
+        assert other_draft.config['settings'][key] == other_settings[key]
+        assert draft.comparability.config_sha256 is not None
+        assert other_draft.comparability.config_sha256 == draft.comparability.config_sha256
 
 
 @pytest.mark.parametrize('case', [
     'missing-pin', 'preparation-pin-only', 'wrong-pin', 'conflicting-pins', 'lab', 'wrong-environment',
-    'nonliteral-option', 'legacy-check', 'other-executor', 'obs09',
+    'nonliteral-option', 'legacy-check', 'other-executor', 'obs09', 'bad-file-sha', 'file-sha-without-snapshot',
 ])
 def test_obs11_snapshot_rejects_unbound_or_out_of_scope_inputs_before_transport(tmp_path, monkeypatch, case):
     env, declaration = _saved_status_target('candidate')
@@ -382,6 +588,11 @@ def test_obs11_snapshot_rejects_unbound_or_out_of_scope_inputs_before_transport(
     constructor_pin = {'missing-pin': None, 'preparation-pin-only': None, 'wrong-pin': '0' * 64}.get(case, digest)
     preparation_pin = {'preparation-pin-only': digest, 'conflicting-pins': '0' * 64}.get(case)
     settings = {'target': str(path), COLLECTION_STATUS_SNAPSHOT_OPTION: 1 if case == 'nonliteral-option' else True}
+    if case == 'bad-file-sha':
+        settings[module.COLLECTION_STATUS_FILE_SHA256] = '0' * 63
+    if case == 'file-sha-without-snapshot':
+        del settings[COLLECTION_STATUS_SNAPSHOT_OPTION]
+        settings[module.COLLECTION_STATUS_FILE_SHA256] = '0' * 64
     executor = module.KubernetesLogIntegrityExecutor(settings, runner=forbidden, expected_target_sha256=constructor_pin)
     monkeypatch.setattr(module, '_read_collection_status', forbidden)
     if case == 'preparation-pin-only':
@@ -415,6 +626,91 @@ def test_obs11_unreadable_record_stays_uncollected(tmp_path, monkeypatch):
     assert draft.observations['collection_gap_violations'].collected is False
     assert draft.status.value=='ABORTED' and draft.abort_reason=='COLLECTION_STATUS_UNAVAILABLE'
     assert draft.data_origin.value=='EXAMPLE' and not observer.validated and observer.attached==0
+
+
+@pytest.mark.parametrize('snapshot,fault,expected_reads', [
+    (True, None, 1), (False, None, 0), (True, 'probe-not-ready', 0),
+    (True, 'probe-not-ready-after-read', 1),
+    (True, 'engine-replaced-after-read', 1), (True, 'probe-replaced-after-read', 1),
+    (True, 'reader-report-unavailable', 1), (True, 'transport-report-unavailable', 1),
+])
+def test_obs11_closed_snapshot_requires_both_owners_and_a_ready_probe(tmp_path, monkeypatch, snapshot, fault, expected_reads):
+    from tests.test_kubernetes_sampling import World as PodWorld
+
+    env, declaration = _saved_status_target('candidate')
+    declaration['lab'] = False
+    world = PodWorld(declaration)
+    path = tmp_path / 'target.json'
+    path.write_bytes(canonical_json(declaration))
+    row = {'record': 'request', 'event_at_ms': 10, 'arrived_at_ms': 11, 'gap_marked_at_ms': None,
+           'alert_at_ms': None, 'dependent_result': None, 'clock_uncertainty_ms': 1}
+    raw = canonical_json(status(env, [row]))
+    identity = {'device': 1, 'inode': 2, 'size': len(raw), 'mtime_ns': 3, 'ctime_ns': 4}
+    reads = []
+
+    def mutate(role, value, after):
+        probe_unready = fault == 'probe-not-ready' or (after and fault == 'probe-not-ready-after-read')
+        if role == 'engine' or (role == 'probe' and probe_unready):
+            value['status']['conditions'][0]['status'] = 'False'
+            value['status']['containerStatuses'][0]['ready'] = False
+        if after and fault == f'{role}-replaced-after-read':
+            value['metadata']['uid'] = '10000000-0000-0000-0000-000000000099'
+
+    def runner(argv, **kwargs):
+        if 'exec' not in argv:
+            result = world.runner(argv, **kwargs)
+            payload = json.loads(result['stdout_bytes'])
+            if 'spec' in payload:
+                payload['kind'] = 'Pod'
+            for namespace in payload.get('items', []):
+                namespace['kind'] = 'Namespace'
+            return {**result, 'stdout_bytes': canonical_json(payload)}
+        assert '--container=probe' in argv and argv[-2:] == [
+            f"/guard-collection/data/{GAP_VALUES['collection_session']}/collection-status.json", str(module._STATUS_CAP)]
+        reads.append(argv)
+        world.after_exec = True
+        packet = {'schema': 'guard-container-file/2', 'source_complete': True, 'file_identity_stable': True,
+                  'truncated': False, 'nofollow_components': True, 'regular_file': True,
+                  'raw_base64': b64encode(raw).decode(), 'raw_retained_bytes': len(raw),
+                  'raw_retained_sha256': sha256_hex(raw), 'file_before': identity,
+                  'file_after': identity, 'path_after': identity}
+        return {'returncode': 0, 'stdout_bytes': canonical_json(packet),
+                'capture': {'complete': True, 'bounded_at_source': True, 'timed_out': False, 'truncated': False}}
+
+    world.mutate = mutate
+    target_sha256 = sha256_hex(path.read_bytes())
+    settings = {'target': str(path)}
+    if snapshot:
+        settings.update({COLLECTION_STATUS_SNAPSHOT_OPTION: True, module.COLLECTION_STATUS_FILE_SHA256: sha256_hex(raw)})
+    failures = {'reader-report-unavailable': (module._CollectionStatusReader, 'COLLECTION_STATUS_READER_REPORT_UNAVAILABLE'),
+                'transport-report-unavailable': (KubernetesHTTP, 'COLLECTION_STATUS_TRANSPORT_REPORT_UNAVAILABLE')}
+    if fault in failures:
+        def unavailable_report(*args, **kwargs):
+            raise RuntimeError('EXAMPLE report unavailable')
+
+        monkeypatch.setattr(failures[fault][0], 'report', unavailable_report)
+    executor = module.KubernetesLogIntegrityExecutor(settings, runner=runner, expected_target_sha256=target_sha256)
+    executor.prepared_collection_status(gap_check(), env, GAP_VALUES)
+    assert not world.calls and not reads
+    draft = executor.run(gap_check(), env, GAP_VALUES, VllmAdapter(), tmp_path / 'work')
+    complete = snapshot and fault is None
+    assert len(reads) == expected_reads
+    assert draft.status.value == ('COMPLETED' if complete else 'ABORTED')
+    assert draft.observations['collection_normal_arrivals'].value == (['request'] if complete or fault in failures else None)
+    assert not draft.observations['collection_producer_authenticated'].value
+    assert not draft.observations['collection_independent_event_verified'].value
+    if fault in failures:
+        assert draft.cleanup_errors == [failures[fault][1]]
+    summary = json.loads(draft.artifacts[0].path.read_text(encoding='utf-8').splitlines()[-1])
+    if complete or fault in failures:
+        assert summary['selected_record_timeline'] == [row]
+        assert summary['capture_receipt'] == {**_status_capture(raw), 'source_binding': {
+            'target_sha256': target_sha256,
+            'probe_owner_sha256': sha256_hex(canonical_json(declaration['kubernetes']['probe'])),
+            'file_identity_sha256': sha256_hex(canonical_json(identity)),
+        }}
+    else:
+        assert summary['capture_receipt'] is None
 
 
 @pytest.mark.parametrize('fault', [None, 'wrong-env', 'wrong-session', 'duplicate', 'symlink', 'owner-changed', 'file-changed'])

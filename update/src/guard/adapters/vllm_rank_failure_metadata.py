@@ -65,9 +65,19 @@ def validate_sample(v, *, runtime_contracts=None, source_contracts=None):
 def project(packet,limits,*,source_contracts=None,runtime_contracts=None):
     result={'samples':[],'calls':[],'source_failure_candidates':[],'fault_cases':[],'missing':[],
         'producer_authenticated':False,'whole_scope_complete':False,'all_required_ranks_completed':False,'upper_client_receipt_verified':False}
+    source_recordings = {}
     for index,recording in enumerate([] if not packet else packet.get('recordings',[])):
         capture=recording.get('capture')
         if not capture:continue
+        provenance = capture.get('provenance', {})
+        summary = capture.get('summary', {})
+        if (type(provenance) is dict and type(summary) is dict
+                and provenance.get('owner_binding_verified') is True and fingerprint(provenance.get('capture_sha256'))
+                and capture.get('process_context_verified') is True
+                and recording.get('session_owner_match') is True and recording.get('listed_file_identity_match') is True
+                and summary.get('recording_closed') is True
+                and type(summary.get('discarded_tail_bytes')) is int and summary['discarded_tail_bytes'] == 0):
+            source_recordings[index] = provenance['capture_sha256']
         context=capture['records'][0]['payload']['context']
         for row in capture['records']:
             if row['event']!='RANK_FAILURE':continue
@@ -94,6 +104,12 @@ def project(packet,limits,*,source_contracts=None,runtime_contracts=None):
             'monitor_caller_verified':value['monitor_caller_verified'],'executor_failed_marker_observed':value['executor_failed_marker_observed'],
             'operation_started_ns':value['operation_started_ns'],'operation_finished_ns':value['operation_finished_ns'],
             'parent_interval_observed':False,'fault_activation_verified':False,'upper_client_receipt_verified':False}
+        if (bound and key[0] in source_recordings and value['point'] == 'MultiprocExecutor.execute_model'
+                and value['phase'] == 'RETURN' and value['returned_kind'] == 'value'
+                and type(first[0]['seq']) is type(value['seq']) is int
+                and 0 < first[0]['seq'] < value['seq'] < sensor.MAX_ROWS):
+            call['source_recording'] = {'sha256': source_recordings[key[0]],
+                                        'call_and_return_seq': [first[0]['seq'], value['seq']]}
         result['calls'].append(call)
         if not paired:result['missing'].append({'call_sha256':key[3],'reason':'complete_unique_same_process_call_unavailable'})
         if bound:

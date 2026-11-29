@@ -155,6 +155,17 @@ def test_both_sessions_unavailable_is_unknown_not_a_filled_wrapper(tmp_path, mon
     assert_unconfirmed_security_failure(result)
 
 
+def test_sup16_keeps_partial_role_native_read_gap(tmp_path, monkeypatch):
+    missing = "same_loader_model_file_read_candidate_unavailable"
+    evd, result = run_boot(tmp_path, monkeypatch, "SUP-16", None,
+        lambda v: part("normal", "SUP-16", v, nat=native([read_row()])),
+        lambda v: part("challenge", "SUP-16", v, nat=native([], missing=[missing])))
+
+    assert evd.observations["supply_boot_missing"].value == [f"challenge:{missing}"]
+    assert evd.observations["supply_boot_complete"].value is False
+    assert_unconfirmed_security_failure(result)
+
+
 def test_sessions_are_collected_separately_in_order(tmp_path, monkeypatch):
     seen = {}
     def make(env, values):
@@ -654,6 +665,232 @@ def test_sup05_rejects_reused_role_identity_before_collection(tmp_path, monkeypa
     assert not workdir.exists()
 
 
+@pytest.mark.parametrize(("check_id", "policy_key"), [
+    ("PLT-03", "supply_allowed_objects"),
+    ("PLT-05", "supply_allowed_identities"),
+])
+def test_supply_platform_roles_reject_the_same_owned_file_before_collection(tmp_path, monkeypatch, check_id, policy_key):
+    from tests.test_kubernetes_sampling import env as fixture_env, inputs
+
+    env = fixture_env()
+    binding = inputs()["kubernetes"]
+    prepared = {"session": "a" * 32}
+    prepared_sha256 = sha256_hex(canonical_json(prepared))
+    values = base_values(env, check_id, {policy_key: ["9" * 64]})
+    cfg = {}
+    for role, context in (("normal", "fixture-context"), ("challenge", "fixture-context-alias")):
+        target = {"schema": "guard-kubernetes-lifecycle-target/1", "lab": True, "run_id": binding["run_id"],
+                  "environment_ref": env.ref().model_dump(mode="json"),
+                  "kubernetes": {"context": context, "engine": binding["engine"]}}
+        raw = canonical_json(target)
+        path = tmp_path / f"{role}.json"
+        path.write_bytes(raw)
+        cfg[role] = {"target": str(path), "prepared": "EXAMPLE-prepared"}
+        values[f"supply_{role}_target_sha256"] = sha256_hex(raw)
+        values[f"supply_{role}_prepared_sha256"] = prepared_sha256
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Two role declarations for one owned file must fail before opening a reader")
+
+    monkeypatch.setattr("guard.collectors.lifecycle.load_prepared", lambda path: prepared)
+    monkeypatch.setattr(boot, "SupplyBootReader", forbidden)
+    executor = boot.KubernetesSupplyBootExecutor(cfg, runner=forbidden)
+    check = PACK.checks[check_id]
+    workdir = tmp_path / "evidence"
+    with pytest.raises(ValueError, match="^SUPPLY_BOOT_DISTINCT_ROLE_INPUTS_REQUIRED$"):
+        executor.prepared_supply_roles(check, env, values)
+    with pytest.raises(ValueError, match="^SUPPLY_BOOT_DISTINCT_ROLE_INPUTS_REQUIRED$"):
+        executor.run(check, env, values, None, workdir)
+    assert not workdir.exists()
+
+
+@pytest.mark.parametrize(("check_id", "policy_key", "alias"), [
+    ("PLT-03", "supply_allowed_objects", "approved-config"),
+    ("PLT-05", "supply_allowed_identities", "supply-controller"),
+])
+@pytest.mark.parametrize("mode", ["bound_alias", "bound_digest", "example_alias", "legacy_alias"])
+def test_current_supply_platform_preparation_requires_a_resolved_fingerprint(monkeypatch, check_id, policy_key, alias, mode):
+    from guard.models.checkdef import PolicyParam
+
+    origin = DataOrigin.EXAMPLE if mode == "example_alias" else DataOrigin.DECLARED
+    env = environment(origin=origin)
+    check = PACK.checks[check_id]
+    if mode == "legacy_alias":
+        check = check.model_copy(update={"policy_params": [*check.policy_params,
+            PolicyParam(key="supply_environment_sha256", type="str", required=True)]})
+    approved = [alias, "9" * 64] if mode == "bound_digest" else [alias]
+    values = base_values(env, check_id, {policy_key: approved})
+    cfg = {role: {"target": f"{role}.json", "prepared": f"{role}-prepared.json"} for role in contract.ROLES}
+    roles = {role: object() for role in contract.ROLES}
+    calls = []
+
+    def prepared_roles(self, selected_env, effective_values, *, require_complete, distinct_locations):
+        calls.append((selected_env, effective_values, require_complete, distinct_locations))
+        return roles
+
+    monkeypatch.setattr(boot.KubernetesSupplyBootExecutor, "_prepared_roles", prepared_roles)
+    executor = boot.KubernetesSupplyBootExecutor(cfg)
+    executor.validate_policy(check, values)
+
+    if mode == "bound_alias":
+        with pytest.raises(ValueError, match="^SUPPLY_BOOT_APPROVAL_FINGERPRINTS_UNRESOLVED$"):
+            executor.prepared_supply_roles(check, env, values)
+        assert calls == []
+    else:
+        assert executor.prepared_supply_roles(check, env, values) is roles
+        assert calls == [(env, values, True, True)]
+
+
+@pytest.mark.parametrize(("mode", "expected_error"), [
+    ("approved", None),
+    ("generic-lifecycle", "SUPPLY_BOOT_NORMAL_NATIVE_READ_PROFILE_UNSUPPORTED"),
+    ("hashing-disabled", "SUPPLY_BOOT_NORMAL_NATIVE_READ_HASH_REQUIRED"),
+])
+def test_sup16_normal_preparation_accepts_only_native_reads_with_hashes(tmp_path, monkeypatch, mode, expected_error):
+    from guard.adapters import vllm_file_read_sensor, vllm_lifecycle_sensor
+    from tests.test_kubernetes_sampling import IMAGE, inputs
+
+    env = environment(engine={"name": "vllm", "version": "0.31.0", "image_digest": IMAGE},
+                      model={"id": "EXAMPLE-model", "revision": "EXAMPLE-revision", "inventory_sha256": "f" * 64})
+    kube = inputs()["kubernetes"]
+    target = {"schema": "guard-kubernetes-lifecycle-target/1", "lab": True, "run_id": kube["run_id"],
+              "environment_ref": env.ref().model_dump(mode="json"),
+              "kubernetes": {"context": kube["context"], "engine": kube["engine"]}}
+    target_path = tmp_path / "target.json"
+    target_bytes = canonical_json(target)
+    target_path.write_bytes(target_bytes)
+    target_sha256 = sha256_hex(target_bytes)
+    generic_profile = vllm_lifecycle_sensor.PROFILE
+    normal = {"session": "a" * 32, "profile": generic_profile if mode == "generic-lifecycle" else vllm_file_read_sensor.PROFILE,
+              "model_read_scope": {"environment_ref": env.ref().model_dump(mode="json"), "target_sha256": target_sha256,
+                                   "model_sha256": sha256_hex(env.model.id.encode()),
+                                   "revision_sha256": sha256_hex(env.model.revision.encode()),
+                                   "inventory_sha256": env.model.inventory_sha256,
+                                   "hash_model_bytes": mode != "hashing-disabled"}}
+    prepared = {"normal": normal, "challenge": {"session": "b" * 32, "profile": generic_profile}}
+    settings = {role: {"target": str(target_path), "prepared": role} for role in contract.ROLES}
+    values = base_values(env, "SUP-16")
+    for role, manifest in prepared.items():
+        values[f"supply_{role}_target_sha256"] = target_sha256
+        values[f"supply_{role}_prepared_sha256"] = sha256_hex(canonical_json(manifest))
+    monkeypatch.setattr("guard.collectors.lifecycle.load_prepared", prepared.__getitem__)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("SUP-16 local preparation attempted to contact a target")
+
+    executor = boot.KubernetesSupplyBootExecutor(settings, runner=forbidden)
+    check = PACK.checks["SUP-16"]
+    if expected_error is not None:
+        with pytest.raises(ValueError, match=f"^{expected_error}$"):
+            executor.prepared_supply_roles(check, env, values)
+    else:
+        roles = executor.prepared_supply_roles(check, env, values)
+        assert {role: loaded[1] for role, loaded in roles.items()} == prepared
+
+
+@pytest.mark.parametrize("release", ["0.30.0", "0.31.0"])
+@pytest.mark.parametrize("condition", ["verified", "path-mismatch", "unverified-owner", "recording-digest-changed",
+                                       "stable-partial-census", "unstable-partial-census", "unstable-complete-reads"])
+def test_sup16_ordinary_approved_release_reads_require_exact_file_custody(tmp_path, monkeypatch, release, condition):
+    from guard.adapters import vllm_lifecycle_sensor
+    from guard.adapters.vllm_approved_file_read_composition import EVENT
+    from guard.collectors.lifecycle import load_prepared, prepare_assets
+    from guard.core.run import _normalize
+    from guard.executors.lifecycle_capture import canonical_row, parse_recording
+    from tests.test_sup05_normal_file_reads import normal_case
+
+    case = normal_case(tmp_path / "approved", monkeypatch, release=release)
+    normal = {key: case.cfg["normal"][key] for key in ("target", "prepared")}
+    prepared = load_prepared(normal["prepared"])
+    challenge_dir = tmp_path / "challenge-assets"
+    challenge = prepare_assets(challenge_dir, ROOT.parent, profile=vllm_lifecycle_sensor.PROFILE)
+    cfg = {"normal": normal, "challenge": {"target": normal["target"], "prepared": str(challenge_dir / "manifest.json")}}
+    target_sha256 = case.values["supply_normal_target_sha256"]
+    values = base_values(case.env, "SUP-16", {
+        "supply_normal_target_sha256": target_sha256, "supply_challenge_target_sha256": target_sha256,
+        "supply_normal_prepared_sha256": sha256_hex(canonical_json(prepared)),
+        "supply_challenge_prepared_sha256": sha256_hex(canonical_json(challenge)),
+    })
+    rows, summary = parse_recording(case.raw, prepared)
+    raw = case.raw
+    if condition == "path-mismatch":
+        returned = next(row["payload"] for row in rows if row["event"] == EVENT and row["payload"]["phase"] == "READ_RETURN")
+        returned["path_after"]["device_sha256"] = "0" * 64
+        raw = b"".join(canonical_row(row) for row in rows)
+    recording = {"session_owner_match": True, "listed_file_identity_match": True,
+                 "capture": {"records": rows, "summary": summary, "process_context_verified": True,
+                             "provenance": {"capture_sha256": "1" * 64 if condition == "recording-digest-changed"
+                                            else sha256_hex(raw), "bytes": len(raw),
+                                            "owner_binding_verified": condition != "unverified-owner"}}}
+    recordings = [recording]
+    partial_census = condition in {"stable-partial-census", "unstable-partial-census"}
+    stable_census = condition not in {"unstable-partial-census", "unstable-complete-reads"}
+    if partial_census:
+        recordings.append({"capture": None, "session_owner_match": False, "listed_file_identity_match": False})
+    if condition == "unverified-owner":
+        other = deepcopy(recording)
+        other_rows = [other["capture"]["records"][0], {**other["capture"]["records"][-1], "seq": 1}]
+        other_rows[0]["payload"]["context"]["pid"] += 1
+        other_raw = b"".join(canonical_row(row) for row in other_rows)
+        other["capture"].update(records=other_rows, provenance={
+            "capture_sha256": sha256_hex(other_raw), "bytes": len(other_raw), "owner_binding_verified": True})
+        recordings.append(other)
+    sealed = {"metadata": {"sealed": True}}
+    captured = {"session": prepared["session"], "before": sealed, "after": sealed,
+                "recorded_files_covered": stable_census and not partial_census, "live_census_stable": stable_census,
+                "recordings": recordings}
+
+    def capture_normal(*args, prepared, **kwargs):
+        if prepared["session"] == challenge["session"]:
+            raise ValueError("No challenge capture in this ordinary-only fixture")
+        return captured
+
+    monkeypatch.setattr(boot, "SupplyBootReader", FakeReader)
+    monkeypatch.setattr(FakeReader, "raw", canonical_json(good_packet(
+        case.env.ref().model_dump(mode="json"), target_sha256, "SUP-16")), raising=False)
+    monkeypatch.setattr(FakeReader, "report", lambda self: {"collection_gap": partial_census,
+                                                          "parent_cleanup_unverified": False})
+    monkeypatch.setattr(boot, "capture_session", capture_normal)
+    check = PACK.checks["SUP-16"]
+    executor = boot.KubernetesSupplyBootExecutor(cfg, runner=object())
+    assert executor.prepared_supply_roles(check, case.env, values)["normal"][1] == prepared
+    draft = executor.run(check, case.env, values, None, tmp_path / "evidence")
+    observed = {key: item["value"] for key, item in _normalize(check, draft)["observations"].items() if item["collected"]}
+    native, = observed["supply_boot_native_consumption"]
+    normal_session, _ = observed["supply_boot_sessions"]
+    assert native["role"] == "normal" and not observed["supply_boot_complete"]
+    assert not observed["supply_boot_violations"] and not observed["supply_boot_change_applied"]
+    assert draft.status == ExecStatus.ABORTED and draft.data_origin == DataOrigin.EXAMPLE
+    assert draft.normal_control.succeeded is (condition == "verified")
+    assert normal_session["normal_native_custody_unavailable"] is (
+        partial_census or not stable_census or condition == "unverified-owner")
+    assert ("SUPPLY_BOOT_NORMAL_CAPTURE_INCOMPLETE" in normal_session["diagnostic_codes"]) is (
+        partial_census or not stable_census)
+    sources = [artifact for artifact in draft.artifacts if artifact.name.startswith("supply_boot_normal_source_")]
+    if condition in {"verified", "stable-partial-census"}:
+        read, = native["rows"]
+        source = read["source_binding"]
+        original, = sources
+        assert source["recording_artifact"] == original.name
+        assert original.path.read_bytes() == case.raw
+        assert read["matches_approved"] and native["unread_declared_paths"] == 0
+        assert source["recording_sha256"] == sha256_hex(case.raw)
+        assert source["open_event"] == source["source_events"][0] and "root_event" not in source
+        assert [rows[seq]["payload"]["phase"] for _, seq in source["source_events"]] == [
+            "OPEN_RETURN", "READ_RETURN", "CLOSE_RETURN"]
+    elif condition == "recording-digest-changed":
+        read, = native["rows"]
+        assert not sources and "recording_artifact" not in read["source_binding"]
+        assert "SUPPLY_BOOT_NORMAL_SOURCE_BYTES_UNVERIFIED" in observed["supply_boot_missing"]
+        assert "SUPPLY_BOOT_NORMAL_SOURCE_BYTES_UNVERIFIED" in draft.cleanup_errors
+    else:
+        assert not sources
+        assert native["rows"] == [] and native["unread_declared_paths"] == 1
+        assert "normal:declared_scope_file_read_candidates_unavailable" in observed["supply_boot_missing"]
+        if condition == "unverified-owner":
+            assert "normal:recording_custody_unverified" in observed["supply_boot_missing"]
+
+
 @pytest.mark.parametrize("hash_model_bytes", [True, False])
 def test_sup05_sealed_observation_keeps_source_and_reference_binding(tmp_path, monkeypatch, hash_model_bytes):
     from guard.collectors.model_read_scope import validate_binding
@@ -701,6 +938,73 @@ def test_sup05_sealed_observation_keeps_source_and_reference_binding(tmp_path, m
     assert str(world.path) not in summary and "EXAMPLE-PRIVATE-OWNER-METADATA" not in summary
 
 
+@pytest.mark.parametrize("condition", [
+    "verified", "no_read_join", "unverified_owner", "missing_bytes", "open_prefix", "cleanup_failed",
+])
+def test_sup16_keeps_only_verified_ordinary_native_custody(tmp_path, monkeypatch, condition):
+    from guard.collectors.model_read_scope import validate_binding
+    from guard.executors.lifecycle_capture import canonical_row
+
+    env = environment(model={"id": "test", "revision": "pinned", "inventory_sha256": "f" * 64})
+    executor, values, digest = role_inputs(tmp_path, monkeypatch, "SUP-16", env)
+    mode = "unbound-load" if condition == "no_read_join" else "normal"
+    captured, prepared, world = read_fixture(tmp_path, monkeypatch, mode, scope_change=lambda scope: scope.update(
+        environment_ref=env.ref().model_dump(mode="json"), target_sha256=digest,
+        model_sha256=sha256_hex(env.model.id.encode()), revision_sha256=sha256_hex(env.model.revision.encode()),
+        inventory_sha256=env.model.inventory_sha256))
+    validate_binding(prepared, env, {"lab": True})
+    capture = captured["recordings"][0]["capture"]
+    native_bytes = b"".join(canonical_row(row) for row in capture["records"])
+    recording_sha256 = sha256_hex(native_bytes)
+    capture["image_digest_verified"] = False
+    capture["summary"].update(recording_closed=condition != "open_prefix", discarded_tail_bytes=0)
+    capture["provenance"] = {"capture_sha256": recording_sha256, "bytes": len(native_bytes),
+                             "owner_binding_verified": condition != "unverified_owner",
+                             "owner": {"private_detail": "EXAMPLE-PRIVATE-OWNER-METADATA"}}
+    if condition == "missing_bytes":
+        capture["provenance"].pop("bytes")
+    captured["recorded_files_covered"] = True
+    prepared_sha256 = values["supply_normal_prepared_sha256"] = sha256_hex(canonical_json(prepared))
+    monkeypatch.setattr("guard.collectors.lifecycle.load_prepared", lambda path: prepared)
+    monkeypatch.setattr(boot, "capture_session", lambda *a, **k: captured)
+    monkeypatch.setattr(FakeReader, "raw", canonical_json(good_packet(env.ref().model_dump(mode="json"), digest, "SUP-16")),
+                        raising=False)
+    monkeypatch.setattr(FakeReader, "report",
+                        lambda self: {"parent_cleanup_unverified": condition == "cleanup_failed"})
+    workdir = tmp_path / "evidence"
+    draft = executor.run(PACK.checks["SUP-16"], env, values, None, workdir)
+
+    normal, unavailable = draft.observations["supply_boot_sessions"].value
+    native_readback, = draft.observations["supply_boot_native_consumption"].value
+    assert normal["owner_binding_verified"] is True and native_readback["role"] == "normal"
+    assert unavailable["diagnostic_codes"] == ["SUPPLY_BOOT_INPUT_UNAVAILABLE"]
+    assert draft.status == ExecStatus.ABORTED and draft.data_origin == DataOrigin.EXAMPLE
+    assert draft.observations["supply_boot_complete"].value is False
+    assert draft.observations["supply_boot_record_authenticated"].value is False
+    assert draft.normal_control.succeeded is (condition == "verified")
+    missing = draft.observations["supply_boot_missing"].value
+    assert ("normal:recording_custody_unverified" in missing) is (condition not in {"verified", "no_read_join"})
+    if condition in {"verified", "no_read_join"}:
+        binding = native_readback["source_binding"]
+        assert (binding["session"], binding["target_sha256"], binding["prepared_sha256"]) == (
+            prepared["session"], digest, prepared_sha256)
+        assert binding["recordings"] == [{"recording": 0, "recording_sha256": recording_sha256,
+                                           "bytes": len(native_bytes), "image_digest_verified": False}]
+        if condition == "verified":
+            read, = native_readback["rows"]
+            assert read["source_binding"]["recording_sha256"] == recording_sha256
+        else:
+            assert native_readback["rows"] == []
+    else:
+        assert "source_binding" not in native_readback
+        assert all("source_binding" not in row for row in native_readback["rows"])
+
+    summary = (workdir / "supply_boot_summary.json").read_text()
+    assert json.loads(summary)["native"] == [native_readback]
+    assert str(world.path) not in summary and "EXAMPLE-PRIVATE-OWNER-METADATA" not in summary
+    assert set(path.name for path in workdir.iterdir()) == {"supply_boot_normal_record.json", "supply_boot_summary.json"}
+
+
 @pytest.mark.parametrize("condition", ["valid", "bad_type", "duplicate_stage", "unverified_owner"])
 def test_lif01_keeps_only_bound_reported_stage_costs(tmp_path, monkeypatch, condition):
     env = environment(model={"id": "test"})
@@ -743,7 +1047,8 @@ def test_lif01_keeps_only_bound_reported_stage_costs(tmp_path, monkeypatch, cond
         assert normal["diagnostic_codes"] == ["SUPPLY_BOOT_RECORD_UNAVAILABLE"]
 
 
-@pytest.mark.parametrize("condition", ["valid", "bad_type", "wrong_source", "unverified_owner"])
+@pytest.mark.parametrize("condition", ["valid", "single_attempt", "terminal_failure", "terminal_unknown", "bad_type",
+                                       "wrong_source", "unverified_owner"])
 def test_lif02_preserves_only_bound_normal_fetch_attempt_facts(tmp_path, monkeypatch, condition):
     env = environment(model={"id": "test"})
     executor, values, digest = role_inputs(tmp_path, monkeypatch, "LIF-02", env)
@@ -754,7 +1059,13 @@ def test_lif02_preserves_only_bound_normal_fetch_attempt_facts(tmp_path, monkeyp
     packet["change"] = change(applied=False)
     packet["rows"] = [{**attempt, "outcome": outcome}
                       for attempt, outcome in zip(attempts, ("EXAMPLE unretained outcome detail", "complete"), strict=True)]
-    if condition == "bad_type":
+    if condition == "single_attempt":
+        packet["rows"] = packet["rows"][-1:]
+    elif condition in {"terminal_failure", "terminal_unknown"}:
+        packet["rows"][0]["outcome"] = "complete"
+        packet["rows"][-1]["outcome"] = ("failed" if condition == "terminal_failure"
+                                        else "EXAMPLE unretained outcome detail")
+    elif condition == "bad_type":
         packet["rows"][0]["bytes"] = True
     elif condition == "wrong_source":
         packet["source_sha256"] = sha256_hex(b"another EXAMPLE producer")
@@ -780,5 +1091,163 @@ def test_lif02_preserves_only_bound_normal_fetch_attempt_facts(tmp_path, monkeyp
     if condition == "valid":
         assert normal["reported_fetch_attempts"] == attempts
         assert normal["record_sha256"] == sha256_hex(raw)
+        assert draft.observations["supply_boot_normal_verified"].value is True
+        assert draft.normal_control.succeeded is True
+    elif condition == "single_attempt":
+        assert normal["reported_fetch_attempts"] == attempts[-1:]
+        assert normal["record_sha256"] == sha256_hex(raw) and normal["owner_binding_verified"] is True
+        assert "normal:fetch_retry_attempt_unobserved" in draft.observations["supply_boot_missing"].value
+        assert draft.observations["supply_boot_normal_verified"].value is False
+        assert draft.normal_control.attempted is True and draft.normal_control.succeeded is False
+    elif condition in {"terminal_failure", "terminal_unknown"}:
+        assert normal["reported_fetch_attempts"] == attempts
+        assert normal["record_sha256"] == sha256_hex(raw) and normal["owner_binding_verified"] is True
+        assert "normal:fetch_retry_terminal_unverified" in draft.observations["supply_boot_missing"].value
+        assert draft.observations["supply_boot_violations"].value == []
+        assert draft.observations["supply_boot_normal_verified"].value is False
+        assert draft.normal_control.attempted is True and draft.normal_control.succeeded is False
     else:
         assert "reported_fetch_attempts" not in normal
+    if condition == "unverified_owner":
+        assert draft.observations["supply_boot_normal_verified"].value is False
+        assert draft.normal_control.attempted is True and draft.normal_control.succeeded is False
+
+
+def _platform_record_provenance(raw, condition):
+    owner = {"transport": "kubernetes", "namespace_uid": "EXAMPLE-UNRETAINED-OWNER",
+             "pod_uid": "EXAMPLE-pod", "container": "engine", "container_id": "containerd://" + "c" * 64,
+             "node": "EXAMPLE-node", "restart_count": 0, "started_at": "2026-11-20T12:00:00Z",
+             "image_reference": "EXAMPLE-engine", "reported_image_id": "EXAMPLE-engine-id"}
+    identity = {"device": 1, "inode": 2, "size": len(raw), "mtime_ns": 3, "ctime_ns": 4}
+    if condition == "inconsistent_receipt":
+        identity["size"] += 1
+    return {"capture_sha256": sha256_hex(raw), "owner_binding_verified": condition != "unverified_owner",
+            "bytes": len(raw), "owner": owner, "file_identity": identity}
+
+
+@pytest.mark.parametrize("condition", [
+    "verified", "unverified_owner", "wrong_source", "inconsistent_receipt", "reader_gap", "malformed_row",
+])
+def test_plt03_keeps_only_approved_owner_bound_normal_fetch_fingerprints(tmp_path, monkeypatch, condition):
+    env = environment(model={"id": "test"})
+    executor, values, target_sha256 = role_inputs(tmp_path, monkeypatch, "PLT-03", env)
+    approved_object = sha256_hex(b"EXAMPLE public approved object")
+    identity = sha256_hex(b"EXAMPLE ordinary acquisition identity")
+    values["supply_allowed_objects"] = [approved_object]
+    packet = good_packet(env.ref().model_dump(mode="json"), target_sha256, "PLT-03")
+    packet["change"] = change(applied=False)
+    read = {"object_sha256": approved_object, "identity_sha256": identity}
+    packet["rows"] = [
+        {**read, "outcome": "allowed"},
+        {**read, "identity_sha256": "EXAMPLE-UNRETAINED-IDENTITY", "outcome": "allowed"},
+        {**read, "outcome": "EXAMPLE-UNRETAINED-OUTCOME"},
+    ]
+    if condition == "wrong_source":
+        packet["source_sha256"] = sha256_hex(b"EXAMPLE different report source")
+    elif condition == "malformed_row":
+        packet["rows"].append({**read, "object_sha256": [], "outcome": "allowed"})
+    raw = canonical_json(packet)
+    provenance = _platform_record_provenance(raw, condition)
+    calls = []
+
+    def read_file(self, client, target, *, container, image, path):
+        calls.append(path)
+        return raw, provenance
+
+    monkeypatch.setattr(FakeReader, "read_file", read_file)
+    monkeypatch.setattr(FakeReader, "report", lambda self: {"collection_gap": condition == "reader_gap"})
+    draft = executor.run(PACK.checks["PLT-03"], env, values, None, tmp_path)
+    summary, = draft.artifacts
+    saved = summary.path.read_text()
+    normal, unavailable = draft.observations["supply_boot_sessions"].value
+
+    assert calls == [boot.record_path("a" * 32)]
+    assert json.loads(saved)["sessions"] == [normal, unavailable]
+    assert unavailable["diagnostic_codes"] == ["SUPPLY_BOOT_INPUT_UNAVAILABLE"]
+    assert draft.status == ExecStatus.ABORTED and draft.data_origin == DataOrigin.EXAMPLE
+    assert draft.observations["supply_boot_record_authenticated"].value is False
+    assert draft.observations["supply_boot_complete"].value is False
+    assert "EXAMPLE-UNRETAINED" not in saved and '"outcome"' not in saved
+    assert all(not item.startswith("normal:unapproved_object_not_attempted")
+               for item in draft.observations["supply_boot_missing"].value)
+    if condition == "verified":
+        assert normal["reported_approved_fetches"] == [read]
+        assert normal["record_sha256"] == sha256_hex(raw)
+        assert normal["normal_boot_record_custody"] == {
+            "file_sha256": sha256_hex(raw), "file_bytes": len(raw),
+            "owner_sha256": sha256_hex(canonical_json(provenance["owner"])),
+            "file_identity_sha256": sha256_hex(canonical_json(provenance["file_identity"])),
+            "target_sha256": target_sha256, "prepared_sha256": values["supply_normal_prepared_sha256"],
+            "record_path_sha256": sha256_hex(calls[0].encode("ascii")),
+            "environment_sha256": env.ref().sha256, "source_sha256": values["supply_record_source_sha256"],
+        }
+        assert draft.normal_control.succeeded is True
+    else:
+        assert "reported_approved_fetches" not in normal
+        assert "normal_boot_record_custody" not in normal
+        assert draft.normal_control.succeeded is not True
+        if condition == "malformed_row":
+            assert normal["record_sha256"] == sha256_hex(raw) and normal["owner_binding_verified"] is True
+            assert normal["collected"] is False and normal["diagnostic_codes"] == ["SUPPLY_BOOT_RECORD_UNAVAILABLE"]
+            assert "normal:boot_record_unavailable" in draft.observations["supply_boot_missing"].value
+            assert not draft.observations["supply_boot_normal_verified"].collected
+        elif condition != "wrong_source":
+            assert normal["record_sha256"] == sha256_hex(raw)
+            assert "normal:recording_custody_unverified" in draft.observations["supply_boot_missing"].value
+
+
+@pytest.mark.parametrize("condition", [
+    "verified", "unverified_owner", "expired_only", "padded_expired", "unlisted_identity", "inconsistent_receipt", "reader_gap",
+    "malformed_row",
+])
+def test_plt05_keeps_only_owner_bound_ordinary_acquisition_identity(tmp_path, monkeypatch, condition):
+    env = environment(model={"id": "test"})
+    executor, values, digest = role_inputs(tmp_path, monkeypatch, "PLT-05", env)
+    approved = sha256_hex(b"EXAMPLE approved acquisition identity")
+    values["supply_allowed_identities"] = [approved]
+    packet = good_packet(env.ref().model_dump(mode="json"), digest, "PLT-05")
+    case = {"expired_only": "expired", "padded_expired": " Expired "}.get(condition, "EXAMPLE unretained ordinary case")
+    packet.update(change=change(applied=False), rows=[{
+        "case": case,
+        "identity_sha256": sha256_hex(b"EXAMPLE unlisted identity") if condition == "unlisted_identity" else approved,
+        "source": "approved", "outcome": "fetched",
+    }])
+    if condition == "malformed_row":
+        packet["rows"][0]["identity_sha256"] = {}
+    raw = canonical_json(packet)
+
+    def read_file(self, client, target, *, container, image, path):
+        assert path == boot.record_path("a" * 32)
+        return raw, _platform_record_provenance(raw, condition)
+
+    monkeypatch.setattr(FakeReader, "read_file", read_file)
+    monkeypatch.setattr(FakeReader, "report", lambda self: {"collection_gap": condition == "reader_gap"})
+    draft = executor.run(PACK.checks["PLT-05"], env, values, None, tmp_path)
+    normal, unavailable = draft.observations["supply_boot_sessions"].value
+    missing = draft.observations["supply_boot_missing"].value
+    saved = (tmp_path / "supply_boot_summary.json").read_text()
+
+    assert json.loads(saved)["sessions"] == [normal, unavailable]
+    assert normal["record_sha256"] == sha256_hex(raw)
+    assert "EXAMPLE unretained ordinary case" not in saved and '"outcome"' not in saved
+    assert "EXAMPLE-UNRETAINED-OWNER" not in saved
+    assert draft.normal_control.succeeded is (None if condition == "malformed_row" else False)
+    assert draft.observations["supply_boot_record_authenticated"].value is False
+    assert draft.observations["supply_boot_complete"].value is False
+    assert unavailable["diagnostic_codes"] == ["SUPPLY_BOOT_INPUT_UNAVAILABLE"]
+    assert all(not item.startswith("normal:credential_case_unobserved:") for item in missing)
+    if condition == "verified":
+        assert normal["reported_approved_acquisition_identities"] == [approved]
+        assert normal["normal_boot_record_custody"]["file_sha256"] == sha256_hex(raw)
+        assert "normal:normal_acquisition_object_unverified" in missing
+    else:
+        assert "reported_approved_acquisition_identities" not in normal
+    if condition in {"unverified_owner", "inconsistent_receipt", "reader_gap"}:
+        assert "normal_boot_record_custody" not in normal and "normal:recording_custody_unverified" in missing
+    if condition in {"expired_only", "padded_expired", "unlisted_identity"}:
+        assert "normal:approved_normal_acquisition_unobserved" in missing
+    if condition == "malformed_row":
+        assert normal["owner_binding_verified"] is True and normal["collected"] is False
+        assert normal["diagnostic_codes"] == ["SUPPLY_BOOT_RECORD_UNAVAILABLE"]
+        assert "normal_boot_record_custody" not in normal and "normal:boot_record_unavailable" in missing
+        assert not draft.observations["supply_boot_normal_verified"].collected

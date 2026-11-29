@@ -134,6 +134,100 @@ def test_exact_startup_static_descriptors_aggregate_and_cleanup(mode):
     assert not correspondence['confirmed_violation'] and not projection['whole_scope_complete']
     for flag in ('producer_authenticated','failure_activation_verified','cross_phase_lineage_verified','service_gate_verified'):
         assert projection[flag] is False
+    if mode in {'partial-failure', 'eof'}:
+        from guard.executors.kubernetes_initialization import _activation_observations
+
+        capture = packet(world)
+        capture['recordings'][0]['capture'].update(
+            provenance={'owner_binding_verified': True, 'capture_sha256': 'd' * 64},
+            summary={'recording_closed': True, 'discarded_tail_bytes': 0},
+        )
+        limits = {'init_expected_ranks': ['0', '1'], 'init_phase': 'partial-failure'}
+        bounded = metadata.project(capture, limits)
+        observations = _activation_observations(bounded, [], [], source_sha256='e' * 64, declared_phase='partial-failure')
+        step, = observations['activation_steps']
+        assert step['step'] == 'native-initialization-failure-propagation'
+        proof = step['source_failure_recording']
+        assert proof['sha256'] == 'd' * 64
+        assert proof['image_digest_verified'] is False
+        rows_by_sequence = {row['seq']: row for row in capture['recordings'][0]['capture']['records']}
+        for key in ('aggregate_call_and_raise_seq', 'ready_call_and_raise_seq'):
+            assert [rows_by_sequence[seq]['payload']['phase'] for seq in proof[key]] == ['CALL', 'RAISE']
+        assert observations['activation_violations'] == [] and observations['activation_scope_complete'] is False
+
+        capture['recordings'][0]['capture']['summary']['discarded_tail_bytes'] = 1
+        partial = metadata.project(capture, limits)
+        observations = _activation_observations(partial, [], [], source_sha256='e' * 64, declared_phase='partial-failure')
+        assert observations['activation_steps'] == []
+        assert 'INITIALIZATION_FAILURE_PROPAGATION_RECEIPT_UNAVAILABLE' in observations['activation_missing']
+
+
+@pytest.mark.parametrize('declared_phase', ['normal', 'recovered-normal'])
+def test_lif09_normal_correspondence_requires_closed_source_recording(declared_phase):
+    from guard.executors.kubernetes_initialization import _activation_observations
+
+    world = make_world(mode=declared_phase)
+    assert invoke(world) is None
+    native = packet(world)
+    capture = native['recordings'][0]['capture']
+    capture.update(provenance={'owner_binding_verified': True, 'capture_sha256': 'd' * 64},
+                   summary={'recording_closed': True, 'discarded_tail_bytes': 0})
+    limits = {'init_expected_ranks': ['0', '1'], 'init_phase': declared_phase}
+    trials = [{'binding_verified': True, 'policy_window_verified': True, 'normal_shape_verified': True}]
+    source = sensor.SOURCE_ADDITIONS[sensor.MP]
+    options = {'source_sha256': source, 'declared_phase': declared_phase, 'require_normal_receipt': True}
+
+    projection = metadata.project(native, limits, source_sha256=source)
+    activation = _activation_observations(projection, trials, [], **options)
+    normal, control = activation['activation_steps']
+    assert normal['step'] == 'native-initialization-correspondence'
+    receipt = normal['source_recording']
+    assert receipt['sha256'] == capture['provenance']['capture_sha256']
+    for field in ('aggregate_call_and_return_seq', 'ready_call_and_return_seq'):
+        assert [capture['records'][seq]['payload']['phase'] for seq in receipt[field]] == ['CALL', 'RETURN']
+    assert control['step'] == 'direct-initialization-normal-control'
+    assert 'INITIALIZATION_NORMAL_SOURCE_RECORDING_UNAVAILABLE' not in activation['activation_missing']
+
+    capture['summary']['recording_closed'] = False
+    partial = metadata.project(native, limits, source_sha256=source)
+    raw, = partial['correspondence']
+    assert raw['same_process_interval_observed'] and raw['required_rank_ready_return_observed']
+    assert 'source_recording' not in raw
+    activation = _activation_observations(partial, trials, [], **options)
+    assert activation['activation_steps'] == [control]
+    assert 'INITIALIZATION_NORMAL_SOURCE_RECORDING_UNAVAILABLE' in activation['activation_missing']
+    assert activation['activation_violations'] == [] and activation['activation_scope_complete'] is False
+
+
+@pytest.mark.parametrize('profile', [sensor.PROFILE, init_release.PROFILE])
+@pytest.mark.parametrize('declared_phase', ['normal', 'recovered-normal'])
+def test_normal_ready_rank_does_not_match_when_reported_worker_pids_conflict(profile, declared_phase):
+    world = make_world(mode=declared_phase, profile=profile)
+    assert invoke(world) is None
+    native = packet(world)
+    capture = native['recordings'][0]['capture']
+    capture.update(provenance={'owner_binding_verified': True, 'capture_sha256': 'd' * 64},
+                   summary={'recording_closed': True, 'discarded_tail_bytes': 0})
+    terminal = next(row['payload'] for row in capture['records'] if row['event'] == 'INITIALIZATION'
+                    and row['payload']['point'] == 'WorkerProc.wait_for_ready' and row['payload']['phase'] == 'RETURN')
+    returned = terminal['returned_handles'][0]
+    expected_pid = next(row['pid'] for row in terminal['expected_handles'] if row['rank'] == returned['rank'])
+    assert type(expected_pid) is int and returned['pid'] == expected_pid
+    limits = {'init_expected_ranks': ['0', '1'], 'init_phase': declared_phase}
+    source = (init_release if profile == init_release.PROFILE else sensor).SOURCE_ADDITIONS[sensor.MP]
+    conflict = 'required_rank_ready_worker_pid_conflict'
+
+    for reported_pid, expected_ready in ((expected_pid, True), (None, True), (expected_pid + 1, False)):
+        returned['pid'] = reported_pid
+        projected = metadata.project(native, limits, source_sha256=source)
+        row, = projected['correspondence']
+        assert row['same_process_interval_observed'] and row['source_recording']['sha256'] == 'd' * 64
+        assert row['required_rank_ready_return_observed'] is expected_ready
+        assert (conflict in projected['missing']) is (not expected_ready)
+        assert row['all_model_loads_verified'] is row['service_gate_verified'] is False
+
+    legacy = metadata.project(native, {'init_expected_ranks': ['0', '1']}, source_sha256=source)
+    assert legacy['correspondence'][0]['required_rank_ready_return_observed'] and conflict not in legacy['missing']
 
 
 def test_dead_process_claims_stay_unverified_and_changed_rank_declaration_is_not_normal():

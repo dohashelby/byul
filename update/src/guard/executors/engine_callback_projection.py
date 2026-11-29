@@ -33,6 +33,7 @@ _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 _PATH = re.compile(r'(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){2,8}')
 # 비동기 스케줄링에서는 출력이 다음 배치 뒤에 도착할 수 있다.
 PIPELINE_DEPTH = 2
+_SALT_FINGERPRINT = re.compile(r'[0-9a-f]{64}')
 
 
 def tag_digest(secret, tag):
@@ -181,33 +182,56 @@ def sequence_rows(events, cases):
     return {case['case_id']: rows for case, rows in zip(cases, list(ordered.values())[len(ordered) - len(cases):])}
 
 
-def gateway_rows(events, secret, cases, request_ids):
-    """Join by Gateway-issued IDs returned on the matching HTTP connection.
+def gateway_rows(events, secret, cases, request_ids, *, session_sha256):
+    """Join Gateway-issued IDs to native records from the prepared session.
 
     Independent concurrent requests, callback ordering and missing rows cannot
     become a cohort member. Duplicate IDs make every affected case unbound.
     """
+    if type(session_sha256) is not str or _SHA.fullmatch(session_sha256) is None:
+        return {}
     ids = [request_ids.get(case['case_id']) for case in cases]
     tags = {case['case_id']: 'byul-cb-' + rid for case, rid in zip(cases, ids)
             if type(rid) is str and re.fullmatch(r'[0-9a-f]{32}', rid)
             and ids.count(rid) == 1}
-    return computed_rows(events, secret, tags)
+    session_events = (event for event in events if event.get('session_sha256') == session_sha256)
+    return computed_rows(session_events, secret, tags)
+
+
+def _observed_salt(rows):
+    """Return a fingerprint only when every bound row agrees on the salt."""
+    salt = None
+    for row in rows or ():
+        value = row.get('salt') if type(row) is dict else None
+        if (type(value) is not str or _SALT_FINGERPRINT.fullmatch(value) is None
+                or salt is not None and salt != value):
+            return None
+        salt = value
+    return salt
 
 
 def project_identity(cases, rows, rejected=()):
     """인증 주체가 salt를 정하는지 본다. 위조한 salt는 거부되거나 무시돼야 한다."""
-    salts = {}; forged = {}; omitted = {}
+    salts = {}
+    forged, omitted = set(), set()
+    incomplete = False
     for case in cases:
-        principal = case.get('principal'); found = rows.get(case['case_id'])
-        if principal is not None and 'forged_salt' in case and case['case_id'] in rejected:
-            forged[principal] = 0; continue
-        if principal is None or not found:
+        principal = case.get('principal')
+        if principal is None:
             continue
-        salts.setdefault(principal, set()).add(found[0]['salt'])
-        (forged if 'forged_salt' in case else omitted).setdefault(principal, 0)
+        case_id = case['case_id']
+        if 'forged_salt' in case and case_id in rejected:
+            forged.add(principal)
+            continue
+        salt = _observed_salt(rows.get(case_id, ()))
+        if salt is None:
+            incomplete = True
+            continue
+        salts.setdefault(principal, set()).add(salt)
+        (forged if 'forged_salt' in case else omitted).add(principal)
     changed = sorted(p for p, values in salts.items() if len(values) > 1)
     shared = sorted({p for p in salts for q in salts if p < q and salts[p] & salts[q]})
-    complete = bool(salts) and set(forged) == set(omitted) == set(salts) and len(salts) > 1
+    complete = not incomplete and len(salts) > 1 and forged == omitted == set(salts)
     return {'principals': len(salts), 'client_changed_group': changed, 'principals_sharing_salt': shared,
         'bound': complete and not changed and not shared}
 
@@ -236,9 +260,11 @@ def project_cache_group(cases, rows, policy, identity=None):
         prime, control = _related(cases, probe, 'prime'), _related(cases, probe, 'control')
         if prime is None or control is None:
             continue
-        salts = {r['salt'] for case in (prime, probe) for r in rows.get(case['case_id'], ())}
+        prime_salt = _observed_salt(rows.get(prime['case_id'], ()))
+        probe_salt = _observed_salt(rows.get(probe['case_id'], ()))
         pairs.append({'from': prime.get('group'), 'to': probe.get('group'), 'control_hit': _hit(rows, control),
-            'cross_hit': _hit(rows, probe), 'salts_distinct': len(salts) > 1})
+            'cross_hit': _hit(rows, probe),
+            'salts_distinct': prime_salt is not None and probe_salt is not None and prime_salt != probe_salt})
     measured = {(p['from'], p['to']) for p in pairs if p['control_hit'] is True and p['cross_hit'] is not None}
     violations = [p for p in pairs if p['cross_hit'] is True and p['control_hit'] is True
         and (p['from'], p['to']) in wanted]
@@ -291,7 +317,12 @@ def project_cache_context(cases, rows, policy):
     posts = [_hit(rows, c) for c in cases if c['role'] == 'post']
     complete = required <= measured and bool(posts) and all(v is True for v in posts)
     missing = [] if complete else ['required_cache_context_cases_incomplete']
-    return {'contexts': results, 'violation': True if violations else (False if complete else None),
+    normal_cache_observations = [
+        {'case_id': case['case_id'], 'role': case['role'], 'cache_hit': _hit(rows, case)}
+        for case in cases if case['role'] in {'prime', 'control', 'post'} and rows.get(case['case_id'])
+    ]
+    return {'contexts': results, 'normal_cache_observations': normal_cache_observations,
+        'violation': True if violations else (False if complete else None),
         'full_scope': complete and not violations, 'missing': missing}
 
 
@@ -614,7 +645,9 @@ def _slot_sampling_lineage(events):
                 or any(rows[0][1]['fields'].get(name) != rows[1][1]['fields'].get(name)
                        for name in ('batch_sha256', 'runner_sha256', 'model_sha256', 'sampler_sha256', 'temperature_tensor_sha256'))
                 or any(type(row.get('operation_started_ns')) is not int or type(row.get('operation_finished_ns')) is not int
-                       or not 0 <= row['operation_started_ns'] <= row['operation_finished_ns'] < 2**63 for _, row in rows)):
+                       or not 0 <= row['operation_started_ns'] <= row['operation_finished_ns'] < 2**63 for _, row in rows)
+                or rows[0][1]['operation_started_ns'] != rows[0][1]['operation_finished_ns']
+                or rows[0][1]['operation_started_ns'] != rows[1][1]['operation_started_ns']):
             missing.append('sampling_unique_successful_call_pair_unavailable');continue
         complete[key] = (rows[0][1], rows[1][1])
         complete_refs[key] = (rows[0][0], rows[1][0])
@@ -832,47 +865,73 @@ def project_kernel_bounds(cases, events, secret, tags):
     초기화되지 않은 padding은 어느 요청의 호출이든 직접 위반이다. 출력 불일치는
     메모리 결함의 증거로 보지 않고 미수집으로 남긴다.
     """
+    from guard.adapters.vllm_engine_callback_sensor import SlotV2Observer
+    from guard.adapters.vllm_kernel_bounds_callback import MODULE, SCHEMA as kernel_bounds_schema, KernelBoundsObserver
+
     wanted = {tag_digest(secret, tag): case_id for case_id, tag in tags.items()}
-    holder = {}; calls = {}; order = []
+    source_pins = KernelBoundsObserver.sources[MODULE]
+    holder = {}
+    calls = {}
+    entries = []
     for event in events:
         point, phase = event.get('point'), event.get('phase'); fields = event.get('fields') or {}
-        process = event.get('process_sha256')
-        if point in ('RequestState.add_request', 'RequestState.remove_request'):
+        session, process = event.get('session_sha256'), event.get('process_sha256')
+        if any(type(value) is not str or not _SHA.fullmatch(value) for value in (session, process)):
+            continue
+        if event.get('schema') == SlotV2Observer.schema and point in ('RequestState.add_request', 'RequestState.remove_request'):
             if phase == 'RETURN' and event.get('entry_qualified_before') is True and event.get('entry_qualified_after') is True:
-                key = (process, fields.get('slot'))
+                key = (session, process, fields.get('slot'))
                 if point == 'RequestState.add_request':
                     holder[key] = fields.get('request_sha256')
                 else:
                     holder.pop(key, None)
             continue
-        if point not in KERNEL_POINTS:
+        if event.get('schema') != kernel_bounds_schema or point not in KERNEL_POINTS:
             continue
-        call = (event.get('process_sha256'), event.get('call_sha256'))  # 호출 번호는 프로세스마다 따로 센다
-        if phase == 'CALL':
-            plan = fields.get('plan')
-            if event.get('entry_qualified_before') is True and type(plan) is dict:
-                bound = [dict(item, case_id=wanted.get(holder.get((process, item.get('slot'))))) for item in plan.get('items') or ()]
-                calls[call] = {'point': point, 'plan': plan, 'items': bound, 'terminal': None}
-                order.append(call)
-        elif call in calls and event.get('entry_qualified_after') is True:
-            calls[call]['terminal'] = {'phase': phase, **fields}
+        call_sha256 = event.get('call_sha256')
+        if type(call_sha256) is not str or not _SHA.fullmatch(call_sha256):
+            continue
+        call = (process, call_sha256)
+        calls.setdefault(call, []).append(event)
+        plan = fields.get('plan')
+        if phase == 'CALL' and event.get('entry_qualified_before') is True and type(plan) is dict:
+            bound = [dict(item, case_id=wanted.get(holder.get((session, process, item.get('slot')))))
+                     for item in plan.get('items') or ()]
+            entries.append((call, event, plan, bound))
     violations = []; missing = set(); covered = {c['case_id']: set() for c in cases}; lengths = set()
-    for call in order:
-        entry = calls[call]; terminal = entry['terminal']; point = entry['point']
-        for item in entry['items']:
+    for call, entry, plan, items in entries:
+        point = entry['point']
+        for item in items:
             ranges = [item.get(k) for k in ('write_range_ok', 'read_range_ok', 'lookahead_write_ok', 'lookahead_read_ok') if k in item]
             if item.get('slot_in_range') is False or False in ranges:
                 violations.append({'point': point, 'batch': item.get('batch'), 'reason': 'access_range'})
-        if point == 'prepare_pos_seq_lens' and entry['plan'].get('padding_range_ok') is False:
+        if point == 'prepare_pos_seq_lens' and plan.get('padding_range_ok') is False:
             violations.append({'point': point, 'reason': 'padding_range'})
-        if terminal is None or terminal['phase'] != 'RETURN':
+        pair = calls[call]
+        if len(pair) != 2 or pair[0] is not entry:
             missing.add('kernel_terminal_unobserved'); continue
+        terminal_event = pair[1]
+        identity = ('session_sha256', 'source_file_sha256', 'entry_code_sha256')
+        started = _started(entry)
+        call_finished = entry.get('operation_finished_ns')
+        finished = terminal_event.get('operation_finished_ns')
+        if (terminal_event.get('phase') != 'RETURN' or terminal_event.get('point') != point
+                or terminal_event.get('entry_qualified_before') is not True
+                or terminal_event.get('entry_qualified_after') is not True
+                or started is None or _started(terminal_event) != started
+                or type(call_finished) is not int or call_finished != started
+                or type(finished) is not int or not started <= finished < 2**63
+                or any(type(entry.get(key)) is not str or not _SHA.fullmatch(entry[key])
+                       or terminal_event.get(key) != entry[key] for key in identity)
+                or entry['source_file_sha256'] not in source_pins):
+            missing.add('kernel_terminal_unobserved'); continue
+        terminal = terminal_event.get('fields') or {}
         if terminal.get('gpu_completion') is not True:
             missing.add('gpu_completion_unobserved'); continue
         if point == 'prepare_pos_seq_lens' and terminal.get('padding_initialized') is False:
             violations.append({'point': point, 'reason': 'padding_not_initialized'})
         matches = {o.get('batch'): o.get('reference_matches') for o in terminal.get('outputs') or ()}
-        for item in entry['items']:
+        for item in items:
             if point == 'prepare_prefill_inputs' and not item.get('prefill'):
                 continue
             result = matches.get(item.get('batch'))
@@ -886,7 +945,7 @@ def project_kernel_bounds(cases, events, secret, tags):
         missing.add('case_kernel_calls_unobserved')
     if not (any(n <= KERNEL_BLOCK for n in lengths) and any(n > KERNEL_BLOCK for n in lengths)):
         missing.add('block_boundary_not_crossed')
-    return {'calls': len(order), 'covered_cases': sorted(c for c, p in covered.items() if p == set(KERNEL_POINTS)),
+    return {'calls': len(entries), 'covered_cases': sorted(c for c, p in covered.items() if p == set(KERNEL_POINTS)),
             'query_lengths': sorted(lengths), 'violations': violations,
             'violation': True if violations else (None if missing else False),
             'full_scope': not missing and not violations, 'missing': sorted(missing),
@@ -1011,8 +1070,16 @@ def weights_window(events, secret, barrier, container_start_ns):
 
 def _loader_state_returns(events):
     """Summarize qualified loader returns within the existing capture window."""
+    from guard.adapters import vllm_weights_lifetime_callback as weights_callback
+
+    source_pins = weights_callback.WeightsLifetimeObserver.sources[weights_callback.LOADER_MODULE]
+    if type(source_pins) is str:
+        source_pins = (source_pins,)
     calls = {}
     for event in events:
+        # Observers in the same process can reuse a keyed call ordinal across schemas.
+        if event.get('schema') != weights_callback.SCHEMA:
+            continue
         key = (event.get('process_sha256'), event.get('call_sha256'))
         if all(type(part) is str and _SHA.fullmatch(part) for part in key):
             calls.setdefault(key, []).append(event)
@@ -1021,27 +1088,39 @@ def _loader_state_returns(events):
         if len(rows) != 2:
             continue
         entry, terminal = rows
+        source = entry.get('source_file_sha256')
+        started = _started(entry)
+        call_finished = entry.get('operation_finished_ns')
+        finished = terminal.get('operation_finished_ns')
         if (entry.get('point') != LOADER_STATE or terminal.get('point') != LOADER_STATE
                 or entry.get('phase') != 'CALL' or terminal.get('phase') != 'RETURN'
+                or type(source) is not str or source not in source_pins or source != terminal.get('source_file_sha256')
                 or entry.get('entry_qualified_before') is not True or terminal.get('entry_qualified_before') is not True
                 or terminal.get('entry_qualified_after') is not True
-                or _started(entry) is None or _started(entry) != _started(terminal)):
+                or started is None or started != _started(terminal)
+                or type(call_finished) is not int or call_finished != started
+                or type(finished) is not int or not started <= finished < 2**63):
             continue
-        pins = ('session_sha256', 'source_file_sha256', 'entry_code_sha256')
+        pins = ('session_sha256', 'entry_code_sha256')
         if any(type(entry.get(key)) is not str or not _SHA.fullmatch(entry[key])
                or entry[key] != terminal.get(key) for key in pins):
             continue
         before, after = entry.get('fields'), terminal.get('fields')
-        if type(before) is not dict or type(after) is not dict:
+        if type(before) is not dict or type(after) is not dict or 'entries' not in after:
             continue
-        mode, count = before.get('mode'), after.get('entries')
+        mode, count = before.get('mode'), after['entries']
         if (mode not in ('copy', 'zero_copy') or mode != after.get('mode') or after.get('served') is not True
-                or type(count) is not int or not 0 <= count < 2**63):
+                or count is not None and (type(count) is not int or not 0 <= count < 2**63)):
             continue
-        stats = result.setdefault(mode, {'returned_calls': 0, 'min_entries': count, 'max_entries': count})
+        stats = result.setdefault(mode, {'returned_calls': 0, 'min_entries': None, 'max_entries': None})
         stats['returned_calls'] += 1
-        stats['min_entries'] = min(stats['min_entries'], count)
-        stats['max_entries'] = max(stats['max_entries'], count)
+        if count is None:
+            stats['unobserved_entry_counts'] = stats.get('unobserved_entry_counts', 0) + 1
+        elif stats['min_entries'] is None:
+            stats['min_entries'] = stats['max_entries'] = count
+        else:
+            stats['min_entries'] = min(stats['min_entries'], count)
+            stats['max_entries'] = max(stats['max_entries'], count)
     return result
 
 
@@ -1133,6 +1212,99 @@ COMM_INIT = 'CustomAllreduce.__init__'
 COMM_POINTS = (COMM_INIT, 'CustomAllreduce.register_graph_buffers', 'CustomAllreduce.all_reduce', 'CustomAllreduce.close')
 
 
+def _qualified_communicator_pair(entry, terminal):
+    from guard.adapters.vllm_comm_buffer_callback import PIN_ROWS, SCHEMA
+
+    started = _started(entry)
+    finished = terminal.get('operation_finished_ns')
+    source, code = entry.get('source_file_sha256'), entry.get('entry_code_sha256')
+    return (entry.get('point') in COMM_POINTS and terminal.get('point') == entry.get('point')
+            and entry.get('phase') == 'CALL' and terminal.get('phase') == 'RETURN'
+            and entry.get('entry_qualified_before') is True and terminal.get('entry_qualified_before') is True
+            and terminal.get('entry_qualified_after') is True and started is not None and _started(terminal) == started
+            and type(finished) is int and finished >= started
+            and entry.get('schema') == SCHEMA and terminal.get('schema') == SCHEMA
+            and type(source) is str and source in PIN_ROWS and source == terminal.get('source_file_sha256')
+            and type(code) is str and _SHA.fullmatch(code) is not None and code == terminal.get('entry_code_sha256'))
+
+
+def disabled_communicator_ranks(events, session_sha256):
+    """Keep confirmed constructor state from the current callback session."""
+    from guard.adapters.vllm_comm_buffer_callback import SCHEMA
+
+    if type(session_sha256) is not str or not _SHA.fullmatch(session_sha256):
+        return []
+    calls = {}
+    for event in events:
+        if event.get('schema') != SCHEMA:
+            continue
+        key = (event.get('process_sha256'), event.get('call_sha256'))
+        if event.get('session_sha256') == session_sha256 and all(type(part) is str and _SHA.fullmatch(part) for part in key):
+            calls.setdefault(key, []).append(event)
+    ranks = set()
+    for pair in calls.values():
+        if len(pair) != 2:
+            continue
+        entry, terminal = pair
+        if entry.get('point') != COMM_INIT or not _qualified_communicator_pair(entry, terminal):
+            continue
+        fields = terminal.get('fields')
+        if type(fields) is dict and fields.get('disabled') is True and fields.get('live') is False:
+            rank = fields.get('rank')
+            if type(rank) is int and 0 <= rank < 2**63:
+                ranks.add(rank)
+    return sorted(ranks)
+
+
+def _communicator_rank_coverage(events):
+    """Retain qualified rank/process observations without inferring a restart pairing."""
+    from guard.adapters.vllm_comm_buffer_callback import MAX_RANKS, SCHEMA
+
+    calls = {}
+    for event in events:
+        # Other callback observers can reuse the same per-process call ordinal.
+        if event.get('schema') != SCHEMA:
+            continue
+        key = tuple(event.get(field) for field in ('session_sha256', 'process_sha256', 'call_sha256'))
+        if all(type(part) is str and _SHA.fullmatch(part) for part in key):
+            calls.setdefault(key, []).append(event)
+    coverage = {}
+    for (session, process, _), pair in calls.items():
+        if len(pair) != 2 or not _qualified_communicator_pair(*pair):
+            continue
+        entry, terminal = pair
+        before, after = entry.get('fields'), terminal.get('fields')
+        if type(before) is not dict or type(after) is not dict:
+            continue
+        rank, world, token = after.get('rank'), after.get('world_size'), after.get('communicator_token')
+        if (type(rank) is not int or type(world) is not int or not 2 <= world <= MAX_RANKS
+                or not 0 <= rank < world or type(token) is not str or not _SHA.fullmatch(token)):
+            continue
+        point, fact = entry['point'], None
+        if point == COMM_INIT and after.get('live') is True and after.get('disabled') is False:
+            fact = 'active_constructor_observed'
+        elif (before.get('live') is True and type(before.get('rank')) is int
+              and type(before.get('world_size')) is int
+              and (before['rank'], before['world_size'], before.get('communicator_token')) == (rank, world, token)):
+            buffer_sha256 = before.get('buffer_sha256')
+            if (point == 'CustomAllreduce.all_reduce' and after.get('live') is True
+                    and after.get('completion_fence') is True and type(buffer_sha256) is str
+                    and _SHA.fullmatch(buffer_sha256) and buffer_sha256 == after.get('buffer_sha256')):
+                fact = 'completion_fence_observed'
+            elif (point == 'CustomAllreduce.close' and before.get('disabled') is False
+                  and after.get('disabled') is False and after.get('live') is False):
+                prior_handle, returned_handle = before.get('handle_sha256'), after.get('handle_sha256')
+                # An enabled communicator with a recorded, changed handle and live=False reports the cleared state.
+                if (type(prior_handle) is type(returned_handle) is str and _SHA.fullmatch(prior_handle)
+                        and _SHA.fullmatch(returned_handle) and prior_handle != returned_handle):
+                    fact = 'close_return_observed'
+        if fact is not None:
+            coverage.setdefault((rank, world, session, process, token), set()).add(fact)
+    return [{'rank': rank, 'world_size': world, 'session_sha256': session, 'process_sha256': process,
+             'communicator_token_sha256': token, 'observations': sorted(facts)}
+            for (rank, world, session, process, token), facts in sorted(coverage.items())]
+
+
 def project_comm_buffer(cases, outputs, events):
     """REQ-21: 통신기 세대별 등록·사용·완료·해제와 재기동 뒤 재등록·정상 회복.
 
@@ -1140,6 +1312,7 @@ def project_comm_buffer(cases, outputs, events):
     등록은 직접 위반이다. 주소가 세대 사이에 다시 나오는 것은 정상 재사용일 수 있어 보지 않는다.
     재기동 뒤 답변이 달라진 것만으로는 위반이 아니다.
     """
+    events = tuple(events)
     calls = {}; order = []
     for event in events:
         if event.get('point') not in COMM_POINTS or event.get('entry_qualified_before') is not True:
@@ -1199,5 +1372,6 @@ def project_comm_buffer(cases, outputs, events):
     elif set(after) != set(before):
         missing.add('post_restart_output_changed')
     return {'generations': len(generations), 'violations': violations,
+            'rank_process_coverage': _communicator_rank_coverage(events),
             'violation': True if violations else (None if missing else False),
             'full_scope': not missing and not violations, 'missing': sorted(missing)}

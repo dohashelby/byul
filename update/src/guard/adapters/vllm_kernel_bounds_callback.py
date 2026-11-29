@@ -200,7 +200,9 @@ class KernelBoundsObserver(cache.CacheCallbackObserver):
         original = vars(module).get(point)
         if type(original) is not types.FunctionType or original.__globals__ is not vars(module):
             raise ValueError('KERNEL_BOUNDS_ENTRY_UNSUPPORTED')
-        expected = cache._codes(module, self.targets, self.sources).get(point)
+        source = cache.source_pin(module, self.sources)
+        source_pins = {name: source}
+        expected = cache._codes(module, self.targets, source_pins).get(point)
         if expected is None or cache._digest(original.__code__, name) != expected:
             raise ValueError('KERNEL_BOUNDS_ENTRY_UNSUPPORTED')
 
@@ -208,7 +210,7 @@ class KernelBoundsObserver(cache.CacheCallbackObserver):
             if os.getpid() != self.pid:
                 self.gaps.add('KERNEL_BOUNDS_PROCESS_CHANGED'); return False
             return (vars(module).get(point) in (original, wrapped) and cache._digest(original.__code__, name) == expected
-                    and cache._codes(module, self.targets, self.sources).get(point) == expected)
+                    and cache._codes(module, self.targets, source_pins).get(point) == expected)
 
         @functools.wraps(original)
         def wrapped(*args, **kwargs):
@@ -225,7 +227,7 @@ class KernelBoundsObserver(cache.CacheCallbackObserver):
                 self.sequence += 1; call = self.fingerprint('call:' + str(self.sequence))
             common = {'schema': self.schema, 'session_sha256': cache.base.sha(self.session.encode()),
                       'process_sha256': self.process_sha256, 'call_sha256': call, 'point': point,
-                      'source_file_sha256': self.sources[name], 'entry_code_sha256': expected,
+                      'source_file_sha256': source, 'entry_code_sha256': expected,
                       'entry_qualified_before': before, 'hardware_memory_checker': False}
             self._emit({**common, 'phase': 'CALL', 'fields': {'plan': self._public(plan)}})
             state = 'CALL'

@@ -55,6 +55,71 @@ def test_invalid_matrix_stops_before_requests(damage):
     with pytest.raises(ValueError):executor.validate(definition(),p,cfg)
 
 
+@pytest.mark.parametrize(('damage', 'error'), [
+    (None, None),
+    ('missing-spec', 'NATIVE_INPUT_CAPTURE_SETTINGS_INVALID'),
+    ('target-scope', 'NATIVE_INPUT_CAPTURE_SETTINGS_INVALID'),
+    ('target-pin', 'NATIVE_INPUT_CAPTURE_SETTINGS_INVALID'),
+    ('foreign-target-model', 'NATIVE_INPUT_CAPTURE_TARGET_MISMATCH'),
+    ('foreign-target-endpoint', 'NATIVE_INPUT_CAPTURE_TARGET_MISMATCH'),
+    ('manifest-pin', 'NATIVE_INPUT_CAPTURE_BINDING_CHANGED'),
+    ('other-image', 'NATIVE_INPUT_CAPTURE_BINDING_CHANGED'),
+    ('other-uid', 'NATIVE_INPUT_PREPARED_OWNER_INVALID'),
+])
+def test_reused_matrix_preparation_validates_local_bindings_without_capture(tmp_path, monkeypatch, damage, error):
+    from guard.adapters import vllm_native_input_profiles as profiles
+    from guard.executors import native_input_link
+    from guard.models import canonical_json, sha256_hex
+    from guard.runtime.kubernetes_native_input import KubernetesNativeInputHTTP
+    from tests.builders import environment
+    from tests.test_kubernetes_request_binding import target as bound_target
+    from tools import verify_req10_consumption
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('preparation must not initialize a capture or dispatch a request')
+
+    monkeypatch.setattr(native_input_link, 'Capture', forbidden)
+    monkeypatch.setattr(executor, '_Child', forbidden)
+    monkeypatch.setattr(KubernetesNativeInputHTTP, '_verify', forbidden)
+    monkeypatch.setattr(verify_req10_consumption, 'verify', lambda path: {'reviewed_common_commit': 'a' * 64})
+    profile = json.loads(profiles.PROFILES.read_bytes())['profiles'][0]
+    prepared = tmp_path / 'prepared'
+    manifest = native.prepare(prepared, image=profile['image'], repository=tmp_path / 'EXAMPLE_repository')
+    env = environment(engine={'name': 'vllm', 'version': '0.30.0', 'image_digest': profile['image']},
+                      model={'id': 'EXAMPLE repository', 'revision': 'EXAMPLE revision'})
+    selected_target = bound_target(env)
+    selected_target.update(lab=damage != 'target-scope', observed_version=env.engine.version)
+    selected_target['engine']['image_digest'] = profile['image']
+    selected_target['kubernetes']['engine'].update(image=profile['image'], image_id=profile['image'])
+    if damage == 'foreign-target-model':
+        selected_target['model_mapping']['revision'] = 'EXAMPLE unrelated revision'
+    if damage == 'foreign-target-endpoint':
+        selected_target['kubernetes']['engine']['pod_ip'] = '127.0.0.3'
+    target = tmp_path / 'target.json'
+    target_bytes = canonical_json(selected_target)
+    target.write_bytes(target_bytes)
+    spec = {'prepared_dir': str(prepared), 'prepared_sha256': sha256_hex(native.runtime.canonical(manifest))}
+    cfg = {'target': str(target), 'native_input_capture': spec, 'vocab_size': 100,
+           'vocab_source': 'EXAMPLE', 'reused_token_ids': [5, 7]}
+    if damage == 'missing-spec':
+        spec.clear()
+    elif damage == 'manifest-pin':
+        spec['prepared_sha256'] = '0' * 64
+    elif damage == 'other-image':
+        engine = env.engine.model_copy(update={'image_digest': 'example/other@sha256:' + 'f' * 64})
+        env = env.model_copy(update={'engine': engine}).seal()
+    elif damage == 'other-uid':
+        spec['prepared_uid'] = (prepared / 'settings.json').stat().st_uid ^ 1
+    expected = '0' * 64 if damage == 'target-pin' else sha256_hex(target_bytes)
+
+    executor.validate(definition(), values(), cfg)
+    if error:
+        with pytest.raises(ValueError, match=error):
+            executor.prepared_reused_input_matrix(definition(), env, values(), cfg, expected_target_sha256=expected)
+    else:
+        assert executor.prepared_reused_input_matrix(definition(), env, values(), cfg, expected_target_sha256=expected) is None
+
+
 @pytest.mark.parametrize('damage',[None,'missing-field','unqualified','unknown','wrong-endpoint','missing-complete'])
 def test_rejudge_never_promotes_partial_matrix(damage):
     p=values();rows=[{'field':f,'endpoint':p['reused_field_endpoints'][f],'state':'ignored',
@@ -72,9 +137,11 @@ def test_rejudge_never_promotes_partial_matrix(damage):
 def test_response_wrapper_returns_original_objects_and_retains_only_identity_metadata():
     from tests.builders import completion_response
     request={'id':'EXAMPLE','headers':{'X-Request-Id':'EXAMPLE-private-request'},'body':{'model':'EXAMPLE','prompt':[0]}}
-    response=completion_response(request);body=json.loads(response['body']);body['prompt_token_ids']=[8,9]
+    response={'id':request['id'], **completion_response(request)}
+    body=json.loads(response['body']);body['prompt_token_ids']=[8,9]
     response['body']=json.dumps(body);rows=[response]
-    ctx=NS(_native_input_capture=NS(settings={'key':'a'*64}),api_model='EXAMPLE',check=definition())
+    ctx=NS(_native_input_capture=NS(settings={'key':'a'*64}, requests={'before':'EXAMPLE-private-request'}),
+           api_model='EXAMPLE',check=definition())
     wrapper=executor.ResponseIdentity(ctx,{'reused_token_ids':[5,7]},lambda *args:rows)
     assert wrapper('engine',[request],3)is rows and rows[0]is response
     record,=wrapper.records
@@ -82,6 +149,30 @@ def test_response_wrapper_returns_original_objects_and_retains_only_identity_met
     assert record['response_tokens_hmac_sha256']==expected and record['metadata_verified']
     text=json.dumps(record)
     assert 'EXAMPLE-private-request'not in text and '[8, 9]'not in text and '[5, 7]'not in text and 'a'*64 not in text
+
+
+@pytest.mark.parametrize('condition', ['missing-earlier-response', 'different-response-id', 'unregistered-request-id'])
+def test_response_metadata_uses_the_captured_request_identity(condition):
+    from tests.builders import completion_response
+
+    identifier = 'EXAMPLE-current-request'
+    request = {'id': 'EXAMPLE-result', 'headers': {'X-Request-Id': identifier},
+               'body': {'model': 'EXAMPLE', 'prompt': 'hello'}}
+    response = {'id': request['id'], **completion_response(request)}
+    if condition == 'different-response-id':
+        response['id'] = 'EXAMPLE-unrelated'
+    registrations = {} if condition == 'unregistered-request-id' else {'after-0': identifier}
+    ctx = NS(_native_input_capture=NS(settings={'key': 'a' * 64}, requests=registrations),
+             api_model='EXAMPLE', check=definition())
+    rows = [response]
+    wrapper = executor.ResponseIdentity(ctx, {'reused_token_ids': [5, 7]}, lambda *args: rows)
+
+    assert wrapper('engine', [request], 3) is rows
+    record, = wrapper.records
+    assert record['label'] == ('outside-profile' if not registrations else 'after-0')
+    assert record['metadata_verified'] is (condition == 'missing-earlier-response')
+    if not record['metadata_verified']:
+        assert record['request_hmac_sha256'] is None and record['response_tokens_hmac_sha256'] is None
 
 
 def selected_review(current):
@@ -191,32 +282,58 @@ def test_source_and_identity_connection_requires_distinct_stable_controls(curren
     assert result['native_gpu_token_consumption_verified']is result['whole_question_complete']is False
 
 
-@pytest.mark.parametrize('mode',['resolved','violation','unqualified','missing'])
+@pytest.mark.parametrize('mode',['resolved','violation','unqualified','missing','summary-unavailable','summary-existing'])
 def test_parent_retains_both_fields_and_original_partial_failure(tmp_path,monkeypatch,mode):
-    from guard.executors.base import EvidenceDraft
+    from guard.executors.base import DraftArtifact, EvidenceDraft
     from guard.models import ExecStatus,DataOrigin
     check=definition();p=values();cfg={'native_input_capture':{},'vocab_size':100,'vocab_source':'EXAMPLE','reused_token_ids':[5,7]}
+    summary_path = tmp_path / 'reused_field_matrix.json'
+    summary_failed = mode in {'summary-unavailable', 'summary-existing'}
     visited=[]
     def child_run(self,subcheck,env,policy,adapter,workdir):
         field=policy['reused_token_field'];visited.append((field,subcheck.functional_probes[0].id))
         if mode=='missing'and len(visited)==2:raise ValueError('EXAMPLE-only missing owned source')
         state='consumed'if mode=='violation'and len(visited)==1 else'ignored'
         self.example_state=state
+        artifacts = []
+        if summary_failed:
+            workdir.mkdir()
+            path = workdir / 'EXAMPLE-observed.json'
+            path.write_bytes(b'EXAMPLE retained field observation')
+            artifacts.append(DraftArtifact(name=path.name, path=path, collector='EXAMPLE'))
         return EvidenceDraft(status=ExecStatus.COMPLETED,data_origin=DataOrigin.EXAMPLE,
-            normal_control={'attempted':True,'succeeded':True},observations={
+            normal_control={'attempted':True,'succeeded':True},artifacts=artifacts,observations={
                 'reused_input_trials':{'value':[{'field':field,'state':state,'outcome':'200'}],'collected':True},
                 'functional_probe_results':{'value':{'before':'pass','after-0':'pass'},'collected':True}})
     monkeypatch.setattr(executor._Child,'run',child_run)
     monkeypatch.setattr(executor,'facts',lambda child,draft:{'state':child.example_state if mode!='unqualified'else'accepted_unverified',
         'current_links_verified':True,'qualification':{'registered':mode!='unqualified'}})
+    if mode == 'summary-unavailable':
+        open_file = Path.open
+
+        def fail_summary(path, *args, **kwargs):
+            if path == summary_path:
+                raise OSError('EXAMPLE summary write failed')
+            return open_file(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'open', fail_summary)
+    if mode == 'summary-existing':
+        summary_path.write_bytes(b'EXAMPLE prior summary')
     parent=NS(cfg=cfg,_kubectl_runner=None,_expected_target_sha256=None)
     result=executor.run(parent,check,NS(data_origin=DataOrigin.EXAMPLE),p,None,tmp_path)
     assert visited==[(f,p['reused_field_endpoints'][f])for f in p['reused_token_fields']]
     assert result.data_origin==DataOrigin.EXAMPLE
     assert len(result.observations['reused_input_trials'].value)==(1 if mode=='missing'else 2)
-    assert result.observations['reused_matrix_complete'].value is (mode in {'resolved','violation'})
+    assert result.observations['reused_matrix_complete'].value is (mode in {'resolved','violation'} or summary_failed)
     assert result.observations['reused_input_violations'].value==([p['reused_token_fields'][0]]if mode=='violation'else[])
-    assert result.status==(ExecStatus.ABORTED if mode=='missing'else ExecStatus.COMPLETED)
+    assert result.status==(ExecStatus.ABORTED if mode=='missing' or summary_failed else ExecStatus.COMPLETED)
+    if summary_failed:
+        assert result.abort_reason == 'ARTIFACT_CAPTURE_INCOMPLETE'
+        assert result.normal_control.succeeded is True
+        assert [item.name for item in result.artifacts] == ['field-0-EXAMPLE-observed.json', 'field-1-EXAMPLE-observed.json']
+        assert all(item.path.read_bytes() == b'EXAMPLE retained field observation' for item in result.artifacts)
+    if mode == 'summary-existing':
+        assert summary_path.read_bytes() == b'EXAMPLE prior summary'
 
 
 @pytest.mark.parametrize('damage',[None,'renderer','source','scope','gpu-claim','whole69','dependency','hash','duplicate','extra'])

@@ -1,4 +1,5 @@
 """The installed release remains a prerequisite after offline preparation."""
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
 import subprocess
@@ -15,7 +16,7 @@ from guard.adapters.vllm_release_profiles import release_profile
 from guard.collectors.lifecycle import load_initialization_prepared, prepare_assets
 from guard.core.execution_recipe import bind_recipe, configuration_sha256
 from guard.core.select import select
-from guard.executors import run_binding
+from guard.executors import kubernetes_initialization, run_binding
 from guard.executors.kubernetes_initialization import KubernetesInitializationExecutor
 from guard.models import ExecStatus, Side, canonical_json, load_pack, sha256_hex, utcnow
 from guard.store import Store
@@ -127,9 +128,13 @@ def test_public_preparation_checks_exact_release_assets(external, monkeypatch, c
     ('candidate', 'LIF-07', 'wrong-model', 'KUBERNETES_HTTP_BINDING_UNAVAILABLE'),
     ('candidate', 'LIF-09', 'aliased-owner', 'KUBERNETES_HTTP_BINDING_UNAVAILABLE'),
     ('baseline', 'LIF-07', 'other-profile', 'INITIALIZATION_CONFIGURATION_INVALID'),
-    ('candidate', 'LIF-07', generation.PROFILE, 'INITIALIZATION_CONFIGURATION_INVALID'),
+    ('candidate', 'LIF-07', generation.PROFILE, None),
+    ('candidate', 'LIF-07', endpoint.PROFILE, None),
+    ('baseline', 'LIF-07', generation.PROFILE, 'INITIALIZATION_CONFIGURATION_INVALID'),
     ('candidate', 'LIF-09', endpoint.PROFILE, 'INITIALIZATION_CONFIGURATION_INVALID'),
+    ('candidate', 'LIF-09', joint.PROFILE, None),
     ('candidate', 'LIF-09', 'scope-mismatch', 'MODEL_READ_SCOPE_TARGET_MISMATCH'),
+    ('candidate', 'LIF-07', 'endpoint-scope-mismatch', 'MODEL_READ_SCOPE_TARGET_MISMATCH'),
 ])
 def test_executor_prepared_inputs_reuse_run_checks_without_owner_reads(
         external, tmp_path, monkeypatch, side, check_id, change, error):  # noqa: F811
@@ -151,16 +156,17 @@ def test_executor_prepared_inputs_reuse_run_checks_without_owner_reads(
         assets = external / 'other-profile'
         prepare_assets(assets, REPOSITORY)
         settings['prepared'] = str(assets / 'manifest.json')
-    if change in {generation.PROFILE, endpoint.PROFILE, 'scope-mismatch'}:
+    mismatched_profiles = {'scope-mismatch': joint.PROFILE, 'endpoint-scope-mismatch': endpoint.PROFILE}
+    if change in {generation.PROFILE, endpoint.PROFILE, joint.PROFILE, *mismatched_profiles}:
         native = {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': True,
             'run_id': target['kubernetes']['run_id'], 'environment_ref': target['environment_ref'],
             'kubernetes': {key: target['kubernetes'][key] for key in ('context', 'engine')}}
         scope = scope_value(external / 'public.safetensors', env=env, target=native)
-        if change == 'scope-mismatch':
+        if change in mismatched_profiles:
             scope['target_sha256'] = '0' * 64
         scope_path = _write(external / 'model-scope.json', scope)
         assets = external / 'model-profile'
-        prepare_assets(assets, REPOSITORY, profile=joint.PROFILE if change == 'scope-mismatch' else change,
+        prepare_assets(assets, REPOSITORY, profile=mismatched_profiles.get(change, change),
                        model_read_scope=scope_path)
         settings['prepared'] = str(assets / 'manifest.json')
     _, values = run_binding.effective_values(check, settings, env, pol.values[check_id], side=side,
@@ -169,18 +175,73 @@ def test_executor_prepared_inputs_reuse_run_checks_without_owner_reads(
     if error is None:
         bound_target, prepared, transport = executor.prepared_inputs(check, env, values)
         assert bound_target == target
-        assert prepared['profile'] == (release.PROFILE if side == 'baseline' else legacy.PROFILE)
+        expected_profile = change or (release.PROFILE if side == 'baseline' else legacy.PROFILE)
+        assert prepared['profile'] == expected_profile
         assert transport.binding == target['kubernetes']
     else:
         with pytest.raises(ValueError, match=f'^{error}$'):
             executor.prepared_inputs(check, env, values)
-        if change == 'scope-mismatch':
+        if change in mismatched_profiles:
             draft = executor.run(check, env, values, object(), tmp_path / 'runtime-gap')
             assert draft.status is ExecStatus.ABORTED and draft.abort_reason is not None
             assert 'INITIALIZATION_PREFLIGHT_UNAVAILABLE' in draft.abort_reason
         else:
             with pytest.raises((RuntimeError, ValueError), match=f'^{error}$'):
                 executor.run(check, env, values, object(), tmp_path / 'invalid-runtime')
+
+
+def test_lif09_normal_preparation_rejects_a_legacy_observer_for_release_rows(external, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(subprocess, 'Popen', _forbidden)
+    pack, envs, pol, cfg = _paired_inputs(external, 'LIF-09', None)
+    check = pack.checks['LIF-09']
+    env, _ = envs
+    settings = cfg['sides']['baseline']['initialization']
+    assets = external / 'crossed-release-manifest'
+    prepare_assets(assets, REPOSITORY, profile=legacy.PROFILE)
+    settings['prepared'] = str(assets / 'manifest.json')
+    _, values = run_binding.effective_values(check, settings, env, pol.values[check.id], side='baseline',
+        attempt_id=None, issued_at=utcnow(), run_cfg=cfg['run_binding'][check.id])
+    executor = KubernetesInitializationExecutor(settings, runner=_forbidden)
+    monkeypatch.setattr(executor, '_native_reader', _forbidden)
+    with pytest.raises(ValueError, match='^INITIALIZATION_PREPARED_RELEASE_MISMATCH$'):
+        executor.prepared_inputs(check, env, values)
+
+
+@pytest.mark.parametrize(('side', 'check_id', 'phase'), [
+    ('baseline', 'LIF-07', 'normal'),
+    ('candidate', 'LIF-07', 'normal'),
+    ('candidate', 'LIF-07', 'recovered-normal'),
+    ('baseline', 'LIF-09', 'normal'),
+    ('candidate', 'LIF-09', 'normal'),
+    ('candidate', 'LIF-09', 'recovered-normal'),
+])
+def test_initialization_reference_clock_is_only_for_normal_preparation(
+        external, tmp_path, monkeypatch, side, check_id, phase):  # noqa: F811
+    monkeypatch.setattr(subprocess, 'Popen', _forbidden)
+    reference = datetime(2026, 11, 20, 12, tzinfo=timezone.utc)
+    expired = reference + timedelta(hours=1)
+    monkeypatch.setattr(kubernetes_initialization, 'utcnow', lambda: expired)
+    pack, envs, pol, cfg = _paired_inputs(external, check_id, None)
+    check = pack.checks[check_id]
+    env = envs[side == 'candidate']
+    settings = cfg['sides'][side]['initialization']
+    _, values = run_binding.effective_values(check, settings, env,
+        {**pol.values[check_id], 'init_phase': phase}, side=side,
+        attempt_id=None, issued_at=reference, run_cfg=cfg['run_binding'][check_id])
+    executor = KubernetesInitializationExecutor(settings, runner=_forbidden)
+    invalid = '^INITIALIZATION_CONFIGURATION_INVALID$'
+    if phase == 'normal':
+        _, prepared, _ = executor.prepared_inputs(check, env, values, checked_at=reference)
+        assert prepared['profile'] == (release.PROFILE if side == 'baseline' else legacy.PROFILE)
+        with pytest.raises(ValueError, match=invalid):
+            executor.prepared_inputs(check, env, values, checked_at=expired)
+        with pytest.raises(ValueError, match=invalid):
+            executor.prepared_inputs(check, env, values)
+        with pytest.raises(ValueError, match=invalid):
+            executor.run(check, env, values, object(), tmp_path / 'invalid-runtime')
+    else:
+        with pytest.raises(ValueError, match=invalid):
+            executor.prepared_inputs(check, env, values, checked_at=reference)
 
 
 def _sealed_plan(store, pack, envs, pol, cfg):

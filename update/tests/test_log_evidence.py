@@ -377,14 +377,13 @@ def test_no_log_report_does_not_count_as_success(tmp_path, monkeypatch):
     assert not result["accepted"] and result["original_inventory_preserved"]
 
 
-def save_native_integrity_report(tmp_path, draft, env, version):
+def save_native_integrity_report(tmp_path, draft, env, version, *, legacy_report=False):
     from guard.core.select import select
     from guard.models import Evidence
     from guard.store.packs import put_pack
     from tests.builders import policy
     from tests.test_log_integrity import VALUES
 
-    assert draft.status.value == "COMPLETED"
     store = Store(tmp_path / "native-store")
     pack = baseline_pack()
     put_pack(store, PACK_DIR)
@@ -399,14 +398,55 @@ def save_native_integrity_report(tmp_path, draft, env, version):
                           "collected_at": env.created_at, "collector": getattr(item, "collector", "EXAMPLE-persisted-draft")})
     evd = Evidence(id="EVD-EXAMPLE-NATIVE", data_origin="EXAMPLE", refs=[plan.ref(), env.ref()],
         plan=plan.ref(), environment=env.ref(), check_id="OBS-09", side="single",
-        execution={"status": "COMPLETED", "executor": {"name": "log_integrity", "version": version, "config_sha256": "0" * 64}},
+        execution={"status": draft.status.value, "abort_reason": getattr(draft, "abort_reason", None),
+                   "executor": {"name": "log_integrity", "version": version, "config_sha256": "0" * 64}},
         normal_control=draft.normal_control, challenges=draft.challenges, observations=draft.observations,
         artifacts=artifacts).seal()
     store.put(evd)
-    judge_plan(store, pack, plan, env.created_at)
-    report = build_report(store, pack, plan, env.created_at)
+    judge_plan(store, pack, plan, env.created_at, binary_security=not legacy_report)
+    report = build_report(store, pack, plan, env.created_at, binary_security=not legacy_report)
+    if legacy_report:
+        rows = [row.model_copy(update={"single": row.single.model_copy(update={
+            "evidence_ref": None, "execution_status": None, "data_origin": None,
+        })}) if row.check_id == "OBS-09" else row for row in report.by_check]
+        report = report.model_copy(update={"by_check": rows}).seal()
     store.put(report)
     return store.root
+
+
+@pytest.mark.parametrize("known_writer,legacy_report", [(True, False), (True, True), (False, False)])
+def test_aborted_obs09_reports_retained_artifacts_without_replay(tmp_path, known_writer, legacy_report):
+    from guard.executors.base import DraftArtifact, EvidenceDraft
+    from tests.builders import environment
+
+    version = "0.3.1+k8s.1"
+    payload = b"EXAMPLE-content-must-not-be-copied"
+    path = tmp_path / "EXAMPLE-private-path"
+    path.write_bytes(payload)
+    collector = f"log_integrity/{version}" if known_writer else "EXAMPLE-unrecognized-writer"
+    draft = EvidenceDraft(status="ABORTED", data_origin="EXAMPLE", abort_reason="ARTIFACT_CAPTURE_INCOMPLETE",
+        normal_control={"attempted": True, "succeeded": True}, artifacts=[
+            DraftArtifact(name="probe_log.jsonl", path=path, collector=collector),
+            DraftArtifact(name="EXAMPLE-private-attachment-name", path=path, collector=collector),
+        ])
+    source = save_native_integrity_report(tmp_path, draft, environment(), version, legacy_report=legacy_report)
+    before = inventory_tree(source)
+    result = analyze_saved_logs(source)
+    row, = result["checks"]
+
+    assert row["aborted_log_artifacts"] == {
+        "retained": [{"name": "probe_log.jsonl", "sha256": hashlib.sha256(payload).hexdigest(),
+                      "bytes": len(payload)}] if known_writer else [],
+        "missing": ["log_integrity_display.html", "log_integrity_events.json", "log_integrity_samples.json"],
+        "unverified": [] if known_writer else ["probe_log.jsonl"],
+    }
+    assert row["status"] == "REPLAY_MISMATCH" and not row["replayed"] and not row["coverage_complete"]
+    assert not result["accepted"] and not result["evidence_contract_valid"] and "verdicts" not in row
+    assert result["problems"] == ["OBS-09/single: completed automated log evidence is required"]
+    serialized = json.dumps(result)
+    for private in (payload.decode(), path.name, "EXAMPLE-private-attachment-name", "EXAMPLE-unrecognized-writer"):
+        assert private not in serialized
+    assert result["original_inventory_preserved"] and inventory_tree(source) == before
 
 
 @pytest.mark.parametrize("changes,version", [
@@ -519,6 +559,23 @@ def test_saved_obs09_replay_uses_the_pinned_environment(tmp_path, release, scope
         assert row["status"] == "PROJECTION_REPLAY_MATCH" and row["verdicts"]["security"] == "FAIL"
         assert row["security_failure_tags"] and "CONFIRMED_VIOLATION" not in row["security_failure_tags"]
         assert row["coverage_complete"] is False and row["raw_source_replayed"] is False
+
+
+@pytest.mark.parametrize("version_bound_profile", [False, True])
+def test_normal_kubernetes_log_controls_round_trip(tmp_path, monkeypatch, version_bound_profile):
+    from guard.executors.log_integrity_contract import NORMAL_CONTROL_EXECUTOR_VERSION
+    from tests.test_kubernetes_log_integrity import run, version_bound_normal_log_input
+
+    inputs = version_bound_normal_log_input(monkeypatch) if version_bound_profile else {"normal_only": True}
+    draft, transport, env = run(tmp_path, monkeypatch, **inputs)
+    assert transport.validated == ["before", "after"]
+    source = save_native_integrity_report(tmp_path, draft, env, NORMAL_CONTROL_EXECUTOR_VERSION)
+    replayed = analyze_saved_logs(source)
+    assert replayed["accepted"], replayed["problems"]
+    row, = replayed["checks"]
+    assert row["status"] == "PROJECTION_REPLAY_MATCH"
+    assert row["coverage_complete"] is False
+    assert row["verdicts"]["security"] == "FAIL"
 
 
 @pytest.mark.parametrize("version,source_available,accepted", [

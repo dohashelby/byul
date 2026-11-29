@@ -1,9 +1,17 @@
 """REQ06 same public CLI, isolated owned Responses and declared HTTP effects."""
+from pathlib import Path
+
+from guard.adapters.vllm_stored_responses import REVIEWED_SOURCES, reviewed_receipt_sources
 from guard.collectors.file import load_bounded_json
-from guard.models import DataOrigin,canonical_json,sha256_hex,utcnow
+from guard.models import DataOrigin,ExecStatus,canonical_json,sha256_hex,utcnow
+from guard.runtime.bounded import strict_json
+from guard.runtime.kubernetes_http import KubernetesBindingError
+from guard.runtime.kubernetes_routes import KubernetesRoutesHTTP
 from guard.runtime.kubernetes_stored_responses import KubernetesStoredResponsesHTTP,HTTP_PROFILE
-from .http_common import Ctx,HttpCheckExecutor
-from .stored_response_contract import PROFILE,normalize_policy,stamp
+from .base import DraftArtifact, EvidenceDraft, record_origin_ceiling
+from .http_common import Ctx,HttpCheckExecutor,incomplete_artifact_capture
+from .stored_response_contract import (PROFILE, RECEIPT_BINDING, RECEIPT_ONLY, RECEIPT_SETTING,
+                                       normalize_policy, stamp, validate_read_receipt)
 
 
 class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
@@ -11,13 +19,122 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
         super().__init__(cfg,environ=environ);self.runner=runner;self.expected_target=expected_target_sha256
+        if type(cfg) is dict and cfg.get(RECEIPT_ONLY) is True:
+            self.version = '0.1.1+owner-read-receipt'
+            self.requires_roles = False
+
+    def keys(self):
+        if self.cfg.get(RECEIPT_ONLY) is True:
+            return {}
+        return super().keys()
 
     def validate_policy(self,check,values):
         if check.id!='REQ-06' or getattr(check,'collection_profile',None)!=PROFILE:raise ValueError('STORED_RESPONSE_PROFILE_UNSUPPORTED')
+        if RECEIPT_ONLY in self.cfg or RECEIPT_SETTING in self.cfg:
+            receipt = self.cfg.get(RECEIPT_SETTING)
+            if (self.cfg.get(RECEIPT_ONLY) is not True or type(receipt) is not dict or type(values) is not dict
+                    or set(self.cfg) - {'target', RECEIPT_ONLY, RECEIPT_SETTING, 'kubectl_binary', 'max_duration_seconds'}
+                    or values.get(RECEIPT_BINDING) != sha256_hex(canonical_json(receipt))):
+                raise ValueError('STORED_RESPONSE_RECEIPT_SCOPE_INVALID')
+            claimed_sources = {name: values.get(f'stored_{name}_source_sha256') for name in REVIEWED_SOURCES}
+            normalize_policy(values, None, reviewed_sources=claimed_sources, receipt_only=True)
+            return
         normalize_policy(values,self.roles())
+
+    def _receipt_inputs(self, env, values, now, *, expected_target_sha256=None):
+        from guard.adapters.vllm_file_read_sensor import dependency
+
+        start, end, scope = normalize_policy(values, None, reviewed_sources=reviewed_receipt_sources(env), receipt_only=True)
+        target = strict_json(dependency(self.cfg['target'], None), limit=65536)
+        digest = sha256_hex(canonical_json(target))
+        pins = [pin for pin in (self.expected_target, expected_target_sha256) if pin is not None]
+        if (type(target) is not dict or target.get('lab') is not False or not pins or any(pin != digest for pin in pins)
+                or digest != values['stored_target_sha256'] or env.ref().sha256 != values['stored_environment_sha256']
+                or not start <= now <= end):
+            raise ValueError('STORED_RESPONSE_RECEIPT_CONFIGURATION_INVALID')
+        transport = KubernetesRoutesHTTP(target, env, duration=self.cfg.get('max_duration_seconds',300),
+                                         binary=self.cfg.get('kubectl_binary','kubectl'), runner=self.runner)
+        if 'direct' in scope['origins'] and target['direct_targets'] != [{'origin':'external','url':transport.engine.geturl()}]:
+            raise ValueError('STORED_RESPONSE_RECEIPT_CONFIGURATION_INVALID')
+        owner_started_at = max(stamp(transport.binding[role]['started_at'])
+                               for role in ('engine','probe','external_probe','gateway'))
+        receipt = self.cfg[RECEIPT_SETTING]
+        reads = validate_read_receipt(receipt, env, values, scope, owner_started_at=owner_started_at, checked_at=now)
+        if now - stamp(receipt['recorded_at']) > end - start:
+            raise ValueError('STORED_RESPONSE_RECEIPT_TIME_UNVERIFIED')
+        return transport, reads, end
+
+    def prepared_receipt_only(self, check, env, values, *, expected_target_sha256=None, checked_at=None):
+        self.validate_policy(check, values)
+        if self.cfg.get(RECEIPT_ONLY) is not True:
+            raise ValueError('STORED_RESPONSE_RECEIPT_SCOPE_INVALID')
+        self._receipt_inputs(env, values, utcnow() if checked_at is None else checked_at,
+                             expected_target_sha256=expected_target_sha256)
+
+    def _run_receipt_only(self, env, values, workdir):
+        started = utcnow()
+        transport, reads, end = self._receipt_inputs(env, values, started)
+        gap = None
+        try:
+            # Check the present owner identities through the existing metadata-only verification.
+            transport._verify()
+            if utcnow() > end:
+                gap = 'STORED_RESPONSE_RECEIPT_READ_OUTSIDE_WINDOW'
+        except (AttributeError, KeyError, KubernetesBindingError, OSError, TypeError, ValueError):
+            gap = 'STORED_RESPONSE_RECEIPT_OWNER_UNVERIFIED'
+        report_gap = None
+        try:
+            cleanup = transport.report()['cleanup_errors']
+        except Exception:
+            # The report copies these underlying transport diagnostics. Keep
+            # verified owner reads when only the report could not be built.
+            cleanup = list(transport.base.cleanup_errors)
+            report_gap = 'STORED_RESPONSE_RECEIPT_REPORT_UNAVAILABLE'
+        if cleanup:
+            gap = gap or 'STORED_RESPONSE_RECEIPT_OWNER_UNVERIFIED'
+        observed = reads if gap is None else None
+        missing = ['actual_store_producer_and_policy_principal_unverified', 'worker_effect_and_full_scope_unobserved']
+        if gap is not None:
+            missing.append(gap)
+        if report_gap is not None:
+            missing.append(report_gap)
+            gap = gap or report_gap
+        observations = {key: {'value': None, 'collected': False} for key in ('stored_trials','stored_objects','stored_effects',
+                                                                                  'stored_conflict_candidates','stored_cleanup')}
+        observations.update({key: {'value': False, 'collected': True} for key in ('stored_producer_authenticated',
+                        'stored_object_owner_verified','stored_worker_effect_verified','stored_scope_complete')})
+        observations['stored_effects'] = {'value': observed, 'collected': observed is not None}
+        objects = ([{key: row[key] for key in ('origin', 'role_alias', 'object_sha256')} for row in reads]
+                   if observed is not None else None)
+        observations['stored_objects'] = {'value': objects, 'collected': objects is not None}
+        observations['stored_missing'] = {'value': missing, 'collected': True}
+        fixture = {'profile': PROFILE, 'scope': 'preobserved-owner-reads'}
+        draft = EvidenceDraft(status=ExecStatus.ABORTED if gap else ExecStatus.COMPLETED,
+            data_origin=record_origin_ceiling(env.data_origin, local_example=transport.injected),
+            normal_control={'attempted': False, 'succeeded': None, 'detail': 'Previously observed reads; no request was sent.'},
+            observations=observations,
+            comparability={'fixture_sha256': sha256_hex(canonical_json(fixture)), 'model_inventory_sha256': env.model.inventory_sha256,
+                           'gpu': env.runtime.gpu_model, 'driver': env.runtime.driver, 'cpu': env.runtime.cpu},
+            config=fixture, started_at=started, abort_reason=gap, cleanup_errors=cleanup)
+        artifact = Path(workdir) / 'stored_response_owner_read.json'
+        try:
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            raw = canonical_json({**fixture, 'target_sha256': values['stored_target_sha256'],
+                'receipt_sha256': values[RECEIPT_BINDING], 'generation_verified': observed is not None,
+                'owner_read_receipts': observed, 'missing': missing, 'producer_authenticated': False})
+            with artifact.open('xb') as stream:
+                if stream.write(raw) != len(raw):
+                    raise OSError('Stored response artifact incomplete')
+            draft.artifacts.append(DraftArtifact(name=artifact.name, path=artifact, collector=f'{self.name}/{self.version}'))
+        except OSError:
+            draft = incomplete_artifact_capture(draft)
+        draft.finished_at = utcnow()
+        return draft
 
     def run(self,check,env,policy_values,adapter,workdir):
         self.validate_policy(check,policy_values)
+        if self.cfg.get(RECEIPT_ONLY) is True:
+            return self._run_receipt_only(env, policy_values, workdir)
         try:
             if (set(self.cfg)-{'target','roles','kubectl_binary','max_duration_seconds'} or adapter is None
                     or any(type(v) is not str or not v for v in (env.model.id,env.model.revision))):raise ValueError

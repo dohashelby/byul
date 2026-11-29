@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from guard.cli import app
 from guard.collectors import rank_rpc_fault_producer as producer
-from guard.executors import run_binding
+from guard.executors import rank_common_input, run_binding
 from guard.executors.base import EvidenceDraft
 from guard.executors.kubernetes_rank_failure import KubernetesRankFailureExecutor
 from guard.executors.lifecycle_common_input_consumption import attach_inputs
@@ -198,6 +198,47 @@ def test_record_only_run_reads_each_submitted_file_once(tmp_path, monkeypatch):
     report = draft.observations["activation_steps"].value[-1]
     assert len(report["records"]) == 1
     assert "B_COMMON_INPUT_PREPARED_RUNTIME_UNVERIFIED" in report["gaps"]
+
+
+def test_record_only_run_rejects_changed_exact_target_bytes(tmp_path, monkeypatch):
+    from guard.executors.rank_failure_contract import FAULT_KINDS
+
+    env = environment()
+    target = {'environment_ref': env.ref().model_dump(mode='json')}
+    session = 'a' * 32
+    target_path, prepared_path, record_path = (tmp_path / name for name in ('target.json', 'prepared.json', 'record.json'))
+    target_bytes = canonical_json(target)
+    target_path.write_bytes(target_bytes)
+    prepared_path.write_bytes(canonical_json({'session': session}))
+    record_path.write_bytes(b'{}')
+    cfg = {'input_mode': 'common-records', 'target': str(target_path), 'prepared': str(prepared_path),
+           'common_inputs': {'prepared': str(prepared_path), 'session': session,
+                             'records': {'rank-fault': str(record_path)}}}
+    values = {'rank_executor_backend': 'mp', 'rank_expected_ranks': ['0'], 'rank_output_rank': 0,
+              **{f'rank_{kind.replace("-", "_")}_{phase}_ms': 20
+                 for kind in FAULT_KINDS for phase in ('detection', 'notification')}}
+    check = load_pack(ROOT / 'packs/PACK-BASELINE').checks['LIF-08']
+    _, effective = run_binding.effective_values(check, cfg, env, values,
+        side='baseline', attempt_id='EXAMPLE', issued_at=utcnow())
+    recipe_pins = rank_common_input.recipe_source_files(cfg)
+    assert set(recipe_pins) == {'prepared', 'record'}
+    runtime_pins = {**recipe_pins, 'target': {'path': str(target_path.absolute()), 'sha256': sha256_hex(target_bytes)}}
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Saved rank target validation must not use runtime I/O')
+
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    executor = KubernetesRankFailureExecutor(cfg, common_records=True, expected_common_files=runtime_pins)
+    draft = executor.run(check, env, effective, None, tmp_path / 'accepted')
+    assert draft.normal_control.attempted is False and draft.observations['rank_record_input'].collected
+    target_path.write_bytes(target_bytes + b'\n')
+    assert json.loads(target_path.read_bytes()) == target
+
+    workdir = tmp_path / 'rejected'
+    with pytest.raises(ValueError, match='^RANK_RECORD_INPUT_CONFIGURATION_INVALID$'):
+        executor.run(check, env, effective, None, workdir)
+    assert not workdir.exists()
 
 
 def test_existing_native_configuration_does_not_accept_record_mode(tmp_path):

@@ -126,6 +126,26 @@ def test_invalid_or_incomplete_source_never_becomes_clean(tmp_path, damage):
     result = group.aggregate(manifest, parts, captures, POLICY, scope)
     assert result['violation'] is None and not result['full_scope']
     assert result['data_origin'] == 'EXAMPLE'
+    if damage in {'actors', 'time', 'origin'}:
+        assert all(c.value()['normal_control_succeeded'] for c in captures)
+        assert result['normal_control_succeeded'] is None
+
+
+@pytest.mark.parametrize('field', ['scope', 'runtime_binding'])
+def test_saved_normal_control_rejects_runtime_owner_type_mismatch(tmp_path, field):
+    manifest, parts, scope = packet(tmp_path)
+    scope['runtime_binding']['engine']['restart_count'] = 0
+    captures = [capture(i, parts, scope) for i in (1, 2)]
+    assert group.aggregate(manifest, parts, captures, POLICY, scope)['normal_control_succeeded'] is True
+
+    saved = captures[1].value()
+    binding = saved['scope']['runtime_binding'] if field == 'scope' else saved['runtime_binding']
+    binding['engine']['restart_count'] = False
+    captures[1] = group.seal_capture(saved)
+
+    result = group.aggregate(manifest, parts, captures, POLICY, scope)
+    assert result['normal_control_succeeded'] is None
+    assert 'timing_group_capture_invalid' in result['missing']
 
 
 def test_late_gap_does_not_hide_confirmed_group_violation(tmp_path):
@@ -136,6 +156,7 @@ def test_late_gap_does_not_hide_confirmed_group_violation(tmp_path):
     result = group.aggregate(manifest, parts, captures, POLICY, scope)
     assert result['violation'] is True and not result['full_scope']
     assert result['missing'] == ['timing_group_collection_incomplete']
+    assert result['normal_control_succeeded'] is True
 
 
 def test_independent_part_violation_survives_missing_other_part(tmp_path):
@@ -161,7 +182,7 @@ def test_changed_capture_bytes_and_duplicate_cohort_are_rejected(tmp_path):
         group.load_parts(manifest, tmp_path)
 
 
-@pytest.mark.parametrize('damage', ['path', 'symlink', 'extra_part', 'part_identity', 'part_size'])
+@pytest.mark.parametrize('damage', ['path', 'symlink', 'extra_part', 'part_identity', 'environment_ref_type', 'part_size'])
 def test_bad_group_is_rejected_before_collection(tmp_path, damage):
     manifest, parts, scope = packet(tmp_path)
     if damage == 'path': manifest['parts'][0]['file'] = '../part-1.json'
@@ -172,6 +193,13 @@ def test_bad_group_is_rejected_before_collection(tmp_path, damage):
         parts[0]['session'] = 'f' * 32
         raw = canonical_json(parts[0]); (tmp_path / 'part-1.json').write_bytes(raw)
         manifest['parts'][0].update(file_sha256=sha256_hex(raw), manifest_sha256=sha256_hex(raw))
+    elif damage == 'environment_ref_type':
+        manifest['environment_ref']['revision'] = 1
+        parts[0]['environment_ref'] = {**manifest['environment_ref'], 'revision': True}
+        for index, part in enumerate(parts, 1):
+            raw = canonical_json(part)
+            (tmp_path / f'part-{index}.json').write_bytes(raw)
+            manifest['parts'][index - 1].update(file_sha256=sha256_hex(raw), manifest_sha256=sha256_hex(raw))
     else:
         raw = b' ' * (group.MAX_PART_BYTES + 1)
         (tmp_path / 'part-1.json').write_bytes(raw); manifest['parts'][0]['file_sha256'] = sha256_hex(raw)
@@ -312,6 +340,11 @@ def test_independent_violation_survives_second_collection_failure(tmp_path):
     assert draft.status.value == 'ABORTED' and draft.data_origin == DataOrigin.EXAMPLE
     assert 'ENGINE_SENSOR_TIMING_PART_COLLECTION_UNAVAILABLE' in draft.cleanup_errors
     assert POLICY['cache_timing_min_samples'] == 200
+    assert draft.normal_control.attempted is True and draft.normal_control.succeeded is None
+    aggregate, = [artifact for artifact in draft.artifacts if artifact.name == 'engine-sensor.json']
+    assert json.loads(aggregate.path.read_bytes())['part_normal_controls'] == [
+        {'index': 1, 'attempted': True, 'succeeded': True},
+    ]
 
 
 def test_incomplete_first_collection_does_not_start_second(tmp_path):
@@ -319,3 +352,8 @@ def test_incomplete_first_collection_does_not_start_second(tmp_path):
     assert transport.part == 1
     assert draft.status.value == 'ABORTED' and draft.observations['engine_sensor_violation'].value is None
     assert draft.data_origin != DataOrigin.MEASURED
+    assert draft.normal_control.attempted is False and draft.normal_control.succeeded is None
+    aggregate, = [artifact for artifact in draft.artifacts if artifact.name == 'engine-sensor.json']
+    assert json.loads(aggregate.path.read_bytes())['part_normal_controls'] == [
+        {'index': 1, 'attempted': False, 'succeeded': False},
+    ]

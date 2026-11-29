@@ -60,9 +60,10 @@ class KubernetesRequiredEventExecutor(HttpCheckExecutor):
             self.requires_roles=False
             self.version=KubernetesGatewayRecordSnapshotExecutor.version
         if self.cfg.get('copy_record_snapshot_only') is True:
-            from .kubernetes_credential_copy import SNAPSHOT_VERSION
+            from .credential_copy_contract import SNAPSHOT_RECEIPT
+            from .kubernetes_credential_copy import BOUND_SNAPSHOT_VERSION, SNAPSHOT_VERSION
             self.requires_roles=False
-            self.version=SNAPSHOT_VERSION
+            self.version=BOUND_SNAPSHOT_VERSION if SNAPSHOT_RECEIPT in self.cfg else SNAPSHOT_VERSION
 
     def keys(self):
         if (self.cfg.get('record_snapshot_only') is True or self.cfg.get('copy_record_snapshot_only') is True
@@ -149,8 +150,8 @@ class KubernetesRequiredEventExecutor(HttpCheckExecutor):
             return gateway.KubernetesGatewayRequiredEventExecutor(self.cfg,runner=self.runner,environ=self._environ,
                 expected_target_sha256=self.expected_target).run(check,env,policy_values,adapter,workdir)
         if check.id=='PLT-12':
-            from .kubernetes_credential_copy import KubernetesCredentialCopyRecordExecutor,SNAPSHOT_OPTION
-            if set(self.cfg)-{'target','roles','copy_inventory','kubectl_binary','max_duration_seconds',SNAPSHOT_OPTION}:
+            from .kubernetes_credential_copy import KubernetesCredentialCopyRecordExecutor, _SETTINGS
+            if set(self.cfg) - (_SETTINGS | {'roles'}):
                 raise ValueError('COPY_CONFIGURATION_INVALID')
             selected={key:value for key,value in self.cfg.items() if key!='roles'}
             return KubernetesCredentialCopyRecordExecutor(selected,runner=self.runner,environ=self._environ,

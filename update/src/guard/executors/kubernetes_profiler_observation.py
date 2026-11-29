@@ -45,15 +45,29 @@ class KubernetesProfilerObservationExecutor(KubernetesObservationStateExecutor):
             return
         return super().validate_policy(check,values)
 
+    def _control_executor(self):
+        from .kubernetes_profiler_control import KubernetesProfilerControlExecutor
+
+        return KubernetesProfilerControlExecutor(self.common_input_config(), runner=self.runner, environ=self._environ,
+                                                expected_target_sha256=self.expected_target_sha256)
+
+    def prepared_profiler_inputs(self, check, env, values, *, expected_target_sha256=None, checked_at=None):
+        from .kubernetes_profiler_control import PROFILE as CONTROL_PROFILE
+
+        if (self.implementation != 'kubernetes' or check.id != 'LIF-14'
+                or getattr(check, 'collection_profile', None) != CONTROL_PROFILE):
+            raise ValueError('PROFILER_CONTROL_PROFILE_UNSUPPORTED')
+        return self._control_executor().prepared_profiler_inputs(
+            check, env, values, expected_target_sha256=expected_target_sha256, checked_at=checked_at)
+
     def run(self,check,env,policy_values,adapter,workdir):
         self.validate_policy(check,policy_values)
         if self.implementation=='source-cpu':
             from .profiler_lifecycle_cpu import ProfilerLifecycleCPUExecutor
             return ProfilerLifecycleCPUExecutor(self.cfg).run(check,env,policy_values,adapter,workdir)
-        from .kubernetes_profiler_control import PROFILE as CONTROL_PROFILE,KubernetesProfilerControlExecutor
+        from .kubernetes_profiler_control import PROFILE as CONTROL_PROFILE
         if check.id=='LIF-14' and getattr(check,'collection_profile',None)==CONTROL_PROFILE:
-            return KubernetesProfilerControlExecutor(self.common_input_config(),runner=self.runner,environ=self._environ,
-                expected_target_sha256=self.expected_target_sha256).run(check,env,policy_values,adapter,workdir)
+            return self._control_executor().run(check,env,policy_values,adapter,workdir)
         from guard.collectors.lifecycle import load_prepared
         try:
             prepared=load_prepared(self.cfg['prepared'])

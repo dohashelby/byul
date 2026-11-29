@@ -43,12 +43,28 @@ def _record_location(role_input, env):
     return owner["namespace_uid"], owner["pod_uid"], owner["container_id"], record_path(prepared["session"])
 
 
-def _read_projection(captured, prepared, digest, prepared_sha256, analysis):
+def _normal_boot_record_custody(raw, provenance):
+    """Identify the bytes and owner of the observed normal boot-record file."""
+    owner, file_identity = provenance.get("owner"), provenance.get("file_identity")
+    size, digest = provenance.get("bytes"), provenance.get("capture_sha256")
+    if (type(owner) is not dict or not owner or type(file_identity) is not dict
+            or type(size) is not int or size != len(raw) or file_identity.get("size") != size
+            or digest != sha256_hex(raw)):
+        return None
+    return {"file_sha256": digest, "file_bytes": size,
+            "owner_sha256": sha256_hex(canonical_json(owner)),
+            "file_identity_sha256": sha256_hex(canonical_json(file_identity))}
+
+
+def _read_projection(captured, prepared, digest, prepared_sha256, analysis, *, verified_recordings=None):
     native = contract.native_consumption(analysis)
     native["source_binding"] = {"session": prepared["session"], "target_sha256": digest,
                                 "prepared_sha256": prepared_sha256, "declared_scope": analysis["declared_scope"]}
     for projection, candidate in zip(native["rows"], analysis["candidates"], strict=True):
-        source = captured["recordings"][candidate["recording"]]["capture"]["provenance"]
+        recording = candidate["recording"]
+        if verified_recordings is not None and recording not in verified_recordings:
+            continue
+        source = captured["recordings"][recording]["capture"]["provenance"]
         projection["source_binding"] = {"recording_sha256": source["capture_sha256"],
             "recording_owner_binding_verified": source["owner_binding_verified"],
             "process_start_ticks": candidate["start_ticks"], "root_event": candidate["root_event"],
@@ -61,6 +77,53 @@ def _read_projection(captured, prepared, digest, prepared_sha256, analysis):
             binding.update({key: candidate[key] for key in ("loader_iterator_observation_sha256",
                                                              "loader_call_sha256", "model_object_sha256")})
     return native
+
+
+def _normal_recording_custody(captured):
+    from guard.adapters.vllm_file_read_sensor import MAX_BYTES, fingerprint
+
+    receipts = {}
+    for number, recording in enumerate(captured["recordings"]):
+        capture = recording["capture"]
+        if (capture is None or capture.get("process_context_verified") is not True
+                or recording.get("session_owner_match") is not True
+                or recording.get("listed_file_identity_match") is not True):
+            continue
+        provenance, summary = capture.get("provenance") or {}, capture.get("summary") or {}
+        capture_sha = provenance.get("capture_sha256")
+        size = provenance.get("bytes")
+        if (provenance.get("owner_binding_verified") is not True or summary.get("recording_closed") is not True
+                or summary.get("discarded_tail_bytes") != 0 or not fingerprint(capture_sha)
+                or type(size) is not int or not 0 < size <= MAX_BYTES):
+            continue
+        receipts[number] = {"recording": number, "recording_sha256": capture_sha, "bytes": size,
+                            "image_digest_verified": capture.get("image_digest_verified") is True}
+    return receipts
+
+
+def _qualified_normal_reads(analysis, prepared, verified_recordings):
+    candidates = [row for row in analysis["candidates"] if (
+        row["declared_reference_comparison_observed"] and row["recording_closed"]
+        and row["path_fd_metadata_match_observed"] and row["close_observed"]
+        and row["recording"] in verified_recordings)]
+    declared = {row["normalized_path_sha256"] for row in prepared["model_read_scope"]["files"]}
+    unread = declared - {row["normalized_path_sha256"] for row in candidates}
+    missing = analysis["missing"]
+    if unread:
+        missing = sorted({*missing, "declared_scope_file_read_candidates_unavailable"})
+    return {**analysis, "candidates": candidates, "groups": [{"declared_paths_without_candidate_count": len(unread)}],
+            "unjoined_read_count": analysis["unjoined_read_count"] + len(analysis["candidates"]) - len(candidates),
+            "missing": missing}
+
+
+def _sup16_approved_normal_scope(target, env, prepared):
+    from guard.adapters.vllm_lifecycle_catalog import approved_file_read
+    from guard.collectors.model_read_scope import validate_binding
+
+    if not approved_file_read(prepared["profile"]):
+        return False
+    validate_binding(prepared, env, target)
+    return True
 
 
 def _approved_read_gap_recordings(captured):
@@ -243,14 +306,29 @@ class KubernetesSupplyBootExecutor:
             raise ValueError('SUPPLY_BOOT_PROFILE_UNSUPPORTED')
         self.validate_policy(check, values)
         required = {'target', 'prepared'}
-        allowed = required | {'worker_shard_input'} if check.id in {'SUP-06', 'SUP-15'} else required
+        allowed = required | {'worker_shard_input'} if check.id == 'SUP-06' else required
         for role in contract.ROLES:
             section = self.cfg.get(role)
             if type(section) is not dict or not required <= set(section) <= allowed:
                 raise ValueError('SUPPLY_BOOT_INPUT_UNAVAILABLE')
+        approval_key = {"PLT-03": "supply_allowed_objects", "PLT-05": "supply_allowed_identities"}.get(check.id)
+        if approval_key is not None and env.data_origin != DataOrigin.EXAMPLE and self.runner is None:
+            from .run_binding import stages_for
+
+            # Prepare a current bound run only if some policy value can match an actual record fingerprint.
+            if {1, 3}.issubset(stages_for(check)) and not any(contract._SHA.fullmatch(value) for value in values[approval_key]):
+                raise ValueError('SUPPLY_BOOT_APPROVAL_FINGERPRINTS_UNRESOLVED')
         roles = self._prepared_roles(env, values, require_complete=True, distinct_locations=True)
         if check.id == 'SUP-05' and roles['normal'][1]['session'] == roles['challenge'][1]['session']:
             raise ValueError('SUPPLY_BOOT_DISTINCT_ROLE_INPUTS_REQUIRED')
+        if check.id == 'SUP-16':
+            from guard.adapters import vllm_file_read_sensor
+
+            target, prepared, _ = roles['normal']
+            if prepared['profile'] != vllm_file_read_sensor.PROFILE and not _sup16_approved_normal_scope(target, env, prepared):
+                raise ValueError('SUPPLY_BOOT_NORMAL_NATIVE_READ_PROFILE_UNSUPPORTED')
+            if prepared['model_read_scope']['hash_model_bytes'] is not True:
+                raise ValueError('SUPPLY_BOOT_NORMAL_NATIVE_READ_HASH_REQUIRED')
         if check.id == 'SUP-06':
             for role, (target, _, digest) in roles.items():
                 if 'worker_shard_input' in self.cfg[role]:
@@ -284,7 +362,7 @@ class KubernetesSupplyBootExecutor:
                                 binary=self.cfg.get("kubectl_binary", "kubectl"),
                                 duration=self.cfg.get("max_duration_seconds", 120))
 
-    def _worker_shard_callback_scope(self, config, env, lifecycle_target):
+    def _worker_shard_callback_scope(self, config, env, lifecycle_target, *, normal):
         from guard.collectors.engine_callbacks import load_prepared
         from guard.runtime.engine_http import ENGINE_CALLBACK_PROFILE, KubernetesBindingError, KubernetesHTTP
 
@@ -293,10 +371,23 @@ class KubernetesSupplyBootExecutor:
             prepared_path = config.pop('callback_prepared')
             if any(type(path) is not str or not path for path in (target_path, prepared_path)):
                 raise ValueError
-            with Path(target_path).open('rb') as stream:
-                target = strict_json(stream.read(65537), limit=65536)
+            if normal:
+                from guard.update_validation import _plain_path
+                from .cache_timing_group import read_regular
+
+                prepared_path = _plain_path(Path(prepared_path))
+                if prepared_path.name != 'manifest.json' or not prepared_path.is_file():
+                    raise ValueError
+                target = strict_json(read_regular(_plain_path(Path(target_path)), limit=65536), limit=65536)
+                if (type(target) is not dict or target.get('lab') is not False or target.get('synthetic', False) is not False
+                        or target.get('observed_version', env.engine.version) != env.engine.version):
+                    raise ValueError
+            else:
+                with Path(target_path).open('rb') as stream:
+                    target = strict_json(stream.read(65537), limit=65536)
             prepared = load_prepared(prepared_path)
-            if type(target) is not dict or prepared.get('worker_shards') is not True:
+            if (type(target) is not dict or prepared.get('worker_shards') is not True
+                    or normal and (prepared.get('lab_faults') is not False or prepared.get('lab_kernel_checks') is not False)):
                 raise ValueError
             # The preflight constructor only validates the declared target.
             callback = KubernetesHTTP(target, env, duration=120, profile=ENGINE_CALLBACK_PROFILE).binding
@@ -315,7 +406,8 @@ class KubernetesSupplyBootExecutor:
         owner = None
         if type(config) is dict and {'callback_target', 'callback_prepared'} & config.keys():
             config = config.copy()
-            digest, prepared_sha256, callback_session, owner = self._worker_shard_callback_scope(config, env, target)
+            digest, prepared_sha256, callback_session, owner = self._worker_shard_callback_scope(
+                config, env, target, normal=role == 'normal')
         record, scope = load_input(config, environment_ref=env.ref().model_dump(mode='json'),
                                    target_sha256=digest, prepared_sha256=prepared_sha256)
         result = worker_shards(record, scope, values)
@@ -382,6 +474,8 @@ class KubernetesSupplyBootExecutor:
             row["diagnostic_codes"].append("SUPPLY_BOOT_PREFLIGHT_UNAVAILABLE")
             return result
         engine = reader.binding["engine"]
+        normal_record_source = None
+        platform_acquisition = role == "normal" and check.id in {"PLT-03", "PLT-05"}
         try:
             raw, provenance = reader.read_file(reader, target, container=engine["container"], image=engine["image"],
                                                path=record_path(prepared["session"]))
@@ -390,12 +484,16 @@ class KubernetesSupplyBootExecutor:
                 source_sha256=values["supply_record_source_sha256"])
             if check.id in {"LIF-01", "SUP-15"} and provenance["owner_binding_verified"] is not True:
                 raise ValueError("SUPPLY_BOOT_RECORD_OWNER_UNVERIFIED")
-            row.update(collected=True, record_sha256=provenance["capture_sha256"],
-                       owner_binding_verified=provenance["owner_binding_verified"])
+            row.update(record_sha256=provenance["capture_sha256"], owner_binding_verified=provenance["owner_binding_verified"])
+            if platform_acquisition:
+                # Keep the read diagnostics if the ordinary acquisition rows cannot be evaluated.
+                result["evaluated"] = contract.evaluate_record(check.id, packet, values)
+            row["collected"] = True
             result["packet"] = packet
             if check.id in {'SUP-15', 'SUP-16'}:
                 result['record_bytes'] = raw
-            result["evaluated"] = contract.evaluate_record(check.id, packet, values)
+            if not platform_acquisition:
+                result["evaluated"] = contract.evaluate_record(check.id, packet, values)
             if check.id == "LIF-01":
                 row["reported_stage_costs"] = [stage for stage in packet["rows"]
                                                if stage["stage"] in values["supply_stage_budget_ms"]]
@@ -403,22 +501,36 @@ class KubernetesSupplyBootExecutor:
                     and packet["rows"]):
                 fields = ("attempt", "at_ms", "bytes", "temporary_left")
                 row["reported_fetch_attempts"] = [{key: attempt[key] for key in fields} for attempt in packet["rows"]]
+            if ((platform_acquisition or (check.id == "SUP-15" and role == "normal"))
+                    and provenance["owner_binding_verified"] is True):
+                normal_record_source = raw, provenance
         except Exception:
             row["diagnostic_codes"].append("SUPPLY_BOOT_RECORD_UNAVAILABLE")
+        normal_custody = None
         if check.id in contract.NATIVE_CHECKS:
             try:
+                sup16_normal = check.id == "SUP-16" and role == "normal"
+                approved_normal = sup16_normal and _sup16_approved_normal_scope(target, env, prepared)
                 row["sealed"] = reader.seal_session().get("sealed") is True
                 captured = capture_session(reader, target, container=engine["container"], image=engine["image"], prepared=prepared,
                     owner_identity=reader.owner_identity, read_file=reader.read_file, image_check=reader.image_check)
                 row["native_files_covered"] = captured["recorded_files_covered"]
-                analysis = native_model_file_reads.analyze(captured, prepared)
+                if approved_normal:
+                    from guard.collectors import approved_model_file_reads
+
+                    analysis = approved_model_file_reads.analyze(captured, prepared)
+                else:
+                    analysis = native_model_file_reads.analyze(captured, prepared)
                 if check.id == "SUP-05":
                     result["native"] = _read_projection(captured, prepared, digest,
                                                         values[f"supply_{role}_prepared_sha256"], analysis)
-                else:
+                elif not approved_normal:
                     result["native"] = contract.native_consumption(analysis)
+                if sup16_normal:
+                    normal_custody = captured, analysis, approved_normal
             except Exception:
                 row["diagnostic_codes"].append("SUPPLY_BOOT_NATIVE_UNAVAILABLE")
+        report = None
         try:
             report = reader.report()
             if report.get("parent_cleanup_unverified"):
@@ -426,6 +538,70 @@ class KubernetesSupplyBootExecutor:
         except Exception:
             row["diagnostic_codes"].append("SUPPLY_BOOT_READER_REPORT_UNAVAILABLE")
             result["cleanup"] = "SUPPLY_BOOT_PARENT_CLEANUP_UNVERIFIED"
+        if (normal_record_source is not None and type(report) is dict and report.get("collection_gap") is False
+                and report.get("parent_cleanup_unverified", False) is False):
+            try:
+                receipt = _normal_boot_record_custody(*normal_record_source)
+            except (TypeError, ValueError):
+                receipt = None
+            if receipt is not None:
+                row["normal_boot_record_custody"] = {**receipt, "target_sha256": digest,
+                    "prepared_sha256": values["supply_normal_prepared_sha256"],
+                    "record_path_sha256": sha256_hex(record_path(prepared["session"]).encode("ascii"))}
+                if platform_acquisition:
+                    row["normal_boot_record_custody"].update(environment_sha256=env.ref().sha256,
+                                                             source_sha256=packet["source_sha256"])
+                    if check.id == "PLT-03":
+                        reported_fetches = contract.approved_fetch_pairs(packet["rows"], values)
+                        if reported_fetches:
+                            row["reported_approved_fetches"] = reported_fetches
+                    else:
+                        identities = contract.approved_acquisition_identities(packet["rows"], values)
+                        if identities:
+                            row["reported_approved_acquisition_identities"] = identities
+        if normal_custody is not None:
+            row["normal_native_custody_unavailable"] = True
+            captured, analysis, approved_normal = normal_custody
+            if approved_normal:
+                # Count only individually qualified reads; rejected reads do not establish path coverage.
+                try:
+                    report_gap = report.get("collection_gap") if type(report) is dict else None
+                    census_stable = captured.get("live_census_stable") is True
+                    if report_gap is True or not census_stable:
+                        row["diagnostic_codes"].append("SUPPLY_BOOT_NORMAL_CAPTURE_INCOMPLETE")
+                    receipts = {}
+                    if (row["sealed"] and census_stable and type(report_gap) is bool and not result.get("cleanup")
+                            and all((captured.get(key) or {}).get("metadata", {}).get("sealed") is True
+                                    for key in ("before", "after"))):
+                        receipts = _normal_recording_custody(captured)
+                    custody_missing = (report_gap is not False or not receipts
+                                       or any(read["recording"] not in receipts for read in analysis["candidates"]))
+                    analysis = _qualified_normal_reads(analysis, prepared, receipts)
+                    if receipts:
+                        native = _read_projection(captured, prepared, digest, values["supply_normal_prepared_sha256"],
+                                                  analysis, verified_recordings=receipts)
+                        native["source_binding"]["recordings"] = list(receipts.values())
+                        if native["rows"]:
+                            result["normal_read_capture"] = captured
+                    else:
+                        native = contract.native_consumption(analysis)
+                    result["native"] = native
+                    row["normal_native_custody_unavailable"] = custody_missing
+                except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                    row["diagnostic_codes"].append("SUPPLY_BOOT_NATIVE_UNAVAILABLE")
+            elif not result.get("cleanup"):
+                try:
+                    receipts = _normal_recording_custody(captured)
+                    if receipts:
+                        native = _read_projection(captured, prepared, digest, values["supply_normal_prepared_sha256"],
+                                                  analysis, verified_recordings=receipts)
+                        native["source_binding"]["recordings"] = list(receipts.values())
+                        result["native"] = native
+                        row["normal_native_custody_unavailable"] = any("source_binding" not in read
+                                                                      for read in native["rows"])
+                except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                    # The earlier native projection stays available as a diagnostic.
+                    pass
         return result
 
     def run(self, check, env, policy_values, adapter, workdir):
@@ -437,11 +613,12 @@ class KubernetesSupplyBootExecutor:
         begin, end = contract.normalize_policy(check.id, policy_values)
         if not begin <= started <= end:
             raise ValueError("SUPPLY_BOOT_POLICY_WINDOW_EXPIRED")
-        sealed_sup16 = check.id == 'SUP-16' and bool(self.expected_prepared_sha256_by_role)
-        if check.id in {"SUP-05", "SUP-15"} or sealed_sup16:
+        distinct_role_locations = check.id in {"PLT-03", "PLT-05"} or (
+            check.id == "SUP-16" and bool(self.expected_prepared_sha256_by_role))
+        if check.id in {"SUP-05", "SUP-15"} or distinct_role_locations:
             if check.id == "SUP-15":
                 role_inputs = self.sup15_prepared_roles(env, policy_values)
-            elif sealed_sup16:
+            elif distinct_role_locations:
                 role_inputs = self._prepared_roles(env, policy_values, require_complete=False, distinct_locations=True)
             else:
                 role_inputs = {role: self._load_available(env, policy_values, role) for role in contract.ROLES}
@@ -546,19 +723,10 @@ class KubernetesSupplyBootExecutor:
                     or _model_mount(reader.snapshot()) != mount):
                 raise ValueError(gap)
             analysis = model_reads.analyze(captured, prepared)
-            candidates = [row for row in analysis["candidates"] if (
-                row["declared_reference_comparison_observed"] and row["recording_closed"]
-                and row["path_fd_metadata_match_observed"] and row["close_observed"]
-                and captured["recordings"][row["recording"]]["capture"]["provenance"]["owner_binding_verified"] is True
-            )]
-            if candidates:
-                analysis["unjoined_read_count"] += len(analysis["candidates"]) - len(candidates)
-                analysis["candidates"] = candidates
-                declared_paths = {row["normalized_path_sha256"] for row in prepared["model_read_scope"]["files"]}
-                unread_paths = declared_paths - {row["normalized_path_sha256"] for row in candidates}
-                analysis["groups"] = [{"declared_paths_without_candidate_count": len(unread_paths)}]
-                if unread_paths:
-                    analysis["missing"] = sorted(set(analysis["missing"]) | {"declared_scope_file_read_candidates_unavailable"})
+            owner_recordings = {row["recording"] for row in analysis["candidates"]
+                if captured["recordings"][row["recording"]]["capture"]["provenance"]["owner_binding_verified"] is True}
+            analysis = _qualified_normal_reads(analysis, prepared, owner_recordings)
+            if analysis["candidates"]:
                 native = _read_projection(captured, prepared, target_sha256, prepared_sha256, analysis)
                 gap = None
             else:
@@ -585,12 +753,7 @@ class KubernetesSupplyBootExecutor:
         original_artifacts, source_errors = [], []
         if native is not None:
             bindings = [row["source_binding"] for row in native["rows"]]
-            recording_numbers = [binding["source_events"][0][0] for binding in bindings]
-            original_artifacts, source_errors, names = persist_normal_file_read_sources(
-                workdir, captured, recording_numbers, collector)
-            for recording, binding in zip(recording_numbers, bindings, strict=True):
-                if recording in names:
-                    binding["recording_artifact"] = names[recording]
+            original_artifacts, source_errors = persist_normal_file_read_sources(workdir, captured, bindings, collector)
         rows = [{"role": "normal", **native}] if native is not None else []
         summary = {"profile": NORMAL_FILE_READS_PROFILE, "sessions": [session], "native": rows, "gap": gap,
                    "missing": sorted(set(missing + cleanup + source_errors))}
@@ -646,7 +809,10 @@ class KubernetesSupplyBootExecutor:
                     missing.append(role + ":native_consumption_unavailable")
                     continue
                 native_rows.append({"role": role, **native})
-                missing.extend(f"{role}:{gap}" for gap in native["missing"] if role == "normal")
+                if role == "normal" or check.id == "SUP-16":
+                    missing.extend(f"{role}:{gap}" for gap in native["missing"])
+                if part["row"].get("normal_native_custody_unavailable") is True:
+                    missing.append(f"{role}:recording_custody_unverified")
                 if role == "challenge":
                     violations.extend({"reason": "unapproved_bytes_consumed", "path_sha256": row["path_sha256"]}
                                       for row in native["rows"] if row["mismatch"])
@@ -656,15 +822,48 @@ class KubernetesSupplyBootExecutor:
         if check.id in contract.NATIVE_CHECKS:
             part = normal["native"]
             normal_ok = bool(part and part["rows"] and normal["row"]["native_files_covered"] and not part["unread_declared_paths"]
+                             and normal["row"].get("normal_native_custody_unavailable") is not True
                              and all(row["matches_approved"] for row in part["rows"]))
         else:
             normal_ok = bool(normal["evaluated"] is not None and not normal["evaluated"][0] and not normal["evaluated"][1])
+            if check.id in {"LIF-02", "SUP-15", "PLT-03"}:
+                normal_ok = normal_ok and normal["row"]["owner_binding_verified"] is True
+            if (check.id == "SUP-15" and normal["packet"] is not None
+                    and normal["packet"]["change"]["sensor_started_before_consumption"] is False):
+                normal_ok = False
+                missing.append("normal:instrumentation_started_after_consumption")
+            if (check.id in {"PLT-03", "PLT-05"} and normal["packet"] is not None
+                    and "normal_boot_record_custody" not in normal["row"]):
+                normal_ok = False
+                missing.append("normal:recording_custody_unverified")
+            if (check.id == "LIF-02" and normal["row"]["owner_binding_verified"] is True
+                    and normal["packet"] is not None):
+                attempts = normal["packet"]["rows"]
+                if len(attempts) == 1:
+                    normal_ok = False
+                    missing.append("normal:fetch_retry_attempt_unobserved")
+                elif attempts and attempts[-1]["outcome"] != "complete":
+                    normal_ok = False
+                    missing.append("normal:fetch_retry_terminal_unverified")
         complete = all(part["row"]["collected"] and part["row"]["owner_binding_verified"] and not part["row"]["diagnostic_codes"]
                        for part in collected.values())
         return violations, sorted(set(missing)), native_rows, normal_ok, complete, change
 
     def _draft(self, check, env, values, workdir, started, collected):
+        from .supply_boot_artifacts import persist, persist_normal_file_read_sources
+
         violations, missing, native_rows, normal_ok, complete, change = self._project(check, collected)
+        workdir = Path(workdir)
+        collector = f"{self.name}/{self.version}"
+        original_artifacts, source_errors = [], []
+        normal_part = collected["normal"]
+        if "normal_read_capture" in normal_part:
+            bindings = [row["source_binding"] for row in normal_part["native"]["rows"]]
+            original_artifacts, source_errors = persist_normal_file_read_sources(
+                workdir, normal_part["normal_read_capture"], bindings, collector)
+            if source_errors:
+                missing = sorted(set(missing + source_errors))
+                normal_ok = False
         b3 = check.id in {'SUP-15', 'SUP-16'}
         sessions = [{**part['row'], **({'reported_boot_record': part['packet'],
                     'reported_record_is_native_worker_verification': False}
@@ -700,11 +899,10 @@ class KubernetesSupplyBootExecutor:
         for item in observations.values():
             if not item["collected"]:
                 item["value"] = None
-        workdir = Path(workdir)
         summary = {"profile": check.collection_profile, "sessions": sessions, "violations": violations, "missing": missing,
                    "native": native_rows, "producer_authenticated": False, "engine_started": False}
-        from .supply_boot_artifacts import persist
-        artifacts, artifact_errors = persist(workdir, summary, collected, f'{self.name}/{self.version}')
+        artifacts, artifact_errors = persist(workdir, summary, collected, collector)
+        artifact_errors = source_errors + artifact_errors
         if artifact_errors:
             cleanup = sorted(set(cleanup + artifact_errors))
             observations['supply_boot_complete'] = {'value': False, 'collected': True}
@@ -718,7 +916,7 @@ class KubernetesSupplyBootExecutor:
             status=ExecStatus.ABORTED if gap else ExecStatus.COMPLETED, data_origin=DataOrigin.EXAMPLE
             if input_examples or self.runner is not None or env.data_origin == DataOrigin.EXAMPLE else DataOrigin.DECLARED,
             normal_control=normal, challenges=[{"step": step, "attempted": bool(change and change["applied"])} for step in check.challenge_steps],
-            observations=observations, artifacts=artifacts,
+            observations=observations, artifacts=original_artifacts + artifacts,
             comparability={"fixture_sha256": sha256_hex(canonical_json({"profile": check.collection_profile})),
                            "model_inventory_sha256": env.model.inventory_sha256, "gpu": env.runtime.gpu_model,
                            "driver": env.runtime.driver, "cpu": env.runtime.cpu},

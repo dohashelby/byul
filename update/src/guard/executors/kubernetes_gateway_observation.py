@@ -31,7 +31,7 @@ from .base import DraftArtifact, EvidenceDraft
 from .http_common import Ctx, HttpCheckExecutor
 from .kubernetes_fixed_record import FixedRecordProfile, FixedRecordReader
 from .kubernetes_lifecycle_capture import KubernetesCaptureError
-from .kubernetes_observation import finish_required_event
+from .kubernetes_observation import _read_snapshot_target, finish_required_event
 from .owned_capture import MAX_BYTES
 
 PROFILE = "kubernetes-gateway-required-event-record-v1"
@@ -203,7 +203,7 @@ class KubernetesGatewayRecordSnapshotExecutor:
         values = policy_values
         started = utcnow()
         try:
-            target = load_bounded_json(self.cfg["target"])
+            target = _read_snapshot_target(self.cfg["target"])
             target_sha = sha256_hex(canonical_json(target))
             if (target["lab"] is not False or not env.hash_ok() or adapter is None or env.engine.name != "vllm"
                     or self.expected_target != target_sha or values["observation_target_sha256"] != target_sha
@@ -226,12 +226,23 @@ class KubernetesGatewayRecordSnapshotExecutor:
         try:
             transport._verify()
             raw, provenance = reader.read_record(target)
+            read_finished_at = utcnow()
             transport._verify()
             file_sha = sha256_hex(raw)
             if (provenance.get("owner_binding_verified") is not True or provenance.get("capture_sha256") != file_sha
                     or provenance.get("bytes") != len(raw) or not start <= utcnow() <= end):
                 raise ValueError
-            record, record_sha, recorded_at = snapshot_record(raw, source=source, values=values, run_id=binding["run_id"])
+            try:
+                selected_record, record_sha, recorded_at = snapshot_record(
+                    raw, source=source, values=values, run_id=binding["run_id"])
+            except ValueError as exc:
+                if exc.args == ("GATEWAY_AUDIT_ACTOR_MISMATCH",):
+                    error = "GATEWAY_AUDIT_ACTOR_MISMATCH"
+                raise
+            if not base._time(gateway["started_at"]) <= base._time(recorded_at) <= read_finished_at:
+                error = "GATEWAY_AUDIT_RECORD_GENERATION_TIME_UNVERIFIED"
+                raise ValueError
+            record = selected_record
             capture = {"stage": "gateway-record-snapshot", "environment_sha256": env.ref().sha256,
                        "target_sha256": target_sha, "gateway_owner_sha256": sha256_hex(canonical_json(gateway)),
                        "gateway_image_ref_sha256": sha256_hex(gateway["image"].encode()),
@@ -242,16 +253,27 @@ class KubernetesGatewayRecordSnapshotExecutor:
                        "event_policy_matches": record["policy_sha256"] == values["observation_event_policy_sha256"],
                        "source_ended": False, "event_arrival_time_verified": False}
         except (KeyError, TypeError, ValueError, OSError, RuntimeError):
-            error = "GATEWAY_AUDIT_RECORD_UNAVAILABLE"
+            error = error or "GATEWAY_AUDIT_RECORD_UNAVAILABLE"
         cleanup = list(transport.cleanup_errors)
-        if reader.report().get("parent_cleanup_unverified"):
-            cleanup.append("GATEWAY_AUDIT_PARENT_CLEANUP_UNVERIFIED")
+        try:
+            if reader.report().get("parent_cleanup_unverified"):
+                cleanup.append("GATEWAY_AUDIT_PARENT_CLEANUP_UNVERIFIED")
+        except Exception:
+            cleanup.append("GATEWAY_AUDIT_READER_REPORT_UNAVAILABLE")
+            error = error or "GATEWAY_AUDIT_READER_REPORT_UNAVAILABLE"
         if reader.gap or cleanup:
             error = error or "GATEWAY_AUDIT_COLLECTION_INCOMPLETE"
         observed = record is not None
-        missing = [{"case_id": None, "event": event,
-                    "reason": "independent_trigger_and_collection_time_unverified" if event == "ACCESS_ALLOWED" and observed
-                    else "no_selected_gateway_final_record"} for event in values["observation_required_events"]]
+        missing = []
+        for event in values["observation_required_events"]:
+            gap = {"case_id": None, "event": event, "reason": "no_selected_gateway_final_record"}
+            if event == "ACCESS_ALLOWED" and observed:
+                gap.update(
+                    reason="independent_trigger_and_collection_time_unverified",
+                    missing_fields=[field for field in values["observation_required_fields"] if record[field] is None],
+                    event_policy_matches=(capture or {}).get("event_policy_matches"),
+                )
+            missing.append(gap)
         observations = {
             "required_event_trials": (None, False), "required_event_records": ([record] if observed else None, observed),
             "required_event_matches": (None, False), "required_event_missing": (missing, True),

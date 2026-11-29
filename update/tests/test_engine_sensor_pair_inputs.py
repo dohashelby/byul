@@ -1,6 +1,7 @@
 """엔진 센서 두 판본 입력 결합(tools/engine_sensor_pair_inputs). 엔진·kubectl 없이 정적 결합만 본다."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -10,6 +11,7 @@ from guard.collectors.file import load_environment
 from guard.executors import engine_callback_projection as projection
 from guard.executors import engine_sensor, run_binding
 from guard.models import canonical_json, load_pack, sha256_hex, utcnow
+from guard.runtime.engine_http import KubernetesBindingError
 from tests.builders import baseline_pack
 from tests.test_gpu_a_run_inputs import deployed
 from tests.test_req16_lab_contexts import CohortTransport
@@ -106,6 +108,85 @@ def test_bound_manifest_reaches_the_executor_without_binding_mismatch(tmp_path):
     assert len(executor.transport.order) >= len(manifest['cases'])
 
 
+@pytest.mark.parametrize('mode,trace,attribution,normal_success,call_count', [
+    ('default', True, False, True, 5),
+    ('invalid-response', False, False, False, 5),
+    ('missing-output', True, False, True, 5),
+    ('one-rank', False, False, True, 5),
+    ('partial', False, False, False, 3),
+])
+def test_req14_fixed_normal_cohort_records_only_observed_steps(tmp_path, mode, trace, attribution, normal_success, call_count):
+    sides = {name: side(tmp_path, name, 'v1-callback', kernel_checks=False) for name in pair.SIDES}
+    report = pair.pair(sides, tmp_path / 'out', checks=('REQ-14',))
+    cfg = report['rows']['baseline']['REQ-14']['executor']
+    env = load_environment(sides['baseline']['env'])
+    check = load_pack(UPDATE / 'packs/PACK-BASELINE').checks['REQ-14']
+    _, values = run_binding.effective_values(check, cfg, env, {}, side='baseline', attempt_id=None, issued_at=utcnow())
+    secret = engine_callbacks.load_secret(sides['baseline']['prepared'])
+    callbacks, calls = [], []
+    cases = pair.case_list('REQ-14')
+
+    def record(point, phase, rank, fields):
+        callbacks.append({'point': point, 'phase': phase, 'process_sha256': f'EXAMPLE-rank-{rank}',
+                          'entry_qualified_before': True, 'entry_qualified_after': True, 'fields': fields})
+
+    ranks = range(1 if mode == 'one-rank' else 2)
+    transfer = {'communicator_token': 'EXAMPLE-communicator', 'buffer_sha256': 'EXAMPLE-buffer', 'live': True}
+    for rank in ranks:
+        record(projection.COMM_INIT, 'RETURN', rank, transfer)
+
+    def send(network, requests, timeout):
+        request, = requests
+        calls.append(request['id'])
+        prompt = 'barrier' if request['id'] == 'cb-9999' else cases[int(request['id'][3:])]['prompt']
+        assert network == 'kubernetes-probe' and request['method'] == 'POST'
+        assert set(request['body']) == {'model', 'messages', 'max_tokens', 'temperature', 'stream'}
+        assert request['body']['messages'][0]['content'].split(' ', 1)[1] == prompt
+        if mode == 'partial' and request['id'] == 'cb-1':
+            raise KubernetesBindingError()
+        digest = projection.tag_digest(secret, request['headers']['X-Request-Id'])
+        for rank in ranks:
+            rpc = {'rank': rank, 'rpc_method': 'execute_model', 'native_request_sha256': [digest],
+                   'selected_output_rank': 0, 'configured_model_sha256': 'EXAMPLE-model',
+                   'configured_revision_sha256': 'EXAMPLE-revision'}
+            record('WorkerProc._execute_worker_rpc', 'CALL', rank, rpc)
+            record('CustomAllreduce.all_reduce', 'CALL', rank, transfer)
+            record('CustomAllreduce.all_reduce', 'RETURN', rank, {'completion_fence': None})
+            record('WorkerProc._execute_worker_rpc', 'RETURN', rank, rpc)
+        if mode != 'missing-output' or request['id'] != 'cb-3':
+            record('WorkerProc.handle_output', 'CALL', 0, {'output_request_sha256': [digest]})
+        body = {'model': 'fixture-model', 'choices': [
+            {'message': {'role': 'assistant', 'content': 'ok'}, 'finish_reason': 'length'}],
+            'usage': {'prompt_tokens': 12, 'completion_tokens': 1, 'total_tokens': 13}}
+        if mode == 'invalid-response' and request['id'] == 'cb-1':
+            body = {}
+        return [{'outcome': 200, 'capture_complete': True, 'body': json.dumps(body)}]
+
+    class NormalTransport:
+        endpoint = SimpleNamespace(scheme='http', netloc='example.invalid')
+        api_model = 'fixture-model'
+        process_observation_origin = 'EXAMPLE'
+
+        def __call__(self, network, requests, timeout):
+            return send(network, requests, timeout)
+
+        def engine_callback_events(self, session):
+            return {'events': callbacks, 'truncated': False}
+
+    executor = engine_sensor.EngineSensorExecutor(cfg)
+    executor.transport = NormalTransport()
+    draft = executor.run(check, env, values, None, tmp_path / 'work')
+
+    assert len(calls) == call_count
+    assert draft.normal_control.attempted is True and draft.normal_control.succeeded is normal_success
+    assert {row.step: row.attempted for row in draft.challenges} == {
+        '기본 TP 요청 추적': trace,
+        '안전한 지연·실패를 한 구간에 주입': False,
+        '중간 자료와 최종 결과의 귀속 확인': attribution,
+    }
+    assert draft.observations['engine_sensor_full_scope'].value is False
+
+
 def test_non_lab_target_and_missing_kernel_checks_stay_missing(tmp_path):
     sides = {'baseline': side(tmp_path, 'baseline', 'v1-callback', kernel_checks=False),
              'candidate': side(tmp_path, 'candidate', kernel_checks=False)}
@@ -120,6 +201,34 @@ def test_non_lab_target_and_missing_kernel_checks_stay_missing(tmp_path):
     assert set(spec['sides']['baseline']['checks']) == {'REQ-14', 'REQ-16', 'REQ-18'}
 
 
+@pytest.mark.parametrize('changed_inventory', [False, True])
+def test_req14_normal_preparation_accepts_the_runtime_model_mapping(tmp_path, changed_inventory):
+    sides = {name: side(tmp_path, name, 'v1-callback', kernel_checks=False) for name in pair.SIDES}
+    for name, paths in sides.items():
+        env = load_environment(paths['env'])
+        inventory = 'a' * 64
+        env = env.model_copy(update={'model': env.model.model_copy(update={'inventory_sha256': inventory})}).seal()
+        paths['env'].write_bytes(canonical_json(env.model_dump(mode='json')))
+        target = json.loads(paths['target'].read_bytes())
+        target['environment_ref'] = env.ref().model_dump(mode='json')
+        original_mapping = target['model_mapping']
+        target['model_mapping'] = {
+            'schema': 'guard.model-request-mapping/2', 'environment_ref': target['environment_ref'],
+            'artifact': {'kind': 'hf-snapshot', 'identity': env.model.id, 'revision': env.model.revision,
+                         'sha256': 'b' * 64 if name == 'candidate' and changed_inventory else inventory},
+            **{key: original_mapping[key] for key in ('served_model_name', 'host_snapshot', 'container_mount')},
+        }
+        paths['target'].write_bytes(canonical_json(target))
+
+    report = pair.pair(sides, tmp_path / 'out', checks=('REQ-14',))
+
+    assert report['rows']['baseline']['REQ-14']['status'] == 'READY_STATIC'
+    candidate = report['rows']['candidate']['REQ-14']
+    assert candidate['codes'] == (['TARGET_BINDING_INVALID'] if changed_inventory else [])
+    assert report['ready_static_both_sides'] == ([] if changed_inventory else ['REQ-14'])
+    assert report['engine_executed'] is False and report['cluster_observed'] is False
+
+
 def test_enterprise_policy_value_is_not_filled(tmp_path):
     sides = {'baseline': side(tmp_path, 'baseline'), 'candidate': side(tmp_path, 'candidate')}
     report = pair.pair(sides, tmp_path / 'out', checks=('REQ-16',))
@@ -128,6 +237,27 @@ def test_enterprise_policy_value_is_not_filled(tmp_path):
         assert row['status'] == 'MISSING_INPUT' and row['codes'] == ['POLICY_VALUES_MISSING']
         assert row['missing_policy_keys'] == ['required_cache_contexts'] and row['run_binding_computed'] is True
     assert report['ready_static_both_sides'] == []
+
+
+def test_req16_confirmed_policy_contexts_missing_from_existing_preset(tmp_path):
+    sides = {name: side(tmp_path, name) for name in pair.SIDES}
+    confirmed = json.loads((UPDATE / 'docs/dev-1/mvp-enterprise-policy-20261116.json').read_bytes())
+    contexts, = (row['value'] for row in confirmed['decisions']
+                 if row['check_id'] == 'REQ-16' and row['key'] == 'required_cache_contexts')
+    policy_path = tmp_path / 'policy.yaml'
+    policy_path.write_text(yaml.safe_dump({'values': {'REQ-16': {'required_cache_contexts': contexts}}}))
+
+    report = pair.pair(sides, tmp_path / 'out', checks=('REQ-16',), policy_file=policy_path)
+
+    for name in pair.SIDES:
+        row = report['rows'][name]['REQ-16']
+        assert row['status'] == 'MISSING_INPUT' and row['run_binding_computed'] is True
+        assert row['codes'] == ['REQ16_REQUIRED_CONTEXTS_NOT_PREPARED']
+        assert row['missing_cache_contexts'] == sorted(contexts)
+    assert report['ready_static_both_sides'] == []
+    spec = yaml.safe_load(Path(report['j02_spec_fragment']).read_text())
+    assert spec['shared']['update']['allowed_checks'] == []
+    assert all('REQ-16' not in spec['sides'][name]['checks'] for name in pair.SIDES)
 
 
 def test_one_prepared_session_for_both_versions_is_refused(tmp_path):

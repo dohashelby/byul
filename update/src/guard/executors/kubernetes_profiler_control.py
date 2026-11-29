@@ -59,7 +59,7 @@ def normalize_policy(values):
 CLOSURE_ONLY = frozenset({'profiler_source_process_call_binding_unavailable', 'required_profiler_worker_rank_unavailable'})
 
 
-def project_captures(captures, trials, *, sealed=False):
+def project_captures(captures, trials, *, sealed=False, require_policy_window=False):
     """Only exact source/physical process/ASGI identity pairs join HTTP and API.
 
     Existing metadata validates native15 records. Do not infer an API-to-worker
@@ -92,6 +92,9 @@ def project_captures(captures, trials, *, sealed=False):
     for trial in trials:
         slot = trial['case_id']
         if slot not in CONTROL_PATHS or not trial.get('attempted'): continue
+        if require_policy_window and trial.get('policy_window_verified') is not True:
+            missing.append('profiler_control_api_policy_window_unverified:' + slot)
+            continue
         point = 'ProfilerAPI.start_profile' if slot.endswith('start') or slot == 'start' else 'ProfilerAPI.stop_profile'
         matched = {}
         for number, capture in enumerate(captures):
@@ -136,6 +139,11 @@ def project_captures(captures, trials, *, sealed=False):
         'provisional_missing': provisional, 'backend_cycles': values, 'backend_restarts': restarts}
 
 
+def _gap_observations(projection_missing, diagnostics, scope_gaps):
+    missing = sorted(set(projection_missing + diagnostics + scope_gaps))
+    return {'profiler_control_missing': missing, 'activation_missing': missing}
+
+
 class KubernetesProfilerControlExecutor:
     name = 'profiler_observation'; version = '0.1.0'; collection_profile = PROFILE
 
@@ -153,9 +161,9 @@ class KubernetesProfilerControlExecutor:
         return capture_session(reader, target, container=engine['container'], image=engine['image'], prepared=prepared,
             owner_identity=reader.owner_identity, read_file=reader.read_file, image_check=reader.image_check)
 
-    def run(self, check, env, policy_values, adapter, workdir):
+    def _local_inputs(self, env, policy_values, start, end, *, expected_target_sha256=None, checked_at=None):
         from guard.collectors.lifecycle import load_prepared
-        self.validate_policy(check, policy_values); start, end = normalize_policy(policy_values)
+
         try:
             if set(self.cfg) - {'target', 'prepared', 'kubectl_binary', 'max_duration_seconds', 'owned_trace_fault'}: raise ValueError
             owned_fault = self.cfg.get('owned_trace_fault', False)
@@ -164,19 +172,49 @@ class KubernetesProfilerControlExecutor:
             if any(type(v) is not str or not v for v in (env.model.id, env.model.revision)): raise ValueError
             target = load_bounded_json(self.cfg['target'])
             prepared = load_prepared(self.cfg['prepared']); digest = sha256_hex(canonical_json(target))
+            pins = (self.expected_target_sha256, expected_target_sha256)
+            observed_at = utcnow() if checked_at is None else checked_at
             if (digest != policy_values['profiler_target_sha256'] or env.ref().sha256 != policy_values['profiler_environment_sha256']
-                    or self.expected_target_sha256 is not None and self.expected_target_sha256 != digest
+                    or any(pin is not None and pin != digest for pin in pins)
                     or prepared['profile'] not in {sensor.PROFILE,release_observation.PROFILER_PROFILE}
                     or sha256_hex(canonical_json(prepared)) != policy_values['profiler_prepared_sha256']
-                    or not start <= utcnow() <= end): raise ValueError
+                    or not start <= observed_at <= end): raise ValueError
             native_target = {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': target['lab'],
                 'run_id': target['kubernetes']['run_id'], 'environment_ref': env.ref().model_dump(mode='json'),
                 'kubernetes': {k: target['kubernetes'][k] for k in ('context', 'engine')}}
             validate_target(native_target, env)
         except (KeyError, ValueError, TypeError, OSError, RuntimeError):
             raise ValueError('PROFILER_CONTROL_CONFIGURATION_INVALID') from None
-        transport = KubernetesProfilerControlHTTP(target, env, runner=self.runner,
+        return target, prepared, digest, native_target, owned_fault
+
+    def _transport(self, target, env, *, runner):
+        return KubernetesProfilerControlHTTP(target, env, runner=runner,
             duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+
+    def _reader(self, target, env, prepared, *, runner):
+        return KubernetesLifecycleReader(target, env, prepared, runner=runner,
+            duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+
+    def prepared_profiler_inputs(self, check, env, values, *, expected_target_sha256=None, checked_at=None):
+        """Validate bound local inputs and both constructor contracts without contacting the target."""
+        self.validate_policy(check, values)
+        start, end = normalize_policy(values)
+        target, prepared, _, native_target, _ = self._local_inputs(env, values, start, end,
+            expected_target_sha256=expected_target_sha256, checked_at=checked_at)
+
+        def offline_runner(*args, **kwargs):
+            raise RuntimeError('PROFILER_CONTROL_READINESS_IO_UNAVAILABLE')
+
+        try:
+            self._transport(target, env, runner=offline_runner)
+            self._reader(native_target, env, prepared, runner=offline_runner)
+        except (KeyError, ValueError, TypeError, OSError, RuntimeError, OverflowError):
+            raise ValueError('PROFILER_CONTROL_CONFIGURATION_INVALID') from None
+
+    def run(self, check, env, policy_values, adapter, workdir):
+        self.validate_policy(check, policy_values); start, end = normalize_policy(policy_values)
+        target, prepared, digest, native_target, owned_fault = self._local_inputs(env, policy_values, start, end)
+        transport = self._transport(target, env, runner=self.runner)
         started = utcnow(); reader = None; captures = []; trials = []; diagnostics = []; cleanup = []; sealed = False
         token = uuid.uuid4().hex
         private = prepared['profile'] == release_observation.PROFILER_PROFILE
@@ -184,8 +222,7 @@ class KubernetesProfilerControlExecutor:
             from guard.collectors.lifecycle import request_header_fingerprint
         fault_ready = not owned_fault
         try:
-            reader = KubernetesLifecycleReader(native_target, env, prepared, runner=self.runner,
-                duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+            reader = self._reader(native_target, env, prepared, runner=self.runner)
             reader.snapshot()
         except Exception: diagnostics.append('PROFILER_CONTROL_PREFLIGHT_NATIVE_UNAVAILABLE')
 
@@ -268,7 +305,7 @@ class KubernetesProfilerControlExecutor:
             try:
                 if reader.report().get('parent_cleanup_unverified'): cleanup.append('PROFILER_CONTROL_READER_CLEANUP_UNVERIFIED')
             except Exception: cleanup.append('PROFILER_CONTROL_READER_REPORT_UNAVAILABLE')
-        projection = project_captures(captures, trials, sealed=sealed)
+        projection = project_captures(captures, trials, sealed=sealed, require_policy_window=True)
         normal_slots = [t for t in trials if t['case_id'] not in CONTROL_PATHS]
         if not all(t['normal_shape_verified'] for t in normal_slots): diagnostics.append('PROFILER_CONTROL_NORMAL_REQUEST_UNAVAILABLE')
         stop_attempts = [t for t in trials if t['case_id'] in {'stop', 'next-stop'} and t['attempted']]
@@ -302,14 +339,14 @@ class KubernetesProfilerControlExecutor:
         values = {'profiler_control_trials': trials, 'profiler_control_projections': [c['projection'] for c in captures],
             'profiler_control_api_links': projection['api_links'], 'profiler_control_flag_adapter_conflicts': projection['flag_adapter_conflicts'],
             'profiler_control_provisional_missing': projection['provisional_missing'],
-            'profiler_control_missing': sorted(set(projection['missing'] + diagnostics + gaps)),
+            **_gap_observations(projection['missing'], diagnostics, gaps),
             'profiler_next_start_api_linked': any(r['case_id'] == 'next-start' and r['http_status_matches'] for r in projection['api_links']),
             'profiler_backend_collection_stopped_verified': backend_stopped, 'profiler_trace_output_completed_verified': False,
             'profiler_cross_process_rpc_verified': False, 'profiler_scope_complete': False,
             'profiler_backend_cycles': cycles, 'profiler_backend_restarts': restarts,
             'profiler_owned_fault_verified': fault_verified, 'profiler_owned_recovery_verified': recovery_verified,
             'activation_steps': cycles, 'activation_violations': violations,
-            'activation_missing': sorted(set(projection['missing'] + diagnostics)), 'activation_scope_complete': False}
+            'activation_scope_complete': False}
         scope_declaration = {key: policy_values[key] for key in ('profiler_control_scope', 'profiler_control_owner_ref',
             'profiler_environment_sha256', 'profiler_target_sha256', 'profiler_prepared_sha256')}
         summary = {'profile': PROFILE, 'declared_case': policy_values['profiler_case'], 'policy_values': deepcopy(policy_values),

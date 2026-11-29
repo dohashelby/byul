@@ -168,8 +168,10 @@ def test_archived_gateway_final_without_selected_run_cannot_be_adopted():
 @pytest.mark.parametrize("ordinary_gateway_record,line_ending", [(False, b"\n"), (True, b"\n"), (True, b"\r\n")],
                          indirect=["ordinary_gateway_record"], ids=["ascii", "unicode", "unicode-crlf"])
 @pytest.mark.parametrize("include_denied_actor", [True, False], ids=["both-actors", "allowed-only"])
+@pytest.mark.parametrize("fault", [None, "report-failed", "linked-target", "before-owner", "after-read", "wrong-actor"],
+                         ids=["reader-reported", "reader-report-failed", "linked-target", "before-owner", "after-read", "wrong-actor"])
 def test_canonical_snapshot_reads_one_owned_file_without_http(
-        tmp_path, monkeypatch, ordinary_gateway_record, line_ending, include_denied_actor):
+        tmp_path, monkeypatch, ordinary_gateway_record, line_ending, include_denied_actor, fault):
     from datetime import timedelta
     from guard.core.run import _normalize
     from guard.executors.kubernetes_observation import KubernetesRequiredEventExecutor
@@ -190,11 +192,20 @@ def test_canonical_snapshot_reads_one_owned_file_without_http(
     kubernetes["probe"].update(namespace=engine["namespace"], namespace_uid=engine["namespace_uid"])
     selected["kubernetes_gateway"] = {**engine, "container": "gateway", "pod": "gateway-pod", "pod_ip": "127.0.0.3",
                                       "container_id": "containerd://" + "3" * 64,
-                                      "pod_uid": "10000000-0000-0000-0000-000000000003"}
+                                      "pod_uid": "10000000-0000-0000-0000-000000000003",
+                                      "started_at": (base._time(row["recorded_at"]) - timedelta(seconds=1)).isoformat()}
     target_file = tmp_path / "selected.json"
     target_file.write_bytes(canonical_json(selected))
     digest = sha256_hex(target_file.read_bytes())
     now = utcnow()
+    if fault in {"before-owner", "after-read"}:
+        records = [json.loads(line) for line in raw.split(line_ending) if line]
+        if fault == "before-owner":
+            outside = base._time(selected["kubernetes_gateway"]["started_at"]) - timedelta(seconds=1)
+        else:
+            outside = now + timedelta(minutes=1)
+        records[-1]["recorded_at"] = outside.isoformat()
+        raw = b"".join(canonical_json(item) + line_ending for item in records)
     values = {"observation_environment_sha256": environment.ref().sha256, "observation_target_sha256": digest,
               "observation_validity_start": (now - timedelta(seconds=1)).isoformat(),
               "observation_validity_end": (now + timedelta(minutes=2)).isoformat(),
@@ -202,7 +213,8 @@ def test_canonical_snapshot_reads_one_owned_file_without_http(
               "observation_required_fields": ["actor_sha256", "target_sha256", "run_sha256", "policy_sha256", "source_sha256"],
               "observation_session": "b" * 32, "observation_expected_source_sha256": "d" * 64,
               "observation_event_policy_sha256": "e" * 64,
-              "observation_allowed_actor_sha256": module.principal_sha256("fixture-principal")}
+              "observation_allowed_actor_sha256": module.principal_sha256(
+                  "other-fixture-principal" if fault == "wrong-actor" else "fixture-principal")}
     if include_denied_actor:
         values["observation_denied_actor_sha256"] = "f" * 64
     calls = []
@@ -218,6 +230,12 @@ def test_canonical_snapshot_reads_one_owned_file_without_http(
 
     monkeypatch.setattr(module.FixedRecordReader, "read_file", read_file)
     monkeypatch.setattr(KubernetesHTTP, "__call__", unexpected)
+    report_failure = fault == "report-failed"
+    if report_failure:
+        def unavailable_report(self):
+            raise RuntimeError("EXAMPLE-PRIVATE")
+
+        monkeypatch.setattr(module.FixedRecordReader, "report", unavailable_report)
     executor = module.KubernetesGatewayRecordSnapshotExecutor(
         {"target": str(target_file), module.SNAPSHOT_OPTION: True, module.SNAPSHOT_SOURCE: source},
         runner=unexpected, expected_target_sha256=digest)
@@ -229,9 +247,37 @@ def test_canonical_snapshot_reads_one_owned_file_without_http(
             module.normalize_policy({**values, "observation_gateway_target_id": source["target_id"]})
         with pytest.raises(ValueError, match="^OBSERVATION_POLICY_INVALID$"):
             executor.validate_policy(check, {**values, "observation_denied_actor_sha256": values["observation_allowed_actor_sha256"]})
+    if fault == "linked-target":
+        original = target_file.rename(target_file.with_name("original-target.json"))
+        target_file.symlink_to(original.name)
+        assert target_file.is_symlink() and sha256_hex(target_file.read_bytes()) == digest
+        monkeypatch.setattr(module, "KubernetesHTTP", unexpected)
+        with pytest.raises(ValueError, match="^GATEWAY_AUDIT_TARGET_UNVERIFIED$"):
+            executor.run(check, environment, values, object(), tmp_path / "evidence")
+        assert not calls
+        return
+
     draft = executor.run(check, environment, values, object(), tmp_path / "evidence")
     assert calls == ["verify-engine-and-probe", module.RECORD_PATH, "verify-engine-and-probe"]
-    assert draft.status == ExecStatus.COMPLETED and draft.data_origin == DataOrigin.EXAMPLE
+    if fault in {"before-owner", "after-read", "wrong-actor"}:
+        assert draft.status == ExecStatus.ABORTED
+        expected = ("GATEWAY_AUDIT_ACTOR_MISMATCH" if fault == "wrong-actor"
+                    else "GATEWAY_AUDIT_RECORD_GENERATION_TIME_UNVERIFIED")
+        assert draft.abort_reason == expected
+        assert not draft.observations["required_event_records"].collected
+        assert draft.observations["required_event_collection"].value == []
+        assert not draft.observations["required_event_independent_trigger_verified"].value
+        assert draft.observations["required_event_missing"].value == [
+            {"case_id": None, "event": event, "reason": "no_selected_gateway_final_record"}
+            for event in values["observation_required_events"]
+        ]
+        assert json.loads(draft.artifacts[0].path.read_bytes()) == {
+            "capture": None, "record": None, "diagnostic": draft.abort_reason}
+        return
+    diagnostic = "GATEWAY_AUDIT_READER_REPORT_UNAVAILABLE" if report_failure else None
+    assert draft.status == (ExecStatus.ABORTED if report_failure else ExecStatus.COMPLETED)
+    assert draft.data_origin == DataOrigin.EXAMPLE and draft.abort_reason == diagnostic
+    assert draft.cleanup_errors == ([diagnostic] if report_failure else [])
     observed = _normalize(check, draft)["observations"]
     capture, = observed["required_event_collection"]["value"]
     assert capture["file_bytes_sha256"] == sha256_hex(raw) and capture["record_sha256"] == sha256_hex(canonical_json(row))
@@ -242,12 +288,18 @@ def test_canonical_snapshot_reads_one_owned_file_without_http(
     assert not capture["event_policy_matches"] and not capture["event_arrival_time_verified"]
     record, = observed["required_event_records"]["value"]
     assert record["actor_sha256"] == values["observation_allowed_actor_sha256"]
-    assert {item["event"]: item["reason"] for item in observed["required_event_missing"]["value"]} == {
-        "ACCESS_ALLOWED": "independent_trigger_and_collection_time_unverified",
-        "ACCESS_DENIED": "no_selected_gateway_final_record",
+    assert record["source_sha256"] is None and record["policy_sha256"] == source["runtime_policy_sha256"]
+    gaps = {item["event"]: item for item in observed["required_event_missing"]["value"]}
+    assert gaps == {
+        "ACCESS_ALLOWED": {"case_id": None, "event": "ACCESS_ALLOWED",
+                           "reason": "independent_trigger_and_collection_time_unverified",
+                           "missing_fields": ["source_sha256"], "event_policy_matches": False},
+        "ACCESS_DENIED": {"case_id": None, "event": "ACCESS_DENIED", "reason": "no_selected_gateway_final_record"},
     }
     assert not observed["required_event_producer_authenticated"]["value"]
     assert not observed["required_event_independent_trigger_verified"]["value"]
     assert not observed["required_event_scope_complete"]["value"]
     assert not draft.normal_control.attempted and all(not step.attempted for step in draft.challenges)
-    assert "EXAMPLE-PRIVATE" not in draft.artifacts[0].path.read_text()
+    artifact = draft.artifacts[0].path.read_text()
+    assert "EXAMPLE-PRIVATE" not in artifact
+    assert json.loads(artifact) == {"capture": capture, "record": record, "diagnostic": diagnostic}

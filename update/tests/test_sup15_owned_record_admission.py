@@ -16,8 +16,8 @@ from guard.adapters.vllm_release_profiles import release_profile
 from guard.collectors.lifecycle import load_prepared, prepare_assets
 from guard.core.run import _normalize
 from guard.executors import registry
-from guard.executors.kubernetes_supply_boot import KubernetesSupplyBootExecutor
-from guard.executors.supply_boot_contract import CHECK_PROFILES
+from guard.executors.kubernetes_supply_boot import KubernetesSupplyBootExecutor, SupplyBootReader, record_path
+from guard.executors.supply_boot_contract import CHECK_PROFILES, evaluate_record
 from guard.judges.rule_table import RuleTableJudge
 from guard.models import DataOrigin, ExecStatus, Verdict, canonical_json, sha256_hex
 from tests.builders import environment, evidence, policy
@@ -31,7 +31,7 @@ from tools import mvp_live_readiness
 from tools.j02_run_config import write_config
 
 
-def _prepare_roles(tmp_path, env, late_owner_change, *, first_owner=1):
+def _prepare_roles(tmp_path, env, late_owner_change, *, first_owner=1, normal_sensor_started_first=True):
     settings, pins, worlds, records = {}, {}, {}, {}
     for index, role in enumerate(("normal", "challenge"), start=first_owner):
         directory = tmp_path / role
@@ -55,7 +55,7 @@ def _prepare_roles(tmp_path, env, late_owner_change, *, first_owner=1):
 
         challenged = role == "challenge"
         packet = good_packet(env.ref().model_dump(mode="json"), target_sha256, "SUP-15")
-        packet.update(role=role, change=change(applied=challenged), rows=[{
+        packet.update(role=role, change=change(applied=challenged, started_first=challenged or normal_sensor_started_first), rows=[{
             "path_sha256": sha256_hex(b"EXAMPLE cache path"), "relevant_change": challenged,
             "reused": True, "compatibility_verified": not challenged,
         }])
@@ -377,6 +377,7 @@ def test_sup16_raw_prepared_pin_checks_exact_read_and_preserves_other_role(exter
     ("alias", "SUPPLY_BOOT_DISTINCT_ROLE_INPUTS_REQUIRED", "SUPPLY_BOOT_DISTINCT_ROLE_INPUTS_REQUIRED"),
     ("foreign-target", "SUPPLY_BOOT_INPUT_UNAVAILABLE", "SUPPLY_BOOT_INPUT_UNAVAILABLE"),
     ("missing-preparation", "RUN_BINDING_UNAVAILABLE", "MA7_INPUT_INVALID"),
+    ("worker-shard-input", "SUPPLY_BOOT_INPUT_UNAVAILABLE", "SUPPLY_BOOT_INPUT_UNAVAILABLE"),
     ("changed-snapshot", None, "MVP_INPUT_FILE_CHANGED"),
 ])
 def test_sup15_offline_readiness_binds_both_declared_roles(
@@ -419,6 +420,11 @@ def test_sup15_offline_readiness_binds_both_declared_roles(
                 target_path.write_bytes(canonical_json(target))
             elif candidate_input == "missing-preparation":
                 settings["challenge"]["prepared"] = str(root / "missing-manifest.json")
+            elif candidate_input == "worker-shard-input":
+                shard = root / "worker-shard-input.json"
+                raw = canonical_json({})
+                shard.write_bytes(raw)
+                settings["challenge"]["worker_shard_input"] = {"path": str(shard), "sha256": sha256_hex(raw)}
         cfg["sides"][side] = {"supply_boot": settings}
         envs.append(env)
         entries.append((side, env_path))
@@ -500,12 +506,16 @@ def test_sup15_rejects_only_role_aliases_at_the_same_owned_record_location(
         assert not draft.observations['supply_boot_complete'].value
 
 
-@pytest.mark.parametrize("condition", ["stable-owner", "late-owner-change", "short-normal-write"])
+@pytest.mark.parametrize("condition", ["stable-owner", "late-owner-change", "short-normal-write",
+                                          "normal-report-unavailable", "normal-sensor-late"])
 def test_sup15_requires_owner_after_record_read_and_keeps_earlier_role(tmp_path, external, monkeypatch, condition):
     late_owner_change = condition == "late-owner-change"
     short_normal_write = condition == "short-normal-write"
+    normal_report_unavailable = condition == "normal-report-unavailable"
+    normal_sensor_late = condition == "normal-sensor-late"
     env = environment(engine={"name": "vllm", "version": "0.31.0", "image_digest": IMAGE})
-    settings, pins, worlds, records = _prepare_roles(external, env, late_owner_change)
+    settings, pins, worlds, records = _prepare_roles(
+        external, env, late_owner_change, normal_sensor_started_first=not normal_sensor_late)
     workdir = tmp_path / "evidence"
     normal_file = "supply_boot_normal_record.json"
     if short_normal_write:
@@ -520,6 +530,16 @@ def test_sup15_requires_owner_after_record_read_and_keeps_earlier_role(tmp_path,
                     yield stream
 
         monkeypatch.setattr(Path, "open", short_write)
+
+    if normal_report_unavailable:
+        original_report = SupplyBootReader.report
+
+        def report(reader):
+            if reader.binding["run_id"] == "guard-normal":
+                raise RuntimeError("EXAMPLE missing receiver report")
+            return original_report(reader)
+
+        monkeypatch.setattr(SupplyBootReader, "report", report)
 
     def runner(argv, **kwargs):
         namespace = argv[5] if argv[3:5] == ["get", "namespace"] else argv[3].removeprefix("--namespace=")
@@ -538,6 +558,30 @@ def test_sup15_requires_owner_after_record_read_and_keeps_earlier_role(tmp_path,
     assert normal["collected"] and normal["owner_binding_verified"]
     assert normal["record_sha256"] == sha256_hex(records["normal"])
     assert normal["reported_boot_record"] == json.loads(records["normal"])
+    assert draft.normal_control.succeeded is (not normal_sensor_late)
+    assert draft.observations["supply_boot_normal_verified"].value is (not normal_sensor_late)
+    missing = draft.observations["supply_boot_missing"].value
+    assert "normal:relevant_change_not_attempted" not in missing
+    assert ("normal:instrumentation_started_after_consumption" in missing) is normal_sensor_late
+    if normal_sensor_late:
+        assert not draft.observations["supply_boot_complete"].value
+    if normal_report_unavailable:
+        assert "normal_boot_record_custody" not in normal
+        assert "SUPPLY_BOOT_READER_REPORT_UNAVAILABLE" in normal["diagnostic_codes"]
+    else:
+        size = len(records["normal"])
+        file_identity = {"device": 1, "inode": 2, "size": size, "mtime_ns": 3, "ctime_ns": 4}
+        world = worlds["guard-normal"]
+        engine = world.target["kubernetes"]["engine"]
+        owner = {"transport": "kubernetes", "image_reference": engine["image"],
+                 "reported_image_id": engine["image_id"], **{key: engine[key] for key in (
+                     "namespace_uid", "pod_uid", "container", "container_id", "node", "restart_count", "started_at")}}
+        receipt = normal["normal_boot_record_custody"]
+        assert receipt == {"file_sha256": normal["record_sha256"], "file_bytes": size,
+            "owner_sha256": sha256_hex(canonical_json(owner)), "file_identity_sha256": sha256_hex(canonical_json(file_identity)),
+            "target_sha256": pins["supply_normal_target_sha256"], "prepared_sha256": pins["supply_normal_prepared_sha256"],
+            "record_path_sha256": sha256_hex(record_path(world.group.prepared["session"]).encode("ascii"))}
+    assert "normal_boot_record_custody" not in challenge
     if short_normal_write:
         code = "SUPPLY_BOOT_RECORD_ARTIFACT_UNAVAILABLE:normal"
         assert normal_file not in artifacts and not (workdir / normal_file).exists()
@@ -563,7 +607,23 @@ def test_sup15_requires_owner_after_record_read_and_keeps_earlier_role(tmp_path,
         assert draft.observations["supply_boot_violations"].value == []
         assert verdict is Verdict.UNKNOWN
     else:
-        assert draft.status is (ExecStatus.ABORTED if short_normal_write else ExecStatus.COMPLETED)
+        assert draft.status is (ExecStatus.ABORTED if short_normal_write or normal_report_unavailable else ExecStatus.COMPLETED)
         assert challenge["collected"] and challenge["owner_binding_verified"]
         assert artifacts["supply_boot_challenge_record.json"].read_bytes() == records["challenge"]
         assert verdict is Verdict.FAIL
+
+
+@pytest.mark.parametrize(("relevant_change", "reused", "compatibility_verified"), [
+    (True, True, True),
+    (False, False, True),
+    (False, True, False),
+])
+def test_sup15_normal_control_requires_compatible_reuse_without_relevant_change(
+        relevant_change, reused, compatibility_verified):
+    packet = {"role": "normal", "rows": [{
+        "path_sha256": sha256_hex(b"EXAMPLE artifact"),
+        "relevant_change": relevant_change,
+        "reused": reused,
+        "compatibility_verified": compatibility_verified,
+    }]}
+    assert evaluate_record("SUP-15", packet, {}) == ([], ["normal_compatible_reuse_unobserved"])

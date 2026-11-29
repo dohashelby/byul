@@ -123,18 +123,72 @@ def test_ordinary_loader_state_returns_retain_mode_and_entry_count_without_ident
     assert result['consumers'] == 2 and result['full_scope'] is False and result['violation'] is None
 
 
-@pytest.mark.parametrize('drift', ['duplicate', 'different_source', 'unqualified'])
+def test_ordinary_loader_return_survives_same_call_ordinal_from_cache_observer(tmp_path):
+    w = world(tmp_path)
+    consumer(w, 101)
+    cache_module = source_module('vllm.v1.core.kv_cache_manager', tmp_path)
+    assert w.callbacks.instrument(cache_module)
+    manager = cache_module.KVCacheManager()
+    manager.prefix_cache_lookup_enabled = lambda request: False
+    manager.empty_kv_cache_blocks = SimpleNamespace(blocks=())
+    assert manager.get_computed_blocks(SimpleNamespace()) == (manager.empty_kv_cache_blocks, 0, 0)
+    loader = next(row for row in w.rows if row['point'] == projection.LOADER_STATE and row['phase'] == 'CALL')
+    cache = next(row for row in w.rows if row['point'] == 'KVCacheManager.get_computed_blocks' and row['phase'] == 'CALL')
+    assert loader['process_sha256'] == cache['process_sha256'] and loader['call_sha256'] == cache['call_sha256']
+    assert loader['schema'] != cache['schema']
+
+    result = projection.project_weights_lifetime([], {}, w.rows, [])
+
+    assert result['loader_state_returns'] == {
+        'zero_copy': {'returned_calls': 1, 'min_entries': 2, 'max_entries': 2},
+    }
+    assert result['full_scope'] is False and result['violation'] is None
+
+
+@pytest.mark.parametrize('also_known', [False, True])
+def test_ordinary_loader_return_survives_unavailable_entry_count(tmp_path, also_known):
+    w = world(tmp_path)
+    consumer(w, 101)
+    terminal = next(row for row in w.rows if row.get('point') == projection.LOADER_STATE and row['phase'] == 'RETURN')
+    terminal['fields']['entries'] = None  # Exact shape retained by the historical 0.31 loader.
+    if also_known:
+        consumer(w, 102)
+
+    result = projection.project_weights_lifetime([], {}, w.rows, [])
+    observed_count = 2 if also_known else None
+    assert result['loader_state_returns'] == {
+        'zero_copy': {'returned_calls': 2 if also_known else 1, 'min_entries': observed_count,
+                      'max_entries': observed_count, 'unobserved_entry_counts': 1},
+    }
+    assert result['full_scope'] is False and result['violation'] is None
+
+
+@pytest.mark.parametrize('drift', [
+    'duplicate', 'different_source', 'unreviewed_source', 'wrong_schema', 'unqualified',
+    'call_end_changed', 'return_end_missing', 'return_before_call',
+])
 def test_ordinary_loader_state_summary_omits_ambiguous_or_unqualified_calls(tmp_path, drift):
     w = world(tmp_path)
     consumer(w, 101)
     consumer(w, 102)
+    entry = next(row for row in w.rows if row.get('point') == projection.LOADER_STATE and row['phase'] == 'CALL')
     terminal = next(row for row in w.rows if row.get('point') == projection.LOADER_STATE and row['phase'] == 'RETURN')
     if drift == 'duplicate':
         w.rows.append(dict(terminal))
     elif drift == 'different_source':
         terminal['source_file_sha256'] = '0' * 64
-    else:
+    elif drift == 'unreviewed_source':
+        entry['source_file_sha256'] = terminal['source_file_sha256'] = '0' * 64
+    elif drift == 'wrong_schema':
+        entry['schema'] = terminal['schema'] = 'guard-example/1'
+    elif drift == 'unqualified':
         terminal['entry_qualified_after'] = False
+    elif drift == 'call_end_changed':
+        entry['operation_finished_ns'] += 1
+    elif drift == 'return_end_missing':
+        terminal.pop('operation_finished_ns')
+    elif drift == 'return_before_call':
+        terminal['operation_finished_ns'] = terminal['operation_started_ns'] - 1
 
     result = projection.project_weights_lifetime([], {}, w.rows, [])
 

@@ -10,7 +10,7 @@ from datetime import datetime
 import hashlib
 import re
 
-from .log_integrity_contract import DEFAULT_REQUEST_LOGGER_LINE, PLANNED_CASES, analyze_integrity_capture
+from .log_integrity_contract import DEFAULT_REQUEST_LOGGER_LINE, NORMAL_LOG_PROFILE, PLANNED_CASES, analyze_integrity_capture
 from .log_integrity_parser import parse_native_info
 from .log_projection import fingerprint
 
@@ -180,7 +180,7 @@ def replay_native(sample, *, request_logger_line=DEFAULT_REQUEST_LOGGER_LINE):
             or re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}", identity["image_id"]) is not None
             and identity["image_id"].rsplit("@", 1)[1] == identity["image"].rsplit("@", 1)[1]))
         _require(identity["image_repo_digest_verified"] is True and identity["logging_controls_verified"] is True
-            and identity["logging_profile"] == "request-info-v1")
+            and identity["logging_profile"] in ("request-info-v1", NORMAL_LOG_PROFILE))
     transport = sample["source_transport"]
     _require(type(transport) is dict and set(transport) == {"decoded_stdout_bytes", "decoded_stdout_sha256", "raw_retained_bytes", "raw_retained_sha256"})
     for key, value in transport.items():

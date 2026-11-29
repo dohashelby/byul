@@ -12,6 +12,11 @@ from .lifecycle_session import capture_session
 from .session_revocation_contract import PROFILE,normalize_policy,epoch_ns,project
 
 
+def _policy_window_trial(row, start_ns, end_ns):
+    return {**row, 'policy_window_verified': bool(row['started_wall_ns'] and
+            start_ns <= row['started_wall_ns'] <= row['finished_wall_ns'] <= end_ns)}
+
+
 class KubernetesSessionRevocationExecutor(HttpCheckExecutor):
     name='session_revocation';version='0.1.0';requires_roles=False;requires_route_scope=False;functional_via='engine'
 
@@ -48,17 +53,19 @@ class KubernetesSessionRevocationExecutor(HttpCheckExecutor):
 
     def collect(self,ctx):
         start,end,event,opening,deadline=normalize_policy(ctx.policy_values);reader=None;native=None;sealed=False;trials=[];diagnostics=[]
+        start_ns = epoch_ns(ctx.policy_values['session_validity_start'])
+        end_ns = epoch_ns(ctx.policy_values['session_validity_end'])
         target={'schema':'guard-kubernetes-lifecycle-target/1','lab':ctx.target['lab'],'run_id':ctx.cprobe.binding['run_id'],
             'environment_ref':ctx.env.ref().model_dump(mode='json'),'kubernetes':{'context':ctx.cprobe.binding['context'],'engine':ctx.cprobe.binding['engine']}}
         transport=None
+        probe_started = False
         try:
             reader=KubernetesLifecycleReader(target,ctx.env,ctx._session_prepared,runner=self.runner,
                 binary=self.cfg.get('kubectl_binary','kubectl'),duration=self.cfg.get('max_duration_seconds',120));reader.snapshot()
+            probe_started = True
             transport=ctx.cprobe.perform(uuid.uuid4().hex,ctx.policy_values)
             for row in (transport.get('packet') or {}).get('rows',[]):
-                row=dict(row);row['policy_window_verified']=bool(row['started_wall_ns'] and epoch_ns(ctx.policy_values['session_validity_start'])
-                    <=row['started_wall_ns']<=row['finished_wall_ns']<=epoch_ns(ctx.policy_values['session_validity_end']))
-                trials.append(row)
+                trials.append(_policy_window_trial(row, start_ns, end_ns))
             if transport['collection_gap']:diagnostics.append('SESSION_REVOCATION_PROBE_UNAVAILABLE')
         except Exception:diagnostics.append('SESSION_REVOCATION_PREFLIGHT_UNAVAILABLE')
         finally:
@@ -71,7 +78,36 @@ class KubernetesSessionRevocationExecutor(HttpCheckExecutor):
                         prepared=ctx._session_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
                     if not native.get('recorded_files_covered'):diagnostics.append('SESSION_REVOCATION_NATIVE_COVERAGE_UNAVAILABLE')
                 except Exception:diagnostics.append('SESSION_REVOCATION_CAPTURE_UNAVAILABLE')
-        transport=ctx.cprobe.report();projection=project(native,trials,ctx.policy_values,transport);read_report=reader.report() if reader else None
+        report_errors = []
+        initial_report_lost = probe_started and transport is None
+        try:
+            transport = ctx.cprobe.report()
+        except Exception:
+            code = 'SESSION_REVOCATION_HTTP_REPORT_UNAVAILABLE'
+            report_errors.append(code)
+            snapshot = transport or {}
+            transport = {**snapshot, 'collection_gap': True,
+                         'cleanup_errors': [*snapshot.get('cleanup_errors', []), code]}
+        else:
+            # perform can retain a validated packet before its own report fails.
+            if (initial_report_lost and transport.get('binding_before_verified') is True
+                    and transport.get('binding_after_verified') is True):
+                for row in (transport.get('packet') or {}).get('rows', []):
+                    if (row['credential_label'] == 'control' and row['attempted'] is True
+                            and row['case_id'] in {'plt11-control-before', 'plt11-control-after'}):
+                        trials.append(_policy_window_trial(row, start_ns, end_ns))
+                if trials:
+                    report_errors.append('SESSION_REVOCATION_HTTP_REPORT_UNAVAILABLE')
+        projection=project(native,trials,ctx.policy_values,transport)
+        read_report = None
+        if reader is not None:
+            try:
+                read_report = reader.report()
+            except Exception:
+                report_errors.append('SESSION_REVOCATION_READER_REPORT_UNAVAILABLE')
+                read_report = {'collection_gap': True, 'parent_cleanup_unverified': True}
+        diagnostics.extend(report_errors)
+        ctx._session_report_errors = report_errors
         if not trials or any(not row['unique_source_process_invocation_observed'] for row in projection['bindings']):diagnostics.append('SESSION_REVOCATION_NATIVE_AUTH_BINDING_UNAVAILABLE')
         ctx._session_cleanup=list(transport['cleanup_errors'])
         if read_report and read_report.get('parent_cleanup_unverified'):ctx._session_cleanup.append('SESSION_REVOCATION_PARENT_CLEANUP_UNVERIFIED')
@@ -89,4 +125,7 @@ class KubernetesSessionRevocationExecutor(HttpCheckExecutor):
             'succeeded':None,'detail':'Selected probe HTTP keep-alive and native auth facts only; actual issuer/principal/application session/handle/serving receipt unverified.'},[],summary
 
     def _finish(self, ctx):
-        return super()._finish(ctx).finish_collection(DataOrigin.EXAMPLE, ctx._session_gap, ctx._session_cleanup)
+        draft = super()._finish(ctx).finish_collection(DataOrigin.EXAMPLE, ctx._session_gap, ctx._session_cleanup)
+        if draft.abort_reason is None and ctx._session_report_errors:
+            draft.abort_reason = '; '.join(ctx._session_report_errors)
+        return draft

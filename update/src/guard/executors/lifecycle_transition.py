@@ -269,6 +269,10 @@ def load_generations(cfg, env, values, check_id=None):
     _verify_manifest_pin(cfg, digest)
     if check_id in REDEPLOY_CHECKS:
         _validate_redeployment(generations, values['transition_phase_generation'])
+    elif check_id == 'LIF-06':
+        for key in dict.fromkeys(values['transition_phase_generation'].values()):
+            generation = generations[key]
+            validate_generation_http_target(generation.target, generation.env)
     return generations, manifest
 
 
@@ -310,7 +314,7 @@ def _chat_assignment(domain, chat, request):
     return (assignments[0], row['event']) if len(assignments) == 1 else (None, None)
 
 
-def project(samples, trials, *, retain_receipts=False):
+def project(samples, trials, *, retain_receipts=False, require_complete_owner=False):
     """Rebuild the existing producer index from individually verified recordings.
 
     A configured model/revision is not consumed weights or cache identity. Keep the
@@ -326,6 +330,8 @@ def project(samples, trials, *, retain_receipts=False):
             request = trial['request_id_sha256']
             planned_generations[request] = None if request in planned_generations else trial['generation']
     for sample_number, sample in enumerate(samples):
+        if sample.get('out_of_window_api_unavailability') is not None:
+            continue
         packet = sample.get('native')
         if packet is None:
             missing.append(f"{sample['phase']}:{sample['generation']}:native_unavailable")
@@ -350,13 +356,17 @@ def project(samples, trials, *, retain_receipts=False):
                     ambiguous_requests.add(request)
             if not index['stored_record_index_complete']:
                 continue
+        # Verified rows in a partial census can reveal ambiguity, but cannot qualify the join.
+        if require_complete_owner and (packet.get('recorded_files_covered') is not True
+                or any(recording['capture'] is None for recording in recordings)):
+            continue
         for domain_id, domain in index['domains'].items():
             for request in request_ids:
                 if retain_receipts:
                     if request in ambiguous_requests or planned_generations[request] != sample['generation']:
                         continue
                     assignment, selection_event = _chat_assignment(domain, chat, request)
-                    if assignment is None:
+                    if assignment is None or (require_complete_owner and assignment.get('asgi_request_sha256') != request):
                         continue
                     internal = assignment['internal_sha256']
                 else:
@@ -382,8 +392,19 @@ def project(samples, trials, *, retain_receipts=False):
                     configured = [metadata.get('configured_model_sha256'), metadata.get('configured_revision_sha256')]
                     if not all(_sha(value) for value in configured):
                         continue
-                    # Repeated live samples must not multiply one native fact.
-                    key = (sample['generation'], packet['session'], domain_id, request, tuple(row['event']))
+                    event = row['event']
+                    event_key = tuple(event)
+                    if retain_receipts:
+                        capture = recordings[event[0]]['capture']
+                        identity = capture['provenance']['file_identity']
+                        device, inode = identity.get('device'), identity.get('inode')
+                        event_clock = capture['records'][event[1]].get('monotonic_ns')
+                        if type(device) is type(inode) is type(event_clock) is int and device >= 0 and inode > 0:
+                            context = capture['records'][0]['payload']['context']
+                            # The file order can change between samples while this event stays in the same recording.
+                            event_key = (device, inode, context['pid'], context['start_ticks'], event[1], event_clock,
+                                         row['point'], row['phase'], *configured)
+                    key = (sample['generation'], packet['session'], domain_id, request, event_key)
                     if key in seen:
                         continue
                     seen.add(key)
@@ -416,7 +437,7 @@ def project(samples, trials, *, retain_receipts=False):
         'missing': sorted(set(missing)), 'actual_weights_cache_consumption_verified': False}
 
 
-def _canonical_live_observations(projection, trials, manifest, missing):
+def _owner_bound_normal_controls(trials, *, expected_bindings=None):
     controls = []
     for trial in trials:
         transport = trial.get('transport', {})
@@ -424,8 +445,21 @@ def _canonical_live_observations(projection, trials, manifest, missing):
         if (trial['case_id'] in PHASES and trial['normal_shape_verified'] and trial.get('capture_complete') is True
                 and transport.get('collection_gap') is False and not transport.get('cleanup_errors')
                 and len(requests) == 1 and requests[0].get('binding_verified_before_after') is True):
-            controls.append({key: trial[key] for key in ('case_id', 'generation', 'request_id_sha256',
-                'started_at', 'finished_at', 'normal_shape_verified')})
+            control = {key: trial[key] for key in ('case_id', 'generation', 'request_id_sha256',
+                'started_at', 'finished_at', 'normal_shape_verified')}
+            if expected_bindings is not None:
+                expected = expected_bindings.get(trial['generation'])
+                binding = transport.get('binding')
+                if (expected is None or transport.get('binding_sha256') != expected or type(binding) is not dict
+                        or sha256_hex(canonical_json(binding)) != expected):
+                    continue
+                control['transport_binding_sha256'] = expected
+            controls.append(control)
+    return controls
+
+
+def _canonical_live_observations(projection, trials, manifest, missing, *, expected_bindings):
+    controls = _owner_bound_normal_controls(trials, expected_bindings=expected_bindings)
     if {row['case_id'] for row in controls} != set(PHASES):
         missing = [*missing, 'selected_phase_normal_control_incomplete']
     bindings = projection['request_generation_bindings']
@@ -464,8 +498,7 @@ class LifecycleTransitionExecutor:
     def prepared_generations(self, check, env, values):
         """Validate local generation files and scope without sampling or dispatch."""
         result = load_generations(self.cfg, env, values, check.id)
-        if check.id in REDEPLOY_CHECKS:
-            self._transport_settings()
+        self._transport_settings()
         return result
 
     def _transport_settings(self):
@@ -544,10 +577,33 @@ class LifecycleTransitionExecutor:
                 and _sha(s['native']['before'].get('capture_sha256'))
                 and all(s['native']['before']['owner'].get(key) == expected[key]
                         for key in ('namespace_uid', 'pod_uid', 'container_id', 'restart_count'))), None)
-            if prior is None:
-                return None
+        except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError):
+            return None
+        if prior is None:
+            return None
+        unavailable = self._observe_generation_unavailability(generation)
+        if unavailable is None:
+            return None
+        return {**unavailable, 'prior_live_inventory_sha256': prior['capture_sha256'],
+                'native_terminal_tail_collected': False}
+
+    def _observe_generation_unavailability(self, generation):
+        """Read explicit absence or exact termination in the pinned namespace."""
+        try:
+            expected = generation.target['kubernetes']['engine']
             transport = KubernetesHTTP(generation.target, generation.env, duration=5,
                 binary=self.cfg.get('kubectl_binary', 'kubectl'), runner=self.runner, profile=REQUEST_BINDING_PROFILE)
+            runner = transport.runner
+
+            def reject_null_document(argv, **kwargs):
+                result = runner(argv, **kwargs)
+                # --ignore-not-found emits no bytes. A JSON null is a malformed document.
+                if result['stdout_bytes'].strip() == b'null':
+                    raise ValueError
+                return result
+
+            transport.runner = reject_null_document
+
             def namespace():
                 value = transport._call(['get', 'namespace', expected['namespace'], '-o', 'json'])
                 meta = value['metadata']
@@ -572,9 +628,8 @@ class LifecycleTransitionExecutor:
             if transport.cleanup_errors:
                 return None
             return {'generation': generation.key, 'state': state, 'target_sha256': transport.target_sha256,
-                    'prior_live_inventory_sha256': prior['capture_sha256'],
                     'observed_from': started.isoformat(), 'observed_until': self.clock().isoformat(),
-                    'reported_container_finished_at': finished_at, 'native_terminal_tail_collected': False}
+                    'reported_container_finished_at': finished_at}
         except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError):
             return None
 
@@ -586,7 +641,8 @@ class LifecycleTransitionExecutor:
         if pinned_redeployment and (not _sha(self.expected_manifest)
                 or self.cfg[GENERATION_MANIFEST_PIN] != self.expected_manifest):
             raise ValueError('TRANSITION_PAIRED_GENERATION_PLAN_REQUIRED')
-        generations, manifest = load_generations(self.cfg, env, policy_values, check.id if pinned_redeployment else None)
+        bound_check_id = check.id if pinned_redeployment or check.id == 'LIF-06' else None
+        generations, manifest = load_generations(self.cfg, env, policy_values, bound_check_id)
         if self.expected_target is not None:
             approved = {row['id']: row['target_sha256'] for row in manifest}
             matches = self.expected_target == approved
@@ -598,10 +654,15 @@ class LifecycleTransitionExecutor:
         started = self.clock()
         if not started <= schedule['before'] or (schedule['recovered'] - started).total_seconds() > 250:
             raise ValueError('TRANSITION_MUST_START_BEFORE_SCHEDULE')
+        phase_generation = policy_values['transition_phase_generation']
+        scheduled_owners = tuple(phase_generation[phase] for phase in PHASES)
+        normal_control_bindings = ({key: sha256_hex(canonical_json(generations[key].target['kubernetes']))
+                                    for key in dict.fromkeys(scheduled_owners)} if check.id == 'LIF-06' else None)
+        read_only = all(generation.target.get('lab') is False for generation in generations.values())
         samples = []; trials = []; diagnostics = []; cleanup = []; token = uuid.uuid4().hex
 
         def trial(phase):
-            key = policy_values['transition_phase_generation']['before' if phase == 'inflight' else phase]
+            key = phase_generation['before' if phase == 'inflight' else phase]
             row = {'case_id': phase, 'generation': key, 'request_id_sha256': sha256_hex((token + ':' + phase).encode()),
                 'attempted': True, 'started_at': self.clock().isoformat(), 'finished_at': None,
                 'normal_shape_verified': False}
@@ -613,7 +674,12 @@ class LifecycleTransitionExecutor:
                 row['finished_at'] = self.clock().isoformat()
             return row
 
-        def sample(phase, *, retired_generation=None):
+        def sample(phase, *, scheduled_phase=None, retired_generation=None):
+            optional_owners = set()
+            if pinned_redeployment and read_only and scheduled_phase is not None:
+                position = PHASES.index(scheduled_phase)
+                in_window = set(scheduled_owners[:position + 1]) & set(scheduled_owners[position:])
+                optional_owners = set(scheduled_owners) - in_window
             for generation in generations.values():
                 if generation.key == retired_generation:
                     continue
@@ -624,28 +690,44 @@ class LifecycleTransitionExecutor:
                     row['native'] = self._capture(generation)
                 except Exception:
                     row['diagnostic'] = 'TRANSITION_GENERATION_CAPTURE_UNAVAILABLE'
+                packet = row['native'] or {}
+                # Preserve partial inventories/file receipts. Only an empty capture
+                # outside the selected owner's schedule can be explained by the API.
+                if (generation.key in optional_owners and not packet.get('recorded_files_covered')
+                        and not any(packet.get(key) for key in ('before', 'after', 'recordings'))):
+                    unavailable = self._observe_generation_unavailability(generation)
+                    if unavailable is not None:
+                        observed_from, observed_until = (stamp(unavailable[key])
+                            for key in ('observed_from', 'observed_until'))
+                        first = scheduled_owners.index(generation.key)
+                        if position < first:
+                            outside_schedule = observed_until < schedule[PHASES[first]]
+                        else:
+                            last = len(scheduled_owners) - 1 - scheduled_owners[::-1].index(generation.key)
+                            outside_schedule = observed_from >= schedule[PHASES[last + 1]]
+                        if observed_from <= observed_until and outside_schedule:
+                            row['out_of_window_api_unavailability'] = unavailable
                 row['sample_finished_at'] = self.clock().isoformat(); samples.append(row)
 
         # Begin native generation collection before any scheduled transition.
-        sample('preflight')
+        sample('preflight', scheduled_phase='before')
         self._until(schedule['before']); trials.append(trial('before'))
         if stamp(trials[0]['finished_at']) >= schedule['during']:
             diagnostics.append('TRANSITION_PRECHANGE_CONTROL_WINDOW_MISSED')
         with ThreadPoolExecutor(max_workers=1) as pool:
             inflight = pool.submit(trial, 'inflight')
-            sample('before')
+            sample('before', scheduled_phase='before')
             for phase in PHASES[1:]:
                 self._until(schedule[phase])
-                sample(phase)
+                sample(phase, scheduled_phase=phase)
                 trials.append(trial(phase))
             trials.append(inflight.result())
         # A verified API retirement cannot supply a terminal journal from the old Pod.
         retirement = None
         if check.id == 'LIF-05':
-            previous = generations[policy_values['transition_phase_generation']['before']]
+            previous = generations[phase_generation['before']]
             retirement = self._observe_retirement(previous, samples)
         retired_generation = retirement['generation'] if retirement else None
-        read_only = all(generation.target.get('lab') is False for generation in generations.values())
         for generation in generations.values():
             if generation.reader is None:
                 continue
@@ -697,25 +779,52 @@ class LifecycleTransitionExecutor:
             'transition_trials': trials, 'transition_missing': sorted(set(missing)),
             'transition_inflight_task_schedule_overlap': overlap, 'transition_scope_complete': False,
             'transition_actual_consumption_verified': False}
+        normal_succeeded = all(t['normal_shape_verified'] for t in trials if t['case_id'] in PHASES)
+        if check.id in REDEPLOY_CHECKS:
+            expected_bindings = None
+            if check.id == 'LIF-16' and pinned_redeployment and read_only:
+                expected_bindings = {key: sha256_hex(canonical_json(generation.target['kubernetes']))
+                                     for key, generation in generations.items()}
+            controls = _owner_bound_normal_controls(trials, expected_bindings=expected_bindings)
+            ordinary = project(samples if controls else (), controls,
+                retain_receipts=True, require_complete_owner=True)
+            ordinary_missing = [*missing, *ordinary['missing']]
+            controls_complete = ({row['case_id'] for row in controls} == set(PHASES)
+                                 and 'TRANSITION_PRECHANGE_CONTROL_WINDOW_MISSED' not in diagnostics)
+            if not controls_complete:
+                ordinary_missing.append('selected_phase_normal_control_incomplete')
+            ordinary_evidence = {
+                'prepared_scopes': manifest,
+                'normal_controls': controls,
+                'request_generation_bindings': ordinary['request_generation_bindings'],
+                'request_configuration_facts': ordinary['request_configuration_facts'],
+                'request_configuration_conflict_candidates': ordinary['request_configuration_conflicts'],
+            }
         if check.id == 'LIF-05':
             trial_fields = ('case_id', 'generation', 'request_id_sha256', 'started_at', 'finished_at', 'normal_shape_verified')
             observations.update(
                 activation_steps=[{
                     'step': 'passive-scheduled-redeployment-observation',
                     'trials': [{key: trial[key] for key in trial_fields} for trial in trials],
-                    'request_generation_bindings': projection['request_generation_bindings'],
-                    'request_configuration_facts': projection['request_configuration_facts'],
-                    'request_configuration_conflict_candidates': projection['request_configuration_conflicts'],
+                    **ordinary_evidence,
                     'old_api_retirement': retirement,
                     'transition_activation_verified': False,
                     'actual_consumption_verified': False,
                 }],
-                activation_missing=observations['transition_missing'],
+                activation_missing=sorted(set(ordinary_missing)),
                 activation_violations=[],
                 activation_scope_complete=False,
             )
         elif check.id == 'LIF-06':
-            observations.update(_canonical_live_observations(projection, trials, manifest, missing))
+            owner_verified = project(samples, trials, retain_receipts=True, require_complete_owner=True)
+            observations.update(_canonical_live_observations(owner_verified, trials, manifest,
+                [*missing, *owner_verified['missing']], expected_bindings=normal_control_bindings))
+        elif check.id == 'LIF-16':
+            observations.update(
+                activation_steps=[{'step': 'passive-scheduled-restore-observation', **ordinary_evidence,
+                    'transition_activation_verified': False, 'actual_consumption_verified': False}] if controls else [],
+                activation_missing=sorted(set(ordinary_missing)), activation_violations=[], activation_scope_complete=False,
+            )
         summary = {'profile': check.collection_profile, 'manifest': manifest, 'samples': samples,
             'observations': observations, 'engine_started': False, 'transition_control_implemented': False,
             'producer_authenticated': False, 'whole_run_coverage_verified': False}
@@ -727,7 +836,7 @@ class LifecycleTransitionExecutor:
             cleanup.append('TRANSITION_ARTIFACT_UNAVAILABLE')
         draft = EvidenceDraft(status=ExecStatus.ABORTED if cleanup or diagnostics or projection['missing'] or retirement is not None else ExecStatus.COMPLETED,
             data_origin=DataOrigin.EXAMPLE if self.runner is not None or any(g.target.get('lab') for g in generations.values()) else DataOrigin.DECLARED,
-            normal_control={'attempted': before['attempted'], 'succeeded': all(t['normal_shape_verified'] for t in trials if t['case_id'] in PHASES),
+            normal_control={'attempted': before['attempted'], 'succeeded': normal_succeeded,
                 'detail': 'Scheduled normal HTTP shapes; native generation, consumption and admission guarantees are separate observations.'},
             challenges=[{'step': 'passive externally controlled transition', 'attempted': True,
                 'observations': {'transition_activation_verified': False}}],

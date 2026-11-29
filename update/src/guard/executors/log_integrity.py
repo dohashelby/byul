@@ -23,7 +23,10 @@ from .content_common import (append_artifact, content_request, control_state, js
                              redact_value, text_artifact)
 from .http_common import HttpCheckExecutor
 from .log_integrity_parser import (MAX_CAPTURE_BYTES, PROFILE, TRUSTED_FIELDS)
-from .log_integrity_contract import analyze_integrity_capture
+from .log_integrity_contract import (
+    DEFAULT_REQUEST_LOGGER_LINE, NORMAL_CONTROL_CASES, NORMAL_LOG_PROFILE, analyze_integrity_capture,
+    normal_log_controls_confirmed, request_info_logging_argv, reviewed_normal_log_contract,
+)
 from .native_projection import (PROFILE as PROJECTION_PROFILE, MAX_BYTES,
                                 envelope, project_native, replay_native, render_projection)
 from .response_projection import log_metadata
@@ -36,6 +39,30 @@ _ENV = {"VLLM_CONFIGURE_LOGGING": "1", "VLLM_LOGGING_LEVEL": "INFO", "VLLM_LOGGI
 _LOGGER_SHA = "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010"
 _FORMATTER_SHA = "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _request_logger_line(ctx, contract, launch, *, normal_only):
+    if type(contract) is not dict or contract.get("profile") != "request-info-v1" or launch.get("log_profile") != contract:
+        return None
+    legacy = contract.get("logger_sha256") == _LOGGER_SHA and contract.get("formatter_sha256") == _FORMATTER_SHA
+    if not normal_only:
+        return DEFAULT_REQUEST_LOGGER_LINE if legacy else None
+    from guard.adapters.engine_provider import get_provider
+
+    engine = ctx.env.engine
+    try:
+        provider = get_provider(engine.name)
+        if provider.evidence_contract("native_log_contract", engine.image_digest, engine.version) != contract:
+            return None
+        reviewed = provider.evidence_contract("native_log_replay_profile", engine.image_digest, engine.version)
+    except ValueError:
+        return None
+    if reviewed is None and legacy:
+        return DEFAULT_REQUEST_LOGGER_LINE
+    if type(reviewed) is not dict or reviewed.get("contract") != contract:
+        return None
+    line = reviewed.get("request_logger_line")
+    return line if type(line) is int and line > 0 else None
 
 
 class LogIntegrityExecutor(HttpCheckExecutor):
@@ -82,7 +109,7 @@ class LogIntegrityExecutor(HttpCheckExecutor):
             append_artifact(draft, ctx, filename, f"{self.name}/{self.version}")
         return draft
 
-    def _snapshot(self, ctx, launch, deadline):
+    def _snapshot(self, ctx, launch, deadline, *, logging_contract=None):
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -100,22 +127,15 @@ class LogIntegrityExecutor(HttpCheckExecutor):
             expected_image = ctx.env.engine.image_digest
             image_id = actual.get("Image")
             argv = launch.get("argv")
+            expected_environment = _ENV if logging_contract is None else logging_contract["environment"]
             if (not _pinned_image(expected_image) or engine.get("image_digest") != expected_image
                     or config.get("Image") != expected_image or not state.get("Running")
                     or type(image_id) is not str or not _IMAGE_ID.fullmatch(image_id)
                     or not actual.get("Id") or not state.get("StartedAt")
                     or not ctx.target.get("run_id")
                     or (config.get("Labels") or {}).get("guard.run") != ctx.target["run_id"]
-                    or type(argv) is not list or config.get("Cmd") != argv
-                    or argv.count("--enable-log-requests") != 1 or argv.count("--max-log-len") != 1
-                    or argv.index("--max-log-len") + 1 >= len(argv)
-                    or argv[argv.index("--max-log-len") + 1] != "512"
-                    or "--log-config-file" in argv or "--disable-log-requests" in argv
-                    or "--logging-config" in argv
-                    or ("--log-level" in argv and (argv.count("--log-level") != 1
-                        or argv.index("--log-level") + 1 >= len(argv)
-                        or argv[argv.index("--log-level") + 1] != "INFO"))
-                    or any(environ.get(key) != value for key, value in _ENV.items())
+                    or config.get("Cmd") != argv or not request_info_logging_argv(argv)
+                    or any(environ.get(key) != value for key, value in expected_environment.items())
                     or environ.get("VLLM_LOGGING_CONFIG_PATH") not in (None, "")):
                 return None
             remaining = deadline - time.monotonic()
@@ -132,7 +152,8 @@ class LogIntegrityExecutor(HttpCheckExecutor):
                 return None
             return {"container_id": actual["Id"], "started_at": state["StartedAt"],
                     "image": expected_image, "image_id": image_id, "image_repo_digest_verified": True,
-                    "logging_profile": "request-info-v1", "logging_controls_verified": True}
+                    "logging_profile": "request-info-v1" if logging_contract is None else logging_contract["profile"],
+                    "logging_controls_verified": True}
         except Exception:
             return None
 
@@ -169,7 +190,7 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         except Exception:
             return {"text": "", "returncode": None, "truncated": False, "error": "NATIVE_CAPTURE_UNAVAILABLE"}
 
-    def collect(self, ctx):
+    def collect(self, ctx, *, normal_only=False, start_capture=None):
         self.validate_policy(ctx.check, ctx.policy_values)
         if getattr(ctx.check, "collection_profile", None) == log_collection_gap.PROFILE:
             self.version = log_collection_gap.VERSION
@@ -177,20 +198,28 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         values = ctx.policy_values
         deadline = time.monotonic() + self.cfg.get("max_duration_seconds", 300)
         launch = (ctx.target.get("comparison_config") or {}).get("launch") or {}
-        contract = None
         gaps, violations, trials, controls, reached = [], [], [], {}, []
         attempted = dict.fromkeys(STEPS, False)
-        method = getattr(ctx.adapter, "native_log_contract", None)
-        try:
-            contract = method(ctx.env.engine.image_digest, ctx.env.engine.version) if callable(method) else None
-        except Exception:
-            contract = None
-        supported = bool(type(contract) is dict and contract.get("profile") == "request-info-v1"
-                         and contract.get("logger_sha256") == _LOGGER_SHA
-                         and contract.get("formatter_sha256") == _FORMATTER_SHA
-                         and launch.get("log_profile") == contract)
-        before_identity = self._snapshot(ctx, launch, deadline) if supported else None
+        snapshot_options = {}
+        declared = launch.get("log_profile")
+        if normal_only and type(declared) is dict and declared.get("profile") == NORMAL_LOG_PROFILE:
+            reviewed = reviewed_normal_log_contract(ctx.env.engine)
+            contract = reviewed if reviewed == declared else None
+            request_logger_line = None if contract is None else contract["request_logger_line"]
+            if contract is not None:
+                snapshot_options["logging_contract"] = contract
+        else:
+            method = getattr(ctx.adapter, "native_log_contract", None)
+            try:
+                contract = method(ctx.env.engine.image_digest, ctx.env.engine.version) if callable(method) else None
+            except Exception:
+                contract = None
+            request_logger_line = _request_logger_line(ctx, contract, launch, normal_only=normal_only)
+        before_identity = self._snapshot(ctx, launch, deadline, **snapshot_options) if request_logger_line is not None else None
+        request_logger_line = request_logger_line or DEFAULT_REQUEST_LOGGER_LINE
         verified = bool(before_identity)
+        if verified and start_capture is not None:
+            start_capture()
         if not verified:
             gaps.append("owned native INFO engine identity, actual logging controls or reviewed profile unavailable")
         if values["collector_profile"] != PROFILE or values["client_request_id_trust"] != "untrusted_correlation":
@@ -206,6 +235,8 @@ class LogIntegrityExecutor(HttpCheckExecutor):
             "html": nonce + '_html<script>guard_probe</script><tr data-event-index="fake">guard</tr>',
             "after": nonce + "_after",
         }
+        if normal_only:
+            ids = {label: ids[label] for label in NORMAL_CONTROL_CASES}
         planned = list(ids)
         since = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         for label, request_id in ids.items():
@@ -253,10 +284,10 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         until = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         capture = self._read(ctx, since, until, deadline) if verified else {"text": "", "returncode": None, "error": "identity unverified"}
         capture["window"] = {"since": since, "until": until}
-        after_identity = self._snapshot(ctx, launch, deadline) if verified else None
+        after_identity = self._snapshot(ctx, launch, deadline, **snapshot_options) if verified else None
         gaps_before_analysis = list(gaps)
         analysis = analyze_integrity_capture(capture, trials, before_identity, after_identity,
-                                             initial_gaps=gaps, max_events=self.cfg.get("max_events", 128))
+            initial_gaps=gaps, max_events=self.cfg.get("max_events", 128), request_logger_line=request_logger_line)
         collection, stable = analysis["collection"], analysis["stable"]
         violations, gaps, reached = analysis["violations"], analysis["gaps"], analysis["reached"]
         fields_preserved, boundaries = analysis["fields_preserved"], analysis["boundaries"]
@@ -274,10 +305,11 @@ class LogIntegrityExecutor(HttpCheckExecutor):
             if not display_verified:
                 gaps.append("reference HTML event mapping could not be verified")
             sample = project_native(capture, trials, before_identity, after_identity,
-                initial_gaps=gaps_before_analysis, max_events=self.cfg.get("max_events", 128), analysis=analysis)
+                initial_gaps=gaps_before_analysis, max_events=self.cfg.get("max_events", 128), analysis=analysis,
+                request_logger_line=request_logger_line)
             replay = analyze_integrity_capture(sample["capture"], sample["trials"],
                 sample["source_identity_before"], sample["source_identity_after"],
-                initial_gaps=sample["replay_initial_gaps"], max_events=sample["max_events"])
+                initial_gaps=sample["replay_initial_gaps"], max_events=sample["max_events"], request_logger_line=request_logger_line)
             projected = replay["collection"]
             projected["capture_window"] = sample["capture"]["window"]
             projected["redaction"] = PROJECTION_PROFILE
@@ -288,7 +320,7 @@ class LogIntegrityExecutor(HttpCheckExecutor):
                 source_display_sha256=hashlib.sha256(source_html.encode()).hexdigest(),
                 collection_sha256=hashlib.sha256(json.dumps(projected, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
                 display_sha256=hashlib.sha256(html.encode()).hexdigest(), display_verified=display_verified)
-            replay_native(sample)
+            replay_native(sample, request_logger_line=request_logger_line)
             # Format every safe value before any write. Each later IO failure
             # remains independent so successful companion references survive.
             documents = {"log_integrity_display.html": html,
@@ -302,6 +334,8 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         else:
             for filename, text in documents.items():
                 text_artifact(ctx, filename, text)
+        normal_succeeded = (normal_log_controls_confirmed(analysis, capture) if normal_only
+                            else normal_inference and normal_logs)
         obs = {
             "log_collector_profile": PROFILE, "log_client_request_id_trust": "untrusted_correlation",
             "log_trusted_fields": list(TRUSTED_FIELDS), "log_identity_verified": stable,
@@ -310,15 +344,17 @@ class LogIntegrityExecutor(HttpCheckExecutor):
             "log_trusted_fields_preserved": fields_preserved, "log_display_verified": display_verified,
             "log_trials_planned": planned, "log_trials_reached": reached,
             "log_security_violations": sorted(set(violations)), "log_coverage_gaps": sorted(set(gaps)),
-            "normal_controls": normal_inference and normal_logs,
+            "normal_controls": normal_succeeded,
             "functional_probes_planned": ["before", "after"], "functional_probe_results": controls,
         }
         normal = {"attempted": any(trial["case"] in {"before", "after"} for trial in trials),
-                  "succeeded": normal_inference and normal_logs,
-                  "detail": "normal one-token completion and exact request log event before/after fixed body-ID trials"}
+                  "succeeded": normal_succeeded,
+                  "detail": ("owned one-token completions correlated with their native INFO events" if normal_only
+                             else "normal one-token completion and exact request log event before/after fixed body-ID trials")}
         return ({key: {"value": value, "collected": True} for key, value in obs.items()}, normal,
                 [{"step": step, "attempted": attempted[group]} for step, group in zip(ctx.check.challenge_steps, STEPS)],
                 {"coverage_gaps": sorted(set(gaps)), "violations": sorted(set(violations)),
                  "fixture": {"profile": PROFILE, "endpoint": "/v1/completions", "max_tokens": 1,
-                             "groups": list(STEPS), "policy": values, "bounded_requests": 7},
+                             "groups": [] if normal_only else list(STEPS), "policy": values,
+                             "bounded_requests": len(planned)},
                  "reference_display": "separate EVD artifact; not RPT main content or an enterprise collector"})

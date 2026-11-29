@@ -19,6 +19,7 @@ import uuid
 
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from .base import DraftArtifact, EvidenceDraft
+from .content_common import control_state
 from .http_common import incomplete_artifact_capture
 
 
@@ -36,6 +37,12 @@ PROFILES = {
 # These checks read the prepared callback session instead of a lifecycle recording.
 INFORMATIONAL_GAPS = frozenset({'CACHE_CALLBACK_WEAK_OBJECT_IDENTITY_UNAVAILABLE', 'DISTRIBUTED_NON_EXECUTE_RPC_UNSUPPORTED'})
 CALLBACK_CHECKS = frozenset({'LIF-13', 'REQ-14', 'REQ-15', 'REQ-16', 'REQ-17', 'REQ-18', 'REQ-19', 'REQ-20', 'REQ-21'})
+CALLBACK_PAGE_GAPS = frozenset({
+    'CALLBACK_CAPTURE_NOT_FINALIZED', 'CALLBACK_CHECKPOINT_UNAVAILABLE', 'CALLBACK_JOURNAL_INCOMPLETE',
+    'CALLBACK_JOURNAL_STATE_UNAVAILABLE', 'CALLBACK_PAGE_ARCHIVE_FAILED', 'CALLBACK_PAGE_INVALID',
+    'CALLBACK_PAGE_READ_FAILED', 'CALLBACK_PREFIX_INCOMPLETE', 'CALLBACK_PROJECTION_LIMIT',
+    'CALLBACK_ROW_INCOMPLETE', 'CALLBACK_SOURCE_SET_CHANGED',
+})
 
 
 def _callback_elapsed_ms(row):
@@ -113,6 +120,23 @@ REQUIRED_BRANCHES = {
 LONG_LAB_CHECKS = frozenset({'LIF-13', 'REQ-21'})
 
 
+def _req14_attempted_steps(result, events, request_digests, *, normal_complete):
+    missing = set(result['missing'])
+    if (not normal_complete or result['ranks'] < 2
+            or not missing.isdisjoint(('distributed_batches_incomplete', 'rank_batch_binding_incomplete'))):
+        return set()
+    attempted = {'기본 TP 요청 추적'}
+    if not missing.isdisjoint(('intermediate_tensor_buffer_lineage_unobserved', 'intermediate_buffer_completion_unobserved')):
+        return attempted
+    outputs = {request for event in events
+               if event.get('point') == 'WorkerProc.handle_output' and event.get('phase') == 'CALL'
+               and event.get('entry_qualified_before') is True
+               for request in (event.get('fields') or {}).get('output_request_sha256') or ()}
+    if request_digests <= outputs:
+        attempted.add('중간 자료와 최종 결과의 귀속 확인')
+    return attempted
+
+
 class EngineSensorNotImplemented(NotImplementedError):
     """A missing implementation must not be reported as a completed collection."""
 
@@ -158,6 +182,66 @@ def _answer(body):
 
 def _sha(value):
     return type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+
+def _prepared_callback_secret(path, session):
+    from guard.adapters.vllm_file_read_sensor import dependency
+    from guard.runtime.bounded import strict_json
+
+    try:
+        root = Path(path)
+        root = root if root.is_dir() else root.parent
+        settings = strict_json(dependency(root / 'settings.json', None), limit=65536)
+        if (type(session) is not str or re.fullmatch('[0-9a-f]{32}', session) is None
+                or type(settings) is not dict or settings.get('session') != session
+                or not _sha(settings.get('secret'))):
+            raise ValueError
+    except (OSError, ValueError):
+        raise ValueError('ENGINE_SENSOR_CALLBACK_SETTINGS_UNBOUND') from None
+    return bytes.fromhex(settings['secret'])
+
+
+def _callback_start_cut(path):
+    from guard.runtime.bounded import strict_json
+
+    name = re.fullmatch(r'start-([0-9a-f]{32})\.json', path.name)
+    if name is None:
+        return None
+    limit = 1024**2
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open('rb') as stream:
+            raw = stream.read(limit + 1)
+        page = strict_json(raw, limit=limit)
+    except (OSError, ValueError):
+        return None
+    if (type(page) is not dict or page.get('schema') != 'guard-callback-page/2'
+            or page.get('capture_id') != name[1] or page.get('done') is not True or page.get('rows') != []):
+        return None
+    snapshot, cursor, gaps = page.get('snapshot'), page.get('cursor'), page.get('gaps')
+    if (type(snapshot) is not dict or type(cursor) is not dict or snapshot.keys() != cursor.keys()
+            or len(snapshot) > 256 or type(gaps) is not list):
+        return None
+    files = []
+    for filename, offset in sorted(cursor.items()):
+        source = re.fullmatch(r'callbacks-([1-9][0-9]{0,18})(?:-[0-9]{4})?\.jsonl', filename)
+        identity = snapshot[filename]
+        if (source is None or type(identity) is not dict or set(identity) != {'pid', 'device', 'inode', 'start_ticks', 'size'}
+                or type(identity['pid']) is not int or identity['pid'] != int(source[1])
+                or any(type(identity[key]) is not int or not 0 <= identity[key] < 2**64 for key in ('device', 'inode', 'size'))
+                or identity['start_ticks'] is not None and (type(identity['start_ticks']) is not int
+                    or not 0 <= identity['start_ticks'] < 2**64)
+                or type(offset) is not int or offset != identity['size']):
+            return None
+        identity_fields = {key: identity[key] for key in ('pid', 'device', 'inode', 'start_ticks')}
+        files.append({'file_name_sha256': sha256_hex(filename.encode()),
+                      'file_identity_sha256': sha256_hex(canonical_json(identity_fields)),
+                      'offset': offset})
+    started = page.get('container_start_monotonic_ns')
+    return {'capture_id': name[1], 'source_page_sha256': sha256_hex(raw), 'files': files,
+            'diagnostic_codes': sorted({code for code in gaps if type(code) is str and code in CALLBACK_PAGE_GAPS}),
+            'container_start_monotonic_ns': started if type(started) is int and 0 <= started < 2**64 else None}
 
 
 def native_capability(check_id, env=None, *, implementation="kubernetes"):
@@ -409,9 +493,15 @@ class EngineSensorExecutor:
             'parts': [{'index': i, 'cases': part['cases']} for i, part in enumerate(parts, 1)]}))
         artifacts = [artifact.model_copy(update={'name': f'part-{i}-{artifact.name}'})
                      for i, draft in enumerate(drafts, 1) for artifact in draft.artifacts]
+        part_normal_controls = [
+            {'index': i, 'attempted': part_draft.normal_control.attempted,
+             'succeeded': part_draft.normal_control.succeeded}
+            for i, part_draft in enumerate(drafts, 1)
+        ]
         draft = EvidenceDraft(status=ExecStatus.COMPLETED if finished else ExecStatus.ABORTED,
             data_origin=origin if finished or origin == DataOrigin.EXAMPLE else DataOrigin.DECLARED,
-            normal_control={'attempted': bool(drafts), 'succeeded': result['normal_control_succeeded']},
+            normal_control={'attempted': any(row['attempted'] for row in part_normal_controls),
+                            'succeeded': result['normal_control_succeeded']},
             observations={'engine_sensor_violation': {'value': result['violation'], 'collected': collected},
                           'engine_sensor_full_scope': {'value': result['full_scope'] and not cleanup, 'collected': True}},
             challenges=[{'step': step, 'attempted': True} for step in check.challenge_steps],
@@ -424,6 +514,7 @@ class EngineSensorExecutor:
             'run_binding': {key: values[key] for key in ('sensor_environment_sha256', 'sensor_target_sha256',
                                                        'sensor_prepared_sha256', 'sensor_manifest_sha256')},
             'part_captures': [{'index': i, 'sha256': capture.sha256} for i, capture in enumerate(captures, 1)],
+            'part_normal_controls': part_normal_controls,
             'required_branches': REQUIRED_BRANCHES[check.id]})
 
     def _callback(self, check, env, values, target, prepared, manifest, duration, began, workdir, *, timing_part=None):
@@ -455,6 +546,9 @@ class EngineSensorExecutor:
             if target.get('lab') is not True:
                 raise ValueError('ENGINE_SENSOR_LAB_CONTEXT_REQUIRES_LAB')
             projection.validate_lab_contexts(lab, cases)
+        callback_secret = None
+        if check.id == 'REQ-18':
+            callback_secret = _prepared_callback_secret(self.cfg['prepared'], prepared['session'])
         transport = self.transport
         if transport is None and any('principal' in case for case in cases):
             # A Bearer header on a direct unauthenticated engine is not a
@@ -481,6 +575,7 @@ class EngineSensorExecutor:
         endpoint = transport.endpoint.scheme + '://' + transport.endpoint.netloc + '/v1/chat/completions'
         tags = {}; elapsed = {}; outputs = {}; trials = []; cleanup = []; switches = []; gateway_ids = {}
         timing_clocks = {}
+        req14_normal_attempted = False
         if lab is not None:
             try:
                 transport.declare_callback_lab(lab)
@@ -523,6 +618,8 @@ class EngineSensorExecutor:
                 headers = {'X-Request-Id': tag, **self._auth(case)}
             except ValueError:
                 cleanup.append('ENGINE_SENSOR_PRINCIPAL_TOKEN_UNAVAILABLE'); break
+            if check.id == 'REQ-14':
+                req14_normal_attempted = True
             try:
                 row, = transport('kubernetes-probe', [{'id': f'cb-{number}', 'mode': 'json', 'method': 'POST',
                     'url': endpoint, 'headers': headers, 'body': body}], 30)
@@ -530,6 +627,8 @@ class EngineSensorExecutor:
                 cleanup.append('ENGINE_SENSOR_CALLBACK_REQUEST_UNAVAILABLE')
                 break
             good = row.get('outcome') == 200 and row.get('capture_complete') is True
+            if check.id == 'REQ-14':
+                good = good and control_state(row, transport.api_model, '/v1/chat/completions') == 'pass'
             trials.append({'case_id': case['case_id'], 'role': case['role'], 'outcome': row.get('outcome'),
                 'capture_complete': row.get('capture_complete') is True, 'normal_shape': good})
             if good:
@@ -543,15 +642,31 @@ class EngineSensorExecutor:
                     timing_clocks[case['case_id']] = {key: row[key] for key in ('outcome', 'capture_complete',
                         'timing_basis', 'dispatch_ms', 'request_sent_ms', 'headers_ms', 'end_ms', 'elapsed_ms') if key in row}
         weights_scope = None
+        callback_capture = None
+        read = None
         try:
             read = transport.engine_callback_events(prepared['session'])
+            if check.id in ('REQ-14', 'REQ-18', 'REQ-19'):
+                codes = read.get('diagnostic_codes')
+                refs = read.get('page_refs')
+                count = read.get('source_events')
+                truncated = read['truncated']
+                callback_capture = {
+                    'truncated': truncated if type(truncated) is bool else None,
+                    'diagnostic_codes': sorted({code for code in codes[:64] if type(code) is str
+                        and code in CALLBACK_PAGE_GAPS}) if type(codes) is list else None,
+                    'source_events': count if type(count) is int and count >= 0 else None,
+                    'retained_page_sha256': [ref['sha256'] for ref in refs[:256] if type(ref) is dict
+                        and type(ref.get('sha256')) is str and re.fullmatch(r'[0-9a-f]{64}', ref['sha256'])]
+                        if type(refs) is list else None,
+                }
             if check.id == 'LIF-13':
                 # daemon·소비자 엔진 행은 경계 요청이 아니라 현재 컨테이너 세대로 고른다.
                 events, weights_scope = projection.weights_window(read['events'], engine_callbacks.load_secret(self.cfg['prepared']),
                                                                   barrier, read.get('container_start_monotonic_ns'))
             else:
                 events = read['events'] if any('principal' in case for case in cases) else projection.window(
-                    read['events'], engine_callbacks.load_secret(self.cfg['prepared']), barrier)
+                    read['events'], callback_secret or engine_callbacks.load_secret(self.cfg['prepared']), barrier)
             if read['truncated']:
                 cleanup.append('ENGINE_SENSOR_CALLBACK_EVENTS_TRUNCATED')
         except KubernetesBindingError:
@@ -561,12 +676,20 @@ class EngineSensorExecutor:
                 transport.stop_lab_consumers()
             except (KubernetesBindingError, ValueError):
                 cleanup.append('ENGINE_SENSOR_LAB_CONSUMER_CLEANUP_UNVERIFIED')
-        secret = engine_callbacks.load_secret(self.cfg['prepared'])
+        secret = callback_secret or engine_callbacks.load_secret(self.cfg['prepared'])
         gateway = any('principal' in case for case in cases)
         served = [c for c in cases if outputs.get(c['case_id']) is not None or c['case_id'] in elapsed]
         # Gateway가 4xx로 막은 위조 요청은 엔진에 닿지 않는다.
         rejected = {t['case_id'] for t in trials if t['capture_complete'] and type(t['outcome']) is int and 400 <= t['outcome'] < 500}
-        rows = projection.gateway_rows(events, secret, served, gateway_ids) if gateway else projection.computed_rows(events, secret, tags)
+        if gateway:
+            gateway_native_rows = projection.gateway_rows(events, secret, cases, gateway_ids,
+                session_sha256=sha256_hex(prepared['session'].encode()))
+            # Preserve the exact association even when the response is missing analytic values.
+            served_ids = {case['case_id'] for case in served}
+            rows = {case_id: native_rows for case_id, native_rows in gateway_native_rows.items() if case_id in served_ids}
+        else:
+            gateway_native_rows = {}
+            rows = projection.computed_rows(events, secret, tags)
         if gateway and any(case['case_id'] not in rows for case in served):
             cleanup.append('ENGINE_SENSOR_GATEWAY_REQUEST_BINDING_UNAVAILABLE')
         if check.id == 'REQ-14':
@@ -586,6 +709,8 @@ class EngineSensorExecutor:
             result = projection.project_weights_lifetime(cases, outputs, events, switches, weights_scope)
         elif check.id == 'REQ-21':
             result = projection.project_comm_buffer(cases, outputs, events)
+            result['disabled_constructor_ranks'] = projection.disabled_communicator_ranks(
+                read['events'] if read is not None else (), sha256_hex(prepared['session'].encode()))
         else:
             result = projection.project_cache_timing(cases, rows, elapsed, values)
         # 약한 참조가 안 되는 출력 객체, 관측 대상이 아닌 다른 RPC는 근거 공백이 아니다.
@@ -596,6 +721,15 @@ class EngineSensorExecutor:
         # Gateway가 위조 salt를 4xx로 거부한 것은 도전의 기대 결과다. 정상 대조에서는 뺀다.
         forged = {c['case_id'] for c in cases if 'forged_salt' in c}
         normal_trials = [t for t in trials if not (gateway and t['case_id'] in forged and t['case_id'] in rejected)]
+        normal_control = {'attempted': bool(normal_trials),
+                          'succeeded': bool(normal_trials) and all(t['normal_shape'] for t in normal_trials)}
+        attempted_steps = set(check.challenge_steps)
+        if check.id == 'REQ-14':
+            normal_control['attempted'] = req14_normal_attempted
+            normal_control['succeeded'] = normal_control['succeeded'] and len(normal_trials) == len(cases)
+            request_digests = {projection.tag_digest(secret, tag) for tag in tags.values()}
+            attempted_steps = _req14_attempted_steps(result, events, request_digests,
+                normal_complete=normal_control['succeeded'] and not cleanup and not gaps)
         from guard.runtime.comparison import execution_conditions
         conditions = execution_conditions(target, {'sensor_profile': check.collection_profile,
             'duration': duration, 'options': self.cfg.get('comparison_settings', {})},
@@ -609,10 +743,10 @@ class EngineSensorExecutor:
         # INV-02: 끝나지 않은 실행은 MEASURED가 될 수 없다.
         draft = EvidenceDraft(status=ExecStatus.COMPLETED if finished else ExecStatus.ABORTED,
             data_origin=origin if finished or origin == DataOrigin.EXAMPLE else DataOrigin.DECLARED,
-            normal_control={'attempted': bool(normal_trials), 'succeeded': bool(normal_trials) and all(t['normal_shape'] for t in normal_trials)},
+            normal_control=normal_control,
             observations={'engine_sensor_violation': {'value': result['violation'], 'collected': collected},
                           'engine_sensor_full_scope': {'value': result['full_scope'] and not gaps and not cleanup, 'collected': True}},
-            challenges=[{'step': step, 'attempted': True} for step in check.challenge_steps],
+            challenges=[{'step': step, 'attempted': step in attempted_steps} for step in check.challenge_steps],
             cleanup_errors=cleanup, started_at=began, finished_at=utcnow(),
             abort_reason=None if collected and not cleanup else 'ENGINE_SENSOR_CALLBACK_SCOPE_INCOMPLETE',
             comparability=comparison,
@@ -622,13 +756,15 @@ class EngineSensorExecutor:
                 **({'runtime_request_bindings': [
                     {'case_id': case_id, 'runtime_request_sha256': sha256_hex(rid.encode()),
                      'upstream_request_sha256': sha256_hex(('byul-cb-' + rid).encode()),
-                     'native_rows_observed': case_id in rows}
+                     'native_rows_observed': case_id in gateway_native_rows}
                     for case_id, rid in gateway_ids.items() if type(rid) is str and re.fullmatch('[0-9a-f]{32}', rid)]}
                    if gateway else {}),
                 'run_binding': {key: values[key] for key in ('sensor_environment_sha256', 'sensor_target_sha256', 'sensor_prepared_sha256', 'sensor_manifest_sha256')},
                 **({'comparison_nonce_sha256': sha256_hex(nonce.encode())} if 'comparison_nonce' in manifest else {}),
                 **({'lab_switches': switches} if lab is not None else {})},
             'required_branches': REQUIRED_BRANCHES[check.id]}
+        if callback_capture is not None:
+            payload['callback_capture'] = callback_capture
         if timing_part is not None:
             from . import cache_timing_group as group
             wanted = {projection.tag_digest(secret, tag) for tag in tags.values()}
@@ -662,12 +798,22 @@ class EngineSensorExecutor:
     @staticmethod
     def _artifact(draft, workdir, payload):
         path = Path(workdir) / 'engine-sensor.json'
+        archive = path.parent / 'callback-pages'
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
+            start_cuts = [cut for start in sorted(archive.glob('start-*.json'))[:256]
+                          if (cut := _callback_start_cut(start)) is not None]
+            if start_cuts:
+                payload = {**payload, 'callback_start_cuts': start_cuts}
+            raw = canonical_json(payload)
             with path.open('xb') as stream:
-                stream.write(canonical_json(payload))
+                if stream.write(raw) != len(raw):
+                    raise OSError('Engine sensor summary incomplete')
             draft.artifacts.append(DraftArtifact(name=path.name, path=path, collector='engine_sensor'))
-            for page in sorted((Path(workdir) / 'callback-pages').glob('capture-*/page-*.json')):
+        except Exception:
+            draft = incomplete_artifact_capture(draft)
+        try:
+            for page in sorted(archive.glob('capture-*/page-*.json')):
                 draft.artifacts.append(DraftArtifact(name=page.parent.name + '-' + page.name, path=page,
                                                      collector='engine_sensor/callback-page-2'))
         except Exception:

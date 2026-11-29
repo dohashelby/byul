@@ -254,8 +254,142 @@ def snapshot_inputs(tmp_path,mode='normal',*,declared=False):
     return environment,world,values,pack,{'target':str(target),'copy_inventory':str(path),'copy_record_snapshot_only':True},digest
 
 
+@pytest.mark.parametrize('case', ['owned-match', 'changed-file', 'outside-observation-window', 'read-expired',
+                                  'unbound', 'future-recorded-at', 'predates-owner',
+                                  'no-inventory-claims', 'partial-inventory-claims'])
+def test_preobserved_copy_snapshot_requires_exact_receipt(tmp_path, monkeypatch, case):
+    environment, world, values, pack, cfg, digest = snapshot_inputs(tmp_path, declared=True)
+    now = utcnow()
+    values['copy_validity_start'] = now.isoformat()
+    values['copy_validity_end'] = (now + timedelta(minutes=1)).isoformat()
+    observed_from = now - timedelta(seconds=15)
+    packet = deepcopy(world.copy_packet)
+    recorded_at = now - timedelta(seconds=10)
+    if case == 'future-recorded-at':
+        recorded_at = now + timedelta(seconds=5)
+    elif case == 'predates-owner':
+        owner_started_at = contract.stamp(world.target['kubernetes']['engine']['started_at'])
+        recorded_at = owner_started_at - timedelta(seconds=1)
+        observed_from = recorded_at - timedelta(seconds=5)
+    packet['recorded_at'] = recorded_at.isoformat()
+    for row in packet['events']:
+        row['at'] = (observed_from + timedelta(seconds=4)).isoformat()
+    if case == 'outside-observation-window':
+        packet['events'][0]['at'] = (observed_from - timedelta(seconds=1)).isoformat()
+    if case == 'no-inventory-claims':
+        other_events = [row for row in packet['events'] if row['type'] != 'COPY_INVENTORY_CLAIM']
+        packet['events'] = [{**row, 'seq': index} for index, row in enumerate(other_events)]
+        assert packet['events']
+    if case == 'partial-inventory-claims':
+        packet['declared_complete'] = False
+    receipt = {'observed_from': observed_from.isoformat(), 'recorded_at': packet['recorded_at'],
+               'file_sha256': sha256_hex(canonical_json(packet))}
+    cfg[contract.SNAPSHOT_RECEIPT] = receipt
+    if case != 'unbound':
+        values[contract.SNAPSHOT_BINDING] = sha256_hex(canonical_json(receipt))
+    if case in {'changed-file', 'read-expired'}:
+        packet['declared_complete'] = not packet['declared_complete']
+    monkeypatch.setattr(world, '_packet', lambda: packet)
+    clock = now
+
+    def runner(argv, **kwargs):
+        nonlocal clock
+        captured = world.runner(argv, **kwargs)
+        if case == 'read-expired' and 'exec' in argv:
+            clock = now + timedelta(minutes=2)
+        return captured
+
+    monkeypatch.setattr(copy_executor, 'utcnow', lambda: clock)
+    executor = KubernetesRequiredEventExecutor(cfg, runner=runner, expected_target_sha256=digest)
+    check = pack.checks['PLT-12']
+    if case == 'unbound':
+        with pytest.raises(ValueError, match='COPY_SNAPSHOT_RECEIPT_UNBOUND'):
+            executor.run(check, environment, values, VllmAdapter(), tmp_path / 'work')
+        assert world.reads == 0
+        return
+    time_error = {'future-recorded-at': 'COPY_SNAPSHOT_RECEIPT_IN_FUTURE',
+                  'predates-owner': 'COPY_SNAPSHOT_RECEIPT_BEFORE_OWNER_START'}.get(case)
+    if time_error is not None:
+        def transport_forbidden(*args, **kwargs):
+            pytest.fail('An invalid retained receipt time must be rejected before transport construction')
+
+        monkeypatch.setattr(copy_executor.KubernetesCredentialCopyRecordExecutor, '_transport', transport_forbidden)
+        with pytest.raises(ValueError, match=f'^{time_error}$'):
+            executor.prepared_copy_record_snapshot(check, environment, values, expected_target_sha256=digest)
+        with pytest.raises(ValueError, match=f'^{time_error}$'):
+            executor.run(check, environment, values, VllmAdapter(), tmp_path / 'work')
+        assert world.reads == 0
+        return
+
+    if case == 'owned-match':
+        executor.prepared_copy_record_snapshot(check, environment, values, expected_target_sha256=digest)
+    draft = executor.run(check, environment, values, VllmAdapter(), tmp_path / 'work')
+    assert world.reads == 1 and not world.sent
+    completed = case in {'owned-match', 'partial-inventory-claims'}
+    assert draft.status == (ExecStatus.COMPLETED if completed else ExecStatus.ABORTED)
+    assert draft.observations['copy_records_collected'].value is (case not in {'changed-file', 'read-expired'})
+    assert draft.observations['copy_scope_complete'].value is False
+    if case == 'outside-observation-window':
+        assert 'copy_declared_event_outside_window' in draft.observations['copy_missing'].value
+    if case == 'changed-file':
+        row, = draft.observations['copy_collection'].value
+        assert row['owner_binding_verified'] and not row['collected']
+        assert row['file_bytes_sha256'] != receipt['file_sha256']
+    if case == 'read-expired':
+        row, = draft.observations['copy_collection'].value
+        assert not row['owner_binding_verified'] and row['file_bytes_sha256'] is None
+    if case == 'no-inventory-claims':
+        row, = draft.observations['copy_collection'].value
+        snapshot, = draft.observations['copy_record_snapshots'].value
+        assert row['collected'] and row['owner_binding_verified'] and row['file_bytes_sha256'] == receipt['file_sha256']
+        assert snapshot['source_event_count'] == len(packet['events']) and snapshot['packet']['events'] == []
+        assert draft.observations['copy_event_declarations'].value == []
+        assert draft.abort_reason == 'COPY_RECORD_SNAPSHOT_INCOMPLETE'
+        artifact, = [item for item in draft.artifacts if item.name == 'probe_log.jsonl']
+        summary = json.loads(artifact.path.read_text().splitlines()[-1])
+        assert 'COPY_SNAPSHOT_INVENTORY_CLAIM_UNAVAILABLE' in summary['diagnostic_codes']
+    if case == 'partial-inventory-claims':
+        assert draft.observations['copy_event_declarations'].value
+        assert 'copy_producer_declared_partial' in draft.observations['copy_missing'].value
+    if case == 'owned-match':
+        shift = timedelta(seconds=1)
+        other_packet = deepcopy(packet)
+        other_packet['session'] = '6' * 32
+        other_packet['recorded_at'] = (recorded_at + shift).isoformat()
+        for event in other_packet['events']:
+            event['at'] = (contract.stamp(event['at']) + shift).isoformat()
+        other_receipt = {'observed_from': (observed_from + shift).isoformat(), 'recorded_at': other_packet['recorded_at'],
+                         'file_sha256': sha256_hex(canonical_json(other_packet))}
+        other_inventory = tmp_path / 'other-copy-inventory.json'
+        other_inventory.write_bytes(Path(cfg['copy_inventory']).read_bytes())
+        other_cfg = {**cfg, 'copy_inventory': str(other_inventory), contract.SNAPSHOT_RECEIPT: other_receipt}
+        other_values = {**values, 'copy_record_session': other_packet['session'],
+                        contract.SNAPSHOT_BINDING: sha256_hex(canonical_json(other_receipt))}
+        world.values = other_values
+        monkeypatch.setattr(world, '_packet', lambda: other_packet)
+        alternate = KubernetesRequiredEventExecutor(other_cfg, runner=runner, expected_target_sha256=digest)
+        alternate.prepared_copy_record_snapshot(check, environment, other_values, expected_target_sha256=digest)
+        alternate_draft = alternate.run(check, environment, other_values, VllmAdapter(), tmp_path / 'other-work')
+        assert alternate_draft.status == ExecStatus.COMPLETED and world.reads == 2 and not world.sent
+        assert draft.config['settings'][contract.SNAPSHOT_RECEIPT] == receipt
+        assert alternate_draft.config['settings'][contract.SNAPSHOT_RECEIPT] == other_receipt
+        assert draft.config['settings']['copy_inventory'] != alternate_draft.config['settings']['copy_inventory']
+        assert receipt['file_sha256'] != other_receipt['file_sha256']
+        assert draft.comparability.config_sha256 is not None
+        assert alternate_draft.comparability.config_sha256 == draft.comparability.config_sha256
+
+        longer_receipt = {**other_receipt, 'observed_from': observed_from.isoformat()}
+        longer_cfg = {**other_cfg, contract.SNAPSHOT_RECEIPT: longer_receipt}
+        longer_values = {**other_values, contract.SNAPSHOT_BINDING: sha256_hex(canonical_json(longer_receipt))}
+        longer = KubernetesRequiredEventExecutor(longer_cfg, runner=runner, expected_target_sha256=digest)
+        longer_draft = longer.run(check, environment, longer_values, VllmAdapter(), tmp_path / 'longer-work')
+        assert longer_draft.status == ExecStatus.COMPLETED
+        assert longer_draft.comparability.config_sha256 != draft.comparability.config_sha256
+
+
 @pytest.mark.parametrize('mode',['normal','missing','wrong-source','pod-replaced','outside-inventory',
-                                 'interleaved-sequence','source-sequence-gap','hidden-event-conflict'])
+                                 'interleaved-sequence','source-sequence-gap','hidden-event-conflict',
+                                 'duplicate-inventory-event','duplicate-unselected-event'])
 def test_copy_snapshot_only_reads_exactly_one_owned_file(tmp_path,monkeypatch,mode):
     environment,world,values,pack,cfg,digest=snapshot_inputs(tmp_path,mode,declared=True)
     if mode=='outside-inventory':world.copy_packet['events'][0]['copy_id']='0'*32
@@ -270,6 +404,10 @@ def test_copy_snapshot_only_reads_exactly_one_owned_file(tmp_path,monkeypatch,mo
         assert hidden_actor.encode() not in canonical_json([world.copy_packet,world.target,values])
         world.copy_packet['events'].append({
             **unselected,'event_id':inventory_claim['event_id'],'seq':inventory_claim['seq'],'actor_id':hidden_actor})
+    if mode in {'duplicate-inventory-event','duplicate-unselected-event'}:
+        inventory_claim,unselected,*_=world.copy_packet['events']
+        duplicate = inventory_claim if mode=='duplicate-inventory-event' else unselected
+        world.copy_packet['events'].append(deepcopy(duplicate))
 
     def read_only(argv,**kwargs):
         assert 'input_bytes' not in kwargs
@@ -329,6 +467,14 @@ def test_copy_snapshot_only_reads_exactly_one_owned_file(tmp_path,monkeypatch,mo
         assert draft.abort_reason=='COPY_RECORD_SNAPSHOT_INCOMPLETE'
         assert draft.artifacts
         assert all(hidden_actor.encode() not in artifact.path.read_bytes() for artifact in draft.artifacts)
+    if mode in {'duplicate-inventory-event','duplicate-unselected-event'}:
+        attachment,=draft.observations['copy_collection'].value
+        record,=draft.observations['copy_event_declarations'].value
+        assert record['event_id']==inventory_claim['event_id'] and record['event_id_ambiguous'] is False
+        assert draft.observations['copy_conflicts'].value==['copy_event_sequence_conflict']
+        assert source_checksums==[(attachment['file_bytes'],attachment['file_bytes_sha256'])]
+        assert draft.abort_reason=='COPY_RECORD_SNAPSHOT_INCOMPLETE'
+        assert all(unselected['event_id'].encode() not in artifact.path.read_bytes() for artifact in draft.artifacts)
     if mode in {'missing','wrong-source','pod-replaced'}:
         assert draft.observations['copy_record_snapshots'].collected is False
     assert all(PRIVATE.encode() not in artifact.path.read_bytes() for artifact in draft.artifacts)

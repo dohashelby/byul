@@ -10,7 +10,52 @@ from datetime import datetime
 from .log_integrity_parser import parse_native_info
 
 PLANNED_CASES = ("before", "multiline", "cr", "crlf", "reserved", "html", "after")
+NORMAL_CONTROL_CASES = ("before", "after")
+NORMAL_CONTROL_EXECUTOR_VERSION = "0.3.1+k8s-normal.1"
+NORMAL_LOG_PROFILE = "request-info-normal-v2"
 DEFAULT_REQUEST_LOGGER_LINE = 65
+
+
+def request_info_logging_argv(argv):
+    """Check the declared or observed arguments required by the INFO source."""
+    if (type(argv) is not list or argv.count("--enable-log-requests") != 1
+            or argv.count("--max-log-len") != 1
+            or any(flag in argv for flag in ("--log-config-file", "--disable-log-requests", "--logging-config"))):
+        return False
+    length = argv.index("--max-log-len") + 1
+    if length >= len(argv) or argv[length] != "512":
+        return False
+    if "--log-level" not in argv:
+        return True
+    level = argv.index("--log-level") + 1
+    return argv.count("--log-level") == 1 and level < len(argv) and argv[level] == "INFO"
+
+
+def reviewed_normal_log_contract(engine):
+    from guard.adapters.engine_provider import get_provider
+
+    try:
+        provider = get_provider(engine.name)
+        contract = provider.evidence_contract("native_log_normal_contract", engine.image_digest, engine.version)
+    except ValueError:
+        return None
+    if (type(contract) is not dict or contract.get("profile") != NORMAL_LOG_PROFILE
+            or contract.get("version") != "2"):
+        return None
+    line = contract.get("request_logger_line")
+    environment = contract.get("environment")
+    if type(line) is not int or not 0 < line < 10**8 or type(environment) is not dict or not environment:
+        return None
+    return contract
+
+
+def normal_log_controls_confirmed(analysis, capture):
+    identity = analysis["collection"]["source_identity"]
+    if identity and identity.get("logging_profile") == NORMAL_LOG_PROFILE and analysis["violations"]:
+        return False
+    return (analysis["normal_inference"] and analysis["normal_logs"] and analysis["stable"]
+            and capture.get("source_complete") is True and capture.get("returncode") == 0
+            and not (capture.get("truncated") or capture.get("stderr_present") or capture.get("timed_out")))
 
 
 def analyze_integrity_capture(capture: dict, trials: list[dict], before_identity,

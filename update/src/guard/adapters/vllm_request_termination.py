@@ -88,7 +88,8 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, req
     if len(matches)!=1:
         result["diagnostic_codes"].append("TERMINATION_UNIQUE_NATIVE_DISCONNECT_BINDING_UNAVAILABLE");return result
     index,recording,capture,context,native_id,invocation,anchor=matches[0]
-    asgi_request = request_hmac if capture['records'][0]['payload'].get('profile')=='vllm-native-lifecycle-metadata/28' else request_sha256
+    fresh_binding = capture['records'][0]['payload'].get('profile') == 'vllm-native-lifecycle-metadata/28'
+    asgi_request = request_hmac if fresh_binding else request_sha256
     physical=bool(recording.get("session_owner_match") and recording.get("listed_file_identity_match")
         and capture.get("process_context_verified"))
     result["binding_observed"]=True
@@ -106,7 +107,9 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, req
         for row in value["records"]:
             payload=row["payload"];scope=None;active=None;remaining=None
             if row["event"]=="ASGI" and recording_index==index and payload["request_sha256"]==asgi_request:
-                if payload["phase"] not in {"APP_RETURN","APP_RAISE"}:continue
+                if (payload["phase"] not in {"APP_RETURN", "APP_RAISE"}
+                        or fresh_binding and payload.get("asgi_invocation_sha256") != invocation):
+                    continue
                 scope="asgi_transport"
             elif row["event"]=="NATIVE":
                 selected=[r for r in payload["requests"] if r["request_sha256"]==native_id]

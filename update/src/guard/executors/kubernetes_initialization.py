@@ -1,6 +1,7 @@
 """LIF09 canonical single-stage observation; full experiment lineage remains separate."""
 import uuid
 from guard.collectors.file import load_bounded_json
+from guard.adapters.engine_profiles import supports
 from guard.adapters import vllm_initialization_sensor as sensor,vllm_initialization_metadata as metadata
 from guard.adapters import vllm_initialization_release_sensor as init_release
 from guard.adapters.vllm_lifecycle_profiles import source_hashes
@@ -15,6 +16,7 @@ from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 from .initialization_contract import PROFILE,POLICY_TYPES,normalize_policy,stamp
+from .node_image_proof import PROFILE as NODE_IMAGE_PROOF_PROFILE
 
 
 READINESS_PROFILE='kubernetes-mp-readiness-observation-v1'
@@ -34,24 +36,78 @@ def normalize_check_policy(check,values):
     return normalize_policy({key:values[key] for key in POLICY_TYPES})
 
 
-def _activation_observations(projection, trials, diagnostics, *, source_sha256, declared_phase):
+def _activation_observations(projection, trials, diagnostics, *, source_sha256, declared_phase,
+                             require_normal_receipt=False):
     # Native executor correspondence and a direct HTTP control are separate observations.
     # Neither proves which request the external service gate admitted or when it admitted it.
     correspondence = [row for row in projection['correspondence']
         if row['same_process_interval_observed'] and row['ready_phase'] == row['aggregate_phase'] == 'RETURN']
+    missing = set(projection['missing']) | set(diagnostics)
+    if require_normal_receipt:
+        correspondence = [row for row in correspondence if 'source_recording' in row]
+        if not correspondence:
+            missing.add('INITIALIZATION_NORMAL_SOURCE_RECORDING_UNAVAILABLE')
+    failure_propagation = [row for row in projection['correspondence']
+        if (declared_phase == 'partial-failure' and row.get('ready_failure_propagation_observed') is True
+            and 'source_failure_recording' in row)]
     controls = [row for row in trials if row.get('binding_verified') is True
         and row.get('policy_window_verified') is True and row.get('normal_shape_verified') is True]
     steps = [{'step': 'native-initialization-correspondence', 'source_sha256': source_sha256,
               'declared_phase': declared_phase, **row} for row in correspondence]
+    steps += [{'step': 'native-initialization-failure-propagation', 'source_sha256': source_sha256,
+               'declared_phase': declared_phase, **row} for row in failure_propagation]
     steps += [{'step': 'direct-initialization-normal-control', 'declared_phase': declared_phase, **row}
               for row in controls]
-    missing = set(projection['missing']) | set(diagnostics)
     if not correspondence:
         missing.add('INITIALIZATION_NORMAL_NATIVE_CORRESPONDENCE_UNAVAILABLE')
+    if declared_phase == 'partial-failure' and not failure_propagation:
+        missing.add('INITIALIZATION_FAILURE_PROPAGATION_RECEIPT_UNAVAILABLE')
     if not controls:
         missing.add('INITIALIZATION_BOUNDED_NORMAL_CONTROL_UNAVAILABLE')
     return {'activation_steps': steps, 'activation_violations': [], 'activation_missing': sorted(missing),
             'activation_scope_complete': False}
+
+
+def _worker_ready_send_steps(packet, worker, session, expected_ranks, *, declared_phase):
+    """Retain a selected worker's local send, its original file and the paired event positions."""
+    if not packet or packet.get('session') != session or declared_phase not in {'normal', 'recovered-normal'}:
+        return []
+    ranks = {int(rank) for rank in expected_ranks}
+    mains = {(row['recording'], row['call_sha256']): row for row in worker.get('generation_events', [])
+        if row['point'] == 'WorkerProc.worker_main' and row['phase'] == 'CALL'
+        and row['process_binding_verified'] is True and row['source_verified'] is True and row['rank'] in ranks}
+    steps = []
+    for send in worker.get('ready_sends', []):
+        if (send['status'] != 'READY' or send['original_send_return_observed'] is not True
+                or send['process_binding_verified'] is not True):
+            continue
+        index = send['recording']
+        main = mains.get((index, send['main_call_sha256']))
+        if main is None:
+            continue
+        capture = packet['recordings'][index]['capture']
+        provenance = capture.get('provenance') or {}
+        summary = capture.get('summary') or {}
+        start, end = send['start_seq'], send['end_seq']
+        records = capture['records']
+        if (provenance.get('owner_binding_verified') is not True
+                or capture.get('image_digest_verified') is not True
+                or not generation_metadata.fingerprint(provenance.get('capture_sha256'))
+                or summary.get('recording_closed') is not True or summary.get('discarded_tail_bytes') != 0
+                or not 0 <= main['event_seq'] < start < end < len(records)):
+            continue
+        returned = records[end]['payload']
+        steps.append({'step': 'native-worker-ready-send-return', 'declared_phase': declared_phase,
+            'rank': main['rank'], 'session_sha256': main['session_sha256'], 'pid': main['pid'],
+            'start_ticks': main['start_ticks'], 'main_call_sha256': main['call_sha256'],
+            'pipe_call_sha256': send['pipe_call_sha256'], 'source_sha256': main['source_sha256'],
+            'delegate_code_sha256': returned['delegate_code_sha256'],
+            'operation_started_ns': returned['operation_started_ns'], 'operation_finished_ns': returned['operation_finished_ns'],
+            'recording': index, 'source_recording': {'sha256': provenance['capture_sha256'],
+                'worker_main_call_seq': main['event_seq'], 'send_call_and_return_seq': [start, end],
+                'image_digest_verified': True},
+            'all_model_loads_verified': False, 'service_gate_verified': False})
+    return steps
 
 
 from .lifecycle_common_input_consumption import LifecycleCommonInputConsumer
@@ -68,29 +124,44 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         if CHECK_PROFILES.get(check.id)!=getattr(check,'collection_profile',None) or check.id not in CHECK_PROFILES:raise ValueError('INITIALIZATION_PROFILE_UNSUPPORTED')
         normalize_check_policy(check,values)
 
-    def _local_inputs(self, check, env, policy_values):
+    def _local_inputs(self, check, env, policy_values, *, checked_at=None):
         from guard.adapters.vllm_file_read_sensor import dependency
         from guard.collectors.lifecycle import load_initialization_prepared
         from .run_binding import stages_for
 
         try:
-            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds'}:raise ValueError
+            stages = stages_for(check)
+            if checked_at is not None and (stages != (1, 2) or policy_values['init_phase'] != 'normal'):
+                raise ValueError
+            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds','node_image_verification'}:raise ValueError
             if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
-            if stages_for(check) == (1, 2):
+            if stages == (1, 2):
                 target = strict_json(dependency(self.cfg['target'], None), limit=65536)
             else:
                 target = load_bounded_json(self.cfg['target'])
             target_hash = sha256_hex(canonical_json(target))
             prepared = load_initialization_prepared(self.cfg['prepared'], env, expected_sha256=self.expected_prepared)
             start, end = normalize_check_policy(check, policy_values)
+            if 'node_image_verification' in self.cfg and (
+                    self.cfg['node_image_verification'] != NODE_IMAGE_PROOF_PROFILE
+                    or check.id != 'LIF-07'
+                    or policy_values['init_phase'] not in {'normal', 'recovered-normal'}
+                    or prepared['profile'] not in {generation_sensor.PROFILE, endpoint_sensor.PROFILE}
+                    or not supports(env.engine.name, env.engine.version, 'worker_readiness')):
+                raise ValueError
             if prepared['profile'] in {generation_sensor.PROFILE,endpoint_sensor.PROFILE}:
-                required={item.key for item in check.required_observations}
-                if not {'init_worker_generation_events','init_worker_generation_candidates','init_ready_send_observations'}<=required:raise ValueError
-            if prepared['profile']==endpoint_sensor.PROFILE:
-                if not {'init_ready_endpoint_events','init_ready_endpoint_candidates'}<=required:raise ValueError
+                required = {item.key for item in check.required_observations}
+                canonical = (check.id == 'LIF-07' and ACTIVATION_OBSERVATIONS <= required
+                             and supports(env.engine.name, env.engine.version, 'worker_readiness'))
+                legacy = {'init_worker_generation_events', 'init_worker_generation_candidates', 'init_ready_send_observations'}
+                if prepared['profile'] == endpoint_sensor.PROFILE:
+                    legacy |= {'init_ready_endpoint_events', 'init_ready_endpoint_candidates'}
+                if not canonical and not legacy <= required:
+                    raise ValueError
+            observed_at = utcnow() if checked_at is None else checked_at
             if (target_hash!=policy_values['init_target_sha256'] or env.ref().sha256!=policy_values['init_environment_sha256']
                     or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,init_release.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
-                    or sha256_hex(canonical_json(prepared))!=policy_values['init_prepared_sha256'] or not start<=utcnow()<=end or type(env.model.inventory_sha256) is not str or len(env.model.inventory_sha256)!=64):raise ValueError
+                    or sha256_hex(canonical_json(prepared))!=policy_values['init_prepared_sha256'] or not start<=observed_at<=end or type(env.model.inventory_sha256) is not str or len(env.model.inventory_sha256)!=64):raise ValueError
         except (KeyError,ValueError,TypeError,RuntimeError,OSError):raise ValueError('INITIALIZATION_CONFIGURATION_INVALID') from None
         transport=KubernetesInitializationHTTP(target,env,runner=self.runner,duration=self.cfg.get('max_duration_seconds',120),binary=self.cfg.get('kubectl_binary','kubectl'))
         return target, prepared, transport
@@ -103,13 +174,20 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
     def _native_reader(self, native_target, env, prepared):
         return KubernetesLifecycleReader(native_target, env, prepared, runner=self.runner,
-            binary=self.cfg.get('kubectl_binary', 'kubectl'), duration=self.cfg.get('max_duration_seconds', 120))
+            binary=self.cfg.get('kubectl_binary', 'kubectl'), duration=self.cfg.get('max_duration_seconds', 120),
+            node_image_verification=self.cfg.get('node_image_verification'))
 
-    def prepared_inputs(self, check, env, policy_values):
+    def prepared_inputs(self, check, env, policy_values, *, checked_at=None):
         """Validate local inputs only, without taking ownership snapshots or dispatching."""
+        from .run_binding import stages_for
+
         self.validate_policy(check, policy_values)
         try:
-            target, prepared, transport = self._local_inputs(check, env, policy_values)
+            target, prepared, transport = self._local_inputs(check, env, policy_values, checked_at=checked_at)
+            if (check.id == 'LIF-09' and stages_for(check) == (1, 2) and policy_values['init_phase'] == 'normal'
+                    and supports(env.engine.name, env.engine.version, 'lifecycle_release_rows')
+                    and prepared['profile'] != init_release.PROFILE):
+                raise ValueError('INITIALIZATION_PREPARED_RELEASE_MISMATCH')
             self._native_reader(self._native_target(target, env, transport), env, prepared)
         except KubernetesBindingError as exc:
             raise ValueError(str(exc)) from None
@@ -157,7 +235,11 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
                     if not packet.get('recorded_files_covered'):diagnostics.append('INITIALIZATION_NATIVE_COVERAGE_UNAVAILABLE')
                 except Exception:diagnostics.append('INITIALIZATION_CAPTURE_UNAVAILABLE')
         source_sha256 = source_hashes(ctx._init_prepared['profile'])[sensor.MP]
-        projection=metadata.project(packet,ctx.policy_values,source_sha256=source_sha256)
+        release_parent_ready = (ctx.check.id == 'LIF-07' and ctx._init_prepared['profile'] == init_release.PROFILE
+                                and packet is not None
+                                and packet.get('session') == ctx._init_prepared['session'])
+        projection=metadata.project(packet,ctx.policy_values,source_sha256=source_sha256,
+                                    include_parent_ready_receipts=release_parent_ready)
         http=ctx.cprobe.report();read_report=reader.report() if reader else None
         if not projection['correspondence']:
             diagnostics.append('INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE')
@@ -202,8 +284,21 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
             observations['init_required_readiness_items']=list(ctx.policy_values['required_readiness_items'])
             observations['init_unverified_readiness_items']=list(ctx.policy_values['required_readiness_items'])
         if ACTIVATION_OBSERVATIONS <= {item.key for item in ctx.check.required_observations}:
-            observations.update(_activation_observations(projection, trials, diagnostics, source_sha256=source_sha256,
-                declared_phase=ctx.policy_values['init_phase']))
+            phase=ctx.policy_values['init_phase']
+            activation = _activation_observations(projection, trials, diagnostics, source_sha256=source_sha256,
+                declared_phase=phase, require_normal_receipt=ctx.check.id == 'LIF-09' and phase in {'normal', 'recovered-normal'})
+            activation['activation_steps'].extend(
+                {'step': 'native-parent-ready-response-return', 'declared_phase': phase, **receipt}
+                for receipt in projection.get('parent_ready_receipts', []))
+            if (ctx.check.id == 'LIF-07' and phase in {'normal', 'recovered-normal'}
+                    and ctx._init_prepared['profile'] in {generation_sensor.PROFILE, endpoint_sensor.PROFILE}):
+                expected = ctx.policy_values['init_expected_ranks']
+                ready = _worker_ready_send_steps(packet, worker, ctx._init_prepared['session'], expected, declared_phase=phase)
+                activation['activation_steps'].extend(ready)
+                missing_ranks = set(expected) - {str(step['rank']) for step in ready}
+                activation['activation_missing'] = sorted({*activation['activation_missing'],
+                    *(f'INITIALIZATION_OWNED_WORKER_READY_SEND_UNAVAILABLE:{rank}' for rank in missing_ranks)})
+            observations.update(activation)
         return {k:{'value':v,'collected':True} for k,v in observations.items()},{'attempted':bool(trials and trials[0]['attempted']),
             'succeeded':None,'detail':'Single declared startup stage: same-process readiness/aggregate facts, bounded HTTP admission samples; independent failure, full model readiness and repaired launch lineage unverified.'},[],summary
 

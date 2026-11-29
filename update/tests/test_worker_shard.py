@@ -494,6 +494,35 @@ def _assert_saved_capture_handoff(root, monkeypatch, side, env, env_path, target
     assert canonical_json(record) == saved_record and scope == fragment['scope']
     assert result['complete'] is False and result['violations'] == []
 
+    other_manifest = assets / 'other.json'
+    manifest_path = paths['callback_prepared']
+    manifest_raw = manifest_path.read_bytes()
+    other_manifest.write_bytes(manifest_raw)
+    target_raw = target_path.read_bytes()
+    with monkeypatch.context() as edit:
+        edit.setattr(common_consumption, 'load_input', forbidden)
+        for flags in ({'lab': True}, {'synthetic': True}, {'observed_version': '0.0.0'}):
+            target_path.write_bytes(canonical_json({**target, **flags}))
+            with pytest.raises(ValueError, match='^B_WORKER_SHARD_CALLBACK_SCOPE_MISMATCH$'):
+                executor._worker_shard_input(env, bound, 'normal', lifecycle_target, sha256_hex(lifecycle_path.read_bytes()))
+        target_path.write_bytes(target_raw)
+        for prepared_path in (assets, other_manifest):
+            invalid_fragment = {**fragment, 'callback_prepared': str(prepared_path)}
+            invalid = KubernetesSupplyBootExecutor({'normal': {'worker_shard_input': invalid_fragment}}, runner=forbidden)
+            with pytest.raises(ValueError, match='^B_WORKER_SHARD_CALLBACK_SCOPE_MISMATCH$'):
+                invalid._worker_shard_input(env, bound, 'normal', lifecycle_target, sha256_hex(lifecycle_path.read_bytes()))
+        for enabled_flag in ('lab_faults', 'lab_kernel_checks'):
+            manifest_path.write_bytes(canonical_json({**json.loads(manifest_raw), enabled_flag: True}))
+            with pytest.raises(ValueError, match='^B_WORKER_SHARD_CALLBACK_SCOPE_MISMATCH$'):
+                executor._worker_shard_input(env, bound, 'normal', lifecycle_target, sha256_hex(lifecycle_path.read_bytes()))
+        manifest_path.write_bytes(manifest_raw)
+
+    legacy = KubernetesSupplyBootExecutor({'challenge': {'worker_shard_input': {
+        **fragment, 'callback_prepared': str(other_manifest)}}}, runner=forbidden)
+    legacy_bound = {'supply_challenge_prepared_sha256': bound['supply_normal_prepared_sha256']}
+    assert legacy._worker_shard_input(env, legacy_bound, 'challenge', lifecycle_target,
+        sha256_hex(lifecycle_path.read_bytes())) == (record, scope, result)
+
     capture_path.write_bytes(capture_raw + b'\n')
     with pytest.raises(ValueError, match='^MVP_SUP06_WORKER_SHARD_SOURCE_CHANGED$'):
         handoff.prepare(selection_path, selection_sha, root / 'changed')

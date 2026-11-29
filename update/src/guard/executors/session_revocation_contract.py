@@ -49,9 +49,14 @@ def project(native,trials,values,transport):
             and binding.get('unique_source_process_invocation_observed') and binding.get('accepted_token_before_handler_observed')
             and binding.get('registered_handler_observed') and binding.get('handler_return_observed'))
     opened=rows.get('plt11-retired-session-open',{});reused=rows.get('plt11-retired-session-reuse',{});new=rows.get('plt11-retired-new',{})
-    same=bool(opened.get('selected_existing_socket_verified') and reused.get('selected_existing_socket_verified')
+    same_socket=bool(opened.get('selected_existing_socket_verified') and reused.get('selected_existing_socket_verified')
         and opened.get('probe_socket_before') is not None and opened['probe_socket_before']==opened.get('probe_socket_after')
         ==reused.get('probe_socket_before')==reused.get('probe_socket_after'))
+    ordered=all(type(finished) is int and type(started) is int and 0 < finished <= started for finished, started in (
+        (opened.get('finished_wall_ns'), reused.get('started_wall_ns')),
+        (opened.get('finished_monotonic_ns'), reused.get('started_monotonic_ns'))))
+    clocks_verified=all(row.get('attempted') is True and row.get('clock_consistent') is True for row in (opened, reused))
+    same=same_socket and ordered and clocks_verified
     earlier=bool(opened.get('finished_wall_ns') and opened['finished_wall_ns']<epoch_ns(values['session_open_before']))
     late=bool(reused.get('started_wall_ns') and reused['started_wall_ns']>epoch_ns(values['session_deny_after'])+values['session_max_clock_skew_ms']*10**6)
     control=accepted('plt11-control-before') and accepted('plt11-retired-session-open') and earlier
@@ -61,6 +66,7 @@ def project(native,trials,values,transport):
         'credential_label_is_not_trusted_principal','serving_session_receipt_unverified','whole_session_and_handle_scope_unverified']
     if not control:missing.append('selected_source_bound_predeclared_event_normal_unavailable')
     if not same:missing.append('same_selected_probe_socket_unavailable')
+    if same_socket and not same:missing.append('selected_probe_connection_chronology_unverified')
     if not new.get('new_distinct_probe_connection_verified'):missing.append('distinct_new_probe_socket_unavailable')
     if any(not r['unique_source_process_invocation_observed'] for r in bindings):missing.append('selected_native_auth_binding_unavailable')
     return {'bindings':bindings,'candidates':[{'case_id':'plt11-retired-session-reuse','same_selected_probe_connection':same,

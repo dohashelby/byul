@@ -72,6 +72,7 @@ def test_real_collector_reaches_original_pack_evidence_and_restored_verdict(prep
     ('stale-policy', 'RECORD_ACCESS_CONFIGURATION_INVALID'),
     ('stale-target', 'RECORD_ACCESS_SUBJECT_PLAN_INVALID'),
     ('wrong-target-pin', 'RECORD_ACCESS_CONFIGURATION_INVALID'),
+    ('nonlab-without-inventory-receipt', 'KUBERNETES_CAPTURE_TARGET_INVALID'),
     ('duration', 'RECORD_ACCESS_BUDGET_INVALID'),
 ])
 def test_obs06_preparation_uses_bound_subject_source_without_collection(access_context, tmp_path, monkeypatch, issue, reason):
@@ -87,7 +88,11 @@ def test_obs06_preparation_uses_bound_subject_source_without_collection(access_c
     elif issue == 'stale-target':
         subjects['target_sha256'] = 'd' * 64
     target_path, subjects_path, producer_path = (tmp_path / name for name in ('target.json', 'subjects.json', 'producer.py'))
-    target_bytes = canonical_json(case.target)
+    declaration = case.target
+    if issue == 'nonlab-without-inventory-receipt':
+        declaration = {**declaration, 'lab': False}
+        subjects['target_sha256'] = sha256_hex(canonical_json(declaration))
+    target_bytes = canonical_json(declaration)
     target_path.write_bytes(target_bytes)
     subjects_bytes = canonical_json(subjects)
     subjects_path.write_bytes(subjects_bytes)
@@ -237,3 +242,168 @@ def test_obs06_keeps_only_the_exact_bound_inventory_receipt(access_context, tmp_
         assert 'inventory_receipt' not in summary and summary['copies'] is None
         assert not draft.observations['record_copy_inventory'].collected
         assert summary['diagnostic_codes'] == ['RECORD_ACCESS_LOG_READ_UNAVAILABLE', 'RECORD_ACCESS_INVENTORY_UNAVAILABLE']
+
+
+@pytest.mark.parametrize('mode', [
+    'matching', 'wrong-policy', 'wrong-session', 'before-owner', 'unbound', 'changed-file', 'read-expired',
+    'receipt-aged-during-read', 'clock-reversed-during-read',
+    'wrong-subject-environment', 'wrong-subject-target', 'policy-expired', 'policy-not-started',
+    'matching-stock', 'owner-replaced-stock', 'wrong-target-pin-stock',
+    'file-parent-cleanup-stock', 'owner-parent-cleanup-stock', 'reader-report-error-stock',
+    'receipt-env-bool-revision-stock', 'receipt-policy-float-revision-stock', 'inventory-env-float-revision-stock',
+])
+def test_obs06_inventory_only_binds_the_owned_file_without_log_access(access_context, tmp_path, monkeypatch, mode):
+    from tests.test_kubernetes_lifecycle import World as InventoryWorld
+    from tests.test_lifecycle_capture import Docker as FileProtocol
+
+    case = access_context
+    check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['OBS-06']
+    target, subjects, source = (tmp_path / name for name in ('target.json', 'subjects.json', 'producer'))
+    declaration = {**case.target, 'lab': not mode.endswith('-stock')}
+    target_bytes = canonical_json(declaration)
+    target.write_bytes(target_bytes)
+    subject_plan = {**case.subjects, 'target_sha256': sha256_hex(target_bytes)}
+    if mode == 'wrong-subject-environment':
+        subject_plan['environment_ref'] = {**subject_plan['environment_ref'], 'sha256': 'f' * 64}
+    if mode == 'wrong-subject-target':
+        subject_plan['target_sha256'] = 'f' * 64
+    subjects.write_bytes(canonical_json(subject_plan))
+    source.write_bytes(b'EXAMPLE inventory producer metadata')
+    cfg = {'target': str(target), 'subjects': str(subjects)}
+    now = utcnow()
+    _, values = run_binding.effective_values(check, cfg, case.env, {}, side='candidate', attempt_id=None,
+        issued_at=now, policy_ref=case.ref, run_cfg={'record_session': 'a' * 32, 'record_producer': str(source)})
+    window = {'policy-expired': (-60, -30), 'policy-not-started': (30, 60),
+              'receipt-aged-during-read': (-10, 60), 'clock-reversed-during-read': (-10, 60)}.get(mode)
+    if window is not None:
+        begin, end = window
+        values['record_validity_start'] = (now + timedelta(seconds=begin)).isoformat()
+        values['record_validity_end'] = (now + timedelta(seconds=end)).isoformat()
+    env_ref = case.env.ref().model_dump(mode='json')
+    policy_ref = case.ref.model_dump(mode='json')
+    copy = {'location_sha256': '1' * 64, 'kind': 'original', 'grade': PRIVATE,
+            'encryption_required': True, 'encryption_applied': False, 'key_reference_sha256': None,
+            'unauthorized_export': None, 'unauthorized_decrypt': None}
+    packet = {'schema': product.INVENTORY_SCHEMA, 'environment_ref': env_ref, 'target_sha256': values['record_target_sha256'],
+              'source_sha256': values['record_inventory_source_sha256'], 'copies': [copy]}
+    if mode == 'inventory-env-float-revision-stock':
+        packet['environment_ref'] = {**env_ref, 'revision': float(env_ref['revision'])}
+    raw = canonical_json(packet) + b'\n'
+    recorded_at = now - timedelta(seconds=1)
+    if mode == 'before-owner':
+        recorded_at = product.stamp(case.target['kubernetes']['engine']['started_at']) - timedelta(seconds=1)
+    elif mode == 'receipt-aged-during-read':
+        recorded_at = now - timedelta(seconds=69)
+    receipt = {'schema': product.INVENTORY_RECEIPT_SCHEMA, 'environment_ref': env_ref, 'policy_ref': policy_ref,
+               'target_sha256': values['record_target_sha256'], 'subject_plan_sha256': values['record_subject_plan_sha256'],
+               'record_session_sha256': sha256_hex(b'a' * 32), 'source_sha256': values['record_inventory_source_sha256'],
+               'recorded_at': recorded_at.isoformat(), 'file_bytes': len(raw), 'file_sha256': sha256_hex(raw)}
+    if mode == 'wrong-policy':
+        receipt['policy_ref'] = {**policy_ref, 'revision': policy_ref['revision'] + 1}
+    elif mode == 'receipt-env-bool-revision-stock':
+        receipt['environment_ref'] = {**env_ref, 'revision': True}
+        assert receipt['environment_ref'] == env_ref
+    elif mode == 'receipt-policy-float-revision-stock':
+        receipt['policy_ref'] = {**policy_ref, 'revision': float(policy_ref['revision'])}
+    if mode == 'wrong-session':
+        receipt['record_session_sha256'] = sha256_hex(b'b' * 32)
+    cfg.update({product.INVENTORY_ONLY: True, product.INVENTORY_RECEIPT: receipt})
+    if mode != 'unbound':
+        values[product.INVENTORY_RECEIPT_BINDING] = sha256_hex(canonical_json(receipt))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('inventory-only preparation and execution must not collect Pod logs')
+
+    world = InventoryWorld(SimpleNamespace(), declaration, 'late-file-owner' if mode == 'owner-replaced-stock' else None)
+    world.docker = FileProtocol(SimpleNamespace(raw=raw + b' ' if mode == 'changed-file' else raw))
+    clock = now
+    report_reads = []
+
+    if mode == 'reader-report-error-stock':
+        def report_unavailable(_reader):
+            report_reads.append(tuple(world.execs))
+            raise RuntimeError(PRIVATE)
+
+        monkeypatch.setattr(product.FixedRecordReader, 'report', report_unavailable)
+
+    def runner(argv, **kwargs):
+        nonlocal clock
+        result = world.runner(argv, **kwargs)
+        if mode == 'read-expired' and 'exec' in argv:
+            clock = product.stamp(values['record_validity_end']) + timedelta(seconds=1)
+        elif mode == 'receipt-aged-during-read' and 'exec' in argv:
+            clock = now + timedelta(seconds=2)
+        elif mode == 'clock-reversed-during-read' and 'exec' in argv:
+            clock = now - timedelta(seconds=1)
+        if ((mode == 'file-parent-cleanup-stock' and 'exec' in argv)
+                or (mode == 'owner-parent-cleanup-stock' and world.execs and 'get' in argv)):
+            result['capture'].update(complete=False, pipes_closed=False, read_errors=['child_reap'])
+        return result
+
+    monkeypatch.setattr(product, 'capture_record_access', forbidden)
+    monkeypatch.setattr(product, 'utcnow', lambda: clock)
+    expected_target = 'f' * 64 if mode == 'wrong-target-pin-stock' else sha256_hex(target_bytes)
+    executor = product.KubernetesRecordAccessExecutor(cfg, runner=runner, expected_target_sha256=expected_target)
+    if mode in {'wrong-policy', 'wrong-session', 'before-owner', 'unbound', 'wrong-subject-environment',
+                'wrong-subject-target', 'policy-expired', 'policy-not-started', 'wrong-target-pin-stock',
+                'receipt-env-bool-revision-stock', 'receipt-policy-float-revision-stock'}:
+        code = {'before-owner': 'RECORD_ACCESS_INVENTORY_RECEIPT_TIME_UNVERIFIED',
+                'unbound': 'RECORD_ACCESS_INVENTORY_SNAPSHOT_SCOPE_INVALID',
+                'wrong-subject-environment': 'RECORD_ACCESS_SUBJECT_PLAN_INVALID',
+                'wrong-subject-target': 'RECORD_ACCESS_SUBJECT_PLAN_INVALID',
+                'wrong-target-pin-stock': 'RECORD_ACCESS_CONFIGURATION_INVALID',
+                'policy-expired': 'RECORD_ACCESS_CONFIGURATION_INVALID',
+                'policy-not-started': 'RECORD_ACCESS_CONFIGURATION_INVALID'}.get(mode, 'RECORD_ACCESS_INVENTORY_RECEIPT_INVALID')
+        with pytest.raises(ValueError, match=code):
+            executor.prepared_record_access(check, case.env, values)
+        with pytest.raises(ValueError, match=code):
+            executor.run(check, case.env, values, VllmAdapter(), case.work)
+        assert not world.calls
+        return
+
+    if mode == 'matching-stock':
+        clock = product.stamp(values['record_validity_end']) + timedelta(seconds=1)
+        with pytest.raises(ValueError, match='^RECORD_ACCESS_CONFIGURATION_INVALID$'):
+            executor.prepared_record_access(check, case.env, values)
+        executor.prepared_record_access(check, case.env, values, checked_at=now)
+        with pytest.raises(ValueError, match='^RECORD_ACCESS_CONFIGURATION_INVALID$'):
+            executor.run(check, case.env, values, VllmAdapter(), case.work)
+        clock = now
+    executor.prepared_record_access(check, case.env, values)
+    assert not world.calls
+    draft = executor.run(check, case.env, values, VllmAdapter(), case.work)
+    assert world.execs == ['file'] and not draft.normal_control.attempted
+    assert all(not entry.attempted for entry in draft.challenges)
+    assert draft.observations['record_access_partial'].value is True
+    assert draft.observations['record_inventory_authenticated'].value is False
+    assert not draft.observations['record_copy_violations'].collected
+    matching = mode in {'matching', 'matching-stock'}
+    assert draft.observations['record_copy_inventory'].collected is matching
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    if matching:
+        assert draft.status == ExecStatus.COMPLETED and draft.data_origin == DataOrigin.EXAMPLE
+        assert summary['inventory_receipt']['snapshot_receipt_sha256'] == sha256_hex(canonical_json(receipt))
+        assert 'grade' not in summary['copies'][0]
+        assert PRIVATE.encode() not in draft.artifacts[0].path.read_bytes()
+        assert summary['declared_copy_violation_candidates'] == [
+            {'reason': 'required_encryption_absent', 'location_sha256': '1' * 64}]
+    else:
+        assert draft.status == ExecStatus.ABORTED and 'inventory_receipt' not in summary
+        assert draft.abort_reason == {
+            'changed-file': 'RECORD_ACCESS_INVENTORY_FILE_CHANGED',
+            'owner-replaced-stock': 'RECORD_ACCESS_INVENTORY_UNAVAILABLE',
+            'read-expired': 'RECORD_ACCESS_INVENTORY_READ_OUTSIDE_WINDOW',
+            'receipt-aged-during-read': 'RECORD_ACCESS_INVENTORY_RECEIPT_TIME_UNVERIFIED',
+            'clock-reversed-during-read': 'RECORD_ACCESS_INVENTORY_READ_OUTSIDE_WINDOW',
+            'file-parent-cleanup-stock': 'RECORD_ACCESS_INVENTORY_PARENT_CLEANUP_UNVERIFIED',
+            'owner-parent-cleanup-stock': 'RECORD_ACCESS_INVENTORY_PARENT_CLEANUP_UNVERIFIED',
+            'reader-report-error-stock': 'RECORD_ACCESS_INVENTORY_READER_REPORT_UNAVAILABLE',
+            'inventory-env-float-revision-stock': 'RECORD_ACCESS_INVENTORY_UNAVAILABLE',
+        }[mode]
+        if mode in {'file-parent-cleanup-stock', 'owner-parent-cleanup-stock'}:
+            assert draft.cleanup_errors == ['RECORD_ACCESS_INVENTORY_PARENT_CLEANUP_UNVERIFIED']
+            assert summary['copies'] is None
+        if mode == 'reader-report-error-stock':
+            assert report_reads == [('file',)]
+            assert draft.cleanup_errors == ['RECORD_ACCESS_INVENTORY_READER_REPORT_UNAVAILABLE']
+            assert summary['copies'] is None and PRIVATE.encode() not in draft.artifacts[0].path.read_bytes()

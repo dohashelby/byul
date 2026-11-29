@@ -9,7 +9,33 @@ def _time(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def project_configured_models(packet, attempts, *, locators=False):
+def _closed_source_sha256(recording):
+    capture = recording["capture"]
+    provenance = capture["provenance"]
+    digest = provenance.get("capture_sha256")
+    if (recording.get("session_owner_match") is True and recording.get("listed_file_identity_match") is True
+            and capture.get("process_context_verified") is True and provenance.get("owner_binding_verified") is True
+            and capture["summary"].get("recording_closed") is True and _sha(digest)):
+        return digest
+    return None
+
+
+def _normal_source_receipt(recordings, assignments, capture_index, forward_seq, loader_sequences):
+    if len(assignments) != 1 or not 1 <= len(loader_sequences) <= 64:
+        return None
+    assignment_index, assignment_seq = assignments[0]["event"]
+    if assignment_index == capture_index and assignment_seq >= forward_seq:
+        return None
+    assigned_sha256 = _closed_source_sha256(recordings[assignment_index])
+    observed_sha256 = _closed_source_sha256(recordings[capture_index])
+    if assigned_sha256 is None or observed_sha256 is None:
+        return None
+    return {"request_assignment": {"recording_sha256": assigned_sha256, "event_seq": assignment_seq},
+            "model_forward": {"recording_sha256": observed_sha256, "event_seq": forward_seq},
+            "model_loader": {"recording_sha256": observed_sha256, "event_seqs": loader_sequences}}
+
+
+def project_configured_models(packet, attempts, *, locators=False, normal_receipts=False):
     """Only the internal current capture_session result is consumed, never an import.
 
     The old index's explicit false final-model/consumption flags remain false.
@@ -17,15 +43,22 @@ def project_configured_models(packet, attempts, *, locators=False):
     """
     index = (packet or {}).get("request_index", {})
     recordings = (packet or {}).get("recordings", [])
+    covered = (normal_receipts and (packet or {}).get("recorded_files_covered") is True
+               and index.get("stored_record_index_complete") is True)
     trials = []
     for attempt in attempts:
         row = {**attempt, "native_request_linked": False, "configured_model_candidates": [],
                "final_model_identity_verified": False, "principal_identity_verified": False,
                "diagnostic_codes": []}
+        ordinary = (covered and attempt.get("role") == "allowed"
+                    and all(attempt.get(key) is True for key in
+                            ("attempted", "binding_verified", "policy_window_verified", "normal_shape_verified")))
         matches = []
+        assignment_count = 0
         for domain in index.get("domains", {}).values():
             links = [a for a in domain.get("assignments", [])
                      if a.get("asgi_request_sha256") == attempt["request_id_sha256"]]
+            assignment_count += len(links)
             native_ids = {a["internal_sha256"] for a in links}
             if len(native_ids) != 1:
                 continue
@@ -64,7 +97,13 @@ def project_configured_models(packet, attempts, *, locators=False):
                         "source_image_digest_verified": capture.get("image_digest_verified") is True,
                         "file_tensor_identity_verified": False}
                 if len(pairs) == 1:
-                    safe["configured_model_sha256"], safe["configured_revision_sha256"] = next(iter(pairs))
+                    model, revision = next(iter(pairs))
+                    safe["configured_model_sha256"], safe["configured_revision_sha256"] = model, revision
+                    # A second assignment in another owner/clock domain still makes the request ambiguous.
+                    if ordinary and assignment_count == 1 and _sha(model) and _sha(revision):
+                        receipt = _normal_source_receipt(recordings, assignments, capture_index, seq, loader_sequences)
+                        if receipt is not None:
+                            safe["normal_source_receipt"] = receipt
                 if locators:
                     safe['native_locator']={'recording':capture_index,'forward_seq':seq,'loader_sequences':loader_sequences[:64],
                         'loader_sequences_complete':len(loader_sequences)<=64,
@@ -83,7 +122,7 @@ def project_configured_models(packet, attempts, *, locators=False):
 
 def project_native(packet, attempts, *, grants, retired, principals):
     """Existing REQ05 policy projection; neutral model facts are shared with OBS02."""
-    trials=project_configured_models(packet,attempts);conflicts=[];retired_uses=[]
+    trials=project_configured_models(packet,attempts,normal_receipts=True);conflicts=[];retired_uses=[]
     for row in trials:
         for safe in row['configured_model_candidates']:
             model,revision=safe['configured_model_sha256'],safe['configured_revision_sha256']

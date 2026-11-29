@@ -38,7 +38,7 @@ from guard.executors import engine_callback_projection as projection
 from guard.executors import run_binding
 from guard.models import canonical_json, load_pack, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
-from guard.runtime.kubernetes_http import ENGINE_CALLBACK_PROFILE, KubernetesBindingError, KubernetesHTTP
+from guard.runtime.engine_http import ENGINE_CALLBACK_PROFILE, KubernetesBindingError, KubernetesHTTP
 from tools import gpu_a_run_inputs
 
 SCHEMA = 'byul-engine-sensor-pair-inputs/1'
@@ -196,6 +196,12 @@ def side_inputs(side, env_path, target_path, prepared_path, out_dir, *, checks=C
         if missing:
             row['codes'] = ['POLICY_VALUES_MISSING']; row['missing_policy_keys'] = missing
             continue
+        if check_id == 'REQ-16':
+            prepared_contexts = {case.get('context') for case in cases if case['role'] == 'probe'}
+            missing_contexts = sorted(set(values['required_cache_contexts']) - prepared_contexts)
+            if missing_contexts:
+                row.update(codes=['REQ16_REQUIRED_CONTEXTS_NOT_PREPARED'], missing_cache_contexts=missing_contexts)
+                continue
         row['status'] = 'READY_STATIC'
     return rows, env, prepared
 

@@ -12,7 +12,8 @@ from guard.runtime.kubernetes_forwarded_identity_http import KubernetesForwarded
 from guard.runtime.kubernetes_forwarded_identity import normalize_header_contract
 from guard.runtime.bounded import capture_pipes
 from guard.executors import kubernetes_forwarded_identity as product, run_binding
-from guard.executors.forwarded_identity_contract import FIELDS,SCHEMA,normalize_policy,validate_record
+from guard.executors.forwarded_identity_contract import (FIELDS,NORMAL_RECEIPT_POLICY_REF,NORMAL_RECEIPT_SCHEMA,
+                                                         SCHEMA,normalize_policy,validate_record)
 from guard.executors.owned_capture import _FILE_READER
 from guard.executors.kubernetes_lifecycle_capture import supervised_source
 from guard.store import Store
@@ -107,6 +108,122 @@ def inputs(tmp_path,mode='normal',header=None,normal=NORMAL,alternate=ALTERNATE)
     if 4 in run_binding.stages_for(pack.checks['REQ-04']):
         values['forwarded_identity_policy_sha256']=sha256_hex(canonical_json(for_pack(pack,'REQ-04',values)))
     return env,world,values,pack,receipt
+
+
+@pytest.mark.parametrize('fault', [None, 'policy', 'policy-ref', 'unbound-policy', 'receipt-bytes', 'duplicate-role-pin',
+                                  'role-bytes', 'chain', 'cross-request-event-id', 'receipt-attachment',
+                                  'existing-attachment', 'unrelated-request'])
+def test_saved_normal_receipt_reads_only_selected_owned_metadata(tmp_path, monkeypatch, fault):
+    env, world, values, pack, _ = inputs(tmp_path)
+    world.t['lab'] = False
+    values['forwarded_target_sha256'] = sha256_hex(canonical_json(world.t))
+    policy_ref = {'kind': 'POL', 'id': 'POL-example-bound', 'revision': 1, 'sha256': 'a' * 64}
+    if fault != 'unbound-policy':
+        values[NORMAL_RECEIPT_POLICY_REF] = policy_ref
+    request, operation, claim = '1' * 64, '2' * 64, '3' * 64
+    phases = [('gateway', 'INGRESS'), ('gateway', 'NORMALIZED'), ('engine', 'CONSUMED'), ('engine', 'AUTHORIZED')]
+    for index, (role, phase) in enumerate(phases):
+        call = sha256_hex(f'example-call-{index}'.encode())
+        parent = sha256_hex(f'example-call-{index - 1}'.encode()) if index else None
+        row = dict.fromkeys(FIELDS)
+        row.update(seq=len(world.records[role]), event_id_sha256=sha256_hex(f'example-event-{index}'.encode()),
+                   request_sha256=request, phase=phase, claim_sha256=claim if index < 3 else None,
+                   operation_sha256=operation, call_sha256=call, parent_call_sha256=parent, monotonic_ns=index)
+        if phase == 'AUTHORIZED':
+            row.update(authorization='allowed', principal_sha256='4' * 64)
+        world.records[role].append(row)
+    if fault == 'chain':
+        world.records['engine'][0]['parent_call_sha256'] = '5' * 64
+    if fault in {'cross-request-event-id', 'unrelated-request'}:
+        gateway_records = world.records['gateway']
+        other_request = {**gateway_records[0], 'seq': len(gateway_records), 'request_sha256': '6' * 64}
+        if fault == 'unrelated-request':
+            other_request['event_id_sha256'] = '7' * 64
+        gateway_records.append(other_request)
+    now = utcnow()
+    receipt = {
+        'schema': NORMAL_RECEIPT_SCHEMA, 'environment_ref': env.ref().model_dump(mode='json'),
+        'target_sha256': values['forwarded_target_sha256'], 'run_sha256': sha256_hex(world.t['kubernetes']['run_id'].encode()),
+        'session': SESSION, 'identity_policy_sha256': '0' * 64 if fault == 'policy' else values['forwarded_identity_policy_sha256'],
+        'policy_ref': {**policy_ref, 'revision': 2} if fault == 'policy-ref' else policy_ref,
+        'header_name_sha256': world._packet('gateway')['header_name_sha256'], 'field_kind': world.header['field_kind'],
+        'request_sha256': request, 'operation_sha256': operation, 'claim_sha256': claim,
+        'started_at': (now - timedelta(seconds=2)).isoformat(), 'finished_at': (now - timedelta(seconds=1)).isoformat(),
+        'record_file_sha256': {role: sha256_hex(canonical_json(world._packet(role))) for role in ('gateway', 'engine')},
+    }
+    if fault == 'duplicate-role-pin':
+        receipt['record_file_sha256']['engine'] = receipt['record_file_sha256']['gateway']
+    receipt_path = tmp_path / 'normal-receipt.json'
+    receipt_raw = canonical_json(receipt)
+    receipt_path.write_bytes(receipt_raw + (b'\n' if fault == 'receipt-bytes' else b''))
+    target = tmp_path / 'target.json'
+    target.write_bytes(canonical_json(world.t))
+    if fault == 'role-bytes':
+        world.records['engine'][0]['monotonic_ns'] += 1
+
+    def files_and_owners_only(argv, **kwargs):
+        assert 'input_bytes' not in kwargs
+        return world.runner(argv, **kwargs)
+
+    class NoCredentialEnvironment(dict):
+        def get(self, *args, **kwargs):
+            pytest.fail('receipt-only mode must not resolve credential or claim values')
+
+    cfg = {'target': str(target), product.NORMAL_RECEIPT_OPTION: True,
+           'receipt': str(receipt_path), 'receipt_sha256': sha256_hex(receipt_raw)}
+    executor = product.KubernetesForwardedIdentityExecutor(cfg, runner=files_and_owners_only,
+                                                          environ=NoCredentialEnvironment())
+    assert executor.keys() == {}
+    check = pack.checks['REQ-04']
+    if fault in {'policy', 'policy-ref', 'unbound-policy', 'receipt-bytes', 'duplicate-role-pin'}:
+        expected_error = ('FORWARDED_IDENTITY_POLICY_INVALID' if fault == 'unbound-policy'
+                          else 'FORWARDED_IDENTITY_NORMAL_RECEIPT_INVALID')
+        with pytest.raises(ValueError, match=expected_error):
+            executor.prepared_normal_owner_receipt(check, env, values)
+        with pytest.raises(ValueError, match=expected_error):
+            executor.run(check, env, values, None, tmp_path)
+        assert not world.calls and not world.reads
+        return
+    executor.prepared_normal_owner_receipt(check, env, values)
+    assert not world.calls and not world.reads
+    attachment = tmp_path / 'forwarded_identity_normal_receipt.json'
+    if fault == 'receipt-attachment':
+        original_open = Path.open
+
+        def fail_receipt_attachment(path, *args, **kwargs):
+            if path == attachment:
+                raise OSError(PRIVATE)
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'open', fail_receipt_attachment)
+    if fault == 'existing-attachment':
+        attachment.write_bytes(b'EXAMPLE previously retained receipt')
+    result = executor.run(check, env, values, None, tmp_path)
+    assert result.status.value == ('COMPLETED' if fault in {None, 'unrelated-request'} else 'ABORTED')
+    assert result.data_origin.value == 'EXAMPLE' and world.reads == 2 and not world.sent
+    assert not result.normal_control.attempted and not result.challenges
+    assert 'forwarded_trials' not in result.observations
+    for name in ('forwarded_producer_authenticated', 'forwarded_principal_identity_verified', 'forwarded_scope_complete'):
+        assert result.observations[name].value is False
+    if fault in {'role-bytes', 'chain', 'cross-request-event-id'}:
+        assert not result.observations['forwarded_records'].collected
+        if fault == 'cross-request-event-id':
+            assert not result.observations['forwarded_matches'].collected
+            assert {row['role']: row['file_bytes_sha256'] for row in result.observations['forwarded_collection'].value
+                    if row['owner_binding_verified']} == receipt['record_file_sha256']
+        return
+    if fault in {'receipt-attachment', 'existing-attachment'}:
+        assert result.abort_reason == 'ARTIFACT_CAPTURE_INCOMPLETE' and not result.artifacts
+        assert {row['role']: row['file_bytes_sha256'] for row in result.observations['forwarded_collection'].value
+                if row['owner_binding_verified']} == receipt['record_file_sha256']
+        if fault == 'existing-attachment':
+            assert attachment.read_bytes() == b'EXAMPLE previously retained receipt'
+    else:
+        assert len(result.artifacts) == 1
+    assert len(result.observations['forwarded_records'].value) == 4
+    assert all(set(row) == {'role', 'phase', 'event_id_sha256'} for row in result.observations['forwarded_records'].value)
+    match, = result.observations['forwarded_matches'].value
+    assert match['declared_chain_observed'] and match['declared_authorization_link_observed']
 
 
 @pytest.mark.parametrize('mode',['normal','claim-leak','missing-engine','final-missing','recovered','duplicate-phase','call-unlinked','bad-source','trust-claim',

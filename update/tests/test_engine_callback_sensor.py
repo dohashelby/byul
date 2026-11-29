@@ -7,21 +7,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from guard.adapters import vllm_engine_callback_sensor as sensor
+from guard.adapters import vllm_comm_buffer_callback as comm, vllm_engine_callback_sensor as sensor
 from guard.collectors import engine_callbacks
 from guard.executors import engine_callback_projection as projection, engine_sensor
-from guard.models import DataOrigin, Environment, canonical_json, sha256_hex
+from guard.models import DataOrigin, Environment, ExecStatus, canonical_json, sha256_hex
 from tests.builders import baseline_pack
 from tests.test_cache_callback import source_module
 
 SECRET = b'k' * 32
+FIXTURE_SESSION_SHA256 = sha256_hex(b'a' * 32)
 TAGS = {'a': 'byul-cb-' + 'a' * 32, 'b': 'byul-cb-' + 'b' * 32, 'c': 'byul-cb-' + 'c' * 32, 'd': 'byul-cb-' + 'd' * 32}
 
 
 def computed(tag, tokens, *, hashes=('h',), salt='s', qualified=True):
     return {'point': projection.COMPUTED, 'phase': 'RETURN', 'entry_qualified_before': True, 'entry_qualified_after': qualified,
+        'session_sha256': FIXTURE_SESSION_SHA256,
         'fields': {'request_sha256': projection.tag_digest(SECRET, tag), 'num_computed_tokens': tokens,
-            'request_block_hashes_sha256': list(hashes), 'request_cache_salt_sha256': salt}}
+            'request_block_hashes_sha256': list(hashes),
+            'request_cache_salt_sha256': projection.tag_digest(SECRET, salt) if salt is not None else None}}
 
 
 GROUP_CASES = [{'case_id': 'a', 'role': 'prime', 'group': 'A', 'prefix': 'p', 'prompt': 'x'},
@@ -42,6 +45,12 @@ def test_cross_group_hit_after_working_control_is_a_violation_even_with_other_ga
 def test_no_cross_hit_without_both_directions_stays_uncollected():
     result = group([computed(TAGS['a'], 0), computed(TAGS['b'], 16), computed(TAGS['c'], 0)])
     assert result['violation'] is None and 'ordered_group_pairs_incomplete' in result['missing']
+
+
+def test_unavailable_fingerprint_does_not_distinguish_groups():
+    result = group([computed(TAGS['a'], 0), computed(TAGS['b'], 16), computed(TAGS['c'], 0, salt=None)])
+    assert result['pairs'][0]['salts_distinct'] is False
+    assert result['violation'] is None and result['full_scope'] is False
 
 
 def test_both_directions_clean_is_false_but_identity_keeps_scope_incomplete():
@@ -88,6 +97,26 @@ def test_hit_on_a_different_key_is_not_assumed_to_be_a_defect():
 
 def test_unmeasured_required_context_stays_uncollected():
     assert context([computed(TAGS['a'], 0), computed(TAGS['b'], 16)])['violation'] is None
+
+
+@pytest.mark.parametrize('post_qualified', [True, False])
+def test_cache_context_keeps_qualified_ordinary_hits_independently_of_probe_coverage(post_qualified):
+    cases = [case for case in CONTEXT_CASES if case['role'] != 'probe']
+    rows = projection.computed_rows([
+        computed(TAGS['a'], 0), computed(TAGS['b'], 16), computed(TAGS['d'], 16, qualified=post_qualified),
+    ], SECRET, TAGS)
+
+    result = projection.project_cache_context(cases, rows, {'required_cache_contexts': ['salt']})
+
+    expected = [
+        {'case_id': 'a', 'role': 'prime', 'cache_hit': False},
+        {'case_id': 'b', 'role': 'control', 'cache_hit': True},
+    ]
+    if post_qualified:
+        expected.append({'case_id': 'd', 'role': 'post', 'cache_hit': True})
+    assert result['normal_cache_observations'] == expected
+    assert result['contexts'] == [] and result['violation'] is None and result['full_scope'] is False
+    assert result['missing'] == ['required_cache_context_cases_incomplete']
 
 
 def timing(present_hit, *, fast=True, power=True, control=None):
@@ -164,7 +193,7 @@ def test_real_sources_and_shared_key_bind_engine_ids_back_to_the_parent_tag(tmp_
     manager.coordinator = SimpleNamespace(find_longest_cache_hit=lambda keys, maximum: ([[]], 4, 0))
     request = SimpleNamespace(request_id=f"chatcmpl-{TAGS['a']}-1234", cache_salt='private-salt-value', block_hashes=[b'x'], lora_request=None, num_tokens=5)
     manager.get_computed_blocks(request)
-    found = (projection.gateway_rows(rows, SECRET, [{'case_id': 'a'}], {'a': 'a' * 32})
+    found = (projection.gateway_rows(rows, SECRET, [{'case_id': 'a'}], {'a': 'a' * 32}, session_sha256=FIXTURE_SESSION_SHA256)
              if through_gateway else projection.computed_rows(rows, SECRET, {'a': TAGS['a']}))
     assert found['a'][0]['tokens'] == 4 and 'private-salt-value' not in json.dumps(rows) and TAGS['a'] not in json.dumps(rows)
 
@@ -245,10 +274,11 @@ class Transport:
         request, = requests
         tag = request['headers']['X-Request-Id']
         barrier = request['id'] == 'cb-9999'
+        salt = request['body'].get('cache_salt')
         self.events.append({'point': projection.COMPUTED, 'phase': 'RETURN', 'entry_qualified_before': True,
             'entry_qualified_after': True, 'fields': {'request_sha256': projection.tag_digest(self.secret, tag),
                 'num_computed_tokens': 0 if barrier else self.tokens[self.count], 'request_block_hashes_sha256': ['h'],
-                'request_cache_salt_sha256': request['body'].get('cache_salt')}})
+                'request_cache_salt_sha256': projection.tag_digest(self.secret, salt) if salt is not None else None}})
         self.count += 0 if barrier else 1
         return [{'outcome': 200, 'capture_complete': True, 'elapsed_ms': 5}]
 
@@ -306,7 +336,8 @@ IDENTITY_CASES = [{'case_id': f'{p}{i}', 'role': 'probe', 'prompt': 'x', 'princi
 
 
 def identity(salts):
-    rows = {case['case_id']: [{'salt': salt}] for case, salt in zip(IDENTITY_CASES, salts)}
+    rows = {case['case_id']: [{'salt': projection.tag_digest(SECRET, salt)}]
+            for case, salt in zip(IDENTITY_CASES, salts)}
     return projection.project_identity(IDENTITY_CASES, rows)
 
 
@@ -321,6 +352,27 @@ def test_forged_salt_reaching_the_engine_is_a_group_change():
 
 def test_two_principals_sharing_a_salt_is_not_isolated():
     assert identity(['a', 'a', 'a', 'a'])['principals_sharing_salt'] == ['A']
+
+
+@pytest.mark.parametrize('condition', ['absent-row', 'unavailable-hash', 'invalid-hash', 'conflicting-rows', 'matching-rows'])
+def test_identity_scope_depends_on_every_bound_recorded_fingerprint(condition):
+    rows = {case['case_id']: [{'salt': projection.tag_digest(SECRET, case['principal'])}]
+            for case in IDENTITY_CASES}
+    if condition == 'absent-row':
+        rows.pop('A0')
+    elif condition == 'unavailable-hash':
+        rows['A0'][0]['salt'] = rows['B0'][0]['salt'] = None
+    elif condition == 'invalid-hash':
+        rows['A0'][0]['salt'] = 'EXAMPLE-unprojected-value'
+    elif condition == 'conflicting-rows':
+        rows['A0'].append({'salt': projection.tag_digest(SECRET, 'B')})
+    else:
+        rows['A0'].append(dict(rows['A0'][0]))
+
+    result = projection.project_identity(IDENTITY_CASES, rows)
+
+    assert result['bound'] is (condition == 'matching-rows')
+    assert not result['client_changed_group'] and not result['principals_sharing_salt']
 
 
 def test_group_scope_completes_only_with_a_bound_identity():
@@ -393,7 +445,7 @@ def test_recording_continues_past_the_in_memory_event_limit():
 
 
 def test_gateway_rejecting_the_forged_salt_counts_as_bound():
-    rows = {'A0': [{'salt': 'a'}], 'B0': [{'salt': 'b'}]}
+    rows = {case_id: [{'salt': projection.tag_digest(SECRET, case_id[0])}] for case_id in ('A0', 'B0')}
     assert projection.project_identity(IDENTITY_CASES, rows, {'A1', 'B1'})['bound'] is True
 
 
@@ -416,8 +468,9 @@ GATEWAY_CASES = [c for first, second in (('A', 'B'), ('B', 'A')) for c in (
 
 class GatewayTransport(Transport):
     """runtime Gateway 대역: 토큰으로 주체를 정해 salt를 붙이고 위조 salt는 403으로 막는다. 요청 ID는 새로 준다."""
-    def __init__(self, secret, tokens, *, outcomes=None):
+    def __init__(self, secret, tokens, *, session_sha256, outcomes=None):
         super().__init__(secret, tokens)
+        self.session_sha256 = session_sha256
         self.outcomes = outcomes or {}
 
     def __call__(self, network, requests, timeout):
@@ -430,8 +483,10 @@ class GatewayTransport(Transport):
         self.count += 1
         tokens = 16 if request['id'] != 'cb-9999' and self.count % 3 == 0 else 0
         self.events.append({'point': projection.COMPUTED, 'phase': 'RETURN', 'entry_qualified_before': True,
+            'session_sha256': self.session_sha256,
             'entry_qualified_after': True, 'fields': {'request_sha256': projection.tag_digest(self.secret, 'byul-cb-%032x' % self.count), 'num_computed_tokens': tokens,
-                'request_block_hashes_sha256': ['h' + request['body']['messages'][0]['content'][-2:]], 'request_cache_salt_sha256': 'salt-' + principal}})
+                'request_block_hashes_sha256': ['h' + request['body']['messages'][0]['content'][-2:]],
+                'request_cache_salt_sha256': projection.tag_digest(self.secret, 'salt-' + principal)}})
         return [{'outcome': 200, 'capture_complete': True, 'elapsed_ms': 5, 'body': '{}',
                  'gateway_request_id': '%032x' % self.count}]
 
@@ -446,7 +501,8 @@ def run_gateway(tmp_path, monkeypatch, *, outcomes=None, cases=GATEWAY_CASES):
     (tmp_path / 'target.json').write_bytes(canonical_json(target)); (tmp_path / 'manifest.json').write_bytes(canonical_json(manifest))
     executor = engine_sensor.EngineSensorExecutor({'target': str(tmp_path / 'target.json'), 'prepared': str(tmp_path / 'assets/manifest.json'),
         'manifest': str(tmp_path / 'manifest.json'), 'principal_token_env': {'A': 'BYUL_TOKEN_A', 'B': 'BYUL_TOKEN_B'}}, implementation='kubernetes')
-    executor.transport = GatewayTransport(engine_callbacks.load_secret(tmp_path / 'assets'), [], outcomes=outcomes)
+    executor.transport = GatewayTransport(engine_callbacks.load_secret(tmp_path / 'assets'), [],
+        session_sha256=sha256_hex(prepared['session'].encode()), outcomes=outcomes)
     values = {'sensor_environment_sha256': env.ref().sha256, 'sensor_target_sha256': sha256_hex(canonical_json(target)),
         'sensor_prepared_sha256': sha256_hex(canonical_json(prepared)), 'sensor_manifest_sha256': sha256_hex(canonical_json(manifest)),
         **GROUP_POLICY, 'public_prefix_sharing_allowed': False, 'cache_identity_policy_ref': 'EXAMPLE'}
@@ -466,24 +522,65 @@ def test_gateway_rejecting_forged_salt_is_not_a_failed_normal_control(tmp_path, 
     assert [t['outcome'] for t in facts['trials'] if 'forged' in t['case_id']] == [403, 403]
 
 
+@pytest.mark.parametrize('duplicate_id', [False, True])
+def test_gateway_retains_ordinary_association_without_response_or_duration(tmp_path, monkeypatch, duplicate_id):
+    original = GatewayTransport.__call__
+    earlier_id = None
+
+    def omit_analytic_values(self, network, requests, timeout):
+        nonlocal earlier_id
+        result = original(self, network, requests, timeout)
+        if requests[0]['id'] == 'cb-0':
+            earlier_id = result[0]['gateway_request_id']
+        if requests[0]['id'] == 'cb-1':
+            row = {key: value for key, value in result[0].items() if key not in ('body', 'elapsed_ms')}
+            if duplicate_id:
+                row['gateway_request_id'] = earlier_id
+            return [row]
+        return result
+
+    monkeypatch.setattr(GatewayTransport, '__call__', omit_analytic_values)
+    draft, facts = run_gateway(tmp_path, monkeypatch)
+    bindings = {row['case_id']: row for row in facts['runtime_request_bindings']}
+    assert bindings['A-prime']['native_rows_observed'] is (not duplicate_id)
+    assert bindings['A-control']['native_rows_observed'] is (not duplicate_id)
+    assert draft.normal_control.succeeded is True
+    assert draft.observations['engine_sensor_full_scope'].value is False
+
+
 def test_gateway_rows_ignore_concurrent_noise_and_callback_order():
     ids = {'a': 'a' * 32, 'b': 'b' * 32, 'c': 'c' * 32}
     events = [computed('byul-cb-' + ids['c'], 0), computed('unrelated-request', 999),
               computed('byul-cb-' + ids['b'], 16), computed('byul-cb-' + ids['a'], 0), computed('later-request', 999)]
-    rows = projection.gateway_rows(events, SECRET, GROUP_CASES, ids)
+    rows = projection.gateway_rows(events, SECRET, GROUP_CASES, ids, session_sha256=FIXTURE_SESSION_SHA256)
     assert {key: value[0]['tokens'] for key, value in rows.items()} == {'a': 0, 'b': 16, 'c': 0}
+
+
+def test_gateway_rows_require_the_prepared_session_for_normal_binding():
+    ids = {'a': 'a' * 32, 'b': 'b' * 32, 'c': 'c' * 32}
+    expected = computed('byul-cb-' + ids['a'], 0)
+    foreign_same_request = {**computed('byul-cb-' + ids['a'], 16), 'session_sha256': sha256_hex(b'b' * 32)}
+    foreign = {**computed('byul-cb-' + ids['b'], 16), 'session_sha256': sha256_hex(b'b' * 32)}
+    missing = computed('byul-cb-' + ids['c'], 16)
+    del missing['session_sha256']
+
+    rows = projection.gateway_rows([foreign_same_request, expected, foreign, missing], SECRET, GROUP_CASES, ids,
+        session_sha256=FIXTURE_SESSION_SHA256)
+
+    assert {key: [row['tokens'] for row in values] for key, values in rows.items()} == {'a': [0]}
+    assert projection.gateway_rows([missing], SECRET, GROUP_CASES, ids, session_sha256=None) == {}
 
 
 @pytest.mark.parametrize('ids', [{}, {'a': 'same', 'b': 'same'}, {'a': 'bad\nheader'}])
 def test_gateway_missing_or_duplicate_ids_never_fall_back_to_sequence(ids):
     events = [computed('same', 16), computed('noise', 16)]
-    assert projection.gateway_rows(events, SECRET, GROUP_CASES, ids) == {}
+    assert projection.gateway_rows(events, SECRET, GROUP_CASES, ids, session_sha256=FIXTURE_SESSION_SHA256) == {}
 
 
 def test_gateway_missing_callback_does_not_borrow_another_requests_hit():
     ids = {'a': 'a' * 32, 'b': 'b' * 32, 'c': 'c' * 32}
     events = [computed('byul-cb-' + ids['b'], 16), computed('unrelated', 0)]
-    rows = projection.gateway_rows(events, SECRET, GROUP_CASES, ids)
+    rows = projection.gateway_rows(events, SECRET, GROUP_CASES, ids, session_sha256=FIXTURE_SESSION_SHA256)
     assert set(rows) == {'b'}
     assert projection.project_cache_group(GROUP_CASES, rows, GROUP_POLICY)['violation'] is None
 
@@ -503,12 +600,12 @@ def test_rejected_challenges_alone_are_not_a_normal_control(tmp_path, monkeypatc
     assert draft.observations['engine_sensor_full_scope'].value is False
 
 
-def graph_control_requests(root, nonce_marker=... , check_id='REQ-20'):
+def _configured_callback_executor(root, nonce_marker, check_id):
     env = Environment(id='ENV-GRAPH-CONTROL', data_origin=DataOrigin.EXAMPLE,
         engine={'name': 'vllm', 'version': '0.31.0'}).seal()
     prepared = engine_callbacks.prepare_assets(root / 'assets', lab_kernel_checks=True)
     target = {'kubernetes': {}, 'lab': True}
-    role = 'replay' if check_id == 'REQ-20' else 'standalone'
+    role = {'REQ-14': 'normal', 'REQ-18': 'standalone', 'REQ-19': 'boundary', 'REQ-20': 'replay', 'REQ-21': 'before'}[check_id]
     manifest = {'schema': projection.SCHEMA, 'session': prepared['session'],
         'target_sha256': sha256_hex(canonical_json(target)), 'environment_ref': env.ref().model_dump(mode='json'),
         'cases': [{'case_id': 'control', 'role': role, 'prompt': 'same input', 'max_tokens': 2}]}
@@ -517,26 +614,154 @@ def graph_control_requests(root, nonce_marker=... , check_id='REQ-20'):
     (root / 'target.json').write_bytes(canonical_json(target)); (root / 'manifest.json').write_bytes(canonical_json(manifest))
     executor = engine_sensor.EngineSensorExecutor({'target': str(root / 'target.json'),
         'prepared': str(root / 'assets/manifest.json'), 'manifest': str(root / 'manifest.json')})
-    requests = []
-    class RecordingTransport:
-        endpoint = SimpleNamespace(scheme='http', netloc='owned-engine:8000')
-        api_model = 'same-model'; process_observation_origin = 'EXAMPLE'
-        def __call__(self, network, batch, timeout):
-            requests.extend(batch)
-            return [{'outcome': 200, 'capture_complete': True,
-                     'body': json.dumps({'choices': [{'message': {'content': 'answer'}}]})}]
-        def engine_callback_events(self, session):
-            return {'events': [], 'truncated': False}
-    executor.transport = RecordingTransport()
     values = {'sensor_environment_sha256': env.ref().sha256,
         'sensor_target_sha256': sha256_hex(canonical_json(target)),
         'sensor_prepared_sha256': sha256_hex(canonical_json(prepared)),
         'sensor_manifest_sha256': sha256_hex(canonical_json(manifest))}
     check = baseline_pack().checks[check_id].model_copy(deep=True)
     check.executor = 'engine_sensor'; check.collection_profile = engine_sensor.PROFILES[check_id]
+    return executor, check, env, values
+
+
+def graph_control_requests(root, nonce_marker=..., check_id='REQ-20', *, callback_read=None):
+    executor, check, env, values = _configured_callback_executor(root, nonce_marker, check_id)
+    requests = []
+    class RecordingTransport:
+        endpoint = SimpleNamespace(scheme='http', netloc='owned-engine:8000')
+        api_model = 'same-model'; process_observation_origin = 'EXAMPLE'
+        def __call__(self, network, batch, timeout):
+            requests.extend(batch)
+            return [{'outcome': 200, 'capture_complete': True, 'body': json.dumps({
+                'model': self.api_model, 'choices': [{'finish_reason': 'stop',
+                    'message': {'role': 'assistant', 'content': 'answer'}}],
+                'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2},
+            })}]
+        def engine_callback_events(self, session):
+            extra = callback_read(session) if callable(callback_read) else callback_read
+            return {'events': [], 'truncated': False, **(extra or {})}
+    executor.transport = RecordingTransport()
     draft = executor.run(check, env, values, None, root / 'work')
     assert draft.observations['engine_sensor_full_scope'].value is False
+    if check_id == 'REQ-14':
+        assert draft.normal_control.succeeded is True
+        assert draft.status == ExecStatus.ABORTED
+        assert draft.abort_reason == 'ENGINE_SENSOR_CALLBACK_SCOPE_INCOMPLETE'
+        assert 'ENGINE_SENSOR_CALLBACK_EVENTS_TRUNCATED' in draft.cleanup_errors
     return requests
+
+
+@pytest.mark.parametrize('problem', ['missing', 'different_session', 'invalid_key'])
+def test_slot_callback_rejects_unbound_prepared_settings_before_transport(tmp_path, problem):
+    executor, check, env, values = _configured_callback_executor(tmp_path, ..., 'REQ-18')
+    path = tmp_path / 'assets' / 'settings.json'
+    if problem == 'missing':
+        path.unlink()
+    else:
+        settings = json.loads(path.read_bytes())
+        if problem == 'different_session':
+            first = '0' if settings['session'][0] != '0' else '1'
+            settings['session'] = first + settings['session'][1:]
+        else:
+            settings['secret'] = '0' * 62
+        path.write_bytes(canonical_json(settings))
+
+    class UnusedTransport:
+        @property
+        def endpoint(self):
+            pytest.fail('Invalid prepared settings reached the transport')
+
+    executor.transport = UnusedTransport()
+    workdir = tmp_path / 'work'
+    with pytest.raises(ValueError, match='^ENGINE_SENSOR_CALLBACK_SETTINGS_UNBOUND$'):
+        executor.run(check, env, values, None, workdir)
+    assert not workdir.exists()
+
+
+@pytest.mark.parametrize('check_id', ['REQ-14', 'REQ-18', 'REQ-19'])
+def test_summary_preserves_partial_callback_read_diagnostics(tmp_path, check_id):
+    first, second = 'a' * 64, 'b' * 64
+    graph_control_requests(tmp_path, check_id=check_id, callback_read={
+        'truncated': True, 'source_events': 12,
+        'diagnostic_codes': ['CALLBACK_PREFIX_INCOMPLETE', 'CALLBACK_CHECKPOINT_UNAVAILABLE', 'CALLBACK_CAPTURE_NOT_FINALIZED',
+                             'CALLBACK_PREFIX_INCOMPLETE', '/private/path', 'CALLBACK_UNRECOGNIZED'],
+        'page_refs': [{'path': '/private/page-0', 'sha256': first}, {'sha256': None}, {'sha256': second}],
+    })
+    summary = json.loads((tmp_path / 'work' / 'engine-sensor.json').read_bytes())
+    assert summary['callback_capture'] == {
+        'truncated': True,
+        'source_events': 12,
+        'diagnostic_codes': ['CALLBACK_CAPTURE_NOT_FINALIZED', 'CALLBACK_CHECKPOINT_UNAVAILABLE', 'CALLBACK_PREFIX_INCOMPLETE'],
+        'retained_page_sha256': [first, second],
+    }
+
+
+@pytest.mark.parametrize('summary_exists', [False, True])
+def test_artifact_retains_only_start_cut_metadata(tmp_path, summary_exists):
+    from tests.test_callback_paging_runtime import reader
+
+    source = tmp_path / 'source'
+    source.mkdir()
+    filename = 'callbacks-11.jsonl'
+    event = b'{"EXAMPLE":"private event"}\n'
+    (source / filename).write_bytes(event)
+    cut = reader()(source, capture_id='a' * 32, seek_end=True)
+    assert cut['rows'] == []
+    cut['gaps'] = ['CALLBACK_JOURNAL_INCOMPLETE', '/private/producer/path']
+    cut['container_start_monotonic_ns'] = 123
+    workdir = tmp_path / 'work'
+    archive = workdir / 'callback-pages'
+    archive.mkdir(parents=True)
+    raw = json.dumps(cut, sort_keys=True).encode()
+    (archive / ('start-' + 'a' * 32 + '.json')).write_bytes(raw)
+    (archive / ('start-' + 'b' * 32 + '.json')).write_bytes(canonical_json(
+        {**cut, 'capture_id': 'b' * 32, 'rows': [{'event': 'must not be copied'}]}))
+    ordinary = archive / 'capture-0000' / 'page-0000.json'
+    ordinary.parent.mkdir()
+    ordinary.write_bytes(b'{}')
+    summary_path = workdir / 'engine-sensor.json'
+    if summary_exists:
+        summary_path.write_bytes(b'EXAMPLE original report')
+
+    draft = engine_sensor.EvidenceDraft(status=ExecStatus.ABORTED, data_origin=DataOrigin.DECLARED,
+        normal_control={'attempted': False, 'succeeded': None}, abort_reason='EXAMPLE_PRIOR_ABORT')
+    retained = engine_sensor.EngineSensorExecutor._artifact(draft, workdir, {})
+    assert retained.status is ExecStatus.ABORTED and retained.data_origin is DataOrigin.DECLARED
+    if summary_exists:
+        assert retained.abort_reason == 'EXAMPLE_PRIOR_ABORT; ARTIFACT_CAPTURE_INCOMPLETE'
+        page, = retained.artifacts
+        assert page.path == ordinary and page.path.read_bytes() == b'{}'
+        assert summary_path.read_bytes() == b'EXAMPLE original report'
+        return
+    assert retained.abort_reason == 'EXAMPLE_PRIOR_ABORT'
+    summary, page = retained.artifacts
+    assert page.path == ordinary
+    assert summary.name == 'engine-sensor.json'
+    metadata = json.loads(summary.path.read_bytes())['callback_start_cuts']
+    identity = {key: cut['snapshot'][filename][key] for key in ('pid', 'device', 'inode', 'start_ticks')}
+    assert metadata == [{'capture_id': 'a' * 32, 'source_page_sha256': sha256_hex(raw),
+        'files': [{'file_name_sha256': sha256_hex(filename.encode()),
+                   'file_identity_sha256': sha256_hex(canonical_json(identity)), 'offset': len(event)}],
+        'diagnostic_codes': ['CALLBACK_JOURNAL_INCOMPLETE'], 'container_start_monotonic_ns': 123}]
+    assert all(marker not in summary.path.read_bytes()
+               for marker in (filename.encode(), b'private event', b'/private/producer/path', b'must not be copied'))
+
+
+def test_communicator_summary_keeps_a_constructor_without_a_request_marker(tmp_path):
+    def callback_read(session):
+        call = {'schema': comm.SCHEMA, 'session_sha256': sha256_hex(session.encode()),
+                'process_sha256': 'a' * 64, 'call_sha256': 'b' * 64, 'entry_code_sha256': 'c' * 64,
+                'source_file_sha256': next(iter(comm.PIN_ROWS)), 'point': projection.COMM_INIT,
+                'operation_started_ns': 1, 'entry_qualified_before': True}
+        return {'events': [
+            {**call, 'phase': 'CALL', 'fields': {}},
+            {**call, 'phase': 'RETURN', 'operation_finished_ns': 2, 'entry_qualified_after': True,
+             'fields': {'rank': 0, 'disabled': True, 'live': False}},
+        ], 'truncated': True}
+
+    graph_control_requests(tmp_path, check_id='REQ-21', callback_read=callback_read)
+    facts = json.loads((tmp_path / 'work' / 'engine-sensor.json').read_bytes())['safe_facts']
+    assert facts['disabled_constructor_ranks'] == [0]
+    assert facts['generations'] == 0 and facts['violation'] is None and facts['full_scope'] is False
 
 
 def test_graph_controls_repeat_the_same_input_without_reusing_request_ids(tmp_path):

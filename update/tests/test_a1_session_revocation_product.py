@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from guard.cli import app
 from guard.models import canonical_json,load_pack,sha256_hex,utcnow
 from guard.runtime import kubernetes_http as http
+from guard.executors import kubernetes_session_revocation as session
 from guard.executors.persistent_session_probe import SCHEMA,SLOTS
 from guard.executors.session_revocation_contract import normalize_policy,epoch_ns
 from guard.store import Store
@@ -33,8 +34,11 @@ class World(AuthWorld):
             rows=[];identity={'probe_pid':90,'descriptor':5,'device':1,'inode':91}
             for number,slot in enumerate(SLOTS):
                 role='retired' if slot.startswith('retired-') else 'control';rid='byul-plt11-'+spec['request_token']+'-'+slot
-                self.sent.append({'id':'plt11-'+slot})
-                status,body=self.native_response(rid,role,slot)
+                attempted = self.mode != 'ordinary-only' or role == 'control'
+                status = None
+                if attempted:
+                    self.sent.append({'id':'plt11-'+slot})
+                    status, _ = self.native_response(rid,role,slot)
                 when=spec['open_before_ns']-10**7+number*10**6 if number<2 else spec['reuse_after_ns']+spec['max_clock_skew_ms']*10**6+number*10**6
                 connection=identity if slot in {'retired-session-open','retired-session-reuse'} else {**identity,'inode':100+number}
                 same=slot in {'retired-session-open','retired-session-reuse'}
@@ -49,9 +53,16 @@ class World(AuthWorld):
                 if self.mode=='clock-gap' and slot=='retired-session-reuse':row['clock_consistent']=False
                 if self.mode=='after-timeout' and slot=='control-after':row.update(outcome=None,capture_complete=False,normal_shape_verified=False,diagnostic='SESSION_PROBE_SELECTED_ACCESS_UNAVAILABLE')
                 if self.mode=='wrong-response-id' and slot=='retired-session-reuse':row['request_id_sha256']='0'*64
+                if not attempted:
+                    row.update(attempted=False, capture_complete=False, started_wall_ns=None, started_monotonic_ns=None,
+                               clock_consistent=False, probe_socket_before=None, probe_socket_after=None,
+                               selected_existing_socket_verified=False, new_distinct_probe_connection_verified=False,
+                               response_allows_keepalive=False)
                 rows.append(row)
             packet={'schema':SCHEMA,'rows':rows,'cleanup_errors':[],'issuer_mutated':False,'credential_bytes_or_hashes_recorded':False,'probe_process_only':True,
                 'producer_authenticated':False,'serving_session_receipt_verified':False,'application_session_or_handle_verified':False}
+            if self.mode == 'ordinary-only':
+                packet['cleanup_errors'] = ['SESSION_PROBE_OWN_CONNECTION_CLOSE_UNVERIFIED']
             pipe={'complete':True,'bounded_at_source':True,'timed_out':False,'truncated':False}
             if self.mode=='http-cleanup':pipe.update(pipes_closed=False,read_errors=['child_reap'])
             if self.mode=='late-capture-gap':pipe['complete']=False
@@ -127,6 +138,66 @@ def test_registered_cli_existing_connection_constraints_and_exact_refs(tmp_path,
     cli(['verify','--store',tmp_path/'restored','--config',cfg])
 
 
+@pytest.mark.parametrize(('boundary', 'code'), [
+    ('first-http', 'SESSION_REVOCATION_HTTP_REPORT_UNAVAILABLE'),
+    ('http', 'SESSION_REVOCATION_HTTP_REPORT_UNAVAILABLE'),
+    ('reader', 'SESSION_REVOCATION_READER_REPORT_UNAVAILABLE'),
+])
+def test_report_error_preserves_selected_ordinary_session_receipts(
+        tmp_path, group, native_target, writer_factory, monkeypatch, serving_loop, boundary, code):
+    world, values, pack = inputs(tmp_path, group, native_target, 'ordinary-only', writer_factory, monkeypatch, serving_loop)
+    cls = session.KubernetesLifecycleReader if boundary == 'reader' else session.KubernetesSessionRevocationHTTP
+    original_report = cls.report
+    report_calls = []
+
+    def failed_report(self):
+        report_calls.append(True)
+        if boundary == 'http' and len(report_calls) == 1 or boundary == 'first-http' and len(report_calls) == 2:
+            return original_report(self)
+        raise OSError(PRIVATE)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('unexpected runtime')
+
+    monkeypatch.setattr(cls, 'report', failed_report)
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    target_path = tmp_path / 'ordinary-target.json'
+    target_path.write_bytes(canonical_json(world.target))
+    executor = session.KubernetesSessionRevocationExecutor({
+        'target': str(target_path), 'prepared': str(group.manifest_path),
+        'control_key_env': 'EXAMPLE_CONTROL', 'retired_key_env': 'EXAMPLE_RETIRED',
+    }, runner=world.runner, environ={'EXAMPLE_CONTROL': CONTROL, 'EXAMPLE_RETIRED': RETIRED})
+    draft = executor.run(pack.checks['PLT-11'], group.env, values, object(), tmp_path / 'ordinary-evidence')
+
+    assert len(report_calls) == (1 if boundary == 'reader' else 2)
+    assert [request['id'] for request in world.sent] == ['plt11-control-before', 'plt11-control-after']
+    trials = {trial['case_id']: trial for trial in draft.observations['session_trials'].value if trial['attempted']}
+    bindings = {binding['case_id']: binding for binding in draft.observations['session_native_bindings'].value}
+    assert set(trials) == {'plt11-control-before', 'plt11-control-after'}
+    if boundary == 'first-http':
+        assert set(bindings) == set(trials)
+    for case_id, trial in trials.items():
+        assert trial['normal_shape_verified'] is True and trial['policy_window_verified'] is True
+        binding = bindings[case_id]
+        assert binding['request_id_sha256'] == trial['request_id_sha256']
+        assert binding['accepted_token_before_handler_observed'] is True and binding['handler_return_observed'] is True
+        assert binding['principal_identity_verified'] is False
+    assert draft.status.value == 'ABORTED' and draft.abort_reason == code
+    assert 'SESSION_PROBE_OWN_CONNECTION_CLOSE_UNVERIFIED' in draft.cleanup_errors
+    assert draft.data_origin.value == 'EXAMPLE' and draft.normal_control.succeeded is None
+    assert all(draft.observations[key].value is False for key in (
+        'session_issuer_event_verified', 'session_provider_propagation_verified',
+        'session_application_session_or_handle_verified', 'session_serving_session_receipt_verified', 'session_scope_complete',
+    ))
+    artifact, = draft.artifacts
+    saved = artifact.path.read_text()
+    summary = json.loads(saved.splitlines()[-1])
+    assert code in summary['diagnostic_codes']
+    assert summary['transport']['binding_before_verified'] and summary['transport']['binding_after_verified']
+    assert all(private not in saved for private in (PRIVATE, RETIRED, CONTROL))
+
+
 def test_pack_keeps_original_existing_session_criteria_and_other76(tmp_path):
     seed=baseline_pack();receipt=derive(seed.path,tmp_path/'pack');pack=load_pack(tmp_path/'pack')
     assert len(pack.checks)==77 and receipt['unchanged_definition_bytes']==76 and not receipt['full_PLT11_complete']
@@ -134,6 +205,37 @@ def test_pack_keeps_original_existing_session_criteria_and_other76(tmp_path):
         assert getattr(seed.checks['PLT-11'],name)==getattr(pack.checks['PLT-11'],name)
     for path in seed.path.rglob('*'):
         if path.is_file() and path.relative_to(seed.path).as_posix() not in {'pack.yaml','checks/PLT-11.yaml'}:assert path.read_bytes()==(pack.path/path.relative_to(seed.path)).read_bytes()
+
+
+@pytest.mark.parametrize('gap', [None, 'wall-overlap', 'monotonic-overlap', 'unverified-clock'])
+def test_retained_session_socket_identity_requires_ordered_clock_receipts(
+        tmp_path, group, native_target, writer_factory, monkeypatch, serving_loop, gap):
+    from guard.executors.session_revocation_contract import project
+
+    world, values, _ = inputs(tmp_path, group, native_target, 'ordinary-only', writer_factory, monkeypatch, serving_loop)
+    identity = {'probe_pid': 90, 'descriptor': 5, 'device': 1, 'inode': 91}
+    before = epoch_ns(values['session_open_before'])
+    later = epoch_ns(values['session_deny_after']) + (values['session_max_clock_skew_ms'] + 1) * 10**6
+    rows = []
+    for case, wall, mono in (('retired-session-open', before - 2000, 1000), ('retired-session-reuse', later, 4000)):
+        rows.append({'case_id': 'plt11-' + case, 'request_id_sha256': sha256_hex(case.encode()),
+            'credential_label': 'retired', 'attempted': True, 'clock_consistent': True,
+            'selected_existing_socket_verified': True, 'probe_socket_before': identity, 'probe_socket_after': identity,
+            'started_wall_ns': wall, 'finished_wall_ns': wall + 1000,
+            'started_monotonic_ns': mono, 'finished_monotonic_ns': mono + 1000})
+    opened, reused = rows
+    if gap == 'wall-overlap':
+        reused['started_wall_ns'] = opened['finished_wall_ns'] - 1
+    elif gap == 'monotonic-overlap':
+        reused['started_monotonic_ns'] = opened['finished_monotonic_ns'] - 1
+    elif gap == 'unverified-clock':
+        reused['clock_consistent'] = False
+
+    result = project(None, rows, values, {})
+    assert result['selected_probe_connection_reuse_observed'] is (gap is None)
+    assert ('selected_probe_connection_chronology_unverified' in result['missing']) is (gap is not None)
+    assert not result['existing_connection_constraint_violated'] and not result['scope_complete']
+    assert world.sent == []
 
 
 @pytest.mark.parametrize('key,value',[('session_residual_policy','infer-from-http'),('session_max_wait_seconds',11),('session_max_clock_skew_ms',True),

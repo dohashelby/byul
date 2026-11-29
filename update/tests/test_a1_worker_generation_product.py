@@ -104,6 +104,115 @@ def test_existing_LIF09_CLI_native21_separate_facts_and_exact_refs(tmp_path,grou
         if mode=='duplicate':assert not any(r['local_object_generation_candidate'] for r in candidates)
 
 
+def test_lif07_canonical_observations_keep_owned_worker_ready_send(tmp_path, group, native_target, monkeypatch):
+    from guard.core.run import _normalize
+    from guard.executors.kubernetes_initialization import KubernetesInitializationExecutor, _worker_ready_send_steps
+    from guard.executors.kubernetes_lifecycle_capture import KubernetesLifecycleReader
+    from guard.models import load_pack
+
+    world, values, _, _ = inputs(tmp_path, group, native_target, 'normal', monkeypatch, 'normal')
+
+    def fixture_image_verified(reader, provenance, source):
+        assert reader.node_image_verification == 'local-containerd-v1'
+        engine = reader.binding['engine']
+        return (source['image'] == engine['image'] == group.env.engine.image_digest
+                and provenance['owner']['reported_image_id'] == engine['image_id'])
+
+    monkeypatch.setattr(KubernetesLifecycleReader, 'image_check', fixture_image_verified)
+    values['required_readiness_items'] = ['worker-ready']
+    target = tmp_path / 'lif07-target.json'
+    target.write_bytes(canonical_json(world.target))
+    check = load_pack(REPO / 'update' / 'packs' / 'PACK-BASELINE').checks['LIF-07']
+    executor = KubernetesInitializationExecutor({'target': str(target), 'prepared': str(group.manifest_path),
+        'node_image_verification': 'local-containerd-v1'}, runner=world.runner)
+    draft = executor.run(check, group.env, values, object(), tmp_path / 'lif07')
+    observed = _normalize(check, draft)['observations']
+    step, = [row for row in observed['activation_steps']['value'] if row['step'] == 'native-worker-ready-send-return']
+    assert step['rank'] == 0 and step['session_sha256'] == sha256_hex(group.prepared['session'].encode())
+    artifact, = [item for item in draft.artifacts if item.name == 'probe_log.jsonl']
+    packet = json.loads(artifact.path.read_text(encoding='utf-8').splitlines()[-1])['native']
+    capture = packet['recordings'][step['recording']]['capture']
+    receipt = step['source_recording']
+    assert receipt['sha256'] == capture['provenance']['capture_sha256'] == sha256_hex(group.raw_by_pid[step['pid']])
+    assert receipt['image_digest_verified'] is capture['image_digest_verified'] is True
+    main = capture['records'][receipt['worker_main_call_seq']]['payload']
+    begin, end = (capture['records'][seq]['payload'] for seq in receipt['send_call_and_return_seq'])
+    assert main['call_sha256'] == step['main_call_sha256'] == begin['main_call_sha256'] == end['main_call_sha256']
+    assert begin['phase'] == 'CALL' and end['phase'] == 'RETURN' and end['status'] == 'READY'
+    assert begin['pipe_call_sha256'] == step['pipe_call_sha256'] == end['pipe_call_sha256']
+    assert end['delegate_code_sha256'] == step['delegate_code_sha256']
+    assert not step['all_model_loads_verified'] and not step['service_gate_verified']
+    assert observed['activation_scope_complete']['value'] is False
+    assert observed['activation_violations']['value'] == []
+    missing = observed['activation_missing']['value']
+    assert 'INITIALIZATION_OWNED_WORKER_READY_SEND_UNAVAILABLE:1' in missing
+    assert 'INITIALIZATION_OWNED_WORKER_READY_SEND_UNAVAILABLE:0' not in missing
+
+    for gap in ('unverified-owner', 'unverified-image', 'open-recording', 'discarded-tail', 'wrong-session', 'unselected-rank'):
+        archived = deepcopy(packet)
+        selected = archived['recordings'][step['recording']]['capture']
+        ranks = values['init_expected_ranks']
+        if gap == 'unverified-owner':
+            selected['provenance']['owner_binding_verified'] = False
+        elif gap == 'unverified-image':
+            selected['image_digest_verified'] = False
+        elif gap == 'open-recording':
+            selected['summary']['recording_closed'] = False
+        elif gap == 'discarded-tail':
+            selected['summary']['discarded_tail_bytes'] = 1
+        elif gap == 'wrong-session':
+            archived['session'] = '0' * 32
+        else:
+            ranks = ['1']
+        projected = metadata.project(archived, group.prepared)
+        if gap == 'unverified-image':
+            send, = [row for row in projected['ready_sends'] if row['pipe_call_sha256'] == step['pipe_call_sha256']]
+            assert send['original_send_return_observed'] is True
+            assert send['process_binding_verified'] is True and selected['provenance']['owner_binding_verified'] is True
+        assert _worker_ready_send_steps(archived, projected, group.prepared['session'], ranks, declared_phase='normal') == []
+
+
+def test_lif07_node_image_verification_is_explicit_during_static_preparation(tmp_path, group, native_target, monkeypatch):
+    from guard.executors import kubernetes_initialization as initialization
+    from guard.models import load_pack
+
+    world, values, _, _ = inputs(tmp_path, group, native_target, 'normal', monkeypatch, 'normal')
+    values['required_readiness_items'] = ['worker-ready']
+    target = tmp_path / 'lif07-target.json'
+    target.write_bytes(canonical_json(world.target))
+    pack = load_pack(REPO / 'update' / 'packs' / 'PACK-BASELINE')
+    settings = {'target': str(target), 'prepared': str(group.manifest_path)}
+    selected = []
+
+    def forbidden(*_args, **_kw):
+        raise AssertionError('static preparation must not read the cluster or node')
+
+    original_reader = initialization.KubernetesLifecycleReader
+
+    def record_reader(*args, **kwargs):
+        reader = original_reader(*args, **kwargs)
+        selected.append(reader.node_image_verification)
+        return reader
+
+    monkeypatch.setattr(initialization, 'KubernetesLifecycleReader', record_reader)
+    check = pack.checks['LIF-07']
+    initialization.KubernetesInitializationExecutor(settings, runner=forbidden).prepared_inputs(check, group.env, values)
+    opted_in = {**settings, 'node_image_verification': 'local-containerd-v1'}
+    executor = initialization.KubernetesInitializationExecutor(opted_in, runner=forbidden)
+    executor.prepared_inputs(check, group.env, values)
+    assert selected == [None, 'local-containerd-v1']
+
+    other_values = {key: value for key, value in values.items() if key != 'required_readiness_items'}
+    invalid = initialization.KubernetesInitializationExecutor({**opted_in, 'node_image_verification': True}, runner=forbidden)
+    for check_def, controls, candidate in (
+            (check, values, invalid),
+            (check, {**values, 'init_phase': 'partial-failure'}, executor),
+            (pack.checks['LIF-09'], other_values, executor)):
+        with pytest.raises(ValueError, match='^INITIALIZATION_CONFIGURATION_INVALID$'):
+            candidate.prepared_inputs(check_def, group.env, controls)
+    assert selected == [None, 'local-containerd-v1']
+
+
 def test_existing_prepare_CLI_fifteen_assets_and_fixed_dependencies(tmp_path,group,native_target):
     from tests.test_a1_model_read_scope import reference
     env,target,manifest=reference(tmp_path,group,native_target)

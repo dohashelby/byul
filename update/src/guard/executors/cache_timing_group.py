@@ -75,7 +75,8 @@ def validate_parts(group, parts):
                        for k in ('file_sha256', 'manifest_sha256'))
                 or type(part) is not dict or set(part) != _BASE | {'cases'}
                 or part['schema'] != projection.SCHEMA
-                or any(part[k] != group[k] for k in _BASE - {'schema'})
+                or part['session'] != group['session'] or part['target_sha256'] != group['target_sha256']
+                or canonical_json(part['environment_ref']) != canonical_json(group['environment_ref'])
                 or sha256_hex(canonical_json(part)) != entry['manifest_sha256']
                 or len(canonical_json(part)) > MAX_PART_BYTES):
             raise ValueError('TIMING_GROUP_PART_BINDING_INVALID')
@@ -127,12 +128,15 @@ def aggregate(group, parts, captures, values, scope):
     validate_parts(group, parts)
     if (type(scope) is not dict or set(scope) != {'environment_ref', 'target_sha256', 'prepared_sha256',
             'group_sha256', 'policy_values_sha256', 'runtime_binding'}
-            or scope['environment_ref'] != group['environment_ref'] or scope['target_sha256'] != group['target_sha256']
+            or canonical_json(scope['environment_ref']) != canonical_json(group['environment_ref'])
+            or scope['target_sha256'] != group['target_sha256']
             or scope['group_sha256'] != sha256_hex(canonical_json(group))
             or scope['policy_values_sha256'] != sha256_hex(canonical_json(values))
             or type(scope['prepared_sha256']) is not str or not _SHA.fullmatch(scope['prepared_sha256'])
             or type(scope['runtime_binding']) is not dict or not scope['runtime_binding']):
         raise ValueError('TIMING_GROUP_SCOPE_INVALID')
+    scope_bytes = canonical_json(scope)
+    binding_bytes = canonical_json(scope['runtime_binding'])
     combined, rows, elapsed = [], {}, {}
     missing, positive = [], False
     origins, actors, windows, digests, part_samples = [], [], [], set(), []
@@ -147,7 +151,8 @@ def aggregate(group, parts, captures, values, scope):
                               'normal_control_succeeded', 'samples'}
                     or value['schema'] != CAPTURE_SCHEMA or type(value['index']) is not int or value['index'] != index
                     or value['part_sha256'] != group['parts'][index - 1]['manifest_sha256']
-                    or value['scope'] != scope or value['runtime_binding'] != scope['runtime_binding']
+                    or canonical_json(value['scope']) != scope_bytes
+                    or canonical_json(value['runtime_binding']) != binding_bytes
                     or value['data_origin'] not in ('MEASURED', 'EXAMPLE', 'DECLARED')
                     or type(value['capture_complete']) is not bool or type(value['normal_control_succeeded']) is not bool
                     or type(value['actors']) is not list or not value['actors']
@@ -213,14 +218,14 @@ def aggregate(group, parts, captures, values, scope):
     if len(windows) == PARTS and windows[0][1] > windows[1][0]:
         missing.append('timing_group_windows_overlap')
     result = projection.project_cache_timing(combined, rows, elapsed, values)
+    scope_gaps = set(missing) - {'timing_group_collection_incomplete'}
     if missing:
-        unsafe = set(missing) - {'timing_group_collection_incomplete'}
-        positive |= not unsafe and result['violation'] is True
+        positive |= not scope_gaps and result['violation'] is True
         result = {**result, 'violation': True if positive else None, 'full_scope': False,
                   'missing': sorted(set(result.get('missing', []) + missing))}
     elif positive:
         result.update(violation=True, full_scope=False)
-    result.update(normal_control_succeeded=all(normal) if len(normal) == PARTS else None,
+    result.update(normal_control_succeeded=all(normal) if len(normal) == PARTS and not scope_gaps else None,
                   data_origin='EXAMPLE' if 'EXAMPLE' in origins else (
                       origins[0] if len(origins) == PARTS and len(set(origins)) == 1 else 'DECLARED'),
                   part_samples=part_samples, producer_authenticated=False)

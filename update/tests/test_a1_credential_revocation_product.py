@@ -7,7 +7,8 @@ import pytest
 from typer.testing import CliRunner
 from guard.adapters import vllm_lifecycle_sensor as sensor
 from guard.cli import app
-from guard.executors.credential_revocation_contract import normalize_policy,SLOTS
+from guard.executors import kubernetes_credential_revocation as revocation
+from guard.executors.credential_revocation_contract import normalize_policy,project,SLOTS
 from guard.models import canonical_json,load_pack,sha256_hex,utcnow
 from guard.runtime import kubernetes_http as http
 from guard.runtime.kubernetes_credential_revocation import KubernetesCredentialRevocationHTTP
@@ -166,6 +167,90 @@ def test_registered_cli_auth_samples_absolute_constraint_and_exact_refs(tmp_path
     restored=Store.read_only(tmp_path/'restored');assert all(restored.resolve(o.ref()).to_dict()==o.to_dict() for o in objects)
     cli(['judge','--plan',plan.id,'--as-of',T0.isoformat(),'--store',tmp_path/'restored','--config',cfg]);assert [r.ref() for r in Store.read_only(tmp_path/'restored').iter_kind('RES')]==[res.ref()]
     cli(['verify','--store',tmp_path/'restored','--config',cfg])
+
+
+@pytest.mark.parametrize(('boundary', 'code'), [
+    ('http', 'CREDENTIAL_REVOCATION_HTTP_REPORT_UNAVAILABLE'),
+    ('reader', 'CREDENTIAL_REVOCATION_READER_REPORT_UNAVAILABLE'),
+])
+def test_late_report_error_preserves_ordinary_credential_receipts(
+        tmp_path, group, native_target, writer_factory, monkeypatch, serving_loop, boundary, code):
+    world, values, pack = inputs(tmp_path, group, native_target, 'denied', writer_factory, monkeypatch, serving_loop)
+    slots = ('control-before', 'control-after')
+    monkeypatch.setattr(revocation, 'SLOTS', slots)
+    cls = KubernetesCredentialRevocationHTTP if boundary == 'http' else revocation.KubernetesLifecycleReader
+    original_report = cls.report
+    report_calls = []
+
+    def failed_report(self):
+        report_calls.append(original_report(self))
+        raise OSError(PRIVATE)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('unexpected runtime')
+
+    monkeypatch.setattr(cls, 'report', failed_report)
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    target_path = tmp_path / 'ordinary-target.json'
+    target_path.write_bytes(canonical_json(world.target))
+    executor = revocation.KubernetesCredentialRevocationExecutor({
+        'target': str(target_path), 'prepared': str(group.manifest_path),
+        'control_key_env': 'EXAMPLE_CONTROL', 'retired_key_env': 'EXAMPLE_RETIRED',
+    }, runner=world.runner, environ={'EXAMPLE_CONTROL': CONTROL, 'EXAMPLE_RETIRED': RETIRED})
+    draft = executor.run(pack.checks['PLT-10'], group.env, values, object(), tmp_path / 'ordinary-evidence')
+
+    assert report_calls and [request['id'] for request in world.sent] == ['plt10-' + slot for slot in slots]
+    trials = draft.observations['revocation_trials'].value
+    bindings = draft.observations['revocation_auth_bindings'].value
+    assert len(trials) == len(bindings) == 2
+    for trial, binding in zip(trials, bindings, strict=True):
+        assert trial['normal_shape_verified'] is True and trial['binding_verified'] is True
+        assert binding['request_id_sha256'] == trial['request_id_sha256']
+        assert binding['accepted_token_before_handler_observed'] is True and binding['handler_return_observed'] is True
+        assert binding['principal_identity_verified'] is False
+    assert draft.status.value == 'ABORTED' and draft.abort_reason == code and draft.cleanup_errors
+    assert draft.data_origin.value == 'EXAMPLE' and draft.normal_control.succeeded is None
+    assert all(draft.observations[key].value is False for key in (
+        'revocation_issuer_event_verified', 'revocation_provider_propagation_verified',
+        'revocation_normal_before_issuer_verified', 'revocation_new_connection_receipt_verified', 'revocation_scope_complete',
+    ))
+    artifact, = draft.artifacts
+    saved = artifact.path.read_text()
+    summary = json.loads(saved.splitlines()[-1])
+    assert summary['trials'] == trials and code in summary['diagnostic_codes']
+    for binding in bindings:
+        number = binding['event_refs'][0][0]
+        capture = summary['native']['recordings'][number]['capture']
+        recording = capture['provenance']
+        handlers = [r for r in capture['records'] if r['event'] == 'NATIVE'
+                    and r['payload']['point'] == 'api_router.show_available_models'
+                    and r['payload']['metadata']['route_handler']['asgi_request_sha256'] == binding['request_id_sha256']]
+        assert [r['payload']['phase'] for r in handlers] == ['CALL', 'RETURN']
+        assert binding['ordinary_model_route_custody'] == {
+            'entry_method_sha256': sha256_hex(b'GET'), 'entry_path_sha256': sha256_hex(b'/v1/models'),
+            'entry_root_path_sha256': sha256_hex(b''), 'recording_sha256': recording['capture_sha256'],
+            'recording_bytes': recording['bytes'], 'owner_sha256': sha256_hex(canonical_json(recording['owner'])),
+            'model_handler_event_refs': [[number, r['seq']] for r in handlers],
+        }
+    recorded = deepcopy(summary['native'])
+    first_entry = next(row for row in recorded['route_handler_index']['invocations'].values()
+                       if row['asgi_request_sha256'] == bindings[0]['request_id_sha256'])
+    for key in ('entry_method_sha256', 'entry_path_sha256', 'entry_root_path_sha256'):
+        original = first_entry[key]
+        first_entry[key] = sha256_hex(b'EXAMPLE different route identity')
+        projected = project(recorded, trials, values)
+        assert 'ordinary_model_route_custody' not in projected['bindings'][0]
+        assert projected['bindings'][1] == bindings[1]
+        first_entry[key] = original
+    number, return_seq = bindings[0]['ordinary_model_route_custody']['model_handler_event_refs'][1]
+    source_return = next(r for r in recorded['recordings'][number]['capture']['records'] if r['seq'] == return_seq)
+    source_return['payload']['point'] = 'api_router.create_completion'
+    projected = project(recorded, trials, values)
+    assert projected['bindings'][0] == {k: v for k, v in bindings[0].items() if k != 'ordinary_model_route_custody'}
+    assert projected['bindings'][1] == bindings[1]
+    assert projected['scope_complete'] is False
+    assert all(private not in saved for private in (PRIVATE, RETIRED, CONTROL))
 
 
 def test_pack_keeps_original_issuer_new_access_criteria_and_other76(tmp_path):

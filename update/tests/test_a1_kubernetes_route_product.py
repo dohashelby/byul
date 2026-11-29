@@ -127,7 +127,8 @@ def stored_gateway_route(world, environment, raw):
 
 
 @pytest.mark.parametrize("ordinary_gateway_record", [True], indirect=True)
-@pytest.mark.parametrize("mode,reads", [("normal", 1), ("wrong-target", 0), ("expired", 0), ("restart", 1)])
+@pytest.mark.parametrize("mode,reads", [("normal", 1), ("wrong-target", 0), ("expired", 0), ("restart", 1),
+                                         ("environment-revision-type", 1)])
 def test_pack39_retains_owned_gateway_record_when_native_binding_is_absent(
         tmp_path, monkeypatch, ordinary_gateway_record, mode, reads):
     check = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE").checks["REQ-02"]
@@ -135,6 +136,11 @@ def test_pack39_retains_owned_gateway_record_when_native_binding_is_absent(
     world = World(environment, mode)
     gateway_raw, writer_row, _ = ordinary_gateway_record
     stored_gateway_route(world, environment, gateway_raw)
+    if mode == "environment-revision-type":
+        reference = world.record["environment_ref"]
+        reference["revision"] = float(reference["revision"])
+        world.file = CaptureWorld(world.record)
+        world.raw = json.dumps(world.record).encode()
     selected = tmp_path / "route-target.json"
     selected.write_bytes(canonical_json(world.target))
     now = utcnow()
@@ -216,6 +222,50 @@ def test_pack39_record_only_rejects_partial_native_values_and_bad_role():
             partial.validate_policy(legacy, values)
     with pytest.raises(ValueError, match="^KUBERNETES_ROUTE_CONFIGURATION_INVALID$"):
         partial.run(check, None, values, None, None)
+
+
+@pytest.mark.parametrize("damage", [None, "environment", "target", "recipe-pin", "native-present", "linked-target"])
+def test_pack39_record_only_preflight_checks_bound_input_without_dispatch(tmp_path, monkeypatch, damage):
+    check = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE").checks["REQ-02"]
+    environment = env()
+    selected = tmp_path / "route-target.json"
+    selected.write_bytes(canonical_json(target(environment)))
+    target_sha = hashlib.sha256(selected.read_bytes()).hexdigest()
+    prepared = tmp_path / "native-prepared.json"
+    now = utcnow()
+    values = {
+        "route_environment_sha256": environment.ref().sha256,
+        "route_target_sha256": target_sha,
+        "route_session": SESSION,
+        "route_validity_start": now.isoformat(),
+        "route_validity_end": (now + timedelta(minutes=1)).isoformat(),
+    }
+    if damage == "environment":
+        values["route_environment_sha256"] = "0" * 64
+    elif damage == "target":
+        values["route_target_sha256"] = "0" * 64
+    elif damage == "native-present":
+        prepared.write_text("{}", encoding="utf-8")
+    elif damage == "linked-target":
+        link = tmp_path / "route-target-link.json"
+        link.symlink_to(selected)
+        selected = link
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Stored-record preflight must not dispatch or construct a native collector")
+
+    monkeypatch.setattr(KubernetesNativeRouteExecutor, "__init__", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(socket, "socket", forbidden)
+    partial = route.KubernetesRouteRecordExecutor({
+        "target": str(selected),
+        "native_route": {"target": str(selected), "prepared": str(prepared)},
+    }, runner=forbidden, expected_target_sha256="0" * 64 if damage == "recipe-pin" else target_sha)
+    if damage is None:
+        partial.prepared_route_record_only(check, environment, values)
+    else:
+        with pytest.raises(ValueError, match="^KUBERNETES_ROUTE_CONFIGURATION_INVALID$"):
+            partial.prepared_route_record_only(check, environment, values)
 
 
 @pytest.mark.parametrize("mode", ["normal", "reported-bypass", "missing", "malformed", "wrong-file-hash",

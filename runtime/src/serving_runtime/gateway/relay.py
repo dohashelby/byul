@@ -861,7 +861,7 @@ class Relay:
                 "client_disconnected",
                 False,
             )
-        except (TimeoutError, OSError, HTTPException) as error:
+        except (TimeoutError, OSError, HTTPException, AttributeError) as error:
             result = self._stream_exception(error, allowed, response_started, watchdog)
         finally:
             if liveness is not None:

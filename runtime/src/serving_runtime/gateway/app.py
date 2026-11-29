@@ -299,8 +299,10 @@ class GatewayApp:
             **({"pod_dispatch": self._select_pod_dispatch} if config.target_pod_route_port is not None else {}),
             **({"sglang_cache_route_verified": self._sglang_cache_route_verified}
                if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
-            auto_tool_choice_enabled=self._auto_tool_choice_enabled,
-            scheduling_policy_priority=self._scheduling_policy_is_priority,
+            **({"auto_tool_choice_enabled": self._auto_tool_choice_enabled}
+               if self._auto_tool_choice_enabled() else {}),
+            **({"scheduling_policy_priority": self._scheduling_policy_is_priority}
+               if self._scheduling_policy_is_priority() else {}),
         )
 
         self._server: LimitedThreadingHTTPServer | None = None

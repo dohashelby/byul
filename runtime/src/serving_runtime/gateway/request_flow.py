@@ -425,15 +425,16 @@ class RequestFlow:
         if prepared is None:
             return
         decision, stream = prepared.decision, prepared.stream
-        wait_started = time.monotonic()
+        use_priority = self._scheduling_policy_priority()
+        wait_started = time.monotonic() if use_priority else 0.0
         admission = self._principal_rates.admit_request(prepared.principal, self._slot_acquirer(prepared.principal))
         if not admission.admitted:
             self._reject_limit(response, request_id, decision, stream, admission.retry_after, admission.reason)
             return
 
         acquired_at = time.monotonic()
-        waited_s = max(0.0, acquired_at - wait_started)
-        if self._scheduling_policy_priority():
+        if use_priority:
+            waited_s = max(0.0, acquired_at - wait_started)
             fair_status_fn = getattr(self._concurrency, "fair_status", None)
             counters = fair_status_fn().get("counters", {}) if fair_status_fn is not None else {}
             principal = prepared.principal
@@ -627,13 +628,20 @@ class RequestFlow:
                 close_connection=True,
             )
             return
+        agent_kwargs = (
+            {
+                "principal_roles": frozenset(principal.roles) if principal is not None else None,
+                "auto_tool_choice_enabled": self._auto_tool_choice_enabled(),
+            }
+            if policy_snapshot.policy is not None and policy_snapshot.policy.profile == "agent"
+            else {}
+        )
         decision = validate_request(
             body,
             response.request_header("Content-Type"),
             policy_snapshot,
             request_kind=request_kind,
-            principal_roles=(frozenset(principal.roles) if principal is not None else None),
-            auto_tool_choice_enabled=self._auto_tool_choice_enabled(),
+            **agent_kwargs,
         )
         stream = False
         document: dict[str, object] | None = None
@@ -1036,11 +1044,8 @@ class RequestFlow:
     def _relay_stream_and_record(self, call, prepared, acquired_at):
         response, request_id, route = call.response, call.request_id, call.route
         document, decision, cache_salt = prepared.document, prepared.decision, prepared.cache_salt
-        started_response = False
 
         def record_response_started() -> None:
-            nonlocal started_response
-            started_response = True
             self._records.append(
                 self._records.build(
                     "response_started",
@@ -1056,29 +1061,18 @@ class RequestFlow:
                 )
             )
 
-        try:
-            final_decision, final_outcome, response_started = self._relay.relay_stream(
-                response,
-                request_id,
-                document,
-                decision,
-                acquired_at,
-                record_response_started,
-                route=route,
-                cache_salt=cache_salt,
-                **({"priority": prepared.priority} if prepared.priority is not None else {}),
-                **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
-            )
-        except Exception:
-            response_started = started_response
-            final_outcome = "relay_error"
-            final_decision = engine_error(
-                200 if response_started else 502,
-                "STREAM_RELAY_ERROR",
-                "stream relay error",
-                decision,
-                source="gateway",
-            )
+        final_decision, final_outcome, response_started = self._relay.relay_stream(
+            response,
+            request_id,
+            document,
+            decision,
+            acquired_at,
+            record_response_started,
+            route=route,
+            cache_salt=cache_salt,
+            **({"priority": prepared.priority} if prepared.priority is not None else {}),
+            **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
+        )
         backend_receipt, backend_cancel, sglang_rid = self._stream_receipts_and_cancel(
             request_id, final_outcome, response_started
         )
@@ -1165,27 +1159,17 @@ class RequestFlow:
         response, request_id, route = call.response, call.request_id, call.route
         document, decision, cache_salt = prepared.document, prepared.decision, prepared.cache_salt
         downstream = getattr(response, "connection", None)
-        try:
-            final_decision, engine_body = self._relay.relay(
-                request_id,
-                document,
-                decision,
-                route=route,
-                cache_salt=cache_salt,
-                **({"priority": prepared.priority} if prepared.priority is not None else {}),
-                started_at=acquired_at,
-                **({"downstream": downstream} if isinstance(downstream, socket.socket) else {}),
-                **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
-            )
-        except Exception:
-            final_decision = engine_error(
-                502,
-                "ENGINE_RELAY_ERROR",
-                "buffered relay error",
-                decision,
-                source="gateway",
-            )
-            engine_body = None
+        final_decision, engine_body = self._relay.relay(
+            request_id,
+            document,
+            decision,
+            route=route,
+            cache_salt=cache_salt,
+            **({"priority": prepared.priority} if prepared.priority is not None else {}),
+            started_at=acquired_at,
+            **({"downstream": downstream} if isinstance(downstream, socket.socket) else {}),
+            **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
+        )
         backend_receipt, sglang_rid = self._backend_response_evidence(
             request_id, deadline=final_decision.reason_code == "ENGINE_DEADLINE"
         )

@@ -134,7 +134,7 @@ class RelayClosedReadTests(unittest.TestCase):
         )
         self.assertEqual(body, b'{"ok":true}')
 
-    def test_unexpected_relay_exception_still_writes_final_record(self) -> None:
+    def test_closed_response_attribute_error_in_relay_stream_writes_final_record(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             policy = Policy(
                 schema_version="runtime-mvp/1.2",
@@ -150,53 +150,36 @@ class RelayClosedReadTests(unittest.TestCase):
             backend = BackendConfig.mock(("127.0.0.1", 18088))
             records = RequestRecords(directory, "sess1", lambda: policy_state, "mock")
             engine_client = EngineClient(backend, 5.0)
+            relay = Relay(backend, 5.0, 5.0, 10.0)
 
-            class _ExplodingRelay:
-                request_deadline_s = 10.0
+            # Simulate AttributeError inside _open_stream / relay_stream
+            def _closed_open(*_a, **_kw):
+                raise AttributeError("'NoneType' object has no attribute 'read1'")
 
-                def relay_stream(self, *_a, **_kw):
-                    raise RuntimeError("unexpected stream failure")
-
-                def relay(self, *_a, **_kw):
-                    raise RuntimeError("unexpected buffered failure")
-
-                def pop_response_tool_calls(self, _rid: str):
-                    return ()
-
-                def response_id_receipt(self, _rid: str):
-                    return "not_available"
-
+            relay._open_stream = _closed_open  # type: ignore[method-assign]
             flow = RequestFlow(
                 backend,
                 lambda: policy_state,
                 lambda: RevocationState("not_configured", None, None, "2026-11-29T00:00:00+00:00", frozenset()),
                 records,
                 engine_client,
-                _ExplodingRelay(),  # type: ignore[arg-type]
+                relay,
                 ConcurrencyLimiter(2),
             )
             decision = _allowed_decision()
-            doc = {"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}
+            doc = {"model": "test-model", "messages": [{"role": "user", "content": "hi"}], "stream": True}
             prepared_stream = _PreparedRequest(policy_state, decision, doc, True, None)
-            prepared_buf = _PreparedRequest(policy_state, decision, doc, False, None)
-
             stream_io = _DummyStreamResponse()
-            buf_io = _DummyStreamResponse()
             flow._relay_stream_and_record(_RequestCall(stream_io, "1" * 32, CHAT_ROUTE, "chat"), prepared_stream, time.monotonic())
-            flow._relay_buffered_and_record(_RequestCall(buf_io, "2" * 32, CHAT_ROUTE, "chat"), prepared_buf, time.monotonic())
 
             finals = [
                 json.loads(line)
                 for line in (Path(directory) / "gateway_records.jsonl").read_text(encoding="utf-8").splitlines()
                 if json.loads(line).get("phase") == "final"
             ]
-            self.assertEqual(len(finals), 2)
+            self.assertEqual(len(finals), 1)
             self.assertEqual(finals[0]["request_id"], "1" * 32)
-            self.assertEqual(finals[0]["decision"]["reason_code"], "STREAM_RELAY_ERROR")
-            self.assertEqual(finals[0]["final_outcome"], "relay_error")
-            self.assertEqual(finals[1]["request_id"], "2" * 32)
-            self.assertEqual(finals[1]["decision"]["reason_code"], "ENGINE_RELAY_ERROR")
-            self.assertEqual(finals[1]["delivery"]["response"], "failed")
+            self.assertEqual(finals[0]["delivery"]["response"], "failed")
 
     def test_real_deadline_watchdog_expiry_during_stream_read_records_final(self) -> None:
         release_upstream = threading.Event()

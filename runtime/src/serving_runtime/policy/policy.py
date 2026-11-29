@@ -7,7 +7,7 @@ import json
 import math
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, ClassVar
 
 
 _AGENT_ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
@@ -101,7 +101,9 @@ class Policy:
     extra_fields: tuple[ExtraFieldRule, ...] = ()
     max_n: int = 1
     cache_isolation: str = "off"
-    field_opening: FieldOpeningPolicy | None = None
+    # Non-dataclass optional field so dataclasses.asdict(Policy) keeps its
+    # 1.0-1.2 contract intact when field_opening is unused.
+    field_opening: ClassVar[FieldOpeningPolicy | None] = None
 
     def extra_field_rule(self, name: str) -> ExtraFieldRule | None:
         return next((rule for rule in self.extra_fields if rule.name == name), None)
@@ -732,6 +734,7 @@ def load_policy(path: str | Path) -> PolicyState:
         extra_fields=extra_fields,
         max_n=max_n,
         cache_isolation=cache_isolation,
-        field_opening=field_opening,
     )
+    if field_opening is not None:
+        object.__setattr__(policy, "field_opening", field_opening)
     return PolicyState(True, policy, path_text, digest, loaded_at, None, None, raw)

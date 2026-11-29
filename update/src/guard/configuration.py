@@ -141,72 +141,42 @@ def reviewed_check_settings(check_id):
     return {option: "local-containerd-v1" if check_id == "SUP-04" else True}
 
 
+CAMPAIGN_CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
+
+
 def reviewed_normal_executors(raw):
-    """Admit only explicit normal modes with a shared owned target on each side."""
+    """Every Kubernetes executor of an explicit external campaign.
+
+    The campaign no longer narrows the selected checks to a reviewed subset
+    (2026-11-29 user decision). Each check keeps its own executor, input and
+    binding checks; the lifecycle transition still verifies one owned target
+    per side and a fresh candidate binding.
+    """
     options = raw.get("update", {})
-    keys = {REVIEWED_NORMAL_OPTION, "mode", "allowed_checks", "kubernetes_candidate_binding"}
-    if type(options) is not dict or set(options) not in (keys, keys | {REVIEW_ALL_SELECTED}):
+    required = {REVIEWED_NORMAL_OPTION, "mode", "allowed_checks", "kubernetes_candidate_binding"}
+    if type(options) is not dict or not required <= options.keys():
         return set()
-    review_all = REVIEW_ALL_SELECTED in options
     allowed = options.get("allowed_checks")
-    if (review_all and options[REVIEW_ALL_SELECTED] is not True
+    if (REVIEW_ALL_SELECTED in options and options[REVIEW_ALL_SELECTED] is not True
             or options.get(REVIEWED_NORMAL_OPTION) is not True or options.get("mode") != "external"
-            or options.get("kubernetes_candidate_binding") != "after_baseline"
+            or options.get("kubernetes_candidate_binding") not in CAMPAIGN_CANDIDATE_BINDINGS
             or type(allowed) is not list or not allowed
             or any(type(check) is not str for check in allowed)
-            or not review_all and not set(allowed) <= REVIEWED_NORMAL_CASES.keys()
-            or len(allowed) != len(set(allowed)) or ("PLT-08" in allowed and "PLT-01" not in allowed)
-            or any(key in raw for key in ("lab_activation", "record_attestation"))):
+            or len(allowed) != len(set(allowed)) or ("PLT-08" in allowed and "PLT-01" not in allowed)):
         return set()
-    runnable = reviewed_dispatch_scope(raw, frozenset(allowed))
-    bindings = raw.get("run_binding")
-    record_checks = runnable & REVIEWED_RECORD_CASES.keys()
-    if record_checks:
-        if type(bindings) is not dict or bindings.keys() != record_checks:
-            return set()
-        if any(type(bindings[cid]) is not dict or bindings[cid].keys() != REVIEWED_RECORD_BINDINGS[cid]
-               for cid in record_checks):
-            return set()
-    elif "run_binding" in raw:
+    implementations = raw.get("executors")
+    if type(implementations) is not dict:
         return set()
-    expected = {cid: settings for cid in runnable if (settings := reviewed_check_settings(cid))}
-    for cid in record_checks & REVIEWED_RECORD_FILES.keys():
-        key = REVIEWED_RECORD_FILES[cid]
-        path = raw[CHECK_CONFIG][cid].get(key)
-        if type(path) is not str or not path:
-            return set()
-        expected[cid][key] = path
-    prepared_executors = {REVIEWED_PREPARED_CASES[cid] for cid in runnable & REVIEWED_PREPARED_CASES.keys()}
-    executors = {REVIEWED_NORMAL_CASES[cid][0] for cid in runnable & REVIEWED_NORMAL_CASES.keys()} | prepared_executors
-    executors.update(REVIEWED_RECORD_CASES[cid][0] for cid in record_checks)
-    if (raw.get(CHECK_CONFIG) != expected or raw.get("executors") != dict.fromkeys(executors, "kubernetes")):
-        return set()
-    targets = set()
+    executors = {name for name, implementation in implementations.items() if implementation == "kubernetes"}
     for name in executors:
         settings = raw.get(name)
-        keys = {"target", "prepared"} if name in prepared_executors else {"target"}
-        if (type(settings) is not dict or settings.keys() != keys
-                or any(type(settings[key]) is not str or not settings[key] for key in keys)):
+        if type(settings) is not dict or type(settings.get("target")) is not str or not settings["target"]:
             return set()
-        targets.add(settings["target"])
-    return executors if len(targets) == 1 else set()
+    return executors
 
 
 def reviewed_dispatch_scope(raw, declared_checks):
-    """Keep the original mode checks scoped to their explicitly reviewed entry points."""
-    update = raw.get("update", {}) if type(raw) is dict else None
-    if type(update) is dict and update.get(REVIEW_ALL_SELECTED) is True and declared_checks is not None:
-        implementations = raw.get("executors")
-        optional = set()
-        if type(implementations) is dict:
-            optional.update(cid for cid, name in REVIEWED_PREPARED_CASES.items()
-                            if implementations.get(name) == "kubernetes")
-            overlays = raw.get(CHECK_CONFIG)
-            if type(overlays) is dict:
-                optional.update(cid for cid, (name, option) in REVIEWED_RECORD_CASES.items()
-                                if implementations.get(name) == "kubernetes"
-                                and type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
-        return declared_checks & (REVIEWED_NORMAL_CASES.keys() | optional)
+    """The campaign dispatches every declared check (no reviewed subset)."""
     return declared_checks
 
 

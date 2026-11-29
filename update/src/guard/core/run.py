@@ -21,8 +21,7 @@ from guard.executors.base import EvidenceDraft
 from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks,
                                  CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR,
                                  BOOT_IDENTITY_OPTIONS, BOOT_IDENTITY_SCOPE_ERROR, boot_identity_requested,
-                                 REVIEWED_NORMAL_OPTION, REVIEWED_NORMAL_PATH_UNAVAILABLE, REVIEW_ALL_SELECTED,
-                                 reviewed_dispatch_scope, reviewed_normal_executors,
+                                 REVIEWED_NORMAL_OPTION, REVIEW_ALL_SELECTED, reviewed_normal_executors,
                                  INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR,
                                  SUP05_CONFIG_PARSER_OPTION, approved_config_parser_requested,
                                  kubernetes_bound_option, cilium_egress_status_requested,
@@ -285,7 +284,9 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
     out: list[Evidence] = []
     decoded_by_side = {}
     source_refs = {}
-    for item in plan.items:
+    # A lifecycle transition may replace the selected generation of a side.
+    # Dispatch those checks after every other check so earlier pins stay valid.
+    for item in sorted(plan.items, key=lambda entry: entry.executor == "lifecycle_transition"):
         if not item.selected:
             continue  # INV-10
         check = pack.checks[item.check_id]
@@ -392,8 +393,6 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
             **_empty_evidence_parts(check),
         ).seal()
 
-    if check.id not in reviewed_dispatch_scope(cfg.raw, {check.id}):
-        return stopped(ExecStatus.NOT_RUN, REVIEWED_NORMAL_PATH_UNAVAILABLE)
     factory, reason = _executor_for_item(item, cfg, env, allowed_checks=allowed_checks,
         scope_reason=AUDIT_CHECK_OUTSIDE_SCOPE if plan.mode == Mode.audit else UPDATE_CHECK_OUTSIDE_SCOPE)
     if reason:
@@ -410,7 +409,9 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
     check_hashes = (raw or {}).get("_kubernetes_target_sha256_by_check")
     section = (raw or {}).get(item.executor)
     option = kubernetes_bound_option(check.id, section)
-    reviewed_record = check.id in {"OBS-01", "PLT-12"} and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
+    from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
+    reviewed_record = (check.id in {"OBS-01", "PLT-12"} and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
+                       and uses_reviewed_entry(check.id, section))
     if reviewed_record and (plan.inputs.execution_recipe_sha256 is None or reviewed_record_files is None):
         return stopped(ExecStatus.NOT_RUN, "RUN_BINDING_REVIEWED_RECORD_RECIPE_UNAVAILABLE")
     if (response_route_digests is not None and check.id == 'REQ-13' and check.executor == 'response_content'
@@ -515,7 +516,7 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
     if type(section) is dict and LIF05_STAGE_SETTING in section:
         stage = cfg.lif05_stage
         if (check.id != 'LIF-05' or not pinned_redeployment or not prebound_external_update
-                or allowed_checks != {'LIF-05'} or type(stage) is not StagedLif05):
+                or allowed_checks is None or 'LIF-05' not in allowed_checks or type(stage) is not StagedLif05):
             return stopped(ExecStatus.NOT_RUN, 'LIF05_STAGE_COORDINATOR_REQUIRED')
         try:
             stage.qualify(section[LIF05_STAGE_SETTING], attempt_id=cfg.attempt_id, side=common['side'].value,
@@ -597,10 +598,14 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
                 if any(policy_values.get(key) != digest for key, digest in retry_snapshot_files.items()):
                     raise run_binding.RunBindingUnavailable("RUN_BINDING_RETRY_SNAPSHOT_FILES_CHANGED")
             if reviewed_record:
-                sources = {"record_producer_sha256": run_cfg["record_producer"]}
+                # The campaign no longer pre-validates these keys for every
+                # side; an absent declaration stops only this check.
+                sources = {"record_producer_sha256": (run_cfg or {}).get("record_producer")}
                 if check.id == "PLT-12":
-                    sources["copy_inventory_sha256"] = section["copy_inventory"]
+                    sources["copy_inventory_sha256"] = section.get("copy_inventory") if type(section) is dict else None
                 for key, path in sources.items():
+                    if type(path) is not str or not path:
+                        raise run_binding.RunBindingUnavailable("RUN_BINDING_REVIEWED_RECORD_RECIPE_UNAVAILABLE")
                     digest = reviewed_record_files.get(str(Path(path)))
                     if digest is None or computed_binding["files"].get(key) != digest:
                         raise run_binding.RunBindingUnavailable("RUN_BINDING_REVIEWED_RECORD_FILES_CHANGED")
@@ -626,8 +631,11 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
                                                approval_sha256=approval_sha256)
         info_stub = ExecutorInfo(name=executor.name, version=executor.version, config_sha256=sha256_hex(b""))
         workdir = Path(store.root) / "work" / plan.id / cfg.attempt_id / check.id / str(common["side"])
-        if raw.get("update", {}).get(REVIEWED_NORMAL_OPTION) is True:
-            from guard.core import reviewed_normal_dispatch
+        from guard.core import reviewed_normal_dispatch
+        if (raw.get("update", {}).get(REVIEWED_NORMAL_OPTION) is True
+                and reviewed_normal_dispatch.uses_reviewed_entry(check.id, raw.get(item.executor))):
+            # Checks with a reviewed normal entry keep its pinned call receipt.
+            # Every other selected check uses its ordinary executor path.
             pins = cfg.kubernetes_target_pins or {}
             target_pin = pins.get(item.executor)
             if (type(target_pin) is not str or re.fullmatch(r"[0-9a-f]{64}", target_pin) is None

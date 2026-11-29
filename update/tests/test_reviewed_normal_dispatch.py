@@ -30,7 +30,8 @@ def pack():
     return load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
 
 
-def test_all_selected_keeps_unreviewed_checks_in_plan_and_stops_before_dispatch(monkeypatch, pack):
+def test_all_selected_dispatches_every_selected_check_to_its_own_executor_path(monkeypatch, pack):
+    """2026-11-29 user decision: the campaign has no reviewed subset of selected checks."""
     active = {check.id for check in pack.active_checks()}
     assert len(active) == 69
     selected = sorted(active - EXCLUDED)
@@ -40,14 +41,18 @@ def test_all_selected_keeps_unreviewed_checks_in_plan_and_stops_before_dispatch(
     assert len(selected) == 63
     assert {item.check_id for item in plan.items if item.selected} == set(selected)
     config = {"update": {REVIEWED_NORMAL_OPTION: True, REVIEW_ALL_SELECTED: True, "allowed_checks": selected}}
+    assert reviewed_dispatch_scope(config, frozenset(selected)) == frozenset(selected)
+    resolved = []
 
-    def forbidden(*args, **kwargs):
-        pytest.fail("an unreviewed check reached executor resolution")
+    def resolution(item, *args, **kwargs):
+        resolved.append(item.check_id)
+        return None, "EXAMPLE_RESOLUTION_STOP"
 
-    monkeypatch.setattr(run, "_executor_for_item", forbidden)
+    monkeypatch.setattr(run, "_executor_for_item", resolution)
     for side, env in zip((Side.baseline, Side.candidate), environments, strict=True):
         support = {row["check_id"]: row for row in assess_check_support(
             pack, env, approved, config, selected_check_ids=selected, managed=False)}
+        resolved.clear()
         for item in plan.items:
             if not item.selected or item.check_id in REVIEWED_NORMAL_CASES:
                 continue
@@ -59,14 +64,13 @@ def test_all_selected_keeps_unreviewed_checks_in_plan_and_stops_before_dispatch(
                                allowed_checks=frozenset(selected))
             assert evd.hash_ok()
             assert evd.execution.status is ExecStatus.NOT_RUN
-            assert evd.execution.abort_reason == REVIEWED_NORMAL_PATH_UNAVAILABLE
+            assert evd.execution.abort_reason == "EXAMPLE_RESOLUTION_STOP"
             assert not evd.normal_control.attempted and not any(row.attempted for row in evd.challenges)
-            assert support[item.check_id]["status"] == "UNSUPPORTED"
-            assert support[item.check_id]["reasons"] == [evd.execution.abort_reason]
-            assert not support[item.check_id]["runtime_qualified"]
+            assert REVIEWED_NORMAL_PATH_UNAVAILABLE not in support[item.check_id]["reasons"]
+        assert set(resolved) == set(selected) - REVIEWED_NORMAL_CASES.keys()
 
 
-def test_staged_termination_pins_prepared_inputs_and_does_not_admit_sibling_checks(tmp_path, pack):
+def test_staged_termination_pins_prepared_inputs_and_admits_sibling_checks(tmp_path, pack):
     selected = {check.id for check in pack.active_checks()} - EXCLUDED
     executors = {executor for executor, _ in REVIEWED_NORMAL_CASES.values()} | {"request_termination"}
     config = {
@@ -85,7 +89,7 @@ def test_staged_termination_pins_prepared_inputs_and_does_not_admit_sibling_chec
         config["sides"][side]["request_termination"]["prepared"] = str(directory) + "/./manifest.json"
         side_cfg = for_side(config, side)
         assert reviewed_normal_executors(side_cfg) == executors
-        assert reviewed_dispatch_scope(side_cfg, {"LIF-10", "LIF-12", "REQ-12"}) == {"LIF-10"}
+        assert reviewed_dispatch_scope(side_cfg, {"LIF-10", "LIF-12", "REQ-12"}) == {"LIF-10", "LIF-12", "REQ-12"}
 
     files = {field: deferred for field, _, deferred in requested_input_paths(config)}
     captures = {}
@@ -99,11 +103,20 @@ def test_staged_termination_pins_prepared_inputs_and_does_not_admit_sibling_chec
 
     candidate = for_side(config, "candidate")
     settings = candidate["request_termination"]
-    for invalid in ({"target": settings["target"]},
-                    {**settings, "target": str(tmp_path / "other.json")},
-                    {**settings, "retry_scope": "different-collector"}):
-        candidate["request_termination"] = invalid
-        assert reviewed_normal_executors(candidate) == set()
+    # Extra settings, a separate target file and either candidate binding mode no longer
+    # empty the campaign; the transition still compares target contents per side.
+    for accepted in ({**settings, "target": str(tmp_path / "other.json")},
+                     {**settings, "retry_scope": "different-collector"}):
+        candidate["request_termination"] = accepted
+        assert reviewed_normal_executors(candidate) == executors
+    candidate["request_termination"] = settings
+    prebound = {**candidate, "update": {**candidate["update"], "kubernetes_candidate_binding": "prebound"}}
+    assert reviewed_normal_executors(prebound) == executors
+    for invalid in ({**candidate, "request_termination": {"prepared": settings["prepared"]}},
+                    {**candidate, "update": {**candidate["update"], "mode": "managed"}},
+                    {**candidate, "update": {**candidate["update"], "kubernetes_candidate_binding": "other"}},
+                    {**candidate, "update": {**candidate["update"], "allowed_checks": ["PLT-08"]}}):
+        assert reviewed_normal_executors(invalid) == set()
 
 
 @pytest.mark.parametrize(("side", "version"), [(Side.baseline, "0.30.0"), (Side.candidate, "0.31.0")])

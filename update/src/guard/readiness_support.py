@@ -15,9 +15,8 @@ import re
 from guard.automation_policy import (string_list, validate_log_integrity_policy,
                                      validate_request_binding_policy, validate_template_policy)
 from guard.configuration import (GATEWAY_RECORD_SNAPSHOT_OPTION, KUBERNETES_BOUND_CHECK_OPTIONS,
-                                 REVIEWED_NORMAL_PATH_UNAVAILABLE, REVIEWED_PREPARED_CASES,
-                                 REVIEW_ALL_SELECTED,
-                                 UPDATE_CHECK_OUTSIDE_SCOPE, for_check, reviewed_dispatch_scope)
+                                 REVIEWED_PREPARED_CASES, REVIEW_ALL_SELECTED,
+                                 UPDATE_CHECK_OUTSIDE_SCOPE, for_check)
 from guard.core.select import check_policy_value
 from guard.executors import ipc_trust_scope, log_collection_gap, passive_api_hop, registry, request_field_probe, run_binding
 from guard.executors.request_binding import SUPPORTED_POLICY as BINDING_POLICY
@@ -153,10 +152,6 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
             row["limitations"].append("manual PASS is outside the existing bounded manual template contract; declared FAIL and UNKNOWN remain available")
         if check is None or check.retired:
             row["reasons"].append("check is absent from the active pack")
-            continue
-        if check_id not in reviewed_dispatch_scope(cfg, {check_id}):
-            row["status"] = "UNSUPPORTED"
-            row["reasons"].append(REVIEWED_NORMAL_PATH_UNAVAILABLE)
             continue
         if executor is None:
             row["status"] = "UNSUPPORTED"

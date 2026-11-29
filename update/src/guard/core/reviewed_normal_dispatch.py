@@ -40,6 +40,19 @@ _TYPES = {
     "SUP-11": ("kubernetes_normal_boot_identity", "KubernetesNormalBootIdentityExecutor"),
     "SUP-12": ("kubernetes_normal_safetensors_reader", "KubernetesNormalSafetensorsReaderExecutor"),
 }
+REVIEWED_CHECKS = frozenset(_TYPES)
+
+
+def uses_reviewed_entry(check_id, settings):
+    """Whether this check's settings select its reviewed normal entry.
+
+    Without that mode the check takes its ordinary executor path in the
+    campaign instead of stopping (2026-11-29 user decision).
+    """
+    if check_id not in REVIEWED_CHECKS or type(settings) is not dict:
+        return False
+    return all(type(settings.get(key)) is type(value) and settings.get(key) == value
+               for key, value in reviewed_check_settings(check_id).items())
 
 
 def eligible(check, settings, executor):

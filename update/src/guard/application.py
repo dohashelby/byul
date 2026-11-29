@@ -125,7 +125,10 @@ def _kubernetes_transition(envs, side_configs, options):
 def _kubernetes_transition_configurations(side_cfgs):
     """The scoped REQ-09 observer uses a bound target without a lifecycle transition."""
     reviewed = [reviewed_normal_executors(c) for c in side_cfgs.values()]
-    if len(reviewed) == 2 and reviewed[0] and reviewed[0] == reviewed[1]:
+    # A prebound campaign already holds both generations; only a staged
+    # candidate needs the baseline-termination and candidate-ready gate.
+    staged = all(c.get("update", {}).get("kubernetes_candidate_binding") == "after_baseline" for c in side_cfgs.values())
+    if len(reviewed) == 2 and reviewed[0] and reviewed[0] == reviewed[1] and staged:
         return side_cfgs, tuple(sorted(reviewed[0]))
     if len(side_cfgs) == 2 and all(staged_observer_executors(c) == STAGED_PASSIVE_HOP_EXECUTORS
                                   for c in side_cfgs.values()):
@@ -996,7 +999,8 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                     config_parser = explicit_observer and option == SUP05_CONFIG_PARSER_OPTION
                     normal_file_read = explicit_observer and item.check_id == "SUP-05" and not config_parser
                     reviewed_campaign = kube and c.get("update", {}).get(REVIEW_ALL_SELECTED) is True
-                    reviewed_record = reviewed_campaign and item.check_id in REVIEWED_RECORD_CASES
+                    reviewed_record = (reviewed_campaign and item.check_id in REVIEWED_RECORD_CASES
+                                       and reviewed_normal_dispatch.uses_reviewed_entry(item.check_id, settings))
                     reviewed_prepared = reviewed_campaign and item.check_id in REVIEWED_PREPARED_CASES
                     deferred_record_target = (reviewed_record or reviewed_prepared) and side == "candidate" and not prebound
                     deferred_input = deferred_record_target and item.check_id in REVIEWED_DEFERRED_CASES

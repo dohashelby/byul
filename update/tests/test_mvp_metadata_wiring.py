@@ -2326,12 +2326,19 @@ def test_reviewed_batch_reads_only_selected_audit_and_copy_records(tmp_path, sou
     ready = application.update_readiness(pack, envs, approved, cfg)
     configured = {'OBS-01'} if case == 'audit-only' else {'OBS-01', 'PLT-12'}
     for side in sides:
+        # Every selected check has an execution path; no reviewed subset holds one back.
         coverage = ready['reviewed_dispatch_coverage'][side]
-        assert coverage['registered_check_ids'] == sorted(configured)
-        assert coverage['unregistered_check_ids'] == sorted(set(checks) - configured)
+        assert coverage['registered_check_ids'] == sorted(checks)
+        assert coverage['unregistered_check_ids'] == []
     assert len(ready['check_support']) == 6 and not ready['ready'] and not candidate.exists()
-    assert {row['check']: row['detail'] for row in ready['checks'] if row['check'].startswith('inputs:')} == {
+    input_rows = {row['check']: row['detail'] for row in ready['checks'] if row['check'].startswith('inputs:')}
+    assert {label: detail for label, detail in input_rows.items() if label.rsplit('/', 1)[-1].removeprefix('inputs:') in configured} == {
         f'inputs:candidate/{check}': 'REVIEWED_RECORD_CANDIDATE_TARGET_DEFERRED' for check in configured}
+    # Unconfigured checks (OBS-09, and PLT-12 without its snapshot mode) are now
+    # prepared like any selected check and may report only their own inputs.
+    unconfigured = set(checks) - configured
+    assert all(label.rsplit('/', 1)[-1].removeprefix('inputs:') in unconfigured
+               for label in input_rows if label.rsplit('/', 1)[-1].removeprefix('inputs:') not in configured)
 
     store = Store(tmp_path / 'store')
     put_pack(store, pack.path)
@@ -2420,7 +2427,9 @@ def test_reviewed_batch_reads_only_selected_audit_and_copy_records(tmp_path, sou
         receipt = store.root / 'reviewed-normal-dispatch' / config.attempt_id / row.check_id / side / 'entered.json'
         assert not row.normal_control.attempted and not any(step.attempted for step in row.challenges)
         if row.check_id not in configured:
-            assert row.execution.abort_reason == 'REVIEWED_NORMAL_PATH_UNAVAILABLE' and not receipt.exists()
+            # It reached its own executor resolution and stopped there, without a reviewed receipt.
+            assert row.execution.status == ExecStatus.NOT_RUN and not receipt.exists()
+            assert row.execution.abort_reason != 'REVIEWED_NORMAL_PATH_UNAVAILABLE'
         elif case == 'missing-recipe':
             assert row.execution.abort_reason == 'RUN_BINDING_REVIEWED_RECORD_RECIPE_UNAVAILABLE' and not receipt.exists()
         elif case == 'changed-pin' and side == 'candidate':
@@ -2465,7 +2474,7 @@ def test_obs11_canonical_prepare_uses_exact_side_sessions_without_default_activa
 
 
 @pytest.mark.parametrize('case', ['exact', 'missing-pin', 'changed-target', 'wrong-session', 'unsealed'])
-def test_obs11_reviewed_campaign_reads_each_current_side_without_dispatching_obs09(
+def test_obs11_reviewed_campaign_reads_each_current_side_and_leaves_obs09_to_its_own_path(
         tmp_path, monkeypatch, sources, case):
     from guard.configuration import COLLECTION_STATUS_SNAPSHOT_OPTION, REVIEW_ALL_SELECTED, REVIEWED_NORMAL_OPTION
     from guard.core import run
@@ -2489,7 +2498,9 @@ def test_obs11_reviewed_campaign_reads_each_current_side_without_dispatching_obs
     cfg['sides']['candidate']['log_integrity']['target'] = str(candidate)
 
     readiness = application.update_readiness(pack, envs, pol, cfg)
-    assert next(row for row in readiness['checks'] if row['check'] == 'inputs')['ok'], readiness
+    # OBS-09 is prepared like any selected check; only its own inputs may be reported.
+    assert all(row['check'].endswith('OBS-09') for row in readiness['checks']
+               if row['check'].startswith('inputs:') and not row['ok']), readiness
     assert {row['check_id'] for row in readiness['check_support']} == set(checks)
     assert all(not row['runtime_qualified'] for row in readiness['check_support'])
     assert not candidate.exists()
@@ -2540,8 +2551,9 @@ def test_obs11_reviewed_campaign_reads_each_current_side_without_dispatching_obs
     rows = {(row.check_id, row.side.value): row for row in evidence}
     for side, env in zip(('baseline', 'candidate'), envs, strict=True):
         sibling = rows['OBS-09', side]
-        assert sibling.execution.status == ExecStatus.NOT_RUN
-        assert sibling.execution.abort_reason == 'REVIEWED_NORMAL_PATH_UNAVAILABLE'
+        # The sibling reaches its own executor checks instead of a reviewed-subset stop.
+        assert sibling.execution.abort_reason != 'REVIEWED_NORMAL_PATH_UNAVAILABLE'
+        assert not (store.root / 'reviewed-normal-dispatch' / config.attempt_id / 'OBS-09').exists()
         row = rows['OBS-11', side]
         receipt = store.root / 'reviewed-normal-dispatch' / config.attempt_id / 'OBS-11' / side / 'entered.json'
         if case == 'unsealed' or side == 'candidate' and case in {'missing-pin', 'changed-target'}:

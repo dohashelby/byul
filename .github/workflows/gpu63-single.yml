@@ -48,7 +48,10 @@ jobs:
           PYTHONPATH: src:.
         run: |
           uv run --frozen python -m tools.checklist_status --check
-          uv run --frozen python -m pytest -q tests/test_checklist_status.py tests/test_reviewed_normal_dispatch.py tests/test_request_termination_executor23.py tests/test_kubernetes_deferred_binding.py tests/test_mvp_metadata_wiring.py tests/test_run.py -k 'checklist_status or reviewed or staged_termination or termination_observation_abort or audit_scope or bound_audit'
+          uv run --frozen python -m pytest -q --basetemp "$RUNNER_TEMP/byul-reviewed-pytest" \
+            tests/test_checklist_status.py tests/test_reviewed_normal_dispatch.py tests/test_request_termination_executor23.py \
+            tests/test_kubernetes_deferred_binding.py tests/test_mvp_metadata_wiring.py tests/test_run.py \
+            -k 'checklist_status or reviewed or staged_termination or termination_observation_abort or audit_scope or bound_audit'
       - name: Export static per-check input requirements
         working-directory: update
         env:

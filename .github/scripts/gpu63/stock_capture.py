@@ -121,6 +121,7 @@ def source_provenance(repo=None):
     commit, main = clean_source_revisions(repo)
     return {"source_main": main, "source_checkout_commit": commit, "source_manifest_sha256": digest,
             "source_file_count": len(inventory["files"]),
+            "stock_capture_sha256": sha256_hex(Path(__file__).read_bytes()),
             "historical_source_snapshot": commit == HISTORICAL_SOURCE_TREE and digest == HISTORICAL_MANIFEST_SHA}
 
 

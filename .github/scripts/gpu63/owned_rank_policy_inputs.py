@@ -14,6 +14,20 @@ V2 = 'c5c47030710e016171308f6c17cbc4cf045cac6ebceaa16ac3e2f580c5b29d24'
 GATEWAY_PREPARATION = 'd3e15ad32c0e36cb2029cf595483444bea960a60b7e2a3b18cdfc6db9a051be0'
 
 
+def declared_serving_flags(container):
+    rows = {row['name']: row for row in container.get('env', [])}
+    result = {}
+    for key in ('VLLM_SERVER_DEV_MODE', 'PYTHONASYNCIODEBUG', 'VLLM_NO_USAGE_STATS', 'DO_NOT_TRACK',
+                'VLLM_USAGE_STATS_SERVER', 'HF_HUB_OFFLINE'):
+        row = rows.get(key)
+        if row is None:
+            result[key] = 'unset'
+        else:
+            flag = row.get('value')
+            result[key] = flag if flag in ('0', '1', 'true', 'false') else 'set'
+    return result
+
+
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 

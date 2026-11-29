@@ -90,7 +90,10 @@ def _settings(check_id, root, prepared_path):
 
 def _input(path):
     raw, _ = _read(_plain_path(path), max_bytes=CAP)
-    return strict_json(raw, limit=CAP), sha(raw)
+    result = strict_json(raw, limit=CAP)
+    if type(result) is not dict:
+        raise ValueError('expected an owned input document')
+    return result, sha(raw)
 
 
 def _bound_target(target, env):

@@ -10,7 +10,7 @@ from pathlib import Path
 from guard.models import load_pack, utcnow
 import sequential63 as seq
 import stock_capture as stock
-from owned_rank_policy_inputs import decisions, gateway_source, validate_copy_receipt
+from owned_rank_policy_inputs import decisions, declared_serving_flags, gateway_source, validate_copy_receipt
 from owned_rank_product_scope import bound_inputs, run_normal, declared_rank_prerequisites
 
 
@@ -140,16 +140,9 @@ def engine_read(engine, paths):
     if current['metadata']['uid'] != engine['metadata']['uid']:
         raise ValueError('owned engine Pod changed before the metadata read')
     container, = [item for item in current['spec']['containers'] if item['name'] == 'engine']
-    direct = {row['name']: row for row in container.get('env', [])}
-    flags = {}
-    for key in ('VLLM_SERVER_DEV_MODE', 'PYTHONASYNCIODEBUG', 'VLLM_NO_USAGE_STATS', 'DO_NOT_TRACK',
-                'VLLM_USAGE_STATS_SERVER', 'HF_HUB_OFFLINE'):
-        row = direct.get(key)
-        value = (row or {}).get('value')
-        flags[key] = value if value in ('0', '1', 'true', 'false') else ('set' if row is not None else 'unset')
     raw=stock.kube(cli,'-n',name,'exec',engine['metadata']['name'],'-c','engine','--','python3','-I','-S','-B','-c',
                    ENGINE_METADATA,json.dumps(paths),limit=16384,timeout=22)
-    return {**json.loads(raw), 'env_flags': flags, 'env_flags_source': 'admitted_pod_explicit_env'}
+    return {**json.loads(raw), 'env_flags': declared_serving_flags(container), 'env_flags_source': 'admitted_pod_explicit_env'}
 
 
 def registered_routes(engine):

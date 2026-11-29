@@ -71,6 +71,7 @@ class FullRecordTests(unittest.TestCase):
             receipts.write_text(json.dumps({"schema": stock.reviewed_source.RECEIPTS_SCHEMA, "receipts": [entry]}))
             expected = {"source_main": None, "source_checkout_commit": None,
                         "source_manifest_sha256": digest, "source_file_count": 1,
+                        "stock_capture_sha256": sha256(Path(stock.__file__).read_bytes()).hexdigest(),
                         "historical_source_snapshot": False}
             self.assertEqual(stock.source_provenance(repo), expected)
             git = ["git", "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",

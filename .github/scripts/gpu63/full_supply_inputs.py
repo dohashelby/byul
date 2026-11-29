@@ -41,6 +41,10 @@ def _roots(paths):
             root = _plain_path(path)
             if root == Path(root.anchor) or not _owned(root, stat.S_ISDIR):
                 raise ValueError
+            for parent in root.parents:
+                info = parent.lstat()
+                if info.st_uid not in (0, os.geteuid()) or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX):
+                    raise ValueError
         except (OSError, TypeError, ValueError):
             raise HandoffError("SUPPLY_HANDOFF_ROOT_INVALID") from None
         roots.append(root)

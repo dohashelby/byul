@@ -123,6 +123,12 @@ def test_declared_counterpart_requires_matching_stock_gpu_startup(tmp_path):
     receipt.write_bytes(canonical_json({**owner, 'owner_sha256': 'c' * 64}))
     with pytest.raises(ValueError, match='different startup Pods'):
         _environment(envpath, release)
+    target['model_mapping']['revision'] = 'other'
+    target_bytes = canonical_json(target)
+    (tmp_path / 'target.json').write_bytes(target_bytes)
+    receipt.write_bytes(canonical_json({**owner, 'target_file_sha256': sha(target_bytes)}))
+    with pytest.raises(ValueError, match='bound GPU startup'):
+        _environment(envpath, release)
 
 
 def test_environment_and_prepared_manifest_reject_nonregular_and_linked_inputs(tmp_path):
@@ -189,6 +195,19 @@ def test_stock_usage_requires_generation_and_complete_namespace_cleanup():
     assert _incomplete_reason({**row, 'cleanup': {'owned': 'owned_namespace_cleanup_unverified'}}) == 'STOCK_NAMESPACE_CLEANUP_UNVERIFIED'
     assert _incomplete_reason({**row, 'product': {}}) == 'STOCK_PRODUCT_COLLECTION_INCOMPLETE'
     assert _incomplete_reason({**row, 'check': 'PLT-07', 'supplemental': {}}) == 'STOCK_ENDPOINT_OBSERVATION_INCOMPLETE'
+
+
+def test_rank_flags_use_only_explicit_non_sensitive_pod_spec_metadata():
+    from owned_rank_policy_inputs import declared_serving_flags
+
+    flags = declared_serving_flags({'envFrom': [{'secretRef': {'name': 'example-ref'}}], 'env': [
+        {'name': 'BYUL_OTHER', 'value': 'irrelevant'},
+        {'name': 'DO_NOT_TRACK', 'value': '1'},
+        {'name': 'VLLM_USAGE_STATS_SERVER', 'value': 'non-boolean-example'},
+        {'name': 'VLLM_NO_USAGE_STATS', 'valueFrom': {'secretKeyRef': {'name': 'example-ref', 'key': 'example'}}},
+    ]})
+    assert flags == {'VLLM_SERVER_DEV_MODE': 'unset', 'PYTHONASYNCIODEBUG': 'unset', 'VLLM_NO_USAGE_STATS': 'set',
+                     'DO_NOT_TRACK': '1', 'VLLM_USAGE_STATS_SERVER': 'set', 'HF_HUB_OFFLINE': 'unset'}
 
 
 def test_exact_staging_keys_are_retired_and_cancel_projection_remains_readable(tmp_path):

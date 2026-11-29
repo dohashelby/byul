@@ -47,3 +47,7 @@ class SupplyInputInventoryTests(unittest.TestCase):
             handoff.chmod(0o777)
             with self.assertRaisesRegex(HandoffError, "SUPPLY_HANDOFF_ROOT_INVALID"):
                 inventory([handoff])
+            child = handoff / "owned-child"
+            child.mkdir(mode=0o700)
+            with self.assertRaisesRegex(HandoffError, "SUPPLY_HANDOFF_ROOT_INVALID"):
+                inventory([child])

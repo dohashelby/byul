@@ -299,6 +299,7 @@ class GatewayApp:
             **({"pod_dispatch": self._select_pod_dispatch} if config.target_pod_route_port is not None else {}),
             **({"sglang_cache_route_verified": self._sglang_cache_route_verified}
                if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
+            auto_tool_choice_enabled=self._auto_tool_choice_enabled,
         )
 
         self._server: LimitedThreadingHTTPServer | None = None
@@ -809,6 +810,25 @@ class GatewayApp:
                 "actual external blocking confirmation (separate trial evidence required)",
             ],
         }
+
+    def _auto_tool_choice_enabled(self) -> bool:
+        """Allow tool_choice=auto only when the launch settings baseline explicitly enables it."""
+        registration = self._target.registration
+        if (
+            registration.state == "ok"
+            and isinstance(registration.launch_settings, dict)
+            and registration.launch_settings.get("enable_auto_tool_choice") is True
+        ):
+            return True
+        if self._baseline.state == "ok":
+            for key in (
+                "enable_auto_tool_choice",
+                "launch_settings.enable_auto_tool_choice",
+                "option.enable_auto_tool_choice",
+            ):
+                if self._baseline.fields.get(key) is True:
+                    return True
+        return False
 
     def baseline_status(self) -> dict[str, Any]:
         from serving_runtime.target.launch_settings import comparison_rows

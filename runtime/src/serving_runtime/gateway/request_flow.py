@@ -10,6 +10,7 @@ import time
 from typing import Callable, Protocol
 
 from serving_runtime.policy.approval import ApprovalResult
+from serving_runtime.gateway.agent_fields import summarize_response_tool_calls
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE, AuthState, Principal, not_configured
 from serving_runtime.gateway.cache_isolation import CacheSaltKey, isolation_status, unavailable_message
 from serving_runtime.gateway.backend import BackendConfig
@@ -136,9 +137,11 @@ class RequestFlow:
         cache_salt_key: CacheSaltKey | None = None,
         pod_dispatch: Callable[[str], PodDispatch | None] | None = None,
         sglang_cache_route_verified: Callable[[], bool] | None = None,
+        auto_tool_choice_enabled: Callable[[], bool] | None = None,
     ) -> None:
         self._pod_dispatch = pod_dispatch
         self._sglang_cache_route_verified = sglang_cache_route_verified or (lambda: False)
+        self._auto_tool_choice_enabled = auto_tool_choice_enabled or (lambda: False)
         self._auth_state = auth_state or not_configured
         self._target_hold = target_hold or (lambda _policy_target: None)
         self._backend = backend
@@ -229,7 +232,12 @@ class RequestFlow:
                 raise ValueError("validated prompt is unavailable")
             # Sampling controls affect decoding, while the count must keep
             # approved extra fields that can alter how the prompt is rendered.
-            excluded = SAMPLING_FIELDS if policy.profile == "default" else frozenset()
+            if policy.profile == "agent":
+                excluded = SAMPLING_FIELDS | {"response_format", "parallel_tool_calls", "tool_choice"}
+            elif policy.profile == "default":
+                excluded = SAMPLING_FIELDS
+            else:
+                excluded = frozenset()
             extra_fields = {
                 name: document[name]
                 for name, _mode in decision.extra_fields
@@ -584,7 +592,9 @@ class RequestFlow:
             return
         return True
 
-    def _read_validated_request(self, response, request_id, content_length, policy_snapshot, request_kind):
+    def _read_validated_request(
+        self, response, request_id, content_length, policy_snapshot, request_kind, principal=None
+    ):
         body = response.read_request_body(content_length)
         incomplete = len(body) != content_length
         if incomplete:
@@ -604,6 +614,8 @@ class RequestFlow:
             response.request_header("Content-Type"),
             policy_snapshot,
             request_kind=request_kind,
+            principal_roles=(frozenset(principal.roles) if principal is not None else None),
+            auto_tool_choice_enabled=self._auto_tool_choice_enabled(),
         )
         stream = False
         document: dict[str, object] | None = None
@@ -762,7 +774,9 @@ class RequestFlow:
         auth_state, auth = authenticated
         if self._check_target_and_cache(response, request_id, policy, auth_state) is None:
             return
-        validated = self._read_validated_request(response, request_id, content_length, policy_snapshot, request_kind)
+        validated = self._read_validated_request(
+            response, request_id, content_length, policy_snapshot, request_kind, principal=auth.principal
+        )
         if validated is None:
             return
         decision, document, stream = validated
@@ -967,6 +981,11 @@ class RequestFlow:
         completed = final_outcome == "completed"
         disconnected_before_headers = not response_started and final_outcome == "client_disconnected"
         http_start_status = 200 if response_started else final_decision.http_status
+        pop_tools = getattr(self._relay, "pop_response_tool_calls", None)
+        observed_tools = pop_tools(request_id) if pop_tools is not None else ()
+        response_tool_calls = summarize_response_tool_calls(
+            observed_tools, final_decision.allowed_response_tool_names
+        )
         self._records.append(
             self._records.build(
                 "final",
@@ -982,6 +1001,7 @@ class RequestFlow:
                 response_started=response_started,
                 backend_cancel=backend_cancel,
                 **({"sglang_response_rid": sglang_rid} if sglang_rid is not None else {}),
+                **({"response_tool_calls": response_tool_calls} if response_tool_calls is not None else {}),
             )
         )
         if not response_started and not disconnected_before_headers:
@@ -1076,6 +1096,11 @@ class RequestFlow:
         final_outcome = "completed" if completed else final_decision.reason_code
         if reset_before_headers:
             final_outcome = "client_disconnected"
+        pop_tools = getattr(self._relay, "pop_response_tool_calls", None)
+        observed_tools = pop_tools(request_id) if pop_tools is not None else ()
+        response_tool_calls = summarize_response_tool_calls(
+            observed_tools, final_decision.allowed_response_tool_names
+        )
         self._records.append(
             self._records.build(
                 "final",
@@ -1090,6 +1115,7 @@ class RequestFlow:
                 final_outcome=final_outcome,
                 response_started=delivery_attempted,
                 **({"sglang_response_rid": sglang_rid} if sglang_rid is not None else {}),
+                **({"response_tool_calls": response_tool_calls} if response_tool_calls is not None else {}),
             )
         )
         if not delivery_attempted and not reset_before_headers:

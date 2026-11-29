@@ -6,9 +6,15 @@ import math
 import re
 from typing import Any, Literal
 
+from serving_runtime.gateway.agent_fields import (
+    has_agent_tool_messages,
+    validate_agent_fields,
+    validate_agent_messages,
+)
 from serving_runtime.policy.policy import (
     DuplicateKeyError,
     ExtraFieldRule,
+    FieldOpeningPolicy,
     PolicyState,
     _object_without_duplicates,
     _reject_json_constant,
@@ -95,6 +101,9 @@ class Decision:
     source: str = "gateway"
     engine_http_status: int | None = None
     retry_after: str | None = None
+    tools_meta: dict[str, Any] | None = None
+    schema_meta: dict[str, Any] | None = None
+    allowed_response_tool_names: frozenset[str] | None = None
 
 
 def _type_matches(kind: str, value: object) -> bool:
@@ -252,7 +261,7 @@ def _validate_extra_fields(
 def _output_limit_field(document: dict[str, Any], profile: str) -> str | Decision:
     if "max_completion_tokens" not in document:
         return "max_tokens"
-    if profile != "default":
+    if profile not in {"default", "agent"}:
         return _decision("INVALID", 400, "UNSUPPORTED_ALIAS", "max_completion_tokens is not supported; use max_tokens")
     if "max_tokens" in document:
         return _decision(
@@ -309,6 +318,8 @@ def validate_request(
     policy_state: PolicyState,
     *,
     request_kind: Literal["chat", "completions"] = "chat",
+    principal_roles: frozenset[str] | None = None,
+    auto_tool_choice_enabled: bool = False,
 ) -> Decision:
     """Validate one request in the specified order and return its disposition."""
 
@@ -349,12 +360,15 @@ def validate_request(
     if isinstance(token_field, Decision):
         return token_field
     input_field = "messages" if request_kind == "chat" else "prompt"
-    sampling_fields = SAMPLING_FIELDS if policy.profile == "default" else frozenset()
+    sampling_fields = SAMPLING_FIELDS if policy.profile in {"default", "agent"} else frozenset()
     extra_rules = {
         rule.name: rule for rule in policy.extra_fields if request_kind == "chat" or rule.name in sampling_fields
     }
+    agent_chat = request_kind == "chat" and policy.profile == "agent"
     allowed_fields = {"model", input_field, token_field, "stream", "n"} | sampling_fields | extra_rules.keys()
-    stream_usage = request_kind == "chat" and policy.profile == "default" and document.get("stream") is True
+    if agent_chat:
+        allowed_fields |= {"tools", "tool_choice", "parallel_tool_calls", "response_format"}
+    stream_usage = request_kind == "chat" and policy.profile in {"default", "agent"} and document.get("stream") is True
     if stream_usage:
         allowed_fields.add("stream_options")
     unsupported = sorted(document.keys() - allowed_fields)
@@ -371,11 +385,29 @@ def validate_request(
         return _decision("INVALID", 400, "INVALID_MODEL", "model must be a non-empty string")
     model = model_value
 
-    invalid_input = _validate_input(
-        document, request_kind, model, allow_message_names=policy.profile == "default"
-    )
-    if invalid_input is not None:
-        return invalid_input
+    field_opening = (policy.field_opening or FieldOpeningPolicy()) if agent_chat else None
+    if agent_chat and field_opening is not None:
+        if has_agent_tool_messages(document.get("messages")):
+            roles = principal_roles or frozenset()
+            if not field_opening.tools.enabled or field_opening.tools.required_role not in roles:
+                return _decision(
+                    "DENIED",
+                    403,
+                    "TOOLS_NOT_ALLOWED_FOR_ROLE",
+                    f"principal lacks required role {field_opening.tools.required_role}",
+                    rule_id="field_opening.tools.required_role",
+                    model=model,
+                )
+        msg_error = validate_agent_messages(document.get("messages"), field_opening.tools)
+        if msg_error is not None:
+            res, status, code, rule_id, msg = msg_error
+            return _decision(res, status, code, msg, rule_id=rule_id, model=model)
+    else:
+        invalid_input = _validate_input(
+            document, request_kind, model, allow_message_names=policy.profile == "default"
+        )
+        if invalid_input is not None:
+            return invalid_input
 
     max_tokens_value = document.get(token_field, policy.output_default_tokens)
     if not isinstance(max_tokens_value, int) or isinstance(max_tokens_value, bool) or max_tokens_value <= 0:
@@ -430,6 +462,31 @@ def validate_request(
         if "stream_options" not in extra_rules:
             passed_extras += (("stream_options", "validate"),)
 
+    tools_meta: dict[str, Any] | None = None
+    schema_meta: dict[str, Any] | None = None
+    allowed_response_tool_names: frozenset[str] | None = None
+    if agent_chat and field_opening is not None:
+        agent_result = validate_agent_fields(
+            document,
+            field_opening,
+            principal_roles=principal_roles,
+            auto_tool_choice_enabled=auto_tool_choice_enabled,
+        )
+        if not agent_result.ok:
+            return _decision(
+                agent_result.result,
+                agent_result.http_status,
+                agent_result.reason_code,
+                agent_result.message,
+                rule_id=agent_result.rule_id,
+                model=model,
+                max_tokens=max_tokens,
+            )
+        passed_extras += agent_result.extra_fields
+        tools_meta = agent_result.tools_meta
+        schema_meta = agent_result.schema_meta
+        allowed_response_tool_names = agent_result.allowed_response_tool_names
+
     if model not in policy.allowed_models:
         return _decision(
             "DENIED",
@@ -460,4 +517,7 @@ def validate_request(
         max_tokens,
         extra_fields=passed_extras,
         n=n,
+        tools_meta=tools_meta,
+        schema_meta=schema_meta,
+        allowed_response_tool_names=allowed_response_tool_names,
     )

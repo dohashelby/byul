@@ -1,0 +1,782 @@
+"""Agent-profile request validation, schema pre-validation, and response tool inspection."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+import re
+from typing import Any
+
+from serving_runtime.policy.policy import FieldOpeningPolicy, StructuredOutputPolicy, ToolsOpeningPolicy
+
+try:
+    import jsonschema as _jsonschema
+except ImportError:  # pragma: no cover - stdlib-only container image path
+    _jsonschema = None
+
+
+_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_MESSAGE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SCHEMA_TYPES = frozenset({"null", "boolean", "object", "array", "number", "string", "integer"})
+_TOOL_ITEM_FIELDS = frozenset({"type", "function"})
+_TOOL_FUNCTION_FIELDS = frozenset({"name", "description", "parameters", "strict"})
+_TOOL_CALL_FIELDS = frozenset({"id", "type", "function"})
+_TOOL_CALL_FUNCTION_FIELDS = frozenset({"name", "arguments"})
+_JSON_SCHEMA_WRAPPER_FIELDS = frozenset({"name", "description", "schema", "strict"})
+_NON_NEGATIVE_INT_KEYWORDS = frozenset({"minLength", "maxLength", "minItems", "maxItems"})
+_NUMBER_KEYWORDS = frozenset({"minimum", "maximum"})
+_STRING_KEYWORDS = frozenset({"description", "title"})
+
+
+@dataclass(frozen=True)
+class SchemaCheckResult:
+    ok: bool
+    http_status: int = 200
+    reason_code: str = "REQUEST_ALLOWED"
+    rule_id: str | None = None
+    message: str = ""
+    sha256: str | None = None
+    schema_bytes: int = 0
+    depth: int = 0
+    properties_count: int = 0
+    enum_items_count: int = 0
+
+
+@dataclass(frozen=True)
+class AgentValidationResult:
+    ok: bool
+    result: str = "ALLOWED"
+    http_status: int = 200
+    reason_code: str = "REQUEST_ALLOWED"
+    rule_id: str | None = None
+    message: str = ""
+    extra_fields: tuple[tuple[str, str], ...] = ()
+    tools_meta: dict[str, Any] | None = None
+    schema_meta: dict[str, Any] | None = None
+    allowed_response_tool_names: frozenset[str] | None = None
+
+
+def _canonical_json_bytes(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _compact_json_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _is_finite_number(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
+
+
+def _is_non_negative_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _check_draft202012_node(node: dict[str, Any]) -> str | None:
+    """Validate Draft 2020-12 meta-schema rules for allowed keywords using stdlib only."""
+
+    if "type" in node:
+        kind = node["type"]
+        if isinstance(kind, str):
+            if kind not in _SCHEMA_TYPES:
+                return "schema type is invalid"
+        elif isinstance(kind, list):
+            if (
+                not kind
+                or any(not isinstance(item, str) or item not in _SCHEMA_TYPES for item in kind)
+                or len(set(kind)) != len(kind)
+            ):
+                return "schema type array is invalid"
+        else:
+            return "schema type must be a string or array of unique strings"
+
+    if "properties" in node:
+        props = node["properties"]
+        if not isinstance(props, dict):
+            return "schema properties must be an object"
+        for prop_key, subschema in props.items():
+            if not isinstance(prop_key, str) or not isinstance(subschema, (dict, bool)):
+                return "schema properties values must be schema objects or booleans"
+
+    if "required" in node:
+        req = node["required"]
+        if not isinstance(req, list) or any(not isinstance(item, str) for item in req) or len(set(req)) != len(req):
+            return "schema required must be an array of unique strings"
+
+    if "items" in node:
+        items = node["items"]
+        if not isinstance(items, (dict, bool)):
+            return "schema items must be a schema object or boolean"
+
+    if "additionalProperties" in node:
+        additional = node["additionalProperties"]
+        if not isinstance(additional, (dict, bool)):
+            return "schema additionalProperties must be a schema object or boolean"
+
+    if "enum" in node:
+        enum_val = node["enum"]
+        if not isinstance(enum_val, list) or not enum_val:
+            return "schema enum must be a non-empty array"
+
+    for kw in _NUMBER_KEYWORDS:
+        if kw in node and not _is_finite_number(node[kw]):
+            return f"schema {kw} must be a finite number"
+
+    for kw in _NON_NEGATIVE_INT_KEYWORDS:
+        if kw in node and not _is_non_negative_int(node[kw]):
+            return f"schema {kw} must be a non-negative integer"
+
+    for kw in _STRING_KEYWORDS:
+        if kw in node and not isinstance(node[kw], str):
+            return f"schema {kw} must be a string"
+
+    return None
+
+
+def validate_json_schema(
+    schema: object,
+    policy: StructuredOutputPolicy,
+    *,
+    enforce_registration: bool = True,
+) -> SchemaCheckResult:
+    """Validate a JSON schema against size, depth, property, enum, keyword, and Draft 2020-12 rules."""
+
+    if not isinstance(schema, dict):
+        return SchemaCheckResult(
+            False,
+            400,
+            "SCHEMA_INVALID",
+            "field_opening.structured_output.meta_schema",
+            "JSON schema must be an object",
+        )
+
+    canonical = _canonical_json_bytes(schema)
+    schema_bytes = len(canonical)
+    digest = hashlib.sha256(canonical).hexdigest()
+
+    if enforce_registration and policy.mode == "registered":
+        if digest not in policy.registered_sha256:
+            return SchemaCheckResult(
+                False,
+                403,
+                "SCHEMA_NOT_REGISTERED",
+                "field_opening.structured_output.registered_sha256",
+                "schema sha256 is not in the policy registered_sha256 list",
+                sha256=digest,
+                schema_bytes=schema_bytes,
+            )
+        return SchemaCheckResult(True, sha256=digest, schema_bytes=schema_bytes, depth=1, properties_count=0)
+
+    if schema_bytes > policy.max_schema_bytes:
+        return SchemaCheckResult(
+            False,
+            403,
+            "SCHEMA_TOO_LARGE",
+            "field_opening.structured_output.max_schema_bytes",
+            f"schema exceeds max_schema_bytes (limit={policy.max_schema_bytes}, actual={schema_bytes})",
+            sha256=digest,
+            schema_bytes=schema_bytes,
+        )
+
+    allowed_keywords = set(policy.allowed_keywords)
+    max_depth_seen = 0
+    total_properties = 0
+    total_enum_items = 0
+
+    stack: list[tuple[dict[str, Any], int]] = [(schema, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > max_depth_seen:
+            max_depth_seen = depth
+        if depth > policy.max_depth:
+            return SchemaCheckResult(
+                False,
+                403,
+                "SCHEMA_TOO_DEEP",
+                "field_opening.structured_output.max_depth",
+                f"schema depth exceeds max_depth (limit={policy.max_depth}, actual={depth})",
+                sha256=digest,
+                schema_bytes=schema_bytes,
+                depth=depth,
+                properties_count=total_properties,
+                enum_items_count=total_enum_items,
+            )
+
+        disallowed = sorted(key for key in node if key not in allowed_keywords)
+        if disallowed:
+            return SchemaCheckResult(
+                False,
+                403,
+                "SCHEMA_KEYWORD_NOT_ALLOWED",
+                "field_opening.structured_output.allowed_keywords",
+                f"schema uses disallowed keyword(s): {', '.join(disallowed)}",
+                sha256=digest,
+                schema_bytes=schema_bytes,
+                depth=max_depth_seen,
+                properties_count=total_properties,
+                enum_items_count=total_enum_items,
+            )
+
+        node_error = _check_draft202012_node(node)
+        if node_error is not None:
+            return SchemaCheckResult(
+                False,
+                400,
+                "SCHEMA_INVALID",
+                "field_opening.structured_output.meta_schema",
+                node_error,
+                sha256=digest,
+                schema_bytes=schema_bytes,
+                depth=max_depth_seen,
+                properties_count=total_properties,
+                enum_items_count=total_enum_items,
+            )
+
+        if "enum" in node:
+            total_enum_items += len(node["enum"])
+            if total_enum_items > policy.max_enum_items:
+                return SchemaCheckResult(
+                    False,
+                    403,
+                    "SCHEMA_TOO_LARGE",
+                    "field_opening.structured_output.max_enum_items",
+                    f"schema enum items exceed max_enum_items (limit={policy.max_enum_items}, actual={total_enum_items})",
+                    sha256=digest,
+                    schema_bytes=schema_bytes,
+                    depth=max_depth_seen,
+                    properties_count=total_properties,
+                    enum_items_count=total_enum_items,
+                )
+
+        if "properties" in node:
+            props = node["properties"]
+            total_properties += len(props)
+            if total_properties > policy.max_properties:
+                return SchemaCheckResult(
+                    False,
+                    403,
+                    "SCHEMA_TOO_LARGE",
+                    "field_opening.structured_output.max_properties",
+                    f"schema properties exceed max_properties (limit={policy.max_properties}, actual={total_properties})",
+                    sha256=digest,
+                    schema_bytes=schema_bytes,
+                    depth=max_depth_seen,
+                    properties_count=total_properties,
+                    enum_items_count=total_enum_items,
+                )
+            for subschema in props.values():
+                if isinstance(subschema, dict):
+                    stack.append((subschema, depth + 1))
+
+        if "items" in node and isinstance(node["items"], dict):
+            stack.append((node["items"], depth + 1))
+
+        if "additionalProperties" in node and isinstance(node["additionalProperties"], dict):
+            stack.append((node["additionalProperties"], depth + 1))
+
+    if _jsonschema is not None:
+        try:
+            _jsonschema.Draft202012Validator.check_schema(schema)
+        except Exception:
+            return SchemaCheckResult(
+                False,
+                400,
+                "SCHEMA_INVALID",
+                "field_opening.structured_output.meta_schema",
+                "schema failed Draft 2020-12 meta-schema validation",
+                sha256=digest,
+                schema_bytes=schema_bytes,
+                depth=max_depth_seen,
+                properties_count=total_properties,
+                enum_items_count=total_enum_items,
+            )
+
+    return SchemaCheckResult(
+        True,
+        sha256=digest,
+        schema_bytes=schema_bytes,
+        depth=max_depth_seen,
+        properties_count=total_properties,
+        enum_items_count=total_enum_items,
+    )
+
+
+def has_agent_tool_messages(messages: object) -> bool:
+    if not isinstance(messages, list):
+        return False
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "tool":
+            return True
+        if message.get("role") == "assistant" and "tool_calls" in message:
+            return True
+    return False
+
+
+def validate_agent_messages(
+    messages: object,
+    tools_policy: ToolsOpeningPolicy,
+) -> tuple[str, int, str, str | None, str] | None:
+    """Validate chat messages for the agent profile.
+
+    Returns None when valid, or (result, http_status, reason_code, rule_id, message).
+    """
+
+    if not isinstance(messages, list) or not messages:
+        return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+
+    for message in messages:
+        if not isinstance(message, dict):
+            return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+        role = message.get("role")
+        if not isinstance(role, str):
+            return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+
+        if "name" in message:
+            msg_name = message["name"]
+            if not isinstance(msg_name, str) or _MESSAGE_NAME_RE.fullmatch(msg_name) is None:
+                return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+
+        if role in {"system", "user"}:
+            if message.keys() - {"role", "content", "name"} or not isinstance(message.get("content"), str):
+                return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+        elif role == "assistant":
+            if message.keys() - {"role", "content", "name", "tool_calls"}:
+                return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+            if "tool_calls" not in message:
+                if not isinstance(message.get("content"), str):
+                    return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+            else:
+                content = message.get("content")
+                if content is not None and not isinstance(content, str):
+                    return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+                tool_calls = message["tool_calls"]
+                if not isinstance(tool_calls, list) or not tool_calls:
+                    return ("INVALID", 400, "INVALID_MESSAGES", None, "assistant tool_calls must be a non-empty list")
+                if len(tool_calls) > tools_policy.max_tools:
+                    return (
+                        "DENIED",
+                        403,
+                        "TOOL_COUNT_EXCEEDED",
+                        "field_opening.tools.max_tools",
+                        f"assistant tool_calls exceed max_tools (limit={tools_policy.max_tools}, actual={len(tool_calls)})",
+                    )
+                for call in tool_calls:
+                    if not isinstance(call, dict) or call.keys() - _TOOL_CALL_FIELDS:
+                        return ("INVALID", 400, "INVALID_MESSAGES", None, "invalid assistant tool_calls entry")
+                    call_id = call.get("id")
+                    if not isinstance(call_id, str) or not call_id.strip() or len(call_id) > 128:
+                        return ("INVALID", 400, "INVALID_MESSAGES", None, "assistant tool_calls id is required")
+                    if call.get("type") != "function":
+                        return ("INVALID", 400, "INVALID_MESSAGES", None, "assistant tool_calls type must be function")
+                    fn = call.get("function")
+                    if not isinstance(fn, dict) or fn.keys() - _TOOL_CALL_FUNCTION_FIELDS:
+                        return ("INVALID", 400, "INVALID_MESSAGES", None, "invalid assistant tool_calls function")
+                    fn_name = fn.get("name")
+                    if not isinstance(fn_name, str) or _TOOL_NAME_RE.fullmatch(fn_name) is None:
+                        return ("INVALID", 400, "TOOL_NAME_NOT_ALLOWED", None, "invalid tool name in assistant tool_calls")
+                    if tools_policy.allowed_tool_names is not None and fn_name not in tools_policy.allowed_tool_names:
+                        return (
+                            "DENIED",
+                            403,
+                            "TOOL_NAME_NOT_ALLOWED",
+                            "field_opening.tools.allowed_tool_names",
+                            f"tool name {fn_name} is not in allowed_tool_names",
+                        )
+                    if not isinstance(fn.get("arguments"), str):
+                        return ("INVALID", 400, "INVALID_MESSAGES", None, "assistant tool_calls arguments must be a string")
+        elif role == "tool":
+            if message.keys() - {"role", "content", "tool_call_id", "name"}:
+                return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+            tool_call_id = message.get("tool_call_id")
+            if not isinstance(tool_call_id, str) or not tool_call_id.strip() or len(tool_call_id) > 128:
+                return ("INVALID", 400, "INVALID_MESSAGES", None, "tool message requires a valid tool_call_id")
+            if not isinstance(message.get("content"), str):
+                return ("INVALID", 400, "INVALID_MESSAGES", None, "tool message content must be a string")
+        else:
+            return ("INVALID", 400, "INVALID_MESSAGES", None, "messages do not match the supported format")
+
+    return None
+
+
+def _fail(
+    result: str,
+    http_status: int,
+    reason_code: str,
+    message: str,
+    *,
+    rule_id: str | None = None,
+) -> AgentValidationResult:
+    return AgentValidationResult(
+        ok=False,
+        result=result,
+        http_status=http_status,
+        reason_code=reason_code,
+        rule_id=rule_id,
+        message=message,
+    )
+
+
+def validate_agent_fields(
+    document: dict[str, Any],
+    field_opening: FieldOpeningPolicy,
+    *,
+    principal_roles: frozenset[str] | None,
+    auto_tool_choice_enabled: bool,
+) -> AgentValidationResult:
+    """Validate tools, tool_choice, parallel_tool_calls, and response_format for agent profile."""
+
+    tools_policy = field_opening.tools
+    structured_policy = field_opening.structured_output
+    roles = principal_roles or frozenset()
+
+    passed_extras: list[tuple[str, str]] = []
+    tools_meta: dict[str, Any] | None = None
+    schema_meta: dict[str, Any] | None = None
+    allowed_response_tools: frozenset[str] | None = None
+
+    uses_tools = (
+        "tools" in document
+        or "tool_choice" in document
+        or "parallel_tool_calls" in document
+        or has_agent_tool_messages(document.get("messages"))
+    )
+
+    if uses_tools:
+        if not tools_policy.enabled:
+            return _fail(
+                "DENIED",
+                403,
+                "TOOLS_NOT_ALLOWED_FOR_ROLE",
+                "tool calling is disabled by policy",
+                rule_id="field_opening.tools.enabled",
+            )
+        if tools_policy.required_role not in roles:
+            return _fail(
+                "DENIED",
+                403,
+                "TOOLS_NOT_ALLOWED_FOR_ROLE",
+                f"principal lacks required role {tools_policy.required_role}",
+                rule_id="field_opening.tools.required_role",
+            )
+
+    declared_tool_names: list[str] = []
+    total_definition_bytes = 0
+    if "tools" in document:
+        raw_tools = document["tools"]
+        if not isinstance(raw_tools, list) or not raw_tools:
+            return _fail("INVALID", 400, "INVALID_TOOL_DEFINITION", "tools must be a non-empty list")
+        if len(raw_tools) > tools_policy.max_tools:
+            return _fail(
+                "DENIED",
+                403,
+                "TOOL_COUNT_EXCEEDED",
+                f"tools count exceeds max_tools (limit={tools_policy.max_tools}, actual={len(raw_tools)})",
+                rule_id="field_opening.tools.max_tools",
+            )
+        seen_names: set[str] = set()
+        for index, item in enumerate(raw_tools):
+            if not isinstance(item, dict) or item.keys() - _TOOL_ITEM_FIELDS:
+                return _fail("INVALID", 400, "INVALID_TOOL_DEFINITION", f"tools[{index}] must be a function tool object")
+            if item.get("type") != "function":
+                return _fail("INVALID", 400, "INVALID_TOOL_DEFINITION", f"tools[{index}].type must be function")
+            fn = item.get("function")
+            if not isinstance(fn, dict) or fn.keys() - _TOOL_FUNCTION_FIELDS:
+                return _fail("INVALID", 400, "INVALID_TOOL_DEFINITION", f"tools[{index}].function has unsupported shape")
+            name = fn.get("name")
+            if not isinstance(name, str) or _TOOL_NAME_RE.fullmatch(name) is None:
+                return _fail(
+                    "INVALID",
+                    400,
+                    "TOOL_NAME_NOT_ALLOWED",
+                    f"tools[{index}].function.name must match [A-Za-z0-9_-]{{1,64}}",
+                    rule_id="field_opening.tools.name_pattern",
+                )
+            if tools_policy.allowed_tool_names is not None and name not in tools_policy.allowed_tool_names:
+                return _fail(
+                    "DENIED",
+                    403,
+                    "TOOL_NAME_NOT_ALLOWED",
+                    f"tool name {name} is not in allowed_tool_names",
+                    rule_id="field_opening.tools.allowed_tool_names",
+                )
+            if name in seen_names:
+                return _fail("INVALID", 400, "INVALID_TOOL_DEFINITION", f"duplicate tool name: {name}")
+            seen_names.add(name)
+            if "description" in fn and not isinstance(fn["description"], str):
+                return _fail("INVALID", 400, "INVALID_TOOL_DEFINITION", f"tools[{index}].function.description must be a string")
+            if "strict" in fn and not isinstance(fn["strict"], bool):
+                return _fail("INVALID", 400, "INVALID_TOOL_DEFINITION", f"tools[{index}].function.strict must be a boolean")
+
+            item_bytes = len(_compact_json_bytes(item))
+            if item_bytes > tools_policy.max_tool_definition_bytes:
+                return _fail(
+                    "DENIED",
+                    403,
+                    "TOOL_DEFINITION_TOO_LARGE",
+                    (
+                        f"tool {name} exceeds max_tool_definition_bytes "
+                        f"(limit={tools_policy.max_tool_definition_bytes}, actual={item_bytes})"
+                    ),
+                    rule_id="field_opening.tools.max_tool_definition_bytes",
+                )
+            total_definition_bytes += item_bytes
+            if total_definition_bytes > tools_policy.max_total_definition_bytes:
+                return _fail(
+                    "DENIED",
+                    403,
+                    "TOOL_DEFINITION_TOO_LARGE",
+                    (
+                        f"tools total definition size exceeds max_total_definition_bytes "
+                        f"(limit={tools_policy.max_total_definition_bytes}, actual={total_definition_bytes})"
+                    ),
+                    rule_id="field_opening.tools.max_total_definition_bytes",
+                )
+
+            if "parameters" in fn:
+                param_check = validate_json_schema(
+                    fn["parameters"],
+                    structured_policy,
+                    enforce_registration=False,
+                )
+                if not param_check.ok:
+                    return _fail(
+                        "INVALID" if param_check.http_status == 400 else "DENIED",
+                        param_check.http_status,
+                        param_check.reason_code,
+                        f"tool {name} parameters: {param_check.message}",
+                        rule_id=param_check.rule_id,
+                    )
+            declared_tool_names.append(name)
+        passed_extras.append(("tools", "validate"))
+
+    tool_choice_mode: str | None = None
+    if "tool_choice" in document:
+        choice = document["tool_choice"]
+        if isinstance(choice, str):
+            if choice not in {"none", "required", "auto"}:
+                return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "unsupported tool_choice value")
+            if choice not in tools_policy.tool_choice:
+                return _fail(
+                    "DENIED",
+                    403,
+                    "TOOL_CHOICE_UNSUPPORTED",
+                    f"tool_choice {choice} is not allowed by policy",
+                    rule_id="field_opening.tools.tool_choice",
+                )
+            if choice in {"required", "auto"} and not declared_tool_names:
+                return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", f"tool_choice {choice} requires tools")
+            if choice == "auto" and not auto_tool_choice_enabled:
+                return _fail(
+                    "DENIED",
+                    403,
+                    "TOOL_ENGINE_NOT_ENABLED",
+                    "tool_choice auto requires enable_auto_tool_choice=true in engine launch baseline",
+                    rule_id="field_opening.tools.enable_auto_tool_choice",
+                )
+            tool_choice_mode = choice
+        elif isinstance(choice, dict):
+            if "named" not in tools_policy.tool_choice:
+                return _fail(
+                    "DENIED",
+                    403,
+                    "TOOL_CHOICE_UNSUPPORTED",
+                    "named tool_choice is not allowed by policy",
+                    rule_id="field_opening.tools.tool_choice",
+                )
+            if set(choice) != {"type", "function"} or choice.get("type") != "function":
+                return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "invalid named tool_choice object")
+            fn = choice.get("function")
+            if not isinstance(fn, dict) or set(fn) != {"name"}:
+                return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "named tool_choice requires function.name")
+            chosen_name = fn.get("name")
+            if not isinstance(chosen_name, str) or _TOOL_NAME_RE.fullmatch(chosen_name) is None:
+                return _fail("INVALID", 400, "TOOL_NAME_NOT_ALLOWED", "named tool_choice has invalid tool name")
+            if tools_policy.allowed_tool_names is not None and chosen_name not in tools_policy.allowed_tool_names:
+                return _fail(
+                    "DENIED",
+                    403,
+                    "TOOL_NAME_NOT_ALLOWED",
+                    f"tool name {chosen_name} is not in allowed_tool_names",
+                    rule_id="field_opening.tools.allowed_tool_names",
+                )
+            if declared_tool_names and chosen_name not in declared_tool_names:
+                return _fail(
+                    "INVALID",
+                    400,
+                    "TOOL_CHOICE_UNSUPPORTED",
+                    f"named tool_choice {chosen_name} is not present in tools",
+                )
+            if not declared_tool_names:
+                return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "named tool_choice requires tools")
+            tool_choice_mode = "named"
+        else:
+            return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "tool_choice must be a string or function selector")
+        passed_extras.append(("tool_choice", "validate"))
+    elif declared_tool_names:
+        # OpenAI defaults omitted tool_choice with tools to "auto" on the engine.
+        if "auto" not in tools_policy.tool_choice:
+            return _fail(
+                "DENIED",
+                403,
+                "TOOL_CHOICE_UNSUPPORTED",
+                "omitted tool_choice defaults to auto, which is not allowed by policy",
+                rule_id="field_opening.tools.tool_choice",
+            )
+        if not auto_tool_choice_enabled:
+            return _fail(
+                "DENIED",
+                403,
+                "TOOL_ENGINE_NOT_ENABLED",
+                "omitted tool_choice defaults to auto, which requires enable_auto_tool_choice=true in engine launch baseline",
+                rule_id="field_opening.tools.enable_auto_tool_choice",
+            )
+        tool_choice_mode = "auto"
+
+    if "parallel_tool_calls" in document:
+        parallel = document["parallel_tool_calls"]
+        if not isinstance(parallel, bool):
+            return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "parallel_tool_calls must be a boolean")
+        if parallel and not tools_policy.parallel_tool_calls:
+            return _fail(
+                "DENIED",
+                403,
+                "TOOL_CHOICE_UNSUPPORTED",
+                "parallel_tool_calls is disabled by policy",
+                rule_id="field_opening.tools.parallel_tool_calls",
+            )
+        passed_extras.append(("parallel_tool_calls", "validate"))
+
+    if declared_tool_names or tool_choice_mode is not None:
+        tools_meta = {
+            "names": list(declared_tool_names),
+            "count": len(declared_tool_names),
+            "definition_bytes": total_definition_bytes,
+            "tool_choice": tool_choice_mode,
+        }
+        if declared_tool_names:
+            allowed_response_tools = frozenset(declared_tool_names)
+        elif tools_policy.allowed_tool_names is not None:
+            allowed_response_tools = frozenset(tools_policy.allowed_tool_names)
+    elif tools_policy.allowed_tool_names is not None:
+        allowed_response_tools = frozenset(tools_policy.allowed_tool_names)
+
+    if "response_format" in document:
+        if not structured_policy.enabled:
+            return _fail(
+                "DENIED",
+                403,
+                "STRUCTURED_OUTPUT_NOT_ALLOWED_FOR_ROLE",
+                "structured output is disabled by policy",
+                rule_id="field_opening.structured_output.enabled",
+            )
+        if structured_policy.required_role not in roles:
+            return _fail(
+                "DENIED",
+                403,
+                "STRUCTURED_OUTPUT_NOT_ALLOWED_FOR_ROLE",
+                f"principal lacks required role {structured_policy.required_role}",
+                rule_id="field_opening.structured_output.required_role",
+            )
+        rf = document["response_format"]
+        if not isinstance(rf, dict) or rf.get("type") != "json_schema" or set(rf) != {"type", "json_schema"}:
+            return _fail(
+                "INVALID",
+                400,
+                "STRUCTURED_FIELD_UNSUPPORTED",
+                "only response_format type json_schema is supported",
+                rule_id="field_opening.structured_output.type",
+            )
+        wrapper = rf.get("json_schema")
+        if not isinstance(wrapper, dict) or wrapper.keys() - _JSON_SCHEMA_WRAPPER_FIELDS:
+            return _fail("INVALID", 400, "SCHEMA_INVALID", "response_format.json_schema has unsupported shape")
+        schema_name = wrapper.get("name")
+        if not isinstance(schema_name, str) or _TOOL_NAME_RE.fullmatch(schema_name) is None:
+            return _fail("INVALID", 400, "SCHEMA_INVALID", "response_format.json_schema.name must match [A-Za-z0-9_-]{1,64}")
+        if "description" in wrapper and not isinstance(wrapper["description"], str):
+            return _fail("INVALID", 400, "SCHEMA_INVALID", "response_format.json_schema.description must be a string")
+        if "strict" in wrapper and not isinstance(wrapper["strict"], bool):
+            return _fail("INVALID", 400, "SCHEMA_INVALID", "response_format.json_schema.strict must be a boolean")
+        if "schema" not in wrapper:
+            return _fail("INVALID", 400, "SCHEMA_INVALID", "response_format.json_schema.schema is required")
+        check = validate_json_schema(wrapper["schema"], structured_policy, enforce_registration=True)
+        if not check.ok:
+            return _fail(
+                "INVALID" if check.http_status == 400 else "DENIED",
+                check.http_status,
+                check.reason_code,
+                check.message,
+                rule_id=check.rule_id,
+            )
+        schema_meta = {
+            "sha256": check.sha256,
+            "bytes": check.schema_bytes,
+            "depth": check.depth,
+            "properties": check.properties_count,
+            "mode": structured_policy.mode,
+        }
+        passed_extras.append(("response_format", "validate"))
+
+    return AgentValidationResult(
+        ok=True,
+        extra_fields=tuple(passed_extras),
+        tools_meta=tools_meta,
+        schema_meta=schema_meta,
+        allowed_response_tool_names=allowed_response_tools,
+    )
+
+
+def extract_response_tool_call_names(payload: object) -> list[str]:
+    """Extract only tool names (never arguments) from buffered or streaming chat responses."""
+
+    if not isinstance(payload, dict):
+        return []
+    choices = payload.get("choices")
+    if not isinstance(choices, list):
+        return []
+    names: list[str] = []
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        for container_key in ("message", "delta"):
+            container = choice.get(container_key)
+            if not isinstance(container, dict):
+                continue
+            tool_calls = container.get("tool_calls")
+            if not isinstance(tool_calls, list):
+                continue
+            for call in tool_calls:
+                if not isinstance(call, dict):
+                    continue
+                fn = call.get("function")
+                if not isinstance(fn, dict):
+                    continue
+                name = fn.get("name")
+                if isinstance(name, str) and name:
+                    names.append(name)
+    return names
+
+
+def summarize_response_tool_calls(
+    observed_names: tuple[str, ...] | list[str],
+    allowed_names: frozenset[str] | None,
+) -> dict[str, Any] | None:
+    """Build privacy-preserving response tool call evidence (names and unallowed flag only)."""
+
+    if not observed_names:
+        return None
+    unique_names = list(dict.fromkeys(observed_names))
+    if allowed_names is None:
+        unallowed = list(unique_names)
+    else:
+        unallowed = [name for name in unique_names if name not in allowed_names]
+    return {
+        "names": unique_names,
+        "unallowed_names": unallowed,
+        "unallowed_detected": bool(unallowed),
+    }

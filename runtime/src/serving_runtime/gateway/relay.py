@@ -19,6 +19,7 @@ from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
+from serving_runtime.gateway.agent_fields import extract_response_tool_call_names
 from serving_runtime.gateway.validator import Decision
 from serving_runtime.gateway.response_privacy import sanitize_response_metadata
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
@@ -52,6 +53,9 @@ def engine_error(
         extra_fields=allowed.extra_fields,
         n=allowed.n,
         source=source,
+        tools_meta=allowed.tools_meta,
+        schema_meta=allowed.schema_meta,
+        allowed_response_tool_names=allowed.allowed_response_tool_names,
     )
 
 
@@ -95,6 +99,7 @@ def _sanitize_response_json(
     *,
     reject_error: bool = False,
     observe_response_id: Callable[[object], None] | None = None,
+    observe_tool_calls: Callable[[dict[str, Any]], None] | None = None,
 ) -> bytes:
     value = json.loads(
         body.decode("utf-8"), object_pairs_hook=_object_without_duplicates, parse_constant=_reject_json_constant
@@ -113,6 +118,8 @@ def _sanitize_response_json(
         choices = value.get("choices")
         if isinstance(choices, list) and all(isinstance(choice, dict) for choice in choices):
             observe_response_id(value.get("id"))
+    if observe_tool_calls is not None:
+        observe_tool_calls(value)
     return encoded
 
 
@@ -123,6 +130,7 @@ def _sanitize_sse_event(
     chat: bool = False,
     allow_initial_bom: bool = False,
     observe_response_id: Callable[[object], None] | None = None,
+    observe_tool_calls: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[bytes, bool]:
     # EventSource discards a leading UTF-8 BOM before interpreting field names.
     if allow_initial_bom:
@@ -137,7 +145,13 @@ def _sanitize_sse_event(
     if joined == b"[DONE]":
         return event, True
     try:
-        safe = _sanitize_response_json(joined, requested, reject_error=True, observe_response_id=observe_response_id)
+        safe = _sanitize_response_json(
+            joined,
+            requested,
+            reject_error=True,
+            observe_response_id=observe_response_id,
+            observe_tool_calls=observe_tool_calls,
+        )
     except (UnicodeError, ValueError, RecursionError) as error:
         raise _RelayBadEvent() from error
     if safe == joined:
@@ -457,6 +471,37 @@ class _StreamResponseId:
         return False, None
 
 
+class _ResponseToolCalls:
+    """Bounded per-request observed response tool names; consumed once by the final record."""
+
+    def __init__(self, limit: int = 4096, max_names_per_request: int = 64) -> None:
+        self._items: OrderedDict[str, list[str]] = OrderedDict()
+        self._limit = limit
+        self._max_names = max_names_per_request
+        self._lock = threading.Lock()
+
+    def note_payload(self, request_id: str, payload: dict[str, Any]) -> None:
+        names = extract_response_tool_call_names(payload)
+        if not names:
+            return
+        with self._lock:
+            entry = self._items.get(request_id)
+            if entry is None:
+                entry = []
+                self._items[request_id] = entry
+                if len(self._items) > self._limit:
+                    self._items.popitem(last=False)
+            for name in names:
+                if len(entry) >= self._max_names:
+                    break
+                entry.append(name)
+
+    def pop(self, request_id: str) -> tuple[str, ...]:
+        with self._lock:
+            entry = self._items.pop(request_id, None)
+        return tuple(entry) if entry else ()
+
+
 @dataclass(frozen=True)
 class _StreamCall:
     response: StreamResponse
@@ -467,6 +512,7 @@ class _StreamCall:
     route: str
     cache_salt: str | None
     observe_response_id: Callable[[object], None] | None = None
+    observe_tool_calls: Callable[[dict[str, Any]], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -495,6 +541,14 @@ class Relay:
         self._request_deadline_s = request_deadline_s
         self._stream_liveness_interval_s = stream_liveness_interval_s
         self._response_ids = _ResponseIds(backend_kind=backend.kind)
+        self._response_tool_calls = _ResponseToolCalls()
+
+    def pop_response_tool_calls(self, request_id: str) -> tuple[str, ...]:
+        """Return and forget observed response tool call names for this request."""
+        return self._response_tool_calls.pop(request_id)
+
+    def _tool_call_observer(self, request_id: str) -> Callable[[dict[str, Any]], None]:
+        return lambda payload: self._response_tool_calls.note_payload(request_id, payload)
 
     def response_id_receipt(self, request_id: str) -> str:
         """Return and forget the engine response ID classification (not_available if none)."""
@@ -624,7 +678,11 @@ class Relay:
                     None,
                 )
             try:
-                body = _sanitize_response_json(body, _requested_response_fields(document, allowed))
+                body = _sanitize_response_json(
+                    body,
+                    _requested_response_fields(document, allowed),
+                    observe_tool_calls=(self._tool_call_observer(request_id) if route == CHAT_ROUTE else None),
+                )
             except (UnicodeError, ValueError, RecursionError):
                 return engine_error(
                     502, "ENGINE_BAD_RESPONSE", "backend returned invalid response metadata", allowed
@@ -740,6 +798,7 @@ class Relay:
             route,
             cache_salt,
             self._sglang_response_id_observer(request_id),
+            self._tool_call_observer(request_id) if route == CHAT_ROUTE else None,
         )
         transport = _StreamTransport(connection, watchdog, start_response, lambda: response_started)
         try:
@@ -1184,6 +1243,7 @@ class Relay:
                     chat=True,
                     allow_initial_bom=first_sse_event,
                     observe_response_id=call.observe_response_id,
+                    observe_tool_calls=call.observe_tool_calls,
                 )
                 first_sse_event = False
                 has_data = any(line.startswith(b"data:") for line in safe_event.splitlines())

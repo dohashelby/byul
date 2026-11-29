@@ -139,6 +139,7 @@ class RequestRecords:
         response_started: bool = False,
         backend_cancel: str | None = None,
         sglang_response_rid: str | None = None,
+        response_tool_calls: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         response_rid = (
             validated_sglang_response_rid(sglang_response_rid)
@@ -211,6 +212,12 @@ class RequestRecords:
                     ),
                 },
                 "context": getattr(self._request_local, "context", None),
+                **({"tools": deepcopy(decision.tools_meta)} if decision.tools_meta is not None else {}),
+                **(
+                    {"structured_output": deepcopy(decision.schema_meta)}
+                    if decision.schema_meta is not None
+                    else {}
+                ),
             },
             "delivery": {
                 "attempted": attempted,
@@ -218,6 +225,11 @@ class RequestRecords:
                 "response": response,
                 "error_code": error_code,
                 **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
+                **(
+                    {"response_tool_calls": deepcopy(response_tool_calls)}
+                    if phase == "final" and attempted and response_tool_calls is not None
+                    else {}
+                ),
                 **(
                     {
                         "backend_pod": self._request_local.backend_pod.copy(),

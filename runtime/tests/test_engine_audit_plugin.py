@@ -1,0 +1,218 @@
+"""Unit tests for the vLLM engine audit plugin prototype."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import statistics
+import tempfile
+import threading
+import time
+import unittest
+from urllib.parse import urlparse
+
+from serving_runtime.audit_plugin import (
+    AuditSpanWriter,
+    HookSpec,
+    compute_file_sha256,
+    install_audit_hooks,
+    request_context,
+    verify_plugin_baseline,
+)
+
+
+class _MockEngine:
+    """Minimal stand-in for vLLM renderer + tokenizer + media connector."""
+
+    async def render_chat_request(self, messages: list[dict[str, str]]) -> str:
+        await asyncio.sleep(0.001)
+        return " ".join(m["content"] for m in messages)
+
+    def _tokenize_prompt(self, prompt: str) -> list[int]:
+        if prompt == "TRIGGER_ERROR":
+            raise ValueError("SECRET_PROMPT_IN_EXCEPTION_MSG")
+        return [ord(ch) for ch in prompt[:16]]
+
+    async def load_from_url_async(self, url: str, *, local_port: int = 51000) -> bytes:
+        await asyncio.sleep(0.002)
+        return b"SECRET_IMAGE_BINARY_PAYLOAD"
+
+
+def _url_net_key(url: str, *, local_port: int = 51000) -> dict[str, object]:
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    return {
+        "scheme": parsed.scheme,
+        "host_sha256": hashlib.sha256(host.encode("utf-8")).hexdigest(),
+        "port": parsed.port or (443 if parsed.scheme == "https" else 80),
+        "local_port": local_port,
+    }
+
+
+class EngineAuditPluginTests(unittest.TestCase):
+    def _specs(self, engine: _MockEngine) -> list[HookSpec]:
+        return [
+            HookSpec(engine, "render_chat_request", "chat_template_render", input_extractor=lambda msgs: msgs),
+            HookSpec(engine, "_tokenize_prompt", "tokenize", input_extractor=lambda prompt: prompt),
+            HookSpec(
+                engine,
+                "load_from_url_async",
+                "media_fetch",
+                input_extractor=lambda url, **_kw: urlparse(url).hostname or "",
+                net_key_extractor=_url_net_key,
+            ),
+        ]
+
+    def test_stage_recording_privacy_and_idempotency(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            writer = AuditSpanWriter(log_path)
+            engine = _MockEngine()
+            report1 = install_audit_hooks(self._specs(engine), writer)
+            self.assertEqual(report1.hooked_stages, ("chat_template_render", "tokenize", "media_fetch"))
+            # Installing a second time must be idempotent
+            report2 = install_audit_hooks(self._specs(engine), writer)
+            self.assertEqual(report2.hooked_stages, ())
+            self.assertEqual(report2.skipped_stages, ("chat_template_render", "tokenize", "media_fetch"))
+
+            async def run_flow() -> None:
+                with request_context("chatcmpl-req-abc-123"):
+                    rendered = await engine.render_chat_request([{"role": "user", "content": "SECRET_PROMPT_BODY"}])
+                    engine._tokenize_prompt(rendered)
+                    await engine.load_from_url_async("https://cdn.example.com/img.png?token=SECRET_URL_TOKEN", local_port=54321)
+
+            asyncio.run(run_flow())
+
+            raw = log_path.read_text(encoding="utf-8")
+            # Privacy: no prompt body, URL query token, or image bytes in audit log
+            for secret in ("SECRET_PROMPT_BODY", "SECRET_URL_TOKEN", "SECRET_IMAGE_BINARY_PAYLOAD", "cdn.example.com"):
+                self.assertNotIn(secret, raw)
+
+            rows = [json.loads(line) for line in raw.splitlines()]
+            self.assertEqual([r["stage"] for r in rows], ["chat_template_render", "tokenize", "media_fetch"])
+            for r in rows:
+                self.assertEqual(r["request_id"], "chatcmpl-req-abc-123")
+                self.assertEqual(r["gateway_request_id"], "req-abc-123")
+                self.assertEqual(r["outcome"], "ok")
+                self.assertIsNone(r["error_type"])
+                self.assertEqual(r["tid"], threading.get_native_id())
+                self.assertLessEqual(r["start_mono_ns"], r["end_mono_ns"])
+                self.assertEqual(len(r["input_sha256"]), 64)
+            self.assertEqual(rows[2]["net_key"]["local_port"], 54321)
+            self.assertEqual(rows[2]["net_key"]["port"], 443)
+
+    def test_exception_recorded_without_leaking_error_message(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            writer = AuditSpanWriter(log_path)
+            engine = _MockEngine()
+            install_audit_hooks(self._specs(engine), writer)
+
+            with request_context("chatcmpl-err-999"):
+                with self.assertRaises(ValueError):
+                    engine._tokenize_prompt("TRIGGER_ERROR")
+
+            raw = log_path.read_text(encoding="utf-8")
+            self.assertNotIn("SECRET_PROMPT_IN_EXCEPTION_MSG", raw)
+            row = json.loads(raw.strip())
+            self.assertEqual(row["outcome"], "error")
+            self.assertEqual(row["error_type"], "ValueError")
+            self.assertEqual(row["gateway_request_id"], "err-999")
+
+    def test_async_interleaving_preserves_per_request_id_and_net_key(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            writer = AuditSpanWriter(log_path)
+            engine = _MockEngine()
+            install_audit_hooks(self._specs(engine), writer)
+
+            async def worker(req_id: str, port: int) -> None:
+                with request_context(req_id):
+                    await engine.load_from_url_async(f"https://host-{port}.example.com/a.png", local_port=port)
+
+            async def run_both() -> None:
+                await asyncio.gather(worker("chatcmpl-A", 50001), worker("chatcmpl-B", 50002))
+
+            asyncio.run(run_both())
+            rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            by_req = {r["gateway_request_id"]: r["net_key"]["local_port"] for r in rows}
+            self.assertEqual(by_req, {"A": 50001, "B": 50002})
+
+    def test_startup_fail_closed_on_missing_hook_target(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            writer = AuditSpanWriter(Path(directory) / "engine_audit.jsonl")
+            engine = _MockEngine()
+            with self.assertRaises(RuntimeError):
+                install_audit_hooks([HookSpec(engine, "nonexistent_method", "broken")], writer, fail_closed_startup=True)
+
+    def test_log_rotation_bounds_file_size(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            writer = AuditSpanWriter(log_path, max_bytes=512, backup_count=2)
+            engine = _MockEngine()
+            install_audit_hooks([HookSpec(engine, "_tokenize_prompt", "tokenize")], writer)
+            with request_context("chatcmpl-rot"):
+                for _ in range(15):
+                    engine._tokenize_prompt("hello")
+            self.assertTrue(log_path.exists())
+            self.assertTrue(Path(f"{log_path}.1").exists())
+            self.assertFalse(Path(f"{log_path}.3").exists())
+
+    def test_overhead_within_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            writer = AuditSpanWriter(log_path)
+            engine = _MockEngine()
+            install_audit_hooks([HookSpec(engine, "_tokenize_prompt", "tokenize", input_extractor=lambda p: p)], writer)
+
+            latencies_us: list[float] = []
+            with request_context("chatcmpl-bench"):
+                for i in range(500):
+                    t0 = time.perf_counter_ns()
+                    engine._tokenize_prompt(f"prompt-{i}")
+                    latencies_us.append((time.perf_counter_ns() - t0) / 1000.0)
+            median_us = statistics.median(latencies_us)
+            p95_us = sorted(latencies_us)[int(len(latencies_us) * 0.95)]
+            # Generous CI-safe ceiling (5 ms) while recording actual microsecond latency
+            self.assertLess(median_us, 1000.0, f"median overhead too high: {median_us:.1f} us")
+            self.assertLess(p95_us, 5000.0, f"p95 overhead too high: {p95_us:.1f} us")
+
+    def test_baseline_tamper_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            plugin_file = Path(directory) / "fake_plugin.py"
+            plugin_file.write_text("PLUGIN = 1\n", encoding="utf-8")
+            expected = compute_file_sha256(plugin_file)
+
+            ok = verify_plugin_baseline(
+                expected_sha256=expected,
+                observed_sha256=expected,
+                vllm_plugins_env="byul_audit",
+            )
+            self.assertTrue(ok["ok"])
+            self.assertFalse(ok["drift_detected"])
+
+            # Tampered plugin file changes SHA-256
+            plugin_file.write_text("PLUGIN = 2 # tampered\n", encoding="utf-8")
+            tampered_sha = compute_file_sha256(plugin_file)
+            tampered = verify_plugin_baseline(
+                expected_sha256=expected,
+                observed_sha256=tampered_sha,
+                vllm_plugins_env="byul_audit",
+            )
+            self.assertTrue(tampered["drift_detected"])
+            self.assertIn("audit_plugin_sha256_mismatch", tampered["reasons"])
+
+            # Missing VLLM_PLUGINS allowlist detected
+            unlisted = verify_plugin_baseline(
+                expected_sha256=expected,
+                observed_sha256=expected,
+                vllm_plugins_env=None,
+            )
+            self.assertTrue(unlisted["drift_detected"])
+            self.assertIn("vllm_plugins_not_allowlisted", unlisted["reasons"])
+
+
+if __name__ == "__main__":
+    unittest.main()

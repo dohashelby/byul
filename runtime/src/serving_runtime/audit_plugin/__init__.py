@@ -1,0 +1,31 @@
+"""Prototype vLLM engine audit plugin (span hooks, rotating JSONL, baseline verification)."""
+
+from serving_runtime.audit_plugin.plugin import (
+    AUDIT_SCHEMA_VERSION,
+    PLUGIN_VERSION,
+    AuditSpanWriter,
+    HookSpec,
+    InstallReport,
+    compute_file_sha256,
+    current_request_id,
+    install_audit_hooks,
+    request_context,
+    verify_plugin_baseline,
+    wrap_async_stage,
+    wrap_sync_stage,
+)
+
+__all__ = [
+    "AUDIT_SCHEMA_VERSION",
+    "PLUGIN_VERSION",
+    "AuditSpanWriter",
+    "HookSpec",
+    "InstallReport",
+    "compute_file_sha256",
+    "current_request_id",
+    "install_audit_hooks",
+    "request_context",
+    "verify_plugin_baseline",
+    "wrap_async_stage",
+    "wrap_sync_stage",
+]

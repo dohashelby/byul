@@ -1036,8 +1036,11 @@ class RequestFlow:
     def _relay_stream_and_record(self, call, prepared, acquired_at):
         response, request_id, route = call.response, call.request_id, call.route
         document, decision, cache_salt = prepared.document, prepared.decision, prepared.cache_salt
+        started_response = False
 
         def record_response_started() -> None:
+            nonlocal started_response
+            started_response = True
             self._records.append(
                 self._records.build(
                     "response_started",
@@ -1053,18 +1056,29 @@ class RequestFlow:
                 )
             )
 
-        final_decision, final_outcome, response_started = self._relay.relay_stream(
-            response,
-            request_id,
-            document,
-            decision,
-            acquired_at,
-            record_response_started,
-            route=route,
-            cache_salt=cache_salt,
-            **({"priority": prepared.priority} if prepared.priority is not None else {}),
-            **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
-        )
+        try:
+            final_decision, final_outcome, response_started = self._relay.relay_stream(
+                response,
+                request_id,
+                document,
+                decision,
+                acquired_at,
+                record_response_started,
+                route=route,
+                cache_salt=cache_salt,
+                **({"priority": prepared.priority} if prepared.priority is not None else {}),
+                **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
+            )
+        except Exception:
+            response_started = started_response
+            final_outcome = "relay_error"
+            final_decision = engine_error(
+                200 if response_started else 502,
+                "STREAM_RELAY_ERROR",
+                "stream relay error",
+                decision,
+                source="gateway",
+            )
         backend_receipt, backend_cancel, sglang_rid = self._stream_receipts_and_cancel(
             request_id, final_outcome, response_started
         )
@@ -1151,17 +1165,27 @@ class RequestFlow:
         response, request_id, route = call.response, call.request_id, call.route
         document, decision, cache_salt = prepared.document, prepared.decision, prepared.cache_salt
         downstream = getattr(response, "connection", None)
-        final_decision, engine_body = self._relay.relay(
-            request_id,
-            document,
-            decision,
-            route=route,
-            cache_salt=cache_salt,
-            **({"priority": prepared.priority} if prepared.priority is not None else {}),
-            started_at=acquired_at,
-            **({"downstream": downstream} if isinstance(downstream, socket.socket) else {}),
-            **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
-        )
+        try:
+            final_decision, engine_body = self._relay.relay(
+                request_id,
+                document,
+                decision,
+                route=route,
+                cache_salt=cache_salt,
+                **({"priority": prepared.priority} if prepared.priority is not None else {}),
+                started_at=acquired_at,
+                **({"downstream": downstream} if isinstance(downstream, socket.socket) else {}),
+                **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
+            )
+        except Exception:
+            final_decision = engine_error(
+                502,
+                "ENGINE_RELAY_ERROR",
+                "buffered relay error",
+                decision,
+                source="gateway",
+            )
+            engine_body = None
         backend_receipt, sglang_rid = self._backend_response_evidence(
             request_id, deadline=final_decision.reason_code == "ENGINE_DEADLINE"
         )

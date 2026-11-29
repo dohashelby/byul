@@ -20,7 +20,7 @@ from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
 from serving_runtime.gateway.agent_fields import extract_response_tool_call_names
-from serving_runtime.gateway.validator import Decision
+from serving_runtime.gateway.validator import Decision, attach_agent_meta
 from serving_runtime.gateway.response_privacy import sanitize_response_metadata
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
 
@@ -41,18 +41,20 @@ def engine_error(
     *,
     source: str = "engine",
 ) -> Decision:
-    return Decision(
-        result="ERROR",
-        http_status=status,
-        reason_code=code,
-        rule_id=None,
-        message=message,
-        model=allowed.model,
-        max_tokens=allowed.max_tokens,
-        # Keep what was (or would have been) relayed so failure records stay accurate.
-        extra_fields=allowed.extra_fields,
-        n=allowed.n,
-        source=source,
+    return attach_agent_meta(
+        Decision(
+            result="ERROR",
+            http_status=status,
+            reason_code=code,
+            rule_id=None,
+            message=message,
+            model=allowed.model,
+            max_tokens=allowed.max_tokens,
+            # Keep what was (or would have been) relayed so failure records stay accurate.
+            extra_fields=allowed.extra_fields,
+            n=allowed.n,
+            source=source,
+        ),
         tools_meta=allowed.tools_meta,
         schema_meta=allowed.schema_meta,
         allowed_response_tool_names=allowed.allowed_response_tool_names,
@@ -611,7 +613,7 @@ class Relay:
                     stream=False,
                     route=route,
                     cache_salt=cache_salt,
-                    priority=priority,
+                    **({"priority": priority} if priority is not None else {}),
                 ),
                 headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
             )
@@ -744,6 +746,10 @@ class Relay:
             response_socket = set_response_timeout(response_socket, min(self._relay_timeout_s, remaining))
             try:
                 chunk = engine_response.read1(min(4096, limit + 1 - size))
+            except (AttributeError, ValueError):
+                if watchdog.expired():
+                    raise _RelayDeadline() from None
+                return b"".join(chunks)
             except (socket.timeout, TimeoutError, OSError) as error:
                 if watchdog.expired():
                     raise _RelayDeadline() from error
@@ -905,7 +911,7 @@ class Relay:
                 stream=True,
                 route=route,
                 cache_salt=cache_salt,
-                priority=call.priority,
+                **({"priority": call.priority} if call.priority is not None else {}),
             ),
             headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
         )
@@ -994,6 +1000,10 @@ class Relay:
         response_socket = set_response_timeout(response_socket, min(deadline_remaining, idle_remaining))
         try:
             chunk = engine_response.read1(1024)
+        except (AttributeError, ValueError):
+            if watchdog.expired():
+                return None, response_socket, "STREAM_DEADLINE", "deadline_exceeded"
+            return (b"", response_socket)
         except (socket.timeout, TimeoutError):
             if watchdog.expired():
                 code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
@@ -1027,6 +1037,10 @@ class Relay:
         response_socket = set_response_timeout(response_socket, min(deadline_remaining, idle_remaining))
         try:
             chunk = engine_response.read1(1024)
+        except (AttributeError, ValueError):
+            if watchdog.expired():
+                return None, response_socket, "STREAM_DEADLINE", "deadline_exceeded"
+            return (b"", response_socket)
         except (socket.timeout, TimeoutError):
             if watchdog.expired():
                 code, outcome = "STREAM_DEADLINE", "deadline_exceeded"

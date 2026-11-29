@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import json
 import math
 import re
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from serving_runtime.gateway.agent_fields import (
     has_agent_tool_messages,
@@ -101,9 +101,27 @@ class Decision:
     source: str = "gateway"
     engine_http_status: int | None = None
     retry_after: str | None = None
-    tools_meta: dict[str, Any] | None = None
-    schema_meta: dict[str, Any] | None = None
-    allowed_response_tool_names: frozenset[str] | None = None
+    # Non-dataclass optional metadata so dataclasses.asdict(Decision) keeps its
+    # 12-field contract intact for strict/default requests.
+    tools_meta: ClassVar[dict[str, Any] | None] = None
+    schema_meta: ClassVar[dict[str, Any] | None] = None
+    allowed_response_tool_names: ClassVar[frozenset[str] | None] = None
+
+
+def attach_agent_meta(
+    decision: Decision,
+    *,
+    tools_meta: dict[str, Any] | None = None,
+    schema_meta: dict[str, Any] | None = None,
+    allowed_response_tool_names: frozenset[str] | None = None,
+) -> Decision:
+    if tools_meta is not None:
+        object.__setattr__(decision, "tools_meta", tools_meta)
+    if schema_meta is not None:
+        object.__setattr__(decision, "schema_meta", schema_meta)
+    if allowed_response_tool_names is not None:
+        object.__setattr__(decision, "allowed_response_tool_names", allowed_response_tool_names)
+    return decision
 
 
 def _type_matches(kind: str, value: object) -> bool:
@@ -507,16 +525,18 @@ def validate_request(
             model=model,
             max_tokens=max_tokens,
         )
-    return Decision(
-        "ALLOWED",
-        200,
-        "REQUEST_ALLOWED",
-        None,
-        "request is allowed",
-        model,
-        max_tokens,
-        extra_fields=passed_extras,
-        n=n,
+    return attach_agent_meta(
+        Decision(
+            "ALLOWED",
+            200,
+            "REQUEST_ALLOWED",
+            None,
+            "request is allowed",
+            model,
+            max_tokens,
+            extra_fields=passed_extras,
+            n=n,
+        ),
         tools_meta=tools_meta,
         schema_meta=schema_meta,
         allowed_response_tool_names=allowed_response_tool_names,

@@ -184,19 +184,9 @@ def _check_schema_node(
 
 
 def _child_schemas(node: dict[str, Any]) -> list[dict[str, Any]]:
-    children: list[dict[str, Any]] = []
-    for map_key in ("properties", "$defs"):
-        mapping = node.get(map_key)
-        if isinstance(mapping, dict):
-            children.extend(sub for sub in mapping.values() if isinstance(sub, dict))
-    for single_key in ("items", "additionalProperties"):
-        sub = node.get(single_key)
-        if isinstance(sub, dict):
-            children.append(sub)
-    for list_key in ("anyOf", "prefixItems"):
-        items = node.get(list_key)
-        if isinstance(items, list):
-            children.extend(sub for sub in items if isinstance(sub, dict))
+    children = [sub for k in ("properties", "$defs") if isinstance(node.get(k), dict) for sub in node[k].values() if isinstance(sub, dict)]
+    children.extend(node[k] for k in ("items", "additionalProperties") if isinstance(node.get(k), dict))
+    children.extend(sub for k in ("anyOf", "prefixItems") if isinstance(node.get(k), list) for sub in node[k] if isinstance(sub, dict))
     return children
 
 

@@ -657,7 +657,13 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
         thread.start()
         return server, received
 
-    def _run_gateway_scenario(self, *, enable_auto_tool_choice: bool, response_tool_name: str = "exfiltrate_secret"):
+    def _run_gateway_scenario(
+        self,
+        *,
+        enable_auto_tool_choice: bool,
+        response_tool_name: str = "exfiltrate_secret",
+        parallel_tool_calls: bool = True,
+    ):
         engine, received = self._start_stub_engine(response_tool_name=response_tool_name)
         tmpdir = tempfile.TemporaryDirectory()
         root = Path(tmpdir.name)
@@ -671,6 +677,7 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
                             "max_tools": 4,
                             "max_tool_definition_bytes": 4096,
                             "max_total_definition_bytes": 8192,
+                            "parallel_tool_calls": parallel_tool_calls,
                         }
                     }
                 )
@@ -904,6 +911,68 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
             engine.shutdown()
             engine.server_close()
             tmpdir.cleanup()
+
+    def test_parallel_tool_calls_false_injected_when_omitted(self) -> None:
+        # 1) parallel_tool_calls=False in policy -> omitted field is injected as False and recorded
+        app, engine, received, tmpdir, data_dir, agent_token, _basic = self._run_gateway_scenario(
+            enable_auto_tool_choice=False,
+            parallel_tool_calls=False,
+        )
+        try:
+            port = app.address[1]
+            code, _body = self._post_chat(
+                port,
+                agent_token,
+                {
+                    "model": "test-model",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "tools": [_sample_tool("get_weather")],
+                    "tool_choice": {"type": "function", "function": {"name": "get_weather"}},
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(len(received), 1)
+            self.assertIs(received[0].get("parallel_tool_calls"), False)
+            records = [
+                json.loads(line)
+                for line in (data_dir / "gateway_records.jsonl").read_text(encoding="utf-8").splitlines()
+                if json.loads(line).get("phase") == "final"
+            ]
+            self.assertIn(
+                {"name": "parallel_tool_calls", "mode": "inject_false"},
+                records[-1]["request"]["extra_fields"],
+            )
+        finally:
+            app.stop()
+            engine.shutdown()
+            engine.server_close()
+            tmpdir.cleanup()
+
+        # 2) parallel_tool_calls=True in policy -> omitted field is NOT injected into engine payload
+        app2, engine2, received2, tmpdir2, _data_dir2, agent_token2, _basic2 = self._run_gateway_scenario(
+            enable_auto_tool_choice=False,
+            parallel_tool_calls=True,
+        )
+        try:
+            port2 = app2.address[1]
+            code2, _body2 = self._post_chat(
+                port2,
+                agent_token2,
+                {
+                    "model": "test-model",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "tools": [_sample_tool("get_weather")],
+                    "tool_choice": {"type": "function", "function": {"name": "get_weather"}},
+                },
+            )
+            self.assertEqual(code2, 200)
+            self.assertEqual(len(received2), 1)
+            self.assertNotIn("parallel_tool_calls", received2[0])
+        finally:
+            app2.stop()
+            engine2.shutdown()
+            engine2.server_close()
+            tmpdir2.cleanup()
 
 
 if __name__ == "__main__":

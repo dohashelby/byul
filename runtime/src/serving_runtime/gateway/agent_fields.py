@@ -719,6 +719,8 @@ def validate_agent_fields(
         if parallel and not tools_policy.parallel_tool_calls:
             return _fail("DENIED", 403, "TOOL_CHOICE_UNSUPPORTED", "parallel_tool_calls is disabled by policy", rule_id="field_opening.tools.parallel_tool_calls")
         passed_extras.append(("parallel_tool_calls", "validate"))
+    elif declared_tool_names and not tools_policy.parallel_tool_calls:
+        passed_extras.append(("parallel_tool_calls", "inject_false"))
 
     tools_meta, allowed_response_tools = _build_tools_meta(
         declared_tool_names, total_definition_bytes, tool_choice_mode, tools_policy

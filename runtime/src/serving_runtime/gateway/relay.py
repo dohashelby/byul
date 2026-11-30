@@ -318,8 +318,11 @@ def relay_payload(
     relay_document: dict[str, Any] = {}
     # Policy-approved extra fields keep the client's original value; the
     # Gateway-owned fields below are written last so they always win.
-    for name, _mode in allowed.extra_fields:
-        relay_document[name] = document[name]
+    for name, mode in allowed.extra_fields:
+        if name == "parallel_tool_calls" and mode == "inject_false":
+            relay_document[name] = False
+        else:
+            relay_document[name] = document[name]
     input_field = "messages" if route == CHAT_ROUTE else "prompt"
     if route not in {CHAT_ROUTE, COMPLETIONS_ROUTE}:
         raise ValueError("unsupported relay route")

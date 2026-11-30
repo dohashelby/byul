@@ -164,6 +164,8 @@ jobs:
               print("BYUL_TRANSITION_SOURCE_ABI " + line, flush=True)
           PY
       - name: Measure default suite parent wall clock
+        env:
+          BYUL_CAMPAIGN_CENSUS: ${{ runner.temp }}/campaign-census.json
         run: |
           uv run --project ../platform/api --frozen --with-editable . --with-editable ../runtime --with pytest-xdist==3.8.0 python - <<'PY'
           import os
@@ -177,6 +179,13 @@ jobs:
           print(f"Default suite parent wall clock: {time.perf_counter() - start:.3f}s", flush=True)
           raise SystemExit(result.returncode)
           PY
+      - name: Keep the campaign path census
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: campaign-census
+          path: ${{ runner.temp }}/campaign-census.json
+          if-no-files-found: ignore
       - run: uv build --wheel
       - name: Verify installed wheel outside checkout
         run: uv run python tools/verify_installed.py --wheel dist/guard-0.1.0-py3-none-any.whl --output "${{ runner.temp }}/byul-update-installed"

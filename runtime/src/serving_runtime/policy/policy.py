@@ -386,6 +386,52 @@ def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
     )
 
 
+def _parse_structured_limits(
+    limits: object,
+    defaults: StructuredOutputPolicy,
+) -> tuple[int, int, int, int, tuple[str, ...]]:
+    if not isinstance(limits, dict):
+        raise ValueError("field_opening.structured_output.limits must be an object")
+    limit_keys = {"max_schema_bytes", "max_depth", "max_properties", "max_enum_items", "allowed_keywords"}
+    unknown_limits = sorted(limits.keys() - limit_keys)
+    if unknown_limits:
+        raise ValueError(
+            f"field_opening.structured_output.limits has unknown key(s): {', '.join(unknown_limits)}"
+        )
+    max_schema_bytes = limits.get("max_schema_bytes", defaults.max_schema_bytes)
+    max_depth = limits.get("max_depth", defaults.max_depth)
+    max_properties = limits.get("max_properties", defaults.max_properties)
+    max_enum_items = limits.get("max_enum_items", defaults.max_enum_items)
+    for name, number in (
+        ("max_schema_bytes", max_schema_bytes),
+        ("max_depth", max_depth),
+        ("max_properties", max_properties),
+        ("max_enum_items", max_enum_items),
+    ):
+        if not _is_positive_integer(number):
+            raise ValueError(f"field_opening.structured_output.limits.{name} must be a positive integer")
+    allowed_keywords = defaults.allowed_keywords
+    if "allowed_keywords" in limits:
+        raw_kw = limits["allowed_keywords"]
+        if (
+            not isinstance(raw_kw, list)
+            or not raw_kw
+            or any(not _is_nonempty_string(item) for item in raw_kw)
+            or len(set(raw_kw)) != len(raw_kw)
+        ):
+            raise ValueError(
+                "field_opening.structured_output.limits.allowed_keywords must be a non-empty list of unique strings"
+            )
+        unsupported_kw = sorted(set(raw_kw) - set(DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS))
+        if unsupported_kw:
+            raise ValueError(
+                "field_opening.structured_output.limits.allowed_keywords contains unsupported keyword(s): "
+                + ", ".join(unsupported_kw)
+            )
+        allowed_keywords = tuple(raw_kw)
+    return max_schema_bytes, max_depth, max_properties, max_enum_items, allowed_keywords
+
+
 def _parse_structured_output(value: object) -> StructuredOutputPolicy:
     if not isinstance(value, dict):
         raise ValueError("field_opening.structured_output must be an object")
@@ -404,51 +450,16 @@ def _parse_structured_output(value: object) -> StructuredOutputPolicy:
     if mode not in {"limits", "registered"}:
         raise ValueError("field_opening.structured_output.mode must be limits or registered")
 
-    max_schema_bytes = defaults.max_schema_bytes
-    max_depth = defaults.max_depth
-    max_properties = defaults.max_properties
-    max_enum_items = defaults.max_enum_items
-    allowed_keywords = defaults.allowed_keywords
     if "limits" in value:
-        limits = value["limits"]
-        if not isinstance(limits, dict):
-            raise ValueError("field_opening.structured_output.limits must be an object")
-        limit_keys = {"max_schema_bytes", "max_depth", "max_properties", "max_enum_items", "allowed_keywords"}
-        unknown_limits = sorted(limits.keys() - limit_keys)
-        if unknown_limits:
-            raise ValueError(
-                f"field_opening.structured_output.limits has unknown key(s): {', '.join(unknown_limits)}"
-            )
-        max_schema_bytes = limits.get("max_schema_bytes", max_schema_bytes)
-        max_depth = limits.get("max_depth", max_depth)
-        max_properties = limits.get("max_properties", max_properties)
-        max_enum_items = limits.get("max_enum_items", max_enum_items)
-        for name, number in (
-            ("max_schema_bytes", max_schema_bytes),
-            ("max_depth", max_depth),
-            ("max_properties", max_properties),
-            ("max_enum_items", max_enum_items),
-        ):
-            if not _is_positive_integer(number):
-                raise ValueError(f"field_opening.structured_output.limits.{name} must be a positive integer")
-        if "allowed_keywords" in limits:
-            raw_kw = limits["allowed_keywords"]
-            if (
-                not isinstance(raw_kw, list)
-                or not raw_kw
-                or any(not _is_nonempty_string(item) for item in raw_kw)
-                or len(set(raw_kw)) != len(raw_kw)
-            ):
-                raise ValueError(
-                    "field_opening.structured_output.limits.allowed_keywords must be a non-empty list of unique strings"
-                )
-            unsupported_kw = sorted(set(raw_kw) - set(DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS))
-            if unsupported_kw:
-                raise ValueError(
-                    "field_opening.structured_output.limits.allowed_keywords contains unsupported keyword(s): "
-                    + ", ".join(unsupported_kw)
-                )
-            allowed_keywords = tuple(raw_kw)
+        max_schema_bytes, max_depth, max_properties, max_enum_items, allowed_keywords = _parse_structured_limits(
+            value["limits"], defaults
+        )
+    else:
+        max_schema_bytes = defaults.max_schema_bytes
+        max_depth = defaults.max_depth
+        max_properties = defaults.max_properties
+        max_enum_items = defaults.max_enum_items
+        allowed_keywords = defaults.allowed_keywords
 
     registered_sha256: tuple[str, ...] = ()
     if "registered_sha256" in value:

@@ -79,6 +79,10 @@ _NORMAL_ONLY_CASES = {
     **{check: ("supply_boot", option, BOOT_IDENTITY_SCOPE_ERROR) for check, option in BOOT_IDENTITY_OPTIONS.items()},
 }
 RETRY_RECORD_SNAPSHOT_OPTION = "retry_record_snapshot_only"
+# LIF-12 on the engine path: count engine request assignments per client call of the
+# closed REQ-12 procedure on the one campaign boot (2026-11-30 user decision).
+RETRY_NONOCCURRENCE_OPTION = "retry_nonoccurrence_only"
+RETRY_NONOCCURRENCE_SCOPE_ERROR = "RETRY_NONOCCURRENCE_SCOPE_INVALID"
 RETRY_RECORD_SNAPSHOT_SCOPE_ERROR = "RETRY_RECORD_SNAPSHOT_SCOPE_INVALID"
 COLLECTION_STATUS_SNAPSHOT_OPTION = "collection_status_snapshot_only"
 COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR = "COLLECTION_STATUS_SNAPSHOT_SCOPE_INVALID"
@@ -624,6 +628,9 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
             sessions = [binding.get("record_session") for _, binding in scoped.values() if type(binding) is dict]
             if len(sessions) == 2 and sessions[0] == sessions[1]:
                 raise ValueError("OBSERVATION_RECORD_SNAPSHOT_SESSIONS_MUST_DIFFER")
+        _validate_normal_option_placement(raw, RETRY_NONOCCURRENCE_OPTION, {
+            (CHECK_CONFIG, "LIF-12", RETRY_NONOCCURRENCE_OPTION),
+        }, RETRY_NONOCCURRENCE_SCOPE_ERROR)
         retry_option = RETRY_RECORD_SNAPSHOT_OPTION
         retry_error = RETRY_RECORD_SNAPSHOT_SCOPE_ERROR
         retry_executor = "request_termination"

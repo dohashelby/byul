@@ -49,7 +49,8 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, GATEWAY_RECORD_SNA
                                  NORMAL_GRAPH_CAPTURE_OPTION,
                                  NORMAL_SAFETENSORS_READER_OPTION,
                                  NORMAL_SERVING_READINESS_OPTION, NORMAL_STARTUP_LOAD_OPTION,
-                                 NORMAL_STREAM_OPTION, RETRY_RECORD_SNAPSHOT_OPTION, SUP05_CONFIG_PARSER_OPTION)
+                                 NORMAL_STREAM_OPTION, RETRY_NONOCCURRENCE_OPTION, RETRY_RECORD_SNAPSHOT_OPTION,
+                                 SUP05_CONFIG_PARSER_OPTION)
 from guard.models import canonical_json, sha256_hex
 
 SCHEMA = 'guard-run-binding/1'
@@ -643,13 +644,22 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
         stages = (1,)
         keys = (*(key for key in keys if not key.startswith('supply_challenge_')),
                 'supply_normal_reference_manifest_sha256')
+    retry_nonoccurrence = check.id == 'LIF-12' and type(executor_cfg) is dict and RETRY_NONOCCURRENCE_OPTION in executor_cfg
+    if retry_nonoccurrence:
+        if (check.executor != 'request_termination'
+                or getattr(check, 'collection_profile', None) != PROFILE_BY_CHECK[check.id]
+                or executor_cfg[RETRY_NONOCCURRENCE_OPTION] is not True or RETRY_RECORD_SNAPSHOT_OPTION in executor_cfg
+                or 'retry_scope' in executor_cfg or 1 not in stages or run_cfg is not None):
+            raise RunBindingUnavailable('RUN_BINDING_LIF12_NONOCCURRENCE_SCOPE_INVALID')
+        # The engine path binds its target and window only; no record session, producer or scope file.
+        stages = (1,)
     if check.id == 'LIF-04' and check.executor == 'stream_buffer' and executor_cfg.get(NORMAL_STREAM_OPTION) is True:
         from .stream_buffer_contract import PROFILE
         if getattr(check, 'collection_profile', None) == PROFILE:
             keys = tuple(key for key in keys if key != 'buffer_prepared_sha256')
     if not stages:
         return None, {}
-    wanted = frozenset() if normal_file_reads else config_keys(check)
+    wanted = frozenset() if normal_file_reads or retry_nonoccurrence else config_keys(check)
     if run_cfg is not None and not wanted:
         # These values still come from this definition's policy; never mix both sources.
         raise RunBindingUnavailable('RUN_BINDING_BELONGS_TO_POLICY')

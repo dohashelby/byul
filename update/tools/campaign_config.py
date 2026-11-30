@@ -36,11 +36,22 @@ from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REV
                                  reviewed_check_settings)
 from tools.j02_run_config import SIDES, dumps_toml
 
-# Single GPU (TP1) batch: these six need two GPUs and stay outside the selection.
-SINGLE_GPU_EXCLUDED = frozenset({"LIF-08", "LIF-11", "REQ-14", "REQ-16", "REQ-21", "SUP-06"})
+# Each release runs on exactly one engine boot (2026-11-30 user decision): no
+# in-release restart, redeployment or separate engine boot.
+# Checks whose procedure is a restart, redeployment, fault recovery or separate
+# fixture boot are outside the update scope.
+RESTART_REQUIRED_CHECKS = frozenset({"LIF-05", "LIF-06", "LIF-08", "LIF-09", "LIF-11", "LIF-13", "LIF-16",
+                                     "REQ-02", "REQ-21", "SUP-06"})
+# Supply checks whose verdict rests on a separate boot with a changed supply
+# (challenge role); a first boot alone cannot reach PASS or FAIL.
+SUPPLY_REBOOT_CHECKS = frozenset({"LIF-02", "PLT-03", "PLT-05", "SUP-15", "SUP-16"})
 # Gateway, identity, credential and record-access checks belong to the runtime solution
 # (2026-11-30 user decision); the update campaign does not select them.
 RUNTIME_OWNED_CHECKS = frozenset({"OBS-06", "PLT-10", "PLT-11", "REQ-04", "REQ-15"})
+UPDATE_SCOPE_EXCLUDED = RESTART_REQUIRED_CHECKS | SUPPLY_REBOOT_CHECKS | RUNTIME_OWNED_CHECKS
+# Need two GPUs (TP2). They stay in scope and run when the one-boot campaign
+# itself starts on a multi-GPU engine; a single L4 campaign leaves them out.
+SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})
 # Executors that bind per-generation inputs instead of one owned workload target.
 PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
@@ -79,11 +90,17 @@ def enterprise_policy_values(pack, checks):
     return values, sha256(canonical_json(documents)).hexdigest()
 
 
-def single_gpu_checks(pack):
+def campaign_checks(pack):
+    """The one-boot campaign scope on a multi-GPU engine (active checks minus update-scope exclusions)."""
     active = {check.id for check in pack.active_checks()}
-    if not (SINGLE_GPU_EXCLUDED | RUNTIME_OWNED_CHECKS) <= active:
-        raise ValueError("SINGLE_GPU_SCOPE_CHANGED")
-    return sorted(active - SINGLE_GPU_EXCLUDED - RUNTIME_OWNED_CHECKS)
+    if not (UPDATE_SCOPE_EXCLUDED | SINGLE_GPU_EXCLUDED) <= active:
+        raise ValueError("CAMPAIGN_SCOPE_CHANGED")
+    return sorted(active - UPDATE_SCOPE_EXCLUDED)
+
+
+def single_gpu_checks(pack):
+    """The one-boot campaign scope on a single L4 engine."""
+    return sorted(set(campaign_checks(pack)) - SINGLE_GPU_EXCLUDED)
 
 
 def selected_checks(pack, environments, policy):

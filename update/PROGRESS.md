@@ -1,3 +1,11 @@
+## 2026-11-30 — 한 번 기동 범위 정리(49개, L4 47개)
+
+- 결정: 판본마다 엔진 한 번 기동. 재기동·재배포·별도 기동이 본질인 10개와, 공급물을 바꿔 다시 기동하는 대조 분기에 판정이 달린 공급 기동 5개를 범위에서 뺐다(DECISIONS 2026-11-30). REQ-14·16은 범위에 남고 GPU 여러 장 일괄에서 실행한다.
+- 한 일: `campaign_config`에 `RESTART_REQUIRED_CHECKS`, `UPDATE_SCOPE_EXCLUDED`, `SUPPLY_REBOOT_CHECKS`, `campaign_checks`(49)를 두고 `SINGLE_GPU_EXCLUDED`를 REQ-14·16으로 줄였다(`single_gpu_checks` 47). 대조표 시험 기대값과 `update/CLAUDE.md`·`AGENTS.md` 5절을 함께 고쳤다. 세대 전환 설계 PR #315는 닫았다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인한다.
+- 조사 결과: 공급 기동 5개는 정상 모드를 만들어도 판정 규칙상 항상 UNKNOWN이라 만들지 않았다.
+- 다음 단계: 47개 일괄로 경로 대조표 재확인, 비용 승인 뒤 AWS 실행.
+
 ## 2026-11-30 — Gateway 관련 5개 runtime 담당, update 범위 64개
 
 - 결정: REQ-04, REQ-15, PLT-10, PLT-11, OBS-06은 runtime 솔루션이 맡는다(DECISIONS 2026-11-30, 같은 날 "Gateway 배포 추진"을 대체). update 범위 64개, 단일 GPU 일괄 58개.

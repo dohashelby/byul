@@ -47,13 +47,16 @@ def _blocked(*_args, **_kwargs):
     raise OSError("CAMPAIGN_CENSUS_IO_BLOCKED")
 
 
-def test_single_gpu_selection_is_the_58_checks_outside_tp2_and_runtime_owned_scope():
+def test_one_boot_campaign_scope_is_49_checks_and_47_on_a_single_gpu():
     from guard.models import load_pack
     pack = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
+    # 69 active - 10 restart-required - 5 supply re-boot - 5 runtime-owned = 49 (2026-11-30);
+    # a single L4 also leaves out REQ-14/16.
+    assert len(campaign.campaign_checks(pack)) == 49
     checks = campaign.single_gpu_checks(pack)
-    # 69 active - 6 TP2 - 5 runtime-owned (Gateway, identity, credential, record access; 2026-11-30)
-    assert len(checks) == 58
-    assert not set(checks) & (campaign.SINGLE_GPU_EXCLUDED | campaign.RUNTIME_OWNED_CHECKS)
+    assert len(checks) == 47
+    assert not set(checks) & (campaign.SINGLE_GPU_EXCLUDED | campaign.UPDATE_SCOPE_EXCLUDED)
+    assert set(campaign.campaign_checks(pack)) - set(checks) == campaign.SINGLE_GPU_EXCLUDED
     values, _ = campaign.enterprise_policy_values(pack, checks)
     assert values["REQ-06"]["stored_origins"] == ["direct"]
 
@@ -69,7 +72,7 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     values, _ = campaign.enterprise_policy_values(pack, checks)
     values.update(base.values)
     pol = base.model_copy(update={"values": values, "scope": base.scope.model_copy(update={
-        "include": checks, "exclude": sorted(campaign.SINGLE_GPU_EXCLUDED | campaign.RUNTIME_OWNED_CHECKS)})}).seal()
+        "include": checks, "exclude": sorted(campaign.SINGLE_GPU_EXCLUDED | campaign.UPDATE_SCOPE_EXCLUDED)})}).seal()
     assert campaign.selected_checks(pack, envs, pol) == checks
 
     candidate_target = tmp_path / "candidate-after-baseline.json"

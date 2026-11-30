@@ -225,3 +225,29 @@ def test_run_label_session_is_fresh_per_side_and_keeps_a_declared_one():
     assert campaign.operator_declarations(PACK, config).get("REQ-06", {}).get("missing", {}) == {}
     other = campaign.build(PACK, envs, ["REQ-06"], targets)
     assert other["sides"]["baseline"]["run_binding"] != other["sides"]["candidate"]["run_binding"]
+
+
+def test_shared_lifecycle_session_members_share_one_prepared_per_side():
+    from guard.configuration import SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER, for_check, for_side
+    from tests.builders import environment
+    envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
+    targets = {side: Path(f"/owned/{side}-target.json") for side in ("baseline", "candidate")}
+    checks = list(SHARED_LIFECYCLE_SESSION_ORDER)
+    config = campaign.build(PACK, envs, checks, targets)
+    for cid in SHARED_LIFECYCLE_SESSION_ORDER[:-1]:
+        assert config["check_config"][cid][SHARED_LIFECYCLE_OPTION] is True
+    assert SHARED_LIFECYCLE_OPTION not in config["check_config"].get("LIF-14", {})  # the sealing member
+    declarations = campaign.operator_declarations(PACK, config)
+    assert all("prepared" in declarations[cid]["executor_files"] for cid in checks)
+    fragments = [(side, {PACK.checks[cid].executor: {"prepared": f"/{side}/lifecycle/manifest.json"}}, cid)
+                 for side in ("baseline", "candidate") for cid in checks]
+    campaign.merge_fragments(config, PACK, fragments)
+    for side in ("baseline", "candidate"):
+        raw = for_side(config, side)
+        assert {for_check(raw, PACK.checks[cid].executor, cid)[PACK.checks[cid].executor]["prepared"]
+                for cid in checks} == {f"/{side}/lifecycle/manifest.json"}
+    other = campaign.build(PACK, envs, checks, targets)
+    with pytest.raises(campaign.FragmentConflict, match="^CAMPAIGN_LIFECYCLE_PREPARED_DIVERGES:baseline$"):
+        campaign.merge_fragments(other, PACK, [
+            ("baseline", {PACK.checks["LIF-10"].executor: {"prepared": "/a/manifest.json"}}, "LIF-10"),
+            ("baseline", {PACK.checks["LIF-14"].executor: {"prepared": "/b/manifest.json"}}, "LIF-14")])

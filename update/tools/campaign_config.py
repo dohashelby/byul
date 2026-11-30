@@ -34,7 +34,8 @@ import secrets
 import tomllib
 
 from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
-                                 RETRY_NONOCCURRENCE_OPTION, reviewed_check_settings)
+                                 RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
+                                 reviewed_check_settings)
 from tools.j02_run_config import SIDES, dumps_toml
 
 # Each release runs on exactly one engine boot (2026-11-30 user decision): no
@@ -57,9 +58,10 @@ SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})
 PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
 # LIF-12 runs on the engine path of the one boot: engine request assignments per
-# client call (2026-11-30 user decision). Its native session must differ from REQ-12's,
-# which that procedure seals, so its `prepared` is declared per check.
+# client call (2026-11-30 user decision). Its session is the per-version shared one.
 ENGINE_PATH_CHECK_CONFIG = {"LIF-12": {RETRY_NONOCCURRENCE_OPTION: True}}
+# One lifecycle session per version, read without sealing by every member but the last (decision A).
+SHARED_MEMBER_CHECK_CONFIG = {cid: {SHARED_LIFECYCLE_OPTION: True} for cid in SHARED_LIFECYCLE_SESSION_ORDER[:-1]}
 
 # Checks whose run binding asks only for this run's own label: the session names the
 # objects that run creates (REQ-06 owned Responses) and is kept as a hash. No external
@@ -148,6 +150,9 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
                          | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},
         "sides": {},
     }
+    for cid, settings in SHARED_MEMBER_CHECK_CONFIG.items():
+        if cid in checks:
+            config["check_config"].setdefault(cid, {}).update(settings)
     for side in SIDES:
         declared = deepcopy((sides or {}).get(side) or {})
         out = {}
@@ -184,6 +189,8 @@ def _executor_files(check, settings):
         return [("prepared",)]  # Own lifecycle session; no record, producer or scope file.
     if check.id in REVIEWED_PREPARED_CASES:
         fields.add(("prepared",))
+    if check.id in SHARED_LIFECYCLE_SESSION_ORDER:
+        fields.add(("prepared",))  # The per-version shared lifecycle session (decision A).
     if not uses_reviewed_entry(check.id, settings):
         # A reviewed normal entry binds only its owned target; other files apply to the ordinary path.
         for key in run_binding.keys_for(check):
@@ -363,7 +370,24 @@ def merge_fragments(config, pack, fragments):
         report["fragments"].append({"index": index, "side": side, "check": check_id, "checks": merged})
         report["dropped"].extend(f"#{index}:{key}" for key in sorted(set(dropped)))
     _single_callback_session(config, pack)
+    _single_lifecycle_session(config, pack)
     return report
+
+
+def _single_lifecycle_session(config, pack):
+    """One engine Pod carries one lifecycle session: the shared members of a side share one `prepared`."""
+    from guard.configuration import for_check, for_side
+    for side in SIDES:
+        raw = for_side(config, side)
+        prepared = set()
+        for cid in config["update"]["allowed_checks"]:
+            if cid in SHARED_LIFECYCLE_SESSION_ORDER:
+                executor = pack.checks[cid].executor
+                value = (for_check(raw, executor, cid).get(executor) or {}).get("prepared")
+                if value:
+                    prepared.add(value)
+        if len(prepared) > 1:
+            raise FragmentConflict(f"CAMPAIGN_LIFECYCLE_PREPARED_DIVERGES:{side}")
 
 
 def _single_callback_session(config, pack):
@@ -450,6 +474,8 @@ def main(argv=None):
                         help="producer output to merge (guard TOML/JSON or J02 spec YAML); repeatable")
     parser.add_argument("--check-fragment", action="append", default=[], metavar="CHECK:[SIDE=]PATH",
                         help="single-check producer output; its executor section goes to [check_config.CHECK]")
+    parser.add_argument("--lifecycle-prepared", action="append", default=[], metavar="[SIDE=]PATH",
+                        help="the per-version shared lifecycle prepared manifest (all shared-session members)")
     parser.add_argument("--prepared", action="append", default=[], metavar="CHECK:[SIDE=]PATH",
                         help="prepared file of one check (e.g. LIF-10, LIF-14 from cloud_native_assets)")
     parser.add_argument("--declare-scenarios", type=Path, metavar="DIR",
@@ -478,6 +504,10 @@ def main(argv=None):
         if check_id not in pack.checks or not pack.checks[check_id].executor:
             raise SystemExit("CAMPAIGN_PREPARED_CHECK_INVALID")
         fragments.append((side, {pack.checks[check_id].executor: {"prepared": path}}, check_id))
+    for item in args.lifecycle_prepared:
+        side, path = _side_path(item)
+        fragments.extend((side, {pack.checks[cid].executor: {"prepared": path}}, cid)
+                         for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in config["update"]["allowed_checks"])
     merged = merge_fragments(config, pack, fragments)
     scenarios = declare_scenarios(config, pack, environments, args.declare_scenarios) if args.declare_scenarios else {}
     write(config, args.out)

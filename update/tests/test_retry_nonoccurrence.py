@@ -181,7 +181,7 @@ def test_campaign_selects_the_engine_path_and_asks_only_for_its_own_session(tmp_
     checks = ["LIF-12", "REQ-12"]
     targets = {side: tmp_path / f"{side}.json" for side in ("baseline", "candidate")}
     config = campaign.build(PACK, envs, checks, targets)
-    assert config["check_config"]["LIF-12"] == {RETRY_NONOCCURRENCE_OPTION: True}
+    assert config["check_config"]["LIF-12"] == {RETRY_NONOCCURRENCE_OPTION: True, "shared_lifecycle_session": True}
     row = campaign.operator_declarations(PACK, config)["LIF-12"]
     assert row["required"] == [] and row["missing"] == {}
     assert row["executor_files"] == ["prepared"]

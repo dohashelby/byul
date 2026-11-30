@@ -37,7 +37,7 @@
 3. checkpoint 읽기(엔진 monotonic 영수증, 5개 실행기 분기, LIF-10 완료 조건, 진단 코드)
 4. 0.30.0 `/37` 합성(Checkpoint mixin, HMAC 일반화, 초기화 준비 결합)
 5. `campaign_config`: 판본마다 공유 prepared 하나, LIF-14 엔진 인자, 체인 준비 연결, 판본 정리 단계
-6. 준비 점검을 일괄 실행 경로와 맞추기(#316 대조표에서 기준 23건·후보 33건이 준비 점검에서만 막힘)
+6. 준비 점검을 일괄 실행 경로와 맞추기(완료, 아래 6절)
 7. 실측 앞단 스크립트(EC2 시작 → Pod 기동 → 입력 생성 → `guard update` → 후보 교체 → 보고서 → 정지)와 플랫폼 실측 실행 버튼
 
 ## 5. GPU에서만 확인할 위험
@@ -48,3 +48,16 @@
 - `--profiler-config`가 Pod 전체에 profile 경로를 연다. 다른 점검 영향.
 - 1초 CHECKPOINT 쓰기 부하와 live census 안정성.
 - 세션 전체 투영에 다른 점검 요청이 섞임. LIF-12·REQ-05 투영이 요청 id로만 거르는지.
+
+## 6. 준비 점검과 실행 경로 대조(2026-12-01, #320 대조표)
+
+대조표의 "dispatched"는 실행기 `run()`까지 갔다는 뜻이다. 대조표가 `run()`을 바꿔치기해서 `run()` 안의 정책·입력 검증은 보지 않는다. 그래서 준비 점검에서만 막힌 37행 대부분은 준비 점검 쪽이 맞다.
+
+- **고친 것:** `after_baseline` 결합에서 후보 대상은 기준 판본 전환 뒤에 쓰인다. 준비 점검이 아직 없는 후보 대상 파일을 열어 `KUBERNETES_SCOPED_TARGET_INVALID`로 막던 16행을 기존 지연 사유와 같은 방식의 `KUBERNETES_CANDIDATE_TARGET_DEFERRED`로 바꿨다. 파일은 읽지 않는다. `execution_ready`는 지금처럼 거짓이다. 지연 결합 일괄은 플랫폼 준비 점검 버튼으로 "실행 가능"이 되지 않으므로, 실측은 실측 앞단 스크립트가 EC2에서 `guard update`를 직접 실행한다.
+- **실행에서도 같은 곳에서 멈추는 것(입력·실행기 공백):**
+  - PLT-09: Kubernetes `api_transport` 실행기는 PLT-08 profile만 받는다(`KUBERNETES_API_TRANSPORT_PROFILE_UNSUPPORTED`).
+  - SUP-13: Kubernetes `template_validation` 실행기는 SUP-03·REQ-07만 받는다(`KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED`).
+  - REQ-08: `native_input_capture` 설정이 필요하다.
+  - REQ-01·03: 실행기 역할이 정책 `allowed_callers`에 없다(`validate_policy`의 RuntimeError).
+  - 기준 판본의 SUP-05·07·09·11·12, REQ-20, LIF-01: 대상 파일이 `lab=false`·환경 결합 조건을 만족해야 한다. 대조표 fixture 대상은 lab 대상이다.
+- **양쪽 모두 막힌 21행**(LIF-07·10·14, OBS-01·11, REQ-17·18·19, PLT-07, REQ-05·PLT-12 정책값)은 대조표 운영자 선언 목록의 입력 공백이다.

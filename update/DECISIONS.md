@@ -1,3 +1,12 @@
+## 2026-11-30 — LIF-12는 엔진 관측으로 호출당 도착 시도 수를 본다
+
+사용자 결정("LIF-12 생산자 만들기", 방식 선택에 "2번으로 진행").
+
+- 한 번 기동 일괄에서 LIF-12는 REQ-12의 닫힌 요청 절차(같은 외부 ID 정상 호출 두 번, 연결 끊기와 대체 호출, 이후 호출)를 자기 lifecycle 세션으로 다시 실행하고, 외부 ID마다 엔진 입력 할당 행 수를 클라이언트 호출 수와 비교한다(`check_config.LIF-12.retry_nonoccurrence_only`, `executors/kubernetes_retry_nonoccurrence.py`).
+- 정책 FORBID에서 할당이 호출 수보다 많으면 `activation_violations`, 모두 같고 관측 공백이 없으면 `activation_scope_complete`다. 할당이 모자라거나 절차가 끝까지 돌지 않거나 ALLOW·UNRESOLVED면 UNKNOWN이다(허용 재시도의 중첩·잔존·비용은 이 경로가 모으지 않는다).
+- 범위: 엔진 안의 자동 재시도(정상·클라이언트 종료 계기)만 본다. 앱·SDK·Gateway의 재시도, 새 외부 ID로 하는 재시도, timeout·서버 실패 계기는 보지 않는다. 기존 기록 스냅숏 경로(`retry_record_snapshot_only`)는 그대로 둔다.
+- REQ-12 절차가 자기 세션을 봉인하므로 LIF-12 `prepared`는 점검별로 따로 선언한다.
+
 ## 2026-11-30 — 판본마다 엔진 한 번 기동, update 범위 49개
 
 사용자 결정("재기동, 별도 기동이 아예 없게 구성하고 싶어", "지금은 빼고 나중에 일괄실행을 올릴 때 처음부터 GPU 여러장 짜리로", 범위 정리에 "네, 반영해 줘", 공급 기동 5개에 "네, 범위에서 정리").

@@ -33,7 +33,7 @@ from pathlib import Path
 import tomllib
 
 from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
-                                 reviewed_check_settings)
+                                 RETRY_NONOCCURRENCE_OPTION, reviewed_check_settings)
 from tools.j02_run_config import SIDES, dumps_toml
 
 # Each release runs on exactly one engine boot (2026-11-30 user decision): no
@@ -55,6 +55,10 @@ SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})
 # Executors that bind per-generation inputs instead of one owned workload target.
 PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
+# LIF-12 runs on the engine path of the one boot: engine request assignments per
+# client call (2026-11-30 user decision). Its native session must differ from REQ-12's,
+# which that procedure seals, so its `prepared` is declared per check.
+ENGINE_PATH_CHECK_CONFIG = {"LIF-12": {RETRY_NONOCCURRENCE_OPTION: True}}
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,7 +139,8 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
         "update": {"mode": "external", REVIEWED_NORMAL_OPTION: True, REVIEW_ALL_SELECTED: True,
                    "kubernetes_candidate_binding": binding, "allowed_checks": checks},
         "check_config": {cid: settings for cid in checks
-                         if cid in REVIEWED_NORMAL_CASES and (settings := reviewed_check_settings(cid))},
+                         if cid in REVIEWED_NORMAL_CASES and (settings := reviewed_check_settings(cid))}
+                         | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},
         "sides": {},
     }
     for side in SIDES:
@@ -155,12 +160,19 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
     return config
 
 
+def _engine_path(check_id, settings):
+    option = next(iter(ENGINE_PATH_CHECK_CONFIG.get(check_id, {})), None)
+    return option is not None and type(settings) is dict and settings.get(option) is True
+
+
 def _executor_files(check, settings):
     """Executor setting fields (other than `target`) whose file hashes the run binding reads."""
     from guard.configuration import REVIEWED_PREPARED_CASES
     from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
     from guard.executors import run_binding
     fields = set()
+    if _engine_path(check.id, settings):
+        return [("prepared",)]  # Own lifecycle session; no record, producer or scope file.
     if check.id in REVIEWED_PREPARED_CASES:
         fields.add(("prepared",))
     if not uses_reviewed_entry(check.id, settings):
@@ -194,10 +206,12 @@ def operator_declarations(pack, config):
         for side in SIDES:
             raw = for_side(config, side)
             declared = (raw.get("run_binding") or {}).get(cid)
+            settings = for_check(raw, check.executor, cid).get(check.executor) if check.executor else None
+            if _engine_path(cid, settings):
+                required = frozenset()
             absent = sorted(required - set(declared if type(declared) is dict else ()))
             if absent:
                 missing[side] = absent
-            settings = for_check(raw, check.executor, cid).get(check.executor) if check.executor else None
             fields = _executor_files(check, settings if type(settings) is dict else {})
             files_required.update(".".join(path) for path in fields)
             lacking = []

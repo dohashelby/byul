@@ -1,3 +1,11 @@
+## 2026-11-30 — LIF-12 엔진 관측 경로(재시도 미발생)
+
+- 결정: LIF-12를 엔진 관측으로 판정까지 연결한다(DECISIONS 2026-11-30).
+- 한 일: `KubernetesRetryNonoccurrenceExecutor`(REQ-12 절차 재사용, `activation_*` 관측 생성), `project_attempts`의 사례별 일치 행(`match_rows`), `_consumer` 분기, run binding 1단계만 쓰는 분기(`RUN_BINDING_LIF12_NONOCCURRENCE_SCOPE_INVALID`), 설정 위치 검증(`RETRY_NONOCCURRENCE_SCOPE_INVALID`), 일괄 설정 기본값과 운영자 선언(`prepared`만). 시험 `tests/test_retry_nonoccurrence.py`. 소스 목록·검토 기록을 다시 만들었다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인한다.
+- 다음 단계: 경로 대조표에서 LIF-12가 `prepared` 선언만 남는지 확인, AWS 일괄에서 실측.
+- 막힌 것: 없음. /28 프로필은 외부 ID로만 행을 고르므로 사례가 아니라 외부 ID 단위로 센다.
+
 ## 2026-11-30 — 한 번 기동 범위 정리(49개, L4 47개)
 
 - 결정: 판본마다 엔진 한 번 기동. 재기동·재배포·별도 기동이 본질인 10개와, 공급물을 바꿔 다시 기동하는 대조 분기에 판정이 달린 공급 기동 5개를 범위에서 뺐다(DECISIONS 2026-11-30). REQ-14·16은 범위에 남고 GPU 여러 장 일괄에서 실행한다.

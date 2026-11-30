@@ -945,6 +945,73 @@ class RequestFlow:
             extra_headers={"Retry-After": str(retry_after)},
         )
 
+    def _meter_input_tokens(
+        self,
+        request_id: str,
+        document: dict[str, object],
+        decision: Decision,
+        policy_snapshot: PolicyState,
+        options: ContextCheckOptions,
+    ) -> int:
+        policy = policy_snapshot.policy
+        if policy is None:
+            return 0
+        try:
+            backend_model_id = self._backend.mapped_model(decision.model)
+            if backend_model_id is None:
+                return 0
+            input_field = "messages" if options.request_kind == "chat" else "prompt"
+            input_value = document.get(input_field)
+            if (options.request_kind == "chat" and not isinstance(input_value, list)) or (
+                options.request_kind == "completions" and not isinstance(input_value, str)
+            ):
+                return 0
+            excluded = (
+                SAMPLING_FIELDS | {"response_format", "parallel_tool_calls", "tool_choice"}
+                if policy.profile == "agent"
+                else (SAMPLING_FIELDS if policy.profile == "default" else frozenset())
+            )
+            extra_fields = {
+                name: document[name]
+                for name, _mode in decision.extra_fields
+                if name in document and name not in excluded
+            }
+            engine_client = (
+                EngineClient(options.pod_dispatch.backend, self._engine_client.timeout_s, pod_dispatch=options.pod_dispatch)
+                if options.pod_dispatch is not None
+                else self._engine_client
+            )
+            return int(
+                engine_client.count_input_tokens(
+                    request_id,
+                    input_value,
+                    backend_model_id,
+                    request_kind=options.request_kind,
+                    extra_fields=extra_fields,
+                    deadline_at=options.deadline_at,
+                )
+            )
+        except Exception:
+            return 0
+
+    def _needs_input_metering(self, principal) -> bool:
+        rate_limit = getattr(principal, "rate_limit", None)
+        return (
+            getattr(rate_limit, "tokens_per_minute", None) is not None
+            or bool(getattr(self._concurrency, "waits", False))
+        )
+
+    def _charge_request_tokens(self, principal, token_cost: int, reserved_cost: int) -> None:
+        self._principal_rates.charge_tokens(principal, token_cost)
+        flow_id = principal.principal_id if principal is not None else None
+        settle_flow = getattr(self._concurrency, "settle", None)
+        if reserved_cost > 0 and settle_flow is not None:
+            settle_flow(flow_id, reserved_cost, token_cost)
+        else:
+            charge_flow = getattr(self._concurrency, "charge", None)
+            if charge_flow is not None:
+                charge_flow(flow_id, token_cost)
+
     def _start_request(self, call, prepared, acquired_at, *, reserved_cost: int = 0):
         response, request_id, request_kind = call.response, call.request_id, call.request_kind
         policy_snapshot, decision, document, stream, cache_salt = (
@@ -954,17 +1021,18 @@ class RequestFlow:
             prepared.stream,
             prepared.cache_salt,
         )
+        check_options = ContextCheckOptions(
+            request_kind=request_kind,
+            deadline_at=acquired_at + self._relay.request_deadline_s,
+            pod_dispatch=prepared.pod_dispatch,
+        )
         counted_input: list[int] = []
         context_decision = self._context_decision(
             request_id,
             document,
             decision,
             policy_snapshot,
-            ContextCheckOptions(
-                request_kind=request_kind,
-                deadline_at=acquired_at + self._relay.request_deadline_s,
-                pod_dispatch=prepared.pod_dispatch,
-            ),
+            check_options,
             on_input_tokens=counted_input.append,
         )
         if context_decision is not None:
@@ -976,6 +1044,10 @@ class RequestFlow:
                 stream=stream,
             )
             return
+        if not counted_input and self._needs_input_metering(prepared.principal):
+            metered = self._meter_input_tokens(request_id, document, decision, policy_snapshot, check_options)
+            if metered > 0:
+                counted_input.append(metered)
         if cache_salt is not None:
             self._records.mark_cache_isolation_applied()
         started = self._records.build(
@@ -1012,18 +1084,8 @@ class RequestFlow:
             )
             response.send_error_decision(unavailable, request_id)
             return
-        # Charge the request's token cost only after the started record is persisted,
-        # so STORE_UNAVAILABLE never settles/double-refunds the fair queue reservation.
         token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
-        self._principal_rates.charge_tokens(prepared.principal, token_cost)
-        flow_id = prepared.principal.principal_id if prepared.principal is not None else None
-        settle_flow = getattr(self._concurrency, "settle", None)
-        if reserved_cost > 0 and settle_flow is not None:
-            settle_flow(flow_id, reserved_cost, token_cost)
-        else:
-            charge_flow = getattr(self._concurrency, "charge", None)
-            if charge_flow is not None:
-                charge_flow(flow_id, token_cost)
+        self._charge_request_tokens(prepared.principal, token_cost, reserved_cost)
         return True
 
     def _backend_response_evidence(self, request_id, *, deadline):

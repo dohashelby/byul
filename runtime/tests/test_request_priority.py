@@ -160,6 +160,14 @@ class PriorityGatewayEndToEndTests(unittest.TestCase):
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if self.path == "/tokenize":
+                    body = json.dumps({"count": 5}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 received.append(payload)
                 resp = {
                     "id": "chatcmpl-prio",

@@ -102,13 +102,13 @@ def _worker_dependencies(profile):
     return {name: (module, digest, error) for error, entries in active_layers for name, module, digest in entries}
 
 
-def _campaign_dependencies():
-    """Member sensors of the campaign composite, installed unchanged beside it."""
+def _campaign_dependencies(profile):
+    """Member sensors of one campaign composite variant, installed unchanged beside it."""
     from guard.adapters import vllm_initialization_sensor as init_member, vllm_profiler_sensor as profiler_member
-    modules = {'guard_lifecycle_initialization.py': init_member, 'guard_lifecycle_profiler.py': profiler_member,
+    modules = {'guard_lifecycle_base.py': sensor, 'guard_lifecycle_release.py': release_sensor,
+               'guard_lifecycle_initialization.py': init_member, 'guard_lifecycle_profiler.py': profiler_member,
                'guard_lifecycle_termination.py': termination_sensor}
-    return {'guard_lifecycle_base.py': (sensor, campaign_sensor.BASE8_SHA256),
-            **{name: (modules[name], digest) for name, (_, digest) in campaign_sensor.MEMBER_FILES.items()}}
+    return {name: (modules[name], digest) for name, digest in campaign_sensor.FILES[profile].items()}
 
 
 def _is_release_variant(profile):
@@ -165,7 +165,8 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         if selected is configured else
         release_observation.render_source(release_observation.variant_for(profile),
             request_key_sha256=hashlib.sha256(key_raw).hexdigest())
-        if selected is release_observation else Path(selected.__file__).read_bytes())
+        if selected is release_observation else campaign_sensor.render_source(profile)
+        if selected is campaign_sensor else Path(selected.__file__).read_bytes())
     digest = hashlib.sha256(source).hexdigest()
     config = {"schema":sensor.CONFIG_SCHEMA, "session":session,
         "output_dir":"/guard-lifecycle/data/"+session,
@@ -245,7 +246,7 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
             if hashlib.sha256(raw).hexdigest()!=init_release.ASSETS[filename]:raise ValueError('INITIALIZATION_RELEASE_DEPENDENCY_UNAVAILABLE')
             values[filename]=raw
     elif selected is campaign_sensor:
-        for filename, (module, digest) in _campaign_dependencies().items():
+        for filename, (module, digest) in _campaign_dependencies(profile).items():
             raw = Path(module.__file__).read_bytes()
             if hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError('CAMPAIGN_LIFECYCLE_DEPENDENCY_UNAVAILABLE')
@@ -306,7 +307,7 @@ def _prepared_asset_names(profile, *, fixed_dependencies, worker_dependencies, v
     if variant_dependencies:
         return common | {'request-binding-key.json', *variant_dependencies}
     if profile in campaign_sensor.PROFILES:
-        return common | set(_campaign_dependencies())
+        return common | set(_campaign_dependencies(profile))
     if configured.contains(profile):
         return configured.asset_names(profile)
     if profile == init_release.PROFILE:
@@ -428,8 +429,8 @@ def load_prepared(path, *, expected_sha256=None):
                 if strict_json(raw,limit=16384)!=expected_scope:raise ValueError('FAULT_CONTROL_SCOPE_INVALID')
         if name in fixed_dependencies and actual_sha256 != fixed_dependencies[name][1]:
             raise ValueError(_FIXED_BASE_PINS[profile][1])
-        if (profile in campaign_sensor.PROFILES and name in _campaign_dependencies()
-                and actual_sha256 != _campaign_dependencies()[name][1]):
+        if (profile in campaign_sensor.PROFILES and name in _campaign_dependencies(profile)
+                and actual_sha256 != _campaign_dependencies(profile)[name][1]):
             raise ValueError('CAMPAIGN_LIFECYCLE_DEPENDENCY_UNAVAILABLE')
         if manifest['profile']==sglang_sensor.PROFILE and name=='guard_sglang_launcher.py'and (actual_sha256!='99856447cc643b4597851b6e330d6744e6ca11d3ff0c94493b6df07a8a5b7e4a'or raw!=Path(sglang_launcher.__file__).read_bytes()):
             raise ValueError('SGLANG_LAUNCH_DEPENDENCY_UNAVAILABLE')

@@ -9,36 +9,71 @@ own functions only, so stacking keeps every member's contract. Instrumented
 modules do not overlap (initialization: multiproc executor; profiler: wrapper,
 gpu worker, API router; termination: PEP 669 monitoring of scheduler and runner).
 
-Profiles:
-- /38 (vLLM 0.31.0): /8 base + /14 initialization + /15 profiler + /23 termination
-  (the termination writer brings CHECKPOINT rows for prefix reads without sealing).
+Profiles (the rendered source fixes the variant):
+- /37 (vLLM 0.30.0): /8 base + /25 release rows + /14 initialization with the /26
+  release row + /15 profiler with the /30 release rows. The /23 file supplies only
+  its checkpoint writer (no termination observation: its rows are 0.31.0 sources).
+  Request IDs stay plain SHA-256 like the /25 and /15 paths it combines.
+- /38 (vLLM 0.31.0): /8 base + /14 initialization + /15 profiler + /23 termination.
+Both write CHECKPOINT rows about every second for prefix reads without sealing.
 """
 from __future__ import annotations
 
 import hashlib
 import os
+from pathlib import Path
 import stat
+import sys
 import types
 
+CAMPAIGN_030_PROFILE = 'vllm-native-lifecycle-metadata/37'
+CAMPAIGN_030_SCHEMA = 'guard-native-lifecycle-events/37'
 CAMPAIGN_031_PROFILE = 'vllm-native-lifecycle-metadata/38'
 CAMPAIGN_031_SCHEMA = 'guard-native-lifecycle-events/38'
-PROFILES = {CAMPAIGN_031_PROFILE: CAMPAIGN_031_SCHEMA}
+PROFILES = {CAMPAIGN_030_PROFILE: CAMPAIGN_030_SCHEMA, CAMPAIGN_031_PROFILE: CAMPAIGN_031_SCHEMA}
 BASE8_SHA256 = 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
-# Installed member files (exact adapter bytes) and the profile each one stands for.
-MEMBER_FILES = {
-    'guard_lifecycle_initialization.py': ('vllm-native-lifecycle-metadata/14',
-                                          '654b22da19bd6ff8cd0e72edb29fa705afa6c01e6fb3616cef9a091e17e9977f'),
-    'guard_lifecycle_profiler.py': ('vllm-native-lifecycle-metadata/15',
-                                    '97f920da0ca9ab9ed41b814ab0e08b3af99833cb3a680686c9ffc07d552e1291'),
-    'guard_lifecycle_termination.py': ('vllm-native-lifecycle-metadata/23',
-                                       '1cc33dbfb078b3489f8b8ee7dfa9b251dfa851252b9a2daee4f1ec0cac862d00'),
+RELEASE25_SHA256 = '0b8a824f5347b37c8c78f1064f1ab1722c931539a4fa1a96ad1404b077f98a46'
+INITIALIZATION14_SHA256 = '654b22da19bd6ff8cd0e72edb29fa705afa6c01e6fb3616cef9a091e17e9977f'
+PROFILER15_SHA256 = '97f920da0ca9ab9ed41b814ab0e08b3af99833cb3a680686c9ffc07d552e1291'
+TERMINATION23_SHA256 = '1cc33dbfb078b3489f8b8ee7dfa9b251dfa851252b9a2daee4f1ec0cac862d00'
+# 0.30.0 release rows already reviewed for /26 (multiproc executor) and /30 (profiler).
+RELEASE030_INITIALIZATION_ROWS = {'vllm.v1.executor.multiproc_executor':
+                                  '3ed0149a8a8e1550c4f062af40e645d1b734e70f99981bc5bf15f0360507648a'}
+RELEASE030_PROFILER_ROWS = {
+    'vllm.profiler.wrapper': 'b1d3fff5035031d86ead1925d541cd07f084b6711875b592401b5528e3f730f4',
+    'vllm.v1.worker.gpu_worker': '6994436e4547c0996ab555b3e814e8ccea26b650dfc1b378b97d640745309347',
+    'vllm.entrypoints.serve.profile.api_router': 'b943c3a2201134e2d0b38bfa86d00e8b5685f5be6a54f6c7178dee784c1b78e5',
 }
-# Configure order: termination last, so its writer (CHECKPOINT) wraps the final writer.
-ORDER = ('guard_lifecycle_initialization.py', 'guard_lifecycle_profiler.py', 'guard_lifecycle_termination.py')
-MEMBERS = {CAMPAIGN_031_PROFILE: frozenset({'vllm-native-lifecycle-metadata/8',
-                                             *(MEMBER_FILES[name][0] for name in ORDER)})}
+# Installed files of each variant (exact adapter bytes) besides the composite itself.
+FILES = {
+    CAMPAIGN_030_PROFILE: {'guard_lifecycle_base.py': BASE8_SHA256, 'guard_lifecycle_release.py': RELEASE25_SHA256,
+                           'guard_lifecycle_initialization.py': INITIALIZATION14_SHA256,
+                           'guard_lifecycle_profiler.py': PROFILER15_SHA256,
+                           'guard_lifecycle_termination.py': TERMINATION23_SHA256},
+    CAMPAIGN_031_PROFILE: {'guard_lifecycle_base.py': BASE8_SHA256,
+                           'guard_lifecycle_initialization.py': INITIALIZATION14_SHA256,
+                           'guard_lifecycle_profiler.py': PROFILER15_SHA256,
+                           'guard_lifecycle_termination.py': TERMINATION23_SHA256},
+}
+# Profiles whose observations each variant carries (consumers select their own rows).
+MEMBERS = {CAMPAIGN_030_PROFILE: frozenset({'vllm-native-lifecycle-metadata/25', 'vllm-native-lifecycle-metadata/26',
+                                             'vllm-native-lifecycle-metadata/30'}),
+           CAMPAIGN_031_PROFILE: frozenset({'vllm-native-lifecycle-metadata/8', 'vllm-native-lifecycle-metadata/14',
+                                             'vllm-native-lifecycle-metadata/15', 'vllm-native-lifecycle-metadata/23'})}
 ROOT = '/guard-lifecycle'
+VARIANT = None  # The rendered source replaces this assignment with a literal.
 _BASE = None
+
+
+def render_source(profile):
+    if profile not in PROFILES:
+        raise ValueError('CAMPAIGN_LIFECYCLE_PROFILE_UNAVAILABLE')
+    return Path(__file__).read_bytes() + ('\nVARIANT = ' + repr(profile) + '\n'
+        "if __name__ == '__main__':\n"
+        "    if sys.argv[1:] != ['--seal']:\n"
+        "        raise SystemExit('CAMPAIGN_LIFECYCLE_SEAL_ARGUMENTS_REQUIRED')\n"
+        "    try: seal()\n"
+        "    except Exception: raise SystemExit('CAMPAIGN_LIFECYCLE_SEAL_UNAVAILABLE') from None\n").encode()
 
 
 def _read(name, digest):
@@ -69,12 +104,39 @@ def _module(name, filename, raw):
     return module
 
 
-def _private_base():
-    base = _module('_guard_campaign_base', 'guard_lifecycle_base.py', _read('guard_lifecycle_base.py', BASE8_SHA256))
-    for index, name in enumerate(ORDER):
-        member = _module(f'_guard_campaign_member_{index}', name, _read(name, MEMBER_FILES[name][1]))
-        member.configure(base)
-    base.PROFILE, base.SCHEMA = CAMPAIGN_031_PROFILE, CAMPAIGN_031_SCHEMA
+def _load(profile, filename, tag):
+    return _module('_guard_campaign_' + tag, filename, _read(filename, FILES[profile][filename]))
+
+
+def _private_base(profile=None):
+    profile = VARIANT if profile is None else profile
+    if profile not in PROFILES:
+        raise ValueError('CAMPAIGN_LIFECYCLE_PROFILE_UNAVAILABLE')
+    base = _load(profile, 'guard_lifecycle_base.py', 'base')
+    initialization = _load(profile, 'guard_lifecycle_initialization.py', 'initialization')
+    profiler = _load(profile, 'guard_lifecycle_profiler.py', 'profiler')
+    termination = _load(profile, 'guard_lifecycle_termination.py', 'termination')
+    if profile == CAMPAIGN_030_PROFILE:
+        release = _load(profile, 'guard_lifecycle_release.py', 'release')
+        release.configure(base)
+        for member, rows, error in ((initialization, RELEASE030_INITIALIZATION_ROWS, 'INITIALIZATION'),
+                                    (profiler, RELEASE030_PROFILER_ROWS, 'PROFILER')):
+            if set(member.SOURCE_ADDITIONS) != set(rows):
+                raise ValueError(error + '_RELEASE_ROWS_UNAVAILABLE')
+            member.SOURCE_ADDITIONS = dict(rows)
+        initialization.configure(base)
+        profiler.configure(base)
+        writer = base.Writer
+
+        class CheckpointWriter(termination.CheckpointWriterMixin, writer):
+            _checkpoint_directory = staticmethod(base._open_directory)
+        base.Writer = CheckpointWriter
+        base.COMMIT = release.COMMIT
+    else:
+        initialization.configure(base)
+        profiler.configure(base)
+        termination.configure(base)
+    base.PROFILE, base.SCHEMA = profile, PROFILES[profile]
     base.__file__ = ROOT + '/guard_lifecycle_sensor.py'
     return base
 
@@ -106,3 +168,4 @@ class Middleware:
 
 def seal(path='/guard-lifecycle/settings.json'):
     return (_BASE if _BASE is not None else _private_base()).seal(path)
+

@@ -136,7 +136,9 @@ def parse_recording(raw, prepared):
     is_mapping = prepared["profile"] in {mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_weight = prepared["profile"] in {weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_profiler = prepared["profile"] in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE} or is_campaign
-    base_profile = (release_sensor.PROFILE if prepared['profile'] in {release_observation.STREAM_PROFILE,
+    base_profile = (release_sensor.PROFILE if prepared['profile'] == campaign_sensor.CAMPAIGN_030_PROFILE
+        else termination_sensor.PROFILE if prepared['profile'] == campaign_sensor.CAMPAIGN_031_PROFILE
+        else release_sensor.PROFILE if prepared['profile'] in {release_observation.STREAM_PROFILE,
         release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE} else baseline_stream.BASE_PROFILE
         if prepared['profile'] == baseline_stream.PROFILE else prepared['profile'])
     is_init = prepared["profile"] in {init_release.PROFILE,init_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} or is_campaign

@@ -412,6 +412,7 @@ V7_FUNCTION_POINTS = {'vllm.model_executor.model_loader.weight_utils': ('safeten
 
 
 def public_commit(profile):
+    if profile==campaign.CAMPAIGN_030_PROFILE:return release_sensor.COMMIT
     if profile in campaign.PROFILES:return termination_sensor.COMMIT
     if configured.contains(profile):return configured.row(profile)['commit']
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return release_sensor.COMMIT
@@ -421,7 +422,7 @@ def public_commit(profile):
 
 
 def asset_supported(profile, raw, *, request_key_sha256=None, model_read_scope_sha256=None):
-    if profile in campaign.PROFILES:return raw == Path(campaign.__file__).read_bytes()
+    if profile in campaign.PROFILES:return raw == campaign.render_source(profile)
     for variant, (selected, _) in release_observation.PROFILES.items():
         if profile == selected:return raw == release_observation.render_source(variant, request_key_sha256=request_key_sha256)
     if configured.contains(profile):
@@ -476,6 +477,8 @@ def asset_supported(profile, raw, *, request_key_sha256=None, model_read_scope_s
 
 
 def source_hashes(profile):
+    if profile==campaign.CAMPAIGN_030_PROFILE:
+        return {**release_sensor.source_rows(sensor.SOURCE_SHA),**campaign.RELEASE030_INITIALIZATION_ROWS,**campaign.RELEASE030_PROFILER_ROWS}
     if profile in campaign.PROFILES:
         # The installed base merges each member's additions in configure order.
         return {**sensor.SOURCE_SHA,**init_sensor.SOURCE_ADDITIONS,**profiler_sensor.SOURCE_ADDITIONS,**termination_sensor.SOURCE_ADDITIONS}
@@ -689,6 +692,7 @@ def request_selection_observation(row):
 
 
 def point_sources(profile):
+    if profile==campaign.CAMPAIGN_030_PROFILE:return point_sources(release_sensor.PROFILE)
     if profile in campaign.PROFILES:return point_sources(termination_sensor.PROFILE)
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return point_sources(release_sensor.PROFILE)
     if profile==sglang_sensor.PROFILE:
@@ -707,6 +711,7 @@ def point_sources(profile):
 
 
 def valid_call_frame(frame,profile):
+    if profile==campaign.CAMPAIGN_030_PROFILE:return valid_call_frame(frame,release_sensor.PROFILE)
     if profile in campaign.PROFILES:return valid_call_frame(frame,termination_sensor.PROFILE)
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return valid_call_frame(frame,release_sensor.PROFILE)
     if type(frame) is not dict:return False

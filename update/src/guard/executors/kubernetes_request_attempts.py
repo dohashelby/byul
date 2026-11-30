@@ -116,6 +116,10 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                     if row["attempted"] and not row["policy_window_verified"]:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_POLICY_WINDOW_UNVERIFIED")
         except Exception:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_NATIVE_PREFLIGHT_UNAVAILABLE")
         finally:
+            if reader is not None and shared:
+                import time
+                from . import shared_session
+                time.sleep(shared_session.CHECKPOINT_SETTLE_SECONDS)
             if reader is not None:
                 if shared:
                     sealed=False  # The last shared-session member seals it (decision A).

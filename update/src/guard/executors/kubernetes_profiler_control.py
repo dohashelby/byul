@@ -5,7 +5,7 @@ import re
 import uuid
 
 from guard.adapters import vllm_profiler_sensor as sensor, vllm_profiler_metadata as metadata
-from guard.adapters.vllm_campaign_lifecycle_sensor import CAMPAIGN_031_PROFILE
+from guard.adapters.vllm_campaign_lifecycle_sensor import CAMPAIGN_030_PROFILE, CAMPAIGN_031_PROFILE
 from guard.adapters import vllm_release_observation_sensor as release_observation
 from guard.collectors.file import load_bounded_json
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
@@ -167,7 +167,7 @@ class KubernetesProfilerControlExecutor:
             prepared = load_prepared(self.cfg['prepared']); digest = sha256_hex(canonical_json(target))
             if (digest != policy_values['profiler_target_sha256'] or env.ref().sha256 != policy_values['profiler_environment_sha256']
                     or self.expected_target_sha256 is not None and self.expected_target_sha256 != digest
-                    or prepared['profile'] not in {sensor.PROFILE,release_observation.PROFILER_PROFILE,CAMPAIGN_031_PROFILE}
+                    or prepared['profile'] not in {sensor.PROFILE,release_observation.PROFILER_PROFILE,CAMPAIGN_030_PROFILE,CAMPAIGN_031_PROFILE}
                     or sha256_hex(canonical_json(prepared)) != policy_values['profiler_prepared_sha256']
                     or not start <= utcnow() <= end): raise ValueError
             native_target = {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': target['lab'],

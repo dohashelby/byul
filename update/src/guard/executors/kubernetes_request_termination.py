@@ -54,7 +54,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     requires_roles=False;requires_route_scope=False;functional_via="engine"
     check_id="LIF-10";collection_profile=PROFILE;policy_prefix="termination"
     policy_normalizer=staticmethod(normalize_policy);transport_profile=TERMINATION_PROFILE
-    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})
+    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})
     configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
@@ -213,6 +213,9 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                     if row["attempted"] and not row["policy_window_verified"]:summary["diagnostic_codes"].append("TERMINATION_POLICY_WINDOW_UNVERIFIED")
         except Exception:summary["diagnostic_codes"].append("TERMINATION_NATIVE_PREFLIGHT_UNAVAILABLE")
         finally:
+            if reader is not None and shared:
+                from . import shared_session
+                time.sleep(shared_session.CHECKPOINT_SETTLE_SECONDS)
             if reader is not None:
                 if not seal_attempted and not shared:
                     seal_attempted=True
@@ -231,11 +234,17 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                         "capture_sha256":r["capture"]["provenance"]["capture_sha256"] if r["capture"] else None,
                         "image_digest_verified":r["capture"]["image_digest_verified"] if r["capture"] else False}
                         for r in packet["recordings"]] if packet else []}
-        if shared:
+        if shared and ctx._termination_prepared["profile"]=="vllm-native-lifecycle-metadata/38":
             # Shared session (decision A): live checkpoint coverage instead of a seal.
             from guard.adapters.vllm_termination_projection import project_checkpoint
             projected=project_checkpoint(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"])
             if projected.get("checkpoint_coverage_verified") is not True:summary["diagnostic_codes"].append("TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED")
+        elif shared:
+            # Legacy rows (/37 carries /25): same projection, closed by the generic checkpoint coverage.
+            from . import shared_session
+            projected=project_native(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"],request_hmac=request_hmac)
+            projected["checkpoint_coverage_verified"]=shared_session.covered(packet)
+            if not projected["checkpoint_coverage_verified"]:summary["diagnostic_codes"].append("TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED")
         else:
             projected=project_native(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"],request_hmac=request_hmac)
         summary["native_projection"]=projected;summary["diagnostic_codes"].extend(projected["diagnostic_codes"])

@@ -333,7 +333,7 @@
   "update/src/guard/collectors/route_observations.py": "9fe19a27ab3d661cbe62e1d89b7bc9448f29d1d803d3d5081c80812a6fa7ecb7",
   "update/src/guard/collectors/runner_consumption_v2_producer.py": "2488ec4e38e559bcd68b7067cbf720e2648c616a4649fd338641f9e43635f519",
   "update/src/guard/collectors/scoped_consumption.py": "d530eb703e8ac60f60120fbd57c2eacd798e75c0b15fa7fd9bce1de2aeb4d42f",
-  "update/src/guard/collectors/sensor_chain.py": "f4473d737804389836430364bdfc9618defabae0d713534d67d9acd8a8ef1364",
+  "update/src/guard/collectors/sensor_chain.py": "2508442366c987bdf32d5d3f2dccd4b4f7a59888510a59a1cefcc4afe4c33d0f",
   "update/src/guard/collectors/source_pins.py": "1f7c5948d26381bd0fb10aef7528fb473dc638b8f9036088c5c077b90d389aaa",
   "update/src/guard/collectors/stream_pressure.py": "5173d577ef542253055bdd2790369e66ead786b905fe54852ff874ef027e7d6b",
   "update/src/guard/collectors/updates.py": "d7353451d0630652831e115e243554cf8d2097031c7ebdcf5833f7efa9dbc249",

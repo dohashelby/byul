@@ -43,10 +43,20 @@ def _guard_sensor_chain():
                 raise ValueError(name)
             if name in IMPORT_ROOTS and root not in sys.path:
                 sys.path.append(root)
-            spec = importlib.util.spec_from_file_location('_guard_sensor_' + name, path)
+            # Each bootstrap runs as `sitecustomize`, exactly as when it starts alone: one that
+            # re-executes the next sitecustomize through its own loader needs that name.
+            spec = importlib.util.spec_from_file_location('sitecustomize', path)
             module = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = module
-            exec(compile(raw, path, 'exec'), module.__dict__)
+            sys.modules['_guard_sensor_' + name] = module
+            previous = sys.modules.get('sitecustomize')
+            sys.modules['sitecustomize'] = module
+            try:
+                exec(compile(raw, path, 'exec'), module.__dict__)
+            finally:
+                if previous is None:
+                    sys.modules.pop('sitecustomize', None)
+                else:
+                    sys.modules['sitecustomize'] = previous
         except Exception:
             sys.stderr.write('GUARD_SENSOR_CHAIN_' + name.upper() + '_UNAVAILABLE\\n')
 _guard_sensor_chain()

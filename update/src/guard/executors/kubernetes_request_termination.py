@@ -1,6 +1,7 @@
 """LIF10 closed disconnect procedure and existing native session capture."""
 from __future__ import annotations
 from guard.collectors.file import load_bounded_json
+from guard.configuration import RETRY_NONOCCURRENCE_OPTION
 from guard.executors.record_time import parse_record_time as _time
 import re
 import time
@@ -70,6 +71,10 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         if type(self) is not KubernetesRequestTerminationExecutor or check.id != 'LIF-12':
             raise ValueError('RETRY_PROFILE_UNSUPPORTED')
         consumer = self._consumer(check)
+        if RETRY_NONOCCURRENCE_OPTION in self.cfg:
+            # The engine path reads no retry record files; only its policy is checked here.
+            consumer.validate_policy(check, values)
+            return
         consumer.prepared_retry_records(check, env, values, expected_target_sha256=expected_target_sha256)
 
     def prepared_recording(self, *, expected_sha256=None):
@@ -99,6 +104,9 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             if check.id=='LIF-12':raise ValueError('RETRY_PROFILE_UNSUPPORTED')
             raise ValueError('TERMINATION_PROFILE_UNSUPPORTED')
         implementation=branches[key]
+        if check.id=="LIF-12" and RETRY_NONOCCURRENCE_OPTION in self.cfg:
+            from .kubernetes_retry_nonoccurrence import KubernetesRetryNonoccurrenceExecutor
+            implementation=KubernetesRetryNonoccurrenceExecutor
         if implementation is None:return self
         return implementation(self.common_input_config(),runner=self.runner,environ=self._environ,
             expected_target_sha256=self.expected_target_sha256)

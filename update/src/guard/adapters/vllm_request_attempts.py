@@ -13,7 +13,8 @@ def project_attempts(packet,trials,*,binding_hashes=None):
     result={"bindings":[],"events":[],"conflict_candidates":[],"unbound_asgi_events":[],"asgi_events":[],
         "output_events":[],"output_links":[],"native_output_collector_binding_observed":False,
         "diagnostic_codes":[],"native_attempt_binding_observed":False,"late_delivery_verified":False,
-        "automatic_retry_verified":False,"whole_scope_complete":False,"asgi_invocation_binding_observed":False}
+        "automatic_retry_verified":False,"whole_scope_complete":False,"asgi_invocation_binding_observed":False,
+        "match_rows":{}}
     if not packet:
         result["diagnostic_codes"].append("REQUEST_ATTEMPT_NATIVE_UNAVAILABLE");return result
     fresh_profile=any(r['capture']['records'][0]['payload'].get('profile')=='vllm-native-lifecycle-metadata/28'
@@ -61,6 +62,7 @@ def project_attempts(packet,trials,*,binding_hashes=None):
                     "entry_root_path_sha256":meta.get("entry_root_path_sha256"),
                     "physical_process_binding_verified":bool(capture.get("process_context_verified") and recording.get("session_owner_match")
                         and recording.get("listed_file_identity_match")),"image_digest_verified":capture.get("image_digest_verified") is True})
+        result["match_rows"][trial["case_id"]]=sorted([m["recording"],m["seq"]] for m in matches)
         if len(matches)==1:result["bindings"].append(matches[0])
         else:result["diagnostic_codes"].append("REQUEST_ATTEMPT_UNIQUE_SELECTION_UNAVAILABLE")
     bycase={b["case_id"]:b for b in result["bindings"]}

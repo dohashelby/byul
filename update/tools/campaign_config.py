@@ -38,6 +38,9 @@ from tools.j02_run_config import SIDES, dumps_toml
 
 # Single GPU (TP1) batch: these six need two GPUs and stay outside the selection.
 SINGLE_GPU_EXCLUDED = frozenset({"LIF-08", "LIF-11", "REQ-14", "REQ-16", "REQ-21", "SUP-06"})
+# Gateway, identity, credential and record-access checks belong to the runtime solution
+# (2026-11-30 user decision); the update campaign does not select them.
+RUNTIME_OWNED_CHECKS = frozenset({"OBS-06", "PLT-10", "PLT-11", "REQ-04", "REQ-15"})
 # Executors that bind per-generation inputs instead of one owned workload target.
 PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
@@ -45,38 +48,42 @@ CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261118.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261118.json",
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261130.json")
 
 
 def enterprise_policy_values(pack, checks):
-    """Policy values from the confirmed enterprise decision chain (base + amendment).
+    """Policy values from the confirmed enterprise decision chain (base + amendments, in order).
 
-    Same rule as the single-GPU batch policy: the amendment must name the exact
-    base bytes and the current pack, and runtime materialization rules are not
-    scalar policy values, so they stay absent and are reported by the product.
-    Returns (values, source_document_sha256).
+    Each amendment must name the exact bytes of the document before it and the
+    current pack. Later decisions replace earlier ones for the same key.
+    Runtime materialization rules are not scalar policy values, so they stay
+    absent and are reported by the product. Returns (values, source_document_sha256).
     """
     from hashlib import sha256
     from guard.models import canonical_json
-    base, amendment = [json.loads(path.read_bytes()) for path in ENTERPRISE_DECISIONS]
-    if (base.get("status") != "CONFIRMED" or amendment.get("status") != "CONFIRMED"
-            or amendment["base_document"]["file_sha256"] != sha256(ENTERPRISE_DECISIONS[0].read_bytes()).hexdigest()
-            or amendment["pack_ref"] != pack.ref().model_dump(mode="json")):
+    documents = [json.loads(path.read_bytes()) for path in ENTERPRISE_DECISIONS]
+    if any(document.get("status") != "CONFIRMED" for document in documents):
         raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
+    for previous, amendment in zip(ENTERPRISE_DECISIONS, documents[1:]):
+        if (amendment["base_document"]["file_sha256"] != sha256(previous.read_bytes()).hexdigest()
+                or amendment["pack_ref"] != pack.ref().model_dump(mode="json")):
+            raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
     selected = set(checks)
-    runtime_keys = {(item["check_id"], item["key"]) for item in base["runtime_materialization_required"]}
+    runtime_keys = {(item["check_id"], item["key"]) for item in documents[0]["runtime_materialization_required"]}
     values = {}
-    for item in [*base["decisions"], *amendment["decisions"]]:
-        if item["check_id"] in selected and (item["check_id"], item["key"]) not in runtime_keys:
-            values.setdefault(item["check_id"], {})[item["key"]] = item["value"]
-    return values, sha256(canonical_json([base, amendment])).hexdigest()
+    for document in documents:
+        for item in document["decisions"]:
+            if item["check_id"] in selected and (item["check_id"], item["key"]) not in runtime_keys:
+                values.setdefault(item["check_id"], {})[item["key"]] = item["value"]
+    return values, sha256(canonical_json(documents)).hexdigest()
 
 
 def single_gpu_checks(pack):
     active = {check.id for check in pack.active_checks()}
-    if not SINGLE_GPU_EXCLUDED <= active:
+    if not (SINGLE_GPU_EXCLUDED | RUNTIME_OWNED_CHECKS) <= active:
         raise ValueError("SINGLE_GPU_SCOPE_CHANGED")
-    return sorted(active - SINGLE_GPU_EXCLUDED)
+    return sorted(active - SINGLE_GPU_EXCLUDED - RUNTIME_OWNED_CHECKS)
 
 
 def selected_checks(pack, environments, policy):

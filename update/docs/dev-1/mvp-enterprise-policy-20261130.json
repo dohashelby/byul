@@ -1,0 +1,39 @@
+{
+ "schema": "byul-owned-mvp-policy-amendment/1",
+ "id": "POLICY-MVP64-20261130-V3",
+ "status": "CONFIRMED",
+ "authority": {
+  "decided_by": "user",
+  "instruction": "네, 수정안대로",
+  "recorded_by": "Claude",
+  "decided_at": "2026-11-30T05:59:11Z"
+ },
+ "scope": "Only the owned isolated single-GPU lab. The update scope no longer covers a Gateway (runtime-owned; DECISIONS 2026-11-30); no external enterprise acceptance is asserted.",
+ "base_document": {
+  "path": "docs/dev-1/mvp-enterprise-policy-20261118.json",
+  "id": "POLICY-MVP69-20261118-V2",
+  "file_sha256": "c5c47030710e016171308f6c17cbc4cf045cac6ebceaa16ac3e2f580c5b29d24"
+ },
+ "pack_ref": {
+  "kind": "PACK",
+  "id": "PACK-BASELINE",
+  "revision": 39,
+  "sha256": "f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd"
+ },
+ "inheritance": "Preserve every prior confirmed value and runtime-binding rule. Only REQ-06 stored_origins changes: the deployment under update verification has no Gateway origin, so the engine origin is the one tested.",
+ "runtime_identity_fabricated": false,
+ "observed_values_used_to_relax_policy": false,
+ "source_projection_registered": false,
+ "engine_executed": false,
+ "decisions": [
+  {
+   "check_id": "REQ-06",
+   "key": "stored_origins",
+   "type": "list[str]",
+   "required": true,
+   "value": ["direct"],
+   "decision_state": "USER_DECISION",
+   "basis": "Gateway-related checks belong to the runtime solution (2026-11-30). The stored Responses API is an engine feature, so its object authorization is tested on the engine origin only."
+  }
+ ]
+}

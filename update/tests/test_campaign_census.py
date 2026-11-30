@@ -47,11 +47,15 @@ def _blocked(*_args, **_kwargs):
     raise OSError("CAMPAIGN_CENSUS_IO_BLOCKED")
 
 
-def test_single_gpu_selection_is_the_63_checks_outside_tp2():
+def test_single_gpu_selection_is_the_58_checks_outside_tp2_and_runtime_owned_scope():
     from guard.models import load_pack
     pack = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
     checks = campaign.single_gpu_checks(pack)
-    assert len(checks) == 63 and not set(checks) & campaign.SINGLE_GPU_EXCLUDED
+    # 69 active - 6 TP2 - 5 runtime-owned (Gateway, identity, credential, record access; 2026-11-30)
+    assert len(checks) == 58
+    assert not set(checks) & (campaign.SINGLE_GPU_EXCLUDED | campaign.RUNTIME_OWNED_CHECKS)
+    values, _ = campaign.enterprise_policy_values(pack, checks)
+    assert values["REQ-06"]["stored_origins"] == ["direct"]
 
 
 def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: F811
@@ -65,7 +69,7 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     values, _ = campaign.enterprise_policy_values(pack, checks)
     values.update(base.values)
     pol = base.model_copy(update={"values": values, "scope": base.scope.model_copy(update={
-        "include": checks, "exclude": sorted(campaign.SINGLE_GPU_EXCLUDED)})}).seal()
+        "include": checks, "exclude": sorted(campaign.SINGLE_GPU_EXCLUDED | campaign.RUNTIME_OWNED_CHECKS)})}).seal()
     assert campaign.selected_checks(pack, envs, pol) == checks
 
     candidate_target = tmp_path / "candidate-after-baseline.json"

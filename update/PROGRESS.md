@@ -1,3 +1,10 @@
+## 2026-11-30 — Gateway 관련 5개 runtime 담당, update 범위 64개
+
+- 결정: REQ-04, REQ-15, PLT-10, PLT-11, OBS-06은 runtime 솔루션이 맡는다(DECISIONS 2026-11-30, 같은 날 "Gateway 배포 추진"을 대체). update 범위 64개, 단일 GPU 일괄 58개.
+- 한 일: `campaign_config.RUNTIME_OWNED_CHECKS`로 일괄 선택에서 뺐다. 정책 결정 연쇄에 11-30 보정(`docs/dev-1/mvp-enterprise-policy-20261130.json`, REQ-06 `stored_origins = ["direct"]`)을 더하고, 조합 함수가 문서마다 앞 문서의 바이트 해시와 팩 Ref를 확인한다. `update/CLAUDE.md`·`AGENTS.md` 5절을 64개 기준으로 함께 고쳤다. 더는 현행이 아닌 Gateway 요구사항 문서는 지웠다(요점은 DECISIONS).
+- 테스트 결과: 로컬 실행 없음. 대조표 시험의 선택 수(58)와 REQ-06 정책값은 PR CI로 확인한다.
+- 다음 단계: REQ-02 엔진 직통 경로 기록 생산자. 팩 퇴역 시점과 OBS-06의 runtime 담당 여부는 열린 질문이다.
+
 ## 2026-11-30 — AWS 실측 준비: 시나리오·센서 목록·준비 파일 연결
 
 - 한 일: 조립 도구에 세 가지를 더했다.

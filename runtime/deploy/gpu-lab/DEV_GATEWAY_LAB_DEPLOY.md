@@ -85,14 +85,24 @@ ssh <TARGET_HOST> "sudo ctr -n k8s.io images ls | grep serving-gateway"
 포트 포워딩으로 개발판 Gateway에 연결한 뒤 실행한다.
 
 ```bash
-# 1) agent 프로필 시연
+# 1) agent 프로필 시연 (--model에 정책 승인 모델 별칭 명시, 선택 옵션은 --config JSON)
 BYUL_AGENT_TOKEN=... BYUL_BASIC_TOKEN=... python3 runtime/labtools/agent_demo.py \
-  --url http://127.0.0.1:8080 --model <MODEL_ALIAS> --tool-choice named
+  --url http://127.0.0.1:8080 --model <MODEL_ALIAS> --config /tmp/agent-demo.json
 
-# 2) 공정성 시연 (기존 fairness_load.py)
+# 2) 공정성 시연 (fairness_load.py --config JSON)
+cat <<'EOF' > /tmp/fairness-run.json
+{
+  "url": "http://127.0.0.1:8080",
+  "model": "<MODEL_ALIAS>",
+  "label": "fair-queue",
+  "out": "/tmp/fairness-demo.json",
+  "duration": 60,
+  "heavy_concurrency": 4,
+  "light_interval": 1.0
+}
+EOF
 BYUL_HEAVY_TOKEN=... BYUL_LIGHT_TOKEN=... python3 runtime/labtools/fairness_load.py \
-  --url http://127.0.0.1:8080 --model <MODEL_ALIAS> --label fair-queue \
-  --duration 60 --heavy-concurrency 4 --light-interval 1.0 --out /tmp/fairness-demo.json
+  --config /tmp/fairness-run.json --out /tmp/fairness-demo.json
 ```
 
 ---

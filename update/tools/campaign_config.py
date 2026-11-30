@@ -102,6 +102,28 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
     return config
 
 
+def operator_declarations(pack, config):
+    """Per selected check, the `[run_binding.<CHECK>]` keys the operator must still declare per side.
+
+    Only the existing definition (`run_binding.config_keys`) is read; nothing is filled.
+    """
+    from guard.configuration import for_side
+    from guard.executors import run_binding
+    out = {}
+    for cid in config["update"]["allowed_checks"]:
+        required = run_binding.config_keys(pack.checks[cid])
+        if not required:
+            continue
+        missing = {}
+        for side in SIDES:
+            declared = (for_side(config, side).get("run_binding") or {}).get(cid)
+            absent = sorted(required - set(declared if type(declared) is dict else ()))
+            if absent:
+                missing[side] = absent
+        out[cid] = {"executor": pack.checks[cid].executor, "required": sorted(required), "missing": missing}
+    return out
+
+
 def write(config, path):
     text = dumps_toml(config)
     if tomllib.loads(text) != config:
@@ -136,8 +158,11 @@ def main(argv=None):
                    sides=sides, binding=args.binding)
     write(config, args.out)
     excluded = sorted({check.id for check in pack.active_checks()} - set(checks))
+    declarations = operator_declarations(pack, config)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
-                      "not_selected": excluded}, ensure_ascii=False))
+                      "not_selected": excluded,
+                      "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]}},
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":

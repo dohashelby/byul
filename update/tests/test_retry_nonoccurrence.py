@@ -94,6 +94,18 @@ def test_policy_takes_bound_values_and_enterprise_decisions_only():
     assert nonoccurrence.attempt_values(values) == {
         "attempt_environment_sha256": "a" * 64, "attempt_target_sha256": "b" * 64,
         "attempt_validity_start": values["retry_validity_start"], "attempt_validity_end": values["retry_validity_end"]}
+    for bad in (policy(retry_policy_mode="SOMETIMES"), policy(retry_session="ab" * 16),
+                policy(retry_limits={**LIMITS, "max_attempts": 0}), policy(retry_target_sha256="x")):
+        with pytest.raises(ValueError, match="^RETRY_NONOCCURRENCE_POLICY_INVALID$"):
+            nonoccurrence.normalize_policy(bad)
+
+
+def test_projection_keeps_matched_rows_per_case_even_without_a_packet():
+    assert project_attempts(None, trials())["match_rows"] == {}
+
+
+def test_dispatch_selects_the_engine_path_only_with_the_option():
+    engine = KubernetesRequestTerminationExecutor({"target": "t.json", "prepared": "p.json", RETRY_NONOCCURRENCE_OPTION: True})
     consumer = engine._consumer(CHECK)
     assert type(consumer) is nonoccurrence.KubernetesRetryNonoccurrenceExecutor
     assert isinstance(consumer, KubernetesRequestAttemptsExecutor)

@@ -191,6 +191,119 @@ def operator_declarations(pack, config):
     return out
 
 
+class FragmentConflict(ValueError):
+    pass
+
+
+def load_fragment(path):
+    """A producer output: guard TOML/JSON config or J02 spec (YAML/JSON)."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".toml":
+        return tomllib.loads(text)
+    if path.suffix in {".yaml", ".yml"}:
+        import yaml
+        return yaml.safe_load(text)
+    return json.loads(text)
+
+
+def _fragment_parts(document, executors, target_sides):
+    """{side: {"check_config", "run_binding", "sections"}} and the dropped top-level keys."""
+    if type(document) is not dict:
+        raise FragmentConflict("CAMPAIGN_FRAGMENT_INVALID")
+    parts = {side: {"check_config": {}, "run_binding": {}, "sections": {}} for side in SIDES}
+    dropped = set()
+
+    def take(source, sides, where):
+        for key, value in source.items():
+            if key in ("check_config", "run_binding") and type(value) is dict:
+                for side in sides:
+                    _merge_into(parts[side][key], deepcopy(value), f"{where}.{key}")
+            elif key == "checks" and type(value) is dict:  # J02 spec: checks.<CID>.{executor, run_binding}
+                for cid, entry in value.items():
+                    if type(entry) is not dict:
+                        raise FragmentConflict("CAMPAIGN_FRAGMENT_INVALID")
+                    for field, section in (("executor", "check_config"), ("run_binding", "run_binding")):
+                        if type(entry.get(field)) is dict:
+                            for side in sides:
+                                _merge_into(parts[side][section], {cid: deepcopy(entry[field])}, f"{where}.checks")
+            elif key == "executors" and type(value) is dict and all(type(v) is dict for v in value.values()):
+                take(value, sides, f"{where}.executors")  # J02 spec per-side executor sections
+            elif key in executors and type(value) is dict:
+                for side in sides:
+                    _merge_into(parts[side]["sections"], {key: deepcopy(value)}, where)
+            elif key not in ("sides", "shared"):
+                dropped.add(f"{where}.{key}")
+
+    take(document, target_sides, "fragment")
+    if type(document.get("shared")) is dict:
+        take(document["shared"], SIDES, "fragment.shared")
+    for side, section in (document.get("sides") or {}).items():
+        if side not in SIDES or type(section) is not dict:
+            raise FragmentConflict("CAMPAIGN_FRAGMENT_SIDE_INVALID")
+        if side in target_sides:
+            take(section, (side,), f"fragment.sides.{side}")
+    return parts, sorted(dropped)
+
+
+def _merge_into(target, source, where):
+    for key, value in source.items():
+        if key not in target:
+            target[key] = value
+        elif type(target[key]) is dict and type(value) is dict:
+            _merge_into(target[key], value, f"{where}.{key}")
+        elif target[key] != value:
+            raise FragmentConflict(f"CAMPAIGN_FRAGMENT_CONFLICT:{where}.{key}")
+
+
+def _check_effective(effective, source, where):
+    """A fragment may add to the campaign view of a side, never change what it already says."""
+    for key, value in source.items():
+        if key not in effective:
+            continue
+        if type(effective[key]) is dict and type(value) is dict:
+            _check_effective(effective[key], value, f"{where}.{key}")
+        elif effective[key] != value:
+            raise FragmentConflict(f"CAMPAIGN_FRAGMENT_CONFLICT:{where}.{key}")
+
+
+def merge_fragments(config, pack, fragments):
+    """Merge producer outputs into the campaign's per-side sections, in place.
+
+    `fragments` is a list of (side or None, document). A document without a
+    side applies to both sides unless it carries its own `sides`. Run scope
+    keys (`update.allowed_checks`, `audit`, ...) are dropped and reported, so
+    a producer cannot turn the campaign back into per-check runs. Equal values
+    may repeat; a different value for anything the campaign or an earlier
+    fragment already set stops the merge. Returns the merge report.
+    """
+    from guard.configuration import for_side
+    executors = {check.executor for check in pack.checks.values() if check.executor}
+    report = {"fragments": [], "dropped": []}
+    for index, (side, document) in enumerate(fragments):
+        if side is not None and side not in SIDES:
+            raise FragmentConflict("CAMPAIGN_FRAGMENT_SIDE_INVALID")
+        parts, dropped = _fragment_parts(document, executors, (side,) if side else SIDES)
+        merged = {}
+        for name in SIDES:
+            effective = for_side(config, name)
+            out = config["sides"].setdefault(name, {})
+            for key in ("check_config", "run_binding"):
+                if parts[name][key]:
+                    _check_effective(effective.get(key) or {}, parts[name][key], f"{name}.{key}")
+                    _merge_into(out.setdefault(key, {}), parts[name][key], f"{name}.{key}")
+            for executor, section in parts[name]["sections"].items():
+                if executor not in config["executors"]:
+                    dropped.append(f"fragment.{executor}:not-selected")
+                    continue
+                _check_effective(effective.get(executor) or {}, section, f"{name}.{executor}")
+                _merge_into(out.setdefault(executor, {}), section, f"{name}.{executor}")
+            merged[name] = sorted({*parts[name]["check_config"], *parts[name]["run_binding"]})
+        report["fragments"].append({"index": index, "side": side, "checks": merged})
+        report["dropped"].extend(f"#{index}:{key}" for key in dropped)
+    return report
+
+
 def write(config, path):
     text = dumps_toml(config)
     if tomllib.loads(text) != config:
@@ -210,6 +323,8 @@ def main(argv=None):
     parser.add_argument("--candidate-target", type=Path, required=True,
                         help="written by the operator after baseline termination when the binding is after_baseline")
     parser.add_argument("--sides", type=Path, help="operator per-side sections (JSON)")
+    parser.add_argument("--fragment", action="append", default=[], metavar="[SIDE=]PATH",
+                        help="producer output to merge (guard TOML/JSON or J02 spec YAML); repeatable")
     parser.add_argument("--binding", choices=sorted(CANDIDATE_BINDINGS), default="after_baseline")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -223,11 +338,17 @@ def main(argv=None):
     config = build(pack, environments, checks,
                    {"baseline": args.baseline_target, "candidate": args.candidate_target},
                    sides=sides, binding=args.binding)
+    fragments = []
+    for item in args.fragment:
+        head, _, rest = item.partition("=")
+        side, path = (head, rest) if head in SIDES and rest else (None, item)
+        fragments.append((side, load_fragment(path)))
+    merged = merge_fragments(config, pack, fragments)
     write(config, args.out)
     excluded = sorted({check.id for check in pack.active_checks()} - set(checks))
     declarations = operator_declarations(pack, config)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
-                      "not_selected": excluded,
+                      "not_selected": excluded, "fragments": merged,
                       "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]},
                       "executor_files_missing": {cid: row["executor_files_missing"] for cid, row in declarations.items()
                                                  if row["executor_files_missing"]}},

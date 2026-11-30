@@ -1,3 +1,10 @@
+## 2026-11-30 — AWS 실측 준비 1단계: 생성 도구 출력의 일괄 설정 연결
+
+- 배경: 입력 생성 도구(`supply_lab`, `obs11_capture`, `engine_sensor_pair_inputs`, `mvp_metadata_wiring` 등)는 각자 판본 하나짜리 audit 설정이나 자기 `allowed_checks`를 쓴다. 그대로 쓰면 AWS에서 다시 점검별 실행 경로가 된다. 입력을 만드는 도구가 아예 없는 점검(OBS-06, REQ-02 GPU, REQ-04, REQ-06, PLT-10·11 발급 사건, LIF-07·09 시나리오, LIF-05·06·16 세대 선택, LIF-13 센서 목록)도 확인했다.
+- 한 일: `campaign_config.merge_fragments`와 `--fragment [SIDE=]PATH`를 추가했다. guard TOML/JSON(판본 하나 또는 `sides`)과 J02 명세 조각(YAML/JSON)을 받아 일괄 설정의 판본별 `check_config`·`run_binding`·실행기 설정으로 합친다. 조각의 `allowed_checks`·`audit`·`update` 같은 실행 범위 키는 버리고 보고한다. 일괄 설정이 이미 정한 대상·검토 모드나 앞선 조각과 다른 값은 거부한다.
+- 테스트 결과: 로컬 실행 없음. `tests/test_campaign_config.py`(실제 생성 도구 출력 모양 3종, 충돌, 범위 키 제거, 선언 목록 감소)는 PR CI로 확인한다.
+- 다음 단계: 입력 생성 도구가 없는 점검을 단기 구현 가능과 구조상 UNKNOWN으로 나눈다. 그 뒤 비용 승인을 받아 AWS에서 같은 일괄 설정으로 실행한다.
+
 ## 2026-11-30 — 대조표 2판 분석과 운영자 선언 목록 확장
 
 - 2판 결과(#311 CI): 126행 중 66행(33개 점검)이 실행기에 도달했고 일괄 자체의 중단은 0건이다. 남은 30개 점검은 다음과 같다.

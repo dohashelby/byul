@@ -60,3 +60,26 @@ def test_members_stack_on_one_private_base(tmp_path, monkeypatch):
     assert {'InitializationObservation', 'ProfilerObservation', 'TerminationObservation'} <= observations
     assert 'CheckpointWriterMixin' in {cls.__name__ for cls in inspect.getmro(base.Writer)}
     assert base.MAX_ROWS == termination_member.MAX_ROWS and base.MAX_BYTES == termination_member.MAX_BYTES
+
+
+def test_campaign_consumers_accept_the_composite():
+    from guard.adapters import vllm_termination_projection as projection23
+    from guard.executors.kubernetes_request_attempts import KubernetesRequestAttemptsExecutor
+    from guard.executors.kubernetes_request_termination import KubernetesRequestTerminationExecutor
+    from guard.executors.kubernetes_retry_nonoccurrence import KubernetesRetryNonoccurrenceExecutor
+    for executor in (KubernetesRequestTerminationExecutor, KubernetesRequestAttemptsExecutor,
+                     KubernetesRetryNonoccurrenceExecutor):
+        assert PROFILE in executor.supported_native_profiles
+    assert PROFILE in projection23.TERMINATION_PROFILES
+    source = Path(__import__('guard.executors.kubernetes_initialization', fromlist=['x']).__file__).read_text()
+    assert 'CAMPAIGN_031_PROFILE' in source
+    source = Path(__import__('guard.executors.kubernetes_profiler_control', fromlist=['x']).__file__).read_text()
+    assert 'CAMPAIGN_031_PROFILE' in source
+
+
+def test_termination_dispatch_routes_the_composite_to_the_native23_projection():
+    from guard.adapters.vllm_request_termination import project_native
+    packet = {'session': 'ab' * 16, 'recordings': [{'capture': {'records': [{'payload': {'profile': PROFILE}}]}}]}
+    result = project_native(packet, 'cd' * 32, 1000, ['scheduler_state'])
+    # The native23 projector rejects this skeleton packet as a whole; the legacy path would not name it.
+    assert result['diagnostic_codes'] == ['TERMINATION_NATIVE23_PACKET_INVALID']

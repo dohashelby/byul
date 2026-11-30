@@ -27,7 +27,7 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, req
             'deadline_conflict_candidates':[],'activation_steps':rows,'activation_violations':[],
             'activation_missing':[r['scope']for r in rows if not r['termination_verified']],
             'activation_scope_complete':projected['native_termination_verified']}
-    if type(packet)is dict and type(packet.get('recordings'))is list and any(type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')=='vllm-native-lifecycle-metadata/23'for r in packet['recordings']):
+    if type(packet)is dict and type(packet.get('recordings'))is list and any(type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')in{'vllm-native-lifecycle-metadata/23','vllm-native-lifecycle-metadata/38'}for r in packet['recordings']):
         from .vllm_termination_projection import project_native as project23
         return project23(packet,request_sha256,max_delay_ms,required_scopes)
     result={"binding_observed":False,"anchor":None,"events":[],"deadline_conflict_candidates":[],

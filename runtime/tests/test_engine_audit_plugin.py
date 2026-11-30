@@ -231,6 +231,55 @@ class EngineAuditPluginTests(unittest.TestCase):
                         engine._tokenize_prompt("second")
                 self.assertEqual(calls, ["first"])
 
+    def test_fail_open_retries_and_writes_after_transient_disk_error(self) -> None:
+        from serving_runtime.audit_plugin.plugin import WriterOptions
+
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            with AuditSpanWriter(
+                log_path,
+                options=WriterOptions(runtime_fail_closed=False, async_write=True),
+            ) as writer:
+                real_write = writer._write_lines_locked
+
+                def fail_once(_lines: list[str]) -> None:
+                    raise OSError("temporary disk full")
+
+                writer._write_lines_locked = fail_once  # type: ignore[method-assign]
+                ok1 = writer.write_span(
+                    stage="tokenize",
+                    request_id="chatcmpl-transient-1",
+                    start_mono_ns=1,
+                    end_mono_ns=2,
+                    start_wall="2026-12-01T00:00:00+00:00",
+                    end_wall="2026-12-01T00:00:00+00:00",
+                    outcome="ok",
+                )
+                self.assertTrue(ok1)
+                writer.flush()
+                self.assertFalse(writer.healthy)
+                self.assertEqual(writer.dropped_spans, 1)
+
+                # Disk recovers: fail-open mode must keep enqueuing and write subsequent spans.
+                writer._write_lines_locked = real_write  # type: ignore[method-assign]
+                ok2 = writer.write_span(
+                    stage="tokenize",
+                    request_id="chatcmpl-recovered-2",
+                    start_mono_ns=3,
+                    end_mono_ns=4,
+                    start_wall="2026-12-01T00:00:01+00:00",
+                    end_wall="2026-12-01T00:00:01+00:00",
+                    outcome="ok",
+                )
+                self.assertTrue(ok2)
+                writer.flush()
+                self.assertEqual(writer.written_spans, 1)
+                self.assertFalse(writer.healthy)  # latch stays exposed in health_status
+
+            lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(lines[0]["request_id"], "chatcmpl-recovered-2")
+
     def test_overhead_within_budget(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"

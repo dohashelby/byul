@@ -275,14 +275,13 @@ class AuditSpanWriter:
                 self._fh.close()
 
     def write_record(self, span: AuditSpan) -> bool:
-        with self._lock:
-            unhealthy = self._unhealthy_error
+        if self.runtime_fail_closed:
+            with self._lock:
+                unhealthy = self._unhealthy_error
+                if unhealthy is not None:
+                    self.dropped_spans += 1
             if unhealthy is not None:
-                self.dropped_spans += 1
-        if unhealthy is not None:
-            if self.runtime_fail_closed:
                 raise OSError(f"audit writer unhealthy: {unhealthy}")
-            return False
         record: dict[str, Any] = {
             "schema_version": AUDIT_SCHEMA_VERSION,
             "engine": self.engine,

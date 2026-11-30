@@ -1,3 +1,13 @@
+## 2026-11-30 — Gateway 관련 점검은 runtime 솔루션 담당, update 범위 64개
+
+사용자 결정("우리 런타임 솔루션이 있기 때문에 업데이트 검증에서 gateway 관련은 안보는거", 수정안에 "네, 수정안대로"). 같은 날의 "Gateway 배포 추진" 결정을 대체한다.
+
+- update 범위에서 뺀다(runtime 솔루션 담당): REQ-04(신원 사칭), REQ-15(검증된 신원에 따른 캐시 집단), PLT-10(자격 철회), PLT-11(열린 연결·세션 철회), OBS-06(기록·진단 사본 접근). 근거: 동작이 Gateway·신원 검증·자격 발급·기록 저장 계층에 있다. REQ-15는 Gateway가 인증한 주체로 집단을 대조하므로 엔진에 집단을 직접 넣으면 위조 사례 자체가 된다. OBS-06을 runtime이 실제로 다루는지는 확인이 필요하다.
+- 적용: 일괄 범위 제외(`tools/campaign_config.py` `RUNTIME_OWNED_CHECKS`)로 한다. 팩 퇴역은 팩 판본 변경과 정책 연쇄·소스 목록·시험 전제를 함께 바꿔야 해서 다음 팩 판본에서 한다(열린 질문).
+- REQ-06은 저장 Responses가 엔진 기능이므로 엔진 경로로 본다. 정책 보정 `docs/dev-1/mvp-enterprise-policy-20261130.json`(11-18 보정을 바이트 해시로 잇는 3번째 문서)으로 `stored_origins`를 `["direct"]`로 바꿨다. 실행기 코드는 바꾸지 않았다(원래 `direct`만도 받는다).
+- REQ-02는 엔진의 경로 처리(`root_path` 등)로 계속 본다. 경로 기록 파일(`route-observations.json`) 생산자는 엔진 직통 경로용으로 새로 만든다.
+- 결과: update 범위 64개, 단일 GPU 일괄 58개(TP2 6개 제외). UNKNOWN 합집합 목표는 64개 중 6개 이하다.
+
 ## 2026-11-30 — 측정은 단일 일괄 설정 경로로만
 
 사용자 질문("수동으로 하나하나 하는거랑 전체 하는거랑 경로 달라서 문제 생기면 어떡함")에 따라, 점검 결과는 `tools/campaign_config.py`가 만든 하나의 전체 일괄 설정으로 실행한 `guard update` 결과만 진행도로 센다. 점검별 단독 실행은 진행도로 세지 않는다. GPU 실행 전에는 `gpu63-single` CI의 경로 대조표로 실행기 전 중단을 먼저 확인한다.
@@ -566,6 +576,11 @@ main9365a65b에서 새 브랜치를 만들고 승인된 #281 소스972783ea와 #
 - 2026-10-19 · 모델: `Execution.operator{by,at}`·`override_reason`, `ExecutorInfo.default_judge`, `CheckRow.evidence_source`·`replaced`, `Report.evidence_counts` — 모두 비어 있으면 직렬화에서 빠짐(기존 해시 유지). 사람이 입력한 증거(operator 있음)는 모델이 MEASURED를 거부.
 
 ## 열린 질문
+
+### runtime 담당 5개의 팩 퇴역 (2026-11-30)
+
+- REQ-04·REQ-15·PLT-10·PLT-11·OBS-06은 지금 일괄 범위에서만 빠져 있다. 다음 팩 판본에서 퇴역시킬지, 정책 결정 연쇄(팩 Ref)·소스 고정 목록·69개 전제 시험을 함께 갱신할 시점을 정해야 한다.
+- OBS-06(기록·진단 사본 접근 통제)을 runtime 솔루션이 실제로 다루는지 runtime 쪽 확인이 필요하다.
 
 ### 팩 39 적용 근거와 REQ-01·03 범위 (2026-11-19)
 

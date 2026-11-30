@@ -30,6 +30,7 @@ import argparse
 from copy import deepcopy
 import json
 from pathlib import Path
+import secrets
 import tomllib
 
 from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
@@ -56,6 +57,10 @@ SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})
 PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
 
+# Checks whose run binding asks only for this run's own label: the session names the
+# objects that run creates (REQ-06 owned Responses) and is kept as a hash. No external
+# producer exists or is needed, so each campaign side gets a fresh one unless declared.
+RUN_LABEL_SESSION_CHECKS = frozenset({"REQ-06"})
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
@@ -152,6 +157,10 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
                 out[key] = declared.pop(key)
         out.update(declared)  # Other operator sections are kept exactly.
         config["sides"][side] = out
+        for cid in sorted(RUN_LABEL_SESSION_CHECKS & set(checks)):
+            bindings = out.setdefault("run_binding", {})
+            if cid not in bindings:
+                bindings[cid] = {"record_session": secrets.token_hex(16)}
     return config
 
 

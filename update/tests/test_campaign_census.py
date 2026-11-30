@@ -149,6 +149,11 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     out.write_text(json.dumps(census, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
     assert census["run_error"] is None, census["run_error"]
+    # The checks sharing one lifecycle session per version run first, in the fixed order (decision A).
+    from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
+    for side in SIDES:
+        order = [row.check_id for row in evidence if row.side.value == side]
+        assert order[:len(SHARED_LIFECYCLE_SESSION_ORDER)] == list(SHARED_LIFECYCLE_SESSION_ORDER), order
     assert {(r["check_id"], r["side"]) for r in census["rows"]} == {(c, s) for c in checks for s in SIDES}
     assert not [r for r in census["rows"] if r["reason"] in CAMPAIGN_STOPS], census["summary"]
     assert set(environment_side) == {env.ref().sha256 for env in envs}

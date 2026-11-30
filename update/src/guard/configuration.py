@@ -83,6 +83,9 @@ RETRY_RECORD_SNAPSHOT_OPTION = "retry_record_snapshot_only"
 # closed REQ-12 procedure on the one campaign boot (2026-11-30 user decision).
 RETRY_NONOCCURRENCE_OPTION = "retry_nonoccurrence_only"
 RETRY_NONOCCURRENCE_SCOPE_ERROR = "RETRY_NONOCCURRENCE_SCOPE_INVALID"
+# Campaign checks that share one native lifecycle session per engine version, in
+# dispatch order. Only the last one seals the session (2026-11-30, decision A).
+SHARED_LIFECYCLE_SESSION_ORDER = ("LIF-07", "REQ-05", "LIF-12", "REQ-12", "LIF-10", "LIF-14")
 RETRY_RECORD_SNAPSHOT_SCOPE_ERROR = "RETRY_RECORD_SNAPSHOT_SCOPE_INVALID"
 COLLECTION_STATUS_SNAPSHOT_OPTION = "collection_status_snapshot_only"
 COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR = "COLLECTION_STATUS_SNAPSHOT_SCOPE_INVALID"

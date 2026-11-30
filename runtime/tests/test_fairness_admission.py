@@ -460,6 +460,7 @@ class FairnessGatewayHttpTests(AuthHttpBase):
                 {
                     "policy_id": policy.policy_id,
                     "policy_version": policy.policy_version,
+                    "sha256": self.gateway.policy_state.sha256,
                     "revoked_at": "2026-11-30T00:00:00+00:00",
                     "reason": "revoked while queued",
                 },

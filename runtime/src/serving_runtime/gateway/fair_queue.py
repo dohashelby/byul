@@ -37,6 +37,7 @@ REFUSED_QUEUE_TIMEOUT = "fair_queue_timeout"
 @dataclass
 class _Waiter:
     flow_id: str
+    estimated_cost: int = 0
     event: threading.Event = field(default_factory=threading.Event)
     granted: bool = False
     abandoned: bool = False
@@ -100,18 +101,21 @@ class FairSlotPool:
             return {"in_flight": self._in_flight, "limit": self._limit}
 
     # Fair waiting --------------------------------------------------------
-    def acquire_fair(self, flow_id: str | None) -> bool | str:
+    def acquire_fair(self, flow_id: str | None, *, estimated_cost: int = 0) -> bool | str:
         """Take a slot now, or wait in VTC order. Returns True or a refusal ID."""
         flow = flow_id or ANONYMOUS_FLOW
+        reserve = max(0, int(estimated_cost))
         with self._lock:
             if self._in_flight < self._limit and not self._waiting:
                 self._in_flight += 1
+                if reserve > 0:
+                    self._counters[flow] = self._counters.get(flow, 0) + reserve
                 self._stats["granted_direct"] += 1
                 return True
             if not self.waits or self._waiting >= self._max_waiting:
                 self._stats["refused_full"] += 1
                 return REFUSED_QUEUE_FULL if self.waits else False
-            waiter = _Waiter(flow)
+            waiter = _Waiter(flow, estimated_cost=reserve)
             queue = self._queues.get(flow)
             if queue is None:
                 # Lift an idle flow so it cannot bank credit while away.
@@ -149,6 +153,14 @@ class FairSlotPool:
             if flow in self._counters:
                 self._counters[flow] = max(0, self._counters[flow] - cost)
 
+    def settle(self, flow_id: str | None, reserved: int, actual: int) -> None:
+        """Reconcile a previously reserved estimated cost with actual measured cost."""
+        delta = int(actual) - max(0, int(reserved))
+        if delta > 0:
+            self.charge(flow_id, delta)
+        elif delta < 0:
+            self.refund(flow_id, -delta)
+
     def fair_status(self) -> dict[str, object]:
         with self._lock:
             return {
@@ -168,13 +180,18 @@ class FairSlotPool:
             queue = self._queues[flow]
             waiter = queue.popleft()
             self._waiting -= 1
-            if not queue:
-                del self._queues[flow]
-                self._floor = self._counters.get(flow, 0)
             if waiter.abandoned:
+                if not queue:
+                    del self._queues[flow]
+                    self._floor = self._counters.get(flow, 0)
                 continue
             waiter.granted = True
             self._in_flight += 1
+            if waiter.estimated_cost > 0:
+                self._counters[flow] = self._counters.get(flow, 0) + waiter.estimated_cost
+            if not queue:
+                del self._queues[flow]
+                self._floor = self._counters.get(flow, 0)
             waiter.event.set()
 
     def _remove_waiter_locked(self, waiter: _Waiter) -> None:

@@ -275,6 +275,51 @@ class FairSlotPoolTests(unittest.TestCase):
         pool.refund("unknown", 5)
         self.assertNotIn("unknown", pool.fair_status()["counters"])
 
+    def test_consecutive_slot_handoff_applies_reserved_cost_and_settles(self) -> None:
+        pool = FairSlotPool(2, wait_s=1.0)
+        self.assertTrue(pool.try_acquire())
+        self.assertTrue(pool.try_acquire())
+        pool.charge("b", 50)
+        granted: list[str] = []
+        lock = threading.Lock()
+
+        def wait_flow(name: str, est: int) -> None:
+            res = pool.acquire_fair(name, estimated_cost=est)
+            if res is True:
+                with lock:
+                    granted.append(name)
+
+        t_a1 = threading.Thread(target=wait_flow, args=("a", 100))
+        t_a2 = threading.Thread(target=wait_flow, args=("a", 100))
+        t_b1 = threading.Thread(target=wait_flow, args=("b", 10))
+        t_a1.start()
+        self.wait_for(lambda: pool.fair_status()["waiting"] == 1)
+        t_a2.start()
+        self.wait_for(lambda: pool.fair_status()["waiting"] == 2)
+        t_b1.start()
+        self.wait_for(lambda: pool.fair_status()["waiting"] == 3)
+
+        # Two slots free consecutively before any waiter thread calls charge():
+        # 1st goes to a (0 -> reserved 100), 2nd must go to b (50 < 100).
+        pool.release()
+        pool.release()
+        t_a1.join(timeout=2)
+        t_b1.join(timeout=2)
+        self.assertEqual(set(granted), {"a", "b"})
+        self.assertEqual(pool.fair_status()["counters"]["a"], 100)
+        self.assertEqual(pool.fair_status()["counters"]["b"], 60)
+
+        # Settle actual costs (refund over-reservation, charge under-reservation).
+        pool.settle("a", 100, 60)
+        pool.settle("b", 10, 25)
+        self.assertEqual(pool.fair_status()["counters"]["a"], 60)
+        self.assertEqual(pool.fair_status()["counters"]["b"], 75)
+
+        pool.release()
+        t_a2.join(timeout=2)
+        pool.release()
+        pool.release()
+
     def test_invalid_settings(self) -> None:
         for kwargs in ({"wait_s": -1}, {"wait_s": float("inf")}, {"max_waiting": -1}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):

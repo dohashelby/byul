@@ -442,7 +442,11 @@ class RequestFlow:
         decision, stream = prepared.decision, prepared.stream
         use_priority = self._scheduling_policy_priority()
         wait_started = time.monotonic() if use_priority else 0.0
-        admission = self._principal_rates.admit_request(prepared.principal, self._slot_acquirer(prepared.principal))
+        reserved_cost = (decision.max_tokens or 0) if getattr(self._concurrency, "waits", False) else 0
+        admission = self._principal_rates.admit_request(
+            prepared.principal,
+            self._slot_acquirer(prepared.principal, estimated_cost=reserved_cost),
+        )
         if not admission.admitted:
             self._reject_limit(response, request_id, decision, stream, admission.retry_after, admission.reason)
             return
@@ -451,16 +455,21 @@ class RequestFlow:
         if use_priority:
             waited_s = max(0.0, acquired_at - wait_started)
             fair_status_fn = getattr(self._concurrency, "fair_status", None)
-            counters = fair_status_fn().get("counters", {}) if fair_status_fn is not None else {}
+            raw_counters = fair_status_fn().get("counters", {}) if fair_status_fn is not None else {}
+            counters = dict(raw_counters) if isinstance(raw_counters, dict) else {}
             principal = prepared.principal
+            pid = principal.principal_id if principal is not None else None
+            if reserved_cost > 0 and pid is not None and pid in counters:
+                counters[pid] = max(0, counters[pid] - reserved_cost)
             prio = compute_request_priority(
                 principal.service_class if principal is not None else None,
-                principal.principal_id if principal is not None else None,
-                counters if isinstance(counters, dict) else None,
+                pid,
+                counters,
                 waited_s,
             )
             self._records.set_priority(prio.record())
             prepared = replace(prepared, priority=prio.priority)
+        flow_settled = False
         try:
             if not self._recheck_policy_after_wait(response, request_id, prepared, stream):
                 return
@@ -481,13 +490,18 @@ class RequestFlow:
                     )
                     return
                 prepared = replace(prepared, pod_dispatch=dispatch)
-            if self._start_request(call, prepared, acquired_at) is None:
+            if self._start_request(call, prepared, acquired_at, reserved_cost=reserved_cost) is None:
                 return
+            flow_settled = True
             if stream:
                 self._relay_stream_and_record(call, prepared, acquired_at)
                 return
             self._relay_buffered_and_record(call, prepared, acquired_at)
         finally:
+            if reserved_cost > 0 and not flow_settled:
+                refund_flow = getattr(self._concurrency, "refund", None)
+                if refund_flow is not None:
+                    refund_flow(prepared.principal.principal_id if prepared.principal is not None else None, reserved_cost)
             self._concurrency.release()
             self._principal_rates.release(prepared.principal)
 
@@ -880,13 +894,13 @@ class RequestFlow:
         if refund_flow is not None:
             refund_flow(prepared.principal.principal_id if prepared.principal is not None else None, unused)
 
-    def _slot_acquirer(self, principal):
+    def _slot_acquirer(self, principal, estimated_cost: int = 0):
         """Return the slot request for this call: fair waiting when enabled."""
         acquire_fair = getattr(self._concurrency, "acquire_fair", None)
         if acquire_fair is None or not getattr(self._concurrency, "waits", False):
             return self._concurrency.try_acquire
         flow_id = principal.principal_id if principal is not None else None
-        return lambda: acquire_fair(flow_id)
+        return lambda: acquire_fair(flow_id, estimated_cost=estimated_cost)
 
     def _reject_limit(self, response, request_id, decision, stream, retry_after, reason=None):
         if reason in (REFUSED_QUEUE_FULL, REFUSED_QUEUE_TIMEOUT):
@@ -931,7 +945,7 @@ class RequestFlow:
             extra_headers={"Retry-After": str(retry_after)},
         )
 
-    def _start_request(self, call, prepared, acquired_at):
+    def _start_request(self, call, prepared, acquired_at, *, reserved_cost: int = 0):
         response, request_id, request_kind = call.response, call.request_id, call.request_kind
         policy_snapshot, decision, document, stream, cache_salt = (
             prepared.policy_snapshot,
@@ -966,9 +980,14 @@ class RequestFlow:
         # input tokens (zero when no context check ran) plus requested output.
         token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
         self._principal_rates.charge_tokens(prepared.principal, token_cost)
-        charge_flow = getattr(self._concurrency, "charge", None)
-        if charge_flow is not None:
-            charge_flow(prepared.principal.principal_id if prepared.principal is not None else None, token_cost)
+        flow_id = prepared.principal.principal_id if prepared.principal is not None else None
+        settle_flow = getattr(self._concurrency, "settle", None)
+        if reserved_cost > 0 and settle_flow is not None:
+            settle_flow(flow_id, reserved_cost, token_cost)
+        else:
+            charge_flow = getattr(self._concurrency, "charge", None)
+            if charge_flow is not None:
+                charge_flow(flow_id, token_cost)
         if cache_salt is not None:
             self._records.mark_cache_isolation_applied()
         started = self._records.build(

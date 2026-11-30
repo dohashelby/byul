@@ -145,3 +145,10 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     assert {(r["check_id"], r["side"]) for r in census["rows"]} == {(c, s) for c in checks for s in SIDES}
     assert not [r for r in census["rows"] if r["reason"] in CAMPAIGN_STOPS], census["summary"]
     assert set(environment_side) == {env.ref().sha256 for env in envs}
+    # A generic binding stop must be explained by a missing operator declaration,
+    # so the operator list is the complete to-do before a real run.
+    declarations = census["operator_declarations"]
+    unexplained = sorted({r["check_id"] for r in census["rows"] if r["reason"] == "RUN_BINDING_UNAVAILABLE"
+                          and not (declarations.get(r["check_id"], {}).get("executor_files_missing")
+                                   or declarations.get(r["check_id"], {}).get("missing"))})
+    assert not unexplained, unexplained

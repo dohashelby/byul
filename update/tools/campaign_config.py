@@ -131,25 +131,63 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
     return config
 
 
-def operator_declarations(pack, config):
-    """Per selected check, the `[run_binding.<CHECK>]` keys the operator must still declare per side.
+def _executor_files(check, settings):
+    """Executor setting fields (other than `target`) whose file hashes the run binding reads."""
+    from guard.configuration import REVIEWED_PREPARED_CASES
+    from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
+    from guard.executors import run_binding
+    fields = set()
+    if check.id in REVIEWED_PREPARED_CASES:
+        fields.add(("prepared",))
+    if not uses_reviewed_entry(check.id, settings):
+        # A reviewed normal entry binds only its owned target; other files apply to the ordinary path.
+        for key in run_binding.keys_for(check):
+            try:
+                path, _ = run_binding._source(check.id, key)
+            except run_binding.RunBindingUnavailable:
+                continue  # Computed from the ENV or the run, not from a configured file.
+            if path != ("target",):
+                fields.add(path)
+    return sorted(fields)
 
-    Only the existing definition (`run_binding.config_keys`) is read; nothing is filled.
+
+def operator_declarations(pack, config):
+    """Per selected check, what the operator must still declare per side.
+
+    - `missing`: `[run_binding.<CHECK>]` keys (`run_binding.config_keys`)
+    - `executor_files_missing`: executor setting fields the run binding hashes
+      (for example `prepared`, `manifest`, `normal.target`)
+
+    Only existing definitions are read; nothing is filled.
     """
-    from guard.configuration import for_side
+    from guard.configuration import for_check, for_side
     from guard.executors import run_binding
     out = {}
     for cid in config["update"]["allowed_checks"]:
-        required = run_binding.config_keys(pack.checks[cid])
-        if not required:
-            continue
-        missing = {}
+        check = pack.checks[cid]
+        required = run_binding.config_keys(check)
+        missing, files_missing, files_required = {}, {}, set()
         for side in SIDES:
-            declared = (for_side(config, side).get("run_binding") or {}).get(cid)
+            raw = for_side(config, side)
+            declared = (raw.get("run_binding") or {}).get(cid)
             absent = sorted(required - set(declared if type(declared) is dict else ()))
             if absent:
                 missing[side] = absent
-        out[cid] = {"executor": pack.checks[cid].executor, "required": sorted(required), "missing": missing}
+            settings = for_check(raw, check.executor, cid).get(check.executor) if check.executor else None
+            fields = _executor_files(check, settings if type(settings) is dict else {})
+            files_required.update(".".join(path) for path in fields)
+            lacking = []
+            for path in fields:
+                node = settings
+                for part in path:
+                    node = node.get(part) if type(node) is dict else None
+                if type(node) is not str or not node:
+                    lacking.append(".".join(path))
+            if lacking:
+                files_missing[side] = lacking
+        if required or files_required:
+            out[cid] = {"executor": check.executor, "required": sorted(required), "missing": missing,
+                        "executor_files": sorted(files_required), "executor_files_missing": files_missing}
     return out
 
 
@@ -190,7 +228,9 @@ def main(argv=None):
     declarations = operator_declarations(pack, config)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
                       "not_selected": excluded,
-                      "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]}},
+                      "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]},
+                      "executor_files_missing": {cid: row["executor_files_missing"] for cid, row in declarations.items()
+                                                 if row["executor_files_missing"]}},
                      ensure_ascii=False))
 
 

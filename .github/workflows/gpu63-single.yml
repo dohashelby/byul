@@ -68,7 +68,7 @@ jobs:
           if [ -f "$BYUL_CAMPAIGN_CENSUS" ]; then
             {
               echo "### All-selected campaign census"
-              jq -r '"- run_error: \(.run_error // "none")", "- dispatched rows: \(.summary.dispatched) / \(.rows | length)", "- run_binding declarations missing: \(.operator_declarations // {} | to_entries | map(select(.value.missing != {})) | map(.key) | join(" "))", "", "| reason (not dispatched) | rows |", "|---|---:|", (.summary.by_reason | to_entries[] | "| \(.key) | \(.value) |")' "$BYUL_CAMPAIGN_CENSUS"
+              jq -r '"- run_error: \(.run_error // "none")", "- dispatched rows: \(.summary.dispatched) / \(.rows | length)", "- run_binding declarations missing: \(.operator_declarations // {} | to_entries | map(select(.value.missing != {})) | map(.key) | join(" "))", "- executor file fields missing: \(.operator_declarations // {} | to_entries | map(select((.value.executor_files_missing // {}) != {})) | map(.key) | join(" "))", "", "| reason (not dispatched) | rows |", "|---|---:|", (.summary.by_reason | to_entries[] | "| \(.key) | \(.value) |")' "$BYUL_CAMPAIGN_CENSUS"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"

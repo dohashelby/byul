@@ -278,7 +278,7 @@
   "update/src/guard/adapters/vllm_worker_startup_contract.py": "6788df2f4c6f04f46e681eb5eab48631e2ba037754d26166bb02341e4b592950",
   "update/src/guard/adapters/vllm_worker_startup_metadata.py": "067851561d48c2dc98f855fb1bee2fc5acd2673f6ddb348e86c2e1cf708aaa91",
   "update/src/guard/adapters/vllm_worker_startup_sensor.py": "7515a6d023db8056524220ee61fbfbb82fd9cc92520f605d511bfdc04283aae5",
-  "update/src/guard/application.py": "2787bd3e963e0d7aa20ecb972101d417114187c03e9218dc4106c90d9be11d01",
+  "update/src/guard/application.py": "ab3d807b808e512cb951744517501250978006e1168d92313fb1825a28cb7282",
   "update/src/guard/automation_policy.py": "5c4a3a939806b917633354b61e51633a8a87f0a911764b93c96aa44f63a0b9f4",
   "update/src/guard/cli.py": "111bee8f731c686d396e9da2f82b935532c55baea44c586235279766c7208b5e",
   "update/src/guard/collectors/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",

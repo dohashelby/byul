@@ -432,6 +432,19 @@ def _record_plan(run_dir: Path, plan_id: str):
     (run_dir / "plan.txt").write_text(plan_id + "\n", encoding="utf-8")
 
 
+def _record_side_dispatched(run_dir: Path, side: str, attempt_id: str):
+    """Mark that one side's checks have all been dispatched (operator handoff, not EVD).
+
+    The operator's front step waits for `baseline-dispatched.txt` before it removes
+    the baseline workload and starts the candidate; the read-only transition then
+    observes both. It changes no evidence or verdict.
+    """
+    with (run_dir / f"{side}-dispatched.txt").open("x", encoding="utf-8") as stream:
+        stream.write(attempt_id + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def _record_attempt(run_dir: Path, attempt_id: str):
     with (run_dir / "attempt.txt").open("x", encoding="utf-8") as stream:
         stream.write(attempt_id + "\n")
@@ -509,6 +522,7 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
             dispatch(side)
             if not side_cfg.abort_reason:
                 _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
+            _record_side_dispatched(run_dir, side.value, rc.attempt_id)
             if side == Side.baseline and any(
                 e.execution.cleanup_errors or
                 (e.execution.status == ExecStatus.ABORTED and not offline_comparison and not reviewed) for e in result.evidence

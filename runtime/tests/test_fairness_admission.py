@@ -409,9 +409,9 @@ class FairnessGatewayHttpTests(AuthHttpBase):
         self.assertEqual(self.gateway._request_flow._principal_rates.status()["in_flight"], {})
 
     def test_token_budget_refuses_after_heavy_use_without_engine_delivery(self) -> None:
-        budget = {"requests_per_minute": 600, "burst": 10, "tokens_per_minute": 10}
+        budget = {"requests_per_minute": 600, "burst": 10, "tokens_per_minute": 20}
         self.start_fair(self.write_json("auth.json", two_principal_auth(budget)))
-        # max_tokens 8 is charged; the 10-token budget allows one request and then refuses.
+        # input tokens (~7) + max_tokens (8) = ~15 are charged per chat; budget 20 allows two requests and then refuses.
         self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
         self.wait_idle()
         self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
@@ -426,10 +426,10 @@ class FairnessGatewayHttpTests(AuthHttpBase):
         self.assertEqual(self.post(chat(), SECOND_TOKEN)[0], 200)
 
     def test_reported_completion_tokens_refund_the_output_reservation(self) -> None:
-        budget = {"requests_per_minute": 600, "burst": 10, "tokens_per_minute": 10}
+        budget = {"requests_per_minute": 600, "burst": 10, "tokens_per_minute": 20}
         self.start_fair(self.write_json("auth.json", two_principal_auth(budget)))
         completion = json.dumps({"model": "test-model", "prompt": "hello", "max_tokens": 8}).encode()
-        # Each completion reserves 8 and the mock engine reports 2 generated,
+        # Each completion reserves input + 8 and the mock engine reports 2 generated,
         # so 6 come back: three requests fit where buffered chat (no usage) fit two.
         for _ in range(3):
             self.assertEqual(self.post(completion, INFERENCE_TOKEN, path="/v1/completions")[0], 200)

@@ -1030,7 +1030,13 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                     deferred_record_target = (reviewed_record or reviewed_prepared) and side == "candidate" and not prebound
                     deferred_input = deferred_record_target and item.check_id in REVIEWED_DEFERRED_CASES
                     expected_target = None
-                    if kube and not deferred_record_target and option and type(settings) is dict and settings.get(option) is True:
+                    scoped = kube and option and type(settings) is dict and settings.get(option) is True
+                    if scoped and not deferred_record_target and side == "candidate" and not prebound:
+                        # The candidate target is written after the baseline transition; the run path
+                        # pins and validates it before candidate dispatch. Never read it here.
+                        deferred_input = True
+                        raise ValueError("KUBERNETES_CANDIDATE_TARGET_DEFERRED")
+                    if scoped and not deferred_record_target:
                         path = Path(settings["normal"]["target"] if normal_file_read else settings["target"])
                         if not path.is_file() or path.is_symlink():
                             raise ValueError("KUBERNETES_SCOPED_TARGET_INVALID")

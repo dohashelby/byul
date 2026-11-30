@@ -472,10 +472,10 @@ class FairnessGatewayHttpTests(AuthHttpBase):
         active.close()
         waiter.join(timeout=4)
         self.assertEqual(len(result), 1)
-        status, _headers, body = result[0]
+        status, headers, body = result[0]
         self.assertEqual((status, json.loads(body)["error"]["code"]), (503, "POLICY_REVOKED"))
-        self.assertEqual(len(self.engine.requests), 1)
-        self.assertNotIn("client-b", self.gateway._concurrency.fair_status()["counters"])
+        self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
+        self.assertEqual(self.gateway._concurrency.fair_status()["counters"].get("client-b", 0), 0)
         self.wait_idle()
         self.assertEqual(self.gateway._concurrency.status()["in_flight"], 0)
 

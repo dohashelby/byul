@@ -183,11 +183,30 @@ def _check_schema_node(
     return None
 
 
+def _child_schemas(node: dict[str, Any]) -> list[dict[str, Any]]:
+    children: list[dict[str, Any]] = []
+    for map_key in ("properties", "$defs"):
+        mapping = node.get(map_key)
+        if isinstance(mapping, dict):
+            children.extend(sub for sub in mapping.values() if isinstance(sub, dict))
+    for single_key in ("items", "additionalProperties"):
+        sub = node.get(single_key)
+        if isinstance(sub, dict):
+            children.append(sub)
+    for list_key in ("anyOf", "prefixItems"):
+        items = node.get(list_key)
+        if isinstance(items, list):
+            children.extend(sub for sub in items if isinstance(sub, dict))
+    return children
+
+
 def _walk_schema_nodes(
     schema: dict[str, Any],
     policy: StructuredOutputPolicy,
     digest: str,
     schema_bytes: int,
+    *,
+    enforce_limits: bool = True,
 ) -> tuple[SchemaCheckResult | None, tuple[int, int, int]]:
     allowed_keywords = set(policy.allowed_keywords)
     max_depth_seen = 0
@@ -198,38 +217,27 @@ def _walk_schema_nodes(
         node, depth = stack.pop()
         max_depth_seen = max(max_depth_seen, depth)
         stats = (max_depth_seen, total_properties, total_enum_items)
-        err = _check_schema_node(node, depth, policy, allowed_keywords, digest, schema_bytes, stats)
-        if err is not None:
-            return err, stats
-        if "enum" in node:
+        if enforce_limits:
+            err = _check_schema_node(node, depth, policy, allowed_keywords, digest, schema_bytes, stats)
+            if err is not None:
+                return err, stats
+        if isinstance(node.get("enum"), list):
             total_enum_items += len(node["enum"])
-            if total_enum_items > policy.max_enum_items:
+            if enforce_limits and total_enum_items > policy.max_enum_items:
                 return _schema_fail(
-                    403,
-                    "SCHEMA_TOO_LARGE",
-                    "field_opening.structured_output.max_enum_items",
+                    403, "SCHEMA_TOO_LARGE", "field_opening.structured_output.max_enum_items",
                     f"schema enum items exceed max_enum_items (limit={policy.max_enum_items}, actual={total_enum_items})",
-                    sha256=digest,
-                    schema_bytes=schema_bytes,
-                    stats=(max_depth_seen, total_properties, total_enum_items),
+                    sha256=digest, schema_bytes=schema_bytes, stats=(max_depth_seen, total_properties, total_enum_items),
                 ), stats
-        if "properties" in node:
-            props = node["properties"]
-            total_properties += len(props)
-            if total_properties > policy.max_properties:
+        if isinstance(node.get("properties"), dict):
+            total_properties += len(node["properties"])
+            if enforce_limits and total_properties > policy.max_properties:
                 return _schema_fail(
-                    403,
-                    "SCHEMA_TOO_LARGE",
-                    "field_opening.structured_output.max_properties",
+                    403, "SCHEMA_TOO_LARGE", "field_opening.structured_output.max_properties",
                     f"schema properties exceed max_properties (limit={policy.max_properties}, actual={total_properties})",
-                    sha256=digest,
-                    schema_bytes=schema_bytes,
-                    stats=(max_depth_seen, total_properties, total_enum_items),
+                    sha256=digest, schema_bytes=schema_bytes, stats=(max_depth_seen, total_properties, total_enum_items),
                 ), stats
-            stack.extend((sub, depth + 1) for sub in props.values() if isinstance(sub, dict))
-        for child_key in ("items", "additionalProperties"):
-            if child_key in node and isinstance(node[child_key], dict):
-                stack.append((node[child_key], depth + 1))
+        stack.extend((sub, depth + 1) for sub in _child_schemas(node))
     return None, (max_depth_seen, total_properties, total_enum_items)
 
 
@@ -273,24 +281,6 @@ def _check_jsonschema_metaschema(
     return None
 
 
-def _measure_schema_shape(schema: dict[str, Any]) -> tuple[int, int, int]:
-    max_depth = total_props = total_enums = 0
-    stack: list[tuple[dict[str, Any], int]] = [(schema, 1)]
-    while stack:
-        node, depth = stack.pop()
-        if depth > max_depth:
-            max_depth = depth
-        if isinstance(node.get("enum"), list):
-            total_enums += len(node["enum"])
-        if isinstance(node.get("properties"), dict):
-            total_props += len(node["properties"])
-            stack.extend((sub, depth + 1) for sub in node["properties"].values() if isinstance(sub, dict))
-        for key in ("items", "additionalProperties"):
-            if isinstance(node.get(key), dict):
-                stack.append((node[key], depth + 1))
-    return max_depth, total_props, total_enums
-
-
 def validate_json_schema(
     schema: object,
     policy: StructuredOutputPolicy,
@@ -300,7 +290,12 @@ def validate_json_schema(
     """Validate a JSON schema against size, depth, property, enum, keyword, and Draft 2020-12 rules."""
 
     if not isinstance(schema, dict):
-        return _schema_fail(400, "SCHEMA_INVALID", "field_opening.structured_output.meta_schema", "JSON schema must be an object")
+        return _schema_fail(
+            400,
+            "SCHEMA_INVALID",
+            "field_opening.structured_output.meta_schema",
+            "JSON schema must be an object",
+        )
     canonical = _canonical_json_bytes(schema)
     schema_bytes = len(canonical)
     digest = hashlib.sha256(canonical).hexdigest()
@@ -308,18 +303,31 @@ def validate_json_schema(
     if enforce_registration and policy.mode == "registered":
         if digest not in policy.registered_sha256:
             return _schema_fail(
-                403, "SCHEMA_NOT_REGISTERED", "field_opening.structured_output.registered_sha256",
+                403,
+                "SCHEMA_NOT_REGISTERED",
+                "field_opening.structured_output.registered_sha256",
                 "schema sha256 is not in the policy registered_sha256 list",
-                sha256=digest, schema_bytes=schema_bytes,
+                sha256=digest,
+                schema_bytes=schema_bytes,
             )
-        depth, props, enums = _measure_schema_shape(schema)
-        return SchemaCheckResult(True, sha256=digest, schema_bytes=schema_bytes, depth=depth, properties_count=props, enum_items_count=enums)
+        _, stats = _walk_schema_nodes(schema, policy, digest, schema_bytes, enforce_limits=False)
+        return SchemaCheckResult(
+            True,
+            sha256=digest,
+            schema_bytes=schema_bytes,
+            depth=stats[0],
+            properties_count=stats[1],
+            enum_items_count=stats[2],
+        )
 
     if schema_bytes > policy.max_schema_bytes:
         return _schema_fail(
-            403, "SCHEMA_TOO_LARGE", "field_opening.structured_output.max_schema_bytes",
+            403,
+            "SCHEMA_TOO_LARGE",
+            "field_opening.structured_output.max_schema_bytes",
             f"schema exceeds max_schema_bytes (limit={policy.max_schema_bytes}, actual={schema_bytes})",
-            sha256=digest, schema_bytes=schema_bytes,
+            sha256=digest,
+            schema_bytes=schema_bytes,
         )
 
     walk_error, stats = _walk_schema_nodes(schema, policy, digest, schema_bytes)
@@ -328,7 +336,14 @@ def validate_json_schema(
     meta_error = _check_jsonschema_metaschema(schema, digest, schema_bytes, stats)
     if meta_error is not None:
         return meta_error
-    return SchemaCheckResult(True, sha256=digest, schema_bytes=schema_bytes, depth=stats[0], properties_count=stats[1], enum_items_count=stats[2])
+    return SchemaCheckResult(
+        True,
+        sha256=digest,
+        schema_bytes=schema_bytes,
+        depth=stats[0],
+        properties_count=stats[1],
+        enum_items_count=stats[2],
+    )
 
 
 def has_agent_tool_messages(messages: object) -> bool:

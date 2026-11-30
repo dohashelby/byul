@@ -1006,6 +1006,47 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
         self.assertEqual(reg_res.properties_count, limits_res.properties_count)
         self.assertEqual(reg_res.enum_items_count, limits_res.enum_items_count)
 
+    def test_registered_and_limits_match_on_anyof_defs_items_prefix_items(self) -> None:
+        from serving_runtime.gateway.agent_fields import validate_json_schema
+        from serving_runtime.policy.policy import DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS, StructuredOutputPolicy
+
+        schema = {
+            "type": "object",
+            "$defs": {
+                "tag": {
+                    "type": "object",
+                    "properties": {"label": {"type": "string", "enum": ["a", "b"]}},
+                }
+            },
+            "properties": {
+                "choice": {
+                    "anyOf": [
+                        {"type": "object", "properties": {"x": {"type": "integer"}}},
+                        {"type": "string"},
+                    ]
+                },
+                "tuple_field": {
+                    "type": "array",
+                    "prefixItems": [{"type": "object", "properties": {"k": {"type": "string"}}}],
+                    "items": {"type": "boolean"},
+                },
+            },
+        }
+        extended_kw = DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS + ("$defs", "anyOf", "prefixItems")
+        limits_policy = StructuredOutputPolicy(mode="limits", allowed_keywords=extended_kw)
+        limits_res = validate_json_schema(schema, limits_policy, enforce_registration=True)
+        self.assertTrue(limits_res.ok)
+        self.assertGreaterEqual(limits_res.depth, 4)
+        self.assertEqual(limits_res.properties_count, 5)
+        self.assertEqual(limits_res.enum_items_count, 2)
+
+        reg_policy = StructuredOutputPolicy(mode="registered", registered_sha256=(limits_res.sha256,))
+        reg_res = validate_json_schema(schema, reg_policy, enforce_registration=True)
+        self.assertTrue(reg_res.ok)
+        self.assertEqual(reg_res.depth, limits_res.depth)
+        self.assertEqual(reg_res.properties_count, limits_res.properties_count)
+        self.assertEqual(reg_res.enum_items_count, limits_res.enum_items_count)
+
 
 if __name__ == "__main__":
     unittest.main()

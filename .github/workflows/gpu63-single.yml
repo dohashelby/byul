@@ -7,11 +7,15 @@ on:
       - ".github/workflows/gpu63-single.yml"
       - ".github/scripts/gpu63/**"
       - "update/release/reviewed-source.json"
+      - "update/tools/campaign_config.py"
+      - "update/tests/test_campaign_census.py"
   pull_request:
     paths:
       - ".github/workflows/gpu63-single.yml"
       - ".github/scripts/gpu63/**"
       - "update/release/reviewed-source.json"
+      - "update/tools/campaign_config.py"
+      - "update/tests/test_campaign_census.py"
 
 permissions:
   contents: read
@@ -52,6 +56,29 @@ jobs:
             tests/test_checklist_status.py tests/test_reviewed_normal_dispatch.py tests/test_request_termination_executor23.py \
             tests/test_kubernetes_deferred_binding.py tests/test_mvp_metadata_wiring.py tests/test_run.py \
             -k 'checklist_status or reviewed or staged_termination or termination_observation_abort or audit_scope or bound_audit'
+      - name: Census the all-selected campaign path
+        working-directory: update
+        env:
+          PYTHONPATH: src:.
+          BYUL_CAMPAIGN_CENSUS: ${{ runner.temp }}/campaign-census.json
+        run: |
+          status=0
+          uv run --frozen python -m pytest -q --basetemp "$RUNNER_TEMP/byul-census-pytest" \
+            tests/test_campaign_census.py || status=$?
+          if [ -f "$BYUL_CAMPAIGN_CENSUS" ]; then
+            {
+              echo "### All-selected campaign census"
+              jq -r '"- run_error: \(.run_error // "none")", "- dispatched rows: \(.summary.dispatched) / \(.rows | length)", "", "| reason (not dispatched) | rows |", "|---|---:|", (.summary.by_reason | to_entries[] | "| \(.key) | \(.value) |")' "$BYUL_CAMPAIGN_CENSUS"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: campaign-census
+          path: ${{ runner.temp }}/campaign-census.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Export static per-check input requirements
         working-directory: update
         env:

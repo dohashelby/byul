@@ -167,12 +167,12 @@ def reviewed_normal_executors(raw):
     implementations = raw.get("executors")
     if type(implementations) is not dict:
         return set()
-    executors = {name for name, implementation in implementations.items() if implementation == "kubernetes"}
-    for name in executors:
-        settings = raw.get(name)
-        if type(settings) is not dict or type(settings.get("target")) is not str or not settings["target"]:
-            return set()
-    return executors
+    # Executors such as lifecycle_transition bind per-generation targets, not one
+    # `target`. They stay selected and check their own inputs; only executors
+    # bound to the owned workload take part in the staged transition.
+    return {name for name, implementation in implementations.items()
+            if implementation == "kubernetes" and type(raw.get(name)) is dict
+            and type(raw[name].get("target")) is str and raw[name]["target"]}
 
 
 def reviewed_dispatch_scope(raw, declared_checks):

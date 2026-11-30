@@ -43,6 +43,35 @@ PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
 
 
+ROOT = Path(__file__).resolve().parents[1]
+ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261118.json")
+
+
+def enterprise_policy_values(pack, checks):
+    """Policy values from the confirmed enterprise decision chain (base + amendment).
+
+    Same rule as the single-GPU batch policy: the amendment must name the exact
+    base bytes and the current pack, and runtime materialization rules are not
+    scalar policy values, so they stay absent and are reported by the product.
+    Returns (values, source_document_sha256).
+    """
+    from hashlib import sha256
+    from guard.models import canonical_json
+    base, amendment = [json.loads(path.read_bytes()) for path in ENTERPRISE_DECISIONS]
+    if (base.get("status") != "CONFIRMED" or amendment.get("status") != "CONFIRMED"
+            or amendment["base_document"]["file_sha256"] != sha256(ENTERPRISE_DECISIONS[0].read_bytes()).hexdigest()
+            or amendment["pack_ref"] != pack.ref().model_dump(mode="json")):
+        raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
+    selected = set(checks)
+    runtime_keys = {(item["check_id"], item["key"]) for item in base["runtime_materialization_required"]}
+    values = {}
+    for item in [*base["decisions"], *amendment["decisions"]]:
+        if item["check_id"] in selected and (item["check_id"], item["key"]) not in runtime_keys:
+            values.setdefault(item["check_id"], {})[item["key"]] = item["value"]
+    return values, sha256(canonical_json([base, amendment])).hexdigest()
+
+
 def single_gpu_checks(pack):
     active = {check.id for check in pack.active_checks()}
     if not SINGLE_GPU_EXCLUDED <= active:
@@ -102,6 +131,28 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
     return config
 
 
+def operator_declarations(pack, config):
+    """Per selected check, the `[run_binding.<CHECK>]` keys the operator must still declare per side.
+
+    Only the existing definition (`run_binding.config_keys`) is read; nothing is filled.
+    """
+    from guard.configuration import for_side
+    from guard.executors import run_binding
+    out = {}
+    for cid in config["update"]["allowed_checks"]:
+        required = run_binding.config_keys(pack.checks[cid])
+        if not required:
+            continue
+        missing = {}
+        for side in SIDES:
+            declared = (for_side(config, side).get("run_binding") or {}).get(cid)
+            absent = sorted(required - set(declared if type(declared) is dict else ()))
+            if absent:
+                missing[side] = absent
+        out[cid] = {"executor": pack.checks[cid].executor, "required": sorted(required), "missing": missing}
+    return out
+
+
 def write(config, path):
     text = dumps_toml(config)
     if tomllib.loads(text) != config:
@@ -136,8 +187,11 @@ def main(argv=None):
                    sides=sides, binding=args.binding)
     write(config, args.out)
     excluded = sorted({check.id for check in pack.active_checks()} - set(checks))
+    declarations = operator_declarations(pack, config)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
-                      "not_selected": excluded}, ensure_ascii=False))
+                      "not_selected": excluded,
+                      "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]}},
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -59,7 +59,12 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     envs = [Environment.model_validate_json(sides[side]["environment"].read_bytes()) for side in SIDES]
     checks = campaign.single_gpu_checks(pack)
     base = Policy.model_validate_json(policy_path.read_bytes())
-    pol = base.model_copy(update={"scope": base.scope.model_copy(update={
+    # The confirmed enterprise decision chain (the single-GPU batch rule) lets the
+    # census reach past the policy gate. Fixture template/image values bound to the
+    # fixture targets stay. Runtime materialization rules remain absent.
+    values, _ = campaign.enterprise_policy_values(pack, checks)
+    values.update(base.values)
+    pol = base.model_copy(update={"values": values, "scope": base.scope.model_copy(update={
         "include": checks, "exclude": sorted(campaign.SINGLE_GPU_EXCLUDED)})}).seal()
     assert campaign.selected_checks(pack, envs, pol) == checks
 
@@ -73,8 +78,10 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     monkeypatch.setattr(subprocess, "Popen", _blocked)
     monkeypatch.setattr(subprocess, "run", _blocked)
 
-    census = {"schema": "byul-campaign-census/1", "selected": checks,
-              "executors": sorted(cfg["executors"]), "rows": [], "run_error": None}
+    census = {"schema": "byul-campaign-census/2", "selected": checks,
+              "executors": sorted(cfg["executors"]), "rows": [], "run_error": None,
+              "policy_source": [path.name for path in campaign.ENTERPRISE_DECISIONS],
+              "operator_declarations": campaign.operator_declarations(pack, cfg)}
     try:
         readiness = application.update_readiness(pack, envs, pol, cfg)
         census["preparation"] = {"ready": readiness["ready"],
@@ -121,7 +128,8 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     environment_side = {env.ref().sha256: side for side, env in zip(SIDES, envs, strict=True)}
     for row in evidence:
         census["rows"].append({
-            "check_id": row.check_id, "side": row.side.value, "status": row.execution.status.value,
+            "check_id": row.check_id, "executor": pack.checks[row.check_id].executor,
+            "side": row.side.value, "status": row.execution.status.value,
             "reason": row.execution.abort_reason,
             "dispatched": (row.check_id, row.environment.sha256) in dispatched})
     census["rows"].sort(key=lambda r: (r["check_id"], r["side"]))

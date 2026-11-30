@@ -134,11 +134,61 @@ def _validate_source_profile(source):
     return source
 
 
+SENSOR_OVERLAY_SCHEMA = "guard-sensor-overlay/1"
+_LIFECYCLE_SETTINGS = "/guard-lifecycle/settings.json"
+_PROFILER_MIDDLEWARE = "guard_lifecycle_sensor.Middleware"
+
+
+def sensor_overlay(target):
+    """What guard itself added to the launch for its sensors (2026-11-30 user decision, LIF-01 option 1).
+
+    The declaration sits in the hashed target, so the evidence records it. Only closed
+    values are accepted: the sensor-chain PYTHONPATH, the lifecycle settings path and the
+    LIF-14 profiler middleware/config appended after the original argv. Anything else that
+    differs from the original launch still disqualifies the normal startup.
+    """
+    from guard.collectors import sensor_chain
+    overlay = target.get("guard_sensor_overlay")
+    if overlay is None:
+        return {}, []
+    try:
+        if type(overlay) is not dict or set(overlay) != {"schema", "env", "args"} or overlay["schema"] != SENSOR_OVERLAY_SCHEMA:
+            raise ValueError
+        env, args = overlay["env"], overlay["args"]
+        # The chain alone, or the chain plus the importable callback package root.
+        paths = {sensor_chain.pythonpath({"lifecycle": None}), sensor_chain.pythonpath({"engine_callbacks": None})}
+        if (type(env) is not dict or not env or set(env) - {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"}
+                or env.get("PYTHONPATH") not in paths
+                or "GUARD_LIFECYCLE_CONFIG" in env and env["GUARD_LIFECYCLE_CONFIG"] != _LIFECYCLE_SETTINGS):
+            raise ValueError
+        if args:
+            if type(args) is not list or len(args) != 4 or args[:3] != ["--middleware", _PROFILER_MIDDLEWARE, "--profiler-config"]:
+                raise ValueError
+            config = strict_json(args[3].encode(), limit=4096) if type(args[3]) is str else None
+            if (type(config) is not dict or set(config) != {"profiler", "torch_profiler_dir", "torch_profiler_with_stack", "ignore_frontend"}
+                    or config["profiler"] != "torch" or config["torch_profiler_with_stack"] is not False
+                    or config["ignore_frontend"] is not True or type(config["torch_profiler_dir"]) is not str
+                    or re.fullmatch(r"/guard-profiler-traces/[0-9a-f]{32}", config["torch_profiler_dir"]) is None):
+                raise ValueError
+        elif args != []:
+            raise ValueError
+        return dict(env), list(args)
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("LIF01_BOOT_LAUNCH_UNQUALIFIED") from None
+
+
 def _verify_launch(target, container, source):
     selected_env = {}
+    overlay_env, overlay_args = sensor_overlay(target)
+    added_env = set()
     settings = source["required_env"] | source["optional_env"]
     for row in container.get("env", []):
         name = row["name"]
+        if name in overlay_env:
+            if row.get("value") != overlay_env[name] or "valueFrom" in row or name in added_env:
+                raise ValueError("LIF01_BOOT_LAUNCH_UNQUALIFIED")
+            added_env.add(name)
+            continue
         if name in {"PYTHONHOME", "PYTHONPATH", "PATH", "LD_PRELOAD", "LD_LIBRARY_PATH"}:
             raise ValueError("LIF01_BOOT_LAUNCH_UNQUALIFIED")
         if name in settings:
@@ -149,9 +199,10 @@ def _verify_launch(target, container, source):
     args = container.get("args")
     mounts = [PurePosixPath(row["mountPath"]) for row in container.get("volumeMounts", [])]
     if (container.get("command") != source["entrypoint"]
-            or type(args) is not list or args != target["comparison_config"]["launch"]["argv"]
+            or type(args) is not list or args != [*target["comparison_config"]["launch"]["argv"], *overlay_args]
+            or added_env != overlay_env.keys()
             or any(arg.partition("=")[0].replace("_", "-") in source["forbidden_args"]
-                   for arg in args if arg.startswith("--"))
+                   for arg in args[:len(args) - len(overlay_args)] if arg.startswith("--"))
             or container.get("envFrom") or container.get("tty", False) is not False
             or not source["required_env"].keys() <= selected_env.keys()
             or any(mount.is_relative_to(path) or path.is_relative_to(mount) for mount in mounts for path in protected)):

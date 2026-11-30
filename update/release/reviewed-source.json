@@ -421,7 +421,7 @@
   "update/src/guard/executors/kubernetes_normal_request_latency.py": "f684f099cdf85d6c808db287d8e61ce0d28ee4c357d8312ac5029f207d789154",
   "update/src/guard/executors/kubernetes_normal_safetensors_reader.py": "c0e6b7f0abc5ed9687ef312c73e11e803085dbc04831eec4ff438b430ea27266",
   "update/src/guard/executors/kubernetes_normal_serving_readiness.py": "79361dad82292baa2c2b88019b742dc7803eb2e583c1418cd18815a17981f2a5",
-  "update/src/guard/executors/kubernetes_normal_startup_load.py": "b492da33ff109ba21e9bf82e858f88db116ca12a555a3237729b0fe1d53f018c",
+  "update/src/guard/executors/kubernetes_normal_startup_load.py": "ca91adf599161b93fd3dbc24185f2e63e0ed60c65008a55b58923c51c64d15c0",
   "update/src/guard/executors/kubernetes_normal_token_input.py": "e5d60dd24c1ac0da2943998e5539a7e5a819ed508284d1dd9288fdb2c213da76",
   "update/src/guard/executors/kubernetes_observation.py": "5eeaf0ff24c242f5eb5fff44a32b93729ae143a2a41d76d3190662e58ca08b7f",
   "update/src/guard/executors/kubernetes_observation_composite.py": "6b25b1c9f6aade83151d7f939bdce11ef24cada0c9c321466840c64db445176a",

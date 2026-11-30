@@ -216,7 +216,6 @@ class RequestFlow:
         request_kind: str,
         deadline_at: float | None = None,
         pod_dispatch: PodDispatch | None = None,
-        on_input_tokens: Callable[[int], None] | None = None,
     ) -> Decision | None:
         policy = policy_snapshot.policy
         if policy is None or policy.max_context_tokens is None:
@@ -297,8 +296,6 @@ class RequestFlow:
             return engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
         total = input_tokens + (decision.max_tokens or 0)
         exceeded = total > context_limit
-        if on_input_tokens is not None and not exceeded:
-            on_input_tokens(input_tokens)
         self._records.set_context(
             {
                 "limit": context_limit,
@@ -901,7 +898,6 @@ class RequestFlow:
             prepared.stream,
             prepared.cache_salt,
         )
-        counted_input: list[int] = []
         context_decision = self._context_decision(
             request_id,
             document,
@@ -910,7 +906,6 @@ class RequestFlow:
             request_kind,
             acquired_at + self._relay.request_deadline_s,
             prepared.pod_dispatch,
-            on_input_tokens=counted_input.append,
         )
         if context_decision is not None:
             self.finish_without_relay(
@@ -923,7 +918,9 @@ class RequestFlow:
             return
         # Charge the request's token cost to the principal's budget: counted
         # input tokens (zero when no context check ran) plus requested output.
-        token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
+        ctx_info = getattr(getattr(self._records, "_request_local", None), "context", None)
+        counted_tokens = ctx_info.get("input_tokens", 0) if isinstance(ctx_info, dict) and isinstance(ctx_info.get("input_tokens"), int) else 0
+        token_cost = counted_tokens + (decision.max_tokens or 0)
         self._principal_rates.charge_tokens(prepared.principal, token_cost)
         charge_flow = getattr(self._concurrency, "charge", None)
         if charge_flow is not None:

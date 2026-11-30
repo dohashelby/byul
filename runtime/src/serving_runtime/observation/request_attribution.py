@@ -247,6 +247,42 @@ def _event_scope(event):
     )
 
 
+def _resolve_clock_window(identity, scope, observed, late_clock, request):
+    sample = identity.get("clock_sample")
+    resolution = identity.get("clock_sample_resolution")
+    if sample is None and late_clock is not None:
+        # The identity snapshot at query time may hold samples recorded after
+        # this event was collected; they can bracket it now.
+        late_sample, late_resolution = late_clock(scope[-1], observed)
+        if late_sample is not None:
+            sample = late_sample
+            request["clock_late_bound"] = True
+        resolution = late_resolution or resolution
+    if isinstance(resolution, dict):
+        request["clock_resolution"] = {
+            key: resolution.get(key) for key in ("node_samples", "derivation", "reason", "rejections")
+        }
+    clock_window = clock_sample_window(sample, node=scope[-1], at=observed)
+    if clock_window is None:
+        request["reason"] = "clock_sample_missing" if sample is None else "clock_sample_unusable"
+        return None, None
+    return sample, clock_window
+
+
+def _no_match_reason(partial_matches, window, counts, same_pod, same_session):
+    if partial_matches:
+        return "only_partial_requests_overlap"
+    if window == "unavailable":
+        return "gateway_journal_unavailable"
+    if not counts["gateway_interval_count"]:
+        return "no_qualified_gateway_intervals"
+    if not same_pod:
+        return "no_matching_pod_node"
+    if not same_session:
+        return "gateway_session_mismatch"
+    return "no_time_overlap"
+
+
 def _attribution(event, intervals, interval_counts, window, coverage=None, *, late_clock=None,
                  max_lifetime=MAX_REQUEST_LIFETIME):
     identity = event.get("identity")
@@ -285,23 +321,8 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
     if observed is None:
         request["reason"] = "event_time_invalid"
         return result
-    sample = identity.get("clock_sample")
-    resolution = identity.get("clock_sample_resolution")
-    if sample is None and late_clock is not None:
-        # The identity snapshot at query time may hold samples recorded after
-        # this event was collected; they can bracket it now.
-        late_sample, late_resolution = late_clock(scope[-1], observed)
-        if late_sample is not None:
-            sample = late_sample
-            request["clock_late_bound"] = True
-        resolution = late_resolution or resolution
-    if isinstance(resolution, dict):
-        request["clock_resolution"] = {
-            key: resolution.get(key) for key in ("node_samples", "derivation", "reason", "rejections")
-        }
-    clock_window = clock_sample_window(sample, node=scope[-1], at=observed)
+    sample, clock_window = _resolve_clock_window(identity, scope, observed, late_clock, request)
     if clock_window is None:
-        request["reason"] = "clock_sample_missing" if sample is None else "clock_sample_unusable"
         return result
 
     earliest, latest = clock_window
@@ -322,25 +343,12 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
     partial_matches = _partial_overlaps(intervals.get(_PARTIAL, ()), scope, measured_session, earliest, latest)
     request["partial_overlap_count"] = len(partial_matches)
     if partial_matches:
-        # Possible requests whose journal records are incomplete. They are
-        # listed so an investigator does not miss them, never as candidates.
         request["possible_partial_requests"] = [
             {"request_id": item["request_id"], "kind": item["kind"], "pod_known": item["pod_scope"] is not None}
             for item in partial_matches[:_MAX_CANDIDATES]
         ]
     if not matches:
-        if partial_matches:
-            request["reason"] = "only_partial_requests_overlap"
-        elif window == "unavailable":
-            request["reason"] = "gateway_journal_unavailable"
-        elif not counts["gateway_interval_count"]:
-            request["reason"] = "no_qualified_gateway_intervals"
-        elif not same_pod:
-            request["reason"] = "no_matching_pod_node"
-        elif not same_session:
-            request["reason"] = "gateway_session_mismatch"
-        else:
-            request["reason"] = "no_time_overlap"
+        request["reason"] = _no_match_reason(partial_matches, window, counts, same_pod, same_session)
         return result
     request.update(
         state="candidate",

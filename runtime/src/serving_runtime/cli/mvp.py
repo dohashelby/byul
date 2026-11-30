@@ -18,6 +18,7 @@ def add_parser(subparsers, *, name="mvp"):
     help_text = "인증된 Gateway와 검증된 정책 묶음 실행" if name == "serve" else "로컬 Gateway와 선택한 backend 실행"
     mvp_parser = commands.add_parser(name, help=help_text)
     _add_arguments_1(mvp_parser, production=name == "serve")
+    _add_fair_queue_arguments(mvp_parser)
     _add_arguments_2(mvp_parser)
     mvp_parser.add_argument("--config", metavar="FILE.toml", help="MVPConfig TOML 설정(명시한 CLI 인자가 우선)")
     return mvp_parser
@@ -51,8 +52,6 @@ def _add_arguments_1(mvp_parser, *, production):
         help="chat 스트림 응답 헤더 뒤 유휴 시 연결 확인 SSE 주석 간격(기본 꺼짐)",
     )
     mvp_parser.add_argument("--max-concurrency", type=int, default=2, metavar="N")
-    mvp_parser.add_argument("--fair-queue-wait", type=float, default=0.0, metavar="SECONDS")
-    mvp_parser.add_argument("--fair-queue-max-waiting", type=int, default=16, metavar="N")
     mvp_parser.add_argument("--max-connections", type=int, default=64, metavar="N")
     mvp_parser.add_argument("--request-header-timeout", type=float, default=5.0, metavar="SECONDS")
     mvp_parser.add_argument("--request-body-timeout", type=float, default=10.0, metavar="SECONDS")
@@ -104,6 +103,11 @@ def _add_arguments_1(mvp_parser, *, production):
             "kubernetes.context. Kubernetes 기능 사용 시 필수. 대상 등록과 다르면 시작하지 않음"
         ),
     )
+
+
+def _add_fair_queue_arguments(mvp_parser):
+    mvp_parser.add_argument("--fair-queue-wait", type=float, default=0.0, metavar="SECONDS")
+    mvp_parser.add_argument("--fair-queue-max-waiting", type=int, default=16, metavar="N")
 
 
 def _add_arguments_2(mvp_parser):

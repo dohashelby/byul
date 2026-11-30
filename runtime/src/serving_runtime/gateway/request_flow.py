@@ -214,31 +214,19 @@ class RequestFlow:
             )
         )
 
-    def _context_decision(
+    def _count_request_input_tokens(
         self,
         request_id: str,
         document: dict[str, object],
         decision: Decision,
-        policy_snapshot: PolicyState,
-        options: ContextCheckOptions | str,
-        deadline_at: float | None = None,
+        policy,
+        options: ContextCheckOptions,
         *,
-        on_input_tokens: Callable[[int], None] | None = None,
-    ) -> Decision | None:
-        check_opts = (
-            ContextCheckOptions(request_kind=options, deadline_at=deadline_at)
-            if isinstance(options, str)
-            else options
-        )
-        request_kind = check_opts.request_kind
-        deadline_at = check_opts.deadline_at
-        pod_dispatch = check_opts.pod_dispatch
-        policy = policy_snapshot.policy
-        if policy is None or policy.max_context_tokens is None:
-            return None
-        context_limit = policy.max_context_tokens
+        context_limit: int | None = None,
+    ) -> tuple[int | None, Decision | None]:
+        request_kind, deadline_at, pod_dispatch = options.request_kind, options.deadline_at, options.pod_dispatch
         if pod_dispatch is not None and not pod_dispatch.is_current(pod_dispatch.pod):
-            return engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
+            return None, engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
         try:
             backend_model_id = self._backend.mapped_model(decision.model)
             if backend_model_id is None:
@@ -278,38 +266,60 @@ class RequestFlow:
             if deadline_at is not None and time.monotonic() >= deadline_at:
                 raise RequestDeadlineExceeded()
         except RequestDeadlineExceeded:
-            return engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", decision)
+            return None, engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", decision)
         except Exception as error:
             if (
                 deadline_at is not None
                 and time.monotonic() >= deadline_at
                 and isinstance(error, (TimeoutError, OSError))
             ):
-                return engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", decision)
+                return None, engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", decision)
             # Store only the exception class; backend messages may contain secrets.
-            context_error = {
-                "limit": context_limit,
-                "input_tokens": None,
-                "result": "unavailable",
-                "error": type(error).__name__,
-                "endpoint": None,
-                "http_status": None,
-            }
             message = "input token count is unavailable"
             if isinstance(error, TokenizeHTTPError):
-                context_error["endpoint"] = error.endpoint
-                context_error["http_status"] = error.http_status
                 message += f" ({error.endpoint} HTTP {error.http_status})"
-            self._records.set_context(context_error)
-            return engine_error(
-                503,
-                "CONTEXT_CHECK_UNAVAILABLE",
-                message,
-                decision,
-                source="gateway",
-            )
+            if context_limit is not None:
+                self._records.set_context(
+                    {
+                        "limit": context_limit,
+                        "input_tokens": None,
+                        "result": "unavailable",
+                        "error": type(error).__name__,
+                        "endpoint": error.endpoint if isinstance(error, TokenizeHTTPError) else None,
+                        "http_status": error.http_status if isinstance(error, TokenizeHTTPError) else None,
+                    }
+                )
+            return None, engine_error(503, "CONTEXT_CHECK_UNAVAILABLE", message, decision, source="gateway")
         if pod_dispatch is not None and not pod_dispatch.is_current(pod_dispatch.pod):
-            return engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
+            return None, engine_error(503, "TARGET_UNAVAILABLE", "selected Pod is no longer ready", decision, source="gateway")
+        return input_tokens, None
+
+    def _context_decision(
+        self,
+        request_id: str,
+        document: dict[str, object],
+        decision: Decision,
+        policy_snapshot: PolicyState,
+        options: ContextCheckOptions | str,
+        deadline_at: float | None = None,
+        *,
+        on_input_tokens: Callable[[int], None] | None = None,
+    ) -> Decision | None:
+        check_opts = (
+            ContextCheckOptions(request_kind=options, deadline_at=deadline_at)
+            if isinstance(options, str)
+            else options
+        )
+        policy = policy_snapshot.policy
+        if policy is None or policy.max_context_tokens is None:
+            return None
+        context_limit = policy.max_context_tokens
+        input_tokens, err_decision = self._count_request_input_tokens(
+            request_id, document, decision, policy, check_opts, context_limit=context_limit
+        )
+        if err_decision is not None:
+            return err_decision
+        assert input_tokens is not None
         total = input_tokens + (decision.max_tokens or 0)
         exceeded = total > context_limit
         if on_input_tokens is not None and not exceeded:
@@ -945,55 +955,6 @@ class RequestFlow:
             extra_headers={"Retry-After": str(retry_after)},
         )
 
-    def _meter_input_tokens(
-        self,
-        request_id: str,
-        document: dict[str, object],
-        decision: Decision,
-        policy_snapshot: PolicyState,
-        options: ContextCheckOptions,
-    ) -> int:
-        policy = policy_snapshot.policy
-        if policy is None:
-            return 0
-        try:
-            backend_model_id = self._backend.mapped_model(decision.model)
-            if backend_model_id is None:
-                return 0
-            input_field = "messages" if options.request_kind == "chat" else "prompt"
-            input_value = document.get(input_field)
-            if (options.request_kind == "chat" and not isinstance(input_value, list)) or (
-                options.request_kind == "completions" and not isinstance(input_value, str)
-            ):
-                return 0
-            excluded = (
-                SAMPLING_FIELDS | {"response_format", "parallel_tool_calls", "tool_choice"}
-                if policy.profile == "agent"
-                else (SAMPLING_FIELDS if policy.profile == "default" else frozenset())
-            )
-            extra_fields = {
-                name: document[name]
-                for name, _mode in decision.extra_fields
-                if name in document and name not in excluded
-            }
-            engine_client = (
-                EngineClient(options.pod_dispatch.backend, self._engine_client.timeout_s, pod_dispatch=options.pod_dispatch)
-                if options.pod_dispatch is not None
-                else self._engine_client
-            )
-            return int(
-                engine_client.count_input_tokens(
-                    request_id,
-                    input_value,
-                    backend_model_id,
-                    request_kind=options.request_kind,
-                    extra_fields=extra_fields,
-                    deadline_at=options.deadline_at,
-                )
-            )
-        except Exception:
-            return 0
-
     def _needs_input_metering(self, principal) -> bool:
         rate_limit = getattr(principal, "rate_limit", None)
         return (
@@ -1044,9 +1005,20 @@ class RequestFlow:
                 stream=stream,
             )
             return
-        if not counted_input and self._needs_input_metering(prepared.principal):
-            metered = self._meter_input_tokens(request_id, document, decision, policy_snapshot, check_options)
-            if metered > 0:
+        if not counted_input and self._needs_input_metering(prepared.principal) and policy_snapshot.policy is not None:
+            metered, err_decision = self._count_request_input_tokens(
+                request_id, document, decision, policy_snapshot.policy, check_options
+            )
+            if err_decision is not None:
+                self.finish_without_relay(
+                    response,
+                    request_id,
+                    err_decision,
+                    close_connection=err_decision.reason_code == "ENGINE_DEADLINE",
+                    stream=stream,
+                )
+                return
+            if metered is not None:
                 counted_input.append(metered)
         if cache_salt is not None:
             self._records.mark_cache_isolation_applied()

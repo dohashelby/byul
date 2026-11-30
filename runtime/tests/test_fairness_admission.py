@@ -543,6 +543,38 @@ class FairnessGatewayHttpTests(AuthHttpBase):
         self.wait_idle()
         self.assertEqual(self.gateway._concurrency.fair_status()["counters"]["client-a"], 100)
 
+    def test_input_metering_failure_rejects_with_zero_charge_and_releases_slot(self) -> None:
+        from serving_runtime.gateway.engine_client import RequestDeadlineExceeded
+
+        self.start_fair(
+            self.write_json("auth.json", two_principal_auth(None)),
+            max_concurrent_requests=1,
+            fair_queue_wait_s=1.0,
+        )
+        self.gateway._concurrency.charge("client-a", 100)
+
+        # 1) Tokenize failure without max_context_tokens must fail closed (503), charge 0, release slot.
+        self.gateway._request_flow._engine_client.count_input_tokens = lambda *_a, **_kw: (_ for _ in ()).throw(
+            RuntimeError("tokenize unavailable")
+        )
+        status, headers, body = self.post(chat(), INFERENCE_TOKEN)
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (503, "CONTEXT_CHECK_UNAVAILABLE"))
+        self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
+        self.wait_idle()
+        self.assertEqual(self.gateway._concurrency.fair_status()["counters"]["client-a"], 100)
+        self.assertEqual(self.gateway._concurrency.status()["in_flight"], 0)
+
+        # 2) Deadline exceeded during metering must fail closed (504 ENGINE_DEADLINE), charge 0, release slot.
+        self.gateway._request_flow._engine_client.count_input_tokens = lambda *_a, **_kw: (_ for _ in ()).throw(
+            RequestDeadlineExceeded("deadline")
+        )
+        status2, headers2, body2 = self.post(chat(), INFERENCE_TOKEN)
+        self.assertEqual((status2, json.loads(body2)["error"]["code"]), (504, "ENGINE_DEADLINE"))
+        self.assertFalse(self.final_record(headers2["X-Request-ID"])["delivery"]["attempted"])
+        self.wait_idle()
+        self.assertEqual(self.gateway._concurrency.fair_status()["counters"]["client-a"], 100)
+        self.assertEqual(self.gateway._concurrency.status()["in_flight"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,3 +20,68 @@ def covered(packet, deadline=0):
                             for item in packet['recordings']))
     except (KeyError, TypeError, ValueError):
         return False
+
+
+FINALIZE_SCHEMA = 'guard-shared-lifecycle-finalize/1'
+
+
+def shared_members(raw, pack):
+    """Shared-session members of one side config (check id -> its merged executor section)."""
+    from guard.configuration import SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER, for_check
+    table = (raw or {}).get('check_config') or {}
+    if not any(type(entry) is dict and entry.get(SHARED_LIFECYCLE_OPTION) is True for entry in table.values()):
+        return {}
+    members = {}
+    for cid in SHARED_LIFECYCLE_SESSION_ORDER:
+        check = pack.checks.get(cid)
+        if check is None:
+            continue
+        section = for_check(raw, check.executor, cid).get(check.executor)
+        if type(section) is dict and section.get('prepared') and section.get('target'):
+            members[cid] = section
+    return members
+
+
+def finalize(raw, env, pack, *, runner=None):
+    """Seal one side's shared session after its dispatch (decision A side wrap-up).
+
+    LIF-14 normally seals it; this closes it when LIF-14 was absent, aborted or
+    stopped early. Sealing an already sealed session is a no-op on the engine side
+    (the sealer reopens the existing SEALED control). The result is a diagnostic,
+    never an EVD or a verdict input. Returns None when the side has no shared session.
+    """
+    from guard.collectors.file import load_bounded_json
+    from guard.collectors.lifecycle import load_prepared
+    from guard.models import canonical_json, sha256_hex
+    from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
+    members = shared_members(raw, pack)
+    if not members:
+        return None
+    report = {'schema': FINALIZE_SCHEMA, 'members': sorted(members), 'session': None, 'prepared_sha256': None,
+              'sealed': False, 'diagnostic_codes': []}
+    try:
+        prepared_paths = {section['prepared'] for section in members.values()}
+        if len(prepared_paths) != 1:
+            raise ValueError('SHARED_SESSION_FINALIZE_PREPARED_DIVERGES')
+        prepared = load_prepared(next(iter(prepared_paths)))
+        report['session'], report['prepared_sha256'] = prepared['session'], sha256_hex(canonical_json(prepared))
+        # The sealing member's target first; any member's Kubernetes target names the same engine Pod.
+        order = sorted(members, key=lambda cid: cid != 'LIF-14')
+        target = load_bounded_json(members[order[0]]['target'])
+        native_target = {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': target['lab'],
+                         'run_id': target['kubernetes']['run_id'], 'environment_ref': env.ref().model_dump(mode='json'),
+                         'kubernetes': {key: target['kubernetes'][key] for key in ('context', 'engine')}}
+        section = members[order[0]]
+        reader = KubernetesLifecycleReader(native_target, env, prepared, runner=runner,
+                                           binary=section.get('kubectl_binary', 'kubectl'))
+        report['sealed'] = reader.seal_session().get('sealed') is True
+        if not report['sealed']:
+            report['diagnostic_codes'].append('SHARED_SESSION_FINALIZE_SEAL_UNAVAILABLE')
+        if reader.report().get('parent_cleanup_unverified'):
+            report['diagnostic_codes'].append('SHARED_SESSION_FINALIZE_READER_CLEANUP_UNVERIFIED')
+    except ValueError as error:
+        code = str(error) if str(error).startswith('SHARED_SESSION_FINALIZE_') else 'SHARED_SESSION_FINALIZE_UNAVAILABLE'
+        report['diagnostic_codes'].append(code)
+    except Exception:
+        report['diagnostic_codes'].append('SHARED_SESSION_FINALIZE_UNAVAILABLE')
+    return report

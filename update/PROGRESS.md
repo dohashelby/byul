@@ -1,3 +1,15 @@
+## 2026-11-30 — 대조표 2판 분석과 운영자 선언 목록 확장
+
+- 2판 결과(#311 CI): 126행 중 66행(33개 점검)이 실행기에 도달했고 일괄 자체의 중단은 0건이다. 남은 30개 점검은 다음과 같다.
+  - 운영자 실행 결합 선언 없음(`RUN_BINDING_CONFIG_INVALID`) 14개: LIF-02, LIF-12, OBS-01, OBS-06, OBS-11, PLT-03, PLT-05, PLT-10, PLT-11, REQ-02, REQ-04, REQ-06, SUP-15, SUP-16
+  - 실행기 파일 필드 없음(일반 사유 `RUN_BINDING_UNAVAILABLE`) 6개: LIF-13, LIF-14, REQ-15, REQ-17, REQ-18, REQ-19
+  - 세대 목록 고정 3개: LIF-05, LIF-06, LIF-16
+  - 초기화 준비 파일 2개: LIF-07, LIF-09
+  - 실행 시점 규칙만 있는 정책값 2개: PLT-12, REQ-05
+  - 고정 자료 한계 3개: LIF-10(`prepared` 없음), PLT-07(Cilium 대상 정보), PLT-08(가짜 PLT-01 증거)
+- 한 일: 운영자 선언 목록이 실행 결합 키뿐 아니라 결합 계산이 읽는 실행기 파일 필드(`prepared`, `manifest`, `normal.target` 등)까지 판본별로 보여 준다. 일반 결합 사유로 멈춘 점검이 이 목록으로 설명되지 않으면 대조표 시험이 실패한다. 진단 코드를 바꾸는 제품 변경은 기존 시험 계약(SUP-15 준비 누락 등) 때문에 하지 않았다.
+- 테스트 결과: 로컬 실행 없음. 요약 jq 식만 2판 대조표 파일로 확인했다.
+
 ## 2026-11-30 — 경로 대조표 2판: 기업 정책값과 운영자 선언 목록
 
 - 1판 결과(#310 CI): 126행 중 26행이 실행기에 도달했고 일괄 자체의 중단은 0건이었다. 실행기 전 중단 100행은 `NO_POLICY_VALUE` 80행(시험 정책에 6개 점검 값만 있음), `RUN_BINDING_CONFIG_INVALID` 10행(OBS-06·REQ-02·REQ-04·SUP-15·SUP-16), `RUN_BINDING_TRANSITION_GENERATIONS_UNAVAILABLE` 6행(LIF-05·06·16), `RUN_BINDING_UNAVAILABLE` 4행(REQ-18·19)이다.

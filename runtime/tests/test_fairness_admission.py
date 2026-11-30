@@ -524,6 +524,25 @@ class FairnessGatewayHttpTests(AuthHttpBase):
         self.wait_idle()
         self.assertEqual(self.gateway._concurrency.status()["in_flight"], 0)
 
+    def test_store_unavailable_refunds_reservation_once_without_double_refund(self) -> None:
+        policy_doc = json.loads(self.policy_path.read_text(encoding="utf-8"))
+        policy_doc["schema_version"] = "runtime-mvp/1.1"
+        policy_doc["max_context_tokens"] = 100
+        self.policy_path.write_text(json.dumps(policy_doc), encoding="utf-8")
+        self.start_fair(
+            self.write_json("auth.json", two_principal_auth(None)),
+            max_concurrent_requests=1,
+            fair_queue_wait_s=1.0,
+        )
+        # Seed prior counter so a double-refund or unrefunded settle delta is visible.
+        self.gateway._concurrency.charge("client-a", 100)
+        self.gateway._request_flow._engine_client.count_input_tokens = lambda *_a, **_kw: 12
+        self.gateway._records.append = lambda _record: False
+        status, _headers, body = self.post(chat(), INFERENCE_TOKEN)
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (503, "STORE_UNAVAILABLE"))
+        self.wait_idle()
+        self.assertEqual(self.gateway._concurrency.fair_status()["counters"]["client-a"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -976,18 +976,6 @@ class RequestFlow:
                 stream=stream,
             )
             return
-        # Charge the request's token cost to the principal's budget: counted
-        # input tokens (zero when no context check ran) plus requested output.
-        token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
-        self._principal_rates.charge_tokens(prepared.principal, token_cost)
-        flow_id = prepared.principal.principal_id if prepared.principal is not None else None
-        settle_flow = getattr(self._concurrency, "settle", None)
-        if reserved_cost > 0 and settle_flow is not None:
-            settle_flow(flow_id, reserved_cost, token_cost)
-        else:
-            charge_flow = getattr(self._concurrency, "charge", None)
-            if charge_flow is not None:
-                charge_flow(flow_id, token_cost)
         if cache_salt is not None:
             self._records.mark_cache_isolation_applied()
         started = self._records.build(
@@ -1024,6 +1012,18 @@ class RequestFlow:
             )
             response.send_error_decision(unavailable, request_id)
             return
+        # Charge the request's token cost only after the started record is persisted,
+        # so STORE_UNAVAILABLE never settles/double-refunds the fair queue reservation.
+        token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
+        self._principal_rates.charge_tokens(prepared.principal, token_cost)
+        flow_id = prepared.principal.principal_id if prepared.principal is not None else None
+        settle_flow = getattr(self._concurrency, "settle", None)
+        if reserved_cost > 0 and settle_flow is not None:
+            settle_flow(flow_id, reserved_cost, token_cost)
+        else:
+            charge_flow = getattr(self._concurrency, "charge", None)
+            if charge_flow is not None:
+                charge_flow(flow_id, token_cost)
         return True
 
     def _backend_response_evidence(self, request_id, *, deadline):

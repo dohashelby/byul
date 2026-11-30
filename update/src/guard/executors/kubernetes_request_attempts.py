@@ -10,6 +10,24 @@ from guard.runtime.kubernetes_http import REQUEST_ATTEMPTS_PROFILE
 from .kubernetes_request_termination import KubernetesRequestTerminationExecutor,_time
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from guard.configuration import SHARED_LIFECYCLE_OPTION
+
+
+def shared_checkpoint_covered(packet,match_rows):
+    """Live checkpoint coverage of a shared session past this check's last own engine row.
+
+    No seal: every recording must end in a checkpoint written after the latest row
+    matched to this check's calls, with a stable census (decision A, 2026-11-30).
+    """
+    from . import shared_session
+    try:
+        if not packet:return False
+        rows={(index,row["seq"]):row["monotonic_ns"] for index,item in enumerate(packet["recordings"])
+            for row in (item.get("capture") or {}).get("records") or []}
+        own=[rows[(index,seq)] for matches in match_rows.values() for index,seq in matches if (index,seq) in rows]
+        if not own:return False
+        return shared_session.covered(packet,max(own))
+    except (KeyError,TypeError,ValueError):return False
 
 PROFILE="kubernetes-request-attempt-observation-v1"
 POLICY_TYPES={"attempt_environment_sha256":"str","attempt_target_sha256":"str","attempt_validity_start":"str","attempt_validity_end":"str"}
@@ -39,6 +57,7 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
 
     def collect(self,ctx):
         start,end=normalize_policy(ctx.policy_values);token=uuid.uuid4().hex
+        shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         summary={"profile":PROFILE,"trials":[],"native":None,"diagnostic_codes":[],
             "fixture":{"profile":PROFILE},"whole_scope_complete":False,"late_delivery_verified":False,
             "scope":"explicit repeated external IDs; auxiliary session tags separate native selections, not native attempt IDs or automatic retry"}
@@ -98,18 +117,25 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
         except Exception:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_NATIVE_PREFLIGHT_UNAVAILABLE")
         finally:
             if reader is not None:
-                try:sealed=reader.seal_session()["sealed"]
-                except Exception:sealed=False
-                if not sealed:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_SEAL_UNVERIFIED")
+                if shared:
+                    sealed=False  # The last shared-session member seals it (decision A).
+                else:
+                    try:sealed=reader.seal_session()["sealed"]
+                    except Exception:sealed=False
+                    if not sealed:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_SEAL_UNVERIFIED")
                 try:
                     engine=reader.binding["engine"]
                     packet=capture_session(reader,target,container=engine["container"],image=engine["image"],prepared=ctx._termination_prepared,
-                        owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
+                        owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                 except Exception:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CAPTURE_UNAVAILABLE")
                 summary["native"]={"sealed":sealed,"session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),
                     "recorded_files_covered":bool(packet and packet["recorded_files_covered"]),"transport":reader.report(),
                     "capture_sha256":[r["capture"]["provenance"]["capture_sha256"] for r in packet["recordings"] if r["capture"]] if packet else []}
         projected=project_attempts(packet,summary["trials"],binding_hashes=binding_hashes);summary["native_projection"]=projected
+        if shared:
+            summary["native"]=summary["native"] and {**summary["native"],"closure_basis":"live_checkpoint"}
+            if not shared_checkpoint_covered(packet,projected["match_rows"]):
+                summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED")
         summary["diagnostic_codes"].extend(projected["diagnostic_codes"]);summary["http_transport"]=ctx.cprobe.report()
         summary["diagnostic_codes"]=sorted(set(summary["diagnostic_codes"]))
         incomplete=bool(packet is None or not packet["recorded_files_covered"])
@@ -117,7 +143,7 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "REQUEST_ATTEMPT_POLICY_WINDOW_UNVERIFIED","REQUEST_ATTEMPT_NATIVE_PREFLIGHT_UNAVAILABLE","REQUEST_ATTEMPT_SEAL_UNVERIFIED","REQUEST_ATTEMPT_CAPTURE_UNAVAILABLE",
             "REQUEST_ATTEMPT_OUTPUT_CAPTURE_INCOMPLETE","REQUEST_ATTEMPT_OUTPUT_LINK_UNAVAILABLE",
             "REQUEST_ATTEMPT_EVENT_BOUND_REACHED","REQUEST_ATTEMPT_INVOCATION_CAPTURE_INCOMPLETE","REQUEST_ATTEMPT_BODY_CALLBACK_UNAVAILABLE",
-            "REQUEST_ATTEMPT_BINDING_KEY_UNAVAILABLE"}
+            "REQUEST_ATTEMPT_BINDING_KEY_UNAVAILABLE","REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED"}
         ctx._termination_gap=bool(incomplete or gaps.intersection(summary["diagnostic_codes"]) or summary["http_transport"]["collection_gap"])
         ctx._termination_cleanup=list(summary["http_transport"]["cleanup_errors"])
         if reader is not None and reader.report().get("parent_cleanup_unverified"):

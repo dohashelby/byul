@@ -15,6 +15,8 @@ from guard.runtime.kubernetes_initialization import KubernetesInitializationHTTP
 from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from guard.configuration import SHARED_LIFECYCLE_OPTION
+from . import shared_session
 from .initialization_contract import PROFILE,POLICY_TYPES,normalize_policy,stamp
 from .initialization_normal_worker import (
     GENERATION_PROFILES, generation_release_supported, has_activation_contract, normal_worker_steps,
@@ -79,7 +81,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
         canonical_generation = False
         try:
-            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds','node_image_verification'}:
+            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION}:
                 raise ValueError
             if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
             if stages_for(check) == (1, 2):
@@ -146,6 +148,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
     def collect(self,ctx):
         start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[]
+        shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         native_target = self._native_target(ctx.target, ctx.env, ctx.cprobe)
         try:
             reader = self._native_reader(native_target, ctx.env, ctx._init_prepared)
@@ -168,13 +171,15 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         except Exception:diagnostics.append('INITIALIZATION_PREFLIGHT_UNAVAILABLE')
         finally:
             if reader is not None:
-                try:sealed=reader.seal_session().get('sealed') is True
-                except Exception:pass
-                if not sealed:diagnostics.append('INITIALIZATION_SESSION_SEAL_UNAVAILABLE')
+                if not shared:
+                    try:sealed=reader.seal_session().get('sealed') is True
+                    except Exception:pass
+                    if not sealed:diagnostics.append('INITIALIZATION_SESSION_SEAL_UNAVAILABLE')
                 try:
                     engine=reader.binding['engine'];packet=capture_session(reader,native_target,container=engine['container'],image=engine['image'],
-                        prepared=ctx._init_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
+                        prepared=ctx._init_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                     if not packet.get('recorded_files_covered'):diagnostics.append('INITIALIZATION_NATIVE_COVERAGE_UNAVAILABLE')
+                    if shared and not shared_session.covered(packet):diagnostics.append('INITIALIZATION_CHECKPOINT_COVERAGE_UNAVAILABLE')
                 except Exception:diagnostics.append('INITIALIZATION_CAPTURE_UNAVAILABLE')
         source_sha256 = source_hashes(ctx._init_prepared['profile'])[sensor.MP]
         projection=metadata.project(packet,ctx.policy_values,source_sha256=source_sha256)

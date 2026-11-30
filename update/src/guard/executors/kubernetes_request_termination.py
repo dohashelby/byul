@@ -1,7 +1,7 @@
 """LIF10 closed disconnect procedure and existing native session capture."""
 from __future__ import annotations
 from guard.collectors.file import load_bounded_json
-from guard.configuration import RETRY_NONOCCURRENCE_OPTION
+from guard.configuration import RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION
 from guard.executors.record_time import parse_record_time as _time
 import re
 import time
@@ -55,7 +55,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     check_id="LIF-10";collection_profile=PROFILE;policy_prefix="termination"
     policy_normalizer=staticmethod(normalize_policy);transport_profile=TERMINATION_PROFILE
     supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})
-    configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification'})
+    configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
         super().__init__(cfg,environ=environ);self.runner=runner;self.expected_target_sha256=expected_target_sha256
@@ -138,6 +138,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
 
     def collect(self,ctx):
         start,end=normalize_policy(ctx.policy_values)
+        shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         summary={"profile":PROFILE,"attempts":[],"native":None,"diagnostic_codes":[],
             "fixture":{"profile":PROFILE},"scope":"one selected client disconnect; controller/worker/ref claims remain separate",
             "worker_gpu_release_verified":False,"whole_scope_complete":False}
@@ -160,8 +161,9 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                     window=ctx.policy_values["termination_max_delay_ms"]/1000
                     summary["post_disconnect_observation_wait_ms"]=ctx.policy_values["termination_max_delay_ms"]
                     time.sleep(window);seal_attempted=True
-                    try:sealed=reader.seal_session()["sealed"]
-                    except Exception:sealed=False
+                    if not shared:
+                        try:sealed=reader.seal_session()["sealed"]
+                        except Exception:sealed=False
                 if slot=="disconnect" and not replies.get("before",{}).get("normal_shape_verified"):continue
                 rid="byul-lif10-"+token+"-"+slot
                 body={"model":ctx.api_model,"prompt":"hello","max_tokens":8 if slot=="disconnect" else 1,
@@ -212,24 +214,30 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         except Exception:summary["diagnostic_codes"].append("TERMINATION_NATIVE_PREFLIGHT_UNAVAILABLE")
         finally:
             if reader is not None:
-                if not seal_attempted:
+                if not seal_attempted and not shared:
                     seal_attempted=True
                     try:sealed=reader.seal_session()["sealed"]
                     except Exception:sealed=False
-                if not sealed:summary["diagnostic_codes"].append("TERMINATION_SESSION_SEAL_UNVERIFIED")
+                if not sealed and not shared:summary["diagnostic_codes"].append("TERMINATION_SESSION_SEAL_UNVERIFIED")
                 try:
                     engine=reader.binding["engine"]
                     packet=capture_session(reader,native_target,container=engine["container"],image=engine["image"],
-                        prepared=ctx._termination_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
+                        prepared=ctx._termination_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                 except Exception:summary["diagnostic_codes"].append("TERMINATION_NATIVE_CAPTURE_UNAVAILABLE")
-                summary["native"]={"session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),"sealed":sealed,
+                summary["native"]={"closure_basis":"live_checkpoint" if shared else "seal","session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),"sealed":sealed,
                     "recorded_files_covered":bool(packet and packet["recorded_files_covered"]),
                     "live_census_stable":bool(packet and packet["live_census_stable"]),"transport":reader.report(),
                     "recordings":[{"pid":r["pid"],"start_ticks":r["start_ticks"],"captured":r["capture"] is not None,
                         "capture_sha256":r["capture"]["provenance"]["capture_sha256"] if r["capture"] else None,
                         "image_digest_verified":r["capture"]["image_digest_verified"] if r["capture"] else False}
                         for r in packet["recordings"]] if packet else []}
-        projected=project_native(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"],request_hmac=request_hmac)
+        if shared:
+            # Shared session (decision A): live checkpoint coverage instead of a seal.
+            from guard.adapters.vllm_termination_projection import project_checkpoint
+            projected=project_checkpoint(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"])
+            if projected.get("checkpoint_coverage_verified") is not True:summary["diagnostic_codes"].append("TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED")
+        else:
+            projected=project_native(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"],request_hmac=request_hmac)
         summary["native_projection"]=projected;summary["diagnostic_codes"].extend(projected["diagnostic_codes"])
         summary["http_transport"]=ctx.cprobe.report()
         summary["diagnostic_codes"]=list(dict.fromkeys(summary["diagnostic_codes"]))
@@ -238,7 +246,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "TERMINATION_NATIVE_CAPTURE_UNAVAILABLE","TERMINATION_POLICY_WINDOW_UNVERIFIED","TERMINATION_CLIENT_CLOSE_UNVERIFIED",
             "TERMINATION_NORMAL_CONTROL_UNVERIFIED","TERMINATION_NATIVE_COVERAGE_UNVERIFIED",
             "TERMINATION_NATIVE_PACKET_UNAVAILABLE","TERMINATION_EVENT_BOUND_REACHED",
-            "TERMINATION_NATIVE_PROCESS_BINDING_UNVERIFIED","TERMINATION_REQUEST_BINDING_KEY_UNAVAILABLE"}
+            "TERMINATION_NATIVE_PROCESS_BINDING_UNVERIFIED","TERMINATION_REQUEST_BINDING_KEY_UNAVAILABLE","TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED"}
         ctx._termination_gap=bool(gaps.intersection(summary["diagnostic_codes"]) or summary["http_transport"]["collection_gap"])
         ctx._termination_cleanup=list(summary["http_transport"]["cleanup_errors"])
         if reader is not None and reader.report().get("parent_cleanup_unverified"):
@@ -247,7 +255,8 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "termination_deadline_conflict_candidates":projected["deadline_conflict_candidates"],
             "termination_required_scope_status":projected["scope_status"],"termination_binding_observed":projected["binding_observed"],
             "termination_scope_complete":False,"worker_gpu_release_verified":False}
-        case_complete=bool(sealed and replies.get("before",{}).get("normal_shape_verified")and replies.get("after",{}).get("normal_shape_verified")and replies.get("disconnect",{}).get("expected_client_close")and all(r.get("policy_window_verified")for r in summary["attempts"])and not summary["http_transport"]["collection_gap"])
+        closed=sealed or shared and projected.get("checkpoint_coverage_verified") is True
+        case_complete=bool(closed and replies.get("before",{}).get("normal_shape_verified")and replies.get("after",{}).get("normal_shape_verified")and replies.get("disconnect",{}).get("expected_client_close")and all(r.get("policy_window_verified")for r in summary["attempts"])and not summary["http_transport"]["collection_gap"])
         full=bool(modern and case_complete and projected["whole_scope_complete"])
         values.update(termination_scope_complete=full,worker_gpu_release_verified=bool(full and projected["worker_gpu_release_verified"]),
             activation_steps=projected.get("activation_steps",projected["scope_status"]),

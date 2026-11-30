@@ -133,6 +133,18 @@ def _request_intervals(gateway_store):
             counts[scope] += 1
             if pod_scope:
                 by_scope[pod_scope].append((lower, upper, request_id, upstream_id, session))
+            elif isinstance(phases[1].get("delivery"), dict) and phases[1]["delivery"].get("attempted") is True:
+                by_scope[_PARTIAL].append(
+                    {
+                        "scope": scope,
+                        "pod_scope": None,
+                        "lower": lower,
+                        "upper": upper,
+                        "request_id": request_id,
+                        "session": session,
+                        "kind": "pod_unknown",
+                    }
+                )
         elif (
             (len(phases) != 2 or [item["phase"] for item in phases] != ["started", "final"])
             and any(item["phase"] == "started" or direct_backend_pod(item.get("delivery")) for item in phases)

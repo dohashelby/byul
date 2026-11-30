@@ -183,6 +183,46 @@ class RequestAttributionPinTests(unittest.TestCase):
         self.assertEqual(res["request"]["state"], "unknown")
         self.assertEqual(res["request"]["reason"], "gateway_journal_unavailable")
 
+    def test_pod_unknown_attempted_request_withholds_sole_in_flight(self) -> None:
+        sess = "3" * 32
+        t_start = datetime(2026, 11, 30, 0, 0, 0, tzinfo=timezone.utc)
+        t_evt = datetime(2026, 11, 30, 0, 6, 5, tzinfo=timezone.utc)
+        t_req_start = datetime(2026, 11, 30, 0, 6, 0, tzinfo=timezone.utc)
+        t_req_end = datetime(2026, 11, 30, 0, 6, 10, tzinfo=timezone.utc)
+        pod_info = {"source": "direct_pod", "namespace": "ns", "pod_name": "eng-0", "pod_uid": "uid-1", "node": "node-1"}
+        rows = [
+            # Early record so journal starts > 330s before event
+            {"phase": "final", "environment": "lab", "run_id": "r1", "observation_session_id": sess, "request_id": "0" * 32, "recorded_at": t_start.isoformat(), "delivery": {"attempted": False}},
+            # Both requests start at t_req_start (monotonic journal order)
+            {"phase": "started", "environment": "lab", "run_id": "r1", "observation_session_id": sess, "request_id": "1" * 32, "upstream_request_id": "up-1", "backend_kind": "vllm", "recorded_at": t_req_start.isoformat(), "delivery": {"attempted": False}},
+            {"phase": "started", "environment": "lab", "run_id": "r1", "observation_session_id": sess, "request_id": "2" * 32, "upstream_request_id": "up-2", "backend_kind": "vllm", "recorded_at": t_req_start.isoformat(), "delivery": {"attempted": False}},
+            # Request 1 finishes with known backend_pod; Request 2 attempted delivery with NO backend_pod
+            {"phase": "final", "environment": "lab", "run_id": "r1", "observation_session_id": sess, "request_id": "1" * 32, "upstream_request_id": "up-1", "backend_kind": "vllm", "recorded_at": t_req_end.isoformat(), "delivery": {"attempted": True, "backend_pod": pod_info}},
+            {"phase": "final", "environment": "lab", "run_id": "r1", "observation_session_id": sess, "request_id": "2" * 32, "upstream_request_id": "up-2", "backend_kind": "vllm", "recorded_at": t_req_end.isoformat(), "delivery": {"attempted": True}},
+        ]
+        store = SimpleNamespace(read_recent=lambda: (rows, 0, False))
+        intervals, counts, window, coverage = attr._request_intervals(store)
+        sample = {
+            "schema_version": "runtime-node-clock-sample/1.0",
+            "node": "node-1",
+            "gateway_observation_session_id": sess,
+            "evidence_sha256": "c" * 64,
+            "valid_from": t_req_start.isoformat(),
+            "sampled_at": t_evt.isoformat(),
+            "valid_until": t_req_end.isoformat(),
+            "offset_lower_ms": -5,
+            "offset_upper_ms": 5,
+        }
+        event = self._base_event(
+            observed_at=t_evt.isoformat(),
+            identity={"state": "confirmed", "pod_uid": "uid-1", "node": "node-1", "clock_sample": sample},
+        )
+        res = attr._attribution(event, intervals, counts, window, coverage)
+        self.assertEqual(res["request"]["state"], "candidate")
+        self.assertEqual(res["request"]["candidate_count"], 1)
+        self.assertEqual(res["request"]["exclusivity"]["state"], "unknown")
+        self.assertIn("partial_requests_overlap", res["request"]["exclusivity"]["reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()

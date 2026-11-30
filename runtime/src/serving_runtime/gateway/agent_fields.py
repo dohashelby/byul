@@ -163,35 +163,22 @@ def _check_schema_node(
 ) -> SchemaCheckResult | None:
     if depth > policy.max_depth:
         return _schema_fail(
-            403,
-            "SCHEMA_TOO_DEEP",
-            "field_opening.structured_output.max_depth",
+            403, "SCHEMA_TOO_DEEP", "field_opening.structured_output.max_depth",
             f"schema depth exceeds max_depth (limit={policy.max_depth}, actual={depth})",
-            sha256=digest,
-            schema_bytes=schema_bytes,
-            stats=(depth, stats[1], stats[2]),
+            sha256=digest, schema_bytes=schema_bytes, stats=(depth, stats[1], stats[2]),
         )
     disallowed = sorted(key for key in node if key not in allowed_keywords)
     if disallowed:
         return _schema_fail(
-            403,
-            "SCHEMA_KEYWORD_NOT_ALLOWED",
-            "field_opening.structured_output.allowed_keywords",
+            403, "SCHEMA_KEYWORD_NOT_ALLOWED", "field_opening.structured_output.allowed_keywords",
             f"schema uses disallowed keyword(s): {', '.join(disallowed)}",
-            sha256=digest,
-            schema_bytes=schema_bytes,
-            stats=stats,
+            sha256=digest, schema_bytes=schema_bytes, stats=stats,
         )
     node_error = _check_draft202012_node(node)
     if node_error is not None:
         return _schema_fail(
-            400,
-            "SCHEMA_INVALID",
-            "field_opening.structured_output.meta_schema",
-            node_error,
-            sha256=digest,
-            schema_bytes=schema_bytes,
-            stats=stats,
+            400, "SCHEMA_INVALID", "field_opening.structured_output.meta_schema",
+            node_error, sha256=digest, schema_bytes=schema_bytes, stats=stats,
         )
     return None
 

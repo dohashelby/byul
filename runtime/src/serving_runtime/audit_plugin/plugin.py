@@ -81,6 +81,30 @@ def _digest_input(value: object) -> tuple[int, str]:
     return len(raw), hashlib.sha256(raw).hexdigest()
 
 
+@dataclass(frozen=True)
+class WriterOptions:
+    engine: str = "vllm"
+    plugin_sha256: str | None = None
+    runtime_fail_closed: bool = False
+    async_write: bool = True
+    batch_size: int = 64
+
+
+@dataclass(frozen=True)
+class AuditSpan:
+    stage: str
+    request_id: str | None
+    start_mono_ns: int
+    end_mono_ns: int
+    start_wall: str
+    end_wall: str
+    outcome: str
+    error_type: str | None = None
+    input_bytes: int = 0
+    input_sha256: str | None = None
+    net_key: dict[str, Any] | None = None
+
+
 class AuditSpanWriter:
     """Thread-safe rotating JSONL writer for engine audit spans.
 
@@ -95,14 +119,10 @@ class AuditSpanWriter:
         self,
         path: str | Path,
         *,
-        engine: str = "vllm",
         max_bytes: int = 32 * 1024 * 1024,
         backup_count: int = 3,
-        plugin_sha256: str | None = None,
-        runtime_fail_closed: bool = False,
-        async_write: bool = True,
         max_queue_size: int = 8192,
-        batch_size: int = 64,
+        options: WriterOptions | None = None,
     ) -> None:
         if max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
@@ -110,14 +130,15 @@ class AuditSpanWriter:
             raise ValueError("backup_count must be non-negative")
         if max_queue_size <= 0:
             raise ValueError("max_queue_size must be positive")
+        opts = options or WriterOptions()
         self.path = Path(path)
-        self.engine = engine
+        self.engine = opts.engine
         self.max_bytes = max_bytes
         self.backup_count = backup_count
-        self.plugin_sha256 = plugin_sha256 or compute_file_sha256(__file__)
-        self.runtime_fail_closed = runtime_fail_closed
-        self.async_write = async_write
-        self._batch_size = max(1, batch_size)
+        self.plugin_sha256 = opts.plugin_sha256 or compute_file_sha256(__file__)
+        self.runtime_fail_closed = opts.runtime_fail_closed
+        self.async_write = opts.async_write
+        self._batch_size = max(1, opts.batch_size)
         self._lock = threading.Lock()
         self.dropped_spans = 0
         self.written_spans = 0
@@ -229,40 +250,26 @@ class AuditSpanWriter:
                 self._fh.flush()
                 self._fh.close()
 
-    def write_span(
-        self,
-        *,
-        stage: str,
-        request_id: str | None,
-        start_mono_ns: int,
-        end_mono_ns: int,
-        start_wall: str,
-        end_wall: str,
-        outcome: str,
-        error_type: str | None = None,
-        input_bytes: int = 0,
-        input_sha256: str | None = None,
-        net_key: dict[str, Any] | None = None,
-    ) -> bool:
+    def write_record(self, span: AuditSpan) -> bool:
         record: dict[str, Any] = {
             "schema_version": AUDIT_SCHEMA_VERSION,
             "engine": self.engine,
             "plugin_version": PLUGIN_VERSION,
             "plugin_sha256": self.plugin_sha256,
-            "request_id": request_id,
-            "gateway_request_id": _gateway_request_id(request_id),
-            "stage": stage,
+            "request_id": span.request_id,
+            "gateway_request_id": _gateway_request_id(span.request_id),
+            "stage": span.stage,
             "pid": os.getpid(),
             "tid": threading.get_native_id(),
-            "start_mono_ns": start_mono_ns,
-            "end_mono_ns": end_mono_ns,
-            "start_wall": start_wall,
-            "end_wall": end_wall,
-            "outcome": outcome,
-            "error_type": error_type,
-            "input_bytes": input_bytes,
-            "input_sha256": input_sha256,
-            "net_key": dict(net_key) if net_key is not None else None,
+            "start_mono_ns": span.start_mono_ns,
+            "end_mono_ns": span.end_mono_ns,
+            "start_wall": span.start_wall,
+            "end_wall": span.end_wall,
+            "outcome": span.outcome,
+            "error_type": span.error_type,
+            "input_bytes": span.input_bytes,
+            "input_sha256": span.input_sha256,
+            "net_key": dict(span.net_key) if span.net_key is not None else None,
         }
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
         if self._queue is not None:
@@ -285,6 +292,29 @@ class AuditSpanWriter:
             if self.runtime_fail_closed:
                 raise
             return False
+
+    def write_span(
+        self,
+        *,
+        stage: str,
+        request_id: str | None,
+        start_mono_ns: int,
+        end_mono_ns: int,
+        start_wall: str,
+        end_wall: str,
+        outcome: str = "ok",
+    ) -> bool:
+        return self.write_record(
+            AuditSpan(
+                stage=stage,
+                request_id=request_id,
+                start_mono_ns=start_mono_ns,
+                end_mono_ns=end_mono_ns,
+                start_wall=start_wall,
+                end_wall=end_wall,
+                outcome=outcome,
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -339,18 +369,20 @@ def wrap_sync_stage(
         finally:
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
-            writer.write_span(
-                stage=stage,
-                request_id=req_id,
-                start_mono_ns=start_mono,
-                end_mono_ns=end_mono,
-                start_wall=start_wall,
-                end_wall=end_wall,
-                outcome=outcome,
-                error_type=error_type,
-                input_bytes=in_bytes,
-                input_sha256=in_hash,
-                net_key=net_key,
+            writer.write_record(
+                AuditSpan(
+                    stage=stage,
+                    request_id=req_id,
+                    start_mono_ns=start_mono,
+                    end_mono_ns=end_mono,
+                    start_wall=start_wall,
+                    end_wall=end_wall,
+                    outcome=outcome,
+                    error_type=error_type,
+                    input_bytes=in_bytes,
+                    input_sha256=in_hash,
+                    net_key=net_key,
+                )
             )
 
     wrapped._byul_audit_wrapped = True  # type: ignore[attr-defined]
@@ -394,18 +426,20 @@ def wrap_async_stage(
         finally:
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
-            writer.write_span(
-                stage=stage,
-                request_id=req_id,
-                start_mono_ns=start_mono,
-                end_mono_ns=end_mono,
-                start_wall=start_wall,
-                end_wall=end_wall,
-                outcome=outcome,
-                error_type=error_type,
-                input_bytes=in_bytes,
-                input_sha256=in_hash,
-                net_key=net_key,
+            writer.write_record(
+                AuditSpan(
+                    stage=stage,
+                    request_id=req_id,
+                    start_mono_ns=start_mono,
+                    end_mono_ns=end_mono,
+                    start_wall=start_wall,
+                    end_wall=end_wall,
+                    outcome=outcome,
+                    error_type=error_type,
+                    input_bytes=in_bytes,
+                    input_sha256=in_hash,
+                    net_key=net_key,
+                )
             )
 
     wrapped._byul_audit_wrapped = True  # type: ignore[attr-defined]

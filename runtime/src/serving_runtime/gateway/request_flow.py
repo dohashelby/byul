@@ -462,6 +462,8 @@ class RequestFlow:
             self._records.set_priority(prio.record())
             prepared = replace(prepared, priority=prio.priority)
         try:
+            if not self._recheck_policy_after_wait(response, request_id, prepared, stream):
+                return
             if self._pod_dispatch is not None:
                 dispatch = self._pod_dispatch(request_id)
                 if dispatch is None:
@@ -488,6 +490,28 @@ class RequestFlow:
         finally:
             self._concurrency.release()
             self._principal_rates.release(prepared.principal)
+
+    def _recheck_policy_after_wait(self, response, request_id, prepared, stream) -> bool:
+        if getattr(self._concurrency, "fair_status", None) is None:
+            return True
+        policy_runtime = evaluate_policy(
+            prepared.policy_snapshot,
+            self._revocation_state(),
+            approval=self._approval_result(),
+        )
+        if policy_runtime["gateway_active"]:
+            return True
+        unavailable = Decision(
+            result="ERROR",
+            http_status=503,
+            reason_code=str(policy_runtime["reason_code"]),
+            rule_id=None,
+            message=str(policy_runtime["reason_message"]),
+            model=prepared.decision.model,
+            max_tokens=prepared.decision.max_tokens,
+        )
+        self.finish_without_relay(response, request_id, unavailable, close_connection=True, stream=stream)
+        return False
 
     def _read_content_length(self, response, request_id):
         if response.request_header("Transfer-Encoding") is not None:

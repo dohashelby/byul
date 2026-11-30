@@ -432,6 +432,52 @@ class FairnessGatewayHttpTests(AuthHttpBase):
             active.read()
             active.close()
 
+    def test_fair_queue_rechecks_policy_on_wakeup_and_releases_slot(self) -> None:
+        from serving_runtime.policy.policy_state import RevocationState
+
+        self.start_fair(
+            self.write_json("auth.json", two_principal_auth(None)),
+            max_concurrent_requests=1,
+            fair_queue_wait_s=2.0,
+        )
+        policy = self.gateway.policy_state.policy
+        self.engine.stall_after_events = 1
+        active = self.open_stalled_stream(INFERENCE_TOKEN)
+        result: list[tuple[int, dict, str]] = []
+        waiter = threading.Thread(target=lambda: result.append(self.post(chat(), SECOND_TOKEN)))
+        self.engine.stall_after_events = None
+        waiter.start()
+        deadline = time.monotonic() + 2
+        while self.gateway._concurrency.fair_status()["waiting"] != 1:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        # Revoke the active policy while the request is waiting in the fair queue.
+        revoked = RevocationState(
+            state="ok",
+            path=None,
+            loaded_at="2026-11-30T00:00:00+00:00",
+            entries=(
+                {
+                    "policy_id": policy.policy_id,
+                    "policy_version": policy.policy_version,
+                    "revoked_at": "2026-11-30T00:00:00+00:00",
+                    "reason": "revoked while queued",
+                },
+            ),
+        )
+        self.gateway._request_flow._revocation_state = lambda: revoked
+        self.engine.release_stalled_streams()
+        active.read()
+        active.close()
+        waiter.join(timeout=4)
+        self.assertEqual(len(result), 1)
+        status, _headers, body = result[0]
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (503, "POLICY_REVOKED"))
+        self.assertEqual(len(self.engine.requests), 1)
+        self.assertNotIn("client-b", self.gateway._concurrency.fair_status()["counters"])
+        self.wait_idle()
+        self.assertEqual(self.gateway._concurrency.status()["in_flight"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 ## 2026-11-30 — 경로 대조표 2판: 기업 정책값과 운영자 선언 목록
 
 - 1판 결과(#310 CI): 126행 중 26행이 실행기에 도달했고 일괄 자체의 중단은 0건이었다. 실행기 전 중단 100행은 `NO_POLICY_VALUE` 80행(시험 정책에 6개 점검 값만 있음), `RUN_BINDING_CONFIG_INVALID` 10행(OBS-06·REQ-02·REQ-04·SUP-15·SUP-16), `RUN_BINDING_TRANSITION_GENERATIONS_UNAVAILABLE` 6행(LIF-05·06·16), `RUN_BINDING_UNAVAILABLE` 4행(REQ-18·19)이다.
-- 한 일: 대조표가 사용자 위임 기업 정책값(`docs/dev-1/mvp-enterprise-policy-20261116.json`) 중 팩이 선언한 키를 써서 정책 검사 뒤 경로까지 보이게 했다. 행마다 실행기를 적고, `run_binding.config_keys` 기준 운영자가 판본별로 선언해야 할 키를 `operator_declarations`로 남긴다. 조립 도구도 빠진 선언을 출력한다.
+- 한 일: 대조표가 확정된 기업 정책 결정 연쇄(11-16 원문 + 11-18 보정, 실행 시점 규칙 키 제외)를 써서 정책 검사 뒤 경로까지 보이게 했다. 단일 GPU 일괄 정책과 같은 규칙을 `campaign_config.enterprise_policy_values`로 옮겨 도구와 대조표가 함께 쓴다. 첫 시도는 11-16 문서의 실행 시점 규칙(REQ-05 `selected_model_grants`)까지 넣어 형식 오류로 실패했다. 행마다 실행기를 적고, `run_binding.config_keys` 기준 운영자가 판본별로 선언해야 할 키를 `operator_declarations`로 남긴다. 조립 도구도 빠진 선언을 출력한다.
 - 테스트 결과: 로컬 실행 없음. 요약 jq 식은 1판 대조표 파일로 확인했다. PR CI로 2판 대조표를 만든다.
 - 다음 단계: 2판에서 정책 검사 뒤 멈추는 점검을 경로 문제와 입력 문제로 나눠 고친다.
 

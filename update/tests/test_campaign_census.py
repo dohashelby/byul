@@ -38,7 +38,6 @@ from guard.store.packs import put_pack
 from tools import campaign_config as campaign
 
 SIDES = ("baseline", "candidate")
-ENTERPRISE_POLICY = Path(__file__).resolve().parents[1] / "docs/dev-1/mvp-enterprise-policy-20261116.json"
 # Stops that come from the campaign itself rather than from one check's inputs.
 CAMPAIGN_STOPS = frozenset({REVIEWED_NORMAL_PATH_UNAVAILABLE, "REVIEWED_NORMAL_CAMPAIGN_SCOPE_INVALID",
                             "REVIEWED_ALL_SELECTED_PLAN_SCOPE_MISMATCH"})
@@ -60,13 +59,10 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     envs = [Environment.model_validate_json(sides[side]["environment"].read_bytes()) for side in SIDES]
     checks = campaign.single_gpu_checks(pack)
     base = Policy.model_validate_json(policy_path.read_bytes())
-    # Use the user-delegated enterprise decisions for every key the pack still declares,
-    # so the census reaches past the policy gate. Fixture template/image values stay.
-    values = {}
-    for row in json.loads(ENTERPRISE_POLICY.read_bytes())["decisions"]:
-        check = pack.checks.get(row["check_id"])
-        if row["check_id"] in checks and check is not None and row["key"] in {p.key for p in check.policy_params}:
-            values.setdefault(row["check_id"], {})[row["key"]] = row["value"]
+    # The confirmed enterprise decision chain (the single-GPU batch rule) lets the
+    # census reach past the policy gate. Fixture template/image values bound to the
+    # fixture targets stay. Runtime materialization rules remain absent.
+    values, _ = campaign.enterprise_policy_values(pack, checks)
     values.update(base.values)
     pol = base.model_copy(update={"values": values, "scope": base.scope.model_copy(update={
         "include": checks, "exclude": sorted(campaign.SINGLE_GPU_EXCLUDED)})}).seal()
@@ -84,7 +80,7 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
 
     census = {"schema": "byul-campaign-census/2", "selected": checks,
               "executors": sorted(cfg["executors"]), "rows": [], "run_error": None,
-              "policy_source": ENTERPRISE_POLICY.name,
+              "policy_source": [path.name for path in campaign.ENTERPRISE_DECISIONS],
               "operator_declarations": campaign.operator_declarations(pack, cfg)}
     try:
         readiness = application.update_readiness(pack, envs, pol, cfg)

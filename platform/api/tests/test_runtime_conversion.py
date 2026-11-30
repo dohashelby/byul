@@ -667,3 +667,58 @@ def test_request_detail_projects_direct_pod_and_gateway_disconnect_without_nativ
 
     raw["gateway_records"][0]["delivery"]["attempted"] = False
     assert "backend_pod" not in request_detail_doc(raw)["delivery"]
+
+
+def test_request_detail_passes_agent_audit_and_priority_fields(contracts) -> None:
+    request_id = "f" * 32
+    tools = {"names": ["get_order"], "count": 1, "definition_bytes": 180, "tool_choice": "named"}
+    structured = {"sha256": "a" * 64, "bytes": 96, "depth": 2, "properties": 3, "mode": "limits"}
+    priority = {
+        "value": 105,
+        "service_class": "standard",
+        "class_base": 100,
+        "usage_penalty": 5,
+        "aging_bonus": 0,
+        "waited_ms": 12.5,
+    }
+    resp_tools = {"names": ["get_order", "cancel_order"], "unallowed_names": ["cancel_order"], "unallowed_detected": True}
+    raw = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [
+            {
+                "phase": "final",
+                "request_id": request_id,
+                "request": {
+                    "model": "demo-model",
+                    "max_tokens": 64,
+                    "tools": tools,
+                    "structured_output": structured,
+                    "priority": priority,
+                },
+                "delivery": {
+                    "attempted": True,
+                    "response_tool_calls": resp_tools,
+                },
+            }
+        ],
+    }
+    result = request_detail_doc(raw)
+    assert contracts.errors("runtime-request-detail", result) == []
+    assert result["request"]["tools"] == tools
+    assert result["request"]["structured_output"] == structured
+    assert result["request"]["priority"] == priority
+    assert result["delivery"]["response_tool_calls"] == resp_tools
+
+    # Legacy record without any of the new audit fields still passes schema contract.
+    legacy = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [{"phase": "final", "request_id": request_id, "request": {"model": "demo-model"}, "delivery": {"attempted": True}}],
+    }
+    legacy_result = request_detail_doc(legacy)
+    assert contracts.errors("runtime-request-detail", legacy_result) == []
+    assert "tools" not in legacy_result["request"]
+    assert "structured_output" not in legacy_result["request"]
+    assert "priority" not in legacy_result["request"]
+    assert "response_tool_calls" not in legacy_result["delivery"]

@@ -928,6 +928,60 @@ def _termination_observation(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _tools_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    choice = raw.get("tool_choice")
+    return {
+        "names": [str(n) for n in _l(raw.get("names")) if isinstance(n, str)],
+        "count": _int(raw.get("count")) or 0,
+        "definition_bytes": _int(raw.get("definition_bytes")) or 0,
+        "tool_choice": choice if choice in ("none", "named", "required", "auto", None) else None,
+    }
+
+
+def _structured_output_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    mode = raw.get("mode")
+    if mode not in ("limits", "registered"):
+        return None
+    return {
+        "sha256": _str_or_none(raw.get("sha256")),
+        "bytes": _int(raw.get("bytes")) or 0,
+        "depth": _int(raw.get("depth")) or 0,
+        "properties": _int(raw.get("properties")) or 0,
+        "mode": mode,
+    }
+
+
+def _priority_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    service_class = raw.get("service_class")
+    if service_class not in ("interactive", "standard", "batch"):
+        return None
+    waited = raw.get("waited_ms")
+    return {
+        "value": _int(raw.get("value")) or 0,
+        "service_class": service_class,
+        "class_base": _int(raw.get("class_base")) or 0,
+        "usage_penalty": _int(raw.get("usage_penalty")) or 0,
+        "aging_bonus": _int(raw.get("aging_bonus")) or 0,
+        "waited_ms": float(waited) if isinstance(waited, (int, float)) and not isinstance(waited, bool) and waited >= 0 else 0.0,
+    }
+
+
+def _response_tool_calls_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "names": [str(n) for n in _l(raw.get("names")) if isinstance(n, str)],
+        "unallowed_names": [str(n) for n in _l(raw.get("unallowed_names")) if isinstance(n, str)],
+        "unallowed_detected": bool(raw.get("unallowed_detected", False)),
+    }
+
+
 def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     records = [r for r in _l(detail.get("gateway_records")) if isinstance(r, dict)]
     final = pick_gateway_record(records) or {}
@@ -938,6 +992,10 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     policy = _d(final.get("policy"))
     delivery = _d(final.get("delivery"))
     backend_pod = _backend_pod(delivery) if final.get("phase") == "final" else None
+    tools_summary = _tools_summary(request.get("tools"))
+    structured_summary = _structured_output_summary(request.get("structured_output"))
+    priority_summary = _priority_summary(request.get("priority"))
+    response_tool_calls = _response_tool_calls_summary(delivery.get("response_tool_calls"))
     termination = _termination_observation(detail.get("termination_observation"))
     tetragon_attribution = detail.get("tetragon_attribution")
     receipts = [r for r in _l(detail.get("engine_receipts")) if isinstance(r, dict)]
@@ -976,6 +1034,9 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
                 "input_tokens": _int(context.get("input_tokens")),
                 "limit": _int(context.get("limit")),
             } if isinstance(context, dict) else None,
+            **({"tools": tools_summary} if tools_summary is not None else {}),
+            **({"structured_output": structured_summary} if structured_summary is not None else {}),
+            **({"priority": priority_summary} if priority_summary is not None else {}),
         },
         "auth": {
             "state": _str_or_none(auth.get("state")),
@@ -989,6 +1050,7 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
             "response": _str_or_none(delivery.get("response")),
             "error_code": _str_or_none(delivery.get("error_code")),
             **({"backend_pod": backend_pod} if backend_pod is not None else {}),
+            **({"response_tool_calls": response_tool_calls} if response_tool_calls is not None else {}),
         },
         **({"termination_observation": termination} if termination is not None else {}),
         **({"tetragon_attribution": tetragon_attribution} if isinstance(tetragon_attribution, dict) else {}),

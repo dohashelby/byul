@@ -45,33 +45,65 @@ def _ssl_context(ca: str | None) -> ssl.SSLContext | None:
     return ssl.create_default_context(cafile=ca)
 
 
+def _tool_def(name: str, description: str, *, oversized: bool = False) -> dict[str, Any]:
+    params: dict[str, Any] = (
+        {"type": "object", "properties": {}}
+        if oversized
+        else {
+            "type": "object",
+            "properties": {"order_id": {"type": "string", "maxLength": 64}},
+            "required": ["order_id"],
+            "additionalProperties": False,
+        }
+    )
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": ("x" * 9000) if oversized else description,
+            "parameters": params,
+        },
+    }
+
+
+def _denied_schema_cases(model: str) -> list[DemoCase]:
+    return [
+        DemoCase(
+            name="3_denied_scenario8_regex_schema",
+            title_ko="허용되지 않은 정규식(pattern) 스키마 요청",
+            expected_status=403,
+            expected_code="SCHEMA_KEYWORD_NOT_ALLOWED",
+            payload={
+                "model": model,
+                "messages": [{"role": "user", "content": "Return structured text."}],
+                "max_tokens": 32,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "regex_bomb", "schema": {"type": "string", "pattern": "^(a+)+$"}},
+                },
+            },
+        ),
+        DemoCase(
+            name="4_denied_scenario8_invalid_schema",
+            title_ko="잘못된 형식의 스키마 요청",
+            expected_status=400,
+            expected_code="SCHEMA_INVALID",
+            payload={
+                "model": model,
+                "messages": [{"role": "user", "content": "Return structured text."}],
+                "max_tokens": 32,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "broken_schema", "schema": {"type": "not_a_valid_json_type"}},
+                },
+            },
+        ),
+    ]
+
+
 def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_case: bool = False) -> list[DemoCase]:
-    safe_tool = {
-        "type": "function",
-        "function": {
-            "name": "get_order",
-            "description": "Look up customer order status by order ID.",
-            "parameters": {
-                "type": "object",
-                "properties": {"order_id": {"type": "string", "maxLength": 64}},
-                "required": ["order_id"],
-                "additionalProperties": False,
-            },
-        },
-    }
-    unapproved_tool = {
-        "type": "function",
-        "function": {
-            "name": "cancel_order",
-            "description": "Cancel a customer order by order ID.",
-            "parameters": {
-                "type": "object",
-                "properties": {"order_id": {"type": "string", "maxLength": 64}},
-                "required": ["order_id"],
-                "additionalProperties": False,
-            },
-        },
-    }
+    safe_tool = _tool_def("get_order", "Look up customer order status by order ID.")
+    unapproved_tool = _tool_def("cancel_order", "Cancel a customer order by order ID.")
     choice_value: Any = (
         {"type": "function", "function": {"name": "get_order"}} if tool_choice == "named" else tool_choice
     )
@@ -102,42 +134,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
                 "tool_choice": "none",
             },
         ),
-        DemoCase(
-            name="3_denied_scenario8_regex_schema",
-            title_ko="허용되지 않은 정규식(pattern) 스키마 요청",
-            expected_status=403,
-            expected_code="SCHEMA_KEYWORD_NOT_ALLOWED",
-            payload={
-                "model": model,
-                "messages": [{"role": "user", "content": "Return structured text."}],
-                "max_tokens": 32,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": "regex_bomb",
-                        "schema": {"type": "string", "pattern": "^(a+)+$"},
-                    },
-                },
-            },
-        ),
-        DemoCase(
-            name="4_denied_scenario8_invalid_schema",
-            title_ko="잘못된 형식의 스키마 요청",
-            expected_status=400,
-            expected_code="SCHEMA_INVALID",
-            payload={
-                "model": model,
-                "messages": [{"role": "user", "content": "Return structured text."}],
-                "max_tokens": 32,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": "broken_schema",
-                        "schema": {"type": "not_a_valid_json_type"},
-                    },
-                },
-            },
-        ),
+        *_denied_schema_cases(model),
         DemoCase(
             name="5_denied_scenario9_tool_bomb",
             title_ko="과도하게 큰 도구 정의 요청",
@@ -147,16 +144,7 @@ def build_cases(model: str, *, tool_choice: str = "named", include_basic_role_ca
                 "model": model,
                 "messages": [{"role": "user", "content": "Use oversized tool."}],
                 "max_tokens": 32,
-                "tools": [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "get_order",
-                            "description": "x" * 9000,
-                            "parameters": {"type": "object", "properties": {}},
-                        },
-                    }
-                ],
+                "tools": [_tool_def("get_order", "", oversized=True)],
                 "tool_choice": "none",
             },
         ),
@@ -276,16 +264,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run BYUL agent profile allow/deny demo cases.")
     parser.add_argument("--url", required=True, help="Gateway base URL (e.g. http://127.0.0.1:8080)")
     parser.add_argument("--model", default="demo-model", help="Policy-allowed model alias")
-    parser.add_argument(
-        "--tool-choice",
-        choices=("named", "auto", "required", "none"),
-        default="named",
-        help="tool_choice mode for the allowed request (use auto only when engine baseline enables it)",
-    )
-    parser.add_argument("--ca", default=None, help="Optional CA bundle path for HTTPS")
-    parser.add_argument("--timeout", type=float, default=30.0, help="Per-request timeout in seconds")
-    parser.add_argument("--out", default=None, help="Optional JSON output file path")
+    parser.add_argument("--config", default=None, help="Optional JSON file for tool_choice, ca, timeout, out")
     args = parser.parse_args(argv)
+    opts: dict[str, Any] = {}
+    if args.config:
+        with open(args.config, encoding="utf-8") as handle:
+            opts = json.load(handle)
+    tool_choice = str(opts.get("tool_choice", "named"))
+    if tool_choice not in ("named", "auto", "required", "none"):
+        parser.error("config.tool_choice must be one of named, auto, required, none")
+    ca_path = opts.get("ca")
+    timeout = float(opts.get("timeout", 30.0))
+    out_path = opts.get("out")
 
     agent_token = os.environ.get("BYUL_AGENT_TOKEN", "").strip()
     if not agent_token:
@@ -293,8 +283,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     basic_token = os.environ.get("BYUL_BASIC_TOKEN", "").strip()
 
-    context = _ssl_context(args.ca)
-    cases = build_cases(args.model, tool_choice=args.tool_choice, include_basic_role_case=bool(basic_token))
+    context = _ssl_context(ca_path)
+    cases = build_cases(args.model, tool_choice=tool_choice, include_basic_role_case=bool(basic_token))
     rows: list[dict[str, Any]] = []
     total = len(cases)
     for idx, case in enumerate(cases, start=1):
@@ -303,14 +293,14 @@ def main(argv: list[str] | None = None) -> int:
             basic_token if case.use_basic_token else agent_token,
             case,
             context=context,
-            timeout=args.timeout,
+            timeout=timeout,
         )
         rows.append(row)
         print(format_progress_line(idx, total, case, row), flush=True)
     print(flush=True)
     print(format_table(rows), flush=True)
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as handle:
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as handle:
             json.dump({"url": args.url, "model": args.model, "results": rows}, handle, indent=2)
     return 0 if all(r["match"] for r in rows) else 1
 

@@ -111,13 +111,22 @@ def run_setting(label: str, out_dir: Path, duration: float) -> dict:
                 os.environ["BYUL_LIGHT_TOKEN"] = LIGHT
                 host, port = gateway.address
                 out = out_dir / f"{label}.json"
-                fairness_load.main([
-                    "--url", f"http://{host}:{port}", "--model", "demo-model", "--label", label,
-                    "--duration", str(duration), "--heavy-concurrency", "4", "--heavy-max-tokens", "256",
-                    "--heavy-prompt-repeat", "5", "--heavy-backoff", "0.1",
-                    "--light-interval", "1.2", "--light-max-tokens", "16",
-                    "--timeout", "20", "--out", str(out),
-                ])
+                fairness_load.run_load(
+                    fairness_load.LoadConfig(
+                        url=f"http://{host}:{port}",
+                        model="demo-model",
+                        label=label,
+                        out=str(out),
+                        duration=duration,
+                        heavy_concurrency=4,
+                        heavy_max_tokens=256,
+                        heavy_prompt_repeat=5,
+                        heavy_backoff=0.1,
+                        light_interval=1.2,
+                        light_max_tokens=16,
+                        timeout=20.0,
+                    )
+                )
                 return json.loads(out.read_text(encoding="utf-8"))
             finally:
                 gateway.stop()

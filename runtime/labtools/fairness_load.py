@@ -4,30 +4,58 @@ A "heavy" principal keeps several long streaming requests open while a
 "light" principal sends short requests at a steady pace. The script records,
 per principal, how many requests succeeded, how many were refused (by reason
 code and rule ID from the response), and the light principal's TTFT and
-end-to-end latency. Run it once per Gateway setting (original, per-principal
-``max_concurrent``, token budget, fair queue) and compare the JSON outputs.
+end-to-end latency.
 
 Only the standard library is used. Tokens are read from environment variables
 so they never appear in the output:
 
     BYUL_HEAVY_TOKEN=... BYUL_LIGHT_TOKEN=... python3 labtools/fairness_load.py \
-        --url https://gateway.example:9443 --model demo-model --label fair-queue \
-        --duration 60 --heavy-concurrency 4 --light-interval 1.0 --out result.json
+        --config fairness-run.json --out result.json
 
-TLS: pass --ca for a private CA bundle. The script never disables verification.
+TLS: set ``"ca"`` in the JSON config for a private CA bundle. The script never
+disables verification.
 """
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 import ssl
 import statistics
 import threading
 import time
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+
+@dataclass(frozen=True)
+class LoadConfig:
+    url: str
+    model: str
+    label: str
+    out: str
+    duration: float = 60.0
+    heavy_concurrency: int = 4
+    heavy_max_tokens: int = 256
+    heavy_prompt_repeat: int = 40
+    heavy_backoff: float = 0.0
+    light_interval: float = 1.0
+    light_max_tokens: int = 16
+    timeout: float = 120.0
+    ca: str | None = None
+
+
+@dataclass(frozen=True)
+class RequestTarget:
+    url: str
+    token: str
+    model: str
+    stream: bool
+    context: ssl.SSLContext | None
+    timeout: float
 
 
 def _context(ca: str | None) -> ssl.SSLContext | None:
@@ -54,26 +82,32 @@ class Recorder:
             self.rows.append(row)
 
 
-def one_request(url, token, model, max_tokens, prompt, stream, context, timeout, principal, recorder):
+def one_request(
+    target: RequestTarget,
+    principal: str,
+    prompt: str,
+    max_tokens: int,
+    recorder: Recorder,
+) -> None:
     body = {
-        "model": model,
+        "model": target.model,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
-        "stream": stream,
+        "stream": target.stream,
     }
     request = Request(
-        url.rstrip("/") + "/v1/chat/completions",
+        target.url.rstrip("/") + "/v1/chat/completions",
         data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {target.token}", "Content-Type": "application/json"},
         method="POST",
     )
     started = time.monotonic()
-    row: dict[str, object] = {"principal": principal, "stream": stream, "started": started}
+    row: dict[str, object] = {"principal": principal, "stream": target.stream, "started": started}
     try:
-        with urlopen(request, timeout=timeout, context=context) as response:
+        with urlopen(request, timeout=target.timeout, context=target.context) as response:
             row["status"] = response.status
             row["request_id"] = response.headers.get("X-Request-ID")
-            if stream:
+            if target.stream:
                 first = None
                 for line in response:
                     if first is None and line.startswith(b"data: {"):
@@ -98,30 +132,37 @@ def one_request(url, token, model, max_tokens, prompt, stream, context, timeout,
     recorder.add(row)
 
 
-def heavy_worker(stop, args, token, context, recorder):
-    prompt = "Summarize the following text in detail. " + ("operations ticket history " * args.heavy_prompt_repeat)
+def heavy_worker(
+    stop: threading.Event,
+    cfg: LoadConfig,
+    target: RequestTarget,
+    recorder: Recorder,
+) -> None:
+    prompt = "Summarize the following text in detail. " + ("operations ticket history " * cfg.heavy_prompt_repeat)
     while not stop.is_set():
-        one_request(
-            args.url, token, args.model, args.heavy_max_tokens, prompt, True, context, args.timeout, "heavy", recorder
-        )
-        if args.heavy_backoff > 0:
-            time.sleep(args.heavy_backoff)
+        one_request(target, "heavy", prompt, cfg.heavy_max_tokens, recorder)
+        if cfg.heavy_backoff > 0:
+            time.sleep(cfg.heavy_backoff)
 
 
-def light_worker(stop, args, token, context, recorder):
+def light_worker(
+    stop: threading.Event,
+    cfg: LoadConfig,
+    target: RequestTarget,
+    recorder: Recorder,
+) -> None:
     threads = []
     while not stop.is_set():
         thread = threading.Thread(
             target=one_request,
-            args=(args.url, token, args.model, args.light_max_tokens, "Reply with one short sentence.", True,
-                  context, args.timeout, "light", recorder),
+            args=(target, "light", "Reply with one short sentence.", cfg.light_max_tokens, recorder),
             daemon=True,
         )
         thread.start()
         threads.append(thread)
-        stop.wait(args.light_interval)
+        stop.wait(cfg.light_interval)
     for thread in threads:
-        thread.join(timeout=args.timeout)
+        thread.join(timeout=cfg.timeout)
 
 
 def summarize(rows: list[dict[str, object]], principal: str) -> dict[str, object]:
@@ -146,53 +187,48 @@ def summarize(rows: list[dict[str, object]], principal: str) -> dict[str, object
     }
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", required=True)
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--label", required=True, help="Gateway setting under test, recorded in the output")
-    parser.add_argument("--duration", type=float, default=60.0)
-    parser.add_argument("--heavy-concurrency", type=int, default=4)
-    parser.add_argument("--heavy-max-tokens", type=int, default=256)
-    parser.add_argument("--heavy-prompt-repeat", type=int, default=40)
-    parser.add_argument("--heavy-backoff", type=float, default=0.0)
-    parser.add_argument("--light-interval", type=float, default=1.0)
-    parser.add_argument("--light-max-tokens", type=int, default=16)
-    parser.add_argument("--timeout", type=float, default=120.0)
-    parser.add_argument("--ca")
-    parser.add_argument("--out", required=True)
-    args = parser.parse_args(argv)
+def run_load(cfg: LoadConfig) -> dict[str, Any]:
     heavy_token = os.environ.get("BYUL_HEAVY_TOKEN")
     light_token = os.environ.get("BYUL_LIGHT_TOKEN")
     if not heavy_token or not light_token:
-        parser.error("set BYUL_HEAVY_TOKEN and BYUL_LIGHT_TOKEN")
-    context = _context(args.ca)
+        raise RuntimeError("set BYUL_HEAVY_TOKEN and BYUL_LIGHT_TOKEN")
+    context = _context(cfg.ca)
+    heavy_target = RequestTarget(cfg.url, heavy_token, cfg.model, True, context, cfg.timeout)
+    light_target = RequestTarget(cfg.url, light_token, cfg.model, True, context, cfg.timeout)
     recorder = Recorder()
     stop = threading.Event()
     workers = [
-        threading.Thread(target=heavy_worker, args=(stop, args, heavy_token, context, recorder), daemon=True)
-        for _ in range(args.heavy_concurrency)
+        threading.Thread(target=heavy_worker, args=(stop, cfg, heavy_target, recorder), daemon=True)
+        for _ in range(cfg.heavy_concurrency)
     ]
-    light = threading.Thread(target=light_worker, args=(stop, args, light_token, context, recorder), daemon=True)
+    light = threading.Thread(target=light_worker, args=(stop, cfg, light_target, recorder), daemon=True)
     started_wall = time.time()
     for worker in workers:
         worker.start()
-    time.sleep(min(2.0, args.duration / 10))  # let the heavy principal occupy the slots first
+    time.sleep(min(2.0, cfg.duration / 10))
     light.start()
-    time.sleep(args.duration)
+    time.sleep(cfg.duration)
     stop.set()
-    light.join(timeout=args.timeout)
+    light.join(timeout=cfg.timeout)
     for worker in workers:
-        worker.join(timeout=args.timeout)
+        worker.join(timeout=cfg.timeout)
     rows = list(recorder.rows)
-    result = {
+    result: dict[str, Any] = {
         "schema": "byul-fairness-load/1",
-        "label": args.label,
+        "label": cfg.label,
         "started_at_epoch": round(started_wall, 3),
         "settings": {
-            key: getattr(args, key)
-            for key in ("duration", "heavy_concurrency", "heavy_max_tokens", "heavy_prompt_repeat",
-                        "heavy_backoff", "light_interval", "light_max_tokens", "model")
+            key: getattr(cfg, key)
+            for key in (
+                "duration",
+                "heavy_concurrency",
+                "heavy_max_tokens",
+                "heavy_prompt_repeat",
+                "heavy_backoff",
+                "light_interval",
+                "light_max_tokens",
+                "model",
+            )
         },
         "heavy": summarize(rows, "heavy"),
         "light": summarize(rows, "light"),
@@ -201,11 +237,31 @@ def main(argv: list[str] | None = None) -> int:
             "light": [row.get("request_id") for row in rows if row["principal"] == "light"][:200],
         },
     }
-    with open(args.out, "w", encoding="utf-8") as handle:
+    with open(cfg.out, "w", encoding="utf-8") as handle:
         json.dump(result, handle, ensure_ascii=False, indent=2)
-    print(json.dumps({"label": args.label, "heavy": result["heavy"]["success_rate"],
-                      "light": result["light"]["success_rate"],
-                      "light_ttft_p95_ms": result["light"]["ttft_ms"]["p95"]}))
+    print(
+        json.dumps(
+            {
+                "label": cfg.label,
+                "heavy": result["heavy"]["success_rate"],
+                "light": result["light"]["success_rate"],
+                "light_ttft_p95_ms": result["light"]["ttft_ms"]["p95"],
+            }
+        )
+    )
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", required=True, help="JSON config file with url, model, label, out, and load tuning")
+    parser.add_argument("--out", default=None, help="Optional override for output JSON path")
+    args = parser.parse_args(argv)
+    with open(args.config, encoding="utf-8") as handle:
+        raw = json.load(handle)
+    if args.out:
+        raw["out"] = args.out
+    run_load(LoadConfig(**raw))
     return 0
 
 

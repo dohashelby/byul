@@ -1,3 +1,7 @@
+## 2026-11-30 — Gateway 기록이 필요한 7개 점검은 runtime Gateway 배포로 추진
+
+사용자 결정("Gateway 배포 추진"): REQ-02, REQ-04, REQ-06, OBS-06, REQ-15, PLT-10, PLT-11은 UNKNOWN 승인 대신 BYUL runtime Gateway를 단일 GPU AWS 실험 환경에 배포하고 기록 생산자를 붙여 실측하는 방향으로 간다. update는 `runtime/`을 고치지 않으므로 runtime 쪽 변경은 요구사항으로 제안한다. 그 전까지 이 7개는 입력 생산자 없음으로 멈춘다.
+
 ## 2026-11-30 — 측정은 단일 일괄 설정 경로로만
 
 사용자 질문("수동으로 하나하나 하는거랑 전체 하는거랑 경로 달라서 문제 생기면 어떡함")에 따라, 점검 결과는 `tools/campaign_config.py`가 만든 하나의 전체 일괄 설정으로 실행한 `guard update` 결과만 진행도로 센다. 점검별 단독 실행은 진행도로 세지 않는다. GPU 실행 전에는 `gpu63-single` CI의 경로 대조표로 실행기 전 중단을 먼저 확인한다.

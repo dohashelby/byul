@@ -1,3 +1,13 @@
+## 2026-11-30 — AWS 실측 준비: 시나리오·센서 목록·준비 파일 연결
+
+- 한 일: 조립 도구에 세 가지를 더했다.
+  - `--declare-scenarios DIR`: LIF-07·09 시나리오 선언 파일을 판본별로 쓴다. 내용은 점검 정의와 그 판본 ENV Ref이고 `observed: false`다. 결합 계산은 이 파일을 해시만 한다. 운영자가 이미 선언한 판본은 건드리지 않는다.
+  - `--check-fragment CHECK:[SIDE=]PATH`: 점검 하나짜리 생성 도구 출력(예: `gpu_a_run_inputs`의 LIF-13·REQ-17 `[engine_sensor]`)을 그 점검의 `check_config`로 옮겨 합친다. 소유 대상을 바꾸려 하면 거부한다. 엔진 Pod 하나에 콜백 세션 하나이므로, 판본마다 엔진 센서 점검들의 `prepared`가 다르면 `CAMPAIGN_ENGINE_SENSOR_PREPARED_DIVERGES`로 멈춘다.
+  - `--prepared CHECK:[SIDE=]PATH`: LIF-10·14처럼 준비 파일 하나만 필요한 점검을 같은 합치기 경로로 넣는다.
+- 결정: Gateway 기록이 필요한 7개 점검은 runtime Gateway 배포로 추진한다(DECISIONS 2026-11-30).
+- 테스트 결과: 로컬 실행 없음. `tests/test_campaign_config.py` 추가 사례는 PR CI로 확인한다.
+- 다음 단계: runtime Gateway의 현재 기록 능력과 guard 요구를 대조해 runtime 쪽 요구사항을 정리한다.
+
 ## 2026-11-30 — AWS 실측 준비 1단계: 생성 도구 출력의 일괄 설정 연결
 
 - 배경: 입력 생성 도구(`supply_lab`, `obs11_capture`, `engine_sensor_pair_inputs`, `mvp_metadata_wiring` 등)는 각자 판본 하나짜리 audit 설정이나 자기 `allowed_checks`를 쓴다. 그대로 쓰면 AWS에서 다시 점검별 실행 경로가 된다. 입력을 만드는 도구가 아예 없는 점검(OBS-06, REQ-02 GPU, REQ-04, REQ-06, PLT-10·11 발급 사건, LIF-07·09 시나리오, LIF-05·06·16 세대 선택, LIF-13 센서 목록)도 확인했다.

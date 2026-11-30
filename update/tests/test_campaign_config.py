@@ -120,3 +120,93 @@ def test_merged_inputs_leave_the_operator_declaration_list(tmp_path):
     assert "record_producer" in after["SUP-15"]["missing"]["candidate"]
     assert "candidate" not in after["OBS-11"]["missing"]
     assert not after.get("REQ-18", {}).get("executor_files_missing")
+
+
+def test_declared_initialization_scenarios_name_each_side_and_keep_operator_declarations(tmp_path):
+    from tests.builders import environment
+    envs = [environment(id="ENV-BASELINE"), environment(id="ENV-CANDIDATE")]
+    config = _campaign()
+    config["update"]["allowed_checks"] += ["LIF-07", "LIF-09"]
+    config["executors"]["initialization"] = "kubernetes"
+    operator = tmp_path / "operator-scenario.json"
+    operator.write_text(json.dumps({"case": "operator declared"}), encoding="utf-8")
+    config["sides"]["candidate"]["run_binding"] = {"LIF-09": {"scenario": str(operator)}}
+    assert "scenario" in campaign.operator_declarations(PACK, config)["LIF-07"]["missing"]["baseline"]
+
+    written = campaign.declare_scenarios(config, PACK, envs, tmp_path / "scenarios")
+    assert set(written) == {"baseline:LIF-07", "baseline:LIF-09", "candidate:LIF-07"}
+    assert config["sides"]["candidate"]["run_binding"]["LIF-09"]["scenario"] == str(operator)
+    for key, path in written.items():
+        side, cid = key.split(":")
+        document = json.loads(Path(path).read_bytes())
+        assert document["check_id"] == cid and document["side"] == side and document["observed"] is False
+        assert document["environment_ref"] == envs[0 if side == "baseline" else 1].ref().model_dump(mode="json")
+        assert config["sides"][side]["run_binding"][cid]["scenario"] == path
+    declarations = campaign.operator_declarations(PACK, config)
+    for cid in ("LIF-07", "LIF-09"):
+        assert all("scenario" not in keys for keys in declarations[cid]["missing"].values())
+    with pytest.raises(FileExistsError):
+        config["sides"]["baseline"]["run_binding"]["LIF-07"].pop("scenario")
+        campaign.declare_scenarios(config, PACK, envs, tmp_path / "scenarios")
+
+
+def _single_check_sensor_config(side, *, prepared=None, target=None):
+    # Shape written by update/tools/gpu_a_run_inputs.py for one engine sensor check.
+    return {"executors": {"engine_sensor": "kubernetes"}, "update": {"allowed_checks": ["LIF-13"]},
+            "engine_sensor": {"target": target or f"/owned/{side}-target.json",
+                              "prepared": prepared or f"/{side}/sensor/manifest.json",
+                              "manifest": f"/{side}/lif13-inputs.json", "max_duration_seconds": 900}}
+
+
+def test_single_check_producer_section_belongs_to_that_check_only():
+    config = _campaign()
+    config["update"]["allowed_checks"] += ["LIF-13"]
+    report = campaign.merge_fragments(config, PACK, [
+        (None, _engine_sensor_spec()),
+        ("baseline", _single_check_sensor_config("baseline"), "LIF-13"),
+        ("candidate", _single_check_sensor_config("candidate"), "LIF-13"),
+    ])
+    for side in ("baseline", "candidate"):
+        lif13 = config["sides"][side]["check_config"]["LIF-13"]
+        assert lif13["manifest"] == f"/{side}/lif13-inputs.json" and lif13["max_duration_seconds"] == 900
+        assert config["sides"][side]["check_config"]["REQ-18"]["manifest"] == f"/{side}/sensor-inputs.json"
+        assert config["sides"][side]["engine_sensor"] == {"target": f"/owned/{side}-target.json"}
+    assert report["fragments"][1]["check"] == "LIF-13"
+    assert "#1:fragment.update" in report["dropped"]
+
+
+@pytest.mark.parametrize(("fragment", "error"), [
+    (_single_check_sensor_config("baseline", target="/other/target.json"), "CAMPAIGN_FRAGMENT_CONFLICT:"),
+    (_single_check_sensor_config("baseline", prepared="/baseline/other-session/manifest.json"),
+     "CAMPAIGN_ENGINE_SENSOR_PREPARED_DIVERGES:baseline"),
+])
+def test_single_check_producer_cannot_move_the_target_or_open_a_second_callback_session(fragment, error):
+    config = _campaign()
+    config["update"]["allowed_checks"] += ["LIF-13"]
+    campaign.merge_fragments(config, PACK, [(None, _engine_sensor_spec())])
+    with pytest.raises(campaign.FragmentConflict, match="^" + error):
+        campaign.merge_fragments(config, PACK, [("baseline", fragment, "LIF-13")])
+
+
+def test_single_check_fragment_must_name_a_selected_check():
+    with pytest.raises(campaign.FragmentConflict, match="^CAMPAIGN_FRAGMENT_CHECK_INVALID$"):
+        campaign.merge_fragments(_campaign(), PACK, [("baseline", _single_check_sensor_config("baseline"), "LIF-13")])
+
+
+def test_prepared_file_of_one_check_completes_its_reviewed_entry():
+    from guard.configuration import for_check, for_side
+    from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
+    config = _campaign()
+    config["update"]["allowed_checks"] += ["LIF-10"]
+    config["executors"]["request_termination"] = "kubernetes"
+    for side in ("baseline", "candidate"):
+        config["sides"][side]["request_termination"] = {"target": f"/owned/{side}-target.json"}
+    assert campaign.operator_declarations(PACK, config)["LIF-10"]["executor_files_missing"]["baseline"] == ["prepared"]
+    campaign.merge_fragments(config, PACK, [
+        (side, {"request_termination": {"prepared": f"/{side}/termination/manifest.json"}}, "LIF-10")
+        for side in ("baseline", "candidate")])
+    for side in ("baseline", "candidate"):
+        settings = for_check(for_side(config, side), "request_termination", "LIF-10")["request_termination"]
+        assert settings == {"target": f"/owned/{side}-target.json", "prepared": f"/{side}/termination/manifest.json"}
+        assert uses_reviewed_entry("LIF-10", settings)
+    assert not campaign.operator_declarations(PACK, config)["LIF-10"]["executor_files_missing"]

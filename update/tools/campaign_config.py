@@ -280,14 +280,28 @@ def merge_fragments(config, pack, fragments):
     from guard.configuration import for_side
     executors = {check.executor for check in pack.checks.values() if check.executor}
     report = {"fragments": [], "dropped": []}
-    for index, (side, document) in enumerate(fragments):
+    for index, item in enumerate(fragments):
+        side, document, check_id = (*item, None)[:3]
         if side is not None and side not in SIDES:
             raise FragmentConflict("CAMPAIGN_FRAGMENT_SIDE_INVALID")
+        if check_id is not None and (check_id not in config["update"]["allowed_checks"]
+                                     or not pack.checks[check_id].executor):
+            raise FragmentConflict("CAMPAIGN_FRAGMENT_CHECK_INVALID")
         parts, dropped = _fragment_parts(document, executors, (side,) if side else SIDES)
         merged = {}
         for name in SIDES:
             effective = for_side(config, name)
             out = config["sides"].setdefault(name, {})
+            if check_id is not None:
+                # A single-check producer writes its executor section; it belongs to that check only.
+                executor = pack.checks[check_id].executor
+                section = parts[name]["sections"].pop(executor, None)
+                if section:
+                    _check_effective(effective.get(executor) or {}, {k: v for k, v in section.items() if k == "target"},
+                                     f"{name}.{executor}")
+                    _merge_into(parts[name]["check_config"], {check_id: section}, f"{name}.check_config")
+                dropped.extend(f"fragment.{other}:other-executor" for other in parts[name]["sections"])
+                parts[name]["sections"] = {}
             for key in ("check_config", "run_binding"):
                 if parts[name][key]:
                     _check_effective(effective.get(key) or {}, parts[name][key], f"{name}.{key}")
@@ -299,9 +313,65 @@ def merge_fragments(config, pack, fragments):
                 _check_effective(effective.get(executor) or {}, section, f"{name}.{executor}")
                 _merge_into(out.setdefault(executor, {}), section, f"{name}.{executor}")
             merged[name] = sorted({*parts[name]["check_config"], *parts[name]["run_binding"]})
-        report["fragments"].append({"index": index, "side": side, "checks": merged})
-        report["dropped"].extend(f"#{index}:{key}" for key in dropped)
+        report["fragments"].append({"index": index, "side": side, "check": check_id, "checks": merged})
+        report["dropped"].extend(f"#{index}:{key}" for key in sorted(set(dropped)))
+    _single_callback_session(config, pack)
     return report
+
+
+def _single_callback_session(config, pack):
+    """One engine Pod carries one callback session: engine sensor checks of a side share one `prepared`."""
+    from guard.configuration import for_check, for_side
+    for side in SIDES:
+        raw = for_side(config, side)
+        prepared = set()
+        for cid in config["update"]["allowed_checks"]:
+            if pack.checks[cid].executor == "engine_sensor":
+                value = (for_check(raw, "engine_sensor", cid).get("engine_sensor") or {}).get("prepared")
+                if value:
+                    prepared.add(value)
+        if len(prepared) > 1:
+            raise FragmentConflict(f"CAMPAIGN_ENGINE_SENSOR_PREPARED_DIVERGES:{side}")
+
+
+INITIALIZATION_SCENARIO_CHECKS = ("LIF-07", "LIF-09")
+SCENARIO_SCHEMA = "byul-campaign-initialization-scenario/1"
+
+
+def scenario_document(pack, check_id, side, environment):
+    """The declared initialization scenario (`[run_binding.<CHECK>].scenario`).
+
+    The executor does not interpret it: the run binding hashes it and the
+    evidence keeps it as `declared_scenario_sha256`. It repeats the check
+    definition and names the side's ENV; it states no observation.
+    """
+    check = pack.checks[check_id]
+    return {"schema": SCENARIO_SCHEMA, "check_id": check_id, "side": side,
+            "environment_ref": environment.ref().model_dump(mode="json"),
+            "pack_ref": pack.ref().model_dump(mode="json"),
+            "question": check.question, "normal_control": check.normal_control,
+            "challenge_steps": list(check.challenge_steps), "observed": False}
+
+
+def declare_scenarios(config, pack, environments, directory):
+    """Write declared scenarios for selected initialization checks without one; return written paths."""
+    from guard.configuration import for_side
+    written = {}
+    selected = set(config["update"]["allowed_checks"])
+    for side, environment in zip(SIDES, environments, strict=True):
+        for cid in INITIALIZATION_SCENARIO_CHECKS:
+            declared = ((for_side(config, side).get("run_binding") or {}).get(cid) or {})
+            if cid not in selected or declared.get("scenario"):
+                continue
+            path = Path(directory) / side / f"{cid}-scenario.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("x", encoding="utf-8") as stream:
+                stream.write(json.dumps(scenario_document(pack, cid, side, environment),
+                                        ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+            run_binding = config["sides"].setdefault(side, {}).setdefault("run_binding", {})
+            run_binding.setdefault(cid, {})["scenario"] = str(path)
+            written[f"{side}:{cid}"] = str(path)
+    return written
 
 
 def write(config, path):
@@ -310,6 +380,12 @@ def write(config, path):
         raise ValueError("CAMPAIGN_CONFIG_TOML_ROUNDTRIP_FAILED")
     Path(path).write_text(text, encoding="utf-8")
     return text
+
+
+def _side_path(value):
+    """`[baseline=|candidate=]PATH` -> (side or None, path)."""
+    head, _, rest = value.partition("=")
+    return (head, rest) if head in SIDES and rest else (None, value)
 
 
 def main(argv=None):
@@ -325,6 +401,12 @@ def main(argv=None):
     parser.add_argument("--sides", type=Path, help="operator per-side sections (JSON)")
     parser.add_argument("--fragment", action="append", default=[], metavar="[SIDE=]PATH",
                         help="producer output to merge (guard TOML/JSON or J02 spec YAML); repeatable")
+    parser.add_argument("--check-fragment", action="append", default=[], metavar="CHECK:[SIDE=]PATH",
+                        help="single-check producer output; its executor section goes to [check_config.CHECK]")
+    parser.add_argument("--prepared", action="append", default=[], metavar="CHECK:[SIDE=]PATH",
+                        help="prepared file of one check (e.g. LIF-10, LIF-14 from cloud_native_assets)")
+    parser.add_argument("--declare-scenarios", type=Path, metavar="DIR",
+                        help="write declared LIF-07/09 scenarios for sides that have none")
     parser.add_argument("--binding", choices=sorted(CANDIDATE_BINDINGS), default="after_baseline")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -338,17 +420,24 @@ def main(argv=None):
     config = build(pack, environments, checks,
                    {"baseline": args.baseline_target, "candidate": args.candidate_target},
                    sides=sides, binding=args.binding)
-    fragments = []
-    for item in args.fragment:
-        head, _, rest = item.partition("=")
-        side, path = (head, rest) if head in SIDES and rest else (None, item)
-        fragments.append((side, load_fragment(path)))
+    fragments = [(side, load_fragment(path)) for side, path in map(_side_path, args.fragment)]
+    for item in args.check_fragment:
+        check_id, _, rest = item.partition(":")
+        side, path = _side_path(rest)
+        fragments.append((side, load_fragment(path), check_id))
+    for item in args.prepared:
+        check_id, _, rest = item.partition(":")
+        side, path = _side_path(rest)
+        if check_id not in pack.checks or not pack.checks[check_id].executor:
+            raise SystemExit("CAMPAIGN_PREPARED_CHECK_INVALID")
+        fragments.append((side, {pack.checks[check_id].executor: {"prepared": path}}, check_id))
     merged = merge_fragments(config, pack, fragments)
+    scenarios = declare_scenarios(config, pack, environments, args.declare_scenarios) if args.declare_scenarios else {}
     write(config, args.out)
     excluded = sorted({check.id for check in pack.active_checks()} - set(checks))
     declarations = operator_declarations(pack, config)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
-                      "not_selected": excluded, "fragments": merged,
+                      "not_selected": excluded, "fragments": merged, "declared_scenarios": scenarios,
                       "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]},
                       "executor_files_missing": {cid: row["executor_files_missing"] for cid, row in declarations.items()
                                                  if row["executor_files_missing"]}},

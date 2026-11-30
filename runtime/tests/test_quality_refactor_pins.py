@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 
 from serving_runtime.cli import mvp as mvp_cli
 from serving_runtime.gateway.request_flow import RequestFlow
+from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.validator import Decision
 from serving_runtime.observation import request_attribution as attr
+from serving_runtime.policy.policy import load_policy
 
 
 class MvpFairQueueCliPinTests(unittest.TestCase):
@@ -54,6 +59,48 @@ class ContextDecisionPinTests(unittest.TestCase):
         self.assertEqual(len(recorded), 1)
         self.assertEqual(recorded[0]["input_tokens"], 42)
         self.assertEqual(recorded[0]["result"], "within_limit")
+
+    def test_start_request_charges_counted_input_plus_output_tokens(self) -> None:
+        policy_path = Path(__file__).resolve().parents[1] / "examples/mvp/policy.json"
+        charged_rates: list[tuple[object, int]] = []
+        charged_flow: list[tuple[str | None, int]] = []
+        with tempfile.TemporaryDirectory() as td:
+            records = RequestRecords(td, "session-pin", lambda: load_policy(policy_path), "mock")
+            flow = object.__new__(RequestFlow)
+            flow._backend = SimpleNamespace(mapped_model=lambda model: model)
+            flow._engine_client = SimpleNamespace(
+                count_input_tokens=lambda *_args, **_kwargs: 42,
+                receipt_not_queried=lambda: {"state": "not_queried"},
+            )
+            flow._records = records
+            flow._relay = SimpleNamespace(request_deadline_s=30.0)
+            flow._principal_rates = SimpleNamespace(charge_tokens=lambda principal, cost: charged_rates.append((principal, cost)))
+            flow._concurrency = SimpleNamespace(charge=lambda pid, cost: charged_flow.append((pid, cost)))
+
+            principal = SimpleNamespace(principal_id="demo-user")
+            decision = Decision(
+                result="ALLOWED",
+                http_status=200,
+                reason_code="REQUEST_ALLOWED",
+                rule_id=None,
+                message="ok",
+                model="demo-model",
+                max_tokens=16,
+            )
+            call = SimpleNamespace(response=SimpleNamespace(), request_id="a" * 32, request_kind="chat")
+            prepared = SimpleNamespace(
+                policy_snapshot=SimpleNamespace(policy=SimpleNamespace(max_context_tokens=100, profile="default")),
+                decision=decision,
+                document={"messages": [{"role": "user", "content": "hi"}]},
+                stream=False,
+                cache_salt=None,
+                pod_dispatch=None,
+                principal=principal,
+            )
+            ok = flow._start_request(call, prepared, acquired_at=time.monotonic())
+            self.assertTrue(ok)
+            self.assertEqual(charged_rates, [(principal, 58)])
+            self.assertEqual(charged_flow, [("demo-user", 58)])
 
 
 class RequestAttributionPinTests(unittest.TestCase):

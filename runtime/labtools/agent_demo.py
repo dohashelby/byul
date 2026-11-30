@@ -10,7 +10,7 @@ Only the Python standard library is used. Tokens are read from environment
 variables so they never appear on the command line or in output files:
 
     BYUL_AGENT_TOKEN=... BYUL_BASIC_TOKEN=... python3 labtools/agent_demo.py \
-        --url https://127.0.0.1:8080 --model test-model --ca /path/to/ca.pem
+        --url https://127.0.0.1:8080 --model demo-model --ca /path/to/ca.pem
 
 TLS verification is never disabled. Pass --ca for a private CA bundle.
 """
@@ -275,7 +275,7 @@ def format_progress_line(index: int, total: int, case: DemoCase, row: dict[str, 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run BYUL agent profile allow/deny demo cases.")
     parser.add_argument("--url", required=True, help="Gateway base URL (e.g. http://127.0.0.1:8080)")
-    parser.add_argument("--model", default="test-model", help="Policy-allowed model alias")
+    parser.add_argument("--model", default="demo-model", help="Policy-allowed model alias")
     parser.add_argument(
         "--tool-choice",
         choices=("named", "auto", "required", "none"),

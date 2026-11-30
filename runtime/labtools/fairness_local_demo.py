@@ -46,7 +46,7 @@ POLICY = {
     "policy_id": "fairness-demo",
     "policy_version": "1",
     "target_id": "mock-engine-001",
-    "allowed_models": ["test-model"],
+    "allowed_models": ["demo-model"],
     "output_default_tokens": 16,
     "output_max_tokens": 512,
     "max_body_bytes": 65536,
@@ -59,7 +59,7 @@ def auth(heavy_limit: dict | None, light_limit: dict | None) -> dict:
             "principal_id": name,
             "roles": ["inference"],
             "token_sha256": token_digest(token),
-            "allowed_models": ["test-model"],
+            "allowed_models": ["demo-model"],
         }
         if limit is not None:
             item["rate_limit"] = limit
@@ -112,7 +112,7 @@ def run_setting(label: str, out_dir: Path, duration: float) -> dict:
                 host, port = gateway.address
                 out = out_dir / f"{label}.json"
                 fairness_load.main([
-                    "--url", f"http://{host}:{port}", "--model", "test-model", "--label", label,
+                    "--url", f"http://{host}:{port}", "--model", "demo-model", "--label", label,
                     "--duration", str(duration), "--heavy-concurrency", "4", "--heavy-max-tokens", "256",
                     "--heavy-prompt-repeat", "5", "--heavy-backoff", "0.1",
                     "--light-interval", "1.2", "--light-max-tokens", "16",

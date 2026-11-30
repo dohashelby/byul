@@ -11,7 +11,7 @@ Only the standard library is used. Tokens are read from environment variables
 so they never appear in the output:
 
     BYUL_HEAVY_TOKEN=... BYUL_LIGHT_TOKEN=... python3 labtools/fairness_load.py \
-        --url https://gateway.example:9443 --model test-model --label fair-queue \
+        --url https://gateway.example:9443 --model demo-model --label fair-queue \
         --duration 60 --heavy-concurrency 4 --light-interval 1.0 --out result.json
 
 TLS: pass --ca for a private CA bundle. The script never disables verification.

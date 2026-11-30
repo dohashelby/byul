@@ -210,3 +210,18 @@ def test_prepared_file_of_one_check_completes_its_reviewed_entry():
         assert settings == {"target": f"/owned/{side}-target.json", "prepared": f"/{side}/termination/manifest.json"}
         assert uses_reviewed_entry("LIF-10", settings)
     assert not campaign.operator_declarations(PACK, config)["LIF-10"]["executor_files_missing"]
+
+
+def test_run_label_session_is_fresh_per_side_and_keeps_a_declared_one():
+    from tests.builders import environment
+    envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
+    targets = {side: Path(f"/owned/{side}-target.json") for side in ("baseline", "candidate")}
+    config = campaign.build(PACK, envs, ["REQ-06", "REQ-12"], targets,
+                            sides={"candidate": {"run_binding": {"REQ-06": {"record_session": SESSION}}}})
+    baseline = config["sides"]["baseline"]["run_binding"]["REQ-06"]["record_session"]
+    assert len(baseline) == 32 and int(baseline, 16) >= 0 and baseline != SESSION
+    assert config["sides"]["candidate"]["run_binding"]["REQ-06"] == {"record_session": SESSION}
+    assert "REQ-12" not in config["sides"]["baseline"]["run_binding"]
+    assert campaign.operator_declarations(PACK, config).get("REQ-06", {}).get("missing", {}) == {}
+    other = campaign.build(PACK, envs, ["REQ-06"], targets)
+    assert other["sides"]["baseline"]["run_binding"] != other["sides"]["candidate"]["run_binding"]

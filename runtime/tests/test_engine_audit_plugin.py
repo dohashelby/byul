@@ -190,6 +190,47 @@ class EngineAuditPluginTests(unittest.TestCase):
                 finally:
                     writer._queue = orig_q
 
+    def test_async_write_failure_latches_unhealthy_and_rejects_subsequent_requests_fail_closed(self) -> None:
+        from serving_runtime.audit_plugin.plugin import WriterOptions
+
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "engine_audit.jsonl"
+            with AuditSpanWriter(
+                log_path,
+                options=WriterOptions(runtime_fail_closed=True, async_write=True),
+            ) as writer:
+                engine = _MockEngine()
+                calls: list[str] = []
+                orig_tok = engine._tokenize_prompt
+
+                def tracked(prompt: str) -> list[int]:
+                    calls.append(prompt)
+                    return orig_tok(prompt)
+
+                engine._tokenize_prompt = tracked  # type: ignore[method-assign]
+                install_audit_hooks([HookSpec(engine, "_tokenize_prompt", "tokenize")], writer)
+
+                # Trigger background write failure in _drain_loop.
+                def fail_write(_lines: list[str]) -> None:
+                    raise OSError("disk full")
+
+                writer._write_lines_locked = fail_write  # type: ignore[method-assign]
+                with request_context("chatcmpl-fail-1"):
+                    engine._tokenize_prompt("first")
+                writer.flush()
+
+                self.assertFalse(writer.healthy)
+                status = writer.health_status()
+                self.assertFalse(status["healthy"])
+                self.assertIn("disk full", str(status["unhealthy_error"]))
+                self.assertGreaterEqual(status["dropped_spans"], 1)
+
+                # Subsequent request must be rejected fail-closed before executing the stage.
+                with request_context("chatcmpl-fail-2"):
+                    with self.assertRaises(OSError):
+                        engine._tokenize_prompt("second")
+                self.assertEqual(calls, ["first"])
+
     def test_overhead_within_budget(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"

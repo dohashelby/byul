@@ -142,6 +142,7 @@ class AuditSpanWriter:
         self._lock = threading.Lock()
         self.dropped_spans = 0
         self.written_spans = 0
+        self._unhealthy_error: str | None = None
         self._closed = False
         # Fail-closed at startup: verify output directory and file can be opened.
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,6 +192,27 @@ class AuditSpanWriter:
             self.written_spans += 1
         self._fh.flush()
 
+    @property
+    def healthy(self) -> bool:
+        with self._lock:
+            return self._unhealthy_error is None
+
+    def health_status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "healthy": self._unhealthy_error is None,
+                "unhealthy_error": self._unhealthy_error,
+                "dropped_spans": self.dropped_spans,
+                "written_spans": self.written_spans,
+                "runtime_fail_closed": self.runtime_fail_closed,
+            }
+
+    def ensure_healthy(self) -> None:
+        with self._lock:
+            err = self._unhealthy_error
+        if err is not None and self.runtime_fail_closed:
+            raise OSError(f"audit writer unhealthy: {err}")
+
     def _drain_loop(self) -> None:
         assert self._queue is not None
         q = self._queue
@@ -213,9 +235,11 @@ class AuditSpanWriter:
             try:
                 with self._lock:
                     self._write_lines_locked(batch)
-            except OSError:
+            except OSError as exc:
                 with self._lock:
                     self.dropped_spans += len(batch)
+                    if self._unhealthy_error is None:
+                        self._unhealthy_error = f"{type(exc).__name__}: {exc}"
             finally:
                 for _ in range(len(batch)):
                     q.task_done()
@@ -251,6 +275,14 @@ class AuditSpanWriter:
                 self._fh.close()
 
     def write_record(self, span: AuditSpan) -> bool:
+        with self._lock:
+            unhealthy = self._unhealthy_error
+            if unhealthy is not None:
+                self.dropped_spans += 1
+        if unhealthy is not None:
+            if self.runtime_fail_closed:
+                raise OSError(f"audit writer unhealthy: {unhealthy}")
+            return False
         record: dict[str, Any] = {
             "schema_version": AUDIT_SCHEMA_VERSION,
             "engine": self.engine,
@@ -286,9 +318,11 @@ class AuditSpanWriter:
             with self._lock:
                 self._write_lines_locked([line])
             return True
-        except OSError:
+        except OSError as exc:
             with self._lock:
                 self.dropped_spans += 1
+                if self._unhealthy_error is None:
+                    self._unhealthy_error = f"{type(exc).__name__}: {exc}"
             if self.runtime_fail_closed:
                 raise
             return False
@@ -352,6 +386,7 @@ def wrap_sync_stage(
 
     @functools.wraps(original)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
+        writer.ensure_healthy()
         req_id = current_request_id()
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)
@@ -409,6 +444,7 @@ def wrap_async_stage(
 
     @functools.wraps(original)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
+        writer.ensure_healthy()
         req_id = current_request_id()
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)

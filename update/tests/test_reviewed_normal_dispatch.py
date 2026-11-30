@@ -112,8 +112,10 @@ def test_staged_termination_pins_prepared_inputs_and_admits_sibling_checks(tmp_p
     candidate["request_termination"] = settings
     prebound = {**candidate, "update": {**candidate["update"], "kubernetes_candidate_binding": "prebound"}}
     assert reviewed_normal_executors(prebound) == executors
-    for invalid in ({**candidate, "request_termination": {"prepared": settings["prepared"]}},
-                    {**candidate, "update": {**candidate["update"], "mode": "managed"}},
+    # An executor without one owned `target` stays selected but leaves the staged transition.
+    assert reviewed_normal_executors(
+        {**candidate, "request_termination": {"prepared": settings["prepared"]}}) == executors - {"request_termination"}
+    for invalid in ({**candidate, "update": {**candidate["update"], "mode": "managed"}},
                     {**candidate, "update": {**candidate["update"], "kubernetes_candidate_binding": "other"}},
                     {**candidate, "update": {**candidate["update"], "allowed_checks": ["PLT-08"]}}):
         assert reviewed_normal_executors(invalid) == set()

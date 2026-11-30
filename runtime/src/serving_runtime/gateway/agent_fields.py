@@ -273,6 +273,24 @@ def _check_jsonschema_metaschema(
     return None
 
 
+def _measure_schema_shape(schema: dict[str, Any]) -> tuple[int, int, int]:
+    max_depth = total_props = total_enums = 0
+    stack: list[tuple[dict[str, Any], int]] = [(schema, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > max_depth:
+            max_depth = depth
+        if isinstance(node.get("enum"), list):
+            total_enums += len(node["enum"])
+        if isinstance(node.get("properties"), dict):
+            total_props += len(node["properties"])
+            stack.extend((sub, depth + 1) for sub in node["properties"].values() if isinstance(sub, dict))
+        for key in ("items", "additionalProperties"):
+            if isinstance(node.get(key), dict):
+                stack.append((node[key], depth + 1))
+    return max_depth, total_props, total_enums
+
+
 def validate_json_schema(
     schema: object,
     policy: StructuredOutputPolicy,
@@ -282,12 +300,7 @@ def validate_json_schema(
     """Validate a JSON schema against size, depth, property, enum, keyword, and Draft 2020-12 rules."""
 
     if not isinstance(schema, dict):
-        return _schema_fail(
-            400,
-            "SCHEMA_INVALID",
-            "field_opening.structured_output.meta_schema",
-            "JSON schema must be an object",
-        )
+        return _schema_fail(400, "SCHEMA_INVALID", "field_opening.structured_output.meta_schema", "JSON schema must be an object")
     canonical = _canonical_json_bytes(schema)
     schema_bytes = len(canonical)
     digest = hashlib.sha256(canonical).hexdigest()
@@ -295,23 +308,18 @@ def validate_json_schema(
     if enforce_registration and policy.mode == "registered":
         if digest not in policy.registered_sha256:
             return _schema_fail(
-                403,
-                "SCHEMA_NOT_REGISTERED",
-                "field_opening.structured_output.registered_sha256",
+                403, "SCHEMA_NOT_REGISTERED", "field_opening.structured_output.registered_sha256",
                 "schema sha256 is not in the policy registered_sha256 list",
-                sha256=digest,
-                schema_bytes=schema_bytes,
+                sha256=digest, schema_bytes=schema_bytes,
             )
-        return SchemaCheckResult(True, sha256=digest, schema_bytes=schema_bytes, depth=1, properties_count=0)
+        depth, props, enums = _measure_schema_shape(schema)
+        return SchemaCheckResult(True, sha256=digest, schema_bytes=schema_bytes, depth=depth, properties_count=props, enum_items_count=enums)
 
     if schema_bytes > policy.max_schema_bytes:
         return _schema_fail(
-            403,
-            "SCHEMA_TOO_LARGE",
-            "field_opening.structured_output.max_schema_bytes",
+            403, "SCHEMA_TOO_LARGE", "field_opening.structured_output.max_schema_bytes",
             f"schema exceeds max_schema_bytes (limit={policy.max_schema_bytes}, actual={schema_bytes})",
-            sha256=digest,
-            schema_bytes=schema_bytes,
+            sha256=digest, schema_bytes=schema_bytes,
         )
 
     walk_error, stats = _walk_schema_nodes(schema, policy, digest, schema_bytes)
@@ -320,14 +328,7 @@ def validate_json_schema(
     meta_error = _check_jsonschema_metaschema(schema, digest, schema_bytes, stats)
     if meta_error is not None:
         return meta_error
-    return SchemaCheckResult(
-        True,
-        sha256=digest,
-        schema_bytes=schema_bytes,
-        depth=stats[0],
-        properties_count=stats[1],
-        enum_items_count=stats[2],
-    )
+    return SchemaCheckResult(True, sha256=digest, schema_bytes=schema_bytes, depth=stats[0], properties_count=stats[1], enum_items_count=stats[2])
 
 
 def has_agent_tool_messages(messages: object) -> bool:

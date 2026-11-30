@@ -26,6 +26,7 @@ from . import vllm_lifecycle_release_sensor as release_sensor
 from . import vllm_lifecycle_catalog as configured
 from . import vllm_initialization_release_sensor as init_release
 from . import vllm_release_observation_sensor as release_observation
+from . import vllm_campaign_lifecycle_sensor as campaign
 
 LEGACY_PROFILE = "vllm-native-lifecycle-metadata/1"
 LEGACY_SCHEMA = "guard-native-lifecycle-events/1"
@@ -54,6 +55,7 @@ def _add_profile_schemas(target, rows):
 
 _add_profile_schemas(SCHEMAS, ((profile, row['schema']) for profile, row in configured.ROWS.items()))
 _add_profile_schemas(SCHEMAS, release_observation.PROFILES.values())
+_add_profile_schemas(SCHEMAS, campaign.PROFILES.items())
 # Exact previously shipped LF/CRLF source spellings; no normalization on input.
 LEGACY_ASSETS = {
     (31143, "50143b5cf54aa8f5bbcfef769c286f65c971e0acd2caa111c625583f4baec3de"),
@@ -410,6 +412,7 @@ V7_FUNCTION_POINTS = {'vllm.model_executor.model_loader.weight_utils': ('safeten
 
 
 def public_commit(profile):
+    if profile in campaign.PROFILES:return termination_sensor.COMMIT
     if configured.contains(profile):return configured.row(profile)['commit']
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return release_sensor.COMMIT
     if profile==sglang_sensor.PROFILE:return sglang_sensor.COMMIT
@@ -418,6 +421,7 @@ def public_commit(profile):
 
 
 def asset_supported(profile, raw, *, request_key_sha256=None, model_read_scope_sha256=None):
+    if profile in campaign.PROFILES:return raw == Path(campaign.__file__).read_bytes()
     for variant, (selected, _) in release_observation.PROFILES.items():
         if profile == selected:return raw == release_observation.render_source(variant, request_key_sha256=request_key_sha256)
     if configured.contains(profile):
@@ -472,6 +476,9 @@ def asset_supported(profile, raw, *, request_key_sha256=None, model_read_scope_s
 
 
 def source_hashes(profile):
+    if profile in campaign.PROFILES:
+        # The installed base merges each member's additions in configure order.
+        return {**sensor.SOURCE_SHA,**init_sensor.SOURCE_ADDITIONS,**profiler_sensor.SOURCE_ADDITIONS,**termination_sensor.SOURCE_ADDITIONS}
     if profile==release_observation.RANK_PROFILE:return {**release_sensor.source_rows(sensor.SOURCE_SHA),**release_observation.RANK_ROWS}
     if profile==release_observation.STREAM_PROFILE:return {**release_sensor.source_rows(sensor.SOURCE_SHA),**stream_sensor.SOURCE_ADDITIONS}
     if profile==release_observation.PROFILER_PROFILE:return {**release_sensor.source_rows(sensor.SOURCE_SHA),**release_observation.PROFILER_ROWS}
@@ -521,6 +528,7 @@ def source_hashes(profile):
 
 
 def points(profile):
+    if profile in campaign.PROFILES:return sensor.POINTS
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return sensor.POINTS
     if configured.contains(profile):return {module: row['classes'] for module, row in configured.row(profile)['sources'].items()}
     if profile==fault_sensor.PROFILE:return sensor.POINTS
@@ -681,6 +689,7 @@ def request_selection_observation(row):
 
 
 def point_sources(profile):
+    if profile in campaign.PROFILES:return point_sources(termination_sensor.PROFILE)
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return point_sources(release_sensor.PROFILE)
     if profile==sglang_sensor.PROFILE:
         from .sglang_request_termination import POINT_MODULE
@@ -698,6 +707,7 @@ def point_sources(profile):
 
 
 def valid_call_frame(frame,profile):
+    if profile in campaign.PROFILES:return valid_call_frame(frame,termination_sensor.PROFILE)
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return valid_call_frame(frame,release_sensor.PROFILE)
     if type(frame) is not dict:return False
     base={"point","request_sha256"}

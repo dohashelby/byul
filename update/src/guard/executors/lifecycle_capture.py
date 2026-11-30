@@ -32,6 +32,7 @@ from guard.adapters import vllm_termination_sensor as termination_sensor,vllm_te
 from guard.adapters import vllm_fault_sensor as fault_sensor,vllm_fault_metadata as fault_metadata
 from guard.adapters import vllm_profiler_sensor as profiler_sensor,vllm_profiler_metadata as profiler_metadata
 from guard.adapters import vllm_release_observation_sensor as release_observation
+from guard.adapters import vllm_campaign_lifecycle_sensor as campaign_sensor
 from guard.adapters import vllm_baseline_startup as baseline_startup
 from guard.adapters import vllm_baseline_profiler as baseline_profiler
 from guard.adapters import vllm_baseline_stream_composition as baseline_stream
@@ -121,7 +122,8 @@ def parse_recording(raw, prepared):
     is_baseline_startup = profiles.configured.startup_observation(prepared['profile'])
     is_direct_profiler = profiles.configured.profiler_observation(prepared['profile'])
     is_fault=prepared["profile"]==fault_sensor.PROFILE
-    is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE}
+    is_campaign=prepared["profile"] in campaign_sensor.PROFILES
+    is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE} or is_campaign
     is_endpoint = prepared["profile"] == endpoint_sensor.PROFILE
     is_generation = prepared["profile"] in {generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_online = prepared["profile"] == online.PROFILE
@@ -133,11 +135,11 @@ def parse_recording(raw, prepared):
     is_worker_startup = prepared["profile"] in {startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_mapping = prepared["profile"] in {mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_weight = prepared["profile"] in {weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
-    is_profiler = prepared["profile"] in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE}
+    is_profiler = prepared["profile"] in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE} or is_campaign
     base_profile = (release_sensor.PROFILE if prepared['profile'] in {release_observation.STREAM_PROFILE,
         release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE} else baseline_stream.BASE_PROFILE
         if prepared['profile'] == baseline_stream.PROFILE else prepared['profile'])
-    is_init = prepared["profile"] in {init_release.PROFILE,init_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
+    is_init = prepared["profile"] in {init_release.PROFILE,init_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} or is_campaign
     is_attempt = prepared["profile"] in {attempt.PROFILE,output_sensor.PROFILE}
     if type(raw) is not bytes or not 0 < len(raw) <= (termination_sensor.MAX_BYTES if is_termination else weight_sensor.MAX_BYTES if is_weight or is_approved_read else profiler_sensor.MAX_BYTES if is_profiler else init_sensor.MAX_BYTES if is_init else rank_sensor.MAX_BYTES if is_rank else stream_sensor.MAX_BYTES if is_stream else attempt.MAX_BYTES if is_attempt else online.MAX_BYTES if is_online else sensor.MAX_BYTES):
         raise ValueError("LIFECYCLE_RECORDING_BYTES_INVALID")
@@ -271,7 +273,7 @@ def parse_recording(raw, prepared):
                 or not _safe(safe_row, keys=keys, words=words) or type(row["seq"]) is not int or row["seq"] != seq
                 or type(row["monotonic_ns"]) is not int or row["monotonic_ns"] < clock
                 or row["previous_sha256"] != previous or canonical_row(row) != line
-                or row["event"] not in {"CHECKPOINT","SEGMENT"} and row["event"] not in ({"START", "MODULE", approved_read.EVENT, "END"} if is_approved_read else {"START","MODULE","BASELINE_PROFILER","END"} if is_direct_profiler else {"START","MODULE","BASELINE_STARTUP","END"} if is_baseline_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION","RANK_FAILURE","FAULT_CONTROL"}if is_fault else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING","WORKER_STARTUP","WORKER_STARTUP_LINK","WORKER_STARTUP_CLOSE","WORKER_STARTUP_LIMIT"} | ({"INITIALIZATION"} if prepared["profile"] in {joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else set()) | (set(generation_metadata.VALIDATORS) if is_generation else set()) | (set(endpoint_metadata.VALIDATORS) if is_endpoint else set()) if is_worker_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING"} if is_mapping else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","FILE_READ"} if is_read else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION"} if is_weight else {"START","MODULE","NATIVE","ASGI","END","SELECTION","PROFILER"} if is_profiler else {"START","MODULE","NATIVE","ASGI","END","SELECTION","INITIALIZATION"} if is_init else {"START","MODULE","NATIVE","ASGI","END","SELECTION","RANK_FAILURE"} if is_rank else {"START","MODULE","NATIVE","ASGI","END","SELECTION","STREAM_BUFFER"} if is_stream else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT","OUTPUT"} if is_output else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT"} if is_attempt else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION"}if is_termination else {"START","MODULE","NATIVE","ASGI","END","SELECTION"})
+                or row["event"] not in {"CHECKPOINT","SEGMENT"} and row["event"] not in ({"START","MODULE","NATIVE","ASGI","END","SELECTION","INITIALIZATION","PROFILER","TERMINATION"} if is_campaign else {"START", "MODULE", approved_read.EVENT, "END"} if is_approved_read else {"START","MODULE","BASELINE_PROFILER","END"} if is_direct_profiler else {"START","MODULE","BASELINE_STARTUP","END"} if is_baseline_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION","RANK_FAILURE","FAULT_CONTROL"}if is_fault else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING","WORKER_STARTUP","WORKER_STARTUP_LINK","WORKER_STARTUP_CLOSE","WORKER_STARTUP_LIMIT"} | ({"INITIALIZATION"} if prepared["profile"] in {joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else set()) | (set(generation_metadata.VALIDATORS) if is_generation else set()) | (set(endpoint_metadata.VALIDATORS) if is_endpoint else set()) if is_worker_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING"} if is_mapping else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","FILE_READ"} if is_read else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION"} if is_weight else {"START","MODULE","NATIVE","ASGI","END","SELECTION","PROFILER"} if is_profiler else {"START","MODULE","NATIVE","ASGI","END","SELECTION","INITIALIZATION"} if is_init else {"START","MODULE","NATIVE","ASGI","END","SELECTION","RANK_FAILURE"} if is_rank else {"START","MODULE","NATIVE","ASGI","END","SELECTION","STREAM_BUFFER"} if is_stream else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT","OUTPUT"} if is_output else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT"} if is_attempt else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION"}if is_termination else {"START","MODULE","NATIVE","ASGI","END","SELECTION"})
                 or type(row["payload"]) is not dict):
             raise ValueError("LIFECYCLE_RECORDING_ROW_INVALID")
         previous, clock = hashlib.sha256(line).hexdigest(), row["monotonic_ns"]
@@ -674,15 +676,16 @@ def capture(docker, target, *, source, prepared, read_file=None, image_check=Non
     read = _read_owned_file if read_file is None else read_file
     is_sglang=prepared["profile"]==sglang_sensor.PROFILE
     is_fault=prepared["profile"]==fault_sensor.PROFILE
-    is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE}
+    is_campaign=prepared["profile"] in campaign_sensor.PROFILES
+    is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE} or is_campaign
     is_online = prepared["profile"] == online.PROFILE
     is_attempt=prepared["profile"] in {attempt.PROFILE,output_sensor.PROFILE}
     is_stream=prepared["profile"] in {stream_sensor.PROFILE,release_observation.STREAM_PROFILE,baseline_stream.PROFILE}
     is_rank=prepared["profile"]==rank_sensor.PROFILE
     is_weight=prepared["profile"] in {weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_approved_read=profiles.configured.approved_file_read(prepared["profile"])
-    is_profiler=prepared["profile"] in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE}
-    is_init=prepared["profile"] in {init_release.PROFILE,init_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
+    is_profiler=prepared["profile"] in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE} or is_campaign
+    is_init=prepared["profile"] in {init_release.PROFILE,init_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} or is_campaign
     limit = sglang_sensor.MAX_BYTES if is_sglang else termination_sensor.MAX_BYTES if is_termination else weight_sensor.MAX_BYTES if is_weight or is_approved_read else profiler_sensor.MAX_BYTES if is_profiler else init_sensor.MAX_BYTES if is_init else rank_sensor.MAX_BYTES if is_rank else stream_sensor.MAX_BYTES if is_stream else attempt.MAX_BYTES if is_attempt else online.MAX_BYTES if is_online else sensor.MAX_BYTES
     read_options = {"read_profile":LARGE_RECORDING_PROFILE}if is_sglang and read_file is None else {"read_profile":EXTENDED_RECORDING_PROFILE} if (is_termination or is_online or is_attempt or is_stream or is_rank or is_init or is_profiler or is_weight or is_approved_read) and read_file is None else {}
     raw, provenance = read(docker, target, **source, max_bytes=limit, **read_options)

@@ -542,7 +542,7 @@ def collect_obs11(stock, kubeconfig, captured, folder, values, session, result):
     import obs11_capture
     try:
         obs11_capture.capture(kubeconfig, captured, folder, values, session=session)
-    except (ValueError, RuntimeError, OSError) as error:
+    except (KeyError, TypeError, ValueError, RuntimeError, OSError) as error:
         result.setdefault("obs11_errors", []).append(stock.diagnostic(error))
 
 

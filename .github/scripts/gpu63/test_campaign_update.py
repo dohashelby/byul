@@ -363,6 +363,8 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     handoff = json.loads((root / "export" / "handoff.json").read_bytes())
     assert handoff["candidate_published"] and handoff["baseline_removed"]
     assert set(result["plt07_cilium_errors"]) == set(front.SIDES) == set(result["plt09_transport_errors"])
+    # OBS-11 failing on the replaced cluster stays its own gap; the run still finishes.
+    assert len(result["obs11_errors"]) == 2
     assert set(removed) == {root.name + "-baseline", root.name + "-candidate"}
     record_pods = [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"].startswith("record-")]
     assert len(record_pods) == 4

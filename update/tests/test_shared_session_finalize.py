@@ -40,13 +40,13 @@ def _side(tmp_path, *, diverge=False):
                                                              "engine": {"container": "engine"}}}))
     raw = {"check_config": {}}
     for cid in ("LIF-10", "LIF-14"):
-        executor = PACK.checks[cid].executor
-        entry = {executor: {"prepared": manifest, "target": str(target)}}
+        # A per-check entry is that check's executor section, merged over the shared one (for_check).
+        entry = {"prepared": manifest, "target": str(target)}
         if cid != "LIF-14":
             entry[SHARED_LIFECYCLE_OPTION] = True
         raw["check_config"][cid] = entry
     if diverge:
-        raw["check_config"]["LIF-10"][PACK.checks["LIF-10"].executor]["prepared"] = str(tmp_path / "other.json")
+        raw["check_config"]["LIF-10"]["prepared"] = str(tmp_path / "other.json")
     return raw, prepared
 
 

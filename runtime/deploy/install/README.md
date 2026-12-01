@@ -39,6 +39,23 @@ baseline이 없을 때만 `--capture-baseline`을 사용한다. runtime-agent로
 
 수집 서비스(status → gpu-status → monitor-window)만 enable/start하고 에이전트는 disable·중지 상태로 둔다. 활성 여부와 최신 상태의 복구 상태·4조건 충족 수만 출력한다. `active`와 `recovering`을 준비 완료로 해석하지 않는다. 기존 실측 evidence, 관측 feed·식별 자료·sentinel·Gateway 관측 JSONL이 있어야 복구가 healthy가 되고 모니터 창이 쌓인다. 이들 파일이 없으면 기존 운영 안전 조건이 전환을 거부한다. 서비스 시작 실패는 종료 1, 서비스 활성·설치 완료는 종료 0이다. 복구 unknown/recovering은 운영자가 최신 상태를 다시 확인해야 한다.
 
+## 노드 역할(`--role`)
+
+Gateway를 엔진이 없는 CPU 노드로 옮기는 분리 배치([gpu-lab-split](../gpu-lab-split/README.md))에서는 노드마다 역할을 정한다. 기본값 `all`은 지금까지와 같다(한 노드에 전부).
+
+| 역할 | 설치하는 서비스 | 준비하는 폴더 | 하지 않는 것 |
+|---|---|---|---|
+| `all` | tetragon-status, gpu-status, monitor-window, agent | 전부 | — |
+| `control` | tetragon-status, monitor-window, agent | 기록(DATA), bundles, verification, 관측 폴더 전부(`gpu-status` 포함: 엔진 노드 GPU 상태를 받아 쓰는 자리) | gpu-status 서비스 |
+| `engine` | gpu-status | 관측 폴더와 `gpu-status`만 | sudoers·agent·kubeconfig·플랫폼 입력, baseline, BPF LSM 설정, 기록·bundles·verification 폴더 |
+
+`engine` 역할의 설정 파일에는 플랫폼·토큰·kubeconfig 항목이 필요 없다(`OBSERVE_GID` 등 기본값만 있어도 된다). `control` 노드에도 사용자 서비스(observation-feed, tetragon-stream, tetragon-identities, 선택으로 engine-receipts)는 설치기가 설치하지 않으며 아래 절차대로 둔다. 식별 서비스에는 Gateway와 같은 노드의 시계를 쓰도록 `--clock-gateway-pod`를 준다. 엔진 노드의 BPF LSM·Tetragon 설정은 이미 되어 있다고 보고 `engine` 역할이 바꾸지 않는다. monitor-window와 agent를 통제 노드에 두는 것은 두 서비스가 Gateway 기록·관측 폴더·bundles와 같은 노드에서 돌아야 해서이며, 설계 문서(09)에는 명시되지 않은 배치다.
+
+```bash
+sudo bash deploy/install/install-runtime-node.sh --config /secure/install.env --role control --dry-run --capture-baseline
+sudo bash deploy/install/install-runtime-node.sh --config /secure/engine.env --role engine --dry-run
+```
+
 ## 별도 사용자 서비스
 
 공유 폴더 단계 `6–7/9`의 `VERIFICATION_PERMISSIONS`는 `/srv/serving/verification`을 root 소유·OBSERVE_GID·2750으로, `approved`를 root 소유·GATEWAY_DATA_GID·2750으로, `candidates`를 OBSERVATION_USER 소유·OBSERVE_GID·2750으로 멱등 준비한다. 계정 단계는 OBSERVATION_USER의 관측 그룹 가입도 확인·보완한다. 기존 사용자 서비스는 재시작 후 그룹을 확인한다. 승인 파일은 자동 생성/교체하지 않는다. [업데이트 검증 후보와 승인](../../docs/업데이트검증_후보와승인.md)의 도구가 후보/승인 문서·검토 기록을 명시 0640으로 원자 저장한다. Gateway에는 approved만 읽기 전용으로 붙인다. 모델 파일의 UID 10000 읽기 권한과 엔진/Gateway의 snapshot 일치는 운영자가 확인한다. 모델/구성 기준선은 설치기의 Tetragon baseline과 별개다. 새 Gateway의 폐기 목록 인자를 적용하기 전에 빈 목록 여부까지 사람이 검토·게시해야 하며, 파일 없음/읽기 오류는 기존 규칙대로 추론을 비활성화한다.

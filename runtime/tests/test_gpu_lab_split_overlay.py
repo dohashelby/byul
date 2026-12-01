@@ -1,0 +1,133 @@
+"""Gateway/engine split overlay (deploy/gpu-lab-split): offline render checks.
+
+The overlay moves the Gateway and its evidence records to a CPU control node and
+drops the four inputs that only exist on the engine node. These tests render it
+with kubectl/kustomize and compare against the unchanged gpu-lab base, so a base
+change that the overlay does not know about fails here instead of in AWS.
+"""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from serving_runtime.cli import build_parser
+from serving_runtime.cli.mvp import _options_from_args
+from serving_runtime.config.config import MVPConfig
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = ROOT / "deploy/gpu-lab"
+SPLIT = ROOT / "deploy/gpu-lab-split"
+CONTROL_LABEL = "byul.io/role"
+
+# Flags (with their values) that only make sense when the Gateway shares a node
+# with the engine. Anything else in the base argument list must survive.
+ENGINE_NODE_ARGS = (
+    ("--asset-manifest", None),
+    ("--native-receipt-feed", None),
+    ("--native-receipt-reader-gid", None),
+    ("--native-receipt-producer-sha256", None),
+    ("--observation-feed", "management_listener="),
+    ("--observation-heartbeat", "management_listener="),
+    ("--gpu-state", None),
+)
+
+
+def _renderer():
+    if shutil.which("kubectl"):
+        return ["kubectl", "kustomize"]
+    if shutil.which("kustomize"):
+        return ["kustomize", "build"]
+    return None
+
+
+def render(path):
+    command = _renderer()
+    if command is None:
+        pytest.skip("kubectl kustomize / kustomize unavailable")
+    done = subprocess.run([*command, str(path)], capture_output=True, text=True, check=True)
+    return [d for d in yaml.safe_load_all(done.stdout) if d]
+
+
+def find(documents, kind, name):
+    return next(d for d in documents if d["kind"] == kind and d["metadata"]["name"] == name)
+
+
+def gateway(documents):
+    return find(documents, "Deployment", "serving-gateway")["spec"]["template"]["spec"]
+
+
+def expected_split_args(args):
+    result, index = [], 0
+    while index < len(args):
+        flag = args[index]
+        value = args[index + 1] if index + 1 < len(args) else None
+        if any(flag == name and (prefix is None or value.startswith(prefix)) for name, prefix in ENGINE_NODE_ARGS):
+            index += 2
+            continue
+        result.append(flag)
+        index += 1
+    return result
+
+
+def test_gateway_and_observer_are_pinned_to_the_control_node():
+    documents = render(SPLIT)
+    for kind_name in ("serving-gateway", "serving-observer"):
+        spec = find(documents, "Deployment", kind_name)["spec"]["template"]["spec"]
+        assert spec["nodeSelector"] == {CONTROL_LABEL: "control"}
+        assert {"key": CONTROL_LABEL, "operator": "Equal", "value": "control", "effect": "NoSchedule"} in spec[
+            "tolerations"
+        ]
+
+
+def test_gateway_mounts_nothing_from_the_engine_node():
+    spec = gateway(render(SPLIT))
+    volumes = {item["name"]: item for item in spec["volumes"]}
+    assert "model" not in volumes and "management-access" not in volumes
+    paths = [item["hostPath"]["path"] for item in volumes.values() if "hostPath" in item]
+    assert paths and not any("/models" in path or "management-access" in path for path in paths)
+    container = spec["containers"][0]
+    mounts = {item["name"]: item for item in container["volumeMounts"]}
+    base_container = gateway(render(BASE))["containers"][0]
+    # Exactly the base mounts minus the two engine-node ones; nothing else lost or changed.
+    assert mounts == {
+        item["name"]: item for item in base_container["volumeMounts"] if item["name"] not in {"model", "management-access"}
+    }
+    assert set(mounts) <= set(volumes)
+    assert all(item["mountPath"] != "/models" for item in mounts.values())
+
+
+def test_split_args_are_the_base_args_without_engine_node_inputs_only():
+    base = gateway(render(BASE))["containers"][0]["args"]
+    split = gateway(render(SPLIT))["containers"][0]["args"]
+    assert split == expected_split_args(base)
+    # The removals are real: the base still carries them, the split does not.
+    for flag in ("--asset-manifest", "--native-receipt-feed", "--native-receipt-reader-gid", "--gpu-state"):
+        assert flag in base and flag not in split
+    assert "--native-receipt-producer-sha256" in base and "--native-receipt-producer-sha256" not in split
+    assert base.count("--observation-feed") == 3 and split.count("--observation-feed") == 2
+    assert base.count("--observation-heartbeat") == 3 and split.count("--observation-heartbeat") == 2
+    assert not any(a.startswith("management_listener=") for a in split)
+    assert "hubble=/srv/serving/observation/hubble.jsonl" in split
+    assert "tetragon=/srv/serving/observation/tetragon.jsonl" in split
+
+
+def test_split_args_are_accepted_by_the_gateway_cli_and_config():
+    args = gateway(render(SPLIT))["containers"][0]["args"]
+    parsed = build_parser().parse_args(args)
+    options = _options_from_args(parsed)
+    options["data_dir"] = parsed.data_dir
+    config = MVPConfig(**options)
+    assert config.asset_manifest_path is None and config.gpu_state_path is None
+    assert config.native_receipt_feed_path is None
+    assert [kind for kind, _ in config.observation_feeds] == ["hubble", "tetragon"]
+    assert [kind for kind, _ in config.observation_heartbeats] == ["hubble", "tetragon"]
+    assert config.target_pod_snapshot and config.tetragon_identities_path
+
+
+def test_the_base_deployment_is_left_alone():
+    base = gateway(render(BASE))
+    assert any(item["name"] == "model" for item in base["volumes"])
+    assert "nodeSelector" not in base

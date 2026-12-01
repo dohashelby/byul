@@ -1,0 +1,19 @@
+# Gateway/engine split (12/1 design, docs/plan 09 "목표 배치"): the Gateway, its
+# evidence records and the API-based host services run on a CPU control node;
+# the engine stays on the GPU node. This overlay takes ../gpu-lab and changes
+# only placement and the four inputs that exist solely on the engine node.
+# Render only with:  kubectl kustomize deploy/gpu-lab-split
+# Prepare the control node first (README.md): label and taint
+#   byul.io/role=control (NoSchedule), and the host directories the Gateway mounts.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: serving-lab
+resources:
+  - ../gpu-lab
+patches:
+  # JSON patch with test guards: if gpu-lab/gateway.yaml changes the argument
+  # list, rendering fails here instead of silently dropping or keeping a flag.
+  - target: {kind: Deployment, name: serving-gateway}
+    path: gateway-args.patch.yaml
+  - path: gateway-placement.patch.yaml
+  - path: observer-placement.patch.yaml

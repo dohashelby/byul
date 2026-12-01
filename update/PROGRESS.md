@@ -5,6 +5,7 @@
   - 판본 정리 단계: `application._finalize_shared_session`이 판본 dispatch 직후 공유 lifecycle 세션을 한 번 더 봉인한다. 이미 봉인됐으면 엔진 쪽에서 봉인 파일을 다시 여는 무동작이다. 결과는 EVD가 아닌 진단 artifact(`shared-lifecycle-finalize-<side>.json`)다. 시험 `tests/test_shared_session_finalize.py`.
   - 준비 점검: `after_baseline`에서 아직 없는 후보 대상 파일을 열지 않고 `KUBERNETES_CANDIDATE_TARGET_DEFERRED`로 지연 표시한다. 나머지 차이는 대조표가 `run()`을 바꿔치기해 생긴 것으로, 실행에서도 같은 곳에서 멈춘다(설계 문서 6절).
 - 테스트 결과: 로컬 실행 없음. PR CI로 확인한다.
+  - 후보 판본 대기 상한 300→600초(사용자 결정). 일괄 설정이 `transition_timeout = 600`을 넣고 앞단 스크립트도 같은 상수를 쓴다.
 - 다음 단계: 실측 앞단 스크립트, 플랫폼 실측 실행 버튼.
 - 막힌 것: PLT-09·SUP-13은 Kubernetes 실행기가 그 점검 profile을 받지 않는다. 별도 개발 대상이다.
 

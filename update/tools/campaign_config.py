@@ -36,6 +36,7 @@ import tomllib
 from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
                                  RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
                                  reviewed_check_settings)
+from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 from tools.j02_run_config import SIDES, dumps_toml
 
 # Each release runs on exactly one engine boot (2026-11-30 user decision): no
@@ -144,7 +145,9 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
         "adapter": {"name": environments[0].engine.name},
         "executors": executors,
         "update": {"mode": "external", REVIEWED_NORMAL_OPTION: True, REVIEW_ALL_SELECTED: True,
-                   "kubernetes_candidate_binding": binding, "allowed_checks": checks},
+                   "kubernetes_candidate_binding": binding, "allowed_checks": checks,
+                   # The one-boot handoff removes the baseline Pod and loads the candidate model.
+                   "transition_timeout": MAX_TRANSITION_SECONDS},
         "check_config": {cid: settings for cid in checks
                          if cid in REVIEWED_NORMAL_CASES and (settings := reviewed_check_settings(cid))}
                          | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},

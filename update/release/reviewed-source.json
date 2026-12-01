@@ -634,7 +634,7 @@
   "update/src/guard/runtime/kubernetes_stored_responses.py": "5c153af689c163a68f9c792dd7ff316847a98a2a6501d7341721b856ffb1c021",
   "update/src/guard/runtime/kubernetes_stream_buffer.py": "e92d6c4981360574dc1469d745dc0a23b0e2ac951039730bf5f4d12eda753763",
   "update/src/guard/runtime/kubernetes_stream_buffer_http.py": "b642cd5ff65bfef534ed2458411c82b17e311ac40c0b1e35667db8fb7cb944b9",
-  "update/src/guard/runtime/kubernetes_transition.py": "808c47ba9885e4ed4d15b8dc7e244743cec510f981985c8aec21bec3e96d725d",
+  "update/src/guard/runtime/kubernetes_transition.py": "8f1782c57118e6e74bb75d8461f145ed1a89650e686ee3731e008744ee37b892",
   "update/src/guard/runtime/kubernetes_worker_readiness.py": "027cef9042248850410a59df160b603502f4ba28996a0138f8e597cc8e6d4a74",
   "update/src/guard/runtime/kubernetes_worker_security.py": "2d4db00a6fa06f04956376f68544714363b689804532208f921d9fd23bb8a4cb",
   "update/src/guard/runtime/profiler_owned_trace.py": "e685efdd9a5dc016276b845348dda9c7c55199461a5fe02b150bbbb8b8fb4c1f",

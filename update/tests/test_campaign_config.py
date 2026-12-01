@@ -223,6 +223,7 @@ def test_run_label_session_is_fresh_per_side_and_keeps_a_declared_one():
     assert config["sides"]["candidate"]["run_binding"]["REQ-06"] == {"record_session": SESSION}
     assert "REQ-12" not in config["sides"]["baseline"]["run_binding"]
     assert campaign.operator_declarations(PACK, config).get("REQ-06", {}).get("missing", {}) == {}
+    assert config["update"]["transition_timeout"] == 600
     other = campaign.build(PACK, envs, ["REQ-06"], targets)
     assert other["sides"]["baseline"]["run_binding"] != other["sides"]["candidate"]["run_binding"]
 

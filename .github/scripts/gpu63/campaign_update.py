@@ -22,14 +22,15 @@ import time
 from guard.adapters.vllm_campaign_lifecycle_sensor import CAMPAIGN_030_PROFILE, CAMPAIGN_031_PROFILE
 from guard.collectors import sensor_chain
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
+from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 
 # The composite lifecycle profile of each release in the MVP pair (operator data).
 CAMPAIGN_PROFILES = {"0.30.0": CAMPAIGN_030_PROFILE, "0.31.0": CAMPAIGN_031_PROFILE}
 PROFILER_MIDDLEWARE = "guard_lifecycle_sensor.Middleware"
 LIFECYCLE_SETTINGS = "/guard-lifecycle/settings.json"
 PROFILER_TRACES = "/guard-profiler-traces"
-# guard's KubernetesTransition waits at most this long for the candidate (its own bound).
-TRANSITION_WAIT_SECONDS = 300
+# guard waits at most this long for the candidate; the campaign config sets this bound.
+TRANSITION_WAIT_SECONDS = MAX_TRANSITION_SECONDS
 # In-container mount points a campaign engine Pod may add, and whether each is writable.
 SENSOR_MOUNTS = {
     "sensor-chain": (sensor_chain.CHAIN_ROOT, True),

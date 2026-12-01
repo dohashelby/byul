@@ -1,0 +1,69 @@
+# AWS 실측 실행 버튼 설정 인계 (A·Codex, 2026-12-01)
+
+플랫폼 "AWS 실측 실행" 버튼(검증 실행 화면)은 추정 비용을 보여 주고 확인을 받은 뒤 GitHub 워크플로 `.github/workflows/campaign-measure.yml`을 실행한다(사용자 결정 2026-12-01: GitHub 워크플로 경유). 플랫폼에는 AWS 자격 증명이 없다. 아래 세 곳을 설정하기 전까지 버튼은 꺼져 있고, 워크플로는 AWS에 손대기 전에 멈춘다.
+
+워크플로 순서:
+1. 추정 비용을 다시 계산하고 확인값과 대조한다.
+2. Lambda(보존 인스턴스 실행기)로 사전 확인한다.
+3. Lambda로 보존 L4 인스턴스를 켠다.
+4. 인스턴스 SSM 에이전트가 Online이 되기를 기다린다.
+5. SSM으로 `campaign_update.py`(실측 앞단)를 실행한다.
+6. Lambda로 인스턴스를 정지한다. 앞 단계의 성공·실패와 무관하게 항상 실행한다.
+
+## 1. AWS (OIDC 역할)
+
+GitHub OIDC로 맡는 역할 하나(`BYUL_MEASURE_ROLE_ARN`)에 아래 권한만 준다.
+
+| 동작 | 대상 |
+|---|---|
+| `lambda:InvokeFunction` | 보존 인스턴스 실행기 Lambda(`retained_runner.handler`) |
+| `ec2:DescribeInstances`(`ec2 wait instance-running`·`instance-stopped`) | 보존 인스턴스 |
+| `ssm:DescribeInstanceInformation` | 보존 인스턴스 |
+| `ssm:SendCommand`(문서 `AWS-RunShellScript`), `ssm:GetCommandInvocation` | 보존 인스턴스 |
+
+- 역할의 신뢰 정책은 이 저장소의 `campaign-measure.yml`과 `main` 브랜치로 좁힌다.
+- Lambda 쪽은 지금 계약(`action`·`job`·`source_main`·`harness_commit`·`workload_sha256`)을 그대로 쓴다. Lambda 환경 변수의 `SOURCE_MAIN` 등은 실측할 커밋과 같아야 한다.
+- 비용 상한은 Lambda와 감시기(`retained_guard`)의 `BUDGET_USD`(6달러 이하)를 그대로 따른다.
+
+## 2. GitHub 저장소 변수 (`Settings → Variables → Actions`)
+
+| 변수 | 값 |
+|---|---|
+| `BYUL_MEASURE_ROLE_ARN` | 위 OIDC 역할 ARN |
+| `BYUL_MEASURE_REGION` | 인스턴스·Lambda 지역 |
+| `BYUL_MEASURE_LAMBDA` | 보존 인스턴스 실행기 함수 이름 |
+| `BYUL_MEASURE_INSTANCE` | 보존 L4 인스턴스 ID(g6.2xlarge, 태그 `byul:gpu63-session`) |
+| `BYUL_MEASURE_JOB`, `BYUL_MEASURE_SOURCE_MAIN`, `BYUL_MEASURE_HARNESS_COMMIT`, `BYUL_MEASURE_WORKLOAD_SHA256` | Lambda 환경 변수와 같은 값. `SOURCE_MAIN`은 인스턴스에서 체크아웃할 커밋이기도 하다 |
+| `BYUL_MEASURE_HOURLY_USD`, `BYUL_MEASURE_EXPECTED_HOURS`, `BYUL_MEASURE_BUDGET_USD` | 추정 비용 = 단가 × 예상 시간(센트 올림). 예산을 넘으면 멈춘다. 플랫폼 값과 같아야 한다 |
+| `BYUL_MEASURE_REMOTE_REPOSITORY` | 인스턴스의 저장소 체크아웃 경로(`uv`가 설치되어 있어야 한다) |
+| `BYUL_MEASURE_REMOTE_RUN_ROOT` | 실행 폴더의 부모. 앞단은 그 아래 `campaign-<요청>` 폴더만 쓴다(기존 `/srv/byul-a`) |
+| `BYUL_MEASURE_REMOTE_REFERENCE` | 승인된 모델 기준 파일(`model-reference.json`, `stock_capture.MODEL_REFERENCE` SHA와 같아야 한다) |
+| `BYUL_MEASURE_REMOTE_MODEL_ROOT` | 상주 모델 폴더(`/srv/serving/models/<revision>`) |
+| `BYUL_MEASURE_REMOTE_KUBECONFIG` | 클러스터 관리자 kubeconfig(기존 `/etc/kubernetes/admin.conf`) |
+| `BYUL_MEASURE_REMOTE_CONTEXT_SHA256` | 그 kubeconfig current-context 이름의 SHA-256(앞단이 다른 클러스터면 멈춘다) |
+
+## 3. 플랫폼 서버 환경 변수 (`platform/README.md` 설정 표)
+
+- `BYUL_MEASURE_REPOSITORY`(`owner/name`)
+- `BYUL_MEASURE_GITHUB_TOKEN`: 이 저장소의 Actions 쓰기(workflow 실행) 권한만 있는 fine-grained 토큰
+- `BYUL_MEASURE_HOURLY_USD`·`BYUL_MEASURE_EXPECTED_HOURS`·`BYUL_MEASURE_BUDGET_USD`·`BYUL_MEASURE_INSTANCE_TYPE`(저장소 변수와 같은 값)
+- 필요하면 `BYUL_MEASURE_WORKFLOW`·`BYUL_MEASURE_REF`
+
+## 인스턴스에서 앞단이 기대하는 것
+
+- 노드 하나에 L4 한 장이 있고 다른 작업에 할당되지 않은 상태여야 한다. 보존 Deployment `serving-lab/serving-engine`의 replicas는 0이어야 한다.
+- 두 판본 이미지가 containerd에 미리 올라와 있어야 한다. 앞단은 이미지를 받지 않는다(`imagePullPolicy: Never`).
+- 노드에 `openssl`이 있어야 한다. PLT-09 lab 인증서를 만들 때 쓴다.
+- Cilium agent가 노드에 하나 떠 있어야 한다(PLT-07).
+- SSM 명령은 root로 실행된다. 앞단은 root가 아니면 멈춘다.
+
+## 아직 남은 개발
+
+- REQ-08: 0.31.0 입력 관측 프로필이 필요하다. 함수별 코드 해시와 이미지 아카이브 해시를 실제 이미지에서 만들어야 해서 AWS 작업이다. 그 전에는 후보 판본에서 UNKNOWN이다.
+- REQ-19·20은 소유 lab 대상이 필요해 한 번 기동 일괄에서 UNKNOWN을 허용했다(사용자 결정 2026-12-01).
+
+## 첫 실행 전에 볼 것
+
+- 후보 대기 상한은 600초다. 기준 Pod 제거, GPU 반환 확인, 후보 모델 적재가 이 안에 끝나야 한다(`handoff.json`의 `within_transition_wait`).
+- 결과는 인스턴스의 `<실행 폴더>/export/`(`result.json`·`handoff.json`·`report.json`·`campaign.toml`)에 남는다. 워크플로 요약에는 `result.json`의 핵심 필드만 나온다.
+- 모든 새 센서 조합(/37·/38, 센서 연쇄, lab 수신자)은 GPU에서 확인하기 전까지 후보다.

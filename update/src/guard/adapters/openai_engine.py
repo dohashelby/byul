@@ -1,7 +1,7 @@
 """OpenAI 호환 서빙엔진 어댑터. 외부 HTTP 점검 범위만 지원한다.
 
-엔진 내부 센서·Kubernetes 수집기는 vLLM 고정 소스 전용이다. 이 어댑터의 경로 표는
-공개 문서 기준이며 실제 엔진 실측 전이다. 모르는 POST 경로는 보내지 않는다.
+Kubernetes 소비 범위는 engine provider의 판본별 지원표로 따로 제한한다. 경로 표나
+정상 응답만으로 내부 센서 자격을 부여하지 않는다. 모르는 POST 경로는 보내지 않는다.
 """
 from __future__ import annotations
 
@@ -125,6 +125,10 @@ class SGLangAdapter(OpenAIEngineAdapter):
         "/configure_logging", "/slow_down", "/load_lora_adapter", "/unload_lora_adapter"})
     admin_readonly = frozenset({"/get_model_info", "/get_server_info", "/get_weights_by_name", "/get_load"})
     version_path = "/get_server_info"
+
+    def supports_template_profile(self, metadata: dict) -> bool | None:
+        from .sglang_templates import supports_text_fixture
+        return True if supports_text_fixture(metadata) else None
 
     def start_command(self, spec: LaunchSpec) -> list[str]:
         return ["python3", "-m", "sglang.launch_server", "--model-path", spec.model,

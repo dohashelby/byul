@@ -22,10 +22,26 @@ CONTROL_PATHS = {'start': '/start_profile', 'stop': '/stop_profile',
 
 
 class KubernetesProfilerControlHTTP(KubernetesHTTP):
-    def __init__(self, target, env, **kwargs):
-        if target.get('lab') is not True or not supports(env.engine.name, env.engine.version):
-            raise KubernetesBindingError()
+    def __init__(self, target, env, *, control_strategy=None, owned_scope=None, **kwargs):
+        if control_strategy is None:
+            if (owned_scope is not None or target.get('lab') is not True
+                    or not supports(env.engine.name, env.engine.version)):
+                raise KubernetesBindingError()
+        else:
+            if (type(control_strategy) is not dict or set(control_strategy) != {'start_body', 'control_response'}
+                    or any(not callable(value) for value in control_strategy.values())
+                    or type(owned_scope) is not dict or set(owned_scope) != {
+                        'environment_sha256', 'target_sha256', 'prepared_sha256', 'owner_ref'}
+                    or owned_scope['environment_sha256'] != env.ref().sha256
+                    or owned_scope['target_sha256'] != sha256_hex(canonical_json(target))
+                    or type(owned_scope['prepared_sha256']) is not str
+                    or re.fullmatch('[0-9a-f]{64}', owned_scope['prepared_sha256']) is None
+                    or type(owned_scope['owner_ref']) is not str or not 3 <= len(owned_scope['owner_ref']) <= 512
+                    or any(ord(c) < 33 or ord(c) == 127 for c in owned_scope['owner_ref'])
+                    or not supports(env.engine.name, env.engine.version, 'profiler_control_http')):
+                raise KubernetesBindingError()
         super().__init__(target, env, profile=REQUEST_BINDING_PROFILE, **kwargs)
+        self._control_strategy = control_strategy
         self._last_slot = -1; self._control_token = None
         self._trace_receipt = None; self._trace_recovery = None; self._trace_session = None
         self._trace_attempts = []
@@ -35,7 +51,7 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
 
     def trace_fault(self, session, action):
         """Existing dedicated lab only; one arm and one exact-marker recovery."""
-        if type(session) is not str or re.fullmatch('[0-9a-f]{32}', session) is None:
+        if self._control_strategy is not None or type(session) is not str or re.fullmatch('[0-9a-f]{32}', session) is None:
             raise KubernetesBindingError()
         with self.lock:
             if (action not in {'arm', 'recover'} or action in self._trace_attempts
@@ -93,6 +109,10 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
             path = CONTROL_PATHS.get(slot, '/v1/completions')
             body = None if slot in CONTROL_PATHS else {'model': self.api_model, 'prompt': 'hello',
                 'max_tokens': 1, 'temperature': 0, 'stream': False}
+            if self._control_strategy is not None and slot in {'start', 'next-start'}:
+                body = self._control_strategy['start_body'](slot)
+                if type(body) is not dict or len(canonical_json(body)) > 4096:
+                    raise ValueError
             request = {'id': slot, 'method': 'POST', 'mode': 'json',
                 'url': self.endpoint.scheme + '://' + self.endpoint.netloc + path,
                 'headers': {'X-Request-Id': request_id}, 'body': body}
@@ -111,6 +131,9 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
             row.update(outcome=status, binding_verified_before_after=True, capture_complete=complete)
             if slot in CONTROL_PATHS:
                 row['profiler_control_response_success'] = bool(complete and type(status) is int and status == 200)
+                if self._control_strategy is not None:
+                    row['profiler_control_response_success'] = bool(row['profiler_control_response_success']
+                        and self._control_strategy['control_response'](slot, body_bytes) is True)
             elif complete and type(status) is int and status == 200:
                 decoded = strict_json(body_bytes, limit=131072)
                 choices = decoded.get('choices') if type(decoded) is dict else None
@@ -129,7 +152,7 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
         result = super().report()
         # Parent assumes generic request IDs; this closed profile has safe slot IDs.
         result.update(profile=PROFILE, requests=deepcopy(self.rows), engine_started=False,
-            fault_injection_implemented=True, actual_backend_state_verified=False,
+            fault_injection_implemented=self._control_strategy is None, actual_backend_state_verified=False,
             trace_fault_receipt=deepcopy(self._trace_receipt), trace_recovery_receipt=deepcopy(self._trace_recovery),
             trace_fault_attempts=list(self._trace_attempts))
         return result

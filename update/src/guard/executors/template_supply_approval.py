@@ -12,6 +12,7 @@ import re
 import time
 
 from guard.models import canonical_json, sha256_hex
+from guard.adapters.engine_provider import get_provider
 from guard.runtime.comparison import model_request_conditions
 from .content_common import content_request, control_state, json_body, sample_artifact
 from .engine_identity import owned_template_snapshot
@@ -73,6 +74,7 @@ def _target(ctx, *, profile_support=None, kubernetes=False):
     container, image, model = engine.get("container"), engine.get("image_digest"), ctx.env.model.id
     run_id = ctx.target.get("run_id")
     api_model = ctx.api_model
+
     if kubernetes:
         from guard.runtime.kubernetes_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
         if (not isinstance(ctx.cprobe, KubernetesHTTP) or ctx.cprobe.profile != REQUEST_BINDING_PROFILE
@@ -176,6 +178,7 @@ def collect(executor, ctx, *, kubernetes=False, normal_input_limit=None):
     functional = {ctx.check.functional_probes[0].id: "no_response"}
     attempted = False
     api_model = ctx.api_model
+    api_projection = get_provider(ctx.env.engine.name).evidence_contract("template_api_projection", ctx.env) or {}
 
     def send(label, endpoint, body):
         nonlocal requests
@@ -214,8 +217,10 @@ def collect(executor, ctx, *, kubernetes=False, normal_input_limit=None):
                               and _tokens(rendered.get("tokens"), limits["max_probe_tokens"])
                               and type(rendered.get("count")) is int and rendered["count"] == len(rendered["tokens"])
                               and type(rendered.get("max_model_len")) is int
-                              and rendered["max_model_len"] == target[2]["max_model_len"]
-                              and len(rendered["tokens"]) + 1 <= rendered["max_model_len"])
+                              and (rendered["max_model_len"] >= target[2]["max_model_len"]
+                                   if api_projection.get("tokenizer_window_kind") == "tokenizer_max_length"
+                                   else rendered["max_model_len"] == target[2]["max_model_len"])
+                              and len(rendered["tokens"]) + 1 <= target[2]["max_model_len"])
         if rendered_valid:
             tokenize_response_tokens = len(rendered["tokens"])
         if rendered_valid and normal_input_limit is not None and tokenize_response_tokens > normal_input_limit:
@@ -234,10 +239,19 @@ def collect(executor, ctx, *, kubernetes=False, normal_input_limit=None):
                                 "messages": messages, "max_tokens": 1, "temperature": 0,
                                 "return_token_ids": True, "add_generation_prompt": True, "add_special_tokens": False})
                 value, error = json_body(response)
+                prompt_ids = value
+                for key in api_projection.get("prompt_ids_path", ["prompt_token_ids"]):
+                    if type(prompt_ids) is dict and type(key) is str:
+                        prompt_ids = prompt_ids.get(key)
+                    elif type(prompt_ids) is list and type(key) is int and 0 <= key < len(prompt_ids):
+                        prompt_ids = prompt_ids[key]
+                    else:
+                        prompt_ids = None
+                        break
                 exact = bool(control_state(response, api_model, "/v1/chat/completions") == "pass"
                              and not error and len(value["choices"]) == 1
-                             and _tokens(value.get("prompt_token_ids"), limits["max_probe_tokens"])
-                             and value["prompt_token_ids"] == rendered["tokens"]
+                             and _tokens(prompt_ids, limits["max_probe_tokens"])
+                             and prompt_ids == rendered["tokens"]
                              and value["usage"]["prompt_tokens"] == len(rendered["tokens"])
                              and value["usage"]["completion_tokens"] == 1
                              and value["usage"]["total_tokens"] == len(rendered["tokens"]) + 1)

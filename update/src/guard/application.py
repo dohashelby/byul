@@ -114,11 +114,16 @@ def _sandbox_profile_supported(options):
             and options.get("engine_profile", "default") in sandbox.ENGINE_PROFILES)
 
 
-def _kubernetes_transition(envs, side_configs, options):
-    return KubernetesTransition(
+def _kubernetes_transition(envs, side_configs, options, *, startup_trials=None):
+    constructor, extra = KubernetesTransition, {}
+    if startup_trials is not None:
+        from guard.runtime.candidate_startup_transition import CandidateStartupTransition
+        constructor, extra = CandidateStartupTransition, {'startup_trials':startup_trials}
+    return constructor(
         envs, side_configs, timeout=options.get("transition_timeout", 300),
         poll_interval=options.get("transition_poll_interval", 0.25),
         candidate_binding=options.get("kubernetes_candidate_binding", "prebound"),
+        **extra,
     )
 
 
@@ -468,7 +473,18 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
     transition_cfgs, transition_executors = _kubernetes_transition_configurations(side_cfgs)
     reviewed = bool(side_cfgs) and all(reviewed_normal_executors(c) for c in side_cfgs.values())
     if transition_executors:
-        kube_transition = _kubernetes_transition(envs, transition_cfgs, cfg.get("update", {}))
+        from guard.configuration import startup_admission_control_requested
+        startup_trials = {}
+        for side, effective in side_cfgs.items():
+            trials = [{'check_id':item.check_id, 'executor':item.executor,
+                'settings':for_check(effective, item.executor, item.check_id)[item.executor]}
+                for item in plan.items if item.selected
+                and startup_admission_control_requested(effective, item.executor, item.check_id)]
+            if len(trials) > 1:
+                raise ValueError('STARTUP_TRANSITION_MULTIPLE_TRIALS')
+            startup_trials[side] = trials[0] if trials else None
+        extra = {'startup_trials':startup_trials} if any(startup_trials.values()) else {}
+        kube_transition = _kubernetes_transition(envs, transition_cfgs, cfg.get("update", {}), **extra)
     candidate_blocked = None
     for side, env in zip((Side.baseline, Side.candidate), envs):
         side_cfg = rc.side_configs[side.value]
@@ -501,6 +517,10 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                     side_cfg.kubernetes_target_pins = {
                         name:kube_transition.transports[side.value].target_sha256
                         for name in kube_transition.executors}
+                    if hasattr(kube_transition, 'startup_target_pins'):
+                        pins = kube_transition.startup_target_pins(side.value)
+                        prior = side_cfg.raw.get('_kubernetes_target_sha256_by_check', {})
+                        side_cfg.raw['_kubernetes_target_sha256_by_check'] = {**prior, **pins}
                 except Exception:
                     side_cfg.abort_reason="KUBERNETES_TRANSITION_UNVERIFIED"
                     result.errors.append(f"{side.value}: KUBERNETES_TRANSITION_UNVERIFIED; operator recovery required; GPU release unverified")
@@ -1017,7 +1037,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     engine=selected_env.engine.name, version=selected_env.engine.version, factory=factory)
                                 if explicit_observer else factory(c))
                     if reviewed_record or reviewed_prepared:
-                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor):
+                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor, env=selected_env):
                             raise ValueError("REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
                     if reviewed_prepared:
                         executor.prepared_recording()

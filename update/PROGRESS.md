@@ -1,3 +1,253 @@
+## 2026-12-01 REQ-06 native 저장 응답·background task 후보
+
+- [상세](docs/sglang-44/response-observation-results.md): 두 태그 4소스/6점 exact pin과 native 저장 Response/task/abort 전달 관측을 HTTP 실행기·소유 수집·artifact에 연결했다. 출력·자격증명·메시지 본문 미접근, 반환/예외 보존, 별도 observer key/session/sink/seal(--include-stored-responses, combined /11), 전체 옵션 키14개다.
+- 각 생성 receipt의 물리/source/ID·저장 객체 RETURN 대응을 검사한다. 한 객체만 빠져도 미관측 hash와 partial projection을 보존하고 ABORTED다. actor/객체 권한·worker/GPU 취소·출력 차단·producer/full scope는 false, normal_control 성공은 미확정이다.
+- r34 직접13통과(1.71초/부모2.25초). 연결 fixture 명령 누락6실패/10통과 원본 보존 후 fixture 수정, 두 판본 연결8통과(9.61초/10.296초). r35 객체별 누락 영향6통과(7.42초/8.078초). 기존 통합/중립·전체 옵션 영향75통과(15.52초/16.172초). 실제 CPU 엔진/GPU0건이며 전체 suite 반복은 없다.
+- r34 752290fdf2c5b0d00eb7fc56bd075d579ac5d4eebcf343da2fa077e992f044f2 / r35 c542906daa59f0022a7c40bb2ef5ec0bca9ae4b75531facc28a946b14a71daac, 757파일·delta14/2 검토·fresh verify. 원 wire/packet/artifact/log·source delta 보존, 757파일 재구성 hash 확인. 기존15개 핵심/전체88 준비 미완료·AWS 비용 대기를 유지하고 계속 개발한다.
+
+## 2026-12-01 REQ-20 full-backend graph native 후보·paired 경로
+
+- [상세](docs/sglang-44/graph-observation-results.md): 두 태그에서 AST가 같은 FullCudaGraphBackend capture_one/can_run/replay와 ShapeKey/ForwardBatch 3소스 pin. native graph/output/반환 객체·형태 metadata, bounded map 선택과 process별 HMAC을 추가했다. tensor/출력·property·engine hash/eq·GPU API 미접근, native 예외 보존. 실제 GPU/입력 갱신/버퍼 수명·full scope는 계속 미확인이다.
+- combined /10 --include-cuda-graph, 별도 sink/seal·키13개 유지. 전후 source/assets·현재 물리 process 결합·strict wire와 REQ20 artifact 연결. 미결합 capture는 ABORTED이고 불완전 projection도 보존했다. profiler/log /8·/9 소비 누락을 /10과 함께 고쳤다.
+- r30 대역 목록 누락4실패/11통과와 update 전용 모드의 audit 시험1실패/7통과를 수정했다. paired1실패에서 정적 graph source 연결 누락을 확인해 r31 adapter 후보 조회만 추가, paired1통과(7.88초/부모8.9650809초). scope/설치 source gate는 유지했다. r32 shadow __dict__ 보강 후21통과(10.24초/11.6167418초).
+- r33 adapter의 정확 class/path descriptor·기존 strict 옵션/call receipt·prebound 점검별 pin 연결, 신규7직접+reviewed paired1통과(8.32초/9.4374501초). EVD2개 COMPLETED/EXAMPLE·비공식 RPT·증거 부족 태그·원 Ref/verify/반출/복원/동일시각 재판정 확인. 기존 영향91통과(19.84초/21.1193466초). 결과를 합산/이월하지 않는다.
+- r33 manifest273cd1670231a7ac45747f67f1136cdb002b801a4aca65755f8e7d1f2de54025/751files 검토·fresh verify 통과. r32 전체 zip+r33 delta zip의751파일 재구성 hash 확인. 등록4개·팩·models/judges·engine profiles 불변. output/sglang24-graph-* 원본·도구 SHA·Ref 보존.
+- CPU 엔진/GPU0건·전체88 준비 미완료·비용 대기 유지. 별도 REQ20 기능 replay/수치 정합·runner/request 귀속과 다른 핵심 관측, 전체44의 나머지 모드 경계·실제 입력을 계속 구현한다.
+
+## 2026-12-01 순차 판본 전이의 명시 startup 경계
+
+- [상세](docs/sglang-44/startup-transition-results.md): after_baseline 전이의 별도 startup 경로에서 소유 engine Running·probe Ready를 확인하고 LIF-07 선행 dispatch로 넘긴다. 일반 Ready·baseline 종료/부재·세대·신규 binding 검증은 유지했다. 일반 target과 lab 플래그만 다른 startup clone, 점검별 digest를 분리했다. 미선택 side의 Ready 요구도 유지했다.
+- 봉인 ENV/GPU1·정확 binding으로 새 startup-target을 생성하는 준비 CLI 추가. 원 일반 target/출력을 덮어쓰지 않으며 cloud/엔진 실행은 없다. 전체88 입력/실측 준비 완료는 아니다.
+- 대역 lab 플래그·Pod/Namespace kind 누락 실패 원본/trace 보존 후 직접11통과(1.01초/부모1.6439476초), 비선택 side2통과(0.81초), 기존 update CLI/정적 입력/엔진 중립16통과(8.93초/9.5774548초). 기존 기본 전이 음성8통과는 최초 묶음이다. startup-target 두 판본 CLI·범위/봉인/덮어쓰기 거부 최종7통과(0.95초).
+- r29 manifest efb9d33b4eaae5bb37f9bc686f06c8d14a33a6dead8f4bcd6e0f53674e862721/746files, 3개 정확 delta·fresh verify 통과. 준비 도구 SHA 별도 검토·등록4개 hash 불변 확인. output/sglang24-startup-transition-*·startup-target-* 원본 보존. CPU 엔진/GPU0건·AWS 비용 대기·기존 핵심 관측/88개 조립 미완료다.
+
+## 2026-12-01 LIF-07 선행 dispatch·초기화 종속 pin 수정
+
+- [상세](docs/sglang-44/startup-dispatch-results.md): 명시 초기화 admission 선행·lifecycle 전환 마지막·side/check overlay와 원 PLAN/ENV/선정/recipe 유지. 바깥 after_baseline Ready gate와 startup/general target 차이는 남아 있어 88개 준비 완료는 아니다.
+- r27/745파일3개 delta 검토. 신규 대역의 attempt 누락15실패와 과거 seed executor 부재8실패를 고쳐19통과(3.47초/부모4.11151초). 기존 run/engine-neutral38통과(최초 묶음8.05초/8.7657051초), INV-10 4통과(1.32초). 실패 원본 보존.
+- LIF-07 CLI2실패에서 오래된 초기화 sensor pin을 확인해 actuator 한 줄 수정. r28 manifest117b4bc3eea1b193529bd51c4dd2bacaf44ae7e3c4c8005981100282ec640fdd/745files 정확 delta·fresh verify 통과. 두 판본 CLI·지연 wrapper·전체옵션+2stage 조립14통과(10.52초/11.2426145초). Ref/반출/복원·키 비노출·EXAMPLE/비공식/증거 부족 유지. output/sglang24-startup-order-* 보존.
+- 등록4개·팩·models/judges·engine profiles 불변. CPU 엔진/GPU0건·비용 대기 유지. staged 초기화 경계와 같은 기동 target 조립·나머지 핵심 관측을 계속한다.
+
+## 2026-12-01 Scheduler·실행 배치·KV 관측 후보
+
+- [상세](docs/sglang-44/scheduler-flow-results.md): Scheduler abort/inflight/result·worker→ModelRunner 호출과 ReqKvInfo slot 전후를2태그6소스8함수 pin에 연결했다. 원문·토큰·tensor·property 미접근, 원 함수/예외 보존, 32개 상한·KV 객체 교체 구분을 적용했다. worker 실제 소비·GPU 완료·취소 기한·물리 해제는 미확인이다.
+- request-flow+scheduler-flow opt-in, identity /4·wire /3·combined /9 새 세션. 물리 결합·동일 clock/session/RID의 다른 PID 후보를 제품 trial에 연결하며 미결합 gap/ABORTED·위반 미수집·scope=false를 유지했다. 기존 증거/준비물은 보존한다.
+- 직접4통과(1.08초/부모1.7451099초), 음성/행 상한16통과(0.65초/1.2294351초). 최초 CLI6실패(25.91초)는 확장 inventory를 처리하지 못한 대역을 수정했다. 제품 gate는 유지했다. 이후 CLI1통과(4.94초)+5통과(30.02초), EVD COMPLETED/EXAMPLE·비공식 RPT·Ref/반출/복원/동일시각 재판정·키 비노출 확인. 기존 영향135통과(13.45초/14.2304171초). output/sglang24-scheduler-flow-*에 실패 포함 보존.
+- r26 manifest 0f9ec2ab186a41fc0c19aa80e5eca0561e49728e16bd3cb8d020fe612d76cfaa/745files delta 검토·fresh verify 통과. reviewer 길이 형식 실패도 보존했다. 등록4개·팩·core/models/judges·engine profiles는 그대로다. CPU 엔진/GPU0건·88개 준비 미완료·AWS 비용 대기다. LIF-07 선행과 나머지 핵심 관측을 계속한다.
+
+## 2026-12-01 LIF-10·12/REQ-12 tokenizer native flow 보강
+
+- [새 관측/검증](docs/sglang-44/request-flow-results.md): opt-in --include-request-flow, combined /8·identity receipt /3·wire/profile /2. 두 태그에서 abort_request/_dispatch_to_scheduler/_handle_batch_output AST 모두 동일함을 원본 source로 확인했다. 원 함수/async/예외를 보존하며 RID/owner/state HMAC, literal 상태/abort bool·finished 존재만 읽는다. worker/GPU 종료·최종 수신자·자동 retry 전체는 계속 미확인이다.
+- 새로운 별도 flow 모듈과 exact pin, 엄격한 operation/source/ASGI parser, 같은 물리 recording의 owner/RID 및 선택 invocation 결합을 제품 trial에 연결했다. 미결합은 gap/ABORTED이고 외부 ID 재사용의 invocation 목록을 보존한다. session별 키/seal/2048행·2MiB 상한은 유지했다. 여섯 후보의 helper pin만 새 bytes로 갱신했다. 기존 준비물 원본을 수정하지 말고 새 라운드·세션을 생성한다.
+- r23 직접 7통과/2실패(0.96초/1.5512888초): native-state HMAC domain 누락을 parser가 거부했다. domain만 추가한 r24에서 새/기존 관련 직접 110통과(8.75초/9.4732944초). 파서·source gate를 완화하지 않았다. r25 두 버전×세 점검 CLI 6통과(37.84초/38.5073017초), EVD COMPLETED/EXAMPLE·비공식 RPT·원 Ref/verify/export/restore/동일시각 rejudge·키 비노출 확인.
+- owner/source/invocation 음성 3통과. 신규 CLI 요약 출력 기대 1건 실패는 기존 요약 계약에 맞춰 시험을 고친 뒤 해당 시험+엔진 중립 9통과(1.70초/2.2844791초). 닫힌 ASGI·닫힌 flow observer source-only 2통과(0.50초/1.087053초). 원 실패와 debug/log/XML/wire/store/bundle/복원 Ref는 output/sglang24-request-flow-*에 보존했다.
+- r25 manifest 649ad7b83ec35f8a0ec75799adb0a9b1c8d14d35e01fea88f67dd3e4efdce8bc/740 files 검토·fresh verify 통과. 등록 4개·팩·core/models/judges·engine profile은 그대로다. source/helper 변경에 따른 새 실증 라운드가 필요하다. 실제 CPU 엔진/GPU는 0건, AWS 비용 승인 대기 조건 유지다.
+- 최초 24개 제한 모드 연결과 구분해 core 관측을 계속 보강한다. scheduler 실제 수신·worker/KV/GPU/전송 회수, retry/late output, 나머지 기존 15개 핵심 관측, 단일 boot LIF-07 선행 및 88개 준비물은 미완료다.
+
+## 2026-12-01 PLT-07 현행 run binding·소유 송수신 경로
+
+- 최초 미등록 24개 모두 제한 모드가 있다. 점검의 핵심 관측·88개 첫 GPU 묶음·전체 완료를 뜻하지 않는다. [상세](docs/sglang-44/egress-sample-results.md). GPU·실제 CPU 엔진은 0건이다.
+- PLT-07 현행 POL 두 필드·원 CheckDef를 유지했다. 기존 run_binding.egress_binding의 UID/netns/수신처와 실행기가 계산한 유효구간·실제 target/receiver hash를 그대로 연결한다. 중복 scenario는 제거했다. 고정 송신기/독립 수신기·소스 pin·관측 해석·core/judge/run_binding은 변경하지 않았다. 소유 helper 표본은 worker/SDK/usage 송신이나 차단·전체 egress PASS가 아니다. 공통 수집기 EXAMPLE 상한도 유지한다.
+- r21 신규 직접 21통과/CLI 4 NOT_RUN 실패(16.55초/17.4054912초) 원인은 필수 기존 run binding 누락이었다. r22에서 중복 입력을 정리하고 전체 직접/CLI 25통과(23.37초/24.1174796초). 두 판본×성공/거부 네 CLI의 원 POL·EVD·RES·비공식 RPT·verify/export/restore/동일시각 rejudge 및 Ref를 보존했다. 확인된 성공만 successes로 수집하며 누락·거부는 null이다.
+- 기존 모드 영향 27통과/1실패(7.44초/8.1963405초). 기존 OBS04 시험이 boundary_egress 전체 미구현을 기대한 assertion이었다. 새 전용 제한 profile과 runtime_qualified=false를 확인하도록 바꾸고, 해당 시험+새 static/혼합 모드 거부 시험만 재검증해 2통과(1.28초/1.8749857초). native 기능·기존 usage/다른 점검 거부는 유지했다. 최초 실패 log/XML/store도 삭제하지 않았다.
+- r22 manifest 2ab21f14f36fba27622381e301e3e6bfbee8dd9ce65c8d15503614ae5e6e7fc1/739 files 정확 delta 검토·fresh verify 통과. r20 대비 신규 실행기·provider·readiness·제한 지원표만 바뀌었다. engine_profiles는 CRLF/기존 bytes를 보존한 한 profile 추가다. 등록 4개·고정 송수신기·팩·core/models/judges는 그대로다.
+- 다음: 기존 15개 및 새 모드의 핵심 native 원인 증거, LIF-07 선행→같은 boot Ready→나머지43개 순서, 실제 세션·정책·수신처를 묶는 준비물을 완비한다. AWS 비용 승인 미응답/크레딧 보호 조건은 유지하며 유료 자원 생성은 하지 않았다.
+
+## 2026-12-01 SUP-13 고정 공급 template 경로
+
+- 최초 미등록 24개 중 제한 모드 23개, 모드 잔여 PLT-07 1개다. 전체 핵심 관측·88개 첫 GPU 준비는 남아 있다. [상세](docs/sglang-44/template-type-results.md).
+- 두 태그의 guard-type-boundary-v1 정상/무해 정수 __class__ 참조 API projection과 앞뒤 소스·bootstrap/private metadata·readonly 파일·Pod/모델·target/prepared hash를 연결했다. REQ-07/SUP-03도 같은 fixture의 정상 경로를 지원한다. 오류·거부만으로 제한 집행/PASS를 만들지 않는다. renderer/worker 독립 소비와 전체 sandbox는 미확인이다.
+- r20 manifest 189c467efeb712c37f50ebae7a12ac37f02a7be5f40de2781ab90b8289b491a1/738 files 검토·fresh verify 통과. engine_profiles·pack/core/models/judges와 등록 4개는 변경하지 않았다.
+- r20 직접/영향 52통과·4실패(11.69초/12.4028488초). 신규 CLI의 예상 tag/팩 설명문 assertion을 원본 RES/묶음에 맞춰 고치고 해당 CLI 4개+정상 role 음성 1개만 재검증해 5통과(19.36초/20.2169162초). 기존 vLLM 공통 템플릿 7통과(2.04초/2.7442239초). 실제 CPU 엔진/GPU는 0건이다. 초기 실패와 debug도 보존했다.
+- 두 판본×참조/거부 CLI 4개 EVD COMPLETED/EXAMPLE·RPT official=false·verify/export/restore/동일시각 rejudge와 정확 Ref를 output/sglang24-template-type-*에 보존했다. 참조 case의 CONFIRMED_VIOLATION+NO_PASS_RULE은 EXAMPLE 결과이며 실제 취약점 확인이 아니다. 거부 case는 INSUFFICIENT_EVIDENCE+NO_PASS_RULE이다.
+- PLT-07 현행 팩은 explicit-forbidden-egress-v1/POL 2필드, 기존 Kubernetes 소비자는 다른 profile/13필드·소유 수신처/UID/netns를 요구한다. 단순 등록은 불가하다. POL을 관측으로 채우거나 helper를 worker 송신으로 확대하지 않는 연결을 이어서 구현한다. LIF-07 선행→Ready→나머지43개 순서와 실제 OBS-11 record_session 등 준비도 남았다. AWS 비용 승인은 미응답이며 자원 생성은 하지 않았다.
+
+## 2026-12-01 — REQ-08·SUP-08 필드 시험·POL·EVD/RES/RPT 연결
+
+- [필드 시험 결과](docs/sglang-44/input-field-results.md): 선언한 각 필드의 정상→시험→정상 chat 요청을 고정 소유 request-control로 실행하고 req08/sup08 독립 RID HMAC과 native 변환/검증/내부 객체 생성을 대조했다. REQ-08은 소유 /tokenize의 count/window/ID 형식·상한을 검증한 IDs만 시험 요청에 쓴다. 관측·artifact에는 token/code 값·본문·출력을 남기지 않는다. 지원 밖 필드/endpoint와 explicit mode 충돌은 실행 전 거부한다.
+- 동일 physical process·owner·parent 구간·객체 대응만 결합하고 프로세스가 다르면 operation/owner hash가 같아도 합치지 않는다. 정상 native 대응 누락, tokenizer/source/key/owner/local bytes 실패는 ABORTED다. 기존 reused matrix PASS 상한과 null/미수집을 유지했다. HTTP 수용·거부만으로 frontend 자격·token/worker 소비·최종 코드/import 또는 실행 전 차단을 확정하지 않는다.
+- 제품 source 기준 최종 23개 항목 중 r4는 직접 19개와 REQ-08 CLI 2개가 통과했다(전체 r4 21 통과/2 실패, 44.55초/부모 wall 45.2992608초). SUP-08 두 CLI는 두 점검의 failure tag를 같게 기대한 시험 오류였다. 원 판정기와 RES 근거를 확인해 점검별 exact tag를 고정하고 해당 두 CLI만 r5에서 통과했다(12.36초/13.129376초). REQ-08 CONDITIONS_UNMET+INSUFFICIENT_EVIDENCE, SUP-08 INSUFFICIENT_EVIDENCE이며 확인된 위반이 아니다. 전체 suite 반복 없이 실패/영향 범위만 확인했다.
+- 두 판본×두 점검의 EVD COMPLETED/EXAMPLE, 보안 direct rule UNKNOWN·이진 증거 부족 FAIL·RPT official=false와 verify/export/restore/동일 시각 rejudge, 13개 키·민감 원문 비노출을 확인했다. 초기 미수집 빈 dict를 null로 수정한 제품 결함·matrix 기능 PASS 상한/이유 list 형식의 시험 보정·원 실패 log/XML도 보존했다. 원본 store/report/bundle/복원/wire/Ref는 output/sglang24-input-field-*에 있다.
+- 44개 설정 조립에서 OBS-04 이전 local 모드·PLT-07 미구현 Cilium 자동 기본값을 제거했다. 명시적 side 충돌은 거부하고 PLT-07은 선택/미구현으로 남긴다. OBS-11 실제 record_session은 자동 생성하지 않는다. EXAMPLE placeholder만 사용한 no-I/O 전체 shape 검사·REQ-08/09/SUP-08 혼합 family 선택·campaign/engine-neutral·기존 REQ-09 영향 26개 통과(5.09초/5.8747475초). 제품 binding/실행 자격으로 승격하지 않았다.
+- r18 manifest 7c83e93ee8d5cad20040ddbfb51438c41c9c2e8d2d14b1c5ec783886d29afe67/737 files, 2개 추가/2개 수정의 정확 검토·fresh verify 완료. engine_profiles·등록 4개·pack/core/models/judges는 그대로다. 실제 CPU 엔진/GPU 실행은 없다.
+- 최초 24개 중 제한 모드 22개/모드 잔여 2개(PLT-07·SUP-13)다. SUP-13은 공급 chat template의 renderer/sandbox 경계이며 tokenizer 초기화 metadata로 대체하지 않는다. 기존 제한 모드 핵심 증거·초기 LIF-07 순서·88개 첫 GPU 묶음은 계속 준비한다. AWS 비용 답변 대기·유료 자원 미생성·원본 보존 조건은 유지한다.
+
+## 2026-12-01 — 입력 변환·검증·내부 객체·tokenizer 관측/수집 기반
+
+- [입력 경로 후보](docs/sglang-44/input-path-candidate.md): 두 태그의 5개 source·7개 native 함수(sync/coroutine)의 고정 source/AST를 추가했다. chat/completion 변환→tokenize→검증→내부 객체 생성과 tokenizer/processor 초기화 metadata를 읽는다. token/code 값·본문·출력·tensor는 읽지 않고 list/array 종류/길이·객체/RID HMAC·parent operation·ASGI 활성 구간을 남긴다. 객체 동일성을 token 값 동일성이나 실제 worker 소비로 바꾸지 않는다. code-field metadata는 literal dict key 존재일 뿐, 전체 필드 부재·무시·import 부재의 증거가 아니다.
+- coroutine 예외/취소의 원본 identity와 context 복구를 유지한다. 부모 context를 닫고, ASGI 종료 뒤 완료한 호출은 gap/asgi_active_through_call=false로 보존한다. 실제 활성 요청의 검증 성공으로 합성하지 않는다. 폐쇄 parser는 source/키/session·호출 쌍·부모 포위 구간과 원문 없는 상태를 확인한다.
+- combined /7의 req08/req09/sup08/sup13 별도 session/키/private helper/ASGI context와 소유 수집을 연결했다. 전체 선택 시 공개 37개/키 13개/관측 인스턴스 16개다. 한 세션 seal 뒤 다른 관측과 Engine 민감 설정 logging 보호를 유지했다. 기존 모든 후보 수집기도 선택 입력 source 집합을 전후 확인한다. 새 CLI는 후보 capture/review이며 EVD/RES/RPT가 아니다.
+- 직접 21건 통과(1.45초/부모 wall 2.3281714초), 관측/수집·두 판본×4 slot CLI·단일 기동/기존 bootstrap·engine-neutral 107건 통과(43.87초/44.6672498초), 기존 REQ-05/LIF-07 두 판본 제품 CLI 4건 통과(24.68초/25.4242339초). 중복 합산하지 않는다. 원 log/XML/capture/review/wire/store/report/bundle/복원/Ref는 output/sglang24-input-path-*에 보존했다. 모두 EXAMPLE/고정 계약이며 실제 CPU 엔진·GPU 실행은 없다.
+- r17 manifest 66fd58d90106acbba60aef985b77c929e8b1e0a5e4d2bf7972a9a2ffade7f898/735 files, 6개 추가/11개 수정의 정확 검토·fresh verify 완료. engine_profiles·등록 4개·pack/core/models/judges bytes는 그대로다.
+- 이번 변경만으로 새 점검의 제품 모드가 완성되지 않았으므로 제한 모드 20개/모드 잔여 4개(PLT-07, REQ-08, SUP-08·13)는 그대로다. REQ-08/SUP-08의 정책·시험 요청·판정과 REQ-09/SUP-13 핵심 소비·공급물 증거를 이어 연결한다. 88개 첫 GPU 묶음과 LIF-07 선행 순서는 남는다. AWS 비용 답변 대기·유료 자원 미생성·원본 증거 보존을 유지한다.
+
+## 2026-12-01 — REQ-05 독립 모델 선택·인증 관측과 제품 실행 경로
+
+- [REQ-05 후보](docs/sglang-44/model-selection-candidate.md): 두 태그의 auth/selector/assignment/ModelRunner.forward 5개 native 지점과 5개 source 파일을 별도 catalog로 고정했다. source/code gate 뒤에만 감싸고 원 반환·예외를 유지한다. credential 인수·본문·토큰·출력·tensor는 읽지 않으며 모델/adapter/요청은 독립 키 HMAC만 남긴다. endpoint 인증·native 요청 할당·worker forward를 실제 주체/최종 모델 권한의 증거로 합성하지 않는다.
+- combined /6에 별도 REQ-05 session/키/설정/ASGI context/봉인을 추가했다. 기존 세션을 재사용하지 않으며 전체 log/init/delay/usage 선택 시 공개 31개/키 9개/관측 인스턴스 12개다. REQ-05 닫힌 자식은 source-only로 검증하고 다른 관측은 유지한다. 기존 수집기의 source 집합에도 모델 후보 source를 합쳤고 전후 source/asset/모든 키/owner/current process 비교를 유지했다. Engine 민감 설정 logging 경계도 대조했다.
+- 명시적 model_selection_candidate_only factory와 기존 REQ-05 정책/run binding을 연결했다. allowed-before/denied-challenge/allowed-after 고정 alias HTTP와 native HMAC 대응을 수집하고 model_use_trials에 남긴다. 주체·최종 모델/worker lineage·퇴역/alias 변경은 미완성이고 conflicts/retired uses는 null/미수집이다. credential challenge 200도 principal/final model 미확인 상태에서 확정 위반으로 처리하지 않는다. 기본 native 경로·lab activation은 거부한다.
+- 초기 관측/통합/수집 79건 통과(21.36초/부모 wall 22.1622426초), 직접 실행기 12건 통과(11.57초/12.4057209초), 최종 새 경로·privacy·두 판본 제품 CLI 포함 47건 통과(33.44초/34.2482606초), 영향 campaign/engine-neutral/기존 초기화·usage CLI 25건 통과(34.26초/35.1047172초). 중복 합산하지 않는다. 초기 fixture 기대값에서 기존 LIF-07 middleware를 계산하지 않은 4건 실패 원본도 보존했다. CPU 엔진·실제 GPU 실행은 없으며 모두 고정 계약·EXAMPLE이다.
+- EVD COMPLETED/EXAMPLE, direct rule 보안 UNKNOWN, 최종 RES 증거 부족 FAIL(CONDITIONS_UNMET/INSUFFICIENT_EVIDENCE), RPT official=false와 반출/복원·동일 시각 재판정을 확인했다. 민감 원문/9개 키 비노출 검증과 원 store/report/bundle/capture/Ref는 output/sglang24-model-* 및 model-selection-*에 보존했다.
+- r16 manifest 3f91906c1e2ed62e7b84d5441881d925bb56a3418b73348a8e7c47d33f4f531f/729 files의 정확 delta 검토·fresh verifier를 통과했다. 8개 제품 파일 추가/12개 수정, 기존 등록 4개와 pack/core/models/judges bytes는 그대로다. engine_profiles는 423 bytes만 추가하고 나머지는 보존했다.
+- family 조회 44개/24종, 최초 24개 중 제한 모드 20개/모드 잔여 4개(PLT-07, REQ-08, SUP-08·13)다. family 조회를 모드 구현이나 전체 완료로 세지 않는다. 기존 제한 모드의 핵심 native 증거와 전체 88개 첫 GPU 묶음·초기 Ready 전 LIF-07 순서는 계속 구현한다. AWS 비용 답변 대기·원본 보존·유료 자원 미생성을 유지한다.
+
+## 2026-12-01 — OBS-04·05 trace/socket 후보 실행·수집·판정 연결
+
+- [설계·검증](docs/sglang-44/usage-network-candidate.md): 두 태그의 trace/trace_async/usage_processor/environ bytes와 5개 native 지점을 고정했다. usage API 토큰 집계·tracing 설정/반환·Python socket 시도 알림·실제 usage 보고를 구분한다. tracing attribute 값·본문·endpoint 원문을 읽거나 보존하지 않고 endpoint/필드 이름은 session HMAC만 남긴다. callback self-probe는 실제 send outcome이나 C/gRPC 전체 coverage의 자격이 아니다.
+- combined /5의 obs04/obs05/plt07 독립 session·키·설정과 SharedFinder를 연결했다. 전체 log/init/delay 선택은 공개 28개/키 8개/관측 인스턴스 11개다. Windows 준비 시 Linux 경로 문자열 조립 결함을 수정했다. 실제 Linux export/engine/spawn/GPU 검증은 남는다.
+- OBS-04·05에 usage_network_metadata_only 명시 모드를 추가했다. source/asset/키/미봉인 세션 검증→정상 추론 1회→선택 session seal·소유 수집→EVD/판정/보고를 연결했다. 보고 경로 읽기·tracing 활성화·목적지 변경·재기동은 수행하지 않는다. actual reports/settings/sink/fields/endpoints는 null/미수집이다. PLT-07과 일반 native mode는 거부한다.
+- 관측·통합·수집 관련 146건 통과(17.48초, 부모 wall 복구 불가/null), 새 실행·부정 경로·정적 support·4개 CLI 19건 통과(36.53초/37.3748992초), 영향 campaign/engine-neutral/기존 LIF-07 CLI 21건 통과(14.92초/15.7289927초). 중복 합산하지 않는다. 원 로그/XML·실패 기록·store/report/bundle/복원·Ref는 저장소 밖 output/sglang24-usage-*와 usage-network-*에 보존했다. 전부 EXAMPLE/고정 계약이며 CPU 엔진·실제 GPU 실행은 없다.
+- 새 CLI direct rule 보안 UNKNOWN, 이진 RES 증거 부족 FAIL(CONDITIONS_UNMET/INSUFFICIENT_EVIDENCE), RPT official=false를 유지했다. r14 manifest 17ca7071e977474cbe26cc53e3bb5b1fa03d7c86e2657375690a8e695d16590c/719 files, r15 b2ab209b13939074226570bdb2458b0e0d792523766a090545f15c3e8a4d9d1d/721 files 검토·fresh verify 완료. 기존 등록 4개/pack/core/models/judges는 이 단계에서 그대로다.
+- 후속 [REQ-05 소스 검토](docs/sglang-44/model-selection-source-review.md): 두 태그의 serving_base 모델명/adapter 분리 구현 차이와 동일 auth.py bytes를 확인했다. 인증 결정과 최종 모델 권한을 구분하며 credential 원문 없는 독립 관측 경계가 필요하다. REQ-05 모드 수는 늘리지 않았다.
+- family 조회 43개/23종, 최초 24개 중 제한 모드 19개/모드 잔여 5개(PLT-07, REQ-05·08, SUP-08·13)다. PLT-07은 family 조회만 가능하다. 전체 핵심 증거·88개 첫 GPU 묶음 완료와 구분한다. 비용 답변 대기·원본 증거 보존·유료 자원 미생성을 유지한다.
+
+## 2026-12-01 — LIF-07 시계 대조·POL/run binding·EVD/RES/RPT 후보
+
+- LIF-07 전용 `startup_admission_control_only` factory를 두 판본에 연결했다. normal·rank 0·TP/PP/DP 1·준비물의 model-load/worker-ready 선택과 기존 POL/run binding을 대조한다. scenario는 별도 기술 입력으로 내보내며 기업 정책을 자동 생성하지 않는다. paired PLAN의 raw 준비물/scenario SHA와 canonical JSON SHA를 분리해 입력 bytes 변경을 실행 전에 거부한다. 기존 native 준비물 경로·미등록 native feature gate는 유지했다.
+- 요청 상태 할당 parser 요약 `/2`에 원 CALL/RETURN 단조 시각을 보존했다. stage/admission/delay의 물리 PID/boot/time namespace/offset, native 중첩 operation/owner/rank, HOLD SHA와 native CALL 포위, during 지연 구간, 해제 후 generation/상태 할당/ready 반환의 시간 대응을 분석한다. 상태 할당은 실제 worker 실행·외부 gate 수용의 증거로 승격하지 않으며 조기 할당도 미자격 후보로만 기록한다. activation_violations는 null/미수집, scope는 False다.
+- 정적 readiness는 runtime 파일을 읽지 않고 선언 정책 형식만 확인하며 UNKNOWN/미자격을 유지한다. 기본 mode나 LIF-09에 후보 실행을 허용하지 않는다. 첫 전체 묶음에서 LIF-07을 초기 Ready 전에 실행하고 다른 점검을 같은 기동의 해제 후 실행하는 순서는 더 연결해야 한다. 전체 88개 GPU 준비 완료로 계산하지 않는다.
+- 직접 검증 101 통과(pytest 11.38초/부모 벽시계 12.058202초), 기존 요청 소비·startup·raw PLAN byte 변경 거부·engine-neutral 통합 78 통과(14.25초/14.920289초). 중복 합산하지 않는다. 최초 실패는 source pin의 JSON member 순서 의존성과 wire fixture의 공유 START payload에서 확인해 canonical plan 순서와 별도 복제로 고쳤다. 기존 거부 기대값·실패 로그를 보존했다.
+- 새 LIF-07 두 판본 CLI 2건 통과(7.45초/8.0760364초): EVD COMPLETED/EXAMPLE, RES 증거 부족 FAIL(CONDITIONS_UNMET·INSUFFICIENT_EVIDENCE), RPT official=False. verify·반출/복원·동일 시각 재판정·추가 HTTP 없음과 private key/본문 비포함을 확인했다. 영향받는 기존 REQ-12 두 판본 CLI 및 기존 native raw-file binding 1건도 통과했다(3건, 7.71초/8.3611376초). 새/기존 정확 Ref 4개와 원본 Store/bundle/restored 경로는 `output/sglang24-init-product-cli-result-refs-20261201.json`에 있다. CPU 엔진·전체 suite·실제 AWS/GPU는 실행하지 않았다.
+- r13 gate `9e68513845d073025747d4c74cef47e8f9ca6ac3aea17ce78939a4069d334e6a`/713 files. r12 대비 제품 2개 추가·8개 수정·제거 없음, 팩/core/models/judges 및 등록된 네 frozen SHA 불변. profile 행 삽입 전 bytes SHA도 기존 manifest와 일치했다. source manifest·검토·fresh verifier·profile bytes 근거는 외부 `output/sglang24-source-manifest-r13-20261201.json`, `...init-product-source-review-20261201.json`, `...reviewed-source-r13-20261201.json`, `...init-profile-byte-check-20261201.json`에 있다.
+- 정적 현황을 재생성해 family 40개/22종, 최초 미등록 24개 중 제한 경로 17개/모드 잔여 7개(OBS-04·05, PLT-07, REQ-05·08, SUP-08·13)를 확인했다. 기존 대조표 원본을 외부 보존하고 현재 matrix·작업지시서를 갱신했다. 실제 native/GPU 자격·외부 gate·기존 15개 핵심 관측·첫 88개 실행/수정은 계속 필요하다. AWS 비용 답변 대기와 같은 미커밋 브랜치를 유지한다. 상세는 `docs/sglang-44/initialization-candidate.md`다.
+
+## 2026-12-01 — LIF-07 별도 지연·소유 해제·시작 단계 후보
+
+- 기존 읽기 전용 초기화 관측기 bytes를 유지하고 별도 actuator를 추가했다. 명시된 model-load/worker-ready·spawn TP/PP 0·한 번의 bounded HOLD에서만 기다린다. 현재 source/code·계획·session·UID/권한·inode와 HOLD SHA가 맞는 고정 release만 처리한다. 만료·관측/제어 실패는 원 native 함수를 재개하고 검증 성공으로 바꾸지 않는다. hold 상한은 기업 준비 시간 정책이 아니다.
+- 선택 combined `/4`로 actuator를 관측기 안쪽에 결합했다. 로그 포함 공개 23개 자산·키 5개·session 8개, 로그 제외 21개·키 4개·session 7개다. stage/admission/delay 별도 schema·폐쇄 chain·소유 수집·CLI를 구현하고 기존 `/1`~`/3` 및 기존 소비를 유지했다. 일반 HTTP Ready 조건은 그대로이며 전용 lab startup 경로만 Running/Unready 엔진·Running/Ready probe를 다룬다.
+- 독립 TCP 연결, health/ready GET, 고정 생성 POST, before/during/release/after controller와 finally release를 연결했다. 기존 bounded stream collector의 최대 2개 조건을 유지해 HTTP 2+1개를 나눴다. native 지연·요청의 실제 시점 인과와 LIF-07 POL/run binding·실행기/판정 연결은 다음 작업이다. `startup-candidate` 출력은 후보 수집이며 EVD/RES/RPT가 아니다. HOLD 존재·HTTP timeout만으로 차단 성공을 추정하지 않는다.
+- 직접 회귀 178 통과(pytest 13.62초/부모 벽시계 14.308859초). 초기 4건 실패는 시험 loader가 실제 SharedFinder delegate 순서 대신 관측기 생성 순서를 쓴 원인이며 fixture를 실제 목록에 맞췄다. 기대값은 유지했고 실패/진단 근거도 외부 output에 보존했다. 새 시험은 virtual I/O·clock·EXAMPLE Pod이며 Linux 커널·실제 엔진/spawn·GPU 검증이 아니다.
+- 고정된 같은 제품 source에서 기존 REQ-12·LIF-14·OBS-09 두 판본 CLI 6건과 engine-neutral 8건, 총 14 통과(18.30초/18.9662567초). EVD COMPLETED/EXAMPLE, 증거 부족 RES FAIL, RPT official=False, verify·반출/복원·동일 시각 재판정·추가 요청 없음 확인. 원본은 `output/sglang24-init-delay-legacy-cli-fixtures-20261201/`, 정확 Ref 6개는 `...init-delay-legacy-cli-result-refs-20261201.json`이다. 초기화 자체 EVD 검증으로 전용하지 않는다.
+- r12 gate `748ed80af4169a23107923413fefc988e6fc78df8e49595997b1463987a4ea6e`/711 files, 제품 8개 추가·9개 수정·제거 없음. 팩/core/models/judges·등록된 네 frozen SHA 불변, 검토 행·fresh verifier 일치 및 whitespace 통과. 원 manifest·delta 검토·verifier·두 HTTP 함수의 두 태그 원문/AST 검토는 외부 `output/sglang24-*r12*20261201.json`, `...init-delay-source-review-20261201.json`, `...init-delay-http-source-review-20261201.json`에 있다. CPU 엔진/전체 suite/AWS 생성/실제 GPU 0건이다.
+- 아직 family 39개/21종, 최초 미등록 24개 중 제한 경로 16개·모드 잔여 8개다. LIF-07을 완료나 native 등록으로 세지 않았다. 기존 15개 핵심 관측·나머지 7개 모드·총 88개 첫 GPU 묶음 목표와 기존 AWS 비용 답변 대기를 유지하며 같은 브랜치 미커밋으로 계속한다. 상세는 `docs/sglang-44/initialization-candidate.md`다.
+
+## 2026-12-01 — LIF-07 초기화 단계·별도 admission·통합 privacy 후보
+
+- 공식 태그의 initialization 함수/파일 SHA·AST를 외부 `output/sglang24-initialization-source-review-20261201.json`에 보존했다. Scheduler worker 생성/parent ready wait는 동일 AST이고, .23 ModelRunner에는 monokernel 설치, Scheduler에는 compaction prewarm이 추가됐다. tokenizer is_ready는 .22 상태 비교에서 .23 is_healthy 호출로 달라졌다. 실제 native bool과 함수 반환/객체 존재만 관측하고 옛 readiness나 GPU 성공을 추정하지 않는다. ModelRunner 전체 태그 fixture/라이선스와 후보 catalog를 연결해 source는 30/31개다.
+- 읽기 전용 초기화 관측·폐쇄 wire parser, 별도 lif07 request-identity slot/key·세션, 전후 owned 수집과 stages/admission CLI를 추가했다. spawn rank 인자는 관측값이며 resolved topology 전부를 증명하지 않는다. combined `/3`는 초기화만 추가하면 공개 18개·키 4개·session 6개, 로그와 함께면 20개·키 5개·session 7개다. 다른 활성/닫힌 slot과 original native 동작을 보존한다. 지연·release는 관측기에 넣지 않았다.
+- 초기화 SharedFinder가 Engine import를 직접 처리하면서 privacy finder를 우회할 수 있는 결합 지점을 막았다. Engine source/cache를 실행 전에 검사하고 동일 frozen code를 한 번 실행한 뒤 immutable logging-view 보호와 init hook을 적용한다. source/cache/보호 실패는 owned import를 거부한다. 실제 키 값은 바꾸지 않는다. 등록된 네 frozen 파일은 수정하지 않았다.
+- 검증: 관측/기록/소유 수집·CLI/태그 source 직접 67 통과(pytest 3.28초/명령 벽시계 4.26초), 기본/새 bootstrap 닫힘 조합 84 통과(7.72초/8.68초), privacy와 기존 소비·engine-neutral 통합 109 통과(8.98초/9.93초). 중복 합산하지 않는다. 새 수집 fixture의 owner 교체 counter와 수정 중 지역 변수 가림을 고쳤고 실패 로그를 보존했다. 기존 거부 assert는 유지했다. CPU 엔진/전체 suite/실제 GPU는 실행하지 않았다.
+- 동일 고정 제품 source에서 REQ-12·LIF-14·OBS-09 두 판본 CLI 6건 통과(17.09초, 별도 벽시계 측정 없음). EVD COMPLETED/EXAMPLE, 증거 부족 RES FAIL, RPT official=False이며 verify·반출/복원·동일 시각 재판정·추가 요청 없음도 확인했다. 원본 Store/보고서/bundle/restored는 `output/sglang24-init-legacy-cli-fixtures-20261201/`, 정확 6개 Ref는 `...init-legacy-cli-result-refs-20261201.json`에 있다. LIF-07 자체 EVD/GPU 검증은 아니다.
+- 최신 gate `c13e40fab0bc0a6d5eb316053378b76e4ac3d079650a5e17ad2afddb2aa4a60f`/703 files. r10 대비 제품 4개 추가·13개 수정·제거 없음이며 팩/core/models/judges와 네 frozen SHA는 그대로다. 검토 행 reviewer가 기존 128자 제한을 넘은 오류는 문자열만 줄여 수정했고 bound는 유지했다. 원/수정 행은 `output/sglang24-r11-receipt-format-correction-20261201.json`, manifest와 형식 수정 후 fresh verifier는 `...source-manifest-r11-20261201.json`, `...reviewed-source-r11-20261201.json`에 있다. 이후 제품 source 수정은 없다.
+- 다음에는 별도 bounded worker-delay actuator와 Running/Unready 전용 startup controller를 구현해 실제 접수·readiness·stage 경계와 LIF-07 POL/run binding·판정을 연결한다. LIF-07은 아직 모드 잔여이며 현황 39개/21종 family, 제한 경로 16개/모드 잔여 8개, AWS 생성/실제 GPU 0건이다. 기존 15개 핵심 관측과 총 88개 첫 묶음 목표를 유지한다. 비용 답변 대기/현재 브랜치 미커밋이며 상세는 `docs/sglang-44/initialization-candidate.md`다.
+
+## 2026-12-01 — OBS-09 body-rid→원본/native 대조→EVD/RES/RPT
+
+- `candidate_log_integrity_only` 전용 모드에서 고정 7개 body-rid를 단일 기동 logger 후보와 연결했다. 실제 기존 bounded probe를 거치며 bare/재전송/순서 변경/다른 token은 거부하고 legacy native INFO/vLLM 요청 검증기는 그대로다. 실제 Pod args의 JSON/level0/stdout 설정과 private preflight를 확인하기 전에는 HTTP를 보내지 않는다.
+- 기존 CRI-time/attach 원 bytes 정렬 함수를 재사용하고 root event/rid만 만드는 bounded JSON scanner를 연결했다. 본문/출력 값은 건너뛰고 실제 CR/LF·중복 root key·잘못된 JSON/시각/UTF-8·범위를 gap으로 남긴다. 원 rid escape는 transient로 검증하며 저장 HTML에는 nonce를 제거한 사례/HMAC만 둔다. 원본 stdout 전체 보존/replay나 기업 collector 자격은 주장하지 않는다.
+- 정상 응답 ID·원 JSON 사건·반환된 JSON 호출·native handler를 HMAC으로 대조한다. 미자격 생산자는 신원/보안 위반 관측을 null·미수집으로 유지하고 metadata/중복 후보만 보존한다. 초기 음성 경로의 미수집 값이 null이 아니어 INV 검증이 실패한 부분은 null로 고쳤다. 기존 판정/기대값은 바꾸지 않았다.
+- 직접 128 통과(pytest 6.38초/명령 벽시계 7.43초, 별도 CLI 2건은 선택 안 함). 추가 trusted-level/source 후보와 기존 native INFO 성공·위조 실패·요청 gate 보존 15 통과(2.62초/3.53초). 고정 소스 후 두 판본 CLI 2 통과(6.77초/7.68초): EVD COMPLETED/EXAMPLE, RES FAIL+CONDITIONS_UNMET/INSUFFICIENT_EVIDENCE, RPT official=False. verify·반출/복원·동일 as-of 재판정·동일 RES·추가 HTTP 없음·네 키 원문/출력/raw rid의 bundle 부재를 assert했다. 중복 합산하지 않는다. CPU 엔진·전체 suite·실제 GPU는 실행하지 않았다.
+- 외부 `output/sglang24-log-cli-r2-fixtures-20261201/`에 EVD/RES/RPT/Store/bundle/restored/wire/capture가 있고 정확 두 Ref는 `...log-cli-result-refs-20261201.json`이다. 최신 source gate `38ede2492c126ad0691f1731ca8f2c4accc426dd5595bfff5a8e20e09e3dd0e5`/699 files, r9 대비 제품 7개 추가·provider/readiness 2개 수정·제거 없음이다. manifest `...source-manifest-r10-20261201.json`과 fresh verifier `...reviewed-source-r10-20261201.json`을 보존했다. 팩·core/models/judges·등록된 네 고정 SHA는 그대로이며 whitespace 통과다.
+- 정적 inventory와 문서를 갱신했다. family 39개/21종, 최초 미등록 24개 중 제한 경로 16개/모드 잔여 8개다. 남은 모드는 LIF-07, OBS-04·05, PLT-07, REQ-05·08, SUP-08·13. 기존 15개 핵심 관측과 실제 Linux/image/GPU 자격도 남으므로 88개 준비/전체 완료를 주장하지 않는다. 다음에는 LIF-07의 실제 초기화/접수 경계를 구현한다. 현재 AWS 비용 답변 대기/생성 0건, 기존 브랜치 미커밋이며 상세는 `docs/sglang-44/log-integrity-results.md`다.
+
+## 2026-12-01 — OBS-09 native JSON/handler 관측·선택 통합·소유 수집
+
+- 공식 두 태그의 동일 `log_utils` bytes/함수 AST에 native8 exact-source/code loader를 연결했다. `request.received`의 시험 prefix rid만 별도 키 HMAC으로 기록한다. 본문·토큰·출력·message·예외 원문을 읽지 않고 정확 stdout handler의 process/level/source metadata와 CALL/RETURN/RAISE를 관측한다. 다른 handler/filter/stream에는 자격을 주지 않는다. emit 반환과 실제 전달을 구분하며 쓰기 실패 후 정상 반환도 전달 False임을 시험했다.
+- 독립 session/키·폐쇄 START/MODULE/operation/emission/END parser, canonical chain과 source 재검증 취소, 전후 owned source/asset/key/process 수집과 CLI를 구현했다. 선택형 combined `/2`는 공개 17개 자산·별도 키 4개·5개 session이며 기존 기본 `/1`은 15개·키 3개다. 닫힌 로그 session은 source-only로 기동하고 다른 ASGI/privacy 관측을 보존한다. 기존 profiler/request/graph는 `/2`에서 로그 source 두 개도 요구한다.
+- 직접 시험: 새 관측/recording/통합/수집·engine-neutral 104 통과(pytest 5.47초/명령 벽시계 6.54초); profiler control의 실제 collection 반환을 확인하도록 강화한 동일 6건 6 통과(1.27초/2.28초). 기존 기본 bootstrap+새 선택형 59 통과(6.32초/8.30초), 기존 제한 소비와 새 소유 수집 43 통과(11.30초, 별도 벽시계 측정 없음). 중복 합산하지 않는다. wire/CLI fixture와 log/XML은 외부 `output/sglang24-log-*-20261201*`에 보존했다. native 출력 보존은 메모리 비교이며 원본 stdout 파일 수집 실증이 아니다. 두 판본의 소유 수집/unbound wire CLI이며 OBS-09 EVD/RES/RPT 검증은 아니다.
+- source gate `96c87ea4f4bbad01c03cc009a8c56360517b1c096ef43183e68347b4d7e52d08`/692 files를 검토 행과 fresh verifier로 확인했다. 원본 manifest는 외부 `output/sglang24-source-manifest-r9-20261201.json`, verifier는 `...reviewed-source-r9-20261201.json`이다. 등록된 네 고정 파일 SHA·팩·core/models/judges·생산자 등록은 그대로이며 whitespace 통과다. 작업은 기존 브랜치 미커밋이다.
+- 다음은 고정 HTTP rid 7개 시험·실제 native 사건과 원본 stdout 경계/표시를 결합하고 기존 OBS-09 정책/판정에 연결하는 작업이다. 이번 관측 후보를 점검별 모드 완료로 세지 않는다. 현황 39개/21종 family, 최초 미등록 24개 중 제한 소비 15개·모드 잔여 9개, 실제 AWS/엔진/GPU 0건이다. 남은 9개와 기존 15개 핵심 관측을 먼저 구현하는 사용자 순서 및 AWS 비용 답변 대기를 유지한다. 상세는 `docs/sglang-44/log-integrity-candidate.md`다.
+
+## 2026-12-01 — 닫힌 session의 fresh child·source-only 처리
+
+- 사용자 후속 방침 전달을 반영했다: 남은 9개 모드와 기존 15개의 핵심 관측을 먼저 구현해 총 88개 첫 GPU 묶음 준비를 마친다. CPU는 필요한 직접 회귀로 제한하고 첫 GPU 결과 이후 실패·수정 영향 항목을 우선 재검증한다. 비용/크레딧 보호 변경이나 유료 자원 생성 승인은 없으며 해당 답변 대기를 유지한다. 다른 채팅에서 소스/Git/설정 동시 수정은 없다고 전달받았다.
+- 새 readonly `sglang_sealed_session.py`를 source SHA로 고정했다. UID/0700의 session directory, NOFOLLOW/NONBLOCK의 UID/0600·빈 regular marker·전후 stat·재연 디렉터리를 확인한 경우에만 source-only observer를 쓴다. writer/새 START/요청 기록 없이 원 함수·기존 다른 wrapper를 유지하고 정확 source/code import는 계속한다. marker 확인과 native 설치 사이 seal은 한 번 재검증한다. malformed marker·다른 실패를 닫힘으로 간주하지 않는다.
+- combined가 allow_sealed를 명시하고 닫힌 요청 slot의 ASGI middleware를 설치하지 않게 했다. profiler source-only는 HTTP source 확인을 유지해 다른 활성 slot을 설치한다. 원 image startup/private repr·logging-view 보호는 유지한다. standalone 기본 설치와 source-only→기본 단독 전환은 여전히 거부한다. 공개 profiler 8개(settings 포함 9개), combined 공개 15개·별도 키 3개다. 등록 SG v1/base8/launcher/projector bytes는 그대로다.
+- 회귀: 초기 122 통과(20.84초). r2는 로그 40%·handle 부재·해당 Python process 부재로 완료 미확인이다. test의 native fixture 대역을 원 asset reader로 돌려놓고 mode 거부를 검사하도록 순서를 보완했다. 완료 r3 177 통과(17.17초), privacy 별도 4 통과(0.46초). marker는 virtual Linux FD metadata이며 실제 Linux 커널/엔진/spawn 시험은 아니다. 전체 suite/CPU 엔진/GPU 실행 없음.
+- 변경 자산의 LIF-10·12·14·REQ-12×두 판본 CLI 8건 통과(35.19초), EVD/RES/RPT·verify·반출/복원·동일 as-of 재판정 확인. 모두 COMPLETED/EXAMPLE, binary-v1 FAIL + CONDITIONS_UNMET/INSUFFICIENT_EVIDENCE, official False이며 확인된 위반이 아니다. 원본/결과와 정확 8개 Ref는 외부 `output/sglang24-sealed-cli*20261201*`에 보존한다. 시험 수는 중복 합산하지 않는다.
+- source manifest `61e037034df4e1d21bc36c75d759157b47291581b7ad779d1597f18aac4fa99f`/688개 파일과 정확 검토 행의 fresh verifier 일치(`output/sglang24-reviewed-source-r8-20261201.json`), 제품 1개 추가·6개 수정, 기존 등록 4개 SHA 불변. 상세는 `docs/sglang-44/closed-session-child-fix.md`. 44개/두 판본·제한 소비 15/잔여 모드 9와 AWS 생성 0건을 유지하며 미커밋으로 계속한다.
+- 다음 OBS-09 원본 대조: 공식 두 태그에서 log_json·logger factory·request received/openai/finished 다섯 함수 AST가 동일하며 OpenAI completion/chat 입력 필드는 request_id가 아닌 rid임을 확인했다. serving_completions의 `_convert_to_internal_request`가 rid를 소비한다. 원 함수/파일 SHA는 외부 `output/sglang24-log-source-review-20261201.json`에 보존했다. 태그 정적 source 대조이며 logger/parser 실제 도달이나 새 OBS-09 실행 구현 완료가 아니다.
+
+## 2026-12-01 — 세 요청 점검의 EVD/RES/RPT·통합 profiler/graph 연결
+
+- LIF-10·LIF-12·REQ-12에 `request_identity_control_only` 전용 실행기를 연결했다. 고정 normal/client-close/replacement와 별도 session의 source/key/process metadata를 EVD 입력으로 만든다. private key는 public 자산·recipe·bundle에 넣지 않고 session SHA/UID/0600과 대조해 HMAC만 사용한다. native 생산자·native_lifecycle 자격은 등록하지 않았다.
+- 새 candidate HTTP profile을 분리해 기존 SG native 종료/attempt gate를 유지했다. 처음 새 feature를 기존 termination gate에 연결한 회귀는 원래 gate 시험이 탐지했다. 해당 시험을 바꾸지 않고 candidate 전송과 feature만 열도록 수정했다. Windows private 읽기는 EXAMPLE I/O 대역이며 실제 Linux 권한 확인이 아니다.
+- 기존 LIF-14 제어와 REQ-20 graph 보고는 명시 combined receipt에서만 추가 기동 명령을 받고 source/공개 자산/세 private key metadata를 검증한다. graph의 prepared 전후 변경도 거부한다. 기존 단독/vLLM 모드는 유지한다. core/models/judges·팩·등록 센서 bytes는 변경하지 않았다.
+- 검증: 통합 소비 묶음 첫 99 통과·2 실패(18.79초)는 graph 경로에서 작동하지 않던 owner fault fixture를 수정해 17 통과(3.42초). 요청 첫 46 통과·7 실패(8.80초)는 새 fixture 폐쇄 정책/예외 타입·신규 count와 기존 전송 gate 회귀를 고쳐 53 통과(9.55초). 최종 직접 요청/기존 retry 30 통과(5.12초), 기존 종료/attempt의 잘못된 envelope·다른 profile 거부 30 통과(12.51초). 중복 합산 안 함. CPU 엔진·전체 suite·GPU 실행 없음.
+- 두 판본×세 점검 CLI 6건 통과(41.95초): EVD status COMPLETED/EXAMPLE, 직접 security UNKNOWN, binary-v1 RES FAIL + CONDITIONS_UNMET/INSUFFICIENT_EVIDENCE, RPT official False. 이는 확인된 위반이 아니다. 반출/복원·동일 as-of 재판정·추가 HTTP 없음·세 private 키 값의 bundle 부재를 assert했다. 원본/보고서/bundle/restored store는 외부 `output/sglang24-request-cli-r1-fixtures-20261201/`, 정확 여섯 Ref는 `...request-cli-result-refs-20261201.json`에 보존한다.
+- 현황 재생성: 정적 family 39개/21종, 최초 미등록 24개 중 제한 소비 15개/점검별 모드 잔여 9개다. 남은 모드는 LIF-07, OBS-04·05·09, PLT-07, REQ-05·08, SUP-08·13. 제한 소비 15개도 핵심 native 증거·실제 실증이 남아 있다. source 검토상 seal 뒤 fresh child가 닫힌 session 설치 거부로 실패할 수 있어 다음에는 활성 slot/privacy를 보존하며 건너뛰는 처리를 우선 보완한다. 실제 AWS 사용 전 검증 조건이다.
+- 상세는 `docs/sglang-44/request-control-results.md`, 최신 matrix는 `docs/sglang-44/implementation-matrix.json/.md`다. 전체 44개 범위·두 판본을 유지하며 비용 답변 대기/AWS 생성 0건, 현재 브랜치 미커밋으로 계속한다.
+- 소스 고정: 제품 4개 추가·10개 수정이며 manifest `f4eaad7ce63272073fcfb3c611660881959985b06aa0ccc9b5d37be288c9ed7b`/687개 파일과 정확 검토 행의 fresh verifier가 일치한다(`output/sglang24-reviewed-source-r7-20261201.json`). 등록 SG v1 센서·projector·launcher와 native8 네 SHA는 그대로다. core/models/judges·팩 diff 없음, whitespace check 통과. runtime/GPU 자격은 승인하지 않는다.
+
+## 2026-12-01 — 통합 bootstrap·독립 요청 session·소유 수집 CLI
+
+- profiler와 LIF-10/LIF-12/REQ-12 identity 후보를 같은 기동에 설치하는 자산·bootstrap을 추가했다. 공개 14개 자산과 별도 키 3개, 서로 다른 네 session, 요청별 prefix/키/디렉터리다. source/code loader가 vendor 모듈을 한 번만 실행하고 각 private 관측기를 연결한다. 기존 private finder들만 교체하며 vendor/privacy finder 순서를 보존한다. 시작한 HTTP app·미설치 middleware·source pin 충돌은 owned startup을 거부한다.
+- slot 별 prefix에서만 metadata를 기록한다. 한 session seal 뒤에도 나머지 session과 native 함수는 계속 동작한다. 원 app/native 결과·예외·ASGI callback은 보존한다. standalone identity receipt는 slot을 포함하는 /2다. 새 통합 기동/수집의 EXAMPLE 증거이며 실제 Linux/엔진/GPU 자격은 아니다.
+- 고정 reader/metadata framing을 재사용해 전후 source/공개 자산/비공개 키 SHA·size·readonly·UID/0600(키)와 owner/process 결합을 검사한다. 원 키·base64·stderr는 결과에서 배제한다. `combined-session`은 새 owned Linux private 출력만, `collect-request-identity`는 선택 session read/명시 seal만 수행한다. source/asset/key/runtime 미검증을 PASS로 만들지 않는다.
+- 검증: 통합 기동 86 통과(4.46초), 수집+기존 profiler/control/graph 186 통과(30.74초). CLI 첫 묶음 62 통과·2 실패(9.94초)는 JSON 재로딩에서 asset 목록 순서에 따라 reader SHA가 바뀌는 제품 결함이었다. 정렬 및 재로딩 동일성 assert로 수정하고 64 통과(34.17초). 두 child hook의 원 startup 보존/실패 종료와 기동 37 통과(5.30초). 양쪽 CLI 원본/결과 보존 2 통과(3.16초). 중복 합산 안 함. 원 로그·EXAMPLE capture/wire/receipt/collection은 외부 `output/sglang24-combined-*20261201*`에 보존한다.
+- 기존 profiler 7개 자산 bytes는 helper 추출 전후 두 판본 모두 같았다. core/models/judges 및 등록 SG v1/native8 경로를 변경하지 않았다. 전체 suite·CPU 엔진·GPU·실제 Linux mount/spawn 실증은 실행 안 함. Windows에서 private export 생성 전 거부를 확인했고 Linux positive 경로는 CI/원격 검증 대상이다.
+- 상세/다음 단계는 `docs/sglang-44/combined-bootstrap.md`다. 점검별 정책/trial·EVD/RES/RPT와 실제 종료/retry/output/GPU, 기존 profiler/graph의 combined receipt 연결은 남는다. family 36개/20종, 제한 소비 12개/점검별 잔여 12개와 AWS 생성 0건을 유지한다. 비용 기준 답변 대기이며 현재 브랜치 미커밋으로 계속한다.
+- 소스 고정: 새 제품 파일 4개·기존 10개 변경을 검토했고 manifest `60e667bed76e6051cfd7f41886624df7ac8ffcd2419a6e07614994ea0e2284f9`/683개 파일과 정확 검토 행의 fresh verifier가 일치한다(`output/sglang24-reviewed-source-r6-20261201.json`). 등록 SG v1 센서·projector·launcher와 native8 네 SHA는 이전과 같고 whitespace check 통과. runtime/GPU 승인은 아니다.
+
+## 2026-12-01 — 요청 할당 연결 후보·세션 HMAC·폐쇄 wire 검증
+
+- LIF-10·LIF-12·REQ-12의 공통 선행 후보를 추가했다. 공식 두 태그의 tokenizer `_init_req_state`·abort·실패 해제·출력 처리 함수 AST가 동일함을 확인했다. 원 함수/파일 SHA/AST SHA는 외부 `output/sglang24-request-source-review-20261201.json`에 보존한다. 실제 설치 bytes 자격은 아니다.
+- 새 `sglang_request_identity_sensor.py`는 immutable native8 source/code loader와 writer를 별도 module로 재사용하고 동기 상태 할당만 감싼다. 서로 다른 HMAC domain의 외부/내부 요청·invocation·owner, 정확 scope 객체 결합, 상태 존재 False→True만 기록한다. 본문·출력·property·예외 문구를 읽거나 기록하지 않는다. app/native 반환·예외·cancel·ASGI callback 횟수와 원 메시지를 보존한다.
+- private preparation에서 public assets와 private key bytes를 분리했다. receipt에는 key SHA만 담고 public assets에는 키를 넣지 않는다. 새 폐쇄 wire parser는 원본 hash chain·source·settings·sensor·key·호출 쌍·ASGI 구간을 검사한다. `request-identity-recording` CLI는 DECLARED 로컬 검토이며 EVD/RES/RPT가 아니다. worker/output/GPU/full scope와 native 등록은 False다.
+- 직접 회귀: 첫 센서 묶음 77 통과·2 실패(4.30초)는 builtin member `__dict__` descriptor 거부 결함을 수정해 79 통과(4.48초). property는 계속 거부한다. wire/준비 50 통과(22.82초), 최종 병렬 동일 헤더·CLI·campaign·기존 등록·아키텍처 91 통과(7.71초). 원 로그와 EXAMPLE fixture는 외부 `output/sglang24-identity-*20261201*`에 보존한다. 엔진·GPU·전체 suite·실제 Linux private mount 시험은 하지 않았다.
+- 상세 경계와 다음 연결은 `docs/sglang-44/request-identity-candidate.md`다. 단일 기동/spawn·점검별 수집 구간·소유 process/source·retry/output/GPU 증거 연결 전이므로 제한 소비 12개/점검별 잔여 12개, 정적 family 36개/20종을 유지한다. AWS 비용 기준은 답변 대기이며 자원 생성 없음. 현재 브랜치에서 미커밋으로 계속한다.
+- 소스 고정: 직전 manifest 대비 새 adapter 세 파일만 추가했다. `f03f3f6c32e163598b99995dfacf0335906b8d4f8a4edf8f9acf566d1e9940af`/679개 파일의 검토 행과 fresh verifier를 통과했다(`output/sglang24-reviewed-source-r5-20261201.json`). 기존 SG v1 센서·projector·launcher와 native8 네 파일의 SHA는 그대로다. whitespace check 통과. 이 검토는 runtime/GPU 자격 승인이 아니다.
+
+## 2026-12-01 — LIF-14 전용 정상 제어·소유 수집·CLI 보고 경로 연결
+
+- 최초 미등록 24개 중 제한 소비 경로는 12개, 점검별 구현 잔여는 12개다. 정적 family 조회는 36개/20종이며 미조회는 8개/4종이다. LIF-14도 backend/trace/GPU 종료·API→worker 인과·중지 오류 주입/복구가 남아 있어 전체 점검 완료/AWS GPU 실증은 계속 0건이다. 대조표 JSON/문서와 개발계획서를 같은 값으로 갱신했다.
+- 수집기: 고정 profiler settings/session/SEALED/최대 16개 private 기록만 읽는 import-free reader와 공통 owned collector를 추가했다. 설치 source 7개·bootstrap 자산 7개·동일 Pod/컨테이너를 전후 대조하고, fd/owner/bytes/hash-chain/현재 process/clock를 각각 검사한다. raw/base64 원본을 투영에 남기지 않는다. 모의 수집 EXAMPLE, 실제 metadata라도 미등록 후보이므로 DECLARED 상한이다. `collect-profiler --seal`은 관측기 파일만 닫으며 native profiler API를 호출하지 않는다.
+- 실행기: 정상 모드와 전용 소유 선언·현재 ENV/target/prepared/time pin이 맞을 때만 짧은 정상 요청/시작/종료/다음 시작의 고정 순서를 허용한다. private trace root와 새 session 경로 선행 조건을 확인하고 GPU activity만 요청한다. API 응답과 후보 state flag를 실제 backend 종료로 해석하지 않는다. normal-only factory/data만 등록했으며 native 공통 생산자·기존 SG v1/base8 bytes는 그대로다. generic runtime의 기존 vLLM 기본 경로도 유지한다.
+- 실행 결합: LIF-14 정상 모드는 선언 JSON hash를 계산하고 provider가 현재 자산을 별도 검증한다. 기업 POL에는 기존 결정값만 남고 ENV/target/prepared/time은 실제 `effective_values` 경로가 계산한다. 캠페인 도구도 제한 모드를 check_config에 연결하고 side의 명시 모드와 충돌하면 거부한다. 44개 선택/미지원 행을 줄이지 않는다.
+- 검증: collector 28건 통과(5.77초), CLI/origin 2건 통과(2.39초), 정상 제어·판정 14건 통과(3.71초). 기존 vLLM 제어/아키텍처/캠페인 포함 관련 묶음 130건 통과(13.43초). 두 판본 CLI SELECT→RUN→JUDGE→RPT→verify→bundle 반출/복원→동일 as-of 재판정 2건 통과(12.63초). 원 로그/EXAMPLE EVD·RES·RPT는 상위 output/sglang24-profiler-*에 보존한다. 미존재 binding 함수 import 및 재판정 시각 고정 누락이라는 새 시험 오류를 고쳤으며 제품 기대값/기존 assert/skip을 완화하지 않았다.
+- 실제 CLI `binary-v1` RES는 FAIL과 `CONDITIONS_UNMET/INSUFFICIENT_EVIDENCE` 태그를 유지한다. 직접 rule_table UNKNOWN과 미수집·미시도의 최종 표현으로, 실제 보안 위반 확인이나 PASS가 아니다. 비용/크레딧 규칙 답변을 기다리고 있으며 AWS 생성/기동을 하지 않았다.
+- 최종 태그를 직접 assert한 두 판본 CLI 재검증 2건도 통과(13.34초, `output/sglang24-profiler-cli-tags-20261130.log`)했다. 마지막 diff whitespace 검사와 fresh 676개 source verifier도 통과했다. 이 수치는 앞선 시험과 중복되므로 합산하지 않는다.
+- Linux fixed reader의 별도 stdlib/kernel 검사는 WSL service 0x8007274c 연결 오류로 결과 JSON을 확보하지 못했다. 테스트 driver/fixture/source와 원 로그를 외부 output에 보존했다. 실제 Linux fd/private mount와 GPU 확인은 AWS/CI 대상이며 운영자 WSL 서비스나 기존 자원을 재시작하지 않았다.
+- 소스: manifest `1694b97b3fe1316ca4ed919b845d6ea0a79a217f34624491c5f88c8a97bbe5f4`/676개 파일과 정확 검토 행 후 fresh verifier 통과. 변경 10개 경로를 검토했고 core/models/judges·등록 SG v1/launcher/base8 bytes는 유지했다. 기준 a11caf16의 `codex/sglang-44-aws-20261130`, 현재 미커밋이다. 다음은 LIF-10·12/REQ-12의 실제 요청/종료/재시도 결합과 나머지 미이식 경로다.
+
+## 2026-11-30 — profiler wire·AWS 생성안과 비용 조건 확인
+
+- 후보 profiler에 독립 session settings와 현재 asset receipt 검증, 폐쇄 hash-chain/parser와 CALL/RETURN/RAISE 투영을 추가했다. source/point/seq/clock/설정/observer 불일치는 거부한다. 실제 수집 종료·물리 process·GPU 자격은 계속 False다. 직접 parser/campaign 38건 통과(3.02초). `profiler-session`과 unbound `profiler-recording` 진단 CLI를 제공하며 제품 EVD/RES/RPT로 변환하지 않는다.
+- 현재 제품 manifest는 `5b2827142ccd59716ef8f12e852657a847698888ab3e44a69326edb857bd18a3`/670개 파일이다. r2 이후 변경은 profiler 준비/새 parser 두 경로이며, 정확 검토 receipt 후 fresh verifier 통과했다. 원본 `output/sglang24-reviewed-source-r3-20261130.json`.
+- AWS read-only API로 서울 g5.2xlarge(A10G 1·8vCPU·32GiB), Amazon Ubuntu 22.04 GPU base AMI, 2a/2c/2d 제공, gp3·IPv4 단가와 기존 SSM profile 범위를 확인했다. 서버1/200GiB/2시간 기본 추정 $3.04, 제안 총한도 $6의 미승인 draft를 `tools.sglang_aws_plan`으로 생성했다. source pin·stale price/잘못된 범위 거부·기존 runner 연결 9건 통과(2.21초). 원본 draft/현재 식별자는 상위 private output에만 둔다. 상세 [생성안](docs/sglang-44/aws-testbed-plan.md).
+- 실제 잔여 credit이 기존 $5 보존 기준에 못 미쳐 현재 guard는 실행을 거부한다. 구체 금융 상태는 private observation에 보존한다. 사용자에게 신규 유료 세션의 비용/보존 기준을 확인했고 답변 전에는 보호 규칙 변경이나 자원 생성 없이 개발을 계속한다. 과거 승인·기한은 재사용하지 않는다.
+- 24개 중 제한 소비 경로 11개/점검별 구현 잔여 13개, AWS GPU·전체 점검 완료 0건 상태는 유지한다. 실제 owned sealed 수집·판정과 나머지 native/입력/공급/egress 구현이 남았다. 브랜치는 같고 미커밋이다.
+
+## 2026-11-30 — source-bound graph 보고·profiler 기동 연결 및 AWS 할당량 확정
+
+- 현재 정적 조회는 44개 중 35개/19종이며 미조회는 9개/5종이다. 최초 미등록 24개 중 제한된 소비 경로 11개를 두 판본 EXAMPLE로 직접 검증했고, 점검별 실행 구현은 13개 남는다. 11개도 독립 사건·native 소비 등 미수집 범위가 있어 전체 점검 완료/AWS GPU 실증 수는 0건이다. 현황 JSON/표·작업 계획서를 같은 값으로 갱신했다.
+- snapshot: OBS-01·11/PLT-02·12의 정상/부재 소비 14건 통과(8.60초). 부재를 null/collected=False로 보존하며 API/독립 자극을 발행했다고 표시하지 않는다.
+- REQ-20: SGLang의 첫 기동 정상 target decode/full capture 로그 쌍과 정확 설치 source를 전후 대조하는 소비자를 연결했다. 소유 Pod/기동창/고정 prefix/launch 인수/source hash가 달라지면 보고를 버린다. actual GPU capture/replay/buffer 수명은 항상 미검증이며 judge UNKNOWN을 유지한다. 기존 vLLM 경로·아키텍처 포함 106건 통과(14.70초).
+- profiler: 기존 immutable SG v1/base8/launcher bytes를 보존하고, 후보 private bootstrap·명시 same-process launch·자식 sitecustomize를 추가했다. 기존 image sitecustomize를 먼저 실행하고 hook 실패는 고정 진단 후 exit 78로 시작을 차단한다. 별도 profiler settings/session을 사용한다. 24건 통과(22.48초). readonly mount의 정확 7개 자산을 source reader와 같은 owner로 전후 확인해야 REQ-20이 이 launcher를 수용한다. 92건 중 90통과/2실패(22.15초)는 공유 EXAMPLE fixture의 mount 재작성으로, 보완한 직접 8건 모두 통과(3.98초). 실제 Linux child startup·private sink·trace 종료·GPU는 미확인이다.
+- 후보 export: 두 판본을 새 `output/sglang24-profiler-candidate-0522-r2-20261130` / `...0523-r2...`에 각각 7개 파일로 내보냈다. 이전 4개 자산 export를 덮어쓰지 않았다. manifest는 후보/미등록/GPU 미실행을 유지한다. LIF-14 실행기·공통 입력 생산자 등록은 하지 않았다.
+- AWS: 사용자는 GPU 서버가 아닌 할당량을 확보했고 서버 생성이 필요하다고 확인했다. 서울 EC2 인스턴스 없음, G/VT On-Demand 48 vCPU(사용 0), Spot 0(사용 0)을 실제 콘솔에서 확인했다. 자원 생성/과금은 하지 않았다. 신규 서버·접속/현재 단가/시간·비용 한도와 정리 대상은 실행 전 구체화한다.
+- 이미지: Docker Hub 공식 0.5.22/0.5.23 Linux/amd64 manifest를 공개 metadata로 고정했다. 각각 `5fc09edb...` / `f7876bef...`, 압축 layer 합계 15,617,393,790 / 16,111,480,510 bytes다. image label commit은 공식 peeled tag와 일치하지만 설치 source 검증은 아니다. metadata reader의 플랫폼/크기/digest/tag 계약 11건 통과(4.22초). 원본 lock과 당시 reader bytes를 외부 output에 보존했으며 레이어는 받지 않았다.
+- 소스: 후보 29/30개, manifest `cdce83bc66413b76d5663d138ea34351be9fe73e9850bbb1165c380d49b83633`/669개 파일을 재생성하고 변경 12개 경로를 검토했다. 정확 검토 receipt 후 fresh verifier 통과. core/models/judges·등록 SG v1/base8/launcher bytes는 변경하지 않았다. CPU 엔진·전체 suite 실행 없음. 원 로그 `output/sglang24-*.log`, gate 원본 `sglang24-reviewed-source-r2-20261130.json`.
+- 계속할 일: profiler의 실제 sealed 수집/투영/판정, 초기화·종료·재시도, 모델/입력/코드 선택·sandbox·egress와 snapshot 독립 사건 생산자를 연결한다. AWS 실제 설치와 44×2 EVD→RES→RPT 실증은 남아 있다. 브랜치는 `codex/sglang-44-aws-20261130`, 기준 a11caf16, 현재 미커밋이다.
+
+## 2026-11-30 — 최초 미등록 24개 소비자 연결 및 profiler 후보
+
+- 사용자 지시: 미등록 24개도 전부 개발하고 결과 확인까지 계속한다. 44개/두 판본 목표를 유지하며 등록 수를 완료 수로 사용하지 않는다. 상세 상태는 `docs/sglang-44/unregistered-24-progress.md`다.
+- 구현: record/log/IPC 소비자, REQ-09 tokenizer-issued ID 정상 입력, REQ-07·SUP-03 고정 template 입력, REQ-06 소유 Responses 효과를 SGLang provider에 연결했다. tokenizer 최대 길이와 서버 context를 분리하고, chat choice 내부 prompt IDs·로그 `rid`/접두부·판본별 Responses 소스 주장을 읽는다. 미이식 native 모드는 요청 전에 거부한다.
+- 범위: 정적 조회는 34개/18종, 미조회 10개/6종이다. 최초 미등록 24개 중 제한된 소비 경로 10개, 점검별 구현 잔여 14개다. 그 10개 중 snapshot/IPC 4개의 SGLang 직접 검증과 실제 사건 생산자는 아직 남는다. 전체 점검 완료/GPU 실측은 0건이다.
+- native 후보: SG profiler의 7개 함수에 source/code loader와 bool/존재 여부만 기록하는 후보를 추가했다. 불일치/누락에서 native 코드는 그대로 실행하며 정상 반환·예외·cancel을 보존한다. 실제 GPU 수집 종료·자원 반환은 미검증이다. 후보 4개 자산을 두 판본별로 `output/sglang24-profiler-candidate-0522-20261130`, `...0523...`에 내보냈다. 동일/자식 process launch·수집·판정 연결과 실제 설치 대조 전이므로 실행기/공통 생산자로 등록하지 않았다. 기존 SG v1/base8 bytes는 그대로다.
+- 검증: 직접 묶음 125건에서 123 통과·2 실패(pytest 37.98초/부모 41.00초). 호환성 회귀를 수정하고 관련 2건 재검증 통과(12.85초). 나머지 symlink 권한 실패는 별도 `a11caf16` 원본 worktree에서도 동일 WinError 1314로 재현(22.96초); gate/assert/skip 변경 없음. 새 profiler 후보/자산 12건 통과(3.97초, EXAMPLE). 실제 엔진·GPU·전체 suite는 실행하지 않았다. 원 로그는 저장소 바깥 상위 `output/sglang*.log`에 보존한다.
+- 소스: 공식 태그 후보 27/28개, manifest `dcf039137df541930b86adaf9d7268a16b4d14bd2156db2ceb717544ba566832`/665개 파일과 정확 검토 행을 갱신하고 verifier 통과. core/models/judges와 기존 등록 SG 관측기 bytes는 변경하지 않았다.
+- 계속할 일: 남은 snapshot/IPC 직접 경로와 사건 생산, native 초기화/취소/재시도/profiler/graph, 모델·입력·코드 선택·sandbox·송신/egress를 연결한다. AWS 대상/접속·실제 설치/비용 확정 및 44×2 EVD→RES→RPT 실증은 남아 있다. 현재 브랜치에서 미커밋 상태로 계속 개발한다.
+
+## 2026-11-30 — SGLang 정상 실행·설치 소스 수집 연결
+
+- 한 일: 두 판본의 LIF-03 정상 요청 지연, LIF-04 JSON/SSE와 소유 컨테이너 cgroup 메모리, REQ-10 정상 sampling, OBS-02 Pod/readiness 대응을 기존 실행기·관측·수집 경로에 연결했다. 정상 completion 전용 1-token 계약을 추가하고 native 입력·전체 stream/state/sampling 모드는 계속 거부한다. vLLM 경로의 기존 계약과 source gate는 유지하며 변경 bytes는 새 manifest로 고정한다.
+- 소스 수집: 공식 0.5.22(`baa9befa…`)·0.5.23(`297e54fd…`) 태그에서 16개 파일씩 source 후보를 고정했다. `collectors/installed_sources.py`와 `tools.sglang_campaign collect-installed`는 소유 컨테이너를 전후 대조하고 설치 bytes를 비교한다. SGLang import/기동·native 자격·GPU 실증·PASS는 부여하지 않는다. reader는 venv·literal .pth·PEP 660의 로컬 editable metadata를 실행 없이 읽는다.
+- 현황: 44개/24종 중 양쪽 registry 경로가 16개/8종에서 20개/11종으로 늘었다. 미등록은 24개/13종이다. 새 4개는 정상 관측 범위이며 native 예산·worker 상태·sampling 소비·전체 보안 판정을 입증한 수가 아니다. 대조표와 개발계획서를 갱신했다.
+- 테스트 결과: SGLang 소비자/전송/소스 수집과 기존 campaign·OpenAI 어댑터·엔진 중립 직접 회귀 70개 통과(pytest 66.51초). editable reader 보완 뒤 소스 수집 회귀 13개 재확인 통과(5.63초; 앞 70개와 중복 포함). 실제 HTTP/SSE collector와 바인딩을 EXAMPLE로 실행했으며 엔진·GPU는 실행하지 않았다. 기존 LIF-04 확장 회귀에서는 84개 통과·3개 실패가 있었고, 실패는 Windows symlink 권한 및 비ASCII Windows 경로의 ASCII cgroup fixture 문제다. 시험을 제외하거나 조건을 완화하지 않았으며 Linux CI/AWS 확인을 남긴다.
+- 소스 목록: manifest `883978e1…`와 정확 검토 행을 갱신한다. 새 경로의 전송/reader 변경을 과거 native 생산자 자격으로 이월하지 않는다.
+- 다음 단계: 설치 이미지 수집 결과로 정확 소스·기동 경로를 확정하고 요청 취소/초기화/공급물 관측을 연결한다. 현재 44개 GPU 일괄·원본 RPT는 미실행이다.
+
+## 2026-11-30 — SGLang 44개 AWS 개발 착수
+
+- 한 일: main a11caf16에서 `codex/sglang-44-aws-20261130` 분기. 이번 SGLang 범위 44개와 AWS 일괄→결과→수정 라운드의 개발계획서, 전체 구현 대조표(JSON/Markdown), 범위/판본 데이터와 설정·inventory·결과 분류 도구를 추가했다. vLLM의 기존 49개 범위는 유지한다.
+- 확인: 44개가 24종 실행기를 공유한다. 착수 전 공통 경로는 15개/7종이고 29개/17종은 미등록이었다. REQ-13의 bounded 응답 소비자를 SGLang 두 판본에 연결한 뒤 16개/8종 경로, 미등록 28개/16종이다. 경로 등록은 실증 완료가 아니며 공급·기동 경로에는 vLLM 전용 소스 검증도 남아 있다. native gate를 일괄 완화하지 않았다.
+- 테스트 결과: Windows CPython 3.12.3에서 새 SGLang scope/등록/fallback 방지/결과 분류/실제 HTTP 계약 요청/실행 없는 editable 이미지 경로 탐색, 기존 campaign·OpenAI 어댑터·엔진 중립 회귀 45개 통과(pytest 8.20초). 앞선 넓은 직접 회귀의 기존 Gateway 사전 검사 7건은 Windows에 없는 `os.O_NOFOLLOW`에서 실패했으며 Linux CI/AWS에서 확인한다. 전체 suite나 GPU 실측 통과로 표시하지 않는다.
+- 소스 목록: 변경은 provider·profile·import-free 설치 inventory 자산 3개다. 기존 catalog 바이트/줄바꿈을 보존해 갱신했고 manifest `33879840…`에 사용자 결정 5의 작성자 검토 행을 추가했다. 이 기록은 GPU 생산자 자격이 아니다.
+- 다음 단계: 실제 이미지 설치 bytes·기동 전 센서 묶음과 SGLang native/공급/기록 adapter를 구현하고 44개 두 판본 일괄에서 88행의 원본 실행·증거·판정을 받는다. 첫 AWS 결과로 일정(초기 추정 12~21작업일)을 재산정한다.
+- 막힌 것: 사용자 지정 서울 EC2 콘솔에는 인스턴스 없음이 표시됐다. 실행 대상·접속/할당량·모델과 신규 생성이 필요한 경우 실제 비용·기한을 확정해야 한다. 신규 AWS 자원·GPU·전체 44개 실행은 하지 않았다.
+
 ## 2026-11-30 — LIF-12 엔진 관측 경로(재시도 미발생)
 
 - 결정: LIF-12를 엔진 관측으로 판정까지 연결한다(DECISIONS 2026-11-30).

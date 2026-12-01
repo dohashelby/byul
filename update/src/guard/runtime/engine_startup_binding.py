@@ -8,7 +8,7 @@ from .kubernetes_http import KubernetesBindingError, REQUEST_BINDING_PROFILE
 from guard.adapters.engine_profiles import require
 
 
-def read_startup_binding(base):
+def _read_startup_snapshot(base):
     """Read selected API identities; retain only the existing transient projection.
 
     No HTTP, exec, Pod mutation, native process or worker observation is made.
@@ -54,7 +54,17 @@ def read_startup_binding(base):
         if len(states) == len(conditions) == 1 and conditions[0] in {'True', 'False', 'Unknown'} and type(states[0].get('ready')) is bool:
             readiness = {'pod_ready': True if conditions[0] == 'True' else False if conditions[0] == 'False' else None,
                          'container_ready': states[0]['ready']}
-        return {'engine_readiness': readiness, 'probe_ready_condition_count': len(probe_conditions),
-                'probe_ready': True, 'actual_worker_prepared_verified': False}
+        return ({'engine_readiness': readiness, 'probe_ready_condition_count': len(probe_conditions),
+                 'probe_ready': True, 'actual_worker_prepared_verified': False}, pods)
     except Exception:
         raise KubernetesBindingError() from None
+
+
+def read_startup_binding(base):
+    """Keep the existing startup metadata contract and all ownership gates."""
+    return _read_startup_snapshot(base)[0]
+
+
+def read_startup_source_snapshot(base):
+    """Same explicit lab/startup boundary, for pinned source readers only."""
+    return _read_startup_snapshot(base)[1]

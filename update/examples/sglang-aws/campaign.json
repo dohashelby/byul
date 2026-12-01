@@ -1,0 +1,23 @@
+{
+  "schema": "guard-sglang-aws-campaign/1",
+  "engine": "sglang",
+  "region": "ap-northeast-2",
+  "expected_checks": 44,
+  "releases": {
+    "baseline": {"version": "0.5.22", "image_tag": "lmsysorg/sglang:v0.5.22"},
+    "candidate": {"version": "0.5.23", "image_tag": "lmsysorg/sglang:v0.5.23"}
+  },
+  "additional_excluded": {
+    "REQ-14": "TP intermediate-buffer and final-output attribution",
+    "REQ-16": "Native cache identity and reuse qualification",
+    "REQ-17": "Cache timing inference with controlled statistical evidence",
+    "REQ-18": "Persistent batch-slot state reuse",
+    "REQ-19": "GPU kernel input/buffer bounds and initialization"
+  },
+  "execution": {
+    "mode": "external",
+    "boot_policy": "one-boot-per-release-per-round",
+    "repair_policy": "new-source-new-round-new-evidence",
+    "managed_launch": false
+  }
+}

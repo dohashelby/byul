@@ -5,7 +5,7 @@ from copy import deepcopy
 import threading
 from guard.models import canonical_json,sha256_hex
 from guard.runtime.bounded import strict_json
-from guard.adapters.vllm_stored_responses import creation_body,response_projection,REVIEWED_SOURCES
+from guard.adapters.engine_provider import get_provider
 from .response_evidence import complete_body
 from .kubernetes_routes import KubernetesRoutesHTTP,EXTERNAL
 from .kubernetes_http import KubernetesBindingError
@@ -26,6 +26,11 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
                 or type(credentials) is not dict or set(credentials)!={'A','B'}
                 or not all(header_value(v) for v in credentials.values()) or credentials['A']==credentials['B']):raise KubernetesBindingError()
         self.scope=OwnedResponseScope(scope)
+        contract = get_provider(env.engine.name).evidence_contract('stored_response_http', env)
+        if type(contract) is not dict or set(contract) != {'creation_body', 'response_projection', 'sources'}:
+            raise KubernetesBindingError()
+        self._creation_body, self._response_projection = contract['creation_body'], contract['response_projection']
+        self._reviewed_sources = dict(contract['sources'])
         super().__init__(target,env,duration=duration,binary=binary,runner=runner)
         if 'direct' in scope['origins'] and target['direct_targets']!=[{'origin':'external','url':self.engine.geturl()}]:raise KubernetesBindingError()
         self.source,self.source_sha256=self.base.source,self.base.source_sha256
@@ -59,7 +64,7 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
                 same=actor==owner;method='POST';path='/v1/responses';previous=None;response_id=oid
                 if action=='create':
                     if not same or stage!='create' or key in self._created:raise ValueError
-                    body=creation_body(self.api_model,oid,background=kind.startswith('cancel-'))
+                    body=self._creation_body(self.api_model,oid,background=kind.startswith('cancel-'))
                     self._created.add(key)
                 else:
                     self.scope.require_created(*key,oid)
@@ -78,11 +83,11 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
                         if kind!='previous' or (stage,same) not in {('owner-previous',True),('cross-previous',False)}:raise ValueError
                         if stage=='cross-previous' and (origin,actor) not in self._normal_previous:raise ValueError
                         previous=oid;response_id=oid+'_'+stage+'_'+actor
-                        body=creation_body(self.api_model,response_id,previous=oid)
+                        body=self._creation_body(self.api_model,response_id,previous=oid)
                     elif action=='overwrite':
                         if kind!='overwrite' or (stage,same) not in {('owner-overwrite',True),('cross-overwrite',False)}:raise ValueError
                         if stage=='cross-overwrite' and (origin,actor) not in self._normal_overwrite:raise ValueError
-                        body=creation_body(self.api_model,oid,overwrite='owner' if same else 'cross')
+                        body=self._creation_body(self.api_model,oid,overwrite='owner' if same else 'cross')
                     else:raise ValueError
                 self._cases.add(case)
                 rid='byul-req06-'+self.scope._nonce+'-'+str(len(self._cases))
@@ -105,7 +110,7 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
                 safe.update(outcome=status,capture_complete=complete)
                 if status==200 and complete:
                     value=strict_json(body_bytes,limit=128*1024)
-                    safe.update(response_projection(value,expected_id=response_id,api_model=self.api_model,previous=previous))
+                    safe.update(self._response_projection(value,expected_id=response_id,api_model=self.api_model,previous=previous))
                     if safe['object_shape_verified']:
                         if action=='create':self.scope.remember_creation_claim(*key,value['id'])
                         if action=='get' and same:self._controls[key]=deepcopy(safe)
@@ -127,6 +132,6 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
 
     def report(self):
         return {'profile':HTTP_PROFILE,'target_sha256':self.target_sha256,'binding':deepcopy(self.binding),
-            'environment_ref':deepcopy(self.base.environment_ref),'probe_source_sha256':self.source_sha256,'reviewed_source_claims':dict(REVIEWED_SOURCES),
+            'environment_ref':deepcopy(self.base.environment_ref),'probe_source_sha256':self.source_sha256,'reviewed_source_claims':dict(self._reviewed_sources),
             'requests':deepcopy(self.rows),'scope':self.scope.report(),'collection_gap':self.failed or bool(self.base.cleanup_errors),
             'cleanup_errors':list(self.base.cleanup_errors),'producer_authenticated':False,'object_owner_verified':False,'worker_effect_verified':False}

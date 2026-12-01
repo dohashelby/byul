@@ -47,6 +47,9 @@ class EngineProvider:
     def allows_legacy_native(self, version, *, executor=None):
         return False
 
+    def normal_executor_factory(self, executor, implementation, version=None):
+        return None
+
     def executor_gap(self, version, executor):
         return None
 
@@ -157,6 +160,10 @@ class VllmProvider(EngineProvider):
     def evidence_contract(self, name, *args):
         if name == "native_log_replay_profile":
             return self.native_log_replay_profile(*args)
+        if name == "stored_response_http":
+            from .vllm_stored_responses import creation_body, response_projection, REVIEWED_SOURCES
+            return {"creation_body": creation_body, "response_projection": response_projection,
+                    "sources": dict(REVIEWED_SOURCES)}
         if name == "startup_load_source":
             from .vllm_startup_load import source_profile
             return source_profile(*args)
@@ -357,9 +364,336 @@ class VllmProvider(EngineProvider):
         return conditions
 
 
+class SGLangProvider(EngineProvider):
+    """Admit reviewed HTTP consumers without admitting native vLLM observers."""
+
+    def executor(self, executor, implementation, version=None):
+        if executor in {'engine_sensor', 'boundary_egress'} and implementation == 'kubernetes':
+            return self.normal_executor_factory(executor, implementation, version)
+        return super().executor(executor, implementation, version)
+
+    def normal_executor_factory(self, executor, implementation, version=None):
+        if (executor, implementation) == ('boundary_egress', 'kubernetes'):
+            from .engine_profiles import resolve
+            selected = resolve(self.name, version, 'usage_network_candidate')
+            return self.executor_factories.get((executor, implementation, selected.profile)) if selected.available else None
+        if (executor, implementation) == ('engine_sensor', 'kubernetes'):
+            from .engine_profiles import resolve
+            selected = resolve(self.name, version, 'normal_graph_capture')
+            return self.executor_factories.get((executor, implementation, selected.profile)) if selected.available else None
+        return None
+
+    def validate_environment(self, env, executor, implementation):
+        if executor == 'engine_sensor' and implementation == 'kubernetes':
+            # This provider admits only the boot-report consumer. It does not
+            # import model components or execute a native/source-cpu sensor.
+            return
+        return super().validate_environment(env, executor, implementation)
+
+    def __init__(self):
+        super().__init__('sglang', SGLangAdapter)
+        self.bind_executor('response_content', 'kubernetes', self._response_content,
+                           profile='sglang-external-response-http/1')
+        for name, factory in (('stream_buffer', self._normal_stream),
+                              ('sampling_validation', self._normal_sampling),
+                              ('observation_state', self._normal_readiness)):
+            self.bind_executor(name, 'kubernetes', factory, profile='sglang-normal-serving-http/1')
+        for name in ('log_analysis', 'log_integrity', 'required_event_record', 'unix_ipc'):
+            self.bind_executor(name, 'kubernetes',
+                lambda cfg, name=name: self._shared_record_consumer(name, cfg),
+                profile='sglang-owned-record-consumers/1')
+        self.bind_executor('input_validation', 'kubernetes', self._normal_token_input,
+                           profile='sglang-normal-token-input/1')
+        self.bind_executor('template_validation', 'kubernetes', self._template_consumer,
+                           profile='sglang-normal-template-http/1')
+        self.bind_executor('stored_responses', 'kubernetes', self._stored_response_consumer,
+                           profile='sglang-owned-responses-http/1')
+        self.bind_executor('engine_sensor', 'kubernetes', self._normal_graph_capture,
+                           profile='sglang-normal-graph-capture-report/1')
+        self.bind_executor('profiler_observation', 'kubernetes', self._normal_profiler_control,
+                           profile='sglang-candidate-profiler-control/1')
+        self.bind_executor('request_termination', 'kubernetes', self._candidate_request_control,
+                           profile='sglang-candidate-request-control/1')
+        self.bind_executor('initialization', 'kubernetes', self._candidate_initialization,
+                           profile='sglang-candidate-initialization-control/1')
+        self.bind_executor('boundary_egress', 'kubernetes', self._candidate_usage_network,
+                           profile='sglang-candidate-usage-network/1')
+        self.bind_executor('model_authorization', 'kubernetes', self._candidate_model_selection,
+                           profile='sglang-candidate-model-selection/1')
+
+    @staticmethod
+    def _candidate_model_selection(cfg):
+        from guard.executors.kubernetes_candidate_model_selection import KubernetesCandidateModelSelectionExecutor, OPTION
+        settings = cfg.get('model_authorization', {})
+        if settings.get(OPTION) is not True or cfg.get('lab_activation') or cfg.get('record_attestation'):
+            raise ValueError('SGLANG_NATIVE_MODEL_SELECTION_OBSERVATION_UNAVAILABLE')
+        return KubernetesCandidateModelSelectionExecutor(settings, environ=cfg.get('_runtime_environ'),
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _candidate_usage_network(cfg):
+        from guard.executors.kubernetes_candidate_usage_network import KubernetesCandidateUsageNetworkExecutor, OPTION
+        settings = cfg.get('boundary_egress', {})
+        if settings.get('owned_egress_sample_only') is True:
+            if cfg.get('lab_activation') or cfg.get('record_attestation'):
+                raise ValueError('SGLANG_OWNED_EGRESS_SAMPLE_ACTIVATION_UNSUPPORTED')
+            from guard.executors.kubernetes_candidate_egress_sample import KubernetesCandidateEgressSampleExecutor
+            return KubernetesCandidateEgressSampleExecutor(settings,
+                expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+        if settings.get(OPTION) is not True or cfg.get('lab_activation') or cfg.get('record_attestation'):
+            raise ValueError('SGLANG_NATIVE_USAGE_NETWORK_OBSERVATION_UNAVAILABLE')
+        return KubernetesCandidateUsageNetworkExecutor(settings, expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _candidate_initialization(cfg):
+        from guard.executors.kubernetes_candidate_initialization import KubernetesCandidateInitializationExecutor, OPTION
+        settings = cfg.get('initialization', {})
+        if settings.get(OPTION) is not True:
+            raise ValueError('SGLANG_NATIVE_INITIALIZATION_OBSERVATION_UNAVAILABLE')
+        return KubernetesCandidateInitializationExecutor(settings,
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'),
+            expected_prepared_file_sha256=cfg.get('_initialization_prepared_sha256'),
+            scenario_path=cfg.get('run_binding', {}).get('LIF-07', {}).get('scenario'))
+
+    @staticmethod
+    def _candidate_request_control(cfg):
+        from guard.executors.kubernetes_candidate_request_control import KubernetesCandidateRequestControlExecutor
+        from .sglang_combined_preparation import validate_session
+        settings = cfg.get('request_termination', {})
+        if settings.get('request_identity_control_only') is not True:
+            raise ValueError('SGLANG_NATIVE_REQUEST_OBSERVATION_UNAVAILABLE')
+        return KubernetesCandidateRequestControlExecutor(settings, expected_target_sha256=cfg.get('_kubernetes_target_sha256'),
+            prepared_validator=validate_session)
+
+    @staticmethod
+    def _normal_profiler_control(cfg):
+        from guard.executors.kubernetes_candidate_profiler_control import KubernetesCandidateProfilerControlExecutor, OPTION
+        settings = cfg.get('profiler_observation', {})
+        if settings.get(OPTION) is not True:
+            raise ValueError('SGLANG_NATIVE_PROFILER_OBSERVATION_UNAVAILABLE')
+        return KubernetesCandidateProfilerControlExecutor(settings,
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _normal_graph_capture(cfg):
+        from guard.executors.kubernetes_source_bound_graph_capture import KubernetesSourceBoundGraphCaptureExecutor
+        if cfg.get('engine_sensor', {}).get('normal_graph_capture_only') is not True:
+            raise ValueError('SGLANG_NATIVE_GRAPH_OBSERVATION_UNAVAILABLE')
+        return KubernetesSourceBoundGraphCaptureExecutor(cfg['engine_sensor'],
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _stored_response_consumer(cfg):
+        from guard.executors.kubernetes_stored_responses import KubernetesStoredResponsesExecutor
+        return KubernetesStoredResponsesExecutor(cfg.get('stored_responses', {}),
+            environ=cfg.get('_runtime_environ'), expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _template_consumer(cfg):
+        if cfg.get('template_validation', {}).get('template_type_candidate_only') is True:
+            if cfg.get('lab_activation') or cfg.get('record_attestation'):
+                raise ValueError('SGLANG_TEMPLATE_TYPE_ACTIVATION_UNSUPPORTED')
+            from guard.executors.kubernetes_candidate_template_type import KubernetesCandidateTemplateTypeExecutor
+            return KubernetesCandidateTemplateTypeExecutor(cfg['template_validation'],
+                expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+        from guard.executors.kubernetes_template_supply import KubernetesTemplateSupplyExecutor
+        return KubernetesTemplateSupplyExecutor(cfg.get('template_validation', {}),
+            environ=cfg.get('_runtime_environ'), expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _normal_token_input(cfg):
+        from guard.executors.kubernetes_candidate_input_fields import KubernetesCandidateInputFieldsExecutor, OPTION
+        if cfg.get('input_validation', {}).get(OPTION) is True:
+            if cfg.get('lab_activation') or cfg.get('record_attestation'):
+                raise ValueError('SGLANG_INPUT_FIELD_ACTIVATION_UNSUPPORTED')
+            from .sglang_input_field_control import validate_policy
+            return KubernetesCandidateInputFieldsExecutor(cfg['input_validation'], policy_scope=validate_policy,
+                expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+        from guard.executors.kubernetes_normal_token_input import KubernetesNormalTokenInputExecutor
+        if cfg.get('input_validation', {}).get('normal_token_input_only') is not True:
+            raise ValueError('SGLANG_NATIVE_INPUT_OBSERVATION_UNAVAILABLE')
+        return KubernetesNormalTokenInputExecutor(cfg['input_validation'], environ=cfg.get('_runtime_environ'),
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _shared_record_consumer(name, cfg):
+        # These consumers read identity-bound kernel/log/record observations.
+        # They neither install vLLM hooks nor authenticate an untrusted producer.
+        if name == 'log_integrity':
+            if cfg.get(name, {}).get('candidate_log_integrity_only') is True:
+                from guard.executors.kubernetes_candidate_log_integrity import KubernetesCandidateLogIntegrityExecutor
+                return KubernetesCandidateLogIntegrityExecutor(cfg[name],
+                    expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+            if cfg.get(name, {}).get('collection_status_snapshot_only') is not True:
+                raise ValueError('SGLANG_NATIVE_LOG_INTEGRITY_UNAVAILABLE')
+        if name == 'required_event_record':
+            settings = cfg.get(name, {})
+            if not (settings.get('record_snapshot_only') is True or settings.get('copy_record_snapshot_only') is True):
+                raise ValueError('SGLANG_NATIVE_REQUIRED_EVENTS_UNAVAILABLE')
+        if name == 'unix_ipc':
+            settings = cfg.get(name, {})
+            if not (settings.get('protected_path_metadata_only') is True
+                    or settings.get('worker_trust_metadata_only') is True):
+                raise ValueError('SGLANG_ACTIVE_IPC_SCOPE_UNAVAILABLE')
+        from guard.executors.registry import EXECUTORS
+        return EXECUTORS[name + ':kubernetes'](cfg)
+
+    def evidence_contract(self, name, *args):
+        if name == 'candidate_scheduler_flow_analysis':
+            from .sglang_scheduler_flow_analysis import analyze
+            return analyze(*args)
+        if name == 'candidate_template_type':
+            from .sglang_templates import type_boundary_contract
+            return type_boundary_contract(*args)
+        if name == 'stored_response_http':
+            from .sglang_stored_responses import contract
+            return contract(*args)
+        if name == 'normal_graph_capture_report':
+            from .sglang_graph_capture import contract
+            return contract(*args)
+        if name == 'reviewed_normal_entry':
+            env,check,settings=args
+            if (check.id=='LIF-10' and check.executor=='request_termination' and type(settings) is dict
+                    and settings.get('request_identity_control_only') is True):
+                from .sglang_serving_sources import source_profile
+                source_profile(env.engine.version)
+                return ('kubernetes_candidate_request_control','KubernetesCandidateRequestControlExecutor',
+                    frozenset({'target','prepared'}),{'request_identity_control_only':True})
+            if check.id!='REQ-20' or check.executor!='engine_sensor' or type(settings) is not dict or settings.get('normal_graph_capture_only') is not True:return None
+            from .sglang_serving_sources import source_profile
+            source_profile(env.engine.version)
+            return ('kubernetes_source_bound_graph_capture','KubernetesSourceBoundGraphCaptureExecutor',
+                frozenset({'target','prepared'} if 'prepared' in settings else {'target'}))
+        if name == 'graph_capture_source':
+            from .sglang_serving_sources import source_profile
+            env,=args
+            row=source_profile(env.engine.version)
+            return {'source_commit':row['source_commit'],'source_status':row['source_status'],
+                'sources':{p:row['sources'][p] for p in row['groups']['normal_graph_capture']},
+                'runtime_qualified':False,'native_producer_registered':False,'gpu_execution':False}
+        if name == 'graph_candidate_collection':
+            env,prepared=args
+            if type(prepared) is not dict or prepared.get('cuda_graph_integrated') is not True:return None
+            from .sglang_graph_collection import contract
+            return contract(env,prepared,'seal')
+        if name == 'stored_response_candidate_control':
+            from .sglang_response_control import contract
+            return contract(*args)
+        if name == 'profiler_candidate_collection':
+            from .sglang_profiler_collection import contract
+            return contract(*args)
+        if name == 'request_identity_candidate_collection':
+            from .sglang_request_identity_collection import contract
+            return contract(*args)
+        if name == 'log_integrity_candidate_collection':
+            from .sglang_log_integrity_collection import contract
+            return contract(*args)
+        if name == 'candidate_log_integrity_control':
+            from .sglang_log_integrity_control import contract
+            return contract(*args)
+        if name == 'initialization_candidate_collection':
+            from .sglang_initialization_collection import contract
+            return contract(*args)
+        if name == 'usage_network_candidate_collection':
+            from .sglang_usage_network_collection import contract
+            return contract(*args)
+        if name == 'candidate_usage_network_control':
+            from .sglang_usage_network_control import contract
+            return contract(*args)
+        if name == 'model_selection_candidate_collection':
+            from .sglang_model_selection_collection import contract
+            return contract(*args)
+        if name == 'input_path_candidate_collection':
+            from .sglang_input_path_collection import contract
+            return contract(*args)
+        if name == 'candidate_input_field_control':
+            from .sglang_input_field_control import contract
+            return contract(*args)
+        if name == 'candidate_input_field_analysis':
+            from .sglang_input_field_control import analyze
+            return analyze(*args)
+        if name == 'candidate_model_selection_control':
+            from .sglang_model_selection_control import contract
+            return contract(*args)
+        if name == 'candidate_model_selection_analysis':
+            from .sglang_model_selection_control import analyze
+            return analyze(*args)
+        if name == 'candidate_initialization_control':
+            from .sglang_initialization_control import contract
+            return contract(*args)
+        if name == 'candidate_initialization_prepared':
+            from .sglang_initialization_control import load_prepared
+            return load_prepared(*args)
+        if name == 'candidate_initialization_scenario':
+            from .sglang_initialization_control import validate_scenario
+            return validate_scenario(*args)
+        if name == 'candidate_initialization_analysis':
+            from .sglang_initialization_analysis import analyze
+            return analyze(*args)
+        if name == 'candidate_log_integrity_analysis':
+            from .sglang_log_integrity_analysis import analyze
+            projection, native, trials, capture_complete, policy = args
+            return analyze(projection, native, trials, capture_complete=capture_complete, policy=policy)
+        if name == 'candidate_profiler_control':
+            from .sglang_profiler_control import contract
+            return contract(*args)
+        if name == 'candidate_request_control':
+            from .sglang_request_identity_control import contract
+            return contract(*args)
+        if name == 'normal_log_projection':
+            from .sglang_log_projection import contract
+            from .sglang_serving_sources import source_profile
+            env, = args
+            source_profile(env.engine.version)
+            return contract()
+        if name in {'installed_source_profile', 'normal_tokenizer_window_kind', 'template_api_projection'}:
+            from .sglang_serving_sources import source_profile
+            env, = args
+            if env.engine.name != self.name:
+                raise ValueError('SGLANG_SERVING_ENGINE_MISMATCH')
+            profile = source_profile(env.engine.version)
+            if name == 'installed_source_profile':
+                return profile
+            return profile[name]
+        return super().evidence_contract(name, *args)
+
+    @staticmethod
+    def _normal_stream(cfg):
+        from guard.executors.kubernetes_stream_buffer import KubernetesStreamBufferExecutor
+        if cfg.get('stream_buffer', {}).get('normal_stream_only') is not True:
+            raise ValueError('SGLANG_NATIVE_STREAM_OBSERVATION_UNAVAILABLE')
+        return KubernetesStreamBufferExecutor(cfg['stream_buffer'], environ=cfg.get('_runtime_environ'),
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _normal_sampling(cfg):
+        from guard.executors.kubernetes_sampling import KubernetesSamplingExecutor
+        if cfg.get('sampling_validation', {}).get('normal_sampling_only') is not True:
+            raise ValueError('SGLANG_NATIVE_SAMPLING_OBSERVATION_UNAVAILABLE')
+        return KubernetesSamplingExecutor(cfg['sampling_validation'], environ=cfg.get('_runtime_environ'),
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _normal_readiness(cfg):
+        from guard.executors.kubernetes_normal_serving_readiness import KubernetesNormalServingReadinessExecutor
+        if cfg.get('observation_state', {}).get('normal_serving_readiness_only') is not True:
+            raise ValueError('SGLANG_NATIVE_STATE_OBSERVATION_UNAVAILABLE')
+        return KubernetesNormalServingReadinessExecutor(cfg['observation_state'],
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+
+    @staticmethod
+    def _response_content(cfg):
+        # Lazy import preserves the registry/provider initialization boundary.
+        from guard.executors.kubernetes_response_content import KubernetesResponseContentExecutor
+        return KubernetesResponseContentExecutor(
+            cfg.get('response_content', {}), environ=cfg.get('_runtime_environ'),
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'),
+        )
+
+
 PROVIDERS = {
     'vllm': VllmProvider(),
-    'sglang': EngineProvider('sglang', SGLangAdapter),
+    'sglang': SGLangProvider(),
     'tensorrt-llm': EngineProvider('tensorrt-llm', TensorRTAdapter),
 }
 _PLUGINS_LOADED = False

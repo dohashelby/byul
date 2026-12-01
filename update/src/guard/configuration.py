@@ -35,6 +35,7 @@ def for_side(config, side):
 
 
 CHECK_CONFIG = "check_config"
+STARTUP_ADMISSION_CONTROL_OPTION = "startup_admission_control_only"
 AUDIT_CHECK_OUTSIDE_SCOPE = "AUDIT_CHECK_OUTSIDE_EXECUTION_SCOPE"
 UPDATE_CHECK_OUTSIDE_SCOPE = "UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE"
 GATEWAY_RECORD_SNAPSHOT_OPTION = "gateway_record_snapshot_only"
@@ -91,6 +92,7 @@ RECORD_SNAPSHOT_OPTIONS = {
     "PLT-12": "copy_record_snapshot_only",
 }
 KUBERNETES_BOUND_CHECK_OPTIONS = {
+    'LIF-10':'request_identity_control_only',
     **RECORD_SNAPSHOT_OPTIONS,
     "LIF-12": RETRY_RECORD_SNAPSHOT_OPTION,
     "OBS-11": COLLECTION_STATUS_SNAPSHOT_OPTION,
@@ -431,6 +433,18 @@ def for_check(raw, executor, check_id):
     return out
 
 
+def startup_admission_control_requested(raw, executor, check_id):
+    """Whether this check owns the explicit pre-readiness startup trial.
+
+    Check overlays must match execution; a shared initialization executor can
+    also serve checks that do not control the startup hold.
+    """
+    if executor != "initialization":
+        return False
+    section = for_check(raw, executor, check_id).get(executor, {})
+    return type(section) is dict and section.get(STARTUP_ADMISSION_CONTROL_OPTION) is True
+
+
 def normal_token_input_requested(raw):
     """Detect the option before validating its value, check, or paired scope."""
     overlays = raw.get(CHECK_CONFIG)
@@ -690,7 +704,8 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                         and "run_binding" in raw
                         and (type(bindings) is not dict or check_id in bindings))
                     or (check_id in {"LIF-01", "PLT-07", "REQ-20", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
-                        and set(settings) - {option, "target", "kubectl_binary", "max_duration_seconds"})):
+                        and set(settings) - ({option, "target", "kubectl_binary", "max_duration_seconds"}
+                                             | ({"prepared"} if check_id == "REQ-20" else set())))):
                 raise ValueError(scope_error)
             scoped[check_id] = (settings, None)
             if executor == "stream_buffer":

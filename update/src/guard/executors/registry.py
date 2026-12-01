@@ -280,6 +280,12 @@ def build_executor(
         if type(settings) is dict and NORMAL_GRAPH_CAPTURE_OPTION in settings:
             if impl != "kubernetes" or cfg.get("lab_activation") or cfg.get("record_attestation"):
                 raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+            from guard.adapters.engine_provider import PROVIDERS
+            provider = PROVIDERS.get(engine or _ENVIRONMENT.get()[0])
+            normal_factory = (provider.normal_executor_factory(executor, impl, version or _ENVIRONMENT.get()[1])
+                              if provider is not None else None)
+            if normal_factory is not None:
+                return normal_factory(cfg)
             return KubernetesNormalGraphCaptureExecutor(
                 settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
     if executor == "supply_boot":

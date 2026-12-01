@@ -16,7 +16,7 @@ from .kubernetes_http import (
     PROFILE, REQUEST_BINDING_PROFILE, ROUTE_AUTHENTICATION_PROFILE, OBSERVATION_STATE_PROFILE,
     ENGINE_CALLBACK_PROFILE, ONLINE_INPUT_PROFILE, TERMINATION_PROFILE,
     REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE, PROBE_SOURCE_SHA256,
-    BINDING_PROBE_SHA256, _BINDING_PROFILES, _validate,
+    BINDING_PROBE_SHA256, _BINDING_PROFILES, _validate, NORMAL_COMPLETION_PROFILE, _NORMAL_COMPLETION_PROFILES,
 )
 
 # Both releases enforce the same owned Pod transport contract. Historical
@@ -43,6 +43,8 @@ class KubernetesHTTP(LegacyKubernetesHTTP):
         self.lab = target.get('lab')
         self.engine_name = env.engine.name
         self.engine_version = env.engine.version
+        if profile in _NORMAL_COMPLETION_PROFILES and (target.get('lab') is not False or target.get('synthetic') is True):
+            raise KubernetesBindingError()
         if profile==OBSERVATION_STATE_PROFILE and target.get('lab') is not True:raise KubernetesBindingError()
         if profile in _BINDING_PROFILES:
             try:

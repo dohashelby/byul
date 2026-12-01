@@ -94,7 +94,8 @@ def _inside(timestamp, window):
 
 def analyze_log_captures(captures: list[dict], values: dict, marks: dict,
                          correlation: dict, *, initial_gaps: list[str] = (),
-                         profile: str = LEGACY_JSON_PROFILE) -> dict:
+                         profile: str = LEGACY_JSON_PROFILE,
+                         correlation_fields=("request_id",)) -> dict:
     """Reconstruct semantic log observations without I/O or verdict changes."""
     if profile not in {LEGACY_JSON_PROFILE, STRICT_JSON_PROFILE}:
         raise ValueError("unsupported log analysis profile")
@@ -141,7 +142,7 @@ def analyze_log_captures(captures: list[dict], values: dict, marks: dict,
             event_fields = leaves(event)
             scalar_strings = [value for group in event_fields.values() for value in group if isinstance(value, str)]
             correlation_values = [value for field, group in event_fields.items()
-                                  if '["' not in field and (field == "request_id" or field.endswith(".request_id"))
+                                    if '["' not in field and any(field == name or field.endswith("." + name) for name in correlation_fields)
                                   for value in group if isinstance(value, str)]
             normal = correlation.get("normal") in correlation_values
             error = correlation.get("error") in correlation_values

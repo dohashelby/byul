@@ -8,7 +8,7 @@ from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex
 from guard.models.base import utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.comparison import execution_conditions
-from guard.runtime.kubernetes_http import INPUT_VALIDATION_PROFILE, KubernetesBindingError, KubernetesHTTP, PROFILE
+from guard.runtime.kubernetes_http import INPUT_VALIDATION_PROFILE, NORMAL_COMPLETION_PROFILE, KubernetesBindingError, KubernetesHTTP, PROFILE
 from .base import DraftArtifact, EvidenceDraft
 from .content_common import control_state
 from .http_common import Ctx
@@ -73,8 +73,9 @@ class KubernetesSamplingExecutor(SamplingValidationExecutor):
         pins = [pin for pin in (self._expected_target_sha256, expected_target_sha256) if pin is not None]
         if not pins or any(pin != target_sha for pin in pins):
             raise ValueError
+        profile = NORMAL_COMPLETION_PROFILE if supports(env.engine.name, env.engine.version, "normal_completion_http") else INPUT_VALIDATION_PROFILE
         transport = KubernetesHTTP(target, env, duration=self.cfg.get("max_duration_seconds", 120),
-            binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self._kubectl_runner, profile=INPUT_VALIDATION_PROFILE)
+            binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self._kubectl_runner, profile=profile)
         return target_sha, transport
 
     def prepared_normal_sampling(self, check, env, values, *, expected_target_sha256=None):

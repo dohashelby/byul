@@ -1,0 +1,137 @@
+"""Owned one-session HOLD inspection/release; never import or call the engine."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import time
+import types
+
+ROOT = Path('/guard-lifecycle')
+PLAN = __GUARD_PLAN__
+ACTION = __GUARD_ACTION__
+ASSETS = __GUARD_ASSETS__
+
+__GUARD_READ_HELPERS__
+
+
+def pairs(items):
+    value = {}
+    for key, item in items:
+        if key in value: raise ValueError('DELAY_CONTROL_DUPLICATE_KEY')
+        value[key] = item
+    return value
+
+
+def checked_asset(root, name):
+    raw, status = file_at(root, name, 262144, mode=0o600)
+    if (status.st_uid != os.geteuid() or hashlib.sha256(raw).hexdigest() != ASSETS[name]):
+        raise ValueError('DELAY_CONTROL_ASSET_UNVERIFIED')
+    return raw
+
+
+def run():
+    if sys.platform != 'linux' or ACTION not in {'inspect', 'release'}:
+        raise ValueError('DELAY_CONTROL_SCOPE_INVALID')
+    if any(p.is_symlink() for p in (ROOT, *ROOT.parents)):
+        raise ValueError('DELAY_CONTROL_ROOT_UNVERIFIED')
+    root = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory = None
+    try:
+        actor = types.ModuleType('_guard_owned_delay_control')
+        actor.__file__ = str(ROOT / 'guard_initialization_actuator.py')
+        raw = checked_asset(root, 'guard_initialization_actuator.py')
+        exec(compile(raw, actor.__file__, 'exec', dont_inherit=True, optimize=0), vars(actor))
+        actor.validate_plan(PLAN)
+        plan_raw = checked_asset(root, 'initialization-delay-plan.json')
+        if plan_raw != actor.canonical(PLAN): raise ValueError('DELAY_CONTROL_PLAN_CHANGED')
+        settings_raw = checked_asset(root, 'initialization-delay-settings.json')
+        settings = json.loads(settings_raw, object_pairs_hook=pairs)
+        expected_dir = '/guard-lifecycle/data/' + PLAN['session']
+        if (settings != {'schema': 'guard-native-lifecycle-settings/1', 'session': PLAN['session'],
+                'output_dir': expected_dir, 'control_path': expected_dir + '/SEALED'}):
+            raise ValueError('DELAY_CONTROL_SETTINGS_CHANGED')
+        base = types.ModuleType('_guard_delay_control_base8')
+        base.__file__ = str(ROOT / 'guard_lifecycle_base.py')
+        exec(compile(checked_asset(root, 'guard_lifecycle_base.py'), base.__file__, 'exec', dont_inherit=True, optimize=0), vars(base))
+        directory = base._open_directory(expected_dir)
+        before_dir = os.fstat(directory)
+        if (before_dir.st_uid != os.geteuid() or not stat.S_ISDIR(before_dir.st_mode)
+                or stat.S_IMODE(before_dir.st_mode) != 0o700):
+            raise ValueError('DELAY_CONTROL_DIRECTORY_UNVERIFIED')
+        reader_before, started = context(os.getpid()), time.monotonic_ns()
+        try:
+            raw, status = file_at(directory, 'HOLD.json', 4096, mode=0o600)
+        except FileNotFoundError:
+            if ACTION == 'release': raise ValueError('DELAY_CONTROL_HOLD_ABSENT')
+            return {'schema': 'guard-sglang-initialization-delay-control/1', 'action': ACTION,
+                'session': PLAN['session'], 'plan_sha256': hashlib.sha256(plan_raw).hexdigest(),
+                'hold': None, 'hold_sha256': None, 'release_created': False, 'release_already_present': False,
+                'reader_context': reader_before, 'started_ns': started, 'finished_ns': time.monotonic_ns(),
+                'process_bound_before_after': False, 'producer_authenticated': False}
+        if status.st_uid != os.geteuid(): raise ValueError('DELAY_CONTROL_HOLD_OWNER_UNVERIFIED')
+        hold = actor.validate_hold(json.loads(raw, object_pairs_hook=pairs), PLAN)
+        digest = hashlib.sha256(raw).hexdigest()
+        if raw != actor.canonical(hold): raise ValueError('DELAY_CONTROL_HOLD_NONCANONICAL')
+        owner = hold['context']
+        process_before = context(owner['pid'])
+        if (process_before != owner or owner['uid'] != os.geteuid() or not executable(owner['pid'])
+                or reader_before['pid'] == owner['pid']
+                or any(owner[k] != reader_before[k] for k in ('boot_sha256', 'pid_namespace', 'time_namespace', 'time_offsets_sha256'))):
+            raise ValueError('DELAY_CONTROL_PROCESS_UNVERIFIED')
+        created, existing = False, False
+        if ACTION == 'release':
+            release = actor.canonical({'schema': 'guard-sglang-initialization-release/1',
+                'session': PLAN['session'], 'hold_sha256': digest, 'reason': 'controller_release'})
+            try:
+                fd = os.open('RELEASE.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            except FileExistsError:
+                prior, prior_status = file_at(directory, 'RELEASE.json', 4096, mode=0o600)
+                if prior != release or prior_status.st_uid != owner['uid']:
+                    raise ValueError('DELAY_CONTROL_FOREIGN_RELEASE')
+                existing = True
+            else:
+                try:
+                    os.fchmod(fd, 0o600)
+                    view = memoryview(release)
+                    while view:
+                        written = os.write(fd, view)
+                        if written <= 0: raise OSError('DELAY_CONTROL_RELEASE_WRITE_FAILED')
+                        view = view[written:]
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                current, current_status = file_at(directory, 'RELEASE.json', 4096, mode=0o600)
+                if current != release or current_status.st_uid != owner['uid']:
+                    raise ValueError('DELAY_CONTROL_RELEASE_CHANGED')
+                created = True
+        current_hold, current_status = file_at(directory, 'HOLD.json', 4096, mode=0o600)
+        if current_hold != raw or stamp(current_status) != stamp(status):
+            raise ValueError('DELAY_CONTROL_HOLD_CHANGED')
+        after_dir = os.fstat(directory)
+        reopened = base._open_directory(expected_dir)
+        try:
+            identity = lambda s: (s.st_dev, s.st_ino, s.st_uid, s.st_mode)
+            if len({identity(s) for s in (before_dir, after_dir, os.fstat(reopened))}) != 1:
+                raise ValueError('DELAY_CONTROL_DIRECTORY_CHANGED')
+        finally:
+            os.close(reopened)
+        if context(owner['pid']) != process_before or not executable(owner['pid']) or context(os.getpid()) != reader_before:
+            raise ValueError('DELAY_CONTROL_PROCESS_CHANGED')
+        return {'schema': 'guard-sglang-initialization-delay-control/1', 'action': ACTION,
+            'session': PLAN['session'], 'plan_sha256': hashlib.sha256(plan_raw).hexdigest(),
+            'hold': hold, 'hold_sha256': digest, 'release_created': created, 'release_already_present': existing,
+            'reader_context': reader_before, 'started_ns': started, 'finished_ns': time.monotonic_ns(),
+            'process_bound_before_after': True, 'producer_authenticated': False}
+    finally:
+        if directory is not None: os.close(directory)
+        os.close(root)
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(run(), sort_keys=True, separators=(',', ':'), ensure_ascii=True))
+    except Exception:
+        sys.stderr.write('INITIALIZATION_DELAY_CONTROL_UNAVAILABLE\n')
+        sys.exit(2)

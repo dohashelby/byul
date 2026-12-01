@@ -28,8 +28,9 @@ def completion_shape(text, model):
 class KubernetesStreamBufferHTTP:
     profile=HTTP_PROFILE
     def __init__(self,target,env,*,read_profiles,runner=None,duration=120,binary='kubectl',normal_only=False):
+        feature = 'stream_buffer' if normal_only is True else 'native_lifecycle'
         if (type(normal_only) is not bool or target.get('lab') is not (not normal_only)
-                or not supports(env.engine.name, env.engine.version)):raise KubernetesBindingError()
+                or not supports(env.engine.name, env.engine.version, feature)):raise KubernetesBindingError()
         self.normal_only=normal_only
         self.read_profiles=normalize_read_profiles(read_profiles)
         self.base=KubernetesHTTP(target,env,runner=runner,duration=duration,binary=binary,profile=REQUEST_BINDING_PROFILE)

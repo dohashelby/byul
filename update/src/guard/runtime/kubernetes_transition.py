@@ -75,6 +75,15 @@ class KubernetesTransition:
         self.transports["baseline"]._verify()
         self.events.append("BASELINE_READY_OBSERVED")
 
+    def _candidate_admitted(self, candidate, pods):
+        ready=all(any(row.get("type")=="Ready" and row.get("status")=="True" for row in pod["status"].get("conditions",[]))
+            and next(row for row in pod["status"]["containerStatuses"] if row["name"]==candidate.binding[role]["container"]).get("ready") is True
+            for role,pod in pods.items())
+        if ready:
+            candidate._verify()
+            self.events.append("CANDIDATE_READY_OBSERVED")
+        return ready
+
     def candidate_ready(self):
         # This is a transition wait budget, independent of baseline request time.
         self.deadline=self.clock()+self.duration
@@ -111,12 +120,7 @@ class KubernetesTransition:
                             continue
                     candidate=self.transports["candidate"]
                     pods=candidate._verify(require_ready=False)
-                    ready=all(any(row.get("type")=="Ready" and row.get("status")=="True" for row in pod["status"].get("conditions",[]))
-                        and next(row for row in pod["status"]["containerStatuses"] if row["name"]==candidate.binding[role]["container"]).get("ready") is True
-                        for role,pod in pods.items())
-                    if ready:
-                        candidate._verify()
-                        self.events.append("CANDIDATE_READY_OBSERVED")
+                    if self._candidate_admitted(candidate,pods):
                         return
                     if "WAITING_CANDIDATE_READY" not in self.events:self.events.append("WAITING_CANDIDATE_READY")
             except Exception:

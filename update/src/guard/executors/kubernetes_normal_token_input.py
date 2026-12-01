@@ -3,12 +3,13 @@ from pathlib import Path
 import time
 
 from guard.adapters.engine_profiles import supports
+from guard.adapters.engine_provider import get_provider
 from guard.input_matrix_policy import PROFILE as MATRIX_PROFILE, pairs, planned
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex
 from guard.models.base import utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.comparison import execution_conditions
-from guard.runtime.kubernetes_http import (INPUT_VALIDATION_PROFILE, REQUEST_BINDING_PROFILE,
+from guard.runtime.kubernetes_http import (INPUT_VALIDATION_PROFILE, NORMAL_TOKEN_COMPLETION_PROFILE, REQUEST_BINDING_PROFILE,
                                           KubernetesBindingError, KubernetesHTTP)
 from .base import DraftArtifact, EvidenceDraft
 from .content_common import control_state, validate_content_settings
@@ -36,8 +37,9 @@ def normal_input_transports(target, env, *, duration, binary="kubectl", runner=N
         raise ValueError("KUBERNETES_INPUT_NORMAL_TARGET_UNVERIFIED") from None
     tokenizer = KubernetesHTTP(target, env, duration=duration, binary=binary, runner=runner,
                                profile=REQUEST_BINDING_PROFILE)
-    completion = KubernetesHTTP(target, env, duration=duration, binary=binary, runner=runner,
-                                 profile=INPUT_VALIDATION_PROFILE)
+    profile = (NORMAL_TOKEN_COMPLETION_PROFILE if supports(env.engine.name, env.engine.version, "normal_token_input_http")
+               else INPUT_VALIDATION_PROFILE)
+    completion = KubernetesHTTP(target, env, duration=duration, binary=binary, runner=runner, profile=profile)
     completion.deadline = tokenizer.deadline
     return model_window, tokenizer, completion
 
@@ -151,9 +153,14 @@ class KubernetesNormalTokenInputExecutor:
         _, document, tokenize, cleanup = _normal_exchange(tokenizer, "/tokenize", "tokenize-A", tokenize_body, remaining())
         token_ids = document.get("tokens") if document else None
         count = len(token_ids) if type(token_ids) is list else None
+        window_kind = get_provider(env.engine.name).evidence_contract("normal_tokenizer_window_kind", env)
+        reported_window = document.get("max_model_len") if document else None
+        window_matches = (type(reported_window) is int and
+                          (reported_window >= model_window if window_kind == "tokenizer_max_length"
+                           else reported_window == model_window))
         tokenized = (count is not None and 1 <= count <= min(values["max_input_tokens"], 64)
                      and type(document.get("count")) is int and document["count"] == count
-                     and type(document.get("max_model_len")) is int and document["max_model_len"] == model_window
+                     and window_matches
                      and count + 1 <= model_window
                      and all(type(value) is int and 0 <= value < 2**31 for value in token_ids))
         result = None
@@ -187,6 +194,9 @@ class KubernetesNormalTokenInputExecutor:
                    "tokenizer_tokens_sha256": sha256_hex(canonical_json(token_ids)) if tokenized else None,
                    "api_reported_prompt_tokens": prompt_count, "normal_completion_shape_verified": normal,
                    "uncollected": ["other_policy_pairs", "input_limits", "rejections", "embedding_mask_offset", "worker_consumption"]}
+        if window_kind is not None:
+            summary.update(tokenizer_window_kind=window_kind, reported_tokenizer_window=reported_window,
+                           configured_context_window=model_window, runtime_context_enforcement_verified=False)
         error = None if normal and not cleanup else "KUBERNETES_INPUT_NORMAL_OBSERVATION_INCOMPLETE"
         artifacts = []
         try:

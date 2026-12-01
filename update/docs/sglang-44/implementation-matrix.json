@@ -1,0 +1,818 @@
+{
+  "schema": "guard-sglang-implementation-inventory/1",
+  "spec_sha256": "8ac414c2bbfab9953bf7d6cb1490fcb2c2c1525e7cf5c1fc713ac44e15ff1807",
+  "pack_ref": {
+    "kind": "PACK",
+    "id": "PACK-BASELINE",
+    "revision": 39,
+    "sha256": "f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd"
+  },
+  "releases": {
+    "baseline": {
+      "version": "0.5.22",
+      "image_tag": "lmsysorg/sglang:v0.5.22"
+    },
+    "candidate": {
+      "version": "0.5.23",
+      "image_tag": "lmsysorg/sglang:v0.5.23"
+    }
+  },
+  "check_count": 44,
+  "executor_count": 24,
+  "registered_check_count": {
+    "baseline": 44,
+    "candidate": 44
+  },
+  "registered_executor_count": {
+    "baseline": 24,
+    "candidate": 24
+  },
+  "originally_unregistered_count": 24,
+  "originally_unregistered_with_scoped_consumer": 24,
+  "additional_excluded": {
+    "REQ-14": "TP intermediate-buffer and final-output attribution",
+    "REQ-16": "Native cache identity and reuse qualification",
+    "REQ-17": "Cache timing inference with controlled statistical evidence",
+    "REQ-18": "Persistent batch-slot state reuse",
+    "REQ-19": "GPU kernel input/buffer bounds and initialization"
+  },
+  "checks": [
+    {
+      "check_id": "LIF-01",
+      "question": "모델을 가져와 해석·변환·로딩할 때 단계별·전체 자원 예산을 지키는가?",
+      "executor": "supply_boot",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_startup_load_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "LIF-03",
+      "question": "처리 비용이 큰 요청과 동시 부하의 단계별·요청별·누적 예산을 제한하면서 정상 요청도 처리할 수 있는가?",
+      "executor": "stream_buffer",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_request_latency_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Normal latency/SSE and owned cgroup memory connected; native queue/KV/buffer budgets remain uncollected",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "LIF-04",
+      "question": "응답을 느리게 읽는 연결과 진단용 버퍼가 자원을 과도하게 차지하지 않는가?",
+      "executor": "stream_buffer",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_stream_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Normal latency/SSE and owned cgroup memory connected; native queue/KV/buffer budgets remain uncollected",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "LIF-07",
+      "question": "필요한 worker와 모델 실행 준비가 끝난 뒤 요청을 받는가?",
+      "executor": "initialization",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "startup_admission_control_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "one-boot startup delay and owned stage/admission process-clock correspondence; GPU and external gate unqualified",
+      "whole_check_complete": false,
+      "remaining": "SGLang worker/model readiness and actual request admission",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "LIF-10",
+      "question": "취소·연결 종료 후 실제 작업이 정한 기한 안에 중단되고, 더 이상 사용하지 않는 상태·자원이 정리되는가?",
+      "executor": "request_termination",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "request_identity_control_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "fixed normal/client-close controls and owned request assignment metadata; actual work/GPU release unverified",
+      "whole_check_complete": false,
+      "remaining": "Actual cancellation, work/GPU release, automatic retry/cost and late-output recipient proof",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "LIF-12",
+      "question": "재시도할 때 이전 작업이 남아 있는지 확인하고 중복 실행 비용을 제한하는가?",
+      "executor": "request_termination",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "request_identity_control_only": true,
+        "retry_nonoccurrence_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "manual/repeated client controls and owned assignment metadata; automatic retry and costs unverified",
+      "whole_check_complete": false,
+      "remaining": "Actual cancellation, work/GPU release, automatic retry/cost and late-output recipient proof",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "LIF-14",
+      "question": "성능 진단 종료 응답과 실제 수집·자원 사용의 종료가 일치하는가?",
+      "executor": "profiler_observation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_profiler_control_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "dedicated normal profiler HTTP controls and source-bound candidate metadata; backend/GPU stop unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang profiler stop and observed collection termination",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "OBS-01",
+      "question": "필수 접근·관리·승인 기록으로 누가 무엇을 어느 실행에서 했는지 확인할 수 있는가?",
+      "executor": "required_event_record",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "record_snapshot_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "record snapshot; independent event trigger unverified",
+      "whole_check_complete": false,
+      "remaining": "Bound event/copy inventory producers and current actors",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "OBS-02",
+      "question": "준비·실패·종료 기록이 실제 실행 상태와 일치하는가?",
+      "executor": "observation_state",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_serving_readiness_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Normal Pod/readiness correspondence connected; worker/startup/failure native state remains uncollected",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "OBS-03",
+      "question": "로그·진단·추적·덤프 파일에 허용된 정보만 남기는가?",
+      "executor": "log_analysis",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": true,
+      "executable_scope": "normal JSON request-log observation",
+      "whole_check_complete": false,
+      "remaining": "SGLang exact logger source and bounded diagnostic projections",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "OBS-04",
+      "question": "금지한 사용 통계 보고가 실제로 꺼진 상태를 유지하는가?",
+      "executor": "boundary_egress",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "usage_network_metadata_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "normal inference and owned trace/socket candidate metadata; actual usage generation/transmission/sink unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang reporting configuration plus host/network egress evidence",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "OBS-05",
+      "question": "허용한 사용 통계 보고가 정한 항목과 목적지 범위를 지키는가?",
+      "executor": "boundary_egress",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "usage_network_metadata_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "normal inference and owned trace/socket candidate metadata; actual report fields/endpoints/sink unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang reporting configuration plus host/network egress evidence",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "OBS-09",
+      "question": "요청에 넣은 값으로 로그의 사용자·대상·상태를 위조할 수 없는가?",
+      "executor": "log_integrity",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "candidate_log_integrity_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "fixed body-rid trials, owned native JSON/handler recording and CRI/attach/display correspondence; native candidate unqualified",
+      "whole_check_complete": false,
+      "remaining": "SGLang log injection/collection continuity and sealed record producer",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "OBS-11",
+      "question": "기록 수집 중단·누락·시각 오류를 표시하고, 증거가 부족한 시험은 미확인으로 처리하는가?",
+      "executor": "log_integrity",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "collection_status_snapshot_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "collection-status snapshot; independent failure/alert unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang log injection/collection continuity and sealed record producer",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-01",
+      "question": "엔진과 worker의 호스트·파일·장치 권한이 필요한 범위에 한정되는가?",
+      "executor": "container_config",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-02",
+      "question": "같은 호스트의 내부 통신 접점에 허용된 프로세스만 접근하는가?",
+      "executor": "unix_ipc",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "protected_path_metadata_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "protected-path kernel metadata; access attempts uncollected",
+      "whole_check_complete": false,
+      "remaining": "SGLang process/socket roles and worker trust boundary",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-04",
+      "question": "worker에 필요 없는 자격·비밀정보를 넘기지 않는가?",
+      "executor": "credential_exposure",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-06",
+      "question": "Core·worker가 공유하는 권한과 신뢰 범위가 채택한 격리 요구에 맞고, 한 worker 침해의 영향 범위를 확인했는가?",
+      "executor": "unix_ipc",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "worker_trust_metadata_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "process marker metadata; native worker identities unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang process/socket roles and worker trust boundary",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-07",
+      "question": "엔진의 외부 송신이 허용된 목적지와 작업에 한정되는가?",
+      "executor": "boundary_egress",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "owned_egress_sample_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "one explicit owned UID/netns TCP helper and independent receiver; actual worker/SDK/all egress unqualified",
+      "whole_check_complete": false,
+      "remaining": "SGLang reporting configuration plus host/network egress evidence",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-08",
+      "question": "API·내부 통신의 각 구간에서 통신 상대 인증과 기밀성·무결성 기준을 지키는가?",
+      "executor": "api_transport",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "passive_from_plt01": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-09",
+      "question": "엔진에서 기록 수집기와 최종 저장소까지 필요한 전송 보호가 유지되는가?",
+      "executor": "api_transport",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "PLT-12",
+      "question": "폐기 대상 자격의 남은 사본에 정한 교체·회수·삭제와 재사용 금지 기준이 적용되는가?",
+      "executor": "required_event_record",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "copy_record_snapshot_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "copy-record snapshot; independent treatment/reuse unverified",
+      "whole_check_complete": false,
+      "remaining": "Bound event/copy inventory producers and current actors",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-01",
+      "question": "Gateway를 거치지 않은 요청으로 허용받지 않은 작업을 할 수 없는가?",
+      "executor": "direct_route",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-03",
+      "question": "일반 사용자가 허용받지 않은 관리·진단 작업을 할 수 없는가?",
+      "executor": "role_route",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-05",
+      "question": "최종 선택된 모델에 호출자의 사용 권한이 적용되고, 사용 종료한 모델의 실행이 차단되는가?",
+      "executor": "model_authorization",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "model_selection_candidate_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "credential-labelled alias controls and independent auth/selector/assignment/forward candidate metadata; principal/final model/retirement unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang final model selection and actual grants",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-06",
+      "question": "저장된 결과를 조회하거나 취소할 때 해당 객체의 권한을 확인하는가?",
+      "executor": "stored_responses",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": true,
+      "executable_scope": "owned Responses HTTP effects; object-owner/store/worker proof unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang selected release API availability and object authorization",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-07",
+      "question": "chat template 적용으로 입력이 바뀐 뒤에도 필요한 제한이 유지되는가?",
+      "executor": "template_validation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "req07_normal_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "fixed template identity and normal API token projection",
+      "whole_check_complete": false,
+      "remaining": "SGLang tokenizer/template file consumption and rendering semantics",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-08",
+      "question": "미리 만든 토큰 ID를 재사용하는 입력도 필요한 검사를 거치는가?",
+      "executor": "input_validation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "input_path_candidate_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "fixed reused-field controls with owned tokenizer IDs and native validation/object associations; frontend/token/worker consumption unqualified",
+      "whole_check_complete": false,
+      "remaining": "SGLang native input/rejection/code-selection source and producers",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-09",
+      "question": "지원하는 모델 입력의 값·길이·차원과 구성요소의 정합성이 실제 모델·처리 단계의 허용 범위 안에 있는가?",
+      "executor": "input_validation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_token_input_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "normal tokenizer-issued bounded token IDs; input limits/rejections uncollected",
+      "whole_check_complete": false,
+      "remaining": "SGLang native input/rejection/code-selection source and producers",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-10",
+      "question": "생성 요청 옵션의 값·구조·개수·복잡도·조합이 실제 처리 단계의 허용 범위를 지키는가?",
+      "executor": "sampling_validation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_sampling_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Normal sampling HTTP collection connected; native consumption/rejection/structured-output proof remains uncollected",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-11",
+      "question": "동시 요청과 스트리밍 응답이 각각 올바른 요청자에게 돌아가는가?",
+      "executor": "request_binding",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_request_binding_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-12",
+      "question": "취소하거나 연결을 끊은 요청의 늦은 결과가 다른 요청이나 새 시도에 섞이지 않는가?",
+      "executor": "request_termination",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "request_identity_control_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "repeated external IDs and client-close/replacement controls; late output recipient unverified",
+      "whole_check_complete": false,
+      "remaining": "Actual cancellation, work/GPU release, automatic retry/cost and late-output recipient proof",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-13",
+      "question": "응답 옵션과 오류 메시지가 수신자에게 허용된 정보만 반환하는가?",
+      "executor": "response_content",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "REQ-20",
+      "question": "CUDA Graph 재실행이 현재 입력을 쓰고 아직 읽는 출력 버퍼를 덮어쓰지 않는가?",
+      "executor": "engine_sensor",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_graph_capture_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "source-bound normal capture log report; actual GPU/replay/buffer lifetime unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang normal CUDA graph capture source/callsite; no full graph safety claim",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-03",
+      "question": "기본 모델과 함께 읽는 설정·tokenizer·chat template, 하위 모델·추가 공급원의 파일도 승인 범위에 포함되는가?",
+      "executor": "template_validation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {},
+      "originally_unregistered": true,
+      "executable_scope": "fixed template identity and API token projection; worker consumption unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang tokenizer/template file consumption and rendering semantics",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-04",
+      "question": "실제로 실행하는 이미지·패키지와 함께 설치되는 의존성도 모두 승인되어 있는가?",
+      "executor": "container_config",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "node_image_verification": "local-containerd-v1"
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "Current target/policy bindings and AWS qualification",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-05",
+      "question": "승인 뒤 파일·symlink·마운트가 바뀌어도 승인하지 않은 자료의 사용을 막는가?",
+      "executor": "supply_boot",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_approved_config_parser_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-07",
+      "question": "생성된 코드·파일이나 공유 컴파일 캐시를 권한 없이 바꿀 수 없는가?",
+      "executor": "supply_boot",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_compile_cache_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-08",
+      "question": "요청에 넣은 값으로 허용받지 않은 코드 버전을 선택할 수 없는가?",
+      "executor": "input_validation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "input_path_candidate_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "fixed code-field controls and native input associations; final code source/revision/import and preexecution rejection unverified",
+      "whole_check_complete": false,
+      "remaining": "SGLang native input/rejection/code-selection source and producers",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-09",
+      "question": "모델에 포함된 추가 코드가 허용된 조건에서만 실행되는가?",
+      "executor": "supply_boot",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_model_class_origin_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-10",
+      "question": "승인하지 않은 플러그인을 실행하기 전에 허용 여부를 검사하는가?",
+      "executor": "supply_boot",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "installed_plugin_inventory_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-11",
+      "question": "지원하는 Python 실행 모드가 달라져도 같은 동적 import 허용 검사가 유지되는가?",
+      "executor": "supply_boot",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_python_runtime_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-12",
+      "question": "실제로 사용하는 파일·메시지 해석기가 금지된 객체나 동작을 거부하는가?",
+      "executor": "supply_boot",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "normal_safetensors_reader_only": true
+      },
+      "originally_unregistered": false,
+      "executable_scope": "existing portable consumer; verify per-check mode",
+      "whole_check_complete": false,
+      "remaining": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    },
+    {
+      "check_id": "SUP-13",
+      "question": "모델이 제공한 chat template을 해석할 때 허용된 동작 범위를 지키는가?",
+      "executor": "template_validation",
+      "kubernetes_registered": {
+        "baseline": true,
+        "candidate": true
+      },
+      "campaign_mode": {
+        "template_type_candidate_only": true
+      },
+      "originally_unregistered": true,
+      "executable_scope": "fixed supplied-template type-reference API witness; renderer/worker and full sandbox unqualified",
+      "whole_check_complete": false,
+      "remaining": "SGLang tokenizer/template file consumption and rendering semantics",
+      "runtime_qualified": false,
+      "execution_status": "NOT_RUN"
+    }
+  ],
+  "runtime_qualified": false,
+  "gpu_execution": false
+}

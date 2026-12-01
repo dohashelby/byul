@@ -360,6 +360,11 @@ def _load(path, loader):
 def file_hash(check_id, key, executor_cfg, *, require_regular_json=False) -> str:
     """Canonical JSON hash of the configured file, loaded the way the executor loads it."""
     path, loader = _source(check_id, key)
+    if (check_id == 'LIF-14' and key == 'profiler_prepared_sha256'
+            and executor_cfg.get('normal_profiler_control_only') is True):
+        # Candidate HTTP/metadata mode binds a JSON declaration. The provider
+        # separately checks its exact assets; this grants no native admission.
+        loader = 'json'
     if (check_id == 'LIF-08' and key == 'rank_prepared_sha256'
             and executor_cfg.get('input_mode') == 'common-records'):
         # 파일 소비 경로의 준비물은 선언 JSON이다. 기존 native 실행기는 이 모드를 받지 않는다.
@@ -488,7 +493,7 @@ def _issuer_event(check_id, path):
     return digest, {f'{_EVENT_PREFIX[check_id]}_{k}': v for k, v in event.items()}
 
 
-def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_until=None):
+def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_until=None, *, env=None):
     """Return (file hashes, values, validity) for the stage-3 keys of this check."""
     cid, files, values, validity = check.id, {}, {}, None
     for entry, key in PRODUCERS_3.get(cid, {}).items():
@@ -505,8 +510,9 @@ def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_unt
             raise RunBindingUnavailable('RUN_BINDING_CONFIG_INVALID')
         values.update({f'observation_{role}_actor_sha256': _hex(digest) for role, digest in actors.items()})
     elif cid == 'REQ-06':
-        from guard.executors.stored_response_contract import REVIEWED_SOURCES
-        values.update({f'stored_{name}_source_sha256': REVIEWED_SOURCES[name] for name in _STORED_SOURCES})
+        from guard.executors.stored_response_contract import binding_source_claims
+        sources = binding_source_claims(env)
+        values.update({f'stored_{name}_source_sha256': sources[name] for name in _STORED_SOURCES})
     elif cid in _EVENT_FIELDS:
         files['issuer_event_sha256'], event = _issuer_event(cid, run_cfg['issuer_event'])
         values.update(event)
@@ -686,7 +692,7 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
                     raise RunBindingUnavailable('RUN_BINDING_TRANSITION_GENERATIONS_INVALID') from None
             files.update(stage_files)
         if 3 in stages:
-            stage_files, stage_values, validity = _stage_3(check, executor_cfg, run_cfg or {}, issued_at, valid_from, valid_until)
+            stage_files, stage_values, validity = _stage_3(check, executor_cfg, run_cfg or {}, issued_at, valid_from, valid_until, env=env)
             if (supply_digests is not None
                     and stage_values['supply_record_source_sha256'] != supply_digests['record_producer']):
                 raise RunBindingUnavailable('RUN_BINDING_SUPPLY_RECORD_PRODUCER_CHANGED')
@@ -758,7 +764,15 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
                 from guard.adapters.vllm_release_profiles import InitializationPreparationMismatch
                 from guard.collectors.lifecycle import load_initialization_prepared
                 try:
-                    prepared = load_initialization_prepared(executor_cfg['prepared'], env, expected_sha256=expected_prepared)
+                    if executor_cfg.get('startup_admission_control_only') is True:
+                        if check.id != 'LIF-07' or check.executor != 'initialization' or stages != (1, 2):
+                            raise ValueError('CANDIDATE_INITIALIZATION_BINDING_SCOPE_INVALID')
+                        from guard.adapters.engine_provider import get_provider
+                        prepared = get_provider(env.engine.name).evidence_contract(
+                            'candidate_initialization_prepared', env, executor_cfg['prepared'], expected_prepared)
+                        if prepared is None: raise ValueError('CANDIDATE_INITIALIZATION_PREPARED_UNSUPPORTED')
+                    else:
+                        prepared = load_initialization_prepared(executor_cfg['prepared'], env, expected_sha256=expected_prepared)
                 except InitializationPreparationMismatch as exc:
                     raise RunBindingUnavailable(str(exc)) from None
                 except (OSError, ValueError):

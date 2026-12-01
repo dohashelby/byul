@@ -36,7 +36,7 @@ from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks
                                  bounded_metadata_scopes, collection_status_snapshot_requested, merge_config,
                                  normal_serving_readiness_requested,
                                  normal_token_input_requested, retry_record_snapshot_requested, staged_observer_executors,
-                                 update_allowed_checks)
+                                 update_allowed_checks, startup_admission_control_requested)
 from guard.models import (
     ORIGIN_STRENGTH,
     CheckDef,
@@ -284,9 +284,20 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
     out: list[Evidence] = []
     decoded_by_side = {}
     source_refs = {}
-    # A lifecycle transition may replace the selected generation of a side.
-    # Dispatch those checks after every other check so earlier pins stay valid.
-    for item in sorted(plan.items, key=lambda entry: entry.executor == "lifecycle_transition"):
+    # An explicit startup trial must release its hold before ordinary checks
+    # wait for Ready on this same generation. Transitions still run last so
+    # they cannot invalidate the generation pins of earlier checks.
+    dispatch_configs = [cfg.side_configs.get(side.value, cfg).raw for side, _ in _sides(plan, envs)
+                        if only_side is None or side == only_side]
+
+    def dispatch_phase(item):
+        if item.executor == "lifecycle_transition":
+            return 2
+        if any(startup_admission_control_requested(raw, item.executor, item.check_id) for raw in dispatch_configs):
+            return 0
+        return 1
+
+    for item in sorted(plan.items, key=dispatch_phase):
         if not item.selected:
             continue  # INV-10
         check = pack.checks[item.check_id]
@@ -636,10 +647,11 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
                 and reviewed_normal_dispatch.uses_reviewed_entry(check.id, raw.get(item.executor))):
             # Checks with a reviewed normal entry keep its pinned call receipt.
             # Every other selected check uses its ordinary executor path.
-            pins = cfg.kubernetes_target_pins or {}
-            target_pin = pins.get(item.executor)
+            # The already resolved pin includes both owned transition and
+            # recipe-bound per-check targets, including prebound campaigns.
+            target_pin = expected_target
             if (type(target_pin) is not str or re.fullmatch(r"[0-9a-f]{64}", target_pin) is None
-                    or not reviewed_normal_dispatch.eligible(check, raw.get(item.executor), executor)):
+                    or not reviewed_normal_dispatch.eligible(check, raw.get(item.executor), executor, env=env)):
                 return stopped(ExecStatus.NOT_RUN, "REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
             prepared_pin = None
             if check.id == "LIF-10" and plan.inputs.execution_recipe_sha256 and reviewed_termination_files is not None:

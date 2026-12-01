@@ -1,0 +1,77 @@
+"""One TCP connection and three bounded HTTP trials; no engine import."""
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import socket
+import sys
+import time
+from urllib.parse import urlsplit
+
+def context(pid):
+    path = Path('/proc') / str(pid)
+    with (path / 'stat').open('rb') as stream:
+        raw = stream.read(8193)
+    with (path / 'status').open('rb') as stream:
+        status = stream.read(16385)
+    with Path('/proc/sys/kernel/random/boot_id').open('rb') as stream:
+        boot = stream.read(4097)
+    with (path / 'timens_offsets').open('rb') as stream:
+        offsets = stream.read(4097)
+    if len(raw) > 8192 or len(status) > 16384 or len(boot) > 4096 or len(offsets) > 4096:
+        raise ValueError('STARTUP_PROBE_PROCESS_BOUND')
+    uid, = [line for line in status.splitlines() if line.startswith(b'Uid:')]
+    return {'pid': pid, 'start_ticks': int(raw[raw.rfind(b')') + 2:].split()[19]),
+        'uid': int(uid.split()[2]), 'boot_sha256': hashlib.sha256(boot).hexdigest(),
+        'pid_namespace': os.stat(path / 'ns/pid').st_ino,
+        'time_namespace': os.stat(path / 'ns/time').st_ino,
+        'time_offsets_sha256': hashlib.sha256(offsets).hexdigest()}
+
+STREAM_SOURCE = __GUARD_STREAM_SOURCE__
+
+
+def run():
+    raw = sys.stdin.buffer.read(131073)
+    if sys.platform != 'linux' or len(raw) > 131072: raise ValueError('STARTUP_PROBE_SCOPE_INVALID')
+    spec = json.loads(raw)
+    if type(spec) is not dict or set(spec) != {'requests', 'timeout'}: raise ValueError('STARTUP_PROBE_SPEC_INVALID')
+    requests, timeout = spec['requests'], spec['timeout']
+    if (type(requests) is not list or len(requests) != 3 or type(timeout) not in (int, float)
+            or not math.isfinite(timeout) or not 0 < timeout <= 10):
+        raise ValueError('STARTUP_PROBE_BOUNDS_INVALID')
+    routes = [urlsplit(r['url']) for r in requests]
+    origins = {(r.scheme, r.netloc) for r in routes}
+    if (len(origins) != 1 or routes[0].scheme != 'http' or any(r.username or r.password or r.fragment for r in routes)):
+        raise ValueError('STARTUP_PROBE_ORIGIN_INVALID')
+    namespace = {'__name__': '_guard_startup_stream_probe'}
+    exec(compile(STREAM_SOURCE, 'guard-startup-stream-probe', 'exec'), namespace)
+    # Validate all requests with the existing pinned collector before connecting.
+    namespace['_prepare'](requests[:2], timeout)
+    namespace['_prepare'](requests[2:], timeout)
+    before, started = context(os.getpid()), time.monotonic_ns()
+    if before is None: raise ValueError('STARTUP_PROBE_CONTEXT_UNAVAILABLE')
+    tcp_start, outcome = time.monotonic_ns(), 'error'
+    try:
+        with socket.create_connection((routes[0].hostname, routes[0].port or 80), timeout=timeout):
+            outcome = 'connected'
+    except Exception as error:
+        outcome = namespace['_connect_outcome'](error)
+    tcp = {'outcome': outcome, 'started_ns': tcp_start, 'finished_ns': time.monotonic_ns()}
+    batches = []
+    for batch in (requests[:2], requests[2:]):
+        batch_start = time.monotonic_ns()
+        result = namespace['collect'](batch, timeout)
+        batches.append({'started_ns': batch_start, 'finished_ns': time.monotonic_ns(), 'responses': result})
+    finished = time.monotonic_ns()
+    if context(os.getpid()) != before: raise ValueError('STARTUP_PROBE_CONTEXT_CHANGED')
+    return {'schema': 'guard-startup-admission-probe/1', 'context': before,
+        'started_ns': started, 'finished_ns': finished, 'tcp': tcp, 'batches': batches}
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(run(), sort_keys=True, separators=(',', ':'), ensure_ascii=True))
+    except Exception:
+        sys.stderr.write('STARTUP_ADMISSION_PROBE_UNAVAILABLE\n')
+        sys.exit(2)

@@ -39,6 +39,8 @@
 5. `campaign_config`: 판본마다 공유 prepared 하나, LIF-14 엔진 인자, 체인 준비 연결, 판본 정리 단계
 6. 준비 점검을 일괄 실행 경로와 맞추기(완료, 아래 6절)
 7. 실측 앞단 스크립트(EC2 시작 → Pod 기동 → 입력 생성 → `guard update` → 후보 교체 → 보고서 → 정지)와 플랫폼 실측 실행 버튼
+   - 앞단 `.github/scripts/gpu63/campaign_update.py` `execute`(2026-12-01): 사전 확인 → 판본마다 lifecycle 자산·센서 연쇄·Pod 렌더와 센서 부착 → 기준 판본 기동·관측 → 후보 ENV 선언(기준 호스트 GPU·드라이버 + 후보 릴리스) → 일괄 TOML(공유 prepared·LIF-07 시나리오) → `guard update`(스레드) → 판본 교체(`handoff`) → 보고서 → namespace 정리. 후보 대상 파일은 실행 중 후보 Pod가 선언 ENV와 같은 사실을 보일 때만 쓴다(`MAIN_DECLARED_ENVIRONMENT_MISMATCH`). 기본 Pod 검사(`stock_capture`)는 선언된 센서 추가분을 정확히 떼고 비교한다(`MAIN_SENSOR_OVERLAY_CHANGED`).
+   - 아직 없는 입력: callback(REQ-17~19), 입력 관측(REQ-08), 기록 생산자·세션(SUP-05·07·09~12, OBS-01·02·11, PLT-12), PLT-07·08 결합값. 그 점검은 자기 입력 사유로 멈춘다.
 
 ## 5. GPU에서만 확인할 위험
 

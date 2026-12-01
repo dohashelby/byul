@@ -7,13 +7,16 @@ import json
 import pytest
 
 import campaign_update as front
+import stock_capture as stock
 from guard.collectors import sensor_chain
 from guard.executors.kubernetes_normal_startup_load import sensor_overlay
+from tests.builders import environment
 
 ARGV = ["/models", "--tensor-parallel-size", "1"]
 SESSION = "ab" * 16
 HOSTS = {"sensor-chain": "/run/chain", "lifecycle-assets": "/run/lifecycle", "lifecycle-data": "/run/data",
-         "engine-callbacks": "/run/callbacks", "native-input": "/run/native", "profiler-traces": "/run/traces"}
+         "engine-callbacks": "/run/callbacks", "native-input": "/run/native", "native-input-data": "/run/native-data",
+         "profiler-traces": "/run/traces"}
 PARTS = {"lifecycle": "a" * 64, "engine_callbacks": "b" * 64, "native_input": "c" * 64}
 
 
@@ -37,14 +40,15 @@ def test_sensors_are_added_as_the_declared_overlay_only():
     mounts = {row["mountPath"]: row["readOnly"] for row in container["volumeMounts"]}
     assert mounts == {"/models": True, "/guard-sensor-chain": True, "/guard-lifecycle": True,
                       "/guard-lifecycle/data": False, "/guard-lifecycle/engine-callbacks": True,
-                      "/guard-native-input": True, "/guard-profiler-traces": False}
+                      "/guard-native-input": True, "/guard-native-input/data": False,
+                      "/guard-profiler-traces": False}
     paths = [row["mountPath"] for row in container["volumeMounts"]]
     assert paths.index("/guard-lifecycle") < paths.index("/guard-lifecycle/engine-callbacks")
     assert json.loads(args[3])["torch_profiler_dir"] == "/guard-profiler-traces/" + SESSION
 
 
 @pytest.mark.parametrize("damage", ["missing-required", "unknown-mount", "part-without-mount", "relative",
-                                    "preset-env", "changed-argv"])
+                                    "preset-env", "changed-argv", "part-without-data"])
 def test_attachment_refuses_anything_outside_the_closed_overlay(damage):
     deployment, metadata = _stock()
     hosts, parts = dict(HOSTS), dict(PARTS)
@@ -54,6 +58,8 @@ def test_attachment_refuses_anything_outside_the_closed_overlay(damage):
         hosts["extra"] = "/run/extra"
     elif damage == "part-without-mount":
         del hosts["native-input"]
+    elif damage == "part-without-data":
+        del hosts["native-input-data"]
     elif damage == "relative":
         hosts["sensor-chain"] = "run/chain"
     elif damage == "preset-env":
@@ -63,8 +69,7 @@ def test_attachment_refuses_anything_outside_the_closed_overlay(damage):
     before = deepcopy(deployment)
     with pytest.raises(ValueError):
         front.attach_sensors(deployment, metadata, hosts, parts, SESSION)
-    if damage in {"missing-required", "unknown-mount", "part-without-mount", "relative"}:
-        assert deployment == before
+    assert deployment == before
 
 
 def test_release_profiles_are_the_campaign_composites():
@@ -130,3 +135,38 @@ def test_publish_is_atomic_and_readable(tmp_path):
     front.publish(path, b'{"a": 1}')
     assert path.read_bytes() == b'{"a": 1}' and oct(path.stat().st_mode & 0o777) == "0o644"
     assert not list(tmp_path.glob(".*.partial"))
+
+
+def test_stock_checks_see_the_stock_pod_under_the_declared_overlay():
+    deployment, metadata = _stock()
+    original = deepcopy(deployment["spec"]["template"])
+    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION)
+    template = deployment["spec"]["template"]
+    assert stock.strip_sensor_overlay(template, None) is template
+    assert stock.strip_sensor_overlay(template, metadata["sensor_overlay"]) == original
+    assert metadata["sensor_overlay"]["declaration"]["schema"] == "guard-sensor-overlay/1"
+
+
+@pytest.mark.parametrize("change", ["extra-env", "dropped-arg", "moved-mount", "other-host"])
+def test_anything_beyond_the_declared_overlay_still_fails_the_stock_checks(change):
+    deployment, metadata = _stock()
+    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION)
+    template = deployment["spec"]["template"]
+    container = template["spec"]["containers"][0]
+    if change == "extra-env":
+        container["env"].append({"name": "LD_PRELOAD", "value": "/x.so"})
+    elif change == "dropped-arg":
+        container["args"].pop()
+    elif change == "moved-mount":
+        container["volumeMounts"][-1]["readOnly"] = True
+    else:
+        template["spec"]["volumes"][-1]["hostPath"]["path"] = "/elsewhere"
+    with pytest.raises(ValueError, match="^MAIN_SENSOR_OVERLAY_CHANGED$"):
+        stock.strip_sensor_overlay(template, metadata["sensor_overlay"])
+
+
+def test_a_declared_environment_matches_only_the_same_recorded_facts():
+    declared = environment(id="ENV-DECLARED", engine={"name": "vllm", "version": "0.31.0"})
+    observed = environment(id="ENV-OBSERVED", engine={"name": "vllm", "version": "0.31.0"})
+    other = environment(id="ENV-OTHER", engine={"name": "vllm", "version": "0.30.0"})
+    assert stock.same_environment(declared, observed) and not stock.same_environment(declared, other)

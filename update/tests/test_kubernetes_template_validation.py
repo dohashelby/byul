@@ -61,15 +61,28 @@ def test_other_checks_and_unknown_settings_are_refused():
             PACK.checks["REQ-07"], None, values, object(), Path("/unused"))
 
 
-def test_template_input_transport_admits_exactly_the_req07_request_names_and_override():
-    from guard.adapters import engine_profiles
-    from guard.executors import template_validation
-    from guard.runtime import kubernetes_http as http
-    assert http.TEMPLATE_SAFE_OVERRIDE == template_validation.SAFE_OVERRIDE
-    assert http.TEMPLATE_INPUT_PROFILE in http._BINDING_PROFILES
-    assert engine_profiles.TRANSPORT_FEATURES[http.TEMPLATE_INPUT_PROFILE] == "http_transport"
-    for name in ("before", "before-tokenize", "boundary", "boundary-tokenize", "overbound", "overbound-raw-tokenize",
-                 "override-template", "override-kwargs-tokenize", "search-12-tokenize"):
-        assert http._TEMPLATE_INPUT_LABEL.fullmatch(name), name
-    for name in ("after", "tokenize-A", "override-other", "search-x", "before-tokenize-2"):
-        assert not http._TEMPLATE_INPUT_LABEL.fullmatch(name), name
+def test_template_input_transport_carries_only_req07_names_and_the_safe_override(monkeypatch):
+    from guard.executors import kubernetes_template_validation as module
+    from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
+    sent = []
+
+    def base_call(self, network, requests, timeout):
+        sent.append([dict(r) for r in requests])
+        return [{"id": requests[0]["id"], "outcome": 200}]
+
+    monkeypatch.setattr(KubernetesHTTP, "__call__", base_call)
+    transport = object.__new__(module.TemplateInputTransport)
+    for name in ("before", "before-tokenize", "boundary", "overbound-raw-tokenize", "override-template",
+                 "override-kwargs-tokenize", "search-12-tokenize"):
+        body = {"model": "test-model"}
+        if name == "override-template":
+            body["chat_template"] = module.SAFE_OVERRIDE
+        assert transport("kubernetes-probe", [{"id": name, "body": body}], 3) == [{"id": name, "outcome": 200}]
+    assert {request[0]["id"] for request in sent} == {module.CARRIER_ID}
+    for request in ({"id": "after", "body": {}}, {"id": "search-x", "body": {}},
+                    {"id": "override-template", "body": {"chat_template": "{{ evil }}"}},
+                    {"id": "override-kwargs", "body": {"chat_template_kwargs": {"chat_template": "x"}}}):
+        with pytest.raises(KubernetesBindingError):
+            transport("kubernetes-probe", [request], 3)
+    with pytest.raises(KubernetesBindingError):
+        transport("kubernetes-probe", [{"id": "before", "body": {}}, {"id": "boundary", "body": {}}], 3)

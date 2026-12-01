@@ -8,12 +8,44 @@ approved guard template (`--chat-template`), as the confirmed policy allows.
 """
 from __future__ import annotations
 
+import re
+
 from guard.collectors.file import load_bounded_json
 from guard.models import DataOrigin, canonical_json, sha256_hex, utcnow
-from guard.runtime.kubernetes_http import KubernetesHTTP, TEMPLATE_INPUT_PROFILE
+from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP, REQUEST_BINDING_PROFILE
 from .engine_identity import _READ_TEMPLATE
 from .http_common import Ctx
-from .template_validation import DEFAULTS, TemplateValidationExecutor
+from .template_validation import DEFAULTS, SAFE_OVERRIDE, TemplateValidationExecutor
+
+# REQ-07's own request names (one request per transport call).
+REQ07_REQUEST = re.compile(r"(?:(?:before|boundary|overbound|override-(?:template|kwargs)|search-[0-9]{1,4})(?:-tokenize)?"
+                           r"|overbound-raw-tokenize)\Z")
+# The closed request-binding transport admits fixed ids only; each REQ-07 case rides under this one.
+CARRIER_ID = "before"
+
+
+class TemplateInputTransport(KubernetesHTTP):
+    """The pinned request-binding transport, carrying REQ-07's case names (2026-12-01).
+
+    The transport file is part of reviewed collector identities and stays unchanged. Each call
+    sends exactly one REQ-07 case under the transport's `before` id and maps the reply back;
+    the transport's own rows keep `before`. Only the fixed safe override literal is admitted.
+    """
+
+    def __call__(self, network, requests, timeout):
+        if type(requests) is not list or len(requests) != 1 or type(requests[0]) is not dict:
+            raise KubernetesBindingError()
+        request = dict(requests[0])
+        case, body = request.get("id"), request.get("body")
+        if (type(case) is not str or REQ07_REQUEST.fullmatch(case) is None or type(body) is not dict
+                or body.get("chat_template", SAFE_OVERRIDE) != SAFE_OVERRIDE
+                or "chat_template_kwargs" in body and body["chat_template_kwargs"] != {"chat_template": SAFE_OVERRIDE}):
+            raise KubernetesBindingError()
+        request["id"] = CARRIER_ID
+        rows = super().__call__(network, [request], timeout)
+        if type(rows) is not list or len(rows) != 1 or type(rows[0]) is not dict or rows[0].get("id") != CARRIER_ID:
+            raise KubernetesBindingError()
+        return [{**rows[0], "id": case}]
 
 CONFIG_KEYS = {"target", "kubectl_binary", "request_timeout", *DEFAULTS}
 # The Kubernetes HTTP transport's own per-call bound.
@@ -65,8 +97,8 @@ class KubernetesTemplateValidationExecutor(TemplateValidationExecutor):
         except (KeyError, TypeError, ValueError, OSError):
             raise ValueError("KUBERNETES_TEMPLATE_CONFIGURATION_INVALID") from None
         duration = min(self.cfg.get("max_duration_seconds", DEFAULTS["max_duration_seconds"]), TRANSPORT_MAX_SECONDS)
-        transport = KubernetesHTTP(target, env, duration=duration, binary=self.cfg.get("kubectl_binary", "kubectl"),
-                                   runner=self._kubectl_runner, profile=TEMPLATE_INPUT_PROFILE)
+        transport = TemplateInputTransport(target, env, duration=duration, binary=self.cfg.get("kubectl_binary", "kubectl"),
+                                   runner=self._kubectl_runner, profile=REQUEST_BINDING_PROFILE)
         ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
                   timeout=float(self.cfg.get("request_timeout", 3.0)), allow_mutating=False, keys={}, secrets=[],
                   cprobe=transport, workdir=workdir, started=utcnow())

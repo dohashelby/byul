@@ -23,10 +23,6 @@ from .bounded import capture_pipes, strict_json
 
 PROFILE = "kubernetes-owned-sampling-http-v1"
 REQUEST_BINDING_PROFILE = "kubernetes-owned-request-binding-http-v1"
-# REQ-07 fixed-template challenge (2026-12-01): its own closed request names and one literal override.
-TEMPLATE_INPUT_PROFILE = "kubernetes-owned-template-input-http-v1"
-TEMPLATE_SAFE_OVERRIDE = "GUARD_SAFE_OVERRIDE_ONLY\n"
-_TEMPLATE_INPUT_LABEL = re.compile(r"(?:(?:before|boundary|overbound|override-(?:template|kwargs)|search-[0-9]{1,4})(?:-tokenize)?|overbound-raw-tokenize)\Z")
 VALIDATION_ERROR_PROFILE = "kubernetes-owned-validation-error-http-v1"
 MODEL_AUTHORIZATION_PROFILE = "kubernetes-owned-model-authorization-http-v1"
 ROUTE_AUTHENTICATION_PROFILE = "kubernetes-owned-native-route-http-v1"
@@ -44,7 +40,7 @@ GATEWAY_EVENT_PROFILE = "kubernetes-owned-gateway-event-http-v1"
 from .kubernetes_observation import PROFILE as REQUIRED_EVENT_PROFILE
 from .kubernetes_observation_state import PROFILE as OBSERVATION_STATE_PROFILE
 _CLOSE_PROFILES = frozenset({SGLANG_TERMINATION_PROFILE,TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, OBSERVATION_STATE_PROFILE})
-_BINDING_PROFILES = frozenset({SGLANG_TERMINATION_PROFILE,ENGINE_CALLBACK_PROFILE, REQUEST_BINDING_PROFILE, TEMPLATE_INPUT_PROFILE, VALIDATION_ERROR_PROFILE, MODEL_AUTHORIZATION_PROFILE, ROUTE_AUTHENTICATION_PROFILE, ONLINE_INPUT_PROFILE, TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE, OBSERVATION_STATE_PROFILE, INPUT_VALIDATION_PROFILE, RESPONSE_CONTENT_PROFILE, LOG_INTEGRITY_PROFILE, USAGE_CONTROL_PROFILE, GATEWAY_EVENT_PROFILE})
+_BINDING_PROFILES = frozenset({SGLANG_TERMINATION_PROFILE,ENGINE_CALLBACK_PROFILE, REQUEST_BINDING_PROFILE, VALIDATION_ERROR_PROFILE, MODEL_AUTHORIZATION_PROFILE, ROUTE_AUTHENTICATION_PROFILE, ONLINE_INPUT_PROFILE, TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE, OBSERVATION_STATE_PROFILE, INPUT_VALIDATION_PROFILE, RESPONSE_CONTENT_PROFILE, LOG_INTEGRITY_PROFILE, USAGE_CONTROL_PROFILE, GATEWAY_EVENT_PROFILE})
 _INPUT_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _MODULE_ROOT = re.compile(r"/[A-Za-z0-9._/-]{1,255}")
 _MODULE_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}(/[A-Za-z0-9][A-Za-z0-9._-]{0,127})?")
@@ -670,8 +666,6 @@ class KubernetesHTTP:
     def _binding_requests(self, network, requests, timeout):
         ids=[]
         label=re.compile(r"(?:tokenize-[AB]|before|after|(?:json|sse)-(?:generated|distinct_body|collision_body|collision_header)-[AB])\Z")
-        if self.profile == TEMPLATE_INPUT_PROFILE:
-            label=_TEMPLATE_INPUT_LABEL
         try:
             with self.lock:
                 if self.failed:raise KubernetesBindingError()
@@ -773,11 +767,6 @@ class KubernetesHTTP:
                         or url.path not in paths
                         or url.path=="/tokenize" and mode!="json"
                         or type(value.get("body")) is not dict or models is not None and value["body"].get("model") not in models):
-                    raise KubernetesBindingError()
-                if self.profile == TEMPLATE_INPUT_PROFILE and (
-                        value["body"].get("chat_template", TEMPLATE_SAFE_OVERRIDE) != TEMPLATE_SAFE_OVERRIDE
-                        or "chat_template_kwargs" in value["body"]
-                        and value["body"]["chat_template_kwargs"] != {"chat_template": TEMPLATE_SAFE_OVERRIDE}):
                     raise KubernetesBindingError()
                 value.setdefault("mode","json");prepared.append(value)
             if len(set(ids))!=len(ids):raise KubernetesBindingError()
@@ -1649,7 +1638,7 @@ class KubernetesHTTP:
     def template_snapshot(self, identity, argv, command, reader):
         """Fixed bounded reader in the exact owned engine generation; no raw spec retained."""
         try:
-            if (self.profile not in {REQUEST_BINDING_PROFILE, TEMPLATE_INPUT_PROFILE} or sha256_hex(reader.encode())!=TEMPLATE_READER_SHA256
+            if (self.profile!=REQUEST_BINDING_PROFILE or sha256_hex(reader.encode())!=TEMPLATE_READER_SHA256
                     or identity.get("container_path")!="/guard-assets/chat/guard-text-chat-v1.jinja"
                     or type(command) is not list or not command or any(type(v) is not str or not v or len(v)>256 for v in command)):
                 raise KubernetesBindingError()

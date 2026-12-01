@@ -59,7 +59,7 @@ TRANSPORT_FEATURES = {
     'kubernetes-owned-input-validation-http-v1': 'native_input',
 }
 
-TRANSPORT_FEATURES.update({'kubernetes-owned-sampling-http-v1': 'http_transport', 'kubernetes-owned-request-binding-http-v1': 'http_transport', 'kubernetes-owned-template-input-http-v1': 'http_transport', 'kubernetes-owned-engine-callback-http-v1': 'native_lifecycle', 'kubernetes-owned-response-content-http-v1': 'http_transport', 'kubernetes-owned-log-integrity-http-v1': 'log_integrity', 'kubernetes-owned-usage-control-http-v1': 'native_lifecycle', 'kubernetes-owned-gateway-event-http-v1': 'http_transport'})
+TRANSPORT_FEATURES.update({'kubernetes-owned-sampling-http-v1': 'http_transport', 'kubernetes-owned-request-binding-http-v1': 'http_transport', 'kubernetes-owned-engine-callback-http-v1': 'native_lifecycle', 'kubernetes-owned-response-content-http-v1': 'http_transport', 'kubernetes-owned-log-integrity-http-v1': 'log_integrity', 'kubernetes-owned-usage-control-http-v1': 'native_lifecycle', 'kubernetes-owned-gateway-event-http-v1': 'http_transport'})
 
 # Engine-bound Kubernetes executors and the catalog feature that admits them
 # for one engine release (M-A6 executor-level version table, 2026-11-15).

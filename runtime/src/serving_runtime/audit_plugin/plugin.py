@@ -86,6 +86,7 @@ class AuditSpan:
     input_bytes: int = 0
     input_sha256: str | None = None
     net_key: dict[str, Any] | None = None
+    external_request_id: str | None = None
 
 
 class AuditSpanWriter:
@@ -266,13 +267,17 @@ class AuditSpanWriter:
                     self.dropped_spans += 1
             if unhealthy is not None:
                 raise OSError(f"audit writer unhealthy: {unhealthy}")
+        ext_req_id = span.external_request_id
+        if ext_req_id is None and isinstance(span.request_id, str) and span.request_id.startswith(("chatcmpl-", "cmpl-")):
+            ext_req_id = span.request_id
         record: dict[str, Any] = {
             "schema_version": AUDIT_SCHEMA_VERSION,
             "engine": self.engine,
             "plugin_version": PLUGIN_VERSION,
             "plugin_sha256": self.plugin_sha256,
             "request_id": span.request_id,
-            "gateway_request_id": _gateway_request_id(span.request_id),
+            "external_request_id": ext_req_id,
+            "gateway_request_id": _gateway_request_id(span.request_id, explicit_external_id=ext_req_id),
             "stage": span.stage,
             "pid": os.getpid(),
             "tid": threading.get_native_id(),
@@ -374,6 +379,18 @@ class InstallReport:
     skipped_stages: tuple[str, ...]
 
 
+def _extract_hook_request_ids(
+    extractor: Callable[..., Any] | None,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    extracted = extractor(*args, **kwargs) if extractor is not None else None
+    if isinstance(extracted, tuple) and len(extracted) == 2:
+        req_id, ext_id = extracted
+        return (req_id or current_request_id()), (ext_id if isinstance(ext_id, str) and ext_id else None)
+    return (extracted if isinstance(extracted, str) and extracted else current_request_id()), None
+
+
 def wrap_sync_stage(
     target: Any,
     attr_name: str,
@@ -382,7 +399,7 @@ def wrap_sync_stage(
     *,
     input_extractor: Callable[..., object] | None = None,
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None,
-    request_id_extractor: Callable[..., str | None] | None = None,
+    request_id_extractor: Callable[..., Any] | None = None,
 ) -> bool:
     """Idempotently wrap a synchronous function or method on ``target``."""
     original = getattr(target, attr_name, None)
@@ -394,11 +411,7 @@ def wrap_sync_stage(
     @functools.wraps(original)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         writer.ensure_healthy()
-        req_id = (
-            request_id_extractor(*args, **kwargs)
-            if request_id_extractor is not None
-            else None
-        ) or current_request_id()
+        req_id, ext_req_id = _extract_hook_request_ids(request_id_extractor, args, kwargs)
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
@@ -428,6 +441,7 @@ def wrap_sync_stage(
                     input_bytes=in_bytes,
                     input_sha256=in_hash,
                     net_key=net_key,
+                    external_request_id=ext_req_id,
                 )
             )
 
@@ -445,7 +459,7 @@ def wrap_async_stage(
     *,
     input_extractor: Callable[..., object] | None = None,
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None,
-    request_id_extractor: Callable[..., str | None] | None = None,
+    request_id_extractor: Callable[..., Any] | None = None,
 ) -> bool:
     """Idempotently wrap an async coroutine function or method on ``target``."""
     original = getattr(target, attr_name, None)
@@ -457,11 +471,7 @@ def wrap_async_stage(
     @functools.wraps(original)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
         writer.ensure_healthy()
-        req_id = (
-            request_id_extractor(*args, **kwargs)
-            if request_id_extractor is not None
-            else None
-        ) or current_request_id()
+        req_id, ext_req_id = _extract_hook_request_ids(request_id_extractor, args, kwargs)
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
@@ -491,6 +501,7 @@ def wrap_async_stage(
                     input_bytes=in_bytes,
                     input_sha256=in_hash,
                     net_key=net_key,
+                    external_request_id=ext_req_id,
                 )
             )
 

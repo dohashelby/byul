@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
@@ -66,6 +67,9 @@ def _event_process_ids(event: dict[str, Any]) -> tuple[int | None, int | None]:
     return pid_val, tid_val
 
 
+_INTERNAL_CORE_SUFFIX_RE = re.compile(r"^((?:chatcmpl|cmpl)-.+)-[0-9a-fA-F]{8}$")
+
+
 def _strip_prefix(req_id: object) -> str | None:
     if not isinstance(req_id, str) or not req_id:
         return None
@@ -75,18 +79,31 @@ def _strip_prefix(req_id: object) -> str | None:
     return req_id
 
 
+def _id_variants(raw: object) -> list[str]:
+    """Return ordered lookup variants across Gateway ID, X-Request-Id, external ID, and core internal ID."""
+    if not isinstance(raw, str) or not raw:
+        return []
+    variants: list[str] = [raw]
+    match = _INTERNAL_CORE_SUFFIX_RE.match(raw)
+    if match:
+        ext = match.group(1)
+        if ext not in variants:
+            variants.append(ext)
+        stripped_ext = _strip_prefix(ext)
+        if stripped_ext and stripped_ext not in variants:
+            variants.append(stripped_ext)
+    stripped = _strip_prefix(raw)
+    if stripped and stripped not in variants:
+        variants.append(stripped)
+    return variants
+
+
 def _candidate_index(candidates: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     index: dict[str, dict[str, Any]] = {}
     for cand in candidates:
-        req_id = cand.get("request_id")
-        up_id = cand.get("upstream_request_id")
-        if isinstance(req_id, str) and req_id:
-            index[req_id] = cand
-        if isinstance(up_id, str) and up_id:
-            index[up_id] = cand
-            stripped = _strip_prefix(up_id)
-            if stripped:
-                index[stripped] = cand
+        for field in ("request_id", "upstream_request_id", "x_request_id"):
+            for key in _id_variants(cand.get(field)):
+                index.setdefault(key, cand)
     return index
 
 
@@ -106,9 +123,10 @@ def _ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None, tid
 
 
 def _resolve_candidate(record: dict[str, Any], index: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
-    for key in (record.get("gateway_request_id"), record.get("request_id"), _strip_prefix(record.get("request_id"))):
-        if isinstance(key, str) and key in index:
-            return index[key]
+    for field in ("gateway_request_id", "external_request_id", "request_id"):
+        for key in _id_variants(record.get(field)):
+            if key in index:
+                return index[key]
     return None
 
 

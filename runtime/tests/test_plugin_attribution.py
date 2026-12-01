@@ -224,3 +224,126 @@ class PluginAttributionScenariosTests(unittest.TestCase):
         self.assertIsNone(default_args.engine_audit_dir)
         custom_args = parser.parse_args(["serve", "--engine-audit-dir", "/srv/serving/observation/engine-audit"])
         self.assertEqual(custom_args.engine_audit_dir, "/srv/serving/observation/engine-audit")
+
+    def test_grammar_compile_internal_core_id_attributes_to_gateway_request_id(self) -> None:
+        import os
+        import threading
+        import types
+        from serving_runtime.audit_plugin.plugin import (
+            AuditSpanWriter,
+            HookSpec,
+            WriterOptions,
+            install_audit_hooks,
+        )
+        from serving_runtime.audit_plugin.vllm_hooks import (
+            extract_grammar_input,
+            extract_grammar_request_id,
+        )
+
+        class StubStructuredOutputManager:
+            def _create_grammar(self, request):
+                return f"grammar:{request.request_id}"
+
+        req_alpha = "a" * 32
+        req_beta = "b" * 32
+        req_gamma = "c" * 32
+        req_other = "d" * 32
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            audit_file = audit_dir / "engine_audit.core.pid1000.jsonl"
+            writer = AuditSpanWriter(audit_file, options=WriterOptions(async_write=False))
+            try:
+                install_audit_hooks(
+                    [
+                        HookSpec(
+                            target=StubStructuredOutputManager,
+                            attr_name="_create_grammar",
+                            stage="grammar_compile",
+                            input_extractor=extract_grammar_input,
+                            request_id_extractor=extract_grammar_request_id,
+                        )
+                    ],
+                    writer,
+                )
+                mgr = StubStructuredOutputManager()
+                # Case 1: engine core Request has both internal request_id and external_req_id
+                mgr._create_grammar(
+                    types.SimpleNamespace(
+                        request_id=f"chatcmpl-{req_alpha}-1a2b3c4d",
+                        external_req_id=f"chatcmpl-{req_alpha}",
+                        structured_output_params={"json": {"type": "object"}},
+                    )
+                )
+                # Case 2: engine core Request has ONLY internal request_id (<external>-<8 hex>)
+                mgr._create_grammar(
+                    types.SimpleNamespace(
+                        request_id=f"chatcmpl-{req_beta}-9f8e7d6c",
+                        structured_output_params={"grammar": "root ::= 'ok'"},
+                    )
+                )
+            finally:
+                writer.close()
+
+            span_rows = [json.loads(line) for line in audit_file.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(span_rows), 2)
+            self.assertEqual(span_rows[0]["request_id"], f"chatcmpl-{req_alpha}-1a2b3c4d")
+            self.assertEqual(span_rows[0]["external_request_id"], f"chatcmpl-{req_alpha}")
+            self.assertEqual(span_rows[0]["gateway_request_id"], req_alpha)
+            self.assertEqual(span_rows[1]["request_id"], f"chatcmpl-{req_beta}-9f8e7d6c")
+            self.assertEqual(span_rows[1]["external_request_id"], f"chatcmpl-{req_beta}")
+            self.assertEqual(span_rows[1]["gateway_request_id"], req_beta)
+
+            # Case 3: legacy/minimal core span with ONLY internal request_id (no external/gateway fields)
+            now = datetime.now(timezone.utc)
+            gamma_row = {
+                "schema_version": "engine-audit-span/1.0",
+                "engine": "vllm",
+                "plugin_version": "0.1.0",
+                "plugin_sha256": "e" * 64,
+                "request_id": f"chatcmpl-{req_gamma}-0011aabb",
+                "stage": "grammar_compile",
+                "pid": os.getpid(),
+                "tid": threading.get_native_id(),
+                "start_mono_ns": 1,
+                "end_mono_ns": 2,
+                "start_wall": _iso(now, -2.0),
+                "end_wall": _iso(now, 2.0),
+                "outcome": "ok",
+                "input_bytes": 64,
+            }
+            with audit_file.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(gamma_row) + "\n")
+
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            for rid, uid in (
+                (req_alpha, f"chatcmpl-{req_alpha}"),
+                (req_beta, f"chatcmpl-{req_beta}"),
+                (req_gamma, req_gamma),  # Gateway recorded bare X-Request-Id without chatcmpl- prefix
+                (req_other, f"chatcmpl-{req_other}"),
+            ):
+                for row in _gateway_pair(now, request_id=rid, upstream_id=uid, start_s=-5.0, end_s=5.0):
+                    gw_store.append(row)
+
+            # Use distinct tids on the written spans so each Tetragon event targets one span
+            all_rows = [json.loads(line) for line in audit_file.read_text(encoding="utf-8").splitlines()]
+            all_rows[0]["tid"] = 5001
+            all_rows[1]["tid"] = 5002
+            all_rows[2]["tid"] = 5003
+            audit_file.write_text("\n".join(json.dumps(r) for r in all_rows) + "\n", encoding="utf-8")
+
+            pid = os.getpid()
+            events = [
+                _tetragon_event(now, event_key="a" * 64, at_s=0.0, pid=pid, tid=5001),
+                _tetragon_event(now, event_key="b" * 64, at_s=0.0, pid=pid, tid=5002),
+                _tetragon_event(now, event_key="c" * 64, at_s=0.0, pid=pid, tid=5003),
+            ]
+            projected = project_request_attribution(events, gw_store, engine_audit_path=audit_dir)
+            for idx, expected_gw_id in enumerate((req_alpha, req_beta, req_gamma)):
+                req_info = projected[idx]["request_attribution"]["request"]
+                self.assertEqual(req_info["candidate_count"], 4)
+                self.assertEqual(req_info["attribution_evidence"]["tier"], "plugin_matched")
+                self.assertEqual(req_info["attribution_evidence"]["plugin_match"]["request_id"], expected_gw_id)
+                self.assertEqual(req_info["attribution_evidence"]["plugin_match"]["stage"], "grammar_compile")

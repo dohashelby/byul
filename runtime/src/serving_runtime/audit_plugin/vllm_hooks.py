@@ -11,7 +11,7 @@ import sys
 from typing import Any, Callable
 import uuid
 
-from serving_runtime.audit_plugin.context import request_context
+from serving_runtime.audit_plugin.context import external_request_id, request_context
 
 
 _CORE_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
@@ -42,10 +42,20 @@ def extract_tool_parser_streaming_input(*args: Any, **kwargs: Any) -> object:
     return args[2] if len(args) > 2 else None
 
 
-def extract_grammar_request_id(*args: Any, **kwargs: Any) -> str | None:
+def extract_grammar_request_id(*args: Any, **kwargs: Any) -> tuple[str | None, str | None] | None:
     req = kwargs.get("request") if "request" in kwargs else (args[1] if len(args) > 1 else None)
-    req_id = getattr(req, "request_id", None) if req is not None else None
-    return req_id if isinstance(req_id, str) and req_id else None
+    if req is None:
+        return None
+    req_id = getattr(req, "request_id", None)
+    internal = req_id if isinstance(req_id, str) and req_id else None
+    explicit_ext = getattr(req, "external_req_id", None)
+    ext_id = external_request_id(
+        internal,
+        explicit_external_id=explicit_ext if isinstance(explicit_ext, str) else None,
+    )
+    if internal is None and ext_id is None:
+        return None
+    return internal, ext_id
 
 
 def extract_grammar_input(*args: Any, **kwargs: Any) -> object:

@@ -11,10 +11,10 @@ import threading
 import time
 from typing import Any, Iterable, Iterator
 
-from serving_runtime.audit_plugin.plugin import (
+from serving_runtime.audit_plugin.context import (
     PLUGIN_VERSION,
-    AuditSpanWriter,
     current_request_id,
+    gateway_request_id,
 )
 
 
@@ -213,7 +213,7 @@ class SysAuditCollector:
 
     def __init__(
         self,
-        writer: AuditSpanWriter,
+        writer: Any,
         *,
         allowed_import_roots: frozenset[str] = DEFAULT_ALLOWED_IMPORT_ROOTS,
         sensitive_path_prefixes: tuple[str, ...] = DEFAULT_SENSITIVE_PATH_PREFIXES,

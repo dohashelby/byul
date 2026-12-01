@@ -26,39 +26,18 @@ import time
 from typing import Any, Callable, Iterator, Mapping, TextIO
 
 
-AUDIT_SCHEMA_VERSION = "engine-audit-span/1.0"
-PLUGIN_VERSION = "0.1.0"
-_CURRENT_REQUEST_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "byul_audit_request_id", default=None
+from serving_runtime.audit_plugin.context import (
+    AUDIT_SCHEMA_VERSION,
+    PLUGIN_VERSION,
+    current_request_id,
+    gateway_request_id as _gateway_request_id,
+    request_context,
 )
 
 
 def compute_file_sha256(path: str | Path) -> str:
     """Return the lowercase SHA-256 hex digest of a file."""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def current_request_id() -> str | None:
-    return _CURRENT_REQUEST_ID.get()
-
-
-def _gateway_request_id(request_id: str | None) -> str | None:
-    if not request_id:
-        return None
-    for prefix in ("chatcmpl-", "cmpl-"):
-        if request_id.startswith(prefix):
-            return request_id[len(prefix) :]
-    return request_id
-
-
-@contextmanager
-def request_context(request_id: str | None) -> Iterator[None]:
-    """Bind a request_id into the current async/thread execution context."""
-    token = _CURRENT_REQUEST_ID.set(request_id)
-    try:
-        yield
-    finally:
-        _CURRENT_REQUEST_ID.reset(token)
 
 
 def _utc_iso_now() -> str:

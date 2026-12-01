@@ -485,6 +485,18 @@ def role_settings(policy_values):
             "stored_responses": {"A": ROLE_KEY_ENV["A"], "B": ROLE_KEY_ENV["B"]}}
 
 
+def functional_role_settings(policy_values):
+    """REQ-01's normal control (pack role `allowed`) goes as the policy's one allowed caller.
+
+    The confirmed policy names that principal (`gateway-sa`); the executor's roles may hold only
+    policy callers, so the pack role name is mapped to it instead of being added as a role.
+    """
+    callers = policy_values.get("REQ-01", {}).get("allowed_callers")
+    if type(callers) is not list or len(callers) != 1 or type(callers[0]) is not str:
+        raise ValueError("CAMPAIGN_ROUTE_PRINCIPALS_UNDECLARED")
+    return {"direct_route": {"allowed": callers[0]}}
+
+
 def _json_text(value):
     return json.dumps(value, indent=2) + "\n"
 
@@ -739,7 +751,8 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
     return captured
 
 
-def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None, roles=None):
+def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None, roles=None,
+                           functional_roles=None):
     """The one campaign TOML with each version's callback manifests and LIF-07 scenarios."""
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store))
@@ -761,6 +774,9 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     for executor, value in (roles or {}).items():
         if executor in config["executors"]:
             config.setdefault(executor, {})["roles"] = dict(value)
+    for executor, value in (functional_roles or {}).items():
+        if executor in config["executors"]:
+            config.setdefault(executor, {})["functional_roles"] = dict(value)
     declared = campaign.declare_scenarios(config, pack, envs, scenarios)
     return config, {"fragments": merged, "declared_scenarios": declared,
                     "operator_declarations": campaign.operator_declarations(pack, config)}
@@ -907,7 +923,8 @@ def execute(args):
             pack, envs, checks, {"baseline": observed["target_path"], "candidate": candidate_target},
             states, root / "store", root / "scenarios",
             sides={side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},
-            roles=role_settings(policy.values))
+            roles=role_settings(policy.values),
+            functional_roles=functional_role_settings(policy.values))
         campaign.write(config, export / "campaign.toml")
         stock.save(export, "campaign-assembly.json", assembly)
         result.update(selected=checks, environments={"baseline": str(observed["environment_path"]),

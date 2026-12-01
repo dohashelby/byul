@@ -435,6 +435,12 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         elif (type(policy_values.get('required_targets')) is list
                 and 'gateway' in policy_values['required_targets']):
             return stopped(ExecStatus.NOT_RUN, GATEWAY_TARGET_REQUIRED)
+    # The all-selected review campaign runs on the stock target; lab-only readers stop before access.
+    if cfg.executors[item.executor] == 'kubernetes' and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
+        from guard.executors.kubernetes_lab_targets import lab_target_gap
+        lab_gap = lab_target_gap(check.id, item.executor, section)
+        if lab_gap is not None:
+            return stopped(ExecStatus.NOT_RUN, lab_gap)
     retry_target = None
     locked_record_target = check.id in {"LIF-12", "OBS-11"} and type(section) is dict and section.get(option) is True
     staged_collection_status = (locked_record_target and check.id == "OBS-11"

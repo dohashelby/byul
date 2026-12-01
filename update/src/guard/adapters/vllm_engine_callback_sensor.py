@@ -103,7 +103,8 @@ for _name in profiler_local.SPECS:
     MODULES.setdefault(_name, ())
 # Engine request ids carry generated prefixes and suffixes around this tag.
 TAG = re.compile(r'byul-cb-[0-9a-f]{32}')
-MAX_FILE_BYTES = 16 * 1024 ** 2
+# One boot per version writes every callback check (REQ-17 timing groups alone ~24 MB, run 9, 2026-12-01).
+MAX_FILE_BYTES = 64 * 1024 ** 2
 FAULT_POINT = '_execute_worker_rpc'
 FAULT_FILE = 'lab-fault-exception'
 

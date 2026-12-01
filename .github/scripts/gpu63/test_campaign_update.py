@@ -477,3 +477,8 @@ def test_lab_gateway_carries_token_hashes_only_and_points_at_the_engine_pod():
     assert roles["direct_route"] == {"gateway-sa": "GUARD_CAMPAIGN_KEY_GENERAL"}
     with pytest.raises(ValueError, match="^CAMPAIGN_ROUTE_PRINCIPALS_UNDECLARED$"):
         front.role_settings({})
+    # REQ-01's pack normal control (`allowed`) goes as the policy's caller, not as an extra role.
+    assert front.functional_role_settings({"REQ-01": {"allowed_callers": ["gateway-sa"]}}) == {
+        "direct_route": {"allowed": "gateway-sa"}}
+    with pytest.raises(ValueError, match="^CAMPAIGN_ROUTE_PRINCIPALS_UNDECLARED$"):
+        front.functional_role_settings({"REQ-01": {"allowed_callers": ["a", "b"]}})

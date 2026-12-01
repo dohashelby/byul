@@ -1,0 +1,50 @@
+"""Run 9 ABORTED causes turned into completed runs or recorded NOT_RUN causes (2026-12-02)."""
+import json
+
+import pytest
+
+from guard.adapters import vllm_engine_callback_sensor as sensor
+from guard.executors.engine_sensor import CALLBACK_ROW_MARGIN, callback_file_limit_reached
+from guard.executors.kubernetes_lab_targets import LAB_TARGET_CHECKS, LAB_TARGET_REQUIRED, lab_target_gap
+
+
+def _target(tmp_path, **values):
+    path = tmp_path / 'target.json'
+    path.write_text(json.dumps({'schema': 'fixture', **values}))
+    return str(path)
+
+
+@pytest.mark.parametrize('check,executor', sorted(LAB_TARGET_CHECKS))
+def test_stock_target_is_a_recorded_lab_requirement(tmp_path, check, executor):
+    assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=False)}) == LAB_TARGET_REQUIRED
+    assert lab_target_gap(check, executor, {'target': _target(tmp_path)}) == LAB_TARGET_REQUIRED
+    assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=True)}) is None
+
+
+@pytest.mark.parametrize('section', [None, {}, {'target': ''}, {'target': 3}, {'target': '/nonexistent/target.json'}])
+def test_unreadable_target_is_left_to_the_executor(section):
+    assert lab_target_gap('REQ-06', 'stored_responses', section) is None
+
+
+def test_other_checks_and_executors_are_not_gated(tmp_path):
+    section = {'target': _target(tmp_path, lab=False)}
+    assert lab_target_gap('REQ-07', 'template_validation', section) is None
+    assert lab_target_gap('LIF-12', 'stored_responses', section) is None
+
+
+def test_callback_file_cap_holds_one_boot_of_callback_checks():
+    # Run 9: REQ-17 alone wrote ~24 MB before the 16 MiB cap cut REQ-17 part 2 and all of REQ-18.
+    assert sensor.MAX_FILE_BYTES == 64 * 1024 ** 2
+
+
+@pytest.mark.parametrize('cursor,reached', [
+    ({'callbacks-7.jsonl': 16_776_851}, False),
+    ({'callbacks-7.jsonl': sensor.MAX_FILE_BYTES - CALLBACK_ROW_MARGIN}, False),
+    ({'callbacks-7.jsonl': sensor.MAX_FILE_BYTES - CALLBACK_ROW_MARGIN + 1}, True),
+    ({'callbacks-7.jsonl': 10, 'callbacks-9.jsonl': sensor.MAX_FILE_BYTES}, True),
+    ({}, False),
+    (None, False),
+])
+def test_a_file_ending_at_the_cap_reads_as_truncated(cursor, reached):
+    assert callback_file_limit_reached({'events': [], 'truncated': False, 'next_cursor': cursor}) is reached
+    assert callback_file_limit_reached(None) is False

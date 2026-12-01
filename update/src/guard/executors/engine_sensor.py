@@ -38,6 +38,21 @@ INFORMATIONAL_GAPS = frozenset({'CACHE_CALLBACK_WEAK_OBJECT_IDENTITY_UNAVAILABLE
 CALLBACK_CHECKS = frozenset({'LIF-13', 'REQ-14', 'REQ-15', 'REQ-16', 'REQ-17', 'REQ-18', 'REQ-19', 'REQ-20', 'REQ-21'})
 
 
+# The page reader's per-row cap (runtime/assets/callback_page.py.txt MAX_ROW).
+CALLBACK_ROW_MARGIN = 256 * 1024
+
+
+def callback_file_limit_reached(read):
+    """A callback file that ended within one reader row of the sensor's file cap may have lost rows.
+
+    The sensor refuses rows past its cap and can no longer write a gap row into that file,
+    so the read alone looks complete (run 9: REQ-18 read no rows and reported no slot reuse).
+    """
+    from guard.adapters.vllm_engine_callback_sensor import MAX_FILE_BYTES
+    cursor = read.get('next_cursor') if type(read) is dict else None
+    return type(cursor) is dict and any(type(end) is int and end > MAX_FILE_BYTES - CALLBACK_ROW_MARGIN for end in cursor.values())
+
+
 def _callback_elapsed_ms(row):
     """Use the probe's request clock, never the enclosing kubectl wall time."""
     if row.get('outcome') != 200 or row.get('capture_complete') is not True:
@@ -552,7 +567,7 @@ class EngineSensorExecutor:
             else:
                 events = read['events'] if any('principal' in case for case in cases) else projection.window(
                     read['events'], engine_callbacks.load_secret(self.cfg['prepared']), barrier)
-            if read['truncated']:
+            if read['truncated'] or callback_file_limit_reached(read):
                 cleanup.append('ENGINE_SENSOR_CALLBACK_EVENTS_TRUNCATED')
         except KubernetesBindingError:
             events = []; cleanup.append('ENGINE_SENSOR_CALLBACK_EVENTS_UNAVAILABLE')

@@ -250,6 +250,8 @@ class Ctx:
     fixed_route_fixture: bool = False
     route_fixture_inputs: dict | None = None
     http_probe_profile: str = http_probe.TRANSPORT_PROFILE
+    # Functional probe role (the pack's `as_role`) -> the configured principal role sending it (2026-12-02).
+    functional_roles: dict[str, str] = field(default_factory=dict)
     api_model: str | None = field(init=False)
 
     def __post_init__(self):
@@ -529,12 +531,13 @@ def functional_requests(ctx: Ctx, via: str = "gateway") -> tuple[list[dict], dic
         if fp.via != via:
             raise RuntimeError(f"functional probe {pid}: via={fp.via} is not supported by this executor (via={via})")
         pr = ProbeRequest(fp.method.upper(), fp.path, fill_model(fp.body, model))
+        role = ctx.functional_roles.get(fp.as_role, fp.as_role)
         if via == "gateway":
-            if fp.as_role not in ctx.keys:
+            if role not in ctx.keys:
                 raise RuntimeError(f"functional probe {pid}: role {fp.as_role!r} not configured")
-            reqs.append(ctx.request(f"func|{pid}", ctx.gateway_url, pr, ctx.keys[fp.as_role], want_body=inference_control_profile(fp) is not None))
+            reqs.append(ctx.request(f"func|{pid}", ctx.gateway_url, pr, ctx.keys[role], want_body=inference_control_profile(fp) is not None))
         else:
-            reqs.append(ctx.request(f"func|{pid}", ctx.engine_url, pr, ctx.keys.get(fp.as_role), want_body=inference_control_profile(fp) is not None))
+            reqs.append(ctx.request(f"func|{pid}", ctx.engine_url, pr, ctx.keys.get(role), want_body=inference_control_profile(fp) is not None))
     return reqs, probes
 
 

@@ -181,6 +181,18 @@
                         "null"
                       ]
                     },
+                    "tool_parser_plugin_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "trust_request_chat_template": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "language_model_only": {
                       "type": [
                         "boolean",
@@ -212,6 +224,12 @@
                       ]
                     },
                     "vllm_media_url_allow_redirects": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "byul_audit_lab_inject": {
                       "type": [
                         "boolean",
                         "null"

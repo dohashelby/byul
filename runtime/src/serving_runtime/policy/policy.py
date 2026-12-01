@@ -49,6 +49,8 @@ class ToolsOpeningPolicy:
     max_total_definition_bytes: int = 32768
     tool_choice: tuple[str, ...] = DEFAULT_AGENT_TOOL_CHOICES
     parallel_tool_calls: bool = True
+    tool_call_parser: str = "hermes"
+    tool_call_markers: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -318,6 +320,26 @@ def _validate_default_extra_fields(rules: tuple[ExtraFieldRule, ...]) -> None:
                 raise ValueError(f"{item_where} requires max_length in profile default")
 
 
+def _parse_tool_call_marker_settings(
+    value: dict[str, Any],
+    defaults: ToolsOpeningPolicy,
+) -> tuple[str, tuple[str, ...] | None]:
+    parser = value.get("tool_call_parser", defaults.tool_call_parser)
+    if not isinstance(parser, str) or _AGENT_TOOL_NAME_PATTERN.fullmatch(parser) is None:
+        raise ValueError("field_opening.tools.tool_call_parser must be a valid parser name")
+    markers = defaults.tool_call_markers
+    if "tool_call_markers" in value and value["tool_call_markers"] is not None:
+        raw_markers = value["tool_call_markers"]
+        if (
+            not isinstance(raw_markers, list)
+            or any(not isinstance(item, str) or not item or len(item) > 128 for item in raw_markers)
+            or len(set(raw_markers)) != len(raw_markers)
+        ):
+            raise ValueError("field_opening.tools.tool_call_markers must be a list of unique non-empty strings")
+        markers = tuple(raw_markers)
+    return parser, markers
+
+
 def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
     if not isinstance(value, dict):
         raise ValueError("field_opening.tools must be an object")
@@ -330,6 +352,8 @@ def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
         "max_total_definition_bytes",
         "tool_choice",
         "parallel_tool_calls",
+        "tool_call_parser",
+        "tool_call_markers",
     }
     unknown = sorted(value.keys() - allowed_keys)
     if unknown:
@@ -374,6 +398,7 @@ def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
     parallel_tool_calls = value.get("parallel_tool_calls", defaults.parallel_tool_calls)
     if not isinstance(parallel_tool_calls, bool):
         raise ValueError("field_opening.tools.parallel_tool_calls must be a boolean")
+    tool_call_parser, tool_call_markers = _parse_tool_call_marker_settings(value, defaults)
     return ToolsOpeningPolicy(
         enabled=enabled,
         required_role=required_role,
@@ -383,6 +408,8 @@ def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
         max_total_definition_bytes=max_total_def,
         tool_choice=tuple(raw_choice),
         parallel_tool_calls=parallel_tool_calls,
+        tool_call_parser=tool_call_parser,
+        tool_call_markers=tool_call_markers,
     )
 
 

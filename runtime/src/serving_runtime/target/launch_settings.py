@@ -43,6 +43,9 @@ EXTENDED_DEFAULTS = {
         "lora_modules_configured": False,
         "lora_target_modules_configured": False,
         "enable_auto_tool_choice": False,
+        "tool_call_parser_configured": False,
+        "tool_parser_plugin_configured": False,
+        "trust_request_chat_template": False,
         "tool_server_mode": "disabled",
         "language_model_only": False,
         "enable_mm_embeds": False,
@@ -54,6 +57,7 @@ EXTENDED_DEFAULTS = {
         "vllm_max_n_sequences": 16384,
         "vllm_media_url_allow_redirects": True,
         "scheduling_policy": "fcfs",
+        "byul_audit_lab_inject": False,
     },
     "sglang": {
         "enable_lora": False,
@@ -82,6 +86,8 @@ VALUE_ARGS = {
         "lora-modules": "lora_modules_configured",
         "lora-target-modules": "lora_target_modules_configured",
         "tool-server": "tool_server_mode",
+        "tool-call-parser": "tool_call_parser_configured",
+        "tool-parser-plugin": "tool_parser_plugin_configured",
         "allowed-local-media-path": "allowed_local_media_path_configured",
         "allowed-media-domains": "allowed_media_domains_configured",
         "limit-mm-per-prompt": "limit_mm_per_prompt",
@@ -103,6 +109,8 @@ TOGGLE_ARGS = {
         "disable-lora": ("enable_lora", False),
         "enable-auto-tool-choice": ("enable_auto_tool_choice", True),
         "disable-auto-tool-choice": ("enable_auto_tool_choice", False),
+        "trust-request-chat-template": ("trust_request_chat_template", True),
+        "no-trust-request-chat-template": ("trust_request_chat_template", False),
         "language-model-only": ("language_model_only", True),
         "no-language-model-only": ("language_model_only", False),
         "enable-mm-embeds": ("enable_mm_embeds", True),
@@ -117,6 +125,7 @@ VLLM_ENV = {
     "VLLM_PLUGINS": "vllm_plugins_mode",
     "VLLM_MAX_N_SEQUENCES": "vllm_max_n_sequences",
     "VLLM_MEDIA_URL_ALLOW_REDIRECTS": "vllm_media_url_allow_redirects",
+    "BYUL_AUDIT_LAB_INJECT": "byul_audit_lab_inject",
 }
 
 

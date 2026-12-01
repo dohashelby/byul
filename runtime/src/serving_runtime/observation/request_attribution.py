@@ -6,6 +6,10 @@ import re
 
 from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
 from serving_runtime.observation.engine_receipts import REQUEST_ID
+from serving_runtime.observation.plugin_attribution import (
+    build_plugin_attribution_evidence,
+    load_engine_audit_records,
+)
 
 
 _MAX_CANDIDATES = 20
@@ -386,11 +390,12 @@ def _coverage_summary(coverage):
     }
 
 
-def project_request_attribution(events, gateway_store, *, late_clock=None):
+def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None):
     """Expose concurrent candidates without asserting a causal request link."""
     if not any(item.get("source") == "tetragon" for item in events):
         return events
     intervals, counts, window, coverage = _request_intervals(gateway_store)
+    audit_records = load_engine_audit_records(engine_audit_path)
     summary = _coverage_summary(coverage)
     projected = []
     for item in events:
@@ -398,12 +403,28 @@ def project_request_attribution(events, gateway_store, *, late_clock=None):
             projected.append(item)
             continue
         attribution = _attribution(item, intervals, counts, window, coverage, late_clock=late_clock)
-        attribution["request"]["gateway_coverage"] = summary
+        req = attribution["request"]
+        req["gateway_coverage"] = summary
+        if audit_records is not None:
+            clock = req.get("clock") or {}
+            earliest = timestamp(clock.get("gateway_earliest_at")) if clock.get("state") == "bounded" else None
+            latest = timestamp(clock.get("gateway_latest_at")) if clock.get("state") == "bounded" else None
+            req["attribution_evidence"] = build_plugin_attribution_evidence(
+                item, req.get("candidates", []), audit_records, earliest, latest
+            )
         projected.append({**item, "request_attribution": attribution})
     return projected
 
 
-def project_request_observations(request_id, gateway_records, observation_store, gateway_store, *, late_clock=None):
+def project_request_observations(
+    request_id,
+    gateway_records,
+    observation_store,
+    gateway_store,
+    *,
+    late_clock=None,
+    engine_audit_path=None,
+):
     """Return bounded references to Tetragon events that match this request's interval."""
     projection = {
         "state": "unknown",
@@ -439,6 +460,7 @@ def project_request_observations(request_id, gateway_records, observation_store,
 
     seen = set()
     unqualified = set()
+    audit_records = load_engine_audit_records(engine_audit_path)
     for event in sorted(events, key=lambda item: str(item.get("observed_at", "")), reverse=True):
         event_key = event.get("event_key")
         if (
@@ -484,6 +506,15 @@ def project_request_observations(request_id, gateway_records, observation_store,
                 "partial_overlap_count": request.get("partial_overlap_count", 0),
                 **({"clock_derivation": request["clock_derivation"]} if "clock_derivation" in request else {}),
                 **({"clock_late_bound": True} if request.get("clock_late_bound") else {}),
+                **(
+                    {
+                        "attribution_evidence": build_plugin_attribution_evidence(
+                            event, request.get("candidates", []), audit_records, earliest, latest
+                        )
+                    }
+                    if audit_records is not None
+                    else {}
+                ),
             }
         )
         seen.add(event_key)

@@ -9,11 +9,13 @@ monotonic & wall-clock bounds, outcome/exception class, and input length/SHA-256
 from __future__ import annotations
 
 from contextlib import contextmanager
+import atexit
 import contextvars
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import functools
 import hashlib
+import importlib
 import inspect
 import json
 import os
@@ -21,7 +23,7 @@ from pathlib import Path
 import queue
 import threading
 import time
-from typing import Any, Callable, Iterator, TextIO
+from typing import Any, Callable, Iterator, Mapping, TextIO
 
 
 AUDIT_SCHEMA_VERSION = "engine-audit-span/1.0"
@@ -303,6 +305,14 @@ class AuditSpanWriter:
             "net_key": dict(span.net_key) if span.net_key is not None else None,
         }
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+        return self._enqueue_line(line)
+
+    def write_event(self, record: dict[str, Any]) -> bool:
+        """Write an arbitrary pre-sanitized audit event JSONL record through the bounded writer."""
+        line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+        return self._enqueue_line(line)
+
+    def _enqueue_line(self, line: str) -> bool:
         if self._queue is not None:
             try:
                 self._queue.put_nowait(line)
@@ -357,6 +367,7 @@ class HookSpec:
     stage: str
     input_extractor: Callable[..., object] | None = None
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None
+    request_id_extractor: Callable[..., str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -375,6 +386,7 @@ def wrap_sync_stage(
     *,
     input_extractor: Callable[..., object] | None = None,
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None,
+    request_id_extractor: Callable[..., str | None] | None = None,
 ) -> bool:
     """Idempotently wrap a synchronous function or method on ``target``."""
     original = getattr(target, attr_name, None)
@@ -386,7 +398,11 @@ def wrap_sync_stage(
     @functools.wraps(original)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         writer.ensure_healthy()
-        req_id = current_request_id()
+        req_id = (
+            request_id_extractor(*args, **kwargs)
+            if request_id_extractor is not None
+            else None
+        ) or current_request_id()
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
@@ -433,6 +449,7 @@ def wrap_async_stage(
     *,
     input_extractor: Callable[..., object] | None = None,
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None,
+    request_id_extractor: Callable[..., str | None] | None = None,
 ) -> bool:
     """Idempotently wrap an async coroutine function or method on ``target``."""
     original = getattr(target, attr_name, None)
@@ -444,7 +461,11 @@ def wrap_async_stage(
     @functools.wraps(original)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
         writer.ensure_healthy()
-        req_id = current_request_id()
+        req_id = (
+            request_id_extractor(*args, **kwargs)
+            if request_id_extractor is not None
+            else None
+        ) or current_request_id()
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
@@ -507,6 +528,7 @@ def install_audit_hooks(
                 writer,
                 input_extractor=spec.input_extractor,
                 net_key_extractor=spec.net_key_extractor,
+                request_id_extractor=spec.request_id_extractor,
             )
         else:
             installed = wrap_sync_stage(
@@ -516,6 +538,7 @@ def install_audit_hooks(
                 writer,
                 input_extractor=spec.input_extractor,
                 net_key_extractor=spec.net_key_extractor,
+                request_id_extractor=spec.request_id_extractor,
             )
         if installed:
             hooked.append(spec.stage)
@@ -554,4 +577,106 @@ def verify_plugin_baseline(
         "reasons": reasons,
         "expected_sha256": expected_sha256,
         "observed_sha256": observed_sha256,
+    }
+
+
+_REGISTERED_LOCK = threading.Lock()
+_REGISTERED_WRITER: AuditSpanWriter | None = None
+
+_DEFAULT_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "chat_template_render",
+        "vllm.entrypoints.openai.chat_completion.serving",
+        "OpenAIServingChat",
+        "render_chat_request",
+    ),
+    ("tokenize", "vllm.renderers.base", "BaseRenderer", "_tokenize_prompt"),
+    ("media_fetch", "vllm.multimodal.media.connector", "MediaConnector", "load_from_url_async"),
+)
+
+
+def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = env.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _resolve_vllm_hook_specs(fail_closed_startup: bool) -> list[HookSpec]:
+    from serving_runtime.audit_plugin.vllm_hooks import resolve_vllm_stage_hook_specs
+
+    return resolve_vllm_stage_hook_specs(HookSpec, fail_closed_startup=fail_closed_startup)
+
+
+def reset_registered_plugin() -> None:
+    """Close and clear the process-global writer registered by register() (for tests)."""
+    from serving_runtime.audit_plugin.sys_audit import uninstall_sys_audit_hook
+
+    uninstall_sys_audit_hook()
+    global _REGISTERED_WRITER
+    with _REGISTERED_LOCK:
+        writer = _REGISTERED_WRITER
+        _REGISTERED_WRITER = None
+    if writer is not None:
+        writer.close()
+
+
+def register(
+    environ: Mapping[str, str] | None = None,
+    *,
+    specs: list[HookSpec] | tuple[HookSpec, ...] | None = None,
+) -> dict[str, Any]:
+    """vLLM general_plugins entry point discovered via VLLM_PLUGINS=byul_audit.
+
+    Reads BYUL_AUDIT_* environment variables, initializes AuditSpanWriter, and
+    installs audit hooks. Fails closed at startup if required configuration or
+    hook targets are missing.
+    """
+    global _REGISTERED_WRITER
+    env = os.environ if environ is None else environ
+    log_path_raw = (env.get("BYUL_AUDIT_LOG_PATH") or "").strip()
+    if not log_path_raw:
+        raise RuntimeError("BYUL_AUDIT_LOG_PATH is required for byul_audit plugin")
+    fail_closed_startup = _env_bool(env, "BYUL_AUDIT_FAIL_CLOSED_STARTUP", True)
+    runtime_fail_closed = _env_bool(env, "BYUL_AUDIT_RUNTIME_FAIL_CLOSED", False)
+    async_write = _env_bool(env, "BYUL_AUDIT_ASYNC_WRITE", True)
+    engine = (env.get("BYUL_AUDIT_ENGINE") or "vllm").strip() or "vllm"
+
+    hook_specs = list(specs) if specs is not None else _resolve_vllm_hook_specs(fail_closed_startup)
+    if fail_closed_startup and not hook_specs:
+        raise RuntimeError("no audit hook targets resolved for byul_audit plugin")
+
+    with _REGISTERED_LOCK:
+        writer = _REGISTERED_WRITER
+        if writer is None or str(writer._path) != str(Path(log_path_raw)):
+            if writer is not None:
+                writer.close()
+            writer = AuditSpanWriter(
+                log_path_raw,
+                options=WriterOptions(
+                    engine=engine,
+                    runtime_fail_closed=runtime_fail_closed,
+                    async_write=async_write,
+                ),
+            )
+            _REGISTERED_WRITER = writer
+            atexit.register(reset_registered_plugin)
+    try:
+        report = install_audit_hooks(hook_specs, writer, fail_closed_startup=fail_closed_startup)
+        if _env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
+            from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
+
+            collector = SysAuditCollector(writer, pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"))
+            install_sys_audit_hook(collector)
+    except Exception:
+        reset_registered_plugin()
+        raise
+    return {
+        "plugin": "byul_audit",
+        "plugin_version": report.plugin_version,
+        "plugin_sha256": report.plugin_sha256,
+        "status": "registered",
+        "log_path": str(Path(log_path_raw)),
+        "hooked_stages": list(report.hooked_stages),
+        "skipped_stages": list(report.skipped_stages),
     }

@@ -9,6 +9,7 @@ import math
 import re
 from typing import Any
 
+from serving_runtime.gateway.agent_audit import AuditDigestKey, ObservedToolCall, detect_tool_call_markers, summarize_observed_tool_calls, summarize_tool_messages
 from serving_runtime.policy.policy import FieldOpeningPolicy, StructuredOutputPolicy, ToolsOpeningPolicy
 
 try:
@@ -56,6 +57,8 @@ class AgentValidationResult:
     tools_meta: dict[str, Any] | None = None
     schema_meta: dict[str, Any] | None = None
     allowed_response_tool_names: frozenset[str] | None = None
+    tool_messages_meta: dict[str, Any] | None = None
+    tool_call_markers_meta: dict[str, Any] | None = None
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
@@ -570,6 +573,7 @@ def _validate_named_tool_choice(
     choice: dict[str, Any],
     tools_policy: ToolsOpeningPolicy,
     declared_tool_names: list[str],
+    tool_call_parser_configured: bool = False,
 ) -> AgentValidationResult | None:
     if "named" not in tools_policy.tool_choice:
         return _fail("DENIED", 403, "TOOL_CHOICE_UNSUPPORTED", "named tool_choice is not allowed by policy", rule_id="field_opening.tools.tool_choice")
@@ -587,6 +591,8 @@ def _validate_named_tool_choice(
         return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "named tool_choice requires tools")
     if chosen_name not in declared_tool_names:
         return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", f"named tool_choice {chosen_name} is not present in tools")
+    if not tool_call_parser_configured:
+        return _fail("DENIED", 403, "TOOL_ENGINE_NOT_ENABLED", "named tool_choice requires tool_call_parser_configured=true in engine launch baseline", rule_id="field_opening.tools.tool_call_parser_configured")
     return None
 
 
@@ -595,6 +601,7 @@ def _validate_tool_choice(
     tools_policy: ToolsOpeningPolicy,
     declared_tool_names: list[str],
     auto_tool_choice_enabled: bool,
+    tool_call_parser_configured: bool = False,
 ) -> tuple[AgentValidationResult | None, str | None, bool]:
     if "tool_choice" not in document:
         if not declared_tool_names:
@@ -617,7 +624,7 @@ def _validate_tool_choice(
             return _fail("DENIED", 403, "TOOL_ENGINE_NOT_ENABLED", "tool_choice auto requires enable_auto_tool_choice=true in engine launch baseline", rule_id="field_opening.tools.enable_auto_tool_choice"), None, False
         return None, choice, True
     if isinstance(choice, dict):
-        err = _validate_named_tool_choice(choice, tools_policy, declared_tool_names)
+        err = _validate_named_tool_choice(choice, tools_policy, declared_tool_names, tool_call_parser_configured)
         return err, ("named" if err is None else None), (err is None)
     return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "tool_choice must be a string or function selector"), None, False
 
@@ -682,6 +689,8 @@ def validate_agent_fields(
     *,
     principal_roles: frozenset[str] | None,
     auto_tool_choice_enabled: bool,
+    tool_call_parser_configured: bool = False,
+    audit_digest_key: AuditDigestKey | None = None,
 ) -> AgentValidationResult:
     """Validate tools, tool_choice, parallel_tool_calls, and response_format for agent profile."""
 
@@ -711,7 +720,7 @@ def validate_agent_fields(
         passed_extras.append(("tools", "validate"))
 
     err, tool_choice_mode, include_choice = _validate_tool_choice(
-        document, tools_policy, declared_tool_names, auto_tool_choice_enabled
+        document, tools_policy, declared_tool_names, auto_tool_choice_enabled, tool_call_parser_configured
     )
     if err is not None:
         return err
@@ -738,12 +747,14 @@ def validate_agent_fields(
             return err
         passed_extras.append(("response_format", "validate"))
 
+    messages = document.get("messages")
+    tool_call_markers_meta = detect_tool_call_markers(
+        messages, parser=tools_policy.tool_call_parser, custom_markers=tools_policy.tool_call_markers
+    )
     return AgentValidationResult(
-        ok=True,
-        extra_fields=tuple(passed_extras),
-        tools_meta=tools_meta,
-        schema_meta=schema_meta,
+        ok=True, extra_fields=tuple(passed_extras), tools_meta=tools_meta, schema_meta=schema_meta,
         allowed_response_tool_names=allowed_response_tools,
+        tool_messages_meta=summarize_tool_messages(messages, digest_key=audit_digest_key), tool_call_markers_meta=tool_call_markers_meta,
     )
 
 
@@ -779,20 +790,11 @@ def extract_response_tool_call_names(payload: object) -> list[str]:
 
 
 def summarize_response_tool_calls(
-    observed_names: tuple[str, ...] | list[str],
+    observed_names: tuple[ObservedToolCall | str, ...] | list[ObservedToolCall | str],
     allowed_names: frozenset[str] | None,
+    *,
+    digest_key: AuditDigestKey | None = None,
 ) -> dict[str, Any] | None:
-    """Build privacy-preserving response tool call evidence (names and unallowed flag only)."""
+    """Build privacy-preserving response tool call evidence (names, unallowed flag, and keyed arg digests)."""
 
-    if not observed_names:
-        return None
-    unique_names = list(dict.fromkeys(observed_names))
-    if allowed_names is None:
-        unallowed = list(unique_names)
-    else:
-        unallowed = [name for name in unique_names if name not in allowed_names]
-    return {
-        "names": unique_names,
-        "unallowed_names": unallowed,
-        "unallowed_detected": bool(unallowed),
-    }
+    return summarize_observed_tool_calls(observed_names, allowed_names, digest_key=digest_key)

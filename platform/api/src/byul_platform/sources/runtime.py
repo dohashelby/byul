@@ -972,14 +972,70 @@ def _priority_summary(raw: Any) -> dict[str, Any] | None:
     }
 
 
+_DIGEST_STATUSES = ("hmac_sha256", "key_missing", "key_too_short", "key_invalid")
+
+
+def _tool_messages_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    items: list[dict[str, Any]] = []
+    for item in _l(raw.get("items")):
+        if not isinstance(item, dict):
+            continue
+        entry: dict[str, Any] = {"bytes": _int(item.get("bytes")) or 0}
+        if isinstance(item.get("hmac_sha256"), str) and _HEX64.fullmatch(item["hmac_sha256"]):
+            entry["hmac_sha256"] = item["hmac_sha256"]
+        elif isinstance(item.get("sha256"), str) and _HEX64.fullmatch(item["sha256"]):
+            entry["sha256"] = item["sha256"]
+        items.append(entry)
+    count = _int(raw.get("count"))
+    result: dict[str, Any] = {
+        "count": count if count is not None and count >= 0 else len(items),
+        "items": items,
+    }
+    if raw.get("digest_status") in _DIGEST_STATUSES:
+        result["digest_status"] = raw["digest_status"]
+    return result
+
+
+def _tool_call_markers_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("detected"), bool):
+        return None
+    return {
+        "detected": raw["detected"],
+        "parser": _str_or_none(raw.get("parser")),
+        "matched_markers": [str(m) for m in _l(raw.get("matched_markers")) if isinstance(m, str)],
+    }
+
+
 def _response_tool_calls_summary(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    return {
+    result: dict[str, Any] = {
         "names": [str(n) for n in _l(raw.get("names")) if isinstance(n, str)],
         "unallowed_names": [str(n) for n in _l(raw.get("unallowed_names")) if isinstance(n, str)],
         "unallowed_detected": bool(raw.get("unallowed_detected", False)),
     }
+    if raw.get("digest_status") in _DIGEST_STATUSES:
+        result["digest_status"] = raw["digest_status"]
+    if isinstance(raw.get("truncated"), bool):
+        result["truncated"] = raw["truncated"]
+    if "calls" in raw and isinstance(raw.get("calls"), list):
+        calls: list[dict[str, Any]] = []
+        for item in raw["calls"]:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                continue
+            entry: dict[str, Any] = {
+                "name": item["name"],
+                "arguments_bytes": _int(item.get("arguments_bytes")) or 0,
+            }
+            if isinstance(item.get("arguments_hmac_sha256"), str) and _HEX64.fullmatch(item["arguments_hmac_sha256"]):
+                entry["arguments_hmac_sha256"] = item["arguments_hmac_sha256"]
+            elif isinstance(item.get("arguments_sha256"), str) and _HEX64.fullmatch(item["arguments_sha256"]):
+                entry["arguments_sha256"] = item["arguments_sha256"]
+            calls.append(entry)
+        result["calls"] = calls
+    return result
 
 
 def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
@@ -993,6 +1049,8 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     delivery = _d(final.get("delivery"))
     backend_pod = _backend_pod(delivery) if final.get("phase") == "final" else None
     tools_summary = _tools_summary(request.get("tools"))
+    tool_messages_summary = _tool_messages_summary(request.get("tool_messages"))
+    tool_call_markers_summary = _tool_call_markers_summary(request.get("tool_call_markers"))
     structured_summary = _structured_output_summary(request.get("structured_output"))
     priority_summary = _priority_summary(request.get("priority"))
     response_tool_calls = _response_tool_calls_summary(delivery.get("response_tool_calls"))
@@ -1035,6 +1093,8 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
                 "limit": _int(context.get("limit")),
             } if isinstance(context, dict) else None,
             **({"tools": tools_summary} if tools_summary is not None else {}),
+            **({"tool_messages": tool_messages_summary} if tool_messages_summary is not None else {}),
+            **({"tool_call_markers": tool_call_markers_summary} if tool_call_markers_summary is not None else {}),
             **({"structured_output": structured_summary} if structured_summary is not None else {}),
             **({"priority": priority_summary} if priority_summary is not None else {}),
         },

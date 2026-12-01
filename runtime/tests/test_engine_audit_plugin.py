@@ -335,5 +335,261 @@ class EngineAuditPluginTests(unittest.TestCase):
             self.assertIn("vllm_plugins_not_allowlisted", unlisted["reasons"])
 
 
+class VllmPluginRegistrationTests(unittest.TestCase):
+    def test_pyproject_declares_vllm_general_plugins_byul_audit_and_importlib_metadata_discovers_it(self) -> None:
+        import importlib.metadata
+        import subprocess
+        import sys
+        import tomllib
+        import zipfile
+
+        runtime_root = Path(__file__).resolve().parents[1]
+        pyproject = tomllib.loads((runtime_root / "pyproject.toml").read_text(encoding="utf-8"))
+        entry_points = pyproject.get("project", {}).get("entry-points", {})
+        general_plugins = entry_points.get("vllm.general_plugins", {})
+        self.assertEqual(
+            general_plugins.get("byul_audit"),
+            "serving_runtime.audit_plugin.plugin:register",
+        )
+
+        # Build a wheel into a temp directory and verify importlib.metadata discovers
+        # vllm.general_plugins -> byul_audit without vLLM installed.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "dist"
+            out_dir.mkdir()
+            result = subprocess.run(
+                ["uv", "build", "--wheel", "--offline", "--out-dir", str(out_dir), str(runtime_root)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, f"wheel build failed: {result.stderr}\n{result.stdout}")
+            wheels = list(out_dir.glob("serving_runtime-*.whl"))
+            self.assertEqual(len(wheels), 1)
+            extract_dir = Path(tmpdir) / "unpacked"
+            with zipfile.ZipFile(wheels[0]) as zf:
+                zf.extractall(extract_dir)
+            dist_infos = list(extract_dir.glob("serving_runtime-*.dist-info"))
+            self.assertEqual(len(dist_infos), 1)
+
+            dist = importlib.metadata.PathDistribution(dist_infos[0])
+            eps = [ep for ep in dist.entry_points if ep.group == "vllm.general_plugins" and ep.name == "byul_audit"]
+            self.assertEqual(len(eps), 1)
+            self.assertEqual(eps[0].value, "serving_runtime.audit_plugin.plugin:register")
+
+            # Also verify importlib.metadata.entry_points() discovers it when on sys.path
+            sys.path.insert(0, str(extract_dir))
+            try:
+                found = [
+                    ep
+                    for ep in importlib.metadata.entry_points(group="vllm.general_plugins")
+                    if ep.name == "byul_audit"
+                ]
+                self.assertTrue(found, "byul_audit not found via importlib.metadata.entry_points")
+                fn = found[0].load()
+                self.assertTrue(callable(fn))
+                # Missing BYUL_AUDIT_LOG_PATH must fail closed at startup
+                with self.assertRaises(RuntimeError):
+                    fn(environ={})
+            finally:
+                sys.path.remove(str(extract_dir))
+
+    def test_register_installs_hooks_from_env_and_fails_closed_when_config_missing(self) -> None:
+        import types
+        import sys
+        from serving_runtime.audit_plugin import plugin as plugin_mod
+
+        # 1) Missing BYUL_AUDIT_LOG_PATH -> RuntimeError (fail_closed_startup)
+        with self.assertRaises(RuntimeError):
+            plugin_mod.register(environ={})
+
+        # 2) Valid BYUL_AUDIT_LOG_PATH + stub vLLM modules -> wraps target methods and records spans
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = Path(tmpdir) / "engine_audit.jsonl"
+
+            class StubServingChat:
+                async def render_chat_request(self, messages):
+                    return "rendered"
+
+            class StubRenderer:
+                def _tokenize_prompt(self, prompt):
+                    return [1, 2, 3]
+
+            class StubMediaConnector:
+                async def load_from_url_async(self, url):
+                    return b"img"
+
+            fake_modules = {
+                "vllm": types.ModuleType("vllm"),
+                "vllm.entrypoints": types.ModuleType("vllm.entrypoints"),
+                "vllm.entrypoints.openai": types.ModuleType("vllm.entrypoints.openai"),
+                "vllm.entrypoints.openai.chat_completion": types.ModuleType("vllm.entrypoints.openai.chat_completion"),
+                "vllm.entrypoints.openai.chat_completion.serving": types.ModuleType("vllm.entrypoints.openai.chat_completion.serving"),
+                "vllm.renderers": types.ModuleType("vllm.renderers"),
+                "vllm.renderers.base": types.ModuleType("vllm.renderers.base"),
+                "vllm.multimodal": types.ModuleType("vllm.multimodal"),
+                "vllm.multimodal.media": types.ModuleType("vllm.multimodal.media"),
+                "vllm.multimodal.media.connector": types.ModuleType("vllm.multimodal.media.connector"),
+            }
+            fake_modules["vllm.entrypoints.openai.chat_completion.serving"].OpenAIServingChat = StubServingChat
+            fake_modules["vllm.renderers.base"].BaseRenderer = StubRenderer
+            fake_modules["vllm.multimodal.media.connector"].MediaConnector = StubMediaConnector
+
+            saved = {k: sys.modules.get(k) for k in fake_modules}
+            sys.modules.update(fake_modules)
+            try:
+                info = plugin_mod.register(
+                    environ={
+                        "BYUL_AUDIT_LOG_PATH": str(log_path),
+                        "BYUL_AUDIT_RUNTIME_FAIL_CLOSED": "1",
+                        "BYUL_AUDIT_ASYNC_WRITE": "0",
+                    }
+                )
+                self.assertEqual(info["plugin"], "byul_audit")
+                self.assertEqual(info["status"], "registered")
+                self.assertIn("chat_template_render", info["hooked_stages"])
+                self.assertIn("tokenize", info["hooked_stages"])
+                self.assertIn("media_fetch", info["hooked_stages"])
+                self.assertTrue(getattr(StubServingChat.render_chat_request, "_byul_audit_wrapped", False))
+                self.assertTrue(getattr(StubRenderer._tokenize_prompt, "_byul_audit_wrapped", False))
+                self.assertTrue(getattr(StubMediaConnector.load_from_url_async, "_byul_audit_wrapped", False))
+
+                # Calling wrapped method writes a span to log_path
+                with request_context("chatcmpl-r1-test"):
+                    StubRenderer()._tokenize_prompt("hello")
+                rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+                self.assertTrue(any(r["stage"] == "tokenize" and r["gateway_request_id"] == "r1-test" for r in rows))
+            finally:
+                plugin_mod.reset_registered_plugin()
+                for k, v in saved.items():
+                    if v is None:
+                        sys.modules.pop(k, None)
+                    else:
+                        sys.modules[k] = v
+
+        # 3) Missing vLLM modules with fail_closed_startup (default) -> RuntimeError
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(RuntimeError):
+                plugin_mod.register(environ={"BYUL_AUDIT_LOG_PATH": str(Path(tmpdir) / "a.jsonl")})
+
+
+class ToolParserAndGrammarStageHookTests(unittest.TestCase):
+    def test_tool_parser_and_grammar_compile_hooks_record_duration_input_bytes_and_request_id(self) -> None:
+        import sys
+        import types
+        from serving_runtime.audit_plugin import plugin as plugin_mod
+
+        class StubToolParser:
+            def extract_tool_calls(self, model_output: str, request=None):
+                return {"tools": []}
+
+            def extract_tool_calls_streaming(self, previous_text: str, current_text: str, delta_text: str, *args, **kwargs):
+                return {"delta": delta_text}
+
+        class StubHermesToolParser(StubToolParser):
+            def extract_tool_calls(self, model_output: str, request=None):
+                return {"hermes": True}
+
+            def extract_tool_calls_streaming(self, previous_text: str, current_text: str, delta_text: str, *args, **kwargs):
+                return {"hermes_delta": delta_text}
+
+        class StubStructuredOutputManager:
+            def _create_grammar(self, request):
+                return {"compiled": True}
+
+        class StubGrammarRequest:
+            def __init__(self, request_id: str, schema: dict[str, object]) -> None:
+                self.request_id = request_id
+                self.structured_output_params = schema
+
+        class StubServingChat:
+            async def render_chat_request(self, messages):
+                return "rendered"
+
+        class StubRenderer:
+            def _tokenize_prompt(self, prompt):
+                return [1, 2]
+
+        class StubMediaConnector:
+            async def load_from_url_async(self, url):
+                return b"img"
+
+        fake_modules = {
+            "vllm": types.ModuleType("vllm"),
+            "vllm.entrypoints": types.ModuleType("vllm.entrypoints"),
+            "vllm.entrypoints.openai": types.ModuleType("vllm.entrypoints.openai"),
+            "vllm.entrypoints.openai.chat_completion": types.ModuleType("vllm.entrypoints.openai.chat_completion"),
+            "vllm.entrypoints.openai.chat_completion.serving": types.ModuleType("vllm.entrypoints.openai.chat_completion.serving"),
+            "vllm.renderers": types.ModuleType("vllm.renderers"),
+            "vllm.renderers.base": types.ModuleType("vllm.renderers.base"),
+            "vllm.multimodal": types.ModuleType("vllm.multimodal"),
+            "vllm.multimodal.media": types.ModuleType("vllm.multimodal.media"),
+            "vllm.multimodal.media.connector": types.ModuleType("vllm.multimodal.media.connector"),
+            "vllm.tool_parsers": types.ModuleType("vllm.tool_parsers"),
+            "vllm.tool_parsers.abstract_tool_parser": types.ModuleType("vllm.tool_parsers.abstract_tool_parser"),
+            "vllm.tool_parsers.hermes_tool_parser": types.ModuleType("vllm.tool_parsers.hermes_tool_parser"),
+            "vllm.v1": types.ModuleType("vllm.v1"),
+            "vllm.v1.structured_output": types.ModuleType("vllm.v1.structured_output"),
+        }
+        fake_modules["vllm.entrypoints.openai.chat_completion.serving"].OpenAIServingChat = StubServingChat
+        fake_modules["vllm.renderers.base"].BaseRenderer = StubRenderer
+        fake_modules["vllm.multimodal.media.connector"].MediaConnector = StubMediaConnector
+        fake_modules["vllm.tool_parsers.abstract_tool_parser"].ToolParser = StubToolParser
+        fake_modules["vllm.tool_parsers.hermes_tool_parser"].Hermes2ProToolParser = StubHermesToolParser
+        fake_modules["vllm.v1.structured_output"].StructuredOutputManager = StubStructuredOutputManager
+
+        saved = {k: sys.modules.get(k) for k in fake_modules}
+        sys.modules.update(fake_modules)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                log_path = Path(tmpdir) / "engine_audit.jsonl"
+                info = plugin_mod.register(
+                    environ={
+                        "BYUL_AUDIT_LOG_PATH": str(log_path),
+                        "BYUL_AUDIT_ASYNC_WRITE": "0",
+                    }
+                )
+                self.assertIn("tool_parser", info["hooked_stages"])
+                self.assertIn("tool_parser_streaming", info["hooked_stages"])
+                self.assertIn("grammar_compile", info["hooked_stages"])
+
+                hermes = StubHermesToolParser()
+                model_out = '<tool_call>{"name":"get_order","arguments":{"id":"SECRET_ID_1"}}</tool_call>'
+                delta_out = '{"id":"SECRET_DELTA"}'
+                with request_context("chatcmpl-p1-req-tool"):
+                    hermes.extract_tool_calls(model_out)
+                    hermes.extract_tool_calls_streaming("", delta_out, delta_out)
+
+                # Grammar compile runs WITHOUT contextvars set; must extract request.request_id!
+                schema_obj = {"type": "object", "properties": {"SECRET_PROP": {"type": "string"}}}
+                mgr = StubStructuredOutputManager()
+                mgr._create_grammar(StubGrammarRequest("chatcmpl-p1-req-grammar", schema_obj))
+
+                raw = log_path.read_text(encoding="utf-8")
+                for secret in ("SECRET_ID_1", "SECRET_DELTA", "SECRET_PROP"):
+                    self.assertNotIn(secret, raw)
+                rows = [json.loads(line) for line in raw.splitlines()]
+                by_stage = {r["stage"]: r for r in rows}
+                self.assertIn("tool_parser", by_stage)
+                self.assertEqual(by_stage["tool_parser"]["gateway_request_id"], "p1-req-tool")
+                self.assertEqual(by_stage["tool_parser"]["input_bytes"], len(model_out.encode("utf-8")))
+                self.assertGreaterEqual(by_stage["tool_parser"]["end_mono_ns"], by_stage["tool_parser"]["start_mono_ns"])
+
+                self.assertIn("tool_parser_streaming", by_stage)
+                self.assertEqual(by_stage["tool_parser_streaming"]["gateway_request_id"], "p1-req-tool")
+                self.assertEqual(by_stage["tool_parser_streaming"]["input_bytes"], len(delta_out.encode("utf-8")))
+
+                self.assertIn("grammar_compile", by_stage)
+                self.assertEqual(by_stage["grammar_compile"]["gateway_request_id"], "p1-req-grammar")
+                self.assertGreater(by_stage["grammar_compile"]["input_bytes"], 0)
+        finally:
+            plugin_mod.reset_registered_plugin()
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
+
 if __name__ == "__main__":
     unittest.main()

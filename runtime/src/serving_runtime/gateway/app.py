@@ -167,9 +167,13 @@ class GatewayApp:
         self._engine_client = EngineClient(self.backend, self.relay_timeout_s)
         self.status_timeout_s = self.backend.timeouts.get("status_timeout_s", 5.0)
         self._status_engine_client = EngineClient(self.backend, self.status_timeout_s)
-        relay_options = {}
+        relay_options: dict[str, Any] = {}
         if config.stream_liveness_interval_s is not None:
             relay_options["stream_liveness_interval_s"] = config.stream_liveness_interval_s
+        from serving_runtime.gateway.agent_audit import AuditDigestKey
+
+        self._audit_digest_key = AuditDigestKey.from_environ()
+        relay_options["audit_digest_key"] = self._audit_digest_key
         self._relay = Relay(
             self.backend,
             self.relay_timeout_s,
@@ -264,6 +268,7 @@ class GatewayApp:
             native_receipt_lookup=self._native_receipts.lookup if self._native_receipts else None,
             native_receipt_restore=self._native_receipts.restore_matching if self._native_receipts else None,
             observation_store=self._observations.store,
+            **({"engine_audit_path": config.engine_audit_dir} if config.engine_audit_dir else {}),
             **(
                 {
                     "late_clock": snapshot_clock_resolver(
@@ -301,6 +306,8 @@ class GatewayApp:
                if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
             **({"auto_tool_choice_enabled": self._auto_tool_choice_enabled}
                if self._auto_tool_choice_enabled() else {}),
+            **({"tool_call_parser_configured": self._tool_call_parser_configured}
+               if self._tool_call_parser_configured() else {}),
             **({"scheduling_policy_priority": self._scheduling_policy_is_priority}
                if self._scheduling_policy_is_priority() else {}),
         )
@@ -831,6 +838,19 @@ class GatewayApp:
             ):
                 if self._baseline.fields.get(key) is True:
                     return True
+        return False
+
+    def _tool_call_parser_configured(self) -> bool:
+        """Allow named tool_choice only when launch settings baseline confirms a tool call parser."""
+        registration = self._target.registration
+        if (
+            registration.state == "ok"
+            and isinstance(registration.launch_settings, dict)
+            and registration.launch_settings.get("tool_call_parser_configured") is True
+        ):
+            return True
+        if self._baseline.state == "ok":
+            return self._baseline.fields.get("launch_settings.tool_call_parser_configured") is True
         return False
 
     def _scheduling_policy_is_priority(self) -> bool:

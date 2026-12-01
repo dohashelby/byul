@@ -106,8 +106,12 @@ def _add_arguments_1(mvp_parser, *, production):
 
 
 def _add_fair_queue_arguments(mvp_parser):
-    mvp_parser.add_argument("--fair-queue-wait", type=float, default=0.0, metavar="SECONDS")
-    mvp_parser.add_argument("--fair-queue-max-waiting", type=int, default=16, metavar="N")
+    for flag, kwargs in (
+        ("--fair-queue-wait", {"type": float, "default": 0.0, "metavar": "SECONDS"}),
+        ("--fair-queue-max-waiting", {"type": int, "default": 16, "metavar": "N"}),
+        ("--engine-audit-dir", {"metavar": "PATH", "help": "엔진 감사 플러그인 JSONL 디렉터리 또는 파일(기본 꺼짐)"}),
+    ):
+        mvp_parser.add_argument(flag, **kwargs)
 
 
 def _add_arguments_2(mvp_parser):
@@ -259,6 +263,7 @@ def _options_from_args(args):
         "target_pod_snapshot": args.target_pod_snapshot,
         "target_pod_route_port": args.target_pod_route_port,
         "kube_context": args.kube_context,
+        "engine_audit_dir": args.engine_audit_dir,
     }
     if hasattr(args, "cilium_timeout_s"):
         options["cilium_timeout_s"] = args.cilium_timeout_s

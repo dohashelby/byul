@@ -19,7 +19,7 @@ from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
-from serving_runtime.gateway.agent_fields import extract_response_tool_call_names
+from serving_runtime.gateway.agent_audit import AuditDigestKey, ObservedToolCall, ResponseToolCallAccumulator
 from serving_runtime.gateway.validator import Decision, attach_agent_meta
 from serving_runtime.gateway.response_privacy import sanitize_response_metadata
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
@@ -58,6 +58,8 @@ def engine_error(
         tools_meta=allowed.tools_meta,
         schema_meta=allowed.schema_meta,
         allowed_response_tool_names=allowed.allowed_response_tool_names,
+        tool_messages_meta=allowed.tool_messages_meta,
+        tool_call_markers_meta=allowed.tool_call_markers_meta,
     )
 
 
@@ -480,34 +482,34 @@ class _StreamResponseId:
 
 
 class _ResponseToolCalls:
-    """Bounded per-request observed response tool names; consumed once by the final record."""
+    """Bounded per-request observed response tool calls (names + arg sizes/HMAC-SHA256); consumed once."""
 
-    def __init__(self, limit: int = 4096, max_names_per_request: int = 64) -> None:
-        self._items: OrderedDict[str, list[str]] = OrderedDict()
+    def __init__(
+        self,
+        limit: int = 4096,
+        max_names_per_request: int = 64,
+        digest_key: AuditDigestKey | None = None,
+    ) -> None:
+        self._items: OrderedDict[str, ResponseToolCallAccumulator] = OrderedDict()
         self._limit = limit
-        self._max_names = max_names_per_request
+        self._max_calls = max_names_per_request
+        self._digest_key = digest_key
         self._lock = threading.Lock()
 
     def note_payload(self, request_id: str, payload: dict[str, Any]) -> None:
-        names = extract_response_tool_call_names(payload)
-        if not names:
-            return
         with self._lock:
-            entry = self._items.get(request_id)
-            if entry is None:
-                entry = []
-                self._items[request_id] = entry
+            acc = self._items.get(request_id)
+            if acc is None:
+                acc = ResponseToolCallAccumulator(max_calls=self._max_calls, digest_key=self._digest_key)
+                self._items[request_id] = acc
                 if len(self._items) > self._limit:
                     self._items.popitem(last=False)
-            for name in names:
-                if len(entry) >= self._max_names:
-                    break
-                entry.append(name)
+            acc.note_payload(payload)
 
-    def pop(self, request_id: str) -> tuple[str, ...]:
+    def pop(self, request_id: str) -> tuple[ObservedToolCall, ...]:
         with self._lock:
-            entry = self._items.pop(request_id, None)
-        return tuple(entry) if entry else ()
+            acc = self._items.pop(request_id, None)
+        return acc.finalize() if acc is not None else ()
 
 
 @dataclass(frozen=True)
@@ -543,17 +545,19 @@ class Relay:
         request_deadline_s: float,
         *,
         stream_liveness_interval_s: float | None = None,
+        audit_digest_key: AuditDigestKey | None = None,
     ) -> None:
         self._backend = backend
         self._relay_timeout_s = relay_timeout_s
         self._stream_idle_timeout_s = stream_idle_timeout_s
         self._request_deadline_s = request_deadline_s
         self._stream_liveness_interval_s = stream_liveness_interval_s
+        self.audit_digest_key = audit_digest_key
         self._response_ids = _ResponseIds(backend_kind=backend.kind)
-        self._response_tool_calls = _ResponseToolCalls()
+        self._response_tool_calls = _ResponseToolCalls(digest_key=audit_digest_key)
 
-    def pop_response_tool_calls(self, request_id: str) -> tuple[str, ...]:
-        """Return and forget observed response tool call names for this request."""
+    def pop_response_tool_calls(self, request_id: str) -> tuple[ObservedToolCall, ...]:
+        """Return and forget observed response tool calls for this request."""
         return self._response_tool_calls.pop(request_id)
 
     def _tool_call_observer(self, request_id: str) -> Callable[[dict[str, Any]], None]:

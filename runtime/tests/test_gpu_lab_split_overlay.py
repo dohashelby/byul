@@ -131,3 +131,35 @@ def test_the_base_deployment_is_left_alone():
     base = gateway(render(BASE))
     assert any(item["name"] == "model" for item in base["volumes"])
     assert "nodeSelector" not in base
+
+
+JOURNAL = "byul-gateway-journal"
+
+
+def test_evidence_records_use_a_local_volume_pinned_to_the_control_node():
+    documents = render(SPLIT)
+    volume = find(documents, "PersistentVolume", JOURNAL)["spec"]
+    claim = find(documents, "PersistentVolumeClaim", JOURNAL)
+    storage_class = find(documents, "StorageClass", "byul-local-journal")
+    assert storage_class["provisioner"] == "kubernetes.io/no-provisioner"
+    assert volume["local"] == {"path": "/srv/serving/runtime/data"}
+    assert volume["nodeAffinity"]["required"]["nodeSelectorTerms"] == [
+        {"matchExpressions": [{"key": CONTROL_LABEL, "operator": "In", "values": ["control"]}]}
+    ]
+    assert volume["persistentVolumeReclaimPolicy"] == "Retain"
+    assert volume["accessModes"] == claim["spec"]["accessModes"] == ["ReadWriteOncePod"]
+    assert volume["storageClassName"] == claim["spec"]["storageClassName"] == "byul-local-journal"
+    assert claim["spec"]["volumeName"] == JOURNAL
+    assert claim["metadata"]["namespace"] == "serving-lab"
+    assert volume["capacity"]["storage"] == claim["spec"]["resources"]["requests"]["storage"]
+
+
+def test_gateway_runtime_data_is_the_claim_found_by_name_not_by_position():
+    spec = gateway(render(SPLIT))
+    volumes = {item["name"]: item for item in spec["volumes"]}
+    assert volumes["runtime-data"] == {"name": "runtime-data", "persistentVolumeClaim": {"claimName": JOURNAL}}
+    mount = next(item for item in spec["containers"][0]["volumeMounts"] if item["name"] == "runtime-data")
+    assert mount["mountPath"] == "/srv/serving/runtime/data" and not mount.get("readOnly")
+    args = spec["containers"][0]["args"]
+    assert args[args.index("--data-dir") + 1] == mount["mountPath"]
+    assert spec["containers"][0]["name"] == "gateway" and len(spec["containers"]) == 1

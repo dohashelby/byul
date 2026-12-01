@@ -10,10 +10,12 @@ kind: Kustomization
 namespace: serving-lab
 resources:
   - ../gpu-lab
+  - journal-volume.yaml
 patches:
   # JSON patch with test guards: if gpu-lab/gateway.yaml changes the argument
   # list, rendering fails here instead of silently dropping or keeping a flag.
   - target: {kind: Deployment, name: serving-gateway}
     path: gateway-args.patch.yaml
   - path: gateway-placement.patch.yaml
+  - path: journal-claim.patch.yaml
   - path: observer-placement.patch.yaml

@@ -531,7 +531,7 @@ def functional_requests(ctx: Ctx, via: str = "gateway") -> tuple[list[dict], dic
         if fp.via != via:
             raise RuntimeError(f"functional probe {pid}: via={fp.via} is not supported by this executor (via={via})")
         pr = ProbeRequest(fp.method.upper(), fp.path, fill_model(fp.body, model))
-        role = ctx.functional_roles.get(fp.as_role, fp.as_role)
+        role = (getattr(ctx, "functional_roles", None) or {}).get(fp.as_role, fp.as_role)
         if via == "gateway":
             if role not in ctx.keys:
                 raise RuntimeError(f"functional probe {pid}: role {fp.as_role!r} not configured")

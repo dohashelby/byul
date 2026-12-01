@@ -163,3 +163,53 @@ def test_gateway_runtime_data_is_the_claim_found_by_name_not_by_position():
     args = spec["containers"][0]["args"]
     assert args[args.index("--data-dir") + 1] == mount["mountPath"]
     assert spec["containers"][0]["name"] == "gateway" and len(spec["containers"]) == 1
+
+
+PROBES = {"lab-probe-engine-node": "engine", "lab-probe-control-node": "control"}
+
+
+def probe(documents, name):
+    return find(documents, "Pod", name)
+
+
+def test_one_lab_probe_per_node_kind_and_neither_can_look_like_a_gateway():
+    documents = render(SPLIT)
+    control = probe(documents, "lab-probe-control-node")["spec"]
+    engine = probe(documents, "lab-probe-engine-node")["spec"]
+    assert control["nodeSelector"] == {CONTROL_LABEL: "control"}
+    assert {"key": CONTROL_LABEL, "operator": "Equal", "value": "control", "effect": "NoSchedule"} in control[
+        "tolerations"
+    ]
+    # The engine-node probe goes wherever the control label is absent (the tainted control node
+    # would refuse it anyway); it must not tolerate the control taint.
+    terms = engine["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+    assert terms == [{"matchExpressions": [{"key": CONTROL_LABEL, "operator": "DoesNotExist"}]}]
+    assert "tolerations" not in engine and "nodeSelector" not in engine
+    for name, node_kind in PROBES.items():
+        pod = probe(documents, name)
+        labels = pod["metadata"]["labels"]
+        assert labels["byul.io/probe-node"] == node_kind and labels["app"] == "lab-probe"
+        # Labels the engine policies allow (Gateway, observer) or select (engine) must not appear.
+        assert not {"serving-gateway", "serving-observer", "serving-engine"} & set(labels.values())
+        spec = pod["spec"]
+        assert spec["serviceAccountName"] == "probe" and spec["automountServiceAccountToken"] is False
+        assert spec["securityContext"]["runAsNonRoot"] is True and spec["securityContext"]["runAsUser"] == 10003
+        container = spec["containers"][0]
+        assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+        assert container["securityContext"]["readOnlyRootFilesystem"] is True
+        assert pod["metadata"]["namespace"] == "serving-lab"
+
+
+def test_probe_image_placeholder_is_the_same_as_the_base_one():
+    base = yaml.safe_load((BASE / "kustomization.yaml").read_text())
+    split = yaml.safe_load((SPLIT / "kustomization.yaml").read_text())
+    wanted = next(i for i in base["images"] if i["name"] == "serving-tools")
+    assert next(i for i in split["images"] if i["name"] == "serving-tools") == wanted
+    documents = render(SPLIT)
+    images = {probe(documents, n)["spec"]["containers"][0]["image"] for n in PROBES}
+    base_pod = find(render(BASE), "Pod", "other-client")["spec"]["containers"][0]["image"]
+    assert images == {base_pod}
+
+
+def test_existing_single_node_test_pods_are_not_touched_by_the_probes():
+    assert {d["metadata"]["name"] for d in render(BASE) if d["kind"] == "Pod"} == {"test-receiver", "other-client"}

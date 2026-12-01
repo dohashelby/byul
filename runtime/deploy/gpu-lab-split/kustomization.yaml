@@ -11,6 +11,14 @@ namespace: serving-lab
 resources:
   - ../gpu-lab
   - journal-volume.yaml
+  - lab-probes.yaml
+# The base already replaced the serving-tools image for its own resources; the new
+# probes need the same replacement. Keep this entry equal to ../gpu-lab (a test
+# compares them) and replace the digest in both places before applying.
+images:
+  - name: serving-tools
+    newName: python
+    digest: sha256:REPLACE_WITH_PYTHON_3_12_SLIM_DIGEST
 patches:
   # JSON patch with test guards: if gpu-lab/gateway.yaml changes the argument
   # list, rendering fails here instead of silently dropping or keeping a flag.

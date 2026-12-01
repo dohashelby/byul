@@ -32,7 +32,7 @@ VLLM_ARGS = [
 ]
 VLLM_ENV = [
     {"name": "VLLM_ALLOW_RUNTIME_LORA_UPDATING", "value": "true"},
-    {"name": "VLLM_PLUGINS", "value": PRIVATE},
+    {"name": "VLLM_PLUGINS", "value": "byul_audit"},
     {"name": "VLLM_MAX_N_SEQUENCES", "value": "4"},
     {"name": "VLLM_MEDIA_URL_ALLOW_REDIRECTS", "value": "0"},
     {"name": "SECRET_SAMPLE", "value": PRIVATE},
@@ -50,6 +50,7 @@ VLLM_OBSERVED = {
     "enable_mm_embeds": True, "allowed_local_media_path_configured": True,
     "allowed_media_domains_configured": True, "limit_mm_per_prompt": {"image": 0, "video": {"count": 1, "num_frames": 16}},
     "vllm_allow_runtime_lora_updating": True, "vllm_plugins_mode": "allowlisted",
+    "vllm_plugins_allowlist": ["byul_audit"],
     "vllm_max_n_sequences": 4, "vllm_media_url_allow_redirects": False,
 }
 SGLANG_OBSERVED = {
@@ -171,7 +172,7 @@ def test_new_ambiguous_or_indirect_values_are_unknown():
                    [{"name": "VLLM_PLUGINS", "valueFrom": {"configMapKeyRef": {"name": PRIVATE, "key": "value"}}}])
     raw["spec"]["containers"][0]["envFrom"] = [{"configMapRef": {"name": PRIVATE}}]
     items = snapshot("vllm", raw)["last_value"]["launch_settings"]["settings"]
-    for field in ("limit_mm_per_prompt", "tool_server_mode", "vllm_plugins_mode", "vllm_max_n_sequences"):
+    for field in ("limit_mm_per_prompt", "tool_server_mode", "vllm_plugins_mode", "vllm_plugins_allowlist", "vllm_max_n_sequences"):
         assert items[field] == {"state": "unknown", "value": None}
 
 
@@ -211,3 +212,58 @@ def test_vllm_tool_parser_plugin_and_trust_request_chat_template_defaults_and_dr
     sglang_settings = snapshot("sglang", live_pod("sglang"))["last_value"]["launch_settings"]["settings"]
     assert sglang_settings["tool_parser_plugin_configured"] == {"state": "not_applicable", "value": None}
     assert sglang_settings["trust_request_chat_template"] == {"state": "not_applicable", "value": None}
+
+
+def test_vllm_plugins_allowlist_exact_sorted_drift_and_modes():
+    unset_snap = snapshot("vllm", live_pod("vllm"))
+    unset = unset_snap["last_value"]["launch_settings"]["settings"]
+    assert unset["vllm_plugins_mode"] == {"state": "observed", "value": "default"}
+    assert unset["vllm_plugins_allowlist"] == {"state": "observed", "value": []}
+
+    empty_snap = snapshot("vllm", live_pod("vllm", env=[{"name": "VLLM_PLUGINS", "value": ""}]))
+    empty = empty_snap["last_value"]["launch_settings"]["settings"]
+    assert empty["vllm_plugins_mode"] == {"state": "observed", "value": "disabled"}
+    assert empty["vllm_plugins_allowlist"] == {"state": "observed", "value": []}
+
+    single_snap = snapshot("vllm", live_pod("vllm", env=[{"name": "VLLM_PLUGINS", "value": "byul_audit"}]))
+    single = single_snap["last_value"]["launch_settings"]["settings"]
+    assert single["vllm_plugins_mode"] == {"state": "observed", "value": "allowlisted"}
+    assert single["vllm_plugins_allowlist"] == {"state": "observed", "value": ["byul_audit"]}
+
+    # Order-independent & deduplicated sorted list
+    multi_snap = snapshot(
+        "vllm",
+        live_pod("vllm", env=[{"name": "VLLM_PLUGINS", "value": "other_plugin, byul_audit, other_plugin"}]),
+    )
+    multi = multi_snap["last_value"]["launch_settings"]["settings"]
+    assert multi["vllm_plugins_mode"] == {"state": "observed", "value": "allowlisted"}
+    assert multi["vllm_plugins_allowlist"] == {"state": "observed", "value": ["byul_audit", "other_plugin"]}
+
+    approved = {"vllm_plugins_mode": "allowlisted", "vllm_plugins_allowlist": ["byul_audit"]}
+    assert not approved_contract(approved)
+
+    # Exact match
+    match_rows = {row["field"]: row for row in comparison_rows(approved, single_snap, "vllm")}
+    assert match_rows["launch_settings.vllm_plugins_mode"]["state"] == "match"
+    assert match_rows["launch_settings.vllm_plugins_allowlist"]["state"] == "match"
+
+    # Adding an extra plugin keeps mode=allowlisted but triggers allowlist drift
+    extra_rows = {row["field"]: row for row in comparison_rows(approved, multi_snap, "vllm")}
+    assert extra_rows["launch_settings.vllm_plugins_mode"]["state"] == "match"
+    assert extra_rows["launch_settings.vllm_plugins_allowlist"]["state"] == "drift"
+    assert extra_rows["launch_settings.vllm_plugins_allowlist"]["observed"] == ["byul_audit", "other_plugin"]
+
+    # Replacing plugin triggers allowlist drift
+    replaced_snap = snapshot("vllm", live_pod("vllm", env=[{"name": "VLLM_PLUGINS", "value": "other_plugin"}]))
+    replaced_rows = {row["field"]: row for row in comparison_rows(approved, replaced_snap, "vllm")}
+    assert replaced_rows["launch_settings.vllm_plugins_allowlist"]["state"] == "drift"
+
+    # Invalid plugin token becomes unknown
+    bad_snap = snapshot("vllm", live_pod("vllm", env=[{"name": "VLLM_PLUGINS", "value": "byul_audit,../evil"}]))
+    bad = bad_snap["last_value"]["launch_settings"]["settings"]
+    assert bad["vllm_plugins_mode"] == {"state": "unknown", "value": None}
+    assert bad["vllm_plugins_allowlist"] == {"state": "unknown", "value": None}
+
+    # SGLang marks it not_applicable
+    sglang_settings = snapshot("sglang", live_pod("sglang"))["last_value"]["launch_settings"]["settings"]
+    assert sglang_settings["vllm_plugins_allowlist"] == {"state": "not_applicable", "value": None}

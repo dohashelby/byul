@@ -54,6 +54,7 @@ EXTENDED_DEFAULTS = {
         "limit_mm_per_prompt": {},
         "vllm_allow_runtime_lora_updating": False,
         "vllm_plugins_mode": "default",
+        "vllm_plugins_allowlist": [],
         "vllm_max_n_sequences": 16384,
         "vllm_media_url_allow_redirects": True,
         "scheduling_policy": "fcfs",
@@ -81,6 +82,8 @@ ENUMS = {"tool_server_mode": {"disabled", "demo", "configured"},
 INT_MIN = {"vllm_max_n_sequences": 1, "media_url_max_file_size_mb": 0}
 MODALITIES = {"image", "video", "audio"}
 MEDIA_OPTIONS = {"count", "num_frames", "width", "height"}
+_PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_MAX_PLUGIN_ALLOWLIST = 64
 VALUE_ARGS = {
     "vllm": {
         "lora-modules": "lora_modules_configured",
@@ -149,6 +152,15 @@ def _media_limits(value: Any, engine: str | None = None) -> bool:
     )
 
 
+def _plugin_allowlist(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) <= _MAX_PLUGIN_ALLOWLIST
+        and len(set(value)) == len(value)
+        and all(isinstance(item, str) and bool(_PLUGIN_NAME_RE.fullmatch(item)) for item in value)
+    )
+
+
 def _safe_value(key: str, value: Any, engine: str | None = None) -> bool:
     if key in BOOL_KEYS:
         return type(value) is bool
@@ -158,6 +170,8 @@ def _safe_value(key: str, value: Any, engine: str | None = None) -> bool:
         return _number(value, INT_MIN[key])
     if key == "limit_mm_per_prompt":
         return _media_limits(value, engine)
+    if key == "vllm_plugins_allowlist":
+        return _plugin_allowlist(value)
     return value is None or isinstance(value, str) and _revision(value) == value
 
 
@@ -249,6 +263,7 @@ def _apply_vllm_env(container: dict[str, Any], values: dict[str, Any], invalid: 
     env = container.get("env", [])
     if not isinstance(env, list) or any(not isinstance(row, dict) for row in env):
         invalid.update(VLLM_ENV.values())
+        invalid.add("vllm_plugins_allowlist")
         return
     for name, target in VLLM_ENV.items():
         rows = [row for row in env if row.get("name") == name]
@@ -256,8 +271,21 @@ def _apply_vllm_env(container: dict[str, Any], values: dict[str, Any], invalid: 
             continue
         if len(rows) != 1 or "valueFrom" in rows[0] or _unavailable_literal(raw := rows[0].get("value", "")):
             invalid.add(target)
+            if target == "vllm_plugins_mode":
+                invalid.add("vllm_plugins_allowlist")
         elif target == "vllm_plugins_mode":
-            values[target] = "allowlisted" if raw else "disabled"
+            parts = [item.strip() for item in raw.split(",") if item.strip()] if raw else []
+            if not parts:
+                values["vllm_plugins_mode"] = "disabled"
+                values["vllm_plugins_allowlist"] = []
+            else:
+                normalized = sorted(set(parts))
+                if _plugin_allowlist(normalized):
+                    values["vllm_plugins_mode"] = "allowlisted"
+                    values["vllm_plugins_allowlist"] = normalized
+                else:
+                    invalid.add("vllm_plugins_mode")
+                    invalid.add("vllm_plugins_allowlist")
         elif target == "vllm_max_n_sequences":
             parsed = _extend_value(target, raw, "vllm")
             if parsed is None:

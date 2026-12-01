@@ -9,6 +9,7 @@ import math
 import re
 from typing import Any
 
+from serving_runtime.gateway.agent_audit import ObservedToolCall, detect_tool_call_markers, summarize_observed_tool_calls, summarize_tool_messages
 from serving_runtime.policy.policy import FieldOpeningPolicy, StructuredOutputPolicy, ToolsOpeningPolicy
 
 try:
@@ -56,6 +57,8 @@ class AgentValidationResult:
     tools_meta: dict[str, Any] | None = None
     schema_meta: dict[str, Any] | None = None
     allowed_response_tool_names: frozenset[str] | None = None
+    tool_messages_meta: dict[str, Any] | None = None
+    tool_call_markers_meta: dict[str, Any] | None = None
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
@@ -738,12 +741,14 @@ def validate_agent_fields(
             return err
         passed_extras.append(("response_format", "validate"))
 
+    messages = document.get("messages")
+    tool_call_markers_meta = detect_tool_call_markers(
+        messages, parser=tools_policy.tool_call_parser, custom_markers=tools_policy.tool_call_markers
+    )
     return AgentValidationResult(
-        ok=True,
-        extra_fields=tuple(passed_extras),
-        tools_meta=tools_meta,
-        schema_meta=schema_meta,
+        ok=True, extra_fields=tuple(passed_extras), tools_meta=tools_meta, schema_meta=schema_meta,
         allowed_response_tool_names=allowed_response_tools,
+        tool_messages_meta=summarize_tool_messages(messages), tool_call_markers_meta=tool_call_markers_meta,
     )
 
 
@@ -779,20 +784,9 @@ def extract_response_tool_call_names(payload: object) -> list[str]:
 
 
 def summarize_response_tool_calls(
-    observed_names: tuple[str, ...] | list[str],
+    observed_names: tuple[ObservedToolCall | str, ...] | list[ObservedToolCall | str],
     allowed_names: frozenset[str] | None,
 ) -> dict[str, Any] | None:
-    """Build privacy-preserving response tool call evidence (names and unallowed flag only)."""
+    """Build privacy-preserving response tool call evidence (names, unallowed flag, and arg hashes)."""
 
-    if not observed_names:
-        return None
-    unique_names = list(dict.fromkeys(observed_names))
-    if allowed_names is None:
-        unallowed = list(unique_names)
-    else:
-        unallowed = [name for name in unique_names if name not in allowed_names]
-    return {
-        "names": unique_names,
-        "unallowed_names": unallowed,
-        "unallowed_detected": bool(unallowed),
-    }
+    return summarize_observed_tool_calls(observed_names, allowed_names)

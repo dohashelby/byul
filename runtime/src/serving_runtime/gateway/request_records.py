@@ -218,6 +218,16 @@ class RequestRecords:
                 "context": getattr(self._request_local, "context", None),
                 **({"tools": deepcopy(decision.tools_meta)} if decision.tools_meta is not None else {}),
                 **(
+                    {"tool_messages": deepcopy(decision.tool_messages_meta)}
+                    if decision.tool_messages_meta is not None
+                    else {}
+                ),
+                **(
+                    {"tool_call_markers": deepcopy(decision.tool_call_markers_meta)}
+                    if decision.tool_call_markers_meta is not None
+                    else {}
+                ),
+                **(
                     {"structured_output": deepcopy(decision.schema_meta)}
                     if decision.schema_meta is not None
                     else {}

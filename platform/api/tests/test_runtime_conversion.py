@@ -722,3 +722,72 @@ def test_request_detail_passes_agent_audit_and_priority_fields(contracts) -> Non
     assert "structured_output" not in legacy_result["request"]
     assert "priority" not in legacy_result["request"]
     assert "response_tool_calls" not in legacy_result["delivery"]
+
+
+def test_request_detail_passes_phase3_agent_audit_fields_and_legacy_compat(contracts) -> None:
+    request_id = "e" * 32
+    tool_messages = {
+        "count": 2,
+        "items": [
+            {"bytes": 18, "sha256": "1" * 64},
+            {"bytes": 42, "sha256": "2" * 64},
+        ],
+    }
+    tool_call_markers = {
+        "detected": True,
+        "parser": "hermes",
+        "matched_markers": ["<tool_call>"],
+    }
+    resp_tools = {
+        "names": ["get_order"],
+        "unallowed_names": [],
+        "unallowed_detected": False,
+        "calls": [
+            {"name": "get_order", "arguments_bytes": 20, "arguments_sha256": "3" * 64},
+        ],
+    }
+    raw = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [
+            {
+                "phase": "final",
+                "request_id": request_id,
+                "request": {
+                    "model": "demo-model",
+                    "max_tokens": 64,
+                    "tool_messages": tool_messages,
+                    "tool_call_markers": tool_call_markers,
+                },
+                "delivery": {
+                    "attempted": True,
+                    "response_tool_calls": resp_tools,
+                },
+            }
+        ],
+    }
+    result = request_detail_doc(raw)
+    assert contracts.errors("runtime-request-detail", result) == []
+    assert result["request"]["tool_messages"] == tool_messages
+    assert result["request"]["tool_call_markers"] == tool_call_markers
+    assert result["delivery"]["response_tool_calls"] == resp_tools
+
+    # Legacy record with old response_tool_calls (no calls) and without tool_messages/tool_call_markers
+    legacy_resp = {"names": ["get_order"], "unallowed_names": [], "unallowed_detected": False}
+    legacy = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [
+            {
+                "phase": "final",
+                "request_id": request_id,
+                "request": {"model": "demo-model"},
+                "delivery": {"attempted": True, "response_tool_calls": legacy_resp},
+            }
+        ],
+    }
+    legacy_result = request_detail_doc(legacy)
+    assert contracts.errors("runtime-request-detail", legacy_result) == []
+    assert "tool_messages" not in legacy_result["request"]
+    assert "tool_call_markers" not in legacy_result["request"]
+    assert legacy_result["delivery"]["response_tool_calls"] == legacy_resp

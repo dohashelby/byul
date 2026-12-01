@@ -131,6 +131,38 @@
             "tool_choice": { "enum": ["none", "named", "required", "auto", null] }
           }
         },
+        "tool_messages": {
+          "description": "요청 messages 중 role=tool 메시지 개수와 각 본문 크기·SHA-256(본문 제외).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["count", "items"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["bytes", "sha256"],
+                "properties": {
+                  "bytes": { "type": "integer", "minimum": 0 },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                }
+              }
+            }
+          }
+        },
+        "tool_call_markers": {
+          "description": "입력 메시지 내 도구 호출 표식 포함 여부(파서별 설정 표식 기준, 표시만 하고 거부하지 않음).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["detected", "parser", "matched_markers"],
+          "properties": {
+            "detected": { "type": "boolean" },
+            "parser": { "type": ["string", "null"] },
+            "matched_markers": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "structured_output": {
           "description": "agent 프로필에서 허용된 json_schema 요약(정규화 SHA-256·크기·깊이·속성 수·모드만, 스키마 본문 제외).",
           "type": ["object", "null"],
@@ -204,14 +236,27 @@
           }
         },
         "response_tool_calls": {
-          "description": "엔진 응답에서 관측된 tool_calls 함수 이름과 허용 목록 외 호출 표시(인자 본문 제외).",
+          "description": "엔진 응답에서 관측된 tool_calls 함수 이름·허용 목록 외 호출 표시·호출별 인자 크기 및 SHA-256(인자 본문 제외).",
           "type": ["object", "null"],
           "additionalProperties": false,
           "required": ["names", "unallowed_names", "unallowed_detected"],
           "properties": {
             "names": { "type": "array", "items": { "type": "string" } },
             "unallowed_names": { "type": "array", "items": { "type": "string" } },
-            "unallowed_detected": { "type": "boolean" }
+            "unallowed_detected": { "type": "boolean" },
+            "calls": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "arguments_bytes", "arguments_sha256"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "arguments_bytes": { "type": "integer", "minimum": 0 },
+                  "arguments_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                }
+              }
+            }
           }
         }
       }

@@ -106,6 +106,8 @@ class Decision:
     tools_meta: ClassVar[dict[str, Any] | None] = None
     schema_meta: ClassVar[dict[str, Any] | None] = None
     allowed_response_tool_names: ClassVar[frozenset[str] | None] = None
+    tool_messages_meta: ClassVar[dict[str, Any] | None] = None
+    tool_call_markers_meta: ClassVar[dict[str, Any] | None] = None
 
 
 def attach_agent_meta(
@@ -114,6 +116,8 @@ def attach_agent_meta(
     tools_meta: dict[str, Any] | None = None,
     schema_meta: dict[str, Any] | None = None,
     allowed_response_tool_names: frozenset[str] | None = None,
+    tool_messages_meta: dict[str, Any] | None = None,
+    tool_call_markers_meta: dict[str, Any] | None = None,
 ) -> Decision:
     if tools_meta is not None:
         object.__setattr__(decision, "tools_meta", tools_meta)
@@ -121,6 +125,10 @@ def attach_agent_meta(
         object.__setattr__(decision, "schema_meta", schema_meta)
     if allowed_response_tool_names is not None:
         object.__setattr__(decision, "allowed_response_tool_names", allowed_response_tool_names)
+    if tool_messages_meta is not None:
+        object.__setattr__(decision, "tool_messages_meta", tool_messages_meta)
+    if tool_call_markers_meta is not None:
+        object.__setattr__(decision, "tool_call_markers_meta", tool_call_markers_meta)
     return decision
 
 
@@ -483,6 +491,8 @@ def validate_request(
     tools_meta: dict[str, Any] | None = None
     schema_meta: dict[str, Any] | None = None
     allowed_response_tool_names: frozenset[str] | None = None
+    tool_messages_meta: dict[str, Any] | None = None
+    tool_call_markers_meta: dict[str, Any] | None = None
     if agent_chat and field_opening is not None:
         agent_result = validate_agent_fields(
             document,
@@ -504,6 +514,8 @@ def validate_request(
         tools_meta = agent_result.tools_meta
         schema_meta = agent_result.schema_meta
         allowed_response_tool_names = agent_result.allowed_response_tool_names
+        tool_messages_meta = agent_result.tool_messages_meta
+        tool_call_markers_meta = agent_result.tool_call_markers_meta
 
     if model not in policy.allowed_models:
         return _decision(
@@ -540,4 +552,6 @@ def validate_request(
         tools_meta=tools_meta,
         schema_meta=schema_meta,
         allowed_response_tool_names=allowed_response_tool_names,
+        tool_messages_meta=tool_messages_meta,
+        tool_call_markers_meta=tool_call_markers_meta,
     )

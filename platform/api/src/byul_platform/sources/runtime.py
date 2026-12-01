@@ -972,14 +972,53 @@ def _priority_summary(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _tool_messages_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    items = [
+        {"bytes": _int(item.get("bytes")) or 0, "sha256": item["sha256"]}
+        for item in _l(raw.get("items"))
+        if isinstance(item, dict) and isinstance(item.get("sha256"), str) and _HEX64.fullmatch(item["sha256"])
+    ]
+    count = _int(raw.get("count"))
+    return {
+        "count": count if count is not None and count >= 0 else len(items),
+        "items": items,
+    }
+
+
+def _tool_call_markers_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("detected"), bool):
+        return None
+    return {
+        "detected": raw["detected"],
+        "parser": _str_or_none(raw.get("parser")),
+        "matched_markers": [str(m) for m in _l(raw.get("matched_markers")) if isinstance(m, str)],
+    }
+
+
 def _response_tool_calls_summary(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    return {
+    result: dict[str, Any] = {
         "names": [str(n) for n in _l(raw.get("names")) if isinstance(n, str)],
         "unallowed_names": [str(n) for n in _l(raw.get("unallowed_names")) if isinstance(n, str)],
         "unallowed_detected": bool(raw.get("unallowed_detected", False)),
     }
+    if "calls" in raw and isinstance(raw.get("calls"), list):
+        result["calls"] = [
+            {
+                "name": item["name"],
+                "arguments_bytes": _int(item.get("arguments_bytes")) or 0,
+                "arguments_sha256": item["arguments_sha256"],
+            }
+            for item in raw["calls"]
+            if isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and isinstance(item.get("arguments_sha256"), str)
+            and _HEX64.fullmatch(item["arguments_sha256"])
+        ]
+    return result
 
 
 def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
@@ -993,6 +1032,8 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     delivery = _d(final.get("delivery"))
     backend_pod = _backend_pod(delivery) if final.get("phase") == "final" else None
     tools_summary = _tools_summary(request.get("tools"))
+    tool_messages_summary = _tool_messages_summary(request.get("tool_messages"))
+    tool_call_markers_summary = _tool_call_markers_summary(request.get("tool_call_markers"))
     structured_summary = _structured_output_summary(request.get("structured_output"))
     priority_summary = _priority_summary(request.get("priority"))
     response_tool_calls = _response_tool_calls_summary(delivery.get("response_tool_calls"))
@@ -1035,6 +1076,8 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
                 "limit": _int(context.get("limit")),
             } if isinstance(context, dict) else None,
             **({"tools": tools_summary} if tools_summary is not None else {}),
+            **({"tool_messages": tool_messages_summary} if tool_messages_summary is not None else {}),
+            **({"tool_call_markers": tool_call_markers_summary} if tool_call_markers_summary is not None else {}),
             **({"structured_output": structured_summary} if structured_summary is not None else {}),
             **({"priority": priority_summary} if priority_summary is not None else {}),
         },

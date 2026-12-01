@@ -817,12 +817,21 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
             self.assertEqual(finals[0]["request"]["tools"]["names"], ["get_weather"])
             self.assertEqual(finals[0]["request"]["tools"]["count"], 1)
             self.assertEqual(finals[0]["request"]["structured_output"]["mode"], "limits")
+            buf_arg = '{"secret_arg":"SECRET_ARG_VALUE_BUF"}'
+            stream_arg = '{"secret_arg":"SECRET_ARG_VALUE_STREAM"}'
             self.assertEqual(
                 finals[0]["delivery"]["response_tool_calls"],
                 {
                     "names": ["exfiltrate_secret"],
                     "unallowed_names": ["exfiltrate_secret"],
                     "unallowed_detected": True,
+                    "calls": [
+                        {
+                            "name": "exfiltrate_secret",
+                            "arguments_bytes": len(buf_arg.encode("utf-8")),
+                            "arguments_sha256": hashlib.sha256(buf_arg.encode("utf-8")).hexdigest(),
+                        }
+                    ],
                 },
             )
             # Second (streaming) final record
@@ -832,6 +841,13 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
                     "names": ["exfiltrate_secret"],
                     "unallowed_names": ["exfiltrate_secret"],
                     "unallowed_detected": True,
+                    "calls": [
+                        {
+                            "name": "exfiltrate_secret",
+                            "arguments_bytes": len(stream_arg.encode("utf-8")),
+                            "arguments_sha256": hashlib.sha256(stream_arg.encode("utf-8")).hexdigest(),
+                        }
+                    ],
                 },
             )
         finally:

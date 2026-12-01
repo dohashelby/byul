@@ -207,7 +207,7 @@ def _owned_directory(path, mode, *, engine=False):
     return path
 
 
-def prepare_side(stock, root, side, release, model_root):
+def prepare_side(stock, root, side, release, model_root, *, collection_probe=False):
     """Lifecycle assets, the sensor chain and the sensor-carrying engine Pod of one version."""
     import shutil
     from guard.collectors import lifecycle
@@ -235,7 +235,8 @@ def prepare_side(stock, root, side, release, model_root):
     chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets, "engine_callbacks": callbacks})
     parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     run = root.name + "-" + side
-    metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root)
+    metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
+                                                         collection_probe=collection_probe)
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
              "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks)}
     overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"])
@@ -349,11 +350,11 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
     return captured
 
 
-def campaign_configuration(pack, envs, checks, targets, states, store, scenarios):
+def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None):
     """The one campaign TOML, with each version's shared lifecycle prepared and LIF-07 scenarios."""
     from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
     from tools import campaign_config as campaign
-    config = campaign.build(pack, envs, checks, targets, store=str(store))
+    config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store))
     selected = config["update"]["allowed_checks"]
     fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
                  for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in selected]
@@ -366,6 +367,15 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     declared = campaign.declare_scenarios(config, pack, envs, scenarios)
     return config, {"fragments": merged, "declared_scenarios": declared,
                     "operator_declarations": campaign.operator_declarations(pack, config)}
+
+
+def collect_obs11(stock, kubeconfig, captured, folder, values, session, result):
+    """Exercise the scoped collector on this version's probe; a failure stays OBS-11's own gap."""
+    import obs11_capture
+    try:
+        obs11_capture.capture(kubeconfig, captured, folder, values, session=session)
+    except (ValueError, RuntimeError, OSError) as error:
+        result.setdefault("obs11_errors", []).append(stock.diagnostic(error))
 
 
 class GuardRun:
@@ -395,6 +405,7 @@ class GuardRun:
 
 
 def execute(args):
+    import secrets
     import signal
     import traceback
     from datetime import datetime
@@ -426,7 +437,8 @@ def execute(args):
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
         context, devices = stock.verify_host(kubeconfig, releases)
         result["phase"] = "prepare-sensors"
-        states = {side: prepare_side(stock, root, side, releases[side], args.model_root) for side in SIDES}
+        states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
+                                     collection_probe="OBS-11" in checks) for side in SIDES}
         stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
         cases = callback_cases(root / "callback-cases")
         baseline, candidate = states["baseline"], states["candidate"]
@@ -441,11 +453,16 @@ def execute(args):
         envs = [observed["environment"], declared]
         callback_manifests(baseline["callback"], observed["environment"], observed["target"], cases,
                            baseline["callback_manifests"])
+        # OBS-11: one collection session per version, declared now and exercised on that version's probe.
+        obs11 = {side: secrets.token_hex(16) for side in SIDES} if "OBS-11" in checks else {}
+        if obs11:
+            collect_obs11(stock, kubeconfig, observed, baseline_dir, policy.values.get("OBS-11", {}), obs11["baseline"], result)
         candidate_target = published / "candidate-target.json"
         result["phase"] = "campaign-config"
         config, assembly = campaign_configuration(
             pack, envs, checks, {"baseline": observed["target_path"], "candidate": candidate_target},
-            states, root / "store", root / "scenarios")
+            states, root / "store", root / "scenarios",
+            sides={side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()})
         campaign.write(config, export / "campaign.toml")
         stock.save(export, "campaign-assembly.json", assembly)
         result.update(selected=checks, environments={"baseline": str(observed["environment_path"]),
@@ -470,6 +487,8 @@ def execute(args):
             print(result["phase"], flush=True)
             boot(stock, kubeconfig, candidate, namespaces)
             captured = observe_side(stock, kubeconfig, context, candidate, devices, candidate_dir, declared=declared)
+            if obs11:
+                collect_obs11(stock, kubeconfig, captured, candidate_dir, policy.values.get("OBS-11", {}), obs11["candidate"], result)
             return {"target": captured["target_path"].read_bytes()}
 
         def publish_candidate(captured):

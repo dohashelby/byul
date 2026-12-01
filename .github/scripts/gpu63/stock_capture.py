@@ -577,7 +577,10 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
         if not same_environment(declared_environment, env):
             raise ValueError("MAIN_DECLARED_ENVIRONMENT_MISMATCH")
         env = declared_environment
-    target = inputs.target(env, metadata, namespace, engine, probe, context=context, observed_engine_version=observed)
+    # The rendered launch is compared with the stock Pod; declared sensor additions are not part of it
+    # (LIF-01 compares the running argv with the launch plus the declared overlay itself).
+    stock_engine = strip_sensor_overlay(engine, metadata.get("sensor_overlay"))
+    target = inputs.target(env, metadata, namespace, stock_engine, probe, context=context, observed_engine_version=observed)
     if target["lab"] is not False:
         raise ValueError("MAIN_STOCK_TARGET_UNVERIFIED")
     target["engine"]["command"] = metadata["launch"]["command"].copy()

@@ -12,6 +12,8 @@ from .kubernetes_http import KubernetesHTTP, INPUT_VALIDATION_PROFILE, REQUEST_B
 # Upper bound of the read-only wait for the candidate (2026-12-01 user decision: 600 s,
 # so removing the baseline Pod and loading the candidate model fits on one L4).
 MAX_TRANSITION_SECONDS=600
+# The per-call bound of the Kubernetes HTTP transport (its own constructor limit).
+TRANSPORT_MAX_SECONDS=300
 
 
 class KubernetesTransition:
@@ -61,7 +63,8 @@ class KubernetesTransition:
         for name in self.executors:
             cfg=self.side_configs[side][name]
             target=load_bounded_json(cfg["target"])
-            transport=KubernetesHTTP(target,self.envs[side],duration=self.duration,
+            # Each transport bounds itself to 300 s; its deadline is then set to this transition's (up to 600 s).
+            transport=KubernetesHTTP(target,self.envs[side],duration=min(self.duration,TRANSPORT_MAX_SECONDS),
                 binary=cfg.get("kubectl_binary","kubectl"),runner=self.runner,profile=self.profiles[name],clock=self.clock)
             transport.deadline=self.deadline
             transports.append(transport)

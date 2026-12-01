@@ -246,3 +246,24 @@ def test_candidate_wait_bound_is_600_seconds(timeout, error):
     assert MAX_TRANSITION_SECONDS == 600
     with pytest.raises(ValueError, match=f'^{error}$'):
         KubernetesTransition([None, None], {'baseline': {}, 'candidate': {}}, timeout=timeout)
+
+
+def test_a_600_second_wait_builds_transports_within_their_own_300_second_bound(monkeypatch):
+    # First AWS campaign run (2026-12-01): 600 passed to each transport was refused and
+    # surfaced as KUBERNETES_TRANSITION_CONFIGURATION_INVALID.
+    from guard.runtime import kubernetes_transition as transition
+    seen = []
+
+    class Transport:
+        def __init__(self, target, env, *, duration, **kwargs):
+            seen.append(duration)
+            self.target_sha256 = "a" * 64
+
+    monkeypatch.setattr(transition, "KubernetesHTTP", Transport)
+    monkeypatch.setattr(transition, "load_bounded_json", lambda path: {})
+    gate = object.__new__(transition.KubernetesTransition)
+    gate.executors, gate.profiles = ("request_binding",), {"request_binding": "profile"}
+    gate.side_configs = {"baseline": {"request_binding": {"target": "/t"}}}
+    gate.envs, gate.duration, gate.deadline, gate.runner, gate.clock = {"baseline": None}, 600, 1234.0, None, None
+    transport = gate._load("baseline")
+    assert seen == [transition.TRANSPORT_MAX_SECONDS] == [300] and transport.deadline == 1234.0

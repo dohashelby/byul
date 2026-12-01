@@ -392,6 +392,48 @@ class RequestToolMessagesAndMarkersAuditTests(unittest.TestCase):
         self.assertEqual(d_none.tool_messages_meta["digest_status"], "key_missing")
         self.assertEqual(d_none.tool_messages_meta["items"][0], {"bytes": len(short_val)})
 
+    def test_array_text_part_content_detects_markers_and_hashes_role_tool_nonzero_bytes(self) -> None:
+        from serving_runtime.gateway.agent_audit import (
+            AuditDigestKey,
+            _TOOL_MSG_DOMAIN,
+            detect_tool_call_markers,
+            summarize_tool_messages,
+        )
+
+        key = AuditDigestKey.from_environ({"SERVING_RUNTIME_AUDIT_HMAC_KEY": "r" * 32})
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "prefix "},
+                    {"type": "text", "text": '<tool_call>{"name":"x"}</tool_call>'},
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": [
+                    {"type": "text", "text": "SECRET_PART_1_"},
+                    {"type": "text", "text": "SECRET_PART_2"},
+                ],
+            },
+        ]
+        markers = detect_tool_call_markers(messages, parser="hermes")
+        self.assertTrue(markers["detected"])
+        self.assertEqual(markers["matched_markers"], ["<tool_call>", "</tool_call>"])
+
+        tool_msgs = summarize_tool_messages(messages, digest_key=key)
+        expected_text = "SECRET_PART_1_SECRET_PART_2"
+        self.assertEqual(tool_msgs["count"], 1)
+        self.assertEqual(tool_msgs["digest_status"], "hmac_sha256")
+        self.assertGreater(tool_msgs["items"][0]["bytes"], 0)
+        self.assertEqual(tool_msgs["items"][0]["bytes"], len(expected_text.encode("utf-8")))
+        self.assertEqual(
+            tool_msgs["items"][0]["hmac_sha256"],
+            key.digest(_TOOL_MSG_DOMAIN, expected_text.encode("utf-8")),
+        )
+        self.assertNotIn("SECRET_PART_1", json.dumps(tool_msgs))
+
     def test_policy_loader_parses_tool_call_parser_and_custom_markers(self) -> None:
         raw = {
             "schema_version": "runtime-mvp/1.3",

@@ -80,6 +80,19 @@ def resolve_tool_call_markers(
     return DEFAULT_TOOL_CALL_PARSER_MARKERS.get(parser, ())
 
 
+def _extract_content_text(content: object) -> str:
+    """Extract concatenated text from string or OpenAI array-of-parts message content."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "".join(parts)
+    return ""
+
+
 def summarize_tool_messages(
     messages: object,
     *,
@@ -92,8 +105,8 @@ def summarize_tool_messages(
         for message in messages:
             if not isinstance(message, dict) or message.get("role") != "tool":
                 continue
-            content = message.get("content")
-            raw = content.encode("utf-8") if isinstance(content, str) else b""
+            text = _extract_content_text(message.get("content"))
+            raw = text.encode("utf-8")
             mac = digest_key.digest(_TOOL_MSG_DOMAIN, raw) if digest_key is not None else None
             entry: dict[str, Any] = {"bytes": len(raw)}
             if mac is not None:
@@ -121,8 +134,8 @@ def detect_tool_call_markers(
         for message in messages:
             if not isinstance(message, dict):
                 continue
-            content = message.get("content")
-            if not isinstance(content, str) or not content:
+            content = _extract_content_text(message.get("content"))
+            if not content:
                 continue
             for marker in markers:
                 if marker and marker not in seen and marker in content:

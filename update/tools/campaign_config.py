@@ -46,11 +46,14 @@ from tools.j02_run_config import SIDES, dumps_toml
 RESTART_REQUIRED_CHECKS = frozenset({"LIF-05", "LIF-06", "LIF-08", "LIF-09", "LIF-11", "LIF-13", "LIF-16",
                                      "REQ-02", "REQ-21", "SUP-06"})
 # Supply checks whose verdict rests on a separate boot with a changed supply
-# (challenge role); a first boot alone cannot reach PASS or FAIL.
-SUPPLY_REBOOT_CHECKS = frozenset({"LIF-02", "PLT-03", "PLT-05", "SUP-15", "SUP-16"})
+# (challenge role); a first boot alone cannot reach PASS or FAIL. SUP-13 needs a boot
+# with a supplied test chat template (2026-12-01 user decision).
+SUPPLY_REBOOT_CHECKS = frozenset({"LIF-02", "PLT-03", "PLT-05", "SUP-13", "SUP-15", "SUP-16"})
 # Gateway, identity, credential and record-access checks belong to the runtime solution
-# (2026-11-30 user decision); the update campaign does not select them.
-RUNTIME_OWNED_CHECKS = frozenset({"OBS-06", "PLT-10", "PLT-11", "REQ-04", "REQ-15"})
+# (2026-11-30 user decision); the update campaign does not select them. OBS-01, PLT-12 and
+# REQ-05 need Gateway principals, test actors, an authoritative event producer or the
+# live credential-copy inventory (2026-12-01 user decision).
+RUNTIME_OWNED_CHECKS = frozenset({"OBS-01", "OBS-06", "PLT-10", "PLT-11", "PLT-12", "REQ-04", "REQ-05", "REQ-15"})
 UPDATE_SCOPE_EXCLUDED = RESTART_REQUIRED_CHECKS | SUPPLY_REBOOT_CHECKS | RUNTIME_OWNED_CHECKS
 # Need two GPUs (TP2). They stay in scope and run when the one-boot campaign
 # itself starts on a multi-GPU engine; a single L4 campaign leaves them out.

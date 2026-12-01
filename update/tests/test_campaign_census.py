@@ -47,14 +47,14 @@ def _blocked(*_args, **_kwargs):
     raise OSError("CAMPAIGN_CENSUS_IO_BLOCKED")
 
 
-def test_one_boot_campaign_scope_is_49_checks_and_47_on_a_single_gpu():
+def test_one_boot_campaign_scope_is_45_checks_and_43_on_a_single_gpu():
     from guard.models import load_pack
     pack = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
-    # 69 active - 10 restart-required - 5 supply re-boot - 5 runtime-owned = 49 (2026-11-30);
+    # 69 active - 10 restart-required - 6 supply re-boot - 8 runtime-owned = 45 (2026-12-01);
     # a single L4 also leaves out REQ-14/16.
-    assert len(campaign.campaign_checks(pack)) == 49
+    assert len(campaign.campaign_checks(pack)) == 45
     checks = campaign.single_gpu_checks(pack)
-    assert len(checks) == 47
+    assert len(checks) == 43
     assert not set(checks) & (campaign.SINGLE_GPU_EXCLUDED | campaign.UPDATE_SCOPE_EXCLUDED)
     assert set(campaign.campaign_checks(pack)) - set(checks) == campaign.SINGLE_GPU_EXCLUDED
     values, _ = campaign.enterprise_policy_values(pack, checks)

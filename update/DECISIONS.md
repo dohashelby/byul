@@ -1,3 +1,11 @@
+## 2026-12-01 — 일괄 실측 범위 45개(단일 L4 43개)
+
+- SUP-13은 시험용 chat template으로 엔진을 따로 기동해야 측정돼 한 번 기동 원칙에 따라 update 범위에서 뺀다(`SUPPLY_REBOOT_CHECKS`).
+- OBS-01·REQ-05·PLT-12는 Gateway 주체·허용/거부 행위자·권위 있는 이벤트 생산자·실행 중 자격 사본 목록이 필요해 runtime 솔루션으로 옮긴다(`RUNTIME_OWNED_CHECKS`). 팩 퇴역은 다음 팩 판본에서 한다.
+- PLT-09는 소유 namespace에 lab TLS 수집기·저장소 Pod를 띄워 구간별로 측정한다.
+- REQ-19·20은 소유 lab 대상이 필요해 한 번 기동 일괄에서는 원인을 기록한 UNKNOWN을 허용한다.
+- 69 활성 − 재기동 10 − 공급 재기동 6 − runtime 8 = 45, 단일 L4는 REQ-14·16을 빼 43.
+
 ## 2026-12-01 — 판본 교체 대기 상한 600초
 
 - guard의 후보 판본 대기(`KubernetesTransition`) 상한을 300초에서 600초(`MAX_TRANSITION_SECONDS`)로 올린다. 한 번 기동 일괄 실측에서 기준 Pod 제거와 후보 모델 적재가 L4에서 300초를 넘을 수 있어서다(사용자 결정). 기본값 300초는 그대로 두고, 일괄 설정(`tools/campaign_config.py`)이 `transition_timeout = 600`을 넣는다. 대기는 읽기 전용이고 늦으면 후보 쪽이 ABORTED다.

@@ -57,6 +57,7 @@ target_pod_snapshot = "fixtures/target_pod_snapshot.json"
 kube_context = "formal-cluster"
 observation_exceptions_path = "fixtures/observation_exceptions_path.json"
 observation_timeline_path = "fixtures/observation_timeline_path.json"
+engine_audit_dir = "fixtures/engine_audit_dir"
 cilium_timeout_s = 10.0
 
 [observation_feeds]

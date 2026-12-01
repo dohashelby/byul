@@ -115,6 +115,8 @@
   "fixtures/observation_exceptions_path.json",
   "--observation-timeline",
   "fixtures/observation_timeline_path.json",
+  "--engine-audit-dir",
+  "fixtures/engine_audit_dir",
   "--target-pod-route-port",
   "8000",
   "--target-pod-snapshot",

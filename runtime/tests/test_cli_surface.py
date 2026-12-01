@@ -121,7 +121,7 @@ class CliSurfaceContractTests(unittest.TestCase):
             (liveness["required"], liveness["default"], liveness["type"], liveness["metavar"]),
             (False, None, "float", "SECONDS"),
         )
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 163)
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 164)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
@@ -133,12 +133,13 @@ class CliSurfaceContractTests(unittest.TestCase):
             {
                 "mvp --config", "mvp --target-pod-route-port", "mvp --require-client-auth", "mvp --stream-liveness-interval",
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
+                "mvp --engine-audit-dir",
                 "agent --deployment-guard", "agent --deployment-token-env-file",
             },
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 10)
+        self.assertEqual(len(allowed), 11)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

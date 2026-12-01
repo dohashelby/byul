@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import sys
 from typing import Any, Callable
 
 
@@ -72,10 +74,9 @@ def _resolve_tool_parser_specs(hook_spec_cls: Any) -> list[Any]:
     if not isinstance(base_cls, type):
         return []
     # Also ensure Hermes parser module is imported if installed so its override is hooked.
-    try:
-        importlib.import_module("vllm.tool_parsers.hermes_tool_parser")
-    except ImportError:
-        pass
+    hermes_name = "vllm.tool_parsers.hermes_tool_parser"
+    if hermes_name not in sys.modules and importlib.util.find_spec(hermes_name) is not None:
+        importlib.import_module(hermes_name)
     specs: list[Any] = []
     for cls in _all_subclasses(base_cls):
         if "extract_tool_calls" in cls.__dict__:

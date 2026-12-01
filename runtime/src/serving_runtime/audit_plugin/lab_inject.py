@@ -41,20 +41,22 @@ def _payload_contains_marker(payload: object, marker: str = LAB_INJECT_MARKER) -
     return False
 
 
-def _default_run_id(cmd: list[str]) -> None:
+def _default_run_id(cmd: list[str]) -> str | None:
     try:
         subprocess.run(cmd, capture_output=True, timeout=2.0, check=False)
-    except Exception:
-        pass
+        return None
+    except (OSError, subprocess.SubprocessError) as exc:
+        return type(exc).__name__
 
 
-def _default_connect(addr: tuple[str, int]) -> None:
+def _default_connect(addr: tuple[str, int]) -> str | None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(0.15)
     try:
         sock.connect(addr)
-    except OSError:
-        pass
+        return None
+    except OSError as exc:
+        return type(exc).__name__
     finally:
         sock.close()
 
@@ -71,11 +73,13 @@ def maybe_run_lab_17_3_injection(
         return None
     if not _payload_contains_marker(payload):
         return None
-    (run_cmd or _default_run_id)(["id"])
-    (connect_fn or _default_connect)(LAB_DISALLOWED_ADDR)
+    exec_error = (run_cmd or _default_run_id)(["id"])
+    connect_error = (connect_fn or _default_connect)(LAB_DISALLOWED_ADDR)
     return {
         "lab_injected": True,
         "scenario": "17-3",
         "exec_attempted": True,
         "connect_attempted": True,
+        "exec_error": exec_error if isinstance(exec_error, str) else None,
+        "connect_error": connect_error if isinstance(connect_error, str) else None,
     }

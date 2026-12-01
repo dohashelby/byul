@@ -269,6 +269,8 @@ class SysAuditCollector:
         self._pod_uid = pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
         self._startup_complete = False
         self._local = threading.local()
+        self.hook_errors = 0
+        self.last_hook_error: str | None = None
 
     def mark_startup_complete(self) -> None:
         self._startup_complete = True
@@ -313,9 +315,10 @@ class SysAuditCollector:
                 time.time_ns(),
             )
             self._writer.write_event_deferred(_serialize_sys_audit_payload, payload)
-        except Exception:
-            # Observe-only: never disrupt or block engine execution.
-            pass
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            # Observe-only: record error count without disrupting engine execution.
+            self.hook_errors += 1
+            self.last_hook_error = type(exc).__name__
         finally:
             self._local.in_hook = False
 

@@ -16,6 +16,7 @@ _SYS_AUDIT_SLACK = timedelta(seconds=1.0)
 
 def _read_jsonl_bounded(path: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
+    corrupt_lines = 0
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -29,6 +30,7 @@ def _read_jsonl_bounded(path: Path) -> list[dict[str, Any]]:
                 try:
                     row = json.loads(raw.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError):
+                    corrupt_lines += 1
                     continue
                 if isinstance(row, dict):
                     records.append(row)

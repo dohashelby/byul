@@ -168,3 +168,19 @@ class SysAuditHookTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["gateway_request_id"], "defer-1")
             self.assertIn("T", rows[0]["wall"])
+
+    def test_hook_error_is_recorded_instead_of_silently_swallowed(self) -> None:
+        from serving_runtime.audit_plugin.sys_audit import SysAuditCollector
+
+        class BrokenWriter:
+            engine = "vllm"
+            plugin_sha256 = "0" * 64
+
+            def write_event_deferred(self, serializer, payload):
+                raise OSError("disk full")
+
+        collector = SysAuditCollector(BrokenWriter())
+        collector.mark_startup_complete()
+        collector.handle("socket.connect", (None, ("198.51.100.1", 443)))
+        self.assertEqual(collector.hook_errors, 1)
+        self.assertEqual(collector.last_hook_error, "OSError")

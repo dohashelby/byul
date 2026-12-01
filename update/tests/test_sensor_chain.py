@@ -1,0 +1,100 @@
+"""Chain bootstrap: several guard sensors start in one engine Pod (2026-11-30 decision A)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+
+import pytest
+
+from guard.adapters.vllm_rank_private_bootstrap import render as rank_bootstrap
+from guard.collectors import sensor_chain
+
+
+def _roots(tmp_path):
+    return {name: str(tmp_path / name) for name in sensor_chain.ORDER}
+
+
+def _sensor(root, body):
+    directory = __import__('pathlib').Path(root)
+    directory.mkdir(parents=True, exist_ok=True)
+    raw = body.encode()
+    (directory / 'sitecustomize.py').write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _start(tmp_path, roots, parts):
+    chain = tmp_path / 'chain'
+    chain.mkdir()
+    (chain / 'sitecustomize.py').write_bytes(sensor_chain.render(parts, roots=roots))
+    out = tmp_path / 'started.jsonl'
+    env = {'PYTHONPATH': sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain)),
+           'CHAIN_OUT': str(out)}
+    # -S off: site imports sitecustomize exactly as the engine interpreter does.
+    result = subprocess.run([sys.executable, '-c', 'import sys; print(sorted(m for m in sys.modules if m.startswith("_guard_sensor_")))'],
+                            env=env, capture_output=True, text=True, timeout=60, check=True)
+    lines = out.read_text().splitlines() if out.exists() else []
+    return lines, result
+
+
+MARK = 'import os\nopen(os.environ["CHAIN_OUT"], "a").write({name!r} + "\\n")\n'
+
+
+def test_each_listed_sensor_starts_once_in_fixed_order(tmp_path):
+    roots = _roots(tmp_path)
+    parts = {name: _sensor(roots[name], MARK.format(name=name)) for name in ('native_input', 'lifecycle')}
+    lines, result = _start(tmp_path, roots, parts)
+    assert lines == ['lifecycle', 'native_input']
+    assert '_guard_sensor_lifecycle' in result.stdout and '_guard_sensor_native_input' in result.stdout
+
+
+def test_changed_sensor_bootstrap_is_skipped_and_reported(tmp_path):
+    roots = _roots(tmp_path)
+    parts = {name: _sensor(roots[name], MARK.format(name=name)) for name in sensor_chain.ORDER}
+    (tmp_path / 'engine_callbacks' / 'sitecustomize.py').write_text(MARK.format(name='changed'))
+    lines, result = _start(tmp_path, roots, parts)
+    assert lines == ['lifecycle', 'native_input']
+    assert 'GUARD_SENSOR_CHAIN_ENGINE_CALLBACKS_UNAVAILABLE' in result.stderr
+
+
+def test_callback_package_root_is_importable(tmp_path):
+    roots = _roots(tmp_path)
+    package = tmp_path / 'engine_callbacks' / 'guard_engine_callbacks'
+    package.mkdir(parents=True)
+    (package / '__init__.py').write_text('')
+    (package / 'probe.py').write_text(MARK.format(name='callback-package'))
+    parts = {'engine_callbacks': _sensor(roots['engine_callbacks'], 'from guard_engine_callbacks import probe\n')}
+    lines, _ = _start(tmp_path, roots, parts)
+    assert lines == ['callback-package']
+    assert sensor_chain.pythonpath(parts).split(':') == [sensor_chain.CHAIN_ROOT, sensor_chain.ROOTS['engine_callbacks']]
+
+
+def test_a_bootstrap_that_runs_the_next_sitecustomize_does_not_loop(tmp_path):
+    # The native-input/rank private bootstrap executes the next sitecustomize on sys.path first.
+    roots = _roots(tmp_path)
+    native = rank_bootstrap('vllm_rank_ipc_runtime')
+    parts = {'lifecycle': _sensor(roots['lifecycle'], MARK.format(name='lifecycle')),
+             'native_input': _sensor(roots['native_input'], native)}
+    lines, result = _start(tmp_path, roots, parts)
+    assert lines == ['lifecycle']  # started once; the chain's second entry returns at once
+    assert 'RANK_IPC_OBSERVER_UNAVAILABLE' in result.stderr  # no runtime package in this stand-in
+
+
+@pytest.mark.parametrize('parts', [{}, {'other': 'a' * 64}, {'lifecycle': 'x'}])
+def test_render_rejects_unknown_or_malformed_parts(parts):
+    with pytest.raises(ValueError, match='^SENSOR_CHAIN_PARTS_INVALID$'):
+        sensor_chain.render(parts)
+
+
+def test_prepare_pins_each_prepared_bootstrap(tmp_path):
+    roots = _roots(tmp_path)
+    digests = {name: _sensor(roots[name], MARK.format(name=name)) for name in ('lifecycle', 'engine_callbacks')}
+    manifest = sensor_chain.prepare(tmp_path / 'out', {name: roots[name] for name in digests})
+    assert [part['sitecustomize_sha256'] for part in manifest['parts']] == [digests['lifecycle'], digests['engine_callbacks']]
+    assert [part['root'] for part in manifest['parts']] == [sensor_chain.ROOTS['lifecycle'], sensor_chain.ROOTS['engine_callbacks']]
+    raw = (tmp_path / 'out' / 'sitecustomize.py').read_bytes()
+    assert manifest['sitecustomize_sha256'] == hashlib.sha256(raw).hexdigest()
+    assert json.loads((tmp_path / 'out' / 'manifest.json').read_text()) == manifest
+    with pytest.raises(FileExistsError):
+        sensor_chain.prepare(tmp_path / 'out', {'lifecycle': roots['lifecycle']})

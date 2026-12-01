@@ -21,7 +21,8 @@ from guard.executors.base import EvidenceDraft
 from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks,
                                  CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR,
                                  BOOT_IDENTITY_OPTIONS, BOOT_IDENTITY_SCOPE_ERROR, boot_identity_requested,
-                                 REVIEWED_NORMAL_OPTION, REVIEW_ALL_SELECTED, reviewed_normal_executors,
+                                 REVIEWED_NORMAL_OPTION, REVIEW_ALL_SELECTED, SHARED_LIFECYCLE_SESSION_ORDER,
+                                 reviewed_normal_executors,
                                  INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR,
                                  SUP05_CONFIG_PARSER_OPTION, approved_config_parser_requested,
                                  kubernetes_bound_option, cilium_egress_status_requested,
@@ -286,7 +287,15 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
     source_refs = {}
     # A lifecycle transition may replace the selected generation of a side.
     # Dispatch those checks after every other check so earlier pins stay valid.
-    for item in sorted(plan.items, key=lambda entry: entry.executor == "lifecycle_transition"):
+    # In the all-selected campaign the checks sharing one native lifecycle session
+    # run first, in a fixed order whose last member seals it (2026-11-30, decision A).
+    shared = (SHARED_LIFECYCLE_SESSION_ORDER if requested.get("update", {}).get(REVIEW_ALL_SELECTED) is True else ())
+
+    def dispatch_order(entry):
+        member = entry.check_id in shared
+        return (entry.executor == "lifecycle_transition", not member,
+                shared.index(entry.check_id) if member else 0)
+    for item in sorted(plan.items, key=dispatch_order):
         if not item.selected:
             continue  # INV-10
         check = pack.checks[item.check_id]

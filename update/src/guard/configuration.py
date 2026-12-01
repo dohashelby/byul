@@ -83,6 +83,9 @@ RETRY_RECORD_SNAPSHOT_OPTION = "retry_record_snapshot_only"
 # closed REQ-12 procedure on the one campaign boot (2026-11-30 user decision).
 RETRY_NONOCCURRENCE_OPTION = "retry_nonoccurrence_only"
 RETRY_NONOCCURRENCE_SCOPE_ERROR = "RETRY_NONOCCURRENCE_SCOPE_INVALID"
+# Campaign checks that share one native lifecycle session per engine version, in
+# dispatch order. Only the last one seals the session (2026-11-30, decision A).
+SHARED_LIFECYCLE_SESSION_ORDER = ("LIF-07", "REQ-05", "LIF-12", "REQ-12", "LIF-10", "LIF-14")
 RETRY_RECORD_SNAPSHOT_SCOPE_ERROR = "RETRY_RECORD_SNAPSHOT_SCOPE_INVALID"
 COLLECTION_STATUS_SNAPSHOT_OPTION = "collection_status_snapshot_only"
 COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR = "COLLECTION_STATUS_SNAPSHOT_SCOPE_INVALID"
@@ -330,6 +333,7 @@ def requested_input_paths(config, *, base_dir=None):
     normal_file_reads = normal_file_reads_requested(config)
     deferred_paths = set()
     staged_observers = set()
+    staged_candidate = config.get("update", {}).get("kubernetes_candidate_binding") == "after_baseline"
     if config.get("update", {}).get("kubernetes_candidate_binding") == "after_baseline":
         candidate = for_side(config, "candidate")
         staged_observers = staged_observer_executors(candidate)
@@ -378,8 +382,12 @@ def requested_input_paths(config, *, base_dir=None):
                         path = Path(item)
                         deferred = (key == "target" and location[:2] == ("sides", "candidate")
                                     and (path in deferred_paths or len(location) == 3 and location[2] in staged_observers))
+                        # A candidate engine-sensor manifest names the running candidate Pod, so it is
+                        # written after that Pod is up; its hash is bound when the check runs (2026-11-30).
+                        deferred = deferred or (staged_candidate and key == "manifest" and location[:2] == ("sides", "candidate")
+                                                and ("engine_sensor" in location or location[2:3] == ("check_config",)))
                         yield field, path, deferred
-                        if key in _MANIFEST_FILES:
+                        if key in _MANIFEST_FILES and not deferred:
                             for asset in manifest_assets(path):
                                 yield (*field, "assets", asset.name), asset, False
                     elif key == "prepared_dir" and "native_input_capture" in location:

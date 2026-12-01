@@ -174,7 +174,7 @@ REMOTE
 printf '%s\n' "$runner_status" >"$out/workload.exit"
 receipt "FRONT_STEP_EXIT_$runner_status"
 if "${remote[@]}" "sudo -n test -d /srv/byul-a/$campaign/export" </dev/null; then
-    "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$campaign export" </dev/null >"$out/export.tar.gz"
+    "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$campaign --ignore-failed-read export store update" </dev/null >"$out/export.tar.gz"
     receipt EXPORT_RECEIVED
 fi
 exit "$runner_status"

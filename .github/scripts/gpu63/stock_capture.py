@@ -549,7 +549,7 @@ def same_environment(declared, observed):
             == observed.model_dump(mode="json", exclude=ENVIRONMENT_IDENTITY_FIELDS))
 
 
-def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None):
+def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
     _, _, _, bindings, before = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     args = ("-n", run, "exec", bindings["engine"]["pod"], "-c", "engine", "--")
     gpu = gpu_rows(kube(kubeconfig, *args, *GPU_QUERY, limit=2048))
@@ -584,6 +584,9 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
         startup_prefix_error = diagnostic(error)
     else:
         startup_prefix_error = None
+    if augment is not None:
+        # Read-only additions for one check (e.g. the PLT-07 Cilium agent pin) before the target is saved.
+        target = augment(target, env)
     _, _, _, final_bindings, final_identity = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     if bindings != final_bindings or before != final_identity:
         raise ValueError("MAIN_OWNED_POD_GENERATION_CHANGED")

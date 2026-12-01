@@ -335,10 +335,29 @@ def boot(stock, kubeconfig, state, namespaces):
     state.update(uid=uid, account_uid=account)
 
 
-def observe_side(stock, kubeconfig, context, state, devices, output, *, declared=None):
+def cilium_agent_pin(stock, kubeconfig, side, result):
+    """PLT-07: pin the Cilium agent on the engine's node into the target (read-only).
+
+    Without the pin PLT-07 stops with its own target reason; the run goes on.
+    """
+    def augment(target, env):
+        from guard.executors import kubernetes_passive_egress_policy as cilium
+        from guard.runtime.bounded import capture_pipes
+        import owned_cilium_endpoint_status as endpoint
+        try:
+            pod = endpoint._agent_pod(kubeconfig, target["kubernetes"]["context"], target["kubernetes"]["engine"],
+                                      capture_pipes)
+            return {**target, "cilium_agent": cilium.capture_cilium_agent_binding(target, env, pod=pod, duration=30)}
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            result.setdefault("plt07_cilium_errors", {})[side] = stock.diagnostic(error)
+            return target
+    return augment
+
+
+def observe_side(stock, kubeconfig, context, state, devices, output, *, declared=None, augment=None):
     captured, identities, prefix_error = stock.observe(
         kubeconfig, context, state["run"], state["uid"], state["metadata"], state["probe"]["metadata"]["name"],
-        output, declared_environment=declared)
+        output, declared_environment=declared, augment=augment)
     if set(captured["gpu_devices"]) != devices:
         raise ValueError("EXACT_SINGLE_GPU_BINDING_MISMATCH")
     for name, spec in stock.fixed_network_policies(state["run"], serving=True).items():
@@ -446,7 +465,8 @@ def execute(args):
         print(result["phase"], flush=True)
         boot(stock, kubeconfig, baseline, namespaces)
         baseline_dir = _owned_directory(captures / "baseline", 0o700)
-        observed = observe_side(stock, kubeconfig, context, baseline, devices, baseline_dir)
+        observed = observe_side(stock, kubeconfig, context, baseline, devices, baseline_dir,
+                                augment=cilium_agent_pin(stock, kubeconfig, "baseline", result))
         declared = declared_environment(stock, candidate["metadata"], observed["environment"])
         candidate_dir = _owned_directory(captures / "candidate", 0o700)
         declared_path = stock.save(candidate_dir, "declared-environment.json", declared.model_dump(mode="json"))
@@ -486,7 +506,8 @@ def execute(args):
             result["phase"] = "start-" + candidate["release"]["version"]
             print(result["phase"], flush=True)
             boot(stock, kubeconfig, candidate, namespaces)
-            captured = observe_side(stock, kubeconfig, context, candidate, devices, candidate_dir, declared=declared)
+            captured = observe_side(stock, kubeconfig, context, candidate, devices, candidate_dir, declared=declared,
+                                    augment=cilium_agent_pin(stock, kubeconfig, "candidate", result))
             if obs11:
                 collect_obs11(stock, kubeconfig, captured, candidate_dir, policy.values.get("OBS-11", {}), obs11["candidate"], result)
             return {"target": captured["target_path"].read_bytes()}

@@ -201,3 +201,11 @@ def test_callback_manifests_bind_each_version_session_env_and_target(tmp_path):
 def test_both_versions_get_identical_callback_cases(tmp_path):
     first, second = front.callback_cases(tmp_path / "a"), front.callback_cases(tmp_path / "b")
     assert first == second and len(first["REQ-17"]) == 2
+
+
+def test_a_missing_cilium_agent_leaves_plt07_its_own_gap_and_keeps_the_target():
+    result = {}
+    target = {"lab": False, "kubernetes": {}}
+    augment = front.cilium_agent_pin(stock, "/nonexistent-kubeconfig", "baseline", result)
+    assert augment(target, None) is target and "cilium_agent" not in target
+    assert set(result["plt07_cilium_errors"]) == {"baseline"}

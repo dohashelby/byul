@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import sys
@@ -193,23 +194,63 @@ def _sanitize_event_detail(
     return None
 
 
+_WATCHED_EXACT: frozenset[str] = frozenset(
+    {
+        "pickle.find_class",
+        "import",
+        "exec",
+        "compile",
+        "subprocess.Popen",
+        "os.system",
+        "os.posix_spawn",
+        "socket.connect",
+        "open",
+    }
+)
+
+
+def _serialize_sys_audit_payload(payload: tuple[Any, ...]) -> str:
+    (
+        engine,
+        plugin_sha256,
+        event,
+        detail,
+        scope,
+        req_id,
+        gw_req_id,
+        batch_ids,
+        pod_uid,
+        pid,
+        tid,
+        mono_ns,
+        wall_ns,
+    ) = payload
+    record = {
+        "schema_version": AUDIT_EVENT_SCHEMA_VERSION,
+        "record_kind": "sys_audit",
+        "engine": engine,
+        "plugin_version": PLUGIN_VERSION,
+        "plugin_sha256": plugin_sha256,
+        "audit_event": event,
+        "detail": detail,
+        "scope": scope,
+        "request_id": req_id,
+        "gateway_request_id": gw_req_id,
+        "batch_request_ids": batch_ids,
+        "pod_uid": pod_uid,
+        "pid": pid,
+        "tid": tid,
+        "mono_ns": mono_ns,
+        "wall": datetime.fromtimestamp(wall_ns / 1_000_000_000, tz=timezone.utc).isoformat(),
+    }
+    return json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
 class SysAuditCollector:
     """Observe-only collector for Python sys.audit security events (never blocks execution)."""
 
     _WATCHED_PREFIXES = ("os.exec",)
-    _WATCHED_EXACT = frozenset(
-        {
-            "pickle.find_class",
-            "import",
-            "exec",
-            "compile",
-            "subprocess.Popen",
-            "os.system",
-            "os.posix_spawn",
-            "socket.connect",
-            "open",
-        }
-    )
+    _WATCHED_EXACT = _WATCHED_EXACT
 
     def __init__(
         self,
@@ -220,6 +261,9 @@ class SysAuditCollector:
         pod_uid: str | None = None,
     ) -> None:
         self._writer = writer
+        self._engine = getattr(writer, "engine", "vllm")
+        self._plugin_sha256 = getattr(writer, "plugin_sha256", None)
+        self._pid = os.getpid()
         self._allowed_import_roots = allowed_import_roots
         self._sensitive_path_prefixes = sensitive_path_prefixes
         self._pod_uid = pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
@@ -241,7 +285,7 @@ class SysAuditCollector:
         return "background", None, None, None
 
     def handle(self, event: str, args: tuple[Any, ...]) -> None:
-        if event not in self._WATCHED_EXACT and not event.startswith(self._WATCHED_PREFIXES):
+        if event not in _WATCHED_EXACT and not event.startswith("os.exec"):
             return
         if getattr(self._local, "in_hook", False):
             return
@@ -253,25 +297,22 @@ class SysAuditCollector:
             if detail is None:
                 return
             scope, req_id, gw_req_id, batch_ids = self._resolve_scope()
-            record: dict[str, Any] = {
-                "schema_version": AUDIT_EVENT_SCHEMA_VERSION,
-                "record_kind": "sys_audit",
-                "engine": self._writer.engine,
-                "plugin_version": PLUGIN_VERSION,
-                "plugin_sha256": self._writer.plugin_sha256,
-                "audit_event": event,
-                "detail": detail,
-                "scope": scope,
-                "request_id": req_id,
-                "gateway_request_id": gw_req_id,
-                "batch_request_ids": batch_ids,
-                "pod_uid": self._pod_uid,
-                "pid": os.getpid(),
-                "tid": threading.get_native_id(),
-                "mono_ns": time.monotonic_ns(),
-                "wall": datetime.now(timezone.utc).isoformat(),
-            }
-            self._writer.write_event(record)
+            payload = (
+                self._engine,
+                self._plugin_sha256,
+                event,
+                detail,
+                scope,
+                req_id,
+                gw_req_id,
+                batch_ids,
+                self._pod_uid,
+                self._pid,
+                threading.get_native_id(),
+                time.monotonic_ns(),
+                time.time_ns(),
+            )
+            self._writer.write_event_deferred(_serialize_sys_audit_payload, payload)
         except Exception:
             # Observe-only: never disrupt or block engine execution.
             pass
@@ -280,6 +321,8 @@ class SysAuditCollector:
 
 
 def _global_audit_dispatcher(event: str, args: tuple[Any, ...]) -> None:
+    if event not in _WATCHED_EXACT and not event.startswith("os.exec"):
+        return
     collector = _ACTIVE_COLLECTOR
     if collector is not None:
         collector.handle(event, args)

@@ -214,8 +214,9 @@ class AuditSpanWriter:
                     break
                 batch.append(nxt)
             try:
+                lines = [item[0](item[1]) if isinstance(item, tuple) else item for item in batch]
                 with self._lock:
-                    self._write_lines_locked(batch)
+                    self._write_lines_locked(lines)
             except OSError as exc:
                 with self._lock:
                     self.dropped_spans += len(batch)
@@ -290,6 +291,20 @@ class AuditSpanWriter:
         """Write an arbitrary pre-sanitized audit event JSONL record through the bounded writer."""
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
         return self._enqueue_line(line)
+
+    def write_event_deferred(self, serializer: Callable[[Any], str], payload: Any) -> bool:
+        """Enqueue raw event payload so JSON serialization runs on the background writer thread."""
+        if self._queue is not None:
+            try:
+                self._queue.put_nowait((serializer, payload))
+                return True
+            except queue.Full:
+                with self._lock:
+                    self.dropped_spans += 1
+                if self.runtime_fail_closed:
+                    raise OSError("audit span queue is full")
+                return False
+        return self._enqueue_line(serializer(payload))
 
     def _enqueue_line(self, line: str) -> bool:
         if self._queue is not None:

@@ -139,3 +139,32 @@ class SysAuditHookTests(unittest.TestCase):
         # Plan 05 §8 budget: median <= 50 us, p95 <= 150 us
         self.assertLessEqual(median_us, 50.0, f"median={median_us:.2f}us > 50us")
         self.assertLessEqual(p95_us, 150.0, f"p95={p95_us:.2f}us > 150us")
+
+    def test_async_write_defers_json_serialization_off_hook_thread(self) -> None:
+        from unittest.mock import patch
+        from serving_runtime.audit_plugin.sys_audit import SysAuditCollector
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = Path(tmpdir) / "deferred.jsonl"
+            with AuditSpanWriter(log_path, options=WriterOptions(async_write=True)) as writer:
+                collector = SysAuditCollector(writer)
+                collector.mark_startup_complete()
+                hook_tid = threading.get_native_id()
+                dumps_on_hook_thread = 0
+                real_dumps = json.dumps
+
+                def spy_dumps(*args, **kwargs):
+                    nonlocal dumps_on_hook_thread
+                    if threading.get_native_id() == hook_tid:
+                        dumps_on_hook_thread += 1
+                    return real_dumps(*args, **kwargs)
+
+                with patch("json.dumps", side_effect=spy_dumps):
+                    with request_context("chatcmpl-defer-1"):
+                        collector.handle("socket.connect", (None, ("198.51.100.1", 443)))
+                writer.flush()
+            self.assertEqual(dumps_on_hook_thread, 0)
+            rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["gateway_request_id"], "defer-1")
+            self.assertIn("T", rows[0]["wall"])

@@ -19,6 +19,7 @@ and the candidate release → assemble the one campaign TOML → `guard update` 
 thread → `handoff` → report → namespace cleanup. Attached: the lifecycle sensor (six
 shared-session checks, LIF-07 scenarios, the LIF-14 profiler) and the engine callback
 sensor (REQ-17 timing group, REQ-18 slot cases; REQ-19/20 need an owned lab target).
+The owned startup trace (SUP-05·09·11) goes into each version's cache before its boot.
 Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
 """
 from __future__ import annotations
@@ -249,6 +250,69 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
             "probe": probe, "cache": cache, "folder": folder, "overlay": overlay, "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
             "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs}
+
+
+# SUP-05·09·11 (normal-only, one `normal-parser` boot per version): the owned startup trace is
+# loaded by the stock interpreter from the engine user's own site (`HOME=/cache/home` is in the
+# stock environment), so the Pod spec, argv and environment stay the stock ones.
+STARTUP_TRACE_CHECKS = ("SUP-05", "SUP-09", "SUP-11")
+TRACE_SITE = ("home", ".local", "lib", "python3.12", "site-packages")
+TRACE_JOURNALS = "byul-boot-trace"
+TRACE_SESSION_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+TRACE_BOOTSTRAP = b"import owned_startup_trace; owned_startup_trace.bootstrap()\n"
+# The path argument of the stock transformers JSON config reader.
+CONFIG_PARSER_PARAMETER = "json_file"
+
+
+def trace_session():
+    import secrets
+    return "TRACE-" + "".join(secrets.choice(TRACE_SESSION_ALPHABET) for _ in range(26))
+
+
+def startup_trace_profile(release, approval_sha256, session):
+    """The trace profile the normal-boot readers bind to: one session, the reviewed pins of this release."""
+    from types import SimpleNamespace
+    from guard.adapters.engine_provider import get_provider
+    from guard.executors import kubernetes_normal_boot_identity as boot_identity
+    from guard.executors import kubernetes_normal_config_parser as parser
+    engine = SimpleNamespace(name=release["engine"], version=release["version"], image_digest=release["image"],
+                             source_commit=None)
+    contract = get_provider(engine.name).evidence_contract("config_parser_source", SimpleNamespace(engine=engine))
+    pins = boot_identity._pinned_sources(engine.version, contract["source_pins"])
+    origin = {"model": "/models", "file": boot_identity.MODEL, "sha256": pins[boot_identity.MODEL]}
+    sources = {path: {"sha256": digest, "qualnames": {}} for path, digest in pins.items() if path != boot_identity.MODEL}
+    for role, (qualname, path, _) in contract["points"].items():
+        point = {"role": role}
+        if role == "config-parser":
+            point.update(path_parameter=CONFIG_PARSER_PARAMETER, approved_path=parser.CONFIG_PATH)
+        sources[path]["qualnames"][qualname] = point
+    for role, (qualname, path) in boot_identity.FUNCTIONS.items():
+        sources[path]["qualnames"][qualname] = {"role": role, "model_origin": origin}
+    return {"session": session, "journal_subdirectory": session,
+            "feature_settings": {"normal_phase": "normal-parser"},
+            "trial_approval_sha256": approval_sha256, "sources": sources}
+
+
+def install_startup_trace(cache, profile):
+    """Write the trace (exact pinned bytes) and its session journal directory into one version's cache."""
+    from guard.executors import kubernetes_normal_config_parser as parser
+    from guard.models import canonical_json, sha256_hex
+    monitor = Path(__file__).with_name("owned_startup_trace.py").read_bytes()
+    raw = canonical_json(profile)
+    if (sha256_hex(monitor) != parser.MONITOR or sha256_hex(TRACE_BOOTSTRAP) != parser.BOOTSTRAP
+            or len(raw) > 16384 or profile["journal_subdirectory"] != profile["session"]):
+        raise ValueError("CAMPAIGN_STARTUP_TRACE_CHANGED")
+    site = cache / TRACE_SITE[0]
+    for part in TRACE_SITE[1:-1]:  # An ordinary home: the engine user owns its own ~/.local.
+        site = _owned_directory(site / part, 0o700, engine=True)
+    site = _owned_directory(site / TRACE_SITE[-1], 0o755)
+    for name, data in (("owned_startup_trace.py", monitor), ("byul_owned_trace.pth", TRACE_BOOTSTRAP),
+                       ("byul_owned_trace_profile.json", raw)):
+        with (site / name).open("xb") as stream:
+            stream.write(data)
+        (site / name).chmod(0o444)
+    journals = _owned_directory(cache / TRACE_JOURNALS, 0o755)
+    return _owned_directory(journals / profile["session"], 0o700, engine=True)
 
 
 def install_approved_template(declared):
@@ -672,6 +736,8 @@ def boot(stock, kubeconfig, state, namespaces):
     os.chown(cache, ENGINE_UID, 0)
     (cache / "home").mkdir(mode=0o700)
     os.chown(cache / "home", ENGINE_UID, 0)
+    if state.get("startup_trace") is not None:
+        install_startup_trace(cache, state["startup_trace"])
     namespace = stock.create(kubeconfig, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
         "name": run, "labels": {"byul.lab/owned": "true", stock.LABEL: run, "guard.run": run}}})
     uid = namespace["metadata"]["uid"]
@@ -894,6 +960,16 @@ def execute(args):
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                      collection_probe="OBS-11" in checks) for side in SIDES}
         stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
+        if set(STARTUP_TRACE_CHECKS) & set(checks):
+            # One trace session per version, bound to the confirmed policy (SUP-05·09·11 approval).
+            for side, state in states.items():
+                try:
+                    state["startup_trace"] = startup_trace_profile(state["release"], policy.source_document_sha256,
+                                                                   trace_session())
+                except (KeyError, TypeError, ValueError) as error:
+                    result.setdefault("startup_trace_errors", {})[side] = stock.diagnostic(error)
+                else:
+                    result.setdefault("startup_trace_sessions", {})[side] = state["startup_trace"]["session"]
         # REQ-01·03·06 principal tokens: this process only (the Gateway keeps their SHA-256).
         tokens = {name: secrets.token_urlsafe(24) for name in GATEWAY_PRINCIPALS}
         os.environ.update({ROLE_KEY_ENV[name]: token for name, token in tokens.items()})

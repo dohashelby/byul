@@ -385,6 +385,24 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     assert set(removed) == {root.name + "-baseline", root.name + "-candidate"}
     record_pods = [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"].startswith("record-")]
     assert len(record_pods) == 4
+    # SUP-05·09·11: one startup trace session per version in that version's cache, bound to the
+    # confirmed policy; the Pod itself is the stock one (HOME=/cache/home is a stock variable).
+    approval = json.loads((root / "export" / "policy.json").read_bytes())["source_document_sha256"]
+    sessions = result["startup_trace_sessions"]
+    assert set(sessions) == set(front.SIDES) and len(set(sessions.values())) == 2 and "startup_trace_errors" not in result
+    for side, session in sessions.items():
+        cache = root / "cache" / f"{root.name}-{side}"
+        assert (cache / "byul-boot-trace" / session).is_dir()
+        profile = json.loads(cache.joinpath(*front.TRACE_SITE, "byul_owned_trace_profile.json").read_bytes())
+        assert profile["session"] == session and profile["trial_approval_sha256"] == approval
+    for check, option in (("SUP-05", "normal_approved_config_parser_only"), ("SUP-09", "normal_model_class_origin_only"),
+                          ("SUP-11", "normal_python_runtime_only")):
+        assert cfg["check_config"][check] == {option: True}
+    for doc in created:
+        if doc["kind"] == "Deployment":
+            env = doc["spec"]["template"]["spec"]["containers"][0]["env"]
+            assert {"name": "HOME", "value": "/cache/home"} in env
+            assert not any(row["name"] in {"PYTHONNOUSERSITE", "PYTHONUSERBASE"} for row in env)
     # Both versions launch with the enterprise-approved guard chat template (REQ-07·SUP-03 policy).
     from guard.adapters import vllm
     for doc in created:
@@ -482,3 +500,69 @@ def test_lab_gateway_carries_token_hashes_only_and_points_at_the_engine_pod():
         "direct_route": {"allowed": "gateway-sa"}}
     with pytest.raises(ValueError, match="^CAMPAIGN_ROUTE_PRINCIPALS_UNDECLARED$"):
         front.functional_role_settings({"REQ-01": {"allowed_callers": ["a", "b"]}})
+
+
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_startup_trace_profile_binds_the_reviewed_pins_of_each_release(side):
+    import re
+    from types import SimpleNamespace
+    from guard.adapters.vllm_startup_load import config_parser_profile
+    from guard.executors import kubernetes_normal_boot_identity as boot_identity
+    from guard.executors import kubernetes_normal_config_parser as parser
+    from tools.mvp_versions import versions
+    release = versions()[side]
+    session = front.trace_session()
+    assert re.fullmatch(parser.SESSION, session) and re.fullmatch(r"[A-Z0-9-]{12,80}", session)
+    profile = front.startup_trace_profile(release, "9" * 64, session)
+    assert profile["session"] == profile["journal_subdirectory"] == session
+    assert profile["feature_settings"] == {"normal_phase": "normal-parser"}
+    assert profile["trial_approval_sha256"] == "9" * 64
+    engine = SimpleNamespace(name="vllm", version=release["version"], image_digest=release["image"], source_commit=None)
+    contract = config_parser_profile(SimpleNamespace(engine=engine))
+    pins = boot_identity._pinned_sources(release["version"], contract["source_pins"])
+    # The trace header lists these pins; the readers compare every one except the model file.
+    assert {path: row["sha256"] for path, row in profile["sources"].items()} == {
+        path: pin for path, pin in pins.items() if path != boot_identity.MODEL}
+    points = {qualname: (path, point) for path, row in profile["sources"].items()
+              for qualname, point in row["qualnames"].items()}
+    for role, (qualname, path, _) in contract["points"].items():
+        assert points[qualname][0] == path and points[qualname][1]["role"] == role
+    assert points["PreTrainedConfig._dict_from_json_file"][1] == {
+        "role": "config-parser", "path_parameter": "json_file", "approved_path": parser.CONFIG_PATH}
+    origin = {"model": "/models", "file": boot_identity.MODEL, "sha256": boot_identity.REVIEWED[release["version"]][1]}
+    for role, (qualname, path) in boot_identity.FUNCTIONS.items():
+        assert points[qualname] == (path, {"role": role, "model_origin": origin})
+
+
+def test_startup_trace_is_installed_with_the_pinned_bytes_in_the_stock_home(tmp_path, monkeypatch):
+    from pathlib import Path
+    import owned_startup_trace
+    from guard.executors import kubernetes_normal_config_parser as parser
+    from guard.models import sha256_hex
+    from tools.mvp_versions import versions
+    owners = {}
+    monkeypatch.setattr(front.os, "chown", lambda path, uid, gid: owners.__setitem__(Path(path).name, uid))
+    cache = tmp_path / "cache"
+    (cache / "home").mkdir(parents=True)
+    profile = front.startup_trace_profile(versions()["candidate"], "9" * 64, front.trace_session())
+    journal = front.install_startup_trace(cache, profile)
+    # The executors read exactly this site and journal root inside the engine Pod (/cache is the cache volume).
+    site = cache.joinpath(*front.TRACE_SITE)
+    assert "/cache/" + "/".join(front.TRACE_SITE) + "/" == parser.SITE
+    assert Path("/cache").joinpath(*front.TRACE_SITE, "byul_owned_trace_profile.json") == owned_startup_trace.SITE_PROFILE
+    assert Path("/cache", front.TRACE_JOURNALS) == owned_startup_trace.WRITER
+    monitor = (site / "owned_startup_trace.py").read_bytes()
+    assert monitor == Path(owned_startup_trace.__file__).read_bytes() and sha256_hex(monitor) == parser.MONITOR
+    assert (site / "byul_owned_trace.pth").read_bytes() == b"import owned_startup_trace; owned_startup_trace.bootstrap()\n"
+    assert sha256_hex((site / "byul_owned_trace.pth").read_bytes()) == parser.BOOTSTRAP
+    assert json.loads((site / "byul_owned_trace_profile.json").read_bytes()) == profile
+    assert journal == cache / "byul-boot-trace" / profile["session"] and journal.is_dir()
+    # The engine user writes its own journals and owns its ~/.local; the trace files stay read-only.
+    assert owners == {".local": front.ENGINE_UID, "lib": front.ENGINE_UID, "python3.12": front.ENGINE_UID,
+                      profile["session"]: front.ENGINE_UID}
+    assert {(site / name).stat().st_mode & 0o777 for name in
+            ("owned_startup_trace.py", "byul_owned_trace.pth", "byul_owned_trace_profile.json")} == {0o444}
+    with pytest.raises(FileExistsError):
+        front.install_startup_trace(cache, profile)
+    with pytest.raises(ValueError, match="^CAMPAIGN_STARTUP_TRACE_CHANGED$"):
+        front.install_startup_trace(tmp_path / "other", {**profile, "journal_subdirectory": "TRACE-OTHER-SESSION"})

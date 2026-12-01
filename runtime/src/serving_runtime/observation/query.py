@@ -44,8 +44,10 @@ class QueryService:
         native_receipt_restore: Callable | None = None,
         observation_store: JsonlStore | None = None,
         late_clock: Callable | None = None,
+        engine_audit_path: str | None = None,
     ) -> None:
         self._late_clock = late_clock
+        self._engine_audit_path = engine_audit_path
         self._engine_log_lookup = engine_log_lookup
         self._gateway_store = gateway_store
         self._engine_store = engine_store
@@ -262,7 +264,12 @@ class QueryService:
         return payload
 
     def attribute_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return project_request_attribution(observations, self._gateway_store, late_clock=self._late_clock)
+        return project_request_attribution(
+            observations,
+            self._gateway_store,
+            late_clock=self._late_clock,
+            engine_audit_path=self._engine_audit_path,
+        )
 
     def _external_request_evidence(
         self,
@@ -455,6 +462,7 @@ class QueryService:
                                 self._observation_store,
                                 self._gateway_store,
                                 late_clock=self._late_clock,
+                                engine_audit_path=self._engine_audit_path,
                             ),
                         }
                         if self._observation_store is not None

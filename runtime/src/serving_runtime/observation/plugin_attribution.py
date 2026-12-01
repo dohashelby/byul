@@ -1,0 +1,182 @@
+"""Correlate Tetragon events with engine audit plugin spans and sys.audit records (Plan 05 §9)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+from typing import Any
+
+from serving_runtime.enforcement.attribution import timestamp
+
+
+_MAX_FILE_BYTES = 4 * 1024 * 1024
+_SYS_AUDIT_SLACK = timedelta(seconds=1.0)
+
+
+def _read_jsonl_bounded(path: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            if size > _MAX_FILE_BYTES:
+                handle.seek(size - _MAX_FILE_BYTES)
+                handle.readline()
+            for raw in handle:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    row = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if isinstance(row, dict):
+                    records.append(row)
+    except OSError:
+        return []
+    return records
+
+
+def load_engine_audit_records(engine_audit_path: str | Path | None) -> list[dict[str, Any]] | None:
+    """Load engine audit plugin records from a file or directory (None means disabled)."""
+    if engine_audit_path is None:
+        return None
+    target = Path(engine_audit_path)
+    if not target.exists():
+        return []
+    if target.is_file():
+        return _read_jsonl_bounded(target)
+    if target.is_dir():
+        rows: list[dict[str, Any]] = []
+        for child in sorted(target.glob("*.jsonl")):
+            if child.is_file():
+                rows.extend(_read_jsonl_bounded(child))
+        return rows
+    return []
+
+
+def _event_process_ids(event: dict[str, Any]) -> tuple[int | None, int | None]:
+    proc = event.get("process")
+    pid = proc.get("pid") if isinstance(proc, dict) else event.get("pid")
+    tid = proc.get("tid") if isinstance(proc, dict) else event.get("tid")
+    pid_val = pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+    tid_val = tid if isinstance(tid, int) and not isinstance(tid, bool) else None
+    return pid_val, tid_val
+
+
+def _strip_prefix(req_id: object) -> str | None:
+    if not isinstance(req_id, str) or not req_id:
+        return None
+    for prefix in ("chatcmpl-", "cmpl-"):
+        if req_id.startswith(prefix):
+            return req_id[len(prefix) :]
+    return req_id
+
+
+def _candidate_index(candidates: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    index: dict[str, dict[str, Any]] = {}
+    for cand in candidates:
+        req_id = cand.get("request_id")
+        up_id = cand.get("upstream_request_id")
+        if isinstance(req_id, str) and req_id:
+            index[req_id] = cand
+        if isinstance(up_id, str) and up_id:
+            index[up_id] = cand
+            stripped = _strip_prefix(up_id)
+            if stripped:
+                index[stripped] = cand
+    return index
+
+
+def _ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None, tid: int | None) -> bool:
+    rec_pod = record.get("pod_uid")
+    if pod_uid and isinstance(rec_pod, str) and rec_pod and rec_pod != pod_uid:
+        return False
+    rec_pid = record.get("pid")
+    rec_tid = record.get("tid")
+    if pid is not None and rec_pid != pid:
+        return False
+    if tid is not None and rec_tid != tid:
+        return False
+    if pid is None and tid is None:
+        return False
+    return True
+
+
+def _resolve_candidate(record: dict[str, Any], index: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    for key in (record.get("gateway_request_id"), record.get("request_id"), _strip_prefix(record.get("request_id"))):
+        if isinstance(key, str) and key in index:
+            return index[key]
+    return None
+
+
+def build_plugin_attribution_evidence(
+    event: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    audit_records: list[dict[str, Any]],
+    earliest: datetime | None,
+    latest: datetime | None,
+) -> dict[str, Any]:
+    """Match a Tetragon event against engine audit plugin events and stage spans."""
+    if not candidates or not audit_records or earliest is None or latest is None:
+        return {"tier": "time_window_only", "plugin_match": None}
+    identity = event.get("identity")
+    pod_uid = identity.get("pod_uid") if isinstance(identity, dict) else None
+    pid, tid = _event_process_ids(event)
+    index = _candidate_index(candidates)
+
+    # 1) Prefer exact sys_audit event match (e.g., Scenario 17-3 subprocess.Popen / socket.connect)
+    for rec in audit_records:
+        if rec.get("record_kind") != "sys_audit" or rec.get("scope") != "request":
+            continue
+        if not _ids_match(rec, pod_uid, pid, tid):
+            continue
+        rec_time = timestamp(rec.get("wall"))
+        if rec_time is None or rec_time < earliest - _SYS_AUDIT_SLACK or rec_time > latest + _SYS_AUDIT_SLACK:
+            continue
+        cand = _resolve_candidate(rec, index)
+        if cand is not None:
+            return {
+                "tier": "plugin_matched",
+                "plugin_match": {
+                    "request_id": cand["request_id"],
+                    "upstream_request_id": cand["upstream_request_id"],
+                    "source": "sys_audit",
+                    "audit_event": rec.get("audit_event"),
+                    "pid": rec.get("pid"),
+                    "tid": rec.get("tid"),
+                    "wall": rec.get("wall"),
+                    "plugin_sha256": rec.get("plugin_sha256"),
+                },
+            }
+
+    # 2) Stage span match (e.g., Scenario 17-1 grammar_compile / tool_parser / chat_template_render)
+    for rec in audit_records:
+        if rec.get("record_kind") == "sys_audit" or not isinstance(rec.get("stage"), str):
+            continue
+        if not _ids_match(rec, pod_uid, pid, tid):
+            continue
+        span_start = timestamp(rec.get("start_wall"))
+        span_end = timestamp(rec.get("end_wall"))
+        if span_start is None or span_end is None:
+            continue
+        if span_start <= latest and earliest <= span_end:
+            cand = _resolve_candidate(rec, index)
+            if cand is not None:
+                return {
+                    "tier": "plugin_matched",
+                    "plugin_match": {
+                        "request_id": cand["request_id"],
+                        "upstream_request_id": cand["upstream_request_id"],
+                        "source": "stage_span",
+                        "stage": rec.get("stage"),
+                        "pid": rec.get("pid"),
+                        "tid": rec.get("tid"),
+                        "span_start_wall": rec.get("start_wall"),
+                        "span_end_wall": rec.get("end_wall"),
+                        "input_bytes": rec.get("input_bytes"),
+                        "plugin_sha256": rec.get("plugin_sha256"),
+                    },
+                }
+
+    return {"tier": "time_window_only", "plugin_match": None}

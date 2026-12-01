@@ -98,6 +98,7 @@ class MVPConfig:
     cilium_timeout_s: float = 10.0
     require_client_auth: bool = False
     stream_liveness_interval_s: float | None = None
+    engine_audit_dir: str | None = None
     inference_port: int | None = None
     inference_tls_cert: str | None = None
     inference_tls_key: str | None = None

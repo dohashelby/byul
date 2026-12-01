@@ -268,6 +268,7 @@ class GatewayApp:
             native_receipt_lookup=self._native_receipts.lookup if self._native_receipts else None,
             native_receipt_restore=self._native_receipts.restore_matching if self._native_receipts else None,
             observation_store=self._observations.store,
+            **({"engine_audit_path": config.engine_audit_dir} if config.engine_audit_dir else {}),
             **(
                 {
                     "late_clock": snapshot_clock_resolver(

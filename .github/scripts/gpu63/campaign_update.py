@@ -244,7 +244,7 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
              "engine-callbacks": str(callbacks), "record-transport": str(record_dirs["engine"])}
     overlay = attach_sensors(deployment, metadata, hosts, parts)
     # The PLT-09 lab receivers share the namespace; the stock Pod checks leave them out.
-    metadata["lab_roles"] = sorted(RECORD_ROLES.values())
+    metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})
     return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
             "probe": probe, "cache": cache, "folder": folder, "overlay": overlay, "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
@@ -465,6 +465,194 @@ def remove_workloads(stock, kubeconfig, state):
     stock.owned_namespace(kubeconfig, run, state["uid"])
 
 
+# REQ-01·03·06 lab Gateway (2026-12-01 user decision): the runtime Gateway image already resident on
+# the node, with a relay to its loopback port, and an external probe outside the trusted network.
+GATEWAY_PORT, GATEWAY_LOOPBACK_PORT = 8080, 8081
+GATEWAY_ROLES = {"gateway": "serving-gateway", "external": "external-test-probe"}
+# Gateway principals (roles) and the executor roles that use their tokens. Tokens stay in this
+# process's environment only; the Gateway configuration carries their SHA-256.
+GATEWAY_PRINCIPALS = {"general": ["inference"], "admin": ["inference", "admin"], "A": ["inference"], "B": ["inference"]}
+ROLE_KEY_ENV = {name: "GUARD_CAMPAIGN_KEY_" + name.upper() for name in GATEWAY_PRINCIPALS}
+
+
+def role_settings(policy_values):
+    """Executor `roles` of REQ-01·03·06 (environment variable names of the principal tokens)."""
+    callers = policy_values.get("REQ-01", {}).get("allowed_callers")
+    if type(callers) is not list or len(callers) != 1 or type(callers[0]) is not str:
+        raise ValueError("CAMPAIGN_ROUTE_PRINCIPALS_UNDECLARED")
+    return {"direct_route": {callers[0]: ROLE_KEY_ENV["general"]},
+            "role_route": {"general": ROLE_KEY_ENV["general"], "admin": ROLE_KEY_ENV["admin"]},
+            "stored_responses": {"A": ROLE_KEY_ENV["A"], "B": ROLE_KEY_ENV["B"]}}
+
+
+def _json_text(value):
+    return json.dumps(value, indent=2) + "\n"
+
+
+def gateway_documents(stock, run, image, engine_ip, served_model, engine_version, tokens):
+    """ConfigMap, Gateway Pod (gateway + relay) and external probe Pod for one version."""
+    import hashlib
+    labels = {"guard.run": run, stock.LABEL: run}
+    target_id = "campaign-" + run
+    validity = {"valid_from": "2026-01-01T00:00:00+00:00", "valid_until": "2027-12-31T23:59:59+00:00"}
+    policy = _json_text({"schema_version": "runtime-mvp/1.1", "policy_id": "campaign-gateway", "policy_version": "1",
+                         "target_id": target_id, "allowed_models": [served_model], "output_default_tokens": 8,
+                         "output_max_tokens": 16, "max_body_bytes": 65536, "max_context_tokens": 4096,
+                         **validity, "approval_ref": "CAMPAIGN-LAB-EXAMPLE"})
+    sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+    approvals = _json_text({"schema_version": "runtime-policy-approvals/1.0", "entries": [{
+        "policy_id": "campaign-gateway", "policy_version": "1", "sha256": sha(policy),
+        "approval_ref": "CAMPAIGN-LAB-EXAMPLE", "approved_at": "2026-12-01T00:00:00+00:00",
+        "valid_until": validity["valid_until"]}]})
+    target = _json_text({"schema_version": "runtime-target/1.0", "target_id": target_id, "target_ref": "CAMPAIGN-" + run,
+                         "engine": {"kind": "vllm", "version": engine_version}, "model": {"id": served_model},
+                         "baseline_ref": None})
+    bundle = _json_text({"schema_version": "byul-policy-bundle/0.1", "bundle_id": "bundle-" + target_id,
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "policy_ref": {"policy_id": "campaign-gateway", "policy_version": "1", "sha256": sha(policy)},
+        "target_ref": target_id, "approval": {"approved_by": "campaign-lab-EXAMPLE",
+        "approved_at": "2026-12-01T00:00:00+00:00", "approval_ref": "CAMPAIGN-LAB-EXAMPLE"},
+        "validity": validity, "files": [
+            {"role": "gateway_policy", "path": "runtime-policy.json", "schema_version": "runtime-mvp/1.1",
+             "sha256": sha(policy), "bytes": len(policy.encode())},
+            {"role": "policy_approvals", "path": "policy-approvals.json",
+             "schema_version": "runtime-policy-approvals/1.0", "sha256": sha(approvals), "bytes": len(approvals.encode())},
+            {"role": "target", "path": "target.json", "schema_version": "runtime-target/1.0",
+             "sha256": sha(target), "bytes": len(target.encode())}]})
+    engine = f"http://{engine_ip}:8000"
+    backend = _json_text({"schema_version": "runtime-backend/1.0", "kind": "vllm", "base_url": engine,
+                          "model_map": {served_model: served_model}, "health_path": "/health",
+                          "models_path": "/v1/models", "version_path": "/version", "metrics_url": engine + "/metrics",
+                          "timeouts": {"relay_timeout_s": 60, "status_timeout_s": 5, "stream_idle_timeout_s": 30,
+                                       "request_deadline_s": 120}})
+    auth = _json_text({"schema_version": "runtime-auth/1.0", "auth_ref": "CAMPAIGN-AUTH-EXAMPLE",
+        "principals": [{"principal_id": "campaign-" + name.lower(), "roles": roles, "allowed_models": [served_model],
+                        "token_sha256": hashlib.sha256(tokens[name].encode("ascii")).hexdigest()}
+                       for name, roles in GATEWAY_PRINCIPALS.items()],
+        "route_roles": {"POST /v1/chat/completions": ["inference"], "POST /v1/completions": ["inference"],
+                        "GET /api/*": ["admin"]}})
+    config_name = "gateway-config-" + run[-40:]
+    config = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": config_name, "namespace": run, "labels": labels},
+              "data": {"backend.json": backend, "auth.json": auth, "bundle.json": bundle,
+                       "runtime-policy.json": policy, "policy-approvals.json": approvals, "target.json": target}}
+    hardened = {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}
+    bundle_items = ["bundle.json", "runtime-policy.json", "policy-approvals.json", "target.json"]
+    gateway = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": GATEWAY_ROLES["gateway"], "namespace": run,
+               "labels": {"app": GATEWAY_ROLES["gateway"], **labels}},
+               "spec": {"enableServiceLinks": False, "automountServiceAccountToken": False, "restartPolicy": "Never",
+                        "securityContext": {"runAsUser": 10000, "runAsGroup": 10000, "runAsNonRoot": True,
+                                            "seccompProfile": {"type": "RuntimeDefault"}},
+                        "containers": [
+                            {"name": "gateway", "image": image, "imagePullPolicy": "Never",
+                             "args": ["mvp", "--backend", "vllm", "--backend-config", "/etc/serving/backend/backend.json",
+                                      "--policy-bundle", "/etc/serving/bundle", "--auth-config", "/etc/serving/auth/auth.json",
+                                      "--gateway-port", str(GATEWAY_LOOPBACK_PORT), "--data-dir", "/srv/serving/runtime/data",
+                                      "--environment", "byul-update-campaign", "--run-id", run],
+                             "securityContext": hardened,
+                             "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}, "limits": {"cpu": "1", "memory": "512Mi"}},
+                             "volumeMounts": [
+                                 {"name": "config", "mountPath": "/etc/serving/backend/backend.json", "subPath": "backend.json", "readOnly": True},
+                                 {"name": "config", "mountPath": "/etc/serving/auth/auth.json", "subPath": "auth.json", "readOnly": True},
+                                 *({"name": "config", "mountPath": "/etc/serving/bundle/" + name, "subPath": name, "readOnly": True}
+                                   for name in bundle_items),
+                                 {"name": "data", "mountPath": "/srv/serving/runtime/data"}, {"name": "tmp", "mountPath": "/tmp"}]},
+                            {"name": "relay", "image": image, "imagePullPolicy": "Never",
+                             "command": ["python3", "-u", "-c", GATEWAY_RELAY % (GATEWAY_LOOPBACK_PORT, GATEWAY_PORT)],
+                             "ports": [{"containerPort": GATEWAY_PORT}], "securityContext": hardened,
+                             "resources": {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": "500m", "memory": "128Mi"}}}],
+                        "volumes": [{"name": "config", "configMap": {"name": config_name}},
+                                    {"name": "data", "emptyDir": {"sizeLimit": "256Mi"}},
+                                    {"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}]}}
+    external = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": GATEWAY_ROLES["external"], "namespace": run,
+                "labels": {"app": GATEWAY_ROLES["external"], **labels}},
+                "spec": {"enableServiceLinks": False, "automountServiceAccountToken": False, "restartPolicy": "Never",
+                         "securityContext": {"runAsUser": ENGINE_UID, "runAsGroup": 0, "runAsNonRoot": True},
+                         "containers": [{"name": "probe", "image": image, "imagePullPolicy": "Never",
+                                         "command": ["sleep", "infinity"],
+                                         "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+                                         "resources": {"requests": {"cpu": "50m", "memory": "64Mi"},
+                                                       "limits": {"cpu": "500m", "memory": "256Mi"}}}]}}
+    return [config, gateway, external]
+
+
+# Same relay as the k3d lab Gateway: the runtime Gateway binds 127.0.0.1 by design.
+GATEWAY_RELAY = r"""
+import socket,threading
+def pipe(a,b):
+    try:
+        while True:
+            d=a.recv(65536)
+            if not d: break
+            b.sendall(d)
+    except OSError: pass
+    finally:
+        for s in (a,b):
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            s.close()
+def serve(c):
+    try: u=socket.create_connection(("127.0.0.1",%d),timeout=10)
+    except OSError: c.close(); return
+    u.settimeout(None)
+    threading.Thread(target=pipe,args=(c,u),daemon=True).start(); pipe(u,c)
+l=socket.socket(); l.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); l.bind(("0.0.0.0",%d)); l.listen(64)
+while True:
+    c,_=l.accept(); threading.Thread(target=serve,args=(c,),daemon=True).start()
+"""
+
+
+def gateway_network_policies(stock, run):
+    """External probe → Gateway; Gateway → engine. The external probe reaches the engine only to be refused."""
+    def select(app):
+        return {"matchLabels": {"app": app, "guard.run": run}}
+    engine, probe = select(stock.ROLE_LABELS["engine"]), select(stock.ROLE_LABELS["probe"])
+    gateway, external = select(GATEWAY_ROLES["gateway"]), select(GATEWAY_ROLES["external"])
+    to_gateway = [{"protocol": "TCP", "port": GATEWAY_PORT}]
+    to_engine = [{"protocol": "TCP", "port": 8000}]
+    return {
+        "gateway-ingress": {"podSelector": gateway, "policyTypes": ["Ingress"],
+                            "ingress": [{"from": [{"podSelector": external}, {"podSelector": probe}], "ports": to_gateway}]},
+        "gateway-egress": {"podSelector": gateway, "policyTypes": ["Egress"],
+                           "egress": [{"to": [{"podSelector": engine}], "ports": to_engine}]},
+        "engine-from-gateway": {"podSelector": engine, "policyTypes": ["Ingress"],
+                                "ingress": [{"from": [{"podSelector": gateway}], "ports": to_engine}]},
+        "probe-to-gateway": {"podSelector": probe, "policyTypes": ["Egress"],
+                             "egress": [{"to": [{"podSelector": gateway}], "ports": to_gateway}]},
+        "external-egress": {"podSelector": external, "policyTypes": ["Egress"],
+                            "egress": [{"to": [{"podSelector": gateway}], "ports": to_gateway},
+                                       {"to": [{"podSelector": engine}], "ports": to_engine}]},
+    }
+
+
+def gateway_target_additions(stock, kubeconfig, run, uid, target):
+    """`kubernetes_routes`, the Gateway URL, the external origin and the direct target (REQ-01·03·06)."""
+    from guard.runtime.kubernetes_routes import EXTERNAL
+    namespace = stock.owned_namespace(kubeconfig, run, uid)
+    pods = {role: stock.read(kubeconfig, "-n", run, "get", "pod", label) for role, label in GATEWAY_ROLES.items()}
+    gateway = stock.inputs._binding(pods["gateway"], namespace, "gateway", GATEWAY_ROLES["gateway"])
+    external = stock.inputs._binding(pods["external"], namespace, "probe", GATEWAY_ROLES["external"])
+    return {**target, "kubernetes_routes": {"gateway": gateway, "external_probe": external},
+            "gateway": {"url": f"http://{gateway['pod_ip']}:{GATEWAY_PORT}"},
+            "origins": {**target["origins"], "external": {"network": EXTERNAL}},
+            "direct_targets": [{"origin": "external", "url": target["engine"]["trusted_url"]}]}
+
+
+def start_gateway(stock, kubeconfig, state):
+    """Lab Gateway and external probe of one version, pointed at the running engine Pod."""
+    from tools.mvp_gateway_preparation import GATEWAY_IMAGE
+    run = state["run"]
+    engines = stock.read(kubeconfig, "-n", run, "get", "pods", "-l", "app=" + stock.ROLE_LABELS["engine"])["items"]
+    if len(engines) != 1 or not engines[0]["status"].get("podIP"):
+        raise ValueError("CAMPAIGN_GATEWAY_ENGINE_UNAVAILABLE")
+    argv = state["metadata"]["launch"]["argv"]
+    served = argv[argv.index("--served-model-name") + 1]
+    for document in gateway_documents(stock, run, GATEWAY_IMAGE, engines[0]["status"]["podIP"], served,
+                                      state["metadata"]["engine_version"], state["gateway_tokens"]):
+        stock.create(kubeconfig, document)
+    for label in GATEWAY_ROLES.values():
+        stock.kube(kubeconfig, "-n", run, "wait", "--for=condition=Ready", f"pod/{label}", "--timeout=90s", timeout=95)
+
+
 def boot(stock, kubeconfig, state, namespaces):
     """Owned namespace, deny-all network, the engine Deployment and the probe; wait until Ready."""
     run, cache = state["run"], state["cache"]
@@ -489,6 +677,8 @@ def boot(stock, kubeconfig, state, namespaces):
                "--timeout=60s", timeout=65)
     for label in RECORD_ROLES.values():
         stock.kube(kubeconfig, "-n", run, "wait", "--for=condition=Ready", f"pod/{label}", "--timeout=60s", timeout=65)
+    if state.get("gateway_tokens"):
+        start_gateway(stock, kubeconfig, state)
     state.update(uid=uid, account_uid=account)
 
 
@@ -512,17 +702,21 @@ def cilium_agent_pin(stock, kubeconfig, side, result):
 
 
 def target_additions(stock, kubeconfig, state, side, result):
-    """Read-only target additions of one version: the PLT-07 Cilium pin and the PLT-09 senders."""
+    """Read-only target additions of one version: PLT-07 Cilium pin, PLT-09 senders, REQ-01·03·06 Gateway."""
     cilium = cilium_agent_pin(stock, kubeconfig, side, result)
 
     def augment(target, env):
         target = cilium(target, env)
         try:
-            declared = record_transport_declaration(stock, kubeconfig, state["run"], state["uid"])
+            target = {**target, "record_transport": record_transport_declaration(
+                stock, kubeconfig, state["run"], state["uid"])}
         except (KeyError, OSError, TypeError, ValueError) as error:
             result.setdefault("plt09_transport_errors", {})[side] = stock.diagnostic(error)
+        try:
+            return gateway_target_additions(stock, kubeconfig, state["run"], state["uid"], target)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            result.setdefault("gateway_errors", {})[side] = stock.diagnostic(error)
             return target
-        return {**target, "record_transport": declared}
     return augment
 
 
@@ -538,12 +732,14 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
     stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
     for name, spec in record_network_policies(stock, state["run"]).items():
         stock.add_network_policy(kubeconfig, state["run"], name, spec)
+    for name, spec in gateway_network_policies(stock, state["run"]).items():
+        stock.add_network_policy(kubeconfig, state["run"], name, spec)
     stock.save(output, "startup-prefix-status.json", {"error": prefix_error})
     state.update(captured=captured, identities=identities)
     return captured
 
 
-def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None):
+def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None, roles=None):
     """The one campaign TOML with each version's callback manifests and LIF-07 scenarios."""
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store))
@@ -556,6 +752,9 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
                                             "max_duration_seconds": 300}}, cid)
                   for side in SIDES for cid in CALLBACK_CHECKS if cid in selected]
     merged = campaign.merge_fragments(config, pack, fragments)
+    for executor, value in (roles or {}).items():
+        if executor in config["executors"]:
+            config.setdefault(executor, {})["roles"] = dict(value)
     declared = campaign.declare_scenarios(config, pack, envs, scenarios)
     return config, {"fragments": merged, "declared_scenarios": declared,
                     "operator_declarations": campaign.operator_declarations(pack, config)}
@@ -673,6 +872,11 @@ def execute(args):
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                      collection_probe="OBS-11" in checks) for side in SIDES}
         stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
+        # REQ-01·03·06 principal tokens: this process only (the Gateway keeps their SHA-256).
+        tokens = {name: secrets.token_urlsafe(24) for name in GATEWAY_PRINCIPALS}
+        os.environ.update({ROLE_KEY_ENV[name]: token for name, token in tokens.items()})
+        for state in states.values():
+            state["gateway_tokens"] = tokens
         cases = callback_cases(root / "callback-cases")
         baseline, candidate = states["baseline"], states["candidate"]
         result["phase"] = "start-" + baseline["release"]["version"]
@@ -696,7 +900,8 @@ def execute(args):
         config, assembly = campaign_configuration(
             pack, envs, checks, {"baseline": observed["target_path"], "candidate": candidate_target},
             states, root / "store", root / "scenarios",
-            sides={side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()})
+            sides={side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},
+            roles=role_settings(policy.values))
         campaign.write(config, export / "campaign.toml")
         stock.save(export, "campaign-assembly.json", assembly)
         result.update(selected=checks, environments={"baseline": str(observed["environment_path"]),

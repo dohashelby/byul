@@ -277,6 +277,8 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     fake_os.geteuid, fake_os.chown = (lambda: 0), (lambda *args, **kwargs: None)
     monkeypatch.setattr(front, "os", fake_os)
     monkeypatch.setenv("BYUL_SESSION_DEADLINE", "2099-01-01T00:00:00Z")
+    for name in front.ROLE_KEY_ENV.values():  # execute() sets these in-process; restore them afterwards.
+        monkeypatch.setenv(name, "")
     monkeypatch.setattr(front, "ROLLOUT_SECONDS", 1)
     releases = versions()
     monkeypatch.setattr(stock, "preflight", lambda reference: ({}, releases))
@@ -297,6 +299,8 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     monkeypatch.setattr(stock, "owned_namespace", lambda *args, **kwargs: {"metadata": {}})
 
     def read(kubeconfig, *args):
+        if "-l" in args:  # The running engine Pod the lab Gateway points at.
+            return {"items": [{"status": {"podIP": "10.0.0.9"}}]}
         if args[-1] == "pods":  # Workloads removed: the namespace is empty.
             return {"items": []}
         raise ValueError("NO_CLUSTER")  # Single Pod reads (PLT-09 senders) stay unavailable.
@@ -372,6 +376,10 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     handoff = json.loads((root / "export" / "handoff.json").read_bytes())
     assert handoff["candidate_published"] and handoff["baseline_removed"]
     assert set(result["plt07_cilium_errors"]) == set(front.SIDES) == set(result["plt09_transport_errors"])
+    assert set(result["gateway_errors"]) == set(front.SIDES)
+    gateways = [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"] == "serving-gateway"]
+    assert len(gateways) == 2 and cfg["role_route"]["roles"] == {"general": "GUARD_CAMPAIGN_KEY_GENERAL",
+                                                                  "admin": "GUARD_CAMPAIGN_KEY_ADMIN"}
     # OBS-11 failing on the replaced cluster stays its own gap; the run still finishes.
     assert len(result["obs11_errors"]) == 2
     assert set(removed) == {root.name + "-baseline", root.name + "-candidate"}
@@ -447,3 +455,25 @@ def test_campaign_policy_is_the_confirmed_decision_chain():
     assert policy.status == PolicyStatus.CONFIRMED and policy.data_origin == DataOrigin.DECLARED
     assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-11-30")
     assert policy.source_document_sha256 == campaign.enterprise_policy_values(pack, checks)[1]
+
+
+def test_lab_gateway_carries_token_hashes_only_and_points_at_the_engine_pod():
+    import hashlib
+    tokens = {name: name.lower() * 8 for name in front.GATEWAY_PRINCIPALS}
+    config, gateway, external = front.gateway_documents(stock, "run-a", "docker.io/library/gw@sha256:" + "a" * 64,
+                                                        "10.0.0.9", "test-model", "0.30.0", tokens)
+    text = json.dumps(config)
+    assert all(token not in text for token in tokens.values())
+    auth = json.loads(config["data"]["auth.json"])
+    assert {row["token_sha256"] for row in auth["principals"]} == {
+        hashlib.sha256(token.encode()).hexdigest() for token in tokens.values()}
+    backend = json.loads(config["data"]["backend.json"])
+    assert backend["base_url"] == "http://10.0.0.9:8000" and backend["model_map"] == {"test-model": "test-model"}
+    assert json.loads(config["data"]["target.json"])["engine"]["version"] == "0.30.0"
+    assert {c["imagePullPolicy"] for c in gateway["spec"]["containers"] + external["spec"]["containers"]} == {"Never"}
+    assert gateway["metadata"]["labels"]["app"] == "serving-gateway" and external["metadata"]["labels"]["app"] == "external-test-probe"
+    compile(front.GATEWAY_RELAY % (8081, 8080), "relay", "exec")
+    roles = front.role_settings({"REQ-01": {"allowed_callers": ["gateway-sa"]}})
+    assert roles["direct_route"] == {"gateway-sa": "GUARD_CAMPAIGN_KEY_GENERAL"}
+    with pytest.raises(ValueError, match="^CAMPAIGN_ROUTE_PRINCIPALS_UNDECLARED$"):
+        front.role_settings({})

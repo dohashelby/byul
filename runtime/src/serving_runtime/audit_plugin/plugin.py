@@ -18,9 +18,11 @@ import hashlib
 import importlib
 import inspect
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 from typing import Any, Callable, Iterator, Mapping, TextIO
@@ -615,6 +617,43 @@ def reset_registered_plugin() -> None:
         writer.close()
 
 
+def _infer_process_role(role: str | None = None) -> str:
+    raw = (role or "").strip()
+    if not raw:
+        proc_name = multiprocessing.current_process().name.lower()
+        if "core" in proc_name:
+            raw = "core"
+        elif "worker" in proc_name:
+            raw = "worker"
+        elif proc_name == "mainprocess":
+            raw = "api"
+        else:
+            raw = proc_name
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", raw).strip("_-").lower()
+    return (cleaned[:24] or "proc")
+
+
+def resolve_process_log_path(
+    base_path: str | Path,
+    *,
+    role: str | None = None,
+    pid: int | None = None,
+) -> Path:
+    """Return a flat per-process JSONL path compatible with G6 node_agent_reader allowlist."""
+    path = Path(base_path)
+    proc_role = _infer_process_role(role)
+    proc_pid = os.getpid() if pid is None else pid
+    if path.suffix == ".jsonl":
+        parent = path.parent
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", path.stem).strip("._-") or "engine_audit"
+    else:
+        parent = path
+        stem = "engine_audit"
+    stem = stem[:64]
+    filename = f"{stem}.{proc_role}.pid{proc_pid}.jsonl"
+    return parent / filename
+
+
 def register(
     environ: Mapping[str, str] | None = None,
     *,
@@ -631,6 +670,10 @@ def register(
     log_path_raw = (env.get("BYUL_AUDIT_LOG_PATH") or "").strip()
     if not log_path_raw:
         raise RuntimeError("BYUL_AUDIT_LOG_PATH is required for byul_audit plugin")
+    process_log_path = resolve_process_log_path(
+        log_path_raw,
+        role=env.get("BYUL_AUDIT_PROCESS_ROLE"),
+    )
     fail_closed_startup = _env_bool(env, "BYUL_AUDIT_FAIL_CLOSED_STARTUP", True)
     runtime_fail_closed = _env_bool(env, "BYUL_AUDIT_RUNTIME_FAIL_CLOSED", False)
     async_write = _env_bool(env, "BYUL_AUDIT_ASYNC_WRITE", True)
@@ -642,11 +685,11 @@ def register(
 
     with _REGISTERED_LOCK:
         writer = _REGISTERED_WRITER
-        if writer is None or str(writer._path) != str(Path(log_path_raw)):
+        if writer is None or str(writer._path) != str(process_log_path):
             if writer is not None:
                 writer.close()
             writer = AuditSpanWriter(
-                log_path_raw,
+                process_log_path,
                 options=WriterOptions(
                     engine=engine,
                     runtime_fail_closed=runtime_fail_closed,
@@ -670,7 +713,7 @@ def register(
         "plugin_version": report.plugin_version,
         "plugin_sha256": report.plugin_sha256,
         "status": "registered",
-        "log_path": str(Path(log_path_raw)),
+        "log_path": str(process_log_path),
         "hooked_stages": list(report.hooked_stages),
         "skipped_stages": list(report.skipped_stages),
     }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
 import statistics
 import tempfile
@@ -454,10 +455,12 @@ class VllmPluginRegistrationTests(unittest.TestCase):
                 self.assertTrue(getattr(StubRenderer._tokenize_prompt, "_byul_audit_wrapped", False))
                 self.assertTrue(getattr(StubMediaConnector.load_from_url_async, "_byul_audit_wrapped", False))
 
-                # Calling wrapped method writes a span to log_path
+                # Calling wrapped method writes a span to per-process log_path
                 with request_context("chatcmpl-r1-test"):
                     StubRenderer()._tokenize_prompt("hello")
-                rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+                actual_log_path = Path(info["log_path"])
+                self.assertIn(f".pid{os.getpid()}.jsonl", actual_log_path.name)
+                rows = [json.loads(line) for line in actual_log_path.read_text(encoding="utf-8").splitlines()]
                 self.assertTrue(any(r["stage"] == "tokenize" and r["gateway_request_id"] == "r1-test" for r in rows))
             finally:
                 plugin_mod.reset_registered_plugin()
@@ -565,7 +568,7 @@ class ToolParserAndGrammarStageHookTests(unittest.TestCase):
                 mgr = StubStructuredOutputManager()
                 mgr._create_grammar(StubGrammarRequest("chatcmpl-p1-req-grammar", schema_obj))
 
-                raw = log_path.read_text(encoding="utf-8")
+                raw = Path(info["log_path"]).read_text(encoding="utf-8")
                 for secret in ("SECRET_ID_1", "SECRET_DELTA", "SECRET_PROP"):
                     self.assertNotIn(secret, raw)
                 rows = [json.loads(line) for line in raw.splitlines()]
@@ -589,6 +592,40 @@ class ToolParserAndGrammarStageHookTests(unittest.TestCase):
                     sys.modules.pop(k, None)
                 else:
                     sys.modules[k] = v
+
+    def test_per_process_log_files_avoid_mixing_and_match_g6_g7_allowlist(self) -> None:
+        from serving_runtime.audit_plugin.plugin import WriterOptions, resolve_process_log_path
+        from serving_runtime.observation.plugin_attribution import load_engine_audit_records
+        from tools import node_agent_reader as reader
+        from tools import node_observation_relay as relay
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir) / "engine_audit.jsonl"
+            p1 = resolve_process_log_path(base, role="api", pid=10001)
+            p2 = resolve_process_log_path(base, role="worker", pid=10002)
+            self.assertNotEqual(p1, p2)
+            self.assertEqual(p1.parent, Path(tmpdir))
+            self.assertEqual(p2.parent, Path(tmpdir))
+            for path in (p1, p2):
+                self.assertTrue(path.name.endswith(".jsonl"))
+                self.assertTrue(reader._allowed(reader.GROUPS["engine_audit"], path.name))
+                self.assertIsNone(relay._ROTATED.search(path.name))
+                with AuditSpanWriter(path, options=WriterOptions(async_write=False)) as w:
+                    w.write_span(
+                        stage="tokenize",
+                        request_id=f"chatcmpl-req-{path.name}",
+                        start_mono_ns=1,
+                        end_mono_ns=2,
+                        start_wall="2026-12-02T00:00:00+00:00",
+                        end_wall="2026-12-02T00:00:01+00:00",
+                    )
+
+            listed = reader.list_entries("engine_audit", roots={"engine_audit": tmpdir})
+            self.assertEqual(sorted(e["name"] for e in listed["entries"]), sorted([p1.name, p2.name]))
+            loaded = load_engine_audit_records(tmpdir)
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(len(loaded), 2)
 
 
 if __name__ == "__main__":

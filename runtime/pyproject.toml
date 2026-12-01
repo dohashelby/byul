@@ -16,6 +16,9 @@ evidence = ["jsonschema>=4.23"]
 [project.scripts]
 serving-runtime = "serving_runtime.cli:main"
 
+[project.entry-points."vllm.general_plugins"]
+byul_audit = "serving_runtime.audit_plugin.plugin:register"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["serving_runtime*"]

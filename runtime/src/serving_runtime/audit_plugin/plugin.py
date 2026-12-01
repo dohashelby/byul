@@ -555,3 +555,13 @@ def verify_plugin_baseline(
         "expected_sha256": expected_sha256,
         "observed_sha256": observed_sha256,
     }
+
+
+def register() -> dict[str, Any]:
+    """vLLM general_plugins entry point discovered via VLLM_PLUGINS=byul_audit."""
+    return {
+        "plugin": "byul_audit",
+        "plugin_version": PLUGIN_VERSION,
+        "plugin_sha256": compute_file_sha256(__file__),
+        "status": "registered",
+    }

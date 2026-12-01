@@ -335,5 +335,66 @@ class EngineAuditPluginTests(unittest.TestCase):
             self.assertIn("vllm_plugins_not_allowlisted", unlisted["reasons"])
 
 
+class VllmPluginRegistrationTests(unittest.TestCase):
+    def test_pyproject_declares_vllm_general_plugins_byul_audit_and_importlib_metadata_discovers_it(self) -> None:
+        import importlib.metadata
+        import subprocess
+        import sys
+        import tomllib
+        import zipfile
+
+        runtime_root = Path(__file__).resolve().parents[1]
+        pyproject = tomllib.loads((runtime_root / "pyproject.toml").read_text(encoding="utf-8"))
+        entry_points = pyproject.get("project", {}).get("entry-points", {})
+        general_plugins = entry_points.get("vllm.general_plugins", {})
+        self.assertEqual(
+            general_plugins.get("byul_audit"),
+            "serving_runtime.audit_plugin.plugin:register",
+        )
+
+        # Build a wheel into a temp directory and verify importlib.metadata discovers
+        # vllm.general_plugins -> byul_audit without vLLM installed.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "dist"
+            out_dir.mkdir()
+            result = subprocess.run(
+                ["uv", "build", "--wheel", "--offline", "--out-dir", str(out_dir), str(runtime_root)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, f"wheel build failed: {result.stderr}\n{result.stdout}")
+            wheels = list(out_dir.glob("serving_runtime-*.whl"))
+            self.assertEqual(len(wheels), 1)
+            extract_dir = Path(tmpdir) / "unpacked"
+            with zipfile.ZipFile(wheels[0]) as zf:
+                zf.extractall(extract_dir)
+            dist_infos = list(extract_dir.glob("serving_runtime-*.dist-info"))
+            self.assertEqual(len(dist_infos), 1)
+
+            dist = importlib.metadata.PathDistribution(dist_infos[0])
+            eps = [ep for ep in dist.entry_points if ep.group == "vllm.general_plugins" and ep.name == "byul_audit"]
+            self.assertEqual(len(eps), 1)
+            self.assertEqual(eps[0].value, "serving_runtime.audit_plugin.plugin:register")
+
+            # Also verify importlib.metadata.entry_points() discovers it when on sys.path
+            sys.path.insert(0, str(extract_dir))
+            try:
+                found = [
+                    ep
+                    for ep in importlib.metadata.entry_points(group="vllm.general_plugins")
+                    if ep.name == "byul_audit"
+                ]
+                self.assertTrue(found, "byul_audit not found via importlib.metadata.entry_points")
+                fn = found[0].load()
+                self.assertTrue(callable(fn))
+                info = fn()
+                self.assertEqual(info["plugin"], "byul_audit")
+                self.assertEqual(info["status"], "registered")
+                self.assertEqual(len(info["plugin_sha256"]), 64)
+            finally:
+                sys.path.remove(str(extract_dir))
+
+
 if __name__ == "__main__":
     unittest.main()

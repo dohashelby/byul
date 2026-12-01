@@ -178,12 +178,20 @@ ROLLOUT_SECONDS = 540
 
 
 def campaign_policy(pack, checks, deadline):
-    """The confirmed enterprise decision chain over the single-L4 campaign scope."""
-    from datetime import timedelta
+    """The confirmed enterprise decision chain over the single-L4 campaign scope.
+
+    The chain is CONFIRMED; the policy carries who confirmed its last amendment and when.
+    A CONFIRMED, DECLARED policy is what the normal-boot readers bind their approval to
+    (SUP-05·09·11 stopped with `*_APPROVAL_UNVERIFIED` under a DRAFT policy, 2026-12-01).
+    """
+    from datetime import datetime, timedelta
     from guard.models import DataOrigin, Policy, PolicyStatus, new_id, utcnow
     from tools import campaign_config as campaign
     values, source = campaign.enterprise_policy_values(pack, checks)
-    return Policy(id=new_id("POL"), data_origin=DataOrigin.DECLARED, status=PolicyStatus.DRAFT,
+    authority = json.loads(campaign.ENTERPRISE_DECISIONS[-1].read_bytes())["authority"]
+    confirmed_at = datetime.fromisoformat(authority["decided_at"].replace("Z", "+00:00"))
+    return Policy(id=new_id("POL"), data_origin=DataOrigin.DECLARED, status=PolicyStatus.CONFIRMED,
+                  confirmed_by=authority["decided_by"], confirmed_at=confirmed_at,
                   pack=pack.ref(), values=values,
                   scope={"include": list(checks),
                          "exclude": sorted(campaign.SINGLE_GPU_EXCLUDED | campaign.UPDATE_SCOPE_EXCLUDED)},

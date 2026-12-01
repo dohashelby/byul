@@ -428,3 +428,15 @@ def test_callback_only_overlay_has_no_lifecycle_settings_or_profiler_arguments()
     with pytest.raises(ValueError, match="^CAMPAIGN_SENSOR_MOUNTS_INVALID$"):
         front.attach_sensors(*_stock(), {"sensor-chain": "/run/chain", "engine-callbacks": "/run/c"},
                              {"engine_callbacks": "b" * 64})
+
+
+def test_campaign_policy_is_the_confirmed_decision_chain():
+    from datetime import datetime, timedelta, timezone
+    from guard.models import DataOrigin, PolicyStatus, load_pack
+    from tools import campaign_config as campaign
+    pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
+    checks = campaign.single_gpu_checks(pack)
+    policy = front.campaign_policy(pack, checks, datetime.now(timezone.utc) + timedelta(hours=3))
+    assert policy.status == PolicyStatus.CONFIRMED and policy.data_origin == DataOrigin.DECLARED
+    assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-11-30")
+    assert policy.source_document_sha256 == campaign.enterprise_policy_values(pack, checks)[1]

@@ -347,6 +347,7 @@ def validate_request(
     principal_roles: frozenset[str] | None = None,
     auto_tool_choice_enabled: bool = False,
     tool_call_parser_configured: bool = False,
+    audit_digest_key: Any | None = None,
 ) -> Decision:
     """Validate one request in the specified order and return its disposition."""
 
@@ -501,6 +502,7 @@ def validate_request(
             principal_roles=principal_roles,
             auto_tool_choice_enabled=auto_tool_choice_enabled,
             tool_call_parser_configured=tool_call_parser_configured,
+            audit_digest_key=audit_digest_key,
         )
         if not agent_result.ok:
             return _decision(

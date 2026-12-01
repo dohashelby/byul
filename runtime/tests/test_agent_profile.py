@@ -847,11 +847,11 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
                     "names": ["exfiltrate_secret"],
                     "unallowed_names": ["exfiltrate_secret"],
                     "unallowed_detected": True,
+                    "digest_status": "key_missing",
                     "calls": [
                         {
                             "name": "exfiltrate_secret",
                             "arguments_bytes": len(buf_arg.encode("utf-8")),
-                            "arguments_sha256": hashlib.sha256(buf_arg.encode("utf-8")).hexdigest(),
                         }
                     ],
                 },
@@ -863,11 +863,11 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
                     "names": ["exfiltrate_secret"],
                     "unallowed_names": ["exfiltrate_secret"],
                     "unallowed_detected": True,
+                    "digest_status": "key_missing",
                     "calls": [
                         {
                             "name": "exfiltrate_secret",
                             "arguments_bytes": len(stream_arg.encode("utf-8")),
-                            "arguments_sha256": hashlib.sha256(stream_arg.encode("utf-8")).hexdigest(),
                         }
                     ],
                 },

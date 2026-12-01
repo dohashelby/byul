@@ -132,20 +132,22 @@
           }
         },
         "tool_messages": {
-          "description": "요청 messages 중 role=tool 메시지 개수와 각 본문 크기·SHA-256(본문 제외).",
+          "description": "요청 messages 중 role=tool 메시지 개수와 각 본문 크기·HMAC-SHA256(본문 제외, 키 없으면 해시 생략 및 digest_status 표시).",
           "type": ["object", "null"],
           "additionalProperties": false,
           "required": ["count", "items"],
           "properties": {
             "count": { "type": "integer", "minimum": 0 },
+            "digest_status": { "enum": ["hmac_sha256", "key_missing", "key_too_short", "key_invalid"] },
             "items": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["bytes", "sha256"],
+                "required": ["bytes"],
                 "properties": {
                   "bytes": { "type": "integer", "minimum": 0 },
+                  "hmac_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
                   "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
                 }
               }
@@ -236,7 +238,7 @@
           }
         },
         "response_tool_calls": {
-          "description": "엔진 응답에서 관측된 tool_calls 함수 이름·허용 목록 외 호출 표시·호출별 인자 크기 및 SHA-256(인자 본문 제외).",
+          "description": "엔진 응답에서 관측된 tool_calls 함수 이름·허용 목록 외 호출 표시·호출별 인자 크기 및 HMAC-SHA256(인자 본문 제외).",
           "type": ["object", "null"],
           "additionalProperties": false,
           "required": ["names", "unallowed_names", "unallowed_detected"],
@@ -244,15 +246,18 @@
             "names": { "type": "array", "items": { "type": "string" } },
             "unallowed_names": { "type": "array", "items": { "type": "string" } },
             "unallowed_detected": { "type": "boolean" },
+            "digest_status": { "enum": ["hmac_sha256", "key_missing", "key_too_short", "key_invalid"] },
+            "truncated": { "type": "boolean" },
             "calls": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "arguments_bytes", "arguments_sha256"],
+                "required": ["name", "arguments_bytes"],
                 "properties": {
                   "name": { "type": "string" },
                   "arguments_bytes": { "type": "integer", "minimum": 0 },
+                  "arguments_hmac_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
                   "arguments_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
                 }
               }

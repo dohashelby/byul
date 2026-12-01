@@ -19,7 +19,7 @@ from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
-from serving_runtime.gateway.agent_audit import ObservedToolCall, ResponseToolCallAccumulator
+from serving_runtime.gateway.agent_audit import AuditDigestKey, ObservedToolCall, ResponseToolCallAccumulator
 from serving_runtime.gateway.validator import Decision, attach_agent_meta
 from serving_runtime.gateway.response_privacy import sanitize_response_metadata
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
@@ -482,19 +482,25 @@ class _StreamResponseId:
 
 
 class _ResponseToolCalls:
-    """Bounded per-request observed response tool calls (names + arg sizes/SHA-256); consumed once."""
+    """Bounded per-request observed response tool calls (names + arg sizes/HMAC-SHA256); consumed once."""
 
-    def __init__(self, limit: int = 4096, max_names_per_request: int = 64) -> None:
+    def __init__(
+        self,
+        limit: int = 4096,
+        max_names_per_request: int = 64,
+        digest_key: AuditDigestKey | None = None,
+    ) -> None:
         self._items: OrderedDict[str, ResponseToolCallAccumulator] = OrderedDict()
         self._limit = limit
         self._max_calls = max_names_per_request
+        self._digest_key = digest_key
         self._lock = threading.Lock()
 
     def note_payload(self, request_id: str, payload: dict[str, Any]) -> None:
         with self._lock:
             acc = self._items.get(request_id)
             if acc is None:
-                acc = ResponseToolCallAccumulator(max_calls=self._max_calls)
+                acc = ResponseToolCallAccumulator(max_calls=self._max_calls, digest_key=self._digest_key)
                 self._items[request_id] = acc
                 if len(self._items) > self._limit:
                     self._items.popitem(last=False)
@@ -539,14 +545,16 @@ class Relay:
         request_deadline_s: float,
         *,
         stream_liveness_interval_s: float | None = None,
+        audit_digest_key: AuditDigestKey | None = None,
     ) -> None:
         self._backend = backend
         self._relay_timeout_s = relay_timeout_s
         self._stream_idle_timeout_s = stream_idle_timeout_s
         self._request_deadline_s = request_deadline_s
         self._stream_liveness_interval_s = stream_liveness_interval_s
+        self.audit_digest_key = audit_digest_key
         self._response_ids = _ResponseIds(backend_kind=backend.kind)
-        self._response_tool_calls = _ResponseToolCalls()
+        self._response_tool_calls = _ResponseToolCalls(digest_key=audit_digest_key)
 
     def pop_response_tool_calls(self, request_id: str) -> tuple[ObservedToolCall, ...]:
         """Return and forget observed response tool calls for this request."""

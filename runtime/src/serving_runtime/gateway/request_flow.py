@@ -698,6 +698,7 @@ class RequestFlow:
                 "principal_roles": frozenset(principal.roles) if principal is not None else None,
                 "auto_tool_choice_enabled": self._auto_tool_choice_enabled(),
                 "tool_call_parser_configured": self._tool_call_parser_configured(),
+                "audit_digest_key": getattr(self._relay, "audit_digest_key", None),
             }
             if policy_snapshot.policy is not None and policy_snapshot.policy.profile == "agent"
             else {}
@@ -1107,7 +1108,9 @@ class RequestFlow:
         pop_tools = getattr(self._relay, "pop_response_tool_calls", None)
         observed_tools = pop_tools(request_id) if pop_tools is not None else ()
         response_tool_calls = summarize_response_tool_calls(
-            observed_tools, final_decision.allowed_response_tool_names
+            observed_tools,
+            final_decision.allowed_response_tool_names,
+            digest_key=getattr(self._relay, "audit_digest_key", None),
         )
         self._records.append(
             self._records.build(
@@ -1223,7 +1226,9 @@ class RequestFlow:
         pop_tools = getattr(self._relay, "pop_response_tool_calls", None)
         observed_tools = pop_tools(request_id) if pop_tools is not None else ()
         response_tool_calls = summarize_response_tool_calls(
-            observed_tools, final_decision.allowed_response_tool_names
+            observed_tools,
+            final_decision.allowed_response_tool_names,
+            digest_key=getattr(self._relay, "audit_digest_key", None),
         )
         self._records.append(
             self._records.build(

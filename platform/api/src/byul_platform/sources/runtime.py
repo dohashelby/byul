@@ -972,19 +972,30 @@ def _priority_summary(raw: Any) -> dict[str, Any] | None:
     }
 
 
+_DIGEST_STATUSES = ("hmac_sha256", "key_missing", "key_too_short", "key_invalid")
+
+
 def _tool_messages_summary(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    items = [
-        {"bytes": _int(item.get("bytes")) or 0, "sha256": item["sha256"]}
-        for item in _l(raw.get("items"))
-        if isinstance(item, dict) and isinstance(item.get("sha256"), str) and _HEX64.fullmatch(item["sha256"])
-    ]
+    items: list[dict[str, Any]] = []
+    for item in _l(raw.get("items")):
+        if not isinstance(item, dict):
+            continue
+        entry: dict[str, Any] = {"bytes": _int(item.get("bytes")) or 0}
+        if isinstance(item.get("hmac_sha256"), str) and _HEX64.fullmatch(item["hmac_sha256"]):
+            entry["hmac_sha256"] = item["hmac_sha256"]
+        elif isinstance(item.get("sha256"), str) and _HEX64.fullmatch(item["sha256"]):
+            entry["sha256"] = item["sha256"]
+        items.append(entry)
     count = _int(raw.get("count"))
-    return {
+    result: dict[str, Any] = {
         "count": count if count is not None and count >= 0 else len(items),
         "items": items,
     }
+    if raw.get("digest_status") in _DIGEST_STATUSES:
+        result["digest_status"] = raw["digest_status"]
+    return result
 
 
 def _tool_call_markers_summary(raw: Any) -> dict[str, Any] | None:
@@ -1005,19 +1016,25 @@ def _response_tool_calls_summary(raw: Any) -> dict[str, Any] | None:
         "unallowed_names": [str(n) for n in _l(raw.get("unallowed_names")) if isinstance(n, str)],
         "unallowed_detected": bool(raw.get("unallowed_detected", False)),
     }
+    if raw.get("digest_status") in _DIGEST_STATUSES:
+        result["digest_status"] = raw["digest_status"]
+    if isinstance(raw.get("truncated"), bool):
+        result["truncated"] = raw["truncated"]
     if "calls" in raw and isinstance(raw.get("calls"), list):
-        result["calls"] = [
-            {
+        calls: list[dict[str, Any]] = []
+        for item in raw["calls"]:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                continue
+            entry: dict[str, Any] = {
                 "name": item["name"],
                 "arguments_bytes": _int(item.get("arguments_bytes")) or 0,
-                "arguments_sha256": item["arguments_sha256"],
             }
-            for item in raw["calls"]
-            if isinstance(item, dict)
-            and isinstance(item.get("name"), str)
-            and isinstance(item.get("arguments_sha256"), str)
-            and _HEX64.fullmatch(item["arguments_sha256"])
-        ]
+            if isinstance(item.get("arguments_hmac_sha256"), str) and _HEX64.fullmatch(item["arguments_hmac_sha256"]):
+                entry["arguments_hmac_sha256"] = item["arguments_hmac_sha256"]
+            elif isinstance(item.get("arguments_sha256"), str) and _HEX64.fullmatch(item["arguments_sha256"]):
+                entry["arguments_sha256"] = item["arguments_sha256"]
+            calls.append(entry)
+        result["calls"] = calls
     return result
 
 

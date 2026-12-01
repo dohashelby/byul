@@ -9,7 +9,7 @@ import math
 import re
 from typing import Any
 
-from serving_runtime.gateway.agent_audit import ObservedToolCall, detect_tool_call_markers, summarize_observed_tool_calls, summarize_tool_messages
+from serving_runtime.gateway.agent_audit import AuditDigestKey, ObservedToolCall, detect_tool_call_markers, summarize_observed_tool_calls, summarize_tool_messages
 from serving_runtime.policy.policy import FieldOpeningPolicy, StructuredOutputPolicy, ToolsOpeningPolicy
 
 try:
@@ -690,6 +690,7 @@ def validate_agent_fields(
     principal_roles: frozenset[str] | None,
     auto_tool_choice_enabled: bool,
     tool_call_parser_configured: bool = False,
+    audit_digest_key: AuditDigestKey | None = None,
 ) -> AgentValidationResult:
     """Validate tools, tool_choice, parallel_tool_calls, and response_format for agent profile."""
 
@@ -753,7 +754,7 @@ def validate_agent_fields(
     return AgentValidationResult(
         ok=True, extra_fields=tuple(passed_extras), tools_meta=tools_meta, schema_meta=schema_meta,
         allowed_response_tool_names=allowed_response_tools,
-        tool_messages_meta=summarize_tool_messages(messages), tool_call_markers_meta=tool_call_markers_meta,
+        tool_messages_meta=summarize_tool_messages(messages, digest_key=audit_digest_key), tool_call_markers_meta=tool_call_markers_meta,
     )
 
 
@@ -791,7 +792,9 @@ def extract_response_tool_call_names(payload: object) -> list[str]:
 def summarize_response_tool_calls(
     observed_names: tuple[ObservedToolCall | str, ...] | list[ObservedToolCall | str],
     allowed_names: frozenset[str] | None,
+    *,
+    digest_key: AuditDigestKey | None = None,
 ) -> dict[str, Any] | None:
-    """Build privacy-preserving response tool call evidence (names, unallowed flag, and arg hashes)."""
+    """Build privacy-preserving response tool call evidence (names, unallowed flag, and keyed arg digests)."""
 
-    return summarize_observed_tool_calls(observed_names, allowed_names)
+    return summarize_observed_tool_calls(observed_names, allowed_names, digest_key=digest_key)

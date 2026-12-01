@@ -167,9 +167,13 @@ class GatewayApp:
         self._engine_client = EngineClient(self.backend, self.relay_timeout_s)
         self.status_timeout_s = self.backend.timeouts.get("status_timeout_s", 5.0)
         self._status_engine_client = EngineClient(self.backend, self.status_timeout_s)
-        relay_options = {}
+        relay_options: dict[str, Any] = {}
         if config.stream_liveness_interval_s is not None:
             relay_options["stream_liveness_interval_s"] = config.stream_liveness_interval_s
+        from serving_runtime.gateway.agent_audit import AuditDigestKey
+
+        self._audit_digest_key = AuditDigestKey.from_environ()
+        relay_options["audit_digest_key"] = self._audit_digest_key
         self._relay = Relay(
             self.backend,
             self.relay_timeout_s,

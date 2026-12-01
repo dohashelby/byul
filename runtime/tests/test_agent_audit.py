@@ -67,9 +67,11 @@ def _agent_policy_state(
 
 class ResponseToolCallArgumentsAuditTests(unittest.TestCase):
     def test_buffered_response_records_argument_bytes_and_sha256_without_body(self) -> None:
+        from serving_runtime.gateway.agent_audit import AuditDigestKey, _TOOL_ARG_DOMAIN
         from serving_runtime.gateway.agent_fields import summarize_response_tool_calls
 
-        tracker = _ResponseToolCalls()
+        key = AuditDigestKey.from_environ({"SERVING_RUNTIME_AUDIT_HMAC_KEY": "k" * 32})
+        tracker = _ResponseToolCalls(digest_key=key)
         arg1 = '{"city":"Seoul","secret":"SECRET_ARG_ONE"}'
         arg2 = '{"city":"Busan","secret":"SECRET_ARG_TWO"}'
         payload = {
@@ -90,22 +92,23 @@ class ResponseToolCallArgumentsAuditTests(unittest.TestCase):
         }
         tracker.note_payload("req-1", payload)
         observed = tracker.pop("req-1")
-        summary = summarize_response_tool_calls(observed, frozenset({"get_weather"}))
+        summary = summarize_response_tool_calls(observed, frozenset({"get_weather"}), digest_key=key)
         self.assertIsNotNone(summary)
         self.assertEqual(summary["names"], ["get_weather"])
         self.assertEqual(summary["unallowed_detected"], False)
+        self.assertEqual(summary["digest_status"], "hmac_sha256")
         self.assertEqual(
             summary["calls"],
             [
                 {
                     "name": "get_weather",
                     "arguments_bytes": len(arg1.encode("utf-8")),
-                    "arguments_sha256": _sha256(arg1),
+                    "arguments_hmac_sha256": key.digest(_TOOL_ARG_DOMAIN, arg1.encode("utf-8")),
                 },
                 {
                     "name": "get_weather",
                     "arguments_bytes": len(arg2.encode("utf-8")),
-                    "arguments_sha256": _sha256(arg2),
+                    "arguments_hmac_sha256": key.digest(_TOOL_ARG_DOMAIN, arg2.encode("utf-8")),
                 },
             ],
         )
@@ -114,9 +117,11 @@ class ResponseToolCallArgumentsAuditTests(unittest.TestCase):
         self.assertNotIn("SECRET_ARG_TWO", serialized)
 
     def test_streaming_response_hashes_incremental_argument_chunks(self) -> None:
+        from serving_runtime.gateway.agent_audit import AuditDigestKey, _TOOL_ARG_DOMAIN
         from serving_runtime.gateway.agent_fields import summarize_response_tool_calls
 
-        tracker = _ResponseToolCalls()
+        key = AuditDigestKey.from_environ({"SERVING_RUNTIME_AUDIT_HMAC_KEY": "s" * 32})
+        tracker = _ResponseToolCalls(digest_key=key)
         chunks = [
             {
                 "choices": [
@@ -148,11 +153,12 @@ class ResponseToolCallArgumentsAuditTests(unittest.TestCase):
         for chunk in chunks:
             tracker.note_payload("req-stream", chunk)
         observed = tracker.pop("req-stream")
-        summary = summarize_response_tool_calls(observed, frozenset({"get_weather"}))
+        summary = summarize_response_tool_calls(observed, frozenset({"get_weather"}), digest_key=key)
         self.assertIsNotNone(summary)
         self.assertEqual(summary["names"], ["get_weather", "exfil_tool"])
         self.assertEqual(summary["unallowed_names"], ["exfil_tool"])
         self.assertTrue(summary["unallowed_detected"])
+        self.assertEqual(summary["digest_status"], "hmac_sha256")
         full_a = '{"city":"서울"}'
         full_b = '{"token":"SECRET_STREAM_TOK"}'
         self.assertEqual(
@@ -161,12 +167,12 @@ class ResponseToolCallArgumentsAuditTests(unittest.TestCase):
                 {
                     "name": "get_weather",
                     "arguments_bytes": len(full_a.encode("utf-8")),
-                    "arguments_sha256": _sha256(full_a),
+                    "arguments_hmac_sha256": key.digest(_TOOL_ARG_DOMAIN, full_a.encode("utf-8")),
                 },
                 {
                     "name": "exfil_tool",
                     "arguments_bytes": len(full_b.encode("utf-8")),
-                    "arguments_sha256": _sha256(full_b),
+                    "arguments_hmac_sha256": key.digest(_TOOL_ARG_DOMAIN, full_b.encode("utf-8")),
                 },
             ],
         )
@@ -175,6 +181,9 @@ class ResponseToolCallArgumentsAuditTests(unittest.TestCase):
 
 class RequestToolMessagesAndMarkersAuditTests(unittest.TestCase):
     def test_role_tool_messages_count_size_and_sha256_recorded_without_body(self) -> None:
+        from serving_runtime.gateway.agent_audit import AuditDigestKey, _TOOL_MSG_DOMAIN
+
+        key = AuditDigestKey.from_environ({"SERVING_RUNTIME_AUDIT_HMAC_KEY": "m" * 32})
         policy_state = _agent_policy_state()
         body1 = "SECRET_TOOL_RESULT_ALPHA"
         body2 = "SECRET_TOOL_RESULT_BETA_한글"
@@ -201,15 +210,17 @@ class RequestToolMessagesAndMarkersAuditTests(unittest.TestCase):
             request_kind="chat",
             principal_roles=frozenset({"tool_use"}),
             auto_tool_choice_enabled=True,
+            audit_digest_key=key,
         )
         self.assertEqual(decision.result, "ALLOWED")
         self.assertEqual(
             decision.tool_messages_meta,
             {
                 "count": 2,
+                "digest_status": "hmac_sha256",
                 "items": [
-                    {"bytes": len(body1.encode("utf-8")), "sha256": _sha256(body1)},
-                    {"bytes": len(body2.encode("utf-8")), "sha256": _sha256(body2)},
+                    {"bytes": len(body1.encode("utf-8")), "hmac_sha256": key.digest(_TOOL_MSG_DOMAIN, body1.encode("utf-8"))},
+                    {"bytes": len(body2.encode("utf-8")), "hmac_sha256": key.digest(_TOOL_MSG_DOMAIN, body2.encode("utf-8"))},
                 ],
             },
         )
@@ -288,6 +299,98 @@ class RequestToolMessagesAndMarkersAuditTests(unittest.TestCase):
             d_mistral_hit.tool_call_markers_meta,
             {"detected": True, "parser": "mistral", "matched_markers": ["[TOOL_CALLS]"]},
         )
+
+    def test_short_value_hmac_not_reproducible_without_deployment_key_and_missing_key_omits_digest(self) -> None:
+        from serving_runtime.gateway.agent_audit import AuditDigestKey
+        from serving_runtime.gateway.agent_fields import summarize_response_tool_calls
+
+        key_a = AuditDigestKey.from_environ({"SERVING_RUNTIME_AUDIT_HMAC_KEY": "a" * 32})
+        key_b = AuditDigestKey.from_environ({"SERVING_RUNTIME_AUDIT_HMAC_KEY": "b" * 32})
+        missing = AuditDigestKey.from_environ({})
+
+        short_val = "yes"
+        keyless_sha = _sha256(short_val)
+
+        # 1) Response tool call argument digest uses keyed HMAC-SHA256
+        t_a = _ResponseToolCalls(digest_key=key_a)
+        t_b = _ResponseToolCalls(digest_key=key_b)
+        t_none = _ResponseToolCalls(digest_key=missing)
+        payload = {
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {"id": "c1", "type": "function", "function": {"name": "get_weather", "arguments": short_val}}
+                        ],
+                    },
+                }
+            ]
+        }
+        for tracker in (t_a, t_b, t_none):
+            tracker.note_payload("req-hmac", payload)
+        sum_a = summarize_response_tool_calls(t_a.pop("req-hmac"), frozenset({"get_weather"}), digest_key=key_a)
+        sum_b = summarize_response_tool_calls(t_b.pop("req-hmac"), frozenset({"get_weather"}), digest_key=key_b)
+        sum_none = summarize_response_tool_calls(t_none.pop("req-hmac"), frozenset({"get_weather"}), digest_key=missing)
+
+        assert sum_a is not None and sum_b is not None and sum_none is not None
+        self.assertEqual(sum_a["digest_status"], "hmac_sha256")
+        hmac_a = sum_a["calls"][0]["arguments_hmac_sha256"]
+        hmac_b = sum_b["calls"][0]["arguments_hmac_sha256"]
+        self.assertEqual(len(hmac_a), 64)
+        self.assertNotEqual(hmac_a, keyless_sha)
+        self.assertNotEqual(hmac_a, hmac_b)
+        self.assertNotIn("arguments_sha256", sum_a["calls"][0])
+
+        # Missing key omits digest field and reports status
+        self.assertEqual(sum_none["digest_status"], "key_missing")
+        self.assertEqual(sum_none["calls"][0], {"name": "get_weather", "arguments_bytes": len(short_val)})
+
+        # 2) role=tool message digest uses keyed HMAC-SHA256, omitted when key missing
+        policy_state = _agent_policy_state()
+        doc = {
+            "model": "test-model",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "tool", "tool_call_id": "c1", "content": short_val},
+            ],
+        }
+        d_a = validate_request(
+            json.dumps(doc).encode("utf-8"),
+            "application/json",
+            policy_state,
+            request_kind="chat",
+            principal_roles=frozenset({"tool_use"}),
+            auto_tool_choice_enabled=True,
+            audit_digest_key=key_a,
+        )
+        d_b = validate_request(
+            json.dumps(doc).encode("utf-8"),
+            "application/json",
+            policy_state,
+            request_kind="chat",
+            principal_roles=frozenset({"tool_use"}),
+            auto_tool_choice_enabled=True,
+            audit_digest_key=key_b,
+        )
+        d_none = validate_request(
+            json.dumps(doc).encode("utf-8"),
+            "application/json",
+            policy_state,
+            request_kind="chat",
+            principal_roles=frozenset({"tool_use"}),
+            auto_tool_choice_enabled=True,
+            audit_digest_key=missing,
+        )
+        self.assertEqual(d_a.tool_messages_meta["digest_status"], "hmac_sha256")
+        msg_hmac_a = d_a.tool_messages_meta["items"][0]["hmac_sha256"]
+        msg_hmac_b = d_b.tool_messages_meta["items"][0]["hmac_sha256"]
+        self.assertNotEqual(msg_hmac_a, keyless_sha)
+        self.assertNotEqual(msg_hmac_a, msg_hmac_b)
+        self.assertNotIn("sha256", d_a.tool_messages_meta["items"][0])
+        self.assertEqual(d_none.tool_messages_meta["digest_status"], "key_missing")
+        self.assertEqual(d_none.tool_messages_meta["items"][0], {"bytes": len(short_val)})
 
     def test_policy_loader_parses_tool_call_parser_and_custom_markers(self) -> None:
         raw = {

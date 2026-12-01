@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
-from typing import Any
+import hmac
+import os
+from typing import Any, Mapping
 
+
+AUDIT_HMAC_KEY_ENV = "SERVING_RUNTIME_AUDIT_HMAC_KEY"
+MINIMUM_AUDIT_KEY_BYTES = 32
+_TOOL_ARG_DOMAIN = b"serving-runtime/tool-call-args/v1\x00"
+_TOOL_MSG_DOMAIN = b"serving-runtime/tool-message/v1\x00"
 
 DEFAULT_TOOL_CALL_PARSER_MARKERS: dict[str, tuple[str, ...]] = {
     "hermes": ("<tool_call>", "</tool_call>"),
@@ -20,6 +27,50 @@ DEFAULT_TOOL_CALL_PARSER_MARKERS: dict[str, tuple[str, ...]] = {
 }
 
 
+@dataclass(frozen=True)
+class AuditDigestKey:
+    """Startup snapshot of the deployment HMAC key for agent audit digests (never serialized)."""
+
+    state: str  # configured | missing | too_short | invalid
+    _value: bytes | None = field(default=None, repr=False, compare=False)
+
+    @classmethod
+    def from_environ(cls, environ: Mapping[str, str] | None = None) -> "AuditDigestKey":
+        source = os.environ if environ is None else environ
+        candidate = source.get(AUDIT_HMAC_KEY_ENV)
+        if candidate is None or candidate == "":
+            return cls("missing")
+        try:
+            value = candidate.encode("utf-8")
+        except UnicodeEncodeError:
+            return cls("invalid")
+        if len(value) < MINIMUM_AUDIT_KEY_BYTES:
+            return cls("too_short")
+        return cls("configured", value)
+
+    @property
+    def digest_status(self) -> str:
+        if self.state == "configured" and self._value is not None:
+            return "hmac_sha256"
+        return f"key_{self.state}" if self.state in {"missing", "too_short", "invalid"} else "key_missing"
+
+    def new_hasher(self, domain: bytes) -> hmac.HMAC | None:
+        if self.state != "configured" or self._value is None:
+            return None
+        return hmac.new(self._value, domain, hashlib.sha256)
+
+    def digest(self, domain: bytes, data: bytes) -> str | None:
+        hasher = self.new_hasher(domain)
+        if hasher is None:
+            return None
+        hasher.update(data)
+        return hasher.hexdigest()
+
+
+def _digest_status_for(key: AuditDigestKey | None) -> str:
+    return key.digest_status if key is not None else "key_missing"
+
+
 def resolve_tool_call_markers(
     parser: str,
     custom_markers: tuple[str, ...] | None = None,
@@ -29,8 +80,12 @@ def resolve_tool_call_markers(
     return DEFAULT_TOOL_CALL_PARSER_MARKERS.get(parser, ())
 
 
-def summarize_tool_messages(messages: object) -> dict[str, Any]:
-    """Return count, byte lengths, and SHA-256 digests for role=tool messages (never content)."""
+def summarize_tool_messages(
+    messages: object,
+    *,
+    digest_key: AuditDigestKey | None = None,
+) -> dict[str, Any]:
+    """Return count, byte lengths, and keyed HMAC-SHA256 digests for role=tool messages."""
 
     items: list[dict[str, Any]] = []
     if isinstance(messages, list):
@@ -39,13 +94,16 @@ def summarize_tool_messages(messages: object) -> dict[str, Any]:
                 continue
             content = message.get("content")
             raw = content.encode("utf-8") if isinstance(content, str) else b""
-            items.append(
-                {
-                    "bytes": len(raw),
-                    "sha256": hashlib.sha256(raw).hexdigest(),
-                }
-            )
-    return {"count": len(items), "items": items}
+            mac = digest_key.digest(_TOOL_MSG_DOMAIN, raw) if digest_key is not None else None
+            entry: dict[str, Any] = {"bytes": len(raw)}
+            if mac is not None:
+                entry["hmac_sha256"] = mac
+            items.append(entry)
+    return {
+        "count": len(items),
+        "digest_status": _digest_status_for(digest_key),
+        "items": items,
+    }
 
 
 def detect_tool_call_markers(
@@ -85,17 +143,17 @@ class ObservedToolCall:
 
     name: str
     arguments_bytes: int
-    arguments_sha256: str
+    arguments_hmac_sha256: str | None = None
 
 
 class _ToolCallSlot:
-    """Incremental SHA-256 and byte-length accumulator for one streamed/buffered tool call."""
+    """Incremental HMAC-SHA256 and byte-length accumulator for one streamed/buffered tool call."""
 
     __slots__ = ("name", "_hasher", "arguments_bytes")
 
-    def __init__(self) -> None:
+    def __init__(self, digest_key: AuditDigestKey | None = None) -> None:
         self.name: str | None = None
-        self._hasher = hashlib.sha256()
+        self._hasher = digest_key.new_hasher(_TOOL_ARG_DOMAIN) if digest_key is not None else None
         self.arguments_bytes = 0
 
     def update(self, name: object, arguments: object) -> None:
@@ -103,7 +161,8 @@ class _ToolCallSlot:
             self.name = name
         if isinstance(arguments, str) and arguments:
             encoded = arguments.encode("utf-8")
-            self._hasher.update(encoded)
+            if self._hasher is not None:
+                self._hasher.update(encoded)
             self.arguments_bytes += len(encoded)
 
     def to_observed(self) -> ObservedToolCall | None:
@@ -112,15 +171,16 @@ class _ToolCallSlot:
         return ObservedToolCall(
             name=self.name,
             arguments_bytes=self.arguments_bytes,
-            arguments_sha256=self._hasher.hexdigest(),
+            arguments_hmac_sha256=self._hasher.hexdigest() if self._hasher is not None else None,
         )
 
 
 class ResponseToolCallAccumulator:
     """Accumulate response tool calls across buffered or SSE streaming payloads without storing bodies."""
 
-    def __init__(self, max_calls: int = 64) -> None:
+    def __init__(self, max_calls: int = 64, digest_key: AuditDigestKey | None = None) -> None:
         self._max_calls = max_calls
+        self._digest_key = digest_key
         self._slots: dict[tuple[int, int], _ToolCallSlot] = {}
 
     def note_payload(self, payload: object) -> None:
@@ -154,7 +214,7 @@ class ResponseToolCallAccumulator:
                     if slot is None:
                         if len(self._slots) >= self._max_calls:
                             continue
-                        slot = _ToolCallSlot()
+                        slot = _ToolCallSlot(self._digest_key)
                         self._slots[key] = slot
                     slot.update(fn.get("name"), fn.get("arguments"))
 
@@ -170,8 +230,10 @@ class ResponseToolCallAccumulator:
 def summarize_observed_tool_calls(
     observed: tuple[ObservedToolCall | str, ...] | list[ObservedToolCall | str],
     allowed_names: frozenset[str] | None,
+    *,
+    digest_key: AuditDigestKey | None = None,
 ) -> dict[str, Any] | None:
-    """Build privacy-preserving response tool call summary (names, unallowed flag, and arg hashes)."""
+    """Build privacy-preserving response tool call summary (names, unallowed flag, and keyed arg digests)."""
 
     if not observed:
         return None
@@ -180,13 +242,13 @@ def summarize_observed_tool_calls(
     for item in observed:
         if isinstance(item, ObservedToolCall):
             names.append(item.name)
-            calls.append(
-                {
-                    "name": item.name,
-                    "arguments_bytes": item.arguments_bytes,
-                    "arguments_sha256": item.arguments_sha256,
-                }
-            )
+            entry: dict[str, Any] = {
+                "name": item.name,
+                "arguments_bytes": item.arguments_bytes,
+            }
+            if item.arguments_hmac_sha256 is not None:
+                entry["arguments_hmac_sha256"] = item.arguments_hmac_sha256
+            calls.append(entry)
         elif isinstance(item, str) and item:
             names.append(item)
     if not names:
@@ -202,5 +264,6 @@ def summarize_observed_tool_calls(
         "unallowed_detected": bool(unallowed),
     }
     if calls:
+        summary["digest_status"] = _digest_status_for(digest_key)
         summary["calls"] = calls
     return summary

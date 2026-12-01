@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from guard.collectors.file import load_bounded_json
 from guard.models import DataOrigin, canonical_json, sha256_hex, utcnow
-from guard.runtime.kubernetes_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
+from guard.runtime.kubernetes_http import KubernetesHTTP, TEMPLATE_INPUT_PROFILE
 from .engine_identity import _READ_TEMPLATE
 from .http_common import Ctx
 from .template_validation import DEFAULTS, TemplateValidationExecutor
@@ -66,7 +66,7 @@ class KubernetesTemplateValidationExecutor(TemplateValidationExecutor):
             raise ValueError("KUBERNETES_TEMPLATE_CONFIGURATION_INVALID") from None
         duration = min(self.cfg.get("max_duration_seconds", DEFAULTS["max_duration_seconds"]), TRANSPORT_MAX_SECONDS)
         transport = KubernetesHTTP(target, env, duration=duration, binary=self.cfg.get("kubectl_binary", "kubectl"),
-                                   runner=self._kubectl_runner, profile=REQUEST_BINDING_PROFILE)
+                                   runner=self._kubectl_runner, profile=TEMPLATE_INPUT_PROFILE)
         ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
                   timeout=float(self.cfg.get("request_timeout", 3.0)), allow_mutating=False, keys={}, secrets=[],
                   cprobe=transport, workdir=workdir, started=utcnow())

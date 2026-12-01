@@ -59,3 +59,17 @@ def test_other_checks_and_unknown_settings_are_refused():
     with pytest.raises(ValueError, match="^KUBERNETES_TEMPLATE_CONFIGURATION_INVALID$"):
         KubernetesTemplateValidationExecutor({"target": "/t", "unknown": 1}).run(
             PACK.checks["REQ-07"], None, values, object(), Path("/unused"))
+
+
+def test_template_input_transport_admits_exactly_the_req07_request_names_and_override():
+    from guard.adapters import engine_profiles
+    from guard.executors import template_validation
+    from guard.runtime import kubernetes_http as http
+    assert http.TEMPLATE_SAFE_OVERRIDE == template_validation.SAFE_OVERRIDE
+    assert http.TEMPLATE_INPUT_PROFILE in http._BINDING_PROFILES
+    assert engine_profiles.TRANSPORT_FEATURES[http.TEMPLATE_INPUT_PROFILE] == "http_transport"
+    for name in ("before", "before-tokenize", "boundary", "boundary-tokenize", "overbound", "overbound-raw-tokenize",
+                 "override-template", "override-kwargs-tokenize", "search-12-tokenize"):
+        assert http._TEMPLATE_INPUT_LABEL.fullmatch(name), name
+    for name in ("after", "tokenize-A", "override-other", "search-x", "before-tokenize-2"):
+        assert not http._TEMPLATE_INPUT_LABEL.fullmatch(name), name

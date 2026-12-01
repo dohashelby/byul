@@ -59,6 +59,21 @@ class _NoDocker:
         raise RuntimeError("KUBERNETES_TEMPLATE_DOCKER_UNAVAILABLE")
 
 
+class _ServedModelEnvironment:
+    """The ENV as the REQ-07 collector sees it on Kubernetes: the model id reads as the served name.
+
+    The pinned collector (its bytes are part of the REQ-13 helper identity) sends and checks
+    `env.model.id`; the owned target maps that repository id to its served name
+    (`model_mapping`). Everything else is the sealed ENV itself.
+    """
+
+    def __init__(self, env, served):
+        self._env, self.model = env, env.model.model_copy(update={"id": served})
+
+    def __getattr__(self, name):
+        return getattr(self._env, name)
+
+
 class KubernetesTemplateValidationExecutor(TemplateValidationExecutor):
     version = "0.1.0+k8s"
 
@@ -84,6 +99,17 @@ class KubernetesTemplateValidationExecutor(TemplateValidationExecutor):
                 or snap.get("selected_path") != identity.get("container_path") or snap.get("readonly") is not True):
             return None
         return snap
+
+    def collect(self, ctx):
+        mapping = ctx.target.get("model_mapping") or {}
+        if (mapping.get("repository_id") != ctx.env.model.id or type(ctx.api_model) is not str
+                or mapping.get("served_model_name") != ctx.api_model):
+            raise ValueError("KUBERNETES_TEMPLATE_MODEL_MAPPING_UNVERIFIED")
+        env, ctx.env = ctx.env, _ServedModelEnvironment(ctx.env, ctx.api_model)
+        try:
+            return super().collect(ctx)
+        finally:
+            ctx.env = env
 
     def run(self, check, env, policy_values, adapter, workdir):
         self.validate_policy(check, policy_values)

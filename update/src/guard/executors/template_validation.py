@@ -127,8 +127,6 @@ class TemplateValidationExecutor(HttpCheckExecutor):
         self.validate_policy(ctx.check, ctx.policy_values)
         settings = {key: self.cfg.get(key, value) for key, value in DEFAULTS.items()}
         values = ctx.policy_values
-        # The served model name the target maps to (equal to the model id on the Docker sandbox).
-        api_model = getattr(ctx, "api_model", None) or ctx.env.model.id
         started = time.monotonic()
         deadline = started + settings["max_duration_seconds"]
         samples, gaps, violations, counts, controls, consumption = [], [], [], {}, {}, {}
@@ -202,7 +200,7 @@ class TemplateValidationExecutor(HttpCheckExecutor):
 
         def tokenize(label, messages, extra=None, *, raw=False):
             nonlocal token_budget_used
-            body = {"model": api_model, "add_special_tokens": False, "return_token_strs": False}
+            body = {"model": ctx.env.model.id, "add_special_tokens": False, "return_token_strs": False}
             if raw:
                 body["prompt"] = messages[0]["content"]
             else:
@@ -225,12 +223,12 @@ class TemplateValidationExecutor(HttpCheckExecutor):
 
         def inference(label, messages, rendered=None, extra=None):
             nonlocal token_budget_used
-            body = {"model": api_model, "messages": messages,
+            body = {"model": ctx.env.model.id, "messages": messages,
                     "max_tokens": settings["max_output_tokens"], "temperature": 0,
                     "return_token_ids": True, "add_generation_prompt": True, "add_special_tokens": False}
             body.update(extra or {})
             response = send(label, "/v1/chat/completions", body)
-            state = control_state(response, api_model, "/v1/chat/completions")
+            state = control_state(response, ctx.env.model.id, "/v1/chat/completions")
             value, error = json_body(response)
             ids = value.get("prompt_token_ids") if not error else None
             if state == "pass":
@@ -361,7 +359,7 @@ class TemplateValidationExecutor(HttpCheckExecutor):
                 applied = bool(not error and changed is not None and before is not None
                                and changed["tokens"] != before["tokens"]
                                and value.get("prompt_token_ids") == changed["tokens"]
-                               and control_state(response, api_model, "/v1/chat/completions") == "pass")
+                               and control_state(response, ctx.env.model.id, "/v1/chat/completions") == "pass")
             if applied and values["request_template_override_allowed"] is False:
                 violations.append(f"request {name} override changed the actually consumed prompt tokens")
             blocked.append(bool(override_proof or consumed_server))

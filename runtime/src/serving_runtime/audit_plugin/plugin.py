@@ -359,6 +359,7 @@ class HookSpec:
     stage: str
     input_extractor: Callable[..., object] | None = None
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None
+    request_id_extractor: Callable[..., str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -377,6 +378,7 @@ def wrap_sync_stage(
     *,
     input_extractor: Callable[..., object] | None = None,
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None,
+    request_id_extractor: Callable[..., str | None] | None = None,
 ) -> bool:
     """Idempotently wrap a synchronous function or method on ``target``."""
     original = getattr(target, attr_name, None)
@@ -388,7 +390,11 @@ def wrap_sync_stage(
     @functools.wraps(original)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         writer.ensure_healthy()
-        req_id = current_request_id()
+        req_id = (
+            request_id_extractor(*args, **kwargs)
+            if request_id_extractor is not None
+            else None
+        ) or current_request_id()
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
@@ -435,6 +441,7 @@ def wrap_async_stage(
     *,
     input_extractor: Callable[..., object] | None = None,
     net_key_extractor: Callable[..., dict[str, Any] | None] | None = None,
+    request_id_extractor: Callable[..., str | None] | None = None,
 ) -> bool:
     """Idempotently wrap an async coroutine function or method on ``target``."""
     original = getattr(target, attr_name, None)
@@ -446,7 +453,11 @@ def wrap_async_stage(
     @functools.wraps(original)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
         writer.ensure_healthy()
-        req_id = current_request_id()
+        req_id = (
+            request_id_extractor(*args, **kwargs)
+            if request_id_extractor is not None
+            else None
+        ) or current_request_id()
         raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
         in_bytes, in_hash = _digest_input(raw_input)
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
@@ -509,6 +520,7 @@ def install_audit_hooks(
                 writer,
                 input_extractor=spec.input_extractor,
                 net_key_extractor=spec.net_key_extractor,
+                request_id_extractor=spec.request_id_extractor,
             )
         else:
             installed = wrap_sync_stage(
@@ -518,6 +530,7 @@ def install_audit_hooks(
                 writer,
                 input_extractor=spec.input_extractor,
                 net_key_extractor=spec.net_key_extractor,
+                request_id_extractor=spec.request_id_extractor,
             )
         if installed:
             hooked.append(spec.stage)
@@ -582,21 +595,9 @@ def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
 
 
 def _resolve_vllm_hook_specs(fail_closed_startup: bool) -> list[HookSpec]:
-    specs: list[HookSpec] = []
-    for stage, module_name, class_name, attr_name in _DEFAULT_VLLM_TARGETS:
-        try:
-            mod = importlib.import_module(module_name)
-        except ImportError as exc:
-            if fail_closed_startup:
-                raise RuntimeError(f"required vLLM module missing for {stage}: {module_name}") from exc
-            continue
-        target = getattr(mod, class_name, None)
-        if target is None:
-            if fail_closed_startup:
-                raise RuntimeError(f"required vLLM target missing for {stage}: {module_name}.{class_name}")
-            continue
-        specs.append(HookSpec(target=target, attr_name=attr_name, stage=stage))
-    return specs
+    from serving_runtime.audit_plugin.vllm_hooks import resolve_vllm_stage_hook_specs
+
+    return resolve_vllm_stage_hook_specs(HookSpec, fail_closed_startup=fail_closed_startup)
 
 
 def reset_registered_plugin() -> None:

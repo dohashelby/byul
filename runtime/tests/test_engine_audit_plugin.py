@@ -473,5 +473,123 @@ class VllmPluginRegistrationTests(unittest.TestCase):
                 plugin_mod.register(environ={"BYUL_AUDIT_LOG_PATH": str(Path(tmpdir) / "a.jsonl")})
 
 
+class ToolParserAndGrammarStageHookTests(unittest.TestCase):
+    def test_tool_parser_and_grammar_compile_hooks_record_duration_input_bytes_and_request_id(self) -> None:
+        import sys
+        import types
+        from serving_runtime.audit_plugin import plugin as plugin_mod
+
+        class StubToolParser:
+            def extract_tool_calls(self, model_output: str, request=None):
+                return {"tools": []}
+
+            def extract_tool_calls_streaming(self, previous_text: str, current_text: str, delta_text: str, *args, **kwargs):
+                return {"delta": delta_text}
+
+        class StubHermesToolParser(StubToolParser):
+            def extract_tool_calls(self, model_output: str, request=None):
+                return {"hermes": True}
+
+            def extract_tool_calls_streaming(self, previous_text: str, current_text: str, delta_text: str, *args, **kwargs):
+                return {"hermes_delta": delta_text}
+
+        class StubStructuredOutputManager:
+            def _create_grammar(self, request):
+                return {"compiled": True}
+
+        class StubGrammarRequest:
+            def __init__(self, request_id: str, schema: dict[str, object]) -> None:
+                self.request_id = request_id
+                self.structured_output_params = schema
+
+        class StubServingChat:
+            async def render_chat_request(self, messages):
+                return "rendered"
+
+        class StubRenderer:
+            def _tokenize_prompt(self, prompt):
+                return [1, 2]
+
+        class StubMediaConnector:
+            async def load_from_url_async(self, url):
+                return b"img"
+
+        fake_modules = {
+            "vllm": types.ModuleType("vllm"),
+            "vllm.entrypoints": types.ModuleType("vllm.entrypoints"),
+            "vllm.entrypoints.openai": types.ModuleType("vllm.entrypoints.openai"),
+            "vllm.entrypoints.openai.chat_completion": types.ModuleType("vllm.entrypoints.openai.chat_completion"),
+            "vllm.entrypoints.openai.chat_completion.serving": types.ModuleType("vllm.entrypoints.openai.chat_completion.serving"),
+            "vllm.renderers": types.ModuleType("vllm.renderers"),
+            "vllm.renderers.base": types.ModuleType("vllm.renderers.base"),
+            "vllm.multimodal": types.ModuleType("vllm.multimodal"),
+            "vllm.multimodal.media": types.ModuleType("vllm.multimodal.media"),
+            "vllm.multimodal.media.connector": types.ModuleType("vllm.multimodal.media.connector"),
+            "vllm.tool_parsers": types.ModuleType("vllm.tool_parsers"),
+            "vllm.tool_parsers.abstract_tool_parser": types.ModuleType("vllm.tool_parsers.abstract_tool_parser"),
+            "vllm.tool_parsers.hermes_tool_parser": types.ModuleType("vllm.tool_parsers.hermes_tool_parser"),
+            "vllm.v1": types.ModuleType("vllm.v1"),
+            "vllm.v1.structured_output": types.ModuleType("vllm.v1.structured_output"),
+        }
+        fake_modules["vllm.entrypoints.openai.chat_completion.serving"].OpenAIServingChat = StubServingChat
+        fake_modules["vllm.renderers.base"].BaseRenderer = StubRenderer
+        fake_modules["vllm.multimodal.media.connector"].MediaConnector = StubMediaConnector
+        fake_modules["vllm.tool_parsers.abstract_tool_parser"].ToolParser = StubToolParser
+        fake_modules["vllm.tool_parsers.hermes_tool_parser"].Hermes2ProToolParser = StubHermesToolParser
+        fake_modules["vllm.v1.structured_output"].StructuredOutputManager = StubStructuredOutputManager
+
+        saved = {k: sys.modules.get(k) for k in fake_modules}
+        sys.modules.update(fake_modules)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                log_path = Path(tmpdir) / "engine_audit.jsonl"
+                info = plugin_mod.register(
+                    environ={
+                        "BYUL_AUDIT_LOG_PATH": str(log_path),
+                        "BYUL_AUDIT_ASYNC_WRITE": "0",
+                    }
+                )
+                self.assertIn("tool_parser", info["hooked_stages"])
+                self.assertIn("tool_parser_streaming", info["hooked_stages"])
+                self.assertIn("grammar_compile", info["hooked_stages"])
+
+                hermes = StubHermesToolParser()
+                model_out = '<tool_call>{"name":"get_order","arguments":{"id":"SECRET_ID_1"}}</tool_call>'
+                delta_out = '{"id":"SECRET_DELTA"}'
+                with request_context("chatcmpl-p1-req-tool"):
+                    hermes.extract_tool_calls(model_out)
+                    hermes.extract_tool_calls_streaming("", delta_out, delta_out)
+
+                # Grammar compile runs WITHOUT contextvars set; must extract request.request_id!
+                schema_obj = {"type": "object", "properties": {"SECRET_PROP": {"type": "string"}}}
+                mgr = StubStructuredOutputManager()
+                mgr._create_grammar(StubGrammarRequest("chatcmpl-p1-req-grammar", schema_obj))
+
+                raw = log_path.read_text(encoding="utf-8")
+                for secret in ("SECRET_ID_1", "SECRET_DELTA", "SECRET_PROP"):
+                    self.assertNotIn(secret, raw)
+                rows = [json.loads(line) for line in raw.splitlines()]
+                by_stage = {r["stage"]: r for r in rows}
+                self.assertIn("tool_parser", by_stage)
+                self.assertEqual(by_stage["tool_parser"]["gateway_request_id"], "p1-req-tool")
+                self.assertEqual(by_stage["tool_parser"]["input_bytes"], len(model_out.encode("utf-8")))
+                self.assertGreaterEqual(by_stage["tool_parser"]["end_mono_ns"], by_stage["tool_parser"]["start_mono_ns"])
+
+                self.assertIn("tool_parser_streaming", by_stage)
+                self.assertEqual(by_stage["tool_parser_streaming"]["gateway_request_id"], "p1-req-tool")
+                self.assertEqual(by_stage["tool_parser_streaming"]["input_bytes"], len(delta_out.encode("utf-8")))
+
+                self.assertIn("grammar_compile", by_stage)
+                self.assertEqual(by_stage["grammar_compile"]["gateway_request_id"], "p1-req-grammar")
+                self.assertGreater(by_stage["grammar_compile"]["input_bytes"], 0)
+        finally:
+            plugin_mod.reset_registered_plugin()
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
+
 if __name__ == "__main__":
     unittest.main()

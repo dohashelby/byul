@@ -9,11 +9,13 @@ monotonic & wall-clock bounds, outcome/exception class, and input length/SHA-256
 from __future__ import annotations
 
 from contextlib import contextmanager
+import atexit
 import contextvars
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import functools
 import hashlib
+import importlib
 import inspect
 import json
 import os
@@ -21,7 +23,7 @@ from pathlib import Path
 import queue
 import threading
 import time
-from typing import Any, Callable, Iterator, TextIO
+from typing import Any, Callable, Iterator, Mapping, TextIO
 
 
 AUDIT_SCHEMA_VERSION = "engine-audit-span/1.0"
@@ -557,11 +559,107 @@ def verify_plugin_baseline(
     }
 
 
-def register() -> dict[str, Any]:
-    """vLLM general_plugins entry point discovered via VLLM_PLUGINS=byul_audit."""
+_REGISTERED_LOCK = threading.Lock()
+_REGISTERED_WRITER: AuditSpanWriter | None = None
+
+_DEFAULT_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "chat_template_render",
+        "vllm.entrypoints.openai.chat_completion.serving",
+        "OpenAIServingChat",
+        "render_chat_request",
+    ),
+    ("tokenize", "vllm.renderers.base", "BaseRenderer", "_tokenize_prompt"),
+    ("media_fetch", "vllm.multimodal.media.connector", "MediaConnector", "load_from_url_async"),
+)
+
+
+def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = env.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _resolve_vllm_hook_specs(fail_closed_startup: bool) -> list[HookSpec]:
+    specs: list[HookSpec] = []
+    for stage, module_name, class_name, attr_name in _DEFAULT_VLLM_TARGETS:
+        try:
+            mod = importlib.import_module(module_name)
+        except ImportError as exc:
+            if fail_closed_startup:
+                raise RuntimeError(f"required vLLM module missing for {stage}: {module_name}") from exc
+            continue
+        target = getattr(mod, class_name, None)
+        if target is None:
+            if fail_closed_startup:
+                raise RuntimeError(f"required vLLM target missing for {stage}: {module_name}.{class_name}")
+            continue
+        specs.append(HookSpec(target=target, attr_name=attr_name, stage=stage))
+    return specs
+
+
+def reset_registered_plugin() -> None:
+    """Close and clear the process-global writer registered by register() (for tests)."""
+    global _REGISTERED_WRITER
+    with _REGISTERED_LOCK:
+        writer = _REGISTERED_WRITER
+        _REGISTERED_WRITER = None
+    if writer is not None:
+        writer.close()
+
+
+def register(
+    environ: Mapping[str, str] | None = None,
+    *,
+    specs: list[HookSpec] | tuple[HookSpec, ...] | None = None,
+) -> dict[str, Any]:
+    """vLLM general_plugins entry point discovered via VLLM_PLUGINS=byul_audit.
+
+    Reads BYUL_AUDIT_* environment variables, initializes AuditSpanWriter, and
+    installs audit hooks. Fails closed at startup if required configuration or
+    hook targets are missing.
+    """
+    global _REGISTERED_WRITER
+    env = os.environ if environ is None else environ
+    log_path_raw = (env.get("BYUL_AUDIT_LOG_PATH") or "").strip()
+    if not log_path_raw:
+        raise RuntimeError("BYUL_AUDIT_LOG_PATH is required for byul_audit plugin")
+    fail_closed_startup = _env_bool(env, "BYUL_AUDIT_FAIL_CLOSED_STARTUP", True)
+    runtime_fail_closed = _env_bool(env, "BYUL_AUDIT_RUNTIME_FAIL_CLOSED", False)
+    async_write = _env_bool(env, "BYUL_AUDIT_ASYNC_WRITE", True)
+    engine = (env.get("BYUL_AUDIT_ENGINE") or "vllm").strip() or "vllm"
+
+    hook_specs = list(specs) if specs is not None else _resolve_vllm_hook_specs(fail_closed_startup)
+    if fail_closed_startup and not hook_specs:
+        raise RuntimeError("no audit hook targets resolved for byul_audit plugin")
+
+    with _REGISTERED_LOCK:
+        writer = _REGISTERED_WRITER
+        if writer is None or str(writer._path) != str(Path(log_path_raw)):
+            if writer is not None:
+                writer.close()
+            writer = AuditSpanWriter(
+                log_path_raw,
+                options=WriterOptions(
+                    engine=engine,
+                    runtime_fail_closed=runtime_fail_closed,
+                    async_write=async_write,
+                ),
+            )
+            _REGISTERED_WRITER = writer
+            atexit.register(reset_registered_plugin)
+    try:
+        report = install_audit_hooks(hook_specs, writer, fail_closed_startup=fail_closed_startup)
+    except Exception:
+        reset_registered_plugin()
+        raise
     return {
         "plugin": "byul_audit",
-        "plugin_version": PLUGIN_VERSION,
-        "plugin_sha256": compute_file_sha256(__file__),
+        "plugin_version": report.plugin_version,
+        "plugin_sha256": report.plugin_sha256,
         "status": "registered",
+        "log_path": str(Path(log_path_raw)),
+        "hooked_stages": list(report.hooked_stages),
+        "skipped_stages": list(report.skipped_stages),
     }

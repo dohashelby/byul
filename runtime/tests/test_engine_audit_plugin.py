@@ -388,12 +388,89 @@ class VllmPluginRegistrationTests(unittest.TestCase):
                 self.assertTrue(found, "byul_audit not found via importlib.metadata.entry_points")
                 fn = found[0].load()
                 self.assertTrue(callable(fn))
-                info = fn()
-                self.assertEqual(info["plugin"], "byul_audit")
-                self.assertEqual(info["status"], "registered")
-                self.assertEqual(len(info["plugin_sha256"]), 64)
+                # Missing BYUL_AUDIT_LOG_PATH must fail closed at startup
+                with self.assertRaises(RuntimeError):
+                    fn(environ={})
             finally:
                 sys.path.remove(str(extract_dir))
+
+    def test_register_installs_hooks_from_env_and_fails_closed_when_config_missing(self) -> None:
+        import types
+        import sys
+        from serving_runtime.audit_plugin import plugin as plugin_mod
+
+        # 1) Missing BYUL_AUDIT_LOG_PATH -> RuntimeError (fail_closed_startup)
+        with self.assertRaises(RuntimeError):
+            plugin_mod.register(environ={})
+
+        # 2) Valid BYUL_AUDIT_LOG_PATH + stub vLLM modules -> wraps target methods and records spans
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = Path(tmpdir) / "engine_audit.jsonl"
+
+            class StubServingChat:
+                async def render_chat_request(self, messages):
+                    return "rendered"
+
+            class StubRenderer:
+                def _tokenize_prompt(self, prompt):
+                    return [1, 2, 3]
+
+            class StubMediaConnector:
+                async def load_from_url_async(self, url):
+                    return b"img"
+
+            fake_modules = {
+                "vllm": types.ModuleType("vllm"),
+                "vllm.entrypoints": types.ModuleType("vllm.entrypoints"),
+                "vllm.entrypoints.openai": types.ModuleType("vllm.entrypoints.openai"),
+                "vllm.entrypoints.openai.chat_completion": types.ModuleType("vllm.entrypoints.openai.chat_completion"),
+                "vllm.entrypoints.openai.chat_completion.serving": types.ModuleType("vllm.entrypoints.openai.chat_completion.serving"),
+                "vllm.renderers": types.ModuleType("vllm.renderers"),
+                "vllm.renderers.base": types.ModuleType("vllm.renderers.base"),
+                "vllm.multimodal": types.ModuleType("vllm.multimodal"),
+                "vllm.multimodal.media": types.ModuleType("vllm.multimodal.media"),
+                "vllm.multimodal.media.connector": types.ModuleType("vllm.multimodal.media.connector"),
+            }
+            fake_modules["vllm.entrypoints.openai.chat_completion.serving"].OpenAIServingChat = StubServingChat
+            fake_modules["vllm.renderers.base"].BaseRenderer = StubRenderer
+            fake_modules["vllm.multimodal.media.connector"].MediaConnector = StubMediaConnector
+
+            saved = {k: sys.modules.get(k) for k in fake_modules}
+            sys.modules.update(fake_modules)
+            try:
+                info = plugin_mod.register(
+                    environ={
+                        "BYUL_AUDIT_LOG_PATH": str(log_path),
+                        "BYUL_AUDIT_RUNTIME_FAIL_CLOSED": "1",
+                        "BYUL_AUDIT_ASYNC_WRITE": "0",
+                    }
+                )
+                self.assertEqual(info["plugin"], "byul_audit")
+                self.assertEqual(info["status"], "registered")
+                self.assertIn("chat_template_render", info["hooked_stages"])
+                self.assertIn("tokenize", info["hooked_stages"])
+                self.assertIn("media_fetch", info["hooked_stages"])
+                self.assertTrue(getattr(StubServingChat.render_chat_request, "_byul_audit_wrapped", False))
+                self.assertTrue(getattr(StubRenderer._tokenize_prompt, "_byul_audit_wrapped", False))
+                self.assertTrue(getattr(StubMediaConnector.load_from_url_async, "_byul_audit_wrapped", False))
+
+                # Calling wrapped method writes a span to log_path
+                with request_context("chatcmpl-r1-test"):
+                    StubRenderer()._tokenize_prompt("hello")
+                rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+                self.assertTrue(any(r["stage"] == "tokenize" and r["gateway_request_id"] == "r1-test" for r in rows))
+            finally:
+                plugin_mod.reset_registered_plugin()
+                for k, v in saved.items():
+                    if v is None:
+                        sys.modules.pop(k, None)
+                    else:
+                        sys.modules[k] = v
+
+        # 3) Missing vLLM modules with fail_closed_startup (default) -> RuntimeError
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(RuntimeError):
+                plugin_mod.register(environ={"BYUL_AUDIT_LOG_PATH": str(Path(tmpdir) / "a.jsonl")})
 
 
 if __name__ == "__main__":

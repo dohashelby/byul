@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tools import node_agent_assets as asset_tool
 from tools import node_agent_reader as reader
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,22 +66,39 @@ def test_lands_only_on_labelled_engine_nodes_never_on_the_control_node(pod):
         assert toleration.get("operator") != "Exists" or toleration.get("key")  # no tolerate-everything entry
 
 
-def test_every_mount_is_a_read_only_hostpath_of_the_three_sources(pod):
+def base_model_volume():
+    gateway = next(d for d in yaml.safe_load_all((BASE / "gateway.yaml").read_text()) if d and d["kind"] == "Deployment")
+    spec = gateway["spec"]["template"]["spec"]
+    volume = next(v for v in spec["volumes"] if v["name"] == "model")
+    mount = next(m for m in spec["containers"][0]["volumeMounts"] if m["name"] == "model")
+    return volume["hostPath"]["path"], mount["mountPath"]
+
+
+def test_every_mount_is_a_read_only_hostpath_of_the_four_sources(pod):
     container = pod["containers"][0]
     mounts = {m["name"]: m for m in container["volumeMounts"]}
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert set(mounts) == set(volumes)
     assert all(m["readOnly"] is True for m in mounts.values())
     host = {v["hostPath"]["path"] for v in volumes.values()}
-    assert host == {CODE_ROOT, "/srv/serving/observation", "/srv/serving/runtime/management-access"}
+    model_host, model_mount = base_model_volume()
+    assert host == {CODE_ROOT, "/srv/serving/observation", "/srv/serving/runtime/management-access", model_host}
     assert all(v["hostPath"]["type"] == "Directory" for v in volumes.values())
     for name, volume in volumes.items():
-        assert mounts[name]["mountPath"] == volume["hostPath"]["path"]  # same path inside as on the node
+        expected = model_mount if volume["hostPath"]["path"] == model_host else volume["hostPath"]["path"]
+        assert mounts[name]["mountPath"] == expected  # same path inside as on the node, except the model directory
 
 
-def test_no_journal_model_bundle_or_secret_is_reachable(pod):
+def test_the_model_directory_is_the_one_the_gateway_used_to_mount_and_nothing_wider(pod):
+    model_host, model_mount = base_model_volume()
+    mounts = {m["mountPath"] for m in pod["containers"][0]["volumeMounts"]}
+    assert model_mount in mounts and asset_tool.MODEL_ROOT == model_mount  # the approved manifest's root is this path
+    assert "/srv/serving/models" not in [v["hostPath"]["path"] for v in pod["volumes"]]  # not the parent of every model
+
+
+def test_no_journal_bundle_verification_or_secret_is_reachable(pod):
     paths = [v["hostPath"]["path"] for v in pod["volumes"]]
-    for forbidden in ("/srv/serving/runtime/data", "/srv/serving/bundles", "/srv/serving/verification", "/srv/serving/models", "/"):
+    for forbidden in ("/srv/serving/runtime/data", "/srv/serving/bundles", "/srv/serving/verification", "/srv/serving", "/"):
         assert forbidden not in paths
     assert not any(k in v for v in pod["volumes"] for k in ("secret", "persistentVolumeClaim", "projected"))
 
@@ -89,6 +107,10 @@ def test_every_reader_root_lies_under_a_mounted_directory(pod):
     mounted = [v["hostPath"]["path"] for v in pod["volumes"]]
     for name, group in reader.GROUPS.items():
         assert any(group.root == m or group.root.startswith(m + "/") for m in mounted), name
+
+
+def test_the_asset_tool_is_in_the_code_the_agent_mounts():
+    assert (ROOT / "tools/node_agent_assets.py").is_file()
 
 
 def test_reader_script_is_started_from_the_read_only_code_mount(pod):

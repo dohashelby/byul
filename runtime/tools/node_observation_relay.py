@@ -34,6 +34,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 from typing import Any, Callable
 import uuid
@@ -53,6 +54,9 @@ MANAGEMENT_STREAM = ("management_access", "access.jsonl")
 HEARTBEAT_SOURCE = ("management_access", "heartbeat.json")
 AGENT_LABEL = "app=byul-node-agent"
 READER_PATH = "/opt/byul/runtime/tools/node_agent_reader.py"
+ASSETS_PATH = "/opt/byul/runtime/tools/node_agent_assets.py"
+ASSET_REPORT_SCHEMA = "runtime-asset-report/1.0"
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _ROTATED = re.compile(r"\.[0-9]+$")
 
 
@@ -78,17 +82,18 @@ class KubectlFetch:
     """Run one reader command in the agent Pod of one engine node and parse its JSON line."""
 
     def __init__(self, *, context: str, namespace: str, node: str, kubectl: str = "kubectl",
-                 timeout_s: float = 20.0, runner: Callable[..., Any] = subprocess.run):
+                 timeout_s: float = 20.0, asset_timeout_s: float = 900.0, runner: Callable[..., Any] = subprocess.run):
         self.context, self.namespace, self.node = context, namespace, node
-        self.kubectl, self.timeout_s, self.runner = kubectl, timeout_s, runner
+        self.kubectl, self.timeout_s, self.asset_timeout_s, self.runner = kubectl, timeout_s, asset_timeout_s, runner
         self._pod: str | None = None
 
     def _base(self) -> list[str]:
         return [self.kubectl, "--context", self.context, "-n", self.namespace]
 
-    def _run(self, command: list[str]) -> subprocess.CompletedProcess:
+    def _run(self, command: list[str], *, timeout_s: float | None = None, stdin: str | None = None) -> subprocess.CompletedProcess:
+        extra = {} if stdin is None else {"input": stdin}
         try:
-            return self.runner(command, capture_output=True, text=True, timeout=self.timeout_s, check=False)
+            return self.runner(command, capture_output=True, text=True, timeout=timeout_s or self.timeout_s, check=False, **extra)
         except subprocess.TimeoutExpired as error:
             raise PullFailure("TIMEOUT") from error
         except FileNotFoundError as error:
@@ -112,11 +117,21 @@ class KubectlFetch:
             raise PullFailure("AGENT_LOOKUP_FAILED") from error
         raise PullFailure("AGENT_NOT_FOUND")
 
-    def __call__(self, args: list[str]) -> dict:
+    def __call__(self, args: list[str], stdin: bytes | None = None) -> dict:
+        """Run `args` in the agent Pod; the `assets` command takes the manifest on stdin and gets a long timeout."""
+        assets = bool(args) and args[0] == "assets"
         try:
             if self._pod is None:
                 self._pod = self._find_pod()
-            done = self._run([*self._base(), "exec", self._pod, "--", "python", "-I", "-B", READER_PATH, *args])
+            try:
+                text = None if stdin is None else stdin.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise PullFailure("BAD_RESPONSE") from error
+            done = self._run(
+                [*self._base(), "exec", *(["-i"] if text is not None else []), self._pod, "--",
+                 "python", "-I", "-B", ASSETS_PATH if assets else READER_PATH, *args],
+                timeout_s=self.asset_timeout_s if assets else None, stdin=text,
+            )
             try:
                 answer = json.loads(done.stdout)
             except ValueError as error:
@@ -422,6 +437,73 @@ class Relay:
         }
 
 
+class AssetRelay:
+    """Ask the engine node to check its model files against the approved manifest; publish the result.
+
+    The manifest is read here (control node) and piped to the agent, so the engine
+    node never holds an approval of its own. The report is written for the Gateway
+    to read with `--asset-report`; it is judged there against the same manifest.
+    """
+
+    def __init__(self, fetch: Callable[..., dict], *, node: str, manifest_path: str | Path, report_path: str | Path,
+                 expect_uid: int = 10000, clock: Callable[[], datetime] | None = None):
+        if os.geteuid() != expect_uid:
+            raise RelayError("WRONG_USER")
+        self.fetch, self.node = fetch, node
+        self.manifest_path, self.report_path = Path(manifest_path), Path(report_path)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def _manifest(self) -> bytes:
+        descriptor = os.open(self.manifest_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        with os.fdopen(descriptor, "rb") as source:
+            raw = source.read(MAX_MANIFEST_BYTES + 1)
+        if not raw or len(raw) > MAX_MANIFEST_BYTES:
+            raise OSError("manifest size")
+        raw.decode("utf-8")
+        return raw
+
+    def run_once(self) -> dict:
+        now = self.clock()
+        failures: list[str] = []
+        intact = None
+        try:
+            raw = self._manifest()
+        except (OSError, UnicodeDecodeError):
+            failures.append("MANIFEST_UNREADABLE")
+        else:
+            try:
+                answer = self.fetch(["assets"], raw)
+                report = answer.get("report")
+                if not answer["ok"]:
+                    failures.append(str(answer.get("code", "BAD_RESPONSE")))
+                elif not isinstance(report, dict) or type(answer.get("node_time_ns")) is not int:
+                    failures.append("BAD_RESPONSE")
+                elif report.get("manifest_sha256") != hashlib.sha256(raw).hexdigest():
+                    failures.append("MANIFEST_MISMATCH")
+                else:
+                    document = {
+                        "schema": ASSET_REPORT_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
+                        "received_at": _iso(now), "origin_node_time_ns": answer["node_time_ns"], "report": report,
+                    }
+                    Relay._atomic(self.report_path, (json.dumps(document, sort_keys=True) + "\n").encode(), 0o640)
+                    intact = report.get("intact")
+            except PullFailure as failure:
+                failures.append(failure.code)
+            except OSError:
+                failures.append("OUTPUT_UNSAFE")
+        return {"ok": not failures, "failures": failures, "intact": intact, "node": self.node}
+
+
+def _asset_loop(relay: AssetRelay, interval_s: float, stop: threading.Event) -> None:
+    last: bool | None = None
+    while not stop.is_set():
+        summary = relay.run_once()
+        if summary["ok"] != last:
+            print(json.dumps({"asset": summary}, sort_keys=True), flush=True)
+        last = summary["ok"]
+        stop.wait(interval_s)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="node_observation_relay", description=__doc__.split("\n")[0])
     table = (
@@ -435,6 +517,10 @@ def _parser() -> argparse.ArgumentParser:
         (("--kubectl",), {"default": "kubectl"}),
         (("--interval",), {"type": float, "default": 2.0}),
         (("--expect-uid",), {"type": int, "default": 10000}),
+        (("--asset-manifest",), {"default": None, "help": "approved asset manifest (control node); with --asset-report"}),
+        (("--asset-report",), {"default": None, "help": "where the engine node's check result is written for the Gateway"}),
+        (("--asset-interval",), {"type": float, "default": 60.0}),
+        (("--asset-timeout",), {"type": float, "default": 900.0}),
         (("--once",), {"action": "store_true"}),
     )
     for flags, options in table:
@@ -442,30 +528,46 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None, *, fetch: Callable[[list[str]], dict] | None = None,
+def main(argv: list[str] | None = None, *, fetch: Callable[..., dict] | None = None,
          clock: Callable[[], datetime] | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.interval <= 0:
-        parser.error("--interval must be positive")
+    if min(args.interval, args.asset_interval, args.asset_timeout) <= 0:
+        parser.error("--interval, --asset-interval and --asset-timeout must be positive")
+    if bool(args.asset_manifest) != bool(args.asset_report):
+        parser.error("--asset-manifest and --asset-report go together")
+
+    def transport() -> Callable[..., dict]:
+        return fetch or KubectlFetch(context=args.context, namespace=args.namespace, node=args.node,
+                                     kubectl=args.kubectl, asset_timeout_s=args.asset_timeout)
+
     try:
-        relay = Relay(
-            fetch or KubectlFetch(context=args.context, namespace=args.namespace, node=args.node, kubectl=args.kubectl),
-            node=args.node, management_dir=args.management_dir, state_dir=args.state_dir,
-            audit_dir=args.audit_dir, expect_uid=args.expect_uid, clock=clock,
-        )
+        relay = Relay(transport(), node=args.node, management_dir=args.management_dir, state_dir=args.state_dir,
+                      audit_dir=args.audit_dir, expect_uid=args.expect_uid, clock=clock)
+        assets = None if not args.asset_manifest else AssetRelay(
+            transport(), node=args.node, manifest_path=args.asset_manifest, report_path=args.asset_report,
+            expect_uid=args.expect_uid, clock=clock)
     except RelayError as error:
         print(json.dumps({"ok": False, "code": error.code}))
         return 1
+    stop = threading.Event()
+    if assets is not None and not args.once:
+        threading.Thread(target=_asset_loop, args=(assets, args.asset_interval, stop), daemon=True).start()
     last_ok: bool | None = None
-    while True:
-        summary = relay.run_once()
-        if args.once or summary["ok"] != last_ok or summary["written"]:
-            print(json.dumps(summary, sort_keys=True), flush=True)
-        last_ok = summary["ok"]
-        if args.once:
-            return 0 if summary["ok"] else 1
-        sleep(args.interval)
+    try:
+        while True:
+            summary = relay.run_once()
+            if args.once:
+                if assets is not None:
+                    summary["asset"] = assets.run_once()
+                print(json.dumps(summary, sort_keys=True), flush=True)
+                return 0 if summary["ok"] and (assets is None or summary["asset"]["ok"]) else 1
+            if summary["ok"] != last_ok or summary["written"]:
+                print(json.dumps(summary, sort_keys=True), flush=True)
+            last_ok = summary["ok"]
+            sleep(args.interval)
+    finally:
+        stop.set()
 
 
 if __name__ == "__main__":

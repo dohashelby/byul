@@ -59,6 +59,8 @@ class MVPConfig:
     collector_interval_s: float = DEFAULT_COLLECTOR_INTERVAL_S
     collector_stale_after_s: float = DEFAULT_COLLECTOR_STALE_AFTER_S
     asset_manifest_path: str | None = None
+    # Split deployment: read the engine node's transferred check instead of hashing /models here.
+    asset_report_path: str | None = None
     asset_interval_s: float = 60.0
     # D-08 LAB retention: 7 days or 5 GiB. Report-only unless enforced.
     retention_max_age_days: float = 7.0
@@ -165,6 +167,7 @@ class MVPConfig:
             "baseline_path",
             "manifest_path",
             "asset_manifest_path",
+            "asset_report_path",
             "lab_report_path",
             "tetragon_state_path",
             "gpu_state_path",
@@ -200,6 +203,8 @@ class MVPConfig:
             raise ValueError("collector_stale_after_s must be positive")
         if not positive_finite(self.asset_interval_s):
             raise ValueError("asset_interval_s must be positive")
+        if self.asset_report_path and not self.asset_manifest_path:
+            raise ValueError("asset_report_path requires asset_manifest_path (the approved manifest stays on the Gateway)")
         if not positive_finite(self.retention_max_age_days):
             raise ValueError("retention_max_age_days must be positive")
         if (

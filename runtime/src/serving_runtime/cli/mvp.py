@@ -124,8 +124,12 @@ def _add_arguments_2(mvp_parser):
     mvp_parser.add_argument("--baseline", metavar="PATH")
     mvp_parser.add_argument("--manifest", metavar="PATH")
     mvp_parser.add_argument("--collector-interval", type=float, default=5.0, metavar="SECONDS")
-    mvp_parser.add_argument("--asset-manifest", metavar="PATH")
-    mvp_parser.add_argument("--asset-interval", type=float, default=60.0, metavar="SECONDS")
+    for flag, asset_option in (
+        ("--asset-manifest", {"metavar": "PATH"}),
+        ("--asset-report", {"metavar": "PATH", "help": "엔진 노드가 점검해 전송한 결과 파일(분리 배치). --asset-manifest 필요"}),
+        ("--asset-interval", {"type": float, "default": 60.0, "metavar": "SECONDS"}),
+    ):
+        mvp_parser.add_argument(flag, **asset_option)
     mvp_parser.add_argument("--retention-max-age-days", type=float, default=7.0, metavar="DAYS")
     mvp_parser.add_argument("--retention-max-bytes", type=int, default=5 * 1024**3, metavar="BYTES")
     mvp_parser.add_argument("--retention-interval", type=float, default=3600.0, metavar="SECONDS")
@@ -223,6 +227,7 @@ def _options_from_args(args):
         "collector_interval_s": args.collector_interval,
         "collector_stale_after_s": args.collector_stale_after,
         "asset_manifest_path": args.asset_manifest,
+        "asset_report_path": args.asset_report,
         "asset_interval_s": args.asset_interval,
         "retention_max_age_days": args.retention_max_age_days,
         "retention_max_bytes": args.retention_max_bytes,

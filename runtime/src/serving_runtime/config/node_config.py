@@ -28,6 +28,7 @@ ALIASES = {
     "collector_interval_s": "collector_interval",
     "collector_stale_after_s": "collector_stale_after",
     "asset_manifest_path": "asset_manifest",
+    "asset_report_path": "asset_report",
     "asset_interval_s": "asset_interval",
     "retention_interval_s": "retention_interval",
     "retention_hold_path": "retention_hold",

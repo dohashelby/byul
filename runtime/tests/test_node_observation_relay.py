@@ -20,6 +20,8 @@ import pytest
 
 from serving_runtime.gateway.management_listener import AccessRecorder
 from serving_runtime.observation.observation_feed import ObservationFeed
+from serving_runtime.target import assets as asset_lib
+from tools import node_agent_assets as asset_tool
 from tools import node_agent_reader as reader
 from tools import node_observation_relay as relay_mod
 
@@ -41,6 +43,7 @@ class Origin:
         self.calls = []
         self.recorder = AccessRecorder(Path(self.access), heartbeat_path=Path(self.heartbeat), scope=SCOPE)
         self.recorder._write_heartbeat("running")
+        self.model_root = str(tmp_path / "origin" / "models")
 
     def record(self, count=1, path="/v1/models"):
         for _ in range(count):
@@ -54,11 +57,14 @@ class Origin:
         with open(self.heartbeat, "w") as handle:
             json.dump(document, handle)
 
-    def __call__(self, args):
+    def __call__(self, args, stdin=None):
         self.calls.append(list(args))
         if self.down:
             raise relay_mod.PullFailure(self.down)
         out = io.StringIO()
+        if args and args[0] == "assets":
+            asset_tool.main(list(args), stdin=io.BytesIO(stdin or b""), stdout=out, model_root=self.model_root)
+            return json.loads(out.getvalue())
         with redirect_stdout(out):
             reader.main(list(args), roots=self.roots)
         return json.loads(out.getvalue())
@@ -616,7 +622,7 @@ def test_the_relay_imports_only_the_standard_library_and_runtime_helpers():
     tree = ast.parse(inspect.getsource(relay_mod))
     imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert imported <= {"__future__", "argparse", "base64", "datetime", "hashlib", "json", "os", "re", "subprocess", "sys", "time", "uuid", "pathlib", "typing", "serving_runtime", "tools"}
+    assert imported <= {"__future__", "argparse", "base64", "datetime", "hashlib", "json", "os", "re", "subprocess", "sys", "threading", "time", "uuid", "pathlib", "typing", "serving_runtime", "tools"}
 
 
 def test_the_example_unit_runs_as_the_gateway_user_with_options_the_relay_accepts():
@@ -635,5 +641,152 @@ def test_the_example_unit_runs_as_the_gateway_user_with_options_the_relay_accept
     args = relay_mod._parser().parse_args(command[4:])
     assert args.expect_uid == 10000 and args.audit_dir and not args.once
     assert service["ProtectSystem"] == "strict" and service["NoNewPrivileges"] == "true"
-    for directory in (args.management_dir, args.audit_dir, args.state_dir):
+    for directory in (args.management_dir, args.audit_dir, args.state_dir, str(Path(args.asset_report).parent)):
         assert directory in service["ReadWritePaths"]
+    assert str(Path(args.asset_manifest).parent) in service["ReadOnlyPaths"]
+    assert args.asset_manifest.endswith("asset-manifest.json") and args.asset_interval > 0
+
+
+# --- asset check transfer (G8) -----------------------------------------------------------------
+
+@pytest.fixture()
+def model(origin, tmp_path):
+    root = Path(origin.model_root)
+    (root / "sub").mkdir(parents=True)
+    (root / "config.json").write_text('{"a": 1}')
+    (root / "sub" / "weights.bin").write_bytes(b"\x00\x01" * 300)
+    manifest = tmp_path / "approved" / "asset-manifest.json"
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps(asset_lib.snapshot(root)))
+    os.chmod(manifest, 0o640)
+    return {"root": root, "manifest": manifest, "report": tmp_path / "reports" / "asset-report.json"}
+
+
+def make_assets(origin, model, clock=None, expect_uid=None):
+    model["report"].parent.mkdir(exist_ok=True)
+    return relay_mod.AssetRelay(
+        origin, node=NODE, manifest_path=model["manifest"], report_path=model["report"],
+        expect_uid=os.geteuid() if expect_uid is None else expect_uid, clock=clock or Clock(),
+    )
+
+
+def test_the_check_result_is_written_where_the_gateway_reads_it(origin, model):
+    clock = Clock(datetime.now(timezone.utc))
+    result = make_assets(origin, model, clock).run_once()
+    assert result == {"ok": True, "failures": [], "intact": True, "node": NODE}
+    document = json.load(open(model["report"]))
+    assert document["schema"] == "runtime-asset-report/1.0" and document["node"] == NODE
+    assert document["transport"] == "kubectl-exec" and document["trust"] == "untrusted_observation"
+    assert document["received_at"] == clock().isoformat()
+    approved = asset_lib.load_manifest(model["manifest"])
+    seen = asset_lib.read_node_report(model["report"], approved, max_age_s=10, now=clock())  # the Gateway's own reader
+    assert seen["intact"] is True and seen["source"] == "node_report"
+    info = os.stat(model["report"])
+    assert info.st_uid == os.geteuid() and info.st_mode & 0o022 == 0 and info.st_mode & 0o004 == 0
+
+
+def test_a_tampered_model_file_reaches_the_gateway_as_a_change(origin, model):
+    (model["root"] / "config.json").write_text("tampered")
+    result = make_assets(origin, model).run_once()
+    assert result["ok"] is True and result["intact"] is False
+    assert json.load(open(model["report"]))["report"]["counts"]["changed"] == 1
+
+
+def test_the_approved_manifest_is_what_is_sent_not_a_copy_on_the_engine_node(origin, model):
+    make_assets(origin, model).run_once()
+    assert origin.calls[-1] == ["assets"]
+
+
+def test_a_failed_pull_leaves_the_last_report_to_go_stale(origin, model):
+    relay = make_assets(origin, model)
+    relay.run_once()
+    before = open(model["report"], "rb").read()
+    origin.down = "TIMEOUT"
+    result = relay.run_once()
+    assert result["ok"] is False and result["failures"] == ["TIMEOUT"]
+    assert open(model["report"], "rb").read() == before
+
+
+def test_a_refusal_by_the_engine_tool_is_a_failure_and_writes_nothing(origin, model, tmp_path):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / "f.bin").write_bytes(b"1")
+    model["manifest"].write_text(json.dumps(asset_lib.snapshot(other)))
+    result = make_assets(origin, model).run_once()
+    assert result["ok"] is False and result["failures"] == ["ROOT_NOT_ALLOWED"] and not model["report"].exists()
+
+
+def test_a_report_for_a_different_manifest_than_the_one_sent_is_not_published(origin, model):
+    class Lying:
+        def __call__(self, args, stdin=None):
+            answer = origin(args, stdin)
+            answer["report"]["manifest_sha256"] = "0" * 64
+            return answer
+    result = make_assets(Lying(), model).run_once()
+    assert result["failures"] == ["MANIFEST_MISMATCH"] and not model["report"].exists()
+
+
+def test_an_unreadable_or_linked_manifest_is_a_local_failure(origin, model, tmp_path):
+    os.unlink(model["manifest"])
+    assert make_assets(origin, model).run_once()["failures"] == ["MANIFEST_UNREADABLE"]
+    real = tmp_path / "real.json"
+    real.write_text("{}")
+    os.symlink(real, model["manifest"])
+    assert make_assets(origin, model).run_once()["failures"] == ["MANIFEST_UNREADABLE"]
+    assert origin.calls == []
+
+
+def test_the_report_file_is_not_written_through_a_symlink(origin, model, tmp_path):
+    target = tmp_path / "keep.txt"
+    target.write_text("keep")
+    model["report"].parent.mkdir(exist_ok=True)
+    os.symlink(target, model["report"])
+    result = make_assets(origin, model).run_once()
+    assert result["ok"] is True and not model["report"].is_symlink() and target.read_text() == "keep"
+
+
+def test_the_asset_relay_refuses_to_run_as_another_user(origin, model):
+    with pytest.raises(relay_mod.RelayError) as caught:
+        make_assets(origin, model, expect_uid=os.geteuid() + 1)
+    assert caught.value.code == "WRONG_USER"
+
+
+def test_kubectl_fetch_sends_the_manifest_on_stdin_to_the_asset_tool_with_the_long_timeout():
+    run = FakeRun((0, pod_list(("agent-1", NODE, "Running", "True")), ""), (0, answer(report={}), ""))
+    fetch = relay_mod.KubectlFetch(context="ctx", namespace="serving-lab", node=NODE, runner=run, timeout_s=7, asset_timeout_s=900)
+    fetch(["assets"], stdin=b'{"m": 1}')
+    command, options = run.commands[1]
+    assert command[command.index("exec"):command.index("exec") + 3] == ["exec", "-i", "agent-1"]
+    assert command[command.index("--") + 1:] == ["python", "-I", "-B", "/opt/byul/runtime/tools/node_agent_assets.py", "assets"]
+    assert options["input"] == '{"m": 1}' and options["timeout"] == 900
+
+
+def test_once_also_runs_the_asset_check_when_it_is_configured(origin, model, dirs):
+    origin.record(1)
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()),
+            "--asset-manifest", str(model["manifest"]), "--asset-report", str(model["report"])]
+    model["report"].parent.mkdir(exist_ok=True)
+    code, text = run_main(argv, fetch=origin)
+    summary = json.loads(text)
+    assert code == 0 and summary["asset"] == {"ok": True, "failures": [], "intact": True, "node": NODE}
+    assert model["report"].exists()
+
+
+def test_a_failed_asset_check_makes_once_exit_nonzero_even_when_streams_are_fine(origin, model, dirs):
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()),
+            "--asset-manifest", str(dirs["state"] / "missing.json"), "--asset-report", str(model["report"])]
+    model["report"].parent.mkdir(exist_ok=True)
+    code, text = run_main(argv, fetch=origin)
+    assert code == 1 and json.loads(text)["ok"] is True and json.loads(text)["asset"]["ok"] is False
+
+
+@pytest.mark.parametrize("extra", [["--asset-manifest", "/m.json"], ["--asset-report", "/r.json"],
+                                   ["--asset-manifest", "/m.json", "--asset-report", "/r.json", "--asset-interval", "0"],
+                                   ["--asset-manifest", "/m.json", "--asset-report", "/r.json", "--asset-timeout", "-1"]])
+def test_asset_options_must_come_as_a_pair_with_positive_numbers(extra):
+    base = ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n", "--management-dir", "/m", "--state-dir", "/s"]
+    with pytest.raises(SystemExit) as caught:
+        relay_mod.main(base + extra, fetch=lambda args, stdin=None: {})
+    assert caught.value.code == 2

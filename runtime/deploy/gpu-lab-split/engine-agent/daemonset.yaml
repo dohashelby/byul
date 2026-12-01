@@ -1,8 +1,12 @@
-# One agent Pod per labelled engine node. It mounts three host directories
-# read-only and runs tools/node_agent_reader.py only when the control node calls
-# it with `kubectl exec`; that program serves a fixed allow-list (see its
-# GROUPS table) and no other file. The three mounts are the paths the Gateway
-# reads today when it shares the node with the engine, with the same groups.
+# One agent Pod per labelled engine node. It mounts four host directories
+# read-only and runs tools/node_agent_reader.py (a fixed allow-list, see its
+# GROUPS table) and tools/node_agent_assets.py (hashes the model files against the
+# approved manifest the control node pipes in) only when the control node calls
+# them with `kubectl exec`. Three mounts are the paths the Gateway reads today
+# when it shares the node with the engine, with the same groups; the fourth is the
+# model directory the Gateway used to mount, at the same path so the approved
+# manifest's root stays valid. Keep its hostPath equal to gpu-lab/gateway.yaml
+# (a test compares them); it is a lab value to confirm after every model switch.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -61,11 +65,12 @@ spec:
             timeoutSeconds: 5
           resources:
             requests: {cpu: "20m", memory: 32Mi}
-            limits: {memory: 64Mi}
+            limits: {memory: 128Mi}
           volumeMounts:
             - {name: code, mountPath: /opt/byul/runtime, readOnly: true}
             - {name: observation, mountPath: /srv/serving/observation, readOnly: true}
             - {name: management-access, mountPath: /srv/serving/runtime/management-access, readOnly: true}
+            - {name: model, mountPath: /models, readOnly: true}
       volumes:
         - name: code
           hostPath: {path: /opt/byul/runtime, type: Directory}
@@ -73,3 +78,5 @@ spec:
           hostPath: {path: /srv/serving/observation, type: Directory}
         - name: management-access
           hostPath: {path: /srv/serving/runtime/management-access, type: Directory}
+        - name: model
+          hostPath: {path: /srv/serving/models/7ae557604adf67be50417f59c2c2f167def9a775, type: Directory}

@@ -20,7 +20,11 @@ from serving_runtime.enforcement.intent import load_intent
 from serving_runtime.enforcement.tetragon import comparable_spec
 from serving_runtime.enforcement.tetragon import render_observation_manifests as render_monitor_manifests
 
-from serving_runtime.target.assets import check as check_assets, load_manifest as load_asset_manifest
+from serving_runtime.target.assets import (
+    check as check_assets,
+    load_manifest as load_asset_manifest,
+    read_node_report,
+)
 from serving_runtime.gateway.backend import BackendConfig, load_backend_config
 from serving_runtime.gateway.cache_isolation import (
     CacheSaltKey, SGLANG_CACHE_ISOLATION_IMAGE, SGLANG_CACHE_ISOLATION_VERSION, isolation_status,
@@ -626,6 +630,13 @@ class GatewayApp:
         if not Path(self.config.asset_manifest_path).exists():
             raise ValueError("ASSET_MANIFEST_NOT_APPROVED: 승인본 없음 — 무결성 기준 미설정/미승인")
         manifest = load_asset_manifest(self.config.asset_manifest_path)
+        if self.config.asset_report_path:
+            # Split deployment: the engine node hashed its own model files; this only
+            # reads that result and checks it against the approved manifest.
+            report = read_node_report(
+                self.config.asset_report_path, manifest, max_age_s=self.config.asset_interval_s * 3
+            )
+            return report, "node_report"
         result = check_assets(manifest)
         result["duration_s"] = time.monotonic() - started
         return result, "local_file"

@@ -6,7 +6,8 @@
 # writes them where the Gateway reads them, as the Gateway's own user (10000),
 # so the Gateway's file owner check stays as it is. Prepare the five writable
 # folders owned by 10000 (mode 0750) first. The approved asset manifest
-# (approved/asset-manifest.json) is placed by a person, read-only for the relay;
+# (verification/approved/asset-manifest.json, the same file the Gateway mounts) is placed
+# by a person, read-only for the relay;
 # the relay sends it to the engine node, which hashes /models against it and
 # returns a report the Gateway checks (--asset-report). Without those two
 # options the model-file check stays off and results must say so. --gpu-state
@@ -27,14 +28,14 @@ Group=10000
 UMask=0027
 Environment=KUBECONFIG=/etc/serving-runtime/kubeconfig
 WorkingDirectory=/opt/byul/runtime
-ExecStart=/opt/byul/runtime/.venv/bin/python -B -m tools.node_observation_relay run --context lab-context --namespace serving-lab --node ENGINE_NODE_NAME --management-dir /srv/serving/runtime/management-access --audit-dir /srv/serving/observation/engine-audit --state-dir /srv/serving/runtime/relay-state --interval 2 --asset-manifest /srv/serving/runtime/approved/asset-manifest.json --asset-report /srv/serving/runtime/asset-report/asset-report.json --asset-interval 60 --gpu-state /srv/serving/observation/gpu-status/gpu-state.json --gpu-interval 5
+ExecStart=/opt/byul/runtime/.venv/bin/python -B -m tools.node_observation_relay run --context lab-context --namespace serving-lab --node ENGINE_NODE_NAME --management-dir /srv/serving/runtime/management-access --audit-dir /srv/serving/observation/engine-audit --state-dir /srv/serving/runtime/relay-state --interval 2 --asset-manifest /srv/serving/verification/approved/asset-manifest.json --asset-report /srv/serving/runtime/asset-report/asset-report.json --asset-interval 60 --gpu-state /srv/serving/observation/gpu-status/gpu-state.json --gpu-interval 5
 Restart=on-failure
 RestartSec=10
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/srv/serving/runtime/management-access /srv/serving/observation/engine-audit /srv/serving/runtime/relay-state /srv/serving/runtime/asset-report /srv/serving/observation/gpu-status
-ReadOnlyPaths=/srv/serving/runtime/approved
+ReadOnlyPaths=/srv/serving/verification/approved
 NoNewPrivileges=true
 
 [Install]

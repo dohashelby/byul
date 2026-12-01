@@ -1,0 +1,302 @@
+"""Non-blocking Python sys.addaudithook collector for engine threat attribution (Plan 05 §0-1)."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+from typing import Any, Iterable, Iterator
+
+from serving_runtime.audit_plugin.plugin import (
+    PLUGIN_VERSION,
+    AuditSpanWriter,
+    current_request_id,
+)
+
+
+AUDIT_EVENT_SCHEMA_VERSION = "engine-audit-event/1.0"
+
+DEFAULT_ALLOWED_IMPORT_ROOTS: frozenset[str] = frozenset(sys.stdlib_module_names) | frozenset(
+    {
+        "vllm",
+        "torch",
+        "transformers",
+        "tokenizers",
+        "numpy",
+        "pydantic",
+        "fastapi",
+        "starlette",
+        "uvicorn",
+        "aiohttp",
+        "httpx",
+        "serving_runtime",
+        "xgrammar",
+        "outlines",
+        "llguidance",
+        "triton",
+        "flash_attn",
+        "safetensors",
+        "huggingface_hub",
+        "msgspec",
+        "zmq",
+        "ray",
+        "prometheus_client",
+        "yaml",
+        "PIL",
+        "regex",
+        "jinja2",
+        "markupsafe",
+        "openai",
+        "tiktoken",
+        "sentencepiece",
+        "protobuf",
+        "google",
+        "grpc",
+        "scipy",
+        "psutil",
+        "einops",
+        "packaging",
+        "typing_extensions",
+        "filelock",
+        "requests",
+        "urllib3",
+        "certifi",
+        "charset_normalizer",
+        "idna",
+        "anyio",
+        "sniffio",
+        "h11",
+        "httpcore",
+        "websockets",
+        "click",
+        "tqdm",
+        "setuptools",
+    }
+)
+
+DEFAULT_SENSITIVE_PATH_PREFIXES: tuple[str, ...] = (
+    "/etc/shadow",
+    "/etc/passwd",
+    "/etc/sudoers",
+    "/proc/self/environ",
+    "/var/run/secrets/",
+    "/root/",
+    "/.aws/",
+    "/.ssh/",
+)
+
+_BATCH_LOCK = threading.Lock()
+_ACTIVE_BATCH_IDS: tuple[str, ...] = ()
+
+_HOOK_LOCK = threading.Lock()
+_DISPATCHER_INSTALLED = False
+_ACTIVE_COLLECTOR: "SysAuditCollector | None" = None
+
+
+def _strip_request_prefix(request_id: str | None) -> str | None:
+    if not request_id:
+        return None
+    for prefix in ("chatcmpl-", "cmpl-"):
+        if request_id.startswith(prefix):
+            return request_id[len(prefix) :]
+    return request_id
+
+
+def set_active_batch_request_ids(request_ids: Iterable[str]) -> None:
+    global _ACTIVE_BATCH_IDS
+    cleaned = sorted({rid for raw in request_ids if (rid := _strip_request_prefix(str(raw)))})
+    with _BATCH_LOCK:
+        _ACTIVE_BATCH_IDS = tuple(cleaned)
+
+
+def get_active_batch_request_ids() -> tuple[str, ...]:
+    with _BATCH_LOCK:
+        return _ACTIVE_BATCH_IDS
+
+
+@contextmanager
+def active_batch_context(request_ids: Iterable[str]) -> Iterator[None]:
+    """Bind the engine-core/worker active batch request IDs for sys.audit attribution."""
+    previous = get_active_batch_request_ids()
+    set_active_batch_request_ids(request_ids)
+    try:
+        yield
+    finally:
+        with _BATCH_LOCK:
+            global _ACTIVE_BATCH_IDS
+            _ACTIVE_BATCH_IDS = previous
+
+
+def _sanitize_open_path(raw_path: object, prefixes: tuple[str, ...]) -> str | None:
+    if isinstance(raw_path, (str, bytes, os.PathLike)):
+        path_str = os.fsdecode(raw_path)
+    else:
+        return None
+    for prefix in prefixes:
+        if path_str.startswith(prefix) or (prefix.startswith("/.") and prefix in path_str):
+            return f"{prefix.rstrip('/')}/{Path(path_str).name}" if path_str != prefix else prefix
+    return None
+
+
+def _sanitize_event_detail(
+    event: str,
+    args: tuple[Any, ...],
+    allowed_import_roots: frozenset[str],
+    sensitive_path_prefixes: tuple[str, ...],
+) -> dict[str, Any] | None:
+    if event == "pickle.find_class":
+        mod = str(args[0])[:128] if len(args) > 0 else ""
+        name = str(args[1])[:128] if len(args) > 1 else ""
+        return {"module": mod, "name": name}
+    if event == "import":
+        mod = str(args[0]) if len(args) > 0 and args[0] is not None else ""
+        root = mod.split(".", 1)[0]
+        if not root or root in allowed_import_roots:
+            return None
+        return {"module": mod[:128], "root": root[:64]}
+    if event == "exec":
+        code_obj = args[0] if len(args) > 0 else None
+        filename = getattr(code_obj, "co_filename", None)
+        return {"filename": Path(str(filename)).name[:128] if filename else "<unknown>"}
+    if event == "compile":
+        filename = args[1] if len(args) > 1 else None
+        fname_str = os.fsdecode(filename) if isinstance(filename, (str, bytes, os.PathLike)) else str(filename or "")
+        if fname_str not in ("<string>", "<unknown>", ""):
+            return None
+        return {"filename": fname_str[:64] or "<unknown>"}
+    if event == "subprocess.Popen":
+        exe = args[0] if len(args) > 0 else ""
+        exe_name = Path(os.fsdecode(exe)).name[:128] if isinstance(exe, (str, bytes, os.PathLike)) else ""
+        return {"executable": exe_name}
+    if event == "os.system":
+        return {"invoked": True}
+    if event == "os.exec" or event.startswith("os.exec") or event == "os.posix_spawn":
+        exe = args[0] if len(args) > 0 else ""
+        exe_name = Path(os.fsdecode(exe)).name[:128] if isinstance(exe, (str, bytes, os.PathLike)) else ""
+        return {"executable": exe_name}
+    if event == "socket.connect":
+        addr = args[1] if len(args) > 1 else None
+        if isinstance(addr, tuple) and len(addr) >= 2:
+            return {"host": str(addr[0])[:128], "port": addr[1] if isinstance(addr[1], int) else None}
+        return {"addr_type": type(addr).__name__}
+    if event == "open":
+        raw_path = args[0] if len(args) > 0 else None
+        matched = _sanitize_open_path(raw_path, sensitive_path_prefixes)
+        if matched is None:
+            return None
+        mode = str(args[1])[:16] if len(args) > 1 and args[1] is not None else None
+        return {"path_match": matched, "mode": mode}
+    return None
+
+
+class SysAuditCollector:
+    """Observe-only collector for Python sys.audit security events (never blocks execution)."""
+
+    _WATCHED_PREFIXES = ("os.exec",)
+    _WATCHED_EXACT = frozenset(
+        {
+            "pickle.find_class",
+            "import",
+            "exec",
+            "compile",
+            "subprocess.Popen",
+            "os.system",
+            "os.posix_spawn",
+            "socket.connect",
+            "open",
+        }
+    )
+
+    def __init__(
+        self,
+        writer: AuditSpanWriter,
+        *,
+        allowed_import_roots: frozenset[str] = DEFAULT_ALLOWED_IMPORT_ROOTS,
+        sensitive_path_prefixes: tuple[str, ...] = DEFAULT_SENSITIVE_PATH_PREFIXES,
+        pod_uid: str | None = None,
+    ) -> None:
+        self._writer = writer
+        self._allowed_import_roots = allowed_import_roots
+        self._sensitive_path_prefixes = sensitive_path_prefixes
+        self._pod_uid = pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
+        self._startup_complete = False
+        self._local = threading.local()
+
+    def mark_startup_complete(self) -> None:
+        self._startup_complete = True
+
+    def _resolve_scope(self) -> tuple[str, str | None, str | None, list[str] | None]:
+        if not self._startup_complete:
+            return "startup", None, None, None
+        req_id = current_request_id()
+        if req_id:
+            return "request", req_id, _strip_request_prefix(req_id), None
+        batch_ids = get_active_batch_request_ids()
+        if batch_ids:
+            return "batch", None, None, list(batch_ids)
+        return "background", None, None, None
+
+    def handle(self, event: str, args: tuple[Any, ...]) -> None:
+        if event not in self._WATCHED_EXACT and not event.startswith(self._WATCHED_PREFIXES):
+            return
+        if getattr(self._local, "in_hook", False):
+            return
+        self._local.in_hook = True
+        try:
+            detail = _sanitize_event_detail(
+                event, args, self._allowed_import_roots, self._sensitive_path_prefixes
+            )
+            if detail is None:
+                return
+            scope, req_id, gw_req_id, batch_ids = self._resolve_scope()
+            record: dict[str, Any] = {
+                "schema_version": AUDIT_EVENT_SCHEMA_VERSION,
+                "record_kind": "sys_audit",
+                "engine": self._writer.engine,
+                "plugin_version": PLUGIN_VERSION,
+                "plugin_sha256": self._writer.plugin_sha256,
+                "audit_event": event,
+                "detail": detail,
+                "scope": scope,
+                "request_id": req_id,
+                "gateway_request_id": gw_req_id,
+                "batch_request_ids": batch_ids,
+                "pod_uid": self._pod_uid,
+                "pid": os.getpid(),
+                "tid": threading.get_native_id(),
+                "mono_ns": time.monotonic_ns(),
+                "wall": datetime.now(timezone.utc).isoformat(),
+            }
+            self._writer.write_event(record)
+        except Exception:
+            # Observe-only: never disrupt or block engine execution.
+            pass
+        finally:
+            self._local.in_hook = False
+
+
+def _global_audit_dispatcher(event: str, args: tuple[Any, ...]) -> None:
+    collector = _ACTIVE_COLLECTOR
+    if collector is not None:
+        collector.handle(event, args)
+
+
+def install_sys_audit_hook(collector: SysAuditCollector) -> None:
+    """Install (once per process) and activate the non-blocking sys.addaudithook collector."""
+    global _DISPATCHER_INSTALLED, _ACTIVE_COLLECTOR
+    with _HOOK_LOCK:
+        _ACTIVE_COLLECTOR = collector
+        if not _DISPATCHER_INSTALLED:
+            sys.addaudithook(_global_audit_dispatcher)
+            _DISPATCHER_INSTALLED = True
+
+
+def uninstall_sys_audit_hook() -> None:
+    """Deactivate the active sys.addaudithook collector without leaking references."""
+    global _ACTIVE_COLLECTOR
+    with _HOOK_LOCK:
+        _ACTIVE_COLLECTOR = None

@@ -305,6 +305,14 @@ class AuditSpanWriter:
             "net_key": dict(span.net_key) if span.net_key is not None else None,
         }
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+        return self._enqueue_line(line)
+
+    def write_event(self, record: dict[str, Any]) -> bool:
+        """Write an arbitrary pre-sanitized audit event JSONL record through the bounded writer."""
+        line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+        return self._enqueue_line(line)
+
+    def _enqueue_line(self, line: str) -> bool:
         if self._queue is not None:
             try:
                 self._queue.put_nowait(line)
@@ -602,6 +610,9 @@ def _resolve_vllm_hook_specs(fail_closed_startup: bool) -> list[HookSpec]:
 
 def reset_registered_plugin() -> None:
     """Close and clear the process-global writer registered by register() (for tests)."""
+    from serving_runtime.audit_plugin.sys_audit import uninstall_sys_audit_hook
+
+    uninstall_sys_audit_hook()
     global _REGISTERED_WRITER
     with _REGISTERED_LOCK:
         writer = _REGISTERED_WRITER
@@ -652,6 +663,11 @@ def register(
             atexit.register(reset_registered_plugin)
     try:
         report = install_audit_hooks(hook_specs, writer, fail_closed_startup=fail_closed_startup)
+        if _env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
+            from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
+
+            collector = SysAuditCollector(writer, pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"))
+            install_sys_audit_hook(collector)
     except Exception:
         reset_registered_plugin()
         raise

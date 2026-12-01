@@ -440,6 +440,17 @@ def record_transport_declaration(stock, kubeconfig, run, uid):
                          segment("collector-sink", "collector", "sink", RECORD_DIR)]}
 
 
+def remove_workloads(stock, kubeconfig, state):
+    """Delete one version's engine Deployment and its Pods; keep the owned namespace."""
+    run = state["run"]
+    stock.owned_namespace(kubeconfig, run, state["uid"])
+    stock.kube(kubeconfig, "-n", run, "delete", "deployment", "serving-engine", "--wait=true", "--timeout=130s", timeout=135)
+    stock.kube(kubeconfig, "-n", run, "delete", "pod", "--all", "--wait=true", "--timeout=130s", timeout=135)
+    if stock.read(kubeconfig, "-n", run, "get", "pods")["items"]:
+        raise ValueError("CAMPAIGN_BASELINE_RELEASE_UNVERIFIED")
+    stock.owned_namespace(kubeconfig, run, state["uid"])
+
+
 def boot(stock, kubeconfig, state, namespaces):
     """Owned namespace, deny-all network, the engine Deployment and the probe; wait until Ready."""
     run, cache = state["run"], state["cache"]
@@ -643,13 +654,18 @@ def execute(args):
         guard.start()
 
         def remove_baseline():
-            cleanup = stock.cleanup_namespaces(kubeconfig, {baseline["run"]: baseline["uid"]})
-            result["namespace_cleanup"].update(cleanup)
-            if set(cleanup.values()) != {"owned_namespace_removed"}:
-                raise ValueError("CAMPAIGN_BASELINE_RELEASE_UNVERIFIED")
-            namespaces.pop(baseline["run"])
-            # The candidate starts only on an idle, released GPU.
-            stock.verify_host(kubeconfig, releases)
+            # guard's transition waits for the baseline engine Pod to end inside a namespace that
+            # stays (an owned namespace being deleted is UNVERIFIED). The namespace goes at the end.
+            remove_workloads(stock, kubeconfig, baseline)
+            # The candidate starts only on an idle, released GPU (the driver may lag the Pod deletion).
+            for attempt in range(31):
+                try:
+                    stock.verify_host(kubeconfig, releases)
+                    break
+                except ValueError as error:
+                    if str(error) != "MAIN_RETAINED_GPU_ALLOCATION_NOT_IDLE" or attempt == 30:
+                        raise
+                    time.sleep(2)
 
         def start_candidate():
             result["phase"] = "start-" + candidate["release"]["version"]

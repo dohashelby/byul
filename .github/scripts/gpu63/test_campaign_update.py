@@ -294,7 +294,14 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     monkeypatch.setattr(stock, "default_service_account", lambda *args, **kwargs: str(uuid.uuid4()))
     monkeypatch.setattr(stock, "add_network_policy", lambda *args: None)
     monkeypatch.setattr(stock, "verify_network", lambda *args, **kwargs: {"deny_all_verified": True})
-    monkeypatch.setattr(stock, "owned_namespace", lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("NO_CLUSTER")))
+    monkeypatch.setattr(stock, "owned_namespace", lambda *args, **kwargs: {"metadata": {}})
+
+    def read(kubeconfig, *args):
+        if args[-1] == "pods":  # Workloads removed: the namespace is empty.
+            return {"items": []}
+        raise ValueError("NO_CLUSTER")  # Single Pod reads (PLT-09 senders) stay unavailable.
+
+    monkeypatch.setattr(stock, "read", read)
 
     def cleanup(kubeconfig, namespaces):
         removed.extend(namespaces)

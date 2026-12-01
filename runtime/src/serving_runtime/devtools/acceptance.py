@@ -6,6 +6,7 @@ from pathlib import Path
 import http.client
 import io
 import json
+import os
 import platform
 import socket
 import struct
@@ -14,7 +15,7 @@ import tempfile
 import threading
 import time
 from typing import Any
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -25,6 +26,7 @@ from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.target.assets import snapshot as snapshot_assets
 from serving_runtime.gateway.auth import CHAT_ROUTE, token_digest
 from serving_runtime.gateway.backend import load_backend_config
+from serving_runtime.gateway.management_listener import AccessRecorder
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.demo import DemoConnectionError, DemoResult, run_demo_cases
 from serving_runtime.devtools.mock_engine import MockEngine
@@ -2407,6 +2409,132 @@ def _run_s4_05(runner: _Runner) -> AcceptanceResult:
     )
 
 
+class _RelayClock:
+    """Relay clock that runs behind real time by `lag_s`, so a short cut ages the relayed heartbeat past the Gateway's limit."""
+
+    def __init__(self, lag_s: float) -> None:
+        self.lag_s = lag_s
+
+    def __call__(self) -> datetime:
+        return datetime.now(timezone.utc) - timedelta(seconds=self.lag_s)
+
+
+class _FakeEngineNode:
+    """Engine-node files plus an in-process stand-in for `kubectl exec <reader>`; `cut` makes every pull time out."""
+
+    def __init__(self, directory: Path) -> None:
+        from tools import node_agent_reader as reader
+        from tools import node_observation_relay as relay_module
+
+        self._reader, self._failure = reader, relay_module.PullFailure
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.directory, self.cut = directory, False
+        scope = {"target_ref": "engine-a", "policy_ref": "policy-a", "environment": "lab", "run_id": "s4-07"}
+        self.recorder = AccessRecorder(
+            directory / "access.jsonl", heartbeat_path=directory / "heartbeat.json", scope=scope
+        )
+        self.recorder.start_heartbeat()
+        self.record()
+
+    def record(self) -> None:
+        self.recorder.record(allowed=True, path="/v1/models", status_code=200, method="GET")
+
+    def __call__(self, args: list[str], stdin: bytes | None = None) -> dict[str, Any]:
+        if self.cut:
+            raise self._failure("TIMEOUT")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self._reader.main(list(args), roots={"management_access": str(self.directory)})
+        return json.loads(out.getvalue())
+
+
+def _wait_feed(runner: _Runner, state: str, timeout: float) -> dict[str, Any] | None:
+    """S4-07 leaves collector_stale_after_s at its 15 s default: the Gateway's heartbeat limit follows it, so the
+    cut is judged by the production rule."""
+    return _wait_for(lambda: _collector_source(runner, "observation_feed_management_listener", state), timeout=timeout)
+
+
+def _run_s4_07(runner: _Runner) -> AcceptanceResult:
+    from tools import node_observation_relay as relay_module
+
+    data_dir = runner.data_dir / "s4-07"
+    live, state_dir = data_dir / "live", data_dir / "relay-state"
+    for directory in (live, state_dir):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    node = _FakeEngineNode(data_dir / "engine-node")
+    try:
+        clock = _RelayClock(lag_s=10.0)
+        relay = relay_module.Relay(
+            node, node="engine-node-1", management_dir=live, state_dir=state_dir, expect_uid=os.geteuid(), clock=clock
+        )
+        first = relay.run_once()
+        runner.start(
+            data_dir=data_dir,
+            collector_interval_s=0.04,
+            observation_feeds=(("management_listener", str(live / "access.jsonl")),),
+            observation_heartbeats=(("management_listener", str(live / "heartbeat.json")),),
+            observation_origin="synthetic",
+        )
+        running = _wait_feed(runner, "ok", 4.0)
+        node.cut = True
+        during = relay.run_once()
+        open_gaps = json.loads(json.dumps(relay.state["gaps"]))
+        # The relayed heartbeat is no longer refreshed; the Gateway's own 15 s rule marks it stale.
+        interrupted = _wait_feed(runner, "error", 15.0)
+        status_http, status_body = runner.get_json("/api/status")
+        request_status, request_id, _ = runner.post_chat()
+        node.cut = False
+        clock.lag_s = 0.0
+        node.record()
+        after = relay.run_once()
+        recovered = _wait_feed(runner, "ok", 10.0)
+    finally:
+        node.recorder.close()
+    closed_gap = relay.state["last_gap"] or {}
+    recovered_age = ((recovered or {}).get("last_value", {}).get("writer", {}) or {}).get("age_s")
+    gateway_state = status_body.get("collectors", {}).get("observation_feed_management_listener")
+    passed = (
+        first["ok"]
+        and first["heartbeat_refreshed"]
+        and running is not None
+        and (during["ok"], during["transport_failed"], during["heartbeat_refreshed"], during["gaps_open"])
+        == (False, True, False, 1)
+        and interrupted is not None
+        and (status_http, gateway_state, request_status) == (200, "error", 200)
+        and after["ok"] is True
+        and after["gaps_open"] == 0
+        and recovered is not None
+        and isinstance(recovered_age, (int, float))
+        and recovered_age < 5.0
+        and [(item["cause"][0]["name"], item["cause"][0]["error"]) for item in open_gaps] == [("transport", "TIMEOUT")]
+        and closed_gap.get("closed_at") is not None
+        and closed_gap.get("backfill") == "resumed_from_saved_offset"
+        and relay.state["reconnect_count"] == 1
+    )
+    return AcceptanceResult(
+        "S4-07",
+        "가짜 엔진 노드 전달 끊김 후 relay gap·heartbeat 중단, Gateway 수집원 error에도 요청 통과, 복구",
+        "끊김 중 gap 열림·heartbeat 갱신 없음·Gateway 수집원 error·일반 요청 200, 복구 후 gap 닫힘·수집원 ok",
+        {
+            "initial_collector": (running or {}).get("state"),
+            "interrupted_collector": (interrupted or {}).get("state"),
+            "gateway_observation_state": gateway_state,
+            "request_during_cut_http": request_status,
+            "relay_failures_during_cut": during["failures"],
+            "heartbeat_refreshed_during_cut": during["heartbeat_refreshed"],
+            "gaps_open_during_cut": during["gaps_open"],
+            "gap_causes": [[[c.get("name"), c.get("error")] for c in item.get("cause", [])] for item in open_gaps],
+            "gap_closed": closed_gap.get("closed_at") is not None,
+            "gap_backfill": closed_gap.get("backfill"),
+            "recovered_collector": (recovered or {}).get("state"),
+            "recovered_heartbeat_age_s": recovered_age,
+            "real_kubectl_executed": False,
+        },
+        passed,
+        [request_id] if request_id else [],
+    )
+
+
 def _run_s4_06(runner: _Runner) -> AcceptanceResult:
     data_dir = runner.data_dir / "s4-06"
     policy_path = runner.data_dir / "s4-06-policy.json"
@@ -2547,6 +2675,7 @@ def execute_acceptance(data_dir: Path) -> list[AcceptanceResult]:
         results.append(_run_s4_04(runner))
         results.append(_run_s4_05(runner))
         results.append(_run_s4_06(runner))
+        results.append(_run_s4_07(runner))
         return results
     finally:
         runner.stop()

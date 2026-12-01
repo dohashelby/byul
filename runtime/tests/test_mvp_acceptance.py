@@ -7,7 +7,7 @@ import threading
 from unittest.mock import patch
 import unittest
 
-from serving_runtime.devtools.acceptance import execute_acceptance, write_reports, _Runner, _run_s4_06, _run_s1_06
+from serving_runtime.devtools.acceptance import execute_acceptance, write_reports, _Runner, _run_s4_06, _run_s4_07, _run_s1_06
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.policy.policy import load_policy
@@ -71,6 +71,30 @@ class FullAcceptanceTests(unittest.TestCase):
             normal_id = result.evidence_request_ids[0]
             final = next(r for r in records if r.get("request_id") == normal_id and r.get("phase") == "final")
             self.assertEqual(final["upstream_request_id"], "byul-cb-" + normal_id)
+
+    def test_s4_07_transfer_cut_keeps_requests_flowing_and_recovers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            runner = _Runner(Path(temporary))
+            try:
+                result = _run_s4_07(runner)
+            except PermissionError as error:
+                self.skipTest(f"local sockets are unavailable: {error}")
+            finally:
+                runner.stop()
+            self.assertTrue(result.passed, result.actual)
+            actual = result.actual
+            self.assertEqual(
+                (actual["initial_collector"], actual["interrupted_collector"], actual["recovered_collector"]),
+                ("ok", "error", "ok"),
+            )
+            self.assertEqual(actual["request_during_cut_http"], 200)
+            self.assertFalse(actual["heartbeat_refreshed_during_cut"])
+            self.assertEqual(actual["gap_causes"], [[["transport", "TIMEOUT"]]])
+            self.assertFalse(actual["real_kubectl_executed"])
+            records, _ = JsonlStore(Path(temporary) / "s4-07" / "gateway_records.jsonl").read_all()
+            final = [r for r in records if r.get("phase") == "final"]
+            self.assertEqual([r["request_id"] for r in final], result.evidence_request_ids)
+            self.assertEqual(final[0]["decision"]["http_status"], 200)
 
     def test_s1_06_waits_for_regular_final_after_http_body(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -137,7 +161,7 @@ class FullAcceptanceTests(unittest.TestCase):
                 + [f"S2-{index:02d}" for index in range(1, 7)]
                 + [f"S3A-{index:02d}" for index in range(1, 9)]
                 + [f"SGL-{index:02d}" for index in range(1, 3)]
-                + [f"S4-{index:02d}" for index in range(1, 7)],
+                + [f"S4-{index:02d}" for index in range(1, 8)],
             )
             self.assertTrue(
                 all(result.passed for result in results),
@@ -147,7 +171,7 @@ class FullAcceptanceTests(unittest.TestCase):
             json_path, md_path = write_reports(report_dir, data_dir, results)
             report = json.loads(json_path.read_text(encoding="utf-8"))
             self.assertTrue(report["passed"])
-            self.assertEqual(len(report["cases"]), 39)
+            self.assertEqual(len(report["cases"]), 40)
             self.assertIn("fake_backend_test", report["s3a_backend_fixture"])
             self.assertIn("fake_backend_test", report["s4_06_backend_fixture"])
             self.assertIn("fake_sglang_test_only", report["sglang_backend_fixture"])

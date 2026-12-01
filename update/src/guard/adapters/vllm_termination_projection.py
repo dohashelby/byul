@@ -9,6 +9,9 @@ import hashlib
 from . import vllm_termination_sensor as sensor,vllm_termination_metadata as metadata
 from .vllm_lifecycle_links import assignment,asgi_assignment
 from .vllm_request_termination import SCOPES,clock,digest
+from .vllm_campaign_lifecycle_sensor import CAMPAIGN_031_PROFILE
+# Profiles whose recordings carry the native23 termination rows (/38 stacks /23 unchanged).
+TERMINATION_PROFILES=frozenset({sensor.PROFILE,CAMPAIGN_031_PROFILE})
 
 MAX_EVENTS=4096
 PATHS={hashlib.sha256(p).hexdigest()for p in (b'/v1/completions',b'/v1/chat/completions')}
@@ -61,7 +64,8 @@ def retired_import_only(item,source_context,anchor_ns,expected_owner):
         or type(context.get('uid'))is not int or not 0<=context['uid']<2**32
         or context.get('uid')!=source_context.get('uid')):return False
     from .vllm_lifecycle_profiles import source_hashes
-    sources=source_hashes(sensor.PROFILE)
+    recorded=rows[0].get('payload',{}).get('profile')
+    sources=source_hashes(recorded if recorded in TERMINATION_PROFILES else sensor.PROFILE)
     checkpoint_rows=any(row.get('event')=='CHECKPOINT' for row in rows)
     if checkpoint_rows:
         from guard.executors.lifecycle_checkpoint import canonical,marker
@@ -143,7 +147,7 @@ def _project(packet,external,limit_ms,required,result,checkpoint=False):
         rows=capture['records']
         if checkpoint:rows=rows+capture.get('checkpoint_tail',[])
         header=rows[0]['payload'];context=header['context']
-        if header.get('profile')!=sensor.PROFILE or header.get('session')!=packet['session']:raise ValueError
+        if header.get('profile') not in TERMINATION_PROFILES or header.get('session')!=packet['session']:raise ValueError
         current_identity=(header.get('sensor_sha256'),header.get('settings_sha256'))
         if not all(metadata.fingerprint(v)for v in current_identity)or header_identity is not None and header_identity!=current_identity:raise ValueError
         header_identity=current_identity

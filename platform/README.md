@@ -49,6 +49,9 @@ runtime 기록은 `platform/.runtime-data`에 쌓인다(git 제외). 조회 보�
 | `BYUL_UPDATE_PYTHON` | guard를 설치한 Python 실행 파일. CLI를 셸 없이 별도 프로세스로 실행한다 | `BYUL_UPDATE_DIR/.venv/bin/python` |
 | `BYUL_UPDATE_CONFIG` | 서버 관리자가 준비한 검증 실행 TOML. 브라우저에서 선택·변경하지 않는다. 상대 경로는 update 폴더 기준 | `examples/gpu-bounded.toml` |
 | `BYUL_UPDATE_REQUIRED_CHECKS` | 양쪽 또는 단일 환경에서 지원을 확인할 추가 필수 점검 ID를 쉼표로 나열 | 준비 결과가 지정한 선택 범위 |
+| `BYUL_MEASURE_REPOSITORY` / `BYUL_MEASURE_GITHUB_TOKEN` | "AWS 실측 실행" 버튼이 실행할 GitHub 저장소(`owner/name`)와 워크플로 실행 권한만 가진 토큰. 토큰은 로그·응답·화면에 내지 않는다. 플랫폼은 AWS 자격 증명을 갖지 않는다 | 버튼 비활성 |
+| `BYUL_MEASURE_WORKFLOW` / `BYUL_MEASURE_REF` | 실측 워크플로 파일과 브랜치 | `campaign-measure.yml` / `main` |
+| `BYUL_MEASURE_HOURLY_USD` / `BYUL_MEASURE_EXPECTED_HOURS` / `BYUL_MEASURE_BUDGET_USD` / `BYUL_MEASURE_INSTANCE_TYPE` | 확인 화면의 추정 비용(시간당 단가 × 예상 시간, 센트 올림)과 예산. 워크플로가 같은 규칙으로 다시 계산해 확인값과 다르면 AWS에 손대기 전에 멈춘다. 저장소 변수 `BYUL_MEASURE_*`와 같은 값으로 둔다 | 버튼 비활성 |
 | `PLATFORM_DATA_DIR` | 환경·정책 저장 폴더. `<kind>/<id>/<판본 6자리>.json`, 판본마다 새 파일(덮어쓰기 금지) | 임시 폴더에 예시 1판본, 종료 시 삭제 |
 | `EVIDENCE_INDEX_PATHS` | `evidence-index` 파일 경로(`:`로 여러 개) | 예시 모드 |
 | `BYUL_PLATFORM_PORT` | 포트 | `8700` |

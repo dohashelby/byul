@@ -47,14 +47,14 @@ def _blocked(*_args, **_kwargs):
     raise OSError("CAMPAIGN_CENSUS_IO_BLOCKED")
 
 
-def test_one_boot_campaign_scope_is_49_checks_and_47_on_a_single_gpu():
+def test_one_boot_campaign_scope_is_45_checks_and_43_on_a_single_gpu():
     from guard.models import load_pack
     pack = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
-    # 69 active - 10 restart-required - 5 supply re-boot - 5 runtime-owned = 49 (2026-11-30);
+    # 69 active - 10 restart-required - 6 supply re-boot - 8 runtime-owned = 45 (2026-12-01);
     # a single L4 also leaves out REQ-14/16.
-    assert len(campaign.campaign_checks(pack)) == 49
+    assert len(campaign.campaign_checks(pack)) == 45
     checks = campaign.single_gpu_checks(pack)
-    assert len(checks) == 47
+    assert len(checks) == 43
     assert not set(checks) & (campaign.SINGLE_GPU_EXCLUDED | campaign.UPDATE_SCOPE_EXCLUDED)
     assert set(campaign.campaign_checks(pack)) - set(checks) == campaign.SINGLE_GPU_EXCLUDED
     values, _ = campaign.enterprise_policy_values(pack, checks)
@@ -151,9 +151,12 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     assert census["run_error"] is None, census["run_error"]
     # The checks sharing one lifecycle session per version run first, in the fixed order (decision A).
     from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
+    # Members outside the update scope (REQ-05 moved to runtime, 2026-12-01) are simply absent.
+    shared = [cid for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in checks]
+    assert shared and shared[-1] == "LIF-14"
     for side in SIDES:
         order = [row.check_id for row in evidence if row.side.value == side]
-        assert order[:len(SHARED_LIFECYCLE_SESSION_ORDER)] == list(SHARED_LIFECYCLE_SESSION_ORDER), order
+        assert order[:len(shared)] == shared, order
     assert {(r["check_id"], r["side"]) for r in census["rows"]} == {(c, s) for c in checks for s in SIDES}
     assert not [r for r in census["rows"] if r["reason"] in CAMPAIGN_STOPS], census["summary"]
     assert set(environment_side) == {env.ref().sha256 for env in envs}

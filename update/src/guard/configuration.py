@@ -86,6 +86,9 @@ RETRY_NONOCCURRENCE_SCOPE_ERROR = "RETRY_NONOCCURRENCE_SCOPE_INVALID"
 # Campaign checks that share one native lifecycle session per engine version, in
 # dispatch order. Only the last one seals the session (2026-11-30, decision A).
 SHARED_LIFECYCLE_SESSION_ORDER = ("LIF-07", "REQ-05", "LIF-12", "REQ-12", "LIF-10", "LIF-14")
+# Executor setting of a member that reads the shared session without sealing it.
+SHARED_LIFECYCLE_OPTION = "shared_lifecycle_session"
+SHARED_LIFECYCLE_SCOPE_ERROR = "SHARED_LIFECYCLE_SESSION_SCOPE_INVALID"
 RETRY_RECORD_SNAPSHOT_SCOPE_ERROR = "RETRY_RECORD_SNAPSHOT_SCOPE_INVALID"
 COLLECTION_STATUS_SNAPSHOT_OPTION = "collection_status_snapshot_only"
 COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR = "COLLECTION_STATUS_SNAPSHOT_SCOPE_INVALID"
@@ -636,6 +639,12 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
             sessions = [binding.get("record_session") for _, binding in scoped.values() if type(binding) is dict]
             if len(sessions) == 2 and sessions[0] == sessions[1]:
                 raise ValueError("OBSERVATION_RECORD_SNAPSHOT_SESSIONS_MUST_DIFFER")
+        _validate_normal_option_placement(raw, SHARED_LIFECYCLE_OPTION, {
+            (CHECK_CONFIG, cid, SHARED_LIFECYCLE_OPTION) for cid in SHARED_LIFECYCLE_SESSION_ORDER[:-1]
+        }, SHARED_LIFECYCLE_SCOPE_ERROR)
+        if (next(_option_occurrences(raw, SHARED_LIFECYCLE_OPTION), None) is not None
+                and (raw.get("update", {}).get(REVIEW_ALL_SELECTED) is not True or not campaign)):
+            raise ValueError(SHARED_LIFECYCLE_SCOPE_ERROR)
         _validate_normal_option_placement(raw, RETRY_NONOCCURRENCE_OPTION, {
             (CHECK_CONFIG, "LIF-12", RETRY_NONOCCURRENCE_OPTION),
         }, RETRY_NONOCCURRENCE_SCOPE_ERROR)

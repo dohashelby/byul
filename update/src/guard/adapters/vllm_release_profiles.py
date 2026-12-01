@@ -30,7 +30,8 @@ def validate_initialization_preparation(env, profile):
     """Bind the exact release preparation to ENV before checking its installation."""
     from . import vllm_initialization_release_sensor, vllm_lifecycle_release_sensor
 
-    if profile != vllm_initialization_release_sensor.PROFILE:
+    # /37 carries the same 0.30.0 release rows as /26 (campaign composite, decision A).
+    if profile not in {vllm_initialization_release_sensor.PROFILE, 'vllm-native-lifecycle-metadata/37'}:
         return
     row = release_profile('0.30.0')
     commit = vllm_lifecycle_release_sensor.COMMIT

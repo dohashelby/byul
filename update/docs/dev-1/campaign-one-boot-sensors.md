@@ -37,8 +37,17 @@
 3. checkpoint 읽기(엔진 monotonic 영수증, 5개 실행기 분기, LIF-10 완료 조건, 진단 코드)
 4. 0.30.0 `/37` 합성(Checkpoint mixin, HMAC 일반화, 초기화 준비 결합)
 5. `campaign_config`: 판본마다 공유 prepared 하나, LIF-14 엔진 인자, 체인 준비 연결, 판본 정리 단계
-6. 준비 점검을 일괄 실행 경로와 맞추기(#316 대조표에서 기준 23건·후보 33건이 준비 점검에서만 막힘)
+6. 준비 점검을 일괄 실행 경로와 맞추기(완료, 아래 6절)
 7. 실측 앞단 스크립트(EC2 시작 → Pod 기동 → 입력 생성 → `guard update` → 후보 교체 → 보고서 → 정지)와 플랫폼 실측 실행 버튼
+   - 앞단 `.github/scripts/gpu63/campaign_update.py` `execute`(2026-12-01): 사전 확인 → 판본마다 lifecycle 자산·센서 연쇄·Pod 렌더와 센서 부착 → 기준 판본 기동·관측 → 후보 ENV 선언(기준 호스트 GPU·드라이버 + 후보 릴리스) → 일괄 TOML(공유 prepared·LIF-07 시나리오) → `guard update`(스레드) → 판본 교체(`handoff`) → 보고서 → namespace 정리. 후보 대상 파일은 실행 중 후보 Pod가 선언 ENV와 같은 사실을 보일 때만 쓴다(`MAIN_DECLARED_ENVIRONMENT_MISMATCH`). 기본 Pod 검사(`stock_capture`)는 선언된 센서 추가분을 정확히 떼고 비교한다(`MAIN_SENSOR_OVERLAY_CHANGED`).
+   - 플랫폼 "AWS 실측 실행" 버튼(2026-12-01 사용자 결정: GitHub 워크플로 경유): 검증 실행 화면에서 추정 비용(시간당 단가 × 예상 시간)과 예산을 보여 주고 확인을 받은 뒤 `campaign-measure.yml`을 `workflow_dispatch`로 실행한다. 워크플로는 같은 규칙으로 비용을 다시 계산해 확인값과 다르면 멈추고, Lambda로 보존 L4를 켜고, SSM으로 앞단을 실행한 뒤 항상 정지한다. 플랫폼에는 AWS 자격 증명이 없다. AWS 쪽(OIDC 역할의 Lambda 호출·SSM 명령 권한, 저장소 변수 `BYUL_MEASURE_*`)은 A·Codex 설정이 필요하다.
+   - callback 센서(2026-12-01): 판본마다 기본 옵션 세션 하나를 체인에 붙이고(기록은 lifecycle 기록 폴더의 자기 세션), REQ-17(두 묶음 시간 사례)·REQ-18(slot 사례) manifest를 판본별 세션·ENV·대상에 묶는다. 후보 판본 manifest는 후보 대상 파일 직전에 게시한다. REQ-19·20은 엔진 안 GPU 복사 대조라 소유 lab 대상이 필요해 기본 판본 실측에서는 `ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB`으로 멈춘다(UNKNOWN 후보).
+   - OBS-11(2026-12-01): 수집 probe를 판본 Pod에 붙이고, 판본마다 세션을 설정에 미리 선언한 뒤 그 판본 probe에서 수집을 실행한다(후보는 대상 파일 게시 전).
+   - PLT-07(2026-12-01): 관측 단계에서 엔진 노드의 Cilium agent를 읽기 전용으로 고정해 대상 파일 `cilium_agent`에 넣는다. 실패하면 PLT-07만 자기 대상 사유로 남는다. PLT-08은 같은 실행의 PLT-01 증거를 읽는다.
+   - 범위(2026-12-01 사용자 결정): SUP-13 제외, OBS-01·REQ-05·PLT-12 runtime 이관으로 45개(L4 43개). REQ-19·20은 UNKNOWN 허용. PLT-09는 lab TLS 수집기·저장소 Pod로 측정한다.
+   - PLT-09(2026-12-01): 판본 namespace에 lab TLS 수집기·저장소 Pod(엔진 이미지의 python, GPU 없음)를 띄우고 lab CA·구간별 인증서를 호스트 openssl로 만든다. 엔진→수집기, 수집기→저장소 NetworkPolicy만 연다. 대상 파일 `record_transport`에 송신 Pod 결합과 두 구간을 선언하고, Kubernetes `api_transport` 실행기가 송신 Pod 안에서 구간별 핸드셰이크·잘못된 상대 거부·인증서 송신자의 시험 기록 전달·인증서 없는 송신자 거부를 본다(`record_transport` 0.3.0). 수집기는 실제 전달 파이프라인이 아니라 lab 수신자다.
+   - REQ-08: 입력 관측 센서 프로필이 0.30.0 이미지에만 있다. 0.31.0은 실제 이미지 bytes로 고정값을 확인해야 해 AWS 작업이 필요하다.
+   - 아직 없는 입력: 입력 관측(REQ-08), 기록 생산자·세션(SUP-05·07·09~12, OBS-01·02·11, PLT-12), PLT-07·08 결합값. 그 점검은 자기 입력 사유로 멈춘다.
 
 ## 5. GPU에서만 확인할 위험
 
@@ -48,3 +57,16 @@
 - `--profiler-config`가 Pod 전체에 profile 경로를 연다. 다른 점검 영향.
 - 1초 CHECKPOINT 쓰기 부하와 live census 안정성.
 - 세션 전체 투영에 다른 점검 요청이 섞임. LIF-12·REQ-05 투영이 요청 id로만 거르는지.
+
+## 6. 준비 점검과 실행 경로 대조(2026-12-01, #320 대조표)
+
+대조표의 "dispatched"는 실행기 `run()`까지 갔다는 뜻이다. 대조표가 `run()`을 바꿔치기해서 `run()` 안의 정책·입력 검증은 보지 않는다. 그래서 준비 점검에서만 막힌 37행 대부분은 준비 점검 쪽이 맞다.
+
+- **고친 것:** `after_baseline` 결합에서 후보 대상은 기준 판본 전환 뒤에 쓰인다. 준비 점검이 아직 없는 후보 대상 파일을 열어 `KUBERNETES_SCOPED_TARGET_INVALID`로 막던 16행을 기존 지연 사유와 같은 방식의 `KUBERNETES_CANDIDATE_TARGET_DEFERRED`로 바꿨다. 파일은 읽지 않는다. `execution_ready`는 지금처럼 거짓이다. 지연 결합 일괄은 플랫폼 준비 점검 버튼으로 "실행 가능"이 되지 않으므로, 실측은 실측 앞단 스크립트가 EC2에서 `guard update`를 직접 실행한다.
+- **실행에서도 같은 곳에서 멈추는 것(입력·실행기 공백):**
+  - PLT-09: Kubernetes `api_transport` 실행기는 PLT-08 profile만 받는다(`KUBERNETES_API_TRANSPORT_PROFILE_UNSUPPORTED`).
+  - SUP-13: Kubernetes `template_validation` 실행기는 SUP-03·REQ-07만 받는다(`KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED`).
+  - REQ-08: `native_input_capture` 설정이 필요하다.
+  - REQ-01·03: 실행기 역할이 정책 `allowed_callers`에 없다(`validate_policy`의 RuntimeError).
+  - 기준 판본의 SUP-05·07·09·11·12, REQ-20, LIF-01: 대상 파일이 `lab=false`·환경 결합 조건을 만족해야 한다. 대조표 fixture 대상은 lab 대상이다.
+- **양쪽 모두 막힌 21행**(LIF-07·10·14, OBS-01·11, REQ-17·18·19, PLT-07, REQ-05·PLT-12 정책값)은 대조표 운영자 선언 목록의 입력 공백이다.

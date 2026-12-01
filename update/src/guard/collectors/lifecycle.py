@@ -24,6 +24,7 @@ from guard.adapters import vllm_worker_startup_sensor as startup_sensor,vllm_wor
 from guard.adapters import vllm_lifecycle_profiles as profiles
 from guard.adapters import vllm_online_sensor as online, vllm_online_input as online_input
 from guard.adapters import vllm_attempt_sensor as attempt
+from guard.adapters import vllm_campaign_lifecycle_sensor as campaign_sensor
 from guard.adapters import vllm_lifecycle_release_sensor as release_sensor
 from guard.adapters import vllm_lifecycle_catalog as configured
 from guard.adapters import vllm_initialization_release_sensor as init_release
@@ -101,6 +102,15 @@ def _worker_dependencies(profile):
     return {name: (module, digest, error) for error, entries in active_layers for name, module, digest in entries}
 
 
+def _campaign_dependencies(profile):
+    """Member sensors of one campaign composite variant, installed unchanged beside it."""
+    from guard.adapters import vllm_initialization_sensor as init_member, vllm_profiler_sensor as profiler_member
+    modules = {'guard_lifecycle_base.py': sensor, 'guard_lifecycle_release.py': release_sensor,
+               'guard_lifecycle_initialization.py': init_member, 'guard_lifecycle_profiler.py': profiler_member,
+               'guard_lifecycle_termination.py': termination_sensor}
+    return {name: (modules[name], digest) for name, digest in campaign_sensor.FILES[profile].items()}
+
+
 def _is_release_variant(profile):
     return profile in {v[0] for v in release_observation.PROFILES.values()}
 
@@ -123,13 +133,13 @@ def _release_variant_dependencies(profile):
 
 
 def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fault_control_target_sha256=None):
-    selected = release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
+    selected = campaign_sensor if profile in campaign_sensor.PROFILES else release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
     if selected is None:
         raise ValueError("LIFECYCLE_PROFILE_UNAVAILABLE")
     if selected is fault_sensor:
         if not fault_control.fingerprint(fault_control_target_sha256):raise ValueError('FAULT_CONTROL_TARGET_REQUIRED')
     elif fault_control_target_sha256 is not None:raise ValueError('FAULT_CONTROL_PROFILE_REQUIRED')
-    selected_profile = profile if selected in (configured, release_observation) else selected.PROFILE
+    selected_profile = profile if selected in (configured, release_observation, campaign_sensor) else selected.PROFILE
     from guard.collectors import model_read_scope as scope_contract
     approved_file_read = configured.approved_file_read(selected_profile)
     model_read = approved_file_read or selected_profile in _MODEL_READ_PROFILES
@@ -155,7 +165,8 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         if selected is configured else
         release_observation.render_source(release_observation.variant_for(profile),
             request_key_sha256=hashlib.sha256(key_raw).hexdigest())
-        if selected is release_observation else Path(selected.__file__).read_bytes())
+        if selected is release_observation else campaign_sensor.render_source(profile)
+        if selected is campaign_sensor else Path(selected.__file__).read_bytes())
     digest = hashlib.sha256(source).hexdigest()
     config = {"schema":sensor.CONFIG_SCHEMA, "session":session,
         "output_dir":"/guard-lifecycle/data/"+session,
@@ -234,6 +245,12 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
             raw=Path(module.__file__).read_bytes()
             if hashlib.sha256(raw).hexdigest()!=init_release.ASSETS[filename]:raise ValueError('INITIALIZATION_RELEASE_DEPENDENCY_UNAVAILABLE')
             values[filename]=raw
+    elif selected is campaign_sensor:
+        for filename, (module, digest) in _campaign_dependencies(profile).items():
+            raw = Path(module.__file__).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError('CAMPAIGN_LIFECYCLE_DEPENDENCY_UNAVAILABLE')
+            values[filename] = raw
     elif selected is release_observation:
         for filename, (module, digest) in _release_variant_dependencies(profile).items():
             raw = Path(module.__file__).read_bytes()
@@ -289,6 +306,8 @@ def _prepared_asset_names(profile, *, fixed_dependencies, worker_dependencies, v
     common = {'guard_lifecycle_sensor.py', 'sitecustomize.py', 'settings.json'}
     if variant_dependencies:
         return common | {'request-binding-key.json', *variant_dependencies}
+    if profile in campaign_sensor.PROFILES:
+        return common | set(_campaign_dependencies(profile))
     if configured.contains(profile):
         return configured.asset_names(profile)
     if profile == init_release.PROFILE:
@@ -410,6 +429,9 @@ def load_prepared(path, *, expected_sha256=None):
                 if strict_json(raw,limit=16384)!=expected_scope:raise ValueError('FAULT_CONTROL_SCOPE_INVALID')
         if name in fixed_dependencies and actual_sha256 != fixed_dependencies[name][1]:
             raise ValueError(_FIXED_BASE_PINS[profile][1])
+        if (profile in campaign_sensor.PROFILES and name in _campaign_dependencies(profile)
+                and actual_sha256 != _campaign_dependencies(profile)[name][1]):
+            raise ValueError('CAMPAIGN_LIFECYCLE_DEPENDENCY_UNAVAILABLE')
         if manifest['profile']==sglang_sensor.PROFILE and name=='guard_sglang_launcher.py'and (actual_sha256!='99856447cc643b4597851b6e330d6744e6ca11d3ff0c94493b6df07a8a5b7e4a'or raw!=Path(sglang_launcher.__file__).read_bytes()):
             raise ValueError('SGLANG_LAUNCH_DEPENDENCY_UNAVAILABLE')
         if profile == sglang_sensor.PROFILE and name == "guard_lifecycle_base.py" and actual_sha256 != termination_sensor.BASE8_SHA256:

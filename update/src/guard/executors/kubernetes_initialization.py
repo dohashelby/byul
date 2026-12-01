@@ -4,6 +4,7 @@ from guard.collectors.file import load_bounded_json
 from guard.adapters import vllm_initialization_sensor as sensor,vllm_initialization_metadata as metadata
 from guard.adapters import vllm_initialization_release_sensor as init_release
 from guard.adapters.vllm_lifecycle_profiles import source_hashes
+from guard.adapters.vllm_campaign_lifecycle_sensor import CAMPAIGN_030_PROFILE, CAMPAIGN_031_PROFILE
 from guard.adapters import vllm_ready_endpoint_sensor as endpoint_sensor,vllm_ready_endpoint_contract as endpoint_contract,vllm_ready_endpoint_metadata as endpoint_metadata
 from guard.adapters import vllm_worker_generation_sensor as generation_sensor,vllm_worker_generation_metadata as generation_metadata
 from guard.adapters import vllm_worker_initialization_sensor as joint_sensor,vllm_worker_initialization_metadata as joint_metadata
@@ -14,6 +15,8 @@ from guard.runtime.kubernetes_initialization import KubernetesInitializationHTTP
 from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from guard.configuration import SHARED_LIFECYCLE_OPTION
+from . import shared_session
 from .initialization_contract import PROFILE,POLICY_TYPES,normalize_policy,stamp
 from .initialization_normal_worker import (
     GENERATION_PROFILES, generation_release_supported, has_activation_contract, normal_worker_steps,
@@ -78,7 +81,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
         canonical_generation = False
         try:
-            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds','node_image_verification'}:
+            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION}:
                 raise ValueError
             if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
             if stages_for(check) == (1, 2):
@@ -98,7 +101,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
                         policy_values['init_phase'] == 'normal' and has_activation_contract(check)):
                     raise ValueError
             if (target_hash!=policy_values['init_target_sha256'] or env.ref().sha256!=policy_values['init_environment_sha256']
-                    or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,init_release.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
+                    or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,CAMPAIGN_030_PROFILE,CAMPAIGN_031_PROFILE,init_release.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
                     or sha256_hex(canonical_json(prepared))!=policy_values['init_prepared_sha256'] or not start<=utcnow()<=end or type(env.model.inventory_sha256) is not str or len(env.model.inventory_sha256)!=64):raise ValueError
         except (KeyError,ValueError,TypeError,RuntimeError,OSError):raise ValueError('INITIALIZATION_CONFIGURATION_INVALID') from None
         if canonical_generation and not generation_release_supported(env, prepared['profile']):
@@ -145,6 +148,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
     def collect(self,ctx):
         start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[]
+        shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         native_target = self._native_target(ctx.target, ctx.env, ctx.cprobe)
         try:
             reader = self._native_reader(native_target, ctx.env, ctx._init_prepared)
@@ -166,14 +170,19 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
                     if row['attempted'] and not row['policy_window_verified']:diagnostics.append('INITIALIZATION_POLICY_WINDOW_UNVERIFIED')
         except Exception:diagnostics.append('INITIALIZATION_PREFLIGHT_UNAVAILABLE')
         finally:
+            if reader is not None and shared:
+                import time
+                time.sleep(shared_session.CHECKPOINT_SETTLE_SECONDS)
             if reader is not None:
-                try:sealed=reader.seal_session().get('sealed') is True
-                except Exception:pass
-                if not sealed:diagnostics.append('INITIALIZATION_SESSION_SEAL_UNAVAILABLE')
+                if not shared:
+                    try:sealed=reader.seal_session().get('sealed') is True
+                    except Exception:pass
+                    if not sealed:diagnostics.append('INITIALIZATION_SESSION_SEAL_UNAVAILABLE')
                 try:
                     engine=reader.binding['engine'];packet=capture_session(reader,native_target,container=engine['container'],image=engine['image'],
-                        prepared=ctx._init_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
+                        prepared=ctx._init_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                     if not packet.get('recorded_files_covered'):diagnostics.append('INITIALIZATION_NATIVE_COVERAGE_UNAVAILABLE')
+                    if shared and not shared_session.covered(packet):diagnostics.append('INITIALIZATION_CHECKPOINT_COVERAGE_UNAVAILABLE')
                 except Exception:diagnostics.append('INITIALIZATION_CAPTURE_UNAVAILABLE')
         source_sha256 = source_hashes(ctx._init_prepared['profile'])[sensor.MP]
         projection=metadata.project(packet,ctx.policy_values,source_sha256=source_sha256)

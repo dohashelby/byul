@@ -1,3 +1,42 @@
+## 2026-12-01 — 범위 45개 조정, PLT-09 lab 수집기·저장소
+
+- 한 일: 사용자 결정대로 SUP-13을 공급 재기동으로, OBS-01·REQ-05·PLT-12를 runtime으로 옮겨 범위를 45개(L4 43개)로 바꿨다. REQ-19·20은 UNKNOWN을 허용한다. PLT-09는 Kubernetes `api_transport`가 대상 파일의 송신 Pod 안에서 구간을 시험하고, 송신자 인증서가 선언된 구간은 시험 기록 전달과 인증서 없는 송신자 거부까지 본다. 앞단은 lab 수집기·저장소 Pod·인증서·NetworkPolicy를 만들고 대상에 선언한다. 앞단은 OBS-11 수집 세션과 PLT-07 Cilium agent 고정도 채운다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인한다.
+- 다음 단계: REQ-08 0.31.0 입력 관측 프로필(AWS 이미지 bytes 확인), 실제 AWS 실행(비용 승인).
+- 막힌 것: 없음.
+
+## 2026-12-01 — 실측 앞단에 callback 센서 연결
+
+- 한 일: 판본마다 callback 세션 하나(기본 옵션)를 센서 연쇄에 붙이고 REQ-17·18 사례 manifest를 판본별 세션·ENV·대상에 묶는다. 후보 판본 manifest는 후보 대상 파일보다 먼저 원자적으로 게시한다.
+- 테스트 결과: 로컬 실행 없음. gpu63 스크립트 CI로 확인한다.
+- 다음 단계: 입력 관측(REQ-08), 기록 생산자·세션 입력.
+- 막힌 것: REQ-19·20은 소유 lab 대상이 필요하다(기본 판본 실측에서는 UNKNOWN 후보).
+
+## 2026-12-01 — 플랫폼 AWS 실측 실행 버튼
+
+- 한 일: 사용자 결정(GitHub 워크플로 경유)대로 `.github/workflows/campaign-measure.yml`(확인 비용 대조 → Lambda 사전 확인·기동 → SSM으로 `campaign_update.py` 실행 → 항상 정지)과 플랫폼 `GET/POST /api/update/measurement`, 검증 실행 화면의 "실측 실행"·비용 확인 창을 더했다. 같은 요청의 15분 안 재실행을 막고, 토큰은 응답에 내지 않는다.
+- 테스트 결과: 로컬 실행 없음. platform·web CI로 확인한다. openapi.json·schema.d.ts는 생성기 형식에 맞춰 손으로 고쳤고 CI 재생성 대조로 확인한다.
+- 다음 단계: AWS 쪽 OIDC 역할 권한·저장소 변수 설정(A·Codex), callback·입력 관측 입력 생성.
+- 막힌 것: 실제 실행은 AWS 쪽 설정과 비용 승인 뒤.
+
+## 2026-12-01 — 실측 앞단 실행 순서
+
+- 한 일: `campaign_update.execute`가 한 번의 `guard update`로 두 판본을 실측하는 순서를 갖췄다(설계 문서 4절 7). lifecycle 센서(공유 세션 6개·LIF-07 시나리오·LIF-14 profiler)를 붙이고, 기본 Pod 검사는 선언된 센서 추가분만 떼고 비교한다. 후보 ENV는 기동 전에 선언하고 실행 중 후보 Pod로 확인한 뒤에만 후보 대상 파일을 쓴다. 입력 관측 센서 기록 폴더(`/guard-native-input/data`)를 쓰기 가능한 마운트로 더했다.
+- 테스트 결과: 로컬 실행 없음. PR CI(gpu63 스크립트 시험)로 확인한다.
+- 다음 단계: 플랫폼 "실측 실행" 버튼과 워크플로, callback·입력 관측 입력 생성.
+- 막힌 것: 실제 EC2 실행은 비용 승인 뒤.
+
+## 2026-12-01 — A안: 판본 정리 봉인, 준비 점검 대조, 연쇄 시작 수정
+
+- 한 일:
+  - 센서 연쇄 시작 파일이 각 센서를 `sitecustomize` 이름으로 실행한다. 다음 sitecustomize를 자기 loader로 다시 실행하는 rank bootstrap이 체인 안에서도 동작한다(#319 CI 실패 수정).
+  - 판본 정리 단계: `application._finalize_shared_session`이 판본 dispatch 직후 공유 lifecycle 세션을 한 번 더 봉인한다. 이미 봉인됐으면 엔진 쪽에서 봉인 파일을 다시 여는 무동작이다. 결과는 EVD가 아닌 진단 artifact(`shared-lifecycle-finalize-<side>.json`)다. 시험 `tests/test_shared_session_finalize.py`.
+  - 준비 점검: `after_baseline`에서 아직 없는 후보 대상 파일을 열지 않고 `KUBERNETES_CANDIDATE_TARGET_DEFERRED`로 지연 표시한다. 나머지 차이는 대조표가 `run()`을 바꿔치기해 생긴 것으로, 실행에서도 같은 곳에서 멈춘다(설계 문서 6절).
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인한다.
+  - 후보 판본 대기 상한 300→600초(사용자 결정). 일괄 설정이 `transition_timeout = 600`을 넣고 앞단 스크립트도 같은 상수를 쓴다.
+- 다음 단계: 실측 앞단 스크립트, 플랫폼 실측 실행 버튼.
+- 막힌 것: PLT-09·SUP-13은 Kubernetes 실행기가 그 점검 profile을 받지 않는다. 별도 개발 대상이다.
+
 ## 2026-11-30 — 실측 버튼 A안 1단계: 센서 연쇄 시작 파일
 
 - 결정: 실측 버튼 하나로 기동부터 보고서까지, 판본마다 한 Pod에 센서를 모두 올리는 A안(DECISIONS 2026-11-30).

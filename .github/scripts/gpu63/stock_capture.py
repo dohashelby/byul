@@ -263,7 +263,36 @@ FORBIDDEN_ARGS = {"--trust-remote-code", "--code-revision", "--enable-lora", "--
                   "--chat-template", "--mm-processor-kwargs", "--hf-overrides"}
 
 
-def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_environment=None):
+def strip_sensor_overlay(pod, overlay):
+    """The stock Pod under a declared campaign sensor overlay (2026-11-30 decision A).
+
+    `overlay` is what `campaign_update.attach_sensors` added: environment rows and
+    arguments appended at the end, and its own volumes and mounts. They must be
+    present exactly; everything else is checked as the stock Pod.
+    """
+    if overlay is None:
+        return pod
+    pod = deepcopy(pod)
+    spec = pod["spec"]
+    container, = spec["containers"]
+    environment, args = container.get("env", []), container.get("args", [])
+    added_env, added_args = overlay["env"], overlay["args"]
+    names = {row["name"] for row in overlay["volumes"]}
+    if (environment[len(environment) - len(added_env):] != added_env or len(environment) < len(added_env)
+            or args[len(args) - len(added_args):] != added_args or len(args) < len(added_args)
+            or [row for row in container.get("volumeMounts", []) if row.get("name") in names] != overlay["mounts"]
+            or [row for row in spec.get("volumes", []) if row.get("name") in names] != overlay["volumes"]):
+        raise ValueError("MAIN_SENSOR_OVERLAY_CHANGED")
+    container["env"] = environment[:len(environment) - len(added_env)]
+    container["args"] = args[:len(args) - len(added_args)]
+    container["volumeMounts"] = [row for row in container.get("volumeMounts", []) if row.get("name") not in names]
+    spec["volumes"] = [row for row in spec.get("volumes", []) if row.get("name") not in names]
+    return pod
+
+
+def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_environment=None, overlay=None):
+    if role == "engine":
+        pod = strip_sensor_overlay(pod, overlay)
     spec = pod["spec"]
     labels = pod["metadata"]["labels"]
     container, = spec["containers"]
@@ -440,12 +469,17 @@ def ready_snapshot(kubeconfig, run, namespace_uid, metadata, probe_name):
     namespace = owned_namespace(kubeconfig, run, namespace_uid)
     ns = namespace["metadata"]
     pods = read(kubeconfig, "-n", run, "get", "pods")["items"]
+    # Declared lab receivers (campaign PLT-09) share the namespace; only their exact role labels leave.
+    lab_roles = set(metadata.get("lab_roles", ()))
+    pods = [pod for pod in pods if pod["metadata"].get("labels", {}).get("app") not in lab_roles
+            or pod["metadata"]["labels"]["app"] in ROLE_LABELS.values()]
     if len(pods) != 2:
         raise ValueError("MAIN_ORDINARY_POD_ROSTER_CHANGED")
     engine, = [pod for pod in pods if pod["metadata"]["labels"].get("app") == ROLE_LABELS["engine"]]
     probe, = [pod for pod in pods if pod["metadata"]["name"] == probe_name]
     _check_pod_spec(engine, "engine", run, metadata["model_host_snapshot"], metadata["launch"],
-                    cache=metadata["cache_path"], expected_environment=metadata["stock_environment"])
+                    cache=metadata["cache_path"], expected_environment=metadata["stock_environment"],
+                    overlay=metadata.get("sensor_overlay"))
     _check_pod_spec(probe, "probe", run, metadata["model_host_snapshot"])
     bindings = {role: inputs._binding(pod, namespace, role, ROLE_LABELS[role])
                 for role, pod in (("engine", engine), ("probe", probe))}
@@ -510,7 +544,16 @@ def scope_capabilities(env, target, metadata):
             for check, mode in NORMAL_CHECKS.items()}
 
 
-def observe(kubeconfig, context, run, uid, metadata, probe_name, output):
+ENVIRONMENT_IDENTITY_FIELDS = {"id", "created_at", "content_sha256"}
+
+
+def same_environment(declared, observed):
+    """A declared ENV (written before boot) matches the observed one in every recorded fact."""
+    return (declared.model_dump(mode="json", exclude=ENVIRONMENT_IDENTITY_FIELDS)
+            == observed.model_dump(mode="json", exclude=ENVIRONMENT_IDENTITY_FIELDS))
+
+
+def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
     _, _, _, bindings, before = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     args = ("-n", run, "exec", bindings["engine"]["pod"], "-c", "engine", "--")
     gpu = gpu_rows(kube(kubeconfig, *args, *GPU_QUERY, limit=2048))
@@ -524,6 +567,12 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output):
                              observed_engine_version=observed, external_platform="Linux x86_64")
     topology = env.runtime.model_copy(update={"tp_size": 1, "pp_size": 1, "dp_size": 1})
     env = env.model_copy(update={"runtime": topology}).seal()
+    if declared_environment is not None:
+        # The candidate ENV is fixed before the candidate boots (one `guard update`). Its
+        # target is published only when the running Pod shows exactly those facts.
+        if not same_environment(declared_environment, env):
+            raise ValueError("MAIN_DECLARED_ENVIRONMENT_MISMATCH")
+        env = declared_environment
     target = inputs.target(env, metadata, namespace, engine, probe, context=context, observed_engine_version=observed)
     if target["lab"] is not False:
         raise ValueError("MAIN_STOCK_TARGET_UNVERIFIED")
@@ -531,12 +580,17 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output):
     target["comparison_config"]["launch"] = {
         "argv": metadata["launch"]["argv"].copy(), "max_model_len": metadata["max_model_len"],
         "offline_env": OFFLINE_ENV.copy()}
+    if metadata.get("sensor_overlay") is not None:
+        target["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
     try:
         target["startup_log_prefix"] = capture_startup_log_prefix(target, env)
     except ValueError as error:
         startup_prefix_error = diagnostic(error)
     else:
         startup_prefix_error = None
+    if augment is not None:
+        # Read-only additions for one check (e.g. the PLT-07 Cilium agent pin) before the target is saved.
+        target = augment(target, env)
     _, _, _, final_bindings, final_identity = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     if bindings != final_bindings or before != final_identity:
         raise ValueError("MAIN_OWNED_POD_GENERATION_CHANGED")

@@ -432,6 +432,19 @@ def _record_plan(run_dir: Path, plan_id: str):
     (run_dir / "plan.txt").write_text(plan_id + "\n", encoding="utf-8")
 
 
+def _record_side_dispatched(run_dir: Path, side: str, attempt_id: str):
+    """Mark that one side's checks have all been dispatched (operator handoff, not EVD).
+
+    The operator's front step waits for `baseline-dispatched.txt` before it removes
+    the baseline workload and starts the candidate; the read-only transition then
+    observes both. It changes no evidence or verdict.
+    """
+    with (run_dir / f"{side}-dispatched.txt").open("x", encoding="utf-8") as stream:
+        stream.write(attempt_id + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def _record_attempt(run_dir: Path, attempt_id: str):
     with (run_dir / "attempt.txt").open("x", encoding="utf-8") as stream:
         stream.write(attempt_id + "\n")
@@ -507,6 +520,9 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
             if target_paths.get(side.value) and (kube_transition is None or kube_transition.candidate_binding != "after_baseline"):
                 _pin_prebound_kubernetes_targets(side_cfg.raw, env, target_paths[side.value], target_snapshots)
             dispatch(side)
+            if not side_cfg.abort_reason:
+                _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
+            _record_side_dispatched(run_dir, side.value, rc.attempt_id)
             if side == Side.baseline and any(
                 e.execution.cleanup_errors or
                 (e.execution.status == ExecStatus.ABORTED and not offline_comparison and not reviewed) for e in result.evidence
@@ -636,6 +652,29 @@ def _has_cleanup_note(exc: Exception, run_id: str) -> bool:
     """Recognize only Docker's fixed note for this locally generated run ID."""
     expected = f"cleanup incomplete for guard.run={run_id}; inspect labelled containers/networks"
     return expected in getattr(exc, "__notes__", [])
+
+
+def _finalize_shared_session(store, side, raw, env, pack, result):
+    """Close the side's shared lifecycle session before the candidate swap (decision A).
+
+    A diagnostic only: no EVD reads it and it never changes a verdict (INV-16).
+    """
+    from guard.executors import shared_session
+    from guard.models import canonical_json
+    try:
+        report = shared_session.finalize(raw, env, pack)
+    except Exception:
+        result.errors.append(f"{side.value}: SHARED_SESSION_FINALIZE_UNAVAILABLE")
+        return
+    if report is None:
+        return
+    try:
+        artifact = _diagnostic_artifact(store, f"shared-lifecycle-finalize-{side.value}.json", canonical_json(report))
+        result.diagnostics.append(artifact)
+        result.diagnostic_refs.append(
+            f"Shared lifecycle session finalize (not EVD): {artifact.path}; sealed={report['sealed']}")
+    except Exception:
+        result.errors.append("SHARED_SESSION_FINALIZE_DIAGNOSTIC_STORE_UNAVAILABLE")
 
 
 def _diagnostic_artifact(store, name: str, data: bytes) -> Artifact:
@@ -1005,7 +1044,13 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                     deferred_record_target = (reviewed_record or reviewed_prepared) and side == "candidate" and not prebound
                     deferred_input = deferred_record_target and item.check_id in REVIEWED_DEFERRED_CASES
                     expected_target = None
-                    if kube and not deferred_record_target and option and type(settings) is dict and settings.get(option) is True:
+                    scoped = kube and option and type(settings) is dict and settings.get(option) is True
+                    if scoped and not deferred_record_target and side == "candidate" and not prebound:
+                        # The candidate target is written after the baseline transition; the run path
+                        # pins and validates it before candidate dispatch. Never read it here.
+                        deferred_input = True
+                        raise ValueError("KUBERNETES_CANDIDATE_TARGET_DEFERRED")
+                    if scoped and not deferred_record_target:
                         path = Path(settings["normal"]["target"] if normal_file_read else settings["target"])
                         if not path.is_file() or path.is_symlink():
                             raise ValueError("KUBERNETES_SCOPED_TARGET_INVALID")

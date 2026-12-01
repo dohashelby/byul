@@ -9,9 +9,14 @@ from .kubernetes_binding import verify_owned_pod
 from .kubernetes_http import KubernetesHTTP, INPUT_VALIDATION_PROFILE, REQUEST_BINDING_PROFILE
 
 
+# Upper bound of the read-only wait for the candidate (2026-12-01 user decision: 600 s,
+# so removing the baseline Pod and loading the candidate model fits on one L4).
+MAX_TRANSITION_SECONDS=600
+
+
 class KubernetesTransition:
     def __init__(self,envs,side_configs,*,timeout=300,poll_interval=0.25,runner=None,clock=None,sleep=None,candidate_binding="prebound"):
-        if (type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=300
+        if (type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=MAX_TRANSITION_SECONDS
                 or type(poll_interval) not in (int,float) or not math.isfinite(poll_interval) or not 0.01<=poll_interval<=5):
             raise ValueError("KUBERNETES_TRANSITION_CONFIGURATION_INVALID")
         if candidate_binding not in {"prebound","after_baseline"}:

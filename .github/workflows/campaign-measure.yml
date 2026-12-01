@@ -1,0 +1,157 @@
+name: Campaign measurement (one-button AWS run)
+
+# Started only by the platform "실측 실행" button (workflow_dispatch) after the
+# operator confirmed the cost estimate shown there (2026-12-01 user decision:
+# the platform dispatches this workflow; it holds no AWS credentials).
+#
+# Order: confirm estimate → Lambda preflight → Lambda launch (the retained L4) →
+# run the front step (`campaign_update.py`) on the instance through SSM →
+# keep its result → Lambda stop (always).
+#
+# AWS-side setup (A/Codex): the OIDC role `vars.BYUL_MEASURE_ROLE_ARN` may invoke
+# the retained-runner Lambda, wait on the instance and send one SSM
+# AWS-RunShellScript command to it. Without the repository variables below the
+# workflow stops before touching AWS.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmed_estimate_usd:
+        description: "Estimate (USD) the operator confirmed on the platform"
+        required: true
+        type: string
+      request_id:
+        description: "Platform request id"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: campaign-measure
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      AWS_REGION: ${{ vars.BYUL_MEASURE_REGION }}
+      LAMBDA: ${{ vars.BYUL_MEASURE_LAMBDA }}
+      INSTANCE: ${{ vars.BYUL_MEASURE_INSTANCE }}
+      JOB: ${{ vars.BYUL_MEASURE_JOB }}
+      SOURCE_MAIN: ${{ vars.BYUL_MEASURE_SOURCE_MAIN }}
+      HARNESS_COMMIT: ${{ vars.BYUL_MEASURE_HARNESS_COMMIT }}
+      WORKLOAD_SHA256: ${{ vars.BYUL_MEASURE_WORKLOAD_SHA256 }}
+      HOURLY_USD: ${{ vars.BYUL_MEASURE_HOURLY_USD }}
+      EXPECTED_HOURS: ${{ vars.BYUL_MEASURE_EXPECTED_HOURS }}
+      BUDGET_USD: ${{ vars.BYUL_MEASURE_BUDGET_USD }}
+      REMOTE_REPOSITORY: ${{ vars.BYUL_MEASURE_REMOTE_REPOSITORY }}
+      REMOTE_RUN_ROOT: ${{ vars.BYUL_MEASURE_REMOTE_RUN_ROOT }}
+      REMOTE_REFERENCE: ${{ vars.BYUL_MEASURE_REMOTE_REFERENCE }}
+      REMOTE_MODEL_ROOT: ${{ vars.BYUL_MEASURE_REMOTE_MODEL_ROOT }}
+      REMOTE_KUBECONFIG: ${{ vars.BYUL_MEASURE_REMOTE_KUBECONFIG }}
+      CONFIRMED: ${{ inputs.confirmed_estimate_usd }}
+      REQUEST_ID: ${{ inputs.request_id }}
+    steps:
+      - name: Check configuration and the confirmed estimate
+        run: |
+          set -euo pipefail
+          for name in AWS_REGION LAMBDA INSTANCE JOB SOURCE_MAIN HARNESS_COMMIT WORKLOAD_SHA256 HOURLY_USD \
+                      EXPECTED_HOURS BUDGET_USD REMOTE_REPOSITORY REMOTE_RUN_ROOT REMOTE_REFERENCE \
+                      REMOTE_MODEL_ROOT REMOTE_KUBECONFIG; do
+            [ -n "${!name}" ] || { echo "MEASURE_CONFIGURATION_MISSING:$name"; exit 1; }
+          done
+          [[ "$REQUEST_ID" =~ ^MEAS-[0-9a-f]{32}$ ]] || { echo "MEASURE_REQUEST_ID_INVALID"; exit 1; }
+          # Same rule as the platform: hourly x expected hours, two decimals, within the budget.
+          estimate=$(python3 -c 'import decimal as d,os,sys; D=d.Decimal; e=os.environ; v=(D(e["HOURLY_USD"])*D(e["EXPECTED_HOURS"])).quantize(D("0.01"),rounding=d.ROUND_UP); sys.exit("MEASURE_ESTIMATE_OVER_BUDGET") if v>D(e["BUDGET_USD"]) else print(v)')
+          [ "$estimate" = "$CONFIRMED" ] || { echo "MEASURE_ESTIMATE_NOT_CONFIRMED:$estimate"; exit 1; }
+          {
+            echo "### Campaign measurement $REQUEST_ID"
+            echo "- confirmed estimate: \$$estimate (budget \$$BUDGET_USD)"
+            echo "- source: $SOURCE_MAIN"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.BYUL_MEASURE_ROLE_ARN }}
+          aws-region: ${{ vars.BYUL_MEASURE_REGION }}
+
+      - name: Lambda preflight and launch
+        run: |
+          set -euo pipefail
+          invoke() {
+            payload=$(jq -cn --arg a "$1" --arg j "$JOB" --arg s "$SOURCE_MAIN" --arg h "$HARNESS_COMMIT" \
+              --arg w "$WORKLOAD_SHA256" '{action:$a,job:$j,source_main:$s,harness_commit:$h,workload_sha256:$w}')
+            aws lambda invoke --function-name "$LAMBDA" --cli-binary-format raw-in-base64-out \
+              --payload "$payload" "$RUNNER_TEMP/lambda-$1.json" > "$RUNNER_TEMP/lambda-$1.meta"
+            if jq -e '.FunctionError' "$RUNNER_TEMP/lambda-$1.meta" > /dev/null; then
+              jq -c '{errorType, errorMessage}' "$RUNNER_TEMP/lambda-$1.json"; exit 1
+            fi
+          }
+          invoke preflight
+          jq -e '.start_permission_verified_without_launch == true' "$RUNNER_TEMP/lambda-preflight.json"
+          invoke launch
+          aws ec2 wait instance-running --instance-ids "$INSTANCE"
+          for _ in $(seq 60); do
+            online=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE" \
+              --query 'InstanceInformationList[0].PingStatus' --output text)
+            [ "$online" = "Online" ] && exit 0
+            sleep 10
+          done
+          echo "MEASURE_INSTANCE_AGENT_NOT_ONLINE"; exit 1
+
+      - name: Run the front step on the instance
+        run: |
+          set -euo pipefail
+          root="$REMOTE_RUN_ROOT/campaign-${REQUEST_ID#MEAS-}"
+          lines=(
+            "set -euo pipefail"
+            "cd '$REMOTE_REPOSITORY'"
+            "git fetch --quiet origin '$SOURCE_MAIN'"
+            "git checkout --quiet --detach '$SOURCE_MAIN'"
+            "mkdir -m 0700 '$root'"
+            "cd update"
+            "status=0"
+            "BYUL_SESSION_DEADLINE=\$(date -u -d '+200 minutes' +%Y-%m-%dT%H:%M:%SZ) PYTHONPATH=src:.:../.github/scripts/gpu63 uv run --frozen python ../.github/scripts/gpu63/campaign_update.py --root '$root' --kubeconfig '$REMOTE_KUBECONFIG' --reference '$REMOTE_REFERENCE' --model-root '$REMOTE_MODEL_ROOT' || status=\$?"
+            "jq -c '{phase, diagnostic, report_id, official, failed, namespace_cleanup}' '$root/export/result.json'"
+            "exit \$status"
+          )
+          script=$(printf '%s\n' "${lines[@]}")
+          parameters=$(jq -cn --arg s "$script" '{commands: [$s], executionTimeout: ["12600"]}')
+          command=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --timeout-seconds 600 --parameters "$parameters" --comment "byul campaign $REQUEST_ID" \
+            --query 'Command.CommandId' --output text)
+          echo "command=$command"
+          while :; do
+            sleep 30
+            status=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) continue;; esac
+            break
+          done
+          aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE" \
+            --query StandardOutputContent --output text | tail -n 20 | tee "$RUNNER_TEMP/front-step.txt"
+          { echo "- front step: $status"; echo '```'; tail -n 1 "$RUNNER_TEMP/front-step.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" = "Success" ]
+
+      - name: Stop the instance
+        if: always()
+        run: |
+          set -euo pipefail
+          payload=$(jq -cn --arg j "$JOB" --arg s "$SOURCE_MAIN" --arg h "$HARNESS_COMMIT" --arg w "$WORKLOAD_SHA256" \
+            '{action:"stop",job:$j,source_main:$s,harness_commit:$h,workload_sha256:$w}')
+          aws lambda invoke --function-name "$LAMBDA" --cli-binary-format raw-in-base64-out \
+            --payload "$payload" "$RUNNER_TEMP/lambda-stop.json" > /dev/null
+          aws ec2 wait instance-stopped --instance-ids "$INSTANCE"
+          echo "- instance stopped" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: campaign-measure-${{ inputs.request_id }}
+          path: ${{ runner.temp }}/front-step.txt
+          if-no-files-found: ignore
+          retention-days: 30

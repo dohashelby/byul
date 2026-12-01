@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 
 from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_PREPARED_CASES, REVIEWED_RECORD_CASES,
-                                 REVIEWED_RECORD_FILES, reviewed_check_settings)
+                                 REVIEWED_RECORD_FILES, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
+                                 reviewed_check_settings)
 from guard.models import canonical_json, sha256_hex, utcnow
 
 
@@ -67,7 +68,9 @@ def eligible(check, settings, executor):
     module, typename = _TYPES[check.id]
     cls = type(executor)
     expected = reviewed_check_settings(check.id)
-    return (name == check.executor and settings.keys() == fields | expected.keys()
+    # A shared-session member (decision A) may also carry the no-seal marker.
+    shared = (check.id in SHARED_LIFECYCLE_SESSION_ORDER[:-1] and settings.get(SHARED_LIFECYCLE_OPTION) is True)
+    return (name == check.executor and settings.keys() - ({SHARED_LIFECYCLE_OPTION} if shared else set()) == fields | expected.keys()
             and all(type(settings[key]) is str and settings[key] for key in fields)
             and all(type(settings[key]) is type(value) and settings[key] == value for key, value in expected.items())
             and cls.__module__ == "guard.executors." + module and cls.__qualname__ == typename)

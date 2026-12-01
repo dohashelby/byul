@@ -111,13 +111,17 @@ class Collector:
             raise RuntimeError("OBS11_COLLECTOR_EXIT_UNVERIFIED")
 
 
-def capture(kubeconfig, captured, folder, values):
+def capture(kubeconfig, captured, folder, values, *, session=None):
     from guard.executors import log_collection_gap as gap
     from guard.models import canonical_json
     import stock_capture as stock
 
     gap.validate_policy_shape(values)
-    session = secrets.token_hex(16)
+    # A campaign declares the session in its configuration before the candidate boots.
+    if session is None:
+        session = secrets.token_hex(16)
+    elif type(session) is not str or len(session) != 32 or set(session) - set("0123456789abcdef"):
+        raise ValueError("OBS11_SESSION_INVALID")
     owner = captured["target"]["kubernetes"]["probe"]
     names = values["required_records"]
     prefix = ["kubectl", "--kubeconfig", str(kubeconfig), "--context",

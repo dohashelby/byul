@@ -235,3 +235,14 @@ def test_prepare_update_and_j02_use_side_specific_check_budgets(tmp_path, monkey
         if side == "candidate" and not candidate_ok:
             assert row["reasons"] == ["INPUT_MATRIX_CONFIGURATION_INVALID"]
     assert statuses == {"baseline": "READY_STATIC", "candidate": "READY_STATIC" if candidate_ok else "MISSING_INPUT"}
+
+
+@pytest.mark.parametrize('timeout,error', [(600, 'KUBERNETES_TRANSITION_SCOPE_UNSUPPORTED'),
+                                           (600.5, 'KUBERNETES_TRANSITION_CONFIGURATION_INVALID'),
+                                           (0, 'KUBERNETES_TRANSITION_CONFIGURATION_INVALID')])
+def test_candidate_wait_bound_is_600_seconds(timeout, error):
+    # 2026-12-01 user decision: baseline removal plus candidate model load fits one L4 handoff.
+    from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
+    assert MAX_TRANSITION_SECONDS == 600
+    with pytest.raises(ValueError, match=f'^{error}$'):
+        KubernetesTransition([None, None], {'baseline': {}, 'candidate': {}}, timeout=timeout)

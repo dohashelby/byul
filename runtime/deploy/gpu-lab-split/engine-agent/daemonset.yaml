@@ -1,0 +1,75 @@
+# One agent Pod per labelled engine node. It mounts three host directories
+# read-only and runs tools/node_agent_reader.py only when the control node calls
+# it with `kubectl exec`; that program serves a fixed allow-list (see its
+# GROUPS table) and no other file. The three mounts are the paths the Gateway
+# reads today when it shares the node with the engine, with the same groups.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: node-agent
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: byul-node-agent
+spec:
+  selector:
+    matchLabels: {app: byul-node-agent}
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels: {app: byul-node-agent}
+    spec:
+      serviceAccountName: node-agent
+      automountServiceAccountToken: false
+      # Engine nodes only: an operator-set opt-in label, and never a node that
+      # carries the control role (the Gateway's node), even if both were set.
+      nodeSelector:
+        byul.io/engine-node: "true"
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: byul.io/role, operator: DoesNotExist}
+      tolerations:
+        # GPU nodes are often tainted by the device plugin installer; the
+        # control-node taint (byul.io/role) is deliberately not tolerated.
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      securityContext:
+        runAsNonRoot: true
+        # 10005 is a project choice (10000-10004 are in use). Groups 10000 and
+        # 10010 are the ones the Gateway already reads these paths with.
+        runAsUser: 10005
+        runAsGroup: 10005
+        supplementalGroups: [10000, 10010]
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agent
+          image: serving-tools
+          command: ["python", "-I", "-c", "import time; time.sleep(10**9)"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          readinessProbe:
+            exec:
+              command: ["python", "-I", "-B", "/opt/byul/runtime/tools/node_agent_reader.py", "check"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: "20m", memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: code, mountPath: /opt/byul/runtime, readOnly: true}
+            - {name: observation, mountPath: /srv/serving/observation, readOnly: true}
+            - {name: management-access, mountPath: /srv/serving/runtime/management-access, readOnly: true}
+      volumes:
+        - name: code
+          hostPath: {path: /opt/byul/runtime, type: Directory}
+        - name: observation
+          hostPath: {path: /srv/serving/observation, type: Directory}
+        - name: management-access
+          hostPath: {path: /srv/serving/runtime/management-access, type: Directory}

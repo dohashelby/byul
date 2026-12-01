@@ -644,6 +644,7 @@ def test_the_example_unit_runs_as_the_gateway_user_with_options_the_relay_accept
     for directory in (args.management_dir, args.audit_dir, args.state_dir, str(Path(args.asset_report).parent)):
         assert directory in service["ReadWritePaths"]
     assert str(Path(args.asset_manifest).parent) in service["ReadOnlyPaths"]
+    assert str(Path(args.gpu_state).parent) in service["ReadWritePaths"] and args.gpu_state.endswith("gpu-state.json")
     assert args.asset_manifest.endswith("asset-manifest.json") and args.asset_interval > 0
 
 
@@ -790,3 +791,169 @@ def test_asset_options_must_come_as_a_pair_with_positive_numbers(extra):
     with pytest.raises(SystemExit) as caught:
         relay_mod.main(base + extra, fetch=lambda args, stdin=None: {})
     assert caught.value.code == 2
+
+
+# --- GPU state transfer (G9) -------------------------------------------------------------------
+
+from serving_runtime.observation.gpu_state import read_gpu_state
+
+GPU_FILE = "gpu-state.json"
+
+
+def gpu_snapshot(collected_at=None, state="ok", **extra):
+    document = {
+        "schema_version": "runtime-gpu-status/1.0", "state": state,
+        "collected_at": (collected_at or datetime.now(timezone.utc)).isoformat().replace("+00:00", "Z"),
+        "gpus": [{"index": 0, "name": "gpu-a", "utilization_percent": 12, "memory_used_mib": 100,
+                  "memory_total_mib": 24000, "temperature_c": 40, "power_w": 70.5}] if state == "ok" else [],
+    }
+    if state == "error":
+        document["reason"] = "NVIDIA_SMI_FAILED"
+    document.update(extra)
+    return document
+
+
+@pytest.fixture()
+def gpu(origin, tmp_path):
+    target = tmp_path / "control" / "gpu-status"
+    target.mkdir(parents=True)
+    source = Path(origin.roots["gpu_status"]) / GPU_FILE
+
+    class Item:
+        path = target / GPU_FILE
+        provenance = target / "gpu-state.relay.json"
+        origin_file = source
+
+        @staticmethod
+        def publish(document, raw=None):
+            source.write_bytes(raw if raw is not None else json.dumps(document).encode())
+
+    return Item
+
+
+def make_gpu(origin, gpu, clock=None, expect_uid=None):
+    return relay_mod.GpuRelay(origin, node=NODE, state_path=gpu.path,
+                              expect_uid=os.geteuid() if expect_uid is None else expect_uid, clock=clock or Clock())
+
+
+def test_the_gpu_snapshot_is_copied_byte_for_byte_and_the_gateway_reader_accepts_it(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    result = make_gpu(origin, gpu).run_once()
+    assert result == {"ok": True, "failures": [], "state": "ok", "node": NODE}
+    assert gpu.path.read_bytes() == gpu.origin_file.read_bytes()
+    shown = read_gpu_state(gpu.path)
+    assert shown["state"] == "ok" and shown["fresh"] is True and shown["gpus"][0]["name"] == "gpu-a"
+    assert oct(gpu.path.stat().st_mode & 0o777) == "0o640"
+
+
+def test_the_gpu_provenance_says_where_the_bytes_came_from_and_keeps_the_clock_offset(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    clock = Clock()
+    make_gpu(origin, gpu, clock).run_once()
+    note = json.loads(gpu.provenance.read_text())
+    assert note["node"] == NODE and note["transport"] == "kubectl-exec" and note["trust"] == "untrusted_observation"
+    assert note["sha256"] == hashlib.sha256(gpu.path.read_bytes()).hexdigest() and note["size"] == gpu.path.stat().st_size
+    assert note["received_at"] == clock.now.isoformat().replace("+00:00", "+00:00")
+    assert abs(note["origin_clock_offset_ms"]) < 5000
+
+
+def test_a_failed_pull_keeps_the_old_snapshot_which_then_ages_into_stale_not_zero(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    item = make_gpu(origin, gpu)
+    assert item.run_once()["ok"]
+    before = gpu.path.read_bytes()
+    origin.down = "TIMEOUT"
+    result = item.run_once()
+    assert result["ok"] is False and result["failures"] == ["TIMEOUT"] and gpu.path.read_bytes() == before
+    assert result["state"] is None
+    later = datetime.now(timezone.utc) + timedelta(seconds=120)
+    shown = read_gpu_state(gpu.path, now=later)
+    assert shown["state"] == "stale" and shown["fresh"] is False and shown["gpus"][0]["utilization_percent"] == 12
+
+
+def test_an_engine_side_error_snapshot_is_relayed_as_is(origin, gpu):
+    gpu.publish(gpu_snapshot(state="error"))
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is True and result["state"] == "error"
+    shown = read_gpu_state(gpu.path)
+    assert shown["state"] == "error" and shown["reason"] == "NVIDIA_SMI_FAILED" and shown["fresh"] is False
+
+
+@pytest.mark.parametrize("raw", [b"not json", b"[1, 2]", b"\xff\xfe", b'{"schema_version": "other/1.0", "state": "ok"}', b""])
+def test_an_unexpected_snapshot_is_not_written_and_the_old_one_stays(origin, gpu, raw):
+    gpu.publish(gpu_snapshot())
+    item = make_gpu(origin, gpu)
+    item.run_once()
+    before = gpu.path.read_bytes()
+    gpu.publish(None, raw=raw)
+    result = item.run_once()
+    assert result["ok"] is False and result["failures"] and gpu.path.read_bytes() == before
+
+
+def test_a_missing_engine_snapshot_writes_nothing_so_the_gateway_says_missing(origin, gpu):
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is False and result["failures"] == ["ABSENT"]
+    assert not gpu.path.exists() and not gpu.provenance.exists()
+    assert read_gpu_state(gpu.path)["state"] == "missing"
+
+
+def test_a_snapshot_larger_than_the_gateway_accepts_is_refused(origin, gpu):
+    gpu.publish(None, raw=json.dumps(gpu_snapshot(pad="x" * (300 * 1024))).encode())
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is False and result["failures"] == ["TOO_LARGE"] and not gpu.path.exists()
+
+
+def test_a_symlinked_engine_snapshot_is_not_followed(origin, gpu, tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(gpu_snapshot()))
+    os.symlink(other, gpu.origin_file)
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is False and result["failures"] == ["NOT_REGULAR"] and not gpu.path.exists()
+
+
+def test_the_gpu_relay_never_writes_through_a_symlink_at_the_output_path(origin, gpu, tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    os.symlink(victim, gpu.path)
+    gpu.publish(gpu_snapshot())
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is True and victim.read_text() == "keep" and not gpu.path.is_symlink()
+
+
+def test_the_gpu_relay_refuses_to_run_as_another_user(origin, gpu):
+    with pytest.raises(relay_mod.RelayError) as caught:
+        make_gpu(origin, gpu, expect_uid=os.geteuid() + 1)
+    assert caught.value.code == "WRONG_USER"
+
+
+def test_the_gpu_relay_reads_only_the_gpu_group_and_asks_for_the_whole_file(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    make_gpu(origin, gpu).run_once()
+    assert origin.calls == [["read", "gpu_status", GPU_FILE, "0", str(256 * 1024)]]
+
+
+def test_once_also_relays_the_gpu_snapshot_when_it_is_configured(origin, gpu, dirs):
+    origin.record(1)
+    gpu.publish(gpu_snapshot())
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()), "--gpu-state", str(gpu.path)]
+    code, text = run_main(argv, fetch=origin)
+    assert code == 0 and json.loads(text)["gpu"] == {"ok": True, "failures": [], "state": "ok", "node": NODE}
+    assert read_gpu_state(gpu.path)["fresh"] is True
+
+
+def test_a_failed_gpu_pull_makes_once_exit_nonzero_even_when_streams_are_fine(origin, gpu, dirs):
+    origin.record(1)
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()), "--gpu-state", str(gpu.path)]
+    code, text = run_main(argv, fetch=origin)
+    assert code == 1 and json.loads(text)["ok"] is True and json.loads(text)["gpu"]["failures"] == ["ABSENT"]
+
+
+def test_gpu_interval_must_be_positive():
+    base = ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n", "--management-dir", "/m", "--state-dir", "/s",
+            "--gpu-state", "/g.json"]
+    for value in ("0", "-3"):
+        with pytest.raises(SystemExit) as caught:
+            relay_mod.main(base + ["--gpu-interval", value], fetch=lambda args, stdin=None: {})
+        assert caught.value.code == 2

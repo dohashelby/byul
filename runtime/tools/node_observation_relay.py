@@ -56,6 +56,10 @@ AGENT_LABEL = "app=byul-node-agent"
 READER_PATH = "/opt/byul/runtime/tools/node_agent_reader.py"
 ASSETS_PATH = "/opt/byul/runtime/tools/node_agent_assets.py"
 ASSET_REPORT_SCHEMA = "runtime-asset-report/1.0"
+GPU_SOURCE = ("gpu_status", "gpu-state.json")
+GPU_SCHEMA = "runtime-gpu-status/1.0"
+GPU_PROVENANCE_SCHEMA = "node-observation-relay-gpu-provenance/1.0"
+MAX_GPU_BYTES = 256 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _ROTATED = re.compile(r"\.[0-9]+$")
 
@@ -494,12 +498,64 @@ class AssetRelay:
         return {"ok": not failures, "failures": failures, "intact": intact, "node": self.node}
 
 
-def _asset_loop(relay: AssetRelay, interval_s: float, stop: threading.Event) -> None:
+class GpuRelay:
+    """Copy the engine node's GPU status snapshot to the path the Gateway reads with `--gpu-state`.
+
+    The bytes are copied as the host collector wrote them, so `collected_at` stays
+    the engine node's own time and the Gateway's existing reader judges it. A failed
+    pull leaves the old file alone: it then ages into "stale" there, never into
+    zeros. Only a snapshot that is a JSON object with the expected schema is
+    written. A small provenance file next to it says where the bytes came from.
+    """
+
+    def __init__(self, fetch: Callable[..., dict], *, node: str, state_path: str | Path,
+                 expect_uid: int = 10000, clock: Callable[[], datetime] | None = None):
+        if os.geteuid() != expect_uid:
+            raise RelayError("WRONG_USER")
+        self.fetch, self.node, self.state_path = fetch, node, Path(state_path)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def run_once(self) -> dict:
+        now = self.clock()
+        failures: list[str] = []
+        state = None
+        try:
+            answer = self.fetch(["read", *GPU_SOURCE, "0", str(MAX_GPU_BYTES)])
+            if not answer["ok"]:
+                failures.append(str(answer.get("code", "BAD_RESPONSE")))
+            elif type(answer.get("node_time_ns")) is not int or not answer.get("eof"):
+                failures.append("TOO_LARGE" if answer.get("eof") is False else "BAD_RESPONSE")
+            else:
+                data = base64.b64decode(answer["data_b64"], validate=True)
+                document = json.loads(data.decode("utf-8"))
+                if not isinstance(document, dict) or document.get("schema_version") != GPU_SCHEMA:
+                    failures.append("BAD_SNAPSHOT")
+                else:
+                    state = document.get("state")
+                    Relay._atomic(self.state_path, data, 0o640)
+                    provenance = {
+                        "schema": GPU_PROVENANCE_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
+                        "received_at": _iso(now), "origin_node_time_ns": answer["node_time_ns"],
+                        "origin_clock_offset_ms": round(answer["node_time_ns"] / 1e6 - now.timestamp() * 1e3),
+                        "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+                    Relay._atomic(self.state_path.with_name(self.state_path.stem + ".relay.json"),
+                                  (json.dumps(provenance, sort_keys=True) + "\n").encode(), 0o640)
+        except PullFailure as failure:
+            failures.append(failure.code)
+        except (KeyError, ValueError, TypeError):
+            failures.append("BAD_SNAPSHOT")
+        except OSError:
+            failures.append("OUTPUT_UNSAFE")
+        return {"ok": not failures, "failures": failures, "state": state, "node": self.node}
+
+
+def _side_loop(name: str, relay: Any, interval_s: float, stop: threading.Event) -> None:
     last: bool | None = None
     while not stop.is_set():
         summary = relay.run_once()
         if summary["ok"] != last:
-            print(json.dumps({"asset": summary}, sort_keys=True), flush=True)
+            print(json.dumps({name: summary}, sort_keys=True), flush=True)
         last = summary["ok"]
         stop.wait(interval_s)
 
@@ -521,6 +577,8 @@ def _parser() -> argparse.ArgumentParser:
         (("--asset-report",), {"default": None, "help": "where the engine node's check result is written for the Gateway"}),
         (("--asset-interval",), {"type": float, "default": 60.0}),
         (("--asset-timeout",), {"type": float, "default": 900.0}),
+        (("--gpu-state",), {"default": None, "help": "where the engine node's GPU snapshot is written for the Gateway's --gpu-state"}),
+        (("--gpu-interval",), {"type": float, "default": 5.0}),
         (("--once",), {"action": "store_true"}),
     )
     for flags, options in table:
@@ -532,8 +590,8 @@ def main(argv: list[str] | None = None, *, fetch: Callable[..., dict] | None = N
          clock: Callable[[], datetime] | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if min(args.interval, args.asset_interval, args.asset_timeout) <= 0:
-        parser.error("--interval, --asset-interval and --asset-timeout must be positive")
+    if min(args.interval, args.asset_interval, args.asset_timeout, args.gpu_interval) <= 0:
+        parser.error("--interval, --asset-interval, --asset-timeout and --gpu-interval must be positive")
     if bool(args.asset_manifest) != bool(args.asset_report):
         parser.error("--asset-manifest and --asset-report go together")
 
@@ -544,24 +602,31 @@ def main(argv: list[str] | None = None, *, fetch: Callable[..., dict] | None = N
     try:
         relay = Relay(transport(), node=args.node, management_dir=args.management_dir, state_dir=args.state_dir,
                       audit_dir=args.audit_dir, expect_uid=args.expect_uid, clock=clock)
-        assets = None if not args.asset_manifest else AssetRelay(
-            transport(), node=args.node, manifest_path=args.asset_manifest, report_path=args.asset_report,
-            expect_uid=args.expect_uid, clock=clock)
+        side: list[tuple[str, Any, float]] = []
+        if args.asset_manifest:
+            side.append(("asset", AssetRelay(
+                transport(), node=args.node, manifest_path=args.asset_manifest, report_path=args.asset_report,
+                expect_uid=args.expect_uid, clock=clock), args.asset_interval))
+        if args.gpu_state:
+            side.append(("gpu", GpuRelay(
+                transport(), node=args.node, state_path=args.gpu_state, expect_uid=args.expect_uid, clock=clock),
+                args.gpu_interval))
     except RelayError as error:
         print(json.dumps({"ok": False, "code": error.code}))
         return 1
     stop = threading.Event()
-    if assets is not None and not args.once:
-        threading.Thread(target=_asset_loop, args=(assets, args.asset_interval, stop), daemon=True).start()
+    if not args.once:
+        for name, item, interval in side:
+            threading.Thread(target=_side_loop, args=(name, item, interval, stop), daemon=True).start()
     last_ok: bool | None = None
     try:
         while True:
             summary = relay.run_once()
             if args.once:
-                if assets is not None:
-                    summary["asset"] = assets.run_once()
+                for name, item, _interval in side:
+                    summary[name] = item.run_once()
                 print(json.dumps(summary, sort_keys=True), flush=True)
-                return 0 if summary["ok"] and (assets is None or summary["asset"]["ok"]) else 1
+                return 0 if summary["ok"] and all(summary[name]["ok"] for name, _i, _t in side) else 1
             if summary["ok"] != last_ok or summary["written"]:
                 print(json.dumps(summary, sort_keys=True), flush=True)
             last_ok = summary["ok"]

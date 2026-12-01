@@ -35,7 +35,23 @@
 | 실제 위반 | REQ-07 | 양쪽 COMPLETED·FAIL(CONFIRMED_VIOLATION), 비교 STILL_FAILING | 정책 렌더 입력 한도 127토큰을 넘는 128토큰 입력을 엔진이 소비했다. 엔진은 기동 한도(`max_model_len` 4096)만 집행한다(9회차) |
 | 기타 COMPLETED | OBS-09·11, PLT-04, REQ-13, SUP-08 | COMPLETED·UNKNOWN | 점검별 관측 범위 미달(개별 확인 필요) |
 
-## 3. 다음
+## 3. 9회차 ABORTED 11개 원인과 수정(2026-12-02, 다음 실측 전)
 
-1. `pass-unreachable-8-design.md` 순서: OBS-03 표식 요청, SUP-04 실행 코드 범위 규칙, PLT-01 worker 관측기
-2. REQ-01 팩 역할 정합(다음 팩 판본), REQ-03 경로 범위, OBS-09·11·PLT-04·REQ-13·SUP-08 개별 원인
+9회차 단일 L4 43개 집계: PASS 1(PLT-09), 실제 위반 1(REQ-07), 완료·UNKNOWN 26, ABORTED 11, NOT_RUN 4(LIF-07·10·14, REQ-19). ABORTED 11개는 아래처럼 고쳤다. 수정 뒤 실측은 아직 하지 않았다.
+
+| 점검 | 9회차 원인 | 수정 | 기대 상태 |
+|---|---|---|---|
+| LIF-12, REQ-12 | lifecycle 기록(`prepared`) 없음 → `TERMINATION_CONFIGURATION_INVALID`. 판독기는 `lab: true`만 받는다 | 일괄 검토 모드에서 lab 아닌 대상은 접근 전 NOT_RUN `KUBERNETES_LAB_TARGET_REQUIRED`(`executors/kubernetes_lab_targets.py`, `core/run.py`) | NOT_RUN(원인 기록, 결정) |
+| OBS-05 | usage 보고 시험은 lab 대상만(`KUBERNETES_USAGE_CONFIGURATION_INVALID`) | 같음 | NOT_RUN |
+| REQ-06 | 저장 Responses 생성·취소 전송이 lab 대상만(`KUBERNETES_HTTP_BINDING_UNAVAILABLE`) | 같음 | NOT_RUN |
+| REQ-08 | `native_input_capture` 없음. 이 캡처는 lab 대상만 받고 0.31.0 입력 관측 프로필도 없다(실제 이미지 bytes에서 추출 필요) | 같음 | NOT_RUN |
+| REQ-01 | 팩 정상 대조 역할 `allowed`가 정책 허용 호출자(`gateway-sa`)에 없어 `role 'allowed' not configured`(RuntimeError) | `direct_route.functional_roles = {allowed = "gateway-sa"}`. 대상은 설정된(정책 안) 역할만 | COMPLETED |
+| REQ-17, REQ-18 | 콜백 센서 파일 16 MiB 상한. REQ-17 1부가 12 MB, 2부가 상한에서 잘리고 REQ-18은 행 0개(`slot_reuse_not_observed`로 잘못 보임). 후보는 기준 중단으로 실행되지 않음 | 상한 64 MiB. 상한 근처에서 끝난 파일은 `ENGINE_SENSOR_CALLBACK_EVENTS_TRUNCATED` | REQ-17 COMPLETED 기대. REQ-18은 slot 재사용이 실제로 관측돼야 완료 |
+| SUP-05, SUP-09, SUP-11 | 정상 기동 판독 trace(`.pth`·monitor·profile)를 기동 전에 설치하지 않아 저널 없음(`*_CAPTURE_UNVERIFIED`) | 앞단이 판본별 기동 전에 trace를 설치(작업 중) | COMPLETED·UNKNOWN(정상 전용) |
+
+## 4. 다음
+
+1. 위 수정의 CI 확인 뒤 실측 1회(비용 승인 필요)
+2. `pass-unreachable-8-design.md` 순서: OBS-03 표식 요청, SUP-04 실행 코드 범위 규칙, PLT-01 worker 관측기
+3. SUP-04 정책 `approved_image_digests`에 0.31.0 후보 digest가 없다(기업 결정 필요)
+4. REQ-03 경로 범위, OBS-09·11·PLT-04·REQ-13·SUP-08 개별 원인

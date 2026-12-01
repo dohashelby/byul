@@ -1,3 +1,10 @@
+## 2026-12-02 — 9회차 ABORTED 11개 원인 수정
+
+- 한 일: 9회차 집계(43개 중 PASS 1·실제 위반 1·완료 UNKNOWN 26·ABORTED 11·NOT_RUN 4)에서 ABORTED 원인을 고쳤다. lab 대상만 받는 5개(LIF-12·REQ-12·OBS-05·REQ-06·REQ-08)는 일괄 검토 모드에서 접근 전 NOT_RUN `KUBERNETES_LAB_TARGET_REQUIRED`. REQ-01은 팩 정상 대조 역할을 정책 허용 호출자로 잇는 `functional_roles`. 콜백 센서 파일 상한 16→64 MiB와 상한 도달 표시(REQ-17·18). SUP-05·09·11은 앞단이 정상 기동 판독 trace를 설치(작업 중). 원인표 3절.
+- 테스트 결과: 로컬 실행 없음. PR #325 CI로 확인.
+- 다음 단계: CI 확인 뒤 실측 1회(비용 승인 필요).
+- 막힌 것: REQ-08 0.31.0 입력 관측 프로필(실제 이미지 bytes 필요), SUP-04 정책의 0.31.0 digest 누락(기업 결정).
+
 ## 2026-12-01 — 일괄 AWS 실측 8회와 점검별 원인
 
 - 한 일: 운영자 Mac 실행기로 보존 L4 일괄 실측 8회(승인 상한 $5.7 중 누적 약 $3.65). 기동·전환·후보 교체·보고서까지 끝까지 가는 경로를 회차마다 고쳤다(마운트 생략값, 대상 생성 인자, 전환 전송 상한, 기준 namespace 유지, 실행기 예외 진단). 사용자 결정에 따라 lifecycle 센서를 빼고(lab 대상 필요 6개 UNKNOWN), 정책을 CONFIRMED로, 엔진을 승인 template로 기동하고, REQ-01·03·06용 lab Gateway와 REQ-07 Kubernetes 도전 분기를 더했다. 원인표: `docs/dev-1/campaign-aws-run-causes.md`.

@@ -47,7 +47,7 @@
 | REQ-08 | `native_input_capture` 없음. 이 캡처는 lab 대상만 받고 0.31.0 입력 관측 프로필도 없다(실제 이미지 bytes에서 추출 필요) | 같음 | NOT_RUN |
 | REQ-01 | 팩 정상 대조 역할 `allowed`가 정책 허용 호출자(`gateway-sa`)에 없어 `role 'allowed' not configured`(RuntimeError) | `direct_route.functional_roles = {allowed = "gateway-sa"}`. 대상은 설정된(정책 안) 역할만 | COMPLETED |
 | REQ-17, REQ-18 | 콜백 센서 파일 16 MiB 상한. REQ-17 1부가 12 MB, 2부가 상한에서 잘리고 REQ-18은 행 0개(`slot_reuse_not_observed`로 잘못 보임). 후보는 기준 중단으로 실행되지 않음 | 상한 64 MiB. 상한 근처에서 끝난 파일은 `ENGINE_SENSOR_CALLBACK_EVENTS_TRUNCATED` | REQ-17 COMPLETED 기대. REQ-18은 slot 재사용이 실제로 관측돼야 완료 |
-| SUP-05, SUP-09, SUP-11 | 정상 기동 판독 trace(`.pth`·monitor·profile)를 기동 전에 설치하지 않아 저널 없음(`*_CAPTURE_UNVERIFIED`) | 앞단이 판본별 기동 전에 trace를 설치(작업 중) | COMPLETED·UNKNOWN(정상 전용) |
+| SUP-05, SUP-09, SUP-11 | 정상 기동 판독 trace(`.pth`·monitor·profile)를 기동 전에 설치하지 않아 저널 없음(`*_CAPTURE_UNVERIFIED`) | 앞단이 판본별 기동 전에 캐시 볼륨 user site에 trace `.pth`·monitor·profile과 저널 폴더를 설치(`install_startup_trace`). Pod spec·인자는 그대로(`HOME=/cache/home`은 기존 값) | COMPLETED·UNKNOWN(정상 전용) |
 
 ## 4. 다음
 

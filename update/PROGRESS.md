@@ -1,6 +1,6 @@
 ## 2026-12-02 — 9회차 ABORTED 11개 원인 수정
 
-- 한 일: 9회차 집계(43개 중 PASS 1·실제 위반 1·완료 UNKNOWN 26·ABORTED 11·NOT_RUN 4)에서 ABORTED 원인을 고쳤다. lab 대상만 받는 5개(LIF-12·REQ-12·OBS-05·REQ-06·REQ-08)는 일괄 검토 모드에서 접근 전 NOT_RUN `KUBERNETES_LAB_TARGET_REQUIRED`. REQ-01은 팩 정상 대조 역할을 정책 허용 호출자로 잇는 `functional_roles`. 콜백 센서 파일 상한 16→64 MiB와 상한 도달 표시(REQ-17·18). SUP-05·09·11은 앞단이 정상 기동 판독 trace를 설치(작업 중). 원인표 3절.
+- 한 일: 9회차 집계(43개 중 PASS 1·실제 위반 1·완료 UNKNOWN 26·ABORTED 11·NOT_RUN 4)에서 ABORTED 원인을 고쳤다. lab 대상만 받는 5개(LIF-12·REQ-12·OBS-05·REQ-06·REQ-08)는 일괄 검토 모드에서 접근 전 NOT_RUN `KUBERNETES_LAB_TARGET_REQUIRED`. REQ-01은 팩 정상 대조 역할을 정책 허용 호출자로 잇는 `functional_roles`. 콜백 센서 파일 상한 16→64 MiB와 상한 도달 표시(REQ-17·18). SUP-05·09·11은 앞단이 정상 기동 판독 trace를 기동 전에 설치. 원인표 3절.
 - 테스트 결과: 로컬 실행 없음. PR #325 CI로 확인.
 - 다음 단계: CI 확인 뒤 실측 1회(비용 승인 필요).
 - 막힌 것: REQ-08 0.31.0 입력 관측 프로필(실제 이미지 bytes 필요), SUP-04 정책의 0.31.0 digest 누락(기업 결정).

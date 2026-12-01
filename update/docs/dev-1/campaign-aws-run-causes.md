@@ -1,6 +1,6 @@
-# 일괄 AWS 실측 결과와 점검별 원인 (2026-12-01, 8회차까지)
+# 일괄 AWS 실측 결과와 점검별 원인 (2026-12-01, 9회차까지)
 
-`campaign_local_run.sh`로 보존 L4(g6.2xlarge, 서울)에서 0.30.0 → 0.31.0 한 번 기동 일괄을 8회 실측했다. 승인 상한 $5.7 안에서 누적 약 $3.65였고 매회 인스턴스는 정지·SSH 규칙 제거까지 확인했다. 결과 원본은 운영자 Mac의 `~/.byul/runs/`에 있다(guard 저장소·보고서·진단 파일).
+`campaign_local_run.sh`로 보존 L4(g6.2xlarge, 서울)에서 0.30.0 → 0.31.0 한 번 기동 일괄을 8회 실측했다. 승인 상한 $5.7 안에서 누적 약 $4.23이었고 매회 인스턴스는 정지·SSH 규칙 제거까지 확인했다. 결과 원본은 운영자 Mac의 `~/.byul/runs/`에 있다(guard 저장소·보고서·진단 파일).
 
 ## 1. 회차별 진행
 
@@ -14,6 +14,7 @@
 | 6 | 실패 원인 확인 | 정책 CONFIRMED, lifecycle 센서 제거(결정), 승인 template 기동, lab Gateway |
 | 7 | SUP 승인 해소, REQ-07·SUP-03 첫 COMPLETED | (Gateway는 8회차부터) |
 | 8 | REQ-03 첫 COMPLETED(lab Gateway), REQ-07 요청 `probe_error` | REQ-07 전용 전송 프로필·서빙 모델 이름 |
+| 9 | REQ-07 첫 판정: 두 판본 모두 CONFIRMED_VIOLATION | 전송은 고정 신원 파일 대신 실행기 하위 클래스로(같은 동작) |
 
 ## 2. 8회차 점검별 상태와 원인 (단일 L4 43개)
 
@@ -31,11 +32,10 @@
 | 입력 없음 | REQ-08 | ABORTED | 0.31.0 입력 관측 프로필 없음(이미지 bytes 확인 필요) |
 | 정상 기동 판독 | SUP-05·09·11 | ABORTED | 정상 기동 판독 프로그램 관측 단계(`*_CAPTURE_UNVERIFIED`). 정상 전용이라 고쳐도 UNKNOWN |
 | 진행 중 | REQ-03 | COMPLETED·UNKNOWN | lab Gateway로 시험됨. 관리 경로 일부만 시험(`routes_tested` 범위 미달) |
-| 진행 중 | REQ-07 | COMPLETED·UNKNOWN | 도전 분기 요청이 전송에서 거부 → 전용 프로필로 고침(9회차 확인) |
+| 실제 위반 | REQ-07 | 양쪽 COMPLETED·FAIL(CONFIRMED_VIOLATION), 비교 STILL_FAILING | 정책 렌더 입력 한도 127토큰을 넘는 128토큰 입력을 엔진이 소비했다. 엔진은 기동 한도(`max_model_len` 4096)만 집행한다(9회차) |
 | 기타 COMPLETED | OBS-09·11, PLT-04, REQ-13, SUP-08 | COMPLETED·UNKNOWN | 점검별 관측 범위 미달(개별 확인 필요) |
 
 ## 3. 다음
 
-1. REQ-07 전용 전송 프로필 실측 확인(9회차)
-2. `pass-unreachable-8-design.md` 순서: OBS-03 표식 요청, SUP-04 실행 코드 범위 규칙, PLT-01 worker 관측기
-3. REQ-01 팩 역할 정합(다음 팩 판본), REQ-03 경로 범위, OBS-09·11·PLT-04·REQ-13·SUP-08 개별 원인
+1. `pass-unreachable-8-design.md` 순서: OBS-03 표식 요청, SUP-04 실행 코드 범위 규칙, PLT-01 worker 관측기
+2. REQ-01 팩 역할 정합(다음 팩 판본), REQ-03 경로 범위, OBS-09·11·PLT-04·REQ-13·SUP-08 개별 원인

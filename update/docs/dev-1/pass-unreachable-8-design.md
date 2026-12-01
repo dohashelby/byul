@@ -1,0 +1,35 @@
+# PASS가 나올 수 없는 8개 점검 보완 설계 (2026-12-01)
+
+사용자 결정(2026-12-01, 1+3안): 기본 대상(`lab: false`) 한 번 기동 일괄을 유지하고, 어떤 모드로도 PASS가 나오지 않는 8개는 다음 팩 판본에서 정의·실행기를 보완한다. 판정 규칙을 결과에 맞춰 완화하지 않는다는 원칙(CLAUDE.md 9절)을 따른다. PASS는 점검 질문을 실제로 입증하는 관측이 있을 때만 정의한다.
+
+## 1. 두 갈래
+
+| 갈래 | 점검 | 원인 | 보완 대상 |
+|---|---|---|---|
+| A. PASS 규칙은 있는데 실행기가 관측을 모으지 않음 | OBS-03, PLT-01, REQ-07 | Kubernetes 실행기가 도전 분기를 보내지 않거나 완료 표시를 항상 거짓으로 둔다 | 실행기 개발(팩 판정 규칙은 그대로) |
+| B. PASS 규칙을 비운 설계(`declared_pass_ceiling: true`, `pass_when_all: []`) | PLT-02, PLT-07, PLT-08, SUP-03, SUP-04 | 자동 증거만으로 PASS를 확정할 수 없다고 본 설계 | 점검 질문을 입증하는 관측이 기본 대상에서 가능할 때만 팩 판본에서 PASS 규칙을 추가 |
+
+## 2. 점검별 판단
+
+### A. 실행기 개발
+
+- **OBS-03 로그 허용 정보:** Kubernetes `log_analysis`는 정상 로그만 읽고 호출자 표식을 보내지 않아 `log_marker_contexts_seen`·`log_required_branches_tested`가 비어 있다. 기본 대상에서 가능하다. probe Pod가 무해한 고유 표식을 담은 정상·안전 오류 요청을 보내고, 엔진 CRI 로그에서 표식이 어느 문맥에 남는지 읽는다. 요청 내용 원문은 남기지 않고 표식 지문만 남긴다. → 개발 대상.
+- **REQ-07 template 적용 뒤 제한:** Kubernetes `template_validation`은 REQ-07을 정상 전용으로만 받는다. 일괄 엔진이 이제 승인 template(`guard-text-chat-v1`)으로 기동하므로, Docker 실행기의 도전 분기(입력 한도 경계 요청, 요청별 template·kwargs override 거부)를 HTTP만으로 옮길 수 있다. → 개발 대상.
+- **PLT-01 권한 범위:** `permission_scan_complete`가 항상 거짓이다. 파일·장치 권한 검사와 sentinel 결과는 worker 보안 관측기(`worker_prepared`)를 엔진에 붙여야 나온다. 일괄 센서 연쇄에 부품을 하나 더하는 일이라 크기가 크다. → 개발 대상(후순위).
+
+### B. 팩 판단
+
+- **SUP-04 실행 이미지·의존성 승인:** 노드 containerd로 실행 이미지 digest를 확인한다(`running_image_identity_verified`·`running_image_approved`). 하지만 `supply_execution_scope_complete`는 실행 중 추가로 읽히는 코드(마운트·PYTHONPATH·런타임 설치)까지 봐야 참이 된다. 일괄 엔진은 guard 센서 연쇄를 PYTHONPATH로 더하므로, 그 추가분을 "승인된 guard 계측"으로 구분하는 선언 계약이 먼저 필요하다. → 팩 보완 후보. 센서 추가분 선언(`guard_sensor_overlay`)을 실행 코드 범위 판정에 쓰는 규칙을 먼저 설계한다.
+- **PLT-08 API·내부 통신 보호:** 수동 hop 관측만으로는 상대 인증·변조 거부를 입증할 수 없다. PASS에는 잘못된 상대·평문 시도의 거부 관측이 필요하다. PLT-09 lab 수신자처럼 lab TLS 종단을 두면 가능하지만, 엔진 API 자체는 평문이고 정책이 평문을 허용하는지는 기업 결정이다. → 기업 정책값(`plaintext_forbidden`)과 함께 다시 판단한다. 지금은 원인 기록 UNKNOWN.
+- **PLT-02 내부 IPC 접근:** 비허용 프로세스의 실제 연결 시도가 필요하다. 엔진 컨테이너 안 다른 주체로 접속을 시도하는 능동 시험은 lab 대상 실행기(`actor_specs`)에만 있다. → 기본 대상에서 정직한 PASS 근거가 없다. 원인 기록 UNKNOWN.
+- **PLT-07 외부 송신 제한:** "금지 송신이 실제로 차단된다"를 보려면 엔진 주체로 금지 목적지 송신을 시도해야 한다. Cilium 정책 적용 상태만으로는 점검의 UNKNOWN 기준("정책 적용 상태만으로는 판단할 수 없다")에 그대로 걸린다. → 원인 기록 UNKNOWN.
+- **SUP-03 하위 공급물 승인:** 설정·tokenizer·template·하위 모델 파일이 실제로 읽혔는지는 파일 읽기 관측(lifecycle 공급 센서)이 필요하다. 이 센서는 lab 대상에서만 읽힌다. → 원인 기록 UNKNOWN.
+
+## 3. 순서
+
+1. REQ-07 Kubernetes 도전 분기(HTTP만, 승인 template 기동 전제)
+2. OBS-03 표식 요청과 CRI 로그 문맥 읽기
+3. SUP-04 센서 추가분 선언을 반영한 실행 코드 범위 규칙(팩 판본 + 실행기)
+4. PLT-01 worker 보안 관측기를 센서 연쇄에 추가
+
+PLT-02·07·08, SUP-03은 기본 대상에서는 원인을 기록한 UNKNOWN으로 보고한다. PLT-08은 기업 정책값이 정해지면 다시 본다.

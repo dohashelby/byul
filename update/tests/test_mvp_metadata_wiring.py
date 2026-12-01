@@ -165,9 +165,12 @@ def test_shared_template_siblings_stop_before_any_target_or_transport_access(tmp
             decision = checks['SUP-03']['shared_executor_checks']['SUP-13'][side]
             assert decision == {'expected_if_invoked': 'NOT_RUN', 'reason': 'UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE',
                                 'transport_dispatched': False}
-            for check_id in ('REQ-07', 'SUP-13'):
-                with pytest.raises(ValueError, match='KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED'):
-                    executor.run(pack.checks[check_id], env, {}, object(), tmp_path / 'unused')
+            with pytest.raises(ValueError, match='KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED'):
+                executor.run(pack.checks['SUP-13'], env, {}, object(), tmp_path / 'unused')
+            # REQ-07 has a Kubernetes challenge path since 2026-12-01; an invalid policy still stops
+            # before any target read or transport (the forbidden stubs above would raise AssertionError).
+            with pytest.raises(ValueError):
+                executor.run(pack.checks['REQ-07'], env, {}, object(), tmp_path / 'unused')
 
 
 def test_staged_configuration_requires_a_fresh_candidate_before_hash_binding(tmp_path, sources):

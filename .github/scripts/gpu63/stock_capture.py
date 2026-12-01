@@ -610,8 +610,12 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
         "offline_env": OFFLINE_ENV.copy()}
     if metadata.get("chat_template") is not None:
         # REQ-07·SUP-03 bind the approved template the launch selects (path and bytes hash).
+        # The full declared identity the vLLM adapter supports (profile contract), read back by the executors.
+        from guard.adapters import vllm
         target["comparison_config"]["launch"]["chat_template"] = {
-            key: metadata["chat_template"][key] for key in ("container_path", "sha256")}
+            "profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": metadata["chat_template"]["sha256"],
+            "container_path": metadata["chat_template"]["container_path"], "content_format": "string",
+            "request_overrides": False}
     if metadata.get("sensor_overlay") is not None:
         target["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
     try:

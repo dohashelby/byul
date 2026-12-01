@@ -27,11 +27,23 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
         self._kubectl_runner = runner
         self._expected_target_sha256 = expected_target_sha256
 
+    def _full_req07(self, check):
+        """REQ-07 without the normal-only option runs the fixed-template challenge (2026-12-01)."""
+        if (check.id != "REQ-07" or "req07_normal_only" in self.cfg or "supply_reads_input" in self.cfg
+                or getattr(check, "collection_profile", None) is not None or self.b_cpu_support_input is not None):
+            return None
+        from .kubernetes_template_validation import KubernetesTemplateValidationExecutor
+        return KubernetesTemplateValidationExecutor(self.cfg, runner=self._kubectl_runner, environ=self._environ,
+                                                    expected_target_sha256=self._expected_target_sha256)
+
     def preview_reuse_inputs(self, check, env, values, adapter):
         # Static declarations never prove the current selected file/Pod state.
         return None
 
     def validate_policy(self, check, values):
+        if self._full_req07(check):
+            self._full_req07(check).validate_policy(check, values)
+            return
         if check.id == "REQ-07" and self.cfg.get("req07_normal_only") is True:
             if (getattr(check, "collection_profile", None) is not None or self.b_cpu_support_input is not None
                     or "supply_reads_input" in self.cfg
@@ -48,6 +60,11 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
         supply.validate_policy(check, values, self.cfg)
 
     def run(self, check, env, policy_values, adapter, workdir):
+        full = self._full_req07(check)
+        if full:
+            draft = full.run(check, env, policy_values, adapter, workdir)
+            self.version = full.version
+            return draft
         self.validate_policy(check, policy_values)
         self.version = "0.1.0+k8s-normal" if check.id == "REQ-07" else "0.1.0"
         try:

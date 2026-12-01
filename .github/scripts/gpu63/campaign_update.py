@@ -752,6 +752,12 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
                                             "max_duration_seconds": 300}}, cid)
                   for side in SIDES for cid in CALLBACK_CHECKS if cid in selected]
     merged = campaign.merge_fragments(config, pack, fragments)
+    # REQ-07 runs its fixed-template challenge on the approved-template launch (2026-12-01).
+    req07 = config.get("check_config", {}).get("REQ-07")
+    if type(req07) is dict:
+        req07.pop("req07_normal_only", None)
+        if not req07:
+            del config["check_config"]["REQ-07"]
     for executor, value in (roles or {}).items():
         if executor in config["executors"]:
             config.setdefault(executor, {})["roles"] = dict(value)

@@ -253,3 +253,116 @@ def test_front_step_record_declaration_is_what_plt09_accepts(tmp_path):
     assert record_transport._segments({"record_segments": segments}, names) == segments
     assert [row["host"] for row in segments] == ["10.0.0.3", "10.0.0.4"]
     assert all(row["client_cert"].startswith("/guard-record-transport/") for row in segments)
+
+
+def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypatch):
+    """Real sensor assets, rendered Pods, stock checks, ENV declaration, campaign TOML and handoff.
+
+    Only kubectl/GPU/model custody and `guard update` itself are replaced. The fake
+    `observe` runs the real stock Pod check on the sensor-carrying Deployment.
+    """
+    import os
+    import time as clock
+    import uuid
+    from types import SimpleNamespace
+    from guard import application
+    from tools.mvp_versions import versions
+
+    run_root = tmp_path / "runs"
+    root = run_root / "campaign-test"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(stock, "RUN_ROOT", run_root)
+    # Root and the engine user only for the front step itself; product owner checks keep the real uid.
+    fake_os = SimpleNamespace(**{name: getattr(os, name) for name in dir(os) if not name.startswith("__")})
+    fake_os.geteuid, fake_os.chown = (lambda: 0), (lambda *args, **kwargs: None)
+    monkeypatch.setattr(front, "os", fake_os)
+    monkeypatch.setenv("BYUL_SESSION_DEADLINE", "2099-01-01T00:00:00Z")
+    monkeypatch.setattr(front, "ROLLOUT_SECONDS", 1)
+    releases = versions()
+    monkeypatch.setattr(stock, "preflight", lambda reference: ({}, releases))
+    monkeypatch.setattr(stock, "require_model", lambda *args: {"files": []})
+    monkeypatch.setattr(stock, "verify_host", lambda *args: ("owned-context", {"GPU-1"}))
+    monkeypatch.setattr(stock, "source_provenance", lambda *args: {})
+    created, removed = [], []
+
+    def create(kubeconfig, document):
+        created.append(document)
+        return {"metadata": {"uid": str(uuid.uuid4())}}
+
+    monkeypatch.setattr(stock, "create", create)
+    monkeypatch.setattr(stock, "kube", lambda *args, **kwargs: b"")
+    monkeypatch.setattr(stock, "default_service_account", lambda *args, **kwargs: str(uuid.uuid4()))
+    monkeypatch.setattr(stock, "add_network_policy", lambda *args: None)
+    monkeypatch.setattr(stock, "verify_network", lambda *args, **kwargs: {"deny_all_verified": True})
+    monkeypatch.setattr(stock, "owned_namespace", lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("NO_CLUSTER")))
+
+    def cleanup(kubeconfig, namespaces):
+        removed.extend(namespaces)
+        return {run: "owned_namespace_removed" for run in namespaces}
+
+    monkeypatch.setattr(stock, "cleanup_namespaces", cleanup)
+
+    def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
+        deployment, = [doc for doc in created if doc["kind"] == "Deployment" and doc["metadata"]["namespace"] == run]
+        # The sensor-carrying engine Pod passes the stock checks once its declared overlay is removed.
+        stock._check_pod_spec(deployment["spec"]["template"], "engine", run, metadata["model_host_snapshot"],
+                              metadata["launch"], cache=metadata["cache_path"],
+                              expected_environment=metadata["stock_environment"], overlay=metadata["sensor_overlay"])
+        env = stock.inputs.environment(metadata, inventory=stock.MODEL_INVENTORY, gpu_model="NVIDIA L4",
+                                       driver="550.90.07", observed_engine_version=metadata["engine_version"],
+                                       external_platform="Linux x86_64")
+        env = env.model_copy(update={"runtime": env.runtime.model_copy(update={"tp_size": 1, "pp_size": 1, "dp_size": 1})}).seal()
+        if declared_environment is not None:
+            assert stock.same_environment(declared_environment, env)
+            env = declared_environment
+        target = {"lab": False, "kubernetes": {"context": context, "run_id": run},
+                  "guard_sensor_overlay": deepcopy(metadata["sensor_overlay"]["declaration"])}
+        target = augment(target, env)
+        env_path = stock.save(output, "environment.json", env.model_dump(mode="json"))
+        target_path = stock.save(output, "target.json", target)
+        return ({"environment": env, "target": target, "environment_path": env_path, "target_path": target_path,
+                 "gpu_devices": ["GPU-1"]}, {"owner": run}, None)
+
+    monkeypatch.setattr(stock, "observe", observe)
+    seen = {}
+
+    def execute_update(store, pack, envs, policy, cfg, run_dir, as_of):
+        seen["cfg"], seen["envs"] = cfg, envs
+        run_dir.mkdir(parents=True)
+        (run_dir / "baseline-dispatched.txt").write_text("ATTEMPT\n")
+        published = root / "published" / "candidate-target.json"
+        deadline = clock.monotonic() + 60
+        while not published.exists():
+            assert clock.monotonic() < deadline, "candidate target never published"
+            clock.sleep(0.05)
+        seen["candidate_target"] = json.loads(published.read_bytes())
+        return SimpleNamespace(id="RPT-TEST", official=False, to_dict=lambda: {"id": "RPT-TEST"}), False
+
+    monkeypatch.setattr(application, "execute_update", execute_update)
+    args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
+                           model_root=tmp_path / "model")
+    ok = front.execute(args)
+    result = json.loads((root / "export" / "result.json").read_bytes())
+    assert ok, result
+    assert result["report_id"] == "RPT-TEST" and result["phase"] == "report"
+    cfg = seen["cfg"]
+    assert cfg["update"]["transition_timeout"] == front.TRANSITION_WAIT_SECONDS == 600
+    assert cfg["update"]["kubernetes_candidate_binding"] == "after_baseline"
+    for side in front.SIDES:
+        checks = cfg["sides"][side]["check_config"]
+        assert checks["LIF-10"]["prepared"].endswith(f"/{side}/lifecycle-prepared/manifest.json")
+        assert checks["REQ-18"]["prepared"].endswith(f"/{side}/engine-callbacks/manifest.json")
+        assert cfg["sides"][side]["run_binding"]["OBS-11"]["record_session"]
+    # Candidate callback manifests appear before the target and name the published target.
+    candidate = seen["candidate_target"]
+    for check in front.CALLBACK_CHECKS:
+        manifest = json.loads((root / "candidate" / "callback-manifests" / check / "manifest.json").read_bytes())
+        from guard.models import canonical_json, sha256_hex
+        assert manifest["target_sha256"] == sha256_hex(canonical_json(candidate))
+        assert manifest["environment_ref"] == seen["envs"][1].ref().model_dump(mode="json")
+    handoff = json.loads((root / "export" / "handoff.json").read_bytes())
+    assert handoff["candidate_published"] and handoff["baseline_removed"]
+    assert set(result["plt07_cilium_errors"]) == set(front.SIDES) == set(result["plt09_transport_errors"])
+    assert set(removed) == {root.name + "-baseline", root.name + "-candidate"}
+    record_pods = [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"].startswith("record-")]
+    assert len(record_pods) == 4

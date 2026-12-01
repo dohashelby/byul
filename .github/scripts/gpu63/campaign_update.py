@@ -11,6 +11,15 @@ Parts that need no cluster:
 - `handoff`: after guard marks the baseline as dispatched, remove the baseline
   workload, start the candidate, verify it and only then publish the candidate
   inputs, inside guard's read-only transition wait.
+
+`execute` (on the owned L4, run by the platform "실측 실행" workflow) does the rest:
+preflight → per version: lifecycle and callback assets, sensor chain, render + attach
+→ boot the baseline and observe it → declare the candidate ENV from the baseline host
+and the candidate release → assemble the one campaign TOML → `guard update` in a
+thread → `handoff` → report → namespace cleanup. Attached: the lifecycle sensor (six
+shared-session checks, LIF-07 scenarios, the LIF-14 profiler) and the engine callback
+sensor (REQ-17 timing group, REQ-18 slot cases; REQ-19/20 need an owned lab target).
+Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
 """
 from __future__ import annotations
 
@@ -215,20 +224,91 @@ def prepare_side(stock, root, side, release, model_root):
         if asset.is_file():
             os.chown(asset, ENGINE_UID, 0)
             asset.chmod(0o600 if asset.name == "request-binding-key.json" else 0o444)
+    (pod_assets / "engine-callbacks").mkdir(mode=0o755)  # Mount point of the callback sensor.
     journal = _owned_directory(folder / "lifecycle-data", 0o755)
     _owned_directory(journal / prepared["session"], 0o700, engine=True)
     traces = _owned_directory(folder / "profiler-traces", 0o755)
     _owned_directory(traces / prepared["session"], 0o700, engine=True)
-    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets})
+    callbacks, callback = prepare_callbacks(folder / "engine-callbacks")
+    # The callback sensor writes under the same journal root, in its own session directory.
+    _owned_directory(journal / callback["session"], 0o700, engine=True)
+    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets, "engine_callbacks": callbacks})
     parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root)
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
-             "lifecycle-data": str(journal), "profiler-traces": str(traces)}
+             "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks)}
     overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"])
     return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
             "probe": probe, "cache": cache, "folder": folder, "overlay": overlay,
-            "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain}
+            "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain,
+            "callback_prepared": callbacks / "manifest.json", "callback": callback,
+            "callback_manifests": folder / "callback-manifests"}
+
+
+def prepare_callbacks(output):
+    """One engine callback session per version (default options: no lab faults, no kernel checks)."""
+    from guard.collectors import engine_callbacks
+    manifest = engine_callbacks.prepare_assets(output)
+    if engine_callbacks.load_prepared(output) != manifest:
+        raise ValueError("CAMPAIGN_CALLBACK_PREPARED_CHANGED")
+    for path in sorted(output.rglob("*")):
+        if path.is_dir():
+            path.chmod(0o755)
+        elif path.name != "manifest.json":
+            os.chown(path, ENGINE_UID, 0)
+            path.chmod(0o600 if path.name == "settings.json" else 0o444)
+    return output, manifest
+
+
+# Callback checks the one-boot stock target can run. REQ-19/REQ-20 copy GPU buffers
+# inside the engine and need an owned lab target; they stop with their own reason.
+CALLBACK_CHECKS = ("REQ-17", "REQ-18")
+REQ17_SEED = 26111401  # Same split cohorts as the M-A7 preparation (both versions use the same cases).
+
+
+def callback_cases(scratch):
+    """The fixed cases of each callback check (identical bytes on both versions)."""
+    from tools import gpu_a_req17_cohort, gpu_a_run_inputs
+    gpu_a_req17_cohort.write_split(scratch, REQ17_SEED)
+    return {"REQ-17": gpu_a_req17_cohort.load_split(scratch / "group.json"),
+            "REQ-18": gpu_a_run_inputs.cases("req18-slot")}
+
+
+def callback_manifests(callback, environment, target, cases, output, *, write=None):
+    """Case manifests bound to one version's callback session, ENV and target.
+
+    REQ-17 is the two-part timing group (parts first, the group last). `write` puts
+    one file in place (the candidate side publishes them atomically). Returns
+    {check: manifest path}.
+    """
+    from guard.executors import cache_timing_group as group
+    from guard.executors import engine_callback_projection as projection
+    from guard.models import canonical_json, sha256_hex
+    write = write or (lambda path, raw: path.write_bytes(raw))
+    common = {"schema": projection.SCHEMA, "session": callback["session"],
+              "target_sha256": sha256_hex(canonical_json(target)),
+              "environment_ref": environment.ref().model_dump(mode="json")}
+    paths = {}
+    for check in CALLBACK_CHECKS:
+        folder = Path(output) / check
+        folder.mkdir(parents=True, exist_ok=True)
+        if check == "REQ-17":
+            group.validate_case_parts(cases[check])
+            parts = [{**common, "cases": deepcopy(part)} for part in cases[check]]
+            raws = {f"part-{i}.json": canonical_json(part) for i, part in enumerate(parts, 1)}
+            manifest = {**common, "schema": group.SCHEMA, "parts": [
+                {"index": i, "file": f"part-{i}.json", "file_sha256": sha256_hex(raws[f"part-{i}.json"]),
+                 "manifest_sha256": sha256_hex(canonical_json(part))} for i, part in enumerate(parts, 1)]}
+            group.validate_parts(manifest, parts)
+            for name, raw in raws.items():
+                write(folder / name, raw)
+        else:
+            projection.validate_cases(check, cases[check])
+            manifest = {**common, "cases": deepcopy(cases[check])}
+        write(folder / "manifest.json", canonical_json(manifest))
+        paths[check] = folder / "manifest.json"
+    return paths
 
 
 def boot(stock, kubeconfig, state, namespaces):
@@ -274,9 +354,14 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, checks, targets, store=str(store))
+    selected = config["update"]["allowed_checks"]
     fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
-                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER
-                 if cid in config["update"]["allowed_checks"]]
+                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in selected]
+    # One callback session per version; the candidate manifests appear with its target.
+    fragments += [(side, {"engine_sensor": {"prepared": str(states[side]["callback_prepared"]),
+                                            "manifest": str(states[side]["callback_manifests"] / cid / "manifest.json"),
+                                            "max_duration_seconds": 300}}, cid)
+                  for side in SIDES for cid in CALLBACK_CHECKS if cid in selected]
     merged = campaign.merge_fragments(config, pack, fragments)
     declared = campaign.declare_scenarios(config, pack, envs, scenarios)
     return config, {"fragments": merged, "declared_scenarios": declared,
@@ -343,6 +428,7 @@ def execute(args):
         result["phase"] = "prepare-sensors"
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root) for side in SIDES}
         stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
+        cases = callback_cases(root / "callback-cases")
         baseline, candidate = states["baseline"], states["candidate"]
         result["phase"] = "start-" + baseline["release"]["version"]
         print(result["phase"], flush=True)
@@ -353,6 +439,8 @@ def execute(args):
         candidate_dir = _owned_directory(captures / "candidate", 0o700)
         declared_path = stock.save(candidate_dir, "declared-environment.json", declared.model_dump(mode="json"))
         envs = [observed["environment"], declared]
+        callback_manifests(baseline["callback"], observed["environment"], observed["target"], cases,
+                           baseline["callback_manifests"])
         candidate_target = published / "candidate-target.json"
         result["phase"] = "campaign-config"
         config, assembly = campaign_configuration(
@@ -384,10 +472,16 @@ def execute(args):
             captured = observe_side(stock, kubeconfig, context, candidate, devices, candidate_dir, declared=declared)
             return {"target": captured["target_path"].read_bytes()}
 
+        def publish_candidate(captured):
+            # Callback manifests name the published target, so they go first; the target last.
+            callback_manifests(candidate["callback"], declared, json.loads(captured["target"]), cases,
+                               candidate["callback_manifests"], write=publish)
+            publish(candidate_target, captured["target"])
+
         remaining = (deadline - datetime.now(deadline.tzinfo)).total_seconds()
         report = handoff(run_dir, guard_alive=guard.alive, remove_baseline=remove_baseline,
                          start_candidate=start_candidate,
-                         publish_candidate=lambda captured: publish(candidate_target, captured["target"]),
+                         publish_candidate=publish_candidate,
                          deadline=time.monotonic() + max(0.0, remaining))
         stock.save(export, "handoff.json", report)
         result["phase"] = "guard-update-finish"

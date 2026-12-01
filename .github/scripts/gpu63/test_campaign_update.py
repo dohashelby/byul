@@ -170,3 +170,34 @@ def test_a_declared_environment_matches_only_the_same_recorded_facts():
     observed = environment(id="ENV-OBSERVED", engine={"name": "vllm", "version": "0.31.0"})
     other = environment(id="ENV-OTHER", engine={"name": "vllm", "version": "0.30.0"})
     assert stock.same_environment(declared, observed) and not stock.same_environment(declared, other)
+
+
+def test_callback_manifests_bind_each_version_session_env_and_target(tmp_path):
+    from guard.executors import cache_timing_group as group
+    from guard.executors import engine_callback_projection as projection
+    from guard.models import canonical_json, sha256_hex
+    cases = front.callback_cases(tmp_path / "cases")
+    env = environment(id="ENV-SIDE", engine={"name": "vllm", "version": "0.31.0"})
+    target = {"lab": False, "kubernetes": {"run_id": "run"}, "guard_sensor_overlay": {"schema": "guard-sensor-overlay/1"}}
+    written = []
+
+    def write(path, raw):
+        written.append(path.relative_to(tmp_path / "out").as_posix())
+        path.write_bytes(raw)
+
+    paths = front.callback_manifests({"session": SESSION}, env, target, cases, tmp_path / "out", write=write)
+    assert set(paths) == set(front.CALLBACK_CHECKS) == {"REQ-17", "REQ-18"}
+    # The group's parts exist before the group manifest that names them.
+    assert written == ["REQ-17/part-1.json", "REQ-17/part-2.json", "REQ-17/manifest.json", "REQ-18/manifest.json"]
+    for check, path in paths.items():
+        manifest = json.loads(path.read_bytes())
+        assert manifest["session"] == SESSION and manifest["target_sha256"] == sha256_hex(canonical_json(target))
+        assert manifest["environment_ref"] == env.ref().model_dump(mode="json")
+    timing = json.loads(paths["REQ-17"].read_bytes())
+    assert timing["schema"] == group.SCHEMA and len(group.load_parts(timing, paths["REQ-17"].parent)) == group.PARTS
+    assert json.loads(paths["REQ-18"].read_bytes())["schema"] == projection.SCHEMA
+
+
+def test_both_versions_get_identical_callback_cases(tmp_path):
+    first, second = front.callback_cases(tmp_path / "a"), front.callback_cases(tmp_path / "b")
+    assert first == second and len(first["REQ-17"]) == 2

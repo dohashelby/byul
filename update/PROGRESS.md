@@ -1,3 +1,10 @@
+## 2026-12-01 — 실측 앞단에 callback 센서 연결
+
+- 한 일: 판본마다 callback 세션 하나(기본 옵션)를 센서 연쇄에 붙이고 REQ-17·18 사례 manifest를 판본별 세션·ENV·대상에 묶는다. 후보 판본 manifest는 후보 대상 파일보다 먼저 원자적으로 게시한다.
+- 테스트 결과: 로컬 실행 없음. gpu63 스크립트 CI로 확인한다.
+- 다음 단계: 입력 관측(REQ-08), 기록 생산자·세션 입력.
+- 막힌 것: REQ-19·20은 소유 lab 대상이 필요하다(기본 판본 실측에서는 UNKNOWN 후보).
+
 ## 2026-12-01 — 플랫폼 AWS 실측 실행 버튼
 
 - 한 일: 사용자 결정(GitHub 워크플로 경유)대로 `.github/workflows/campaign-measure.yml`(확인 비용 대조 → Lambda 사전 확인·기동 → SSM으로 `campaign_update.py` 실행 → 항상 정지)과 플랫폼 `GET/POST /api/update/measurement`, 검증 실행 화면의 "실측 실행"·비용 확인 창을 더했다. 같은 요청의 15분 안 재실행을 막고, 토큰은 응답에 내지 않는다.

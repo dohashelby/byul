@@ -209,3 +209,47 @@ def test_a_missing_cilium_agent_leaves_plt07_its_own_gap_and_keeps_the_target():
     augment = front.cilium_agent_pin(stock, "/nonexistent-kubeconfig", "baseline", result)
     assert augment(target, None) is target and "cilium_agent" not in target
     assert set(result["plt07_cilium_errors"]) == {"baseline"}
+
+
+def _binding(role, digit, ip):
+    return {"namespace": "run-a", "namespace_uid": "1" * 8 + "-1111-1111-1111-" + "1" * 12, "pod": "record-" + role,
+            "pod_uid": f"{digit * 8}-{digit * 4}-{digit * 4}-{digit * 4}-{digit * 12}", "container": role,
+            "container_id": "containerd://" + digit * 64, "image": "docker.io/vllm/vllm-openai@sha256:" + "a" * 64,
+            "image_id": "sha256:" + "b" * 64, "restart_count": 0, "node": "node-a", "pod_ip": ip,
+            "started_at": "2026-12-01T00:00:00Z"}
+
+
+def test_lab_receivers_are_plain_owned_pods_without_gpu_or_writable_mounts():
+    pods = front.record_pods(stock, "run-a", "docker.io/vllm/vllm-openai@sha256:" + "a" * 64,
+                             {"collector": "/h/collector", "sink": "/h/sink"})
+    assert [pod["metadata"]["labels"]["app"] for pod in pods] == ["record-collector", "record-sink"]
+    for pod in pods:
+        container, = pod["spec"]["containers"]
+        assert container["imagePullPolicy"] == "Never" and "nvidia.com/gpu" not in json.dumps(container["resources"])
+        assert container["volumeMounts"] == [{"name": "record-transport", "mountPath": "/guard-record-transport",
+                                              "readOnly": True}]
+        assert container["securityContext"]["runAsNonRoot"] and pod["spec"]["automountServiceAccountToken"] is False
+    compile(front.RECORD_SERVER, "record-server", "exec")
+    policies = front.record_network_policies(stock, "run-a")
+    assert set(policies) == {"record-engine-egress", "record-collector-ingress", "record-collector-egress",
+                             "record-sink-ingress"}
+
+
+def test_front_step_record_declaration_is_what_plt09_accepts(tmp_path):
+    from types import SimpleNamespace
+    from guard.executors import record_transport
+    from guard.executors.kubernetes_record_transport import declared_transport
+    collector, sink = _binding("collector", "3", "10.0.0.3"), _binding("sink", "4", "10.0.0.4")
+    fake = SimpleNamespace(owned_namespace=lambda *_: {"metadata": {}},
+                           read=lambda *args: {"role": args[-1]},
+                           inputs=SimpleNamespace(_binding=lambda pod, namespace, role: {"collector": collector,
+                                                                                         "sink": sink}[role]))
+    declared = front.record_transport_declaration(fake, "/kubeconfig", "run-a", "uid")
+    engine = _binding("engine", "2", "10.0.0.2")
+    target = {"lab": False, "kubernetes": {"context": "owned", "engine": engine}, "record_transport": declared}
+    bindings, segments = declared_transport(target)
+    assert set(bindings) == {"engine", "collector"} and "sink" not in bindings
+    names = ["engine-collector", "collector-sink"]
+    assert record_transport._segments({"record_segments": segments}, names) == segments
+    assert [row["host"] for row in segments] == ["10.0.0.3", "10.0.0.4"]
+    assert all(row["client_cert"].startswith("/guard-record-transport/") for row in segments)

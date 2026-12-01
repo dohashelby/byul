@@ -50,6 +50,8 @@ SENSOR_MOUNTS = {
     "native-input": (sensor_chain.ROOTS["native_input"], True),
     "native-input-data": (sensor_chain.ROOTS["native_input"] + "/data", False),
     "profiler-traces": (PROFILER_TRACES, False),
+    # PLT-09 lab transport: the engine's CA and sender certificate (read-only).
+    "record-transport": ("/guard-record-transport", True),
 }
 REQUIRED_MOUNTS = {"sensor-chain", "lifecycle-assets", "lifecycle-data", "profiler-traces"}
 PART_MOUNTS = {"lifecycle": {"lifecycle-assets"}, "engine_callbacks": {"engine-callbacks"},
@@ -237,14 +239,18 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
                                                          collection_probe=collection_probe)
+    record_dirs = record_transport_assets(stock, folder)
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
-             "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks)}
+             "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks),
+             "record-transport": str(record_dirs["engine"])}
     overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"])
+    # The PLT-09 lab receivers share the namespace; the stock Pod checks leave them out.
+    metadata["lab_roles"] = sorted(RECORD_ROLES.values())
     return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
             "probe": probe, "cache": cache, "folder": folder, "overlay": overlay,
             "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
-            "callback_manifests": folder / "callback-manifests"}
+            "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs}
 
 
 def prepare_callbacks(output):
@@ -312,6 +318,128 @@ def callback_manifests(callback, environment, target, cases, output, *, write=No
     return paths
 
 
+# PLT-09 lab collector and sink (2026-12-01 user decision): two TLS receivers in the owned
+# namespace, built from the release image's own Python. Each answers one record line
+# from a sender holding a lab-CA client certificate, and refuses anonymous senders.
+RECORD_DIR = "/guard-record-transport"
+RECORD_NAMES = {"collector": "collector.guard-lab", "sink": "sink.guard-lab", "engine": "engine.guard-lab"}
+RECORD_WRONG_NAME = "wrong.guard-lab"
+RECORD_PORTS = {"collector": 8443, "sink": 8444}
+RECORD_ROLES = {"collector": "record-collector", "sink": "record-sink"}
+RECORD_SERVER = """import socket,ssl,sys,threading
+port=int(sys.argv[1]);d='/guard-record-transport/'
+ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+ctx.load_cert_chain(d+'server.pem',d+'server-key.pem');ctx.load_verify_locations(d+'ca.pem');ctx.verify_mode=ssl.CERT_REQUIRED
+srv=socket.create_server(('0.0.0.0',port))
+def serve(conn):
+ try:
+  conn.settimeout(10)
+  with ctx.wrap_socket(conn,server_side=True) as tls:
+   line=b''
+   while not line.endswith(b'\\n') and len(line)<128:
+    chunk=tls.recv(128)
+    if not chunk:break
+    line+=chunk
+   if line.startswith(b'guard-record ') and line.endswith(b'\\n'):tls.sendall(b'guard-ack '+line[13:])
+ except Exception:pass
+ finally:conn.close()
+while True:
+ conn,_=srv.accept();threading.Thread(target=serve,args=(conn,),daemon=True).start()
+"""
+
+
+def _openssl(stock, *args):
+    stock.command("openssl", *map(str, args), limit=65536, timeout=28)
+
+
+def record_transport_assets(stock, folder):
+    """Lab CA plus per-Pod certificates; each Pod gets only its own files (engine user, 0400 keys)."""
+    root = _owned_directory(folder / "record-transport", 0o700)
+    ca = _owned_directory(root / "ca", 0o700)
+    _openssl(stock, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+             "-keyout", ca / "ca-key.pem", "-out", ca / "ca.pem", "-days", 2, "-subj", "/CN=guard-lab-ca",
+             "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+
+    def leaf(name, destination, stem):
+        key, request, ext = destination / f"{stem}-key.pem", ca / f"{stem}-{name}.csr", ca / f"{stem}-{name}.ext"
+        ext.write_text(f"subjectAltName=DNS:{name}\nbasicConstraints=CA:FALSE\n", encoding="ascii")
+        _openssl(stock, "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                 "-keyout", key, "-out", request, "-subj", f"/CN={name}")
+        _openssl(stock, "x509", "-req", "-in", request, "-CA", ca / "ca.pem", "-CAkey", ca / "ca-key.pem",
+                 "-set_serial", "0x" + os.urandom(8).hex(), "-days", 2, "-extfile", ext, "-out", destination / f"{stem}.pem")
+
+    dirs = {}
+    for role in ("engine", "collector", "sink"):
+        destination = _owned_directory(root / role, 0o755)
+        (destination / "ca.pem").write_bytes((ca / "ca.pem").read_bytes())
+        if role != "engine":
+            leaf(RECORD_NAMES[role], destination, "server")
+        if role != "sink":
+            leaf(RECORD_NAMES[role], destination, "client")
+        for path in destination.iterdir():
+            os.chown(path, ENGINE_UID, 0)
+            path.chmod(0o400 if path.name.endswith("-key.pem") else 0o444)
+        dirs[role] = destination
+    return dirs
+
+
+def record_pods(stock, run, image, dirs):
+    pods = []
+    for role, label in RECORD_ROLES.items():
+        pods.append({"apiVersion": "v1", "kind": "Pod", "metadata": {
+            "name": label, "namespace": run, "labels": {"app": label, "guard.run": run, stock.LABEL: run}},
+            "spec": {"serviceAccountName": "default", "automountServiceAccountToken": False,
+                     "enableServiceLinks": False, "restartPolicy": "Never",
+                     "containers": [{"name": role, "image": image, "imagePullPolicy": "Never",
+                                     "command": ["python3", "-I", "-S", "-B", "-u", "-c", RECORD_SERVER,
+                                                 str(RECORD_PORTS[role])],
+                                     "securityContext": {"allowPrivilegeEscalation": False, "runAsNonRoot": True,
+                                                         "runAsUser": ENGINE_UID, "runAsGroup": 0},
+                                     "resources": {"limits": {"cpu": "200m", "memory": "128Mi"}},
+                                     "volumeMounts": [{"name": "record-transport", "mountPath": RECORD_DIR,
+                                                       "readOnly": True}]}],
+                     "volumes": [{"name": "record-transport",
+                                  "hostPath": {"path": str(dirs[role]), "type": "Directory"}}]}})
+    return pods
+
+
+def record_network_policies(stock, run):
+    """Engine → collector and collector → sink only; everything else stays denied."""
+    def select(app):
+        return {"matchLabels": {"app": app, "guard.run": run}}
+    engine, collector, sink = select(stock.ROLE_LABELS["engine"]), select(RECORD_ROLES["collector"]), select(RECORD_ROLES["sink"])
+    to_collector = [{"protocol": "TCP", "port": RECORD_PORTS["collector"]}]
+    to_sink = [{"protocol": "TCP", "port": RECORD_PORTS["sink"]}]
+    return {
+        "record-engine-egress": {"podSelector": engine, "policyTypes": ["Egress"],
+                                 "egress": [{"to": [{"podSelector": collector}], "ports": to_collector}]},
+        "record-collector-ingress": {"podSelector": collector, "policyTypes": ["Ingress"],
+                                     "ingress": [{"from": [{"podSelector": engine}], "ports": to_collector}]},
+        "record-collector-egress": {"podSelector": collector, "policyTypes": ["Egress"],
+                                    "egress": [{"to": [{"podSelector": sink}], "ports": to_sink}]},
+        "record-sink-ingress": {"podSelector": sink, "policyTypes": ["Ingress"],
+                                "ingress": [{"from": [{"podSelector": collector}], "ports": to_sink}]},
+    }
+
+
+def record_transport_declaration(stock, kubeconfig, run, uid):
+    """The target's `record_transport`: the collector as a bound sender and both segments."""
+    namespace = stock.owned_namespace(kubeconfig, run, uid)
+    pods = {role: stock.read(kubeconfig, "-n", run, "get", "pod", label) for role, label in RECORD_ROLES.items()}
+    bindings = {role: stock.inputs._binding(pod, namespace, role) for role, pod in pods.items()}
+
+    def segment(name, sender, receiver, client_dir):
+        return {"name": name, "container": sender, "host": bindings[receiver]["pod_ip"], "port": RECORD_PORTS[receiver],
+                "server_name": RECORD_NAMES[receiver], "wrong_server_name": RECORD_WRONG_NAME,
+                "ca_file": client_dir + "/ca.pem", "client_cert": client_dir + "/client.pem",
+                "client_key": client_dir + "/client-key.pem"}
+
+    # Names follow the confirmed enterprise segments (PLT-09 record_transport_segments).
+    return {"pods": {"collector": bindings["collector"]},
+            "segments": [segment("engine-collector", "engine", "collector", RECORD_DIR),
+                         segment("collector-sink", "collector", "sink", RECORD_DIR)]}
+
+
 def boot(stock, kubeconfig, state, namespaces):
     """Owned namespace, deny-all network, the engine Deployment and the probe; wait until Ready."""
     run, cache = state["run"], state["cache"]
@@ -328,10 +456,14 @@ def boot(stock, kubeconfig, state, namespaces):
     stock.verify_network(kubeconfig, run, serving=False)
     stock.create(kubeconfig, state["deployment"])
     stock.create(kubeconfig, state["probe"])
+    for pod in record_pods(stock, run, state["release"]["image"], state["record_dirs"]):
+        stock.create(kubeconfig, pod)
     stock.kube(kubeconfig, "-n", run, "rollout", "status", "deployment/serving-engine",
                f"--timeout={ROLLOUT_SECONDS}s", timeout=ROLLOUT_SECONDS + 5)
     stock.kube(kubeconfig, "-n", run, "wait", "--for=condition=Ready", f"pod/{state['probe']['metadata']['name']}",
                "--timeout=60s", timeout=65)
+    for label in RECORD_ROLES.values():
+        stock.kube(kubeconfig, "-n", run, "wait", "--for=condition=Ready", f"pod/{label}", "--timeout=60s", timeout=65)
     state.update(uid=uid, account_uid=account)
 
 
@@ -354,6 +486,21 @@ def cilium_agent_pin(stock, kubeconfig, side, result):
     return augment
 
 
+def target_additions(stock, kubeconfig, state, side, result):
+    """Read-only target additions of one version: the PLT-07 Cilium pin and the PLT-09 senders."""
+    cilium = cilium_agent_pin(stock, kubeconfig, side, result)
+
+    def augment(target, env):
+        target = cilium(target, env)
+        try:
+            declared = record_transport_declaration(stock, kubeconfig, state["run"], state["uid"])
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            result.setdefault("plt09_transport_errors", {})[side] = stock.diagnostic(error)
+            return target
+        return {**target, "record_transport": declared}
+    return augment
+
+
 def observe_side(stock, kubeconfig, context, state, devices, output, *, declared=None, augment=None):
     captured, identities, prefix_error = stock.observe(
         kubeconfig, context, state["run"], state["uid"], state["metadata"], state["probe"]["metadata"]["name"],
@@ -364,6 +511,8 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
         if name != "deny-all":
             stock.add_network_policy(kubeconfig, state["run"], name, spec)
     stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
+    for name, spec in record_network_policies(stock, state["run"]).items():
+        stock.add_network_policy(kubeconfig, state["run"], name, spec)
     stock.save(output, "startup-prefix-status.json", {"error": prefix_error})
     state.update(captured=captured, identities=identities)
     return captured
@@ -466,7 +615,7 @@ def execute(args):
         boot(stock, kubeconfig, baseline, namespaces)
         baseline_dir = _owned_directory(captures / "baseline", 0o700)
         observed = observe_side(stock, kubeconfig, context, baseline, devices, baseline_dir,
-                                augment=cilium_agent_pin(stock, kubeconfig, "baseline", result))
+                                augment=target_additions(stock, kubeconfig, baseline, "baseline", result))
         declared = declared_environment(stock, candidate["metadata"], observed["environment"])
         candidate_dir = _owned_directory(captures / "candidate", 0o700)
         declared_path = stock.save(candidate_dir, "declared-environment.json", declared.model_dump(mode="json"))
@@ -507,7 +656,7 @@ def execute(args):
             print(result["phase"], flush=True)
             boot(stock, kubeconfig, candidate, namespaces)
             captured = observe_side(stock, kubeconfig, context, candidate, devices, candidate_dir, declared=declared,
-                                    augment=cilium_agent_pin(stock, kubeconfig, "candidate", result))
+                                    augment=target_additions(stock, kubeconfig, candidate, "candidate", result))
             if obs11:
                 collect_obs11(stock, kubeconfig, captured, candidate_dir, policy.values.get("OBS-11", {}), obs11["candidate"], result)
             return {"target": captured["target_path"].read_bytes()}

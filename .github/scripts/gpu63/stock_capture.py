@@ -469,6 +469,10 @@ def ready_snapshot(kubeconfig, run, namespace_uid, metadata, probe_name):
     namespace = owned_namespace(kubeconfig, run, namespace_uid)
     ns = namespace["metadata"]
     pods = read(kubeconfig, "-n", run, "get", "pods")["items"]
+    # Declared lab receivers (campaign PLT-09) share the namespace; only their exact role labels leave.
+    lab_roles = set(metadata.get("lab_roles", ()))
+    pods = [pod for pod in pods if pod["metadata"].get("labels", {}).get("app") not in lab_roles
+            or pod["metadata"]["labels"]["app"] in ROLE_LABELS.values()]
     if len(pods) != 2:
         raise ValueError("MAIN_ORDINARY_POD_ROSTER_CHANGED")
     engine, = [pod for pod in pods if pod["metadata"]["labels"].get("app") == ROLE_LABELS["engine"]]

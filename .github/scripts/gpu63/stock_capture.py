@@ -294,7 +294,20 @@ def strip_sensor_overlay(pod, overlay):
     return pod
 
 
-def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_environment=None, overlay=None):
+def _approved_template(args, container, volumes, chat_template):
+    """The enterprise-approved chat template launch (`v2-template`): one exact file, read-only."""
+    if chat_template is None:
+        return "--chat-template" not in args
+    path = chat_template["container_path"]
+    mounts = [mount for mount in container["volumeMounts"] if mount.get("mountPath") == path]
+    return (args.count("--chat-template") == 1 and args[args.index("--chat-template") + 1] == path
+            and len(mounts) == 1 and mounts[0].get("readOnly") is True
+            and not any(mounts[0].get(key) for key in ("subPath", "subPathExpr", "mountPropagation"))
+            and volumes.get(mounts[0]["name"], {}).get("hostPath") == {"path": chat_template["host_file"], "type": "File"})
+
+
+def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_environment=None, overlay=None,
+                    chat_template=None):
     if role == "engine":
         pod = strip_sensor_overlay(pod, overlay)
     spec = pod["spec"]
@@ -328,7 +341,9 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
     resources = container["resources"]
     if (container["name"] != "engine" or launch is None or container.get("command") != ENGINE_ENTRYPOINT
             or launch["command"] != ENGINE_ENTRYPOINT
-            or args != launch["argv"] or FORBIDDEN_ARGS & {argument.split("=", 1)[0] for argument in args}
+            or args != launch["argv"]
+            or (FORBIDDEN_ARGS - ({"--chat-template"} if chat_template else set())) & {argument.split("=", 1)[0] for argument in args}
+            or not _approved_template(args, container, volumes, chat_template)
             or [value for key, value in zip(args, args[1:]) if key == "--tensor-parallel-size"] != ["1"]
             or args[0] != "/models"
             or any(resources.get(kind, {}).get("nvidia.com/gpu") != "1" for kind in ("limits", "requests"))
@@ -337,7 +352,8 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
                    for key, value in (OFFLINE_ENV | {"VLLM_USE_V2_MODEL_RUNNER": "0"}).items())
             or any(entry.get("name") in {"PYTHONPATH", "VLLM_SERVER_DEV_MODE", "BYUL_CODE_MARKER_ROOT"}
                    for entry in environment)
-            or {mount.get("mountPath") for mount in container["volumeMounts"]} != {"/models", "/cache", "/dev/shm"}
+            or {mount.get("mountPath") for mount in container["volumeMounts"]}
+            != {"/models", "/cache", "/dev/shm", *([chat_template["container_path"]] if chat_template else [])}
             or model_mount.get("readOnly") is not True
             or any(model_mount.get(key) for key in ("subPath", "subPathExpr", "mountPropagation"))
             or model_volume.get("hostPath") != {"path": str(model), "type": "Directory"}
@@ -347,9 +363,12 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
         raise ValueError("MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED")
 
 
-def render_side(host_root, run, release, model, *, collection_probe=False):
+def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False):
+    # `approved_template`: launch with the enterprise-approved guard chat template (render generation
+    # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
     raw, probe_raw, metadata = lab.render(
-        UPDATE / "tests/fixtures/aws-handoff-20261026", generation="v2-default", profile="reference",
+        UPDATE / "tests/fixtures/aws-handoff-20261026", generation="v2-template" if approved_template else "v2-default",
+        profile="reference",
         run_id=run, engine_image=release["image"], engine_version=release["version"],
         model_revision=REVISION, model_id=MODEL, model_host_snapshot=str(model), host_root=str(host_root),
         release_launch=True, max_model_len=4096,
@@ -384,7 +403,8 @@ def render_side(host_root, run, release, model, *, collection_probe=False):
     metadata["outputs_sha256"] = {"engine.yaml": sha256_hex(canonical_json(deployment)),
                                  "probe.yaml": sha256_hex(canonical_json(probe))}
     _check_pod_spec(template, "engine", run, model, metadata["launch"],
-                    cache=cache, expected_environment=metadata["stock_environment"])
+                    cache=cache, expected_environment=metadata["stock_environment"],
+                    chat_template=metadata.get("chat_template"))
     _check_pod_spec(probe, "probe", run, model)
     return metadata, deployment, probe, cache
 
@@ -483,7 +503,8 @@ def ready_snapshot(kubeconfig, run, namespace_uid, metadata, probe_name):
     probe, = [pod for pod in pods if pod["metadata"]["name"] == probe_name]
     _check_pod_spec(engine, "engine", run, metadata["model_host_snapshot"], metadata["launch"],
                     cache=metadata["cache_path"], expected_environment=metadata["stock_environment"],
-                    overlay=metadata.get("sensor_overlay"))
+                    overlay=metadata.get("sensor_overlay"),
+                    chat_template=metadata.get("chat_template"))
     _check_pod_spec(probe, "probe", run, metadata["model_host_snapshot"])
     bindings = {role: inputs._binding(pod, namespace, role, ROLE_LABELS[role])
                 for role, pod in (("engine", engine), ("probe", probe))}
@@ -587,6 +608,10 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
     target["comparison_config"]["launch"] = {
         "argv": metadata["launch"]["argv"].copy(), "max_model_len": metadata["max_model_len"],
         "offline_env": OFFLINE_ENV.copy()}
+    if metadata.get("chat_template") is not None:
+        # REQ-07·SUP-03 bind the approved template the launch selects (path and bytes hash).
+        target["comparison_config"]["launch"]["chat_template"] = {
+            key: metadata["chat_template"][key] for key in ("container_path", "sha256")}
     if metadata.get("sensor_overlay") is not None:
         target["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
     try:

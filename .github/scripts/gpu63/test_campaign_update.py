@@ -314,7 +314,8 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
         # The sensor-carrying engine Pod passes the stock checks once its declared overlay is removed.
         stock._check_pod_spec(deployment["spec"]["template"], "engine", run, metadata["model_host_snapshot"],
                               metadata["launch"], cache=metadata["cache_path"],
-                              expected_environment=metadata["stock_environment"], overlay=metadata["sensor_overlay"])
+                              expected_environment=metadata["stock_environment"], overlay=metadata["sensor_overlay"],
+                              chat_template=metadata["chat_template"])
         env = stock.inputs.environment(metadata, inventory=stock.MODEL_INVENTORY, gpu_model="NVIDIA L4",
                                        driver="550.90.07", observed_engine_version=metadata["engine_version"],
                                        external_platform="Linux x86_64")
@@ -376,6 +377,12 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     assert set(removed) == {root.name + "-baseline", root.name + "-candidate"}
     record_pods = [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"].startswith("record-")]
     assert len(record_pods) == 4
+    # Both versions launch with the enterprise-approved guard chat template (REQ-07·SUP-03 policy).
+    from guard.adapters import vllm
+    for doc in created:
+        if doc["kind"] == "Deployment":
+            args = doc["spec"]["template"]["spec"]["containers"][0]["args"]
+            assert args[args.index("--chat-template") + 1] == vllm.CHAT_TEMPLATE_CONTAINER_PATH
 
 
 def test_the_api_servers_omitted_false_read_only_is_the_same_mount():

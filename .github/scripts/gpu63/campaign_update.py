@@ -237,7 +237,8 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
-                                                         collection_probe=collection_probe)
+                                                         collection_probe=collection_probe, approved_template=True)
+    install_approved_template(metadata["chat_template"])
     record_dirs = record_transport_assets(stock, folder)
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-data": str(journal),
              "engine-callbacks": str(callbacks), "record-transport": str(record_dirs["engine"])}
@@ -248,6 +249,22 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
             "probe": probe, "cache": cache, "folder": folder, "overlay": overlay, "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
             "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs}
+
+
+def install_approved_template(declared):
+    """Write the enterprise-approved guard chat template where the engine Pod mounts it (read-only)."""
+    import hashlib
+    from guard.adapters import vllm
+    source = Path(vllm.__file__).with_name("assets") / "chat" / (vllm.CHAT_TEMPLATE_PROFILE + ".jinja")
+    raw = source.read_bytes()
+    if (hashlib.sha256(raw).hexdigest() != declared["sha256"] or declared["sha256"] != vllm.CHAT_TEMPLATE_SHA256
+            or declared["container_path"] != vllm.CHAT_TEMPLATE_CONTAINER_PATH):
+        raise ValueError("CAMPAIGN_APPROVED_TEMPLATE_CHANGED")
+    path = Path(declared["host_file"])
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    path.chmod(0o444)
+    return path
 
 
 def prepare_callbacks(output):

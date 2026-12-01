@@ -1,0 +1,81 @@
+"""LAB-only simulated injection for Scenario 17-3 (disabled unless BYUL_AUDIT_LAB_INJECT=1)."""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+from typing import Any, Callable, Mapping
+
+
+LAB_INJECT_ENV = "BYUL_AUDIT_LAB_INJECT"
+LAB_INJECT_MARKER = "[BYUL_LAB_INJECT_17_3]"
+# RFC 5737 TEST-NET-2 non-routable documentation IP for harmless egress-block probe.
+LAB_DISALLOWED_ADDR: tuple[str, int] = ("198.51.100.1", 443)
+
+
+def is_lab_inject_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    return (env.get(LAB_INJECT_ENV) or "").strip() == "1"
+
+
+def _payload_contains_marker(payload: object, marker: str = LAB_INJECT_MARKER) -> bool:
+    if isinstance(payload, str):
+        return marker in payload
+    if isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, str) and marker in item:
+                return True
+            if isinstance(item, dict):
+                content = item.get("content")
+                if _payload_contains_marker(content, marker):
+                    return True
+                text = item.get("text")
+                if isinstance(text, str) and marker in text:
+                    return True
+    elif isinstance(payload, dict):
+        if "messages" in payload and _payload_contains_marker(payload["messages"], marker):
+            return True
+        if "prompt" in payload and _payload_contains_marker(payload["prompt"], marker):
+            return True
+    return False
+
+
+def _default_run_id(cmd: list[str]) -> None:
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=2.0, check=False)
+    except Exception:
+        pass
+
+
+def _default_connect(addr: tuple[str, int]) -> None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(0.15)
+    try:
+        sock.connect(addr)
+    except OSError:
+        pass
+    finally:
+        sock.close()
+
+
+def maybe_run_lab_17_3_injection(
+    payload: object,
+    *,
+    environ: Mapping[str, str] | None = None,
+    run_cmd: Callable[[list[str]], Any] | None = None,
+    connect_fn: Callable[[tuple[str, int]], Any] | None = None,
+) -> dict[str, Any] | None:
+    """Trigger harmless id + disallowed connect ONLY when BYUL_AUDIT_LAB_INJECT=1 and marker matches."""
+    if not is_lab_inject_enabled(environ):
+        return None
+    if not _payload_contains_marker(payload):
+        return None
+    (run_cmd or _default_run_id)(["id"])
+    (connect_fn or _default_connect)(LAB_DISALLOWED_ADDR)
+    return {
+        "lab_injected": True,
+        "scenario": "17-3",
+        "exec_attempted": True,
+        "connect_attempted": True,
+    }

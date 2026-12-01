@@ -57,6 +57,7 @@ EXTENDED_DEFAULTS = {
         "vllm_max_n_sequences": 16384,
         "vllm_media_url_allow_redirects": True,
         "scheduling_policy": "fcfs",
+        "byul_audit_lab_inject": False,
     },
     "sglang": {
         "enable_lora": False,
@@ -124,6 +125,7 @@ VLLM_ENV = {
     "VLLM_PLUGINS": "vllm_plugins_mode",
     "VLLM_MAX_N_SEQUENCES": "vllm_max_n_sequences",
     "VLLM_MEDIA_URL_ALLOW_REDIRECTS": "vllm_media_url_allow_redirects",
+    "BYUL_AUDIT_LAB_INJECT": "byul_audit_lab_inject",
 }
 
 

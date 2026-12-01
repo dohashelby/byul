@@ -229,6 +229,12 @@
                         "null"
                       ]
                     },
+                    "byul_audit_lab_inject": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "vllm_plugins_mode": {
                       "enum": [
                         "default",

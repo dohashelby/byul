@@ -2,7 +2,7 @@
 
 It adds back, on top of the minimum split, the inputs the control-node relay now
 fills: the engine node's management-listener copy, the asset report and the GPU
-snapshot. The checks compare it with the minimum render and with the relay's own
+snapshot, plus relayed engine audit records. The checks compare it with the minimum render and with the relay's own
 example unit, so a path that drifts on one side fails here instead of in AWS.
 """
 
@@ -66,15 +66,16 @@ def test_only_the_gateway_deployment_differs_from_the_minimum_path(full, split):
     assert changed == [("Deployment", "serving-gateway")]
 
 
-def test_the_arguments_are_the_minimum_ones_plus_exactly_the_five_inputs_in_order(full, split):
+def test_the_arguments_are_the_minimum_ones_plus_the_split_inputs_in_order(full, split):
     minimum = spec(split)["containers"][0]["args"]
     complete = spec(full)["containers"][0]["args"]
     assert complete[: len(minimum)] == minimum
     added = complete[len(minimum):]
     assert [item for item in added if item.startswith("--")] == [
-        "--asset-manifest", "--asset-report", "--observation-feed", "--observation-heartbeat", "--gpu-state"]
-    assert len(added) == 10
-    for flag in ("--asset-manifest", "--asset-report", "--gpu-state"):
+        "--asset-manifest", "--asset-report", "--observation-feed", "--observation-heartbeat", "--gpu-state",
+        "--engine-audit-dir"]
+    assert len(added) == 12
+    for flag in ("--asset-manifest", "--asset-report", "--gpu-state", "--engine-audit-dir"):
         assert flag not in minimum
     assert not any(a.startswith("management_listener=") for a in minimum)
 
@@ -93,6 +94,7 @@ def test_the_complete_arguments_are_accepted_by_the_gateway_cli_and_config(full)
     assert config.asset_manifest_path == "/etc/serving/verification/asset-manifest.json"
     assert config.asset_report_path == "/srv/serving/runtime/asset-report/asset-report.json"
     assert config.gpu_state_path == "/srv/serving/observation/gpu-status/gpu-state.json"
+    assert config.engine_audit_dir == "/srv/serving/observation/engine-audit"
     assert sorted(kind for kind, _ in config.observation_feeds) == ["hubble", "management_listener", "tetragon"]
     assert sorted(kind for kind, _ in config.observation_heartbeats) == ["hubble", "management_listener", "tetragon"]
 
@@ -112,6 +114,7 @@ def test_every_added_path_sits_under_a_read_only_mount_and_nothing_else_is_added
     assert not any("model" == v["name"] for v in volumes.values())
     args = pod["containers"][0]["args"]
     for path in (value_of(args, "--asset-report")[0], value_of(args, "--gpu-state")[0],
+                 value_of(args, "--engine-audit-dir")[0],
                  *[v.split("=", 1)[1] for v in value_of(args, "--observation-feed", "management_listener=")],
                  *[v.split("=", 1)[1] for v in value_of(args, "--observation-heartbeat", "management_listener=")]):
         assert any(path.startswith(mount_path + "/") for mount_path in mounts)
@@ -141,6 +144,7 @@ def test_the_relay_example_unit_writes_exactly_where_the_gateway_reads(full):
     assert feed == f"{relay.management_dir}/access.jsonl" and beat == f"{relay.management_dir}/heartbeat.json"
     assert value_of(args, "--asset-report")[0] == relay.asset_report
     assert value_of(args, "--gpu-state")[0] == relay.gpu_state
+    assert value_of(args, "--engine-audit-dir")[0] == relay.audit_dir
 
 
 def test_the_relay_reads_the_approved_manifest_the_gateway_mounts(full):

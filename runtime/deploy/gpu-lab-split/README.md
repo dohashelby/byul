@@ -33,7 +33,7 @@ Gateway와 증거 기록을 엔진이 없는 CPU 노드(통제 노드)로 옮기
 |---|---|
 | [`engine-agent/`](engine-agent/kustomization.yaml) | 엔진 노드(`byul.io/engine-node=true`) 전용 DaemonSet. 허용 목록 파일만 읽고 쓰기 없음, 네트워크 송수신 차단. 읽는 것: 관리 수신부 기록·heartbeat, GPU 상태, 감사 플러그인 기록(`engine-audit`), 모델 폴더(해시만) |
 | [`../agent/serving-runtime-node-relay.service.example`](../agent/serving-runtime-node-relay.service.example) | 통제 노드 중계. 관리 수신부 사본·감사 기록·asset 보고서·GPU 스냅샷을 Gateway 사용자(10000)로 쓴다. 설치기는 이 서비스를 설치하지 않으므로 값을 바꿔 직접 둔다 |
-| [`../gpu-lab-split-full/`](../gpu-lab-split-full/kustomization.yaml) | 최소 경로 렌더 위에 Gateway 인자 5개(`--asset-manifest`, `--asset-report`, 관리 수신부 피드·heartbeat, `--gpu-state`)와 읽기 전용 마운트 2개를 되돌린다. 렌더는 `kubectl kustomize deploy/gpu-lab-split-full` |
+| [`../gpu-lab-split-full/`](../gpu-lab-split-full/kustomization.yaml) | 최소 경로 렌더 위에 Gateway 인자 6개(`--asset-manifest`, `--asset-report`, 관리 수신부 피드·heartbeat, `--gpu-state`, `--engine-audit-dir`)와 읽기 전용 마운트 2개를 되돌린다. 렌더는 `kubectl kustomize deploy/gpu-lab-split-full` |
 
 순서: (1) 엔진 노드에 `kubectl label node <엔진 노드> byul.io/engine-node=true`, `kubectl apply -k deploy/gpu-lab-split/engine-agent`. 설치기 `--role engine`의 수집기(관리 수신부·GPU·감사 플러그인)는 엔진 노드에서 계속 돈다. (2) 통제 노드에 폴더를 소유자 10000, 모드 0750으로 만든다: `/srv/serving/runtime/management-access`, `/srv/serving/runtime/asset-report`, `/srv/serving/runtime/relay-state`, `/srv/serving/observation/gpu-status`, `/srv/serving/observation/engine-audit`. (3) 통제 노드 kubeconfig의 사용자는 서빙 네임스페이스에서 pods `get`·`list`와 pods/exec `create`만 갖는다. (4) 중계 서비스를 켠 뒤 `python -B -m tools.node_observation_relay run ... --once`로 한 번 돌려 종료 코드 0을 확인한다. (5) 마지막으로 `gpu-lab-split-full`을 렌더·diff·적용한다.
 
@@ -41,7 +41,7 @@ Gateway와 증거 기록을 엔진이 없는 CPU 노드(통제 노드)로 옮기
 - 모델 파일 무결성은 엔진 노드가 승인 manifest(통제 노드에서 파이프로 전달)에 대해 해시하고, Gateway는 그 결과를 신뢰하지 않는 관측(`node_report`)으로 다시 확인한다. 결과가 없거나 오래됐거나 manifest와 다르면 오류로 두며 요청은 막지 않는다.
 - GPU 스냅샷은 바이트 그대로 복사한다. 전달이 멈추면 `stale`로 보이고 0으로 보이지 않는다. `collected_at`은 엔진 노드 시계이므로 엔진 노드가 통제 노드보다 5초 넘게 앞서면 항상 stale로, 뒤처지면 그만큼 일찍 stale로 판정된다. `gpu-state.relay.json`에 시계 차이(`origin_clock_offset_ms`)를 남긴다.
 - 전달이 끊겨도 요청은 막지 않는다. 중계는 gap을 열고 heartbeat 갱신을 멈춘다. Gateway의 15초 규칙으로 수집원이 error가 되고 복구하면 저장된 위치부터 이어 받아 gap을 닫는다(S4-07).
-- 네이티브 관측기 receipts는 되돌리지 않는다(12/1 결정). 감사 플러그인 기록은 통제 노드 `engine-audit`에 복사되지만 Gateway 인자는 만들지 않았다(소비 쪽은 감사 플러그인 담당 범위).
+- 네이티브 관측기 receipts는 되돌리지 않는다(12/1 결정). 완전 경로에서는 통제 노드에 복사한 `engine-audit`를 Gateway가 `--engine-audit-dir`로 읽는다.
 - 통제 노드 kubeconfig의 exec 권한은 새 보호 대상이다.
 
 ## 최소 경로에서 꺼지는 것

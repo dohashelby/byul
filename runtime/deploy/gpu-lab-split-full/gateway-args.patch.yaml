@@ -1,6 +1,5 @@
 # JSON patch (RFC 6902) appending the inputs the minimum path removed. The values
-# are the base's own, except the asset report (new) and the three that now point at
-# relayed copies on the control node. The guard fails the render if the container
+# include the engine audit directory and the inputs relayed to the control node. The guard fails the render if the container
 # is not the gateway.
 - op: test
   path: /spec/template/spec/containers/0/name
@@ -15,3 +14,5 @@
 - {op: add, path: /spec/template/spec/containers/0/args/-, value: management_listener=/srv/serving/runtime/management-access/heartbeat.json}
 - {op: add, path: /spec/template/spec/containers/0/args/-, value: --gpu-state}
 - {op: add, path: /spec/template/spec/containers/0/args/-, value: /srv/serving/observation/gpu-status/gpu-state.json}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --engine-audit-dir}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: /srv/serving/observation/engine-audit}

@@ -1,0 +1,959 @@
+"""Control-node relay (tools/node_observation_relay.py): pull, resume, gap and heartbeat rules.
+
+The origin side is the real node agent reader over temporary directories and the
+real management-listener writer; the Gateway side is the real ObservationFeed, so
+the relay's output is judged by the code that reads it in production. Only the
+`kubectl exec` hop is replaced.
+"""
+
+import base64
+from datetime import datetime, timedelta, timezone
+import hashlib
+import io
+import json
+import os
+import subprocess
+from pathlib import Path
+from contextlib import redirect_stdout
+
+import pytest
+
+from serving_runtime.gateway.management_listener import AccessRecorder
+from serving_runtime.observation.observation_feed import ObservationFeed
+from serving_runtime.target import assets as asset_lib
+from tools import node_agent_assets as asset_tool
+from tools import node_agent_reader as reader
+from tools import node_observation_relay as relay_mod
+
+NODE = "engine-node-1"
+SCOPE = {"target_ref": "engine-a", "policy_ref": "policy-a", "environment": "lab", "run_id": "run-a"}
+
+
+class Origin:
+    """Engine-node files plus an in-process stand-in for `kubectl exec reader ...`."""
+
+    def __init__(self, tmp_path):
+        self.roots = {}
+        for group in reader.GROUPS:
+            (tmp_path / "origin" / group).mkdir(parents=True)
+            self.roots[group] = str(tmp_path / "origin" / group)
+        self.access = os.path.join(self.roots["management_access"], "access.jsonl")
+        self.heartbeat = os.path.join(self.roots["management_access"], "heartbeat.json")
+        self.down = None
+        self.calls = []
+        self.recorder = AccessRecorder(Path(self.access), heartbeat_path=Path(self.heartbeat), scope=SCOPE)
+        self.recorder._write_heartbeat("running")
+        self.model_root = str(tmp_path / "origin" / "models")
+
+    def record(self, count=1, path="/v1/models"):
+        for _ in range(count):
+            self.recorder.record(allowed=True, path=path, status_code=200, method="GET")
+
+    def beat(self, *, age_s=0.0, state="running"):
+        document = json.load(open(self.heartbeat))
+        document["updated_at"] = (datetime.now(timezone.utc) - timedelta(seconds=age_s)).isoformat()
+        document["state"] = state
+        document["processes"][0]["running"] = state == "running"
+        with open(self.heartbeat, "w") as handle:
+            json.dump(document, handle)
+
+    def __call__(self, args, stdin=None):
+        self.calls.append(list(args))
+        if self.down:
+            raise relay_mod.PullFailure(self.down)
+        out = io.StringIO()
+        if args and args[0] == "assets":
+            asset_tool.main(list(args), stdin=io.BytesIO(stdin or b""), stdout=out, model_root=self.model_root)
+            return json.loads(out.getvalue())
+        with redirect_stdout(out):
+            reader.main(list(args), roots=self.roots)
+        return json.loads(out.getvalue())
+
+
+@pytest.fixture()
+def origin(tmp_path):
+    item = Origin(tmp_path)
+    yield item
+    item.recorder.close()
+
+
+@pytest.fixture()
+def dirs(tmp_path):
+    result = {name: tmp_path / name for name in ("management", "audit", "state")}
+    for path in result.values():
+        path.mkdir()
+    return result
+
+
+class Clock:
+    """Fixed relay clock; starts at the real time because the Gateway judges ages by its own clock."""
+
+    def __init__(self, start=None):
+        self.now = start or datetime.now(timezone.utc)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += timedelta(seconds=seconds)
+
+
+def make(origin, dirs, clock=None, audit=False, expect_uid=None):
+    return relay_mod.Relay(
+        origin,
+        node=NODE,
+        management_dir=dirs["management"],
+        audit_dir=dirs["audit"] if audit else None,
+        state_dir=dirs["state"],
+        expect_uid=os.geteuid() if expect_uid is None else expect_uid,
+        clock=clock or Clock(),
+    )
+
+
+def lines(path):
+    return open(path, "rb").read().splitlines(keepends=True)
+
+
+def out(dirs, name="access.jsonl"):
+    return dirs["management"] / name
+
+
+def heartbeat(dirs):
+    return json.load(open(out(dirs, "heartbeat.json")))
+
+
+def provenance(directory):
+    return [json.loads(line) for line in open(directory / "relay-provenance.jsonl")]
+
+
+# --- copying ---------------------------------------------------------------------------------
+
+def test_complete_lines_are_copied_byte_for_byte_in_order(origin, dirs):
+    origin.record(3)
+    relay = make(origin, dirs)
+    result = relay.run_once()
+    assert result["ok"] is True and result["failures"] == []
+    assert open(out(dirs), "rb").read() == open(origin.access, "rb").read()
+
+
+def test_a_partial_last_line_waits_until_it_is_complete(origin, dirs):
+    origin.record(1)
+    with open(origin.access, "ab") as handle:
+        handle.write(b'{"partial":')
+    relay = make(origin, dirs)
+    relay.run_once()
+    assert open(out(dirs), "rb").read() == lines(origin.access)[0]
+    with open(origin.access, "ab") as handle:
+        handle.write(b'true}\n')
+    relay.run_once()
+    assert open(out(dirs), "rb").read() == open(origin.access, "rb").read()
+
+
+def test_a_line_longer_than_one_read_is_copied_whole_and_once(origin, dirs):
+    big = b'{"pad":"' + b"x" * (reader.MAX_READ + 50_000) + b'"}\n'
+    with open(origin.access, "wb") as handle:
+        handle.write(big)
+    relay = make(origin, dirs)
+    relay.run_once()
+    relay.run_once()
+    assert open(out(dirs), "rb").read() == big
+
+
+def test_a_new_relay_resumes_from_the_saved_offset_without_duplicates(origin, dirs):
+    origin.record(2)
+    make(origin, dirs).run_once()
+    origin.record(2)
+    make(origin, dirs).run_once()
+    assert open(out(dirs), "rb").read() == open(origin.access, "rb").read()
+    assert len(lines(out(dirs))) == 4
+
+
+def test_nothing_is_created_while_the_origin_has_no_record_file(origin, dirs):
+    os.unlink(origin.access)
+    result = make(origin, dirs).run_once()
+    assert result["failures"] == [] and not out(dirs).exists()
+    assert result["gaps_open"] == 0
+
+
+def test_output_files_are_private_to_the_gateway_user(origin, dirs):
+    origin.record(1)
+    make(origin, dirs).run_once()
+    for name in ("access.jsonl", "heartbeat.json", "relay-provenance.jsonl"):
+        info = os.stat(out(dirs, name))
+        assert info.st_uid == os.geteuid() and info.st_mode & 0o022 == 0 and info.st_mode & 0o004 == 0
+
+
+def test_the_relay_refuses_to_run_as_another_user_than_the_gateway(origin, dirs):
+    with pytest.raises(relay_mod.RelayError) as caught:
+        make(origin, dirs, expect_uid=os.geteuid() + 1)
+    assert caught.value.code == "WRONG_USER"
+
+
+def test_a_symlink_in_the_output_directory_is_not_followed(origin, dirs, tmp_path):
+    origin.record(1)
+    target = tmp_path / "elsewhere"
+    target.write_bytes(b"keep")
+    os.symlink(target, out(dirs))
+    result = make(origin, dirs).run_once()
+    assert result["ok"] is False and "OUTPUT_UNSAFE" in result["failures"]
+    assert target.read_bytes() == b"keep"
+
+
+# --- provenance ------------------------------------------------------------------------------
+
+def test_every_chunk_gets_a_provenance_entry_that_matches_its_bytes(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs)
+    relay.run_once()
+    origin.record(1)
+    relay.run_once()
+    entries = provenance(dirs["management"])
+    assert [(e["start"], e["segment"]) for e in entries] == [(0, 1), (entries[0]["end"], 1)]
+    data = open(out(dirs), "rb").read()
+    for entry in entries:
+        assert hashlib.sha256(data[entry["start"]:entry["end"]]).hexdigest() == entry["sha256"]
+        assert entry["node"] == NODE and entry["transport"] == "kubectl-exec"
+        assert entry["stream"] == "management_access/access.jsonl" and entry["received_at"].endswith("+00:00")
+        assert entry["trust"] == "untrusted_observation"
+        assert isinstance(entry["origin_node_time_ns"], int)
+
+
+# --- truncation, replacement and gaps -------------------------------------------------------
+
+def test_a_shrunk_source_starts_a_new_segment_and_leaves_a_gap_open(origin, dirs):
+    origin.record(3)
+    relay = make(origin, dirs)
+    relay.run_once()
+    old = open(out(dirs), "rb").read()
+    first = lines(origin.access)[0]
+    with open(origin.access, "wb") as handle:  # shorter than what was already consumed
+        handle.write(first[:20] + b"\n")
+    fresh = open(origin.access, "rb").read()
+    result = relay.run_once()
+    assert result["gaps_open"] == 1
+    assert open(out(dirs), "rb").read() == fresh
+    assert open(dirs["management"] / "access.jsonl.segment-1", "rb").read() == old
+    gap = relay.state["gaps"][0]
+    assert gap["cause"][0]["name"] == "source_truncated" and gap["closed_at"] is None
+    relay.run_once()
+    relay.run_once()
+    assert len(relay.state["gaps"]) == 1 and relay.state["gaps"][0]["gap_id"] == gap["gap_id"]
+    assert provenance(dirs["management"])[-1]["segment"] == 2
+
+
+def test_a_different_head_with_a_bigger_file_is_a_replacement_not_growth(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs)
+    relay.run_once()
+    with open(origin.access, "rb") as handle:
+        original = handle.read()
+    replaced = bytes(reversed(original[:60])) + original[60:] + original
+    os.unlink(origin.access)
+    with open(origin.access, "wb") as handle:
+        handle.write(replaced)
+    result = relay.run_once()
+    assert result["gaps_open"] == 1
+    assert relay.state["gaps"][0]["cause"][0]["name"] == "source_replaced"
+    assert open(out(dirs), "rb").read() == replaced
+
+
+def test_the_same_bytes_under_a_new_file_identity_are_still_a_replacement(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs)
+    relay.run_once()
+    same = open(origin.access, "rb").read()
+    copy = origin.access + ".copy"
+    with open(copy, "wb") as handle:
+        handle.write(same)
+    os.replace(copy, origin.access)  # a different inode now carries identical bytes
+    result = relay.run_once()
+    assert result["gaps_open"] == 1 and relay.state["gaps"][0]["cause"][0]["name"] == "source_replaced"
+
+
+def test_a_gap_records_when_the_source_was_last_known_good(origin, dirs):
+    clock = Clock()
+    origin.record(2)
+    relay = make(origin, dirs, clock)
+    relay.run_once()
+    good = clock().isoformat()
+    clock.advance(30)
+    with open(origin.access, "wb") as handle:
+        handle.write(b"")
+    relay.run_once()
+    gap = relay.state["gaps"][0]
+    assert gap["last_healthy_at"] == good and gap["opened_at"] == clock().isoformat() == gap["backfill_since"]
+
+
+def test_the_open_gap_survives_a_restart_and_keeps_its_identity(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs)
+    relay.run_once()
+    with open(origin.access, "wb") as handle:
+        handle.write(b"")
+    relay.run_once()
+    gap_id = relay.state["gaps"][0]["gap_id"]
+    again = make(origin, dirs)
+    again.run_once()
+    assert [g["gap_id"] for g in again.state["gaps"]] == [gap_id]
+
+
+def test_a_removed_source_after_data_is_a_gap_too(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs)
+    relay.run_once()
+    os.unlink(origin.access)
+    result = relay.run_once()
+    assert result["failures"] == [] and result["gaps_open"] == 1
+    assert relay.state["gaps"][0]["cause"][0]["name"] == "source_removed"
+
+
+def test_the_relayed_heartbeat_carries_the_open_gap_in_the_existing_format(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs)
+    relay.run_once()
+    with open(origin.access, "wb") as handle:
+        handle.write(b"")
+    relay.run_once()
+    gap = heartbeat(dirs)["open_gap"]
+    assert set(gap) == {"gap_id", "opened_at", "backfill_since", "last_healthy_at", "cause", "attempts", "closed_at", "backfill"}
+    assert gap["closed_at"] is None and gap["cause"] == [{"name": "source_truncated", "error": "SourceChanged"}]
+
+
+# --- transport failures ----------------------------------------------------------------------
+
+def test_a_failed_pull_stops_the_heartbeat_and_opens_a_transport_gap(origin, dirs):
+    clock = Clock()
+    origin.record(1)
+    relay = make(origin, dirs, clock)
+    relay.run_once()
+    before = open(out(dirs, "heartbeat.json"), "rb").read()
+    origin.down = "TIMEOUT"
+    clock.advance(5)
+    result = relay.run_once()
+    assert result["ok"] is False and result["failures"] and result["heartbeat_refreshed"] is False
+    assert open(out(dirs, "heartbeat.json"), "rb").read() == before
+    assert relay.state["gaps"][0]["cause"][0] == {"name": "transport", "error": "TIMEOUT"}
+    clock.advance(5)
+    relay.run_once()
+    assert relay.state["gaps"][0]["attempts"] == 2
+
+
+def test_after_reconnecting_it_resumes_at_the_saved_offset_and_closes_the_gap(origin, dirs):
+    clock = Clock()
+    origin.record(2)
+    relay = make(origin, dirs, clock)
+    relay.run_once()
+    origin.down = "EXEC_FAILED"
+    origin.record(3)  # arrives while the relay cannot pull
+    clock.advance(4)
+    relay.run_once()
+    origin.down = None
+    clock.advance(4)
+    result = relay.run_once()
+    assert result["ok"] is True
+    assert open(out(dirs), "rb").read() == open(origin.access, "rb").read()
+    assert relay.state["gaps"] == []
+    last = relay.state["last_gap"]
+    assert last["closed_at"] and last["backfill"] == "resumed_from_saved_offset"
+    assert heartbeat(dirs)["last_gap"]["gap_id"] == last["gap_id"] and heartbeat(dirs)["open_gap"] is None
+    assert relay.state["reconnect_count"] == 1
+
+
+# --- heartbeat rules -------------------------------------------------------------------------
+
+def test_the_heartbeat_is_rewritten_with_the_relay_clock_and_provenance(origin, dirs):
+    clock = Clock(datetime.now(timezone.utc) + timedelta(hours=3))  # far from the origin clock on purpose
+    origin.record(1)
+    make(origin, dirs, clock).run_once()
+    document = heartbeat(dirs)
+    assert document["updated_at"] == clock().isoformat()
+    assert document["feed_path"] == str(out(dirs))
+    assert document["kind"] == "management_listener" and document["state"] == "running"
+    relay = document["relay"]
+    assert relay["node"] == NODE and relay["transport"] == "kubectl-exec" and relay["trust"] == "untrusted_observation"
+    assert relay["received_at"] == clock().isoformat() and relay["origin_age_s"] < 15
+    assert relay["origin_updated_at"] != document["updated_at"] and relay["origin_feed_path"] == origin.access
+
+
+def test_a_stale_origin_heartbeat_is_not_refreshed_even_when_the_pull_worked(origin, dirs):
+    clock = Clock()
+    origin.record(1)
+    relay = make(origin, dirs, clock)
+    relay.run_once()
+    before = open(out(dirs, "heartbeat.json"), "rb").read()
+    origin.beat(age_s=40)
+    origin.record(1)
+    clock.advance(5)
+    result = relay.run_once()
+    assert result["ok"] is True and result["heartbeat_refreshed"] is False
+    assert open(out(dirs, "heartbeat.json"), "rb").read() == before
+    assert len(lines(out(dirs))) == 2  # the records still moved
+
+
+def test_a_missing_origin_heartbeat_is_not_refreshed_and_is_not_a_transport_gap(origin, dirs):
+    os.unlink(origin.heartbeat)
+    result = make(origin, dirs).run_once()
+    assert result["failures"] == [] and result["heartbeat_refreshed"] is False and result["gaps_open"] == 0
+    assert not out(dirs, "heartbeat.json").exists()
+
+
+def test_the_origin_writer_state_is_passed_through(origin, dirs):
+    origin.beat(state="reconnecting")
+    make(origin, dirs).run_once()
+    assert heartbeat(dirs)["state"] == "reconnecting"
+
+
+# --- the Gateway's own reader ----------------------------------------------------------------
+
+def gateway_feed(dirs, tmp_path):
+    return ObservationFeed(
+        kube_context="kind-runtime-lab",
+        kind="management_listener",
+        path=out(dirs),
+        data_dir=tmp_path / "gateway-data",
+        data_origin="real",
+        environment="lab",
+        run_id="run-a",
+        heartbeat_path=out(dirs, "heartbeat.json"),
+    )
+
+
+def test_the_gateway_feed_accepts_the_relayed_files_unchanged(origin, dirs, tmp_path):
+    origin.record(3)
+    make(origin, dirs).run_once()
+    value, _ = gateway_feed(dirs, tmp_path).collect()
+    assert value["processed"] == 3 and value["accepted"] == 3
+    assert value["writer"]["state"] == "running" and value["writer"]["open_gap"] is None
+
+
+def test_the_gateway_feed_marks_the_writer_stale_once_the_relay_stops_refreshing(origin, dirs, tmp_path):
+    origin.record(1)
+    real_now = datetime.now(timezone.utc)
+    relay = make(origin, dirs, Clock(real_now - timedelta(seconds=60)))  # the heartbeat is already 60 s old
+    relay.run_once()
+    with pytest.raises(OSError, match="expired"):
+        gateway_feed(dirs, tmp_path).collect()
+
+
+def test_the_gateway_feed_shows_the_gap_without_failing_the_feed(origin, dirs, tmp_path):
+    origin.record(2)
+    clock = Clock(datetime.now(timezone.utc))
+    relay = make(origin, dirs, clock)
+    relay.run_once()
+    feed = gateway_feed(dirs, tmp_path)
+    feed.collect()
+    with open(origin.access, "wb") as handle:
+        handle.write(b"")
+    origin.record(1)
+    relay.run_once()
+    value, _ = feed.collect()
+    shown = value["writer"]["open_gap"]
+    assert shown["gap_id"] == relay.state["gaps"][0]["gap_id"] and shown["closed_at"] is None
+    assert value["accepted"] == 1
+
+
+# --- engine-node audit-plugin records ------------------------------------------------------
+
+def test_audit_records_are_collected_by_name_and_rotated_backups_are_left_alone(origin, dirs):
+    audit = origin.roots["engine_audit"]
+    for name, body in (("audit.jsonl", b'{"a":1}\n{"a":2}\n'), ("audit.jsonl.1", b'{"old":1}\n')):
+        with open(os.path.join(audit, name), "wb") as handle:
+            handle.write(body)
+    origin.record(1)
+    make(origin, dirs, audit=True).run_once()
+    assert (dirs["audit"] / "audit.jsonl").read_bytes() == b'{"a":1}\n{"a":2}\n'
+    assert not (dirs["audit"] / "audit.jsonl.1").exists()
+    assert provenance(dirs["audit"])[0]["stream"] == "engine_audit/audit.jsonl"
+
+
+def test_a_rotated_audit_file_is_a_new_segment_with_a_gap(origin, dirs):
+    audit = origin.roots["engine_audit"]
+    path = os.path.join(audit, "audit.jsonl")
+    with open(path, "wb") as handle:
+        handle.write(b'{"a":1}\n{"a":2}\n')
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    os.rename(path, path + ".1")  # what the plugin's writer does when the file is full
+    with open(path, "wb") as handle:
+        handle.write(b'{"b":1}\n')
+    result = relay.run_once()
+    assert result["gaps_open"] == 1
+    assert (dirs["audit"] / "audit.jsonl").read_bytes() == b'{"b":1}\n'
+    assert (dirs["audit"] / "audit.jsonl.segment-1").read_bytes() == b'{"a":1}\n{"a":2}\n'
+
+
+def test_audit_collection_is_off_when_no_audit_directory_is_given(origin, dirs):
+    with open(os.path.join(origin.roots["engine_audit"], "audit.jsonl"), "wb") as handle:
+        handle.write(b'{"a":1}\n')
+    make(origin, dirs).run_once()
+    assert not any(call[0] == "list" for call in origin.calls)
+
+
+def test_an_absent_audit_directory_on_the_engine_node_is_not_a_failure(origin, dirs):
+    os.rmdir(origin.roots["engine_audit"])
+    result = make(origin, dirs, audit=True).run_once()
+    assert result["failures"] == [] and result["ok"] is True
+
+
+# --- the kubectl hop -------------------------------------------------------------------------
+
+def pod_list(*pods):
+    return json.dumps({"items": [
+        {"metadata": {"name": name}, "spec": {"nodeName": node},
+         "status": {"phase": phase, "conditions": [{"type": "Ready", "status": ready}]}}
+        for name, node, phase, ready in pods
+    ]})
+
+
+class FakeRun:
+    def __init__(self, *replies):
+        self.replies, self.commands = list(replies), []
+
+    def __call__(self, command, **kwargs):
+        self.commands.append((list(command), kwargs))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return subprocess.CompletedProcess(command, reply[0], reply[1], reply[2])
+
+
+def answer(**extra):
+    return json.dumps({"schema": reader.SCHEMA, "ok": True, "node_time_ns": 1, **extra})
+
+
+def kubectl_fetch(run):
+    return relay_mod.KubectlFetch(context="ctx", namespace="serving-lab", node=NODE, runner=run, timeout_s=7)
+
+
+def test_kubectl_fetch_finds_the_ready_agent_on_the_node_and_execs_the_reader():
+    run = FakeRun((0, pod_list(("other", "node-x", "Running", "True"), ("agent-1", NODE, "Running", "True")), ""), (0, answer(), ""))
+    assert kubectl_fetch(run)(["read", "gpu_status", "gpu-state.json", "0", "10"])["ok"] is True
+    find, execute = run.commands[0][0], run.commands[1][0]
+    assert find[:5] == ["kubectl", "--context", "ctx", "-n", "serving-lab"] and "app=byul-node-agent" in find
+    assert execute[:7] == ["kubectl", "--context", "ctx", "-n", "serving-lab", "exec", "agent-1"]
+    assert execute[execute.index("--") + 1:] == ["python", "-I", "-B", "/opt/byul/runtime/tools/node_agent_reader.py", "read", "gpu_status", "gpu-state.json", "0", "10"]
+    assert run.commands[1][1]["timeout"] == 7 and run.commands[1][1]["capture_output"] is True
+
+
+def test_kubectl_fetch_returns_the_reader_refusal_even_when_exec_exits_nonzero():
+    run = FakeRun((0, pod_list(("agent-1", NODE, "Running", "True")), ""), (1, json.dumps({"schema": reader.SCHEMA, "ok": False, "code": "ABSENT", "node_time_ns": 1}), "command terminated"))
+    assert kubectl_fetch(run)(["check"])["code"] == "ABSENT"
+
+
+@pytest.mark.parametrize("pods", [[], [("a", "node-x", "Running", "True")], [("a", NODE, "Running", "False")], [("a", NODE, "Pending", "True")]])
+def test_no_ready_agent_on_the_node_is_a_failure(pods):
+    with pytest.raises(relay_mod.PullFailure) as caught:
+        kubectl_fetch(FakeRun((0, pod_list(*pods), "")))(["check"])
+    assert caught.value.code == "AGENT_NOT_FOUND"
+
+
+@pytest.mark.parametrize("reply, code", [
+    (subprocess.TimeoutExpired("kubectl", 7), "TIMEOUT"),
+    (FileNotFoundError("kubectl"), "KUBECTL_MISSING"),
+    ((1, "", "Error from server: secret-looking text"), "BAD_RESPONSE"),
+    ((0, "not json", ""), "BAD_RESPONSE"),
+    ((0, json.dumps({"schema": "other/1.0", "ok": True}), ""), "BAD_RESPONSE"),
+    ((0, json.dumps([1]), ""), "BAD_RESPONSE"),
+])
+def test_exec_problems_become_short_codes_without_kubectl_text(reply, code):
+    run = FakeRun((0, pod_list(("agent-1", NODE, "Running", "True")), ""), reply)
+    with pytest.raises(relay_mod.PullFailure) as caught:
+        kubectl_fetch(run)(["check"])
+    assert caught.value.code == code and "secret-looking" not in str(caught.value)
+
+
+def test_the_agent_pod_is_looked_up_again_after_a_failure():
+    run = FakeRun(
+        (0, pod_list(("agent-1", NODE, "Running", "True")), ""), (1, "", ""),
+        (0, pod_list(("agent-2", NODE, "Running", "True")), ""), (0, answer(), ""),
+    )
+    fetch = kubectl_fetch(run)
+    with pytest.raises(relay_mod.PullFailure):
+        fetch(["check"])
+    fetch(["check"])
+    assert run.commands[3][0][run.commands[3][0].index("exec") + 1] == "agent-2"
+
+
+# --- command line ----------------------------------------------------------------------------
+
+def run_main(argv, **kwargs):
+    out_ = io.StringIO()
+    with redirect_stdout(out_):
+        code = relay_mod.main(argv, **kwargs)
+    return code, out_.getvalue()
+
+
+def test_once_runs_a_single_cycle_and_prints_a_summary_without_paths_or_tokens(origin, dirs):
+    origin.record(1)
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid())]
+    code, text = run_main(argv, fetch=origin)
+    summary = json.loads(text)
+    assert code == 0 and summary["ok"] is True and summary["node"] == NODE
+    assert str(dirs["management"]) not in text and "ctx" not in text
+    assert out(dirs).exists()
+
+
+def test_a_failed_cycle_exits_nonzero(origin, dirs):
+    origin.down = "TIMEOUT"
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid())]
+    code, text = run_main(argv, fetch=origin)
+    assert code == 1 and json.loads(text)["ok"] is False
+
+
+@pytest.mark.parametrize("argv", [
+    [], ["run"], ["run", "--once"], ["run", "--once", "--context", "c", "--node", "n"],
+    ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n", "--management-dir", "/m", "--state-dir", "/s", "--interval", "0"],
+    ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n", "--management-dir", "/m", "--state-dir", "/s", "--expect-uid", "x"],
+    ["run", "--once", "--context", "c", "--node", "n", "--management-dir", "/m", "--state-dir", "/s"],
+    ["watch"],
+])
+def test_bad_usage_exits_with_2_before_touching_anything(argv):
+    with pytest.raises(SystemExit) as caught:
+        relay_mod.main(argv, fetch=lambda args: {})
+    assert caught.value.code == 2
+
+
+def test_the_relay_imports_only_the_standard_library_and_runtime_helpers():
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(relay_mod))
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    assert imported <= {"__future__", "argparse", "base64", "datetime", "hashlib", "json", "os", "re", "subprocess", "sys", "threading", "time", "uuid", "pathlib", "typing", "serving_runtime", "tools"}
+
+
+def test_the_example_unit_runs_as_the_gateway_user_with_options_the_relay_accepts():
+    import configparser
+    import shlex
+    from pathlib import Path as P
+
+    unit = P(__file__).resolve().parents[1] / "deploy/agent/serving-runtime-node-relay.service.example"
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
+    parser.optionxform = str
+    parser.read_string("\n".join(line for line in unit.read_text().splitlines() if not line.startswith("#")))
+    service = parser["Service"]
+    assert service["User"] == "10000" and service["Group"] == "10000"
+    command = shlex.split(service["ExecStart"])
+    assert command[1:5] == ["-B", "-m", "tools.node_observation_relay", "run"]
+    args = relay_mod._parser().parse_args(command[4:])
+    assert args.expect_uid == 10000 and args.audit_dir and not args.once
+    assert service["ProtectSystem"] == "strict" and service["NoNewPrivileges"] == "true"
+    for directory in (args.management_dir, args.audit_dir, args.state_dir, str(Path(args.asset_report).parent)):
+        assert directory in service["ReadWritePaths"]
+    assert str(Path(args.asset_manifest).parent) in service["ReadOnlyPaths"]
+    assert str(Path(args.gpu_state).parent) in service["ReadWritePaths"] and args.gpu_state.endswith("gpu-state.json")
+    assert args.asset_manifest.endswith("asset-manifest.json") and args.asset_interval > 0
+
+
+# --- asset check transfer (G8) -----------------------------------------------------------------
+
+@pytest.fixture()
+def model(origin, tmp_path):
+    root = Path(origin.model_root)
+    (root / "sub").mkdir(parents=True)
+    (root / "config.json").write_text('{"a": 1}')
+    (root / "sub" / "weights.bin").write_bytes(b"\x00\x01" * 300)
+    manifest = tmp_path / "approved" / "asset-manifest.json"
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps(asset_lib.snapshot(root)))
+    os.chmod(manifest, 0o640)
+    return {"root": root, "manifest": manifest, "report": tmp_path / "reports" / "asset-report.json"}
+
+
+def make_assets(origin, model, clock=None, expect_uid=None):
+    model["report"].parent.mkdir(exist_ok=True)
+    return relay_mod.AssetRelay(
+        origin, node=NODE, manifest_path=model["manifest"], report_path=model["report"],
+        expect_uid=os.geteuid() if expect_uid is None else expect_uid, clock=clock or Clock(),
+    )
+
+
+def test_the_check_result_is_written_where_the_gateway_reads_it(origin, model):
+    clock = Clock(datetime.now(timezone.utc))
+    result = make_assets(origin, model, clock).run_once()
+    assert result == {"ok": True, "failures": [], "intact": True, "node": NODE}
+    document = json.load(open(model["report"]))
+    assert document["schema"] == "runtime-asset-report/1.0" and document["node"] == NODE
+    assert document["transport"] == "kubectl-exec" and document["trust"] == "untrusted_observation"
+    assert document["received_at"] == clock().isoformat()
+    approved = asset_lib.load_manifest(model["manifest"])
+    seen = asset_lib.read_node_report(model["report"], approved, max_age_s=10, now=clock())  # the Gateway's own reader
+    assert seen["intact"] is True and seen["source"] == "node_report"
+    info = os.stat(model["report"])
+    assert info.st_uid == os.geteuid() and info.st_mode & 0o022 == 0 and info.st_mode & 0o004 == 0
+
+
+def test_a_tampered_model_file_reaches_the_gateway_as_a_change(origin, model):
+    (model["root"] / "config.json").write_text("tampered")
+    result = make_assets(origin, model).run_once()
+    assert result["ok"] is True and result["intact"] is False
+    assert json.load(open(model["report"]))["report"]["counts"]["changed"] == 1
+
+
+def test_the_approved_manifest_is_what_is_sent_not_a_copy_on_the_engine_node(origin, model):
+    make_assets(origin, model).run_once()
+    assert origin.calls[-1] == ["assets"]
+
+
+def test_a_failed_pull_leaves_the_last_report_to_go_stale(origin, model):
+    relay = make_assets(origin, model)
+    relay.run_once()
+    before = open(model["report"], "rb").read()
+    origin.down = "TIMEOUT"
+    result = relay.run_once()
+    assert result["ok"] is False and result["failures"] == ["TIMEOUT"]
+    assert open(model["report"], "rb").read() == before
+
+
+def test_a_refusal_by_the_engine_tool_is_a_failure_and_writes_nothing(origin, model, tmp_path):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / "f.bin").write_bytes(b"1")
+    model["manifest"].write_text(json.dumps(asset_lib.snapshot(other)))
+    result = make_assets(origin, model).run_once()
+    assert result["ok"] is False and result["failures"] == ["ROOT_NOT_ALLOWED"] and not model["report"].exists()
+
+
+def test_a_report_for_a_different_manifest_than_the_one_sent_is_not_published(origin, model):
+    class Lying:
+        def __call__(self, args, stdin=None):
+            answer = origin(args, stdin)
+            answer["report"]["manifest_sha256"] = "0" * 64
+            return answer
+    result = make_assets(Lying(), model).run_once()
+    assert result["failures"] == ["MANIFEST_MISMATCH"] and not model["report"].exists()
+
+
+def test_an_unreadable_or_linked_manifest_is_a_local_failure(origin, model, tmp_path):
+    os.unlink(model["manifest"])
+    assert make_assets(origin, model).run_once()["failures"] == ["MANIFEST_UNREADABLE"]
+    real = tmp_path / "real.json"
+    real.write_text("{}")
+    os.symlink(real, model["manifest"])
+    assert make_assets(origin, model).run_once()["failures"] == ["MANIFEST_UNREADABLE"]
+    assert origin.calls == []
+
+
+def test_the_report_file_is_not_written_through_a_symlink(origin, model, tmp_path):
+    target = tmp_path / "keep.txt"
+    target.write_text("keep")
+    model["report"].parent.mkdir(exist_ok=True)
+    os.symlink(target, model["report"])
+    result = make_assets(origin, model).run_once()
+    assert result["ok"] is True and not model["report"].is_symlink() and target.read_text() == "keep"
+
+
+def test_the_asset_relay_refuses_to_run_as_another_user(origin, model):
+    with pytest.raises(relay_mod.RelayError) as caught:
+        make_assets(origin, model, expect_uid=os.geteuid() + 1)
+    assert caught.value.code == "WRONG_USER"
+
+
+def test_kubectl_fetch_sends_the_manifest_on_stdin_to_the_asset_tool_with_the_long_timeout():
+    run = FakeRun((0, pod_list(("agent-1", NODE, "Running", "True")), ""), (0, answer(report={}), ""))
+    fetch = relay_mod.KubectlFetch(context="ctx", namespace="serving-lab", node=NODE, runner=run, timeout_s=7, asset_timeout_s=900)
+    fetch(["assets"], stdin=b'{"m": 1}')
+    command, options = run.commands[1]
+    assert command[command.index("exec"):command.index("exec") + 3] == ["exec", "-i", "agent-1"]
+    assert command[command.index("--") + 1:] == ["python", "-I", "-B", "/opt/byul/runtime/tools/node_agent_assets.py", "assets"]
+    assert options["input"] == '{"m": 1}' and options["timeout"] == 900
+
+
+def test_once_also_runs_the_asset_check_when_it_is_configured(origin, model, dirs):
+    origin.record(1)
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()),
+            "--asset-manifest", str(model["manifest"]), "--asset-report", str(model["report"])]
+    model["report"].parent.mkdir(exist_ok=True)
+    code, text = run_main(argv, fetch=origin)
+    summary = json.loads(text)
+    assert code == 0 and summary["asset"] == {"ok": True, "failures": [], "intact": True, "node": NODE}
+    assert model["report"].exists()
+
+
+def test_a_failed_asset_check_makes_once_exit_nonzero_even_when_streams_are_fine(origin, model, dirs):
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()),
+            "--asset-manifest", str(dirs["state"] / "missing.json"), "--asset-report", str(model["report"])]
+    model["report"].parent.mkdir(exist_ok=True)
+    code, text = run_main(argv, fetch=origin)
+    assert code == 1 and json.loads(text)["ok"] is True and json.loads(text)["asset"]["ok"] is False
+
+
+@pytest.mark.parametrize("extra", [["--asset-manifest", "/m.json"], ["--asset-report", "/r.json"],
+                                   ["--asset-manifest", "/m.json", "--asset-report", "/r.json", "--asset-interval", "0"],
+                                   ["--asset-manifest", "/m.json", "--asset-report", "/r.json", "--asset-timeout", "-1"]])
+def test_asset_options_must_come_as_a_pair_with_positive_numbers(extra):
+    base = ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n", "--management-dir", "/m", "--state-dir", "/s"]
+    with pytest.raises(SystemExit) as caught:
+        relay_mod.main(base + extra, fetch=lambda args, stdin=None: {})
+    assert caught.value.code == 2
+
+
+# --- GPU state transfer (G9) -------------------------------------------------------------------
+
+from serving_runtime.observation.gpu_state import read_gpu_state
+
+GPU_FILE = "gpu-state.json"
+
+
+def gpu_snapshot(collected_at=None, state="ok", **extra):
+    document = {
+        "schema_version": "runtime-gpu-status/1.0", "state": state,
+        "collected_at": (collected_at or datetime.now(timezone.utc)).isoformat().replace("+00:00", "Z"),
+        "gpus": [{"index": 0, "name": "gpu-a", "utilization_percent": 12, "memory_used_mib": 100,
+                  "memory_total_mib": 24000, "temperature_c": 40, "power_w": 70.5}] if state == "ok" else [],
+    }
+    if state == "error":
+        document["reason"] = "NVIDIA_SMI_FAILED"
+    document.update(extra)
+    return document
+
+
+@pytest.fixture()
+def gpu(origin, tmp_path):
+    target = tmp_path / "control" / "gpu-status"
+    target.mkdir(parents=True)
+    source = Path(origin.roots["gpu_status"]) / GPU_FILE
+
+    class Item:
+        path = target / GPU_FILE
+        provenance = target / "gpu-state.relay.json"
+        origin_file = source
+
+        @staticmethod
+        def publish(document, raw=None):
+            source.write_bytes(raw if raw is not None else json.dumps(document).encode())
+
+    return Item
+
+
+def make_gpu(origin, gpu, clock=None, expect_uid=None):
+    return relay_mod.GpuRelay(origin, node=NODE, state_path=gpu.path,
+                              expect_uid=os.geteuid() if expect_uid is None else expect_uid, clock=clock or Clock())
+
+
+def test_the_gpu_snapshot_is_copied_byte_for_byte_and_the_gateway_reader_accepts_it(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    result = make_gpu(origin, gpu).run_once()
+    assert result == {"ok": True, "failures": [], "state": "ok", "node": NODE}
+    assert gpu.path.read_bytes() == gpu.origin_file.read_bytes()
+    shown = read_gpu_state(gpu.path)
+    assert shown["state"] == "ok" and shown["fresh"] is True and shown["gpus"][0]["name"] == "gpu-a"
+    assert oct(gpu.path.stat().st_mode & 0o777) == "0o640"
+
+
+def test_the_gpu_provenance_says_where_the_bytes_came_from_and_keeps_the_clock_offset(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    clock = Clock()
+    make_gpu(origin, gpu, clock).run_once()
+    note = json.loads(gpu.provenance.read_text())
+    assert note["node"] == NODE and note["transport"] == "kubectl-exec" and note["trust"] == "untrusted_observation"
+    assert note["sha256"] == hashlib.sha256(gpu.path.read_bytes()).hexdigest() and note["size"] == gpu.path.stat().st_size
+    assert note["received_at"] == clock.now.isoformat().replace("+00:00", "+00:00")
+    assert abs(note["origin_clock_offset_ms"]) < 5000
+
+
+def test_a_failed_pull_keeps_the_old_snapshot_which_then_ages_into_stale_not_zero(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    item = make_gpu(origin, gpu)
+    assert item.run_once()["ok"]
+    before = gpu.path.read_bytes()
+    origin.down = "TIMEOUT"
+    result = item.run_once()
+    assert result["ok"] is False and result["failures"] == ["TIMEOUT"] and gpu.path.read_bytes() == before
+    assert result["state"] is None
+    later = datetime.now(timezone.utc) + timedelta(seconds=120)
+    shown = read_gpu_state(gpu.path, now=later)
+    assert shown["state"] == "stale" and shown["fresh"] is False and shown["gpus"][0]["utilization_percent"] == 12
+
+
+def test_an_engine_side_error_snapshot_is_relayed_as_is(origin, gpu):
+    gpu.publish(gpu_snapshot(state="error"))
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is True and result["state"] == "error"
+    shown = read_gpu_state(gpu.path)
+    assert shown["state"] == "error" and shown["reason"] == "NVIDIA_SMI_FAILED" and shown["fresh"] is False
+
+
+@pytest.mark.parametrize("raw", [b"not json", b"[1, 2]", b"\xff\xfe", b'{"schema_version": "other/1.0", "state": "ok"}', b""])
+def test_an_unexpected_snapshot_is_not_written_and_the_old_one_stays(origin, gpu, raw):
+    gpu.publish(gpu_snapshot())
+    item = make_gpu(origin, gpu)
+    item.run_once()
+    before = gpu.path.read_bytes()
+    gpu.publish(None, raw=raw)
+    result = item.run_once()
+    assert result["ok"] is False and result["failures"] and gpu.path.read_bytes() == before
+
+
+def test_a_missing_engine_snapshot_writes_nothing_so_the_gateway_says_missing(origin, gpu):
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is False and result["failures"] == ["ABSENT"]
+    assert not gpu.path.exists() and not gpu.provenance.exists()
+    assert read_gpu_state(gpu.path)["state"] == "missing"
+
+
+def test_a_snapshot_larger_than_the_gateway_accepts_is_refused(origin, gpu):
+    gpu.publish(None, raw=json.dumps(gpu_snapshot(pad="x" * (300 * 1024))).encode())
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is False and result["failures"] == ["TOO_LARGE"] and not gpu.path.exists()
+
+
+def test_a_symlinked_engine_snapshot_is_not_followed(origin, gpu, tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(gpu_snapshot()))
+    os.symlink(other, gpu.origin_file)
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is False and result["failures"] == ["NOT_REGULAR"] and not gpu.path.exists()
+
+
+def test_the_gpu_relay_never_writes_through_a_symlink_at_the_output_path(origin, gpu, tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    os.symlink(victim, gpu.path)
+    gpu.publish(gpu_snapshot())
+    result = make_gpu(origin, gpu).run_once()
+    assert result["ok"] is True and victim.read_text() == "keep" and not gpu.path.is_symlink()
+
+
+def test_the_gpu_relay_refuses_to_run_as_another_user(origin, gpu):
+    with pytest.raises(relay_mod.RelayError) as caught:
+        make_gpu(origin, gpu, expect_uid=os.geteuid() + 1)
+    assert caught.value.code == "WRONG_USER"
+
+
+def test_the_gpu_relay_reads_only_the_gpu_group_and_asks_for_the_whole_file(origin, gpu):
+    gpu.publish(gpu_snapshot())
+    make_gpu(origin, gpu).run_once()
+    assert origin.calls == [["read", "gpu_status", GPU_FILE, "0", str(256 * 1024)]]
+
+
+def test_once_also_relays_the_gpu_snapshot_when_it_is_configured(origin, gpu, dirs):
+    origin.record(1)
+    gpu.publish(gpu_snapshot())
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()), "--gpu-state", str(gpu.path)]
+    code, text = run_main(argv, fetch=origin)
+    assert code == 0 and json.loads(text)["gpu"] == {"ok": True, "failures": [], "state": "ok", "node": NODE}
+    assert read_gpu_state(gpu.path)["fresh"] is True
+
+
+def test_a_failed_gpu_pull_makes_once_exit_nonzero_even_when_streams_are_fine(origin, gpu, dirs):
+    origin.record(1)
+    argv = ["run", "--once", "--context", "ctx", "--namespace", "ns", "--node", NODE, "--management-dir", str(dirs["management"]),
+            "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()), "--gpu-state", str(gpu.path)]
+    code, text = run_main(argv, fetch=origin)
+    assert code == 1 and json.loads(text)["ok"] is True and json.loads(text)["gpu"]["failures"] == ["ABSENT"]
+
+
+def test_gpu_interval_must_be_positive():
+    base = ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n", "--management-dir", "/m", "--state-dir", "/s",
+            "--gpu-state", "/g.json"]
+    for value in ("0", "-3"):
+        with pytest.raises(SystemExit) as caught:
+            relay_mod.main(base + ["--gpu-interval", value], fetch=lambda args, stdin=None: {})
+        assert caught.value.code == 2

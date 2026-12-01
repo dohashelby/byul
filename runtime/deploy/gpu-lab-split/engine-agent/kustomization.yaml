@@ -1,0 +1,21 @@
+# Engine-node agent (G6): a read-only window onto a few engine-node files for the
+# control-node collector. Apply it on its own; it is not part of the Gateway
+# overlay in ../kustomization.yaml, and the minimum path does not need it.
+#
+#   kubectl label node <engine-node> byul.io/engine-node=true
+#   kubectl --context byul-aws-lab apply -k deploy/gpu-lab-split/engine-agent
+#
+# The Pod has no network. The collector reaches it with `kubectl exec`, which
+# goes through the kubelet and not through the Pod network.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: serving-lab
+resources:
+  - daemonset.yaml
+  - network-policies.yaml
+# Base images: transformers do not reach this directory, so the placeholder is
+# repeated here. tests/test_gpu_lab_split_agent.py checks it equals the base.
+images:
+  - name: serving-tools
+    newName: python
+    digest: sha256:REPLACE_WITH_PYTHON_3_12_SLIM_DIGEST

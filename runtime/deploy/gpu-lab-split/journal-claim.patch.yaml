@@ -1,0 +1,18 @@
+# Replaces the base hostPath runtime-data volume with the claim, found by volume
+# name. The base patch deploy/gateway/journal-placement/existing-pvc.yaml uses
+# volume position 6, which is not valid here because two volumes are removed.
+# To use a plain directory of the control node instead (allowed for the 12/5
+# minimum path), delete this patch and the journal-volume.yaml resource from
+# kustomization.yaml; the base hostPath /srv/serving/runtime/data then applies.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-gateway
+spec:
+  template:
+    spec:
+      volumes:
+        - name: runtime-data
+          hostPath: null
+          persistentVolumeClaim:
+            claimName: byul-gateway-journal

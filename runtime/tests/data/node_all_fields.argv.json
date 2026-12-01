@@ -44,6 +44,8 @@
   "2.5",
   "--asset-manifest",
   "fixtures/asset_manifest_path.json",
+  "--asset-report",
+  "fixtures/asset_report_path.json",
   "--asset-interval",
   "2.5",
   "--retention-max-age-days",

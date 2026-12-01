@@ -1,0 +1,24 @@
+# Control-node placement for the Gateway and removal of the two engine-node
+# volumes and their mounts (matched by key, so reordering the base lists cannot break it). The model
+# folder and the management-listener access log are read on the engine node and
+# reach the control node over the network in the complete path (G6~G8).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-gateway
+spec:
+  template:
+    spec:
+      nodeSelector:
+        byul.io/role: control
+      tolerations:
+        - {key: byul.io/role, operator: Equal, value: control, effect: NoSchedule}
+      containers:
+        - name: gateway
+          volumeMounts:
+            # volumeMounts merge by mountPath, volumes by name.
+            - {mountPath: /srv/serving/runtime/management-access, $patch: delete}
+            - {mountPath: /models, $patch: delete}
+      volumes:
+        - {name: management-access, $patch: delete}
+        - {name: model, $patch: delete}

@@ -424,6 +424,8 @@ GOLDEN = json.loads((Path(__file__).parent / "data/wp5-gateway-init-golden.json"
 def test_wp5_gateway_init_contract(case, tmp_path):
     expected = GOLDEN[case]
     attributes = dict(expected["attributes"])
+    if "_relay" in attributes:
+        attributes["_audit_digest_key"] = {"type": "AuditDigestKey"}
     if "_server" in attributes:
         attributes.update(_inference_server=None, _inference_thread=None)
     if "auth_state" in attributes:
@@ -433,6 +435,8 @@ def test_wp5_gateway_init_contract(case, tmp_path):
     for name, args, kwargs in expected["calls"]:
         if name == "load_auth":
             name = "AuthConfigReader"
+        if name == "Relay":
+            kwargs = {**kwargs, "audit_digest_key": {"type": "AuditDigestKey"}}
         if name == "QueryService":
             kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}}
         calls.append([name, args, kwargs])

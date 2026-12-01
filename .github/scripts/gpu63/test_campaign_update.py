@@ -357,7 +357,8 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     assert cfg["update"]["kubernetes_candidate_binding"] == "after_baseline"
     for side in front.SIDES:
         checks = cfg["sides"][side]["check_config"]
-        assert checks["LIF-10"]["prepared"].endswith(f"/{side}/lifecycle-prepared/manifest.json")
+        # The lifecycle sensor is not attached on the stock target (2026-12-01): no lifecycle prepared.
+        assert "prepared" not in checks.get("LIF-10", {})
         assert checks["REQ-18"]["prepared"].endswith(f"/{side}/engine-callbacks/manifest.json")
         assert cfg["sides"][side]["run_binding"]["OBS-11"]["record_session"]
     # Candidate callback manifests appear before the target and name the published target.
@@ -413,3 +414,17 @@ def test_executor_failures_keep_only_type_and_code_shaped_messages():
         {"check_id": "REQ-01", "call": "run", "engine_version": "0.30.0", "type": "ValueError",
          "code": "KUBERNETES_BINDING_INVALID"},
         {"check_id": "REQ-03", "call": "validate_policy", "engine_version": None, "type": "KeyError", "code": None}]
+
+
+def test_callback_only_overlay_has_no_lifecycle_settings_or_profiler_arguments():
+    deployment, metadata = _stock()
+    hosts = {"sensor-chain": "/run/chain", "lifecycle-data": "/run/data", "engine-callbacks": "/run/callbacks"}
+    overlay = front.attach_sensors(deployment, metadata, hosts, {"engine_callbacks": "b" * 64})
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env, args = sensor_overlay({"guard_sensor_overlay": overlay})
+    assert args == [] and container["args"] == ARGV and set(env) == {"PYTHONPATH"}
+    assert {row["mountPath"] for row in container["volumeMounts"]} == {
+        "/models", "/guard-sensor-chain", "/guard-lifecycle/data", "/guard-lifecycle/engine-callbacks"}
+    with pytest.raises(ValueError, match="^CAMPAIGN_SENSOR_MOUNTS_INVALID$"):
+        front.attach_sensors(*_stock(), {"sensor-chain": "/run/chain", "engine-callbacks": "/run/c"},
+                             {"engine_callbacks": "b" * 64})

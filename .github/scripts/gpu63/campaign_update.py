@@ -53,8 +53,10 @@ SENSOR_MOUNTS = {
     # PLT-09 lab transport: the engine's CA and sender certificate (read-only).
     "record-transport": ("/guard-record-transport", True),
 }
-REQUIRED_MOUNTS = {"sensor-chain", "lifecycle-assets", "lifecycle-data", "profiler-traces"}
-PART_MOUNTS = {"lifecycle": {"lifecycle-assets"}, "engine_callbacks": {"engine-callbacks"},
+REQUIRED_MOUNTS = {"sensor-chain"}
+# Each chain part and the mounts it needs. Callback rows go to the lifecycle data root as well.
+PART_MOUNTS = {"lifecycle": {"lifecycle-assets", "lifecycle-data", "profiler-traces"},
+               "engine_callbacks": {"engine-callbacks", "lifecycle-data"},
                "native_input": {"native-input", "native-input-data"}}
 
 
@@ -73,7 +75,7 @@ def profiler_args(session):
     return ["--middleware", PROFILER_MIDDLEWARE, "--profiler-config", json.dumps(config, separators=(",", ":"))]
 
 
-def attach_sensors(deployment, metadata, hosts, parts, session):
+def attach_sensors(deployment, metadata, hosts, parts, session=None):
     """Add the sensors to a rendered stock engine Deployment in place.
 
     `hosts`: {mount name: host directory}; `parts`: the chain parts {sensor: sha256}.
@@ -82,7 +84,7 @@ def attach_sensors(deployment, metadata, hosts, parts, session):
     """
     if (type(hosts) is not dict or set(hosts) - set(SENSOR_MOUNTS) or not REQUIRED_MOUNTS <= set(hosts)
             or any(type(v) is not str or not v.startswith("/") for v in hosts.values())
-            or type(parts) is not dict or "lifecycle" not in parts
+            or type(parts) is not dict or not parts
             or set().union(*(PART_MOUNTS[name] for name in parts if name in PART_MOUNTS)) - set(hosts)
             or set(parts) - set(PART_MOUNTS)):
         raise ValueError("CAMPAIGN_SENSOR_MOUNTS_INVALID")
@@ -97,7 +99,9 @@ def attach_sensors(deployment, metadata, hosts, parts, session):
     if any(path in used or any(volume["name"] == name for volume in spec.get("volumes", []))
            for name, (path, _) in SENSOR_MOUNTS.items() if name in hosts):
         raise ValueError("CAMPAIGN_SENSOR_MOUNT_CONFLICT")
-    overlay_env = {"PYTHONPATH": sensor_chain.pythonpath(parts), "GUARD_LIFECYCLE_CONFIG": LIFECYCLE_SETTINGS}
+    # The lifecycle settings and the LIF-14 profiler arguments come only with the lifecycle sensor.
+    overlay_env = {"PYTHONPATH": sensor_chain.pythonpath(parts),
+                   **({"GUARD_LIFECYCLE_CONFIG": LIFECYCLE_SETTINGS} if "lifecycle" in parts else {})}
     env_rows = [{"name": name, "value": value} for name, value in overlay_env.items()]
     volumes, mounts = [], []
     for name in SENSOR_MOUNTS:  # Fixed order: a parent mount precedes its nested mounts.
@@ -105,7 +109,7 @@ def attach_sensors(deployment, metadata, hosts, parts, session):
             path, read_only = SENSOR_MOUNTS[name]
             volumes.append({"name": name, "hostPath": {"path": hosts[name], "type": "Directory"}})
             mounts.append({"name": name, "mountPath": path, "readOnly": read_only})
-    overlay_args = profiler_args(session)
+    overlay_args = profiler_args(session) if "lifecycle" in parts else []
     environment.extend(deepcopy(env_rows))
     spec.setdefault("volumes", []).extend(deepcopy(volumes))
     container.setdefault("volumeMounts", []).extend(deepcopy(mounts))
@@ -210,45 +214,30 @@ def _owned_directory(path, mode, *, engine=False):
 
 
 def prepare_side(stock, root, side, release, model_root, *, collection_probe=False):
-    """Lifecycle assets, the sensor chain and the sensor-carrying engine Pod of one version."""
-    import shutil
-    from guard.collectors import lifecycle
+    """The callback sensor, the sensor chain and the sensor-carrying engine Pod of one version.
+
+    The lifecycle sensor is not attached (2026-12-01 user decision): its readers accept only an
+    owned lab target, and the one-boot campaign keeps the stock `lab: false` target. Those
+    checks stay UNKNOWN with that cause.
+    """
     folder = _owned_directory(root / side, 0o755)
-    assets = folder / "lifecycle-prepared"
-    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=campaign_profile(release["version"]))
-    if lifecycle.load_prepared(assets / "manifest.json") != prepared:
-        raise ValueError("CAMPAIGN_LIFECYCLE_PREPARED_CHANGED")
-    pod_assets = folder / "lifecycle-assets"
-    shutil.copytree(assets, pod_assets)
-    pod_assets.chmod(0o755)
-    (pod_assets / "data").mkdir(mode=0o755)  # Mount point of the writable journal inside the read-only assets.
-    for asset in pod_assets.iterdir():
-        if asset.is_file():
-            os.chown(asset, ENGINE_UID, 0)
-            asset.chmod(0o600 if asset.name == "request-binding-key.json" else 0o444)
-    (pod_assets / "engine-callbacks").mkdir(mode=0o755)  # Mount point of the callback sensor.
     journal = _owned_directory(folder / "lifecycle-data", 0o755)
-    _owned_directory(journal / prepared["session"], 0o700, engine=True)
-    traces = _owned_directory(folder / "profiler-traces", 0o755)
-    _owned_directory(traces / prepared["session"], 0o700, engine=True)
     callbacks, callback = prepare_callbacks(folder / "engine-callbacks")
-    # The callback sensor writes under the same journal root, in its own session directory.
+    # The callback sensor writes its rows under the lifecycle data root, in its own session directory.
     _owned_directory(journal / callback["session"], 0o700, engine=True)
-    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets, "engine_callbacks": callbacks})
+    chain = sensor_chain.prepare(folder / "sensor-chain", {"engine_callbacks": callbacks})
     parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
                                                          collection_probe=collection_probe)
     record_dirs = record_transport_assets(stock, folder)
-    hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
-             "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks),
-             "record-transport": str(record_dirs["engine"])}
-    overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"])
+    hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-data": str(journal),
+             "engine-callbacks": str(callbacks), "record-transport": str(record_dirs["engine"])}
+    overlay = attach_sensors(deployment, metadata, hosts, parts)
     # The PLT-09 lab receivers share the namespace; the stock Pod checks leave them out.
     metadata["lab_roles"] = sorted(RECORD_ROLES.values())
     return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
-            "probe": probe, "cache": cache, "folder": folder, "overlay": overlay,
-            "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain,
+            "probe": probe, "cache": cache, "folder": folder, "overlay": overlay, "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
             "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs}
 
@@ -530,13 +519,12 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
 
 
 def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None):
-    """The one campaign TOML, with each version's shared lifecycle prepared and LIF-07 scenarios."""
-    from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
+    """The one campaign TOML with each version's callback manifests and LIF-07 scenarios."""
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store))
     selected = config["update"]["allowed_checks"]
-    fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
-                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in selected]
+    # No lifecycle prepared: those checks need an owned lab target (2026-12-01 user decision).
+    fragments = []
     # One callback session per version; the candidate manifests appear with its target.
     fragments += [(side, {"engine_sensor": {"prepared": str(states[side]["callback_prepared"]),
                                             "manifest": str(states[side]["callback_manifests"] / cid / "manifest.json"),

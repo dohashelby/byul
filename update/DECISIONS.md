@@ -1,3 +1,8 @@
+## 2026-12-01 — 기본 대상 일괄의 센서 점검과 Gateway 점검
+
+- 제품의 lifecycle 기록 읽기와 초기화·종료·profiler·usage 실행기는 소유 lab 대상(`lab: true`)만 받는다(`runtime/kubernetes_binding.validate_capture_target`의 `require_lab`). 기본 대상 일괄(1안)에서는 LIF-07·10·12·14, REQ-12, OBS-05가 센서를 읽을 수 없다. 사용자 결정: lab 경계를 바꾸지 않고 이 6개는 "lab 대상 필요"를 원인으로 기록한 UNKNOWN으로 둔다. 읽을 수 없는 lifecycle 센서·LIF-14 profiler 인자는 일괄 엔진 Pod에서 뺀다. callback 센서(REQ-17·18)는 기본 대상에서 읽히므로 남긴다.
+- REQ-01·03·06의 Kubernetes 실행기는 Gateway·바깥 probe Pod가 있는 대상(`kubernetes_routes`)을 요구한다. 사용자 결정: 실측 앞단이 판본 namespace에 lab Gateway·바깥 probe Pod를 띄워 대상에 선언한다.
+
 ## 2026-12-01 — 기본 대상 일괄 유지, UNKNOWN 수치 목표 대신 원인 보고, 팩 정의 보완
 
 - 다섯 번째 AWS 일괄 실측과 실행기 조사 결과, 기본 대상(`lab: false`) 한 번 기동에서는 정상 전용 검토 모드 25개 대부분이 PASS를 낼 수 없다. 전체 모드는 약 17개가 소유 lab 대상을, SUP 7개·OBS-02는 두 기동 세션도 요구하고, 8개는 어떤 모드로도 PASS가 없다.

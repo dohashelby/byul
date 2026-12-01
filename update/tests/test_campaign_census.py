@@ -151,9 +151,12 @@ def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: 
     assert census["run_error"] is None, census["run_error"]
     # The checks sharing one lifecycle session per version run first, in the fixed order (decision A).
     from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
+    # Members outside the update scope (REQ-05 moved to runtime, 2026-12-01) are simply absent.
+    shared = [cid for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in checks]
+    assert shared and shared[-1] == "LIF-14"
     for side in SIDES:
         order = [row.check_id for row in evidence if row.side.value == side]
-        assert order[:len(SHARED_LIFECYCLE_SESSION_ORDER)] == list(SHARED_LIFECYCLE_SESSION_ORDER), order
+        assert order[:len(shared)] == shared, order
     assert {(r["check_id"], r["side"]) for r in census["rows"]} == {(c, s) for c in checks for s in SIDES}
     assert not [r for r in census["rows"] if r["reason"] in CAMPAIGN_STOPS], census["summary"]
     assert set(environment_side) == {env.ref().sha256 for env in envs}

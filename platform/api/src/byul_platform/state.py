@@ -17,6 +17,7 @@ from .sources.evidence import EvidenceSource
 from .sources.runtime import ExampleRuntimeSource, LiveRuntimeSource, RuntimeClient, RuntimeSource
 from .sources.update import ExampleUpdateSource, ReportDirUpdateSource, UpdateSource
 from .sources.update_execution import ExecutionUpdateSource, UpdateExecutionService
+from .sources.measurement import MeasurementService
 from .store import EnvironmentStore, FileDocumentStore, PolicyStore
 
 
@@ -32,6 +33,7 @@ class AppState:
     store_mode: str
     store_detail: str | None
     update_execution: UpdateExecutionService
+    measurement: MeasurementService
     _cleanup: list[Any] = field(default_factory=list)
 
     @property
@@ -116,6 +118,7 @@ def build_state(settings: Settings) -> AppState:
         store_mode=store_mode,
         store_detail=store_detail,
         update_execution=execution,
+        measurement=MeasurementService(settings),
         _cleanup=cleanup,
     )
 

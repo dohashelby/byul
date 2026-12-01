@@ -381,6 +381,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/update/measurement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Measurement Settings */
+        get: operations["measurement_settings_api_update_measurement_get"];
+        put?: never;
+        /** Measure */
+        post: operations["measure_api_update_measurement_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inputs/catalog": {
         parameters: {
             query?: never;
@@ -1167,6 +1185,47 @@ export interface components {
             revision: number | null;
             /** Sha256 */
             sha256: string | null;
+        };
+        /** MeasurementDispatch */
+        MeasurementDispatch: {
+            /** Request Id */
+            request_id: string;
+            /** Requested At */
+            requested_at: string;
+            /** Estimated Usd */
+            estimated_usd: string;
+            /** Workflow */
+            workflow: string;
+            /** Ref */
+            ref: string;
+        };
+        /**
+         * MeasurementRequest
+         * @description 확인 화면에 보인 추정 비용을 그대로 돌려보내야 실행한다.
+         */
+        MeasurementRequest: {
+            /** Confirmed Estimate Usd */
+            confirmed_estimate_usd: string;
+        };
+        /** MeasurementSettings */
+        MeasurementSettings: {
+            /** Available */
+            available: boolean;
+            /** Can Execute */
+            can_execute: boolean;
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+            /** Instance Type */
+            instance_type?: string | null;
+            /** Hourly Usd */
+            hourly_usd?: string | null;
+            /** Expected Hours */
+            expected_hours?: string | null;
+            /** Estimated Usd */
+            estimated_usd?: string | null;
+            /** Budget Usd */
+            budget_usd?: string | null;
+            last_dispatch?: components["schemas"]["MeasurementDispatch"] | null;
         };
         /** Meta */
         Meta: {
@@ -4487,6 +4546,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpdateRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    measurement_settings_api_update_measurement_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementSettings"];
+                };
+            };
+        };
+    };
+    measure_api_update_measurement_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeasurementRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementDispatch"];
                 };
             };
             /** @description Validation Error */

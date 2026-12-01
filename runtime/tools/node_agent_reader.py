@@ -79,11 +79,14 @@ def _group(name: str, roots: dict[str, str] | None) -> tuple[Group, str]:
     return group, (roots or {}).get(name, group.root)
 
 
-def read_range(group_name: str, name: str, offset: int, length: int, roots: dict[str, str] | None = None) -> dict:
+def read_range(
+    group_name: str, name: str, offset: int, length: int, roots: dict[str, str] | None = None, prefix: int | None = None
+) -> dict:
+    """One byte range plus identity; `prefix` asks for the hash of that many leading bytes."""
     group, root = _group(group_name, roots)
     if not _allowed(group, name):
         raise Refused("NOT_ALLOWED")
-    if not 0 < length <= MAX_READ:
+    if not 0 < length <= MAX_READ or (prefix is not None and prefix > HEAD_BYTES):
         raise Refused("BAD_ARGUMENT")
     directory = _open_root(root)
     try:
@@ -108,13 +111,17 @@ def read_range(group_name: str, name: str, offset: int, length: int, roots: dict
             os.close(handle)
     finally:
         os.close(directory)
-    return {
+    answer = {
         "group": group_name, "name": name, "offset": offset, "length": len(data),
         "size": state.st_size, "inode": state.st_ino, "mtime_ns": state.st_mtime_ns,
         "eof": offset + len(data) >= state.st_size,
         "head_length": len(head), "head_sha256": hashlib.sha256(head).hexdigest(),
         "data_b64": base64.b64encode(data).decode("ascii"),
     }
+    if prefix is not None:
+        answer["prefix_length"] = min(prefix, len(head))
+        answer["prefix_sha256"] = hashlib.sha256(head[:prefix]).hexdigest()
+    return answer
 
 
 def list_entries(group_name: str, roots: dict[str, str] | None = None) -> dict:
@@ -150,8 +157,9 @@ def _number(text: str) -> int:
 
 def _dispatch(argv: list[str], roots: dict[str, str] | None) -> dict:
     command = argv[0] if argv else ""
-    if command == "read" and len(argv) == 5:
-        return read_range(argv[1], argv[2], _number(argv[3]), _number(argv[4]), roots)
+    if command == "read" and len(argv) in (5, 6):
+        prefix = _number(argv[5]) if len(argv) == 6 else None
+        return read_range(argv[1], argv[2], _number(argv[3]), _number(argv[4]), roots, prefix)
     if command == "list" and len(argv) == 2:
         return list_entries(argv[1], roots)
     if command == "check" and len(argv) == 1:

@@ -1,0 +1,34 @@
+# Optional, full path only (not installed by install-runtime-node.sh). Control
+# node. Copy to /etc/systemd/system/serving-runtime-node-relay.service after
+# replacing lab-context and ENGINE_NODE_NAME.
+#
+# It pulls the engine-node agent's allow-listed files with `kubectl exec` and
+# writes them where the Gateway reads them, as the Gateway's own user (10000),
+# so the Gateway's file owner check stays as it is. Prepare the three folders
+# owned by 10000 (mode 0750) first. The kubeconfig user needs only get/list on
+# pods and create on pods/exec in the serving namespace. The relay never blocks
+# requests: when a pull fails it stops refreshing the heartbeat and opens a gap.
+# Received data is an untrusted observation; see relay-provenance.jsonl.
+[Unit]
+Description=Serving Runtime engine-node observation relay (optional)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=10000
+Group=10000
+UMask=0027
+Environment=KUBECONFIG=/etc/serving-runtime/kubeconfig
+WorkingDirectory=/opt/byul/runtime
+ExecStart=/opt/byul/runtime/.venv/bin/python -B -m tools.node_observation_relay run --context lab-context --namespace serving-lab --node ENGINE_NODE_NAME --management-dir /srv/serving/runtime/management-access --audit-dir /srv/serving/observation/engine-audit --state-dir /srv/serving/runtime/relay-state --interval 2
+Restart=on-failure
+RestartSec=10
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/serving/runtime/management-access /srv/serving/observation/engine-audit /srv/serving/runtime/relay-state
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

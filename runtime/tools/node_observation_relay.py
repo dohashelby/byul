@@ -1,0 +1,472 @@
+"""Control-node relay: pull engine-node observation files and write them where the Gateway reads them.
+
+Stage 1 transport is the Kubernetes API server: every pull is one `kubectl exec`
+into the engine-node agent Pod running tools/node_agent_reader.py. The relay
+copies the management-listener records and the audit-plugin records as byte
+ranges, remembers how far it got, and writes the same file names the Gateway
+already reads, as the Gateway's own user so its owner check passes unchanged.
+
+Rules (docs: 09_테스트베드 "끊겼을 때"):
+- Resume at the last complete line. If the source shrank, was replaced, or its
+  leading bytes differ, do not append to the old copy: keep the old copy under a
+  segment name, start a new segment, and leave a gap open.
+- The relayed heartbeat is written by the relay with the relay's own clock, and
+  only when this cycle's pulls all worked AND the origin heartbeat is under 15 s
+  old by the origin node's clock. Otherwise it is left alone, so the Gateway's
+  own 15 s rule marks the feed stale. The two node clocks are never compared.
+- Everything received is an untrusted observation. Each written chunk gets a
+  provenance entry (node, transport, received time, byte range, SHA-256), and the
+  relayed heartbeat carries the same origin facts.
+- A failed pull never blocks requests; it only stops the heartbeat and opens a gap.
+
+Standard library plus the runtime's own atomic-file helper.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from typing import Any, Callable
+import uuid
+
+from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
+from tools import node_agent_reader as reader
+
+STATE_SCHEMA = "node-observation-relay-state/1.0"
+PROVENANCE_SCHEMA = "node-observation-relay-provenance/1.0"
+HEARTBEAT_SCHEMA = "runtime-observation-feed-heartbeat/1.0"
+TRANSPORT = "kubectl-exec"
+TRUST = "untrusted_observation"
+STALE_AFTER_S = 15.0
+MAX_CHUNKS = 16
+MAX_LINE = 1024 * 1024
+MANAGEMENT_STREAM = ("management_access", "access.jsonl")
+HEARTBEAT_SOURCE = ("management_access", "heartbeat.json")
+AGENT_LABEL = "app=byul-node-agent"
+READER_PATH = "/opt/byul/runtime/tools/node_agent_reader.py"
+_ROTATED = re.compile(r"\.[0-9]+$")
+
+
+class PullFailure(Exception):
+    """The agent could not be reached or answered badly; `code` is a short class name."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class RelayError(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class OutputUnsafe(Exception):
+    pass
+
+
+class KubectlFetch:
+    """Run one reader command in the agent Pod of one engine node and parse its JSON line."""
+
+    def __init__(self, *, context: str, namespace: str, node: str, kubectl: str = "kubectl",
+                 timeout_s: float = 20.0, runner: Callable[..., Any] = subprocess.run):
+        self.context, self.namespace, self.node = context, namespace, node
+        self.kubectl, self.timeout_s, self.runner = kubectl, timeout_s, runner
+        self._pod: str | None = None
+
+    def _base(self) -> list[str]:
+        return [self.kubectl, "--context", self.context, "-n", self.namespace]
+
+    def _run(self, command: list[str]) -> subprocess.CompletedProcess:
+        try:
+            return self.runner(command, capture_output=True, text=True, timeout=self.timeout_s, check=False)
+        except subprocess.TimeoutExpired as error:
+            raise PullFailure("TIMEOUT") from error
+        except FileNotFoundError as error:
+            raise PullFailure("KUBECTL_MISSING") from error
+        except OSError as error:
+            raise PullFailure("EXEC_FAILED") from error
+
+    def _find_pod(self) -> str:
+        done = self._run([*self._base(), "get", "pods", "-l", AGENT_LABEL,
+                          "--field-selector", f"spec.nodeName={self.node}", "-o", "json"])
+        if done.returncode != 0:
+            raise PullFailure("AGENT_LOOKUP_FAILED")
+        try:
+            items = json.loads(done.stdout)["items"]
+            for item in items:
+                ready = any(c.get("type") == "Ready" and c.get("status") == "True"
+                            for c in item.get("status", {}).get("conditions", []))
+                if item["spec"].get("nodeName") == self.node and item["status"].get("phase") == "Running" and ready:
+                    return item["metadata"]["name"]
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise PullFailure("AGENT_LOOKUP_FAILED") from error
+        raise PullFailure("AGENT_NOT_FOUND")
+
+    def __call__(self, args: list[str]) -> dict:
+        try:
+            if self._pod is None:
+                self._pod = self._find_pod()
+            done = self._run([*self._base(), "exec", self._pod, "--", "python", "-I", "-B", READER_PATH, *args])
+            try:
+                answer = json.loads(done.stdout)
+            except ValueError as error:
+                raise PullFailure("BAD_RESPONSE") from error
+            if not isinstance(answer, dict) or answer.get("schema") != reader.SCHEMA or type(answer.get("ok")) is not bool:
+                raise PullFailure("BAD_RESPONSE")
+            return answer
+        except PullFailure:
+            self._pod = None  # look the Pod up again next time (it may have been replaced)
+            raise
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat()
+
+
+def _parse_time(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
+
+
+def _need(answer: dict, **types: type) -> None:
+    for key, kind in types.items():
+        value = answer.get(key)
+        if type(value) is not kind:
+            raise PullFailure("BAD_RESPONSE")
+
+
+def _gap(cause: str, error: str, now: datetime, last_healthy_at: str | None, attempts: int = 0) -> dict:
+    return {
+        "gap_id": uuid.uuid4().hex, "opened_at": _iso(now), "backfill_since": _iso(now),
+        "last_healthy_at": last_healthy_at, "cause": [{"name": cause, "error": error}],
+        "attempts": attempts, "closed_at": None, "backfill": None,
+    }
+
+
+class Relay:
+    def __init__(self, fetch: Callable[[list[str]], dict], *, node: str, management_dir: str | Path,
+                 state_dir: str | Path, audit_dir: str | Path | None = None, expect_uid: int = 10000,
+                 clock: Callable[[], datetime] | None = None):
+        if os.geteuid() != expect_uid:
+            raise RelayError("WRONG_USER")
+        self.fetch, self.node = fetch, node
+        self.management_dir = Path(management_dir).absolute()
+        self.audit_dir = None if audit_dir is None else Path(audit_dir).absolute()
+        self.state_dir = Path(state_dir).absolute()
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.state = self._load_state()
+
+    # --- state ---------------------------------------------------------------------------
+
+    def _load_state(self) -> dict:
+        path = self.state_dir / "relay-state.json"
+        try:
+            with open(path, encoding="utf-8") as handle:
+                state = json.load(handle)
+        except FileNotFoundError:
+            return {"schema": STATE_SCHEMA, "node": self.node, "streams": {}, "gaps": [], "last_gap": None,
+                    "reconnect_count": 0, "last_ok_at": None}
+        except (OSError, ValueError) as error:
+            raise RelayError("STATE_UNREADABLE") from error
+        if not isinstance(state, dict) or state.get("schema") != STATE_SCHEMA or state.get("node") != self.node:
+            raise RelayError("STATE_MISMATCH")
+        return state
+
+    def _save_state(self) -> None:
+        self._atomic(self.state_dir / "relay-state.json", json.dumps(self.state, sort_keys=True).encode(), 0o600)
+
+    @staticmethod
+    def _atomic(path: Path, data: bytes, mode: int) -> None:
+        temporary = path.with_name("." + path.name + ".tmp")
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        write_atomic(path, data, temporary=temporary, options=AtomicWriteOptions(create_mode=mode, final_mode=mode, fsync_dir=True))
+
+    # --- output --------------------------------------------------------------------------
+
+    def _directory(self, group: str) -> Path:
+        return self.management_dir if group == "management_access" else self.audit_dir  # type: ignore[return-value]
+
+    def _append(self, path: Path, data: bytes) -> None:
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o640)
+        except OSError as error:
+            raise OutputUnsafe(str(path.name)) from error
+        try:
+            info = os.fstat(descriptor)
+            if info.st_uid != os.geteuid() or not os.path.isfile(path):
+                raise OutputUnsafe(str(path.name))
+            view = memoryview(data)
+            while view:
+                view = view[os.write(descriptor, view):]
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def _provenance(self, directory: Path, entry: dict) -> None:
+        self._append(directory / "relay-provenance.jsonl", (json.dumps(entry, sort_keys=True) + "\n").encode())
+
+    def _start_segment_file(self, live: Path, segment: int) -> None:
+        """Keep the old copy under its segment name and put an empty file at the live name."""
+        try:
+            info = os.lstat(live)
+        except FileNotFoundError:
+            return
+        if not os.path.isfile(live) or os.path.islink(live) or info.st_uid != os.geteuid():
+            raise OutputUnsafe(live.name)
+        kept = live.with_name(f"{live.name}.segment-{segment}")
+        suffix = 0
+        while kept.exists():
+            suffix += 1
+            kept = live.with_name(f"{live.name}.segment-{segment}.{suffix}")
+        os.link(live, kept, follow_symlinks=False)
+        self._atomic(live, b"", 0o640)
+
+    # --- gaps ----------------------------------------------------------------------------
+
+    def _open_gap(self, cause: str, error: str, now: datetime, attempts: int = 0) -> dict:
+        gap = _gap(cause, error, now, self.state["last_ok_at"], attempts)
+        self.state["gaps"].append(gap)
+        return gap
+
+    def _transport_gap(self) -> dict | None:
+        return next((g for g in self.state["gaps"] if g["cause"][0]["name"] == "transport"), None)
+
+    def _transport_failed(self, code: str, now: datetime) -> None:
+        gap = self._transport_gap()
+        if gap is None:
+            self._open_gap("transport", code, now, attempts=1)
+        else:
+            gap["attempts"] += 1
+            gap["cause"][0]["error"] = code
+
+    def _transport_recovered(self, now: datetime) -> None:
+        gap = self._transport_gap()
+        if gap is None:
+            return
+        gap.update(closed_at=_iso(now), backfill="resumed_from_saved_offset")
+        self.state["gaps"].remove(gap)
+        self.state["last_gap"] = gap
+        self.state["reconnect_count"] += 1
+
+    # --- streams -------------------------------------------------------------------------
+
+    def _stream(self, key: str) -> dict:
+        return self.state["streams"].setdefault(key, {"segment": 1, "inode": None, "offset": 0, "head_b64": ""})
+
+    @staticmethod
+    def _discontinuity(stream: dict, answer: dict) -> str | None:
+        if stream["inode"] is None:
+            return None
+        if answer["inode"] != stream["inode"]:
+            return "source_replaced"
+        if answer["size"] < stream["offset"]:
+            return "source_truncated"
+        head = base64.b64decode(stream["head_b64"])
+        if head and (answer["prefix_length"] != len(head) or answer["prefix_sha256"] != hashlib.sha256(head).hexdigest()):
+            return "source_replaced"
+        return None
+
+    def _new_segment(self, live: Path, stream: dict, cause: str, answer: dict | None, now: datetime) -> None:
+        self._open_gap(cause, "SourceChanged", now)
+        self._start_segment_file(live, stream["segment"])
+        stream.update(segment=stream["segment"] + 1, inode=None if answer is None else answer["inode"], offset=0, head_b64="")
+
+    def _pull_stream(self, key: str, now: datetime, written: dict[str, int]) -> None:
+        group, name = key.split("/", 1)
+        directory = self._directory(group)
+        live = directory / name
+        stream = self._stream(key)
+        pending = b""
+        for _ in range(MAX_CHUNKS):
+            head = base64.b64decode(stream["head_b64"])
+            offset = stream["offset"] + len(pending)
+            answer = self.fetch(["read", group, name, str(offset), str(reader.MAX_READ), str(len(head))])
+            if not answer["ok"]:
+                if answer.get("code") == "ABSENT":
+                    if stream["inode"] is not None:
+                        self._new_segment(live, stream, "source_removed", None, now)
+                    return
+                raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
+            _need(answer, size=int, inode=int, eof=bool, data_b64=str, prefix_length=int, prefix_sha256=str, node_time_ns=int)
+            cause = self._discontinuity(stream, answer)
+            if cause:
+                self._new_segment(live, stream, cause, answer, now)
+                pending = b""
+                continue
+            if stream["inode"] is None:
+                stream["inode"] = answer["inode"]
+            try:
+                data = base64.b64decode(answer["data_b64"], validate=True)
+            except ValueError as error:
+                raise PullFailure("BAD_RESPONSE") from error
+            buffer = pending + data
+            cut = buffer.rfind(b"\n") + 1
+            if cut:
+                chunk, start = buffer[:cut], stream["offset"]
+                self._append(live, chunk)
+                self._provenance(directory, {
+                    "schema": PROVENANCE_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
+                    "stream": key, "segment": stream["segment"], "start": start, "end": start + cut,
+                    "sha256": hashlib.sha256(chunk).hexdigest(), "received_at": _iso(now),
+                    "origin_node_time_ns": answer["node_time_ns"],
+                })
+                stream["offset"] += cut
+                if len(head) < reader.HEAD_BYTES:
+                    stream["head_b64"] = base64.b64encode(head + chunk[: reader.HEAD_BYTES - len(head)]).decode("ascii")
+                written[key] = written.get(key, 0) + cut
+            pending = buffer[cut:]
+            if answer["eof"] or not data or len(pending) > MAX_LINE:
+                return
+
+    def _audit_keys(self) -> list[str]:
+        keys = {k for k in self.state["streams"] if k.startswith("engine_audit/")}
+        answer = self.fetch(["list", "engine_audit"])
+        if answer["ok"]:
+            _need(answer, entries=list)
+            keys |= {f"engine_audit/{e['name']}" for e in answer["entries"]
+                     if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])}
+        elif answer.get("code") != "ABSENT":
+            raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
+        return sorted(keys)
+
+    # --- heartbeat -----------------------------------------------------------------------
+
+    def _origin_heartbeat(self) -> tuple[dict, float] | None:
+        answer = self.fetch(["read", *HEARTBEAT_SOURCE, "0", str(reader.MAX_READ)])
+        if not answer["ok"]:
+            if answer.get("code") == "ABSENT":
+                return None
+            raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
+        _need(answer, data_b64=str, node_time_ns=int, eof=bool)
+        try:
+            document = json.loads(base64.b64decode(answer["data_b64"], validate=True))
+        except ValueError:
+            return None
+        updated = _parse_time(document.get("updated_at")) if isinstance(document, dict) else None
+        if updated is None or not answer["eof"]:
+            return None
+        return document, (answer["node_time_ns"] - int(updated.timestamp() * 1_000_000_000)) / 1e9
+
+    def _write_heartbeat(self, document: dict, age_s: float, now: datetime) -> None:
+        relayed = dict(document)
+        origin_feed = relayed.get("feed_path")
+        relayed.update(
+            feed_path=str(self.management_dir / MANAGEMENT_STREAM[1]),
+            updated_at=_iso(now),
+            open_gap=next((g for g in self.state["gaps"]), None),
+            last_gap=self.state["last_gap"],
+            reconnect_count=self.state["reconnect_count"],
+            relay={
+                "node": self.node, "transport": TRANSPORT, "trust": TRUST, "received_at": _iso(now),
+                "origin_updated_at": document["updated_at"], "origin_age_s": round(age_s, 3),
+                "origin_feed_path": origin_feed, "stale_after_s": STALE_AFTER_S,
+                "segment": self._stream("/".join(MANAGEMENT_STREAM))["segment"],
+            },
+        )
+        self._atomic(self.management_dir / HEARTBEAT_SOURCE[1], (json.dumps(relayed) + "\n").encode(), 0o640)
+
+    # --- one cycle -----------------------------------------------------------------------
+
+    def run_once(self) -> dict:
+        now = self.clock()
+        failures: list[str] = []
+        written: dict[str, int] = {}
+        heartbeat: tuple[dict, float] | None = None
+        transport_failed = False
+        try:
+            heartbeat = self._origin_heartbeat()
+            keys = ["/".join(MANAGEMENT_STREAM)] + (self._audit_keys() if self.audit_dir is not None else [])
+            for key in keys:
+                try:
+                    self._pull_stream(key, now, written)
+                except OutputUnsafe:
+                    failures.append("OUTPUT_UNSAFE")
+        except PullFailure as failure:
+            transport_failed = True
+            failures.append(failure.code)
+            self._transport_failed(failure.code, now)
+        refreshed = False
+        if not failures:
+            self._transport_recovered(now)
+            self.state["last_ok_at"] = _iso(now)
+            if heartbeat is not None and -2.0 <= heartbeat[1] <= STALE_AFTER_S:
+                try:
+                    self._write_heartbeat(heartbeat[0], heartbeat[1], now)
+                    refreshed = True
+                except OSError:
+                    failures.append("OUTPUT_UNSAFE")
+        try:
+            self._save_state()
+        except OSError:
+            failures.append("STATE_WRITE_FAILED")
+        return {
+            "ok": not failures, "node": self.node, "failures": failures, "transport_failed": transport_failed,
+            "heartbeat_refreshed": refreshed, "written": written,
+            "gaps_open": sum(1 for g in self.state["gaps"] if g["closed_at"] is None),
+        }
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="node_observation_relay", description=__doc__.split("\n")[0])
+    table = (
+        (("command",), {"choices": ["run"]}),
+        (("--context",), {"required": True}),
+        (("--node",), {"required": True, "help": "engine node name"}),
+        (("--management-dir",), {"required": True}),
+        (("--state-dir",), {"required": True}),
+        (("--audit-dir",), {"default": None}),
+        (("--namespace",), {"required": True}),
+        (("--kubectl",), {"default": "kubectl"}),
+        (("--interval",), {"type": float, "default": 2.0}),
+        (("--expect-uid",), {"type": int, "default": 10000}),
+        (("--once",), {"action": "store_true"}),
+    )
+    for flags, options in table:
+        parser.add_argument(*flags, **options)
+    return parser
+
+
+def main(argv: list[str] | None = None, *, fetch: Callable[[list[str]], dict] | None = None,
+         clock: Callable[[], datetime] | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.interval <= 0:
+        parser.error("--interval must be positive")
+    try:
+        relay = Relay(
+            fetch or KubectlFetch(context=args.context, namespace=args.namespace, node=args.node, kubectl=args.kubectl),
+            node=args.node, management_dir=args.management_dir, state_dir=args.state_dir,
+            audit_dir=args.audit_dir, expect_uid=args.expect_uid, clock=clock,
+        )
+    except RelayError as error:
+        print(json.dumps({"ok": False, "code": error.code}))
+        return 1
+    last_ok: bool | None = None
+    while True:
+        summary = relay.run_once()
+        if args.once or summary["ok"] != last_ok or summary["written"]:
+            print(json.dumps(summary, sort_keys=True), flush=True)
+        last_ok = summary["ok"]
+        if args.once:
+            return 0 if summary["ok"] else 1
+        sleep(args.interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

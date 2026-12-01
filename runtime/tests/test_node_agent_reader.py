@@ -67,6 +67,28 @@ def test_head_hash_covers_only_the_first_bytes(roots):
     assert result["head_sha256"] == hashlib.sha256(data[: reader.HEAD_BYTES]).hexdigest()
 
 
+def test_prefix_hash_covers_exactly_the_requested_leading_bytes(roots):
+    data = b"0123456789" * 20
+    with open(os.path.join(roots["engine_audit"], "spans.jsonl"), "wb") as handle:
+        handle.write(data)
+    _, result = run(["read", "engine_audit", "spans.jsonl", "50", "10", "30"], roots)
+    assert result["prefix_length"] == 30
+    assert result["prefix_sha256"] == hashlib.sha256(data[:30]).hexdigest()
+    _, short = run(["read", "engine_audit", "spans.jsonl", "0", "10", "5000"], roots)
+    assert short["ok"] is False and short["code"] == "BAD_ARGUMENT"
+    _, shrunk = run(["read", "engine_audit", "spans.jsonl", "0", "10", str(reader.HEAD_BYTES)], roots)
+    assert shrunk["prefix_length"] == len(data) and shrunk["prefix_sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_prefix_is_reported_only_when_asked_and_zero_is_the_empty_hash(roots):
+    with open(os.path.join(roots["gpu_status"], "gpu-state.json"), "wb") as handle:
+        handle.write(b"{}")
+    _, plain = run(["read", "gpu_status", "gpu-state.json", "0", "10"], roots)
+    assert "prefix_sha256" not in plain
+    _, zero = run(["read", "gpu_status", "gpu-state.json", "0", "10", "0"], roots)
+    assert zero["prefix_length"] == 0 and zero["prefix_sha256"] == hashlib.sha256(b"").hexdigest()
+
+
 def test_reading_to_the_end_marks_eof(roots):
     with open(os.path.join(roots["gpu_status"], "gpu-state.json"), "wb") as handle:
         handle.write(b"{}")

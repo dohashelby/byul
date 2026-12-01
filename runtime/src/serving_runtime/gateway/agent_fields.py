@@ -573,6 +573,7 @@ def _validate_named_tool_choice(
     choice: dict[str, Any],
     tools_policy: ToolsOpeningPolicy,
     declared_tool_names: list[str],
+    tool_call_parser_configured: bool = False,
 ) -> AgentValidationResult | None:
     if "named" not in tools_policy.tool_choice:
         return _fail("DENIED", 403, "TOOL_CHOICE_UNSUPPORTED", "named tool_choice is not allowed by policy", rule_id="field_opening.tools.tool_choice")
@@ -590,6 +591,8 @@ def _validate_named_tool_choice(
         return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "named tool_choice requires tools")
     if chosen_name not in declared_tool_names:
         return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", f"named tool_choice {chosen_name} is not present in tools")
+    if not tool_call_parser_configured:
+        return _fail("DENIED", 403, "TOOL_ENGINE_NOT_ENABLED", "named tool_choice requires tool_call_parser_configured=true in engine launch baseline", rule_id="field_opening.tools.tool_call_parser_configured")
     return None
 
 
@@ -598,6 +601,7 @@ def _validate_tool_choice(
     tools_policy: ToolsOpeningPolicy,
     declared_tool_names: list[str],
     auto_tool_choice_enabled: bool,
+    tool_call_parser_configured: bool = False,
 ) -> tuple[AgentValidationResult | None, str | None, bool]:
     if "tool_choice" not in document:
         if not declared_tool_names:
@@ -620,7 +624,7 @@ def _validate_tool_choice(
             return _fail("DENIED", 403, "TOOL_ENGINE_NOT_ENABLED", "tool_choice auto requires enable_auto_tool_choice=true in engine launch baseline", rule_id="field_opening.tools.enable_auto_tool_choice"), None, False
         return None, choice, True
     if isinstance(choice, dict):
-        err = _validate_named_tool_choice(choice, tools_policy, declared_tool_names)
+        err = _validate_named_tool_choice(choice, tools_policy, declared_tool_names, tool_call_parser_configured)
         return err, ("named" if err is None else None), (err is None)
     return _fail("INVALID", 400, "TOOL_CHOICE_UNSUPPORTED", "tool_choice must be a string or function selector"), None, False
 
@@ -685,6 +689,7 @@ def validate_agent_fields(
     *,
     principal_roles: frozenset[str] | None,
     auto_tool_choice_enabled: bool,
+    tool_call_parser_configured: bool = False,
 ) -> AgentValidationResult:
     """Validate tools, tool_choice, parallel_tool_calls, and response_format for agent profile."""
 
@@ -714,7 +719,7 @@ def validate_agent_fields(
         passed_extras.append(("tools", "validate"))
 
     err, tool_choice_mode, include_choice = _validate_tool_choice(
-        document, tools_policy, declared_tool_names, auto_tool_choice_enabled
+        document, tools_policy, declared_tool_names, auto_tool_choice_enabled, tool_call_parser_configured
     )
     if err is not None:
         return err

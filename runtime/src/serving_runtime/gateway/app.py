@@ -301,6 +301,8 @@ class GatewayApp:
                if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
             **({"auto_tool_choice_enabled": self._auto_tool_choice_enabled}
                if self._auto_tool_choice_enabled() else {}),
+            **({"tool_call_parser_configured": self._tool_call_parser_configured}
+               if self._tool_call_parser_configured() else {}),
             **({"scheduling_policy_priority": self._scheduling_policy_is_priority}
                if self._scheduling_policy_is_priority() else {}),
         )
@@ -828,6 +830,25 @@ class GatewayApp:
                 "enable_auto_tool_choice",
                 "launch_settings.enable_auto_tool_choice",
                 "option.enable_auto_tool_choice",
+            ):
+                if self._baseline.fields.get(key) is True:
+                    return True
+        return False
+
+    def _tool_call_parser_configured(self) -> bool:
+        """Allow named tool_choice only when launch settings baseline confirms a tool call parser."""
+        registration = self._target.registration
+        if (
+            registration.state == "ok"
+            and isinstance(registration.launch_settings, dict)
+            and registration.launch_settings.get("tool_call_parser_configured") is True
+        ):
+            return True
+        if self._baseline.state == "ok":
+            for key in (
+                "tool_call_parser_configured",
+                "launch_settings.tool_call_parser_configured",
+                "option.tool_call_parser_configured",
             ):
                 if self._baseline.fields.get(key) is True:
                     return True

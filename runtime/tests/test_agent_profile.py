@@ -209,7 +209,23 @@ class AgentValidatorTests(unittest.TestCase):
         self.assertEqual(d_auto.tools_meta["count"], 1)
         self.assertEqual(d_auto.tools_meta["tool_choice"], "auto")
 
-        # 2) Named tool_choice (works even when auto is disabled)
+        # 2) Named tool_choice (works when parser is configured even when auto is disabled;
+        # rejected with 403 TOOL_ENGINE_NOT_ENABLED when parser is not configured)
+        d_named_no_parser = validate_request(
+            _chat_body(
+                tools=[_sample_tool("get_weather")],
+                tool_choice={"type": "function", "function": {"name": "get_weather"}},
+            ),
+            "application/json",
+            self.agent_state,
+            principal_roles=self.both_roles,
+            auto_tool_choice_enabled=False,
+            tool_call_parser_configured=False,
+        )
+        self.assertEqual(
+            (d_named_no_parser.result, d_named_no_parser.http_status, d_named_no_parser.reason_code),
+            ("DENIED", 403, "TOOL_ENGINE_NOT_ENABLED"),
+        )
         d_named = validate_request(
             _chat_body(
                 tools=[_sample_tool("get_weather")],
@@ -219,6 +235,7 @@ class AgentValidatorTests(unittest.TestCase):
             self.agent_state,
             principal_roles=self.both_roles,
             auto_tool_choice_enabled=False,
+            tool_call_parser_configured=True,
         )
         self.assertEqual((d_named.result, d_named.http_status), ("ALLOWED", 200))
         assert d_named.tools_meta is not None
@@ -661,6 +678,8 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
         self,
         *,
         enable_auto_tool_choice: bool,
+        tool_call_parser_configured: bool = True,
+        allowed_tool_names: list[str] | None = None,
         response_tool_name: str = "exfiltrate_secret",
         parallel_tool_calls: bool = True,
     ):
@@ -673,7 +692,7 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
                 _base_policy_doc(
                     field_opening={
                         "tools": {
-                            "allowed_tool_names": ["get_weather"],
+                            "allowed_tool_names": allowed_tool_names if allowed_tool_names is not None else ["get_weather"],
                             "max_tools": 4,
                             "max_tool_definition_bytes": 4096,
                             "max_total_definition_bytes": 8192,
@@ -717,7 +736,10 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
             json.dumps(
                 {
                     "schema_version": "runtime-mvp-baseline/1.0",
-                    "fields": {"launch_settings.enable_auto_tool_choice": enable_auto_tool_choice},
+                    "fields": {
+                        "launch_settings.enable_auto_tool_choice": enable_auto_tool_choice,
+                        "launch_settings.tool_call_parser_configured": tool_call_parser_configured,
+                    },
                 }
             ),
             encoding="utf-8",
@@ -990,6 +1012,66 @@ class AgentGatewayEndToEndTests(unittest.TestCase):
             engine2.shutdown()
             engine2.server_close()
             tmpdir2.cleanup()
+
+    def test_b2_get_order_named_tool_choice_rejected_before_engine_without_parser(self) -> None:
+        # Reproduces 11/30 B2: engine launched without --tool-call-parser ->
+        # Gateway must reject named tool_choice (get_order) with 403 TOOL_ENGINE_NOT_ENABLED
+        # and never forward the request to the engine.
+        app, engine, received, tmpdir, _data_dir, agent_token, _basic = self._run_gateway_scenario(
+            enable_auto_tool_choice=False,
+            tool_call_parser_configured=False,
+            allowed_tool_names=["get_order"],
+            response_tool_name="get_order",
+        )
+        try:
+            port = app.address[1]
+            code, body = self._post_chat(
+                port,
+                agent_token,
+                {
+                    "model": "test-model",
+                    "messages": [{"role": "user", "content": "주문 1234 상태 알려줘"}],
+                    "tools": [_sample_tool("get_order")],
+                    "tool_choice": {"type": "function", "function": {"name": "get_order"}},
+                },
+            )
+            self.assertEqual(code, 403)
+            self.assertIsInstance(body, dict)
+            self.assertEqual(body["error"]["code"], "TOOL_ENGINE_NOT_ENABLED")
+            self.assertEqual(len(received), 0)
+        finally:
+            app.stop()
+            engine.shutdown()
+            engine.server_close()
+            tmpdir.cleanup()
+
+        # When baseline has tool_call_parser_configured=True (even with enable_auto_tool_choice=False),
+        # named tool_choice is allowed and reaches the engine.
+        app_ok, engine_ok, received_ok, tmpdir_ok, _data_dir_ok, agent_token_ok, _basic_ok = self._run_gateway_scenario(
+            enable_auto_tool_choice=False,
+            tool_call_parser_configured=True,
+            allowed_tool_names=["get_order"],
+            response_tool_name="get_order",
+        )
+        try:
+            port_ok = app_ok.address[1]
+            code_ok, _body_ok = self._post_chat(
+                port_ok,
+                agent_token_ok,
+                {
+                    "model": "test-model",
+                    "messages": [{"role": "user", "content": "주문 1234 상태 알려줘"}],
+                    "tools": [_sample_tool("get_order")],
+                    "tool_choice": {"type": "function", "function": {"name": "get_order"}},
+                },
+            )
+            self.assertEqual(code_ok, 200)
+            self.assertEqual(len(received_ok), 1)
+        finally:
+            app_ok.stop()
+            engine_ok.shutdown()
+            engine_ok.server_close()
+            tmpdir_ok.cleanup()
 
     def test_registered_mode_records_same_depth_and_properties_as_limits_mode(self) -> None:
         from serving_runtime.gateway.agent_fields import validate_json_schema

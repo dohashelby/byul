@@ -346,6 +346,7 @@ def validate_request(
     request_kind: Literal["chat", "completions"] = "chat",
     principal_roles: frozenset[str] | None = None,
     auto_tool_choice_enabled: bool = False,
+    tool_call_parser_configured: bool = False,
 ) -> Decision:
     """Validate one request in the specified order and return its disposition."""
 
@@ -499,6 +500,7 @@ def validate_request(
             field_opening,
             principal_roles=principal_roles,
             auto_tool_choice_enabled=auto_tool_choice_enabled,
+            tool_call_parser_configured=tool_call_parser_configured,
         )
         if not agent_result.ok:
             return _decision(

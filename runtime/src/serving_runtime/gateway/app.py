@@ -849,13 +849,7 @@ class GatewayApp:
         ):
             return True
         if self._baseline.state == "ok":
-            for key in (
-                "tool_call_parser_configured",
-                "launch_settings.tool_call_parser_configured",
-                "option.tool_call_parser_configured",
-            ):
-                if self._baseline.fields.get(key) is True:
-                    return True
+            return self._baseline.fields.get("launch_settings.tool_call_parser_configured") is True
         return False
 
     def _scheduling_policy_is_priority(self) -> bool:

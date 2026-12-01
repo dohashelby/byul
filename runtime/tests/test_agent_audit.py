@@ -178,6 +178,54 @@ class ResponseToolCallArgumentsAuditTests(unittest.TestCase):
         )
         self.assertNotIn("SECRET_STREAM_TOK", json.dumps(summary))
 
+    def test_more_than_64_tool_calls_sets_truncated_flag_and_caps_calls(self) -> None:
+        from serving_runtime.gateway.agent_audit import AuditDigestKey
+        from serving_runtime.gateway.agent_fields import summarize_response_tool_calls
+
+        key = AuditDigestKey.from_environ({"SERVING_RUNTIME_AUDIT_HMAC_KEY": "t" * 32})
+        tracker = _ResponseToolCalls(digest_key=key)
+        payload = {
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {"id": f"c_{i}", "type": "function", "function": {"name": "get_weather", "arguments": f'{{"i":{i}}}'}}
+                            for i in range(70)
+                        ],
+                    },
+                }
+            ]
+        }
+        tracker.note_payload("req-trunc", payload)
+        observed = tracker.pop("req-trunc")
+        summary = summarize_response_tool_calls(observed, frozenset({"get_weather"}), digest_key=key)
+        assert summary is not None
+        self.assertEqual(len(summary["calls"]), 64)
+        self.assertIs(summary.get("truncated"), True)
+
+    def test_tool_call_parser_configured_reads_only_single_canonical_baseline_key(self) -> None:
+        from types import SimpleNamespace
+        from serving_runtime.gateway.app import GatewayApp
+
+        fake = object.__new__(GatewayApp)
+        fake._target = SimpleNamespace(registration=SimpleNamespace(state="missing", launch_settings=None))
+
+        # Non-canonical alias keys must NOT enable tool_call_parser_configured
+        fake._baseline = SimpleNamespace(
+            state="ok",
+            fields={"tool_call_parser_configured": True, "option.tool_call_parser_configured": True},
+        )
+        self.assertFalse(fake._tool_call_parser_configured())
+
+        # Canonical baseline key enables it
+        fake._baseline = SimpleNamespace(
+            state="ok",
+            fields={"launch_settings.tool_call_parser_configured": True},
+        )
+        self.assertTrue(fake._tool_call_parser_configured())
+
 
 class RequestToolMessagesAndMarkersAuditTests(unittest.TestCase):
     def test_role_tool_messages_count_size_and_sha256_recorded_without_body(self) -> None:

@@ -159,6 +159,17 @@ class ObservedToolCall:
     arguments_hmac_sha256: str | None = None
 
 
+class ObservedToolCallBatch(tuple):
+    """Tuple of ObservedToolCall with a truncated flag when max_calls was exceeded."""
+
+    truncated: bool
+
+    def __new__(cls, items: list[ObservedToolCall] | tuple[ObservedToolCall, ...], *, truncated: bool = False):
+        obj = super().__new__(cls, items)
+        obj.truncated = truncated
+        return obj
+
+
 class _ToolCallSlot:
     """Incremental HMAC-SHA256 and byte-length accumulator for one streamed/buffered tool call."""
 
@@ -195,6 +206,7 @@ class ResponseToolCallAccumulator:
         self._max_calls = max_calls
         self._digest_key = digest_key
         self._slots: dict[tuple[int, int], _ToolCallSlot] = {}
+        self.truncated = False
 
     def note_payload(self, payload: object) -> None:
         if not isinstance(payload, dict):
@@ -226,6 +238,7 @@ class ResponseToolCallAccumulator:
                     slot = self._slots.get(key)
                     if slot is None:
                         if len(self._slots) >= self._max_calls:
+                            self.truncated = True
                             continue
                         slot = _ToolCallSlot(self._digest_key)
                         self._slots[key] = slot
@@ -237,7 +250,7 @@ class ResponseToolCallAccumulator:
             obs = slot.to_observed()
             if obs is not None:
                 result.append(obs)
-        return tuple(result)
+        return ObservedToolCallBatch(result, truncated=self.truncated)
 
 
 def summarize_observed_tool_calls(
@@ -278,5 +291,7 @@ def summarize_observed_tool_calls(
     }
     if calls:
         summary["digest_status"] = _digest_status_for(digest_key)
+        if getattr(observed, "truncated", False):
+            summary["truncated"] = True
         summary["calls"] = calls
     return summary

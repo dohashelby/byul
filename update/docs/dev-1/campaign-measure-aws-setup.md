@@ -67,3 +67,17 @@ GitHub OIDC로 맡는 역할 하나(`BYUL_MEASURE_ROLE_ARN`)에 아래 권한만
 - 후보 대기 상한은 600초다. 기준 Pod 제거, GPU 반환 확인, 후보 모델 적재가 이 안에 끝나야 한다(`handoff.json`의 `within_transition_wait`).
 - 결과는 인스턴스의 `<실행 폴더>/export/`(`result.json`·`handoff.json`·`report.json`·`campaign.toml`)에 남는다. 워크플로 요약에는 `result.json`의 핵심 필드만 나온다.
 - 모든 새 센서 조합(/37·/38, 센서 연쇄, lab 수신자)은 GPU에서 확인하기 전까지 후보다.
+
+## 버튼 설정 전 실측: 운영자 Mac에서 직접 실행 (2026-12-01)
+
+Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC 역할과 저장소 변수가 생기기 전에는 이전 보존 L4 실측과 같은 방식으로 돌린다. `.github/scripts/gpu63/campaign_local_run.sh`가 그 실행기다.
+1. 정지된 보존 인스턴스와 계정을 확인한다.
+2. 이 Mac의 /32만 SSH를 연다.
+3. 인스턴스를 켜고, 커밋 하나의 `git archive`를 올린다.
+4. 노드에서 root로 `campaign_update.py`를 실행한다.
+5. `export/`를 받아 온다.
+6. 끝나면 항상 인스턴스를 정지하고, 이 스크립트가 연 SSH 규칙을 지운다.
+
+- 계정 값은 공개 저장소에 두지 않고 `~/.byul/aws-campaign.env`(0600)에 둔다. 들어가는 값은 인스턴스·보안 그룹·SSH 키·known hosts·클러스터 context SHA·상주 모델 경로·모델 기준 파일·단가·예상 시간·예산이다.
+- 추정 비용은 플랫폼·워크플로와 같은 규칙으로 계산한다. `--estimate`로 보고, 실행할 때 `--confirm-estimate`에 같은 값을 넣어야 시작한다.
+- 결과는 `~/.byul/runs/campaign-<id>/`에 남는다: `milestones.log`, `workload.stdout|stderr`, `export.tar.gz`.

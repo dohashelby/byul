@@ -172,23 +172,33 @@ class _Parser(argparse.ArgumentParser):
         return parsed
 
 
+ARGUMENTS = (
+    ("--approved-dir", {"default": "/srv/serving/verification/approved"}),
+    (
+        "--model-root",
+        {"help": "exact model hostPath in the final Gateway manifest; confirm live engine separately"},
+    ),
+    (
+        "--split",
+        {
+            "action": "store_true",
+            "help": "control node of the Gateway/engine split: checks the split host paths and takes no --model-root",
+        },
+    ),
+    (
+        "--nodes-json",
+        {
+            "metavar": "PATH",
+            "help": "saved `kubectl get nodes -o json`; with --split, checks the control node label, taint and no GPU",
+        },
+    ),
+)
+
+
 def build_parser():
     parser = _Parser(description=__doc__)
-    parser.add_argument("--approved-dir", default="/srv/serving/verification/approved")
-    parser.add_argument(
-        "--model-root",
-        help="exact model hostPath in the final Gateway manifest; confirm live engine separately",
-    )
-    parser.add_argument(
-        "--split",
-        action="store_true",
-        help="control node of the Gateway/engine split: checks the split host paths and takes no --model-root",
-    )
-    parser.add_argument(
-        "--nodes-json",
-        metavar="PATH",
-        help="saved `kubectl get nodes -o json`; with --split, checks the control node label, taint and no GPU",
-    )
+    for flag, options in ARGUMENTS:
+        parser.add_argument(flag, **options)
     return parser
 
 

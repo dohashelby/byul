@@ -557,11 +557,47 @@ def collect_obs11(stock, kubeconfig, captured, folder, values, session, result):
         result.setdefault("obs11_errors", []).append(stock.diagnostic(error))
 
 
+def failure_code(error):
+    """A front-step diagnostic for one executor exception: its type and a code-shaped message only.
+
+    guard keeps `EXECUTOR_FAILURE` without exception text in the evidence (paths, request
+    content or credentials could appear there). This diagnostic is not evidence and
+    keeps only an upper-case code such as `KUBERNETES_BINDING_INVALID`, never free text.
+    """
+    import re
+    message = str(error)
+    code = message if re.fullmatch(r"[A-Z][A-Z0-9_]{2,119}", message) else None
+    return {"type": type(error).__name__, "code": code}
+
+
+def watch_executor(executor, failures):
+    """Record which executor call raised (check, engine version, type, code) and re-raise."""
+    for name in ("validate_policy", "run"):
+        original = getattr(executor, name, None)
+        if original is None:
+            continue
+
+        def wrapped(check, env, *args, _original=original, _name=name, **kwargs):
+            try:
+                return _original(check, env, *args, **kwargs)
+            except Exception as error:
+                failures.append({"check_id": getattr(check, "id", None), "call": _name,
+                                 "engine_version": getattr(getattr(env, "engine", None), "version", None),
+                                 **failure_code(error)})
+                raise
+        try:
+            object.__setattr__(executor, name, wrapped)
+        except (AttributeError, TypeError):
+            pass
+    return executor
+
+
 class GuardRun:
     """`guard update` of the campaign in a thread; the front step watches its run folder."""
 
     def __init__(self, store, pack, envs, policy, config, run_dir):
         import threading
+        self.failures = []
         self.args = (store, pack, envs, policy, config, run_dir)
         self.report = None
         self.failed = None
@@ -570,11 +606,16 @@ class GuardRun:
 
     def _run(self):
         from guard.application import execute_update
+        from guard.executors import registry
         from guard.models import utcnow
+        build = registry.build_executor
+        registry.build_executor = lambda *args, **kwargs: watch_executor(build(*args, **kwargs), self.failures)
         try:
             self.report, self.failed = execute_update(*self.args, utcnow())
         except Exception as error:  # noqa: BLE001 - recorded in the front-step result
             self.error = error
+        finally:
+            registry.build_executor = build
 
     def start(self):
         self.thread.start()
@@ -691,6 +732,8 @@ def execute(args):
         stock.save(export, "handoff.json", report)
         result["phase"] = "guard-update-finish"
         guard.thread.join(max(0.0, (deadline - datetime.now(deadline.tzinfo)).total_seconds()))
+        stock.save(export, "executor-failures.json", {"schema": "byul-campaign-executor-failures/1",
+                                                      "evidence": False, "failures": list(guard.failures)})
         if guard.alive():
             raise ValueError("CAMPAIGN_GUARD_UPDATE_DEADLINE")
         if guard.error is not None:

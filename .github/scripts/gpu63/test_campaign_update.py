@@ -390,3 +390,26 @@ def test_the_api_servers_omitted_false_read_only_is_the_same_mount():
     live["spec"]["containers"][0]["volumeMounts"][-1]["subPath"] = "x"
     with pytest.raises(ValueError, match="^MAIN_SENSOR_OVERLAY_CHANGED$"):
         stock.strip_sensor_overlay(live, metadata["sensor_overlay"])
+
+
+def test_executor_failures_keep_only_type_and_code_shaped_messages():
+    from types import SimpleNamespace
+
+    class Executor:
+        def run(self, check, env, values, adapter, workdir):
+            raise ValueError("KUBERNETES_BINDING_INVALID")
+
+        def validate_policy(self, check, values):
+            raise KeyError("/secret/path/with token=abc")
+
+    failures = []
+    executor = front.watch_executor(Executor(), failures)
+    env = SimpleNamespace(engine=SimpleNamespace(version="0.30.0"))
+    with pytest.raises(ValueError):
+        executor.run(SimpleNamespace(id="REQ-01"), env, {}, None, None)
+    with pytest.raises(KeyError):
+        executor.validate_policy(SimpleNamespace(id="REQ-03"), {})
+    assert failures == [
+        {"check_id": "REQ-01", "call": "run", "engine_version": "0.30.0", "type": "ValueError",
+         "code": "KUBERNETES_BINDING_INVALID"},
+        {"check_id": "REQ-03", "call": "validate_policy", "engine_version": None, "type": "KeyError", "code": None}]

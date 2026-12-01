@@ -24,6 +24,8 @@ VLLM_ARGS = [
     "--enable-lora", "--lora-modules", f"adapter=/private/{PRIVATE}",
     "--lora-target-modules", PRIVATE, "--enable-auto-tool-choice",
     "--tool-server", f"tool-{PRIVATE}.internal:9000", "--language-model-only",
+    "--tool-parser-plugin", f"/private/{PRIVATE}/parser.py",
+    "--trust-request-chat-template",
     "--enable-mm-embeds", "--allowed-local-media-path", f"/private/{PRIVATE}",
     "--allowed-media-domains", f"media-{PRIVATE}.internal",
     "--limit-mm-per-prompt", '{"image":0,"video":{"count":1,"num_frames":16}}',
@@ -44,6 +46,7 @@ SGLANG_ARGS = [
 VLLM_OBSERVED = {
     "enable_lora": True, "lora_modules_configured": True, "lora_target_modules_configured": True,
     "enable_auto_tool_choice": True, "tool_server_mode": "configured", "language_model_only": True,
+    "tool_parser_plugin_configured": True, "trust_request_chat_template": True,
     "enable_mm_embeds": True, "allowed_local_media_path_configured": True,
     "allowed_media_domains_configured": True, "limit_mm_per_prompt": {"image": 0, "video": {"count": 1, "num_frames": 16}},
     "vllm_allow_runtime_lora_updating": True, "vllm_plugins_mode": "allowlisted",
@@ -176,3 +179,35 @@ def test_new_ambiguous_or_indirect_values_are_unknown():
                                    {"limit_mm_per_prompt": {"image": {"count": 1, "path": PRIVATE}}}])
 def test_new_approval_cannot_store_values_outside_allowlist(value):
     assert approved_contract(value)
+
+
+def test_vllm_tool_parser_plugin_and_trust_request_chat_template_defaults_and_drift():
+    default_snap = snapshot("vllm", live_pod("vllm"))
+    default_settings = default_snap["last_value"]["launch_settings"]["settings"]
+    assert default_settings["tool_parser_plugin_configured"] == {"state": "observed", "value": False}
+    assert default_settings["trust_request_chat_template"] == {"state": "observed", "value": False}
+
+    neg_snap = snapshot("vllm", live_pod("vllm", ["--no-trust-request-chat-template"]))
+    assert neg_snap["last_value"]["launch_settings"]["settings"]["trust_request_chat_template"] == {
+        "state": "observed",
+        "value": False,
+    }
+
+    drifted_snap = snapshot(
+        "vllm",
+        live_pod("vllm", ["--tool-parser-plugin", f"/opt/{PRIVATE}.py", "--trust-request-chat-template"]),
+    )
+    assert PRIVATE not in json.dumps(drifted_snap)
+    approved = {"tool_parser_plugin_configured": False, "trust_request_chat_template": False}
+    rows = {row["field"]: row for row in comparison_rows(approved, drifted_snap, "vllm")}
+    for key in ("tool_parser_plugin_configured", "trust_request_chat_template"):
+        row = rows[f"launch_settings.{key}"]
+        assert row["state"] == "drift"
+        assert row["expected"] is False
+        assert row["observed"] is True
+        assert row["default"] is False
+        assert row["deviates_from_default"] is True
+
+    sglang_settings = snapshot("sglang", live_pod("sglang"))["last_value"]["launch_settings"]["settings"]
+    assert sglang_settings["tool_parser_plugin_configured"] == {"state": "not_applicable", "value": None}
+    assert sglang_settings["trust_request_chat_template"] == {"state": "not_applicable", "value": None}

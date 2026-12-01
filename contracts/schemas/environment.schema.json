@@ -181,6 +181,18 @@
                         "null"
                       ]
                     },
+                    "tool_parser_plugin_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "trust_request_chat_template": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "language_model_only": {
                       "type": [
                         "boolean",

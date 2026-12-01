@@ -276,11 +276,13 @@ class SysAuditCollector:
         self._startup_complete = True
 
     def _resolve_scope(self) -> tuple[str, str | None, str | None, list[str] | None]:
-        if not self._startup_complete:
-            return "startup", None, None, None
         req_id = current_request_id()
         if req_id:
+            if not self._startup_complete:
+                self._startup_complete = True
             return "request", req_id, _strip_request_prefix(req_id), None
+        if not self._startup_complete:
+            return "startup", None, None, None
         batch_ids = get_active_batch_request_ids()
         if batch_ids:
             return "batch", None, None, list(batch_ids)

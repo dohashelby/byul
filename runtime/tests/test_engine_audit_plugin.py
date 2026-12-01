@@ -715,6 +715,169 @@ class ToolParserAndGrammarStageHookTests(unittest.TestCase):
                 else:
                     sys.modules[k] = v
 
+    def test_entrypoint_binding_propagates_request_id_across_stages_streaming_and_concurrency(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        import functools
+        import sys
+        import types
+        from serving_runtime.audit_plugin import plugin as plugin_mod
+
+        pool = ThreadPoolExecutor(max_workers=2)
+        self.addCleanup(pool.shutdown, wait=True)
+
+        def stub_make_async(func, executor=None):
+            async def _async_call(*args, **kwargs):
+                loop = asyncio.get_running_loop()
+                return await loop.run_in_executor(
+                    executor or pool, functools.partial(func, *args, **kwargs)
+                )
+            return _async_call
+
+        async_utils_mod = types.ModuleType("vllm.utils.async_utils")
+        async_utils_mod.make_async = stub_make_async
+
+        class StubToolParser:
+            def extract_tool_calls(self, model_output, request):
+                return []
+
+            def extract_tool_calls_streaming(self, prev_text, curr_text, delta_text, prev_ids, curr_ids, delta_ids, request):
+                return None
+
+        class StubHermesParser(StubToolParser):
+            def extract_tool_calls(self, model_output, request):
+                return [{"name": "get_order"}]
+
+            def extract_tool_calls_streaming(self, prev_text, curr_text, delta_text, prev_ids, curr_ids, delta_ids, request):
+                return {"delta": delta_text}
+
+        class StubRenderer:
+            def _tokenize_prompt(self, prompt: str):
+                return [ord(c) for c in prompt]
+
+            async def _tokenize_async(self, prompt: str):
+                fn = async_utils_mod.make_async(self._tokenize_prompt, executor=pool)
+                return await fn(prompt)
+
+        class StubServingChat:
+            def __init__(self):
+                self.renderer = StubRenderer()
+                self.parser = StubHermesParser()
+
+            async def render_chat_request(self, messages):
+                await asyncio.sleep(0.01)
+                return f"rendered:{messages}"
+
+            async def create_chat_completion(self, request, raw_request=None):
+                rendered = await self.render_chat_request(request["messages"])
+                await self.renderer._tokenize_async(rendered)
+                if request.get("stream"):
+                    async def _stream():
+                        await asyncio.sleep(0.01)
+                        compile("2 + 2", "<string>", "eval")
+                        self.parser.extract_tool_calls_streaming("", rendered, rendered, [], [], [], request)
+                        yield "data: [DONE]\n\n"
+                    return _stream()
+                await asyncio.sleep(0.01)
+                compile("1 + 1", "<string>", "eval")
+                self.parser.extract_tool_calls(rendered, request)
+                return {"id": "ok"}
+
+        class StubServingCompletion:
+            async def create_completion(self, request, raw_request=None):
+                compile("3 + 3", "<string>", "eval")
+                return {"id": "cmpl-ok"}
+
+        class StubMediaConnector:
+            async def load_from_url_async(self, url):
+                return b"img"
+
+        fake_modules = {
+            "vllm": types.ModuleType("vllm"),
+            "vllm.utils": types.ModuleType("vllm.utils"),
+            "vllm.utils.async_utils": async_utils_mod,
+            "vllm.entrypoints": types.ModuleType("vllm.entrypoints"),
+            "vllm.entrypoints.openai": types.ModuleType("vllm.entrypoints.openai"),
+            "vllm.entrypoints.openai.chat_completion": types.ModuleType("vllm.entrypoints.openai.chat_completion"),
+            "vllm.entrypoints.openai.chat_completion.serving": types.ModuleType("vllm.entrypoints.openai.chat_completion.serving"),
+            "vllm.entrypoints.openai.completion": types.ModuleType("vllm.entrypoints.openai.completion"),
+            "vllm.entrypoints.openai.completion.serving": types.ModuleType("vllm.entrypoints.openai.completion.serving"),
+            "vllm.renderers": types.ModuleType("vllm.renderers"),
+            "vllm.renderers.base": types.ModuleType("vllm.renderers.base"),
+            "vllm.multimodal": types.ModuleType("vllm.multimodal"),
+            "vllm.multimodal.media": types.ModuleType("vllm.multimodal.media"),
+            "vllm.multimodal.media.connector": types.ModuleType("vllm.multimodal.media.connector"),
+            "vllm.tool_parsers": types.ModuleType("vllm.tool_parsers"),
+            "vllm.tool_parsers.abstract_tool_parser": types.ModuleType("vllm.tool_parsers.abstract_tool_parser"),
+            "vllm.tool_parsers.hermes_tool_parser": types.ModuleType("vllm.tool_parsers.hermes_tool_parser"),
+        }
+        fake_modules["vllm.entrypoints.openai.chat_completion.serving"].OpenAIServingChat = StubServingChat
+        fake_modules["vllm.entrypoints.openai.completion.serving"].OpenAIServingCompletion = StubServingCompletion
+        fake_modules["vllm.renderers.base"].BaseRenderer = StubRenderer
+        fake_modules["vllm.renderers.base"].make_async = stub_make_async
+        fake_modules["vllm.multimodal.media.connector"].MediaConnector = StubMediaConnector
+        fake_modules["vllm.tool_parsers.abstract_tool_parser"].ToolParser = StubToolParser
+        fake_modules["vllm.tool_parsers.hermes_tool_parser"].Hermes2ProToolParser = StubHermesParser
+
+        saved = {k: sys.modules.get(k) for k in fake_modules}
+        sys.modules.update(fake_modules)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                info = plugin_mod.register(
+                    environ={
+                        "BYUL_AUDIT_LOG_PATH": str(Path(tmpdir) / "engine_audit.jsonl"),
+                        "BYUL_AUDIT_ASYNC_WRITE": "0",
+                        "BYUL_AUDIT_SYS_HOOK": "1",
+                    }
+                )
+                chat = StubServingChat()
+                cmpl = StubServingCompletion()
+
+                async def run_concurrent() -> None:
+                    raw_alpha = types.SimpleNamespace(headers={"X-Request-Id": "gw-req-alpha"})
+                    raw_beta = types.SimpleNamespace(headers={"x-request-id": "gw-req-beta"})
+
+                    async def call_alpha():
+                        await chat.create_chat_completion({"messages": "alpha", "stream": False}, raw_alpha)
+
+                    async def call_beta():
+                        gen = await chat.create_chat_completion({"messages": "beta", "stream": True}, raw_beta)
+                        chunks = [chunk async for chunk in gen]
+                        self.assertEqual(chunks, ["data: [DONE]\n\n"])
+
+                    await asyncio.gather(call_alpha(), call_beta())
+                    # Completion without X-Request-Id still gets a generated cmpl-* request_id
+                    await cmpl.create_completion({"prompt": "hi"}, types.SimpleNamespace(headers={}))
+
+                asyncio.run(run_concurrent())
+                rows = [json.loads(line) for line in Path(info["log_path"]).read_text(encoding="utf-8").splitlines()]
+                alpha_stages = {r["stage"] for r in rows if r.get("gateway_request_id") == "gw-req-alpha" and "stage" in r}
+                beta_stages = {r["stage"] for r in rows if r.get("gateway_request_id") == "gw-req-beta" and "stage" in r}
+                self.assertEqual(alpha_stages, {"chat_template_render", "tokenize", "tool_parser"})
+                self.assertEqual(beta_stages, {"chat_template_render", "tokenize", "tool_parser_streaming"})
+
+                alpha_sys = [r for r in rows if r.get("record_kind") == "sys_audit" and r.get("audit_event") == "compile" and r.get("gateway_request_id") == "gw-req-alpha"]
+                beta_sys = [r for r in rows if r.get("record_kind") == "sys_audit" and r.get("audit_event") == "compile" and r.get("gateway_request_id") == "gw-req-beta"]
+                self.assertTrue(alpha_sys, "expected compile sys_audit event bound to gw-req-alpha")
+                self.assertTrue(beta_sys, "expected compile sys_audit event bound to gw-req-beta")
+                self.assertEqual(alpha_sys[0]["request_id"], "chatcmpl-gw-req-alpha")
+                self.assertEqual(beta_sys[0]["request_id"], "chatcmpl-gw-req-beta")
+
+                cmpl_sys = [
+                    r for r in rows
+                    if r.get("record_kind") == "sys_audit"
+                    and r.get("audit_event") == "compile"
+                    and isinstance(r.get("request_id"), str)
+                    and r["request_id"].startswith("cmpl-")
+                ]
+                self.assertTrue(cmpl_sys, "expected fallback cmpl-* request_id for completion without X-Request-Id")
+        finally:
+            plugin_mod.reset_registered_plugin()
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

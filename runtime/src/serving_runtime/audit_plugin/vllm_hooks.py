@@ -6,8 +6,12 @@ import contextvars
 import functools
 import importlib
 import importlib.util
+import inspect
 import sys
 from typing import Any, Callable
+import uuid
+
+from serving_runtime.audit_plugin.context import request_context
 
 
 _CORE_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
@@ -156,6 +160,126 @@ def _wrap_make_async_on_module(module_name: str) -> bool:
     make_async_with_context._byul_context_wrapped = True  # type: ignore[attr-defined]
     setattr(mod, "make_async", make_async_with_context)
     return True
+
+
+_ENTRYPOINT_BINDING_TARGETS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "vllm.entrypoints.openai.chat_completion.serving",
+        "OpenAIServingChat",
+        "create_chat_completion",
+        "chatcmpl",
+    ),
+    (
+        "vllm.entrypoints.openai.completion.serving",
+        "OpenAIServingCompletion",
+        "create_completion",
+        "cmpl",
+    ),
+)
+
+
+def _header_request_id(raw_request: Any) -> str | None:
+    if raw_request is None:
+        return None
+    headers = getattr(raw_request, "headers", None)
+    if headers is None:
+        return None
+    if hasattr(headers, "get"):
+        direct = headers.get("x-request-id") or headers.get("X-Request-Id")
+        if isinstance(direct, str) and direct.strip():
+            return direct.strip()
+    if hasattr(headers, "items"):
+        for k, v in headers.items():
+            if isinstance(k, str) and k.lower() == "x-request-id" and isinstance(v, str) and v.strip():
+                return v.strip()
+    return None
+
+
+def _resolve_entrypoint_request_id(prefix: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+    raw_request = kwargs.get("raw_request")
+    if raw_request is None and len(args) > 2:
+        raw_request = args[2]
+    req_obj = kwargs.get("request")
+    if req_obj is None and len(args) > 1:
+        req_obj = args[1]
+
+    base = _header_request_id(raw_request)
+    if not base and req_obj is not None:
+        candidate = getattr(req_obj, "request_id", None)
+        if isinstance(candidate, str) and candidate.strip():
+            base = candidate.strip()
+    if not base and args:
+        base_fn = getattr(args[0], "_base_request_id", None)
+        if callable(base_fn):
+            candidate = base_fn(raw_request)
+            if isinstance(candidate, str) and candidate.strip():
+                base = candidate.strip()
+    if not base:
+        base = uuid.uuid4().hex
+    pref = f"{prefix}-"
+    return base if base.startswith(pref) else f"{pref}{base}"
+
+
+async def _bind_async_generator(agen: Any, bound_id: str) -> Any:
+    try:
+        while True:
+            with request_context(bound_id):
+                try:
+                    item = await agen.__anext__()
+                except StopAsyncIteration:
+                    break
+            yield item
+    finally:
+        aclose = getattr(agen, "aclose", None)
+        if callable(aclose):
+            with request_context(bound_id):
+                await aclose()
+
+
+def _wrap_entrypoint_binding(module_name: str, class_name: str, attr_name: str, prefix: str) -> bool:
+    if not _module_available(module_name):
+        return False
+    mod = importlib.import_module(module_name)
+    cls = getattr(mod, class_name, None)
+    if cls is None:
+        return False
+    original = getattr(cls, attr_name, None)
+    if original is None or not callable(original) or getattr(original, "_byul_req_ctx_wrapped", False):
+        return False
+
+    if inspect.isasyncgenfunction(original):
+        @functools.wraps(original)
+        async def wrapped_agen(*args: Any, **kwargs: Any) -> Any:
+            bound_id = _resolve_entrypoint_request_id(prefix, args, kwargs)
+            agen = original(*args, **kwargs)
+            async for item in _bind_async_generator(agen, bound_id):
+                yield item
+
+        wrapped: Any = wrapped_agen
+    else:
+        @functools.wraps(original)
+        async def wrapped_coro(*args: Any, **kwargs: Any) -> Any:
+            bound_id = _resolve_entrypoint_request_id(prefix, args, kwargs)
+            with request_context(bound_id):
+                result = await original(*args, **kwargs)
+            if inspect.isasyncgen(result) or hasattr(result, "__anext__"):
+                return _bind_async_generator(result, bound_id)
+            return result
+
+        wrapped = wrapped_coro
+
+    wrapped._byul_req_ctx_wrapped = True
+    setattr(cls, attr_name, wrapped)
+    return True
+
+
+def install_request_context_bindings() -> list[str]:
+    """Wrap vLLM OpenAI serving entrypoints to bind request_context across sync/async/streaming execution."""
+    bound: list[str] = []
+    for mod_name, cls_name, attr_name, prefix in _ENTRYPOINT_BINDING_TARGETS:
+        if _wrap_entrypoint_binding(mod_name, cls_name, attr_name, prefix):
+            bound.append(f"{cls_name}.{attr_name}")
+    return bound
 
 
 def install_make_async_context_propagation() -> list[str]:

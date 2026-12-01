@@ -700,6 +700,9 @@ def register(
             atexit.register(reset_registered_plugin)
     try:
         report = install_audit_hooks(hook_specs, writer, fail_closed_startup=fail_closed_startup)
+        from serving_runtime.audit_plugin.vllm_hooks import install_make_async_context_propagation
+
+        install_make_async_context_propagation()
         if _env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
             from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
 

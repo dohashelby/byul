@@ -627,6 +627,94 @@ class ToolParserAndGrammarStageHookTests(unittest.TestCase):
             assert loaded is not None
             self.assertEqual(len(loaded), 2)
 
+    def test_tokenize_thread_pool_propagates_request_id_via_make_async_context_copy(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        import functools
+        import sys
+        import types
+        from serving_runtime.audit_plugin import plugin as plugin_mod
+
+        pool = ThreadPoolExecutor(max_workers=2)
+        self.addCleanup(pool.shutdown, wait=True)
+
+        def stub_make_async(func, executor=None):
+            async def _async_call(*args, **kwargs):
+                loop = asyncio.get_running_loop()
+                return await loop.run_in_executor(
+                    executor or pool, functools.partial(func, *args, **kwargs)
+                )
+            return _async_call
+
+        async_utils_mod = types.ModuleType("vllm.utils.async_utils")
+        async_utils_mod.make_async = stub_make_async
+
+        class StubServingChat:
+            async def render_chat_request(self, messages):
+                return "rendered"
+
+        class StubRenderer:
+            def _tokenize_prompt(self, prompt: str):
+                return [ord(c) for c in prompt]
+
+            async def _tokenize_async(self, prompt: str):
+                fn = async_utils_mod.make_async(self._tokenize_prompt, executor=pool)
+                return await fn(prompt)
+
+        class StubMediaConnector:
+            async def load_from_url_async(self, url):
+                return b"img"
+
+        fake_modules = {
+            "vllm": types.ModuleType("vllm"),
+            "vllm.utils": types.ModuleType("vllm.utils"),
+            "vllm.utils.async_utils": async_utils_mod,
+            "vllm.entrypoints": types.ModuleType("vllm.entrypoints"),
+            "vllm.entrypoints.openai": types.ModuleType("vllm.entrypoints.openai"),
+            "vllm.entrypoints.openai.chat_completion": types.ModuleType("vllm.entrypoints.openai.chat_completion"),
+            "vllm.entrypoints.openai.chat_completion.serving": types.ModuleType("vllm.entrypoints.openai.chat_completion.serving"),
+            "vllm.renderers": types.ModuleType("vllm.renderers"),
+            "vllm.renderers.base": types.ModuleType("vllm.renderers.base"),
+            "vllm.multimodal": types.ModuleType("vllm.multimodal"),
+            "vllm.multimodal.media": types.ModuleType("vllm.multimodal.media"),
+            "vllm.multimodal.media.connector": types.ModuleType("vllm.multimodal.media.connector"),
+        }
+        fake_modules["vllm.entrypoints.openai.chat_completion.serving"].OpenAIServingChat = StubServingChat
+        fake_modules["vllm.renderers.base"].BaseRenderer = StubRenderer
+        fake_modules["vllm.renderers.base"].make_async = stub_make_async
+        fake_modules["vllm.multimodal.media.connector"].MediaConnector = StubMediaConnector
+
+        saved = {k: sys.modules.get(k) for k in fake_modules}
+        sys.modules.update(fake_modules)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                info = plugin_mod.register(
+                    environ={
+                        "BYUL_AUDIT_LOG_PATH": str(Path(tmpdir) / "engine_audit.jsonl"),
+                        "BYUL_AUDIT_ASYNC_WRITE": "0",
+                    }
+                )
+                caller_tid = threading.get_native_id()
+
+                async def run_in_pool() -> None:
+                    renderer = StubRenderer()
+                    with request_context("chatcmpl-p6-pool-req"):
+                        await renderer._tokenize_async("hello pool")
+
+                asyncio.run(run_in_pool())
+                rows = [json.loads(line) for line in Path(info["log_path"]).read_text(encoding="utf-8").splitlines()]
+                tok_rows = [r for r in rows if r["stage"] == "tokenize"]
+                self.assertEqual(len(tok_rows), 1)
+                self.assertNotEqual(tok_rows[0]["tid"], caller_tid)
+                self.assertEqual(tok_rows[0]["request_id"], "chatcmpl-p6-pool-req")
+                self.assertEqual(tok_rows[0]["gateway_request_id"], "p6-pool-req")
+        finally:
+            plugin_mod.reset_registered_plugin()
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

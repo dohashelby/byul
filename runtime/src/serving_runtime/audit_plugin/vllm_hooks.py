@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextvars
+import functools
 import importlib
 import importlib.util
 import sys
@@ -117,6 +119,52 @@ def _resolve_grammar_specs(hook_spec_cls: Any) -> list[Any]:
             request_id_extractor=extract_grammar_request_id,
         )
     ]
+
+
+def _module_available(module_name: str) -> bool:
+    if module_name in sys.modules:
+        return True
+    parts = module_name.split(".")
+    for idx in range(1, len(parts)):
+        parent = sys.modules.get(".".join(parts[:idx]))
+        if parent is not None and not hasattr(parent, "__path__"):
+            return False
+    return importlib.util.find_spec(module_name) is not None
+
+
+def _wrap_make_async_on_module(module_name: str) -> bool:
+    if not _module_available(module_name):
+        return False
+    mod = importlib.import_module(module_name)
+    original = getattr(mod, "make_async", None)
+    if original is None or not callable(original) or getattr(original, "_byul_context_wrapped", False):
+        return False
+
+    @functools.wraps(original)
+    def make_async_with_context(func: Callable[..., Any], *ma_args: Any, **ma_kwargs: Any) -> Callable[..., Any]:
+        def _run_in_context(ctx: contextvars.Context, *call_args: Any, **call_kwargs: Any) -> Any:
+            return ctx.run(func, *call_args, **call_kwargs)
+
+        async_runner = original(_run_in_context, *ma_args, **ma_kwargs)
+
+        @functools.wraps(func)
+        async def _wrapped_async(*call_args: Any, **call_kwargs: Any) -> Any:
+            return await async_runner(contextvars.copy_context(), *call_args, **call_kwargs)
+
+        return _wrapped_async
+
+    make_async_with_context._byul_context_wrapped = True  # type: ignore[attr-defined]
+    setattr(mod, "make_async", make_async_with_context)
+    return True
+
+
+def install_make_async_context_propagation() -> list[str]:
+    """Patch vLLM's make_async so contextvars (including request_id) propagate into executor threads."""
+    patched: list[str] = []
+    for mod_name in ("vllm.utils.async_utils", "vllm.renderers.base"):
+        if _wrap_make_async_on_module(mod_name):
+            patched.append(mod_name)
+    return patched
 
 
 def resolve_vllm_stage_hook_specs(hook_spec_cls: Any, *, fail_closed_startup: bool) -> list[Any]:

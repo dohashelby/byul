@@ -1,3 +1,10 @@
+## 2026-12-01 — 일괄 AWS 실측 8회와 점검별 원인
+
+- 한 일: 운영자 Mac 실행기로 보존 L4 일괄 실측 8회(승인 상한 $5.7 중 누적 약 $3.65). 기동·전환·후보 교체·보고서까지 끝까지 가는 경로를 회차마다 고쳤다(마운트 생략값, 대상 생성 인자, 전환 전송 상한, 기준 namespace 유지, 실행기 예외 진단). 사용자 결정에 따라 lifecycle 센서를 빼고(lab 대상 필요 6개 UNKNOWN), 정책을 CONFIRMED로, 엔진을 승인 template로 기동하고, REQ-01·03·06용 lab Gateway와 REQ-07 Kubernetes 도전 분기를 더했다. 원인표: `docs/dev-1/campaign-aws-run-causes.md`.
+- 테스트 결과: 로컬 실행 없음. 각 커밋은 PR CI로 확인했다.
+- 다음 단계: REQ-07 전용 전송 실측 확인, PASS 불가 8개 보완 설계 순서대로.
+- 막힌 것: 없음.
+
 ## 2026-12-01 — 범위 45개 조정, PLT-09 lab 수집기·저장소
 
 - 한 일: 사용자 결정대로 SUP-13을 공급 재기동으로, OBS-01·REQ-05·PLT-12를 runtime으로 옮겨 범위를 45개(L4 43개)로 바꿨다. REQ-19·20은 UNKNOWN을 허용한다. PLT-09는 Kubernetes `api_transport`가 대상 파일의 송신 Pod 안에서 구간을 시험하고, 송신자 인증서가 선언된 구간은 시험 기록 전달과 인증서 없는 송신자 거부까지 본다. 앞단은 lab 수집기·저장소 Pod·인증서·NetworkPolicy를 만들고 대상에 선언한다. 앞단은 OBS-11 수집 세션과 PLT-07 Cilium agent 고정도 채운다.

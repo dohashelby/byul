@@ -1,0 +1,270 @@
+"""Closed unqualified wire parser; metadata counts do not prove nonoccurrence."""
+import hashlib
+import json
+import re
+
+from guard.runtime.bounded import strict_json
+from . import sglang_request_identity_sensor as sensor
+from .sglang_request_identity_preparation import validate_session
+from .sglang_serving_sources import source_profile
+
+_BINDING = {'point', 'source_module', 'source_verified', 'operation', 'scope_identity_matched',
+    'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256', 'native_owner_hmac_sha256',
+    'worker_connection_verified', 'output_delivery_verified', 'gpu_resource_release_verified'}
+_FLOW_BINDING = {'point', 'source_module', 'source_verified', 'operation', 'parent_operation',
+    'native_owner_hmac_sha256', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
+    'abort_all', 'selection_complete', 'worker_connection_verified', 'output_delivery_verified', 'gpu_resource_release_verified'}
+_FLOW_POINTS = {'TokenizerManager.abort_request', 'TokenizerManager._dispatch_to_scheduler', 'TokenizerManager._handle_batch_output'}
+
+
+def _hash(value):
+    return type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+
+def _integer(value, minimum=0):
+    return type(value) is int and minimum <= value < 2**63
+
+
+def canonical(row):
+    return (json.dumps(row, sort_keys=True, separators=(',', ':'), ensure_ascii=True) + '\n').encode()
+
+
+def parse_recording(raw, prepared):
+    validate_session(prepared)
+    flow_enabled = prepared.get('native_flow_enabled') is True
+    scheduler_enabled = prepared.get('native_scheduler_flow_enabled') is True
+    release = source_profile(prepared['version'])
+    settings_path, key_filename = sensor.session_paths(prepared['slot'])
+    settings_name = settings_path.rsplit('/', 1)[-1]
+    sources = {module: release['sources'][module.replace('.', '/') + '.py']['sha256']
+               for module in (sensor.SOURCE_MODULE, sensor.IO_MODULE)}
+    tokenizer_sources = set(sources)
+    if scheduler_enabled:
+        from .sglang_scheduler_flow_sources import release as scheduler_release
+        sources.update({name.removesuffix('.py').replace('/', '.'): data['sha256']
+            for name, data in scheduler_release(prepared['version'])['sources'].items()})
+    if type(raw) is not bytes or not 0 < len(raw) <= 2 * 1024**2 or not raw.endswith(b'\n'):
+        raise ValueError('SGLANG_REQUEST_IDENTITY_RECORDING_INVALID')
+    lines = raw.splitlines(keepends=True)
+    if not 2 <= len(lines) <= 2048:
+        raise ValueError('SGLANG_REQUEST_IDENTITY_RECORDING_BOUND')
+    previous, timestamp, ended = '0' * 64, -1, False
+    ready, gaps, operations, invocations, assignments, rows = set(), set(), {}, {}, [], []
+    flow_calls, flows = {}, []
+    scheduler_parser, used_sources = None, set()
+    if scheduler_enabled:
+        from .sglang_scheduler_flow_recording import Parser
+        scheduler_parser = Parser(ready)
+    context = None
+    for seq, line in enumerate(lines):
+        row = strict_json(line, limit=16384)
+        if (type(row) is not dict or set(row) != {'seq', 'event', 'monotonic_ns', 'previous_sha256', 'payload'}
+                or type(row['seq']) is not int or row['seq'] != seq or not _integer(row['monotonic_ns'])
+                or row['monotonic_ns'] < timestamp or row['previous_sha256'] != previous
+                or canonical(row) != line or type(row['event']) is not str or type(row['payload']) is not dict or ended):
+            raise ValueError('SGLANG_REQUEST_IDENTITY_RECORDING_ROW_INVALID')
+        previous, timestamp = hashlib.sha256(line).hexdigest(), row['monotonic_ns']
+        p, event = row['payload'], row['event']
+        if seq == 0:
+            if (event != 'START' or set(p) != {'schema', 'profile', 'commit', 'session', 'settings_sha256',
+                    'sensor_sha256', 'request_key_sha256', 'context', 'producer_authenticated'}
+                    or p['schema'] != (sensor.SCHEDULER_SCHEMA if scheduler_enabled else sensor.FLOW_SCHEMA if flow_enabled else sensor.SCHEMA)
+                    or p['profile'] != prepared['profile']
+                    or p['commit'] != release['source_commit'] or p['session'] != prepared['session']
+                    or p['settings_sha256'] != prepared['assets'][settings_name]['sha256']
+                    or p['sensor_sha256'] != prepared['assets']['guard_request_identity_sensor.py']['sha256']
+                    or p['request_key_sha256'] != prepared['private_files'][key_filename]['sha256']
+                    or p['producer_authenticated'] is not False):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_RECORDING_BINDING_INVALID')
+            context = p['context']
+            if (type(context) is not dict or set(context) != {'pid', 'start_ticks', 'uid', 'boot_sha256',
+                    'pid_namespace', 'time_namespace', 'time_offsets_sha256'}
+                    or any(not _integer(context[k], 0 if k == 'uid' else 1) for k in
+                           ('pid', 'start_ticks', 'uid', 'pid_namespace', 'time_namespace'))
+                    or any(not _hash(context[k]) for k in ('boot_sha256', 'time_offsets_sha256'))):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_CONTEXT_INVALID')
+        elif event == 'MODULE':
+            module, verified = p.get('module'), p.get('verified')
+            required = {'module', 'verified', 'source_sha256', 'code_sha256'}
+            if (type(module) is not str or module not in sources or type(verified) is not bool
+                    or verified and (set(p) not in (required, required | {'inherited'})
+                        or p['source_sha256'] != sources[module] or not _hash(p['code_sha256'])
+                        or 'inherited' in p and p['inherited'] is not True)
+                    or not verified and set(p) != {'module', 'verified'}):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_MODULE_INVALID')
+            if verified:
+                ready.add(module)
+            else:
+                ready.discard(module)
+                gaps.add('source_module_unverified')
+        elif event == 'SG_IDENTITY_ASGI':
+            if (set(p) != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
+                    'more_body', 'output_delivery_verified'} or type(p['phase']) is not str
+                    or p['phase'] not in {'APP_ENTER', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN', 'APP_RETURN', 'APP_RAISE'}
+                    or not _hash(p['asgi_invocation_hmac_sha256'])
+                    or p['asgi_request_hmac_sha256'] is not None and not _hash(p['asgi_request_hmac_sha256'])
+                    or p['more_body'] is not None and type(p['more_body']) is not bool
+                    or p['phase'] != 'BODY_SEND_RETURN' and p['more_body'] is not None
+                    or p['output_delivery_verified'] is not False):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_ASGI_INVALID')
+            invocation = p['asgi_invocation_hmac_sha256']
+            if p['phase'] == 'APP_ENTER':
+                if invocation in invocations:
+                    raise ValueError('SGLANG_REQUEST_IDENTITY_ASGI_SEQUENCE_INVALID')
+                invocations[invocation] = {'request': p['asgi_request_hmac_sha256'], 'closed': False}
+            else:
+                entry = invocations.get(invocation)
+                if entry is None or entry['closed'] or entry['request'] != p['asgi_request_hmac_sha256']:
+                    raise ValueError('SGLANG_REQUEST_IDENTITY_ASGI_SEQUENCE_INVALID')
+                if p['phase'] in {'APP_RETURN', 'APP_RAISE'}:
+                    entry['closed'] = True
+        elif event == 'SG_ASSIGNMENT':
+            if (set(p) != _BINDING | {'phase', 'requests'} or p['point'] != sensor.POINT
+                    or p['source_module'] != sensor.SOURCE_MODULE or type(p['source_verified']) is not bool
+                    or not _integer(p['operation'], 1) or type(p['scope_identity_matched']) is not bool
+                    or any(p[k] is not None and not _hash(p[k]) for k in
+                           ('asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256'))
+                    or not _hash(p['native_owner_hmac_sha256'])
+                    or any(p[k] is not False for k in ('worker_connection_verified', 'output_delivery_verified', 'gpu_resource_release_verified'))
+                    or type(p['phase']) is not str or p['phase'] not in {'CALL', 'RETURN', 'RAISE'}
+                    or type(p['requests']) is not list or len(p['requests']) > 32
+                    or any(type(item) is not dict or set(item) != {'native_request_hmac_sha256', 'state_present'}
+                        or not _hash(item['native_request_hmac_sha256'])
+                        or item['state_present'] is not None and type(item['state_present']) is not bool for item in p['requests'])):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_ASSIGNMENT_INVALID')
+            if len({item['native_request_hmac_sha256'] for item in p['requests']}) != len(p['requests']):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_DUPLICATE_NATIVE_ID')
+            binding = {k: p[k] for k in _BINDING}
+            invocation = invocations.get(p['asgi_invocation_hmac_sha256'])
+            if (not p['scope_identity_matched'] and any(p[k] is not None for k in
+                    ('asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256'))
+                    or p['scope_identity_matched'] and (invocation is None or invocation['closed']
+                        or invocation['request'] != p['asgi_request_hmac_sha256'])):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_SCOPE_INVALID')
+            used_sources.update(tokenizer_sources)
+            qualified = p['source_verified'] and tokenizer_sources <= ready and p['scope_identity_matched'] and p['asgi_request_hmac_sha256'] is not None
+            if not qualified:
+                gaps.add('assignment_source_or_scope_unverified')
+            operation = p['operation']
+            if p['phase'] == 'CALL':
+                if operation in operations or operation in flow_calls or scheduler_parser and operation in scheduler_parser.calls:
+                    raise ValueError('SGLANG_REQUEST_IDENTITY_OPERATION_REUSED')
+                operations[operation] = {'binding': binding, 'requests': p['requests'], 'closed': False,
+                                         'qualified': qualified, 'seq': seq, 'started_ns': timestamp}
+            else:
+                call = operations.get(operation)
+                if (call is None or call['closed'] or call['binding'] != binding
+                        or [r['native_request_hmac_sha256'] for r in call['requests']] !=
+                           [r['native_request_hmac_sha256'] for r in p['requests']]):
+                    raise ValueError('SGLANG_REQUEST_IDENTITY_OPERATION_INVALID')
+                call['closed'] = True
+                if p['phase'] == 'RETURN' and call['qualified'] and qualified:
+                    for before, after in zip(call['requests'], p['requests'], strict=True):
+                        if before['state_present'] is False and after['state_present'] is True:
+                            assignments.append({**binding, 'native_request_hmac_sha256': after['native_request_hmac_sha256'],
+                                'call_seq': call['seq'], 'return_seq': seq,
+                                'started_ns': call['started_ns'], 'finished_ns': timestamp})
+                        else:
+                            gaps.add('new_state_transition_unverified')
+                else:
+                    gaps.add('assignment_call_raised_or_unbound')
+                if not p['requests']:
+                    gaps.add('native_request_identity_unobserved')
+        elif event == 'SG_REQUEST_FLOW':
+            if (not flow_enabled or set(p) != _FLOW_BINDING | {'phase', 'requests', 'asgi_context_closed'}
+                    or type(p['point']) is not str or p['point'] not in _FLOW_POINTS or p['source_module'] != sensor.SOURCE_MODULE
+                    or type(p['source_verified']) is not bool or not _integer(p['operation'], 1)
+                    or p['parent_operation'] is not None and not _integer(p['parent_operation'], 1)
+                    or not _hash(p['native_owner_hmac_sha256'])
+                    or any(p[k] is not None and not _hash(p[k]) for k in ('asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256'))
+                    or any(p[k] is not None and type(p[k]) is not bool for k in ('abort_all', 'asgi_context_closed'))
+                    or type(p['selection_complete']) is not bool or type(p['phase']) is not str or p['phase'] not in {'CALL', 'RETURN', 'RAISE'}
+                    or any(p[k] is not False for k in ('worker_connection_verified', 'output_delivery_verified', 'gpu_resource_release_verified'))
+                    or type(p['requests']) is not list or len(p['requests']) > 32):
+                raise ValueError('SGLANG_REQUEST_FLOW_ROW_INVALID')
+            for item in p['requests']:
+                if (type(item) is not dict or set(item) != {'native_request_hmac_sha256', 'state_present',
+                        'native_state_hmac_sha256', 'abort_sent', 'output_finished'}
+                        or not _hash(item['native_request_hmac_sha256'])
+                        or any(item[k] is not None and type(item[k]) is not bool for k in ('state_present', 'abort_sent', 'output_finished'))
+                        or (not _hash(item['native_state_hmac_sha256']) if item['state_present'] is True else item['native_state_hmac_sha256'] is not None)):
+                    raise ValueError('SGLANG_REQUEST_FLOW_STATE_INVALID')
+            invocation = invocations.get(p['asgi_invocation_hmac_sha256'])
+            if p['asgi_invocation_hmac_sha256'] is None:
+                if p['asgi_request_hmac_sha256'] is not None or p['asgi_context_closed'] is not None:
+                    raise ValueError('SGLANG_REQUEST_FLOW_SCOPE_INVALID')
+            elif (invocation is None or invocation['request'] != p['asgi_request_hmac_sha256']
+                    or invocation['closed'] != p['asgi_context_closed']):
+                raise ValueError('SGLANG_REQUEST_FLOW_SCOPE_INVALID')
+            used_sources.update(tokenizer_sources)
+            qualified = p['source_verified'] and tokenizer_sources <= ready
+            if not qualified: gaps.add('request_flow_source_unverified')
+            if not p['selection_complete'] or not p['requests']: gaps.add('request_flow_selection_incomplete')
+            binding = {k: p[k] for k in _FLOW_BINDING}
+            op = p['operation']
+            if p['phase'] == 'CALL':
+                parent = flow_calls.get(p['parent_operation'])
+                if (op in operations or op in flow_calls or scheduler_parser and op in scheduler_parser.calls
+                        or p['parent_operation'] is not None and (not parent or parent['closed'])):
+                    raise ValueError('SGLANG_REQUEST_FLOW_OPERATION_INVALID')
+                flow_calls[op] = {'binding': binding, 'closed': False, 'requests': p['requests'],
+                    'qualified': qualified, 'started_ns': timestamp, 'finished_ns': None, 'seq': seq}
+            else:
+                call = flow_calls.get(op)
+                if (not call or call['closed'] or call['binding'] != binding or
+                        [r['native_request_hmac_sha256'] for r in call['requests']] != [r['native_request_hmac_sha256'] for r in p['requests']]):
+                    raise ValueError('SGLANG_REQUEST_FLOW_OPERATION_INVALID')
+                call['closed'], call['finished_ns'] = True, timestamp
+                flows.append({**p, 'requests_before': call['requests'], 'started_ns': call['started_ns'],
+                    'finished_ns': timestamp, 'call_seq': call['seq'], 'return_seq': seq,
+                    'source_pair_verified': qualified and call['qualified']})
+                if p['phase'] == 'RAISE': gaps.add('request_flow_call_raised')
+        elif event == 'SG_SCHEDULER_FLOW':
+            if scheduler_parser is None: raise ValueError('SGLANG_SCHEDULER_FLOW_NOT_SELECTED')
+            scheduler_parser.consume(p, timestamp, seq, operations.keys() | flow_calls.keys())
+        elif event == 'END':
+            if (set(p) != {'reason'} or type(p['reason']) is not str
+                    or p['reason'] not in {'SEALED', 'PROCESS_EXIT', 'BOUND_REACHED', 'CONTROL_UNAVAILABLE'}):
+                raise ValueError('SGLANG_REQUEST_IDENTITY_END_INVALID')
+            ended = True
+            if p['reason'] != 'SEALED':
+                gaps.add('sealed_cutoff_unverified')
+        else:
+            raise ValueError('SGLANG_REQUEST_IDENTITY_EVENT_UNSUPPORTED')
+        rows.append(row)
+    if not ended:
+        gaps.add('recording_end_unobserved')
+    if any(not entry['closed'] for entry in operations.values()):
+        gaps.add('assignment_end_unobserved')
+    if any(not entry['closed'] for entry in invocations.values()):
+        gaps.add('asgi_end_unobserved')
+    if any(not entry['closed'] for entry in flow_calls.values()): gaps.add('request_flow_end_unobserved')
+    scheduler_pairs = []
+    if scheduler_parser is not None:
+        scheduler_pairs, scheduler_gaps = scheduler_parser.finish()
+        gaps.update(scheduler_gaps)
+        used_sources.update(scheduler_parser.used_sources)
+    if not assignments and not scheduler_pairs:
+        gaps.add('request_assignment_unobserved')
+    if (not scheduler_enabled and ready != set(sources)) or scheduler_enabled and not used_sources <= ready:
+        gaps.add('source_modules_incomplete')
+    summary = {'schema': 'guard-sglang-request-identity-candidate-summary/2',
+        'context': context, 'recording_closed': ended, 'assignments': assignments,
+        'observed_assignment_count': len(assignments), 'gaps': sorted(gaps),
+        'producer_authenticated': False, 'physical_process_binding_verified': False,
+        'runtime_qualified': False, 'automatic_retry_verified': False, 'output_delivery_verified': False,
+        'gpu_resource_release_verified': False, 'whole_check_complete': False}
+    if flow_enabled:
+        for row in flows:
+            parent = flow_calls.get(row['parent_operation'])
+            row['parent_encloses_call'] = bool(parent and parent['finished_ns'] is not None
+                and parent['started_ns'] <= row['started_ns'] <= row['finished_ns'] <= parent['finished_ns'])
+            if parent and not row['parent_encloses_call']: gaps.add('request_flow_parent_unverified')
+        if not flows and not scheduler_pairs: gaps.add('request_native_flow_unobserved')
+        summary.update(schema='guard-sglang-request-identity-candidate-summary/3', native_flow=flows,
+            observed_native_flow_count=len(flows), gaps=sorted(gaps))
+    if scheduler_enabled:
+        summary.update(schema='guard-sglang-request-identity-candidate-summary/4',
+            scheduler_flow=scheduler_pairs, observed_scheduler_flow_count=len(scheduler_pairs),
+            actual_worker_consumption_verified=False, gpu_completion_verified=False)
+    return rows, summary

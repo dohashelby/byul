@@ -19,15 +19,48 @@ def stamp(v):
     return value
 
 
-def normalize_policy(values,roles):
+def validate_policy_shape(values,roles):
     try:
         if type(values) is not dict or set(values)!=set(POLICY_TYPES):raise ValueError
         if any(type(values[k]) is not str or re.fullmatch('[0-9a-f]{64}',values[k]) is None for k in POLICY_TYPES if k.endswith('_sha256')):raise ValueError
-        for key,sha in REVIEWED_SOURCES.items():
-            if values['stored_'+key+'_source_sha256']!=sha:raise ValueError
         if values['stored_retention']!='retain-owned-lab-objects':raise ValueError
         start,end=stamp(values['stored_validity_start']),stamp(values['stored_validity_end'])
         if not 0<(end-start).total_seconds()<=600:raise ValueError
         scope=normalize_scope({'session':values['stored_session'],'origins':values['stored_origins'],'operations':values['stored_operations'],'roles':roles})
         return start,end,scope
     except (ValueError,TypeError,KeyError):raise ValueError('STORED_RESPONSE_POLICY_INVALID') from None
+
+
+def reviewed_sources(env):
+    from guard.adapters.engine_provider import get_provider
+    contract = get_provider(env.engine.name).evidence_contract('stored_response_http', env)
+    if (type(contract) is not dict or type(contract.get('sources')) is not dict
+            or set(contract['sources']) != {'api_router', 'serving', 'protocol'}):
+        raise ValueError('STORED_RESPONSE_SOURCE_PROFILE_UNAVAILABLE')
+    return dict(contract['sources'])
+
+
+def binding_source_claims(env):
+    """Preserve legacy stage-3 declarations before an engine is admitted.
+
+    Unknown providers historically received the frozen CheckDef's source claims.
+    Such a binding grants no executor or runtime support. Known providers must
+    supply their own contract; an unreviewed release never falls back here.
+    Runtime policy/transport validation uses reviewed_sources, not this helper.
+    """
+    from guard.adapters.engine_provider import get_provider
+    try:
+        get_provider(env.engine.name)
+    except ValueError as exc:
+        if str(exc).startswith('ENGINE_PROVIDER_UNAVAILABLE:'):
+            return dict(REVIEWED_SOURCES)
+        raise
+    return reviewed_sources(env)
+
+
+def normalize_policy(values, roles, *, source_pins=REVIEWED_SOURCES):
+    result = validate_policy_shape(values, roles)
+    if (type(source_pins) is not dict or set(source_pins) != {'api_router', 'serving', 'protocol'}
+            or any(values['stored_' + key + '_source_sha256'] != sha for key, sha in source_pins.items())):
+        raise ValueError('STORED_RESPONSE_POLICY_INVALID')
+    return result

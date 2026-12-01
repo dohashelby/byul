@@ -1,0 +1,125 @@
+"""Fixed body-ID trials, current owned recording and bounded raw log projection."""
+from pathlib import Path
+import uuid
+
+from guard.adapters.engine_provider import get_provider
+from guard.collectors.file import load_bounded_json
+from guard.collectors.installed_sources import capture as capture_sources
+from guard.collectors.owned_log_window import OwnedLogWindow
+from guard.collectors.owned_profiler import collect, verify_sources
+from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
+from guard.report.candidate_log_values import render_values, verify_values
+from guard.runtime.kubernetes_candidate_log import KubernetesCandidateLogHTTP
+from .base import DraftArtifact, EvidenceDraft
+from .log_integrity import LogIntegrityExecutor
+
+OPTION = 'candidate_log_integrity_only'
+
+
+class KubernetesCandidateLogIntegrityExecutor:
+    name = 'log_integrity'
+    version = '0.1.0+k8s-candidate-json-handler'
+
+    def __init__(self, cfg, *, runner=None, expected_target_sha256=None):
+        self.cfg, self.runner, self.expected_target_sha256 = cfg, runner, expected_target_sha256
+
+    def validate_policy(self, check, values):
+        if (check.id != 'OBS-09' or check.executor != self.name
+                or self.cfg.get(OPTION) is not True
+                or set(self.cfg) - {OPTION, 'target', 'prepared', 'kubectl_binary', 'max_duration_seconds', 'request_timeout'}):
+            raise ValueError('CANDIDATE_LOG_INTEGRITY_MODE_UNSUPPORTED')
+        LogIntegrityExecutor.validate_policy(self, check, values)
+        if self.cfg.get('request_timeout', 30) > 30:
+            raise ValueError('CANDIDATE_LOG_INTEGRITY_TIMEOUT_UNSUPPORTED')
+
+    def run(self, check, env, values, adapter, workdir):
+        self.validate_policy(check, values)
+        target, prepared = (load_bounded_json(self.cfg[key]) for key in ('target', 'prepared'))
+        target_sha, prepared_sha = (sha256_hex(canonical_json(value)) for value in (target, prepared))
+        if self.expected_target_sha256 is not None and self.expected_target_sha256 != target_sha:
+            raise ValueError('CANDIDATE_LOG_INTEGRITY_BINDING_INVALID')
+        provider = get_provider(env.engine.name)
+        strategy = provider.evidence_contract('candidate_log_integrity_control', env, prepared, self.cfg['prepared'])
+        transport = KubernetesCandidateLogHTTP(target, env, strategy=strategy['http'], runner=self.runner,
+            duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+        window, started, token = OwnedLogWindow(transport), utcnow(), uuid.uuid4().hex
+        trials, diagnostics, cleanup = [], [], []
+        source_before = private_before = native = capture = projection = None
+        ready = False
+        try:
+            source_before = verify_sources(transport, strategy['collection'], target=target, target_sha256=target_sha)
+            packet = capture_sources(transport, strategy['preflight_profile'], target_sha256=target_sha)
+            if packet['binding_sha256'] != source_before['binding_sha256']: raise ValueError
+            private_before = strategy['validate_preflight'](packet['inventory'])
+            window.start()
+            ready = True
+        except Exception:
+            diagnostics.append('CANDIDATE_LOG_SOURCE_PRIVATE_OR_ATTACH_UNAVAILABLE')
+        since = utcnow().isoformat()
+        try:
+            for case in strategy['http']['cases']:
+                trial = {'case_id': case, 'attempted': False, 'normal_shape_verified': False,
+                         'response_id_matches_body': False, 'rid_hmac_sha256': None}
+                trials.append(trial)
+                if not ready: continue
+                try:
+                    trial['rid_hmac_sha256'] = strategy['fingerprint'](case, token)
+                    trial['attempted'] = True
+                    trial.update(transport.perform(case, token, self.cfg.get('request_timeout', 30)))
+                except Exception:
+                    diagnostics.append('CANDIDATE_LOG_TRIAL_UNAVAILABLE:' + case)
+            until = utcnow().isoformat()
+            if ready:
+                capture = window.finish(since, until)
+                projection = strategy['project_capture'](capture['text'].encode('utf-8'), {'since': since, 'until': until})
+                # Text stays transient. Retain only bounded projection/receipts.
+                capture = {k: value for k, value in capture.items() if k not in {'text', 'stderr_text'}}
+                native = collect(transport, strategy['collection'], target=target, target_sha256=target_sha, kind='log-integrity')
+                if native['binding_sha256'] != source_before['binding_sha256']: raise ValueError
+                if sha256_hex(canonical_json(load_bounded_json(self.cfg['prepared']))) != prepared_sha: raise ValueError
+        except Exception:
+            native, projection, capture = None, None, None
+            diagnostics.append('CANDIDATE_LOG_RAW_OR_SEALED_COLLECTION_UNAVAILABLE')
+        finally:
+            try: window.close()
+            except Exception: cleanup.append('CANDIDATE_LOG_ATTACH_CLEANUP_UNVERIFIED')
+        report = transport.report()
+        cleanup.extend(report['cleanup_errors'])
+        capture_ok = bool(capture and capture.get('source_complete') is True and capture.get('returncode') == 0
+            and not any(capture.get(k) for k in ('truncated', 'timed_out', 'stderr_present')))
+        analysis = provider.evidence_contract('candidate_log_integrity_analysis', projection or {'events': [], 'gaps': []},
+                                               native, trials, capture_ok, values)
+        analysis['gaps'] = sorted(set(analysis['gaps']) | set(diagnostics))
+        analysis['observations']['log_coverage_gaps']['value'] = analysis['gaps']
+        analysis['observations']['log_required_trusted_fields'] = {
+            'value': list(values['required_trusted_fields']), 'collected': True}
+        display = render_values(analysis['display_rows'])
+        saved_display_verified = verify_values(display, analysis['display_rows'])
+        if not saved_display_verified: cleanup.append('CANDIDATE_LOG_DISPLAY_UNVERIFIED')
+        summary = {'profile': 'candidate-json-handler-log-integrity/1', 'trials': trials,
+            'source_before': source_before, 'private_before': private_before, 'native': native,
+            'capture': capture, 'raw_source': window.report(), 'projection': projection, 'analysis': analysis,
+            'transport': report, 'environment_sha256': env.ref().sha256, 'target_sha256': target_sha,
+            'prepared_sha256': prepared_sha, 'saved_display_verified': saved_display_verified,
+            'native_producer_registered': False, 'whole_check_complete': False}
+        artifacts = []
+        for filename, raw in (('log-integrity-candidate.json', canonical_json(summary)),
+                              ('log-integrity-candidate.html', display.encode('utf-8'))):
+            try:
+                path = Path(workdir) / filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open('xb') as stream: stream.write(raw)
+                artifacts.append(DraftArtifact(name=filename, path=path, collector=self.name + '/' + self.version))
+            except OSError:
+                cleanup.append('CANDIDATE_LOG_ARTIFACT_UNAVAILABLE:' + filename)
+        attempted = any(row['attempted'] for row in trials)
+        normal = analysis['observations']['normal_controls']['value']
+        return EvidenceDraft(status=ExecStatus.ABORTED if diagnostics or cleanup or report['collection_gap']
+            or native is None or not capture_ok else ExecStatus.COMPLETED,
+            data_origin=DataOrigin.EXAMPLE if transport.process_observation_origin == 'EXAMPLE' else DataOrigin.DECLARED,
+            observations=analysis['observations'], normal_control={'attempted': attempted,
+                'succeeded': normal if attempted else None, 'detail': 'Fixed body-ID/log correspondence; native candidate remains unqualified.'},
+            challenges=[{'step': step, 'attempted': all(row['attempted'] for row in trials if row['case_id'] in cases)}
+                for step, cases in zip(check.challenge_steps, [('multiline',), ('cr', 'crlf'), ('reserved', 'html')])],
+            artifacts=artifacts, cleanup_errors=cleanup, config={OPTION: True, 'target_sha256': target_sha,
+                'prepared_sha256': prepared_sha}, started_at=started, finished_at=utcnow())

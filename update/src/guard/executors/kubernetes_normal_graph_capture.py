@@ -147,10 +147,12 @@ class KubernetesNormalGraphCaptureExecutor:
     def keys(self):
         return {}
 
+    configuration_keys = frozenset({NORMAL_OPTION, 'target', 'kubectl_binary', 'max_duration_seconds'})
+
     def validate_policy(self, check, values):
         if (type(self.cfg) is not dict or self.cfg.get(NORMAL_OPTION) is not True or check.id != "REQ-20"
                 or check.executor != self.name or check.collection_profile != _CHECK_PROFILE
-                or set(self.cfg) - {NORMAL_OPTION, "target", "kubectl_binary", "max_duration_seconds"}
+                or set(self.cfg) - self.configuration_keys
                 or type(self.cfg.get("target")) is not str or not self.cfg["target"]
                 or type(values) is not dict or values or check.policy_params):
             raise ValueError("REQ20_CAPTURE_SCOPE_INVALID")
@@ -171,6 +173,11 @@ class KubernetesNormalGraphCaptureExecutor:
 
     def prepared_normal_graph_capture(self, check, env, values, *, expected_target_sha256=None):
         """Validate the selected boot-prefix declaration and reviewed source without collection."""
+        if get_provider(env.engine.name).evidence_contract('normal_graph_capture_report', env) is not None:
+            from .kubernetes_source_bound_graph_capture import KubernetesSourceBoundGraphCaptureExecutor
+            return KubernetesSourceBoundGraphCaptureExecutor(self.cfg, runner=self.runner,
+                expected_target_sha256=self._expected_target_sha256).prepared_normal_graph_capture(
+                    check, env, values, expected_target_sha256=expected_target_sha256)
         from guard.adapters.vllm_file_read_sensor import dependency
 
         self.validate_policy(check, values)
@@ -190,6 +197,10 @@ class KubernetesNormalGraphCaptureExecutor:
             raise ValueError("REQ20_CAPTURE_TARGET_OR_SOURCE_UNVERIFIED") from None
 
     def run(self, check, env, values, adapter, workdir):
+        if get_provider(env.engine.name).evidence_contract('normal_graph_capture_report', env) is not None:
+            from .kubernetes_source_bound_graph_capture import KubernetesSourceBoundGraphCaptureExecutor
+            return KubernetesSourceBoundGraphCaptureExecutor(self.cfg, runner=self.runner,
+                expected_target_sha256=self._expected_target_sha256).run(check, env, values, adapter, workdir)
         self.validate_policy(check, values)
         started = utcnow()
         duration = self.cfg.get("max_duration_seconds", 20)

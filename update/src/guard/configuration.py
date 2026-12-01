@@ -35,6 +35,7 @@ def for_side(config, side):
 
 
 CHECK_CONFIG = "check_config"
+STARTUP_ADMISSION_CONTROL_OPTION = "startup_admission_control_only"
 AUDIT_CHECK_OUTSIDE_SCOPE = "AUDIT_CHECK_OUTSIDE_EXECUTION_SCOPE"
 UPDATE_CHECK_OUTSIDE_SCOPE = "UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE"
 GATEWAY_RECORD_SNAPSHOT_OPTION = "gateway_record_snapshot_only"
@@ -91,6 +92,7 @@ RECORD_SNAPSHOT_OPTIONS = {
     "PLT-12": "copy_record_snapshot_only",
 }
 KUBERNETES_BOUND_CHECK_OPTIONS = {
+    'LIF-10':'request_identity_control_only',
     **RECORD_SNAPSHOT_OPTIONS,
     "LIF-12": RETRY_RECORD_SNAPSHOT_OPTION,
     "OBS-11": COLLECTION_STATUS_SNAPSHOT_OPTION,
@@ -330,9 +332,11 @@ def requested_input_paths(config, *, base_dir=None):
     normal_file_reads = normal_file_reads_requested(config)
     deferred_paths = set()
     staged_observers = set()
+    scoped_candidate_targets=False
     if config.get("update", {}).get("kubernetes_candidate_binding") == "after_baseline":
         candidate = for_side(config, "candidate")
         staged_observers = staged_observer_executors(candidate)
+        scoped_candidate_targets=all(reviewed_normal_executors(for_side(config,side)) for side in ('baseline','candidate'))
         implementations = candidate.get("executors", {})
         for executor in ("request_binding", "input_validation"):
             path = candidate.get(executor, {}).get("target")
@@ -377,7 +381,8 @@ def requested_input_paths(config, *, base_dir=None):
                             or key == "environment" and "generations" in location):
                         path = Path(item)
                         deferred = (key == "target" and location[:2] == ("sides", "candidate")
-                                    and (path in deferred_paths or len(location) == 3 and location[2] in staged_observers))
+                                    and (path in deferred_paths or len(location) == 3 and location[2] in staged_observers
+                                         or len(location)==4 and location[2]==CHECK_CONFIG and scoped_candidate_targets))
                         yield field, path, deferred
                         if key in _MANIFEST_FILES:
                             for asset in manifest_assets(path):
@@ -429,6 +434,18 @@ def for_check(raw, executor, check_id):
     out = dict(raw)
     out[executor] = merge_config(section, entry)
     return out
+
+
+def startup_admission_control_requested(raw, executor, check_id):
+    """Whether this check owns the explicit pre-readiness startup trial.
+
+    Check overlays must match execution; a shared initialization executor can
+    also serve checks that do not control the startup hold.
+    """
+    if executor != "initialization":
+        return False
+    section = for_check(raw, executor, check_id).get(executor, {})
+    return type(section) is dict and section.get(STARTUP_ADMISSION_CONTROL_OPTION) is True
 
 
 def normal_token_input_requested(raw):
@@ -690,7 +707,8 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                         and "run_binding" in raw
                         and (type(bindings) is not dict or check_id in bindings))
                     or (check_id in {"LIF-01", "PLT-07", "REQ-20", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
-                        and set(settings) - {option, "target", "kubectl_binary", "max_duration_seconds"})):
+                        and set(settings) - ({option, "target", "kubectl_binary", "max_duration_seconds"}
+                                             | ({"prepared"} if check_id == "REQ-20" else set())))):
                 raise ValueError(scope_error)
             scoped[check_id] = (settings, None)
             if executor == "stream_buffer":

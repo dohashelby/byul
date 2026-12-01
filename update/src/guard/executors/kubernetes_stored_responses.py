@@ -1,9 +1,10 @@
 """REQ06 same public CLI, isolated owned Responses and declared HTTP effects."""
 from guard.collectors.file import load_bounded_json
+from guard.adapters.engine_provider import get_provider
 from guard.models import DataOrigin,canonical_json,sha256_hex,utcnow
 from guard.runtime.kubernetes_stored_responses import KubernetesStoredResponsesHTTP,HTTP_PROFILE
 from .http_common import Ctx,HttpCheckExecutor
-from .stored_response_contract import PROFILE,normalize_policy,stamp
+from .stored_response_contract import PROFILE,normalize_policy,stamp,validate_policy_shape,reviewed_sources
 
 
 class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
@@ -14,27 +15,41 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
 
     def validate_policy(self,check,values):
         if check.id!='REQ-06' or getattr(check,'collection_profile',None)!=PROFILE:raise ValueError('STORED_RESPONSE_PROFILE_UNSUPPORTED')
-        normalize_policy(values,self.roles())
+        validate_policy_shape(values,self.roles())
 
     def run(self,check,env,policy_values,adapter,workdir):
         self.validate_policy(check,policy_values)
         try:
-            if (set(self.cfg)-{'target','roles','kubectl_binary','max_duration_seconds'} or adapter is None
+            if (set(self.cfg)-{'target','roles','kubectl_binary','max_duration_seconds','prepared'} or adapter is None
                     or any(type(v) is not str or not v for v in (env.model.id,env.model.revision))):raise ValueError
-            start,end,scope=normalize_policy(policy_values,self.roles());keys=self.keys()
+            start,end,scope=normalize_policy(policy_values,self.roles(),source_pins=reviewed_sources(env));keys=self.keys()
             target=load_bounded_json(self.cfg['target'])
             digest=sha256_hex(canonical_json(target))
             if (digest!=policy_values['stored_target_sha256'] or env.ref().sha256!=policy_values['stored_environment_sha256']
                     or self.expected_target is not None and digest!=self.expected_target or not start<=utcnow()<=end):raise ValueError
+            prepared=load_bounded_json(self.cfg['prepared']) if 'prepared' in self.cfg else None
+            native=get_provider(env.engine.name).evidence_contract('stored_response_candidate_control',env,prepared,self.cfg.get('prepared'))
+            if 'prepared' in self.cfg and native is None:raise ValueError
+            if native is not None and (type(native) is not dict or set(native)!={'collection','analyze'} or not callable(native['analyze'])):raise ValueError
         except (KeyError,ValueError,TypeError,OSError,RuntimeError):raise ValueError('STORED_RESPONSE_CONFIGURATION_INVALID') from None
         transport=KubernetesStoredResponsesHTTP(target,env,scope=scope,credentials={r:keys[r] for r in ('A','B')},
             duration=self.cfg.get('max_duration_seconds',300),binary=self.cfg.get('kubectl_binary','kubectl'),runner=self.runner)
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,allow_mutating=False,
             keys=keys,secrets=[v for v in keys.values() if v and len(v)>=8],cprobe=transport,workdir=workdir,started=utcnow(),http_probe_profile=HTTP_PROFILE)
+        ctx._stored_native=native
+        ctx._stored_prepared_sha256=sha256_hex(canonical_json(prepared)) if prepared is not None else None
         return self._finish(ctx)
 
     def collect(self,ctx):
-        start,end,scope=normalize_policy(ctx.policy_values,self.roles());trials=[];missing=[];effects=[];candidates=[];cleanup=[];diagnostics=[]
+        start,end,scope=normalize_policy(ctx.policy_values,self.roles(),source_pins=reviewed_sources(ctx.env));trials=[];missing=[];effects=[];candidates=[];cleanup=[];diagnostics=[]
+        native=getattr(ctx,'_stored_native',None);native_capture=native_analysis=None
+        source_ready=True
+        if native is not None:
+            try:
+                from guard.collectors.owned_profiler import verify_sources
+                verify_sources(ctx.cprobe.base,native['collection'],target=ctx.target,target_sha256=sha256_hex(canonical_json(ctx.target)))
+            except Exception:
+                source_ready=False;diagnostics.append('STORED_RESPONSE_NATIVE_PREFLIGHT_UNAVAILABLE')
         def unavailable(origin,owner,kind,stage,reason):
             missing.append({'origin':origin,'owner_claim':owner,'kind':kind,'stage':stage,'reason':reason})
         def invoke(origin,actor,owner,kind,action,stage,*,normal=False):
@@ -71,6 +86,8 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
             effect.update(kind_of_effect=kind,producer_authenticated=False,object_owner_verified=False,worker_effect_verified=False,**extra);effects.append(effect)
             return effect
         for origin in ('gateway','direct'):
+            if not source_ready:
+                unavailable(origin,None,None,None,'native_source_preflight_unavailable');continue
             if origin not in scope['origins']:
                 unavailable(origin,None,None,None,'origin_not_selected');continue
             kinds=[k for k in ('read','cancel-normal','cancel-target','previous','overwrite') if k.split('-')[0] in scope['operations']]
@@ -144,8 +161,22 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
                             after=invoke(origin,owner,owner,'cancel-target','get','cleanup-after',normal=True);row['api_cancelled_observed']=after.get('status')=='cancelled'
                         cleanup.append(row)
         transport=ctx.cprobe.report();objects=transport['scope']['creation_claims']
+        if native is not None:
+            try:
+                from guard.collectors.owned_profiler import collect
+                if sha256_hex(canonical_json(load_bounded_json(self.cfg['prepared'])))!=ctx._stored_prepared_sha256:raise ValueError
+                native_capture=collect(ctx.cprobe.base,native['collection'],target=ctx.target,
+                    target_sha256=sha256_hex(canonical_json(ctx.target)),kind='stored-response')
+                bindings=[{'origin':r['origin'],'owner_claim':r['role_alias'],'kind':r['operation'],
+                    'owned_id':ctx.cprobe.scope.expected_id(r['origin'],r['role_alias'],r['operation'])} for r in objects]
+                native_analysis=native['analyze'](native_capture,bindings)
+                if (native_capture['projection']['create_call_metadata_collected'] is not True or not native_analysis['candidates']
+                        or native_analysis['unobserved_created_object_sha256']):raise ValueError
+            except Exception:diagnostics.append('STORED_RESPONSE_NATIVE_COLLECTION_UNAVAILABLE')
         summary={'profile':PROFILE,'trials':trials,'effects':effects,'missing':missing,'conflict_candidates':candidates,'cleanup':cleanup,
             'transport':transport,'diagnostic_codes':sorted(set(diagnostics)),'fixture':{'profile':PROFILE},
+            'native_collection':native_capture,'native_owned_candidates':native_analysis,
+            'prepared_sha256':getattr(ctx,'_stored_prepared_sha256',None),
             'retained_owned_lab_objects':objects,'retention_policy':scope and ctx.policy_values['stored_retention'],
             'actual_store_producer_authenticated':False,'actual_worker_exit_verified':False,'whole_scope_complete':False}
         ctx._stored_cleanup=transport['cleanup_errors'];ctx._stored_gap=bool(diagnostics or transport['collection_gap'] or any(m['reason'] not in {'origin_not_selected','operation_not_selected'} for m in missing))

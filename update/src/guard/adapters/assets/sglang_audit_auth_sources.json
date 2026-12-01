@@ -1,0 +1,49 @@
+{
+  "schema": "guard-sglang-audit-auth-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "sources": {
+        "sglang/srt/utils/auth.py": {
+          "sha256": "1ecd821d5fefbb196c05f33e6ee1e0cf5731cca03b27e4cce5f563ba20e6b971",
+          "size": 7354
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "sha256": "a89d20bb2fa8a86c511ab4d9d054f74d707423ab220f733ff25e62fcc0e49979",
+          "size": 110718
+        }
+      },
+      "points": {
+        "auth.decide_request_auth": {
+          "ast_sha256": "89a006c6402ee79267fd99939ec40b77f8fe074a2991b91f47b058fe8b4e5779",
+          "line": 74,
+          "end_line": 151
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "sources": {
+        "sglang/srt/utils/auth.py": {
+          "sha256": "1ecd821d5fefbb196c05f33e6ee1e0cf5731cca03b27e4cce5f563ba20e6b971",
+          "size": 7354
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "sha256": "d5d7ae6c5e8f403f9a46617377ab96977d9d4f1f263c0b90fc9fd2769eef061e",
+          "size": 119569
+        }
+      },
+      "points": {
+        "auth.decide_request_auth": {
+          "ast_sha256": "89a006c6402ee79267fd99939ec40b77f8fe074a2991b91f47b058fe8b4e5779",
+          "line": 74,
+          "end_line": 151
+        }
+      }
+    }
+  ]
+}

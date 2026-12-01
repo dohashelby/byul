@@ -7,7 +7,7 @@ from guard.core.select import check_policy_value
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.comparison import execution_conditions
-from guard.runtime.kubernetes_http import INPUT_VALIDATION_PROFILE, KubernetesBindingError, KubernetesHTTP
+from guard.runtime.kubernetes_http import INPUT_VALIDATION_PROFILE, NORMAL_COMPLETION_PROFILE, KubernetesBindingError, KubernetesHTTP
 from .base import DraftArtifact, EvidenceDraft
 from .content_common import control_state, validate_content_settings
 from .kubernetes_normal_token_input import _normal_exchange
@@ -28,7 +28,8 @@ def normal_request_latency_transport(target, env, *, duration, binary="kubectl",
     if (type(target) is not dict or target.get("lab") is not False or target.get("synthetic") is True
             or not supports(env.engine.name, env.engine.version, "stream_buffer")):
         raise ValueError("LIF03_NORMAL_TARGET_UNVERIFIED")
-    return KubernetesHTTP(target, env, duration=duration, binary=binary, runner=runner, profile=INPUT_VALIDATION_PROFILE)
+    profile = NORMAL_COMPLETION_PROFILE if supports(env.engine.name, env.engine.version, "normal_completion_http") else INPUT_VALIDATION_PROFILE
+    return KubernetesHTTP(target, env, duration=duration, binary=binary, runner=runner, profile=profile)
 
 
 def _client_timing(response, timeout):

@@ -1,0 +1,68 @@
+"""Selected owned observer session only; no engine imports or native controls."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+
+ROOT = Path('/guard-lifecycle')
+SESSION = __GUARD_SESSION__
+SETTINGS = __GUARD_SETTINGS__
+SETTINGS_SHA256 = __GUARD_SETTINGS_SHA256__
+
+
+def identity(value):
+    return (value.st_dev, value.st_ino, value.st_uid, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+
+
+def run():
+    if any(p.is_symlink() for p in (ROOT, *ROOT.parents)):
+        raise ValueError
+    root = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    data = session = fd = None
+    try:
+        root_before = os.fstat(root)
+        fd = os.open(SETTINGS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 4096:
+            raise ValueError
+        raw = os.read(fd, 4097)
+        if (len(raw) != before.st_size or hashlib.sha256(raw).hexdigest() != SETTINGS_SHA256
+                or len({identity(s) for s in (before, os.fstat(fd), os.stat(SETTINGS, dir_fd=root, follow_symlinks=False))}) != 1):
+            raise ValueError
+        value = json.loads(raw)
+        directory = '/guard-lifecycle/data/' + SESSION
+        if value != {'schema': 'guard-native-lifecycle-settings/1', 'session': SESSION,
+                      'output_dir': directory, 'control_path': directory + '/SEALED'}:
+            raise ValueError
+        data = os.open('data', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
+        data_before = os.fstat(data)
+        session = os.open(SESSION, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=data)
+        owner = os.fstat(session)
+        if owner.st_uid != os.geteuid() or stat.S_IMODE(owner.st_mode) != 0o700:
+            raise ValueError
+        try:
+            os.stat('SEALED', dir_fd=session, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError
+        same_directory = lambda s: (s.st_dev, s.st_ino, s.st_uid, s.st_mode)
+        if (len({identity(s) for s in (root_before, os.fstat(root), ROOT.stat())}) != 1
+                or len({same_directory(s) for s in (data_before, os.fstat(data), os.stat('data', dir_fd=root, follow_symlinks=False))}) != 1
+                or len({same_directory(s) for s in (owner, os.fstat(session), os.stat(SESSION, dir_fd=data, follow_symlinks=False))}) != 1):
+            raise ValueError
+        return {'schema': 'guard-sglang-request-control-preflight/1', 'session': SESSION,
+            'settings_sha256': SETTINGS_SHA256, 'uid': os.geteuid(), 'directory_identity': list(same_directory(owner)),
+            'observer_session_unsealed': True, 'private_directory_verified': True}
+    finally:
+        for descriptor in (fd, session, data, root):
+            if descriptor is not None:
+                os.close(descriptor)
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(run(), sort_keys=True))
+    except Exception:
+        print(json.dumps({'schema': 'guard-sglang-request-control-preflight/1', 'error': 'REQUEST_CONTROL_PREFLIGHT_UNVERIFIED'}))

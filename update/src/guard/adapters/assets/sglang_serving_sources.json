@@ -1,0 +1,412 @@
+{
+  "schema": "guard-sglang-serving-source-candidates/1",
+  "upstream_repository": "https://github.com/sgl-project/sglang",
+  "inventory_script_sha256": "70db637b9f19676405d2ecd53aa8ec35cb550f0fac276298349cc8fe6d7fdfbe",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "tag": "v0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/launch_server.py": {
+          "size": 2942,
+          "sha256": "374976475a62ee53a3f32454bf17071eb9b18bab7ed293390e2c765e3669a7a2"
+        },
+        "sglang/srt/entrypoints/engine.py": {
+          "size": 84663,
+          "sha256": "e0c9beca051d080ef712fa54e914e337f97d9d04a36b3ae2e2551b8ca7a1520f"
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "size": 110718,
+          "sha256": "a89d20bb2fa8a86c511ab4d9d054f74d707423ab220f733ff25e62fcc0e49979"
+        },
+        "sglang/srt/managers/io_struct.py": {
+          "size": 110227,
+          "sha256": "3d01e239ffb7918d7ab6959544007d8ec785932f548430b8dac8243a0afbbec0"
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "size": 169255,
+          "sha256": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96"
+        },
+        "sglang/srt/managers/scheduler.py": {
+          "size": 271239,
+          "sha256": "ab23556739fc4a1a089da5d33f8cb925c14b7c68ae564294b5ed13d96b427c36"
+        },
+        "sglang/srt/managers/scheduler_components/batch_result_processor.py": {
+          "size": 70016,
+          "sha256": "bf45be863809db610712b68679a69ba9f9c011e63753f4f2244e3ca824ab1432"
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "size": 176560,
+          "sha256": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355"
+        },
+        "sglang/srt/mem_cache/common.py": {
+          "size": 17881,
+          "sha256": "e8d3ff0a8a0357e04e048bd18bd56f109ac59d6e44b205d366d9c617b8effc7d"
+        },
+        "sglang/srt/mem_cache/memory_pool.py": {
+          "size": 253454,
+          "sha256": "8251fab74646427510d9dc2a358668816c26c35d928c6817bf31fd6d7c8ed92c"
+        },
+        "sglang/srt/model_executor/model_runner_components/cuda_graph_setup.py": {
+          "size": 29012,
+          "sha256": "3985e47153251b713b1f2114f4c075358282721a967a70494895afb04117eee8"
+        },
+        "sglang/srt/model_executor/runner/base_cuda_graph_runner.py": {
+          "size": 7133,
+          "sha256": "0ab7e462ca33274e40ceb26d8a13799e7d2bf997fec6276f6e5623bc9aee6aa7"
+        },
+        "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py": {
+          "size": 76355,
+          "sha256": "fc3816702ccb5b3dc94bfcf2c597ee6e88351cd646d55ddf8033c936ab19974e"
+        },
+        "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py": {
+          "size": 9317,
+          "sha256": "4cdf861b6dbf61d2875598602c77855df06910784fcec43c89fc132cc99bf217"
+        },
+        "sglang/srt/runtime_context.py": {
+          "size": 84406,
+          "sha256": "1b4e9cc6d9afa941d7d4619dab1f434a5b83072fe60f165008e68c3740e54aab"
+        },
+        "sglang/srt/server_args.py": {
+          "size": 35396,
+          "sha256": "d1b9ffc79edcbc857efd02a47d47eed9b414f8ac44bc4e3214d78a7922e90e03"
+        },
+        "sglang/srt/entrypoints/openai/protocol.py": {
+          "size": 83613,
+          "sha256": "765061a9ed7190b6318592721aa44a4b1d4258feaa321b4ed1c0bb239362e87e"
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "size": 138492,
+          "sha256": "de02cd317a4208c7357f6860644e1a7d114cc3a3c55affa68829ab06bd2322c0"
+        },
+        "sglang/srt/entrypoints/openai/serving_responses.py": {
+          "size": 116755,
+          "sha256": "641ac81e77d055e453d06825cb0a1588295f12b3f14647f0f0e8fb997851da3d"
+        },
+        "sglang/srt/entrypoints/openai/serving_tokenize.py": {
+          "size": 7705,
+          "sha256": "7ef745d2d1ba1bee722a3ddc3ec0feb700a6e0aef40645ad67b7d04876e921f2"
+        },
+        "sglang/srt/managers/configure_logging.py": {
+          "size": 2456,
+          "sha256": "acfd1542b779fcfdc207ea5f94037f9275e5ecfcd7ca77e17b7a63d9d4dbbdfa"
+        },
+        "sglang/srt/managers/scheduler_components/profiler_manager.py": {
+          "size": 19383,
+          "sha256": "5bf4828dbb4471c87cbd6c363fe1ddd211efb9bf8b4ab9bebec1de6b710af90d"
+        },
+        "sglang/srt/managers/tokenizer_control_mixin.py": {
+          "size": 42847,
+          "sha256": "8a57a3710fac18cfdcc5b47249127ea43d44bf41d590e44ef8667ff59e3d7697"
+        },
+        "sglang/srt/parser/jinja_template_utils.py": {
+          "size": 12620,
+          "sha256": "cf4ee4e07c7eee81eb5f5c34457e0f816d29e06f35ed17a1652f030d2b1e8807"
+        },
+        "sglang/srt/parser/template_manager.py": {
+          "size": 15701,
+          "sha256": "75c26d4f215c471ced8a0c2275e8174f879a5273082df48cf6027ef96c6f0b83"
+        },
+        "sglang/srt/utils/log_utils.py": {
+          "size": 2203,
+          "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7"
+        },
+        "sglang/srt/utils/request_logger.py": {
+          "size": 12002,
+          "sha256": "d251e50b83fc6bd5723676d3b04114ea38780ccbfa81a3179835c334d1e01463"
+        },
+        "sglang/srt/model_executor/cuda_graph_config.py": {
+          "size": 11630,
+          "sha256": "0f6774dd498548e2220606c5e60eeb6c5a768ab50d7d978384ed0eab677ef8d0"
+        },
+        "sglang/srt/utils/common.py": {
+          "size": 177323,
+          "sha256": "5423d1bb153e72852306934ab56ee0b3eccab8b3ec6395dc9da0fea79f7e74da"
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "size": 104550,
+          "sha256": "0192531598c05e5fc5316a634ba291b81b6bc1572694fb6b303abc26690a3899"
+        }
+      },
+      "groups": {
+        "serving_http": [
+          "sglang/srt/entrypoints/http_server.py"
+        ],
+        "request_lifecycle": [
+          "sglang/launch_server.py",
+          "sglang/srt/server_args.py",
+          "sglang/srt/entrypoints/engine.py",
+          "sglang/srt/managers/io_struct.py",
+          "sglang/srt/runtime_context.py",
+          "sglang/srt/managers/scheduler.py",
+          "sglang/srt/managers/tokenizer_manager.py",
+          "sglang/srt/managers/schedule_batch.py",
+          "sglang/srt/mem_cache/common.py",
+          "sglang/srt/mem_cache/memory_pool.py",
+          "sglang/srt/managers/scheduler_components/batch_result_processor.py"
+        ],
+        "normal_graph_capture": [
+          "sglang/launch_server.py",
+          "sglang/srt/entrypoints/engine.py",
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/model_executor/cuda_graph_config.py",
+          "sglang/srt/model_executor/model_runner_components/cuda_graph_setup.py",
+          "sglang/srt/model_executor/runner/base_cuda_graph_runner.py",
+          "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py",
+          "sglang/srt/server_args.py",
+          "sglang/srt/utils/common.py"
+        ],
+        "normal_templates": [
+          "sglang/srt/entrypoints/openai/protocol.py",
+          "sglang/srt/entrypoints/openai/serving_chat.py",
+          "sglang/srt/entrypoints/openai/serving_tokenize.py",
+          "sglang/srt/parser/template_manager.py",
+          "sglang/srt/parser/jinja_template_utils.py"
+        ],
+        "stored_responses": [
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/entrypoints/openai/protocol.py",
+          "sglang/srt/entrypoints/openai/serving_responses.py"
+        ],
+        "request_logging": [
+          "sglang/srt/utils/request_logger.py",
+          "sglang/srt/utils/log_utils.py",
+          "sglang/srt/managers/configure_logging.py"
+        ],
+        "profiler_control": [
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/managers/tokenizer_control_mixin.py",
+          "sglang/srt/managers/scheduler_components/profiler_manager.py"
+        ],
+        "initialization": [
+          "sglang/srt/entrypoints/engine.py",
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/managers/scheduler.py",
+          "sglang/srt/managers/tokenizer_manager.py",
+          "sglang/srt/managers/io_struct.py",
+          "sglang/srt/model_executor/model_runner.py",
+          "sglang/srt/runtime_context.py"
+        ]
+      },
+      "normal_tokenizer_window_kind": "tokenizer_max_length",
+      "absent_optional_sources": [
+        "sglang/srt/parser/python_chat_template.py"
+      ],
+      "template_api_projection": {
+        "tokenizer_window_kind": "tokenizer_max_length",
+        "prompt_ids_path": [
+          "choices",
+          0,
+          "prompt_token_ids"
+        ]
+      }
+    },
+    {
+      "version": "0.5.23",
+      "tag": "v0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/launch_server.py": {
+          "size": 2942,
+          "sha256": "374976475a62ee53a3f32454bf17071eb9b18bab7ed293390e2c765e3669a7a2"
+        },
+        "sglang/srt/entrypoints/engine.py": {
+          "size": 86357,
+          "sha256": "d441ebdd8d2c2c6f44d8a3ad1390bfd9563766dc2c70f620f763597a838093f4"
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "size": 119569,
+          "sha256": "d5d7ae6c5e8f403f9a46617377ab96977d9d4f1f263c0b90fc9fd2769eef061e"
+        },
+        "sglang/srt/managers/io_struct.py": {
+          "size": 111191,
+          "sha256": "0518aa62b3d864be6f4d76a7fcf14720a2f5854b557df19ddd8ea717de62cb57"
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "size": 178701,
+          "sha256": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7"
+        },
+        "sglang/srt/managers/scheduler.py": {
+          "size": 282156,
+          "sha256": "cb8f6de62ad1e200df34114cbcffec747e16d667eddbc719ccb9052723e8b4e5"
+        },
+        "sglang/srt/managers/scheduler_components/batch_result_processor.py": {
+          "size": 71641,
+          "sha256": "c446e77cbd2ba7af1c5d6d2b6a0dfd9dc94f2724d862112ff6b2945058c64ad2"
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "size": 177003,
+          "sha256": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba"
+        },
+        "sglang/srt/mem_cache/common.py": {
+          "size": 18662,
+          "sha256": "59e2b5ce9902f7633bdcad54bd57e2e98d546b0c97cfc2e9de560c511e13ad81"
+        },
+        "sglang/srt/mem_cache/memory_pool.py": {
+          "size": 259289,
+          "sha256": "e077773e25c02be4dc597741e5f987375a221e595bccf92997dea684d5445a26"
+        },
+        "sglang/srt/model_executor/model_runner_components/cuda_graph_setup.py": {
+          "size": 30707,
+          "sha256": "42c746925eb3b1f10fe6aacabd2858c4a25764fb68576753ee48ab21bc90abf9"
+        },
+        "sglang/srt/model_executor/runner/base_cuda_graph_runner.py": {
+          "size": 7417,
+          "sha256": "e0deafbfe804b82c69e28636831c5aacc7a37d33e56860e19663e737708901df"
+        },
+        "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py": {
+          "size": 93405,
+          "sha256": "3cd9da4d67263b2cbb1541a80768988b82428768a9e91cec942f14e3e2880e4a"
+        },
+        "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py": {
+          "size": 9317,
+          "sha256": "4cdf861b6dbf61d2875598602c77855df06910784fcec43c89fc132cc99bf217"
+        },
+        "sglang/srt/runtime_context.py": {
+          "size": 84398,
+          "sha256": "c36673ec3abb38e7f95c840fd6da8552de3b3f5e4ab5a498c22958e3988b4b1e"
+        },
+        "sglang/srt/server_args.py": {
+          "size": 35953,
+          "sha256": "fa41e6e4298eab15fd598179e4d85fb31ed815e57146f0be8f4d2761cdba08e8"
+        },
+        "sglang/srt/entrypoints/openai/protocol.py": {
+          "size": 89549,
+          "sha256": "7e21d4825126d3bc93b7eaba82507263d001761fac226ccb1d1617b5f72b8235"
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "size": 162169,
+          "sha256": "b5af9a2be0d566d0340611f963dae566d9bbd00e5a78d3e443a6a184abea6930"
+        },
+        "sglang/srt/entrypoints/openai/serving_responses.py": {
+          "size": 132962,
+          "sha256": "72bbdd7ec1fae7ad1a059a2d5d8b3e804925d1df0c878b51d5ccda8e07a82c6c"
+        },
+        "sglang/srt/entrypoints/openai/serving_tokenize.py": {
+          "size": 8423,
+          "sha256": "485b4b0e5226cbc42641487bc70cf29245c13f0066047b3d67cf8a8eb4e94f80"
+        },
+        "sglang/srt/managers/configure_logging.py": {
+          "size": 2456,
+          "sha256": "acfd1542b779fcfdc207ea5f94037f9275e5ecfcd7ca77e17b7a63d9d4dbbdfa"
+        },
+        "sglang/srt/managers/scheduler_components/profiler_manager.py": {
+          "size": 19383,
+          "sha256": "5bf4828dbb4471c87cbd6c363fe1ddd211efb9bf8b4ab9bebec1de6b710af90d"
+        },
+        "sglang/srt/managers/tokenizer_control_mixin.py": {
+          "size": 43973,
+          "sha256": "74c6834d7498484926a5161a295176ec752761502a7ff1811bb483a68821bef3"
+        },
+        "sglang/srt/parser/jinja_template_utils.py": {
+          "size": 13858,
+          "sha256": "bf200fe54f10160a392437d9a92a83b4c14444b7b10de952479c474f9b0731f2"
+        },
+        "sglang/srt/parser/python_chat_template.py": {
+          "size": 10013,
+          "sha256": "5ca742028ce8269ff520be06c3a557a457c40cded5e19f298af2daa37abf3b0a"
+        },
+        "sglang/srt/parser/template_manager.py": {
+          "size": 18050,
+          "sha256": "670c0c000f99e425711330a969d9c618e5e2c41d544eab9654b332f4a0f05e04"
+        },
+        "sglang/srt/utils/log_utils.py": {
+          "size": 2203,
+          "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7"
+        },
+        "sglang/srt/utils/request_logger.py": {
+          "size": 13172,
+          "sha256": "1882805d725d04b928887bf7953d80275f377d2fd8439c2e4fca5d40ddbd2e8f"
+        },
+        "sglang/srt/model_executor/cuda_graph_config.py": {
+          "size": 11630,
+          "sha256": "0f6774dd498548e2220606c5e60eeb6c5a768ab50d7d978384ed0eab677ef8d0"
+        },
+        "sglang/srt/utils/common.py": {
+          "size": 177485,
+          "sha256": "60c3b514fcaba47dce2b1f7b74484db809c0d635ba646d94554552170cf01d73"
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "size": 109090,
+          "sha256": "2ef478a3c5093c476e606c46d182184722350dd87e3e84284ef421eb4cf624f0"
+        }
+      },
+      "groups": {
+        "serving_http": [
+          "sglang/srt/entrypoints/http_server.py"
+        ],
+        "request_lifecycle": [
+          "sglang/launch_server.py",
+          "sglang/srt/server_args.py",
+          "sglang/srt/entrypoints/engine.py",
+          "sglang/srt/managers/io_struct.py",
+          "sglang/srt/runtime_context.py",
+          "sglang/srt/managers/scheduler.py",
+          "sglang/srt/managers/tokenizer_manager.py",
+          "sglang/srt/managers/schedule_batch.py",
+          "sglang/srt/mem_cache/common.py",
+          "sglang/srt/mem_cache/memory_pool.py",
+          "sglang/srt/managers/scheduler_components/batch_result_processor.py"
+        ],
+        "normal_graph_capture": [
+          "sglang/launch_server.py",
+          "sglang/srt/entrypoints/engine.py",
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/model_executor/cuda_graph_config.py",
+          "sglang/srt/model_executor/model_runner_components/cuda_graph_setup.py",
+          "sglang/srt/model_executor/runner/base_cuda_graph_runner.py",
+          "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py",
+          "sglang/srt/server_args.py",
+          "sglang/srt/utils/common.py"
+        ],
+        "normal_templates": [
+          "sglang/srt/entrypoints/openai/protocol.py",
+          "sglang/srt/entrypoints/openai/serving_chat.py",
+          "sglang/srt/entrypoints/openai/serving_tokenize.py",
+          "sglang/srt/parser/template_manager.py",
+          "sglang/srt/parser/jinja_template_utils.py",
+          "sglang/srt/parser/python_chat_template.py"
+        ],
+        "stored_responses": [
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/entrypoints/openai/protocol.py",
+          "sglang/srt/entrypoints/openai/serving_responses.py"
+        ],
+        "request_logging": [
+          "sglang/srt/utils/request_logger.py",
+          "sglang/srt/utils/log_utils.py",
+          "sglang/srt/managers/configure_logging.py"
+        ],
+        "profiler_control": [
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/managers/tokenizer_control_mixin.py",
+          "sglang/srt/managers/scheduler_components/profiler_manager.py"
+        ],
+        "initialization": [
+          "sglang/srt/entrypoints/engine.py",
+          "sglang/srt/entrypoints/http_server.py",
+          "sglang/srt/managers/scheduler.py",
+          "sglang/srt/managers/tokenizer_manager.py",
+          "sglang/srt/managers/io_struct.py",
+          "sglang/srt/model_executor/model_runner.py",
+          "sglang/srt/runtime_context.py"
+        ]
+      },
+      "normal_tokenizer_window_kind": "tokenizer_max_length",
+      "absent_optional_sources": [],
+      "template_api_projection": {
+        "tokenizer_window_kind": "tokenizer_max_length",
+        "prompt_ids_path": [
+          "choices",
+          0,
+          "prompt_token_ids"
+        ]
+      }
+    }
+  ]
+}

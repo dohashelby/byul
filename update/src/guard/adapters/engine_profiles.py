@@ -47,6 +47,8 @@ PROFILES = _catalog()
 # Stable transport names describe a requested evidence feature, not an engine
 # version. The catalog owns that feature's reviewed release availability.
 TRANSPORT_FEATURES = {
+    'kubernetes-owned-normal-completion-http-v1': 'http_transport',
+    'kubernetes-owned-normal-token-completion-http-v1': 'http_transport',
     'kubernetes-owned-sglang-termination-http-v1': 'sglang-native-lifecycle-metadata/1',
     'kubernetes-owned-native-route-http-v1': 'native_route',
     'kubernetes-owned-validation-error-http-v1': 'validation_error',
@@ -54,6 +56,7 @@ TRANSPORT_FEATURES = {
     'kubernetes-owned-online-input-http-v1': 'online_input',
     'kubernetes-owned-termination-http-v1': 'termination',
     'kubernetes-owned-request-attempts-http-v1': 'request_attempts',
+    'kubernetes-owned-candidate-request-control-http-v1': 'request_identity_control_http',
     'kubernetes-owned-required-event-http-v1': 'required_events',
     'kubernetes-owned-observation-state-http-v1': 'observation_state',
     'kubernetes-owned-input-validation-http-v1': 'native_input',

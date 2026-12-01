@@ -3,6 +3,7 @@ from hashlib import sha256
 import re
 
 from guard.automation_policy import string_list
+from guard.adapters.engine_provider import get_provider
 from guard.models import DataOrigin, ExecStatus, ORIGIN_STRENGTH, canonical_json, utcnow
 from guard.runtime.kubernetes_functional import LOGICAL_ID
 from guard.runtime.kubernetes_http import KubernetesHTTP, LOG_INTEGRITY_PROFILE, KubernetesBindingError
@@ -82,6 +83,7 @@ class KubernetesLogAnalysisExecutor(KubernetesContainerConfigExecutor):
 
         ctx._normal_log_source = {'byte_count': None, 'sha256': None, 'available': False, 'payload_retained': False}
         log_status = {'stage': 'binding_or_capture_unavailable'}
+        projection = get_provider(ctx.env.engine.name).evidence_contract('normal_log_projection', ctx.env) or {}
         try:
             result = log_transport.engine_logs(started, LIMIT_BYTES)
             raw, pipes = result.get('stdout_bytes'), result.get('capture') or {}
@@ -102,9 +104,11 @@ class KubernetesLogAnalysisExecutor(KubernetesContainerConfigExecutor):
                 except UnicodeDecodeError:
                     format_gap = True
                     continue
-                if TIMESTAMPED_JSON.match(line) and line.splitlines() == [line]:
+                if projection:
+                    line = projection['project_line'](line)
+                if line is not None and TIMESTAMPED_JSON.match(line) and line.splitlines() == [line]:
                     lines.append(line)
-                elif line.strip():
+                elif line is None or line.strip():
                     format_gap = True
             if format_gap:
                 gaps.append('ENGINE_LOG_FORMAT_PARTIAL')
@@ -119,10 +123,13 @@ class KubernetesLogAnalysisExecutor(KubernetesContainerConfigExecutor):
             gaps.append('OWNED_ENGINE_LOG_UNAVAILABLE')
         ctx._normal_log_cleanup = list(log_transport.report()['cleanup_errors'])
         observed = protect_analysis(analyze_log_captures(captures, ctx.policy_values, {}, correlation,
-            initial_gaps=gaps, profile=STRICT_JSON_PROFILE), ctx.policy_values)
+            initial_gaps=gaps, profile=STRICT_JSON_PROFILE,
+            correlation_fields=projection.get('correlation_fields', ('request_id',))), ctx.policy_values)
         # The response and log strings never enter EVD or the status summary.
         fixture = {'profile': PROFILE, 'target_source': 'owned-engine-pod-stdout', 'logical_request': LOGICAL_ID,
                    'policy_sha256': sha256(canonical_json(ctx.policy_values)).hexdigest()}
+        if projection:
+            fixture['log_projection_profile'] = projection['profile']
         summary = {'profile': PROFILE, 'source': ctx._normal_log_source, 'fixture': fixture,
                    'collection_status': {'normal_control': normal_status, 'engine_stdout': log_status},
                    'gaps': observed['log_coverage_gaps'], 'violations': observed.pop('log_violations')}

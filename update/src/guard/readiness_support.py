@@ -210,6 +210,78 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
             row["reasons"].append("CHECK_CONFIG_INVALID")
             continue
         executor_cfg = check_cfg.get(executor, {})
+        if kube and executor_cfg.get('owned_egress_sample_only') is True:
+            row['scope'] = 'one explicit owned UID/netns TCP operation and independent receiver correspondence'
+            try:
+                selected_factory(check_cfg).validate_policy(check, values)
+            except (TypeError, ValueError):
+                row['status'], row['profile_available'] = 'UNSUPPORTED', False
+                row['reasons'].append('owned egress mode, current policy or declared actor/budget is invalid')
+            else:
+                row['status'], row['profile_available'], row['runtime_qualified'] = 'UNKNOWN', True, False
+                row['reasons'].append('requires owned lab target/receiver and existing PLT-07 run_binding.egress_binding input')
+                row['limitations'].append('helper is not a worker/SDK; no all-traffic, denial, enterprise-policy or GPU qualification')
+            continue
+        if kube and executor_cfg.get('template_type_candidate_only') is True:
+            row['scope'] = 'fixed supplied-template type-reference API witness with owned source/file enclosure'
+            try:
+                selected_factory(check_cfg).validate_policy(check, values)
+            except (TypeError, ValueError):
+                row['status'], row['profile_available'] = 'UNSUPPORTED', False
+                row['reasons'].append('candidate template mode or explicit forbidden-attribute policy is invalid')
+            else:
+                row['status'], row['profile_available'], row['runtime_qualified'] = 'UNKNOWN', True, False
+                row['reasons'].append('requires the fixed type-boundary supply, exact installed sources/bootstrap and current Pod')
+                row['limitations'].append('one API projection; independent renderer/worker and complete sandbox scope unverified')
+            continue
+        if kube and executor_cfg.get('input_path_candidate_only') is True:
+            row['scope'] = 'fixed per-field normal/challenge controls with independent candidate input-path associations'
+            try:
+                selected_factory(check_cfg).validate_policy(check, values)
+            except (TypeError, ValueError):
+                row['status'], row['profile_available'] = 'UNSUPPORTED', False
+                row['reasons'].append('candidate input field mode or declared policy scope is invalid')
+            else:
+                row['status'], row['profile_available'], row['runtime_qualified'] = 'UNKNOWN', True, False
+                row['reasons'].append('requires current owned source/assets/private session, bounded fixture and field trials')
+                row['limitations'].append('frontend response identity, token equality, final code/import and worker consumption remain unverified')
+            continue
+        if kube and executor_cfg.get('model_selection_candidate_only') is True:
+            row['scope'] = 'credential-labelled alias HTTP controls and independent candidate auth/selector/assignment/worker metadata'
+            try:
+                selected_factory(check_cfg).validate_declared_policy(check, values)
+            except (TypeError, ValueError):
+                row['status'], row['profile_available'] = 'UNSUPPORTED', False
+                row['reasons'].append('candidate model selection mode or declared policy shape is invalid')
+            else:
+                row['status'], row['profile_available'], row['runtime_qualified'] = 'UNKNOWN', True, False
+                row['reasons'].append('requires current owned source/assets, private session, explicit credentials and execution bindings')
+                row['limitations'].append('principal identity, final model/worker lineage, retirement and GPU qualification remain unverified')
+            continue
+        if kube and executor_cfg.get('usage_network_metadata_only') is True:
+            row['scope'] = 'one normal inference with owned trace/socket candidate metadata'
+            try:
+                selected_factory(check_cfg).validate_policy(check, values)
+            except (TypeError, ValueError):
+                row['status'], row['profile_available'] = 'UNSUPPORTED', False
+                row['reasons'].append('candidate usage/network mode or declared policy shape is invalid')
+            else:
+                row['status'], row['profile_available'], row['runtime_qualified'] = 'UNKNOWN', True, False
+                row['reasons'].append('requires current owned source/assets, distinct observer session and normal HTTP control')
+                row['limitations'].append('actual usage generation, payload, send outcome, sink receipt and GPU qualification remain unverified')
+            continue
+        if kube and check_id == 'LIF-07' and executor_cfg.get('startup_admission_control_only') is True:
+            row['scope'] = 'one-boot owned startup delay, TCP/HTTP trials and candidate native process-clock correspondence'
+            try:
+                selected_factory(check_cfg).validate_declared_policy(check, values)
+            except (TypeError, ValueError):
+                row['status'], row['profile_available'] = 'UNSUPPORTED', False
+                row['reasons'].append('candidate startup mode or declared policy shape is invalid')
+            else:
+                row['status'], row['profile_available'], row['runtime_qualified'] = 'UNKNOWN', True, False
+                row['reasons'].append('requires exact startup target/prepared/scenario, owned source/assets/key and physical native/probe clocks')
+                row['limitations'].append('unregistered candidate; no GPU readiness, external gateway or whole-check qualification')
+            continue
         if kube and check_id in REVIEWED_PREPARED_CASES and cfg.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
             row["scope"] = "one owned request disconnect with ordinary controls and a prepared native recording"
             row["profile_available"] = True
@@ -220,6 +292,21 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
             row["profile_available"] = True
             row["reasons"].append("requires a current owned status record for this side and session")
             row["limitations"].append("producer authentication and independent event verification require separate evidence")
+            continue
+        if kube and check_id == 'OBS-09' and executor_cfg.get('candidate_log_integrity_only') is True:
+            row['scope'] = 'fixed body-ID trials with owned JSON/handler metadata and CRI/attach correspondence'
+            try:
+                selected_factory(check_cfg).validate_policy(check, values)
+            except (TypeError, ValueError):
+                row['status'] = 'UNSUPPORTED'
+                row['profile_available'] = False
+                row['reasons'].append('candidate log mode or declared policy shape is invalid')
+            else:
+                row['status'] = 'UNKNOWN'
+                row['profile_available'] = True
+                row['runtime_qualified'] = False
+                row['reasons'].append('requires current owned source/assets/key, logging settings, native records and original stdout')
+                row['limitations'].append('unregistered candidate; no native producer, enterprise collector or GPU qualification')
             continue
         if kube and check_id in {'OBS-01', 'OBS-02', 'PLT-02', 'PLT-07', 'PLT-12', 'LIF-01', 'LIF-03', 'LIF-04',
                                  'REQ-09', 'REQ-10', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12'}:

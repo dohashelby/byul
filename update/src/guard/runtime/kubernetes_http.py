@@ -29,19 +29,25 @@ ROUTE_AUTHENTICATION_PROFILE = "kubernetes-owned-native-route-http-v1"
 ONLINE_INPUT_PROFILE = "kubernetes-owned-online-input-http-v1"
 TERMINATION_PROFILE = "kubernetes-owned-termination-http-v1"
 SGLANG_TERMINATION_PROFILE = "kubernetes-owned-sglang-termination-http-v1"
-_TERMINATION_PROFILES=frozenset({TERMINATION_PROFILE,SGLANG_TERMINATION_PROFILE})
+CANDIDATE_REQUEST_PROFILE = "kubernetes-owned-candidate-request-control-http-v1"
+_TERMINATION_PROFILES=frozenset({TERMINATION_PROFILE,SGLANG_TERMINATION_PROFILE,CANDIDATE_REQUEST_PROFILE})
 REQUEST_ATTEMPTS_PROFILE = "kubernetes-owned-request-attempts-http-v1"
 ENGINE_CALLBACK_PROFILE = "kubernetes-owned-engine-callback-http-v1"
 INPUT_VALIDATION_PROFILE = "kubernetes-owned-input-validation-http-v1"
+NORMAL_COMPLETION_PROFILE = "kubernetes-owned-normal-completion-http-v1"
+NORMAL_TOKEN_COMPLETION_PROFILE = "kubernetes-owned-normal-token-completion-http-v1"
+_NORMAL_COMPLETION_PROFILES = frozenset({NORMAL_COMPLETION_PROFILE, NORMAL_TOKEN_COMPLETION_PROFILE})
+_CONTROL_INPUT_PROFILES = _NORMAL_COMPLETION_PROFILES | {INPUT_VALIDATION_PROFILE}
 RESPONSE_CONTENT_PROFILE = "kubernetes-owned-response-content-http-v1"
 LOG_INTEGRITY_PROFILE = "kubernetes-owned-log-integrity-http-v1"
 USAGE_CONTROL_PROFILE = "kubernetes-owned-usage-control-http-v1"
 GATEWAY_EVENT_PROFILE = "kubernetes-owned-gateway-event-http-v1"
 from .kubernetes_observation import PROFILE as REQUIRED_EVENT_PROFILE
 from .kubernetes_observation_state import PROFILE as OBSERVATION_STATE_PROFILE
-_CLOSE_PROFILES = frozenset({SGLANG_TERMINATION_PROFILE,TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, OBSERVATION_STATE_PROFILE})
-_BINDING_PROFILES = frozenset({SGLANG_TERMINATION_PROFILE,ENGINE_CALLBACK_PROFILE, REQUEST_BINDING_PROFILE, VALIDATION_ERROR_PROFILE, MODEL_AUTHORIZATION_PROFILE, ROUTE_AUTHENTICATION_PROFILE, ONLINE_INPUT_PROFILE, TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE, OBSERVATION_STATE_PROFILE, INPUT_VALIDATION_PROFILE, RESPONSE_CONTENT_PROFILE, LOG_INTEGRITY_PROFILE, USAGE_CONTROL_PROFILE, GATEWAY_EVENT_PROFILE})
+_CLOSE_PROFILES = frozenset({*_TERMINATION_PROFILES, REQUEST_ATTEMPTS_PROFILE, OBSERVATION_STATE_PROFILE})
+_BINDING_PROFILES = frozenset({NORMAL_COMPLETION_PROFILE,SGLANG_TERMINATION_PROFILE,ENGINE_CALLBACK_PROFILE, REQUEST_BINDING_PROFILE, VALIDATION_ERROR_PROFILE, MODEL_AUTHORIZATION_PROFILE, ROUTE_AUTHENTICATION_PROFILE, ONLINE_INPUT_PROFILE, TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE, OBSERVATION_STATE_PROFILE, INPUT_VALIDATION_PROFILE, RESPONSE_CONTENT_PROFILE, LOG_INTEGRITY_PROFILE, USAGE_CONTROL_PROFILE, GATEWAY_EVENT_PROFILE})
 _INPUT_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_BINDING_PROFILES = _BINDING_PROFILES | {NORMAL_TOKEN_COMPLETION_PROFILE,CANDIDATE_REQUEST_PROFILE}
 _MODULE_ROOT = re.compile(r"/[A-Za-z0-9._/-]{1,255}")
 _MODULE_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}(/[A-Za-z0-9][A-Za-z0-9._-]{0,127})?")
 # Fixed read-only listing. The probe itself never imports a module or creates a marker.
@@ -425,7 +431,9 @@ class KubernetesHTTP:
         self.lab = target.get('lab')
         self.engine_name = env.engine.name
         self.engine_version = env.engine.version
-        if profile in {ROUTE_AUTHENTICATION_PROFILE, SGLANG_TERMINATION_PROFILE, VALIDATION_ERROR_PROFILE, MODEL_AUTHORIZATION_PROFILE, ONLINE_INPUT_PROFILE, TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE, OBSERVATION_STATE_PROFILE, INPUT_VALIDATION_PROFILE}:
+        if profile in _NORMAL_COMPLETION_PROFILES and (target.get('lab') is not False or target.get('synthetic') is True):
+            raise KubernetesBindingError()
+        if profile in {*_NORMAL_COMPLETION_PROFILES, ROUTE_AUTHENTICATION_PROFILE, *_TERMINATION_PROFILES, VALIDATION_ERROR_PROFILE, MODEL_AUTHORIZATION_PROFILE, ONLINE_INPUT_PROFILE, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE, OBSERVATION_STATE_PROFILE, INPUT_VALIDATION_PROFILE}:
             # Release availability lives in the engine profile catalog, not here.
             from guard.adapters.engine_profiles import require_transport
             try:
@@ -467,7 +475,7 @@ class KubernetesHTTP:
         self.injected = runner is not None
         self.process_observation_origin = ('EXAMPLE' if self.injected or target['lab']
             or env.data_origin.value == 'EXAMPLE' else 'MEASURED')
-        if profile in {ONLINE_INPUT_PROFILE, SGLANG_TERMINATION_PROFILE, TERMINATION_PROFILE, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE} and self.process_observation_origin != 'EXAMPLE':
+        if profile in {ONLINE_INPUT_PROFILE, *_TERMINATION_PROFILES, REQUEST_ATTEMPTS_PROFILE, REQUIRED_EVENT_PROFILE} and self.process_observation_origin != 'EXAMPLE':
             self.process_observation_origin = env.data_origin.value
         # This profile admits only its pinned HTTP Pod endpoint below. Preserve
         # its published source/fixture bytes when the general probe evolves.
@@ -711,7 +719,7 @@ class KubernetesHTTP:
                         switch_path=self._engine_callback_switch_request(request)
                     else:
                         self._engine_callback_request(request)
-                elif self.profile == INPUT_VALIDATION_PROFILE:
+                elif self.profile in _CONTROL_INPUT_PROFILES:
                     if len(requests) != 1:
                         raise KubernetesBindingError()
                     self._input_validation_request(request)
@@ -741,7 +749,7 @@ class KubernetesHTTP:
                 paths={"/tokenize","/v1/chat/completions"}
                 if self.profile in _CLOSE_PROFILES:
                     allowed.add("read_profile");paths.add("/v1/completions")
-                if self.profile == INPUT_VALIDATION_PROFILE:
+                if self.profile in _CONTROL_INPUT_PROFILES:
                     paths={self._input_contract["path"]}
                 if self.profile == RESPONSE_CONTENT_PROFILE:
                     paths={"/v1/completions","/v1/chat/completions"}
@@ -1004,7 +1012,7 @@ class KubernetesHTTP:
         token-array prompt replacing the control's. fields: top-level extra fields and their exact fixture values.
         """
         try:
-            if (self.profile != INPUT_VALIDATION_PROFILE or self._input_contract is not None or type(contract) is not dict
+            if (self.profile not in _CONTROL_INPUT_PROFILES or self._input_contract is not None or type(contract) is not dict
                     or set(contract) != {"path", "control", "prompt_tokens", "fields"}
                     or contract["path"] not in {"/v1/completions", "/v1/chat/completions"}
                     or type(contract["control"]) is not dict or contract["control"].get("model") != self.api_model
@@ -1014,6 +1022,26 @@ class KubernetesHTTP:
                         or len(canonical_json(v)) > 4096 for k, v in contract["fields"].items())):
                 raise ValueError
             bounds = contract["prompt_tokens"]
+            if self.profile == NORMAL_TOKEN_COMPLETION_PROFILE:
+                body = contract["control"]
+                tokens = body.get("prompt")
+                if (contract["path"] != "/v1/completions" or bounds is not None or contract["fields"]
+                        or set(body) != {"model", "prompt", "max_tokens"}
+                        or type(body["max_tokens"]) is not int or body["max_tokens"] != 1
+                        or type(tokens) is not list or not 1 <= len(tokens) <= 64
+                        or any(type(token) is not int or not 0 <= token < 2**31 for token in tokens)):
+                    raise ValueError
+            if self.profile == NORMAL_COMPLETION_PROFILE:
+                body = contract["control"]
+                options = {"temperature": 0.5, "top_p": 0.9, "min_tokens": 0}
+                if (contract["path"] != "/v1/completions" or bounds is not None or contract["fields"]
+                        or not {"model", "prompt", "max_tokens"} <= body.keys()
+                        or body.keys() - {"model", "prompt", "max_tokens", *options}
+                        or body["prompt"] not in ("ping", "guard sampling control")
+                        or type(body["max_tokens"]) is not int or body["max_tokens"] != 1
+                        or any(key in body and (type(body[key]) is not type(value) or body[key] != value)
+                               for key, value in options.items())):
+                    raise ValueError
             if bounds is not None and (type(bounds) is not dict or set(bounds) != {"max_length", "max_value"}
                     or type(bounds["max_length"]) is not int or not 1 <= bounds["max_length"] <= 8192
                     or type(bounds["max_value"]) is not int or not 1 <= bounds["max_value"] < 2**31
@@ -1639,7 +1667,7 @@ class KubernetesHTTP:
         """Fixed bounded reader in the exact owned engine generation; no raw spec retained."""
         try:
             if (self.profile!=REQUEST_BINDING_PROFILE or sha256_hex(reader.encode())!=TEMPLATE_READER_SHA256
-                    or identity.get("container_path")!="/guard-assets/chat/guard-text-chat-v1.jinja"
+                    or identity.get("container_path") not in {"/guard-assets/chat/guard-text-chat-v1.jinja", "/guard-assets/chat/guard-type-boundary-v1.jinja"}
                     or type(command) is not list or not command or any(type(v) is not str or not v or len(v)>256 for v in command)):
                 raise KubernetesBindingError()
             pods=self._verify();engine=self.binding["engine"]

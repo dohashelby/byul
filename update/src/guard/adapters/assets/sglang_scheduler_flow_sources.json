@@ -1,0 +1,220 @@
+{
+  "schema": "guard-sglang-scheduler-flow-source-candidates/1",
+  "upstream": "https://github.com/sgl-project/sglang",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/managers/scheduler.py": {
+          "sha256": "ab23556739fc4a1a089da5d33f8cb925c14b7c68ae564294b5ed13d96b427c36",
+          "size": 271239
+        },
+        "sglang/srt/managers/scheduler_components/batch_result_processor.py": {
+          "sha256": "bf45be863809db610712b68679a69ba9f9c011e63753f4f2244e3ca824ab1432",
+          "size": 70016
+        },
+        "sglang/srt/managers/tp_worker.py": {
+          "sha256": "150b99df0fc8fac7f37d4ad6459374caa8efeb1866eee49cecd91f6d0a45607b",
+          "size": 30699
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "sha256": "0192531598c05e5fc5316a634ba291b81b6bc1572694fb6b303abc26690a3899",
+          "size": 104550
+        },
+        "sglang/srt/mem_cache/common.py": {
+          "sha256": "e8d3ff0a8a0357e04e048bd18bd56f109ac59d6e44b205d366d9c617b8effc7d",
+          "size": 17881
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "sha256": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96",
+          "size": 169255
+        }
+      },
+      "points": {
+        "Scheduler.abort_request": {
+          "module": "sglang.srt.managers.scheduler",
+          "ast_sha256": "bdc676df87a75326db7952d4fd32a9f3d5376234c88ba1649ee8375cbc9dab9d",
+          "arguments": [
+            "self",
+            "recv_req"
+          ]
+        },
+        "Scheduler.collect_inflight_reqs": {
+          "module": "sglang.srt.managers.scheduler",
+          "ast_sha256": "176a27a376c01992f32b75d9d4b35363a60ec6a8cf64471acc1b85d8daadaedb",
+          "arguments": [
+            "self"
+          ]
+        },
+        "Scheduler._release_aborted_request": {
+          "module": "sglang.srt.managers.scheduler",
+          "ast_sha256": "0dc470b7dc06ea1b91c21bb160892b0d8945cdee08de0d0e6d9c402235488b13",
+          "arguments": [
+            "self",
+            "req"
+          ]
+        },
+        "SchedulerBatchResultProcessor.process_batch_result_prefill": {
+          "module": "sglang.srt.managers.scheduler_components.batch_result_processor",
+          "ast_sha256": "194250cd400308e2d5fa3274036bc734f0defcd9c248c0771546bce15bdae076",
+          "arguments": [
+            "self",
+            "batch",
+            "result"
+          ]
+        },
+        "SchedulerBatchResultProcessor.process_batch_result_decode": {
+          "module": "sglang.srt.managers.scheduler_components.batch_result_processor",
+          "ast_sha256": "548a0ba1e1f27d1d56dfbe824a10805f9809378eef38b95306a0c486246a0053",
+          "arguments": [
+            "self",
+            "batch",
+            "result"
+          ]
+        },
+        "TpModelWorker.forward_batch_generation": {
+          "module": "sglang.srt.managers.tp_worker",
+          "ast_sha256": "25c583a79d971571061d1d80f09bd72e396cc0112e5024fd9aca1c1143b0203d",
+          "arguments": [
+            "self",
+            "batch",
+            "forward_batch",
+            "pp_proxy_tensors",
+            "is_verify",
+            "skip_attn_backend_init"
+          ]
+        },
+        "ModelRunner.forward": {
+          "module": "sglang.srt.model_executor.model_runner",
+          "ast_sha256": "cec0afbd00f9f8747da1acca03de2e80cfb62d833e0b80d2ff34e3381bf5f120",
+          "arguments": [
+            "self",
+            "forward_batch",
+            "skip_attn_backend_init",
+            "pp_proxy_tensors",
+            "reinit_attn_backend",
+            "split_forward_count"
+          ]
+        },
+        "release_kv_cache": {
+          "module": "sglang.srt.mem_cache.common",
+          "ast_sha256": "a3e5ff5ba02b0a70454fa35183c17f36b9678b02e649643628ddf228eaddfabd",
+          "arguments": [
+            "req",
+            "tree_cache"
+          ]
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/managers/scheduler.py": {
+          "sha256": "cb8f6de62ad1e200df34114cbcffec747e16d667eddbc719ccb9052723e8b4e5",
+          "size": 282156
+        },
+        "sglang/srt/managers/scheduler_components/batch_result_processor.py": {
+          "sha256": "c446e77cbd2ba7af1c5d6d2b6a0dfd9dc94f2724d862112ff6b2945058c64ad2",
+          "size": 71641
+        },
+        "sglang/srt/managers/tp_worker.py": {
+          "sha256": "1e4b9d76c83e640a5d9a774a13e7a546df4537f89511f2ab74410a0ec86c43dd",
+          "size": 33081
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "sha256": "2ef478a3c5093c476e606c46d182184722350dd87e3e84284ef421eb4cf624f0",
+          "size": 109090
+        },
+        "sglang/srt/mem_cache/common.py": {
+          "sha256": "59e2b5ce9902f7633bdcad54bd57e2e98d546b0c97cfc2e9de560c511e13ad81",
+          "size": 18662
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "sha256": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7",
+          "size": 178701
+        }
+      },
+      "points": {
+        "Scheduler.abort_request": {
+          "module": "sglang.srt.managers.scheduler",
+          "ast_sha256": "7f57c1e931f35d01eb5cccfae5e64e4f8f2c335c58c61c83220f76a115ab1699",
+          "arguments": [
+            "self",
+            "recv_req"
+          ]
+        },
+        "Scheduler.collect_inflight_reqs": {
+          "module": "sglang.srt.managers.scheduler",
+          "ast_sha256": "176a27a376c01992f32b75d9d4b35363a60ec6a8cf64471acc1b85d8daadaedb",
+          "arguments": [
+            "self"
+          ]
+        },
+        "Scheduler._release_aborted_request": {
+          "module": "sglang.srt.managers.scheduler",
+          "ast_sha256": "0dc470b7dc06ea1b91c21bb160892b0d8945cdee08de0d0e6d9c402235488b13",
+          "arguments": [
+            "self",
+            "req"
+          ]
+        },
+        "SchedulerBatchResultProcessor.process_batch_result_prefill": {
+          "module": "sglang.srt.managers.scheduler_components.batch_result_processor",
+          "ast_sha256": "194250cd400308e2d5fa3274036bc734f0defcd9c248c0771546bce15bdae076",
+          "arguments": [
+            "self",
+            "batch",
+            "result"
+          ]
+        },
+        "SchedulerBatchResultProcessor.process_batch_result_decode": {
+          "module": "sglang.srt.managers.scheduler_components.batch_result_processor",
+          "ast_sha256": "548a0ba1e1f27d1d56dfbe824a10805f9809378eef38b95306a0c486246a0053",
+          "arguments": [
+            "self",
+            "batch",
+            "result"
+          ]
+        },
+        "TpModelWorker.forward_batch_generation": {
+          "module": "sglang.srt.managers.tp_worker",
+          "ast_sha256": "9fdf2ef0bdde929d886b6e5de6c8ab7e784c02818c390292691c239646080968",
+          "arguments": [
+            "self",
+            "batch",
+            "forward_batch",
+            "pp_proxy_tensors",
+            "is_verify",
+            "skip_attn_backend_init"
+          ]
+        },
+        "ModelRunner.forward": {
+          "module": "sglang.srt.model_executor.model_runner",
+          "ast_sha256": "70a486b2ab543986429880935e8260c5ce5e2a1e1b2ba05e96a97f78765a9b2b",
+          "arguments": [
+            "self",
+            "forward_batch",
+            "skip_attn_backend_init",
+            "pp_proxy_tensors",
+            "reinit_attn_backend",
+            "split_forward_count"
+          ]
+        },
+        "release_kv_cache": {
+          "module": "sglang.srt.mem_cache.common",
+          "ast_sha256": "a3e5ff5ba02b0a70454fa35183c17f36b9678b02e649643628ddf228eaddfabd",
+          "arguments": [
+            "req",
+            "tree_cache"
+          ]
+        }
+      }
+    }
+  ],
+  "runtime_qualified": false,
+  "gpu_execution": false
+}

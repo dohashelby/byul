@@ -114,11 +114,16 @@ def _sandbox_profile_supported(options):
             and options.get("engine_profile", "default") in sandbox.ENGINE_PROFILES)
 
 
-def _kubernetes_transition(envs, side_configs, options):
-    return KubernetesTransition(
+def _kubernetes_transition(envs, side_configs, options, *, startup_trials=None):
+    constructor, extra = KubernetesTransition, {}
+    if startup_trials is not None:
+        from guard.runtime.candidate_startup_transition import CandidateStartupTransition
+        constructor, extra = CandidateStartupTransition, {'startup_trials':startup_trials}
+    return constructor(
         envs, side_configs, timeout=options.get("transition_timeout", 300),
         poll_interval=options.get("transition_poll_interval", 0.25),
         candidate_binding=options.get("kubernetes_candidate_binding", "prebound"),
+        **extra,
     )
 
 
@@ -413,11 +418,18 @@ def _run_update_trial(store, pack, plan, envs, cfg, run_dir, prepared, *, replac
     mode, side_cfgs, _ = prepared
     allowed_checks = update_allowed_checks(cfg, pack)
     target_paths, target_snapshots = {}, {}
+    campaign_targets=None
     if mode == "external" and allowed_checks is not None:
         selected = {item.check_id: item.executor for item in plan.items if item.selected and item.check_id in allowed_checks}
         target_paths = {side: _bounded_kubernetes_targets(raw, selected) for side, raw in side_cfgs.items()}
+        if all(reviewed_normal_executors(raw) for raw in side_cfgs.values()):
+            from guard.runtime.campaign_target_bindings import CampaignTargetBindings
+            campaign_targets=CampaignTargetBindings(envs,side_cfgs,selected,
+                candidate_binding=cfg.get('update',{}).get('kubernetes_candidate_binding','prebound'))
         if cfg.get("update", {}).get("kubernetes_candidate_binding", "prebound") == "prebound":
             target_snapshots = {path: None for paths in target_paths.values() for path in paths.values() if path is not None}
+            if campaign_targets is not None:
+                target_snapshots.update({path:None for side in ('baseline','candidate') for path in campaign_targets.paths(side)})
     normal_file_hashes = {} if normal_file_reads_requested(cfg) else None
     if expected is not None and configuration_sha256(cfg, envs, plan=plan, target_snapshots=target_snapshots,
                                                       normal_file_hashes=normal_file_hashes) != expected:
@@ -425,7 +437,7 @@ def _run_update_trial(store, pack, plan, envs, cfg, run_dir, prepared, *, replac
     options = [prepared[2].get(side, {}) for side in ('baseline', 'candidate')]
     with provider_leases(envs, options) as leases:
         return _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, replace_manual,
-                                 target_paths, target_snapshots, normal_file_hashes)
+                                 target_paths, target_snapshots, normal_file_hashes, campaign_targets=campaign_targets)
 
 
 def _record_plan(run_dir: Path, plan_id: str):
@@ -440,7 +452,7 @@ def _record_attempt(run_dir: Path, attempt_id: str):
 
 
 def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, replace_manual,
-                      target_paths, target_snapshots, normal_file_hashes):
+                      target_paths, target_snapshots, normal_file_hashes, *, campaign_targets=None):
     mode, side_cfgs, managed = prepared
     rc = RunConfig(executors=cfg.get("executors", {}), requested=deepcopy(cfg),
                    attempt_id=new_id('ATTEMPT'), replace_manual=replace_manual)
@@ -468,7 +480,18 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
     transition_cfgs, transition_executors = _kubernetes_transition_configurations(side_cfgs)
     reviewed = bool(side_cfgs) and all(reviewed_normal_executors(c) for c in side_cfgs.values())
     if transition_executors:
-        kube_transition = _kubernetes_transition(envs, transition_cfgs, cfg.get("update", {}))
+        from guard.configuration import startup_admission_control_requested
+        startup_trials = {}
+        for side, effective in side_cfgs.items():
+            trials = [{'check_id':item.check_id, 'executor':item.executor,
+                'settings':for_check(effective, item.executor, item.check_id)[item.executor]}
+                for item in plan.items if item.selected
+                and startup_admission_control_requested(effective, item.executor, item.check_id)]
+            if len(trials) > 1:
+                raise ValueError('STARTUP_TRANSITION_MULTIPLE_TRIALS')
+            startup_trials[side] = trials[0] if trials else None
+        extra = {'startup_trials':startup_trials} if any(startup_trials.values()) else {}
+        kube_transition = _kubernetes_transition(envs, transition_cfgs, cfg.get("update", {}), **extra)
     candidate_blocked = None
     for side, env in zip((Side.baseline, Side.candidate), envs):
         side_cfg = rc.side_configs[side.value]
@@ -501,11 +524,25 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                     side_cfg.kubernetes_target_pins = {
                         name:kube_transition.transports[side.value].target_sha256
                         for name in kube_transition.executors}
+                    if hasattr(kube_transition, 'startup_target_pins'):
+                        pins = kube_transition.startup_target_pins(side.value)
+                        prior = side_cfg.raw.get('_kubernetes_target_sha256_by_check', {})
+                        side_cfg.raw['_kubernetes_target_sha256_by_check'] = {**prior, **pins}
                 except Exception:
                     side_cfg.abort_reason="KUBERNETES_TRANSITION_UNVERIFIED"
                     result.errors.append(f"{side.value}: KUBERNETES_TRANSITION_UNVERIFIED; operator recovery required; GPU release unverified")
             if target_paths.get(side.value) and (kube_transition is None or kube_transition.candidate_binding != "after_baseline"):
                 _pin_prebound_kubernetes_targets(side_cfg.raw, env, target_paths[side.value], target_snapshots)
+            if campaign_targets is not None and side_cfg.abort_reason is None:
+                try:
+                    staged=kube_transition is not None and kube_transition.candidate_binding=='after_baseline'
+                    pins=campaign_targets.bind(side.value,snapshots=None if staged else target_snapshots,
+                        expected_common_sha256=kube_transition.transports[side.value].target_sha256 if staged else None)
+                    prior=side_cfg.raw.get('_kubernetes_target_sha256_by_check',{})
+                    side_cfg.raw['_kubernetes_target_sha256_by_check']={**prior,**pins}
+                except Exception:
+                    side_cfg.abort_reason='CAMPAIGN_TARGET_BINDING_UNVERIFIED'
+                    result.errors.append(f'{side.value}: CAMPAIGN_TARGET_BINDING_UNVERIFIED')
             dispatch(side)
             if side == Side.baseline and any(
                 e.execution.cleanup_errors or
@@ -1017,7 +1054,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     engine=selected_env.engine.name, version=selected_env.engine.version, factory=factory)
                                 if explicit_observer else factory(c))
                     if reviewed_record or reviewed_prepared:
-                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor):
+                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor, env=selected_env):
                             raise ValueError("REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
                     if reviewed_prepared:
                         executor.prepared_recording()

@@ -55,7 +55,7 @@ def uses_reviewed_entry(check_id, settings):
                for key, value in reviewed_check_settings(check_id).items())
 
 
-def eligible(check, settings, executor):
+def eligible(check, settings, executor, *, env=None):
     if check.id not in _TYPES or type(settings) is not dict:
         return False
     name = REVIEWED_PREPARED_CASES.get(check.id)
@@ -65,8 +65,26 @@ def eligible(check, settings, executor):
     if name is None:
         name, _ = REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_RECORD_CASES[check.id]
     module, typename = _TYPES[check.id]
-    cls = type(executor)
     expected = reviewed_check_settings(check.id)
+    if env is not None:
+        from guard.adapters.engine_provider import PROVIDERS
+        provider=PROVIDERS.get(env.engine.name)
+        descriptor=provider.evidence_contract('reviewed_normal_entry',env,check,settings) if provider is not None else None
+        if descriptor is not None:
+            if (type(descriptor) is not tuple or len(descriptor) not in (3,4) or type(descriptor[0]) is not str
+                    or re.fullmatch('[a-z][a-z0-9_]*',descriptor[0]) is None or type(descriptor[1]) is not str
+                    or re.fullmatch('[A-Za-z][A-Za-z0-9_]*',descriptor[1]) is None
+                    or type(descriptor[2]) is not frozenset or 'target' not in descriptor[2]
+                    or not descriptor[2]<={'target','prepared'}):
+                return False
+            module,typename,fields=descriptor[:3]
+            if len(descriptor)==4:
+                options=descriptor[3]
+                if (type(options) is not dict or not options or any(type(k) is not str
+                        or re.fullmatch('[a-z][a-z0-9_]*_only',k) is None or v is not True for k,v in options.items())):
+                    return False
+                expected=options
+    cls = type(executor)
     return (name == check.executor and settings.keys() == fields | expected.keys()
             and all(type(settings[key]) is str and settings[key] for key in fields)
             and all(type(settings[key]) is type(value) and settings[key] == value for key, value in expected.items())

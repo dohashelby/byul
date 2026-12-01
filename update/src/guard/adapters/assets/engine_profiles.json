@@ -126,6 +126,103 @@
       "qualification": "기반 /8 센서를 이 판본의 정확 설치 bytes 행으로 설정하는 /25 profile(사용자 결정 M-A6-V6). /29 stream은 이미지 대조된 Uvicorn 원 bytes를, /30 profiler는 후보 wrapper/worker 정확 bytes와 별도 호출 세대를 사용한다. 행이 없는 모듈(default_loader 등)은 검증되지 않은 모듈로 남는다. GPU 생산자 등록은 별도다. 근거 docs/dev-1/ma6-version-applicability.md 22·23절."
     },
     {
+      "id": "sglang-external-response-http/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["response_content"],
+      "qualification": "Existing bounded OpenAI JSON/SSE response consumer only. No native source, managed launch, runtime receipt or GPU qualification is granted. Unknown return options may be rejected by the engine; policy coverage is evaluated by the existing executor."
+    },
+    {
+      "id": "sglang-normal-serving-http/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["stream_buffer", "sampling_validation", "sampling", "observation_state", "normal_completion_http"],
+      "qualification": "Normal-only client timing, JSON/SSE, container cgroup memory and Pod/readiness correspondence. No native input, queue/KV budgets, runner sampling consumption, startup readiness or GPU source qualification is granted."
+    },
+    {
+      "id": "sglang-owned-record-consumers/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["log_analysis", "log_integrity", "required_event_record", "required_events", "unix_ipc"],
+      "qualification": "Existing owned log/record readers and IPC metadata-only consumers. Engine/probe identity, source records and policy bindings remain mandatory. This does not supply event producers, authenticate records, classify native worker roles or enable active IPC/native sensors."
+    },
+    {
+      "id": "sglang-normal-token-input/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["input_validation", "request_input_checks", "normal_token_input_http"],
+      "qualification": "REQ-09 normal control only: tokenizer-issued bounded IDs and one completion. Does not admit reused fields, code selection, malformed-input matrices or native input consumption. Tokenizer maximum length is distinct from the configured runtime context."
+    },
+    {
+      "id": "sglang-normal-template-http/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["template_validation"],
+      "qualification": "REQ-07/SUP-03 fixed text fixture identity and exact API token projection only. Does not qualify worker file consumption, request overrides, arbitrary templates or SUP-13 sandbox boundaries."
+    },
+    {
+      "id": "sglang-owned-responses-http/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["stored_responses"],
+      "qualification": "Owned Responses API effects with per-release source claims. Requires explicit lab, time window, two distinct actor credentials and selected origins. Does not authenticate object owners, installed source, server storage or background-worker exit."
+    },
+    {
+      "id": "sglang-normal-graph-capture-report/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["normal_graph_capture"],
+      "qualification": "REQ-20 normal owned startup log report with before/after exact installed source comparison. No native lifecycle admission, graph replay, buffer lifetime, actual GPU capture verification or qualified producer registration."
+    },
+    {
+      "id": "sglang-candidate-request-control/1",
+      "engine": "sglang",
+      "versions": [
+        "0.5.22",
+        "0.5.23"
+      ],
+      "features": [
+        "request_termination",
+        "request_identity_control_http"
+      ],
+      "qualification": "Fixed owned normal/client-close/replacement HTTP controls and unregistered request-assignment metadata only. No native producer admission, actual cancellation or GPU release, automatic retry/cost enforcement or late-output recipient proof."
+    },
+    {
+      "id": "sglang-candidate-model-selection/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["model_authorization"],
+      "qualification": "REQ-05 credential-labelled alias HTTP controls with independent unregistered auth/selector/assignment/worker metadata. No principal identity, final model lineage, model retirement, native producer or GPU qualification."
+    },
+    {
+      "id": "sglang-candidate-usage-network/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["usage_network_candidate"],
+      "qualification": "OBS-04/05 normal inference and owned unregistered trace/socket metadata only. No PLT-07 mode, native lifecycle feature, usage payload, report generation, send result, sink receipt, network coverage or GPU qualification."
+    },
+    {
+      "id": "sglang-owned-egress-sample/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["boundary_egress"],
+      "qualification": "Explicit owned UID/netns TCP helper and independent owned receiver sample only, through the existing fixed source. Existing run_binding supplies actor identity/validity without extending the two-field POL. No actual worker/SDK/usage transmission, all-traffic coverage, deny enforcement, native producer registration or GPU qualification. Collector remains EXAMPLE."
+    },
+    {
+      "id": "sglang-candidate-initialization-control/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["initialization", "startup_admission_control_http"],
+      "qualification": "LIF-07 one-boot owned startup delay, TCP/HTTP trials and unregistered stage/admission metadata with exact source and process-clock comparison. No LIF-09 restart/failure mode, native producer registration, GPU readiness, external gateway admission or whole-check qualification."
+    },
+    {
+      "id": "sglang-candidate-profiler-control/1",
+      "engine": "sglang",
+      "versions": ["0.5.22", "0.5.23"],
+      "features": ["profiler_observation", "profiler_control_http"],
+      "qualification": "Explicit dedicated-owned normal profiler HTTP sequence with source/asset/prepared pins and candidate sealed metadata. No native producer registration, backend/trace/GPU stop verification, cross-process causality or stop-failure injection qualification."
+    },
+    {
       "id": "sglang-runtime-request-lifecycle/1",
       "engine": "sglang",
       "versions": [

@@ -278,9 +278,13 @@ def strip_sensor_overlay(pod, overlay):
     environment, args = container.get("env", []), container.get("args", [])
     added_env, added_args = overlay["env"], overlay["args"]
     names = {row["name"] for row in overlay["volumes"]}
+    def mounts(rows):
+        # The API server omits false booleans (`readOnly: false`); any other added field still differs.
+        return [{**row, "readOnly": row.get("readOnly", False)} if set(row) <= {"name", "mountPath", "readOnly"} else row
+                for row in rows if row.get("name") in names]
     if (environment[len(environment) - len(added_env):] != added_env or len(environment) < len(added_env)
             or args[len(args) - len(added_args):] != added_args or len(args) < len(added_args)
-            or [row for row in container.get("volumeMounts", []) if row.get("name") in names] != overlay["mounts"]
+            or mounts(container.get("volumeMounts", [])) != mounts(overlay["mounts"])
             or [row for row in spec.get("volumes", []) if row.get("name") in names] != overlay["volumes"]):
         raise ValueError("MAIN_SENSOR_OVERLAY_CHANGED")
     container["env"] = environment[:len(environment) - len(added_env)]

@@ -53,6 +53,7 @@ jobs:
       REMOTE_REFERENCE: ${{ vars.BYUL_MEASURE_REMOTE_REFERENCE }}
       REMOTE_MODEL_ROOT: ${{ vars.BYUL_MEASURE_REMOTE_MODEL_ROOT }}
       REMOTE_KUBECONFIG: ${{ vars.BYUL_MEASURE_REMOTE_KUBECONFIG }}
+      REMOTE_CONTEXT_SHA256: ${{ vars.BYUL_MEASURE_REMOTE_CONTEXT_SHA256 }}
       CONFIRMED: ${{ inputs.confirmed_estimate_usd }}
       REQUEST_ID: ${{ inputs.request_id }}
     steps:
@@ -61,7 +62,7 @@ jobs:
           set -euo pipefail
           for name in AWS_REGION LAMBDA INSTANCE JOB SOURCE_MAIN HARNESS_COMMIT WORKLOAD_SHA256 HOURLY_USD \
                       EXPECTED_HOURS BUDGET_USD REMOTE_REPOSITORY REMOTE_RUN_ROOT REMOTE_REFERENCE \
-                      REMOTE_MODEL_ROOT REMOTE_KUBECONFIG; do
+                      REMOTE_MODEL_ROOT REMOTE_KUBECONFIG REMOTE_CONTEXT_SHA256; do
             [ -n "${!name}" ] || { echo "MEASURE_CONFIGURATION_MISSING:$name"; exit 1; }
           done
           [[ "$REQUEST_ID" =~ ^MEAS-[0-9a-f]{32}$ ]] || { echo "MEASURE_REQUEST_ID_INVALID"; exit 1; }
@@ -115,7 +116,7 @@ jobs:
             "mkdir -m 0700 '$root'"
             "cd update"
             "status=0"
-            "BYUL_SESSION_DEADLINE=\$(date -u -d '+200 minutes' +%Y-%m-%dT%H:%M:%SZ) PYTHONPATH=src:.:../.github/scripts/gpu63 uv run --frozen python ../.github/scripts/gpu63/campaign_update.py --root '$root' --kubeconfig '$REMOTE_KUBECONFIG' --reference '$REMOTE_REFERENCE' --model-root '$REMOTE_MODEL_ROOT' || status=\$?"
+            "BYUL_SESSION_DEADLINE=\$(date -u -d '+200 minutes' +%Y-%m-%dT%H:%M:%SZ) BYUL_GPU63_RUN_ROOT='$REMOTE_RUN_ROOT' BYUL_EXPECTED_CONTEXT_SHA256='$REMOTE_CONTEXT_SHA256' PYTHONPATH=src:.:../.github/scripts/gpu63 uv run --frozen python ../.github/scripts/gpu63/campaign_update.py --root '$root' --kubeconfig '$REMOTE_KUBECONFIG' --reference '$REMOTE_REFERENCE' --model-root '$REMOTE_MODEL_ROOT' || status=\$?"
             "jq -c '{phase, diagnostic, report_id, official, failed, namespace_cleanup}' '$root/export/result.json'"
             "exit \$status"
           )

@@ -368,3 +368,18 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     assert set(removed) == {root.name + "-baseline", root.name + "-candidate"}
     record_pods = [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"].startswith("record-")]
     assert len(record_pods) == 4
+
+
+def test_the_api_servers_omitted_false_read_only_is_the_same_mount():
+    deployment, metadata = _stock()
+    original = deepcopy(deployment["spec"]["template"])
+    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION)
+    live = deepcopy(deployment["spec"]["template"])
+    # As read back from Kubernetes (first AWS campaign run, 2026-12-01): `readOnly: false` is omitted.
+    for row in live["spec"]["containers"][0]["volumeMounts"]:
+        if row.get("readOnly") is False:
+            del row["readOnly"]
+    assert stock.strip_sensor_overlay(live, metadata["sensor_overlay"]) == original
+    live["spec"]["containers"][0]["volumeMounts"][-1]["subPath"] = "x"
+    with pytest.raises(ValueError, match="^MAIN_SENSOR_OVERLAY_CHANGED$"):
+        stock.strip_sensor_overlay(live, metadata["sensor_overlay"])

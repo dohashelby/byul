@@ -490,6 +490,49 @@ def _collect_long_stage_hits(
     return matched_by_req, matched_stages
 
 
+def _build_latency_verdict(
+    base_result: dict[str, Any],
+    time_candidates: list[dict[str, Any]],
+    matched_by_req: dict[str, dict[str, Any]],
+    matched_stages: list[dict[str, Any]],
+    audit_records: list[dict[str, Any]],
+    coverage: dict[str, Any],
+    eng_start: datetime,
+) -> dict[str, Any]:
+    if len(matched_by_req) == 1:
+        sole = next(iter(matched_by_req.values()))
+        return {
+            **base_result,
+            "verdict": "sole",
+            "sole_request": sole,
+            "candidates": [sole],
+            "matched_stages": matched_stages,
+            "coverage": coverage,
+        }
+    if len(matched_by_req) > 1:
+        ordered = [matched_by_req[k] for k in sorted(matched_by_req)]
+        return {
+            **base_result,
+            "verdict": "candidate_set",
+            "sole_request": None,
+            "candidates": ordered,
+            "matched_stages": matched_stages,
+            "coverage": coverage,
+        }
+    oldest_dt = timestamp(coverage.get("oldest_record_wall"))
+    insufficient = (oldest_dt is not None and eng_start < oldest_dt) or (
+        not audit_records and bool(coverage.get("truncated") or coverage.get("corrupt_lines"))
+    )
+    return {
+        **base_result,
+        "verdict": "insufficient_coverage" if insufficient else "time_window_only",
+        "sole_request": None,
+        "candidates": time_candidates,
+        "matched_stages": [],
+        "coverage": coverage,
+    }
+
+
 def query_stage_latency_window(
     gateway_records: list[dict[str, Any]],
     engine_audit_path: str | Path | None,
@@ -536,38 +579,6 @@ def query_stage_latency_window(
     matched_by_req, matched_stages = _collect_long_stage_hits(
         audit_records, time_candidates, eng_start, eng_end, min_stage_duration_ms, pod
     )
-    if len(matched_by_req) == 1:
-        sole = next(iter(matched_by_req.values()))
-        return {
-            **base_result,
-            "verdict": "sole",
-            "sole_request": sole,
-            "candidates": [sole],
-            "matched_stages": matched_stages,
-            "coverage": coverage,
-        }
-    if len(matched_by_req) > 1:
-        ordered = [matched_by_req[k] for k in sorted(matched_by_req)]
-        return {
-            **base_result,
-            "verdict": "candidate_set",
-            "sole_request": None,
-            "candidates": ordered,
-            "matched_stages": matched_stages,
-            "coverage": coverage,
-        }
-    oldest_dt = timestamp(coverage.get("oldest_record_wall"))
-    verdict = (
-        "insufficient_coverage"
-        if (oldest_dt is not None and eng_start < oldest_dt)
-        or (not audit_records and (coverage.get("truncated") or coverage.get("corrupt_lines")))
-        else "time_window_only"
+    return _build_latency_verdict(
+        base_result, time_candidates, matched_by_req, matched_stages, audit_records, coverage, eng_start
     )
-    return {
-        **base_result,
-        "verdict": verdict,
-        "sole_request": None,
-        "candidates": time_candidates,
-        "matched_stages": [],
-        "coverage": coverage,
-    }

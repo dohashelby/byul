@@ -126,6 +126,7 @@ class AuditSpanWriter:
         self._lock = threading.Lock()
         self.dropped_spans = 0
         self.written_spans = 0
+        self.slot_table: Any = None
         self._unhealthy_error: str | None = None
         self._closed = False
         # Fail-closed at startup: verify output directory and file can be opened.
@@ -258,6 +259,9 @@ class AuditSpanWriter:
             if not self._fh.closed:
                 self._fh.flush()
                 self._fh.close()
+        if self.slot_table is not None:
+            self.slot_table.close()
+            self.slot_table = None
 
     def write_record(self, span: AuditSpan) -> bool:
         if self.runtime_fail_closed:
@@ -417,6 +421,8 @@ def wrap_sync_stage(
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
+        slot_table = writer.slot_table
+        slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         outcome = "ok"
         error_type: str | None = None
         try:
@@ -426,6 +432,8 @@ def wrap_sync_stage(
             error_type = type(exc).__name__
             raise
         finally:
+            if slot_table is not None:
+                slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
             writer.write_record(
@@ -477,6 +485,8 @@ def wrap_async_stage(
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
+        slot_table = writer.slot_table
+        slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         outcome = "ok"
         error_type: str | None = None
         try:
@@ -486,6 +496,8 @@ def wrap_async_stage(
             error_type = type(exc).__name__
             raise
         finally:
+            if slot_table is not None:
+                slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
             writer.write_record(
@@ -516,8 +528,11 @@ def install_audit_hooks(
     writer: AuditSpanWriter,
     *,
     fail_closed_startup: bool = True,
+    slot_table: Any = None,
 ) -> InstallReport:
     """Install sync/async audit hooks across target engine classes or modules."""
+    if slot_table is not None:
+        writer.slot_table = slot_table
     hooked: list[str] = []
     skipped: list[str] = []
     for spec in specs:
@@ -710,7 +725,21 @@ def register(
             _REGISTERED_WRITER = writer
             atexit.register(reset_registered_plugin)
     try:
-        report = install_audit_hooks(hook_specs, writer, fail_closed_startup=fail_closed_startup)
+        from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable, resolve_process_slot_path
+
+        slot_path = resolve_process_slot_path(log_path_raw, role=env.get("BYUL_AUDIT_PROCESS_ROLE"))
+        slot_table = SyncStageSlotTable(
+            slot_path,
+            engine=engine,
+            plugin_sha256=writer.plugin_sha256,
+            pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"),
+        )
+        report = install_audit_hooks(
+            hook_specs,
+            writer,
+            fail_closed_startup=fail_closed_startup,
+            slot_table=slot_table,
+        )
         from serving_runtime.audit_plugin.vllm_hooks import (
             install_make_async_context_propagation,
             install_request_context_bindings,

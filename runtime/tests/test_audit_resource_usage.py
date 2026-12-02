@@ -289,7 +289,11 @@ class ResourceUsageTests(unittest.TestCase):
                 log_path = Path(tmpdir) / "engine_audit.core.pid3.jsonl"
                 writer = AuditSpanWriter(log_path, options=WriterOptions(async_write=True))
                 try:
-                    install_resource_usage_hooks(writer)
+                    installed = install_resource_usage_hooks(writer)
+                    self.assertIn("KVCacheManager.allocate_slots", installed)
+                    self.assertIn("Scheduler._free_request", installed)
+                    self.assertTrue(getattr(StubKVCacheManager.allocate_slots, "_byul_res_wrapped", False))
+                    self.assertTrue(getattr(StubScheduler._free_request, "_byul_res_wrapped", False))
                     sched = StubScheduler()
                     req = types.SimpleNamespace(
                         request_id="chatcmpl-bench-001-a1b2c3d4",
@@ -321,6 +325,11 @@ class ResourceUsageTests(unittest.TestCase):
                     self.assertLessEqual(free_median_us, 50.0)
                 finally:
                     writer.close()
+
+                rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+                res_rows = [r for r in rows if r.get("record_kind") == "request_resource"]
+                self.assertEqual(len(res_rows), 1000)
+                self.assertEqual(res_rows[0]["max_kv_blocks"], 4)
         finally:
             for k, v in saved.items():
                 if v is None:

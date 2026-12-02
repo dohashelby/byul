@@ -35,6 +35,7 @@ from serving_runtime.audit_plugin.context import (
     gateway_request_id as _gateway_request_id,
     request_context,
 )
+from serving_runtime.audit_plugin.lab_inject import is_lab_inject_enabled, maybe_run_lab_17_2_injection
 
 
 def compute_file_sha256(path: str | Path) -> str:
@@ -427,6 +428,9 @@ def wrap_sync_stage(
         start_mono = time.monotonic_ns()
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
+        if is_lab_inject_enabled():
+            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            maybe_run_lab_17_2_injection(lab_payload, stage=stage)
         outcome = "ok"
         error_type: str | None = None
         try:
@@ -491,6 +495,9 @@ def wrap_async_stage(
         start_mono = time.monotonic_ns()
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
+        if is_lab_inject_enabled():
+            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            maybe_run_lab_17_2_injection(lab_payload, stage=stage)
         outcome = "ok"
         error_type: str | None = None
         try:

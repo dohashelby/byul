@@ -15,6 +15,7 @@ from serving_runtime.observation.plugin_attribution import (
     read_slots_from_dir,
     widen_engine_window,
 )
+from serving_runtime.observation.relay_gaps import read_relay_gap_coverage
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
     load_latest_clock_sample,
@@ -408,11 +409,28 @@ def _coverage_summary(coverage):
     }
 
 
+def _event_audit_coverage(audit_coverage, engine_audit_path, clock, *, per_event_gaps: bool):
+    if not per_event_gaps or engine_audit_path is None or clock.get("state") != "bounded":
+        return audit_coverage
+    gw_earliest = timestamp(clock.get("gateway_earliest_at"))
+    gw_latest = timestamp(clock.get("gateway_latest_at"))
+    if gw_earliest is None or gw_latest is None:
+        return audit_coverage
+    ev_gap = read_relay_gap_coverage(engine_audit_path, start_dt=gw_earliest, end_dt=gw_latest)
+    ev_read_err = int(ev_gap.pop("relay_gap_read_errors", 0))
+    return {
+        **(audit_coverage if isinstance(audit_coverage, dict) else {}),
+        **ev_gap,
+        "read_errors": int((audit_coverage or {}).get("read_errors", 0)) + ev_read_err,
+    }
+
+
 def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None, audit_bundle=None):
     """Expose concurrent candidates without asserting a causal request link."""
     if not any(item.get("source") == "tetragon" for item in events):
         return events
     intervals, counts, window, coverage = _request_intervals(gateway_store)
+    per_event_gaps = audit_bundle is None and engine_audit_path is not None
     if audit_bundle is None:
         audit_bundle = load_engine_audit_bundle(engine_audit_path)
     summary = _coverage_summary(coverage)
@@ -429,13 +447,14 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
             audit_records, audit_coverage = audit_bundle
             clock = req.get("clock") or {}
             obs_dt = timestamp(item.get("observed_at")) if clock.get("state") == "bounded" else None
+            ev_cov = _event_audit_coverage(audit_coverage, engine_audit_path, clock, per_event_gaps=per_event_gaps)
             req["attribution_evidence"] = build_plugin_attribution_evidence(
                 item,
                 all_candidates,
                 audit_records,
                 obs_dt,
                 obs_dt,
-                coverage=audit_coverage,
+                coverage=ev_cov,
             )
         projected.append({**item, "request_attribution": attribution})
     return projected
@@ -540,7 +559,9 @@ def project_request_observations(
                             audit_bundle[0],
                             timestamp(event.get("observed_at")),
                             timestamp(event.get("observed_at")),
-                            coverage=audit_bundle[1],
+                            coverage=_event_audit_coverage(
+                                audit_bundle[1], engine_audit_path, clock, per_event_gaps=True
+                            ),
                         )
                     }
                     if audit_bundle is not None

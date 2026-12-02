@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
 from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
-from serving_runtime.observation.relay_gaps import relay_gap_affects_pids
+from serving_runtime.observation.relay_gaps import (
+    RELAY_GAPS_FILENAME,
+    read_relay_gap_coverage,
+    read_slots_file,
+    read_slots_from_dir,
+    relay_gap_affects_pids,
+)
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
     make_stage_latency_filter,
@@ -22,7 +28,6 @@ _MAX_FILE_BYTES = 4 * 1024 * 1024
 _SYS_AUDIT_SLACK = timedelta(seconds=1.0)
 _STAGE_SPAN_SLACK = timedelta(milliseconds=50)
 _SLOT_LOOKBACK = timedelta(seconds=60.0)
-_SLOT_SIZE = 1024
 
 
 def _read_jsonl_bounded(path: Path, *, max_file_bytes: int = _MAX_FILE_BYTES) -> tuple[list[dict[str, Any]], bool, int]:
@@ -52,27 +57,6 @@ def _read_jsonl_bounded(path: Path, *, max_file_bytes: int = _MAX_FILE_BYTES) ->
     return records, truncated, corrupt_lines
 
 
-def _read_slots_file(path: Path) -> tuple[list[dict[str, Any]], int]:
-    records: list[dict[str, Any]] = []
-    corrupt_slots = 0
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return [], 0
-    for pos in range(0, len(raw), _SLOT_SIZE):
-        chunk = raw[pos : pos + _SLOT_SIZE].strip()
-        if not chunk:
-            continue
-        try:
-            row = json.loads(chunk.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            corrupt_slots += 1
-            continue
-        if isinstance(row, dict) and row.get("record_kind") == "sync_stage_slot":
-            records.append(row)
-    return records, corrupt_slots
-
-
 def _record_wall_time(rec: dict[str, Any]) -> datetime | None:
     for key in ("start_wall", "wall", "end_wall"):
         dt = timestamp(rec.get(key))
@@ -96,7 +80,7 @@ def load_engine_audit_bundle(
     if target.exists():
         if target.is_file():
             if target.suffix == ".slots":
-                slot_rows, slot_corrupt = _read_slots_file(target)
+                slot_rows, slot_corrupt = read_slots_file(target)
                 rows.extend(slot_rows)
                 corrupt_lines += slot_corrupt
             else:
@@ -106,23 +90,29 @@ def load_engine_audit_bundle(
                 corrupt_lines += file_corrupt
         elif target.is_dir():
             for child in sorted(target.glob("*.jsonl")):
-                if child.is_file():
+                if child.is_file() and child.name != RELAY_GAPS_FILENAME:
                     file_rows, file_trunc, file_corrupt = _read_jsonl_bounded(child, max_file_bytes=max_file_bytes)
                     rows.extend(file_rows)
                     truncated = truncated or file_trunc
                     corrupt_lines += file_corrupt
             for child in sorted(target.glob("*.slots")):
                 if child.is_file():
-                    slot_rows, slot_corrupt = _read_slots_file(child)
+                    slot_rows, slot_corrupt = read_slots_file(child)
                     rows.extend(slot_rows)
                     corrupt_lines += slot_corrupt
     wall_times = [dt for r in rows if (dt := _record_wall_time(r)) is not None]
     oldest = min(wall_times).isoformat() if wall_times else None
+    now_dt = datetime.now(timezone.utc)
+    gap_start, gap_end = (min(wall_times), max(wall_times)) if wall_times else (now_dt, now_dt)
+    gap_cov = read_relay_gap_coverage(target, start_dt=gap_start, end_dt=gap_end)
+    read_errors = int(gap_cov.pop("relay_gap_read_errors", 0))
     coverage = {
         "truncated": truncated,
         "corrupt_lines": corrupt_lines,
+        "read_errors": read_errors,
         "oldest_record_wall": oldest,
         "record_count": len(rows),
+        **gap_cov,
     }
     return rows, coverage
 
@@ -375,6 +365,11 @@ def _match_sync_stage_slot(
         entered_at = timestamp(rec.get("wall"))
         if entered_at is None or entered_at > latest + _SYS_AUDIT_SLACK or entered_at < earliest - _SLOT_LOOKBACK:
             continue
+        origin_ns = rec.get("_slot_origin_node_time_ns")
+        stale_copy = bool(rec.get("_slot_relay_meta_error"))
+        if isinstance(origin_ns, int) and not isinstance(origin_ns, bool):
+            if datetime.fromtimestamp(origin_ns / 1_000_000_000.0, tz=timezone.utc) < latest:
+                stale_copy = True
         for cand in _resolve_candidates(rec, index):
             if cand["request_id"] in by_req:
                 continue
@@ -383,6 +378,7 @@ def _match_sync_stage_slot(
                 "source": "sync_stage_slot", "stage": rec.get("stage"),
                 "slot_state": rec.get("state"), "pid": rec.get("pid"), "tid": rec.get("tid"),
                 "entered_wall": rec.get("wall"), "plugin_sha256": rec.get("plugin_sha256"),
+                **({"_stale_slot_copy": True} if stale_copy else {}),
             }
     return by_req
 
@@ -438,15 +434,25 @@ def build_plugin_attribution_evidence(
     if event_category == "exit":
         partials.append(_match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest))
         slot_overflow = _has_process_slot_overflow(audit_records, pod_uid, pid, earliest, latest)
+    stale_slot = False
     combined: dict[str, dict[str, Any]] = {}
     for partial in partials:
         for rid, evidence in partial.items():
+            if evidence.pop("_stale_slot_copy", False):
+                stale_slot = True
             combined.setdefault(rid, evidence)
     gap_affected = relay_gap_affects_pids(coverage, [pid] if pid is not None else [])
-    hit = _finalize_matches(combined, coverage=coverage, force_candidates=slot_overflow or gap_affected, include_relay_gap=False)
+    hit = _finalize_matches(
+        combined,
+        coverage=coverage,
+        force_candidates=slot_overflow or gap_affected or stale_slot,
+        include_relay_gap=False,
+    )
     if hit is not None:
-        if "reason" not in hit and (slot_overflow or gap_affected):
-            hit["reason"] = "slot_overflow" if slot_overflow else "relay_gap_overlap"
+        if "reason" not in hit and (slot_overflow or gap_affected or stale_slot):
+            hit["reason"] = (
+                "slot_overflow" if slot_overflow else ("slot_copy_predates_event" if stale_slot else "relay_gap_overlap")
+            )
         return {**hit, **cov_extra}
 
     oldest_dt = timestamp(coverage.get("oldest_record_wall")) if isinstance(coverage, dict) else None
@@ -776,23 +782,3 @@ def query_stage_latency_window(
     return _build_latency_verdict(
         base_result, time_candidates, matched_by_req, matched_stages, audit_records, coverage, eng_start
     )
-
-
-def read_slots_from_dir(engine_audit_path: str | Path | None) -> tuple[list[dict[str, Any]], int]:
-    if engine_audit_path is None:
-        return [], 0
-    target = Path(engine_audit_path)
-    if not target.exists():
-        return [], 0
-    if target.is_file() and target.suffix == ".slots":
-        return _read_slots_file(target)
-    if not target.is_dir():
-        return [], 0
-    rows: list[dict[str, Any]] = []
-    corrupt = 0
-    for child in sorted(target.glob("*.slots")):
-        if child.is_file():
-            slot_rows, slot_corrupt = _read_slots_file(child)
-            rows.extend(slot_rows)
-            corrupt += slot_corrupt
-    return rows, corrupt

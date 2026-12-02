@@ -152,3 +152,76 @@ def relay_gap_affects_pids(coverage: dict[str, Any] | None, pids: list[int] | tu
     if not gap_pids:
         return bool(coverage.get("relay_gap_overlap"))
     return any(isinstance(p, int) and p in gap_pids for p in pids)
+
+
+def read_slot_relay_origin_ns(slot_path: Path) -> tuple[int | None, bool]:
+    """Read origin_node_time_ns from <slot>.relay.json sidecar if present. Returns (ns, meta_error)."""
+    candidates = (
+        slot_path.with_name(f"{slot_path.name}.relay.json"),
+        slot_path.with_suffix(".relay.json"),
+    )
+    meta_path = next((p for p in candidates if p.is_file()), None)
+    if meta_path is None:
+        return None, False
+    errors = 0
+    doc: Any = None
+    try:
+        doc = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        errors += 1
+    if errors or not isinstance(doc, dict):
+        return None, True
+    origin_ns = doc.get("origin_node_time_ns")
+    if isinstance(origin_ns, int) and not isinstance(origin_ns, bool) and origin_ns > 0:
+        return origin_ns, False
+    return None, True
+
+
+_SLOT_SIZE = 1024
+
+
+def read_slots_file(path: Path) -> tuple[list[dict[str, Any]], int]:
+    """Read 1 KiB fixed sync-stage slots and attach sidecar .relay.json freshness metadata."""
+    records: list[dict[str, Any]] = []
+    corrupt_slots = 0
+    origin_ns, meta_err = read_slot_relay_origin_ns(path)
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return [], 0
+    for pos in range(0, len(raw), _SLOT_SIZE):
+        chunk = raw[pos : pos + _SLOT_SIZE].strip()
+        if not chunk:
+            continue
+        try:
+            row = json.loads(chunk.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            corrupt_slots += 1
+            continue
+        if isinstance(row, dict) and row.get("record_kind") == "sync_stage_slot":
+            if origin_ns is not None:
+                row["_slot_origin_node_time_ns"] = origin_ns
+            if meta_err:
+                row["_slot_relay_meta_error"] = True
+            records.append(row)
+    return records, corrupt_slots
+
+
+def read_slots_from_dir(engine_audit_path: str | Path | None) -> tuple[list[dict[str, Any]], int]:
+    if engine_audit_path is None:
+        return [], 0
+    target = Path(engine_audit_path)
+    if not target.exists():
+        return [], 0
+    if target.is_file() and target.suffix == ".slots":
+        return read_slots_file(target)
+    if not target.is_dir():
+        return [], 0
+    rows: list[dict[str, Any]] = []
+    corrupt = 0
+    for child in sorted(target.glob("*.slots")):
+        if child.is_file():
+            slot_rows, slot_corrupt = read_slots_file(child)
+            rows.extend(slot_rows)
+            corrupt += slot_corrupt
+    return rows, corrupt

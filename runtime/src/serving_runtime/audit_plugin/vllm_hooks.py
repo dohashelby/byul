@@ -8,10 +8,11 @@ import importlib
 import importlib.util
 import inspect
 import sys
+import time
 from typing import Any, Callable
 import uuid
 
-from serving_runtime.audit_plugin.context import external_request_id, request_context
+from serving_runtime.audit_plugin.context import external_request_id, record_worker_cpu_ns, request_context
 
 
 _CORE_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
@@ -157,7 +158,14 @@ def _wrap_make_async_on_module(module_name: str) -> bool:
     @functools.wraps(original)
     def make_async_with_context(func: Callable[..., Any], *ma_args: Any, **ma_kwargs: Any) -> Callable[..., Any]:
         def _run_in_context(ctx: contextvars.Context, *call_args: Any, **call_kwargs: Any) -> Any:
-            return ctx.run(func, *call_args, **call_kwargs)
+            def _timed() -> Any:
+                t0 = time.thread_time_ns()
+                try:
+                    return func(*call_args, **call_kwargs)
+                finally:
+                    record_worker_cpu_ns(max(0, time.thread_time_ns() - t0))
+
+            return ctx.run(_timed)
 
         async_runner = original(_run_in_context, *ma_args, **ma_kwargs)
 

@@ -84,6 +84,7 @@ def read_relay_gap_coverage(
             "relay_gap_pids": [],
             "relay_gaps": [],
             "relay_gap_read_errors": 0,
+            "relay_gap_corrupt_lines": 0,
         }
 
     final_by_id, corrupt, read_errors = _load_final_gaps(gaps_path)
@@ -95,6 +96,7 @@ def read_relay_gap_coverage(
             "relay_gap_pids": [],
             "relay_gaps": [],
             "relay_gap_read_errors": read_errors,
+            "relay_gap_corrupt_lines": 0,
         }
 
     win_start = (start_dt - timedelta(seconds=margin_s)).astimezone(timezone.utc)
@@ -136,6 +138,7 @@ def read_relay_gap_coverage(
         "relay_gap_pids": sorted(gap_pids),
         "relay_gaps": overlapping,
         "relay_gap_read_errors": 0,
+        "relay_gap_corrupt_lines": corrupt,
     }
 
 

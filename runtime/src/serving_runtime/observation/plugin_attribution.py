@@ -203,13 +203,69 @@ def _resolve_candidate(record: dict[str, Any], index: dict[str, dict[str, Any]])
     return None
 
 
-def _finalize_matches(by_req: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+def _coverage_degraded(coverage: dict[str, Any] | None) -> bool:
+    if not isinstance(coverage, dict):
+        return False
+    return bool(
+        coverage.get("truncated")
+        or coverage.get("byte_limit_hit")
+        or coverage.get("corrupt_lines")
+        or coverage.get("read_errors")
+    )
+
+
+def _tetragon_event_category(event: dict[str, Any]) -> str | None:
+    raw_kind = event.get("event_type") or event.get("event_kind") or event.get("kind") or event.get("type")
+    if isinstance(raw_kind, str):
+        low = raw_kind.lower()
+        if "exit" in low:
+            return "exit"
+        if "connect" in low:
+            return "connect"
+        if "exec" in low:
+            return "exec"
+    if isinstance(event.get("process_exit"), dict):
+        return "exit"
+    if isinstance(event.get("process_connect"), dict):
+        return "connect"
+    kprobe = event.get("process_kprobe") if isinstance(event.get("process_kprobe"), dict) else {}
+    fn_name = str(kprobe.get("function_name") or event.get("function_name") or "").lower()
+    if "connect" in fn_name:
+        return "connect"
+    if "exec" in fn_name or "bprm" in fn_name:
+        return "exec"
+    if isinstance(event.get("process_exec"), dict):
+        return "exec"
+    proc = event.get("process")
+    if isinstance(proc, dict) and proc.get("binary"):
+        return "exec"
+    return None
+
+
+def _sys_audit_category(audit_event: object) -> str | None:
+    if not isinstance(audit_event, str) or not audit_event:
+        return None
+    if audit_event == "os.system" or audit_event.startswith(("subprocess.", "os.exec", "os.posix_spawn")):
+        return "exec"
+    if audit_event.startswith("socket.connect"):
+        return "connect"
+    return None
+
+
+def _finalize_matches(
+    by_req: dict[str, dict[str, Any]],
+    *,
+    coverage: dict[str, Any] | None = None,
+    force_candidates: bool = False,
+) -> dict[str, Any] | None:
     if not by_req:
         return None
     ordered = [by_req[key] for key in sorted(by_req)]
-    if len(ordered) == 1:
+    degraded = _coverage_degraded(coverage)
+    if len(ordered) == 1 and not degraded and not force_candidates:
         return {"tier": "plugin_matched", "plugin_match": ordered[0], "plugin_matches": ordered}
-    return {"tier": "plugin_candidates", "plugin_match": None, "plugin_matches": ordered}
+    extra = {"reason": "degraded_coverage"} if (len(ordered) == 1 and degraded) else {}
+    return {"tier": "plugin_candidates", "plugin_match": None, "plugin_matches": ordered, **extra}
 
 
 def _match_sys_audit(
@@ -220,10 +276,16 @@ def _match_sys_audit(
     tid: int | None,
     earliest: datetime,
     latest: datetime,
-) -> dict[str, Any] | None:
+    *,
+    event_category: str | None = None,
+) -> dict[str, dict[str, Any]]:
     by_req: dict[str, dict[str, Any]] = {}
+    if event_category not in ("exec", "connect"):
+        return by_req
     for rec in audit_records:
         if rec.get("record_kind") != "sys_audit" or rec.get("scope") != "request":
+            continue
+        if _sys_audit_category(rec.get("audit_event")) != event_category:
             continue
         if not _ids_match(rec, pod_uid, pid, tid):
             continue
@@ -243,7 +305,7 @@ def _match_sys_audit(
             "wall": rec.get("wall"),
             "plugin_sha256": rec.get("plugin_sha256"),
         }
-    return _finalize_matches(by_req)
+    return by_req
 
 
 def _match_stage_span(
@@ -254,7 +316,7 @@ def _match_stage_span(
     tid: int | None,
     earliest: datetime,
     latest: datetime,
-) -> dict[str, Any] | None:
+) -> dict[str, dict[str, Any]]:
     by_req: dict[str, dict[str, Any]] = {}
     for rec in audit_records:
         if rec.get("record_kind") in ("sys_audit", "sync_stage_slot") or not isinstance(rec.get("stage"), str):
@@ -281,7 +343,7 @@ def _match_stage_span(
                 "input_bytes": rec.get("input_bytes"),
                 "plugin_sha256": rec.get("plugin_sha256"),
             }
-    return _finalize_matches(by_req)
+    return by_req
 
 
 def _match_sync_stage_slot(
@@ -292,7 +354,7 @@ def _match_sync_stage_slot(
     tid: int | None,
     earliest: datetime,
     latest: datetime,
-) -> dict[str, Any] | None:
+) -> dict[str, dict[str, Any]]:
     """Match a process exit / crash event to all synchronous mmap slots still in state='entered'."""
     by_req: dict[str, dict[str, Any]] = {}
     for rec in audit_records:
@@ -317,7 +379,7 @@ def _match_sync_stage_slot(
             "entered_wall": rec.get("wall"),
             "plugin_sha256": rec.get("plugin_sha256"),
         }
-    return _finalize_matches(by_req)
+    return by_req
 
 
 def build_plugin_attribution_evidence(
@@ -334,17 +396,25 @@ def build_plugin_attribution_evidence(
     if not candidates or earliest is None or latest is None:
         return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": [], **cov_extra}
     if not audit_records:
-        tier = "insufficient_coverage" if coverage and (coverage.get("truncated") or coverage.get("corrupt_lines")) else "time_window_only"
+        tier = "insufficient_coverage" if _coverage_degraded(coverage) else "time_window_only"
         return {"tier": tier, "plugin_match": None, "plugin_matches": [], **cov_extra}
     identity = event.get("identity")
     pod_uid = identity.get("pod_uid") if isinstance(identity, dict) else None
     pid, tid = _event_process_ids(event)
     index = _candidate_index(candidates)
+    event_category = _tetragon_event_category(event)
 
-    for matcher in (_match_sys_audit, _match_stage_span, _match_sync_stage_slot):
-        hit = matcher(audit_records, index, pod_uid, pid, tid, earliest, latest)
-        if hit is not None:
-            return {**hit, **cov_extra}
+    combined: dict[str, dict[str, Any]] = {}
+    for partial in (
+        _match_sys_audit(audit_records, index, pod_uid, pid, tid, earliest, latest, event_category=event_category),
+        _match_stage_span(audit_records, index, pod_uid, pid, tid, earliest, latest),
+        _match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest),
+    ):
+        for rid, evidence in partial.items():
+            combined.setdefault(rid, evidence)
+    hit = _finalize_matches(combined, coverage=coverage)
+    if hit is not None:
+        return {**hit, **cov_extra}
 
     oldest_dt = timestamp(coverage.get("oldest_record_wall")) if isinstance(coverage, dict) else None
     if oldest_dt is not None and earliest < oldest_dt:

@@ -551,7 +551,9 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             "gateway_request_id": req_b,
             "wall": _iso(base, 4.5),
         }
-        ambiguous_sys = build_plugin_attribution_evidence(ev_exit, candidates, [sys_a, sys_b], earliest, latest)
+        ev_exec = _tetragon_event(base, event_key="6" * 64, at_s=4.5, pid=4242, tid=4245)
+        ev_exec["event_type"] = "process_exec"
+        ambiguous_sys = build_plugin_attribution_evidence(ev_exec, candidates, [sys_a, sys_b], earliest, latest)
         self.assertEqual(ambiguous_sys["tier"], "plugin_candidates")
         self.assertIsNone(ambiguous_sys["plugin_match"])
         self.assertEqual({m["request_id"] for m in ambiguous_sys["plugin_matches"]}, {req_a, req_b})

@@ -88,6 +88,7 @@ class AuditSpan:
     input_sha256: str | None = None
     net_key: dict[str, Any] | None = None
     external_request_id: str | None = None
+    cpu_ns: int | None = None
 
 
 class AuditSpanWriter:
@@ -292,6 +293,7 @@ class AuditSpanWriter:
             "tid": threading.get_native_id(),
             "start_mono_ns": span.start_mono_ns,
             "end_mono_ns": span.end_mono_ns,
+            "cpu_ns": span.cpu_ns,
             "start_wall": span.start_wall,
             "end_wall": span.end_wall,
             "outcome": span.outcome,
@@ -426,6 +428,7 @@ def wrap_sync_stage(
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
+        start_cpu = time.thread_time_ns()
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
@@ -442,6 +445,7 @@ def wrap_sync_stage(
         finally:
             if slot_table is not None:
                 slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+            end_cpu = time.thread_time_ns()
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
             writer.write_record(
@@ -458,6 +462,7 @@ def wrap_sync_stage(
                     input_sha256=in_hash,
                     net_key=net_key,
                     external_request_id=ext_req_id,
+                    cpu_ns=max(0, end_cpu - start_cpu),
                 )
             )
 
@@ -493,6 +498,7 @@ def wrap_async_stage(
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
+        start_cpu = time.thread_time_ns()
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
@@ -509,6 +515,7 @@ def wrap_async_stage(
         finally:
             if slot_table is not None:
                 slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+            end_cpu = time.thread_time_ns()
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
             writer.write_record(
@@ -525,6 +532,7 @@ def wrap_async_stage(
                     input_sha256=in_hash,
                     net_key=net_key,
                     external_request_id=ext_req_id,
+                    cpu_ns=max(0, end_cpu - start_cpu),
                 )
             )
 

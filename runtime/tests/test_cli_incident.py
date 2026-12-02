@@ -61,6 +61,7 @@ class IncidentCliTests(unittest.TestCase):
                         "end_wall": _iso(base, 11.2),
                         "start_mono_ns": 1_000_000_000,
                         "end_mono_ns": 1_500_000_000,
+                        "cpu_ns": 480_000_000,
                     }
                 )
                 + "\n",
@@ -302,6 +303,7 @@ class IncidentCliTests(unittest.TestCase):
                             "end_wall": _iso(base, 11.0),
                             "start_mono_ns": 1_000_000_000,
                             "end_mono_ns": 1_000_000_000 + dur_ns,
+                            "cpu_ns": dur_ns,
                         }
                     )
                 )

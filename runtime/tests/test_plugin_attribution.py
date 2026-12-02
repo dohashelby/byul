@@ -659,6 +659,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 "gateway_request_id": req_norm,
                 "start_mono_ns": 1_000_000,
                 "end_mono_ns": 16_000_000,  # 15ms (< 500ms threshold)
+                "cpu_ns": 15_000_000,
                 "start_wall": _iso(base, 4.0),
                 "end_wall": _iso(base, 4.015),
             }
@@ -672,6 +673,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 "gateway_request_id": req_hog1,
                 "start_mono_ns": 100_000_000,
                 "end_mono_ns": 2_600_000_000,  # 2500ms
+                "cpu_ns": 2_400_000_000,
                 "start_wall": _iso(base, 3.0),
                 "end_wall": _iso(base, 5.5),
             }
@@ -733,6 +735,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 "gateway_request_id": req_hog2,
                 "start_mono_ns": 100_000_000,
                 "end_mono_ns": 1_300_000_000,  # 1200ms
+                "cpu_ns": 1_100_000_000,
                 "start_wall": _iso(base, 3.5),
                 "end_wall": _iso(base, 4.7),
             }

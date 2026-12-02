@@ -617,6 +617,13 @@ def _gateway_window_candidates(
     return candidates
 
 
+def _span_cpu_ms(rec: dict[str, Any]) -> float | None:
+    cpu_ns = rec.get("cpu_ns")
+    if isinstance(cpu_ns, int) and not isinstance(cpu_ns, bool) and cpu_ns >= 0:
+        return cpu_ns / 1_000_000.0
+    return None
+
+
 def _collect_long_stage_hits(
     audit_records: list[dict[str, Any]],
     time_candidates: list[dict[str, Any]],
@@ -630,14 +637,15 @@ def _collect_long_stage_hits(
     matched_stages: list[dict[str, Any]] = []
     for rec in audit_records:
         stage = rec.get("stage")
-        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot") or stage not in _DEFAULT_LATENCY_STAGES:
+        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow") or stage not in _DEFAULT_LATENCY_STAGES:
             continue
         span_start, span_end = timestamp(rec.get("start_wall")), timestamp(rec.get("end_wall"))
         if span_start is None or span_end is None or span_start > eng_end or span_end < eng_start:
             continue
-        duration_ms = _span_duration_ms(rec, span_start, span_end)
-        if duration_ms < min_stage_duration_ms:
+        cpu_ms = _span_cpu_ms(rec)
+        if cpu_ms is None or cpu_ms < min_stage_duration_ms:
             continue
+        duration_ms = _span_duration_ms(rec, span_start, span_end)
         for cand in _resolve_candidates(rec, index):
             if not pod_matches_filter(pod, cand.get("pod"), rec.get("pod_uid")):
                 continue
@@ -648,6 +656,7 @@ def _collect_long_stage_hits(
                     "principal_id": cand["principal_id"],
                     "pod": cand["pod"],
                     "stage": stage,
+                    "cpu_ms": round(cpu_ms, 3),
                     "duration_ms": round(duration_ms, 3),
                     "start_wall": rec.get("start_wall"),
                     "end_wall": rec.get("end_wall"),

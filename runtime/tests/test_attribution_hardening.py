@@ -508,6 +508,123 @@ class AttributionHardeningTests(unittest.TestCase):
             finally:
                 table.close()
 
+    def test_item7_stage_span_records_cpu_ns_and_latency_query_ignores_io_wait(self) -> None:
+        import json
+        from pathlib import Path
+        import tempfile
+        import time
+        from serving_runtime.audit_plugin.plugin import (
+            AuditSpanWriter,
+            HookSpec,
+            WriterOptions,
+            install_audit_hooks,
+        )
+        from serving_runtime.observation.plugin_attribution import query_stage_latency_window
+
+        class DummyStage:
+            def wait_io(self):
+                time.sleep(0.04)
+                return "ok"
+
+            def burn_cpu(self):
+                t_end = time.thread_time_ns() + 25_000_000
+                x = 0
+                while time.thread_time_ns() < t_end:
+                    x += 1
+                return x
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            log_path = root / "engine_audit.api.pid1.jsonl"
+            writer = AuditSpanWriter(log_path, options=WriterOptions(async_write=False))
+            try:
+                install_audit_hooks(
+                    [
+                        HookSpec(target=DummyStage, attr_name="wait_io", stage="tokenize"),
+                        HookSpec(target=DummyStage, attr_name="burn_cpu", stage="grammar_compile"),
+                    ],
+                    writer,
+                )
+                d = DummyStage()
+                d.wait_io()
+                d.burn_cpu()
+            finally:
+                writer.close()
+
+            rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(rows), 2)
+            self.assertIn("cpu_ns", rows[0])
+            self.assertIn("cpu_ns", rows[1])
+            self.assertLess(rows[0]["cpu_ns"], 20_000_000)
+            self.assertGreaterEqual(rows[1]["cpu_ns"], 20_000_000)
+
+            # Latency query must judge by cpu_ns, NOT elapsed duration!
+            base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+            req_io, req_cpu = "1" * 32, "2" * 32
+            gw_rows = [
+                {"request_id": req_io, "phase": "started", "recorded_at": _iso(base, 0.0)},
+                {"request_id": req_io, "phase": "final", "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_io}"},
+                {"request_id": req_cpu, "phase": "started", "recorded_at": _iso(base, 0.0)},
+                {"request_id": req_cpu, "phase": "final", "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_cpu}"},
+            ]
+            valid_clock = {
+                "schema_version": "runtime-node-clock-sample/1.0",
+                "node": "gpu-node-1",
+                "gateway_observation_session_id": "1" * 32,
+                "evidence_sha256": "a" * 64,
+                "valid_from": _iso(base, 0.0),
+                "sampled_at": _iso(base, 5.0),
+                "valid_until": _iso(base, 10.0),
+                "offset_lower_ms": -50,
+                "offset_upper_ms": 50,
+            }
+            audit_dir = root / "audit"
+            audit_dir.mkdir()
+            (audit_dir / "engine_audit.api.pid10.jsonl").write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "stage": "tokenize",
+                                "request_id": f"chatcmpl-{req_io}",
+                                "gateway_request_id": req_io,
+                                "start_wall": _iso(base, 2.0),
+                                "end_wall": _iso(base, 4.0),
+                                "start_mono_ns": 1_000_000_000,
+                                "end_mono_ns": 3_000_000_000,  # 2000ms elapsed
+                                "cpu_ns": 5_000_000,  # 5ms CPU (I/O wait!)
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "stage": "grammar_compile",
+                                "request_id": f"chatcmpl-{req_cpu}",
+                                "gateway_request_id": req_cpu,
+                                "start_wall": _iso(base, 2.5),
+                                "end_wall": _iso(base, 2.8),
+                                "start_mono_ns": 1_000_000_000,
+                                "end_mono_ns": 1_300_000_000,  # 300ms elapsed
+                                "cpu_ns": 250_000_000,  # 250ms CPU!
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res = query_stage_latency_window(
+                gw_rows,
+                audit_dir,
+                start_at=_iso(base, 2.0),
+                end_at=_iso(base, 4.0),
+                min_stage_duration_ms=100.0,
+                clock_sample=valid_clock,
+            )
+            self.assertEqual(res["verdict"], "sole")
+            self.assertEqual(res["sole_request"]["request_id"], req_cpu)
+            self.assertEqual(len(res["matched_stages"]), 1)
+            self.assertGreaterEqual(res["matched_stages"][0]["cpu_ms"], 250.0)
+
 
 if __name__ == "__main__":
     unittest.main()

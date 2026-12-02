@@ -430,7 +430,7 @@ def load_latest_clock_sample(
     return None
 
 
-_MONO_NS_RE = re.compile(rb'"start_mono_ns"\s*:\s*(\d+).*"end_mono_ns"\s*:\s*(\d+)')
+_CPU_NS_RE = re.compile(rb'"cpu_ns"\s*:\s*(\d+)')
 
 
 def make_stage_latency_filter(
@@ -441,27 +441,18 @@ def make_stage_latency_filter(
     min_ns = int(min_stage_duration_ms * 1_000_000.0)
 
     def _raw_bytes_filter(line: bytes) -> bool:
-        if b'"stage"' not in line:
+        if b'"stage"' not in line or b'"cpu_ns"' not in line:
             return False
-        match = _MONO_NS_RE.search(line)
-        if match is not None:
-            return (int(match.group(2)) - int(match.group(1))) >= min_ns
-        return True
+        match = _CPU_NS_RE.search(line)
+        return match is not None and int(match.group(1)) >= min_ns
 
     def _keep(rec: dict[str, Any]) -> bool:
-        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot") or rec.get("stage") not in allowed_stages:
+        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow") or rec.get("stage") not in allowed_stages:
             return False
-        s_mono, e_mono = rec.get("start_mono_ns"), rec.get("end_mono_ns")
-        if (
-            isinstance(s_mono, int)
-            and isinstance(e_mono, int)
-            and not isinstance(s_mono, bool)
-            and not isinstance(e_mono, bool)
-            and e_mono >= s_mono
-        ):
-            return (e_mono - s_mono) >= min_ns
-        s_dt, e_dt = timestamp_fn(rec.get("start_wall")), timestamp_fn(rec.get("end_wall"))
-        return s_dt is not None and e_dt is not None and (e_dt - s_dt).total_seconds() * 1000.0 >= min_stage_duration_ms
+        cpu_ns = rec.get("cpu_ns")
+        if isinstance(cpu_ns, int) and not isinstance(cpu_ns, bool) and cpu_ns >= min_ns:
+            return True
+        return False
 
     _keep._raw_bytes_filter = _raw_bytes_filter  # type: ignore[attr-defined]
     return _keep

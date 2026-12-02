@@ -142,7 +142,7 @@ class WindowReaderTests(unittest.TestCase):
                     aud_lines.append(
                         f'{{"stage":"{stage}","request_id":"chatcmpl-{rid}","pod_uid":"pod-u1",'
                         f'"pid":10,"tid":11,"start_wall":"{ts_s}","end_wall":"{ts_e}",'
-                        f'"start_mono_ns":1000000000,"end_mono_ns":{1000000000 + dur_ns}}}'
+                        f'"start_mono_ns":1000000000,"end_mono_ns":{1000000000 + dur_ns},"cpu_ns":{dur_ns}}}'
                     )
             gw_path.write_text("\n".join(gw_lines) + "\n", encoding="utf-8")
             (audit_dir / "engine_audit.api.pid10.jsonl").write_text("\n".join(aud_lines) + "\n", encoding="utf-8")

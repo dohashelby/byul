@@ -100,6 +100,27 @@ def test_segments_without_sender_certificates_keep_the_handshake_only_meaning():
     assert "sender_state" not in draft.observations["record_transport_trials"].value[0]
 
 
+def test_both_releases_compare_with_new_receiver_addresses_but_not_with_a_changed_plan():
+    reply = {"expected": DELIVERED, "wrong": REFUSED_PEER, "anonymous": NO_SENDER}
+    baseline, _ = run([reply, reply])
+    moved = [{**row, "host": "10.9.9." + str(i)} for i, row in enumerate(SEGMENTS)]
+    candidate, _ = run([reply, reply], moved)
+    assert baseline.comparability == candidate.comparability
+    assert baseline.comparability.fixture_sha256 and baseline.comparability.gpu == environment().runtime.gpu_model
+    other_port = [{**SEGMENTS[0], "port": 9443}, SEGMENTS[1]]
+    changed, _ = run([reply, reply], other_port)
+    assert changed.comparability.fixture_sha256 != baseline.comparability.fixture_sha256
+
+
+def test_an_unavailable_segment_leaves_the_run_incomparable():
+    class Broken(Sender):
+        def exec_bounded(self, container, argv, *, timeout, max_bytes=None):
+            raise OSError("exec failed")
+
+    draft = record_transport.run(CHECK, environment(), VALUES, {"record_segments": SEGMENTS}, docker=Broken([]))
+    assert draft.status.value == "ABORTED" and draft.comparability.fixture_sha256 is None
+
+
 def test_half_declared_sender_certificate_is_refused_before_any_probe():
     broken = [{**SEGMENTS[0], "client_key": None}, SEGMENTS[1]]
     with pytest.raises(ValueError, match="^RECORD_TRANSPORT_CONFIGURATION_INVALID$"):

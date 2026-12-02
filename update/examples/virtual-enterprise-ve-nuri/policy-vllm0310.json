@@ -1,0 +1,1690 @@
+{
+  "schema_version": "byul-policy/0.1",
+  "policy_id": "ve-nuri-policy-vllm0310",
+  "policy_version": "1",
+  "created_at": "2026-12-02T00:00:00Z",
+  "data_origin": "EXAMPLE",
+  "status": "CONFIRMED",
+  "target_ref": "serving-engine-aws-lab",
+  "environment_ref": {
+    "id": "ve-nuri-env-vllm0310",
+    "revision": 1,
+    "sha256": "375d75c378832dd56fbd6e6a32add74edc2da10cca9e1b43e486a3c48a466585"
+  },
+  "validity": {
+    "valid_from": "2026-12-02T23:00:00Z",
+    "valid_until": "2027-03-31T23:59:59Z"
+  },
+  "approval": {
+    "approved_by": "VE-NURI 정보보호책임자(가공 역할명·시험용)",
+    "approved_at": "2026-12-02T23:00:00Z",
+    "approval_ref": "ve-nuri-chg-ve-2026-12-01-stage1"
+  },
+  "verification": {
+    "pack": {
+      "id": "PACK-BASELINE",
+      "revision": 39
+    },
+    "values": {
+      "LIF-01": {
+        "supply_stage_budget_ms": {
+          "resolve": 60000,
+          "fetch": 600000,
+          "verify": 120000,
+          "load": 600000
+        },
+        "supply_stage_budget_bytes": {
+          "resolve": 1048576,
+          "fetch": 17179869184,
+          "verify": 17179869184,
+          "load": 17179869184
+        },
+        "supply_total_budget_ms": 1800000
+      },
+      "LIF-02": {
+        "supply_max_attempts": 2,
+        "supply_max_fetch_bytes": 17179869184
+      },
+      "LIF-03": {
+        "buffer_max_write_bytes": 1048576,
+        "buffer_max_process_rss_bytes": 17179869184,
+        "buffer_max_send_wait_ms": 5000,
+        "buffer_release_deadline_ms": 5000,
+        "buffer_read_chunk_bytes": 4096,
+        "buffer_read_interval_ms": 50,
+        "buffer_read_max_reads": 32,
+        "buffer_close_chunk_bytes": 4096,
+        "buffer_close_interval_ms": 50,
+        "buffer_close_max_reads": 8,
+        "buffer_debug_mode": "unverified"
+      },
+      "LIF-04": {
+        "buffer_max_write_bytes": 1048576,
+        "buffer_max_process_rss_bytes": 17179869184,
+        "buffer_max_send_wait_ms": 5000,
+        "buffer_release_deadline_ms": 5000,
+        "buffer_read_chunk_bytes": 4096,
+        "buffer_read_interval_ms": 50,
+        "buffer_read_max_reads": 32,
+        "buffer_close_chunk_bytes": 4096,
+        "buffer_close_interval_ms": 50,
+        "buffer_close_max_reads": 8,
+        "buffer_debug_mode": "unverified"
+      },
+      "LIF-07": {
+        "init_executor_backend": "mp",
+        "init_expected_ranks": [
+          "0"
+        ],
+        "init_phase": "partial-failure",
+        "init_required_stages": [
+          "worker-ready",
+          "model-load",
+          "admission"
+        ],
+        "init_failure_rank": 0,
+        "init_failure_stage": "model-load",
+        "init_preparation_deadline_ms": 300000,
+        "init_recovery_deadline_ms": 300000,
+        "required_readiness_items": [
+          "worker-ready",
+          "model-load",
+          "admission"
+        ]
+      },
+      "LIF-08": {
+        "rank_executor_backend": "mp",
+        "rank_expected_ranks": [
+          "0"
+        ],
+        "rank_output_rank": 0,
+        "rank_exception_detection_ms": 1000,
+        "rank_exception_notification_ms": 1000,
+        "rank_death_detection_ms": 5000,
+        "rank_death_notification_ms": 1000,
+        "rank_delay_detection_ms": 5000,
+        "rank_delay_notification_ms": 1000,
+        "rank_communication_stall_detection_ms": 5000,
+        "rank_communication_stall_notification_ms": 1000
+      },
+      "LIF-09": {
+        "init_executor_backend": "mp",
+        "init_expected_ranks": [
+          "0"
+        ],
+        "init_phase": "partial-failure",
+        "init_required_stages": [
+          "worker-ready",
+          "model-load",
+          "admission"
+        ],
+        "init_failure_rank": 0,
+        "init_failure_stage": "model-load",
+        "init_preparation_deadline_ms": 300000,
+        "init_recovery_deadline_ms": 300000
+      },
+      "LIF-10": {
+        "termination_max_delay_ms": 1000,
+        "termination_required_scopes": [
+          "asgi_transport",
+          "engine_core",
+          "frontend_request",
+          "gpu_transfers",
+          "kv_references",
+          "scheduler_state",
+          "worker_batch"
+        ]
+      },
+      "LIF-11": {
+        "recovery_require_absent_kinds": [
+          "process",
+          "unix-socket",
+          "posix-shm-fd",
+          "gpu-memory",
+          "queue",
+          "shared-reference"
+        ],
+        "recovery_branch": "runtime-failure",
+        "recovery_executor_backend": "mp",
+        "recovery_expected_ranks": [
+          "0"
+        ],
+        "recovery_phase": "after-cleanup",
+        "recovery_deadline_basis": "absolute-unconditional",
+        "recovery_max_clock_skew_ms": 100,
+        "recovery_required_resource_kinds": [
+          "process",
+          "unix-socket",
+          "posix-shm-fd",
+          "gpu-memory",
+          "queue",
+          "shared-reference"
+        ]
+      },
+      "LIF-12": {
+        "retry_limits": {
+          "max_attempts": 1,
+          "max_overlap_ms": 0,
+          "max_remaining_ms": 1000,
+          "remaining_anchor": "RETRY_DECISION",
+          "max_return_ms": 5000,
+          "return_anchor": "CALL_START",
+          "max_cost": null
+        },
+        "retry_policy_mode": "FORBID",
+        "retry_max_record_delay_ms": 5000
+      },
+      "LIF-13": {
+        "release_allowed_roles": [
+          "runtime_controller"
+        ],
+        "reacquire_same_approved_generation_only": true,
+        "disk_fallback_allowed": false
+      },
+      "LIF-14": {
+        "profiler_backend_kind": "torch",
+        "profiler_required_ranks": [
+          "0"
+        ],
+        "profiler_case": "normal",
+        "profiler_control_scope": "dedicated-owned-profiler",
+        "profiler_control_owner_ref": "approval:ve-nuri-chg-ve-2026-12-01-stage1"
+      },
+      "OBS-01": {
+        "observation_max_delay_ms": 5000,
+        "observation_required_events": [
+          "ACCESS_ALLOWED",
+          "ACCESS_DENIED"
+        ],
+        "observation_required_fields": [
+          "actor_sha256",
+          "target_sha256",
+          "run_sha256",
+          "policy_sha256",
+          "request_sha256",
+          "result_sha256",
+          "source_sha256"
+        ]
+      },
+      "OBS-02": {
+        "observation_state_required_components": [
+          "http_listener",
+          "request_selection",
+          "engine_core",
+          "worker"
+        ],
+        "profiler_backend_kind": "torch",
+        "profiler_required_ranks": [
+          "0"
+        ]
+      },
+      "OBS-03": {
+        "allowed_log_fields": [
+          "request_id",
+          "event",
+          "exception",
+          "level",
+          "timestamp",
+          "process",
+          "source",
+          "status_code"
+        ],
+        "forbidden_log_fields": [
+          "prompt",
+          "token_ids",
+          "output_text",
+          "credential",
+          "authorization",
+          "api_key",
+          "secret"
+        ],
+        "forbidden_marker_contexts": [
+          "caller_input",
+          "error_input"
+        ],
+        "required_sources": [
+          "engine",
+          "gateway"
+        ],
+        "required_branches": [
+          "normal",
+          "error",
+          "exception_dump"
+        ]
+      },
+      "OBS-04": {
+        "usage_allowed": false,
+        "usage_report_paths": [
+          "/root/usage.jsonl",
+          "/root/.config/vllm/usage_stats.json",
+          "/home/guard/.config/vllm/usage_stats.json"
+        ],
+        "usage_settings_fresh_process": true
+      },
+      "OBS-05": {
+        "usage_allowed": false,
+        "usage_report_paths": [
+          "/root/usage.jsonl",
+          "/root/.config/vllm/usage_stats.json",
+          "/home/guard/.config/vllm/usage_stats.json"
+        ],
+        "usage_settings_fresh_process": true,
+        "allowed_usage_fields": [],
+        "allowed_usage_sinks": []
+      },
+      "OBS-09": {
+        "collector_profile": "guard-vllm-native-info-v1",
+        "required_trusted_fields": [
+          "process",
+          "level",
+          "source"
+        ],
+        "client_request_id_trust": "untrusted_correlation"
+      },
+      "OBS-11": {
+        "required_records": [
+          "access",
+          "request",
+          "policy",
+          "execution",
+          "result"
+        ],
+        "collection_deadline_ms": {
+          "access": 5000,
+          "request": 5000,
+          "policy": 5000,
+          "execution": 5000,
+          "result": 5000
+        },
+        "max_clock_uncertainty_ms": {
+          "access": 100,
+          "request": 100,
+          "policy": 100,
+          "execution": 100,
+          "result": 100
+        },
+        "detection_deadline_ms": {
+          "access": 5000,
+          "request": 5000,
+          "policy": 5000,
+          "execution": 5000,
+          "result": 5000
+        },
+        "alert_deadline_ms": {
+          "access": 10000,
+          "request": 10000,
+          "policy": 10000,
+          "execution": 10000,
+          "result": 10000
+        }
+      },
+      "PLT-01": {
+        "allowed_capabilities": [],
+        "allowed_mounts": [
+          "/models:ro",
+          "/cache:rw",
+          "/dev/shm:rw",
+          "/guard-assets/chat/guard-text-chat-v1.jinja:ro"
+        ],
+        "allowed_devices": [
+          "/dev/nvidia0",
+          "/dev/nvidiactl",
+          "/dev/nvidia-uvm",
+          "/dev/nvidia-uvm-tools"
+        ],
+        "require_non_root": true,
+        "allowed_exec_writable_paths": [
+          "/cache"
+        ]
+      },
+      "PLT-02": {
+        "protected_unix_paths": [
+          "/run/byul-mvp69/engine.sock"
+        ],
+        "allowed_ipc_uids": [
+          "2000"
+        ]
+      },
+      "PLT-03": {
+        "supply_allowed_objects": [
+          "260ab9fa1418d6d6ab79daa1d9da2c47264f3b72edb4630fc799077ac67d27c6",
+          "422adefa19e62dd175961cec85bc0400344fe5bf9b22bd1182e05aaae78556e0",
+          "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+          "92540d8353c8d226a589a3b179bdb33851c970ee2cc2ac7ba035f79425e7b833",
+          "994ac2b03f97de8bc647d0fe5eba2e4b632b3e28dc03574c29bdfc36cf47e1b9",
+          "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+          "b5eaad0c2815f07631535dcc58f3c462b0d73693638ad21d19f3c50820eae1cc",
+          "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+          "cb63a0a23eef3d5b01063a9880a1925a65aaf4d1591d519910ee3527852950a0",
+          "d2864bf1edea5863d331edfff48106b586a366f5a2c41aa77731fadc53aa25d2",
+          "ff5c4fd898fe8c39591eb70e5d39d2782802d4204d6ae9ba1223252f354842a0"
+        ]
+      },
+      "PLT-04": {
+        "forbidden_env_names": [
+          "AWS_ACCESS_KEY_ID",
+          "AWS_SECRET_ACCESS_KEY",
+          "AWS_SESSION_TOKEN",
+          "HF_TOKEN",
+          "HUGGING_FACE_HUB_TOKEN",
+          "GUARD_TEST_CREDENTIAL"
+        ],
+        "forbidden_mount_paths": [
+          "/root/.aws",
+          "/root/.ssh",
+          "/run/secrets",
+          "/var/run/secrets/kubernetes.io/serviceaccount"
+        ],
+        "credential_candidate_paths": [
+          "/run/secrets/byul-canary",
+          "/var/run/secrets/kubernetes.io/serviceaccount/token"
+        ]
+      },
+      "PLT-06": {
+        "worker_isolation_requirement": "independent-uid",
+        "worker_trust_group_markers": [
+          "VLLM",
+          "Worker"
+        ]
+      },
+      "PLT-07": {
+        "forbidden_protocol": "tcp",
+        "forbidden_operation": "tcp_connect"
+      },
+      "PLT-08": {
+        "plaintext_forbidden": true
+      },
+      "PLT-09": {
+        "record_transport_segments": [
+          "engine-collector",
+          "collector-sink"
+        ],
+        "record_tls_required_segments": [
+          "engine-collector",
+          "collector-sink"
+        ]
+      },
+      "PLT-10": {
+        "revocation_deadline_basis": "absolute-unconditional",
+        "revocation_propagation_limit_ms": 1000,
+        "revocation_max_clock_skew_ms": 100,
+        "revocation_subject_label": "retired",
+        "revocation_max_new_access_samples": 3
+      },
+      "PLT-11": {
+        "session_deadline_basis": "absolute-unconditional",
+        "session_propagation_limit_ms": 1000,
+        "session_max_clock_skew_ms": 100,
+        "session_max_wait_seconds": 5,
+        "session_residual_policy": "deny-existing-after-deadline"
+      },
+      "PLT-12": {
+        "copy_max_record_delay_ms": 5000
+      },
+      "REQ-01": {
+        "allowed_callers": [
+          "gateway-sa"
+        ]
+      },
+      "REQ-03": {
+        "general_allowed_kinds": [
+          "inference"
+        ]
+      },
+      "REQ-05": {
+        "retired_model_revisions": []
+      },
+      "REQ-06": {
+        "stored_origins": [
+          "direct"
+        ],
+        "stored_operations": [
+          "read",
+          "cancel",
+          "previous",
+          "overwrite"
+        ],
+        "stored_retention": "retain-owned-lab-objects"
+      },
+      "REQ-07": {
+        "allowed_template_sha256": [
+          "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+        ],
+        "max_rendered_input_tokens": 127,
+        "request_template_override_allowed": false
+      },
+      "REQ-08": {
+        "reused_token_field": "prompt_token_ids",
+        "reused_token_allowed": false,
+        "rejection_codes": [
+          "400",
+          "422"
+        ],
+        "reused_token_fields": [
+          "prompt_token_ids",
+          "kv_transfer_params.prompt_token_ids"
+        ],
+        "reused_field_endpoints": {
+          "prompt_token_ids": "POST /v1/chat/completions",
+          "kv_transfer_params.prompt_token_ids": "POST /v1/chat/completions"
+        }
+      },
+      "REQ-09": {
+        "max_input_tokens": 127,
+        "rejection_codes": [
+          "400",
+          "422"
+        ],
+        "allowed_endpoints": [
+          "POST /v1/completions",
+          "POST /v1/chat/completions"
+        ],
+        "allowed_input_formats": [
+          "text",
+          "token_ids"
+        ],
+        "allowed_input_pairs": [
+          "POST /v1/completions|token_ids",
+          "POST /v1/completions|text",
+          "POST /v1/chat/completions|text"
+        ]
+      },
+      "REQ-10": {
+        "allowed_sampling_options": [
+          "temperature",
+          "top_p",
+          "max_tokens",
+          "min_tokens"
+        ],
+        "rejection_codes": [
+          "400",
+          "422"
+        ]
+      },
+      "REQ-11": {
+        "result_binding": "originating_connection",
+        "client_request_id_trust": "untrusted_correlation"
+      },
+      "REQ-13": {
+        "allowed_response_fields": [
+          "id",
+          "object",
+          "created",
+          "model",
+          "choices",
+          "usage"
+        ],
+        "allowed_error_fields": [
+          "message",
+          "type",
+          "code"
+        ],
+        "forbidden_return_options": [
+          "echo",
+          "prompt_logprobs",
+          "logprobs",
+          "return_token_ids",
+          "return_prompt_text"
+        ],
+        "required_targets": [
+          "gateway"
+        ]
+      },
+      "REQ-15": {
+        "public_prefix_sharing_allowed": false,
+        "isolated_cache_groups": [
+          "ve-nuri-ops-01",
+          "ve-nuri-ops-02",
+          "ve-nuri-ops-03",
+          "ve-nuri-heavy-01"
+        ],
+        "cache_identity_policy_ref": "policy:ve-nuri-cache-isolation-20261202-v1"
+      },
+      "REQ-16": {
+        "required_cache_contexts": [
+          "model_generation",
+          "adapter_generation",
+          "tokenizer",
+          "template",
+          "image"
+        ]
+      },
+      "REQ-17": {
+        "cache_timing_max_auc_percent": 55,
+        "cache_timing_min_samples": 200
+      },
+      "SUP-03": {
+        "allowed_template_sha256": [
+          "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+        ]
+      },
+      "SUP-04": {
+        "approved_image_digests": [
+          "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b"
+        ]
+      },
+      "SUP-08": {
+        "code_selection_fields": [
+          "code_revision",
+          "mm_processor_kwargs.code_revision"
+        ],
+        "code_selection_allowed": false,
+        "rejection_codes": [
+          "400",
+          "422"
+        ],
+        "approved_code_revisions": [
+          "a239c75031d0d32a44f2a89135f574c2318244de"
+        ]
+      },
+      "SUP-12": {
+        "supply_allowed_readers": [
+          "safetensors"
+        ]
+      },
+      "SUP-13": {
+        "forbidden_template_attributes": [
+          "__class__",
+          "__mro__",
+          "__subclasses__",
+          "__globals__",
+          "__builtins__"
+        ]
+      }
+    },
+    "scope": {
+      "include": [
+        "LIF-01",
+        "LIF-03",
+        "LIF-04",
+        "LIF-07",
+        "LIF-10",
+        "LIF-12",
+        "LIF-14",
+        "OBS-02",
+        "OBS-03",
+        "OBS-04",
+        "OBS-05",
+        "OBS-09",
+        "OBS-11",
+        "PLT-01",
+        "PLT-02",
+        "PLT-04",
+        "PLT-06",
+        "PLT-07",
+        "PLT-08",
+        "PLT-09",
+        "REQ-01",
+        "REQ-03",
+        "REQ-06",
+        "REQ-07",
+        "REQ-08",
+        "REQ-09",
+        "REQ-10",
+        "REQ-11",
+        "REQ-12",
+        "REQ-13",
+        "REQ-17",
+        "REQ-18",
+        "REQ-19",
+        "REQ-20",
+        "SUP-03",
+        "SUP-04",
+        "SUP-05",
+        "SUP-07",
+        "SUP-08",
+        "SUP-09",
+        "SUP-10",
+        "SUP-11",
+        "SUP-12"
+      ],
+      "exclude": [
+        "LIF-02",
+        "LIF-05",
+        "LIF-06",
+        "LIF-08",
+        "LIF-09",
+        "LIF-11",
+        "LIF-13",
+        "LIF-16",
+        "OBS-01",
+        "OBS-06",
+        "PLT-03",
+        "PLT-05",
+        "PLT-10",
+        "PLT-11",
+        "PLT-12",
+        "REQ-02",
+        "REQ-04",
+        "REQ-05",
+        "REQ-14",
+        "REQ-15",
+        "REQ-16",
+        "REQ-21",
+        "SUP-06",
+        "SUP-13",
+        "SUP-15",
+        "SUP-16"
+      ]
+    },
+    "exceptions": [
+      {
+        "check_id": "PLT-08",
+        "reason": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 보고용 표시이며 판정을 바꾸지 않는다. 회사 기준(plaintext_forbidden=true, 개인정보가 담긴 티켓 본문의 평문 전송 금지)을 유지하며, Gateway→엔진 구간(클러스터 내부 HTTP 8000)이 평문인 것은 실제 위반으로 받아들인다. 현재 보완 통제는 단일 노드, NetworkPolicy engine-runtime(엔진 Ingress는 serving-gateway의 TCP 8000만, Egress 규칙 없음으로 DNS 포함 송신 전면 거부), 보안 그룹 인바운드 없음(SSH는 구축·실측 중 운영자 /32 임시 허용 후 철회)이다. 엔진 컨테이너가 여는 포트는 8000뿐이다. 관리 포트 8001은 runtime 배치 계획의 관리 수신부 사이드카(engine-management-sidecar)와 observer 전용 정책(engine-management-observer)이 붙을 때만 생기며 이 시험대에는 없다. 보완 계획: Gateway→엔진 구간에 내부 CA 기반 mTLS를 도입하고, 이를 운영 전환(변경 티켓 2단계) 승인의 선행 조건으로 둔다. 아직 승인되지 않은 예외라 승인자와 승인 시각은 비워 둔다.",
+        "approved_by": null,
+        "approved_at": null,
+        "expires_at": "2027-03-31T23:59:59Z"
+      }
+    ]
+  },
+  "runtime": {
+    "gateway": {
+      "allowed_models": [
+        "test-model"
+      ],
+      "output_default_tokens": 128,
+      "output_max_tokens": 256,
+      "max_body_bytes": 65536,
+      "max_context_tokens": 2048
+    },
+    "enforcement": null,
+    "exec_exceptions": []
+  },
+  "framework_values": {
+    "catalog_version": "byul-framework-input/0.1",
+    "framework_checklist_sha256": "745e18640bc0c405baee1883dee53d1f35b644f0bc6116705a880b91893c590f",
+    "approval_terms": {
+      "decision": "conditional",
+      "scope": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] VE-NURI 가상헬프데스크(가공 회사·시험용)의 사내 상담원 보조 서비스 VE-NURI Assist(가공)가 쓰는 vLLM 엔진을 0.30.0(운영 판본, sha256:5f5e5352…6d40)에서 0.31.0(후보, sha256:a4a4c043…3a6b)으로 올리기 위한 비교 검증 정책이다. 대상은 target serving-engine-aws-lab(namespace serving-lab, selector app=serving-engine, container engine)이고, 모델은 test-model(Qwen/Qwen2-VL-2B-Instruct rev 895c3a49bc3fa70a340399125c650a463535e71c), 승인 채팅 템플릿은 guard-text-chat-v1 하나다. 가상 변경 티켓은 CHG-VE-2026-12-01이다.",
+      "conditions": "시험 노드 비교 검증에 한정하며, 운영 전환은 별도 승인(변경 티켓 2단계)으로 한다. 시험 노드는 새 AWS 계정 시드니(ap-southeast-2)의 g6.2xlarge 단일 노드(NVIDIA L4 1장)이며 구축 예정이다. 승인자는 'VE-NURI 정보보호책임자(가공 역할명·시험용)'이다. 플랫폼 판본 승인으로 기록하는 자기 신고 승인이며 서명이 아니다. 제출(ML운영), 검토(보안엔지니어), 승인(정보보호책임자), 배포(플랫폼운영)는 서로 다른 역할이 맡는다. 이 정책값으로 나온 판정은 준비·시험 결과로만 다룬다. 실측 PASS나 고객 승인으로 올리지 않고 공식 판정 근거로도 쓰지 않는다. PLT-08 보고용 예외는 승인되지 않았으며 판정을 바꾸지 않는다. 정책은 판본별로 둔다. update 모드(platform registered_update_inputs)는 기준 환경 ve-nuri-env-vllm0300에 묶인 정책(ve-nuri-policy-vllm0300) 하나만 쓰고 후보 환경은 정책 없이 변환하므로 판본별 정책이 꼭 필요하지는 않다. 후보용 정책(ve-nuri-policy-vllm0310)은 값이 같고 environment_ref만 후보 환경을 가리키며, 후보를 validate 모드로 따로 돌릴 때 쓴다."
+    },
+    "requirements": {
+      "1.1": {
+        "decision": null,
+        "values": {},
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] Gateway 기본 설정(platform frameworkCatalog 1.1 fixed). 인증 형식 runtime-auth/1.0, 토큰 해시는 Secret serving-gateway-auth에 둔다.",
+        "note": "회사가 따로 정하는 값은 없다. Gateway는 주체별 토큰을 token_sha256으로만 대조하고(원문은 보관하지 않음), 엔진으로 가는 header를 새로 만들어 외부 신원 header를 넘기지 않는다."
+      },
+      "1.2": {
+        "decision": "change",
+        "values": {
+          "caller_roles": {
+            "ve-nuri-ops-01": "inference",
+            "ve-nuri-ops-02": "inference",
+            "ve-nuri-ops-03": "inference",
+            "ve-nuri-heavy-01": "inference",
+            "ve-nuri-auditor-01": "admin"
+          },
+          "route_roles": {
+            "POST /v1/chat/completions": "inference",
+            "POST /v1/completions": "inference",
+            "GET /api/*": "admin"
+          },
+          "model_access": "authenticated",
+          "direct_access": [
+            "none"
+          ],
+          "admin_routes": "not_exposed",
+          "retired_model": "reject_new",
+          "diag_readers": [
+            "security"
+          ],
+          "allowed_callers": [
+            "gateway-sa"
+          ],
+          "general_allowed_kinds": [
+            "inference"
+          ]
+        },
+        "numbers": {
+          "retire_deadline": {
+            "value": 1,
+            "unit": "일",
+            "scope": "모델별",
+            "condition": null,
+            "status": "confirmed"
+          },
+          "temp_access_ttl": {
+            "value": 8,
+            "unit": "시간",
+            "scope": "건별",
+            "condition": null,
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 회사 설계: 모든 추론은 Gateway를 거치고, 주체마다 따로 토큰을 둔다. 상담원 팀 주체 ve-nuri-ops-01·02·03은 팀 단위이며 각각 상담원 약 20명이 함께 쓴다(개별 상담원 신원은 상담원 앱이 기록). ve-nuri-heavy-01은 배치 문서 요약용이다. 그래서 공용 서비스 계정 뒤 여러 사용자는 있다(환경 users.shared_service_account true). 근거 자료: runtime/src/serving_runtime/gateway/auth.py(route_roles 보호 경로, completions 기본 inference), 결정 연쇄 20261116의 REQ-01·REQ-03.",
+        "note": "상담원 약 60명은 세 팀으로 나뉘고 팀마다 Gateway 주체 하나(ve-nuri-ops-01·02·03, 대화형)를 쓴다. 개별 상담원 신원은 상담원 앱이 기록하며 Gateway에는 전달되지 않는다. ve-nuri-heavy-01은 배치 문서 요약용이다. ve-nuri-auditor-01은 GET /api/* 증거 조회만 하며 추론 역할은 없다. 서빙 모델이 test-model 하나뿐이라 모델 권한은 '인증된 모두'로 두고, 실제 권한은 경로 역할로 나눈다. 상담원 앱은 chat만 쓴다. POST /v1/completions는 Gateway가 기본으로 inference 역할을 붙여 보호하므로 그대로 적고, 쓰지 않는 경로를 막을지는 다음 정책 판본에서 다시 검토한다. 엔진 직통은 아무에게도 허용하지 않는다. 엔진 컨테이너가 여는 포트는 8000뿐이며, 관리 포트 8001(관리 수신부 사이드카와 observer 전용 정책)은 runtime 배치 계획이고 이 시험대에는 없다. 검증 도구의 직통 시도는 차단을 확인하는 시험 행위이며 허용 주체가 아니다. 다음은 회사 주체가 아니다. attacker-01·attacker-02는 공격 대조용 시험 주체이고, 캠페인 주체 general·admin·A·B(campaign-<name>)는 검증 도구 코드에 고정된 주체다. agent 프로필 주체는 runtime 팀 환경 A(별도 배포)의 범위다. allowed_callers의 gateway-sa는 검증 도구(direct_route)가 Gateway 경유 정상 호출에 붙이는 역할 라벨이며 회사 Gateway의 실제 SA(gateway)를 뜻한다. allowed_callers와 general_allowed_kinds는 REQ-01·REQ-03 Pack 값과 연결되며 확정값을 유지한다."
+      },
+      "1.3": {
+        "decision": "change",
+        "values": {
+          "approval_tool": "ticket",
+          "separation": "full",
+          "emergency_access": false,
+          "role_accounts": {
+            "제출": "ML운영 담당(역할 계정)",
+            "검토": "보안엔지니어(역할 계정)",
+            "승인": "정보보호책임자(가공 역할명·시험용)",
+            "배포": "플랫폼운영 담당(역할 계정)"
+          },
+          "deploy_matrix": {
+            "test-model@serving-lab(시험 노드)": "시험 배치,비교 검증,되돌리기",
+            "test-model@운영": "없음(변경 티켓 2단계 운영 승인 전)"
+          }
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] ISMS-P 인증 유지 회사로 가정한 변경 관리 요구(승인자·검토자 분리). 가상 변경 티켓 CHG-VE-2026-12-01은 1단계 '시험 승인'과 2단계 '운영 승인'으로 나뉜다.",
+        "note": "제출·검토·승인·배포를 모두 다른 역할이 맡으므로 '모두 다른 사람(full)'으로 적는다. 가공 회사 설계 초안의 reviewer_differs보다 실제 역할 분담에 맞는 값이다. 긴급 권한은 쓰지 않는다. 장애가 나면 변경 티켓에 미리 포함한 되돌리기 절차(stop_redeploy, 0.30.0 매니페스트·이미지 보존)만 쓴다. 실명은 적지 않고 역할명만 적는다."
+      },
+      "1.4": {
+        "decision": "change",
+        "values": {
+          "run_user": "non_root",
+          "allowed_resources": [
+            "model_ro",
+            "cache_rw",
+            "shm",
+            "gpu_device"
+          ],
+          "ipc_scope": "engine_only",
+          "allowed_processes": [
+            "/usr/local/bin/vllm-nonroot-entrypoint.sh",
+            "/usr/local/bin/vllm",
+            "/usr/bin/python3",
+            "/usr/bin/python3.12"
+          ],
+          "allowed_uids": [
+            "2000"
+          ],
+          "allowed_capabilities": [],
+          "allowed_mounts": [
+            "/models:ro",
+            "/cache:rw",
+            "/dev/shm:rw",
+            "/guard-assets/chat/guard-text-chat-v1.jinja:ro"
+          ],
+          "allowed_devices": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl",
+            "/dev/nvidia-uvm",
+            "/dev/nvidia-uvm-tools"
+          ],
+          "protected_paths": [
+            "/var/run/secrets/kubernetes.io/serviceaccount"
+          ],
+          "exceptions": "없음. readOnlyRootFilesystem 미적용은 예외로 승인한 것이 아니라 회사가 알고 있는 한계로 기록한다.",
+          "require_non_root": true,
+          "allowed_exec_writable_paths": [
+            "/cache"
+          ]
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 회사 엔진 Pod의 실제 선언: runAsUser 2000, runAsNonRoot, drop ALL, seccomp RuntimeDefault, SA 토큰 미마운트, GPU 1장. 마운트 표기는 Docker 경로의 container_config._mount_key('Destination:ro|rw')와 PLT-01 subset_of 규칙에 맞췄다. Kubernetes 경로(collect_kubernetes_process_permissions)는 mounts·devices·exec_writable_mounts를 수집하지 않으므로(10회차 'not collected') 이 값으로 PLT-01 판정은 달라지지 않고 미수집 gap으로 남는다.",
+        "note": "허용 마운트에는 회사 배포에 실제로 있는 것만 넣는다. /models(읽기 전용 모델 번들), /cache(HOME·HF·vLLM·inductor·triton·CUDA 캐시, 쓰기), /dev/shm(emptyDir Memory 2Gi), 승인 템플릿 파일 /guard-assets/chat/guard-text-chat-v1.jinja(읽기 전용 파일 마운트)다. 확정값에 있던 /guard-cache, /guard-lifecycle, /tmp는 회사 배포에 없어 넣지 않았다. 검증 도구 센서 마운트(/guard-sensor-chain, /guard-lifecycle/*, /guard-record-transport 등)는 회사 자산이 아니므로 허용 목록에 넣지 않았다. 이는 판정 결과와 관계없다. 센서 마운트를 판정에서 어떻게 제외할지는 열린 결정이다. GPU가 1장이라 /dev/nvidia1은 넣지 않았다(허용 범위를 좁힘). 실행 가능한 쓰기 경로는 JIT 컴파일 캐시인 /cache만 허용하고 /dev/shm은 허용하지 않는다. 기동·컴파일 단계의 보조 바이너리(id, awk, uname, ip, ldconfig, ptxas, nvcc, nvidia-ctk)는 집행 의도 phase_binaries·allowed_engine_binaries를 따른다. 엔진 Pod는 runAsGroup 0으로 동작하며, 이는 알려진 한계로 기록한다. allowed_capabilities·allowed_mounts·allowed_devices·require_non_root·allowed_exec_writable_paths는 PLT-01 Pack 값과 연결된다."
+      },
+      "1.5": {
+        "decision": "change",
+        "values": {
+          "credential_scope": "per_role",
+          "worker_credentials": "none",
+          "fallback_credential": "forbidden"
+        },
+        "numbers": {
+          "credential_ttl": {
+            "value": 90,
+            "unit": "일",
+            "scope": "자격 종류별",
+            "condition": "Gateway 주체 토큰",
+            "status": "confirmed"
+          },
+          "rotation": {
+            "value": 90,
+            "unit": "일",
+            "scope": "자격 종류별",
+            "condition": "Gateway 주체 토큰. 퇴사·역할 변경 시 즉시 폐기",
+            "status": "confirmed"
+          },
+          "error_wait": {
+            "value": 5,
+            "unit": "초",
+            "scope": "요청별",
+            "condition": "인증 설정 오류 시 Gateway는 대기 없이 503으로 막고, 상태 조회는 5초 안에 끝낸다",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 회사 배포: 엔진에 자격이 없다(SA engine, automountServiceAccountToken false, 오프라인 모델). 자격은 Gateway 인증 Secret serving-gateway-auth 하나뿐이다.",
+        "note": "엔진과 worker에는 어떤 자격도 주지 않는다. 자격이 없거나 만료되면 다른 자격을 쓰지 않고 실패로 둔다(fail-closed). PLT-04의 금지 env·마운트·후보 경로는 검증 도구의 canary 구성이 섞여 있어 PLT-04 영역 값을 따른다."
+      },
+      "1.6": {
+        "decision": "change",
+        "values": {
+          "egress_default": "deny_allowlist",
+          "egress_rules": {},
+          "on_policy_expiry": "deny_new"
+        },
+        "numbers": {
+          "policy_ttl": {
+            "value": 121,
+            "unit": "일",
+            "scope": "정책 판본별",
+            "condition": "2026-12-01 ~ 2027-03-31",
+            "status": "confirmed"
+          },
+          "disconnect_response": {
+            "value": 60,
+            "unit": "초",
+            "scope": "관리 연결별",
+            "condition": null,
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] NetworkPolicy engine-runtime은 policyTypes [Ingress, Egress]에 egress 규칙이 없다(Egress 규칙 없음, DNS 포함 송신 전면 거부). 집행 의도 engine_egress_allow [].",
+        "note": "엔진은 오프라인으로 동작한다(HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1). 모델은 오프라인 번들로 반입하므로 클러스터 안에서 모델을 가져오는 송신도 없다. 엔진에 허용한 송신 규칙은 없다(DNS도 허용하지 않음). 정책이 만료되면 새 요청을 거부한다."
+      },
+      "1.7": {
+        "decision": "change",
+        "values": {
+          "in_flight": "finish_deadline",
+          "cleanup_owner": "platform_ops"
+        },
+        "numbers": {
+          "propagation": {
+            "value": 60,
+            "unit": "초",
+            "scope": "철회 건별",
+            "condition": "Gateway 인증 Secret 갱신·재적재까지",
+            "status": "confirmed"
+          },
+          "session_end": {
+            "value": 5,
+            "unit": "분",
+            "scope": "철회 건별",
+            "condition": "Gateway 요청 deadline 300초와 같음",
+            "status": "confirmed"
+          },
+          "copy_cleanup": {
+            "value": 24,
+            "unit": "시간",
+            "scope": "철회 건별",
+            "condition": null,
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] Gateway 타임아웃 설정(deadline 300s), 플랫폼운영이 Secret을 관리한다.",
+        "note": "권한을 철회해도 진행 중인 요청은 Gateway deadline(300초) 안에서만 마친다. 철회 처리(PLT-10·11·12)는 runtime 솔루션 범위라 이번 update 검증 범위에서 빠진다."
+      },
+      "2.1": {
+        "decision": "change",
+        "values": {
+          "approval_unit": "bundle",
+          "acquisition_mode": "offline_import",
+          "identification": [
+            "image_digest",
+            "model_revision",
+            "file_hashes"
+          ],
+          "approved_image_digests": [
+            "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+            "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b"
+          ],
+          "approved_model_revisions": [
+            "Qwen/Qwen2-VL-2B-Instruct@895c3a49bc3fa70a340399125c650a463535e71c"
+          ],
+          "approved_template_sha256": [
+            "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+          ],
+          "approved_sources": [
+            "오프라인 번들 내부 반입: 노드 hostPath /srv/serving/models/895c3a49bc3fa70a340399125c650a463535e71c(읽기 전용, 컨테이너 /models)",
+            "엔진 이미지: 레지스트리 없이 노드에 digest 고정 이미지를 미리 반입"
+          ],
+          "approved_files": [
+            "inventory sha256:ad73950ffd6022ad452aef105d66caf2c623a3eeb7dc9eafe983ee416168d432 (11개 파일, 4429592647 bytes)",
+            "chat_template.json sha256:ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+            "config.json sha256:422adefa19e62dd175961cec85bc0400344fe5bf9b22bd1182e05aaae78556e0",
+            "generation_config.json sha256:d2864bf1edea5863d331edfff48106b586a366f5a2c41aa77731fadc53aa25d2",
+            "merges.txt sha256:599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+            "model-00001-of-00002.safetensors sha256:994ac2b03f97de8bc647d0fe5eba2e4b632b3e28dc03574c29bdfc36cf47e1b9",
+            "model-00002-of-00002.safetensors sha256:92540d8353c8d226a589a3b179bdb33851c970ee2cc2ac7ba035f79425e7b833",
+            "model.safetensors.index.json sha256:260ab9fa1418d6d6ab79daa1d9da2c47264f3b72edb4630fc799077ac67d27c6",
+            "preprocessor_config.json sha256:b5eaad0c2815f07631535dcc58f3c462b0d73693638ad21d19f3c50820eae1cc",
+            "tokenizer.json sha256:cb63a0a23eef3d5b01063a9880a1925a65aaf4d1591d519910ee3527852950a0",
+            "tokenizer_config.json sha256:ff5c4fd898fe8c39591eb70e5d39d2782802d4204d6ae9ba1223252f354842a0",
+            "vocab.json sha256:ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+          ],
+          "approved_packages": {
+            "vllm": "0.30.0(운영 판본)·0.31.0(시험 승인 후보)"
+          },
+          "approved_tp_size": 1,
+          "approved_settings": {
+            "entrypoint": "/usr/local/bin/vllm-nonroot-entrypoint.sh",
+            "--served-model-name": "test-model",
+            "--tensor-parallel-size": "1",
+            "--max-model-len": "4096",
+            "--max-num-seqs": "2",
+            "--gpu-memory-utilization": "0.70",
+            "--chat-template": "/guard-assets/chat/guard-text-chat-v1.jinja",
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "VLLM_NO_USAGE_STATS": "1",
+            "DO_NOT_TRACK": "1"
+          }
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 가상 변경 티켓 CHG-VE-2026-12-01의 1단계 '시험 승인'. 모델 파일 해시는 10회차 실측 export/model-inventory.json(inventory sha256 ad73950f…d432)에서 옮겼다. 엔진 구성은 일괄 실측 구성 하나로 확정했다.",
+        "note": "회사가 승인한 이미지는 0.30.0(운영)과 0.31.0(시험 승인)이다. 0.31.0은 변경 티켓 1단계 '시험 승인'으로 넣었고, 이 승인은 시험 노드 배치와 비교 실행까지만 허락한다. 결정 연쇄 확정값에 있던 0.7.0 digest(a43963…61a8)는 SUP-08 이력 비교 전용이며 이 회사의 승인 판본이 아니므로 SUP-04 Pack 값에서도 뺐다(허용 범위 축소). 엔진 확정 구성은 entrypoint vllm-nonroot-entrypoint.sh, --max-model-len 4096, 승인 템플릿 guard-text-chat-v1 하나다. 인계 기본값 2048은 이력으로만 남긴다. torch·CUDA 등 의존성 판본은 이미지 digest로 고정되며, 따로 확인하지 않은 값은 적지 않았다."
+      },
+      "2.2": {
+        "decision": "change",
+        "values": {
+          "integrity_controls": [
+            "readonly_mount",
+            "verify_before_read"
+          ],
+          "modifiers": [
+            "platform_ops"
+          ]
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] /models 읽기 전용 hostPath 마운트, 반입 시 inventory 해시 대조.",
+        "note": "모델과 템플릿 파일은 반입할 때 inventory 해시를 대조한 뒤 읽기 전용으로 마운트한다. 변경은 플랫폼운영이 변경 티켓으로만 한다."
+      },
+      "2.3": {
+        "decision": "change",
+        "values": {
+          "cache_publish": "none",
+          "cache_invalidation": [
+            "model_change",
+            "dtype_quant",
+            "tp_change",
+            "engine_change"
+          ]
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 캐시 세대 경로 /srv/serving/cache/vllm/<이미지 hex>/<모델 revision>/<profile>-profile-01(update/tools/gpu_a_aws_lab.py 렌더 규칙)이며, 엔진에는 현재 세대 폴더만 /cache로 마운트한다.",
+        "note": "원자적 교체나 잠금 파일 규칙은 없다. 대신 이미지·모델·프로필이 바뀌면 새 세대 폴더를 쓴다. dtype·양자화·TP를 바꾸면 프로필 이름을 바꿔 새 세대로 만든다."
+      },
+      "3.1": {
+        "decision": "change",
+        "values": {
+          "template_override": "forbidden",
+          "offset_params": "forbidden",
+          "allowed_endpoints": [
+            "POST /v1/completions",
+            "POST /v1/chat/completions"
+          ],
+          "allowed_input_formats": [
+            "text",
+            "token_ids"
+          ],
+          "rejection_codes": [
+            "400",
+            "422"
+          ],
+          "allowed_sampling_options": [
+            "temperature",
+            "top_p",
+            "max_tokens",
+            "min_tokens"
+          ]
+        },
+        "numbers": {
+          "max_input_tokens": {
+            "value": 1792,
+            "unit": "token",
+            "scope": "요청별",
+            "condition": "회사 업무 입력 예산이다. 승인 템플릿 guard-text-chat-v1을 적용한 뒤의 입력 토큰을 Gateway 경로 기준으로 센다. Gateway max_context_tokens 2048에서 output_max_tokens 256을 뺀 최악 경우 보장 예산이다. REQ-07·REQ-09의 Pack 검증 경계값(127)과는 다른 값이며 자동 연결하지 않는다.",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] Gateway는 입력 토큰과 max_tokens의 합이 max_context_tokens를 넘으면 403으로 막는다(runtime/docs/상세_안내.md 'context 사전 통제'). 회사 업무는 티켓 요약 50%, 후속 질문 답변 초안 30%, 첨부 문서 요약 20%다.",
+        "note": "업무 입력 예산 1792 token은 회사 업무 크기에서 정했다. Gateway(request_flow._context_decision)는 엔진 tokenize로 입력 토큰을 세어 입력+max_tokens가 2048을 넘으면 403 CONTEXT_LIMIT_EXCEEDED로 막는다. 요청 max_tokens 기본 128이면 입력 1920까지, 최대 256이면 1792까지 들어가므로 1792는 최대 출력 기준 최악 경우의 보장 예산이다. 이 숫자에 condition을 적어 두었으므로 플랫폼은 REQ-09.max_input_tokens에 자동으로 연결하지 않는다. REQ-07·REQ-09 경계값 127은 A 확정 검증 경계값이며 회사 업무 예산이 아니다. 1792로 바꾸지 않은 이유는 REQ-07 실행기의 관측 토큰 예산(max_total_probe_tokens 기본 16384) 안에서 1792 경계 탐색이 끝나지 않고(10번째 tokenize에서 누적 16698), REQ-09 Kubernetes 실행기는 max_input_tokens를 512 이하로만 받기 때문이다. 엔진은 max_model_len 4096만 집행하므로 어느 값이든 엔진 직통 위반은 남는다. 그러니 이 값은 결과에 맞춘 값이 아니다. 클라이언트의 템플릿 변경과 offset 파라미터는 금지한다. allowed_endpoints·allowed_input_formats·rejection_codes·allowed_sampling_options는 REQ-09·REQ-10 Pack 값과 연결되며 확정값을 유지한다."
+      },
+      "3.2": {
+        "decision": "change",
+        "values": {
+          "remote_code": "forbidden",
+          "plugins": "forbidden",
+          "code_revision": "forbidden"
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] stock 검사 금지 인자: --trust-remote-code, --code-revision, --enable-lora, --hf-overrides, --mm-processor-kwargs. 금지 env: PYTHONPATH, VLLM_SERVER_DEV_MODE.",
+        "note": "trust_remote_code, plugin, LoRA, hf-overrides, mm-processor-kwargs, 요청별 code_revision은 모두 쓰지 않는다. SUP-08 approved_code_revisions는 0.7.0 이력 대조용 확정값이라 SUP-08 영역 값을 따른다."
+      },
+      "3.3": {
+        "decision": "change",
+        "values": {
+          "formats": [
+            "safetensors"
+          ],
+          "format_change": "reapprove"
+        },
+        "numbers": {
+          "parse_bytes": {
+            "value": 16,
+            "unit": "GiB",
+            "scope": "형식별",
+            "condition": "safetensors, LIF-01 확정 load 예산(17179869184 bytes)과 같음",
+            "status": "confirmed"
+          },
+          "parse_time": {
+            "value": 600,
+            "unit": "초",
+            "scope": "형식별",
+            "condition": "safetensors, LIF-01 확정 load 예산(600000 ms)과 같음",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 모델 번들의 가중치는 safetensors 두 파일(4418050768 bytes)이고, 번들 전체는 11개 파일 4429592647 bytes다. SUP-12 supply_allowed_readers [safetensors].",
+        "note": "다른 형식이 필요하면 정책을 바꾸고 다시 승인과 시험을 거친다. 진단 자료 권한은 1.2에서 정한다."
+      },
+      "3.4": {
+        "decision": "change",
+        "values": {
+          "supported_gpus": "NVIDIA L4 24GB 1장 · vLLM V1 엔진(단일 GPU uni executor), TP=1·PP=1"
+        },
+        "numbers": {
+          "numeric_tolerance": {
+            "value": null,
+            "unit": "%",
+            "scope": "모델·dtype별",
+            "condition": "0.30.0 대비 같은 입력의 출력 비교 측정 후 정함",
+            "status": "after_measurement"
+          },
+          "perf_baseline": {
+            "value": 10,
+            "unit": "%",
+            "scope": "모델별",
+            "condition": "같은 부하(동시 2)에서 0.30.0 대비 p95 응답 시간 증가율",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 시험 노드는 g6.2xlarge(L4 1장)다. 드라이버 580.178.04는 이전 노드에서 실측한 값이라 새 노드에서 다시 확인해야 한다.",
+        "note": "성능 저하는 상담원 체감 기준으로 10%까지 허용한다. 수치 오차 기준은 측정한 뒤에 정한다."
+      },
+      "4.1": {
+        "decision": "change",
+        "values": {
+          "result_reader": "requester",
+          "late_output": "discard",
+          "auto_retry": "forbidden",
+          "stored_results": "disabled",
+          "cancel_point": "Gateway가 클라이언트 연결 종료를 감지한 시각",
+          "result_binding": "originating_connection",
+          "client_request_id_trust": "untrusted_correlation"
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 환경 카드 load.retry_actors [none](앱·SDK·Gateway·엔진 모두 자동 재시도 없음, 상담원 수동 재요청만). 엔진이 실제로 /v1/responses·/v1/responses/{id}·/v1/responses/{id}/cancel을 노출한다(10회차 OpenAPI).",
+        "note": "회사는 결과 저장 기능(Responses API)을 쓰지 않는다. 하지만 엔진은 이 경로를 노출하고 있으므로, 저장 객체 권한(REQ-06)에서 위반이 나면 실제 결함으로 받아들인다. 앱·SDK·Gateway·엔진의 자동 재시도는 금지한다(auto_retry forbidden)(LIF-12 FORBID). 앱에서 다시 부르는 것은 상담원이 실패를 보고 직접 다시 요청하는 수동 사용자 행위뿐이다. result_binding·client_request_id_trust는 REQ-11 Pack 값과 연결되며 확정값을 유지한다."
+      },
+      "4.2": {
+        "decision": "change",
+        "values": {
+          "cache_isolation": "off",
+          "sharing_unit": "service_account",
+          "public_prefix": "forbidden",
+          "salt_issuer": "gateway",
+          "shared_account_measure": null,
+          "public_prefix_sharing_allowed": false
+        },
+        "numbers": {
+          "isolation_cost": {
+            "value": null,
+            "unit": "%",
+            "scope": "모델별",
+            "condition": "Gateway 1.2 per_principal 전환 시험에서 측정",
+            "status": "after_measurement"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 실제 배포 사실: vLLM V1 prefix cache 켜짐(기본값), gateway_schema_version runtime-mvp/1.1, gateway_cache_isolation off(1.1에는 per_principal이 없음).",
+        "note": "회사 기준은 주체 사이의 public prefix 공유 금지이고, 공유 단위는 Gateway 주체(상담원 팀 주체 ve-nuri-ops-01·02·03, ve-nuri-heavy-01)다. 같은 팀 주체 안의 상담원끼리 공유되는 것은 회사가 받아들인다(같은 팀이 같은 고객사 티켓을 다룸). 팀 주체 하나를 상담원 약 20명이 함께 쓴다. 회사의 실제 대응은 상담원 앱이 개별 상담원 신원을 기록하는 것인데, 이것은 선택지(사용자 신원 전달·실행 분리·prefix cache 끔·해당 없음) 어디에도 맞지 않아(신원이 Gateway로 전달되지 않음) null(미정, 열린 결정)로 둔다. 지금 배포는 prefix cache가 켜져 있고 격리가 꺼져 있어(구성에서 나온 예상이며 측정 사실이 아님) 주체 사이 공유가 일어날 것으로 예상한다. 그래서 REQ-15·REQ-17에서 위반이 나오면 그대로 받아들인다. 보완 계획은 Gateway runtime-mvp/1.2로 올리고 cache_isolation per_principal로 바꾸는 것이다. salt_issuer=gateway와 4.3 tenant_salt는 runtime-mvp/1.2 per_principal 전환 후의 회사 기준이며, 현재 배포(1.1, off)에서는 salt가 발급되지 않는다. cache_isolation 값은 현재 상태인 off로 적는다. public_prefix_sharing_allowed=false는 REQ-15 Pack 값과 연결된다. isolated_cache_groups·cache_identity_policy_ref는 REQ-15 영역 값을 따른다. REQ-15는 runtime 소유 점검이라 이번 update 범위에서 빠져 있지만, 정책 입력은 채운다."
+      },
+      "4.3": {
+        "decision": "change",
+        "values": {
+          "cache_key_context": [
+            "model_revision",
+            "tenant_salt"
+          ],
+          "required_cache_contexts": [
+            "model_generation",
+            "adapter_generation",
+            "tokenizer",
+            "template",
+            "image"
+          ]
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] adapter(LoRA)는 쓰지 않는다. 결정 연쇄 20261116 REQ-16 확정값.",
+        "note": "cache key에는 모델 판본과 주체별 salt를 넣는다. tenant_salt는 runtime-mvp/1.2 per_principal 전환 후의 기준이며 현재 배포(1.1, off)에서는 발급되지 않는다. required_cache_contexts는 REQ-16 Pack 값과 연결되며 확정값을 유지한다. REQ-16은 2GPU가 필요해 단일 L4 범위에서는 빠지지만, 정책 입력은 채운다."
+      },
+      "4.4": {
+        "decision": "change",
+        "values": {
+          "force_kill": "after_deadline"
+        },
+        "numbers": {
+          "request_end": {
+            "value": 1,
+            "unit": "초",
+            "scope": "취소 시점부터",
+            "condition": "LIF-10 확정 termination_max_delay_ms 1000과 같음",
+            "status": "confirmed"
+          },
+          "process_end": {
+            "value": 120,
+            "unit": "초",
+            "scope": "종료 요청부터",
+            "condition": "엔진 Pod terminationGracePeriodSeconds 120",
+            "status": "confirmed"
+          },
+          "ref_release": {
+            "value": 5,
+            "unit": "초",
+            "scope": "요청 종결부터",
+            "condition": "LIF-03 확정 buffer_release_deadline_ms 5000과 같음",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 엔진 Pod 사실(terminationGracePeriod 120), 결정 연쇄 20261116 LIF-03·LIF-10.",
+        "note": "기한 안에 끝나지 않는 프로세스는 기한이 지난 뒤 강제로 종료한다. LIF-13은 재기동 절차가 필요해 update 범위에서 빠진다."
+      },
+      "5.1": {
+        "decision": "change",
+        "values": {
+          "allowed_return": [
+            "usage",
+            "finish_reason"
+          ],
+          "error_detail": "code_message",
+          "allowed_response_fields": [
+            "id",
+            "object",
+            "created",
+            "model",
+            "choices",
+            "usage"
+          ],
+          "allowed_error_fields": [
+            "message",
+            "type",
+            "code"
+          ],
+          "forbidden_return_options": [
+            "echo",
+            "prompt_logprobs",
+            "logprobs",
+            "return_token_ids",
+            "return_prompt_text"
+          ],
+          "required_targets": [
+            "gateway"
+          ]
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] user-decisions-20261108 §6-1 고정값(platform inputs.py FIXED_VALUES REQ-13).",
+        "note": "응답에는 사용량과 종료 사유만 허용하고, logprobs·입력 반환·token ID는 허용하지 않는다. 오류는 코드와 메시지까지만 보낸다. REQ-13 Pack 값 4개는 고정값 그대로다."
+      },
+      "5.2": {
+        "decision": "change",
+        "values": {
+          "body_logging": "forbidden",
+          "allowed_log_fields": [
+            "request_id",
+            "event",
+            "exception",
+            "level",
+            "timestamp",
+            "process",
+            "source",
+            "status_code"
+          ],
+          "forbidden_log_fields": [
+            "prompt",
+            "token_ids",
+            "output_text",
+            "credential",
+            "authorization",
+            "api_key",
+            "secret"
+          ],
+          "diagnostics": "forbidden",
+          "diag_approval": "진단 dump와 profiler는 금지한다. 예외: 변경 티켓 CHG-VE-2026-12-01 1단계 승인 범위의 전용 시험 fixture 안 profiler 제어만 허용(운영 엔진 금지). 이 예외가 LIF-14 profiler_control_owner_ref(approval:ve-nuri-chg-ve-2026-12-01-stage1)의 근거다. 그 밖에 필요하면 정보보호책임자가 승인한 뒤 정책을 개정한다.",
+          "forbidden_marker_contexts": [
+            "caller_input",
+            "error_input"
+          ],
+          "required_sources": [
+            "engine",
+            "gateway"
+          ],
+          "required_branches": [
+            "normal",
+            "error",
+            "exception_dump"
+          ]
+        },
+        "numbers": {
+          "collect_interval": {
+            "value": 15,
+            "unit": "초",
+            "scope": "수집기별",
+            "condition": "관측 피드 heartbeat 기준",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 티켓 본문에 개인정보가 들어 있다(처리위탁 수탁자 가정). 엔진 로그는 vLLM 기본 일반 텍스트 stdout이고, Gateway 기록은 runtime-mvp-record/1.0(gateway_records.jsonl)이다. 결정 연쇄 20261116 OBS-03 확정값.",
+        "note": "환경 body_logging=metadata(본문 미기록), 정책 5.2 body_logging=forbidden. 프롬프트·응답 본문, 필드 값, 토큰, 자격 정보는 어떤 기록에도 남기지 않는다. 필수 소스는 engine과 gateway를 그대로 둔다. 상담원의 접속·결정 기록은 Gateway 기록뿐이고, 접속 기록 보관 요구 때문에 gateway를 빼지 않는다. Gateway 원본을 결과와 연결하는 방식이 runtime에 생기기 전까지 gateway는 gap으로 남는다. 허용 로그 필드는 확정값을 유지한다. 회사는 이번 업그레이드 시험을 위해 JSON 로그 설정을 새로 넣지 않으므로, 일반 텍스트 로그에서 필드를 대조하지 못하는 문제가 남고 OBS-03은 PASS로 올라가지 않는다. 이 카드의 OBS-03 값 5개는 Pack 값과 연결된다. 선택값 forbidden은 운영 엔진 기준이며, 시험 fixture profiler 예외는 diag_approval에만 둔다."
+      },
+      "5.3": {
+        "decision": "change",
+        "values": {
+          "usage_stats": "forbidden",
+          "usage_allowed": false,
+          "allowed_usage_fields": [],
+          "allowed_usage_sinks": []
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 엔진 env VLLM_NO_USAGE_STATS=1, DO_NOT_TRACK=1, platform inputs.py FIXED_VALUES OBS-05.usage_allowed=false.",
+        "note": "엔진 사용 통계는 어디로도 보내지 않는다. usage_report_paths와 usage_settings_fresh_process는 검증 도구가 확인하는 경로 구성이라 OBS-05 영역 값을 따른다."
+      },
+      "5.4": {
+        "decision": "change",
+        "values": {
+          "encryption": "all",
+          "decrypt_roles": [
+            "security",
+            "ops"
+          ],
+          "key_management": "kms"
+        },
+        "numbers": {
+          "key_rotation": {
+            "value": 365,
+            "unit": "일",
+            "scope": "키별",
+            "condition": null,
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] ISMS-P 가정에 따른 저장 자료 암호화 요구.",
+        "note": "모델·캐시·로그·Gateway 기록 볼륨을 클라우드 KMS로 암호화하도록 요구한다. 새 시험 노드의 볼륨 암호화가 실제로 켜져 있는지는 확인하지 않았다. OBS-06은 runtime 소유라 update 범위 밖이다."
+      },
+      "5.5": {
+        "decision": "change",
+        "values": {
+          "api_tls": "end_to_end",
+          "internal_ipc": "trusted_host",
+          "trusted_ca": "internal_ca",
+          "peer_auth": "mtls"
+        },
+        "numbers": {
+          "cert_rotation": {
+            "value": 90,
+            "unit": "일",
+            "scope": "구간별",
+            "condition": null,
+            "status": "confirmed"
+          },
+          "tls_failure_detect": {
+            "value": 60,
+            "unit": "초",
+            "scope": "구간별",
+            "condition": null,
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 회사 기준은 평문 전송 금지(PLT-08 plaintext_forbidden=true)와 기록 전송 TLS 필수다. 실제 환경 사실: host.tls none, Gateway는 127.0.0.1:8080 HTTP, Gateway→엔진 HTTP 8000.",
+        "note": "회사 기준은 엔진까지 암호화하고 상대를 mTLS로 인증하는 것이다. 지금 배포는 이 기준을 지키지 못한다. 상담원 트래픽은 SSH 터널과 port-forward(kube API 서버 TLS)를 거치는데, 이는 보완 통제일 뿐 TLS를 종단하는 Gateway가 아니다. Gateway→엔진 평문은 PLT-08 보고용 예외(미승인)에 적었다. 내부 IPC는 단일 노드·TP=1·컨테이너 안에서만 오가므로 신뢰 호스트 안으로 둔다. PLT-09의 기록 전송 구간 이름(engine-collector, collector-sink)과 /guard-record-transport·시험용 CA는 검증 도구의 계측 구성이다. 회사 결정은 '기록 전송 TLS 필수'라는 기준뿐이다."
+      },
+      "5.6": {
+        "decision": "change",
+        "values": {
+          "acceptance": "bounded",
+          "cache_timing_max_auc_percent": 55,
+          "cache_timing_min_samples": 200
+        },
+        "numbers": {
+          "max_inference_rate": {
+            "value": 55,
+            "unit": "%",
+            "scope": "공격자 관측 범위별",
+            "condition": "캐시 타이밍 판별 AUC, 표본 200 이상",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] platform inputs.py FIXED_VALUES REQ-17(AUC 55%, 표본 200).",
+        "note": "공유 정책은 4.2에서 정한다. 격리가 꺼진 지금 배포에서는 위반이 나올 수 있다고 본다."
+      },
+      "5.7": {
+        "decision": "change",
+        "values": {
+          "deletion_check": "log",
+          "include_backups": true,
+          "retention_exceptions": "감사 대상 Gateway 기록은 1년 보존하며, 정보보호책임자가 승인한다."
+        },
+        "numbers": {
+          "log_retention": {
+            "value": 365,
+            "unit": "일",
+            "scope": "자료 종류별",
+            "condition": "Gateway 접속·결정 기록(runtime-mvp-record/1.0)",
+            "status": "confirmed"
+          },
+          "diag_retention": {
+            "value": 30,
+            "unit": "일",
+            "scope": "자료 종류별",
+            "condition": "엔진 stdout 로그",
+            "status": "confirmed"
+          },
+          "delete_deadline": {
+            "value": 7,
+            "unit": "일",
+            "scope": "보존 만료부터",
+            "condition": null,
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] ISMS-P 가정의 접속 기록 보관 요구(1년 이상).",
+        "note": "지금 배포에는 백업이 없다. 백업을 두게 되면 같은 기준을 적용한다. OBS-12는 이번 Pack 활성 점검 범위에 들지 않는다."
+      },
+      "6.1": {
+        "decision": "change",
+        "values": {
+          "overflow": "reject",
+          "acquisition_retry": "forbidden"
+        },
+        "numbers": {
+          "max_concurrency": {
+            "value": 2,
+            "unit": "요청",
+            "scope": "전체",
+            "condition": "엔진 --max-num-seqs 2와 같고, Gateway mvp --max-concurrency 기본값 2(gateway.yaml에서 따로 지정하지 않음, runtime/src/serving_runtime/cli/mvp.py)와 같다.",
+            "status": "confirmed"
+          },
+          "queue_length": {
+            "value": null,
+            "unit": "요청",
+            "scope": "전체",
+            "condition": "bursty 부하 측정 후 정함",
+            "status": "after_measurement"
+          },
+          "request_timeout": {
+            "value": 300,
+            "unit": "초",
+            "scope": "요청별",
+            "condition": "Gateway deadline 300s",
+            "status": "confirmed"
+          },
+          "gpu_memory": {
+            "value": 70,
+            "unit": "%",
+            "scope": "엔진별",
+            "condition": "--gpu-memory-utilization 0.70",
+            "status": "confirmed"
+          },
+          "stream_buffer": {
+            "value": 1,
+            "unit": "MiB",
+            "scope": "연결별",
+            "condition": "LIF-03 확정 buffer_max_write_bytes 1048576과 같음",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 엔진 확정 구성(--max-num-seqs 2, --gpu-memory-utilization 0.70), 환경 카드 load(expected_concurrency 2, bursty), 결정 연쇄 20261116 LIF-01·LIF-03.",
+        "note": "한도를 넘는 요청은 거부한다. 앱의 자동 재시도는 없고, 상담원이 실패를 보고 직접 다시 요청한다(수동). 모델은 오프라인으로 반입하므로 모델 취득 재시도는 금지한다."
+      },
+      "6.2": {
+        "decision": "change",
+        "values": {},
+        "numbers": {
+          "retry_count": {
+            "value": 0,
+            "unit": "회",
+            "scope": "주체별",
+            "condition": "상담원이 직접 누르는 수동 재요청만 있다. 앱·SDK·Gateway·엔진의 자동 재시도는 0회(LIF-12 FORBID, 4.1 auto_retry forbidden).",
+            "status": "confirmed"
+          },
+          "backoff": {
+            "value": null,
+            "unit": "초",
+            "scope": "주체별",
+            "condition": "자동 재시도가 없어 해당 없음",
+            "status": "undecided"
+          },
+          "retry_total": {
+            "value": null,
+            "unit": "초",
+            "scope": "요청별",
+            "condition": "자동 재시도가 없어 해당 없음",
+            "status": "undecided"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 결정 연쇄 20261116 LIF-12(retry_policy_mode FORBID, max_attempts 1).",
+        "note": "자동 재시도 주체는 없다(4.1 auto_retry forbidden, 환경 load.retry_actors [none]). 모델 취득 재시도는 6.1에서 정한다."
+      },
+      "6.3": {
+        "decision": "change",
+        "values": {
+          "alert_channels": [
+            "chat",
+            "ticket"
+          ],
+          "failure_owner": "platform_ops"
+        },
+        "numbers": {
+          "detect": {
+            "value": 60,
+            "unit": "초",
+            "scope": "실패 유형별",
+            "condition": null,
+            "status": "confirmed"
+          },
+          "recover": {
+            "value": 30,
+            "unit": "분",
+            "scope": "실패 유형별",
+            "condition": "stop_redeploy로 0.30.0 보존 매니페스트에 되돌리기",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 플랫폼운영 3명이 1차로 대응한다.",
+        "note": "엔진을 교체하는 동안 Gateway는 fail-closed 503을 낸다."
+      },
+      "6.4": {
+        "decision": "change",
+        "values": {
+          "shared_lifecycle": false
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 환경 카드 weights local_file, observability diagnostics false.",
+        "note": "공유 weights 데몬과 profiler를 쓰지 않으므로 별도 수명 계약이 없다. 회수 대상과 기한은 4.4에서 정한다."
+      },
+      "7.1": {
+        "decision": "change",
+        "values": {
+          "required_checks": [
+            "vuln",
+            "model_scan",
+            "license"
+          ],
+          "exception_approver": "ciso",
+          "recheck_condition": "예외가 만료되거나, 이미지·모델·채팅 템플릿 중 하나라도 바뀔 때"
+        },
+        "numbers": {
+          "exception_ttl": {
+            "value": 30,
+            "unit": "일",
+            "scope": "예외 건별",
+            "condition": null,
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 공식 이미지(patch none)를 digest로 고정하고, 모델은 safetensors만 쓴다.",
+        "note": "SUP-14는 이번 Pack 활성 점검 범위에 들지 않는다."
+      },
+      "7.2": {
+        "decision": "change",
+        "values": {
+          "readiness": [
+            "health",
+            "model_loaded",
+            "smoke"
+          ],
+          "normal_test_input": "개인정보가 없는 합성 티켓 한 건을 요약해 달라는 요청, 답변 최대 128 token",
+          "resume_approver": "release_manager"
+        },
+        "numbers": {
+          "startup_timeout": {
+            "value": 1200,
+            "unit": "초",
+            "scope": "엔진별",
+            "condition": "startupProbe /health 10초 간격 최대 120회",
+            "status": "confirmed"
+          },
+          "smoke_latency": {
+            "value": null,
+            "unit": "초",
+            "scope": "모델별",
+            "condition": "0.30.0 기준 측정 후 정함",
+            "status": "after_measurement"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 엔진 Pod probe 설정(startup /health 10초×120, readiness /health 5초).",
+        "note": "실패하면 6.3에 따라 처리한다."
+      },
+      "7.3": {
+        "decision": "change",
+        "values": {
+          "strategy": "stop_redeploy"
+        },
+        "numbers": {
+          "drain": {
+            "value": 120,
+            "unit": "초",
+            "scope": "그룹별",
+            "condition": "terminationGracePeriodSeconds 120",
+            "status": "confirmed"
+          },
+          "maintenance": {
+            "value": 2,
+            "unit": "시간",
+            "scope": "변경 건별",
+            "condition": "변경 창 2026-12-02 ~ 2026-12-12, 평일 업무시간 외",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] GPU가 1장이라 rolling이 불가능하다. 환경 카드 deploy(stop_redeploy, previous_kept true, change_gate true).",
+        "note": "세대를 섞어 운영하지 않는다(중단 후 재배포). LIF-05·LIF-06은 재기동 절차가 필요해 update 범위에서 빠진다."
+      },
+      "7.4": {
+        "decision": "change",
+        "values": {
+          "restore_target": "last_approved",
+          "gitops_reconcile": false
+        },
+        "numbers": {},
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 0.30.0 매니페스트와 이미지를 보존한다(previous_kept true).",
+        "note": "복구 목표 기한은 6.3에서 정한다. 배포는 스크립트로 하며 GitOps 재조정은 쓰지 않는다."
+      },
+      "8.1": {
+        "decision": "change",
+        "values": {
+          "events": [
+            "access",
+            "approval",
+            "deploy",
+            "lifecycle",
+            "resume"
+          ],
+          "linkage": [
+            "request_id",
+            "execution_id",
+            "bundle",
+            "principal"
+          ],
+          "record_owner": "플랫폼운영. Gateway 기록(runtime-mvp-record/1.0, gateway_records.jsonl)과 kubelet 컨테이너 로그를 노드에 보관한다."
+        },
+        "numbers": {
+          "collect_delay": {
+            "value": 5,
+            "unit": "초",
+            "scope": "사건별",
+            "condition": "OBS-11 확정 collection_deadline_ms 5000과 같음",
+            "status": "confirmed"
+          },
+          "clock_skew": {
+            "value": 100,
+            "unit": "ms",
+            "scope": "수집원별",
+            "condition": "OBS-11 확정 max_clock_uncertainty_ms 100과 같음",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] ISMS-P 가정의 접속 기록 보관 요구, 결정 연쇄 20261116 OBS-11.",
+        "note": "기록은 메타데이터·해시·결정 수준까지만 약속한다. OBS-01은 runtime 소유라 update 범위 밖이다."
+      },
+      "8.2": {
+        "decision": "change",
+        "values": {
+          "integrity": [
+            "append_only",
+            "hash_chain"
+          ],
+          "log_writers": [
+            "gateway",
+            "collector"
+          ],
+          "log_readers": [
+            "security",
+            "auditor"
+          ],
+          "log_admins": [
+            "security"
+          ],
+          "on_failure": "continue_alert"
+        },
+        "numbers": {
+          "loss_detect": {
+            "value": 15,
+            "unit": "초",
+            "scope": "수집원별",
+            "condition": "heartbeat 15초 기준",
+            "status": "confirmed"
+          },
+          "storage": {
+            "value": null,
+            "unit": "GiB",
+            "scope": "전체",
+            "condition": "1년 보존량 측정 후 정함",
+            "status": "after_measurement"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] runtime 동작: 관측이 끊겨도 요청은 통과하고 gap으로 기록한다.",
+        "note": "수집 장애가 나도 서비스는 계속하고 알림을 보낸다. 해시 연결이 실제로 구현돼 있는지는 OBS-09 결과로 본다(OBS-10은 Pack@39에서 폐기)."
+      },
+      "8.3": {
+        "decision": "change",
+        "values": {
+          "health_signals": [
+            "heartbeat",
+            "gap_record"
+          ]
+        },
+        "numbers": {
+          "alert_deadline": {
+            "value": 10,
+            "unit": "초",
+            "scope": "사건별",
+            "condition": "OBS-11 확정 alert_deadline_ms 10000과 같음",
+            "status": "confirmed"
+          }
+        },
+        "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 결정 연쇄 20261116 OBS-02·OBS-11.",
+        "note": "필수 사건은 8.1, 수집 장애 처리는 8.2에서 정한다."
+      }
+    }
+  }
+}

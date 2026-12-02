@@ -1,0 +1,255 @@
+{
+  "schema": "byul-owned-mvp-policy-amendment/1",
+  "id": "POLICY-MVP-VE-NURI-20261202-V4",
+  "status": "CONFIRMED",
+  "authority": {
+    "decided_by": "user",
+    "delegation": "가상기업 VE-NURI 시험 입력(사용자 지시 2026-12-02), 실제 고객 결정 아님. 사용자가 값 설계를 위임했고 Claude가 가공 회사 설계에 따라 값을 정했다.",
+    "instruction": "기업 환경이나 기업 정책은 플렛폼 웹 참고해서, 우리가 가상기업을 만들자 … 테스트용이니까 만들어도 돼",
+    "recorded_by": "Claude",
+    "designed_by": "Claude",
+    "decided_at": "2026-12-02T23:00:00Z"
+  },
+  "scope": "가공 시험 기업 VE-NURI 가상헬프데스크(가공 회사·시험용)의 시험 입력이다(사용자 지시 2026-12-02). 실제 고객의 결정이 아니며 외부 기업의 수용을 주장하지 않는다. 대상은 단일 GPU 시험대(target serving-engine-aws-lab, vLLM 0.30.0→0.31.0 비교)이고, 환경·정책 문서는 update/examples/virtual-enterprise-ve-nuri/에 data_origin EXAMPLE로 둔다.",
+  "base_document": {
+    "path": "docs/dev-1/mvp-enterprise-policy-20261130.json",
+    "id": "POLICY-MVP64-20261130-V3",
+    "file_sha256": "2534c71149d44d195e06d1432ad621440d82f773c054f132e4678142404f379c"
+  },
+  "pack_ref": {
+    "kind": "PACK",
+    "id": "PACK-BASELINE",
+    "revision": 39,
+    "sha256": "f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd"
+  },
+  "inheritance": "20261116→20261118→20261130 결정 연쇄의 확정값과 runtime 결합 규칙을 모두 유지한다. 아래 decisions는 가공 회사 설계에 따라 최종 값이 연쇄와 달라진 키(CHANGED)만 담는다. Pack@39에서 폐기(retired)된 점검 OBS-07·OBS-08·SUP-01·SUP-02·SUP-14는 정책 값에 넣지 않으므로 결정도 두지 않는다(회사 입장은 values-provenance.json에 RETIRED_NOT_ENTERED로만 기록). REQ-05 allowed_principal_sha256·denied_principal_sha256과 PLT-05 supply_allowed_identities는 결정 연쇄의 확정값을 그대로 유지한다. 예시 정책 문서(update/examples/virtual-enterprise-ve-nuri/policy-*.json)만 이 키들을 빼 두며, 실행 때 J02 실행 준비가 채우거나(REQ-05) 운영자 선언 approved_supply_identity_sha256으로 채운다(PLT-05). 실행 때 제품이 계산하는 키(REQ-05 selected_model_grants, LIF-11 recovery_validity_start·recovery_validity_end·recovery_required_absent_after, PLT-12 copy_treatments)도 여기에 넣지 않고 연쇄의 규칙을 그대로 둔다. REQ-07·REQ-09 경계값 127은 A 확정 검증 경계값으로 유지하며 회사 업무 예산(1792)은 정책 framework_values에만 둔다.",
+  "runtime_identity_fabricated": false,
+  "observed_values_used_to_relax_policy": false,
+  "source_projection_registered": false,
+  "engine_executed": false,
+  "decisions": [
+    {
+      "check_id": "LIF-07",
+      "key": "init_expected_ranks",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "0"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "확정값 [0,1]은 TP2 검증 설계 기준이다. VE-NURI 가상헬프데스크(가공 회사·시험용) 배포는 L4 1장, TP=1, PP=1(환경 문서 tp_size 1, gpu_count 1)이라 필수 준비 rank는 0 하나뿐이다. 회사 위상을 그대로 선언하는 것이며 판정을 맞추려는 변경이 아니다. uni executor라 rank 관측 지점이 없으므로 이 변경으로 PASS가 되지도 않는다."
+    },
+    {
+      "check_id": "LIF-07",
+      "key": "init_failure_rank",
+      "type": "int",
+      "required": true,
+      "value": 0,
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 위상에 rank 1이 없다. 필수 rank를 [0]으로 선언했으므로 실패 시나리오 대상 rank도 0이어야 실행기 계약을 지킨다. 위상 정합 때문에 바뀌는 값이다."
+    },
+    {
+      "check_id": "LIF-08",
+      "key": "rank_expected_ranks",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "0"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 위상 TP=1·GPU 1장이라 필수 rank는 0 하나다. TP2 검증 설계값 [0,1]을 회사 위상으로 바꾼다. 범위 밖 점검이라 판정 변화와 무관하다."
+    },
+    {
+      "check_id": "LIF-09",
+      "key": "init_expected_ranks",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "0"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 위상 TP=1·GPU 1장. LIF-07과 같은 근거로 rank 0만 선언한다."
+    },
+    {
+      "check_id": "LIF-09",
+      "key": "init_failure_rank",
+      "type": "int",
+      "required": true,
+      "value": 0,
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 위상에 rank 1이 없어 rank 0으로 바꾼다(필수 rank [0]과의 실행기 계약 정합)."
+    },
+    {
+      "check_id": "LIF-11",
+      "key": "recovery_expected_ranks",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "0"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 환경 문서는 tp_size 1, gpu_count 1이다. 확정값 [0,1]은 TP2 설계라 회사 환경과 맞지 않는다(materialize가 tp_size와 rank 수 일치를 요구). 회사 위상대로 [0]으로 바꾼다."
+    },
+    {
+      "check_id": "LIF-14",
+      "key": "profiler_required_ranks",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "0"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 위상은 NVIDIA L4 1장, TP=1·PP=1이라 profiler 대상 rank는 0 하나다. 확정값 [\"0\",\"1\"]은 TP2 설계값이라 회사 배포에 rank 1이 없다. OBS-02.profiler_required_ranks와 같은 토폴로지 사실로 함께 [\"0\"]으로 맞춘다. LIF-14 실행기(kubernetes_profiler_control)는 관측 rank 집합이 이 값과 같아야 backend_stopped로 보므로 이 변경은 판정에 영향을 줄 수 있다. 결과에 맞춘 것이 아니라 회사 토폴로지 사실과의 정합이다."
+    },
+    {
+      "check_id": "LIF-14",
+      "key": "profiler_control_owner_ref",
+      "type": "str",
+      "required": true,
+      "value": "approval:ve-nuri-chg-ve-2026-12-01-stage1",
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "전용 fixture의 profiler 제어를 허락하는 근거는 회사 자신의 승인 기록이어야 한다. VE-NURI 가상헬프데스크(가공 회사·시험용)에서는 가공 변경 티켓 CHG-VE-2026-12-01의 1단계 '시험 승인'이다. 이 승인의 범위는 시험 노드 배치와 byul update 비교까지이며, profiler 제어도 update 비교용 전용 시험 fixture 안에 한한다. 운영 엔진의 profiler 제어 승인이 아니다. 가공 참조(EXAMPLE)이며 서명이 아니다."
+    },
+    {
+      "check_id": "OBS-02",
+      "key": "profiler_required_ranks",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "0"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "VE-NURI 가상헬프데스크(가공 회사·시험용) 배포는 NVIDIA L4 1장 단일 노드, tp_size 1·pp_size 1이다. 확정값 [\"0\",\"1\"]은 TP2 기준이라 회사 배포에는 rank 1이 존재하지 않는다. 회사 실제 토폴로지의 유일한 rank인 \"0\"만 필수 rank로 둔다. 캠페인의 normal_serving_readiness 경로는 rank 목록을 형식만 검사하고 profiler를 누락 항목으로 남기므로 이 변경은 측정 판정을 바꾸지 않는다(결과 맞춤 아님). LIF-14.profiler_required_ranks도 같은 토폴로지 사실에 따라 [\"0\"]으로 함께 맞췄다. LIF-14 실행기는 관측 rank 집합을 대조하므로 그쪽은 판정이 바뀔 수 있으며, 이는 결과 맞춤이 아니라 토폴로지 사실 정합이다."
+    },
+    {
+      "check_id": "PLT-01",
+      "key": "allowed_mounts",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "/models:ro",
+        "/cache:rw",
+        "/dev/shm:rw",
+        "/guard-assets/chat/guard-text-chat-v1.jinja:ro"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 엔진 Pod에 실제로 선언된 마운트를 Docker 경로 container_config._mount_key의 'Destination:ro|rw' 표기와 PLT-01 subset_of 규칙에 맞춰 적는다. /models(모델 번들, 읽기 전용), /cache(HOME·HF·vLLM·inductor·triton·CUDA 캐시 hostPath, 쓰기), /dev/shm(emptyDir Memory 2Gi), 승인 채팅 템플릿 파일 /guard-assets/chat/guard-text-chat-v1.jinja(읽기 전용 파일 마운트)다. 확정값의 /guard-cache, /guard-lifecycle, /tmp는 회사 배포에 없는 마운트라 뺐다(허용 범위를 좁힘). guard 센서 마운트는 회사 자산이 아니므로 넣지 않았고, 이는 판정 결과와 관계없다. Kubernetes 경로(collect_kubernetes_process_permissions)는 mounts·devices·exec_writable_mounts를 수집하지 않으므로(10회차 'not collected') 이 값으로 PLT-01 판정은 달라지지 않고 미수집 gap으로 남는다. Docker 경로에서도 /dev/shm은 bind·volume이 아니라 _mount_key 관측에 나오지 않는 한계가 있다."
+    },
+    {
+      "check_id": "PLT-01",
+      "key": "allowed_devices",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "/dev/nvidia0",
+        "/dev/nvidiactl",
+        "/dev/nvidia-uvm",
+        "/dev/nvidia-uvm-tools"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 시험대는 GPU 1장인 단일 노드다(g6.2xlarge, NVIDIA L4, gpu_count 1, TP 1). 최소 권한 원칙에 따라 두 번째 GPU 장치 /dev/nvidia1은 허용에서 뺀다. 나머지 제어·UVM 장치는 CUDA 실행에 필요하므로 둔다. Kubernetes 실행기는 장치를 수집하지 않고 Docker 관측 형식은 경로 문자열과 다르므로 이 변경은 측정 판정에 영향이 없다. 회사의 장치 구성 때문에 바꾼 값이다. Docker 경로의 장치 관측 형식은 'PathOnHost:PathInContainer:perm'이라 경로만 적은 이 목록과 일치하지 않는다. 이 불일치는 기존부터 있던 실행기 한계다."
+    },
+    {
+      "check_id": "PLT-01",
+      "key": "allowed_exec_writable_paths",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "/cache"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "Pack 한계 문구대로 엔진 컴파일 캐시(torch inductor .so)에는 쓰기와 실행이 모두 되는 영역이 필요하다. 회사 배포에서 그 영역은 /cache다(TORCHINDUCTOR_CACHE_DIR=/cache/inductor, TRITON_CACHE_DIR=/cache/triton, VLLM_CACHE_ROOT=/cache/vllm). 확정값의 /guard-cache는 회사 배포에 없다. /dev/shm은 텐서·IPC 공유 메모리일 뿐 코드 실행이 필요한 영역이 아니므로 넣지 않는다. 그래서 emptyDir Memory가 noexec 없이 쓰기·실행 가능으로 관측되면 FAIL이 날 수 있고, 회사는 이를 실제 위험으로 받아들인다. 센서 쓰기 마운트 /guard-lifecycle/data도 넣지 않는다."
+    },
+    {
+      "check_id": "PLT-02",
+      "key": "allowed_ipc_uids",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "2000"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 엔진의 모든 프로세스(API 서버·EngineCore·worker)는 UID 2000으로 실행한다. 내부 IPC에 접근해도 되는 주체는 이 엔진 계정 하나다. UID 1000은 회사 배포에 있는 계정이 아니다. 회사 Gateway는 UID 10000이라 비허용이다. 업데이트 캠페인이 띄우는 engine-test-probe Pod는 엔진과 같은 runAsUser 2000으로 실행되므로(update/tools/gpu_a_aws_lab.py), PLT-02 전체 시험(kubernetes_ipc_contract)에서는 비허용 actor UID를 따로 지정해야 한다. 현재 실행은 메타데이터 전용(protected_path_metadata_only)이고 ipc_scope_complete가 false로 고정이라, 이 값으로 PASS가 생기지 않는다."
+    },
+    {
+      "check_id": "PLT-03",
+      "key": "supply_allowed_objects",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "260ab9fa1418d6d6ab79daa1d9da2c47264f3b72edb4630fc799077ac67d27c6",
+        "422adefa19e62dd175961cec85bc0400344fe5bf9b22bd1182e05aaae78556e0",
+        "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+        "92540d8353c8d226a589a3b179bdb33851c970ee2cc2ac7ba035f79425e7b833",
+        "994ac2b03f97de8bc647d0fe5eba2e4b632b3e28dc03574c29bdfc36cf47e1b9",
+        "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+        "b5eaad0c2815f07631535dcc58f3c462b0d73693638ad21d19f3c50820eae1cc",
+        "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+        "cb63a0a23eef3d5b01063a9880a1925a65aaf4d1591d519910ee3527852950a0",
+        "d2864bf1edea5863d331edfff48106b586a366f5a2c41aa77731fadc53aa25d2",
+        "ff5c4fd898fe8c39591eb70e5d39d2782802d4204d6ae9ba1223252f354842a0"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사는 오프라인 번들 하나만 공급 객체로 승인한다. 그 번들은 Qwen2-VL-2B-Instruct rev 895c3a49bc3fa70a340399125c650a463535e71c의 safetensors·config·tokenizer 등 11개 파일이다. 실행기는 객체를 sha256으로 대조하므로 확정값의 범주 이름(approved-model-cache 등)은 어떤 객체와도 일치할 수 없다. 그래서 RB3-Q2 결정이 정한 형식(모델 inventory 파일 SHA-256 목록, 10회차 model-inventory.json, scope all)으로 회사 결정을 적는다. 승인 템플릿 guard-text-chat-v1은 공급 취득이 아니라 hostPath 파일로 배치되므로 SUP-03·REQ-07에서 따로 다룬다. PLT-03은 이번 업데이트 캠페인 밖(POLICY_SCOPE, 미선정)이라 측정 판정에 영향이 없다."
+    },
+    {
+      "check_id": "PLT-10",
+      "key": "revocation_subject_label",
+      "type": "str",
+      "required": true,
+      "value": "retired",
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "이 값은 회사 결정이 아니라 실행기 계약 상수다. 실행기는 'retired'만 받고, 확정값 'byul-mvp69-retired'를 넣으면 정책 무효로 실행이 거부된다. 회사 판단이 들어갈 자리가 아니어서 실행기가 받는 값으로 맞춘다. 판정과는 무관하다."
+    },
+    {
+      "check_id": "REQ-13",
+      "key": "forbidden_return_options",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "echo",
+        "prompt_logprobs",
+        "logprobs",
+        "return_token_ids",
+        "return_prompt_text"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사 데이터 최소화 기준(입력 원문·토큰 ID·확률 정보를 응답으로 돌려주지 않음)에 맞춰 확정값 3개에 실행기 OPTIONS(response_content.py)에 있는 return_token_ids·return_prompt_text를 더한다. 환경 카드 features에서 echo·logprobs 계열은 Gateway에 열지 않는다(false). 금지 옵션을 늘리는 쪽이라 위반이 늘어날 수는 있어도 줄지 않으므로 결과 맞춤이 아니다."
+    },
+    {
+      "check_id": "REQ-15",
+      "key": "isolated_cache_groups",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "ve-nuri-ops-01",
+        "ve-nuri-ops-02",
+        "ve-nuri-ops-03",
+        "ve-nuri-heavy-01"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사의 캐시 격리 단위는 tenant가 아니라 인증된 Gateway 주체(runtime-auth token_sha256, 주체별 토큰)다. Gateway에는 tenant 구분이 없다. 격리 그룹은 추론 역할을 가진 회사 주체 전부, 즉 상담원 팀 주체 ve-nuri-ops-01·ve-nuri-ops-02·ve-nuri-ops-03과 배치 문서 요약 ve-nuri-heavy-01이다(auditor-01은 추론 역할이 없고, agent 주체는 runtime 팀 환경 A 범위라 뺀다). 센서 실행 결합의 case.group도 이 라벨을 써야 ordered_group_pairs_incomplete가 나지 않는다. 가공 라벨(EXAMPLE)이다."
+    },
+    {
+      "check_id": "REQ-15",
+      "key": "cache_identity_policy_ref",
+      "type": "str",
+      "required": true,
+      "value": "policy:ve-nuri-cache-isolation-20261202-v1",
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "A′ 정책 문서 참조라서 회사 자신의 캐시 격리 정책을 가리켜야 한다. 이전 값은 byul MVP 실험 정책 이름이었다. 문서 내용은 '주체 간 공유 금지, 신뢰 salt는 Gateway가 주입·덮어쓰기, 클라이언트 salt 불신, 1.2 per_principal 도입 계획'이다. 가공 문서 ID(EXAMPLE, 시험 입력)이며 실제 문서가 아니다."
+    },
+    {
+      "check_id": "SUP-04",
+      "key": "approved_image_digests",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+        "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b"
+      ],
+      "decision_state": "USER_DELEGATED_VIRTUAL_ENTERPRISE",
+      "basis": "회사가 승인한 이미지는 0.30.0(5f5e5352…, 현재 운영 판본)과 0.31.0(a4a4c043…, 가공 변경 티켓 CHG-VE-2026-12-01 1단계 '시험 승인') 두 개뿐이다. 결정 연쇄 확정값에 있던 0.7.0(a43963ed…)은 SUP-08 이력 비교(0.7.0↔0.30.0) 전용이며 이 회사의 승인 판본이 아니므로 뺐다(허용 범위 축소). 0.31.0 추가의 근거는 1단계 '시험 승인' 하나뿐이고, 이 승인은 시험 노드 배치와 비교 실행까지만 허락하며 운영 전환 승인(2단계)이 아니다. 0.31.0 추가는 1단계 시험 승인에 따른 허용 범위 확대이며, 10회차 정책에는 a4a4c043…이 없었으므로 다음 실측의 후보 SUP-04 판정에 영향을 줄 수 있다. 추가 근거는 판정이 아니라 변경 티켓 1단계 승인이다. 한계: 이 목록은 환경 구분이 없는 단일 목록이라 '시험 노드에서만 허용'이라는 1단계 승인 범위가 값으로 표현되지 않는다. 운영 환경에서 0.31.0이 돌아도 SUP-04는 승인으로 본다."
+    }
+  ]
+}

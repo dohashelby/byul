@@ -75,7 +75,10 @@ RUN_LABEL_SESSION_CHECKS = frozenset({"REQ-06"})
 ROOT = Path(__file__).resolve().parents[1]
 ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261118.json",
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261130.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261130.json",
+                        # Fictional test enterprise VE-NURI (user instruction 2026-12-02; not a real
+                        # customer decision). Inputs: examples/virtual-enterprise-ve-nuri/.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261202.json")
 
 
 def enterprise_policy_values(pack, checks):

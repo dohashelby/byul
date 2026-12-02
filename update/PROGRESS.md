@@ -1,3 +1,10 @@
+## 2026-12-03 — 가상 시험 기업 VE-NURI 입력값
+
+- 한 일: 사용자 지시(2026-12-02)로 가공 시험 기업 `VE-NURI 가상헬프데스크`를 만들고 플랫폼 웹 입력 전체를 채웠다(`update/examples/virtual-enterprise-ve-nuri/`): 기준·후보 환경 문서, 판본별 정책 문서(보안 기능 요구 36개, Pack@39 활성 점검 정책값), 집행 intent, 값마다 출처·근거, README. 확정 결정 연쇄와 다른 값 19개는 개정 문서 `docs/dev-1/mvp-enterprise-policy-20261202.json`으로 캠페인 연쇄 4번째에 연결했다(단일 L4 rank 0, 회사 실제 마운트·공급 객체, SUP-04 승인 이미지 0.30.0·0.31.0, REQ-13 금지 옵션 확대 등). 결과에 맞춘 값은 넣지 않았다: REQ-07 127, PLT-08 평문 금지, OBS-03 필수 원본 gateway 유지.
+- 테스트 결과: 로컬 실행 없음. 플랫폼 계약 시험(`platform/api/tests/test_virtual_enterprise_inputs.py`)과 census 시험은 PR CI로 확인한다.
+- 다음 단계: 다음 실측에서 SUP-04 후보 승인과 REQ-13 확대 목록 반영 확인.
+- 막힌 것: 열린 결정(README 열린 결정 절) — OBS-02 구성요소 어휘, REQ-07 업무 예산 1792 시험 경로, PLT-01 Kubernetes 마운트 미수집, OBS-03 Gateway 원본 연결, 4.2 공용 계정 보완 선택지.
+
 ## 2026-12-02 — OBS-03·SUP-04 막힘 재확인, AWS 계정 교체
 
 - 한 일: 10회차 원본으로 PASS 불가 점검을 다시 봤다(`pass-unreachable-8-design.md` 4절). OBS-03은 표식 요청을 더해도 PASS 규칙이 막힌다: 기본 vLLM 로그가 JSON이 아니라 필드 목록이 없고, 필수 분기 `exception_dump`는 안전 4xx로 생기지 않으며, 정책 필수 원본에 runtime 담당 `gateway`가 있다(판정 의미·기업 정책 결정 필요). SUP-04는 노드 이미지 증명의 고정 `grpcurl`이 보존 노드에 없어 `NODE_IMAGE_INPUT_MISSING`으로 이미지 신원 확인부터 실패했다.

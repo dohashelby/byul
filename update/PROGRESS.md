@@ -4,6 +4,7 @@
 - 테스트 결과: 문서만 변경. PR #325 CI 전부 통과.
 - 다음 단계: 사용자가 무료 크레딧 때문에 AWS 계정을 바꿨다(2026-12-02). 새 계정에 실측 환경(L4·kubeadm·Cilium·두 판본 이미지·상주 모델·고정 grpcurl)을 만들어야 다음 실측을 할 수 있다.
 - 이전 결과: 새 계정 조직 SCP가 시드니 외 리전(서울 KMS 포함)을 막아 스냅샷 교차 계정 복사가 실패했다. 사용자 결정으로 새 계정에서 새로 구축한다. 이전 인스턴스의 설치 내역(패키지·kubeadm·Cilium·Tetragon·device plugin 판본, 매니페스트, 이미지 digest, lab 설치 스크립트 01~03, lab Gateway 이미지)을 운영자 Mac `~/.byul/old-instance-inventory-20261202/`에 저장한 뒤 이전 계정 자원을 모두 지웠다(S3는 `~/.byul/old-account-s3/`에 백업).
+- 구축기: `.github/scripts/gpu63/campaign_lab_build.sh`와 `lab/`(이전 노드 lab 기반 스크립트 + `03-campaign-node.sh`). 시드니 g6.2xlarge 단가 $1.27107, 구축 2시간 추정 $2.55(새 계정 크레딧). 실행 전 사용자 확인.
 - 막힌 것: 새 계정 GPU(G 계열) vCPU 할당량(지원 케이스 진행 중).
 
 ## 2026-12-02 — 9회차 ABORTED 11개 원인 수정

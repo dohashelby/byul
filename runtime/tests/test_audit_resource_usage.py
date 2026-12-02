@@ -155,6 +155,179 @@ class ResourceUsageTests(unittest.TestCase):
             self.assertIsInstance(mem_rows[0]["pid"], int)
             self.assertTrue(mem_rows[0]["wall"])
 
+    def test_byul_audit_resource_usage_toggle_disables_hooks_and_drifts_baseline(self) -> None:
+        from serving_runtime.audit_plugin.plugin import HookSpec, register, reset_registered_plugin
+        from serving_runtime.target.launch_settings import REVIEWED_IMAGES, comparison_rows
+        from serving_runtime.target.target import summarize_pods
+        from test_launch_settings import pod
+
+        class StubKVCacheManager:
+            def allocate_slots(self, request, num_new_tokens, *args, **kwargs):
+                return [[1, 2]]
+
+        class StubScheduler:
+            def _free_request(self, request, *args, **kwargs):
+                return None
+
+        class DummyTarget:
+            def render(self, *args, **kwargs):
+                return "ok"
+
+        fake_modules = {
+            "vllm": types.ModuleType("vllm"),
+            "vllm.v1": types.ModuleType("vllm.v1"),
+            "vllm.v1.core": types.ModuleType("vllm.v1.core"),
+            "vllm.v1.core.sched": types.ModuleType("vllm.v1.core.sched"),
+            "vllm.v1.core.sched.scheduler": types.ModuleType("vllm.v1.core.sched.scheduler"),
+            "vllm.v1.core.kv_cache_manager": types.ModuleType("vllm.v1.core.kv_cache_manager"),
+            "_byul_dummy_res_toggle": types.ModuleType("_byul_dummy_res_toggle"),
+        }
+        fake_modules["vllm.v1.core.sched.scheduler"].Scheduler = StubScheduler
+        fake_modules["vllm.v1.core.kv_cache_manager"].KVCacheManager = StubKVCacheManager
+        fake_modules["_byul_dummy_res_toggle"].DummyTarget = DummyTarget
+
+        saved = {k: sys.modules.get(k) for k in fake_modules}
+        sys.modules.update(fake_modules)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                log_path = Path(tmpdir) / "engine_audit.jsonl"
+                specs = [HookSpec(target=DummyTarget, attr_name="render", stage="chat_template_render")]
+                try:
+                    register(
+                        environ={
+                            "BYUL_AUDIT_LOG_PATH": str(log_path),
+                            "BYUL_AUDIT_SYS_HOOK": "0",
+                            "BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S": "0",
+                            "BYUL_AUDIT_RESOURCE_USAGE": "0",
+                        },
+                        specs=specs,
+                    )
+                    self.assertFalse(getattr(StubKVCacheManager.allocate_slots, "_byul_res_wrapped", False))
+                    self.assertFalse(getattr(StubScheduler._free_request, "_byul_res_wrapped", False))
+                finally:
+                    reset_registered_plugin()
+
+                try:
+                    register(
+                        environ={
+                            "BYUL_AUDIT_LOG_PATH": str(log_path),
+                            "BYUL_AUDIT_SYS_HOOK": "0",
+                            "BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S": "0",
+                        },
+                        specs=specs,
+                    )
+                    self.assertTrue(getattr(StubKVCacheManager.allocate_slots, "_byul_res_wrapped", False))
+                    self.assertTrue(getattr(StubScheduler._free_request, "_byul_res_wrapped", False))
+                finally:
+                    reset_registered_plugin()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
+        def _vllm_pod(env):
+            raw = pod([], command=["vllm", "serve"])
+            raw["spec"]["containers"][0]["env"] = list(env)
+            raw["status"]["containerStatuses"][0]["imageID"] = f"docker.io/library/reviewed@{REVIEWED_IMAGES['vllm']}"
+            return {"state": "ok", "last_value": summarize_pods({"items": [raw]}, "engine", "vllm"), "data_origin": "kubernetes_api"}
+
+        default_snap = _vllm_pod([])
+        self.assertEqual(
+            default_snap["last_value"]["launch_settings"]["settings"]["byul_audit_resource_usage"],
+            {"state": "observed", "value": True},
+        )
+        disabled_snap = _vllm_pod([{"name": "BYUL_AUDIT_RESOURCE_USAGE", "value": "0"}])
+        self.assertEqual(
+            disabled_snap["last_value"]["launch_settings"]["settings"]["byul_audit_resource_usage"],
+            {"state": "observed", "value": False},
+        )
+        rows = {r["field"]: r for r in comparison_rows({"byul_audit_resource_usage": True}, disabled_snap, "vllm")}
+        self.assertEqual(rows["launch_settings.byul_audit_resource_usage"]["state"], "drift")
+        self.assertIs(rows["launch_settings.byul_audit_resource_usage"]["observed"], False)
+
+    def test_allocate_slots_and_free_request_hook_overhead_within_50us_budget(self) -> None:
+        from serving_runtime.audit_plugin.resource_usage import install_resource_usage_hooks
+
+        class StubBlocks:
+            def __init__(self, ids: list[list[int]]) -> None:
+                self._ids = ids
+
+            def get_block_ids(self) -> list[list[int]]:
+                return self._ids
+
+        class StubKVCacheManager:
+            def allocate_slots(self, request, num_new_tokens, *args, **kwargs):
+                return StubBlocks([[0, 1, 2, 3]])
+
+            def get_blocks(self, request_id: str):
+                return StubBlocks([[0, 1, 2, 3]])
+
+        class StubScheduler:
+            def __init__(self) -> None:
+                self.kv_cache_manager = StubKVCacheManager()
+
+            def _free_request(self, request, *args, **kwargs):
+                return None
+
+        fake_modules = {
+            "vllm": types.ModuleType("vllm"),
+            "vllm.v1": types.ModuleType("vllm.v1"),
+            "vllm.v1.core": types.ModuleType("vllm.v1.core"),
+            "vllm.v1.core.sched": types.ModuleType("vllm.v1.core.sched"),
+            "vllm.v1.core.sched.scheduler": types.ModuleType("vllm.v1.core.sched.scheduler"),
+            "vllm.v1.core.kv_cache_manager": types.ModuleType("vllm.v1.core.kv_cache_manager"),
+        }
+        fake_modules["vllm.v1.core.sched.scheduler"].Scheduler = StubScheduler
+        fake_modules["vllm.v1.core.kv_cache_manager"].KVCacheManager = StubKVCacheManager
+
+        saved = {k: sys.modules.get(k) for k in fake_modules}
+        sys.modules.update(fake_modules)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                log_path = Path(tmpdir) / "engine_audit.core.pid3.jsonl"
+                writer = AuditSpanWriter(log_path, options=WriterOptions(async_write=True))
+                try:
+                    install_resource_usage_hooks(writer)
+                    sched = StubScheduler()
+                    req = types.SimpleNamespace(
+                        request_id="chatcmpl-bench-001-a1b2c3d4",
+                        external_req_id="chatcmpl-bench-001",
+                        num_prompt_tokens=128,
+                        num_output_tokens=64,
+                        mm_features=[],
+                        status="FINISHED_STOPPED",
+                    )
+                    # Warmup
+                    for _ in range(200):
+                        sched.kv_cache_manager.allocate_slots(req, 64)
+                    alloc_samples_ns: list[int] = []
+                    for _ in range(5000):
+                        t0 = time.perf_counter_ns()
+                        sched.kv_cache_manager.allocate_slots(req, 64)
+                        alloc_samples_ns.append(time.perf_counter_ns() - t0)
+                    alloc_samples_ns.sort()
+                    alloc_median_us = alloc_samples_ns[len(alloc_samples_ns) // 2] / 1000.0
+                    self.assertLessEqual(alloc_median_us, 50.0)
+
+                    free_samples_ns: list[int] = []
+                    for _ in range(1000):
+                        t0 = time.perf_counter_ns()
+                        sched._free_request(req)
+                        free_samples_ns.append(time.perf_counter_ns() - t0)
+                    free_samples_ns.sort()
+                    free_median_us = free_samples_ns[len(free_samples_ns) // 2] / 1000.0
+                    self.assertLessEqual(free_median_us, 50.0)
+                finally:
+                    writer.close()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

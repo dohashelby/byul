@@ -717,7 +717,8 @@ def _install_aux_collectors(
     )
     install_request_context_bindings()
     install_make_async_context_propagation()
-    install_resource_usage_hooks(writer, pod_uid=pod_uid)
+    if _env_bool(env, "BYUL_AUDIT_RESOURCE_USAGE", True):
+        install_resource_usage_hooks(writer, pod_uid=pod_uid)
     mem_interval_raw = (env.get("BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S") or "5.0").strip()
     try:
         mem_interval = float(mem_interval_raw)

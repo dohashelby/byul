@@ -33,6 +33,14 @@ class FieldOpeningPolicy:
     legacy_agent: bool = False
 
     @property
+    def enabled_flags(self) -> dict[str, bool]:
+        return {
+            "tools": self.tools.enabled,
+            "structured_output": self.structured_output.enabled,
+            "multimodal": self.multimodal.enabled,
+        }
+
+    @property
     def handles_tools(self) -> bool:
         return self.tools.enabled or self.legacy_agent
 
@@ -104,12 +112,7 @@ def require_product_gateway_profile(policy: Policy) -> None:
 def policy_feature_status(policy: Policy | None) -> dict[str, Any]:
     if policy is None:
         return {"feature_switches": None, "tested_combination": False}
-    switches = policy.feature_switches
-    enabled = {
-        "tools": switches.tools.enabled,
-        "structured_output": switches.structured_output.enabled,
-        "multimodal": switches.multimodal.enabled,
-    }
+    enabled = policy.feature_switches.enabled_flags
     tested = tuple(enabled.values()) in {
         (False, False, False), (True, True, False), (False, False, True),
     }

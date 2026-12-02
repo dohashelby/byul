@@ -6,7 +6,7 @@ and zeroday-lab experimentation keep their existing behavior.
 
 from __future__ import annotations
 
-from serving_runtime.policy.policy import PolicyState
+from serving_runtime.policy.policy import Policy, PolicyState
 
 PROFILE = "selected-default-text/1.0"
 # The Gateway validates these sampling fields for the default profile on both routes.
@@ -45,6 +45,12 @@ UNSUPPORTED_ENTRY_GROUPS = {
 }
 
 
+def _unsupported_selected_entries(policy: Policy) -> list[str]:
+    extras = sorted(rule.name for rule in policy.extra_fields if rule.name not in SAMPLING_FIELDS)
+    switches = [f"field_opening.{name}" for name, enabled in policy.feature_switches.enabled_flags.items() if enabled]
+    return extras + switches
+
+
 def validate_selected_profile(state: PolicyState) -> dict:
     """Return an A0/preflight-consumable result over the exact loaded policy."""
     report = {
@@ -80,13 +86,13 @@ def validate_selected_profile(state: PolicyState) -> dict:
                 "reason": "selected deployment requires runtime profile default",
             }
         )
-    unsupported = sorted(rule.name for rule in policy.extra_fields if rule.name not in SAMPLING_FIELDS)
+    unsupported = _unsupported_selected_entries(policy)
     if unsupported:
         report["violations"].append(
             {
                 "code": "UNSUPPORTED_SELECTED_ENTRY",
                 "fields": unsupported,
-                "reason": "extra_fields reopens options outside the selected text profile",
+                "reason": "extra fields or active switches open options outside the selected text profile",
             }
         )
     for rule in policy.extra_fields:

@@ -1,0 +1,47 @@
+# Strategic merge patch for the serving-engine Deployment (gpu-lab-split).
+# Enables the byul_audit vLLM general_plugins entry point on the engine node
+# and mounts only the engine-audit host directory writable so the engine-node
+# agent (G6) and control-node relay (G7) can collect per-process JSONL files.
+# Existing engine securityContext (non-root UID, dropped capabilities,
+# readOnlyRootFilesystem), RuntimeClass, args and other volumes stay unchanged.
+#
+# Apply:
+#   kubectl --context <context> -n <namespace> patch deployment serving-engine \
+#     --type strategic --patch-file deploy/gpu-lab-split/engine-audit.patch.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-engine
+spec:
+  template:
+    spec:
+      containers:
+        - name: engine
+          env:
+            - name: VLLM_PLUGINS
+              value: byul_audit
+            - name: BYUL_AUDIT_LOG_PATH
+              value: /srv/serving/observation/engine-audit/engine_audit.jsonl
+            - name: BYUL_AUDIT_ENGINE
+              value: vllm
+            - name: BYUL_AUDIT_FAIL_CLOSED_STARTUP
+              value: "1"
+            - name: BYUL_AUDIT_RUNTIME_FAIL_CLOSED
+              value: "0"
+            - name: BYUL_AUDIT_ASYNC_WRITE
+              value: "1"
+            - name: BYUL_AUDIT_SYS_HOOK
+              value: "1"
+            - name: BYUL_AUDIT_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+          volumeMounts:
+            - name: engine-audit
+              mountPath: /srv/serving/observation/engine-audit
+              readOnly: false
+      volumes:
+        - name: engine-audit
+          hostPath:
+            path: /srv/serving/observation/engine-audit
+            type: Directory

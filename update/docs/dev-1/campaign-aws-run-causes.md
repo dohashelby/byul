@@ -63,6 +63,7 @@
 | OBS-11 | 정상 도착 5종 모두 있음, `collection_independent_event_verified: false` | 수집 세션 생산자 인증·독립 사건 확인은 lab 수집기 계약 밖 | 원인 기록 UNKNOWN |
 | REQ-01 비교 | 양쪽 PASS인데 비교 NOT_COMPARABLE(`fixture_sha256`만 다름) | 등록 경로 15개는 같다. 0.31.0만 `elastic_ep` 두 경로의 안전 probe가 검토돼 있어 후보만 그 요청을 보낸다. 시험 자료가 실제로 달라 비교 불가가 맞다(경로·basis 차이를 지워 맞추지 않는다) | 앞단 이미지 소스 수집에 검토 근거 파일(`api_utils.py`·`handlers/http.py`)을 더했다. 0.30.0 소스가 같으면 0.30.0 GPU 이미지를 검토 목록에 더한다 |
 | PLT-09 비교 | 양쪽 PASS인데 비교 NOT_COMPARABLE(비교 정보 전부 비어 있음) | 실행기가 비교 정보를 쓰지 않았다 | 고침: 구간 계획(판본마다 바뀌는 수신 Pod 주소만 뺌)으로 비교 정보를 쓴다(`record_transport` 0.3.1) |
+| REQ-07 기능 | 양쪽 `after` 정상 대조가 `probe_error`라 기능 축 UNKNOWN | Kubernetes 요청 이름 목록(`REQ07_REQUEST`)에 사후 정상 대조 `after`가 빠져 전송이 거부했다(되돌린 전송 변경의 목록을 그대로 옮김) | 고침: `after`·`after-tokenize` 허용(안전 override 검사는 그대로) |
 
 ## 5. 다음
 

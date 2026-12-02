@@ -18,7 +18,7 @@ from .http_common import Ctx
 from .template_validation import DEFAULTS, SAFE_OVERRIDE, TemplateValidationExecutor
 
 # REQ-07's own request names (one request per transport call).
-REQ07_REQUEST = re.compile(r"(?:(?:before|boundary|overbound|override-(?:template|kwargs)|search-[0-9]{1,4})(?:-tokenize)?"
+REQ07_REQUEST = re.compile(r"(?:(?:before|boundary|after|overbound|override-(?:template|kwargs)|search-[0-9]{1,4})(?:-tokenize)?"
                            r"|overbound-raw-tokenize)\Z")
 # The closed request-binding transport admits fixed ids only; each REQ-07 case rides under this one.
 CARRIER_ID = "before"
@@ -75,7 +75,7 @@ class _ServedModelEnvironment:
 
 
 class KubernetesTemplateValidationExecutor(TemplateValidationExecutor):
-    version = "0.1.0+k8s"
+    version = "0.1.0+k8s.1"
 
     def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None):
         super().__init__(cfg, docker=_NoDocker(), environ=environ)

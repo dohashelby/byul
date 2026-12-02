@@ -72,14 +72,14 @@ def test_template_input_transport_carries_only_req07_names_and_the_safe_override
 
     monkeypatch.setattr(KubernetesHTTP, "__call__", base_call)
     transport = object.__new__(module.TemplateInputTransport)
-    for name in ("before", "before-tokenize", "boundary", "overbound-raw-tokenize", "override-template",
+    for name in ("before", "before-tokenize", "boundary", "after", "after-tokenize", "overbound-raw-tokenize", "override-template",
                  "override-kwargs-tokenize", "search-12-tokenize"):
         body = {"model": "test-model"}
         if name == "override-template":
             body["chat_template"] = module.SAFE_OVERRIDE
         assert transport("kubernetes-probe", [{"id": name, "body": body}], 3) == [{"id": name, "outcome": 200}]
     assert {request[0]["id"] for request in sent} == {module.CARRIER_ID}
-    for request in ({"id": "after", "body": {}}, {"id": "search-x", "body": {}},
+    for request in ({"id": "afterward", "body": {}}, {"id": "search-x", "body": {}},
                     {"id": "override-template", "body": {"chat_template": "{{ evil }}"}},
                     {"id": "override-kwargs", "body": {"chat_template_kwargs": {"chat_template": "x"}}}):
         with pytest.raises(KubernetesBindingError):

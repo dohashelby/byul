@@ -11,7 +11,7 @@
     {"request_id": "B", "upstream_request_id": "chatcmpl-B"}
   ],
   "sys_audit": {
-    "record_kind": "sys_audit", "scope": "request", "request_id": "chatcmpl-A",
+    "record_kind": "sys_audit", "audit_event": "subprocess.Popen", "scope": "request", "request_id": "chatcmpl-A",
     "pid": 100, "tid": 101, "pod_uid": "pod-u1", "wall": "2026-12-02T08:00:11Z"
   },
   "stage_span": {

@@ -1,2 +1,2 @@
-{"record_kind":"stage_span","stage":"tokenize","request_id":"chatcmpl-A","pid":100,"tid":101,"start_wall":"2026-12-02T08:00:10Z","end_wall":"2026-12-02T08:00:12Z"}
-{"record_kind":"stage_span","stage":"tokenize","request_id":"chatcmpl-B","start_wall":"2026-12-02T08:00:10Z","end_wall":
+{"record_kind":"stage_span","stage":"tokenize","cpu_ns":200000000,"request_id":"chatcmpl-A","pid":100,"tid":101,"start_wall":"2026-12-02T08:00:10Z","end_wall":"2026-12-02T08:00:12Z"}
+{"record_kind":"stage_span","stage":"tokenize","cpu_ns":200000000,"request_id":"chatcmpl-B","start_wall":"2026-12-02T08:00:10Z","end_wall":

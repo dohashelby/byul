@@ -1,15 +1,16 @@
-"""Pending defensive regressions from the December 2 attribution review."""
+"""Defensive regressions from the December 2 attribution review."""
 
 import gzip
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
+from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.observation import plugin_attribution as attribution
-from test_node_observation_relay import Origin, make
+from serving_runtime.observation.request_attribution import attribute_incident_window
+from test_node_observation_relay import Origin, gap_lines, make
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "attribution_review_20261202"
@@ -19,13 +20,6 @@ WINDOW = {"start_at": AT, "end_at": AT}
 
 def _input(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
-
-
-def _phase2_function(name):
-    function = getattr(attribution, name, None)
-    if function is None:
-        pytest.skip(f"phase 2 incident API is missing ({name})")
-    return function
 
 
 @pytest.fixture
@@ -40,15 +34,32 @@ def relay_paths(tmp_path):
         origin.recorder.close()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="damaged audit evidence still yields a sole request")
 def test_corrupt_concurrent_stage_cannot_prove_sole_request():
-    query = _phase2_function("query_stage_latency_window")
-    result = query(FIXTURES / "concurrent_gateway.jsonl", FIXTURES / "corrupt_audit.jsonl", **WINDOW)
+    clock_sample = {
+        "schema_version": "runtime-node-clock-sample/1.0",
+        "node": "gpu-node-1",
+        "gateway_observation_session_id": "1" * 32,
+        "evidence_sha256": "a" * 64,
+        "valid_from": "2026-12-02T08:00:10Z",
+        "sampled_at": AT,
+        "valid_until": "2026-12-02T08:00:12Z",
+        "offset_lower_ms": 0,
+        "offset_upper_ms": 0,
+    }
+    result = attribution.query_stage_latency_window(
+        FIXTURES / "concurrent_gateway.jsonl",
+        FIXTURES / "corrupt_audit.jsonl",
+        clock_sample=clock_sample,
+        **WINDOW,
+    )
     assert result["coverage"]["corrupt_lines"] == 1
-    assert result["verdict"] != "sole"
+    assert result["matched_stages"], result
+    assert result["window"]["clock_state"] == "bounded"
+    assert result["verdict"] == "candidate_set"
+    assert result["sole_request"] is None
+    assert result["reason"] == "degraded_coverage"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="first audit matcher hides the other stage candidate")
 def test_distinct_audit_and_stage_candidates_cannot_prove_one_request():
     data = _input("matching.json")
     observed = timestamp(data["event"]["observed_at"])
@@ -58,10 +69,7 @@ def test_distinct_audit_and_stage_candidates_cannot_prove_one_request():
     assert result["plugin_match"] is None, result
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="entered slots attest a stage, not a process exec")
 def test_entered_slot_does_not_attribute_non_exit_event():
-    if importlib.util.find_spec("serving_runtime.audit_plugin.sync_slots") is None:
-        pytest.skip("phase 2 synchronous stage slots are missing")
     data = _input("matching.json")
     observed = timestamp(data["event"]["observed_at"])
     result = attribution.build_plugin_attribution_evidence(
@@ -70,12 +78,7 @@ def test_entered_slot_does_not_attribute_non_exit_event():
     assert result["plugin_match"] is None, result
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="slot saturation reuses an in-flight handle")
 def test_slot_saturation_preserves_active_ownership(tmp_path):
-    if importlib.util.find_spec("serving_runtime.audit_plugin.sync_slots") is None:
-        pytest.skip("phase 2 synchronous stage slots are missing")
-    from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable
-
     data = _input("slot_saturation.json")
     stage = data["stage"]
     requests = data["request_ids"]
@@ -92,10 +95,8 @@ def test_slot_saturation_preserves_active_ownership(tmp_path):
     assert handles[-1] is None or requests[-1] in active
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="incident view ignores the native nested envelope")
 def test_incident_view_extracts_native_tetragon_event_and_process():
-    query = _phase2_function("attribute_incident_window")
-    result = query(
+    result = attribute_incident_window(
         gateway_records_path=FIXTURES / "concurrent_gateway.jsonl",
         engine_audit_path=None,
         observation_records_path=FIXTURES / "tetragon_exec.native.jsonl",
@@ -106,7 +107,6 @@ def test_incident_view_extracts_native_tetragon_event_and_process():
     assert event["process"]["pid"] == 100
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="relay reports healthy with an old mutable slot copy")
 def test_relay_copies_slot_update_beyond_initial_block(relay_paths):
     upstream, downstream, relay = relay_paths
     data = _input("relay_inputs.json")["in_place_slot"]
@@ -126,7 +126,6 @@ def test_relay_copies_slot_update_beyond_initial_block(relay_paths):
     assert copy.read_bytes() == source.read_bytes() or result["gaps_open"] > 0 or not result["ok"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="a missing middle rotation does not open a gap")
 def test_relay_reports_missing_middle_rotation(relay_paths):
     upstream, downstream, relay = relay_paths
     data = _input("relay_inputs.json")["rotation"]
@@ -147,8 +146,14 @@ def test_relay_reports_missing_middle_rotation(relay_paths):
         source.replace(backup(1))
         write(items)
     source.with_name(source.name + data["missing_suffix"]).unlink()
-    result = relay.run_once()
+    relay.run_once()
     output = downstream / data["file"]
     copied = [json.loads(line)["n"] for line in output.read_text().splitlines()]
     assert copied == data["visible_after_gap"]
-    assert result["gaps_open"] > 0 or not result["ok"]
+    gaps = gap_lines({"audit": downstream})
+    assert any(
+        gap["stream"] == f"engine_audit/{source.name}"
+        and gap["cause"] == {"name": "source_rotated", "error": "MissingGeneration"}
+        and gap["closed_at"] is not None
+        for gap in gaps
+    ), gaps

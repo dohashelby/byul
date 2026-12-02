@@ -314,6 +314,147 @@ class RelayGapsTests(unittest.TestCase):
             self.assertNotIn("r-35", rids)
             self.assertTrue(all("gap_id" not in r for r in rows))
 
+    def test_api_event_path_load_engine_audit_bundle_downgrades_sole_on_overlapping_relay_gap(self) -> None:
+        from serving_runtime.observation.request_attribution import project_request_attribution
+        from serving_runtime.observation.store import JsonlStore
+        from test_plugin_attribution import _gateway_pair, _tetragon_event
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        req_a = "a" * 32
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            for row in _gateway_pair(base, request_id=req_a, upstream_id=f"chatcmpl-{req_a}", start_s=0.0, end_s=50.0):
+                gw_store.append(row)
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            (audit_dir / "relay-gaps.jsonl").write_text(
+                json.dumps(
+                    {
+                        "schema": "node-observation-relay-gap/1.0",
+                        "gap_id": "g-api-1",
+                        "stream": "engine_audit/engine_audit.api.pid100.jsonl",
+                        "cause": "timeout",
+                        "opened_at": _iso(base, 10.0),
+                        "closed_at": _iso(base, 20.0),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (audit_dir / "engine_audit.api.pid100.jsonl").write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "record_kind": "sys_audit",
+                                "scope": "request",
+                                "audit_event": "subprocess.Popen",
+                                "request_id": f"chatcmpl-{req_a}",
+                                "gateway_request_id": req_a,
+                                "pod_uid": "pod-uid-a",
+                                "pid": 100,
+                                "tid": 101,
+                                "wall": _iso(base, 15.0),
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "record_kind": "sys_audit",
+                                "scope": "request",
+                                "audit_event": "subprocess.Popen",
+                                "request_id": f"chatcmpl-{req_a}",
+                                "gateway_request_id": req_a,
+                                "pod_uid": "pod-uid-a",
+                                "pid": 100,
+                                "tid": 101,
+                                "wall": _iso(base, 35.0),
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            ev_in_gap = _tetragon_event(base, event_key="1" * 64, at_s=15.0, pid=100, tid=101)
+            ev_in_gap["event_type"] = "process_exec"
+            ev_after = _tetragon_event(base, event_key="2" * 64, at_s=35.0, pid=100, tid=101)
+            ev_after["event_type"] = "process_exec"
+
+            projected = project_request_attribution([ev_in_gap, ev_after], gw_store, engine_audit_path=audit_dir)
+            r_in = projected[0]["request_attribution"]["request"]["attribution_evidence"]
+            r_after = projected[1]["request_attribution"]["request"]["attribution_evidence"]
+
+            self.assertEqual(r_in["tier"], "plugin_candidates")
+            self.assertIsNone(r_in["plugin_match"])
+            self.assertEqual(r_in.get("reason"), "relay_gap_overlap")
+            self.assertEqual(r_after["tier"], "plugin_matched")
+            self.assertEqual(r_after["plugin_match"]["request_id"], req_a)
+
+    def test_17_2_slot_copy_freshness_via_relay_json_predates_vs_after_event(self) -> None:
+        from serving_runtime.observation.request_attribution import project_request_attribution
+        from serving_runtime.observation.store import JsonlStore
+        from test_plugin_attribution import _gateway_pair, _tetragon_event
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        req_crash = "c" * 32
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            for row in _gateway_pair(base, request_id=req_crash, upstream_id=f"chatcmpl-{req_crash}", start_s=0.0, end_s=15.0):
+                gw_store.append(row)
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            slot_path = audit_dir / "engine_audit.core.pid200.slots"
+            slot_obj = json.dumps(
+                {
+                    "record_kind": "sync_stage_slot",
+                    "state": "entered",
+                    "stage": "grammar_compile",
+                    "request_id": f"chatcmpl-{req_crash}",
+                    "gateway_request_id": req_crash,
+                    "pod_uid": "pod-uid-a",
+                    "pid": 200,
+                    "tid": 201,
+                    "wall": _iso(base, 5.0),
+                }
+            ).encode("utf-8")
+            slot_path.write_bytes(slot_obj.ljust(1024, b" "))
+
+            ev_exit = _tetragon_event(base, event_key="3" * 64, at_s=6.0, pid=200, tid=201)
+            ev_exit["event_type"] = "process_exit"
+
+            # Case A: relay.json origin_node_time_ns is t+5.5s (BEFORE exit at t+6.0s) -> candidate only!
+            relay_meta = audit_dir / f"{slot_path.name}.relay.json"
+            before_ns = int((base + timedelta(seconds=5.5)).timestamp() * 1_000_000_000)
+            relay_meta.write_text(
+                json.dumps({"origin_node_time_ns": before_ns, "received_at": _iso(base, 5.6)}) + "\n",
+                encoding="utf-8",
+            )
+            proj_before = project_request_attribution([ev_exit], gw_store, engine_audit_path=audit_dir)
+            ev_before = proj_before[0]["request_attribution"]["request"]["attribution_evidence"]
+            self.assertEqual(ev_before["tier"], "plugin_candidates")
+            self.assertIsNone(ev_before["plugin_match"])
+            self.assertEqual(ev_before.get("reason"), "slot_copy_predates_event")
+
+            # Case B: relay.json origin_node_time_ns is t+6.5s (AFTER exit at t+6.0s) -> normal sole match!
+            after_ns = int((base + timedelta(seconds=6.5)).timestamp() * 1_000_000_000)
+            relay_meta.write_text(
+                json.dumps({"origin_node_time_ns": after_ns, "received_at": _iso(base, 6.6)}) + "\n",
+                encoding="utf-8",
+            )
+            proj_after = project_request_attribution([ev_exit], gw_store, engine_audit_path=audit_dir)
+            ev_after = proj_after[0]["request_attribution"]["request"]["attribution_evidence"]
+            self.assertEqual(ev_after["tier"], "plugin_matched")
+            self.assertEqual(ev_after["plugin_match"]["request_id"], req_crash)
+
+            # Case C: no relay.json (non-split deployment) -> normal sole match!
+            relay_meta.unlink()
+            proj_nosplit = project_request_attribution([ev_exit], gw_store, engine_audit_path=audit_dir)
+            ev_nosplit = proj_nosplit[0]["request_attribution"]["request"]["attribution_evidence"]
+            self.assertEqual(ev_nosplit["tier"], "plugin_matched")
+            self.assertEqual(ev_nosplit["plugin_match"]["request_id"], req_crash)
+
 
 if __name__ == "__main__":
     unittest.main()

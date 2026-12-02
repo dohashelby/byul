@@ -11,8 +11,10 @@ from typing import Any
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.observation.window_reader import (
     DEFAULT_MAX_READ_BYTES,
+    load_latest_clock_sample,
     read_engine_audit_window,
     read_gateway_window,
+    read_observation_window,
 )
 
 
@@ -628,3 +630,118 @@ def query_stage_latency_window(
     return _build_latency_verdict(
         base_result, time_candidates, matched_by_req, matched_stages, audit_records, coverage, eng_start
     )
+
+
+def _read_slots_from_dir(engine_audit_path: str | Path | None) -> tuple[list[dict[str, Any]], int]:
+    if engine_audit_path is None:
+        return [], 0
+    target = Path(engine_audit_path)
+    if not target.exists():
+        return [], 0
+    if target.is_file() and target.suffix == ".slots":
+        return _read_slots_file(target)
+    if not target.is_dir():
+        return [], 0
+    rows: list[dict[str, Any]] = []
+    corrupt = 0
+    for child in sorted(target.glob("*.slots")):
+        if child.is_file():
+            slot_rows, slot_corrupt = _read_slots_file(child)
+            rows.extend(slot_rows)
+            corrupt += slot_corrupt
+    return rows, corrupt
+
+
+def _event_clock_bounds(
+    event: dict[str, Any],
+    fallback_clock: dict[str, Any] | None,
+) -> tuple[datetime | None, datetime | None, str]:
+    obs_dt = timestamp(event.get("observed_at") or event.get("recorded_at") or event.get("time"))
+    if obs_dt is None:
+        return None, None, "missing_timestamp"
+    identity = event.get("identity")
+    sample = identity.get("clock_sample") if isinstance(identity, dict) else None
+    if not isinstance(sample, dict):
+        sample = fallback_clock
+    earliest, latest, state = _widen_engine_window(obs_dt, obs_dt, sample)
+    return earliest, latest, state
+
+
+def attribute_incident_window(
+    *,
+    gateway_records_path: str | Path,
+    engine_audit_path: str | Path | None,
+    observation_records_path: str | Path,
+    start_at: str,
+    end_at: str,
+    pod: str | None = None,
+    max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
+) -> dict[str, Any]:
+    """Attribute Tetragon observation events in [start_at, end_at] using rotated Gateway + engine audit + sync slots."""
+    gw_start, gw_end = timestamp(start_at), timestamp(end_at)
+    if gw_start is None or gw_end is None or gw_start > gw_end:
+        raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")
+    obs_rows, obs_cov = read_observation_window(
+        observation_records_path,
+        start_dt=gw_start,
+        end_dt=gw_end,
+        margin_s=0.0,
+        max_read_bytes=max_read_bytes,
+    )
+    fallback_clock = load_latest_clock_sample(observation_records_path, start_dt=gw_start, end_dt=gw_end)
+    eng_start, eng_end, clock_state = _widen_engine_window(gw_start, gw_end, fallback_clock)
+    gw_rows, gw_cov = read_gateway_window(
+        gateway_records_path,
+        start_dt=gw_start,
+        end_dt=gw_end,
+        max_read_bytes=max_read_bytes,
+    )
+    time_candidates = _gateway_window_candidates(gw_rows, gw_start, gw_end, pod)
+    audit_records: list[dict[str, Any]] = []
+    audit_cov: dict[str, Any] | None = None
+    if engine_audit_path is not None:
+        audit_records, audit_cov = read_engine_audit_window(
+            engine_audit_path,
+            start_dt=eng_start,
+            end_dt=eng_end,
+            margin_s=60.0,
+            max_read_bytes=max_read_bytes,
+        )
+        slot_rows, slot_corrupt = _read_slots_from_dir(engine_audit_path)
+        audit_records.extend(slot_rows)
+        audit_cov["corrupt_lines"] += slot_corrupt
+        audit_cov["record_count"] = len(audit_records)
+
+    attributed: list[dict[str, Any]] = []
+    for event in obs_rows:
+        identity = event.get("identity")
+        ev_pod = identity.get("pod_uid") if isinstance(identity, dict) else None
+        if pod and not _pod_matches_filter(pod, identity if isinstance(identity, dict) else None, ev_pod):
+            continue
+        earliest, latest, ev_clock_state = _event_clock_bounds(event, fallback_clock)
+        evidence = build_plugin_attribution_evidence(
+            event, time_candidates, audit_records, earliest, latest, coverage=audit_cov
+        )
+        attributed.append(
+            {
+                "event_type": event.get("event_type"),
+                "observed_at": event.get("observed_at") or event.get("recorded_at") or event.get("time"),
+                "process": event.get("process"),
+                "clock_state": ev_clock_state,
+                "attribution": evidence,
+            }
+        )
+    return {
+        "window": {
+            "start_at": gw_start.isoformat(),
+            "end_at": gw_end.isoformat(),
+            "engine_start_at": eng_start.isoformat(),
+            "engine_end_at": eng_end.isoformat(),
+            "clock_state": clock_state,
+            "pod": pod,
+        },
+        "events": attributed,
+        "gateway_coverage": gw_cov,
+        "audit_coverage": audit_cov,
+        "observation_coverage": obs_cov,
+    }

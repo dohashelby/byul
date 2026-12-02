@@ -14,7 +14,7 @@ from typing import Any, Iterable
 from uuid import uuid4
 
 from serving_runtime.common.kube_context import validate_kube_context
-from serving_runtime.enforcement.events import transform_lines_with_loss
+from serving_runtime.enforcement.events import UNSUPPORTED_TETRAGON_EVENT, transform_lines_with_loss
 
 from serving_runtime.observation.collectors import CollectionFailure, NoCollectionUpdate
 from serving_runtime.observation.store import JsonlStore
@@ -721,11 +721,12 @@ class ObservationFeed:
                 identity_index=identity_index,
             )
             if line_rejected:
-                rejected.append({"line": line_number, "reason": line_rejected[0]["reason"]})
-                corrupt_count += 1
-                continue
-            if not accepted and not losses:
-                skipped_count += 1
+                failure = line_rejected[0]
+                rejected.append({**failure, "line": line_number})
+                if failure.get("code") == UNSUPPORTED_TETRAGON_EVENT:
+                    skipped_count += 1
+                else:
+                    corrupt_count += 1
                 continue
             item = accepted[0] if accepted else losses[0]
             if self.kind == "tetragon":

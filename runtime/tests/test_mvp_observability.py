@@ -302,9 +302,10 @@ class ObservationFeedTests(unittest.TestCase):
         self.assertEqual(corrupt, [])
         return records
 
-    def test_unsupported_tetragon_events_skip_without_rewriting_old_corrupt_count(self) -> None:
+    def test_tetragon_exit_and_unsupported_rejection_survive_checkpoint_restart(self) -> None:
         path = self.root / "tetragon.jsonl"
-        path.write_text(json.dumps({"time": "2026-10-24T09:20:00Z", "process_exit": {}}) + "\n", encoding="utf-8")
+        source = Path(__file__).parent / "fixtures/attribution_review_20261202/tetragon_exit.native.jsonl"
+        path.write_text(source.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
 
         def feed() -> ObservationFeed:
             return ObservationFeed(
@@ -313,11 +314,13 @@ class ObservationFeedTests(unittest.TestCase):
 
         first, _ = feed().collect()
         self.assertEqual(
-            (first["rejected"], first["corrupt_lines_total"], first["skipped_unsupported_total"]), (0, 0, 1)
+            (first["accepted"], first["rejected"], first["corrupt_lines_total"], first["skipped_unsupported_total"]),
+            (1, 0, 0, 0),
         )
+        self.assertEqual((self.records()[0]["kind"], self.records()[0]["exit_code"]), ("process_exit", 42))
         checkpoint = self.data_dir / "observation_feed_tetragon.json"
         old = json.loads(checkpoint.read_text(encoding="utf-8"))
-        old.pop("skipped_unsupported_total")
+        old.pop("skipped_unsupported_total", None)
         old["corrupt_lines_total"] = 255
         checkpoint.write_text(json.dumps(old), encoding="utf-8")
         with path.open("a", encoding="utf-8") as output:
@@ -325,8 +328,9 @@ class ObservationFeedTests(unittest.TestCase):
             output.write(json.dumps({"time": "2026-10-24T09:20:02Z", "process_exit": []}) + "\n")
         second, _ = feed().collect()
         self.assertEqual(
-            (second["rejected"], second["corrupt_lines_total"], second["skipped_unsupported_total"]), (1, 256, 1)
+            (second["rejected"], second["corrupt_lines_total"], second["skipped_unsupported_total"]), (2, 256, 1)
         )
+        self.assertEqual(second["rejected_details"][0]["code"], "UNSUPPORTED_TETRAGON_EVENT")
 
     def test_append_partial_line_idle_and_restart_offset(self) -> None:
         self.path.write_bytes(self.lines[0] + b"\n" + self.lines[1][:20])

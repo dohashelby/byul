@@ -872,7 +872,7 @@ class LabIntentTests(unittest.TestCase):
             [
                 {
                     "event_set": ["PROCESS_EXEC", "PROCESS_EXIT"],
-                    "namespace": ["serving-lab"],
+                    "labels": ["app=serving-engine"],
                 },
                 {
                     "event_set": ["PROCESS_KPROBE"],

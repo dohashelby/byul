@@ -59,6 +59,7 @@ EXTENDED_DEFAULTS = {
         "vllm_media_url_allow_redirects": True,
         "scheduling_policy": "fcfs",
         "byul_audit_lab_inject": False,
+        "byul_audit_plugin_sha256": None,
     },
     "sglang": {
         "enable_lora": False,
@@ -83,6 +84,7 @@ INT_MIN = {"vllm_max_n_sequences": 1, "media_url_max_file_size_mb": 0}
 MODALITIES = {"image", "video", "audio"}
 MEDIA_OPTIONS = {"count", "num_frames", "width", "height"}
 _PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_PLUGIN_ALLOWLIST = 64
 VALUE_ARGS = {
     "vllm": {
@@ -129,6 +131,7 @@ VLLM_ENV = {
     "VLLM_MAX_N_SEQUENCES": "vllm_max_n_sequences",
     "VLLM_MEDIA_URL_ALLOW_REDIRECTS": "vllm_media_url_allow_redirects",
     "BYUL_AUDIT_LAB_INJECT": "byul_audit_lab_inject",
+    "BYUL_AUDIT_PLUGIN_SHA256": "byul_audit_plugin_sha256",
 }
 
 
@@ -172,6 +175,8 @@ def _safe_value(key: str, value: Any, engine: str | None = None) -> bool:
         return _media_limits(value, engine)
     if key == "vllm_plugins_allowlist":
         return _plugin_allowlist(value)
+    if key == "byul_audit_plugin_sha256":
+        return value is None or (isinstance(value, str) and bool(_SHA256_HEX_RE.fullmatch(value)))
     return value is None or isinstance(value, str) and _revision(value) == value
 
 
@@ -295,6 +300,14 @@ def _apply_vllm_env(container: dict[str, Any], values: dict[str, Any], invalid: 
         elif target == "vllm_media_url_allow_redirects":
             if raw in {"0", "1"}:
                 values[target] = raw == "1"
+            else:
+                invalid.add(target)
+        elif target == "byul_audit_plugin_sha256":
+            candidate = raw.strip()
+            if candidate.startswith("sha256:"):
+                candidate = candidate[7:]
+            if _SHA256_HEX_RE.fullmatch(candidate):
+                values[target] = candidate
             else:
                 invalid.add(target)
         elif raw.strip().lower() in {"0", "1", "false", "true"}:

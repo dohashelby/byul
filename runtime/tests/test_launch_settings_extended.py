@@ -267,3 +267,41 @@ def test_vllm_plugins_allowlist_exact_sorted_drift_and_modes():
     # SGLang marks it not_applicable
     sglang_settings = snapshot("sglang", live_pod("sglang"))["last_value"]["launch_settings"]["settings"]
     assert sglang_settings["vllm_plugins_allowlist"] == {"state": "not_applicable", "value": None}
+
+
+def test_byul_audit_plugin_sha256_baseline_match_drift_and_validation():
+    hash_a = "a" * 64
+    hash_b = "b" * 64
+    approved = {"byul_audit_plugin_sha256": hash_a}
+    assert not approved_contract(approved)
+
+    # Unset -> observed None -> drift against approved hash
+    unset_snap = snapshot("vllm", live_pod("vllm"))
+    unset_settings = unset_snap["last_value"]["launch_settings"]["settings"]
+    assert unset_settings["byul_audit_plugin_sha256"] == {"state": "observed", "value": None}
+    unset_rows = {row["field"]: row for row in comparison_rows(approved, unset_snap, "vllm")}
+    assert unset_rows["launch_settings.byul_audit_plugin_sha256"]["state"] == "drift"
+
+    # Matching hash (with or without sha256: prefix) -> match
+    for raw_val in (hash_a, f"sha256:{hash_a}"):
+        ok_snap = snapshot("vllm", live_pod("vllm", env=[{"name": "BYUL_AUDIT_PLUGIN_SHA256", "value": raw_val}]))
+        ok_rows = {row["field"]: row for row in comparison_rows(approved, ok_snap, "vllm")}
+        assert ok_rows["launch_settings.byul_audit_plugin_sha256"]["state"] == "match"
+        assert ok_rows["launch_settings.byul_audit_plugin_sha256"]["observed"] == hash_a
+
+    # Changed hash -> drift
+    changed_snap = snapshot("vllm", live_pod("vllm", env=[{"name": "BYUL_AUDIT_PLUGIN_SHA256", "value": hash_b}]))
+    changed_rows = {row["field"]: row for row in comparison_rows(approved, changed_snap, "vllm")}
+    assert changed_rows["launch_settings.byul_audit_plugin_sha256"]["state"] == "drift"
+    assert changed_rows["launch_settings.byul_audit_plugin_sha256"]["observed"] == hash_b
+
+    # Invalid / placeholder value -> unknown
+    bad_snap = snapshot("vllm", live_pod("vllm", env=[{"name": "BYUL_AUDIT_PLUGIN_SHA256", "value": "REPLACE_PLUGIN_SHA256"}]))
+    assert bad_snap["last_value"]["launch_settings"]["settings"]["byul_audit_plugin_sha256"] == {
+        "state": "unknown",
+        "value": None,
+    }
+
+    # SGLang -> not_applicable
+    sglang_settings = snapshot("sglang", live_pod("sglang"))["last_value"]["launch_settings"]["settings"]
+    assert sglang_settings["byul_audit_plugin_sha256"] == {"state": "not_applicable", "value": None}

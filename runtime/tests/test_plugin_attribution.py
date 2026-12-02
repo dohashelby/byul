@@ -447,3 +447,111 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             r_exited = projected[2]["request_attribution"]["request"]
             self.assertEqual(r_exited["attribution_evidence"]["tier"], "time_window_only")
             self.assertIsNone(r_exited["attribution_evidence"]["plugin_match"])
+
+    def test_multiple_matching_requests_downgrade_to_plugin_candidates_never_sole(self) -> None:
+        from serving_runtime.audit_plugin.sync_slots import SLOT_SIZE, SLOT_SCHEMA_VERSION
+        from serving_runtime.observation.plugin_attribution import build_plugin_attribution_evidence
+
+        base = datetime(2026, 12, 2, 9, 0, 0, tzinfo=timezone.utc)
+        req_a = "a" * 32
+        req_b = "b" * 32
+        candidates = [
+            {"request_id": req_a, "upstream_request_id": f"chatcmpl-{req_a}"},
+            {"request_id": req_b, "upstream_request_id": f"chatcmpl-{req_b}"},
+        ]
+        earliest = base + timedelta(seconds=4.4)
+        latest = base + timedelta(seconds=4.6)
+
+        # 1) Same pid with 2 entered slots (even with higher seq on req_b) -> plugin_candidates, never sole
+        slot_a = {
+            "schema_version": SLOT_SCHEMA_VERSION,
+            "record_kind": "sync_stage_slot",
+            "state": "entered",
+            "seq": 1,
+            "pod_uid": "pod-uid-a",
+            "pid": 4242,
+            "tid": 4245,
+            "stage": "chat_template_render",
+            "request_id": f"chatcmpl-{req_a}",
+            "gateway_request_id": req_a,
+            "wall": _iso(base, 4.1),
+        }
+        slot_b = {
+            "schema_version": SLOT_SCHEMA_VERSION,
+            "record_kind": "sync_stage_slot",
+            "state": "entered",
+            "seq": 99,
+            "pod_uid": "pod-uid-a",
+            "pid": 4242,
+            "tid": 4245,
+            "stage": "chat_template_render",
+            "request_id": f"chatcmpl-{req_b}",
+            "gateway_request_id": req_b,
+            "wall": _iso(base, 4.2),
+        }
+        ev_exit = _tetragon_event(base, event_key="5" * 64, at_s=4.5, pid=4242, tid=4245)
+        ev_exit["event_type"] = "process_exit"
+
+        ambiguous_slot = build_plugin_attribution_evidence(ev_exit, candidates, [slot_a, slot_b], earliest, latest)
+        self.assertEqual(ambiguous_slot["tier"], "plugin_candidates")
+        self.assertIsNone(ambiguous_slot["plugin_match"])
+        self.assertEqual({m["request_id"] for m in ambiguous_slot["plugin_matches"]}, {req_a, req_b})
+
+        # Single entered slot -> sole match
+        sole_slot = build_plugin_attribution_evidence(ev_exit, candidates, [slot_a], earliest, latest)
+        self.assertEqual(sole_slot["tier"], "plugin_matched")
+        self.assertEqual(sole_slot["plugin_match"]["request_id"], req_a)
+
+        # 2) Two overlapping stage_spans on same (pid, tid) -> plugin_candidates, never first-match sole
+        span_a = {
+            "stage": "chat_template_render",
+            "pod_uid": "pod-uid-a",
+            "pid": 4242,
+            "tid": 4245,
+            "request_id": f"chatcmpl-{req_a}",
+            "gateway_request_id": req_a,
+            "start_wall": _iso(base, 4.0),
+            "end_wall": _iso(base, 5.0),
+        }
+        span_b = {
+            "stage": "chat_template_render",
+            "pod_uid": "pod-uid-a",
+            "pid": 4242,
+            "tid": 4245,
+            "request_id": f"chatcmpl-{req_b}",
+            "gateway_request_id": req_b,
+            "start_wall": _iso(base, 4.0),
+            "end_wall": _iso(base, 5.0),
+        }
+        ambiguous_span = build_plugin_attribution_evidence(ev_exit, candidates, [span_a, span_b], earliest, latest)
+        self.assertEqual(ambiguous_span["tier"], "plugin_candidates")
+        self.assertIsNone(ambiguous_span["plugin_match"])
+        self.assertEqual({m["request_id"] for m in ambiguous_span["plugin_matches"]}, {req_a, req_b})
+
+        # 3) Two sys_audit events for different requests on same (pid, tid) -> plugin_candidates
+        sys_a = {
+            "record_kind": "sys_audit",
+            "scope": "request",
+            "audit_event": "subprocess.Popen",
+            "pod_uid": "pod-uid-a",
+            "pid": 4242,
+            "tid": 4245,
+            "request_id": f"chatcmpl-{req_a}",
+            "gateway_request_id": req_a,
+            "wall": _iso(base, 4.5),
+        }
+        sys_b = {
+            "record_kind": "sys_audit",
+            "scope": "request",
+            "audit_event": "subprocess.Popen",
+            "pod_uid": "pod-uid-a",
+            "pid": 4242,
+            "tid": 4245,
+            "request_id": f"chatcmpl-{req_b}",
+            "gateway_request_id": req_b,
+            "wall": _iso(base, 4.5),
+        }
+        ambiguous_sys = build_plugin_attribution_evidence(ev_exit, candidates, [sys_a, sys_b], earliest, latest)
+        self.assertEqual(ambiguous_sys["tier"], "plugin_candidates")
+        self.assertIsNone(ambiguous_sys["plugin_match"])
+        self.assertEqual({m["request_id"] for m in ambiguous_sys["plugin_matches"]}, {req_a, req_b})

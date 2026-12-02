@@ -156,7 +156,16 @@ def _resolve_candidate(record: dict[str, Any], index: dict[str, dict[str, Any]])
     return None
 
 
-def _match_sync_stage_slot(
+def _finalize_matches(by_req: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    if not by_req:
+        return None
+    ordered = [by_req[key] for key in sorted(by_req)]
+    if len(ordered) == 1:
+        return {"tier": "plugin_matched", "plugin_match": ordered[0], "plugin_matches": ordered}
+    return {"tier": "plugin_candidates", "plugin_match": None, "plugin_matches": ordered}
+
+
+def _match_sys_audit(
     audit_records: list[dict[str, Any]],
     index: dict[str, dict[str, Any]],
     pod_uid: str | None,
@@ -165,57 +174,7 @@ def _match_sync_stage_slot(
     earliest: datetime,
     latest: datetime,
 ) -> dict[str, Any] | None:
-    """Match a process exit / crash event to a synchronous mmap slot still in state='entered'."""
-    best: tuple[int, dict[str, Any], dict[str, Any]] | None = None
-    for rec in audit_records:
-        if rec.get("record_kind") != "sync_stage_slot" or rec.get("state") != "entered":
-            continue
-        if not _ids_match(rec, pod_uid, pid, tid):
-            continue
-        entered_at = timestamp(rec.get("wall"))
-        if entered_at is None or entered_at > latest + _SYS_AUDIT_SLACK or entered_at < earliest - _SLOT_LOOKBACK:
-            continue
-        cand = _resolve_candidate(rec, index)
-        if cand is None:
-            continue
-        seq = rec.get("seq") if isinstance(rec.get("seq"), int) else 0
-        if best is None or seq > best[0]:
-            best = (seq, rec, cand)
-    if best is None:
-        return None
-    _, rec, cand = best
-    return {
-        "tier": "plugin_matched",
-        "plugin_match": {
-            "request_id": cand["request_id"],
-            "upstream_request_id": cand["upstream_request_id"],
-            "source": "sync_stage_slot",
-            "stage": rec.get("stage"),
-            "slot_state": rec.get("state"),
-            "pid": rec.get("pid"),
-            "tid": rec.get("tid"),
-            "entered_wall": rec.get("wall"),
-            "plugin_sha256": rec.get("plugin_sha256"),
-        },
-    }
-
-
-def build_plugin_attribution_evidence(
-    event: dict[str, Any],
-    candidates: list[dict[str, Any]],
-    audit_records: list[dict[str, Any]],
-    earliest: datetime | None,
-    latest: datetime | None,
-) -> dict[str, Any]:
-    """Match a Tetragon event against engine audit plugin events and stage spans."""
-    if not candidates or not audit_records or earliest is None or latest is None:
-        return {"tier": "time_window_only", "plugin_match": None}
-    identity = event.get("identity")
-    pod_uid = identity.get("pod_uid") if isinstance(identity, dict) else None
-    pid, tid = _event_process_ids(event)
-    index = _candidate_index(candidates)
-
-    # 1) Prefer exact sys_audit event match (e.g., Scenario 17-3 subprocess.Popen / socket.connect)
+    by_req: dict[str, dict[str, Any]] = {}
     for rec in audit_records:
         if rec.get("record_kind") != "sys_audit" or rec.get("scope") != "request":
             continue
@@ -225,24 +184,33 @@ def build_plugin_attribution_evidence(
         if rec_time is None or rec_time < earliest - _SYS_AUDIT_SLACK or rec_time > latest + _SYS_AUDIT_SLACK:
             continue
         cand = _resolve_candidate(rec, index)
-        if cand is not None:
-            return {
-                "tier": "plugin_matched",
-                "plugin_match": {
-                    "request_id": cand["request_id"],
-                    "upstream_request_id": cand["upstream_request_id"],
-                    "source": "sys_audit",
-                    "audit_event": rec.get("audit_event"),
-                    "pid": rec.get("pid"),
-                    "tid": rec.get("tid"),
-                    "wall": rec.get("wall"),
-                    "plugin_sha256": rec.get("plugin_sha256"),
-                },
-            }
+        if cand is None or cand["request_id"] in by_req:
+            continue
+        by_req[cand["request_id"]] = {
+            "request_id": cand["request_id"],
+            "upstream_request_id": cand["upstream_request_id"],
+            "source": "sys_audit",
+            "audit_event": rec.get("audit_event"),
+            "pid": rec.get("pid"),
+            "tid": rec.get("tid"),
+            "wall": rec.get("wall"),
+            "plugin_sha256": rec.get("plugin_sha256"),
+        }
+    return _finalize_matches(by_req)
 
-    # 2) Stage span match (e.g., Scenario 17-1 grammar_compile / tool_parser / chat_template_render)
+
+def _match_stage_span(
+    audit_records: list[dict[str, Any]],
+    index: dict[str, dict[str, Any]],
+    pod_uid: str | None,
+    pid: int | None,
+    tid: int | None,
+    earliest: datetime,
+    latest: datetime,
+) -> dict[str, Any] | None:
+    by_req: dict[str, dict[str, Any]] = {}
     for rec in audit_records:
-        if rec.get("record_kind") == "sys_audit" or not isinstance(rec.get("stage"), str):
+        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot") or not isinstance(rec.get("stage"), str):
             continue
         if not _ids_match(rec, pod_uid, pid, tid):
             continue
@@ -252,26 +220,77 @@ def build_plugin_attribution_evidence(
             continue
         if span_start <= latest and earliest <= span_end:
             cand = _resolve_candidate(rec, index)
-            if cand is not None:
-                return {
-                    "tier": "plugin_matched",
-                    "plugin_match": {
-                        "request_id": cand["request_id"],
-                        "upstream_request_id": cand["upstream_request_id"],
-                        "source": "stage_span",
-                        "stage": rec.get("stage"),
-                        "pid": rec.get("pid"),
-                        "tid": rec.get("tid"),
-                        "span_start_wall": rec.get("start_wall"),
-                        "span_end_wall": rec.get("end_wall"),
-                        "input_bytes": rec.get("input_bytes"),
-                        "plugin_sha256": rec.get("plugin_sha256"),
-                    },
-                }
+            if cand is None or cand["request_id"] in by_req:
+                continue
+            by_req[cand["request_id"]] = {
+                "request_id": cand["request_id"],
+                "upstream_request_id": cand["upstream_request_id"],
+                "source": "stage_span",
+                "stage": rec.get("stage"),
+                "pid": rec.get("pid"),
+                "tid": rec.get("tid"),
+                "span_start_wall": rec.get("start_wall"),
+                "span_end_wall": rec.get("end_wall"),
+                "input_bytes": rec.get("input_bytes"),
+                "plugin_sha256": rec.get("plugin_sha256"),
+            }
+    return _finalize_matches(by_req)
 
-    # 3) Synchronous stage entry slot match (e.g., Scenario 17-2 engine process exit mid-stage)
-    slot_hit = _match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest)
-    if slot_hit is not None:
-        return slot_hit
 
-    return {"tier": "time_window_only", "plugin_match": None}
+def _match_sync_stage_slot(
+    audit_records: list[dict[str, Any]],
+    index: dict[str, dict[str, Any]],
+    pod_uid: str | None,
+    pid: int | None,
+    tid: int | None,
+    earliest: datetime,
+    latest: datetime,
+) -> dict[str, Any] | None:
+    """Match a process exit / crash event to all synchronous mmap slots still in state='entered'."""
+    by_req: dict[str, dict[str, Any]] = {}
+    for rec in audit_records:
+        if rec.get("record_kind") != "sync_stage_slot" or rec.get("state") != "entered":
+            continue
+        if not _ids_match(rec, pod_uid, pid, tid):
+            continue
+        entered_at = timestamp(rec.get("wall"))
+        if entered_at is None or entered_at > latest + _SYS_AUDIT_SLACK or entered_at < earliest - _SLOT_LOOKBACK:
+            continue
+        cand = _resolve_candidate(rec, index)
+        if cand is None or cand["request_id"] in by_req:
+            continue
+        by_req[cand["request_id"]] = {
+            "request_id": cand["request_id"],
+            "upstream_request_id": cand["upstream_request_id"],
+            "source": "sync_stage_slot",
+            "stage": rec.get("stage"),
+            "slot_state": rec.get("state"),
+            "pid": rec.get("pid"),
+            "tid": rec.get("tid"),
+            "entered_wall": rec.get("wall"),
+            "plugin_sha256": rec.get("plugin_sha256"),
+        }
+    return _finalize_matches(by_req)
+
+
+def build_plugin_attribution_evidence(
+    event: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    audit_records: list[dict[str, Any]],
+    earliest: datetime | None,
+    latest: datetime | None,
+) -> dict[str, Any]:
+    """Match a Tetragon event against engine audit plugin events, stage spans, and sync slots."""
+    if not candidates or not audit_records or earliest is None or latest is None:
+        return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": []}
+    identity = event.get("identity")
+    pod_uid = identity.get("pod_uid") if isinstance(identity, dict) else None
+    pid, tid = _event_process_ids(event)
+    index = _candidate_index(candidates)
+
+    for matcher in (_match_sys_audit, _match_stage_span, _match_sync_stage_slot):
+        hit = matcher(audit_records, index, pod_uid, pid, tid, earliest, latest)
+        if hit is not None:
+            return hit
+
+    return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": []}

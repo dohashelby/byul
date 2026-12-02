@@ -135,7 +135,7 @@ def test_old_snapshot_retains_legacy_values_without_new_default_approval():
     assert result["vllm_plugins_mode"] == {"state": "unknown", "value": None}
 
 
-def test_new_field_requires_image_and_supported_launcher():
+def test_explicit_engine_flag_requires_supported_launcher():
     for change in ("different_image", "suffix", "wrapper", "implicit_entrypoint"):
         raw = live_pod("vllm", ["--enable-lora"])
         if change == "different_image":
@@ -149,7 +149,8 @@ def test_new_field_requires_image_and_supported_launcher():
             spec["args"] = spec.pop("command") + spec["args"]
         value = snapshot("vllm", raw)
         rows = comparison_rows({"enable_lora": False}, value, "vllm")
-        assert next(row for row in rows if row["field"] == "launch_settings.enable_lora")["state"] == "unknown"
+        expected = "drift" if change in {"different_image", "suffix"} else "unknown"
+        assert next(row for row in rows if row["field"] == "launch_settings.enable_lora")["state"] == expected
 
 
 def test_reduced_snapshot_cannot_substitute_provenance_or_new_value():
@@ -305,3 +306,27 @@ def test_byul_audit_plugin_sha256_baseline_match_drift_and_validation():
     # SGLang -> not_applicable
     sglang_settings = snapshot("sglang", live_pod("sglang"))["last_value"]["launch_settings"]["settings"]
     assert sglang_settings["byul_audit_plugin_sha256"] == {"state": "not_applicable", "value": None}
+
+
+@pytest.mark.parametrize("reduce", [False, True])
+def test_unregistered_image_explicit_settings_and_unknown_defaults(reduce):
+    raw = live_pod("vllm", ["--limit-mm-per-prompt", '{"image":4}'], [
+        {"name": "BYUL_AUDIT_LAB_INJECT", "value": "1"},
+        {"name": "BYUL_AUDIT_RESOURCE_USAGE", "value": "0"},
+        {"name": "BYUL_AUDIT_PLUGIN_SHA256", "value": "b" * 64},
+    ])
+    raw["status"]["containerStatuses"][0]["imageID"] = "sha256:" + "e" * 64
+    approved = {"byul_audit_lab_inject": False, "byul_audit_resource_usage": False,
+                "byul_audit_plugin_sha256": "b" * 64, "limit_mm_per_prompt": {"image": 4}}
+    view = summarize_pods({"items": [_reduce_pod(raw, "engine") if reduce else raw]}, "engine", "vllm")
+    rows = comparison_rows(approved, {"state": "ok", "last_value": view}, "vllm")
+    states = {r["field"].split(".")[-1]: r["state"] for r in rows}
+    assert states["byul_audit_lab_inject"] == "drift"
+    assert all(states[k] == "match" for k in approved if k != "byul_audit_lab_inject")
+    assert states["enable_lora"] == states["trust_remote_code"] == "unknown"
+
+
+def test_lab_injection_uses_the_plugin_switch_semantics():
+    spec = live_pod("vllm", env=[{"name": "BYUL_AUDIT_LAB_INJECT", "value": "true"}])["spec"]["containers"][0]
+    settings = observe(spec, "vllm")["settings"]
+    assert settings["byul_audit_lab_inject"] == {"state": "observed", "value": False}

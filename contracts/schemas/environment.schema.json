@@ -229,6 +229,7 @@
                         "null"
                       ]
                     },
+                    "byul_audit_resource_usage": {"type": ["boolean", "null"]},
                     "byul_audit_lab_inject": {
                       "type": [
                         "boolean",

@@ -3,10 +3,11 @@
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from serving_runtime.gateway.validator import validate_request
-from serving_runtime.policy.policy import load_policy
+from serving_runtime.policy.policy import load_policy, policy_feature_status
 
 
 def load(**options):
@@ -44,6 +45,21 @@ _SCHEMA = {
 
 
 class FieldSwitchTests(unittest.TestCase):
+    def test_status_of_a_policy_without_feature_switches_is_unknown(self):
+        self.assertEqual(
+            policy_feature_status(SimpleNamespace(profile=None, is_lab=False)),
+            {"feature_switches": None, "tested_combination": False},
+        )
+
+    def test_status_of_a_supported_policy_keeps_its_feature_values(self):
+        self.assertEqual(
+            policy_feature_status(load(profile="default").policy),
+            {
+                "feature_switches": {"tools": False, "structured_output": False, "multimodal": False},
+                "tested_combination": True,
+            },
+        )
+
     def test_strict_alias_matches_explicit_switches_off(self):
         strict = load(profile="default")
         explicit = load(field_opening={

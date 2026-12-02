@@ -110,9 +110,10 @@ def require_product_gateway_profile(policy: Policy) -> None:
 
 
 def policy_feature_status(policy: Policy | None) -> dict[str, Any]:
-    if policy is None:
+    switches = getattr(policy, "feature_switches", None)
+    if switches is None:
         return {"feature_switches": None, "tested_combination": False}
-    enabled = policy.feature_switches.enabled_flags
+    enabled = switches.enabled_flags
     tested = tuple(enabled.values()) in {
         (False, False, False), (True, True, False), (False, False, True),
     }

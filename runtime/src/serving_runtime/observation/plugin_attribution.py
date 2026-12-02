@@ -19,6 +19,7 @@ from serving_runtime.observation.window_reader import (
 
 _MAX_FILE_BYTES = 4 * 1024 * 1024
 _SYS_AUDIT_SLACK = timedelta(seconds=1.0)
+_STAGE_SPAN_SLACK = timedelta(milliseconds=50)
 _SLOT_LOOKBACK = timedelta(seconds=60.0)
 _SLOT_SIZE = 1024
 
@@ -342,7 +343,7 @@ def _match_stage_span(
         span_end = timestamp(rec.get("end_wall"))
         if span_start is None or span_end is None:
             continue
-        if span_start <= latest and earliest <= span_end:
+        if span_start - _STAGE_SPAN_SLACK <= latest and earliest <= span_end + _STAGE_SPAN_SLACK:
             for cand in _resolve_candidates(rec, index):
                 if cand["request_id"] in by_req:
                     continue
@@ -479,24 +480,75 @@ def pod_matches_filter(pod_filter: str | None, pod_info: dict[str, Any] | None, 
     return False
 
 
+_CLOCK_SAMPLE_SCHEMA = "runtime-node-clock-sample/1.0"
+_CLOCK_MAX_WINDOW = timedelta(seconds=30)
+_CLOCK_MAX_WIDTH_MS = 5_000
+_HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def is_valid_clock_sample_for_window(
+    clock_sample: Any,
+    gw_start: datetime,
+    gw_end: datetime,
+    *,
+    expected_node: str | None = None,
+    expected_session: str | None = None,
+) -> bool:
+    if not isinstance(clock_sample, dict) or clock_sample.get("schema_version") != _CLOCK_SAMPLE_SCHEMA:
+        return False
+    node = clock_sample.get("node")
+    if not isinstance(node, str) or not node or (expected_node and node != expected_node):
+        return False
+    session = clock_sample.get("gateway_observation_session_id")
+    ref = clock_sample.get("evidence_sha256")
+    if not isinstance(session, str) or not _HEX32_RE.fullmatch(session):
+        return False
+    if expected_session and session != expected_session:
+        return False
+    if not isinstance(ref, str) or not _HEX64_RE.fullmatch(ref):
+        return False
+    vf = timestamp(clock_sample.get("valid_from"))
+    sa = timestamp(clock_sample.get("sampled_at"))
+    vu = timestamp(clock_sample.get("valid_until"))
+    if vf is None or sa is None or vu is None or not (vf <= sa <= vu):
+        return False
+    if vu - vf > _CLOCK_MAX_WINDOW:
+        return False
+    lower = clock_sample.get("offset_lower_ms")
+    upper = clock_sample.get("offset_upper_ms")
+    if type(lower) is not int or type(upper) is not int or not (-60_000 <= lower <= upper <= 60_000):
+        return False
+    if upper - lower > _CLOCK_MAX_WIDTH_MS:
+        return False
+    # Convert sample node validity [vf, vu] to gateway bounds [vf + lower, vu + upper] and check overlap.
+    gw_vf = vf + timedelta(milliseconds=lower)
+    gw_vu = vu + timedelta(milliseconds=upper)
+    return gw_vf <= gw_end and gw_start <= gw_vu
+
+
 def widen_engine_window(
     gw_start: datetime,
     gw_end: datetime,
     clock_sample: dict[str, Any] | None,
+    *,
+    expected_node: str | None = None,
+    expected_session: str | None = None,
 ) -> tuple[datetime, datetime, str]:
-    """Convert Gateway [gw_start, gw_end] to engine node clock bounds using offset_lower_ms/offset_upper_ms."""
-    if isinstance(clock_sample, dict):
-        lower = clock_sample.get("offset_lower_ms")
-        upper = clock_sample.get("offset_upper_ms")
-        if type(lower) is int and type(upper) is int and -60_000 <= lower <= upper <= 60_000:
-            # enforcement/attribution.py: gateway_time = node_time + offset (offset in [lower, upper])
-            # => node_time in [gw_start - upper, gw_end - lower]
-            return (
-                gw_start - timedelta(milliseconds=upper),
-                gw_end - timedelta(milliseconds=lower),
-                "bounded",
-            )
-    return gw_start, gw_end, "unbounded_exact"
+    """Convert Gateway [gw_start, gw_end] to engine node clock bounds using a validated clock_sample."""
+    if is_valid_clock_sample_for_window(
+        clock_sample, gw_start, gw_end, expected_node=expected_node, expected_session=expected_session
+    ):
+        assert isinstance(clock_sample, dict)
+        lower = clock_sample["offset_lower_ms"]
+        upper = clock_sample["offset_upper_ms"]
+        # gateway_time = node_time + offset (offset in [lower, upper]) => node_time in [gw_start - upper, gw_end - lower]
+        return (
+            gw_start - timedelta(milliseconds=upper),
+            gw_end - timedelta(milliseconds=lower),
+            "bounded",
+        )
+    return gw_start, gw_end, "clock_unknown"
 
 
 def _gateway_window_candidates(
@@ -590,7 +642,9 @@ def _build_latency_verdict(
     coverage: dict[str, Any],
     eng_start: datetime,
 ) -> dict[str, Any]:
-    if len(matched_by_req) == 1:
+    clock_ok = base_result["window"].get("clock_state") == "bounded"
+    degraded = _coverage_degraded(coverage) or _coverage_degraded(base_result.get("gateway_coverage"))
+    if len(matched_by_req) == 1 and clock_ok and not degraded:
         sole = next(iter(matched_by_req.values()))
         return {
             **base_result,
@@ -600,8 +654,11 @@ def _build_latency_verdict(
             "matched_stages": matched_stages,
             "coverage": coverage,
         }
-    if len(matched_by_req) > 1:
+    if len(matched_by_req) >= 1:
         ordered = [matched_by_req[k] for k in sorted(matched_by_req)]
+        extra = {}
+        if len(matched_by_req) == 1:
+            extra["reason"] = "clock_unknown" if not clock_ok else "degraded_coverage"
         return {
             **base_result,
             "verdict": "candidate_set",
@@ -609,6 +666,7 @@ def _build_latency_verdict(
             "candidates": ordered,
             "matched_stages": matched_stages,
             "coverage": coverage,
+            **extra,
         }
     oldest_dt = timestamp(coverage.get("oldest_record_wall"))
     insufficient = (oldest_dt is not None and eng_start < oldest_dt) or (

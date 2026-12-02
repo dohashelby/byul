@@ -395,7 +395,7 @@ def load_latest_clock_sample(
     end_dt: datetime,
     max_read_bytes: int = 8 * 1024 * 1024,
 ) -> dict[str, Any] | None:
-    """Find the most recent valid clock_sample in observation records near [start_dt, end_dt]."""
+    """Find the most recent valid clock_sample overlapping [start_dt, end_dt]."""
     if observation_path is None:
         return None
     target = Path(observation_path)
@@ -405,13 +405,27 @@ def load_latest_clock_sample(
         target,
         start_dt=start_dt,
         end_dt=end_dt,
-        margin_s=3600.0,
+        margin_s=60.0,
         max_read_bytes=max_read_bytes,
     )
     for row in reversed(rows):
         identity = row.get("identity")
         sample = identity.get("clock_sample") if isinstance(identity, dict) else row.get("clock_sample")
-        if isinstance(sample, dict) and type(sample.get("offset_lower_ms")) is int and type(sample.get("offset_upper_ms")) is int:
+        if not isinstance(sample, dict) or sample.get("schema_version") != "runtime-node-clock-sample/1.0":
+            continue
+        lower, upper = sample.get("offset_lower_ms"), sample.get("offset_upper_ms")
+        if type(lower) is not int or type(upper) is not int or not (-60_000 <= lower <= upper <= 60_000):
+            continue
+        if upper - lower > 5_000:
+            continue
+        vf_raw, vu_raw = sample.get("valid_from"), sample.get("valid_until")
+        if not isinstance(vf_raw, str) or not isinstance(vu_raw, str):
+            continue
+        vf_dt = _parse_iso_bytes(vf_raw.encode("ascii", errors="ignore"), {})
+        vu_dt = _parse_iso_bytes(vu_raw.encode("ascii", errors="ignore"), {})
+        if vf_dt is None or vu_dt is None or vu_dt < vf_dt:
+            continue
+        if vf_dt + timedelta(milliseconds=lower) <= end_dt and start_dt <= vu_dt + timedelta(milliseconds=upper):
             return sample
     return None
 

@@ -683,11 +683,23 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 lambda: {"state": "ok"},
                 engine_audit_path=str(audit_dir),
             )
+            valid_clock = {
+                "schema_version": "runtime-node-clock-sample/1.0",
+                "node": "gpu-node-1",
+                "gateway_observation_session_id": "1" * 32,
+                "evidence_sha256": "a" * 64,
+                "valid_from": _iso(base, 0.0),
+                "sampled_at": _iso(base, 4.0),
+                "valid_until": _iso(base, 10.0),
+                "offset_lower_ms": -50,
+                "offset_upper_ms": 50,
+            }
             # 1) Single long stage -> sole verdict with principal & pod from Gateway
             sole = svc.query_stage_latency_window(
                 start_at=_iso(base, 4.0),
                 end_at=_iso(base, 5.0),
                 min_stage_duration_ms=500.0,
+                clock_sample=valid_clock,
             )
             self.assertEqual(sole["verdict"], "sole")
             self.assertEqual(sole["sole_request"]["request_id"], req_hog1)
@@ -706,7 +718,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 start_at=_iso(base, 4.0),
                 end_at=_iso(base, 4.5),
                 min_stage_duration_ms=500.0,
-                clock_sample={"offset_lower_ms": -1500, "offset_upper_ms": -1000},
+                clock_sample={**valid_clock, "offset_lower_ms": -1500, "offset_upper_ms": -1000},
             )
             self.assertEqual(with_clock["verdict"], "sole")
             self.assertEqual(with_clock["sole_request"]["request_id"], req_hog1)
@@ -726,14 +738,21 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             }
             audit_file.write_text("\n".join(json.dumps(r) for r in (span_hog1, span_hog2)) + "\n", encoding="utf-8")
             multi = svc.query_stage_latency_window(
-                start_at=_iso(base, 4.0), end_at=_iso(base, 5.0), min_stage_duration_ms=500.0
+                start_at=_iso(base, 4.0),
+                end_at=_iso(base, 5.0),
+                min_stage_duration_ms=500.0,
+                clock_sample=valid_clock,
             )
             self.assertEqual(multi["verdict"], "candidate_set")
             self.assertIsNone(multi["sole_request"])
             self.assertEqual({c["request_id"] for c in multi["candidates"]}, {req_hog1, req_hog2})
 
             filtered = svc.query_stage_latency_window(
-                start_at=_iso(base, 4.0), end_at=_iso(base, 5.0), min_stage_duration_ms=500.0, pod="vllm-0"
+                start_at=_iso(base, 4.0),
+                end_at=_iso(base, 5.0),
+                min_stage_duration_ms=500.0,
+                pod="vllm-0",
+                clock_sample=valid_clock,
             )
             self.assertEqual(filtered["verdict"], "sole")
             self.assertEqual(filtered["sole_request"]["request_id"], req_hog1)

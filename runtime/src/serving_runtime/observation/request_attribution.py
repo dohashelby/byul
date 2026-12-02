@@ -427,14 +427,13 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
         if audit_bundle is not None:
             audit_records, audit_coverage = audit_bundle
             clock = req.get("clock") or {}
-            earliest = timestamp(clock.get("gateway_earliest_at")) if clock.get("state") == "bounded" else None
-            latest = timestamp(clock.get("gateway_latest_at")) if clock.get("state") == "bounded" else None
+            obs_dt = timestamp(item.get("observed_at")) if clock.get("state") == "bounded" else None
             req["attribution_evidence"] = build_plugin_attribution_evidence(
                 item,
                 all_candidates,
                 audit_records,
-                earliest,
-                latest,
+                obs_dt,
+                obs_dt,
                 coverage=audit_coverage,
             )
         projected.append({**item, "request_attribution": attribution})
@@ -538,8 +537,8 @@ def project_request_observations(
                             event,
                             all_candidates,
                             audit_bundle[0],
-                            earliest,
-                            latest,
+                            timestamp(event.get("observed_at")),
+                            timestamp(event.get("observed_at")),
                             coverage=audit_bundle[1],
                         )
                     }

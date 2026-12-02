@@ -147,6 +147,17 @@ class WindowReaderTests(unittest.TestCase):
             gw_path.write_text("\n".join(gw_lines) + "\n", encoding="utf-8")
             (audit_dir / "engine_audit.api.pid10.jsonl").write_text("\n".join(aud_lines) + "\n", encoding="utf-8")
 
+            valid_clock = {
+                "schema_version": "runtime-node-clock-sample/1.0",
+                "node": "gpu-node-1",
+                "gateway_observation_session_id": "1" * 32,
+                "evidence_sha256": "a" * 64,
+                "valid_from": _iso(base, 500.0),
+                "sampled_at": _iso(base, 505.0),
+                "valid_until": _iso(base, 520.0),
+                "offset_lower_ms": -50,
+                "offset_upper_ms": 50,
+            }
             tracemalloc.start()
             t0 = time.perf_counter()
             res = query_stage_latency_window(
@@ -155,6 +166,7 @@ class WindowReaderTests(unittest.TestCase):
                 start_at=_iso(base, 0.0),
                 end_at=_iso(base, 3600.0),
                 min_stage_duration_ms=100.0,
+                clock_sample=valid_clock,
             )
             elapsed = time.perf_counter() - t0
             _, peak_bytes = tracemalloc.get_traced_memory()

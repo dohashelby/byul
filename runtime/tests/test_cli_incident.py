@@ -86,6 +86,13 @@ class IncidentCliTests(unittest.TestCase):
                         "observed_at": _iso(base, 10.0),
                         "identity": {
                             "clock_sample": {
+                                "schema_version": "runtime-node-clock-sample/1.0",
+                                "node": "gpu-node-1",
+                                "gateway_observation_session_id": "1" * 32,
+                                "evidence_sha256": "a" * 64,
+                                "valid_from": _iso(base, 5.0),
+                                "sampled_at": _iso(base, 10.0),
+                                "valid_until": _iso(base, 20.0),
                                 "offset_lower_ms": -600,
                                 "offset_upper_ms": -400,
                             }
@@ -300,6 +307,29 @@ class IncidentCliTests(unittest.TestCase):
                 )
             gw_path.write_text("\n".join(gw_lines) + "\n", encoding="utf-8")
             (audit_dir / "engine_audit.api.pid10.jsonl").write_text("\n".join(aud_lines) + "\n", encoding="utf-8")
+            obs_path = root / "tetragon.jsonl"
+            obs_path.write_text(
+                json.dumps(
+                    {
+                        "observed_at": _iso(base, 11.0),
+                        "identity": {
+                            "clock_sample": {
+                                "schema_version": "runtime-node-clock-sample/1.0",
+                                "node": "gpu-node-1",
+                                "gateway_observation_session_id": "1" * 32,
+                                "evidence_sha256": "a" * 64,
+                                "valid_from": _iso(base, 5.0),
+                                "sampled_at": _iso(base, 11.0),
+                                "valid_until": _iso(base, 20.0),
+                                "offset_lower_ms": -50,
+                                "offset_upper_ms": 50,
+                            }
+                        },
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
 
             buf = io.StringIO()
             with redirect_stdout(buf):
@@ -318,7 +348,7 @@ class IncidentCliTests(unittest.TestCase):
                         "--engine-audit-dir",
                         str(audit_dir),
                         "--observation-records",
-                        str(root / "missing_obs.jsonl"),
+                        str(obs_path),
                     ]
                 )
             self.assertEqual(rc, 0)

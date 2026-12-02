@@ -254,6 +254,127 @@ class AttributionHardeningTests(unittest.TestCase):
         self.assertEqual(res_exact["tier"], "plugin_matched")
         self.assertEqual(res_exact["plugin_match"]["request_id"], req_b)
 
+    def test_item4_tetragon_and_plugin_compare_on_engine_node_clock_with_2s_skew(self) -> None:
+        import json
+        from pathlib import Path
+        import tempfile
+        from serving_runtime.observation.request_attribution import project_request_attribution
+        from serving_runtime.observation.store import JsonlStore
+        from test_plugin_attribution import _gateway_pair, _tetragon_event
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            req_a = "a" * 32
+            for row in _gateway_pair(base, request_id=req_a, upstream_id=f"chatcmpl-{req_a}", start_s=0.0, end_s=10.0):
+                gw_store.append(row)
+            # Engine node clock is +2000ms ahead of Gateway (gateway = node - 2000ms).
+            # Both Tetragon event and plugin sys_audit are recorded at engine node time t=7.0s (gw time ~5.0s).
+            (audit_dir / "engine_audit.api.pid100.jsonl").write_text(
+                json.dumps(
+                    {
+                        "record_kind": "sys_audit",
+                        "scope": "request",
+                        "audit_event": "subprocess.Popen",
+                        "request_id": f"chatcmpl-{req_a}",
+                        "gateway_request_id": req_a,
+                        "pod_uid": "pod-uid-a",
+                        "pid": 100,
+                        "tid": 200,
+                        "wall": _iso(base, 7.0),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            ev = _tetragon_event(base, event_key="1" * 64, at_s=7.0, pid=100, tid=200)
+            ev["event_type"] = "process_exec"
+            ev["identity"]["clock_sample"]["offset_lower_ms"] = -2100
+            ev["identity"]["clock_sample"]["offset_upper_ms"] = -1900
+
+            projected = project_request_attribution([ev], gw_store, engine_audit_path=audit_dir)
+            req = projected[0]["request_attribution"]["request"]
+            self.assertEqual(req["clock"]["state"], "bounded")
+            self.assertEqual(req["attribution_evidence"]["tier"], "plugin_matched")
+            self.assertEqual(req["attribution_evidence"]["plugin_match"]["request_id"], req_a)
+
+    def test_item4_stage_latency_requires_valid_clock_sample_and_forbids_sole_when_unknown(self) -> None:
+        import json
+        from pathlib import Path
+        import tempfile
+        from serving_runtime.observation.plugin_attribution import query_stage_latency_window
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            req_a = "a" * 32
+            gw_rows = [
+                {"request_id": req_a, "phase": "started", "recorded_at": _iso(base, 10.0), "observation_session_id": "1" * 32},
+                {
+                    "request_id": req_a,
+                    "phase": "final",
+                    "recorded_at": _iso(base, 12.0),
+                    "observation_session_id": "1" * 32,
+                    "upstream_request_id": f"chatcmpl-{req_a}",
+                    "delivery": {"backend_pod": {"pod_name": "vllm-0", "pod_uid": "pod-1", "node": "gpu-node-1"}},
+                },
+            ]
+            (audit_dir / "engine_audit.api.pid10.jsonl").write_text(
+                json.dumps(
+                    {
+                        "stage": "tokenize",
+                        "request_id": f"chatcmpl-{req_a}",
+                        "gateway_request_id": req_a,
+                        "pod_uid": "pod-1",
+                        "pid": 10,
+                        "tid": 11,
+                        "start_wall": _iso(base, 10.2),
+                        "end_wall": _iso(base, 10.8),
+                        "start_mono_ns": 1_000_000_000,
+                        "end_mono_ns": 1_600_000_000,
+                        "cpu_ns": 550_000_000,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            # 1) No clock_sample -> clock_unknown, NOT sole
+            res_none = query_stage_latency_window(
+                gw_rows, audit_dir, start_at=_iso(base, 10.0), end_at=_iso(base, 11.0), min_stage_duration_ms=100.0
+            )
+            self.assertEqual(res_none["window"]["clock_state"], "clock_unknown")
+            self.assertNotEqual(res_none["verdict"], "sole")
+            self.assertIsNone(res_none["sole_request"])
+
+            # 2) Expired clock_sample -> clock_unknown, NOT sole
+            expired = {
+                "schema_version": "runtime-node-clock-sample/1.0",
+                "node": "gpu-node-1",
+                "gateway_observation_session_id": "1" * 32,
+                "evidence_sha256": "a" * 64,
+                "valid_from": _iso(base, 0.0),
+                "sampled_at": _iso(base, 1.0),
+                "valid_until": _iso(base, 2.0),
+                "offset_lower_ms": -50,
+                "offset_upper_ms": 50,
+            }
+            res_exp = query_stage_latency_window(
+                gw_rows,
+                audit_dir,
+                start_at=_iso(base, 10.0),
+                end_at=_iso(base, 11.0),
+                min_stage_duration_ms=100.0,
+                clock_sample=expired,
+            )
+            self.assertEqual(res_exp["window"]["clock_state"], "clock_unknown")
+            self.assertNotEqual(res_exp["verdict"], "sole")
+            self.assertIsNone(res_exp["sole_request"])
+
 
 if __name__ == "__main__":
     unittest.main()

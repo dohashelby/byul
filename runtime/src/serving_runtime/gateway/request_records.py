@@ -10,7 +10,7 @@ from typing import Any, Callable
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.gateway.backend import upstream_request_id
-from serving_runtime.policy.policy import PolicyState
+from serving_runtime.policy.policy import PolicyState, policy_feature_status
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.gateway.validator import Decision
 
@@ -182,6 +182,7 @@ class RequestRecords:
                 "policy_version": policy.policy_version if policy else None,
                 "sha256": policy_state.sha256,
                 "path": policy_state.path,
+                **policy_feature_status(policy),
             },
             "policy_bundle": deepcopy(self._policy_bundle),
             "auth": getattr(self._request_local, "auth", None)
@@ -217,6 +218,7 @@ class RequestRecords:
                 },
                 "context": getattr(self._request_local, "context", None),
                 **({"tools": deepcopy(decision.tools_meta)} if decision.tools_meta is not None else {}),
+                **({"images": deepcopy(decision.image_meta)} if decision.image_meta is not None else {}),
                 **(
                     {"tool_messages": deepcopy(decision.tool_messages_meta)}
                     if decision.tool_messages_meta is not None

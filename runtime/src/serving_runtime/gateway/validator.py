@@ -11,10 +11,10 @@ from serving_runtime.gateway.agent_fields import (
     validate_agent_fields,
     validate_agent_messages,
 )
+from serving_runtime.gateway.multimodal_fields import ImageValidationError, validate_images
 from serving_runtime.policy.policy import (
     DuplicateKeyError,
     ExtraFieldRule,
-    FieldOpeningPolicy,
     PolicyState,
     _object_without_duplicates,
     _reject_json_constant,
@@ -108,6 +108,13 @@ class Decision:
     allowed_response_tool_names: ClassVar[frozenset[str] | None] = None
     tool_messages_meta: ClassVar[dict[str, Any] | None] = None
     tool_call_markers_meta: ClassVar[dict[str, Any] | None] = None
+    image_meta: ClassVar[dict[str, Any] | None] = None
+
+
+def attach_image_meta(decision: Decision, image_meta: dict[str, Any] | None) -> Decision:
+    if image_meta is not None:
+        object.__setattr__(decision, "image_meta", image_meta)
+    return decision
 
 
 def attach_agent_meta(
@@ -284,10 +291,10 @@ def _validate_extra_fields(
     return tuple(passed)
 
 
-def _output_limit_field(document: dict[str, Any], profile: str) -> str | Decision:
+def _output_limit_field(document: dict[str, Any], *, lab: bool) -> str | Decision:
     if "max_completion_tokens" not in document:
         return "max_tokens"
-    if profile not in {"default", "agent"}:
+    if lab:
         return _decision("INVALID", 400, "UNSUPPORTED_ALIAS", "max_completion_tokens is not supported; use max_tokens")
     if "max_tokens" in document:
         return _decision(
@@ -297,7 +304,7 @@ def _output_limit_field(document: dict[str, Any], profile: str) -> str | Decisio
 
 
 def _validate_input(
-    document: dict[str, Any], request_kind: str, model: str, *, allow_message_names: bool
+    document: dict[str, Any], request_kind: str, model: str, *, allow_message_names: bool, allow_image_parts: bool
 ) -> Decision | None:
     if request_kind == "chat":
         messages = document.get("messages")
@@ -310,7 +317,10 @@ def _validate_input(
                     or message.keys() - allowed_fields
                     or not isinstance(message.get("role"), str)
                     or message.get("role") not in {"system", "user", "assistant"}
-                    or not isinstance(message.get("content"), str)
+                    or not (
+                        isinstance(message.get("content"), str)
+                        or (allow_image_parts and message["role"] == "user" and isinstance(message.get("content"), list))
+                    )
                 ):
                     valid_messages = False
                     break
@@ -370,7 +380,7 @@ def validate_request(
     # Preserve that experiment contract; default and completions have no bypass.
     lab_fields = (
         {rule.name for rule in policy.extra_fields}
-        if policy.profile == "zeroday-lab" and request_kind == "chat"
+        if policy.is_lab and request_kind == "chat"
         else set()
     )
     forbidden = _code_selection_field(document, lab_fields)
@@ -384,19 +394,23 @@ def validate_request(
             rule_id="request_code_selection",
         )
 
-    token_field = _output_limit_field(document, policy.profile)
+    token_field = _output_limit_field(document, lab=policy.is_lab)
     if isinstance(token_field, Decision):
         return token_field
     input_field = "messages" if request_kind == "chat" else "prompt"
-    sampling_fields = SAMPLING_FIELDS if policy.profile in {"default", "agent"} else frozenset()
+    sampling_fields = SAMPLING_FIELDS if not policy.is_lab else frozenset()
     extra_rules = {
         rule.name: rule for rule in policy.extra_fields if request_kind == "chat" or rule.name in sampling_fields
     }
-    agent_chat = request_kind == "chat" and policy.profile == "agent"
+    field_opening = policy.feature_switches
+    agent_chat = request_kind == "chat" and field_opening.handles_agent_fields
     allowed_fields = {"model", input_field, token_field, "stream", "n"} | sampling_fields | extra_rules.keys()
-    if agent_chat:
-        allowed_fields |= {"tools", "tool_choice", "parallel_tool_calls", "response_format"}
-    stream_usage = request_kind == "chat" and policy.profile in {"default", "agent"} and document.get("stream") is True
+    if request_kind == "chat":
+        if field_opening.handles_tools:
+            allowed_fields |= {"tools", "tool_choice", "parallel_tool_calls"}
+        if field_opening.handles_structured_output:
+            allowed_fields.add("response_format")
+    stream_usage = request_kind == "chat" and not policy.is_lab and document.get("stream") is True
     if stream_usage:
         allowed_fields.add("stream_options")
     unsupported = sorted(document.keys() - allowed_fields)
@@ -413,8 +427,17 @@ def validate_request(
         return _decision("INVALID", 400, "INVALID_MODEL", "model must be a non-empty string")
     model = model_value
 
-    field_opening = (policy.field_opening or FieldOpeningPolicy()) if agent_chat else None
-    if agent_chat and field_opening is not None:
+    image_meta = None
+    image_chat = request_kind == "chat" and field_opening.multimodal.enabled
+    if image_chat:
+        try:
+            image_meta = validate_images(document.get("messages"), field_opening.multimodal, audit_digest_key)
+        except ImageValidationError as exc:
+            return _decision(
+                "INVALID", exc.status, exc.reason_code, str(exc),
+                rule_id="field_opening.multimodal", model=model,
+            )
+    if request_kind == "chat" and field_opening.handles_tools:
         if has_agent_tool_messages(document.get("messages")):
             roles = principal_roles or frozenset()
             if not field_opening.tools.enabled or field_opening.tools.required_role not in roles:
@@ -426,13 +449,13 @@ def validate_request(
                     rule_id="field_opening.tools.required_role",
                     model=model,
                 )
-        msg_error = validate_agent_messages(document.get("messages"), field_opening.tools)
+        msg_error = validate_agent_messages(document.get("messages"), field_opening.tools, allow_image_parts=image_chat)
         if msg_error is not None:
             res, status, code, rule_id, msg = msg_error
             return _decision(res, status, code, msg, rule_id=rule_id, model=model)
     else:
         invalid_input = _validate_input(
-            document, request_kind, model, allow_message_names=policy.profile == "default"
+            document, request_kind, model, allow_message_names=not policy.is_lab, allow_image_parts=image_chat
         )
         if invalid_input is not None:
             return invalid_input
@@ -495,7 +518,7 @@ def validate_request(
     allowed_response_tool_names: frozenset[str] | None = None
     tool_messages_meta: dict[str, Any] | None = None
     tool_call_markers_meta: dict[str, Any] | None = None
-    if agent_chat and field_opening is not None:
+    if agent_chat:
         agent_result = validate_agent_fields(
             document,
             field_opening,
@@ -541,7 +564,7 @@ def validate_request(
             model=model,
             max_tokens=max_tokens,
         )
-    return attach_agent_meta(
+    decision = attach_agent_meta(
         Decision(
             "ALLOWED",
             200,
@@ -559,3 +582,4 @@ def validate_request(
         tool_messages_meta=tool_messages_meta,
         tool_call_markers_meta=tool_call_markers_meta,
     )
+    return attach_image_meta(decision, image_meta)

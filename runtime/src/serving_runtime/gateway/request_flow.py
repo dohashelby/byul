@@ -31,7 +31,7 @@ from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
 from serving_runtime.gateway.relay import Relay, StreamResponse, engine_error
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.response_timeout import write_response_before
-from serving_runtime.gateway.validator import Decision, validate_request
+from serving_runtime.gateway.validator import Decision, attach_image_meta, validate_request
 
 
 _INVALID_POLICY_BODY_LIMIT = 1024 * 1024
@@ -241,12 +241,13 @@ class RequestFlow:
                 raise ValueError("validated prompt is unavailable")
             # Sampling controls affect decoding, while the count must keep
             # approved extra fields that can alter how the prompt is rendered.
-            if policy.profile == "agent":
-                excluded = SAMPLING_FIELDS | {"response_format", "parallel_tool_calls", "tool_choice"}
-            elif policy.profile == "default":
-                excluded = SAMPLING_FIELDS
-            else:
-                excluded = frozenset()
+            switches = getattr(policy, "feature_switches", None)
+            excluded = frozenset() if policy.profile == "zeroday-lab" else SAMPLING_FIELDS
+            if switches is not None:
+                if switches.handles_tools:
+                    excluded = excluded | {"parallel_tool_calls", "tool_choice"}
+                if switches.handles_structured_output:
+                    excluded = excluded | {"response_format"}
             extra_fields = {
                 name: document[name]
                 for name, _mode in decision.extra_fields
@@ -336,7 +337,7 @@ class RequestFlow:
         )
         if not exceeded:
             return None
-        return Decision(
+        denied = Decision(
             result="DENIED",
             http_status=403,
             reason_code="CONTEXT_LIMIT_EXCEEDED",
@@ -345,6 +346,7 @@ class RequestFlow:
             model=decision.model,
             max_tokens=decision.max_tokens,
         )
+        return attach_image_meta(denied, decision.image_meta)
 
     @staticmethod
     def _auth_rejection(auth_state: AuthState, auth, route: str) -> tuple[Decision, dict[str, str] | None] | None:
@@ -693,16 +695,18 @@ class RequestFlow:
                 close_connection=True,
             )
             return
+        switches = policy_snapshot.policy.feature_switches if policy_snapshot.policy is not None else None
         agent_kwargs = (
             {
                 "principal_roles": frozenset(principal.roles) if principal is not None else None,
                 "auto_tool_choice_enabled": self._auto_tool_choice_enabled(),
                 "tool_call_parser_configured": self._tool_call_parser_configured(),
-                "audit_digest_key": getattr(self._relay, "audit_digest_key", None),
             }
-            if policy_snapshot.policy is not None and policy_snapshot.policy.profile == "agent"
+            if switches is not None and switches.handles_agent_fields
             else {}
         )
+        if switches is not None and (switches.handles_tools or switches.multimodal.enabled):
+            agent_kwargs["audit_digest_key"] = getattr(self._relay, "audit_digest_key", None)
         decision = validate_request(
             body,
             response.request_header("Content-Type"),

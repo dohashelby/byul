@@ -12,7 +12,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 
 from serving_runtime.operations.bundle_tools import (
@@ -615,6 +615,50 @@ class BundleToolsTest(unittest.TestCase):
             str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out), "v12"
         )
         self.assertEqual(bundle.files[0].schema_version, "runtime-mvp/1.2")
+
+    def test_multimodal_policy_13_builds_and_starts_through_product_serve(self):
+        self._build("vllm")
+        gateway = self.policy["runtime"]["gateway"]
+        gateway["field_opening"] = {"multimodal": {"enabled": True, "max_images": 2}}
+        self.policy_path.write_text(json.dumps(self.policy))
+        digest = hashlib.sha256(_canonical(self.policy)).hexdigest()
+        server = json.loads(self.server_path.read_text())
+        intent_path = self.root / "vllm-intent.json"
+        build_args = (str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out))
+        server.update(gateway_schema_version="runtime-mvp/1.2", gateway_cache_isolation="off")
+        self.server_path.write_text(json.dumps(server))
+        with self.assertRaisesRegex(ValueError, "field_opening.*1.3"):
+            build_bundle(*build_args, "bad-schema")
+        server["gateway_schema_version"] = "runtime-mvp/1.3"
+        self.server_path.write_text(json.dumps(server))
+        bundle = build_bundle(*build_args, "image")
+
+        def start(app):
+            snapshot = Path(app.config.policy_path)
+            self.assertNotEqual(snapshot, self.out / "image/runtime-policy.json")
+            self.assertEqual(snapshot.read_bytes(), (self.out / "image/runtime-policy.json").read_bytes())
+            self.assertTrue(app.policy_state.policy.feature_switches.multimodal.enabled)
+            self.assertEqual(app.policy_state.policy.feature_switches.multimodal.max_images, 2)
+            self.assertEqual(app.policy_status()["approval"]["state"], "verified")
+            self.assertTrue(app.policy_status()["gateway_active"])
+            app._server = MagicMock(server_address=("127.0.0.1", 18080))
+            return app
+
+        backend = self.root / "backend.json"
+        backend.write_text(json.dumps({
+            "schema_version": "runtime-backend/1.0", "kind": "vllm",
+            "base_url": "http://127.0.0.1:1", "model_map": {gateway["allowed_models"][0]: "vision-model"},
+        }))
+        with (
+            patch.object(GatewayApp, "start", autospec=True, side_effect=start) as startup,
+            patch("threading.Event.wait", return_value=None),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(main([
+                "serve", "--backend", "vllm", "--backend-config", str(backend),
+                "--policy-bundle", str(self.out / bundle.bundle_id), "--data-dir", str(self.root / "image-data"),
+            ]), 0)
+        startup.assert_called_once()
 
 
 if __name__ == "__main__":

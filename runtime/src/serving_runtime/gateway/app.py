@@ -64,7 +64,7 @@ from serving_runtime.target.target import (
     TargetRegistry,
     load_target,
 )
-from serving_runtime.policy.policy import PolicyState, load_policy
+from serving_runtime.policy.policy import PolicyState, load_policy, policy_feature_status, require_product_gateway_profile
 from serving_runtime.policy.policy_state import PolicyHistory, evaluate_policy, load_revocations
 from serving_runtime.observation.query import QueryService
 from serving_runtime.gateway.relay import Relay
@@ -110,8 +110,9 @@ class GatewayApp:
         self.config = config
         self.policy_state = policy_state
         self._policy_bundle = copy.deepcopy(config.policy_bundle)
-        if self._policy_bundle is not None and policy_state.policy is not None and policy_state.policy.profile != "default":
-            raise ValueError("product Gateway bundles require the default policy profile")
+        policy = policy_state.policy
+        if self._policy_bundle is not None and policy is not None:
+            require_product_gateway_profile(policy)
         if config.backend == "mock":
             if backend_config is not None:
                 raise ValueError("backend_config must not be supplied in mock mode")
@@ -798,6 +799,7 @@ class GatewayApp:
             "valid_until": policy.valid_until if policy else None,
             "approval_ref": policy.approval_ref if policy else None,
             **self._profile_status(policy),
+            **policy_feature_status(policy),
             "cache_isolation": self._cache_isolation_status(policy, auth_state),
             "error_code": self.policy_state.error_code,
             "error_message": self.policy_state.error_message,
@@ -988,6 +990,7 @@ class GatewayApp:
                 "sha256": self.policy_state.sha256,
                 "loaded_at": self.policy_state.loaded_at,
                 **self._profile_status(policy),
+                **policy_feature_status(policy),
                 "cache_isolation": cache_isolation,
                 "error_code": self.policy_state.error_code,
                 "error_message": self.policy_state.error_message,

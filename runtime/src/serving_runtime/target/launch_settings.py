@@ -104,6 +104,7 @@ VALUE_ARGS = {
         "tool-call-parser": "tool_call_parser_configured",
         "tool-server": "tool_server_mode",
         "allowed-media-domains": "allowed_media_domains_configured",
+        # SGLang 0.5.23 has a request count limit and no local-media path flag.
         "limit-mm-data-per-request": "limit_mm_per_prompt",
         "media-url-max-file-size-mb": "media_url_max_file_size_mb",
     },

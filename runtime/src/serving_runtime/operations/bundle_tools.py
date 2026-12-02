@@ -98,11 +98,13 @@ def _gateway_policy_document(policy, gateway, schema, server, approval_ref):
     )
     if "max_context_tokens" in gateway:
         doc["max_context_tokens"] = gateway["max_context_tokens"]
-    if schema == "runtime-mvp/1.2":
+    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"}:
         for name in ("profile", "max_n", "extra_fields"):
             if name in gateway:
                 doc[name] = gateway[name]
         doc["cache_isolation"] = server["gateway_cache_isolation"]
+    if schema == "runtime-mvp/1.3" and "field_opening" in gateway:
+        doc["field_opening"] = gateway["field_opening"]
     return doc
 
 
@@ -153,7 +155,7 @@ def build_bundle(
     gateway = _fields(
         runtime["gateway"],
         {"allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"},
-        {"max_context_tokens", "profile", "max_n", "extra_fields"},
+        {"max_context_tokens", "profile", "max_n", "extra_fields", "field_opening"},
         "runtime.gateway",
     )
     if runtime["exec_exceptions"]:
@@ -163,15 +165,20 @@ def build_bundle(
     if server["schema_version"] != "runtime-bundle-server-values/1.0" or server["gateway_schema_version"] not in {
         "runtime-mvp/1.1",
         "runtime-mvp/1.2",
+        "runtime-mvp/1.3",
     }:
         raise ValueError("서버 값 schema_version 또는 gateway_schema_version 미지원")
     schema = server["gateway_schema_version"]
+    if "field_opening" in gateway and schema != "runtime-mvp/1.3":
+        raise ValueError("field_opening은 Gateway 정책 1.3이 필요합니다")
     if schema == "runtime-mvp/1.1" and set(gateway) & {"profile", "max_n", "extra_fields"}:
         raise ValueError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
     if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
         raise ValueError("gateway_cache_isolation은 1.2 전용입니다")
-    if schema == "runtime-mvp/1.2" and server.get("gateway_cache_isolation") not in {"off", "per_principal"}:
-        raise ValueError("1.2에는 서버 값 gateway_cache_isolation(off/per_principal)이 필요합니다")
+    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation") not in {
+        "off", "per_principal",
+    }:
+        raise ValueError("1.2 이상에는 서버 값 gateway_cache_isolation(off/per_principal)이 필요합니다")
     target = _fields(
         server["target"],
         {"schema_version", "target_id", "engine", "model", "kubernetes"},

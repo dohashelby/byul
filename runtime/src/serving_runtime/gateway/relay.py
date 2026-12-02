@@ -20,7 +20,7 @@ from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
 from serving_runtime.gateway.agent_audit import AuditDigestKey, ObservedToolCall, ResponseToolCallAccumulator
-from serving_runtime.gateway.validator import Decision, attach_agent_meta
+from serving_runtime.gateway.validator import Decision, attach_agent_meta, attach_image_meta
 from serving_runtime.gateway.response_privacy import sanitize_response_metadata
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
 
@@ -41,7 +41,7 @@ def engine_error(
     *,
     source: str = "engine",
 ) -> Decision:
-    return attach_agent_meta(
+    decision = attach_agent_meta(
         Decision(
             result="ERROR",
             http_status=status,
@@ -61,6 +61,7 @@ def engine_error(
         tool_messages_meta=allowed.tool_messages_meta,
         tool_call_markers_meta=allowed.tool_call_markers_meta,
     )
+    return attach_image_meta(decision, allowed.image_meta)
 
 
 _ENGINE_ERROR_BODY_LIMIT = 64 * 1024
@@ -257,7 +258,7 @@ def engine_rejection(
         # This is the Gateway's upstream credential/configuration failure, not
         # a client authentication challenge. Preserve the engine status only in
         # the record and do not expose its response body to the client.
-        return Decision(
+        decision = Decision(
             result="ERROR",
             http_status=502,
             reason_code="ENGINE_AUTHORIZATION_FAILED",
@@ -270,6 +271,7 @@ def engine_rejection(
             source="engine",
             engine_http_status=status,
         )
+        return attach_image_meta(decision, allowed.image_meta)
     if status == 429:
         code = "ENGINE_CAPACITY_REJECTED"
         classification = "engine capacity rejection"
@@ -281,7 +283,7 @@ def engine_rejection(
     # Upstream text can contain private prompts, paths, or credentials. Keep
     # the status and origin, but never copy that detail into the client error.
     message = f"{classification} (HTTP {status})"
-    return Decision(
+    decision = Decision(
         result="ENGINE_REJECTED",
         http_status=status,
         reason_code=code,
@@ -296,6 +298,7 @@ def engine_rejection(
         retry_after=client_retry_after,
     )
 
+    return attach_image_meta(decision, allowed.image_meta)
 
 def is_timeout(error: BaseException) -> bool:
     if isinstance(error, (socket.timeout, TimeoutError)):

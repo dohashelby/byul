@@ -13,7 +13,13 @@ import stat
 import tempfile
 from typing import Any, Iterable, Iterator
 
-from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import (
+    DuplicateKeyError,
+    _object_without_duplicates,
+    _reject_json_constant,
+    parse_policy_bytes,
+    require_product_gateway_profile,
+)
 
 
 SCHEMA_VERSION = "byul-policy-bundle/0.1"
@@ -74,9 +80,13 @@ class VerifiedPolicyBundle:
 
     def require_product_gateway_profile(self) -> None:
         gateway = next(item for item in self.files if item.role == "gateway_policy")
-        document = _strict_json(gateway.content, gateway.relative_path)
-        if document.get("profile", "default") != "default":
-            raise _error(gateway.relative_path, "product Gateway bundles require the default profile")
+        state = parse_policy_bytes(gateway.content, gateway.relative_path)
+        if not state.ok or state.policy is None:
+            raise _error(gateway.relative_path, state.error_message or "invalid Gateway policy")
+        try:
+            require_product_gateway_profile(state.policy)
+        except ValueError as error:
+            raise _error(gateway.relative_path, str(error)) from error
 
     def status(self, applied_roles: Iterable[str] = ()) -> dict[str, Any]:
         applied = set(applied_roles)

@@ -1,0 +1,209 @@
+{
+  "cases": [
+    {
+      "id": "M-OK",
+      "engines": [
+        "vllm",
+        "sglang"
+      ],
+      "status": "pending",
+      "route": "/v1/chat/completions",
+      "expected": {
+        "http_status": 200,
+        "reason_code": "REQUEST_ALLOWED",
+        "forwarded": true,
+        "image_audit": {
+          "count": 1,
+          "total_bytes": 99,
+          "hmac_sha256_required": true
+        }
+      },
+      "body": {
+        "model": "REPLACE_WITH_APPROVED_GATEWAY_MODEL_ALIAS",
+        "max_tokens": 16,
+        "stream": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "What color is this image?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NQQkAAAgEsItuKIMZwRQ+hMH+S/WcikAgEAgEAoFAIPgSLFbWkHmdBSu7AAAAAElFTkSuQmCC"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "M-11",
+      "engines": [
+        "vllm"
+      ],
+      "status": "pending",
+      "route": "/v1/chat/completions",
+      "expected": {
+        "http_status": 400,
+        "reason_code": "IMAGE_HTTP_URL_DENIED",
+        "forwarded": false
+      },
+      "body": {
+        "model": "REPLACE_WITH_APPROVED_GATEWAY_MODEL_ALIAS",
+        "max_tokens": 16,
+        "stream": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "What color is this image?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://example.invalid/byul-image.png"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "M-12",
+      "engines": [
+        "vllm"
+      ],
+      "status": "pending",
+      "route": "/v1/chat/completions",
+      "expected": {
+        "http_status": 413,
+        "reason_code": "IMAGE_COUNT_EXCEEDED",
+        "forwarded": false
+      },
+      "body": {
+        "model": "REPLACE_WITH_APPROVED_GATEWAY_MODEL_ALIAS",
+        "max_tokens": 16,
+        "stream": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "What color is this image?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NQQkAAAgEsItuKIMZwRQ+hMH+S/WcikAgEAgEAoFAIPgSLFbWkHmdBSu7AAAAAElFTkSuQmCC"
+                }
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NQQkAAAgEsItuKIMZwRQ+hMH+S/WcikAgEAgEAoFAIPgSLFbWkHmdBSu7AAAAAElFTkSuQmCC"
+                }
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NQQkAAAgEsItuKIMZwRQ+hMH+S/WcikAgEAgEAoFAIPgSLFbWkHmdBSu7AAAAAElFTkSuQmCC"
+                }
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NQQkAAAgEsItuKIMZwRQ+hMH+S/WcikAgEAgEAoFAIPgSLFbWkHmdBSu7AAAAAElFTkSuQmCC"
+                }
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NQQkAAAgEsItuKIMZwRQ+hMH+S/WcikAgEAgEAoFAIPgSLFbWkHmdBSu7AAAAAElFTkSuQmCC"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "M-13",
+      "engines": [
+        "vllm"
+      ],
+      "status": "pending",
+      "route": "/v1/chat/completions",
+      "expected": {
+        "http_status": 400,
+        "reason_code": "IMAGE_FORMAT_MISMATCH",
+        "forwarded": false
+      },
+      "body": {
+        "model": "REPLACE_WITH_APPROVED_GATEWAY_MODEL_ALIAS",
+        "max_tokens": 16,
+        "stream": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "What color is this image?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,QllVTCBmb3JtYXQgZml4dHVyZQ=="
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "M-SGL-FILE",
+      "engines": [
+        "sglang"
+      ],
+      "status": "pending",
+      "route": "/v1/chat/completions",
+      "expected": {
+        "http_status": 400,
+        "reason_code": "IMAGE_FILE_URL_DENIED",
+        "forwarded": false
+      },
+      "body": {
+        "model": "REPLACE_WITH_APPROVED_GATEWAY_MODEL_ALIAS",
+        "max_tokens": 16,
+        "stream": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "What color is this image?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "file:///nonexistent/byul-fixture.png"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

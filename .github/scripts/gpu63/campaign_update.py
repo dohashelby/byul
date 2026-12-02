@@ -837,6 +837,13 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
         req07.pop("req07_normal_only", None)
         if not req07:
             del config["check_config"]["REQ-07"]
+    # REQ-13 Gateway leg (2026-12-02): each version's target already carries the lab Gateway
+    # route declaration, so it is also the route target; the caller is the general principal.
+    if "REQ-13" in selected:
+        for side in SIDES:
+            section = config.get("sides", {}).get(side, {}).get("response_content")
+            if type(section) is dict and "target" in section:
+                section.update(route_target=section["target"], allowed_key_env=ROLE_KEY_ENV["general"])
     for executor, value in (roles or {}).items():
         if executor in config["executors"]:
             config.setdefault(executor, {})["roles"] = dict(value)

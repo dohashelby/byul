@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import contextvars
 import re
+import threading
 from typing import Iterator
 
 
@@ -14,6 +15,45 @@ _INTERNAL_CORE_SUFFIX_RE = re.compile(r"^((?:chatcmpl|cmpl)-.+)-[0-9a-fA-F]{8}$"
 _CURRENT_REQUEST_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "byul_audit_request_id", default=None
 )
+
+
+class StageCpuAccumulator:
+    """Thread-safe worker-thread CPU accumulator bound to one async stage invocation."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.total_ns = 0
+        self.samples = 0
+
+    def add(self, delta_ns: int) -> None:
+        if delta_ns < 0:
+            delta_ns = 0
+        with self._lock:
+            self.total_ns += delta_ns
+            self.samples += 1
+
+
+_CURRENT_STAGE_CPU_ACC: contextvars.ContextVar[StageCpuAccumulator | None] = contextvars.ContextVar(
+    "byul_audit_stage_cpu_acc", default=None
+)
+
+
+@contextmanager
+def stage_cpu_accumulator() -> Iterator[StageCpuAccumulator]:
+    """Bind a fresh worker-thread CPU accumulator to the current async stage."""
+    acc = StageCpuAccumulator()
+    token = _CURRENT_STAGE_CPU_ACC.set(acc)
+    try:
+        yield acc
+    finally:
+        _CURRENT_STAGE_CPU_ACC.reset(token)
+
+
+def record_worker_cpu_ns(delta_ns: int) -> None:
+    """Record worker-thread CPU time into the active async stage accumulator, if any."""
+    acc = _CURRENT_STAGE_CPU_ACC.get()
+    if acc is not None:
+        acc.add(delta_ns)
 
 
 def current_request_id() -> str | None:

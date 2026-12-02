@@ -34,6 +34,7 @@ from serving_runtime.audit_plugin.context import (
     current_request_id,
     gateway_request_id as _gateway_request_id,
     request_context,
+    stage_cpu_accumulator,
 )
 from serving_runtime.audit_plugin.lab_inject import is_lab_inject_enabled, maybe_run_lab_17_2_injection
 
@@ -489,7 +490,6 @@ def wrap_async_stage(
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
-        start_cpu = time.thread_time_ns()
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
@@ -497,8 +497,13 @@ def wrap_async_stage(
             maybe_run_lab_17_2_injection(lab_payload, stage=stage)
         outcome = "ok"
         error_type: str | None = None
+        cpu_ns: int | None = None
         try:
-            return await original(*args, **kwargs)
+            with stage_cpu_accumulator() as cpu_acc:
+                try:
+                    return await original(*args, **kwargs)
+                finally:
+                    cpu_ns = cpu_acc.total_ns if cpu_acc.samples > 0 else None
         except BaseException as exc:
             outcome = "error"
             error_type = type(exc).__name__
@@ -506,7 +511,6 @@ def wrap_async_stage(
         finally:
             if slot_table is not None:
                 slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
-            end_cpu = time.thread_time_ns()
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
             writer.write_record(
@@ -514,7 +518,7 @@ def wrap_async_stage(
                     stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
                     start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
                     input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
-                    external_request_id=ext_req_id, cpu_ns=max(0, end_cpu - start_cpu),
+                    external_request_id=ext_req_id, cpu_ns=cpu_ns,
                 )
             )
 

@@ -46,3 +46,15 @@ Gateway의 파일 URL 거부와 엔진 직통 접근 차단을 확인한다.
 대상 엔진 Pod 템플릿에 `byul.io/multimodal: "true"`를 지정할 때 선택된다.
 Gateway·관측 Pod는 선택하지 않는다. 엔진은 미리 준비한 로컬 모델을 사용한다.
 실제 Cilium 집행과 엔진의 이미지 추론은 블록 B에서 확인한다.
+
+## 블록 B 인계 입력
+
+[block-b-requests.json](block-b-requests.json)의 `body.model`을 승인된 Gateway
+모델 별칭으로 채운 뒤 해당 엔진의 Gateway에 `body`만 보낸다. 기본 4장 한도로
+계획했다. 정상 이미지 1개를 두 엔진에서 각각 사용한다. 시나리오 11·12·13은
+vLLM에서 URL 차단·개수 초과·형식 불일치를, 파일 URL 입력은 SGLang에서 거부를
+확인한다. 모든 요청은 미실행이다.
+
+거부 사례는 Gateway 판정 코드와 요청 기록의 미전달 상태를 확인한다. 실제
+Cilium 집행은 별도 정책 증거로 확인한다. 형식 불일치 입력은 무해한 문자열을
+PNG로 표기하며 Gateway 형식 검사의 시험 입력이다.

@@ -11,7 +11,12 @@
       "expected": {
         "http_status": 200,
         "reason_code": "REQUEST_ALLOWED",
-        "forwarded": true
+        "forwarded": true,
+        "image_audit": {
+          "count": 1,
+          "total_bytes": 99,
+          "hmac_sha256_required": true
+        }
       },
       "body": {
         "model": "REPLACE_WITH_APPROVED_GATEWAY_MODEL_ALIAS",

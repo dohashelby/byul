@@ -26,6 +26,8 @@ Gateway `/api/status`의 `policy`와 요청 기록의 `policy`에는 실제 켜�
 기존 `agent` 정책에서 도구를 명시적으로 끄면 도구 요청의 기존 403
 `TOOLS_NOT_ALLOWED_FOR_ROLE`을 유지한다. 별칭 없이 같은 스위치를 구성하면
 꺼진 도구 필드에 400 `UNSUPPORTED_FIELD`를 반환한다.
+도구+이미지 조합은 **요청 검증 허용, 현장 미시험**이다.
+`image_url.detail`은 M-a에서 지원하지 않으며, 포함하면 400 `IMAGE_PART_INVALID`를 반환한다.
 
 ## 엔진 선언 기준선
 
@@ -54,6 +56,36 @@ Gateway의 파일 URL 거부와 엔진 직통 접근 차단을 확인한다.
 대상 엔진 Pod 템플릿에 `byul.io/multimodal: "true"`를 지정할 때 선택된다.
 Gateway·관측 Pod는 선택하지 않는다. 엔진은 미리 준비한 로컬 모델을 사용한다.
 실제 Cilium 집행과 엔진의 이미지 추론은 블록 B에서 확인한다.
+
+## 블록 B 배포 전 확인
+
+1. **Gateway와 승인 묶음.** 대상 엔진마다 승인된 정책과 대상 등록을 포함한
+   제품 묶음을 준비한다. Gateway 정책은 `runtime-mvp/1.3`의 이미지 단독 조합을
+   사용한다. `bundle build`를 쓰면 승인 원본의 `runtime.gateway.field_opening`을
+   포함하고 서버 값의 `gateway_schema_version`을 `runtime-mvp/1.3`으로,
+   `gateway_cache_isolation`을 승인 환경의 값으로 지정한다. 묶음 검증과 기존
+   승인·적용 절차를 거쳐 `serve --policy-bundle <승인된-current-경로>`로 기동한다.
+   `/api/status`에서 의도한 묶음 ID, `policy.approval.state=verified`,
+   `policy.gateway_active=true`, 이미지 단독 `policy.feature_switches`를 대조한다.
+2. **대상과 엔진 Pod.** 묶음의 `target_ref`와 정책·등록의 `target_id`를 맞춘다.
+   등록의 Kubernetes context, namespace, selector, container가 실제 엔진을
+   가리키는지 확인한다. `/api/target`과 Kubernetes 조회로 Pod 이름·UID, 엔진
+   이미지 digest, 모델 별칭과 시작 옵션을 대조하고 Gateway가 같은 엔진 서비스로
+   라우팅되는지 확인한다. 시작 옵션에는 위 엔진별 승인 기준선을 적용한다.
+3. **Cilium 선택 범위.** 엔진 Deployment의 `spec.template.metadata.labels`에
+   `app=serving-engine`, `byul.io/multimodal=true`를 지정한다. 같은 context에서
+   `kubectl --context "$context" -n "$namespace" get pods -l 'app=serving-engine,byul.io/multimodal=true'`의
+   이름·UID가 대상 등록으로 조회한 엔진 Pod 집합과 일치하는지 확인한다. 적용된
+   CiliumNetworkPolicy의 namespace·`endpointSelector`·`egressDeny`를
+   [engine-egress.json](engine-egress.json)과 대조한다. 이 파일의 namespace는
+   `serving-lab`이며 의도한 배포 namespace에 맞춰야 한다. Gateway·관측 Pod가
+   선택 범위에 들어가지 않는지 확인하고 실제 정책 집행 증거는 Hubble에서 수집한다.
+4. **감사 키와 정상 이미지.** Gateway 컨테이너에 배포용 Secret으로 32바이트
+   이상의 `SERVING_RUNTIME_AUDIT_HMAC_KEY`를 주입한 뒤 기동한다. 키 값은 출력하거나
+   증거에 저장하지 않는다. `M-OK`를 엔진마다 실행하고 같은 요청 ID의 최종
+   Gateway 기록(`gateway_records.jsonl`)에서 `request.images`의 count 1,
+   total_bytes 99, 이미지별 bytes 99와 64자리 소문자 16진 HMAC-SHA256을
+   확인한다. 원문이나 URL이 기록에 들어가지 않는지도 확인한다.
 
 ## 블록 B 인계 입력
 

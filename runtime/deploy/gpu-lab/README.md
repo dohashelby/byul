@@ -298,3 +298,26 @@ serving-runtime enforce render --intent deploy/gpu-lab/intent.aws-lab.json --out
 ## Tetragon 운영 연결 갱신
 
 scoped stream·kernel identity·sentinel·사전 baseline·status의 설치 순서는 [TETRAGON_ACTIVATION.md](TETRAGON_ACTIVATION.md)를 따른다. 기존 host feed unit은 Hubble 전용으로 갱신됐으며, Tetragon 수집은 생성된 scoped stream unit으로 시작한다. 로컬 준비 상태와 서울 실환경 인수는 해당 문서에서 구분한다.
+
+### JSON 내보내기 범위
+
+Tetragon Helm의 JSON 내보내기에서 `PROCESS_EXEC`와 `PROCESS_EXIT`는 엔진 Pod 공통
+라벨 `app=serving-engine`으로 선택한다. 환경별 네임스페이스가 달라도 같은 라벨을
+사용한다. Pod 정보가 없는 사건은 이 조건에 매치되지 않으며, kprobe는 별도의 정책명
+조건을 사용한다. 이 값의 적용 범위는 JSON 내보내기다. [Tetragon 이벤트 필터](https://tetragon.io/docs/concepts/events/#export-filtering)
+
+`KUBE_CONTEXT`에 대상 클러스터의 context를 지정한 뒤, 현재 배포된 ConfigMap에서
+allowlist와 denylist를 읽는다.
+
+```bash
+kubectl --context "${KUBE_CONTEXT:?}" -n kube-system get configmap tetragon-config -o go-template='{{index .data "export-allowlist"}}{{"\n---\n"}}{{index .data "export-denylist"}}{{"\n"}}'
+```
+
+기존 Tetragon Helm 릴리스에 값을 반영할 때는 `runtime/`에서 실행한다.
+
+```bash
+helm upgrade tetragon cilium/tetragon --kube-context "${KUBE_CONTEXT:?}" -n kube-system --version 1.7.1 --reuse-values -f deploy/lab/tetragon-values.yaml
+```
+
+17-3은 실행 사건을 Tetragon에서 확인한다. 접속 시도는 감사 훅의 요청 기록과 Hubble의
+차단 기록을 대조해 확인한다.

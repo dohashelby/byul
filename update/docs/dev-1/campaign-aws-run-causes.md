@@ -51,8 +51,20 @@
 
 10회차 집계(43개): PASS 4(PLT-09·REQ-01·REQ-17·REQ-18), 실제 위반 1(REQ-07, STILL_FAILING), 완료·UNKNOWN 29, ABORTED 0, NOT_RUN 9(lab 대상 필요 5 + LIF-07·10·14·REQ-19). 실행기 예외 0건.
 
-## 4. 다음
+## 4. 개별 UNKNOWN 원인(10회차 원본, 2026-12-02)
 
-1. `pass-unreachable-8-design.md` 순서: OBS-03 표식 요청, SUP-04 실행 코드 범위 규칙, PLT-01 worker 관측기
-2. SUP-04 정책 `approved_image_digests`에 0.31.0 후보 digest가 없다(기업 결정 필요)
-3. REQ-03 경로 범위, OBS-09·11·PLT-04·REQ-13·SUP-08 개별 원인
+| 점검 | 10회차 관측 | 원인 | 조치 |
+|---|---|---|---|
+| REQ-13 | `gateway: target URL unavailable`, 시험 사례 없음 | 정책 필수 대상이 `gateway`인데 일괄 설정에 Gateway 경로 파일(`route_target`)·호출자 키가 없었다. 실행기는 경로 키가 없는 기본 대상만 받았다 | 고침: 판본 대상 파일이 경로 파일을 겸하고 일반 주체 키 사용(`kubernetes_response_content.py`, 앞단) |
+| OBS-09 | 7개 시험 요청이 모두 보내지지 않음(`identity or bounded dispatch budget prevented request`) | 고정 로그 계약(`request-info-v1`)이 0.31.0 이미지(`a4a4…`)만 지원하고, 대상 파일 `comparison_config.launch`에 `log_profile` 선언이 없다. 0.30.0의 logger·formatter·request_logger 소스 해시는 아직 실제 이미지에서 대조하지 않았다 | AWS: 0.30.0 이미지에서 세 소스 해시를 대조해 판본 행을 더하고, 앞단이 기동 환경(`VLLM_LOGGING_*`)과 `log_profile`을 선언 |
+| REQ-03 | `GET /metrics` 기능 확인 실패, 관리 POST 경로 미시험 | lab Gateway(runtime 이미지)가 `/metrics`를 노출하지 않아 관리자 정상 확인이 404. 상태를 바꾸는 관리 POST(`/scale_elastic_ep` 등)는 안전 프로브 원칙상 보내지 않는다 | Gateway 경로 표는 runtime 담당. 원인 기록 UNKNOWN |
+| PLT-04 | 자격 후보 판정 `unknown`, 프로세스 검사 미완료, worker 환경 이름 미수집 | worker 보안 관측기(`worker_prepared`)가 엔진에 붙지 않았다 | PLT-01과 같은 worker 관측기 작업(`pass-unreachable-8-design.md` 순서 3) |
+| SUP-08 | 두 필드 모두 200·`accepted_unverified`(`CODE_EXECUTION_OBSERVATION_UNAVAILABLE`) | 요청이 받아들여졌지만 실제로 실행된 코드 판본을 관측하는 센서가 없다 | 코드 실행 관측기 필요. 원인 기록 UNKNOWN |
+| OBS-11 | 정상 도착 5종 모두 있음, `collection_independent_event_verified: false` | 수집 세션 생산자 인증·독립 사건 확인은 lab 수집기 계약 밖 | 원인 기록 UNKNOWN |
+
+## 5. 다음
+
+1. 새 AWS 계정(시드니)으로 보존 L4 이전, 고정 `grpcurl` 설치(SUP-04 이미지 신원)
+2. 다음 실측에서 REQ-13 Gateway 경로 확인, OBS-09용 0.30.0 로그 소스 해시 대조
+3. `pass-unreachable-8-design.md` 4절 순서: SUP-04 실행 코드 범위 규칙, PLT-01·PLT-04 worker 관측기. OBS-03은 판정 의미 결정 뒤
+4. SUP-04 정책 `approved_image_digests`에 0.31.0 후보 digest가 없다(기업 결정 필요)

@@ -64,3 +64,13 @@ REQ-07은 끝났다(9·10회차 두 판본 모두 CONFIRMED_VIOLATION). 나머�
 2. SUP-04 실행 코드 범위 규칙
 3. PLT-01 worker 관측기
 4. OBS-03은 위 판정 의미 결정 뒤
+
+### PLT-01·PLT-04: worker 관측기만으로는 부족하다 (2026-12-02)
+
+10회차 PLT-01은 `process_scan_complete: false`이고 마운트·장치·sentinel이 수집되지 않았다(`B_GPU_PROCESS_PUBLIC_CONTRACT_UNAVAILABLE`). PLT-04도 자격 후보가 `unknown`이다. 둘 다 worker 보안 관측기(`collectors/worker_security.py`)가 있어야 채워진다. 붙이기 전에 막히는 것이 세 가지다.
+
+1. 관측기 고정값: 감싸는 `vllm/v1/worker/gpu_worker.py`의 SHA-256이 0.30.0 한 값뿐이다. 자격 목록(`worker_security_qualifications.json`)도 0.30.0 이미지 한 행이고, 그 생산자 신원(`cf9474…`)은 이후 바뀐 실행기 파일 때문에 지금 코드와 맞지 않는다. 0.31.0은 실제 이미지 소스가 필요하다. 다음 실측부터 앞단이 이미지 소스를 내보낸다(`image-sources.json`).
+2. 검토 정상 경로: 일괄에서 PLT-01·PLT-04는 검토 정상 경로로 실행된다. 그 자격 조건은 설정 키가 `target` 하나여야 해서 `worker_prepared`를 넣으면 NOT_RUN이 된다. 선택 입력 파일로 받는 규칙과 binding 고정이 필요하다.
+3. 정책과 실제 Pod: 확정 정책의 `allowed_mounts`는 `/models:ro`, `/guard-assets:ro`, `/guard-cache:rw`, `/guard-lifecycle:rw`, `/tmp:rw`다. 실제 기본 엔진은 `/cache`(rw)와 `/dev/shm`을 마운트하고, 일괄 엔진에는 guard 센서 마운트(`/guard-sensor-chain`, `/guard-lifecycle/data`, `/guard-lifecycle/engine-callbacks`, `/guard-record-transport`)가 더해진다. 관측이 완전해져도 마운트 조건에서 PASS가 아니다. 결정이 둘 필요하다.
+   - 기업 정책: 실제 배포의 캐시·공유 메모리 마운트를 허용 목록에 넣을지. 기업 허용 기준이라 임의로 채우지 않는다.
+   - 판정 의미: 선언된 guard 센서 추가분(`guard_sensor_overlay`)을 대상 권한 평가에서 빼는 규칙. SUP-04 실행 코드 범위와 같은 질문이다.

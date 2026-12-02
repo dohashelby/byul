@@ -16,18 +16,17 @@ _ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(\d+))?$")
 _ENGINE_TIME_FIELDS = ("start_wall", "end_wall", "wall")
 _GATEWAY_TIME_FIELDS = ("recorded_at",)
 _OBS_TIME_FIELDS = ("observed_at", "recorded_at", "time")
+_UTC_ISO_PREFIX_RE = re.compile(rb"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
 
 
-def _fast_parse_iso_bytes(raw: bytes) -> datetime | None:
+def _parse_iso_bytes(raw: bytes, state: dict[str, Any]) -> datetime | None:
     try:
         text = raw.decode("ascii")
-    except UnicodeDecodeError:
-        return None
-    if text.endswith("Z"):
-        text = f"{text[:-1]}+00:00"
-    try:
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
         dt = datetime.fromisoformat(text)
-    except ValueError:
+    except (UnicodeDecodeError, ValueError):
+        state["bad_timestamps"] = state.get("bad_timestamps", 0) + 1
         return None
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
@@ -68,42 +67,61 @@ def _discover_streams(target: Path) -> list[list[Path]]:
     return streams
 
 
-def _extract_line_times(line: bytes, time_re: re.Pattern[bytes]) -> list[datetime]:
-    times: list[datetime] = []
+def _extract_line_time_bounds(
+    line: bytes,
+    time_re: re.Pattern[bytes],
+    state: dict[str, Any],
+) -> tuple[bytes | None, bytes | None, bool]:
+    """Extract min/max UTC 19-byte prefixes fast; fall back to datetime only for non-UTC offsets."""
+    min_b: bytes | None = None
+    max_b: bytes | None = None
     for match in time_re.finditer(line):
-        dt = _fast_parse_iso_bytes(match.group(1))
-        if dt is not None:
-            times.append(dt)
-    return times
+        raw = match.group(1)
+        if _UTC_ISO_PREFIX_RE.match(raw):
+            prefix = raw[:19]
+            if min_b is None or prefix < min_b:
+                min_b = prefix
+            if max_b is None or prefix > max_b:
+                max_b = prefix
+        else:
+            dt = _parse_iso_bytes(raw, state)
+            if dt is not None:
+                utc_b = dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
+                if min_b is None or utc_b < min_b:
+                    min_b = utc_b
+                if max_b is None or utc_b > max_b:
+                    max_b = utc_b
+    return min_b, max_b, min_b is not None
 
 
 def _scan_lines_reverse(
     lines: list[bytes],
     *,
     time_re: re.Pattern[bytes],
-    lower_bound: datetime,
-    upper_bound: datetime,
+    lower_b: bytes,
+    upper_b: bytes,
+    raw_filter: Callable[[bytes], bool] | None,
     row_filter: Callable[[dict[str, Any]], bool] | None,
     state: dict[str, Any],
-) -> tuple[datetime | None, datetime | None]:
-    block_newest: datetime | None = None
-    block_oldest: datetime | None = None
+) -> tuple[bytes | None, bytes | None]:
+    block_newest: bytes | None = None
+    block_oldest: bytes | None = None
     for raw_line in reversed(lines):
         line = raw_line.strip()
         if not line:
             continue
-        times = _extract_line_times(line, time_re)
-        if times:
-            line_min = min(times)
-            line_max = max(times)
+        line_min, line_max, has_time = _extract_line_time_bounds(line, time_re, state)
+        if has_time and line_min is not None and line_max is not None:
             if block_newest is None or line_max > block_newest:
                 block_newest = line_max
             if block_oldest is None or line_min < block_oldest:
                 block_oldest = line_min
-            if state["oldest_dt"] is None or line_min < state["oldest_dt"]:
-                state["oldest_dt"] = line_min
-            if line_max < lower_bound or line_min > upper_bound:
+            if state["oldest_b"] is None or line_min < state["oldest_b"]:
+                state["oldest_b"] = line_min
+            if line_max < lower_b or line_min > upper_b:
                 continue
+        if raw_filter is not None and not raw_filter(line):
+            continue
         try:
             row = json.loads(line.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -121,8 +139,9 @@ def _scan_file_reverse(
     path: Path,
     *,
     time_re: re.Pattern[bytes],
-    lower_bound: datetime,
-    upper_bound: datetime,
+    lower_b: bytes,
+    upper_b: bytes,
+    raw_filter: Callable[[bytes], bool] | None,
     row_filter: Callable[[dict[str, Any]], bool] | None,
     state: dict[str, Any],
 ) -> bool:
@@ -140,7 +159,7 @@ def _scan_file_reverse(
     max_read_bytes = state["max_read_bytes"]
     pos = file_size
     tail = b""
-    file_oldest: datetime | None = None
+    file_oldest: bytes | None = None
     state["files_read"] += 1
     try:
         with path.open("rb") as handle:
@@ -169,8 +188,9 @@ def _scan_file_reverse(
                 b_newest, b_oldest = _scan_lines_reverse(
                     complete,
                     time_re=time_re,
-                    lower_bound=lower_bound,
-                    upper_bound=upper_bound,
+                    lower_b=lower_b,
+                    upper_b=upper_b,
+                    raw_filter=raw_filter,
                     row_filter=row_filter,
                     state=state,
                 )
@@ -178,12 +198,12 @@ def _scan_file_reverse(
                     file_oldest = b_oldest
                 if state["byte_limit_hit"]:
                     return False
-                if b_newest is not None and b_newest < lower_bound:
+                if b_newest is not None and b_newest < lower_b:
                     return True
     except OSError:
         state["read_errors"] += 1
         return False
-    return file_oldest is not None and file_oldest < lower_bound
+    return file_oldest is not None and file_oldest < lower_b
 
 
 def read_jsonl_window(
@@ -202,9 +222,12 @@ def read_jsonl_window(
         raise ValueError("max_read_bytes must be positive")
     if block_size <= 0:
         raise ValueError("block_size must be positive")
-    lower_bound = start_dt - timedelta(seconds=margin_s)
-    upper_bound = end_dt + timedelta(seconds=margin_s)
+    lower_dt = (start_dt - timedelta(seconds=margin_s + 1.0)).astimezone(timezone.utc)
+    upper_dt = (end_dt + timedelta(seconds=margin_s + 1.0)).astimezone(timezone.utc)
+    lower_b = lower_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
+    upper_b = upper_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
     time_re = _compile_time_regex(time_fields)
+    raw_filter = getattr(row_filter, "_raw_bytes_filter", None)
     state: dict[str, Any] = {
         "records": [],
         "bytes_read": 0,
@@ -215,15 +238,16 @@ def read_jsonl_window(
         "corrupt_lines": 0,
         "read_errors": 0,
         "files_read": 0,
-        "oldest_dt": None,
+        "oldest_b": None,
     }
     for stream in _discover_streams(Path(target)):
         for path in stream:
             covered = _scan_file_reverse(
                 path,
                 time_re=time_re,
-                lower_bound=lower_bound,
-                upper_bound=upper_bound,
+                lower_b=lower_b,
+                upper_b=upper_b,
+                raw_filter=raw_filter,
                 row_filter=row_filter,
                 state=state,
             )
@@ -233,7 +257,7 @@ def read_jsonl_window(
             break
 
     state["records"].reverse()
-    oldest_dt = state["oldest_dt"]
+    oldest_b = state["oldest_b"]
     coverage = {
         "bytes_read": state["bytes_read"],
         "max_read_bytes": max_read_bytes,
@@ -241,7 +265,7 @@ def read_jsonl_window(
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
         "files_read": state["files_read"],
-        "oldest_record_wall": oldest_dt.isoformat() if oldest_dt is not None else None,
+        "oldest_record_wall": f"{oldest_b.decode('ascii')}+00:00" if oldest_b is not None else None,
         "record_count": len(state["records"]),
     }
     return state["records"], coverage
@@ -340,3 +364,55 @@ def load_latest_clock_sample(
         if isinstance(sample, dict) and type(sample.get("offset_lower_ms")) is int and type(sample.get("offset_upper_ms")) is int:
             return sample
     return None
+
+
+_MONO_NS_RE = re.compile(rb'"start_mono_ns"\s*:\s*(\d+).*"end_mono_ns"\s*:\s*(\d+)')
+
+
+def make_stage_latency_filter(
+    min_stage_duration_ms: float,
+    allowed_stages: frozenset[str],
+    timestamp_fn: Callable[[object], datetime | None],
+) -> Callable[[dict[str, Any]], bool]:
+    min_ns = int(min_stage_duration_ms * 1_000_000.0)
+
+    def _raw_bytes_filter(line: bytes) -> bool:
+        if b'"stage"' not in line:
+            return False
+        match = _MONO_NS_RE.search(line)
+        if match is not None:
+            return (int(match.group(2)) - int(match.group(1))) >= min_ns
+        return True
+
+    def _keep(rec: dict[str, Any]) -> bool:
+        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot") or rec.get("stage") not in allowed_stages:
+            return False
+        s_mono, e_mono = rec.get("start_mono_ns"), rec.get("end_mono_ns")
+        if (
+            isinstance(s_mono, int)
+            and isinstance(e_mono, int)
+            and not isinstance(s_mono, bool)
+            and not isinstance(e_mono, bool)
+            and e_mono >= s_mono
+        ):
+            return (e_mono - s_mono) >= min_ns
+        s_dt, e_dt = timestamp_fn(rec.get("start_wall")), timestamp_fn(rec.get("end_wall"))
+        return s_dt is not None and e_dt is not None and (e_dt - s_dt).total_seconds() * 1000.0 >= min_stage_duration_ms
+
+    _keep._raw_bytes_filter = _raw_bytes_filter  # type: ignore[attr-defined]
+    return _keep
+
+
+def make_gateway_id_filter(id_variants: list[str]) -> Callable[[dict[str, Any]], bool] | None:
+    needles = tuple(v.encode("utf-8") for v in dict.fromkeys(id_variants) if v)
+    if not needles:
+        return None
+
+    def _raw_bytes_filter(line: bytes) -> bool:
+        return any(needle in line for needle in needles)
+
+    def _keep(row: dict[str, Any]) -> bool:
+        return isinstance(row, dict)
+
+    _keep._raw_bytes_filter = _raw_bytes_filter  # type: ignore[attr-defined]
+    return _keep

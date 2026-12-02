@@ -111,6 +111,60 @@ class WindowReaderTests(unittest.TestCase):
             self.assertNotIn(f"{5999:032x}", rids)
             self.assertNotIn(f"{10:032x}", rids)
 
+    def test_10k_request_one_hour_stage_latency_query_meets_latency_and_memory_target(self) -> None:
+        import time
+        import tracemalloc
+        from serving_runtime.observation.plugin_attribution import query_stage_latency_window
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_path = root / "gateway_records.jsonl"
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            slow_idx = 5000
+            slow_rid = f"{slow_idx:032x}"
+            gw_lines: list[str] = []
+            aud_lines: list[str] = []
+            for i in range(10_000):
+                t_s = i * 0.1
+                ts_s = _iso(base, t_s)
+                ts_e = _iso(base, t_s + 0.05)
+                rid = f"{i:032x}"
+                gw_lines.append(f'{{"request_id":"{rid}","phase":"started","recorded_at":"{ts_s}"}}')
+                gw_lines.append(
+                    f'{{"request_id":"{rid}","phase":"final","recorded_at":"{ts_e}",'
+                    f'"upstream_request_id":"chatcmpl-{rid}","auth":{{"principal_id":"t1"}},'
+                    f'"delivery":{{"backend_pod":{{"pod_name":"serving-engine-0","pod_uid":"pod-u1"}}}}}}'
+                )
+                for s_idx, stage in enumerate(("chat_template_render", "tokenize", "tool_parser")):
+                    dur_ns = 500_000_000 if (i == slow_idx and s_idx == 1) else 5_000_000
+                    aud_lines.append(
+                        f'{{"stage":"{stage}","request_id":"chatcmpl-{rid}","pod_uid":"pod-u1",'
+                        f'"pid":10,"tid":11,"start_wall":"{ts_s}","end_wall":"{ts_e}",'
+                        f'"start_mono_ns":1000000000,"end_mono_ns":{1000000000 + dur_ns}}}'
+                    )
+            gw_path.write_text("\n".join(gw_lines) + "\n", encoding="utf-8")
+            (audit_dir / "engine_audit.api.pid10.jsonl").write_text("\n".join(aud_lines) + "\n", encoding="utf-8")
+
+            tracemalloc.start()
+            t0 = time.perf_counter()
+            res = query_stage_latency_window(
+                gw_path,
+                audit_dir,
+                start_at=_iso(base, 0.0),
+                end_at=_iso(base, 3600.0),
+                min_stage_duration_ms=100.0,
+            )
+            elapsed = time.perf_counter() - t0
+            _, peak_bytes = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+
+            self.assertEqual(res["verdict"], "sole")
+            self.assertEqual(res["sole_request"]["request_id"], slow_rid)
+            self.assertLessEqual(elapsed, 10.0)
+            self.assertLessEqual(peak_bytes, 1024 * 1024 * 1024)
+
 
 if __name__ == "__main__":
     unittest.main()

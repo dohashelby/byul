@@ -64,7 +64,7 @@
 
 ## 5. 다음
 
-1. 새 AWS 계정(시드니)으로 보존 L4 이전, 고정 `grpcurl` 설치(SUP-04 이미지 신원)
+1. 새 AWS 계정(시드니)에 실측 환경 새로 구축(이전 계정 설치 내역 기준), 고정 `grpcurl` 설치(SUP-04 이미지 신원)
 2. 다음 실측에서 REQ-13 Gateway 경로 확인, OBS-09용 0.30.0 로그 소스 해시 대조
 3. `pass-unreachable-8-design.md` 4절 순서: SUP-04 실행 코드 범위 규칙, PLT-01·PLT-04 worker 관측기. OBS-03은 판정 의미 결정 뒤
 4. SUP-04 정책 `approved_image_digests`에 0.31.0 후보 digest가 없다(기업 결정 필요)

@@ -625,6 +625,58 @@ class AttributionHardeningTests(unittest.TestCase):
             self.assertEqual(len(res["matched_stages"]), 1)
             self.assertGreaterEqual(res["matched_stages"][0]["cpu_ms"], 250.0)
 
+    def test_item8_exact_subsecond_filter_and_read_errors_forbid_sole(self) -> None:
+        import json
+        from pathlib import Path
+        import tempfile
+        from serving_runtime.observation.window_reader import (
+            read_engine_audit_window,
+            read_gateway_candidates_window,
+        )
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            audit_dir = root / "audit"
+            audit_dir.mkdir()
+            # Record at t=10.100s (OUTSIDE [10.400, 10.600] with margin_s=0.0, even though same second 12:00:10!)
+            # Record at t=10.500s (INSIDE [10.400, 10.600])
+            # Record at t=10.900s (OUTSIDE [10.400, 10.600])
+            (audit_dir / "engine_audit.api.pid1.jsonl").write_text(
+                "\n".join(
+                    [
+                        json.dumps({"stage": "tokenize", "request_id": "r-early", "start_wall": _iso(base, 10.1), "end_wall": _iso(base, 10.2)}),
+                        json.dumps({"stage": "tokenize", "request_id": "r-in", "start_wall": _iso(base, 10.45), "end_wall": _iso(base, 10.55)}),
+                        json.dumps({"stage": "tokenize", "request_id": "r-late", "start_wall": _iso(base, 10.8), "end_wall": _iso(base, 10.9)}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rows, cov = read_engine_audit_window(
+                audit_dir,
+                start_dt=base + timedelta(seconds=10.4),
+                end_dt=base + timedelta(seconds=10.6),
+                margin_s=0.0,
+            )
+            self.assertEqual([r["request_id"] for r in rows], ["r-in"])
+            self.assertEqual(cov["read_errors"], 0)
+
+            # Missing path must expose read_errors > 0
+            _, missing_cov = read_engine_audit_window(
+                root / "does-not-exist",
+                start_dt=base,
+                end_dt=base + timedelta(seconds=10),
+            )
+            self.assertGreater(missing_cov["read_errors"], 0)
+
+            _, missing_gw_cov = read_gateway_candidates_window(
+                root / "missing_gw.jsonl",
+                start_dt=base,
+                end_dt=base + timedelta(seconds=10),
+            )
+            self.assertGreater(missing_gw_cov["read_errors"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

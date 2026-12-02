@@ -227,6 +227,7 @@ def _coverage_degraded(coverage: dict[str, Any] | None) -> bool:
         or coverage.get("byte_limit_hit")
         or coverage.get("corrupt_lines")
         or coverage.get("read_errors")
+        or coverage.get("relay_gap_overlap")
     )
 
 

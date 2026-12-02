@@ -61,7 +61,7 @@ def resolve_gateway_margin_s(
                     if parsed is not None:
                         return parsed
     return DEFAULT_GATEWAY_MARGIN_S
-_ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(\d+))?$")
+_ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(?:segment-)?(\d+))?$")
 _ENGINE_TIME_FIELDS = ("start_wall", "end_wall", "wall")
 _GATEWAY_TIME_FIELDS = ("recorded_at",)
 _OBS_TIME_FIELDS = ("observed_at", "recorded_at", "time")
@@ -85,8 +85,12 @@ def _compile_time_regex(time_fields: tuple[str, ...]) -> re.Pattern[bytes]:
     return re.compile(rb'"(?:' + joined + rb')"\s*:\s*"([^"]+)"')
 
 
-def _discover_streams(target: Path) -> list[list[Path]]:
-    """Group live .jsonl and rotated .jsonl.1~N files per stream, newest first."""
+def _discover_streams(
+    target: Path,
+    *,
+    rotation_pattern: re.Pattern[str] = _ROTATED_SUFFIX_RE,
+) -> list[list[Path]]:
+    """Group live .jsonl and rotated/segment files per stream, newest first."""
     groups: dict[str, list[tuple[int, Path]]] = {}
     if not target.exists():
         return []
@@ -102,7 +106,7 @@ def _discover_streams(target: Path) -> list[list[Path]]:
         return []
 
     for path in candidates:
-        match = _ROTATED_SUFFIX_RE.match(path.name)
+        match = rotation_pattern.match(path.name)
         if not match:
             continue
         base_name = match.group(1)
@@ -143,6 +147,23 @@ def _extract_line_time_bounds(
     return min_b, max_b, min_b is not None
 
 
+def _row_within_exact_window(row: dict[str, Any], state: dict[str, Any]) -> bool:
+    exact_lower = state.get("exact_lower_dt")
+    exact_upper = state.get("exact_upper_dt")
+    if exact_lower is None or exact_upper is None:
+        return True
+    parsed: list[datetime] = []
+    for field in state["time_fields"]:
+        val = row.get(field)
+        if isinstance(val, str) and val:
+            dt = _parse_iso_bytes(val.encode("ascii", errors="ignore"), state)
+            if dt is not None:
+                parsed.append(dt)
+    if not parsed:
+        return True
+    return max(parsed) >= exact_lower and min(parsed) <= exact_upper
+
+
 def _scan_lines_reverse(
     lines: list[bytes],
     *,
@@ -176,7 +197,7 @@ def _scan_lines_reverse(
         except (UnicodeDecodeError, json.JSONDecodeError):
             state["corrupt_lines"] += 1
             continue
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not _row_within_exact_window(row, state):
             continue
         if row_filter is not None and not row_filter(row):
             continue
@@ -271,12 +292,15 @@ def read_jsonl_window(
         raise ValueError("max_read_bytes must be positive")
     if block_size <= 0:
         raise ValueError("block_size must be positive")
-    lower_dt = (start_dt - timedelta(seconds=margin_s + 1.0)).astimezone(timezone.utc)
-    upper_dt = (end_dt + timedelta(seconds=margin_s + 1.0)).astimezone(timezone.utc)
+    exact_lower_dt = (start_dt - timedelta(seconds=margin_s)).astimezone(timezone.utc)
+    exact_upper_dt = (end_dt + timedelta(seconds=margin_s)).astimezone(timezone.utc)
+    lower_dt = exact_lower_dt - timedelta(seconds=1.0)
+    upper_dt = exact_upper_dt + timedelta(seconds=1.0)
     lower_b = lower_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
     upper_b = upper_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
     time_re = _compile_time_regex(time_fields)
     raw_filter = getattr(row_filter, "_raw_bytes_filter", None)
+    target_path = Path(target)
     state: dict[str, Any] = {
         "records": [],
         "bytes_read": 0,
@@ -285,11 +309,14 @@ def read_jsonl_window(
         "byte_limit_hit": False,
         "truncated": False,
         "corrupt_lines": 0,
-        "read_errors": 0,
+        "read_errors": 0 if target_path.exists() else 1,
         "files_read": 0,
         "oldest_b": None,
+        "exact_lower_dt": exact_lower_dt,
+        "exact_upper_dt": exact_upper_dt,
+        "time_fields": time_fields,
     }
-    for stream in _discover_streams(Path(target)):
+    for stream in _discover_streams(target_path):
         for path in stream:
             covered = _scan_file_reverse(
                 path,
@@ -313,6 +340,8 @@ def read_jsonl_window(
         "byte_limit_hit": state["byte_limit_hit"],
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
+        "read_errors": state["read_errors"],
+        "relay_gap_overlap": False,
         "files_read": state["files_read"],
         "oldest_record_wall": f"{oldest_b.decode('ascii')}+00:00" if oldest_b is not None else None,
         "record_count": len(state["records"]),
@@ -675,6 +704,8 @@ def _build_gw_candidates_result(
         "byte_limit_hit": state["byte_limit_hit"],
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
+        "read_errors": state["read_errors"],
+        "relay_gap_overlap": False,
         "files_read": state["files_read"],
         "oldest_record_wall": f"{oldest_b.decode('ascii')}+00:00" if oldest_b is not None else None,
         "record_count": len(candidates),
@@ -703,6 +734,7 @@ def read_gateway_candidates_window(
     time_re = _compile_time_regex(_GATEWAY_TIME_FIELDS)
     acc: dict[str, list[Any]] = {}
     pod_cache: dict[bytes, dict[str, Any] | None] = {}
+    target_path = Path(gateway_records_path)
     state: dict[str, Any] = {
         "bytes_read": 0,
         "max_read_bytes": max_read_bytes,
@@ -710,11 +742,11 @@ def read_gateway_candidates_window(
         "byte_limit_hit": False,
         "truncated": False,
         "corrupt_lines": 0,
-        "read_errors": 0,
+        "read_errors": 0 if target_path.exists() else 1,
         "files_read": 0,
         "oldest_b": None,
     }
-    for stream in _discover_streams(Path(gateway_records_path)):
+    for stream in _discover_streams(target_path):
         for path in stream:
             covered = _scan_gw_candidates_file(
                 path,

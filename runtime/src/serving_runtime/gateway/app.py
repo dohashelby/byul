@@ -15,7 +15,6 @@ from typing import Any, Mapping
 from uuid import uuid4
 from http.client import HTTPException
 
-from serving_runtime.enforcement.events import ObservationQuery
 from serving_runtime.enforcement.intent import load_intent
 from serving_runtime.enforcement.tetragon import comparable_spec
 from serving_runtime.enforcement.tetragon import render_observation_manifests as render_monitor_manifests
@@ -47,6 +46,7 @@ from serving_runtime.observation.gpu_state import read_gpu_state
 from serving_runtime.observation.engine_receipts import EngineReceipts
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.observation.observation_feed import ObservationFeed
+from serving_runtime.observation.relay_gap_log import GapAwareObservationQuery
 from serving_runtime.observation.phase_timeline import read_phase_timeline
 from serving_runtime.enforcement.execpolicy import ExecPolicy
 
@@ -245,7 +245,9 @@ class GatewayApp:
             },
         )
         self._engine_store = JsonlStore(Path(config.data_dir) / "engine_receipts.jsonl")
-        self._observations = ObservationQuery(Path(config.data_dir) / "observations.jsonl")
+        self._observations = GapAwareObservationQuery(
+            Path(config.data_dir) / "observations.jsonl", gap_audit_path=config.engine_audit_dir
+        )
 
     def _init_queries(self, config):
         from serving_runtime.devtools.lab_report import LabReportSource
@@ -411,6 +413,7 @@ class GatewayApp:
                 heartbeat_stale_after_s=config.collector_stale_after_s,
                 exec_policy=self._exec_policy,
                 identity_path=config.tetragon_identities_path,
+                **({"relay_gap_log": config.engine_audit_dir} if kind == "management_listener" and config.engine_audit_dir else {}),
                 health_receipt_mode=0o640 if kind == "tetragon" and config.tetragon_state_path else 0o600,
             )
             self._observation_feeds.append(feed)

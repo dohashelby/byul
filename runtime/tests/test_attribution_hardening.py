@@ -212,6 +212,48 @@ class AttributionHardeningTests(unittest.TestCase):
             self.assertEqual(req["attribution_evidence"]["tier"], "plugin_matched")
             self.assertEqual(req["attribution_evidence"]["plugin_match"]["request_id"], target_rid)
 
+    def test_item3_alias_collision_forbids_sole_and_prefers_exact_gateway_id(self) -> None:
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        req_a, req_b = "a" * 32, "b" * 32
+        # Both candidates share colliding upstream_request_id "chatcmpl-shared"
+        cands = [
+            _cand(req_a, upstream="chatcmpl-shared"),
+            _cand(req_b, upstream="chatcmpl-shared"),
+        ]
+        ev = {
+            "event_type": "process_exec",
+            "observed_at": _iso(base, 5.0),
+            "process": {"pid": 100, "tid": 200, "binary": "/usr/bin/id"},
+            "identity": {"pod_uid": "pod-1"},
+        }
+        # Record with ONLY colliding alias (no gateway_request_id) -> MUST NOT be sole!
+        rec_alias = [
+            {
+                "record_kind": "sys_audit",
+                "scope": "request",
+                "audit_event": "subprocess.Popen",
+                "request_id": "chatcmpl-shared",
+                "pod_uid": "pod-1",
+                "pid": 100,
+                "tid": 200,
+                "wall": _iso(base, 5.0),
+            }
+        ]
+        res_alias = build_plugin_attribution_evidence(
+            ev, cands, rec_alias, base + timedelta(seconds=4.9), base + timedelta(seconds=5.1)
+        )
+        self.assertEqual(res_alias["tier"], "plugin_candidates")
+        self.assertIsNone(res_alias["plugin_match"])
+        self.assertEqual({m["request_id"] for m in res_alias["plugin_matches"]}, {req_a, req_b})
+
+        # Record with exact gateway_request_id=req_b -> resolves unambiguously to req_b!
+        rec_exact = [{**rec_alias[0], "gateway_request_id": req_b}]
+        res_exact = build_plugin_attribution_evidence(
+            ev, cands, rec_exact, base + timedelta(seconds=4.9), base + timedelta(seconds=5.1)
+        )
+        self.assertEqual(res_exact["tier"], "plugin_matched")
+        self.assertEqual(res_exact["plugin_match"]["request_id"], req_b)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -171,13 +171,21 @@ def _id_variants(raw: object) -> list[str]:
     return variants
 
 
-def _candidate_index(candidates: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    index: dict[str, dict[str, Any]] = {}
+def _candidate_index(
+    candidates: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    exact: dict[str, dict[str, Any]] = {}
+    aliases: dict[str, list[dict[str, Any]]] = {}
     for cand in candidates:
+        rid = cand.get("request_id")
+        if isinstance(rid, str) and rid:
+            exact.setdefault(rid, cand)
         for field in ("request_id", "upstream_request_id", "x_request_id"):
             for key in _id_variants(cand.get(field)):
-                index.setdefault(key, cand)
-    return index
+                bucket = aliases.setdefault(key, [])
+                if all(existing.get("request_id") != rid for existing in bucket):
+                    bucket.append(cand)
+    return exact, aliases
 
 
 def _ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None, tid: int | None) -> bool:
@@ -195,12 +203,19 @@ def _ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None, tid
     return True
 
 
-def _resolve_candidate(record: dict[str, Any], index: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+def _resolve_candidates(
+    record: dict[str, Any],
+    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
+) -> list[dict[str, Any]]:
+    exact, aliases = index
+    gw_id = record.get("gateway_request_id")
+    if isinstance(gw_id, str) and gw_id in exact:
+        return [exact[gw_id]]
     for field in ("gateway_request_id", "external_request_id", "request_id"):
         for key in _id_variants(record.get(field)):
-            if key in index:
-                return index[key]
-    return None
+            if key in aliases:
+                return aliases[key]
+    return []
 
 
 def _coverage_degraded(coverage: dict[str, Any] | None) -> bool:
@@ -292,25 +307,25 @@ def _match_sys_audit(
         rec_time = timestamp(rec.get("wall"))
         if rec_time is None or rec_time < earliest - _SYS_AUDIT_SLACK or rec_time > latest + _SYS_AUDIT_SLACK:
             continue
-        cand = _resolve_candidate(rec, index)
-        if cand is None or cand["request_id"] in by_req:
-            continue
-        by_req[cand["request_id"]] = {
-            "request_id": cand["request_id"],
-            "upstream_request_id": cand["upstream_request_id"],
-            "source": "sys_audit",
-            "audit_event": rec.get("audit_event"),
-            "pid": rec.get("pid"),
-            "tid": rec.get("tid"),
-            "wall": rec.get("wall"),
-            "plugin_sha256": rec.get("plugin_sha256"),
-        }
+        for cand in _resolve_candidates(rec, index):
+            if cand["request_id"] in by_req:
+                continue
+            by_req[cand["request_id"]] = {
+                "request_id": cand["request_id"],
+                "upstream_request_id": cand["upstream_request_id"],
+                "source": "sys_audit",
+                "audit_event": rec.get("audit_event"),
+                "pid": rec.get("pid"),
+                "tid": rec.get("tid"),
+                "wall": rec.get("wall"),
+                "plugin_sha256": rec.get("plugin_sha256"),
+            }
     return by_req
 
 
 def _match_stage_span(
     audit_records: list[dict[str, Any]],
-    index: dict[str, dict[str, Any]],
+    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
     pod_uid: str | None,
     pid: int | None,
     tid: int | None,
@@ -328,27 +343,27 @@ def _match_stage_span(
         if span_start is None or span_end is None:
             continue
         if span_start <= latest and earliest <= span_end:
-            cand = _resolve_candidate(rec, index)
-            if cand is None or cand["request_id"] in by_req:
-                continue
-            by_req[cand["request_id"]] = {
-                "request_id": cand["request_id"],
-                "upstream_request_id": cand["upstream_request_id"],
-                "source": "stage_span",
-                "stage": rec.get("stage"),
-                "pid": rec.get("pid"),
-                "tid": rec.get("tid"),
-                "span_start_wall": rec.get("start_wall"),
-                "span_end_wall": rec.get("end_wall"),
-                "input_bytes": rec.get("input_bytes"),
-                "plugin_sha256": rec.get("plugin_sha256"),
-            }
+            for cand in _resolve_candidates(rec, index):
+                if cand["request_id"] in by_req:
+                    continue
+                by_req[cand["request_id"]] = {
+                    "request_id": cand["request_id"],
+                    "upstream_request_id": cand["upstream_request_id"],
+                    "source": "stage_span",
+                    "stage": rec.get("stage"),
+                    "pid": rec.get("pid"),
+                    "tid": rec.get("tid"),
+                    "span_start_wall": rec.get("start_wall"),
+                    "span_end_wall": rec.get("end_wall"),
+                    "input_bytes": rec.get("input_bytes"),
+                    "plugin_sha256": rec.get("plugin_sha256"),
+                }
     return by_req
 
 
 def _match_sync_stage_slot(
     audit_records: list[dict[str, Any]],
-    index: dict[str, dict[str, Any]],
+    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
     pod_uid: str | None,
     pid: int | None,
     tid: int | None,
@@ -365,20 +380,20 @@ def _match_sync_stage_slot(
         entered_at = timestamp(rec.get("wall"))
         if entered_at is None or entered_at > latest + _SYS_AUDIT_SLACK or entered_at < earliest - _SLOT_LOOKBACK:
             continue
-        cand = _resolve_candidate(rec, index)
-        if cand is None or cand["request_id"] in by_req:
-            continue
-        by_req[cand["request_id"]] = {
-            "request_id": cand["request_id"],
-            "upstream_request_id": cand["upstream_request_id"],
-            "source": "sync_stage_slot",
-            "stage": rec.get("stage"),
-            "slot_state": rec.get("state"),
-            "pid": rec.get("pid"),
-            "tid": rec.get("tid"),
-            "entered_wall": rec.get("wall"),
-            "plugin_sha256": rec.get("plugin_sha256"),
-        }
+        for cand in _resolve_candidates(rec, index):
+            if cand["request_id"] in by_req:
+                continue
+            by_req[cand["request_id"]] = {
+                "request_id": cand["request_id"],
+                "upstream_request_id": cand["upstream_request_id"],
+                "source": "sync_stage_slot",
+                "stage": rec.get("stage"),
+                "slot_state": rec.get("state"),
+                "pid": rec.get("pid"),
+                "tid": rec.get("tid"),
+                "entered_wall": rec.get("wall"),
+                "plugin_sha256": rec.get("plugin_sha256"),
+            }
     return by_req
 
 
@@ -544,25 +559,25 @@ def _collect_long_stage_hits(
         duration_ms = _span_duration_ms(rec, span_start, span_end)
         if duration_ms < min_stage_duration_ms:
             continue
-        cand = _resolve_candidate(rec, index)
-        if cand is None or not pod_matches_filter(pod, cand.get("pod"), rec.get("pod_uid")):
-            continue
-        matched_stages.append(
-            {
-                "request_id": cand["request_id"],
-                "upstream_request_id": cand["upstream_request_id"],
-                "principal_id": cand["principal_id"],
-                "pod": cand["pod"],
-                "stage": stage,
-                "duration_ms": round(duration_ms, 3),
-                "start_wall": rec.get("start_wall"),
-                "end_wall": rec.get("end_wall"),
-                "input_bytes": rec.get("input_bytes"),
-                "pid": rec.get("pid"),
-                "tid": rec.get("tid"),
-            }
-        )
-        matched_by_req.setdefault(cand["request_id"], cand)
+        for cand in _resolve_candidates(rec, index):
+            if not pod_matches_filter(pod, cand.get("pod"), rec.get("pod_uid")):
+                continue
+            matched_stages.append(
+                {
+                    "request_id": cand["request_id"],
+                    "upstream_request_id": cand["upstream_request_id"],
+                    "principal_id": cand["principal_id"],
+                    "pod": cand["pod"],
+                    "stage": stage,
+                    "duration_ms": round(duration_ms, 3),
+                    "start_wall": rec.get("start_wall"),
+                    "end_wall": rec.get("end_wall"),
+                    "input_bytes": rec.get("input_bytes"),
+                    "pid": rec.get("pid"),
+                    "tid": rec.get("tid"),
+                }
+            )
+            matched_by_req.setdefault(cand["request_id"], cand)
     return matched_by_req, matched_stages
 
 

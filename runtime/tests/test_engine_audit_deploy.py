@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import shutil
+import subprocess
 
 import pytest
 import yaml
@@ -235,3 +237,84 @@ def test_lab_inject_patch_adds_only_lab_env_and_triggers_and_clears_launch_setti
     }
     assert cleared_rows["launch_settings.byul_audit_lab_inject"]["state"] == "match"
     assert cleared_rows["launch_settings.byul_audit_lab_inject"]["observed"] is False
+
+
+def _kustomize_command() -> list[str] | None:
+    if shutil.which("kubectl"):
+        return ["kubectl", "kustomize"]
+    if shutil.which("kustomize"):
+        return ["kustomize", "build"]
+    return None
+
+
+@pytest.mark.parametrize("patch_path", AUDIT_PATCHES, ids=["gpu-lab", "gpu-lab-split"])
+def test_kustomize_render_both_deployments_include_audit_env_and_volume_and_exclude_lab_patch(
+    tmp_path: Path,
+    patch_path: Path,
+) -> None:
+    base = _base_engine_deployment()
+    patch_text = patch_path.read_text(encoding="utf-8")
+    (tmp_path / "engine.yaml").write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
+    (tmp_path / "engine-audit.patch.yaml").write_text(patch_text, encoding="utf-8")
+    kustomization = {
+        "apiVersion": "kustomize.config.k8s.io/v1beta1",
+        "kind": "Kustomization",
+        "resources": ["engine.yaml"],
+        "patches": [{"path": "engine-audit.patch.yaml"}],
+    }
+    (tmp_path / "kustomization.yaml").write_text(yaml.safe_dump(kustomization, sort_keys=False), encoding="utf-8")
+
+    cmd = _kustomize_command()
+    if cmd is not None:
+        done = subprocess.run([*cmd, str(tmp_path)], capture_output=True, text=True, check=True)
+        docs = [d for d in yaml.safe_load_all(done.stdout) if d]
+        rendered = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "serving-engine")
+    else:
+        rendered = _apply_strategic_patch(base, yaml.safe_load(patch_text))
+
+    pod_spec = rendered["spec"]["template"]["spec"]
+    assert pod_spec["runtimeClassName"] == "nvidia"
+    assert pod_spec["securityContext"] == {"runAsNonRoot": True, "runAsUser": 2000, "runAsGroup": 0}
+
+    engine = next(c for c in pod_spec["containers"] if c["name"] == "engine")
+    assert engine["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    env = {item["name"]: item for item in engine["env"]}
+    assert env["VLLM_PLUGINS"]["value"] == "byul_audit"
+    assert env["BYUL_AUDIT_LOG_PATH"]["value"] == "/srv/serving/observation/engine-audit/engine_audit.jsonl"
+    assert env["BYUL_AUDIT_FAIL_CLOSED_STARTUP"]["value"] == "1"
+    assert env["BYUL_AUDIT_SYS_HOOK"]["value"] == "1"
+    assert "BYUL_AUDIT_LAB_INJECT" not in env
+
+    mounts = {m["name"]: m for m in engine["volumeMounts"]}
+    assert mounts["models"]["readOnly"] is True
+    assert mounts["engine-audit"] == {
+        "name": "engine-audit",
+        "mountPath": "/srv/serving/observation/engine-audit",
+        "readOnly": False,
+    }
+    volumes = {v["name"]: v for v in pod_spec["volumes"]}
+    assert "models" in volumes
+    assert volumes["engine-audit"] == {
+        "name": "engine-audit",
+        "hostPath": {"path": "/srv/serving/observation/engine-audit", "type": "Directory"},
+    }
+
+
+def test_default_kustomizations_never_include_lab_inject_patch() -> None:
+    for rel in (
+        "deploy/gpu-lab",
+        "deploy/gpu-lab-split",
+        "deploy/gpu-lab-split-full",
+    ):
+        kdir = ROOT / rel
+        ktext = (kdir / "kustomization.yaml").read_text(encoding="utf-8")
+        assert "lab-inject" not in ktext
+        assert "BYUL_AUDIT_LAB_INJECT" not in ktext
+        cmd = _kustomize_command()
+        if cmd is not None:
+            done = subprocess.run([*cmd, str(kdir)], capture_output=True, text=True, check=True)
+            assert "BYUL_AUDIT_LAB_INJECT" not in done.stdout

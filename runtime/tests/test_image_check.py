@@ -26,7 +26,7 @@ from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.policy.revalidation import evaluate_asset_integrity
 from serving_runtime.target import assets
-from serving_runtime.target.image_check import apply_image_check, check_running_image
+from serving_runtime.target.image_check import apply_image_check, check_running_image, not_configured
 from serving_runtime.target.target import POD_SNAPSHOT_SCHEMA, KubernetesTargetCollector, summarize_pods
 from tools.k8s_observation_feed import _reduce_pod
 
@@ -146,6 +146,19 @@ def test_a_failed_read_is_unknown_and_says_only_what_kind_of_failure(error):
 def test_a_bug_in_the_reader_is_not_swallowed():
     with pytest.raises(KeyError):
         check_running_image(APPROVED, broken(KeyError("bug")))
+
+
+def test_not_configured_names_the_missing_piece_and_still_shows_the_approved_digest():
+    record = not_configured(APPROVED, "NO_POD_SOURCE")
+    assert (record["state"], record["reason"], record["approved_digest"]) == ("not_configured", "NO_POD_SOURCE", APPROVED)
+    assert record["observed"] == [] and record["origin"] is None and datetime.fromisoformat(record["checked_at"]).tzinfo is not None
+
+
+def test_not_configured_never_changes_the_verdict_of_the_record():
+    for report in (node_report(), node_report(intact=False, changed=1)):
+        result = apply_image_check(report, not_configured(APPROVED, "NO_POD_SOURCE"), "engine")
+        assert result["image_check"]["state"] == "not_configured"
+        assert {k: v for k, v in result.items() if k != "image_check"} == report
 
 
 # --- putting it into the asset record --------------------------------------------------------
@@ -445,3 +458,40 @@ def test_a_host_snapshot_a_group_could_write_or_dated_in_the_future_is_not_belie
         assert record["observed"] == [] and item["last_value"]["intact"] is True
     finally:
         stop_all()
+
+
+def test_an_approved_digest_with_no_pod_source_is_shown_as_not_configured_not_left_out(world):
+    engine = MockEngine(port=0).start()
+    config = MVPConfig(
+        gateway_port=0, engine_port=0, policy_path=str(POLICY), data_dir=str(world["tmp"] / "data"),
+        asset_manifest_path=str(world["manifest_path"]), asset_interval_s=1.0, target_path=str(world["target_path"]),
+        collector_interval_s=0.1, collector_stale_after_s=5,
+    )
+    gateway = GatewayApp(config, load_policy(POLICY), engine.address).start()
+    try:
+        item = until(lambda: (collector(gateway)["last_value"] or {}).get("image_check") and collector(gateway))
+        record = item["last_value"]["image_check"]
+        assert (record["state"], record["reason"]) == ("not_configured", "NO_POD_SOURCE")
+        assert record["approved_digest"] == APPROVED and item["last_value"]["intact"] is True
+    finally:
+        gateway.stop()
+        engine.stop()
+
+
+def test_an_approved_digest_with_no_pod_selector_is_not_configured_for_that_reason(world):
+    target = json.loads(world["target_path"].read_text())
+    del target["kubernetes"]
+    world["target_path"].write_text(json.dumps(target))
+    relay = Relay(world)
+    relay.publish()
+    relay.start()
+    engine, gateway, patcher = run_gateway(world, {"now": APPROVED})
+    try:
+        item = until(lambda: "image_check" in (collector(gateway)["last_value"] or {}) and collector(gateway))
+        assert (item["last_value"]["image_check"]["state"], item["last_value"]["image_check"]["reason"]) == ("not_configured", "NO_POD_SELECTOR")
+        assert item["data_origin"] == "node_report"
+    finally:
+        relay.stop_flag.set()
+        gateway.stop()
+        engine.stop()
+        patcher.stop()

@@ -57,7 +57,7 @@ from serving_runtime.policy.approval import (
     unavailable_policy_result,
 )
 from serving_runtime.gateway.auth import AuthConfigReader, AuthState
-from serving_runtime.target.image_check import apply_image_check, check_running_image
+from serving_runtime.target.image_check import apply_image_check, check_running_image, not_configured
 from serving_runtime.target.pod_routes import PodRoute, pod_generation_sha256, select_pod_route
 from serving_runtime.target.target import (
     KubernetesTargetCollector,
@@ -524,18 +524,28 @@ class GatewayApp:
 
     def _init_image_check(self, config, registration):
         # A second, separate Pod read: the image is judged from the Kubernetes API,
-        # not from anything the engine node reports about itself.
+        # not from anything the engine node reports about itself. With an approved
+        # digest but no way to read the Pod the record still says so (not_configured).
         self._image_check = None
-        if registration.kubernetes is None or registration.image_digest is None:
+        approved = registration.image_digest
+        if approved is None:
+            return
+        selector = registration.kubernetes
+        if selector is None:
+            self._image_check = (None, approved, None, "NO_POD_SELECTOR")
             return
         source = self._pod_source(config, registration, trusted_input=True)
-        if source is not None:
-            self._image_check = (source.collect, registration.image_digest, registration.kubernetes.container)
+        if source is None:
+            self._image_check = (None, approved, None, "NO_POD_SOURCE")
+            return
+        self._image_check = (source.collect, approved, selector.container, None)
 
     def _with_image_check(self, result):
         if self._image_check is None:
             return result
-        collect, approved, container = self._image_check
+        collect, approved, container, reason = self._image_check
+        if collect is None:
+            return apply_image_check(result, not_configured(approved, reason), "engine")
         return apply_image_check(result, check_running_image(approved, collect), container)
 
     def _init_target_pod_collector(self, config, registration, collectors):

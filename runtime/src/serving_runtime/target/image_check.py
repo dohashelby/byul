@@ -6,8 +6,9 @@ digest approved in the target registration, so a node cannot vouch for its own
 image. The answer is kept under its own key beside the node report, never inside it.
 
 A different image is an integrity failure in the same record and counting as a
-changed file. A failed or inconclusive read is "unknown": it is recorded, never
-called a match, and does not change the verdict the rest of the record gives.
+changed file. A failed or inconclusive read is "unknown", and an approved digest with
+no way to read the Pod is "not_configured": both are recorded, never called a match,
+and do not change the verdict the rest of the record gives.
 """
 
 from __future__ import annotations
@@ -34,6 +35,12 @@ def _record(state: str, reason: str | None, approved: str, observed: list[dict[s
         "checked_at": _now(),
         **extra,
     }
+
+
+def not_configured(approved: str, reason: str) -> dict[str, Any]:
+    """An approved digest exists but nothing here can read the running image: say so, never stay silent."""
+
+    return _record("not_configured", reason, approved, [], None)
 
 
 def check_running_image(approved: str, collect: Callable[[], tuple[dict[str, Any], str]]) -> dict[str, Any]:

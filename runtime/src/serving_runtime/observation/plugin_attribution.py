@@ -9,6 +9,11 @@ import re
 from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
+from serving_runtime.observation.window_reader import (
+    DEFAULT_MAX_READ_BYTES,
+    read_engine_audit_window,
+    read_gateway_window,
+)
 
 
 _MAX_FILE_BYTES = 4 * 1024 * 1024
@@ -533,8 +538,31 @@ def _build_latency_verdict(
     }
 
 
+def _stage_latency_row_filter(min_stage_duration_ms: float):
+    def _keep(rec: dict[str, Any]) -> bool:
+        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot"):
+            return False
+        if rec.get("stage") not in _DEFAULT_LATENCY_STAGES:
+            return False
+        s_mono, e_mono = rec.get("start_mono_ns"), rec.get("end_mono_ns")
+        if (
+            isinstance(s_mono, int)
+            and isinstance(e_mono, int)
+            and not isinstance(s_mono, bool)
+            and not isinstance(e_mono, bool)
+            and e_mono >= s_mono
+        ):
+            return (e_mono - s_mono) >= min_stage_duration_ms * 1_000_000.0
+        s_dt, e_dt = timestamp(rec.get("start_wall")), timestamp(rec.get("end_wall"))
+        if s_dt is None or e_dt is None:
+            return False
+        return (e_dt - s_dt).total_seconds() * 1000.0 >= min_stage_duration_ms
+
+    return _keep
+
+
 def query_stage_latency_window(
-    gateway_records: list[dict[str, Any]],
+    gateway_records: list[dict[str, Any]] | str | Path,
     engine_audit_path: str | Path | None,
     *,
     start_at: str,
@@ -542,6 +570,7 @@ def query_stage_latency_window(
     min_stage_duration_ms: float = 100.0,
     pod: str | None = None,
     clock_sample: dict[str, Any] | None = None,
+    max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
 ) -> dict[str, Any]:
     """Query CPU-monopoly stage spans overlapping a latency-spike window without requiring Tetragon events."""
     gw_start, gw_end = timestamp(start_at), timestamp(end_at)
@@ -551,8 +580,17 @@ def query_stage_latency_window(
         raise ValueError("min_stage_duration_ms must be non-negative")
 
     eng_start, eng_end, clock_state = _widen_engine_window(gw_start, gw_end, clock_sample)
-    time_candidates = _gateway_window_candidates(gateway_records, gw_start, gw_end, pod)
-    bundle = load_engine_audit_bundle(engine_audit_path)
+    gateway_coverage: dict[str, Any] | None = None
+    if isinstance(gateway_records, (str, Path)):
+        gw_rows, gateway_coverage = read_gateway_window(
+            gateway_records,
+            start_dt=gw_start,
+            end_dt=gw_end,
+            max_read_bytes=max_read_bytes,
+        )
+    else:
+        gw_rows = gateway_records
+    time_candidates = _gateway_window_candidates(gw_rows, gw_start, gw_end, pod)
     base_result: dict[str, Any] = {
         "window": {
             "start_at": gw_start.isoformat(),
@@ -564,8 +602,9 @@ def query_stage_latency_window(
             "pod": pod,
         },
         "time_window_candidates": time_candidates,
+        "gateway_coverage": gateway_coverage,
     }
-    if bundle is None:
+    if engine_audit_path is None:
         return {
             **base_result,
             "verdict": "time_window_only",
@@ -575,7 +614,14 @@ def query_stage_latency_window(
             "coverage": None,
         }
 
-    audit_records, coverage = bundle
+    audit_records, coverage = read_engine_audit_window(
+        engine_audit_path,
+        start_dt=eng_start,
+        end_dt=eng_end,
+        margin_s=60.0,
+        max_read_bytes=max_read_bytes,
+        row_filter=_stage_latency_row_filter(min_stage_duration_ms),
+    )
     matched_by_req, matched_stages = _collect_long_stage_hits(
         audit_records, time_candidates, eng_start, eng_end, min_stage_duration_ms, pod
     )

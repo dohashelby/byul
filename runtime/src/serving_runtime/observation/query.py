@@ -499,10 +499,12 @@ class QueryService:
         clock_sample: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Single read-only entrypoint for 17-1 CPU-monopoly stage latency window attribution."""
-        gateway_records, _, _ = self._gateway_store.read_recent()
+        gateway_source: Any = getattr(self._gateway_store, "path", None)
+        if gateway_source is None:
+            gateway_source, _, _ = self._gateway_store.read_recent()
         try:
             return _query_stage_latency_window(
-                gateway_records,
+                gateway_source,
                 self._engine_audit_path,
                 start_at=start_at,
                 end_at=end_at,

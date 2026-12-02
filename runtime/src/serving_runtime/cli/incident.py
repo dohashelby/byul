@@ -17,7 +17,7 @@ from serving_runtime.observation.window_reader import (
 )
 
 
-DEFAULT_GATEWAY_RECORDS = "/srv/serving/runtime/gateway_records.jsonl"
+DEFAULT_GATEWAY_RECORDS = "/srv/serving/runtime/data/gateway_records.jsonl"
 DEFAULT_ENGINE_AUDIT_DIR = "/srv/serving/observation/engine-audit"
 DEFAULT_OBSERVATION_RECORDS = "/srv/serving/observation/tetragon.jsonl"
 DEFAULT_MAX_READ_MB = 128.0

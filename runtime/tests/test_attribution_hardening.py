@@ -677,6 +677,69 @@ class AttributionHardeningTests(unittest.TestCase):
             )
             self.assertGreater(missing_gw_cov["read_errors"], 0)
 
+    def test_item9_cli_defaults_match_gateway_yaml_and_parse_raw_tetragon(self) -> None:
+        from contextlib import redirect_stdout
+        import io
+        import json
+        from pathlib import Path
+        import tempfile
+        from serving_runtime.cli import main as cli_main
+        from serving_runtime.cli.incident import DEFAULT_GATEWAY_RECORDS, DEFAULT_OBSERVATION_RECORDS
+
+        self.assertEqual(DEFAULT_GATEWAY_RECORDS, "/srv/serving/runtime/data/gateway_records.jsonl")
+        self.assertEqual(DEFAULT_OBSERVATION_RECORDS, "/srv/serving/observation/tetragon.jsonl")
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_path = root / "gateway_records.jsonl"
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            obs_path = root / "tetragon.jsonl"
+            gw_path.write_text("", encoding="utf-8")
+            # Raw nested Tetragon format: {"time": "...", "process_exec": {"process": {...}}}
+            raw_tetragon = {
+                "time": _iso(base, 5.0),
+                "node_name": "gpu-node-1",
+                "process_exec": {
+                    "process": {
+                        "pid": 1234,
+                        "tid": 1235,
+                        "binary": "/usr/bin/id",
+                        "pod": {"namespace": "serving-lab", "name": "serving-engine-0"},
+                    }
+                },
+            }
+            obs_path.write_text(json.dumps(raw_tetragon) + "\n", encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli_main(
+                    [
+                        "incident",
+                        "attribute",
+                        "--start",
+                        _iso(base, 0.0),
+                        "--end",
+                        _iso(base, 10.0),
+                        "--gateway-records",
+                        str(gw_path),
+                        "--engine-audit-dir",
+                        str(audit_dir),
+                        "--observation-records",
+                        str(obs_path),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(len(payload["events"]), 1)
+            ev = payload["events"][0]
+            self.assertEqual(ev["source"], "tetragon")
+            self.assertEqual(ev["event_type"], "process_exec")
+            self.assertEqual(ev["process"]["pid"], 1234)
+            self.assertEqual(ev["process"]["tid"], 1235)
+            self.assertIn("request_attribution", ev)
+
 
 if __name__ == "__main__":
     unittest.main()

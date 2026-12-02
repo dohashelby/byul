@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
+from serving_runtime.enforcement.events import EventError, UnsupportedTetragonEvent, parse_tetragon
 from serving_runtime.observation.engine_receipts import REQUEST_ID
 from serving_runtime.observation.plugin_attribution import (
     build_plugin_attribution_evidence,
@@ -576,6 +577,55 @@ class _WindowGatewayStore:
         return self._rows, corrupt, truncated, metadata
 
 
+def _extract_raw_proc(payload: dict) -> dict | None:
+    proc = payload.get("process")
+    if not isinstance(proc, dict):
+        return None
+    out: dict = {}
+    for key in ("pid", "tid", "binary", "arguments"):
+        if key in proc:
+            out[key] = proc[key]
+    return out or None
+
+
+def _normalize_raw_tetragon_row(row: dict, parse_errors: list[int]) -> dict:
+    if row.get("source") == "tetragon":
+        return row
+    for key in ("process_exec", "process_kprobe", "process_lsm"):
+        if isinstance(row.get(key), dict):
+            try:
+                norm = parse_tetragon(row, data_origin="real")
+            except (EventError, UnsupportedTetragonEvent):
+                parse_errors[0] += 1
+                return row
+            norm["event_type"] = key
+            proc = _extract_raw_proc(row[key])
+            if proc is not None:
+                norm["process"] = proc
+            if isinstance(row.get("identity"), dict) and "identity" not in norm:
+                norm["identity"] = row["identity"]
+            return norm
+    if isinstance(row.get("process_exit"), dict):
+        payload = row["process_exit"]
+        proc_raw = payload.get("process") if isinstance(payload.get("process"), dict) else {}
+        pod_raw = proc_raw.get("pod") if isinstance(proc_raw.get("pod"), dict) else None
+        pod = (
+            {"namespace": pod_raw.get("namespace"), "pod": pod_raw.get("name")}
+            if isinstance(pod_raw, dict) and pod_raw.get("namespace") and pod_raw.get("name")
+            else None
+        )
+        return {
+            "source": "tetragon",
+            "data_origin": "real",
+            "event_type": "process_exit",
+            "observed_at": row.get("time") or row.get("observed_at"),
+            "process": _extract_raw_proc(payload),
+            "pod": pod,
+            **({"identity": row["identity"]} if isinstance(row.get("identity"), dict) else {}),
+        }
+    return row
+
+
 def _filter_obs_by_pod(obs_rows: list[dict], pod: str | None) -> list[dict]:
     if not pod:
         return obs_rows
@@ -613,6 +663,9 @@ def attribute_incident_window(
         margin_s=0.0,
         max_read_bytes=opts.max_read_bytes,
     )
+    parse_errors = [0]
+    obs_rows = [_normalize_raw_tetragon_row(row, parse_errors) for row in obs_rows]
+    obs_cov["corrupt_lines"] = int(obs_cov.get("corrupt_lines", 0)) + parse_errors[0]
     obs_rows = _filter_obs_by_pod(obs_rows, pod)
     fallback_clock = load_latest_clock_sample(observation_records_path, start_dt=gw_start, end_dt=gw_end)
     eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)

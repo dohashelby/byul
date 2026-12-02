@@ -63,6 +63,7 @@ from serving_runtime.target.target import (
     KubernetesTargetCollector,
     TargetPodSnapshotCollector,
     TargetRegistry,
+    TrustedPodSnapshotCollector,
     load_target,
 )
 from serving_runtime.policy.policy import PolicyState, load_policy
@@ -500,7 +501,7 @@ class GatewayApp:
         self._init_target_pod_collector(config, registration, collectors)
         self._init_image_check(config, registration)
 
-    def _pod_source(self, config, registration, **route_options):
+    def _pod_source(self, config, registration, *, trusted_input=False, **route_options):
         selector = registration.kubernetes
         if config.target_pod_status:
             return KubernetesTargetCollector(
@@ -510,7 +511,8 @@ class GatewayApp:
                 **route_options,
             )
         if config.target_pod_snapshot is not None:
-            return TargetPodSnapshotCollector(
+            collector_class = TrustedPodSnapshotCollector if trusted_input else TargetPodSnapshotCollector
+            return collector_class(
                 config.target_pod_snapshot,
                 selector,
                 stale_after_s=config.collector_stale_after_s,
@@ -526,7 +528,7 @@ class GatewayApp:
         self._image_check = None
         if registration.kubernetes is None or registration.image_digest is None:
             return
-        source = self._pod_source(config, registration)
+        source = self._pod_source(config, registration, trusted_input=True)
         if source is not None:
             self._image_check = (source.collect, registration.image_digest, registration.kubernetes.container)
 

@@ -443,6 +443,8 @@ class KubernetesTargetCollector:
 class TargetPodSnapshotCollector:
     """Read a host-produced Kubernetes Pod snapshot without following links."""
 
+    require_trusted_file = False  # see TrustedPodSnapshotCollector
+
     def __init__(
         self,
         path: str | Path,
@@ -464,6 +466,9 @@ class TargetPodSnapshotCollector:
         self.now = now
         self.not_before = not_before.astimezone(timezone.utc) if not_before else None
 
+    def _trusted(self) -> bool:
+        return self.require_trusted_file or self.route_image_digest is not None
+
     def _read(self) -> bytes:
         try:
             descriptor = os.open(
@@ -478,8 +483,8 @@ class TargetPodSnapshotCollector:
             information = os.fstat(descriptor)
             if not stat.S_ISREG(information.st_mode):
                 raise TargetSnapshotInvalidError("target Pod snapshot is not a regular file")
-            if self.route_image_digest is not None and information.st_mode & 0o022:
-                raise TargetSnapshotInvalidError("routing Pod snapshot must not be group or world writable")
+            if self._trusted() and information.st_mode & 0o022:
+                raise TargetSnapshotInvalidError("Pod snapshot used for a decision must not be group or world writable")
             if information.st_size > POD_SNAPSHOT_MAX_BYTES:
                 raise TargetSnapshotInvalidError("target Pod snapshot exceeds 4 MiB")
             chunks: list[bytes] = []
@@ -572,8 +577,8 @@ class TargetPodSnapshotCollector:
         age_s = (self.now().astimezone(timezone.utc) - collected_at).total_seconds()
         if age_s > self.stale_after_s:
             raise OSError("target Pod snapshot is stale")
-        if self.route_image_digest is not None and age_s < 0:
-            raise TargetSnapshotInvalidError("routing Pod snapshot time is in the future")
+        if self._trusted() and age_s < 0:
+            raise TargetSnapshotInvalidError("Pod snapshot used for a decision is dated in the future")
         summary = summarize_pods({"items": document["items"]}, self.selector.container, self.engine_kind)
         summary.update(
             {
@@ -589,6 +594,16 @@ class TargetPodSnapshotCollector:
         # come from a real kubectl API read, so the contracts grade remains
         # MEASURED through the existing kubernetes_api origin mapping.
         return summary, "kubernetes_api"
+
+
+class TrustedPodSnapshotCollector(TargetPodSnapshotCollector):
+    """A snapshot reader for a decision that rests on the file alone (the running image).
+
+    A file the group or others could write, or one dated in the future, is refused,
+    exactly as for routing.
+    """
+
+    require_trusted_file = True
 
 
 class TargetRegistry:

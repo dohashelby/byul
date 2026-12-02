@@ -8,7 +8,7 @@ failed read is "unknown" and changes nothing.
 """
 
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -369,19 +369,20 @@ def test_the_local_file_check_gets_the_same_independent_image_check(world):
         patcher.stop()
 
 
-def test_with_a_host_snapshot_the_image_is_still_read_from_the_cluster_data_not_the_node_report(world):
+def run_snapshot_gateway(world, *, mode=0o640, skew_s=0.0):
+    """A Gateway reading the Pod list from a host snapshot that says the engine runs the wrong image."""
     snapshot = world["tmp"] / "target-pods.json"
     stop = threading.Event()
 
     def publish():
         document = {
             "schema": POD_SNAPSHOT_SCHEMA, "context": "unit-cluster", "namespace": "engine-test",
-            "selector": {"app": "engine"}, "collected_at": datetime.now(timezone.utc).isoformat(),
+            "selector": {"app": "engine"}, "collected_at": (datetime.now(timezone.utc) + timedelta(seconds=skew_s)).isoformat(),
             "state": "ok", "error": None, "items": [_reduce_pod(pod(digest=OTHER), "engine")],
         }
         temporary = snapshot.with_name(".snap")
         temporary.write_text(json.dumps(document))
-        os.chmod(temporary, 0o640)
+        os.chmod(temporary, mode)
         os.replace(temporary, snapshot)
 
     def keep_fresh():
@@ -398,6 +399,8 @@ def test_with_a_host_snapshot_the_image_is_still_read_from_the_cluster_data_not_
     try:
         engine = MockEngine(port=0).start()
     except PermissionError as error:
+        stop.set()
+        relay.stop_flag.set()
         pytest.skip(f"local sockets are unavailable: {error}")
     config = MVPConfig(
         gateway_port=0, engine_port=0, policy_path=str(POLICY), data_dir=str(world["tmp"] / "data"),
@@ -406,12 +409,39 @@ def test_with_a_host_snapshot_the_image_is_still_read_from_the_cluster_data_not_
         asset_report_path=str(world["report"]),
     )
     gateway = GatewayApp(config, load_policy(POLICY), engine.address).start()
-    try:
-        item = until(lambda: ((collector(gateway)["last_value"] or {}).get("image_check") or {}).get("state") == "mismatch" and collector(gateway))
-        assert item and item["last_value"]["intact"] is False
-        assert item["last_value"]["image_check"]["origin_note"] == "host_snapshot"
-    finally:
+
+    def stop_all():
         stop.set()
         relay.stop_flag.set()
         gateway.stop()
         engine.stop()
+
+    return gateway, stop_all
+
+
+def image_state(gateway, wanted):
+    return until(lambda: ((collector(gateway)["last_value"] or {}).get("image_check") or {}).get("state") == wanted and collector(gateway))
+
+
+def test_with_a_host_snapshot_the_image_is_still_read_from_the_cluster_data_not_the_node_report(world):
+    gateway, stop_all = run_snapshot_gateway(world)
+    try:
+        item = image_state(gateway, "mismatch")
+        assert item and item["last_value"]["intact"] is False
+        assert item["last_value"]["image_check"]["origin_note"] == "host_snapshot"
+    finally:
+        stop_all()
+
+
+@pytest.mark.parametrize("mode, skew_s", [(0o660, 0.0), (0o666, 0.0), (0o620, 0.0), (0o640, 3600.0)])
+def test_a_host_snapshot_a_group_could_write_or_dated_in_the_future_is_not_believed(world, mode, skew_s):
+    """Its wrong image would otherwise be believed: the file is the only evidence, so it must be trustworthy."""
+    gateway, stop_all = run_snapshot_gateway(world, mode=mode, skew_s=skew_s)
+    try:
+        item = image_state(gateway, "unknown")
+        assert item, "the check says unknown instead of judging from an untrustworthy file"
+        record = item["last_value"]["image_check"]
+        assert (record["reason"], record["error_kind"]) == ("POD_READ_FAILED", "TargetSnapshotInvalidError")
+        assert record["observed"] == [] and item["last_value"]["intact"] is True
+    finally:
+        stop_all()

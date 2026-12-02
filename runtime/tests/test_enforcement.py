@@ -248,8 +248,35 @@ class EventAdapterTests(unittest.TestCase):
             data_origin="real",
         )
         self.assertEqual(accepted, [])
-        self.assertEqual([item["line"] for item in rejected], [1])
+        self.assertEqual([item["line"] for item in rejected], [1, 2])
         self.assertNotIn("not-json", json.dumps(rejected))
+
+    def test_native_tetragon_exit_jsonl_normalizes_status_signal_and_workload(self) -> None:
+        lines = (FIXTURE_DIR.parent / "attribution_review_20261202/tetragon_exit.native.jsonl").read_text(encoding="utf-8").splitlines()
+        accepted, rejected = transform_lines(lines, kind="tetragon", data_origin="synthetic")
+        self.assertEqual(rejected, [])
+        self.assertEqual(len(accepted), 3)
+        first, signaled, clean = accepted
+        self.assertEqual(
+            (first["kind"], first["pid"], first["tid"], first["exit_code"], first["signal"]),
+            ("process_exit", 4310, 4312, 42, None),
+        )
+        self.assertEqual(first["observed_at"], "2026-12-02T08:00:00.123456789Z")
+        self.assertEqual(first["pod"], {"namespace": "serving", "pod": "engine-1", "uid": "fixture-pod-uid"})
+        self.assertEqual((signaled["exit_code"], signaled["signal"], signaled["tid"]), (None, "SIGTERM", None))
+        self.assertEqual((clean["exit_code"], clean["signal"], clean["pod"]), (0, None, None))
+        self.assertNotIn("not-for-observations", json.dumps(accepted))
+
+    def test_unhandled_tetragon_type_is_reported_as_a_rejection(self) -> None:
+        accepted, rejected = transform_lines(
+            ['{"time":"2026-12-02T08:00:00Z","process_future":{"arguments":"untrusted-raw-value"}}'],
+            kind="tetragon",
+            data_origin="synthetic",
+        )
+        self.assertEqual(accepted, [])
+        self.assertEqual(rejected, [{
+            "line": 1, "code": "UNSUPPORTED_TETRAGON_EVENT", "reason": "unsupported Tetragon event",
+        }])
 
     def test_kprobe_without_binary_or_pod_marks_attribution_unavailable(self) -> None:
         event = json.loads(

@@ -370,8 +370,9 @@ class Relay:
                 return "eof", used, len(pending)
         return "budget", chunks, len(pending)
 
-    def _rotated_chain(self, group: str, name: str, inode: int | None) -> list[dict] | None:
-        """The backups of `name` from the file with `inode` up to the newest one, oldest first (None: not there)."""
+    def _rotated_chain(self, group: str, name: str, inode: int | None) -> list[tuple[int, dict]] | None:
+        """The backups of `name` from the file with `inode` up to the newest one, oldest first, as
+        (generation number, entry). None: the file is not among the backups."""
         answer = self.fetch(["list", group])
         if not answer["ok"]:
             if answer.get("code") == "ABSENT":
@@ -387,7 +388,7 @@ class Relay:
         )
         for index, (_number, entry) in enumerate(backups):
             if entry["inode"] == inode:
-                return [item[1] for item in backups[index:]]
+                return backups[index:]
         return None
 
     def _follow_rotation(self, key: str, live_answer: dict | None, now: datetime, written: dict[str, int]) -> str | None:
@@ -405,7 +406,11 @@ class Relay:
             return None
         budget = ROTATION_CHUNKS
         try:
-            for step, entry in enumerate(chain):
+            expected = chain[0][0]  # backups are numbered down to .1; a skipped number is a generation lost
+            for step, (number, entry) in enumerate(chain):
+                if number != expected:
+                    self._open_gap("source_rotated", "MissingGeneration", now)
+                expected = number - 1
                 if step:
                     stream.update(inode=entry["inode"], offset=0, head_b64="")
                 status, used, tail = self._read_into(key, entry["name"], now, written, budget)
@@ -418,6 +423,8 @@ class Relay:
                     self._open_gap("source_rotated", "PartialLine", now)
         except _Changed:
             return None
+        if expected != 0:  # the newest backup(s) are gone
+            self._open_gap("source_rotated", "MissingGeneration", now)
         if live_answer is not None:
             stream.update(inode=live_answer["inode"], offset=0, head_b64="")
         return "switched"

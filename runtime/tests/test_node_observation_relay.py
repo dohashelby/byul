@@ -700,6 +700,62 @@ def test_an_absent_audit_directory_on_the_engine_node_is_not_a_failure(origin, d
     assert result["failures"] == [] and result["ok"] is True
 
 
+def four_generations(origin, dirs):
+    """The relay has read [1]; before its next cycle the writer rotated three times: .3=[1] .2=[2] .1=[3], live=[4]."""
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    for number in (2, 3, 4):
+        rotate(origin)
+        put(origin, "audit.jsonl", [number])
+    return relay
+
+
+def test_rotations_with_every_backup_still_there_continue_without_a_gap(origin, dirs):
+    relay = four_generations(origin, dirs)
+    result = relay.run_once()
+    assert copied(dirs) == [1, 2, 3, 4] and result["gaps_open"] == 0
+
+
+@pytest.mark.parametrize("missing, expected", [(2, [1, 3, 4]), (1, [1, 2, 4])])
+def test_a_backup_generation_that_is_gone_before_it_was_copied_is_a_gap(origin, dirs, missing, expected):
+    relay = four_generations(origin, dirs)
+    os.unlink(audit_path(origin, f"audit.jsonl.{missing}"))
+    result = relay.run_once()
+    assert copied(dirs) == expected and result["gaps_open"] >= 1
+    assert any((gap["cause"][0]["name"], gap["cause"][0]["error"]) == ("source_rotated", "MissingGeneration") for gap in relay.state["gaps"])
+
+
+def test_two_missing_generations_are_each_recorded(origin, dirs):
+    relay = four_generations(origin, dirs)
+    os.unlink(audit_path(origin, "audit.jsonl.2"))
+    os.unlink(audit_path(origin, "audit.jsonl.1"))
+    result = relay.run_once()
+    assert copied(dirs) == [1, 4] and result["gaps_open"] >= 1
+
+
+def test_a_missing_generation_is_found_even_when_the_copy_takes_several_cycles(origin, dirs, monkeypatch):
+    monkeypatch.setattr(relay_mod, "ROTATION_CHUNKS", 2)
+    monkeypatch.setattr(reader, "MAX_READ", 64)
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", range(2, 40), mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", range(40, 80))
+    rotate(origin)
+    put(origin, "audit.jsonl", [100])
+    rotate(origin)
+    put(origin, "audit.jsonl", [200])
+    os.unlink(audit_path(origin, "audit.jsonl.2"))  # the 40..79 generation
+    for _ in range(40):
+        relay.run_once()
+        if copied(dirs)[-1] == 200:
+            break
+    assert copied(dirs) == [*range(1, 40), 100, 200]
+    assert relay.state["gaps"], "the hole is recorded, not skipped"
+
+
 # --- audit-plugin slot files (fixed size, overwritten in place) -------------------------------
 
 SLOT_BYTES = 64 * 1024

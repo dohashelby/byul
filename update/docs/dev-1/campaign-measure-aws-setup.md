@@ -81,3 +81,30 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 - 계정 값은 공개 저장소에 두지 않고 `~/.byul/aws-campaign.env`(0600)에 둔다. 들어가는 값은 인스턴스·보안 그룹·SSH 키·known hosts·클러스터 context SHA·상주 모델 경로·모델 기준 파일·단가·예상 시간·예산이다.
 - 추정 비용은 플랫폼·워크플로와 같은 규칙으로 계산한다. `--estimate`로 보고, 실행할 때 `--confirm-estimate`에 같은 값을 넣어야 시작한다.
 - 결과는 `~/.byul/runs/campaign-<id>/`에 남는다: `milestones.log`, `workload.stdout|stderr`, `export.tar.gz`.
+
+## 새 계정 실측 노드 구축 (2026-12-02)
+
+사용자가 AWS 계정을 바꿨다. 새 계정은 조직 정책이 시드니(`ap-southeast-2`) 한 리전만 허용한다. 서울의 보존 L4는 암호화 키가 서울에 있어 복사하지 못했고, 사용자 결정으로 새로 구축한다. 이전 노드의 설치 내역은 운영자 Mac `~/.byul/old-instance-inventory-20261202/`에 있다.
+
+`.github/scripts/gpu63/campaign_lab_build.sh`가 구축기다. 비공개 설정은 `~/.byul/aws-build.env`(0600)에 둔다. 실행 전에 `--estimate`로 비용을 보고 `--confirm-estimate`로 확인값을 넘긴다.
+
+1. 계정, G 계열 vCPU 할당량, 다른 GPU 인스턴스가 없는지 확인한다.
+2. 키 쌍을 가져오고, 수신 규칙이 없는 보안 그룹 `byul-campaign`을 만든다(이미 있으면 재사용).
+3. Ubuntu 24.04 amd64(Canonical SSM 매개변수), 암호화 gp3 300 GiB, IMDSv2 hop 1, 인스턴스 프로필 없이 기동한다.
+4. 호스트 키는 인스턴스 콘솔 출력에서 읽는다(처음 접속 신뢰를 쓰지 않는다). 이 Mac의 /32만 SSH를 연다.
+5. `lab/01-host.sh` → 재부팅 → `lab/02-cluster.sh`(이전 노드에서 쓴 lab 기반 스크립트 그대로) → `lab/03-campaign-node.sh`
+6. 성공·실패와 무관하게 인스턴스를 정지하고 SSH 규칙을 지운다. 실패하면 인스턴스는 조사용으로 정지 상태로 남는다.
+
+`lab/03-campaign-node.sh`는 앞단이 기대하는 노드 상태를 만든다. 모든 입력은 고정값과 대조한다.
+
+| 항목 | 고정 |
+|---|---|
+| 보존 Deployment `serving-lab/serving-engine`(replicas 0)·Service·NetworkPolicy | 이전 노드 객체(`lab/serving-lab-baseline.yaml`) |
+| 두 판본 이미지 | digest로 받는다(`5f5e…`, `a4a4…`) |
+| lab Gateway 이미지 | 이전 노드에서 내보낸 파일(SHA-256 `9d3acf6b…`), import 뒤 digest `0dc282b7…` 확인 |
+| 승인 모델 | `/srv/serving/models/895c3a49…`, 기준 파일(`model-reference.json`)의 11개 파일 크기·SHA-256 |
+| `grpcurl` | `/usr/local/bin/grpcurl` 24,567,808 bytes, SHA-256 `62e2e431…`. 어느 릴리스인지 기록이 없어 후보 릴리스를 받아 bytes가 맞는 것만 설치한다. 없으면 멈춘다 |
+| `uv` | 0.12.11(CI와 같음). 커밋 하나로 캐시를 채워 실측 때 `uv sync --offline`이 된다 |
+| 관리자 context | `kubernetes-admin@kubernetes`(SHA-256 `564fc13e…`) |
+
+끝나면 `<결과 폴더>/aws-campaign.env.new`에 실측 실행기 설정값이 나온다. 운영자가 `~/.byul/aws-campaign.env`로 옮긴다.

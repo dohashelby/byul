@@ -1,0 +1,24 @@
+# LAB-ONLY patch for Scenario 17-3 (controlled exec/egress probe injection).
+# NEVER include this file in any default kustomization.yaml or production deploy.
+# Enabling BYUL_AUDIT_LAB_INJECT=1 intentionally triggers a launch_settings
+# config_drift alert against the approved product baseline (byul_audit_lab_inject: false).
+#
+# Enable (Scenario 17-3 only):
+#   kubectl --context <context> -n <namespace> patch deployment serving-engine \
+#     --type strategic --patch-file deploy/engine-audit/lab-inject.patch.yaml
+#
+# Disable immediately after Scenario 17-3 (removes env var and clears drift):
+#   kubectl --context <context> -n <namespace> patch deployment serving-engine \
+#     --type strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"engine","env":[{"name":"BYUL_AUDIT_LAB_INJECT","$patch":"delete"}]}]}}}}'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-engine
+spec:
+  template:
+    spec:
+      containers:
+        - name: engine
+          env:
+            - name: BYUL_AUDIT_LAB_INJECT
+              value: "1"

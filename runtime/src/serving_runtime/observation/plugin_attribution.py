@@ -11,12 +11,9 @@ from typing import Any
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.observation.window_reader import (
     DEFAULT_MAX_READ_BYTES,
-    load_latest_clock_sample,
-    make_gateway_id_filter,
     make_stage_latency_filter,
     read_engine_audit_window,
-    read_gateway_window,
-    read_observation_window,
+    read_gateway_candidates_window,
 )
 
 
@@ -542,40 +539,6 @@ def _build_latency_verdict(
     }
 
 
-def _load_gateway_rows_for_latency(
-    gateway_records: list[dict[str, Any]] | str | Path,
-    *,
-    gw_start: datetime,
-    gw_end: datetime,
-    max_read_bytes: int,
-    audit_records: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    if not isinstance(gateway_records, (str, Path)):
-        return gateway_records, None
-    variants = [
-        v
-        for rec in audit_records
-        for field in ("gateway_request_id", "external_request_id", "request_id")
-        for v in _id_variants(rec.get(field))
-    ]
-    id_filter = make_gateway_id_filter(variants) if variants else None
-    gw_rows, gw_cov = read_gateway_window(
-        gateway_records,
-        start_dt=gw_start,
-        end_dt=gw_end,
-        max_read_bytes=max_read_bytes,
-        row_filter=id_filter,
-    )
-    if id_filter is not None and not gw_rows:
-        return read_gateway_window(
-            gateway_records,
-            start_dt=gw_start,
-            end_dt=gw_end,
-            max_read_bytes=max_read_bytes,
-        )
-    return gw_rows, gw_cov
-
-
 def query_stage_latency_window(
     gateway_records: list[dict[str, Any]] | str | Path,
     engine_audit_path: str | Path | None,
@@ -606,14 +569,17 @@ def query_stage_latency_window(
             max_read_bytes=max_read_bytes,
             row_filter=make_stage_latency_filter(min_stage_duration_ms, _DEFAULT_LATENCY_STAGES, timestamp),
         )
-    gw_rows, gateway_coverage = _load_gateway_rows_for_latency(
-        gateway_records,
-        gw_start=gw_start,
-        gw_end=gw_end,
-        max_read_bytes=max_read_bytes,
-        audit_records=audit_records,
-    )
-    time_candidates = _gateway_window_candidates(gw_rows, gw_start, gw_end, pod)
+    if isinstance(gateway_records, (str, Path)):
+        time_candidates, gateway_coverage = read_gateway_candidates_window(
+            gateway_records,
+            start_dt=gw_start,
+            end_dt=gw_end,
+            pod=pod,
+            max_read_bytes=max_read_bytes,
+        )
+    else:
+        time_candidates = _gateway_window_candidates(gateway_records, gw_start, gw_end, pod)
+        gateway_coverage = None
     base_result: dict[str, Any] = {
         "window": {
             "start_at": gw_start.isoformat(),

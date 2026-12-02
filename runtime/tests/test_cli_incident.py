@@ -256,6 +256,78 @@ class IncidentCliTests(unittest.TestCase):
             self.assertIn("audit_coverage", payload)
             self.assertIn("gateway_coverage", payload)
 
+    def test_stage_latency_returns_all_5_overlapping_time_window_candidates_when_1_has_long_stage(self) -> None:
+        base = datetime(2026, 12, 2, 15, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_path = root / "gateway_records.jsonl"
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+
+            gw_lines = []
+            aud_lines = []
+            rids = [f"{i:032x}" for i in range(1, 6)]
+            slow_rid = rids[2]
+            for rid in rids:
+                gw_lines.append(json.dumps({"request_id": rid, "phase": "started", "recorded_at": _iso(base, 10.0)}))
+                gw_lines.append(
+                    json.dumps(
+                        {
+                            "request_id": rid,
+                            "phase": "final",
+                            "recorded_at": _iso(base, 12.0),
+                            "upstream_request_id": f"chatcmpl-{rid}",
+                            "auth": {"principal_id": f"tenant-{rid[-1]}"},
+                            "delivery": {"backend_pod": {"pod_name": "serving-engine-0", "pod_uid": "pod-u1"}},
+                        }
+                    )
+                )
+                dur_ns = 500_000_000 if rid == slow_rid else 5_000_000
+                aud_lines.append(
+                    json.dumps(
+                        {
+                            "stage": "tokenize",
+                            "request_id": f"chatcmpl-{rid}",
+                            "pod_uid": "pod-u1",
+                            "pid": 10,
+                            "tid": 11,
+                            "start_wall": _iso(base, 10.5),
+                            "end_wall": _iso(base, 11.0),
+                            "start_mono_ns": 1_000_000_000,
+                            "end_mono_ns": 1_000_000_000 + dur_ns,
+                        }
+                    )
+                )
+            gw_path.write_text("\n".join(gw_lines) + "\n", encoding="utf-8")
+            (audit_dir / "engine_audit.api.pid10.jsonl").write_text("\n".join(aud_lines) + "\n", encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli_main(
+                    [
+                        "incident",
+                        "stage-latency",
+                        "--start",
+                        _iso(base, 10.0),
+                        "--end",
+                        _iso(base, 12.0),
+                        "--min-ms",
+                        "100",
+                        "--gateway-records",
+                        str(gw_path),
+                        "--engine-audit-dir",
+                        str(audit_dir),
+                        "--observation-records",
+                        str(root / "missing_obs.jsonl"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["verdict"], "sole")
+            self.assertEqual(payload["sole_request"]["request_id"], slow_rid)
+            self.assertEqual(len(payload["time_window_candidates"]), 5)
+            self.assertEqual({c["request_id"] for c in payload["time_window_candidates"]}, set(rids))
+
 
 if __name__ == "__main__":
     unittest.main()

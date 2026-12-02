@@ -9,7 +9,9 @@ already reads, as the Gateway's own user so its owner check passes unchanged.
 Rules (docs: 09_테스트베드 "끊겼을 때"):
 - Resume at the last complete line. If the source shrank, was replaced, or its
   leading bytes differ, do not append to the old copy: keep the old copy under a
-  segment name, start a new segment, and leave a gap open.
+  segment name, start a new segment, and record a closed gap (a loss is over the
+  moment it is seen; only a broken transport stays open until it recovers).
+- Every gap event is also one line of `relay-gaps.jsonl` in --audit-dir (append only).
 - The relayed heartbeat is written by the relay with the relay's own clock, and
   only when this cycle's pulls all worked AND the origin heartbeat is under 15 s
   old by the origin node's clock. Otherwise it is left alone, so the Gateway's
@@ -37,10 +39,10 @@ import sys
 import threading
 import time
 from typing import Any, Callable
-import uuid
 
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 from tools import node_agent_reader as reader
+from tools.node_relay_gaplog import GapLogMixin, new_gap
 
 STATE_SCHEMA = "node-observation-relay-state/1.0"
 PROVENANCE_SCHEMA = "node-observation-relay-provenance/1.0"
@@ -181,15 +183,9 @@ def _need(answer: dict, **types: type) -> None:
             raise PullFailure("BAD_RESPONSE")
 
 
-def _gap(cause: str, error: str, now: datetime, last_healthy_at: str | None, attempts: int = 0) -> dict:
-    return {
-        "gap_id": uuid.uuid4().hex, "opened_at": _iso(now), "backfill_since": _iso(now),
-        "last_healthy_at": last_healthy_at, "cause": [{"name": cause, "error": error}],
-        "attempts": attempts, "closed_at": None, "backfill": None,
-    }
+class Relay(GapLogMixin):
+    _append_error = OutputUnsafe
 
-
-class Relay:
     def __init__(self, fetch: Callable[[list[str]], dict], *, node: str, management_dir: str | Path,
                  state_dir: str | Path, audit_dir: str | Path | None = None, expect_uid: int = 10000,
                  clock: Callable[[], datetime] | None = None):
@@ -246,6 +242,7 @@ class Relay:
             info = os.fstat(descriptor)
             if info.st_uid != os.geteuid() or not os.path.isfile(path):
                 raise OutputUnsafe(str(path.name))
+            os.fchmod(descriptor, 0o640)  # not whatever the umask left: the reading group must be able to read it
             view = memoryview(data)
             while view:
                 view = view[os.write(descriptor, view):]
@@ -275,8 +272,9 @@ class Relay:
     # --- gaps ----------------------------------------------------------------------------
 
     def _open_gap(self, cause: str, error: str, now: datetime, attempts: int = 0) -> dict:
-        gap = _gap(cause, error, now, self.state["last_ok_at"], attempts)
+        gap = new_gap(cause, error, now, self.state["last_ok_at"], attempts)
         self.state["gaps"].append(gap)
+        self._log_gap(gap, None, None, None)
         return gap
 
     def _transport_gap(self) -> dict | None:
@@ -297,6 +295,7 @@ class Relay:
         gap.update(closed_at=_iso(now), backfill="resumed_from_saved_offset")
         self.state["gaps"].remove(gap)
         self.state["last_gap"] = gap
+        self._log_gap(gap, None, None, None)
         self.state["reconnect_count"] += 1
 
     # --- streams -------------------------------------------------------------------------
@@ -317,8 +316,8 @@ class Relay:
             return "source_replaced"
         return None
 
-    def _new_segment(self, live: Path, stream: dict, cause: str, answer: dict | None, now: datetime) -> None:
-        self._open_gap(cause, "SourceChanged", now)
+    def _new_segment(self, key: str, live: Path, stream: dict, cause: str, answer: dict | None, now: datetime) -> None:
+        self._lose(key, cause, "SourceChanged", now, stream["segment"], stream["segment"] + 1)
         self._start_segment_file(live, stream["segment"])
         stream.update(segment=stream["segment"] + 1, inode=None if answer is None else answer["inode"], offset=0, head_b64="")
 
@@ -410,7 +409,7 @@ class Relay:
             expected = chain[0][0]  # backups are numbered down to .1; a skipped number is a generation lost
             for step, (number, entry) in enumerate(chain):
                 if number != expected:
-                    self._open_gap("source_rotated", "MissingGeneration", now)
+                    self._lose(key, "source_rotated", "MissingGeneration", now, stream["segment"], stream["segment"])
                 expected = number - 1
                 if step:
                     stream.update(inode=entry["inode"], offset=0, head_b64="")
@@ -421,11 +420,11 @@ class Relay:
                 if status == "budget":
                     return "partial"
                 if tail:
-                    self._open_gap("source_rotated", "PartialLine", now)
+                    self._lose(key, "source_rotated", "PartialLine", now, stream["segment"], stream["segment"])
         except _Changed:
             return None
         if expected != 0:  # the newest backup(s) are gone
-            self._open_gap("source_rotated", "MissingGeneration", now)
+            self._lose(key, "source_rotated", "MissingGeneration", now, stream["segment"], stream["segment"])
         if live_answer is not None:
             stream.update(inode=live_answer["inode"], offset=0, head_b64="")
         return "switched"
@@ -443,12 +442,12 @@ class Relay:
                 if outcome == "partial":
                     return
                 if outcome is None:
-                    self._new_segment(live, stream, change.cause, change.answer, now)
+                    self._new_segment(key, live, stream, change.cause, change.answer, now)
                 continue
             if status == "absent" and stream["inode"] is not None:
                 if group == "engine_audit" and self._follow_rotation(key, None, now, written) is not None:
                     return
-                self._new_segment(live, stream, "source_removed", None, now)
+                self._new_segment(key, live, stream, "source_removed", None, now)
             return
 
     def _audit_keys(self) -> list[str]:
@@ -588,6 +587,8 @@ class Relay:
             failures.extend(slot_failures)
         if self._listing_cut:  # files known from earlier cycles are still followed; unseen ones wait for a larger limit
             failures.append("AUDIT_LIST_TRUNCATED")
+        if not self._flush_gap_lines():
+            failures.append("GAP_LOG_FAILED")
         try:
             self._save_state()
         except OSError:

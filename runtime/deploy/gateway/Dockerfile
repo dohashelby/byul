@@ -19,13 +19,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY src/serving_runtime /opt/serving-runtime/serving_runtime
 COPY pyproject.toml /tmp/pyproject.toml
+COPY deploy/gateway/build_wheel.py /tmp/build_wheel.py
 
-# The CLI reads its version from package metadata; write the minimal
-# dist-info next to the source (stdlib tomllib, no install step).
+# Build minimal dist-info (including entry_points.txt) AND a deterministic
+# offline pure-Python wheel under /opt/serving-runtime/dist so the same
+# approved Gateway image can also serve as the engine Pod's initContainer
+# (`pip install --no-deps --no-index --target /opt/byul-audit-plugin`).
 # UID 10000 is a project choice: plan appendix I.4 fixes 10001 (engine),
 # 10002 (acquire) and 10003 (probe) but does not name a Gateway UID.
-RUN python -c "import pathlib, tomllib; v = tomllib.loads(pathlib.Path('/tmp/pyproject.toml').read_text())['project']['version']; d = pathlib.Path('/opt/serving-runtime/serving_runtime-' + v + '.dist-info'); d.mkdir(); (d / 'METADATA').write_text('Metadata-Version: 2.1\\nName: serving-runtime\\nVersion: ' + v + '\\n')" \
-    && rm /tmp/pyproject.toml \
+RUN python /tmp/build_wheel.py \
+        --pyproject /tmp/pyproject.toml \
+        --src /opt/serving-runtime/serving_runtime \
+        --dist-dir /opt/serving-runtime/dist \
+        --dist-info-dir /opt/serving-runtime \
+    && rm /tmp/pyproject.toml /tmp/build_wheel.py \
     && groupadd --gid 10000 gateway \
     && useradd --uid 10000 --gid gateway --no-create-home --shell /usr/sbin/nologin gateway
 

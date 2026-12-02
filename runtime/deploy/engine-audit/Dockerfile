@@ -1,3 +1,9 @@
+# DEPRECATED / 사용 안 함 (2026-12-02):
+# 파생 엔진 이미지 방식은 공식 vLLM 0.34.0 digest(REVIEWED_IMAGES["vllm"])와 달라져
+# 사용하지 않습니다. 대신 공식 vLLM 0.34.0 이미지를 그대로 유지하고,
+# deploy/gpu-lab/engine-audit.patch.yaml 또는 deploy/gpu-lab-split/engine-audit.patch.yaml의
+# initContainer(install-byul-audit) + 읽기 전용 공유 볼륨 방식을 사용하세요.
+#
 # vLLM 0.34.0 engine image with the byul_audit general_plugins entry point installed.
 #
 # Build from runtime/ (the build context is the runtime project root):

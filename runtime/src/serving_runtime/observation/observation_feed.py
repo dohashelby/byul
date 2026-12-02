@@ -17,6 +17,7 @@ from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.enforcement.events import UNSUPPORTED_TETRAGON_EVENT, transform_lines_with_loss
 
 from serving_runtime.observation.collectors import CollectionFailure, NoCollectionUpdate
+from serving_runtime.observation.relay_gap_log import recent_summary
 from serving_runtime.observation.store import JsonlStore
 
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
@@ -56,10 +57,12 @@ class ObservationFeed:
         identity_path: str | Path | None = None,
         kube_context: str | None = None,
         health_receipt_mode: int = 0o600,
+        relay_gap_log: str | Path | None = None,
     ) -> None:
         if type(health_receipt_mode) is not int or health_receipt_mode not in {0o600, 0o640}:
             raise ValueError("health_receipt_mode must be 0600 or 0640")
         self.health_receipt_mode = health_receipt_mode
+        self.relay_gap_log = relay_gap_log  # where the relay's gap log is; only a management feed reads it
         self.exec_policy = exec_policy
         self.identity_path = identity_path
         self.kube_context = kube_context
@@ -541,6 +544,7 @@ class ObservationFeed:
             "run_id": self.run_id,
             "idle": idle,
             "writer": heartbeat,
+            **({"relay_gaps": recent_summary(self.relay_gap_log)} if self.kind == "management_listener" and self.relay_gap_log else {}),
             "storage_errors_total": self._storage_errors_total,
             "last_storage_error_class": self._last_storage_error_class,
             "last_storage_error_at": self._last_storage_error_at,

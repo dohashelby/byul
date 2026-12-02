@@ -194,6 +194,25 @@ class CollectTests(unittest.TestCase):
             notifier.save_state(path, self.state)
             self.assertEqual(notifier.collect(self.gateway, notifier.load_state(path), health_only=True), [])
 
+    def test_a_lost_stretch_of_the_relayed_management_stream_is_alerted_once(self):
+        source = "observation_feed_management_listener"
+        writer = {"configured": True, "updated_at": "2026-12-03T00:00:00Z", "last_gap": None}
+        self.gateway.data["/api/collectors"]["collectors"].append(
+            {"source": source, "state": "ok", "data_origin": "real", "last_value": {"writer": writer}}
+        )
+        self.assertEqual(notifier.collect(self.gateway, self.state, health_only=True), [])
+        writer.update(
+            updated_at="2026-12-03T00:00:10Z",
+            last_gap={"opened_at": "2026-12-03T00:00:02Z", "closed_at": "2026-12-03T00:00:04Z",
+                      "backfill": "not_available", "gap_id": SECRETS[1]},
+        )
+        alert, = notifier.collect(self.gateway, self.state, health_only=True)
+        self.assertEqual(alert["kind"], "observation_gap")
+        self.assertEqual(alert["details"]["target"], "collector:" + source)
+        self.assertEqual(alert["details"]["backfill"], "not_available")
+        self.assertNotIn(SECRETS[1], json.dumps(alert))
+        self.assertEqual(notifier.collect(self.gateway, self.state, health_only=True), [])
+
     def test_historical_or_invalid_gap_does_not_alert(self):
         writer = {
             "configured": True,

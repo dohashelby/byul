@@ -47,7 +47,7 @@ MAX_KEYS = 500
 GATEWAY_FAILURES_BEFORE_ALERT = 2
 SUSPICIOUS_EXEC = {"deny_attempted", "outside_allowlist", "suspect_binary", "exec_from_cache"}
 BAD_HEALTH = {"stale", "error"}
-GAP_SOURCES = frozenset({"observation_feed_tetragon", "observation_feed_hubble"})
+GAP_SOURCES = frozenset({"observation_feed_tetragon", "observation_feed_hubble", "observation_feed_management_listener"})
 GAP_BACKFILL = {
     "requested_unverified": "되채움 요청, 완전성 미확인",
     "not_available": "되채움 불가",

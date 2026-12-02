@@ -27,7 +27,9 @@ import time
 SCHEMA = "node-agent-reader/1.0"
 HEAD_BYTES = 4096
 MAX_READ = 256 * 1024
-MAX_ENTRIES = 64
+MAX_ENTRIES = 64  # default number of files one listing returns
+MAX_ENTRIES_CEILING = 1024
+LIMIT_ENV = "BYUL_READER_LIST_LIMIT"  # set on the agent Pod to raise or lower the listing limit
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _NUMBER = re.compile(r"[0-9]{1,15}")
 
@@ -124,8 +126,19 @@ def read_range(
     return answer
 
 
+def _limit() -> int:
+    text = os.environ.get(LIMIT_ENV)
+    if text is None:
+        return MAX_ENTRIES
+    if not _NUMBER.fullmatch(text) or not 0 < int(text) <= MAX_ENTRIES_CEILING:
+        raise Refused("BAD_CONFIG")
+    return int(text)
+
+
 def list_entries(group_name: str, roots: dict[str, str] | None = None) -> dict:
+    """The allowed regular files, newest first. Past the limit the oldest are left out and `truncated` says so."""
     group, root = _group(group_name, roots)
+    limit = _limit()
     directory = _open_root(root)
     entries = []
     try:
@@ -142,11 +155,10 @@ def list_entries(group_name: str, roots: dict[str, str] | None = None) -> dict:
                 continue
             if stat.S_ISREG(state.st_mode):
                 entries.append({"name": name, "size": state.st_size, "inode": state.st_ino, "mtime_ns": state.st_mtime_ns})
-            if len(entries) >= MAX_ENTRIES:
-                break
     finally:
         os.close(directory)
-    return {"group": group_name, "entries": entries}
+    entries.sort(key=lambda entry: (-entry["mtime_ns"], entry["name"]))
+    return {"group": group_name, "entries": entries[:limit], "truncated": len(entries) > limit, "total": len(entries), "limit": limit}
 
 
 def _number(text: str) -> int:

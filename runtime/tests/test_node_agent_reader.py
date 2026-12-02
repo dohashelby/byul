@@ -163,16 +163,90 @@ def test_a_symlinked_root_directory_is_refused(tmp_path):
     assert code == 1 and result["code"] in {"NOT_REGULAR", "READ_ERROR"}
 
 
-def test_list_shows_rotated_audit_records_sorted_with_identity(roots):
-    for name, body in (("audit.jsonl", b"1"), ("audit.jsonl.1", b"22"), ("audit.jsonl.2", b"333")):
-        with open(os.path.join(roots["engine_audit"], name), "wb") as handle:
-            handle.write(body)
-    with open(os.path.join(roots["engine_audit"], ".tmp"), "wb"):
-        pass
+def make_audit(roots, names, *, newest_last=True):
+    """Files with strictly increasing modification times in the order given."""
+    base = 1_700_000_000
+    for index, name in enumerate(names):
+        path = os.path.join(roots["engine_audit"], name)
+        with open(path, "wb") as handle:
+            handle.write(b"x")
+        os.utime(path, ns=((base + index) * 10**9, (base + index) * 10**9))
+
+
+def test_list_shows_rotated_audit_records_newest_first_with_identity(roots):
+    make_audit(roots, ["audit.jsonl.2", "audit.jsonl.1", "audit.jsonl"])
+    with open(os.path.join(roots["engine_audit"], ".tmp"), "wb") as handle:
+        handle.write(b"?")
     code, result = run(["list", "engine_audit"], roots)
     assert code == 0
-    assert [(e["name"], e["size"]) for e in result["entries"]] == [("audit.jsonl", 1), ("audit.jsonl.1", 2), ("audit.jsonl.2", 3)]
-    assert all(isinstance(e["inode"], int) and isinstance(e["mtime_ns"], int) for e in result["entries"])
+    assert [e["name"] for e in result["entries"]] == ["audit.jsonl", "audit.jsonl.1", "audit.jsonl.2"]
+    assert all(isinstance(e["inode"], int) and isinstance(e["mtime_ns"], int) and e["size"] == 1 for e in result["entries"])
+    assert (result["truncated"], result["total"], result["limit"]) == (False, 3, reader.MAX_ENTRIES)
+
+
+def test_equal_modification_times_are_listed_by_name(roots):
+    for name in ("b.jsonl", "a.jsonl", "c.jsonl"):
+        path = os.path.join(roots["engine_audit"], name)
+        with open(path, "wb") as handle:
+            handle.write(b"x")
+        os.utime(path, ns=(10**18, 10**18))
+    _, result = run(["list", "engine_audit"], roots)
+    assert [e["name"] for e in result["entries"]] == ["a.jsonl", "b.jsonl", "c.jsonl"]
+
+
+def test_a_directory_over_the_limit_is_cut_to_the_newest_files_and_says_so(roots):
+    names = [f"f{index:03d}.jsonl" for index in range(reader.MAX_ENTRIES + 6)]
+    make_audit(roots, names)
+    code, result = run(["list", "engine_audit"], roots)
+    assert code == 0 and result["truncated"] is True
+    assert result["total"] == reader.MAX_ENTRIES + 6 and result["limit"] == reader.MAX_ENTRIES
+    assert [e["name"] for e in result["entries"]] == list(reversed(names))[: reader.MAX_ENTRIES]
+
+
+def test_the_newest_files_win_even_when_their_names_sort_last(roots):
+    make_audit(roots, ["z-old.jsonl", "a-new.jsonl"])
+    os.environ[reader.LIMIT_ENV] = "1"
+    try:
+        _, result = run(["list", "engine_audit"], roots)
+    finally:
+        del os.environ[reader.LIMIT_ENV]
+    assert [e["name"] for e in result["entries"]] == ["a-new.jsonl"] and result["truncated"] is True
+
+
+def test_exactly_the_limit_is_not_truncated(roots, monkeypatch):
+    monkeypatch.setenv(reader.LIMIT_ENV, "4")
+    make_audit(roots, [f"f{index}.jsonl" for index in range(4)])
+    _, result = run(["list", "engine_audit"], roots)
+    assert len(result["entries"]) == 4 and result["truncated"] is False and result["limit"] == 4
+
+
+def test_the_limit_is_configurable_within_bounds(roots, monkeypatch):
+    make_audit(roots, [f"f{index}.jsonl" for index in range(5)])
+    monkeypatch.setenv(reader.LIMIT_ENV, "2")
+    _, result = run(["list", "engine_audit"], roots)
+    assert (len(result["entries"]), result["truncated"], result["total"], result["limit"]) == (2, True, 5, 2)
+    monkeypatch.setenv(reader.LIMIT_ENV, str(reader.MAX_ENTRIES_CEILING))
+    _, result = run(["list", "engine_audit"], roots)
+    assert (len(result["entries"]), result["truncated"], result["limit"]) == (5, False, reader.MAX_ENTRIES_CEILING)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "", "1.5", str(reader.MAX_ENTRIES_CEILING + 1), "99999999999999999999"])
+def test_a_bad_limit_setting_is_refused_not_silently_replaced(roots, monkeypatch, value):
+    monkeypatch.setenv(reader.LIMIT_ENV, value)
+    code, result = run(["list", "engine_audit"], roots)
+    assert code == 1 and result["code"] == "BAD_CONFIG"
+
+
+def test_only_files_the_group_allows_count_toward_the_limit(roots, monkeypatch):
+    monkeypatch.setenv(reader.LIMIT_ENV, "2")
+    for name in ("stray1", "stray2", "stray3"):
+        with open(os.path.join(roots["management_access"], name), "wb") as handle:
+            handle.write(b"x")
+    for name in ("access.jsonl", "heartbeat.json"):
+        with open(os.path.join(roots["management_access"], name), "wb") as handle:
+            handle.write(b"{}")
+    _, result = run(["list", "management_access"], roots)
+    assert len(result["entries"]) == 2 and result["truncated"] is False and result["total"] == 2
 
 
 def test_list_of_a_fixed_group_shows_only_present_listed_files(roots):

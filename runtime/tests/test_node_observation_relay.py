@@ -756,6 +756,57 @@ def test_a_missing_generation_is_found_even_when_the_copy_takes_several_cycles(o
     assert relay.state["gaps"], "the hole is recorded, not skipped"
 
 
+def test_a_cut_listing_is_reported_and_the_newest_files_are_still_copied(origin, dirs, monkeypatch):
+    monkeypatch.setenv(reader.LIMIT_ENV, "2")
+    base = 1_700_000_000
+    for index, name in enumerate(("a.engine.pid1.jsonl", "a.engine.pid2.jsonl", "a.engine.pid3.jsonl")):
+        put(origin, name, [index + 1])
+        os.utime(audit_path(origin, name), ns=((base + index) * 10**9,) * 2)
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    result = relay.run_once()
+    assert result["failures"] == ["AUDIT_LIST_TRUNCATED"] and result["ok"] is False
+    assert result["heartbeat_refreshed"] is True
+    assert sorted(p.name for p in dirs["audit"].glob("*.jsonl") if p.name != "relay-provenance.jsonl") == [
+        "a.engine.pid2.jsonl", "a.engine.pid3.jsonl"]
+
+
+def test_a_file_that_fell_out_of_a_cut_listing_is_still_followed_once_known(origin, dirs, monkeypatch):
+    put(origin, "a.engine.pid1.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    monkeypatch.setenv(reader.LIMIT_ENV, "1")
+    put(origin, "a.engine.pid2.jsonl", [9])
+    os.utime(audit_path(origin, "a.engine.pid2.jsonl"), ns=(2 * 10**18,) * 2)
+    put(origin, "a.engine.pid1.jsonl", [2], mode="ab")
+    relay.run_once()
+    assert copied(dirs, "a.engine.pid1.jsonl") == [1, 2] and copied(dirs, "a.engine.pid2.jsonl") == [9]
+
+
+def test_a_listing_that_fits_is_not_reported(origin, dirs, monkeypatch):
+    monkeypatch.setenv(reader.LIMIT_ENV, "3")
+    for name in ("a.jsonl", "b.jsonl", "c.jsonl"):
+        put(origin, name, [1])
+    result = make(origin, dirs, audit=True).run_once()
+    assert result["failures"] == [] and result["ok"] is True
+
+
+def test_an_older_reader_without_the_truncation_fields_is_not_reported(origin, dirs):
+    put(origin, "a.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    real = relay.fetch
+
+    def fetch(args, stdin=None):
+        answer = real(args, stdin)
+        if args[0] == "list":
+            for key in ("truncated", "total", "limit"):
+                answer.pop(key, None)
+        return answer
+
+    relay.fetch = fetch
+    assert relay.run_once()["failures"] == []
+
+
 # --- audit-plugin slot files (fixed size, overwritten in place) -------------------------------
 
 SLOT_BYTES = 64 * 1024

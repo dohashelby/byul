@@ -202,6 +202,7 @@ class Relay:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.state = self._load_state()
         self._slot_names: list[str] = []
+        self._listing_cut = False  # the engine node's audit listing left files out (reader limit)
 
     # --- state ---------------------------------------------------------------------------
 
@@ -453,10 +454,11 @@ class Relay:
     def _audit_keys(self) -> list[str]:
         """Stream keys to append (only `.jsonl`); the slot file names seen in the same listing are kept for `_pull_slots`."""
         keys = {k for k in self.state["streams"] if k.startswith("engine_audit/") and k.endswith(AUDIT_SUFFIX)}
-        self._slot_names = []
+        self._slot_names, self._listing_cut = [], False
         answer = self.fetch(["list", "engine_audit"])
         if answer["ok"]:
             _need(answer, entries=list)
+            self._listing_cut = answer.get("truncated") is True
             names = [e["name"] for e in answer["entries"]
                      if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])]
             keys |= {f"engine_audit/{n}" for n in names if n.endswith(AUDIT_SUFFIX)}
@@ -584,6 +586,8 @@ class Relay:
         if self.audit_dir is not None and not transport_failed:
             slots_copied, slot_failures = self._pull_slots(now)
             failures.extend(slot_failures)
+        if self._listing_cut:  # files known from earlier cycles are still followed; unseen ones wait for a larger limit
+            failures.append("AUDIT_LIST_TRUNCATED")
         try:
             self._save_state()
         except OSError:

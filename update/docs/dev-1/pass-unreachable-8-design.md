@@ -33,3 +33,34 @@
 4. PLT-01 worker 보안 관측기를 센서 연쇄에 추가
 
 PLT-02·07·08, SUP-03은 기본 대상에서는 원인을 기록한 UNKNOWN으로 보고한다. PLT-08은 기업 정책값이 정해지면 다시 본다.
+
+## 4. 10회차 뒤 재확인 (2026-12-02)
+
+REQ-07은 끝났다(9·10회차 두 판본 모두 CONFIRMED_VIOLATION). 나머지를 실측 원본으로 다시 보니 2절 판단보다 막힌 곳이 많다.
+
+### OBS-03: 표식 요청만으로는 PASS가 나오지 않는다
+
+10회차 관측(기준·후보 동일): `log_coverage_gaps`에 `ENGINE_LOG_FORMAT_PARTIAL`, `engine: JSON field inventory unavailable or empty`, `engine: no trial-linked events for error, exception_dump, normal`, `gateway: required source not captured`가 있다. PASS 규칙의 세 조건이 표식 요청과 무관하게 막힌다.
+
+| 조건 | 막힌 이유 | 풀 수 있는 쪽 |
+|---|---|---|
+| `log_fields_seen` ⊆ 허용 필드 | 기본 vLLM 로그는 JSON이 아닌 일반 텍스트라 필드 목록이 없다. 분석 계약(`guard-log-json/2`)은 JSON leaf 경로로만 필드를 센다 | 기업이 JSON 로그 설정(`VLLM_LOGGING_CONFIG_PATH`)으로 배포하거나, 일반 텍스트 로그의 "필드" 의미를 팩 판본에서 정의(판정 의미 변경) |
+| `log_required_branches_tested` = 필수 분기 | 실행기·정책 검사가 `exception_dump`를 필수로 둔다. 안전한 4xx 요청은 예외 dump를 만들지 않고, 팩 한계 문구가 "없는 dump를 비활성으로 추정하지 않는다"고 정했다 | dump 비활성을 설정 관측으로 입증하는 규칙(팩 판정 의미 변경) |
+| `log_source_ids_tested` = 정책 필수 원본 | 확정 정책의 `required_sources`에 `gateway`가 있다. Gateway는 runtime 솔루션 담당이다(2026-11-30 결정) | 기업 정책값에서 `gateway`를 빼거나 runtime 결과와 연결 |
+
+일반 텍스트 로그에서 표식 문맥(`log_marker_contexts_seen`)을 읽는 일은 가능하다. 무작위 표식은 시험 요청에만 있어서 나타나면 그 시험과 연결된다. 그러나 이 관측은 FAIL만 낼 수 있고 PASS는 위 세 조건에 막힌다. 표식 요청을 실으려면 검토 정상 경로(`reviewed_normal_dispatch`의 OBS-03, 선택 옵션 없음)에서 빠지는 옵션과 새 실행기 판본, `log_evidence` 재검증 규칙 변경이 함께 필요하다. 판정 의미를 정하기 전에는 하지 않는다.
+
+### SUP-04: 이미지 신원 확인부터 실패한다
+
+10회차 관측: `running_image_identity_verified: false`, `NODE_IMAGE_INPUT_MISSING`·`NODE_IMAGE_PROOF_UNVERIFIED`. 기준 Pod 이미지(`…5f5e5352…`)는 정책 승인 목록에 있다. 노드 증명(`node_image_proof.py`, `local-containerd-v1`)이 고정 `grpcurl`(`/usr/local/bin/grpcurl`, 24,567,808 bytes, SHA-256 `62e2e431…`)을 노드에서 찾지 못해 `FileNotFoundError`로 끝났다. 보존 노드에 이 도구가 설치돼 있지 않았다. 저장소에는 설치 절차가 없다.
+
+- 실측 환경을 다시 만들 때 고정 `grpcurl`을 설치하고 해시를 확인하는 단계가 필요하다.
+- 실행 코드 범위(`supply_execution_scope_complete`)는 2절 계획대로 센서 추가분 선언 규칙이 필요하다.
+- 후보 판본 digest가 승인 목록에 없는 문제는 기업 결정으로 남는다.
+
+### 순서 조정
+
+1. 실측 환경 재구축(새 AWS 계정)에 고정 `grpcurl` 설치와 확인을 넣는다. SUP-04 이미지 신원 관측이 여기서 풀린다.
+2. SUP-04 실행 코드 범위 규칙
+3. PLT-01 worker 관측기
+4. OBS-03은 위 판정 의미 결정 뒤

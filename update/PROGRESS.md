@@ -1,3 +1,10 @@
+## 2026-12-02 — OBS-03·SUP-04 막힘 재확인, AWS 계정 교체
+
+- 한 일: 10회차 원본으로 PASS 불가 점검을 다시 봤다(`pass-unreachable-8-design.md` 4절). OBS-03은 표식 요청을 더해도 PASS 규칙이 막힌다: 기본 vLLM 로그가 JSON이 아니라 필드 목록이 없고, 필수 분기 `exception_dump`는 안전 4xx로 생기지 않으며, 정책 필수 원본에 runtime 담당 `gateway`가 있다(판정 의미·기업 정책 결정 필요). SUP-04는 노드 이미지 증명의 고정 `grpcurl`이 보존 노드에 없어 `NODE_IMAGE_INPUT_MISSING`으로 이미지 신원 확인부터 실패했다.
+- 테스트 결과: 문서만 변경. PR #325 CI 전부 통과.
+- 다음 단계: 사용자가 무료 크레딧 때문에 AWS 계정을 바꿨다(2026-12-02). 새 계정에 실측 환경(L4·kubeadm·Cilium·두 판본 이미지·상주 모델·고정 grpcurl)을 만들어야 다음 실측을 할 수 있다.
+- 막힌 것: 새 계정 CLI 로그인, GPU(G 계열) vCPU 할당량, 환경 이전 방식 결정.
+
 ## 2026-12-02 — 9회차 ABORTED 11개 원인 수정
 
 - 한 일: 9회차 집계(43개 중 PASS 1·실제 위반 1·완료 UNKNOWN 26·ABORTED 11·NOT_RUN 4)에서 ABORTED 원인을 고쳤다. lab 대상만 받는 5개(LIF-12·REQ-12·OBS-05·REQ-06·REQ-08)는 일괄 검토 모드에서 접근 전 NOT_RUN `KUBERNETES_LAB_TARGET_REQUIRED`. REQ-01은 팩 정상 대조 역할을 정책 허용 호출자로 잇는 `functional_roles`. 콜백 센서 파일 상한 16→64 MiB와 상한 도달 표시(REQ-17·18). SUP-05·09·11은 앞단이 정상 기동 판독 trace를 기동 전에 설치. 원인표 3절.

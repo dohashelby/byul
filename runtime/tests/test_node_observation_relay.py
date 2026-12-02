@@ -769,6 +769,29 @@ def test_a_slot_file_is_copied_whole_to_the_same_name_and_overwritten_every_cycl
     assert len(slot_calls(origin)) == 2, "one read per file per cycle"
 
 
+def test_a_slot_changed_beyond_the_first_4kib_still_reaches_the_control_node(origin, dirs):
+    """Same inode, same size, same first 4 KiB: only the whole-file snapshot can see this change."""
+    path = audit_path(origin, SLOT_NAME)
+    first = put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    before = os.stat(path)
+    for offset in (4096, 20000, SLOT_BYTES - 1):
+        with open(path, "r+b") as handle:
+            handle.seek(offset)
+            handle.write(b"\xee")
+        changed = bytearray(first)
+        for at in (4096, 20000, SLOT_BYTES - 1):
+            if at <= offset:
+                changed[at] = 0xEE
+        result = relay.run_once()
+        assert result["ok"] is True and result["gaps_open"] == 0
+        assert (dirs["audit"] / SLOT_NAME).read_bytes() == bytes(changed)
+        assert (dirs["audit"] / SLOT_NAME).read_bytes()[:4096] == first[:4096]
+    after = os.stat(path)
+    assert (before.st_ino, before.st_size) == (after.st_ino, after.st_size)
+
+
 def test_each_slot_copy_records_where_it_came_from_beside_it(origin, dirs):
     body = put_slots(origin)
     clock = Clock()

@@ -22,7 +22,7 @@ from serving_runtime.audit_plugin.context import (
 
 SLOT_SCHEMA_VERSION = "engine-audit-slot/1.0"
 MAX_SLOTS = 64
-SLOT_SIZE = 512
+SLOT_SIZE = 1024
 TOTAL_SLOT_BYTES = MAX_SLOTS * SLOT_SIZE
 _EMPTY_SLOT = (b" " * (SLOT_SIZE - 1)) + b"\n"
 

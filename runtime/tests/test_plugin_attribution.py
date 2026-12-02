@@ -347,3 +347,103 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 self.assertEqual(req_info["attribution_evidence"]["tier"], "plugin_matched")
                 self.assertEqual(req_info["attribution_evidence"]["plugin_match"]["request_id"], expected_gw_id)
                 self.assertEqual(req_info["attribution_evidence"]["plugin_match"]["stage"], "grammar_compile")
+
+    def test_scenario_17_2_process_exit_attributes_to_last_entered_sync_slot_with_zero_false_positives(self) -> None:
+        from serving_runtime.audit_plugin.sync_slots import SLOT_SIZE, SLOT_SCHEMA_VERSION
+
+        base = datetime(2026, 12, 2, 8, 0, 0, tzinfo=timezone.utc)
+        req_normal_a = "1" * 32
+        req_crash_17_2 = "2" * 32
+        req_normal_b = "3" * 32
+
+        def _pack_slot(obj: dict[str, object]) -> bytes:
+            raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+            return raw + (b" " * (SLOT_SIZE - 1 - len(raw))) + b"\n"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            for rid in (req_normal_a, req_crash_17_2, req_normal_b):
+                for row in _gateway_pair(
+                    base, request_id=rid, upstream_id=f"chatcmpl-{rid}", start_s=0.0, end_s=10.0
+                ):
+                    gw_store.append(row)
+
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            slot_file = audit_dir / "engine_audit.core.pid4242.slots"
+            slot_records = [
+                # Normal request already exited -> must NOT be blamed for crash
+                {
+                    "schema_version": SLOT_SCHEMA_VERSION,
+                    "record_kind": "sync_stage_slot",
+                    "engine": "vllm",
+                    "plugin_version": "0.1.0",
+                    "plugin_sha256": "b" * 64,
+                    "state": "exited",
+                    "outcome": "ok",
+                    "seq": 1,
+                    "pod_uid": "pod-uid-a",
+                    "pid": 4242,
+                    "tid": 4243,
+                    "stage": "chat_template_render",
+                    "request_id": f"chatcmpl-{req_normal_a}",
+                    "external_request_id": f"chatcmpl-{req_normal_a}",
+                    "gateway_request_id": req_normal_a,
+                    "mono_ns": 1_000_000,
+                    "wall": _iso(base, 3.0),
+                },
+                # Crash request still inside grammar_compile (state=entered) when process died
+                {
+                    "schema_version": SLOT_SCHEMA_VERSION,
+                    "record_kind": "sync_stage_slot",
+                    "engine": "vllm",
+                    "plugin_version": "0.1.0",
+                    "plugin_sha256": "b" * 64,
+                    "state": "entered",
+                    "seq": 2,
+                    "pod_uid": "pod-uid-a",
+                    "pid": 4242,
+                    "tid": 4245,
+                    "stage": "grammar_compile",
+                    "request_id": f"chatcmpl-{req_crash_17_2}-deadbeef",
+                    "external_request_id": f"chatcmpl-{req_crash_17_2}",
+                    "gateway_request_id": req_crash_17_2,
+                    "mono_ns": 2_000_000,
+                    "wall": _iso(base, 4.2),
+                },
+            ]
+            slot_file.write_bytes(b"".join(_pack_slot(r) for r in slot_records))
+
+            exit_crash = _tetragon_event(base, event_key="2" * 64, at_s=4.5, pid=4242, tid=4245)
+            exit_crash["event_type"] = "process_exit"
+            exit_unrelated = _tetragon_event(base, event_key="9" * 64, at_s=4.5, pid=9999, tid=9999)
+            exit_unrelated["event_type"] = "process_exit"
+            exit_exited_tid = _tetragon_event(base, event_key="1" * 64, at_s=4.5, pid=4242, tid=4243)
+            exit_exited_tid["event_type"] = "process_exit"
+
+            projected = project_request_attribution(
+                [exit_crash, exit_unrelated, exit_exited_tid],
+                gw_store,
+                engine_audit_path=audit_dir,
+            )
+
+            # 1) Exact crash attribution to req_crash_17_2
+            r_crash = projected[0]["request_attribution"]["request"]
+            self.assertEqual(r_crash["candidate_count"], 3)
+            self.assertEqual(r_crash["attribution_evidence"]["tier"], "plugin_matched")
+            pm = r_crash["attribution_evidence"]["plugin_match"]
+            self.assertEqual(pm["source"], "sync_stage_slot")
+            self.assertEqual(pm["request_id"], req_crash_17_2)
+            self.assertEqual(pm["stage"], "grammar_compile")
+            self.assertEqual(pm["slot_state"], "entered")
+
+            # 2) Unrelated process exit -> zero false positives
+            r_unrel = projected[1]["request_attribution"]["request"]
+            self.assertEqual(r_unrel["attribution_evidence"]["tier"], "time_window_only")
+            self.assertIsNone(r_unrel["attribution_evidence"]["plugin_match"])
+
+            # 3) Thread whose slot already exited -> zero false positives
+            r_exited = projected[2]["request_attribution"]["request"]
+            self.assertEqual(r_exited["attribution_evidence"]["tier"], "time_window_only")
+            self.assertIsNone(r_exited["attribution_evidence"]["plugin_match"])

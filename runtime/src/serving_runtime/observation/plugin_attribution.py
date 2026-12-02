@@ -13,6 +13,8 @@ from serving_runtime.enforcement.attribution import timestamp
 
 _MAX_FILE_BYTES = 4 * 1024 * 1024
 _SYS_AUDIT_SLACK = timedelta(seconds=1.0)
+_SLOT_LOOKBACK = timedelta(seconds=60.0)
+_SLOT_SIZE = 1024
 
 
 def _read_jsonl_bounded(path: Path) -> list[dict[str, Any]]:
@@ -40,6 +42,27 @@ def _read_jsonl_bounded(path: Path) -> list[dict[str, Any]]:
     return records
 
 
+def _read_slots_file(path: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    corrupt_slots = 0
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return []
+    for pos in range(0, len(raw), _SLOT_SIZE):
+        chunk = raw[pos : pos + _SLOT_SIZE].strip()
+        if not chunk:
+            continue
+        try:
+            row = json.loads(chunk.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            corrupt_slots += 1
+            continue
+        if isinstance(row, dict) and row.get("record_kind") == "sync_stage_slot":
+            records.append(row)
+    return records
+
+
 def load_engine_audit_records(engine_audit_path: str | Path | None) -> list[dict[str, Any]] | None:
     """Load engine audit plugin records from a file or directory (None means disabled)."""
     if engine_audit_path is None:
@@ -48,12 +71,15 @@ def load_engine_audit_records(engine_audit_path: str | Path | None) -> list[dict
     if not target.exists():
         return []
     if target.is_file():
-        return _read_jsonl_bounded(target)
+        return _read_slots_file(target) if target.suffix == ".slots" else _read_jsonl_bounded(target)
     if target.is_dir():
         rows: list[dict[str, Any]] = []
         for child in sorted(target.glob("*.jsonl")):
             if child.is_file():
                 rows.extend(_read_jsonl_bounded(child))
+        for child in sorted(target.glob("*.slots")):
+            if child.is_file():
+                rows.extend(_read_slots_file(child))
         return rows
     return []
 
@@ -130,6 +156,50 @@ def _resolve_candidate(record: dict[str, Any], index: dict[str, dict[str, Any]])
     return None
 
 
+def _match_sync_stage_slot(
+    audit_records: list[dict[str, Any]],
+    index: dict[str, dict[str, Any]],
+    pod_uid: str | None,
+    pid: int | None,
+    tid: int | None,
+    earliest: datetime,
+    latest: datetime,
+) -> dict[str, Any] | None:
+    """Match a process exit / crash event to a synchronous mmap slot still in state='entered'."""
+    best: tuple[int, dict[str, Any], dict[str, Any]] | None = None
+    for rec in audit_records:
+        if rec.get("record_kind") != "sync_stage_slot" or rec.get("state") != "entered":
+            continue
+        if not _ids_match(rec, pod_uid, pid, tid):
+            continue
+        entered_at = timestamp(rec.get("wall"))
+        if entered_at is None or entered_at > latest + _SYS_AUDIT_SLACK or entered_at < earliest - _SLOT_LOOKBACK:
+            continue
+        cand = _resolve_candidate(rec, index)
+        if cand is None:
+            continue
+        seq = rec.get("seq") if isinstance(rec.get("seq"), int) else 0
+        if best is None or seq > best[0]:
+            best = (seq, rec, cand)
+    if best is None:
+        return None
+    _, rec, cand = best
+    return {
+        "tier": "plugin_matched",
+        "plugin_match": {
+            "request_id": cand["request_id"],
+            "upstream_request_id": cand["upstream_request_id"],
+            "source": "sync_stage_slot",
+            "stage": rec.get("stage"),
+            "slot_state": rec.get("state"),
+            "pid": rec.get("pid"),
+            "tid": rec.get("tid"),
+            "entered_wall": rec.get("wall"),
+            "plugin_sha256": rec.get("plugin_sha256"),
+        },
+    }
+
+
 def build_plugin_attribution_evidence(
     event: dict[str, Any],
     candidates: list[dict[str, Any]],
@@ -198,5 +268,10 @@ def build_plugin_attribution_evidence(
                         "plugin_sha256": rec.get("plugin_sha256"),
                     },
                 }
+
+    # 3) Synchronous stage entry slot match (e.g., Scenario 17-2 engine process exit mid-stage)
+    slot_hit = _match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest)
+    if slot_hit is not None:
+        return slot_hit
 
     return {"tier": "time_window_only", "plugin_match": None}

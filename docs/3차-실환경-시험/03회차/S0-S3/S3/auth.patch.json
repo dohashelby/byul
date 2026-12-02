@@ -1,0 +1,926 @@
+[
+  {
+    "op": "test",
+    "path": "/principals/0/principal_id",
+    "value": "ops-01"
+  },
+  {
+    "op": "add",
+    "path": "/principals/0/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/1/principal_id",
+    "value": "ops-02"
+  },
+  {
+    "op": "add",
+    "path": "/principals/1/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/2/principal_id",
+    "value": "ops-03"
+  },
+  {
+    "op": "add",
+    "path": "/principals/2/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/3/principal_id",
+    "value": "ops-04"
+  },
+  {
+    "op": "add",
+    "path": "/principals/3/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/4/principal_id",
+    "value": "ops-05"
+  },
+  {
+    "op": "add",
+    "path": "/principals/4/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/5/principal_id",
+    "value": "ops-06"
+  },
+  {
+    "op": "add",
+    "path": "/principals/5/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/6/principal_id",
+    "value": "ops-07"
+  },
+  {
+    "op": "add",
+    "path": "/principals/6/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/7/principal_id",
+    "value": "ops-08"
+  },
+  {
+    "op": "add",
+    "path": "/principals/7/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/8/principal_id",
+    "value": "ops-09"
+  },
+  {
+    "op": "add",
+    "path": "/principals/8/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/9/principal_id",
+    "value": "ops-10"
+  },
+  {
+    "op": "add",
+    "path": "/principals/9/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/10/principal_id",
+    "value": "ops-11"
+  },
+  {
+    "op": "add",
+    "path": "/principals/10/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/11/principal_id",
+    "value": "ops-12"
+  },
+  {
+    "op": "add",
+    "path": "/principals/11/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/12/principal_id",
+    "value": "ops-13"
+  },
+  {
+    "op": "add",
+    "path": "/principals/12/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/13/principal_id",
+    "value": "ops-14"
+  },
+  {
+    "op": "add",
+    "path": "/principals/13/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/14/principal_id",
+    "value": "ops-15"
+  },
+  {
+    "op": "add",
+    "path": "/principals/14/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/15/principal_id",
+    "value": "ops-16"
+  },
+  {
+    "op": "add",
+    "path": "/principals/15/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/16/principal_id",
+    "value": "ops-17"
+  },
+  {
+    "op": "add",
+    "path": "/principals/16/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/17/principal_id",
+    "value": "ops-18"
+  },
+  {
+    "op": "add",
+    "path": "/principals/17/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/18/principal_id",
+    "value": "ops-19"
+  },
+  {
+    "op": "add",
+    "path": "/principals/18/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/19/principal_id",
+    "value": "ops-20"
+  },
+  {
+    "op": "add",
+    "path": "/principals/19/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/20/principal_id",
+    "value": "ops-21"
+  },
+  {
+    "op": "add",
+    "path": "/principals/20/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/21/principal_id",
+    "value": "ops-22"
+  },
+  {
+    "op": "add",
+    "path": "/principals/21/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/22/principal_id",
+    "value": "ops-23"
+  },
+  {
+    "op": "add",
+    "path": "/principals/22/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/23/principal_id",
+    "value": "ops-24"
+  },
+  {
+    "op": "add",
+    "path": "/principals/23/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/24/principal_id",
+    "value": "ops-25"
+  },
+  {
+    "op": "add",
+    "path": "/principals/24/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/25/principal_id",
+    "value": "ops-26"
+  },
+  {
+    "op": "add",
+    "path": "/principals/25/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/26/principal_id",
+    "value": "ops-27"
+  },
+  {
+    "op": "add",
+    "path": "/principals/26/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/27/principal_id",
+    "value": "ops-28"
+  },
+  {
+    "op": "add",
+    "path": "/principals/27/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/28/principal_id",
+    "value": "ops-29"
+  },
+  {
+    "op": "add",
+    "path": "/principals/28/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/29/principal_id",
+    "value": "ops-30"
+  },
+  {
+    "op": "add",
+    "path": "/principals/29/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/30/principal_id",
+    "value": "ops-31"
+  },
+  {
+    "op": "add",
+    "path": "/principals/30/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/31/principal_id",
+    "value": "ops-32"
+  },
+  {
+    "op": "add",
+    "path": "/principals/31/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/32/principal_id",
+    "value": "ops-33"
+  },
+  {
+    "op": "add",
+    "path": "/principals/32/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/33/principal_id",
+    "value": "ops-34"
+  },
+  {
+    "op": "add",
+    "path": "/principals/33/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/34/principal_id",
+    "value": "ops-35"
+  },
+  {
+    "op": "add",
+    "path": "/principals/34/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/35/principal_id",
+    "value": "ops-36"
+  },
+  {
+    "op": "add",
+    "path": "/principals/35/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/36/principal_id",
+    "value": "ops-37"
+  },
+  {
+    "op": "add",
+    "path": "/principals/36/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/37/principal_id",
+    "value": "ops-38"
+  },
+  {
+    "op": "add",
+    "path": "/principals/37/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/38/principal_id",
+    "value": "ops-39"
+  },
+  {
+    "op": "add",
+    "path": "/principals/38/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/39/principal_id",
+    "value": "ops-40"
+  },
+  {
+    "op": "add",
+    "path": "/principals/39/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/40/principal_id",
+    "value": "ops-41"
+  },
+  {
+    "op": "add",
+    "path": "/principals/40/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/41/principal_id",
+    "value": "ops-42"
+  },
+  {
+    "op": "add",
+    "path": "/principals/41/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/42/principal_id",
+    "value": "ops-43"
+  },
+  {
+    "op": "add",
+    "path": "/principals/42/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/43/principal_id",
+    "value": "ops-44"
+  },
+  {
+    "op": "add",
+    "path": "/principals/43/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/44/principal_id",
+    "value": "ops-45"
+  },
+  {
+    "op": "add",
+    "path": "/principals/44/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/45/principal_id",
+    "value": "ops-46"
+  },
+  {
+    "op": "add",
+    "path": "/principals/45/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/46/principal_id",
+    "value": "ops-47"
+  },
+  {
+    "op": "add",
+    "path": "/principals/46/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/47/principal_id",
+    "value": "ops-48"
+  },
+  {
+    "op": "add",
+    "path": "/principals/47/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/48/principal_id",
+    "value": "ops-49"
+  },
+  {
+    "op": "add",
+    "path": "/principals/48/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/49/principal_id",
+    "value": "ops-50"
+  },
+  {
+    "op": "add",
+    "path": "/principals/49/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/50/principal_id",
+    "value": "ops-51"
+  },
+  {
+    "op": "add",
+    "path": "/principals/50/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/51/principal_id",
+    "value": "ops-52"
+  },
+  {
+    "op": "add",
+    "path": "/principals/51/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/52/principal_id",
+    "value": "ops-53"
+  },
+  {
+    "op": "add",
+    "path": "/principals/52/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/53/principal_id",
+    "value": "ops-54"
+  },
+  {
+    "op": "add",
+    "path": "/principals/53/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/54/principal_id",
+    "value": "ops-55"
+  },
+  {
+    "op": "add",
+    "path": "/principals/54/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/55/principal_id",
+    "value": "ops-56"
+  },
+  {
+    "op": "add",
+    "path": "/principals/55/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/56/principal_id",
+    "value": "ops-57"
+  },
+  {
+    "op": "add",
+    "path": "/principals/56/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/57/principal_id",
+    "value": "ops-58"
+  },
+  {
+    "op": "add",
+    "path": "/principals/57/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/58/principal_id",
+    "value": "ops-59"
+  },
+  {
+    "op": "add",
+    "path": "/principals/58/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/59/principal_id",
+    "value": "ops-60"
+  },
+  {
+    "op": "add",
+    "path": "/principals/59/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/60/principal_id",
+    "value": "ops-61"
+  },
+  {
+    "op": "add",
+    "path": "/principals/60/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/61/principal_id",
+    "value": "ops-62"
+  },
+  {
+    "op": "add",
+    "path": "/principals/61/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/62/principal_id",
+    "value": "ops-63"
+  },
+  {
+    "op": "add",
+    "path": "/principals/62/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/63/principal_id",
+    "value": "ops-64"
+  },
+  {
+    "op": "add",
+    "path": "/principals/63/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/64/principal_id",
+    "value": "heavy-01"
+  },
+  {
+    "op": "add",
+    "path": "/principals/64/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  },
+  {
+    "op": "test",
+    "path": "/principals/65/principal_id",
+    "value": "attacker-01"
+  },
+  {
+    "op": "add",
+    "path": "/principals/65/rate_limit",
+    "value": {
+      "max_concurrent": 2,
+      "requests_per_minute": 6000,
+      "burst": 1000
+    }
+  }
+]

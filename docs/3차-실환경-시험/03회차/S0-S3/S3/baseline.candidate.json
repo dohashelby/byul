@@ -1,0 +1,16 @@
+{
+  "schema_version": "runtime-verification-candidate/1.0",
+  "state": "candidate",
+  "kind": "baseline",
+  "collected_at": "2026-12-02T19:20:05.632094+00:00",
+  "document": {
+    "schema_version": "runtime-mvp-baseline/1.0",
+    "fields": {
+      "launch_settings.scheduling_policy": "priority",
+      "engine.kind": "vllm",
+      "engine.version": "0.34.0",
+      "option.max_model_len": 2048
+    }
+  },
+  "unconfirmed": {}
+}

@@ -1,0 +1,103 @@
+{
+  "spec": {
+    "template": {
+      "spec": {
+        "containers": [
+          {
+            "name": "gateway",
+            "args": [
+              "serve",
+              "--backend",
+              "vllm",
+              "--backend-config",
+              "/etc/serving/backend/backend.json",
+              "--policy-bundle",
+              "/etc/serving/bundles/current",
+              "--asset-manifest",
+              "/etc/serving/verification/asset-manifest.json",
+              "--baseline",
+              "/etc/serving/verification/baseline.json",
+              "--manifest",
+              "/etc/serving/verification/manifest.json",
+              "--revocations",
+              "/etc/serving/verification/revocations.json",
+              "--target-pod-snapshot",
+              "/srv/serving/observation/s-target/target-pods.json",
+              "--observation-timeline",
+              "/srv/serving/observation/phase-timeline.json",
+              "--require-client-auth",
+              "--gateway-port",
+              "8080",
+              "--data-dir",
+              "/srv/serving/runtime/data",
+              "--environment",
+              "byul-s",
+              "--native-receipt-feed",
+              "/srv/serving/observation/native/receipts.json",
+              "--native-receipt-reader-gid",
+              "10010",
+              "--native-receipt-producer-sha256",
+              "a6c812a64d21afe6cd37635559f0bb5ea306729dbd2cb57672314fb4db46a709",
+              "--observation-feed",
+              "management_listener=/srv/serving/runtime/management-access/access.jsonl",
+              "--observation-feed",
+              "hubble=/srv/serving/observation/hubble.jsonl",
+              "--observation-feed",
+              "tetragon=/srv/serving/observation/tetragon.jsonl",
+              "--tetragon-identities",
+              "/srv/serving/observation/tetragon-identities.json",
+              "--tetragon-state",
+              "/srv/serving/observation/tetragon-status/tetragon-state.json",
+              "--gpu-state",
+              "/srv/serving/observation/gpu-status/gpu-state.json",
+              "--lab-report",
+              "/srv/serving/observation/lab-reports",
+              "--observation-heartbeat",
+              "management_listener=/srv/serving/runtime/management-access/heartbeat.json",
+              "--observation-heartbeat",
+              "hubble=/srv/serving/observation/hubble.heartbeat.json",
+              "--observation-heartbeat",
+              "tetragon=/srv/serving/observation/tetragon.heartbeat.json",
+              "--kube-context",
+              "byul-env-s",
+              "--observation-origin",
+              "real",
+              "--observation-environment",
+              "byul-s",
+              "--auth-config",
+              "/etc/serving/auth/auth.json",
+              "--target-pod-route-port",
+              "8000",
+              "--max-concurrency",
+              "4",
+              "--run-id",
+              "s4-prep-s1",
+              "--observation-run-id",
+              "s4-prep-s1",
+              "--max-connections",
+              "320",
+              "--fair-queue-wait",
+              "0",
+              "--fair-queue-max-waiting",
+              "256",
+              "--relay-timeout",
+              "240",
+              "--stream-idle-timeout",
+              "240",
+              "--request-deadline",
+              "300"
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "auth",
+            "secret": {
+              "secretName": "byul-s-stage4-capped-auth"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

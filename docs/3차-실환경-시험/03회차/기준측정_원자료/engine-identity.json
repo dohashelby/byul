@@ -1,0 +1,80 @@
+{
+  "before": {
+    "pod_name": "serving-engine-59c7556bc5-bn7vc",
+    "pod_uid": "7a4d6c92-ad6b-404b-8bf0-cb9ecbf342cb",
+    "node": "byul-s-worker1",
+    "engine_image": "docker.io/vllm/vllm-openai@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484",
+    "engine_args": [
+      "/models",
+      "--served-model-name",
+      "test-model",
+      "--host",
+      "0.0.0.0",
+      "--port",
+      "8000",
+      "--tensor-parallel-size",
+      "1",
+      "--max-model-len",
+      "2048",
+      "--max-num-seqs",
+      "2",
+      "--gpu-memory-utilization",
+      "0.70",
+      "--enable-prefix-caching",
+      "--enable-request-id-headers"
+    ],
+    "containers": [
+      {
+        "name": "engine",
+        "containerID": "containerd://33b23833a39cfa2bc829e7a52fda47fe61ca252daf3abf8fe3a056637fa88be4",
+        "ready": true,
+        "restartCount": 0
+      },
+      {
+        "name": "management-listener",
+        "containerID": "containerd://53bf58fb959468c1e19a78345fc67da9b74a3c78fd7375a4ed9f6d46efe250d3",
+        "ready": true,
+        "restartCount": 0
+      }
+    ]
+  },
+  "after": {
+    "pod_name": "serving-engine-59c7556bc5-bn7vc",
+    "pod_uid": "7a4d6c92-ad6b-404b-8bf0-cb9ecbf342cb",
+    "node": "byul-s-worker1",
+    "engine_image": "docker.io/vllm/vllm-openai@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484",
+    "engine_args": [
+      "/models",
+      "--served-model-name",
+      "test-model",
+      "--host",
+      "0.0.0.0",
+      "--port",
+      "8000",
+      "--tensor-parallel-size",
+      "1",
+      "--max-model-len",
+      "2048",
+      "--max-num-seqs",
+      "2",
+      "--gpu-memory-utilization",
+      "0.70",
+      "--enable-prefix-caching",
+      "--enable-request-id-headers"
+    ],
+    "containers": [
+      {
+        "name": "engine",
+        "containerID": "containerd://33b23833a39cfa2bc829e7a52fda47fe61ca252daf3abf8fe3a056637fa88be4",
+        "ready": true,
+        "restartCount": 0
+      },
+      {
+        "name": "management-listener",
+        "containerID": "containerd://53bf58fb959468c1e19a78345fc67da9b74a3c78fd7375a4ed9f6d46efe250d3",
+        "ready": true,
+        "restartCount": 0
+      }
+    ]
+  }
+}

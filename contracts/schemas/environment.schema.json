@@ -243,6 +243,12 @@
                       ],
                       "pattern": "^[0-9a-f]{64}$"
                     },
+                    "byul_audit_resource_usage": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "vllm_plugins_mode": {
                       "enum": [
                         "default",

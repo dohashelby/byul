@@ -88,3 +88,91 @@ class LabInject173Tests(unittest.TestCase):
         self.assertIs(row["expected"], False)
         self.assertIs(row["observed"], True)
         self.assertIs(row["deviates_from_default"], True)
+
+
+class LabInject172Tests(unittest.TestCase):
+    def test_lab_17_2_disabled_by_default_and_stage_gated_and_terminates_on_marker(self) -> None:
+        from serving_runtime.audit_plugin.lab_inject import (
+            LAB_INJECT_17_2_MARKER,
+            maybe_run_lab_17_2_injection,
+        )
+
+        killed: list[int] = []
+        payload = [{"role": "user", "content": f"crash {LAB_INJECT_17_2_MARKER}"}]
+
+        # Disabled -> no-op
+        self.assertIsNone(
+            maybe_run_lab_17_2_injection(payload, stage="chat_template_render", environ={}, terminate_fn=killed.append)
+        )
+        self.assertIsNone(
+            maybe_run_lab_17_2_injection(
+                payload, stage="chat_template_render", environ={"BYUL_AUDIT_LAB_INJECT": "0"}, terminate_fn=killed.append
+            )
+        )
+        # Enabled + clean prompt -> no-op
+        self.assertIsNone(
+            maybe_run_lab_17_2_injection(
+                [{"role": "user", "content": "normal"}],
+                stage="chat_template_render",
+                environ={"BYUL_AUDIT_LAB_INJECT": "1"},
+                terminate_fn=killed.append,
+            )
+        )
+        # Enabled + wrong stage -> no-op
+        self.assertIsNone(
+            maybe_run_lab_17_2_injection(
+                payload, stage="tokenize", environ={"BYUL_AUDIT_LAB_INJECT": "1"}, terminate_fn=killed.append
+            )
+        )
+        self.assertEqual(killed, [])
+
+        # Enabled + matching stage + marker -> terminates
+        res = maybe_run_lab_17_2_injection(
+            payload,
+            stage="chat_template_render",
+            environ={"BYUL_AUDIT_LAB_INJECT": "1"},
+            terminate_fn=killed.append,
+        )
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertTrue(res["lab_injected"])
+        self.assertEqual(res["scenario"], "17-2")
+        self.assertEqual(res["stage"], "chat_template_render")
+        self.assertEqual(killed, [137])
+
+    def test_lab_17_2_subprocess_kills_engine_mid_stage_leaving_sync_slot(self) -> None:
+        import os
+        from pathlib import Path
+        import subprocess
+        import sys
+        import tempfile
+        from serving_runtime.audit_plugin.sync_slots import read_sync_slots
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            audit_dir = Path(tmpdir)
+            child_code = (
+                "import asyncio\n"
+                "from serving_runtime.audit_plugin.context import request_context\n"
+                "from serving_runtime.audit_plugin.plugin import AuditSpanWriter, HookSpec, WriterOptions, install_audit_hooks\n"
+                "from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable\n"
+                f"writer = AuditSpanWriter({str(audit_dir / 'engine_audit.api.pid1.jsonl')!r}, options=WriterOptions(async_write=True))\n"
+                f"slots = SyncStageSlotTable({str(audit_dir / 'engine_audit.api.pid1.slots')!r}, plugin_sha256=writer.plugin_sha256)\n"
+                "class StubChat:\n"
+                "    async def render_chat_request(self, messages):\n"
+                "        return 'should-not-finish'\n"
+                "install_audit_hooks([HookSpec(target=StubChat, attr_name='render_chat_request', stage='chat_template_render')], writer, slot_table=slots)\n"
+                "async def go():\n"
+                "    with request_context('chatcmpl-req-17-2-kill'):\n"
+                "        await StubChat().render_chat_request([{'role': 'user', 'content': 'boom [BYUL_LAB_INJECT_17_2]'}])\n"
+                "asyncio.run(go())\n"
+            )
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+            env["BYUL_AUDIT_LAB_INJECT"] = "1"
+            proc = subprocess.run([sys.executable, "-c", child_code], env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 137, proc.stderr)
+
+            entered = [r for r in read_sync_slots(audit_dir) if r.get("state") == "entered"]
+            self.assertEqual(len(entered), 1)
+            self.assertEqual(entered[0]["stage"], "chat_template_render")
+            self.assertEqual(entered[0]["gateway_request_id"], "req-17-2-kill")

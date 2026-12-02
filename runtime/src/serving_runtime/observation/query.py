@@ -6,6 +6,7 @@ from typing import Any
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.observation.native_receipts import termination_observation
+from serving_runtime.observation.plugin_attribution import query_stage_latency_window as _query_stage_latency_window
 from serving_runtime.observation.request_attribution import (
     direct_backend_pod,
     project_request_attribution,
@@ -487,3 +488,29 @@ class QueryService:
                 "max_search_bytes": 64 * 1024 * 1024,
             },
         }
+
+    def query_stage_latency_window(
+        self,
+        *,
+        start_at: str,
+        end_at: str,
+        min_stage_duration_ms: float = 100.0,
+        pod: str | None = None,
+        clock_sample: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Single read-only entrypoint for 17-1 CPU-monopoly stage latency window attribution."""
+        gateway_source: Any = getattr(self._gateway_store, "path", None)
+        if gateway_source is None:
+            gateway_source, _, _ = self._gateway_store.read_recent()
+        try:
+            return _query_stage_latency_window(
+                gateway_source,
+                self._engine_audit_path,
+                start_at=start_at,
+                end_at=end_at,
+                min_stage_duration_ms=min_stage_duration_ms,
+                pod=pod,
+                clock_sample=clock_sample,
+            )
+        except ValueError as exc:
+            raise QueryError(str(exc)) from exc

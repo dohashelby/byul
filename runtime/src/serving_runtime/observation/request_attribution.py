@@ -2,13 +2,25 @@
 
 from collections import defaultdict
 from datetime import timedelta
+from pathlib import Path
 import re
 
 from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
+from serving_runtime.enforcement.events import EventError, UnsupportedTetragonEvent, parse_tetragon
 from serving_runtime.observation.engine_receipts import REQUEST_ID
 from serving_runtime.observation.plugin_attribution import (
     build_plugin_attribution_evidence,
-    load_engine_audit_records,
+    load_engine_audit_bundle,
+    pod_matches_filter,
+    read_slots_from_dir,
+    widen_engine_window,
+)
+from serving_runtime.observation.window_reader import (
+    WindowReadOptions,
+    load_latest_clock_sample,
+    read_engine_audit_window,
+    read_gateway_window,
+    read_observation_window,
 )
 
 
@@ -299,6 +311,13 @@ def _no_match_reason(partial_matches, window, counts, same_pod, same_session):
     return "no_time_overlap"
 
 
+def _candidate_dicts(matches):
+    return [
+        {"request_id": request_id, "upstream_request_id": upstream_id, "observation_session_id": session}
+        for _, _, request_id, upstream_id, session in matches
+    ]
+
+
 def _attribution(event, intervals, interval_counts, window, coverage=None, *, late_clock=None,
                  max_lifetime=MAX_REQUEST_LIFETIME):
     identity = event.get("identity")
@@ -366,15 +385,14 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
     if not matches:
         request["reason"] = _no_match_reason(partial_matches, window, counts, same_pod, same_session)
         return result
+    all_candidates = _candidate_dicts(matches)
     request.update(
         state="candidate",
         reason="time_overlap",
         basis="same_pod_node_and_gateway_interval",
         candidate_count=len(matches),
-        candidates=[
-            {"request_id": request_id, "upstream_request_id": upstream_id, "observation_session_id": session}
-            for _, _, request_id, upstream_id, session in matches[:_MAX_CANDIDATES]
-        ],
+        candidates=all_candidates[:_MAX_CANDIDATES],
+        _all_candidates=all_candidates,
     )
     request["exclusivity"] = _exclusivity(request, coverage, partial_matches, earliest, latest, window, max_lifetime)
     return result
@@ -390,12 +408,13 @@ def _coverage_summary(coverage):
     }
 
 
-def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None):
+def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None, audit_bundle=None):
     """Expose concurrent candidates without asserting a causal request link."""
     if not any(item.get("source") == "tetragon" for item in events):
         return events
     intervals, counts, window, coverage = _request_intervals(gateway_store)
-    audit_records = load_engine_audit_records(engine_audit_path)
+    if audit_bundle is None:
+        audit_bundle = load_engine_audit_bundle(engine_audit_path)
     summary = _coverage_summary(coverage)
     projected = []
     for item in events:
@@ -404,13 +423,19 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
             continue
         attribution = _attribution(item, intervals, counts, window, coverage, late_clock=late_clock)
         req = attribution["request"]
+        all_candidates = req.pop("_all_candidates", req.get("candidates", []))
         req["gateway_coverage"] = summary
-        if audit_records is not None:
+        if audit_bundle is not None:
+            audit_records, audit_coverage = audit_bundle
             clock = req.get("clock") or {}
-            earliest = timestamp(clock.get("gateway_earliest_at")) if clock.get("state") == "bounded" else None
-            latest = timestamp(clock.get("gateway_latest_at")) if clock.get("state") == "bounded" else None
+            obs_dt = timestamp(item.get("observed_at")) if clock.get("state") == "bounded" else None
             req["attribution_evidence"] = build_plugin_attribution_evidence(
-                item, req.get("candidates", []), audit_records, earliest, latest
+                item,
+                all_candidates,
+                audit_records,
+                obs_dt,
+                obs_dt,
+                coverage=audit_coverage,
             )
         projected.append({**item, "request_attribution": attribution})
     return projected
@@ -460,7 +485,7 @@ def project_request_observations(
 
     seen = set()
     unqualified = set()
-    audit_records = load_engine_audit_records(engine_audit_path)
+    audit_bundle = load_engine_audit_bundle(engine_audit_path)
     for event in sorted(events, key=lambda item: str(item.get("observed_at", "")), reverse=True):
         event_key = event.get("event_key")
         if (
@@ -477,6 +502,7 @@ def project_request_observations(
             event, intervals, counts, projection["gateway_window"], gateway_coverage, late_clock=late_clock
         )
         request = attribution["request"]
+        all_candidates = request.pop("_all_candidates", request.get("candidates", []))
         clock = request["clock"]
         if clock["state"] != "bounded":
             unqualified.add(request["reason"])
@@ -509,10 +535,15 @@ def project_request_observations(
                 **(
                     {
                         "attribution_evidence": build_plugin_attribution_evidence(
-                            event, request.get("candidates", []), audit_records, earliest, latest
+                            event,
+                            all_candidates,
+                            audit_bundle[0],
+                            timestamp(event.get("observed_at")),
+                            timestamp(event.get("observed_at")),
+                            coverage=audit_bundle[1],
                         )
                     }
-                    if audit_records is not None
+                    if audit_bundle is not None
                     else {}
                 ),
             }
@@ -524,3 +555,164 @@ def project_request_observations(
     if not projection["entries"] and not projection["reasons"]:
         projection["reasons"] = ["no_qualified_sensor_events"]
     return projection
+
+
+class _WindowGatewayStore:
+    """Read-only adapter exposing window_reader Gateway rows to project_request_attribution."""
+
+    def __init__(self, rows: list[dict], coverage: dict, exists: bool) -> None:
+        self._rows = rows
+        self._coverage = coverage
+        self._exists = exists
+
+    def read_recent_with_metadata(self):
+        corrupt = [None] * int(self._coverage.get("corrupt_lines", 0))
+        truncated = bool(self._coverage.get("truncated", False))
+        metadata = {
+            "file_state": "present" if self._exists else "missing",
+            "byte_limit_hit": bool(self._coverage.get("byte_limit_hit", False)),
+            "record_limit_hit": False,
+            "incomplete_final_line": False,
+        }
+        return self._rows, corrupt, truncated, metadata
+
+
+def _extract_raw_proc(payload: dict) -> dict | None:
+    proc = payload.get("process")
+    if not isinstance(proc, dict):
+        return None
+    out: dict = {}
+    for key in ("pid", "tid", "binary", "arguments"):
+        if key in proc:
+            out[key] = proc[key]
+    return out or None
+
+
+def _normalize_raw_tetragon_row(row: dict, parse_errors: list[int]) -> dict:
+    if row.get("source") == "tetragon":
+        return row
+    for key in ("process_exec", "process_kprobe", "process_lsm"):
+        if isinstance(row.get(key), dict):
+            try:
+                norm = parse_tetragon(row, data_origin="real")
+            except (EventError, UnsupportedTetragonEvent):
+                parse_errors[0] += 1
+                return row
+            norm["event_type"] = key
+            proc = _extract_raw_proc(row[key])
+            if proc is not None:
+                norm["process"] = proc
+            if isinstance(row.get("identity"), dict) and "identity" not in norm:
+                norm["identity"] = row["identity"]
+            return norm
+    if isinstance(row.get("process_exit"), dict):
+        payload = row["process_exit"]
+        proc_raw = payload.get("process") if isinstance(payload.get("process"), dict) else {}
+        pod_raw = proc_raw.get("pod") if isinstance(proc_raw.get("pod"), dict) else None
+        pod = (
+            {"namespace": pod_raw.get("namespace"), "pod": pod_raw.get("name")}
+            if isinstance(pod_raw, dict) and pod_raw.get("namespace") and pod_raw.get("name")
+            else None
+        )
+        return {
+            "source": "tetragon",
+            "data_origin": "real",
+            "event_type": "process_exit",
+            "observed_at": row.get("time") or row.get("observed_at"),
+            "process": _extract_raw_proc(payload),
+            "pod": pod,
+            **({"identity": row["identity"]} if isinstance(row.get("identity"), dict) else {}),
+        }
+    return row
+
+
+def _filter_obs_by_pod(obs_rows: list[dict], pod: str | None) -> list[dict]:
+    if not pod:
+        return obs_rows
+    return [
+        ev
+        for ev in obs_rows
+        if pod_matches_filter(
+            pod,
+            ev.get("pod") if isinstance(ev.get("pod"), dict) else None,
+            ev.get("identity", {}).get("pod_uid") if isinstance(ev.get("identity"), dict) else None,
+        )
+        or (isinstance(ev.get("pod"), dict) and ev["pod"].get("pod") == pod)
+    ]
+
+
+def attribute_incident_window(
+    *,
+    gateway_records_path: str | Path,
+    engine_audit_path: str | Path | None,
+    observation_records_path: str | Path,
+    start_at: str,
+    end_at: str,
+    pod: str | None = None,
+    read_options: WindowReadOptions | None = None,
+) -> dict:
+    """Attribute Tetragon events in [start_at, end_at] via project_request_attribution over window_reader inputs."""
+    gw_start, gw_end = timestamp(start_at), timestamp(end_at)
+    if gw_start is None or gw_end is None or gw_start > gw_end:
+        raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")
+    opts = read_options or WindowReadOptions()
+    obs_rows, obs_cov = read_observation_window(
+        observation_records_path,
+        start_dt=gw_start,
+        end_dt=gw_end,
+        margin_s=0.0,
+        max_read_bytes=opts.max_read_bytes,
+    )
+    parse_errors = [0]
+    obs_rows = [_normalize_raw_tetragon_row(row, parse_errors) for row in obs_rows]
+    obs_cov["corrupt_lines"] = int(obs_cov.get("corrupt_lines", 0)) + parse_errors[0]
+    obs_rows = _filter_obs_by_pod(obs_rows, pod)
+    fallback_clock = load_latest_clock_sample(observation_records_path, start_dt=gw_start, end_dt=gw_end)
+    eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)
+    gw_path = Path(gateway_records_path)
+    gw_rows, gw_cov = read_gateway_window(
+        gw_path,
+        start_dt=gw_start,
+        end_dt=gw_end,
+        margin_s=opts.gateway_margin_s,
+        max_read_bytes=opts.max_read_bytes,
+    )
+    gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
+
+    audit_bundle = None
+    audit_cov = None
+    if engine_audit_path is not None:
+        audit_records, audit_cov = read_engine_audit_window(
+            engine_audit_path,
+            start_dt=eng_start,
+            end_dt=eng_end,
+            margin_s=60.0,
+            max_read_bytes=opts.max_read_bytes,
+            gap_window=(gw_start, gw_end),
+        )
+        slot_rows, slot_corrupt = read_slots_from_dir(engine_audit_path)
+        audit_records.extend(slot_rows)
+        audit_cov["corrupt_lines"] += slot_corrupt
+        audit_cov["record_count"] = len(audit_records)
+        audit_bundle = (audit_records, audit_cov)
+
+    projected = project_request_attribution(
+        obs_rows,
+        gw_adapter,
+        engine_audit_path=engine_audit_path,
+        audit_bundle=audit_bundle,
+    )
+    return {
+        "window": {
+            "start_at": gw_start.isoformat(),
+            "end_at": gw_end.isoformat(),
+            "engine_start_at": eng_start.isoformat(),
+            "engine_end_at": eng_end.isoformat(),
+            "clock_state": clock_state,
+            "pod": pod,
+        },
+        "events": projected,
+        "gateway_coverage": gw_cov,
+        "audit_coverage": audit_cov,
+        "observation_coverage": obs_cov,
+    }

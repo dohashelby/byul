@@ -31,7 +31,7 @@ class CliSurfaceContractTests(unittest.TestCase):
                 dump_parser = surface._dump_parser
 
                 additions = {
-                    "": {"install-preflight", "serve"},
+                    "": {"incident", "install-preflight", "serve"},
                     "bundle": {"deploy", "prepare-targets"},
                     "assets": {"verify"},
                 }
@@ -52,7 +52,16 @@ class CliSurfaceContractTests(unittest.TestCase):
             sys.path[:] = original_path
         self.assertEqual(
             set(actual["parsers"]) - set(legacy["parsers"]),
-            {"install-preflight", "serve", "bundle deploy", "bundle prepare-targets", "assets verify"},
+            {
+                "incident",
+                "incident attribute",
+                "incident stage-latency",
+                "install-preflight",
+                "serve",
+                "bundle deploy",
+                "bundle prepare-targets",
+                "assets verify",
+            },
         )
         asset_flags = {
             flag: row for row in actual["parsers"]["assets verify"]["actions"] for flag in row["options"]

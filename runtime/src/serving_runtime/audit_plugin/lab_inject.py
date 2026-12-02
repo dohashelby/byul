@@ -9,7 +9,11 @@ from typing import Any, Callable, Mapping
 
 
 LAB_INJECT_ENV = "BYUL_AUDIT_LAB_INJECT"
+LAB_INJECT_17_2_STAGE_ENV = "BYUL_AUDIT_LAB_17_2_STAGE"
 LAB_INJECT_MARKER = "[BYUL_LAB_INJECT_17_3]"
+LAB_INJECT_17_2_MARKER = "[BYUL_LAB_INJECT_17_2]"
+LAB_INJECT_17_2_DEFAULT_STAGE = "chat_template_render"
+LAB_INJECT_17_2_EXIT_CODE = 137
 # RFC 5737 TEST-NET-2 non-routable documentation IP for harmless egress-block probe.
 LAB_DISALLOWED_ADDR: tuple[str, int] = ("198.51.100.1", 443)
 
@@ -82,4 +86,34 @@ def maybe_run_lab_17_3_injection(
         "connect_attempted": True,
         "exec_error": exec_error if isinstance(exec_error, str) else None,
         "connect_error": connect_error if isinstance(connect_error, str) else None,
+    }
+
+
+def _default_terminate(exit_code: int) -> None:
+    os._exit(exit_code)
+
+
+def maybe_run_lab_17_2_injection(
+    payload: object,
+    *,
+    stage: str,
+    target_stage: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    terminate_fn: Callable[[int], Any] | None = None,
+) -> dict[str, Any] | None:
+    """Terminate engine process at a target stage ONLY when BYUL_AUDIT_LAB_INJECT=1 and 17-2 marker matches."""
+    if not is_lab_inject_enabled(environ):
+        return None
+    env = os.environ if environ is None else environ
+    expected_stage = target_stage or (env.get(LAB_INJECT_17_2_STAGE_ENV) or "").strip() or LAB_INJECT_17_2_DEFAULT_STAGE
+    if stage != expected_stage:
+        return None
+    if not _payload_contains_marker(payload, LAB_INJECT_17_2_MARKER):
+        return None
+    (terminate_fn or _default_terminate)(LAB_INJECT_17_2_EXIT_CODE)
+    return {
+        "lab_injected": True,
+        "scenario": "17-2",
+        "stage": stage,
+        "exit_code": LAB_INJECT_17_2_EXIT_CODE,
     }

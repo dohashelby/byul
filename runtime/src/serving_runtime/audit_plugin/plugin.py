@@ -35,6 +35,7 @@ from serving_runtime.audit_plugin.context import (
     gateway_request_id as _gateway_request_id,
     request_context,
 )
+from serving_runtime.audit_plugin.lab_inject import is_lab_inject_enabled, maybe_run_lab_17_2_injection
 
 
 def compute_file_sha256(path: str | Path) -> str:
@@ -87,6 +88,7 @@ class AuditSpan:
     input_sha256: str | None = None
     net_key: dict[str, Any] | None = None
     external_request_id: str | None = None
+    cpu_ns: int | None = None
 
 
 class AuditSpanWriter:
@@ -126,6 +128,8 @@ class AuditSpanWriter:
         self._lock = threading.Lock()
         self.dropped_spans = 0
         self.written_spans = 0
+        self.slot_table: Any = None
+        self.memory_sampler: Any = None
         self._unhealthy_error: str | None = None
         self._closed = False
         # Fail-closed at startup: verify output directory and file can be opened.
@@ -254,10 +258,16 @@ class AuditSpanWriter:
             except queue.Full:
                 pass
             self._worker.join(timeout=2.0)
+        if self.memory_sampler is not None:
+            self.memory_sampler.stop()
+            self.memory_sampler = None
         with self._lock:
             if not self._fh.closed:
                 self._fh.flush()
                 self._fh.close()
+        if self.slot_table is not None:
+            self.slot_table.close()
+            self.slot_table = None
 
     def write_record(self, span: AuditSpan) -> bool:
         if self.runtime_fail_closed:
@@ -283,6 +293,7 @@ class AuditSpanWriter:
             "tid": threading.get_native_id(),
             "start_mono_ns": span.start_mono_ns,
             "end_mono_ns": span.end_mono_ns,
+            "cpu_ns": span.cpu_ns,
             "start_wall": span.start_wall,
             "end_wall": span.end_wall,
             "outcome": span.outcome,
@@ -417,6 +428,12 @@ def wrap_sync_stage(
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
+        start_cpu = time.thread_time_ns()
+        slot_table = writer.slot_table
+        slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
+        if is_lab_inject_enabled():
+            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            maybe_run_lab_17_2_injection(lab_payload, stage=stage)
         outcome = "ok"
         error_type: str | None = None
         try:
@@ -426,22 +443,17 @@ def wrap_sync_stage(
             error_type = type(exc).__name__
             raise
         finally:
+            if slot_table is not None:
+                slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+            end_cpu = time.thread_time_ns()
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
             writer.write_record(
                 AuditSpan(
-                    stage=stage,
-                    request_id=req_id,
-                    start_mono_ns=start_mono,
-                    end_mono_ns=end_mono,
-                    start_wall=start_wall,
-                    end_wall=end_wall,
-                    outcome=outcome,
-                    error_type=error_type,
-                    input_bytes=in_bytes,
-                    input_sha256=in_hash,
-                    net_key=net_key,
-                    external_request_id=ext_req_id,
+                    stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
+                    start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
+                    input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
+                    external_request_id=ext_req_id, cpu_ns=max(0, end_cpu - start_cpu),
                 )
             )
 
@@ -477,6 +489,12 @@ def wrap_async_stage(
         net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
+        start_cpu = time.thread_time_ns()
+        slot_table = writer.slot_table
+        slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
+        if is_lab_inject_enabled():
+            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            maybe_run_lab_17_2_injection(lab_payload, stage=stage)
         outcome = "ok"
         error_type: str | None = None
         try:
@@ -486,22 +504,17 @@ def wrap_async_stage(
             error_type = type(exc).__name__
             raise
         finally:
+            if slot_table is not None:
+                slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+            end_cpu = time.thread_time_ns()
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
             writer.write_record(
                 AuditSpan(
-                    stage=stage,
-                    request_id=req_id,
-                    start_mono_ns=start_mono,
-                    end_mono_ns=end_mono,
-                    start_wall=start_wall,
-                    end_wall=end_wall,
-                    outcome=outcome,
-                    error_type=error_type,
-                    input_bytes=in_bytes,
-                    input_sha256=in_hash,
-                    net_key=net_key,
-                    external_request_id=ext_req_id,
+                    stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
+                    start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
+                    input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
+                    external_request_id=ext_req_id, cpu_ns=max(0, end_cpu - start_cpu),
                 )
             )
 
@@ -516,8 +529,11 @@ def install_audit_hooks(
     writer: AuditSpanWriter,
     *,
     fail_closed_startup: bool = True,
+    slot_table: Any = None,
 ) -> InstallReport:
     """Install sync/async audit hooks across target engine classes or modules."""
+    if slot_table is not None:
+        writer.slot_table = slot_table
     hooked: list[str] = []
     skipped: list[str] = []
     for spec in specs:
@@ -665,6 +681,52 @@ def resolve_process_log_path(
     return parent / filename
 
 
+def _install_aux_collectors(
+    env: Mapping[str, str],
+    writer: AuditSpanWriter,
+    log_path_raw: str,
+    engine: str,
+) -> Any:
+    from serving_runtime.audit_plugin.resource_usage import (
+        ProcessMemorySampler,
+        install_resource_usage_hooks,
+    )
+    from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable, resolve_process_slot_path
+    from serving_runtime.audit_plugin.vllm_hooks import (
+        install_make_async_context_propagation,
+        install_request_context_bindings,
+    )
+
+    pod_uid = env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID")
+    slot_path = resolve_process_slot_path(log_path_raw, role=env.get("BYUL_AUDIT_PROCESS_ROLE"))
+    slot_table = SyncStageSlotTable(
+        slot_path,
+        engine=engine,
+        plugin_sha256=writer.plugin_sha256,
+        pod_uid=pod_uid,
+        writer=writer,
+    )
+    install_request_context_bindings()
+    install_make_async_context_propagation()
+    if _env_bool(env, "BYUL_AUDIT_RESOURCE_USAGE", True):
+        install_resource_usage_hooks(writer, pod_uid=pod_uid)
+    mem_interval_raw = (env.get("BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S") or "5.0").strip()
+    try:
+        mem_interval = float(mem_interval_raw)
+    except ValueError:
+        mem_interval = 5.0
+    if mem_interval > 0:
+        sampler = ProcessMemorySampler(writer, interval_s=mem_interval, pod_uid=pod_uid)
+        writer.memory_sampler = sampler
+        sampler.start()
+    if _env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
+        from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
+
+        collector = SysAuditCollector(writer, pod_uid=pod_uid)
+        install_sys_audit_hook(collector)
+    return slot_table
+
+
 def register(
     environ: Mapping[str, str] | None = None,
     *,
@@ -681,10 +743,7 @@ def register(
     log_path_raw = (env.get("BYUL_AUDIT_LOG_PATH") or "").strip()
     if not log_path_raw:
         raise RuntimeError("BYUL_AUDIT_LOG_PATH is required for byul_audit plugin")
-    process_log_path = resolve_process_log_path(
-        log_path_raw,
-        role=env.get("BYUL_AUDIT_PROCESS_ROLE"),
-    )
+    process_log_path = resolve_process_log_path(log_path_raw, role=env.get("BYUL_AUDIT_PROCESS_ROLE"))
     fail_closed_startup = _env_bool(env, "BYUL_AUDIT_FAIL_CLOSED_STARTUP", True)
     runtime_fail_closed = _env_bool(env, "BYUL_AUDIT_RUNTIME_FAIL_CLOSED", False)
     async_write = _env_bool(env, "BYUL_AUDIT_ASYNC_WRITE", True)
@@ -710,19 +769,13 @@ def register(
             _REGISTERED_WRITER = writer
             atexit.register(reset_registered_plugin)
     try:
-        report = install_audit_hooks(hook_specs, writer, fail_closed_startup=fail_closed_startup)
-        from serving_runtime.audit_plugin.vllm_hooks import (
-            install_make_async_context_propagation,
-            install_request_context_bindings,
+        slot_table = _install_aux_collectors(env, writer, log_path_raw, engine)
+        report = install_audit_hooks(
+            hook_specs,
+            writer,
+            fail_closed_startup=fail_closed_startup,
+            slot_table=slot_table,
         )
-
-        install_request_context_bindings()
-        install_make_async_context_propagation()
-        if _env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
-            from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
-
-            collector = SysAuditCollector(writer, pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"))
-            install_sys_audit_hook(collector)
     except Exception:
         reset_registered_plugin()
         raise

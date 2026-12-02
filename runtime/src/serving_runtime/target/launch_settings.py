@@ -61,6 +61,7 @@ EXTENDED_DEFAULTS = {
         "byul_audit_lab_inject": False,
         "byul_audit_resource_usage": True,
         "byul_audit_plugin_sha256": None,
+        "byul_audit_resource_usage": True,
     },
     "sglang": {
         "enable_lora": False,
@@ -135,6 +136,7 @@ VLLM_ENV = {
     "BYUL_AUDIT_RESOURCE_USAGE": "byul_audit_resource_usage",
     "BYUL_AUDIT_LAB_INJECT": "byul_audit_lab_inject",
     "BYUL_AUDIT_PLUGIN_SHA256": "byul_audit_plugin_sha256",
+    "BYUL_AUDIT_RESOURCE_USAGE": "byul_audit_resource_usage",
 }
 
 

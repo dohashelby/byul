@@ -350,3 +350,224 @@ def build_plugin_attribution_evidence(
             **cov_extra,
         }
     return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": [], **cov_extra}
+
+
+_DEFAULT_LATENCY_STAGES: frozenset[str] = frozenset(
+    {
+        "chat_template_render",
+        "tokenize",
+        "tool_parser",
+        "tool_parser_streaming",
+        "grammar_compile",
+    }
+)
+
+
+def _span_duration_ms(rec: dict[str, Any], start_dt: datetime, end_dt: datetime) -> float:
+    s_mono = rec.get("start_mono_ns")
+    e_mono = rec.get("end_mono_ns")
+    if (
+        isinstance(s_mono, int)
+        and isinstance(e_mono, int)
+        and not isinstance(s_mono, bool)
+        and not isinstance(e_mono, bool)
+        and e_mono >= s_mono
+    ):
+        return (e_mono - s_mono) / 1_000_000.0
+    return max(0.0, (end_dt - start_dt).total_seconds() * 1000.0)
+
+
+def _pod_matches_filter(pod_filter: str | None, pod_info: dict[str, Any] | None, rec_pod_uid: object = None) -> bool:
+    if not pod_filter:
+        return True
+    if isinstance(rec_pod_uid, str) and rec_pod_uid == pod_filter:
+        return True
+    if isinstance(pod_info, dict):
+        if pod_info.get("pod_name") == pod_filter or pod_info.get("pod_uid") == pod_filter:
+            return True
+    return False
+
+
+def _widen_engine_window(
+    gw_start: datetime,
+    gw_end: datetime,
+    clock_sample: dict[str, Any] | None,
+) -> tuple[datetime, datetime, str]:
+    """Convert Gateway [gw_start, gw_end] to engine node clock bounds using offset_lower_ms/offset_upper_ms."""
+    if isinstance(clock_sample, dict):
+        lower = clock_sample.get("offset_lower_ms")
+        upper = clock_sample.get("offset_upper_ms")
+        if type(lower) is int and type(upper) is int and -60_000 <= lower <= upper <= 60_000:
+            # enforcement/attribution.py: gateway_time = node_time + offset (offset in [lower, upper])
+            # => node_time in [gw_start - upper, gw_end - lower]
+            return (
+                gw_start - timedelta(milliseconds=upper),
+                gw_end - timedelta(milliseconds=lower),
+                "bounded",
+            )
+    return gw_start, gw_end, "unbounded_exact"
+
+
+def _gateway_window_candidates(
+    gateway_records: list[dict[str, Any]],
+    gw_start: datetime,
+    gw_end: datetime,
+    pod: str | None,
+) -> list[dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in gateway_records:
+        rid = row.get("request_id")
+        if isinstance(rid, str) and rid:
+            grouped.setdefault(rid, []).append(row)
+    candidates: list[dict[str, Any]] = []
+    for rid, rows in sorted(grouped.items()):
+        times = [dt for r in rows if (dt := timestamp(r.get("recorded_at"))) is not None]
+        if not times:
+            continue
+        req_start, req_end = min(times), max(times)
+        if req_end < gw_start or req_start > gw_end:
+            continue
+        final = next((r for r in reversed(rows) if r.get("phase") == "final"), rows[-1])
+        auth = final.get("auth") if isinstance(final.get("auth"), dict) else {}
+        principal_id = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else final.get("principal_id")
+        delivery = final.get("delivery") if isinstance(final.get("delivery"), dict) else {}
+        pod_info = delivery.get("backend_pod") if isinstance(delivery.get("backend_pod"), dict) else None
+        if not _pod_matches_filter(pod, pod_info):
+            continue
+        candidates.append(
+            {
+                "request_id": rid,
+                "upstream_request_id": final.get("upstream_request_id"),
+                "principal_id": principal_id,
+                "pod": pod_info,
+                "started_at": req_start.isoformat(),
+                "ended_at": req_end.isoformat(),
+            }
+        )
+    return candidates
+
+
+def _collect_long_stage_hits(
+    audit_records: list[dict[str, Any]],
+    time_candidates: list[dict[str, Any]],
+    eng_start: datetime,
+    eng_end: datetime,
+    min_stage_duration_ms: float,
+    pod: str | None,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    index = _candidate_index(time_candidates)
+    matched_by_req: dict[str, dict[str, Any]] = {}
+    matched_stages: list[dict[str, Any]] = []
+    for rec in audit_records:
+        stage = rec.get("stage")
+        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot") or stage not in _DEFAULT_LATENCY_STAGES:
+            continue
+        span_start, span_end = timestamp(rec.get("start_wall")), timestamp(rec.get("end_wall"))
+        if span_start is None or span_end is None or span_start > eng_end or span_end < eng_start:
+            continue
+        duration_ms = _span_duration_ms(rec, span_start, span_end)
+        if duration_ms < min_stage_duration_ms:
+            continue
+        cand = _resolve_candidate(rec, index)
+        if cand is None or not _pod_matches_filter(pod, cand.get("pod"), rec.get("pod_uid")):
+            continue
+        matched_stages.append(
+            {
+                "request_id": cand["request_id"],
+                "upstream_request_id": cand["upstream_request_id"],
+                "principal_id": cand["principal_id"],
+                "pod": cand["pod"],
+                "stage": stage,
+                "duration_ms": round(duration_ms, 3),
+                "start_wall": rec.get("start_wall"),
+                "end_wall": rec.get("end_wall"),
+                "input_bytes": rec.get("input_bytes"),
+                "pid": rec.get("pid"),
+                "tid": rec.get("tid"),
+            }
+        )
+        matched_by_req.setdefault(cand["request_id"], cand)
+    return matched_by_req, matched_stages
+
+
+def query_stage_latency_window(
+    gateway_records: list[dict[str, Any]],
+    engine_audit_path: str | Path | None,
+    *,
+    start_at: str,
+    end_at: str,
+    min_stage_duration_ms: float = 100.0,
+    pod: str | None = None,
+    clock_sample: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Query CPU-monopoly stage spans overlapping a latency-spike window without requiring Tetragon events."""
+    gw_start, gw_end = timestamp(start_at), timestamp(end_at)
+    if gw_start is None or gw_end is None or gw_start > gw_end:
+        raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")
+    if min_stage_duration_ms < 0:
+        raise ValueError("min_stage_duration_ms must be non-negative")
+
+    eng_start, eng_end, clock_state = _widen_engine_window(gw_start, gw_end, clock_sample)
+    time_candidates = _gateway_window_candidates(gateway_records, gw_start, gw_end, pod)
+    bundle = load_engine_audit_bundle(engine_audit_path)
+    base_result: dict[str, Any] = {
+        "window": {
+            "start_at": gw_start.isoformat(),
+            "end_at": gw_end.isoformat(),
+            "engine_start_at": eng_start.isoformat(),
+            "engine_end_at": eng_end.isoformat(),
+            "clock_state": clock_state,
+            "min_stage_duration_ms": min_stage_duration_ms,
+            "pod": pod,
+        },
+        "time_window_candidates": time_candidates,
+    }
+    if bundle is None:
+        return {
+            **base_result,
+            "verdict": "time_window_only",
+            "sole_request": None,
+            "candidates": time_candidates,
+            "matched_stages": [],
+            "coverage": None,
+        }
+
+    audit_records, coverage = bundle
+    matched_by_req, matched_stages = _collect_long_stage_hits(
+        audit_records, time_candidates, eng_start, eng_end, min_stage_duration_ms, pod
+    )
+    if len(matched_by_req) == 1:
+        sole = next(iter(matched_by_req.values()))
+        return {
+            **base_result,
+            "verdict": "sole",
+            "sole_request": sole,
+            "candidates": [sole],
+            "matched_stages": matched_stages,
+            "coverage": coverage,
+        }
+    if len(matched_by_req) > 1:
+        ordered = [matched_by_req[k] for k in sorted(matched_by_req)]
+        return {
+            **base_result,
+            "verdict": "candidate_set",
+            "sole_request": None,
+            "candidates": ordered,
+            "matched_stages": matched_stages,
+            "coverage": coverage,
+        }
+    oldest_dt = timestamp(coverage.get("oldest_record_wall"))
+    verdict = (
+        "insufficient_coverage"
+        if (oldest_dt is not None and eng_start < oldest_dt)
+        or (not audit_records and (coverage.get("truncated") or coverage.get("corrupt_lines")))
+        else "time_window_only"
+    )
+    return {
+        **base_result,
+        "verdict": verdict,
+        "sole_request": None,
+        "candidates": time_candidates,
+        "matched_stages": [],
+        "coverage": coverage,
+    }

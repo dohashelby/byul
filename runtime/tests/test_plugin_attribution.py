@@ -615,3 +615,132 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             ev2_info = projected[1]["request_attribution"]["request"]["attribution_evidence"]
             self.assertEqual(ev2_info["tier"], "time_window_only")
             self.assertEqual(ev2_info["coverage"]["corrupt_lines"], 2)
+
+    def test_query_stage_latency_window_sole_candidate_control_clock_sample_and_pod_filter(self) -> None:
+        from serving_runtime.observation.query import QueryService
+
+        base = datetime(2026, 12, 2, 11, 0, 0, tzinfo=timezone.utc)
+        req_norm = "1" * 32
+        req_hog1 = "2" * 32
+        req_hog2 = "3" * 32
+
+        def _gw_with_principal(rid: str, principal: str, pod_name: str, pod_uid: str) -> list[dict[str, object]]:
+            rows = _gateway_pair(
+                base, request_id=rid, upstream_id=f"chatcmpl-{rid}", start_s=0.0, end_s=10.0, pod_uid=pod_uid
+            )
+            for r in rows:
+                r["auth"] = {"state": "authenticated", "principal_id": principal}
+                if "delivery" in r:
+                    r["delivery"]["backend_pod"]["pod_name"] = pod_name
+            return rows
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            eng_store = JsonlStore(root / "engine_records.jsonl")
+            for row in (
+                _gw_with_principal(req_norm, "ops-01", "vllm-0", "pod-uid-0")
+                + _gw_with_principal(req_hog1, "attacker-17-1", "vllm-0", "pod-uid-0")
+                + _gw_with_principal(req_hog2, "heavy-02", "vllm-1", "pod-uid-1")
+            ):
+                gw_store.append(row)
+
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            audit_file = audit_dir / "engine_audit.core.pid100.jsonl"
+            span_norm = {
+                "stage": "tokenize",
+                "pod_uid": "pod-uid-0",
+                "pid": 100,
+                "tid": 101,
+                "request_id": f"chatcmpl-{req_norm}",
+                "gateway_request_id": req_norm,
+                "start_mono_ns": 1_000_000,
+                "end_mono_ns": 16_000_000,  # 15ms (< 500ms threshold)
+                "start_wall": _iso(base, 4.0),
+                "end_wall": _iso(base, 4.015),
+            }
+            span_hog1 = {
+                "stage": "grammar_compile",
+                "pod_uid": "pod-uid-0",
+                "pid": 100,
+                "tid": 102,
+                "request_id": f"chatcmpl-{req_hog1}-a1b2c3d4",
+                "external_request_id": f"chatcmpl-{req_hog1}",
+                "gateway_request_id": req_hog1,
+                "start_mono_ns": 100_000_000,
+                "end_mono_ns": 2_600_000_000,  # 2500ms
+                "start_wall": _iso(base, 3.0),
+                "end_wall": _iso(base, 5.5),
+            }
+            audit_file.write_text("\n".join(json.dumps(r) for r in (span_norm, span_hog1)) + "\n", encoding="utf-8")
+
+            svc = QueryService(
+                gw_store,
+                eng_store,
+                lambda: {"state": "ok"},
+                engine_audit_path=str(audit_dir),
+            )
+            # 1) Single long stage -> sole verdict with principal & pod from Gateway
+            sole = svc.query_stage_latency_window(
+                start_at=_iso(base, 4.0),
+                end_at=_iso(base, 5.0),
+                min_stage_duration_ms=500.0,
+            )
+            self.assertEqual(sole["verdict"], "sole")
+            self.assertEqual(sole["sole_request"]["request_id"], req_hog1)
+            self.assertEqual(sole["sole_request"]["principal_id"], "attacker-17-1")
+            self.assertEqual(sole["sole_request"]["pod"]["pod_name"], "vllm-0")
+
+            # 2) Clock sample widens engine window: node is 1.2s ahead (gateway = node - 1.2s)
+            earlier_short = {**span_norm, "start_wall": _iso(base, 1.0), "end_wall": _iso(base, 1.015)}
+            shifted_span = {**span_hog1, "start_wall": _iso(base, 5.2), "end_wall": _iso(base, 7.7)}
+            audit_file.write_text("\n".join(json.dumps(r) for r in (earlier_short, shifted_span)) + "\n", encoding="utf-8")
+            without_clock = svc.query_stage_latency_window(
+                start_at=_iso(base, 4.0), end_at=_iso(base, 4.5), min_stage_duration_ms=500.0
+            )
+            self.assertEqual(without_clock["verdict"], "time_window_only")
+            with_clock = svc.query_stage_latency_window(
+                start_at=_iso(base, 4.0),
+                end_at=_iso(base, 4.5),
+                min_stage_duration_ms=500.0,
+                clock_sample={"offset_lower_ms": -1500, "offset_upper_ms": -1000},
+            )
+            self.assertEqual(with_clock["verdict"], "sole")
+            self.assertEqual(with_clock["sole_request"]["request_id"], req_hog1)
+
+            # 3) Two long stages on different requests -> candidate_set (never sole), pod filter narrows to sole
+            span_hog2 = {
+                "stage": "tool_parser",
+                "pod_uid": "pod-uid-1",
+                "pid": 200,
+                "tid": 201,
+                "request_id": f"chatcmpl-{req_hog2}",
+                "gateway_request_id": req_hog2,
+                "start_mono_ns": 100_000_000,
+                "end_mono_ns": 1_300_000_000,  # 1200ms
+                "start_wall": _iso(base, 3.5),
+                "end_wall": _iso(base, 4.7),
+            }
+            audit_file.write_text("\n".join(json.dumps(r) for r in (span_hog1, span_hog2)) + "\n", encoding="utf-8")
+            multi = svc.query_stage_latency_window(
+                start_at=_iso(base, 4.0), end_at=_iso(base, 5.0), min_stage_duration_ms=500.0
+            )
+            self.assertEqual(multi["verdict"], "candidate_set")
+            self.assertIsNone(multi["sole_request"])
+            self.assertEqual({c["request_id"] for c in multi["candidates"]}, {req_hog1, req_hog2})
+
+            filtered = svc.query_stage_latency_window(
+                start_at=_iso(base, 4.0), end_at=_iso(base, 5.0), min_stage_duration_ms=500.0, pod="vllm-0"
+            )
+            self.assertEqual(filtered["verdict"], "sole")
+            self.assertEqual(filtered["sole_request"]["request_id"], req_hog1)
+
+            # 4) Control group (no plugin records) -> time_window_only, sole_request is None (0 sole verdicts)
+            svc_no_plugin = QueryService(gw_store, eng_store, lambda: {"state": "ok"}, engine_audit_path=None)
+            ctrl = svc_no_plugin.query_stage_latency_window(
+                start_at=_iso(base, 4.0), end_at=_iso(base, 5.0), min_stage_duration_ms=500.0
+            )
+            self.assertEqual(ctrl["verdict"], "time_window_only")
+            self.assertIsNone(ctrl["sole_request"])
+            self.assertEqual(len(ctrl["candidates"]), 3)

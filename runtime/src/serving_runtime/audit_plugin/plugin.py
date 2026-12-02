@@ -127,6 +127,7 @@ class AuditSpanWriter:
         self.dropped_spans = 0
         self.written_spans = 0
         self.slot_table: Any = None
+        self.memory_sampler: Any = None
         self._unhealthy_error: str | None = None
         self._closed = False
         # Fail-closed at startup: verify output directory and file can be opened.
@@ -255,6 +256,9 @@ class AuditSpanWriter:
             except queue.Full:
                 pass
             self._worker.join(timeout=2.0)
+        if self.memory_sampler is not None:
+            self.memory_sampler.stop()
+            self.memory_sampler = None
         with self._lock:
             if not self._fh.closed:
                 self._fh.flush()
@@ -747,10 +751,26 @@ def register(
 
         install_request_context_bindings()
         install_make_async_context_propagation()
+        from serving_runtime.audit_plugin.resource_usage import (
+            ProcessMemorySampler,
+            install_resource_usage_hooks,
+        )
+
+        pod_uid = env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID")
+        install_resource_usage_hooks(writer, pod_uid=pod_uid)
+        mem_interval_raw = (env.get("BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S") or "5.0").strip()
+        try:
+            mem_interval = float(mem_interval_raw)
+        except ValueError:
+            mem_interval = 5.0
+        if mem_interval > 0:
+            sampler = ProcessMemorySampler(writer, interval_s=mem_interval, pod_uid=pod_uid)
+            writer.memory_sampler = sampler
+            sampler.start()
         if _env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
             from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
 
-            collector = SysAuditCollector(writer, pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"))
+            collector = SysAuditCollector(writer, pod_uid=pod_uid)
             install_sys_audit_hook(collector)
     except Exception:
         reset_registered_plugin()

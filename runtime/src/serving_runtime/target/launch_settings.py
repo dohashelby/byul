@@ -59,6 +59,7 @@ EXTENDED_DEFAULTS = {
         "vllm_media_url_allow_redirects": True,
         "scheduling_policy": "fcfs",
         "byul_audit_lab_inject": False,
+        "byul_audit_resource_usage": True,
         "byul_audit_plugin_sha256": None,
     },
     "sglang": {
@@ -130,6 +131,7 @@ VLLM_ENV = {
     "VLLM_PLUGINS": "vllm_plugins_mode",
     "VLLM_MAX_N_SEQUENCES": "vllm_max_n_sequences",
     "VLLM_MEDIA_URL_ALLOW_REDIRECTS": "vllm_media_url_allow_redirects",
+    "BYUL_AUDIT_RESOURCE_USAGE": "byul_audit_resource_usage",
     "BYUL_AUDIT_LAB_INJECT": "byul_audit_lab_inject",
     "BYUL_AUDIT_PLUGIN_SHA256": "byul_audit_plugin_sha256",
 }
@@ -213,20 +215,23 @@ def _reduced_snapshot(container: dict[str, Any], engine: str | None, defaults: d
     candidate = reduced.get(engine) if isinstance(reduced, dict) else None
     if not isinstance(candidate, dict) or candidate.get("source") != "kubernetes_spec":
         return None
-    if set(candidate) not in ({"source", "settings"}, {"source", "settings", "image_digest"}):
+    if set(candidate) - {"explicit_keys"} not in ({"source", "settings"}, {"source", "settings", "image_digest"}):
         return None
     rows = candidate.get("settings")
-    if not isinstance(rows, dict) or set(rows) not in (set(LEGACY_KEYS), set(KEYS)):
+    if not isinstance(rows, dict) or set(rows) not in (set(LEGACY_KEYS), set(KEYS), set(KEYS) - {"byul_audit_resource_usage"}):
         return None
     pinned = digest is not None and candidate.get("image_digest") == digest
+    explicit = candidate.get("explicit_keys", [])
+    if not isinstance(explicit, list) or any(not isinstance(k, str) or k not in defaults for k in explicit):
+        return None
     checked = {}
     for key, row in rows.items():
         if not isinstance(row, dict) or set(row) != {"state", "value"}:
             return None
         state, value = row["state"], row["value"]
-        if key in EXTENDED_KEYS and not pinned:
+        if not pinned and key not in explicit and (key in EXTENDED_KEYS or "explicit_keys" in candidate):
             value = None
-            state = "unknown" if key in EXTENDED_DEFAULTS.get(engine, {}) else "not_applicable"
+            state = "unknown" if key in defaults else "not_applicable"
         if state == "observed" and key in defaults and _safe_value(key, value, engine):
             pass
         elif state in {"unknown", "not_applicable"} and value is None:
@@ -238,7 +243,7 @@ def _reduced_snapshot(container: dict[str, Any], engine: str | None, defaults: d
     for key in EXTENDED_KEYS:
         checked.setdefault(key, {"state": "unknown" if key in EXTENDED_DEFAULTS.get(engine, {}) else "not_applicable",
                                  "value": None})
-    return {"source": "kubernetes_spec", "settings": checked, **({"image_digest": digest} if pinned else {})}
+    return {"source": "kubernetes_spec", "settings": checked, **({"image_digest": digest} if pinned else {"explicit_keys": sorted(explicit)})}
 
 
 def _unavailable_literal(value: Any) -> bool:
@@ -310,6 +315,11 @@ def _apply_vllm_env(container: dict[str, Any], values: dict[str, Any], invalid: 
                 values[target] = candidate
             else:
                 invalid.add(target)
+        elif target == "byul_audit_lab_inject":
+            # The plugin enables lab injection only for the literal 1.
+            values[target] = raw.strip() == "1"
+        elif target == "byul_audit_resource_usage" and raw.strip():
+            values[target] = raw.strip().lower() in {"1", "true", "yes", "on"}
         elif raw.strip().lower() in {"0", "1", "false", "true"}:
             values[target] = raw.strip().lower() in {"1", "true"}
         else:
@@ -328,14 +338,14 @@ def _reviewed_launcher(argv: list[str], engine: str | None) -> bool:
 def observe(container_spec: Any, engine: str | None, *, image_digest: str | None = None) -> dict[str, Any]:
     digest = image_digest if image_digest is not None and image_digest == REVIEWED_IMAGES.get(engine) else None
     extended = EXTENDED_DEFAULTS.get(engine, {})
-    defaults = {**DEFAULTS.get(engine, {}), **(extended if digest else {})}
+    defaults = {**DEFAULTS.get(engine, {}), **extended}
     if isinstance(container_spec, dict) and "launch_settings" in container_spec:
         # Host snapshot transport contains normalized allowlisted values only.
         candidate = _reduced_snapshot(container_spec, engine, defaults, digest)
         if candidate is not None:
             return candidate
         container_spec = None
-    values = dict(defaults)
+    values = dict(defaults) if digest else {}
     unknown = not defaults or not isinstance(container_spec, dict)
     argv: list[str] = []
     if not unknown:
@@ -349,7 +359,7 @@ def observe(container_spec: Any, engine: str | None, *, image_digest: str | None
     # Shell wrappers and external config can override or hide the declaration.
     if any(v.rsplit("/", 1)[-1] in {"sh", "bash", "dash", "zsh", "-c", "-lc"} for v in argv):
         unknown = True
-    reviewed_launcher = bool(digest and not unknown and _reviewed_launcher(container_spec.get("command", []), engine))
+    reviewed_launcher = bool(not unknown and _reviewed_launcher(container_spec.get("command", []), engine))
     invalid: set[str] = set() if reviewed_launcher else set(extended)
     spellings = {key.replace("_", "-") for key in DEFAULTS.get(engine, {})}
     if engine == "vllm":
@@ -435,7 +445,7 @@ def observe(container_spec: Any, engine: str | None, *, image_digest: str | None
             if "enable_lora" not in extended_seen:
                 if "lora_modules_configured" in invalid:
                     invalid.add("enable_lora")
-                else:
+                elif digest:
                     values["enable_lora"] = values["lora_modules_configured"]
     if digest and engine == "sglang" and not explicit_multimodal:
         # v0.5.23 resolves unset enable_multimodal from the model.
@@ -443,15 +453,15 @@ def observe(container_spec: Any, engine: str | None, *, image_digest: str | None
     applicable = set(DEFAULTS.get(engine, {})) | set(extended)
     return {
         "source": "kubernetes_spec",
-        **({"image_digest": digest} if digest else {}),
+        **({"image_digest": digest} if digest else {"explicit_keys": sorted(set(values) - invalid) if not unknown else []}),
         "settings": {
             key: {
-                "value": None if unknown or key in invalid or key not in defaults else values[key],
+                "value": None if unknown or key in invalid or key not in values else values[key],
                 "state": (
                     "not_applicable"
                     if DEFAULTS.get(engine) and key not in applicable
                     else "unknown"
-                    if unknown or key in invalid or key not in defaults
+                    if unknown or key in invalid or key not in values
                     else "observed"
                 ),
             }
@@ -473,11 +483,11 @@ def comparison_rows(approved: dict[str, Any] | None, pods: Any, engine: str | No
         current = settings.get(key, {})
         expected = (approved or {}).get(key)
         state = current.get("state", "unknown")
-        if key in EXTENDED_KEYS and state == "observed" and (not verified or key not in defaults):
+        if key in EXTENDED_KEYS and state == "observed" and key not in defaults and key not in observation.get("explicit_keys", []):
             state = "unknown"
         observed = current.get("value") if state == "observed" else None
         default = defaults.get(key)
-        deviates = (observed != default) if key in EXTENDED_KEYS and state == "observed" else (
+        deviates = (observed != default) if key in EXTENDED_KEYS and state == "observed" and verified else (
             (observed is True) if key in BOOL_KEYS and default is False and type(observed) is bool else None
         )
         if state == "observed":

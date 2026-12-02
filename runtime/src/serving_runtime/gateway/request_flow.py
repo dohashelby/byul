@@ -694,16 +694,18 @@ class RequestFlow:
                 close_connection=True,
             )
             return
+        switches = policy_snapshot.policy.feature_switches if policy_snapshot.policy is not None else None
         agent_kwargs = (
             {
                 "principal_roles": frozenset(principal.roles) if principal is not None else None,
                 "auto_tool_choice_enabled": self._auto_tool_choice_enabled(),
                 "tool_call_parser_configured": self._tool_call_parser_configured(),
-                "audit_digest_key": getattr(self._relay, "audit_digest_key", None),
             }
-            if policy_snapshot.policy is not None and policy_snapshot.policy.feature_switches.handles_agent_fields
+            if switches is not None and switches.handles_agent_fields
             else {}
         )
+        if switches is not None and (switches.handles_tools or switches.multimodal.enabled):
+            agent_kwargs["audit_digest_key"] = getattr(self._relay, "audit_digest_key", None)
         decision = validate_request(
             body,
             response.request_header("Content-Type"),

@@ -217,6 +217,7 @@ class RequestRecords:
                 },
                 "context": getattr(self._request_local, "context", None),
                 **({"tools": deepcopy(decision.tools_meta)} if decision.tools_meta is not None else {}),
+                **({"images": deepcopy(decision.image_meta)} if decision.image_meta is not None else {}),
                 **(
                     {"tool_messages": deepcopy(decision.tool_messages_meta)}
                     if decision.tool_messages_meta is not None

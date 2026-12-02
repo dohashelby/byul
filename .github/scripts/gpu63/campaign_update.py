@@ -293,6 +293,62 @@ def startup_trace_profile(release, approval_sha256, session):
             "trial_approval_sha256": approval_sha256, "sources": sources}
 
 
+# Installed vLLM source files that adapter pins name (2026-12-02). Read-only copies from the
+# version's own image (through its probe Pod, which runs that image without the engine) so the
+# next version rows (OBS-09 native log contract, worker security, REQ-08 native input) are built
+# from real image bytes, not repository tag sources.
+IMAGE_SOURCE_PATHS = (
+    "vllm/logger.py", "vllm/logging_utils/formatter.py", "vllm/entrypoints/logger.py",
+    "vllm/entrypoints/serve/utils/request_logger.py", "vllm/v1/worker/gpu_worker.py",
+    "vllm/v1/worker/worker_base.py", "vllm/v1/worker/gpu_model_runner.py", "vllm/v1/worker/gpu_input_batch.py",
+    "vllm/v1/engine/input_processor.py", "vllm/v1/engine/core.py", "vllm/v1/engine/core_client.py",
+    "vllm/v1/engine/async_llm.py", "vllm/v1/executor/abstract.py", "vllm/v1/executor/multiproc_executor.py",
+    "vllm/v1/core/scheduler.py", "vllm/renderers/online_renderer.py", "vllm/renderers/params.py",
+    "vllm/exceptions.py", "vllm/distributed/device_communicators/shm_broadcast.py",
+    "vllm/entrypoints/serve/exception_handling/error_response.py", "vllm/entrypoints/serve/engine/serving.py",
+    "vllm/entrypoints/openai/serving_engine.py", "vllm/entrypoints/openai/chat_completion/serving.py",
+    "vllm/entrypoints/openai/chat_completion/protocol.py", "vllm/entrypoints/openai/completion/serving.py",
+    "vllm/entrypoints/generate/base/protocol.py", "vllm/entrypoints/serve/elastic_ep/api_router.py",
+    "vllm/tracing/__init__.py", "vllm/tracing/otel.py", "vllm/tracing/utils.py", "vllm/utils/system_utils.py",
+)
+IMAGE_SOURCE_FILE_LIMIT = 1024 * 1024
+# No `vllm` import (no engine code runs): locate the installed package directory and read files.
+IMAGE_SOURCE_PROGRAM = r"""
+import base64,hashlib,json,os,site,sys
+paths=json.loads(sys.argv[1]);limit=int(sys.argv[2])
+roots=[r for r in site.getsitepackages() if os.path.isfile(os.path.join(r,'vllm','__init__.py'))]
+out={'schema':'byul-image-sources/1','python':'.'.join(map(str,sys.version_info[:3])),'roots':roots,'files':{}}
+if len(roots)==1:
+    for p in paths:
+        full=os.path.join(roots[0],p)
+        try:
+            fd=os.open(full,os.O_RDONLY|os.O_NOFOLLOW)
+            with os.fdopen(fd,'rb') as s:raw=s.read(limit+1)
+        except FileNotFoundError:
+            out['files'][p]=None;continue
+        if len(raw)>limit:out['files'][p]={'error':'limit'};continue
+        out['files'][p]={'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw),'base64':base64.b64encode(raw).decode()}
+print(json.dumps(out,sort_keys=True))
+"""
+
+
+def image_sources(stock, kubeconfig, target, output):
+    """Copy the pinned source files of this version's image into the export; never fails the run."""
+    try:
+        probe = target["kubernetes"]["probe"]
+        raw = stock.kube(kubeconfig, "-n", probe["namespace"], "exec", probe["pod"], "-c", probe["container"], "--",
+                         "python3", "-I", "-B", "-c", IMAGE_SOURCE_PROGRAM, json.dumps(list(IMAGE_SOURCE_PATHS)),
+                         str(IMAGE_SOURCE_FILE_LIMIT), limit=64 * 1024 * 1024, timeout=60)
+        value = stock.strict_json(raw, limit=64 * 1024 * 1024)
+        if type(value) is not dict or value.get("schema") != "byul-image-sources/1":
+            raise ValueError("CAMPAIGN_IMAGE_SOURCES_INVALID")
+        value["image"] = target["kubernetes"]["probe"]["image"]
+        stock.save(output, "image-sources.json", value)
+        return None
+    except Exception as error:  # Evidence collection for later data rows only.
+        return stock.diagnostic(error)
+
+
 def install_startup_trace(cache, profile):
     """Write the trace (exact pinned bytes) and its session journal directory into one version's cache."""
     from guard.executors import kubernetes_normal_config_parser as parser
@@ -813,6 +869,8 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
     for name, spec in gateway_network_policies(stock, state["run"]).items():
         stock.add_network_policy(kubeconfig, state["run"], name, spec)
     stock.save(output, "startup-prefix-status.json", {"error": prefix_error})
+    stock.save(output, "image-sources-status.json",
+               {"error": image_sources(stock, kubeconfig, captured["target"], output)})
     state.update(captured=captured, identities=identities)
     return captured
 

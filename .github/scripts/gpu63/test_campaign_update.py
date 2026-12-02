@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -566,3 +567,43 @@ def test_startup_trace_is_installed_with_the_pinned_bytes_in_the_stock_home(tmp_
         front.install_startup_trace(cache, profile)
     with pytest.raises(ValueError, match="^CAMPAIGN_STARTUP_TRACE_CHANGED$"):
         front.install_startup_trace(tmp_path / "other", {**profile, "journal_subdirectory": "TRACE-OTHER-SESSION"})
+
+
+def _source_stock(tmp_path, reply):
+    calls = []
+
+    def kube(kubeconfig, *args, limit, timeout):
+        calls.append(args)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def save(directory, name, value):
+        (directory / name).write_text(json.dumps(value))
+
+    return calls, SimpleNamespace(kube=kube, strict_json=lambda raw, limit: json.loads(raw), save=save,
+                                  diagnostic=lambda error: type(error).__name__ + ":" + str(error))
+
+
+IMAGE = "docker.io/vllm/vllm-openai@sha256:" + "d" * 64
+SOURCE_TARGET = {"kubernetes": {"probe": {"namespace": "run-a", "pod": "probe-a", "container": "probe", "image": IMAGE}}}
+
+
+def test_image_sources_are_read_from_the_version_probe_pod(tmp_path):
+    reply = json.dumps({"schema": "byul-image-sources/1", "python": "3.12.3", "roots": ["/x"],
+                        "files": {"vllm/logger.py": {"sha256": "e" * 64, "bytes": 3, "base64": "YWJj"}}}).encode()
+    calls, stock = _source_stock(tmp_path, reply)
+    assert front.image_sources(stock, "kc", SOURCE_TARGET, tmp_path) is None
+    args, = calls
+    assert args[:7] == ("-n", "run-a", "exec", "probe-a", "-c", "probe", "--")
+    assert args[7:10] == ("python3", "-I", "-B") and json.loads(args[12]) == list(front.IMAGE_SOURCE_PATHS)
+    saved = json.loads((tmp_path / "image-sources.json").read_text())
+    assert saved["image"] == IMAGE and saved["files"]["vllm/logger.py"]["sha256"] == "e" * 64
+    compile(front.IMAGE_SOURCE_PROGRAM, "image-sources", "exec")
+
+
+@pytest.mark.parametrize("reply", [ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE"), b'{"schema": "other"}'])
+def test_image_source_failure_is_a_diagnostic_not_a_run_failure(tmp_path, reply):
+    _, stock = _source_stock(tmp_path, reply)
+    assert front.image_sources(stock, "kc", SOURCE_TARGET, tmp_path)
+    assert not (tmp_path / "image-sources.json").exists()

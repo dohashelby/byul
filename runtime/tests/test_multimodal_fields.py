@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -142,6 +143,39 @@ class MultimodalFieldsTests(unittest.TestCase):
                         )
                     self.assertEqual(record["request"]["images"], meta)
                     self.assertNotIn(data_uri(), json.dumps(record))
+
+    def test_context_denial_persists_validated_image_summary(self):
+        policy = load(profile="multimodal", max_context_tokens=128)
+        document = {"model": "test-model", "messages": messages(data_uri())}
+        body = json.dumps(document).encode()
+        response = Mock()
+        response.read_request_body.return_value = body
+        response.request_header.return_value = "application/json"
+        flow = object.__new__(RequestFlow)
+        flow._backend = BackendConfig.mock(("127.0.0.1", 1))
+        flow._relay = Mock(request_deadline_s=5, audit_digest_key=AuditDigestKey("configured", b"x" * 32))
+        flow._engine_client = Mock()
+        flow._engine_client.count_input_tokens.return_value = 128
+        flow._engine_client.receipt_not_queried.return_value = "not_queried"
+        with tempfile.TemporaryDirectory() as tmp:
+            flow._records = RequestRecords(tmp, "session", lambda: policy, "mock")
+            decision, parsed, stream = flow._read_validated_request(response, "r", len(body), policy, "chat")
+            prepared = SimpleNamespace(
+                policy_snapshot=policy, decision=decision, document=parsed, stream=stream,
+                cache_salt=None, pod_dispatch=None,
+            )
+            call = SimpleNamespace(response=response, request_id="r", request_kind="chat")
+            flow._start_request(call, prepared, time.monotonic())
+            record = json.loads((Path(tmp) / "gateway_records.jsonl").read_text())
+        flow._engine_client.count_input_tokens.assert_called_once()
+        self.assertEqual(record["phase"], "final")
+        self.assertEqual(record["decision"]["reason_code"], "CONTEXT_LIMIT_EXCEEDED")
+        self.assertEqual(record["decision"]["http_status"], 403)
+        self.assertFalse(record["delivery"]["attempted"])
+        self.assertEqual(record["request"]["images"], decision.image_meta)
+        self.assertEqual(record["request"]["images"]["total_bytes"], len(PNG))
+        self.assertEqual(len(record["request"]["images"]["images"][0]["hmac_sha256"]), 64)
+        self.assertNotIn(data_uri(), json.dumps(record))
 
     def test_vllm_observed_media_controls_report_drift(self):
         expected = validate_settings(json.loads((MA_DEPLOY / "launch-settings.json").read_text())["vllm"])

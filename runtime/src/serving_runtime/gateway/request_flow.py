@@ -31,7 +31,7 @@ from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
 from serving_runtime.gateway.relay import Relay, StreamResponse, engine_error
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.response_timeout import write_response_before
-from serving_runtime.gateway.validator import Decision, validate_request
+from serving_runtime.gateway.validator import Decision, attach_image_meta, validate_request
 
 
 _INVALID_POLICY_BODY_LIMIT = 1024 * 1024
@@ -337,7 +337,7 @@ class RequestFlow:
         )
         if not exceeded:
             return None
-        return Decision(
+        denied = Decision(
             result="DENIED",
             http_status=403,
             reason_code="CONTEXT_LIMIT_EXCEEDED",
@@ -346,6 +346,7 @@ class RequestFlow:
             model=decision.model,
             max_tokens=decision.max_tokens,
         )
+        return attach_image_meta(denied, decision.image_meta)
 
     @staticmethod
     def _auth_rejection(auth_state: AuthState, auth, route: str) -> tuple[Decision, dict[str, str] | None] | None:

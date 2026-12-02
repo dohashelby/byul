@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from datetime import datetime, timezone
 import json
 import mmap
@@ -25,6 +26,8 @@ MAX_SLOTS = 64
 SLOT_SIZE = 1024
 TOTAL_SLOT_BYTES = MAX_SLOTS * SLOT_SIZE
 _EMPTY_SLOT = (b" " * (SLOT_SIZE - 1)) + b"\n"
+_STREAMING_ONCE_STAGES = frozenset({"tool_parser_streaming"})
+_MAX_SEEN_STREAMING = 4096
 
 
 def _infer_role(explicit: str | None = None) -> str:
@@ -73,18 +76,22 @@ class SyncStageSlotTable:
         engine: str = "vllm",
         plugin_sha256: str | None = None,
         pod_uid: str | None = None,
+        writer: Any = None,
     ) -> None:
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._engine = engine
         self._plugin_sha256 = plugin_sha256
         self._pod_uid = pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
+        self._writer = writer
         self._pid = os.getpid()
         self._lock = threading.Lock()
         self._seq = 0
         self._active: list[bool] = [False] * MAX_SLOTS
         self._next_idx = 0
         self._closed = False
+        self.overflow_count = 0
+        self._seen_streaming: OrderedDict[tuple[str, str], None] = OrderedDict()
 
         fd = os.open(self._path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o640)
         try:
@@ -98,16 +105,15 @@ class SyncStageSlotTable:
     def path(self) -> Path:
         return self._path
 
-    def _allocate_slot_locked(self) -> int:
+    def _allocate_slot_locked(self) -> int | None:
         for offset in range(MAX_SLOTS):
             idx = (self._next_idx + offset) % MAX_SLOTS
             if not self._active[idx]:
                 self._active[idx] = True
                 self._next_idx = (idx + 1) % MAX_SLOTS
                 return idx
-        idx = self._next_idx
-        self._next_idx = (idx + 1) % MAX_SLOTS
-        return idx
+        self.overflow_count += 1
+        return None
 
     def _encode_slot(self, record: dict[str, Any]) -> bytes:
         raw = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -136,25 +142,31 @@ class SyncStageSlotTable:
         external_request_id: str | None = None,
     ) -> int | None:
         """Synchronously record stage entry into an mmap slot (no fsync)."""
+        if stage in _STREAMING_ONCE_STAGES and isinstance(request_id, str) and request_id:
+            stream_key = (stage, request_id)
+            with self._lock:
+                if stream_key in self._seen_streaming:
+                    return None
+                self._seen_streaming[stream_key] = None
+                if len(self._seen_streaming) > _MAX_SEEN_STREAMING:
+                    self._seen_streaming.popitem(last=False)
         ext_id = external_request_id or _external_request_id(request_id)
         gw_id = _gateway_request_id(request_id, explicit_external_id=ext_id)
         tid = threading.get_native_id()
         now_wall = datetime.now(timezone.utc).isoformat()
         now_mono = time.monotonic_ns()
+        overflow_record: dict[str, Any] | None = None
         with self._lock:
             if self._closed:
                 return None
             idx = self._allocate_slot_locked()
-            self._seq += 1
-            payload = self._encode_slot(
-                {
+            if idx is None:
+                overflow_record = {
                     "schema_version": SLOT_SCHEMA_VERSION,
-                    "record_kind": "sync_stage_slot",
+                    "record_kind": "slot_overflow",
                     "engine": self._engine,
                     "plugin_version": PLUGIN_VERSION,
                     "plugin_sha256": self._plugin_sha256,
-                    "state": "entered",
-                    "seq": self._seq,
                     "pod_uid": self._pod_uid,
                     "pid": self._pid,
                     "tid": tid,
@@ -162,13 +174,38 @@ class SyncStageSlotTable:
                     "request_id": request_id,
                     "external_request_id": ext_id,
                     "gateway_request_id": gw_id,
+                    "overflow_count": self.overflow_count,
                     "mono_ns": now_mono,
                     "wall": now_wall,
                 }
-            )
-            start = idx * SLOT_SIZE
-            self._mm[start : start + SLOT_SIZE] = payload
-            return idx
+            else:
+                self._seq += 1
+                payload = self._encode_slot(
+                    {
+                        "schema_version": SLOT_SCHEMA_VERSION,
+                        "record_kind": "sync_stage_slot",
+                        "engine": self._engine,
+                        "plugin_version": PLUGIN_VERSION,
+                        "plugin_sha256": self._plugin_sha256,
+                        "state": "entered",
+                        "seq": self._seq,
+                        "pod_uid": self._pod_uid,
+                        "pid": self._pid,
+                        "tid": tid,
+                        "stage": stage,
+                        "request_id": request_id,
+                        "external_request_id": ext_id,
+                        "gateway_request_id": gw_id,
+                        "mono_ns": now_mono,
+                        "wall": now_wall,
+                    }
+                )
+                start = idx * SLOT_SIZE
+                self._mm[start : start + SLOT_SIZE] = payload
+                return idx
+        if overflow_record is not None and self._writer is not None:
+            self._writer.write_event(overflow_record)
+        return None
 
     def exit(
         self,

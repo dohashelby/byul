@@ -714,6 +714,7 @@ def _install_aux_collectors(
         engine=engine,
         plugin_sha256=writer.plugin_sha256,
         pod_uid=pod_uid,
+        writer=writer,
     )
     install_request_context_bindings()
     install_make_async_context_propagation()

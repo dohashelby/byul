@@ -398,6 +398,27 @@ def _match_sync_stage_slot(
     return by_req
 
 
+def _has_process_slot_overflow(
+    audit_records: list[dict[str, Any]],
+    pod_uid: str | None,
+    pid: int | None,
+    earliest: datetime,
+    latest: datetime,
+) -> bool:
+    if pid is None:
+        return False
+    for rec in audit_records:
+        if rec.get("record_kind") != "slot_overflow" or rec.get("pid") != pid:
+            continue
+        rec_pod = rec.get("pod_uid")
+        if pod_uid and isinstance(rec_pod, str) and rec_pod and rec_pod != pod_uid:
+            continue
+        ov_time = timestamp(rec.get("wall"))
+        if ov_time is None or (earliest - _SLOT_LOOKBACK <= ov_time <= latest + _SYS_AUDIT_SLACK):
+            return True
+    return False
+
+
 def build_plugin_attribution_evidence(
     event: dict[str, Any],
     candidates: list[dict[str, Any]],
@@ -424,14 +445,18 @@ def build_plugin_attribution_evidence(
         _match_sys_audit(audit_records, index, pod_uid, pid, tid, earliest, latest, event_category=event_category),
         _match_stage_span(audit_records, index, pod_uid, pid, tid, earliest, latest),
     ]
+    slot_overflow = False
     if event_category == "exit":
         partials.append(_match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest))
+        slot_overflow = _has_process_slot_overflow(audit_records, pod_uid, pid, earliest, latest)
     combined: dict[str, dict[str, Any]] = {}
     for partial in partials:
         for rid, evidence in partial.items():
             combined.setdefault(rid, evidence)
-    hit = _finalize_matches(combined, coverage=coverage)
+    hit = _finalize_matches(combined, coverage=coverage, force_candidates=slot_overflow)
     if hit is not None:
+        if slot_overflow and "reason" not in hit:
+            hit["reason"] = "slot_overflow"
         return {**hit, **cov_extra}
 
     oldest_dt = timestamp(coverage.get("oldest_record_wall")) if isinstance(coverage, dict) else None

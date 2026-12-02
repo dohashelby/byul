@@ -414,6 +414,100 @@ class AttributionHardeningTests(unittest.TestCase):
         self.assertEqual(res_exit["tier"], "plugin_matched")
         self.assertEqual(res_exit["plugin_match"]["source"], "sync_stage_slot")
 
+    def test_item6_sync_slots_never_overwrites_active_keeps_64kib_and_downgrades_exit_on_overflow(self) -> None:
+        import json
+        from pathlib import Path
+        import tempfile
+        from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions
+        from serving_runtime.audit_plugin.sync_slots import (
+            MAX_SLOTS,
+            TOTAL_SLOT_BYTES,
+            SyncStageSlotTable,
+            read_sync_slots,
+        )
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            log_path = root / "engine_audit.api.pid1.jsonl"
+            slot_path = root / "engine_audit.api.pid1.slots"
+            writer = AuditSpanWriter(log_path, options=WriterOptions(async_write=False))
+            table = SyncStageSlotTable(slot_path, pod_uid="pod-1", writer=writer)
+            try:
+                indices = [table.enter("tokenize", f"chatcmpl-req-{i}") for i in range(MAX_SLOTS)]
+                self.assertTrue(all(idx is not None for idx in indices))
+                # 65th concurrent active stage must NOT overwrite any active slot
+                overflow_idx = table.enter("tokenize", "chatcmpl-req-overflow")
+                self.assertIsNone(overflow_idx)
+                self.assertEqual(table.overflow_count, 1)
+            finally:
+                table.close()
+                writer.close()
+
+            # .slots file MUST remain exactly 64 KiB
+            self.assertEqual(slot_path.stat().st_size, TOTAL_SLOT_BYTES)
+            self.assertEqual(TOTAL_SLOT_BYTES, 64 * 1024)
+            slots = read_sync_slots(slot_path)
+            self.assertEqual(len(slots), MAX_SLOTS)
+            self.assertNotIn("chatcmpl-req-overflow", {s["request_id"] for s in slots})
+
+            # JSONL log must have record_kind="slot_overflow"
+            jsonl_rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            overflow_rows = [r for r in jsonl_rows if r.get("record_kind") == "slot_overflow"]
+            self.assertEqual(len(overflow_rows), 1)
+            self.assertEqual(overflow_rows[0]["overflow_count"], 1)
+
+            # Attribution of process_exit for a pid with slot_overflow must downgrade to plugin_candidates
+            req_a = "a" * 32
+            slot_rec = {
+                "record_kind": "sync_stage_slot",
+                "state": "entered",
+                "stage": "tokenize",
+                "request_id": f"chatcmpl-{req_a}",
+                "gateway_request_id": req_a,
+                "pod_uid": "pod-1",
+                "pid": 100,
+                "tid": 200,
+                "wall": _iso(base, 4.8),
+            }
+            ov_rec = {
+                "record_kind": "slot_overflow",
+                "pod_uid": "pod-1",
+                "pid": 100,
+                "tid": 201,
+                "overflow_count": 1,
+                "wall": _iso(base, 4.9),
+            }
+            ev_exit = {
+                "event_type": "process_exit",
+                "observed_at": _iso(base, 5.0),
+                "process": {"pid": 100, "tid": 200},
+                "identity": {"pod_uid": "pod-1"},
+            }
+            t_ev = base + timedelta(seconds=5.0)
+            res = build_plugin_attribution_evidence(ev_exit, [_cand(req_a)], [slot_rec, ov_rec], t_ev, t_ev)
+            self.assertEqual(res["tier"], "plugin_candidates")
+            self.assertIsNone(res["plugin_match"])
+
+    def test_item6_streaming_stage_writes_slot_once_per_request(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            slot_path = Path(tmpdir) / "engine_audit.api.pid2.slots"
+            table = SyncStageSlotTable(slot_path, pod_uid="pod-1")
+            try:
+                first_idx = table.enter("tool_parser_streaming", "chatcmpl-stream-1")
+                self.assertIsNotNone(first_idx)
+                table.exit(first_idx, "tool_parser_streaming", "chatcmpl-stream-1")
+                for _ in range(99):
+                    idx = table.enter("tool_parser_streaming", "chatcmpl-stream-1")
+                    self.assertIsNone(idx)
+                self.assertEqual(table._seq, 2)
+            finally:
+                table.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -310,6 +310,13 @@ def _no_match_reason(partial_matches, window, counts, same_pod, same_session):
     return "no_time_overlap"
 
 
+def _candidate_dicts(matches):
+    return [
+        {"request_id": request_id, "upstream_request_id": upstream_id, "observation_session_id": session}
+        for _, _, request_id, upstream_id, session in matches
+    ]
+
+
 def _attribution(event, intervals, interval_counts, window, coverage=None, *, late_clock=None,
                  max_lifetime=MAX_REQUEST_LIFETIME):
     identity = event.get("identity")
@@ -377,15 +384,14 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
     if not matches:
         request["reason"] = _no_match_reason(partial_matches, window, counts, same_pod, same_session)
         return result
+    all_candidates = _candidate_dicts(matches)
     request.update(
         state="candidate",
         reason="time_overlap",
         basis="same_pod_node_and_gateway_interval",
         candidate_count=len(matches),
-        candidates=[
-            {"request_id": request_id, "upstream_request_id": upstream_id, "observation_session_id": session}
-            for _, _, request_id, upstream_id, session in matches[:_MAX_CANDIDATES]
-        ],
+        candidates=all_candidates[:_MAX_CANDIDATES],
+        _all_candidates=all_candidates,
     )
     request["exclusivity"] = _exclusivity(request, coverage, partial_matches, earliest, latest, window, max_lifetime)
     return result
@@ -416,6 +422,7 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
             continue
         attribution = _attribution(item, intervals, counts, window, coverage, late_clock=late_clock)
         req = attribution["request"]
+        all_candidates = req.pop("_all_candidates", req.get("candidates", []))
         req["gateway_coverage"] = summary
         if audit_bundle is not None:
             audit_records, audit_coverage = audit_bundle
@@ -424,7 +431,7 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
             latest = timestamp(clock.get("gateway_latest_at")) if clock.get("state") == "bounded" else None
             req["attribution_evidence"] = build_plugin_attribution_evidence(
                 item,
-                req.get("candidates", []),
+                all_candidates,
                 audit_records,
                 earliest,
                 latest,
@@ -495,6 +502,7 @@ def project_request_observations(
             event, intervals, counts, projection["gateway_window"], gateway_coverage, late_clock=late_clock
         )
         request = attribution["request"]
+        all_candidates = request.pop("_all_candidates", request.get("candidates", []))
         clock = request["clock"]
         if clock["state"] != "bounded":
             unqualified.add(request["reason"])
@@ -528,7 +536,7 @@ def project_request_observations(
                     {
                         "attribution_evidence": build_plugin_attribution_evidence(
                             event,
-                            request.get("candidates", []),
+                            all_candidates,
                             audit_bundle[0],
                             earliest,
                             latest,

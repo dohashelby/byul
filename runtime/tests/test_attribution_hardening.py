@@ -167,6 +167,51 @@ class AttributionHardeningTests(unittest.TestCase):
             self.assertEqual(ev["tier"], "plugin_candidates", f"must downgrade on {bad_cov}")
             self.assertIsNone(ev["plugin_match"])
 
+    def test_item2_plugin_attribution_sees_candidates_beyond_20_limit(self) -> None:
+        import json
+        from pathlib import Path
+        import tempfile
+        from serving_runtime.observation.request_attribution import project_request_attribution
+        from serving_runtime.observation.store import JsonlStore
+        from test_plugin_attribution import _gateway_pair, _tetragon_event
+
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            rids = [f"{i:032x}" for i in range(1, 26)]  # 25 concurrent requests (> _MAX_CANDIDATES=20)
+            for rid in rids:
+                for row in _gateway_pair(base, request_id=rid, upstream_id=f"chatcmpl-{rid}", start_s=0.0, end_s=10.0):
+                    gw_store.append(row)
+            target_rid = rids[24]  # 25th request, outside [:20] display slice
+            (audit_dir / "engine_audit.api.pid100.jsonl").write_text(
+                json.dumps(
+                    {
+                        "record_kind": "sys_audit",
+                        "scope": "request",
+                        "audit_event": "subprocess.Popen",
+                        "request_id": f"chatcmpl-{target_rid}",
+                        "gateway_request_id": target_rid,
+                        "pod_uid": "pod-uid-a",
+                        "pid": 100,
+                        "tid": 200,
+                        "wall": _iso(base, 5.0),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            ev = _tetragon_event(base, event_key="1" * 64, at_s=5.0, pid=100, tid=200)
+            ev["event_type"] = "process_exec"
+            projected = project_request_attribution([ev], gw_store, engine_audit_path=audit_dir)
+            req = projected[0]["request_attribution"]["request"]
+            self.assertEqual(req["candidate_count"], 25)
+            self.assertEqual(len(req["candidates"]), 20)
+            self.assertEqual(req["attribution_evidence"]["tier"], "plugin_matched")
+            self.assertEqual(req["attribution_evidence"]["plugin_match"]["request_id"], target_rid)
+
 
 if __name__ == "__main__":
     unittest.main()

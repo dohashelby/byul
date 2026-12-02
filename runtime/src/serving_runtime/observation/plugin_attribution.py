@@ -313,14 +313,10 @@ def _match_sys_audit(
             if cand["request_id"] in by_req:
                 continue
             by_req[cand["request_id"]] = {
-                "request_id": cand["request_id"],
-                "upstream_request_id": cand["upstream_request_id"],
-                "source": "sys_audit",
-                "audit_event": rec.get("audit_event"),
-                "pid": rec.get("pid"),
-                "tid": rec.get("tid"),
-                "wall": rec.get("wall"),
-                "plugin_sha256": rec.get("plugin_sha256"),
+                "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
+                "source": "sys_audit", "audit_event": rec.get("audit_event"),
+                "pid": rec.get("pid"), "tid": rec.get("tid"),
+                "wall": rec.get("wall"), "plugin_sha256": rec.get("plugin_sha256"),
             }
     return by_req
 
@@ -349,16 +345,11 @@ def _match_stage_span(
                 if cand["request_id"] in by_req:
                     continue
                 by_req[cand["request_id"]] = {
-                    "request_id": cand["request_id"],
-                    "upstream_request_id": cand["upstream_request_id"],
-                    "source": "stage_span",
-                    "stage": rec.get("stage"),
-                    "pid": rec.get("pid"),
-                    "tid": rec.get("tid"),
-                    "span_start_wall": rec.get("start_wall"),
-                    "span_end_wall": rec.get("end_wall"),
-                    "input_bytes": rec.get("input_bytes"),
-                    "plugin_sha256": rec.get("plugin_sha256"),
+                    "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
+                    "source": "stage_span", "stage": rec.get("stage"),
+                    "pid": rec.get("pid"), "tid": rec.get("tid"),
+                    "span_start_wall": rec.get("start_wall"), "span_end_wall": rec.get("end_wall"),
+                    "input_bytes": rec.get("input_bytes"), "plugin_sha256": rec.get("plugin_sha256"),
                 }
     return by_req
 
@@ -386,15 +377,10 @@ def _match_sync_stage_slot(
             if cand["request_id"] in by_req:
                 continue
             by_req[cand["request_id"]] = {
-                "request_id": cand["request_id"],
-                "upstream_request_id": cand["upstream_request_id"],
-                "source": "sync_stage_slot",
-                "stage": rec.get("stage"),
-                "slot_state": rec.get("state"),
-                "pid": rec.get("pid"),
-                "tid": rec.get("tid"),
-                "entered_wall": rec.get("wall"),
-                "plugin_sha256": rec.get("plugin_sha256"),
+                "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
+                "source": "sync_stage_slot", "stage": rec.get("stage"),
+                "slot_state": rec.get("state"), "pid": rec.get("pid"), "tid": rec.get("tid"),
+                "entered_wall": rec.get("wall"), "plugin_sha256": rec.get("plugin_sha256"),
             }
     return by_req
 
@@ -473,13 +459,7 @@ def build_plugin_attribution_evidence(
 
 
 _DEFAULT_LATENCY_STAGES: frozenset[str] = frozenset(
-    {
-        "chat_template_render",
-        "tokenize",
-        "tool_parser",
-        "tool_parser_streaming",
-        "grammar_compile",
-    }
+    {"chat_template_render", "tokenize", "tool_parser", "tool_parser_streaming", "grammar_compile"}
 )
 
 

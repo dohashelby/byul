@@ -450,19 +450,10 @@ def wrap_sync_stage(
             end_wall = _utc_iso_now()
             writer.write_record(
                 AuditSpan(
-                    stage=stage,
-                    request_id=req_id,
-                    start_mono_ns=start_mono,
-                    end_mono_ns=end_mono,
-                    start_wall=start_wall,
-                    end_wall=end_wall,
-                    outcome=outcome,
-                    error_type=error_type,
-                    input_bytes=in_bytes,
-                    input_sha256=in_hash,
-                    net_key=net_key,
-                    external_request_id=ext_req_id,
-                    cpu_ns=max(0, end_cpu - start_cpu),
+                    stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
+                    start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
+                    input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
+                    external_request_id=ext_req_id, cpu_ns=max(0, end_cpu - start_cpu),
                 )
             )
 
@@ -520,19 +511,10 @@ def wrap_async_stage(
             end_wall = _utc_iso_now()
             writer.write_record(
                 AuditSpan(
-                    stage=stage,
-                    request_id=req_id,
-                    start_mono_ns=start_mono,
-                    end_mono_ns=end_mono,
-                    start_wall=start_wall,
-                    end_wall=end_wall,
-                    outcome=outcome,
-                    error_type=error_type,
-                    input_bytes=in_bytes,
-                    input_sha256=in_hash,
-                    net_key=net_key,
-                    external_request_id=ext_req_id,
-                    cpu_ns=max(0, end_cpu - start_cpu),
+                    stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
+                    start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
+                    input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
+                    external_request_id=ext_req_id, cpu_ns=max(0, end_cpu - start_cpu),
                 )
             )
 

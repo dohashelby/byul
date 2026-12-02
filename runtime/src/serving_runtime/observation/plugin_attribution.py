@@ -17,14 +17,16 @@ _SLOT_LOOKBACK = timedelta(seconds=60.0)
 _SLOT_SIZE = 1024
 
 
-def _read_jsonl_bounded(path: Path) -> list[dict[str, Any]]:
+def _read_jsonl_bounded(path: Path, *, max_file_bytes: int = _MAX_FILE_BYTES) -> tuple[list[dict[str, Any]], bool, int]:
     records: list[dict[str, Any]] = []
+    truncated = False
     corrupt_lines = 0
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
-            if size > _MAX_FILE_BYTES:
-                handle.seek(size - _MAX_FILE_BYTES)
+            if size > max_file_bytes:
+                truncated = True
+                handle.seek(size - max_file_bytes)
                 handle.readline()
             for raw in handle:
                 raw = raw.strip()
@@ -38,17 +40,17 @@ def _read_jsonl_bounded(path: Path) -> list[dict[str, Any]]:
                 if isinstance(row, dict):
                     records.append(row)
     except OSError:
-        return []
-    return records
+        return [], False, 0
+    return records, truncated, corrupt_lines
 
 
-def _read_slots_file(path: Path) -> list[dict[str, Any]]:
+def _read_slots_file(path: Path) -> tuple[list[dict[str, Any]], int]:
     records: list[dict[str, Any]] = []
     corrupt_slots = 0
     try:
         raw = path.read_bytes()
     except OSError:
-        return []
+        return [], 0
     for pos in range(0, len(raw), _SLOT_SIZE):
         chunk = raw[pos : pos + _SLOT_SIZE].strip()
         if not chunk:
@@ -60,28 +62,67 @@ def _read_slots_file(path: Path) -> list[dict[str, Any]]:
             continue
         if isinstance(row, dict) and row.get("record_kind") == "sync_stage_slot":
             records.append(row)
-    return records
+    return records, corrupt_slots
+
+
+def _record_wall_time(rec: dict[str, Any]) -> datetime | None:
+    for key in ("start_wall", "wall", "end_wall"):
+        dt = timestamp(rec.get(key))
+        if dt is not None:
+            return dt
+    return None
+
+
+def load_engine_audit_bundle(
+    engine_audit_path: str | Path | None,
+    *,
+    max_file_bytes: int = _MAX_FILE_BYTES,
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Load engine audit records + coverage metadata (truncated, corrupt_lines, oldest_record_wall)."""
+    if engine_audit_path is None:
+        return None
+    target = Path(engine_audit_path)
+    rows: list[dict[str, Any]] = []
+    truncated = False
+    corrupt_lines = 0
+    if target.exists():
+        if target.is_file():
+            if target.suffix == ".slots":
+                slot_rows, slot_corrupt = _read_slots_file(target)
+                rows.extend(slot_rows)
+                corrupt_lines += slot_corrupt
+            else:
+                file_rows, file_trunc, file_corrupt = _read_jsonl_bounded(target, max_file_bytes=max_file_bytes)
+                rows.extend(file_rows)
+                truncated = truncated or file_trunc
+                corrupt_lines += file_corrupt
+        elif target.is_dir():
+            for child in sorted(target.glob("*.jsonl")):
+                if child.is_file():
+                    file_rows, file_trunc, file_corrupt = _read_jsonl_bounded(child, max_file_bytes=max_file_bytes)
+                    rows.extend(file_rows)
+                    truncated = truncated or file_trunc
+                    corrupt_lines += file_corrupt
+            for child in sorted(target.glob("*.slots")):
+                if child.is_file():
+                    slot_rows, slot_corrupt = _read_slots_file(child)
+                    rows.extend(slot_rows)
+                    corrupt_lines += slot_corrupt
+    wall_times = [dt for r in rows if (dt := _record_wall_time(r)) is not None]
+    oldest = min(wall_times).isoformat() if wall_times else None
+    coverage = {
+        "truncated": truncated,
+        "corrupt_lines": corrupt_lines,
+        "oldest_record_wall": oldest,
+        "record_count": len(rows),
+    }
+    return rows, coverage
 
 
 def load_engine_audit_records(engine_audit_path: str | Path | None) -> list[dict[str, Any]] | None:
     """Load engine audit plugin records from a file or directory (None means disabled)."""
-    if engine_audit_path is None:
-        return None
-    target = Path(engine_audit_path)
-    if not target.exists():
-        return []
-    if target.is_file():
-        return _read_slots_file(target) if target.suffix == ".slots" else _read_jsonl_bounded(target)
-    if target.is_dir():
-        rows: list[dict[str, Any]] = []
-        for child in sorted(target.glob("*.jsonl")):
-            if child.is_file():
-                rows.extend(_read_jsonl_bounded(child))
-        for child in sorted(target.glob("*.slots")):
-            if child.is_file():
-                rows.extend(_read_slots_file(child))
-        return rows
-    return []
+    bundle = load_engine_audit_bundle(engine_audit_path)
+    return bundle[0] if bundle is not None else None
 
 
 def _event_process_ids(event: dict[str, Any]) -> tuple[int | None, int | None]:
@@ -279,10 +320,16 @@ def build_plugin_attribution_evidence(
     audit_records: list[dict[str, Any]],
     earliest: datetime | None,
     latest: datetime | None,
+    *,
+    coverage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Match a Tetragon event against engine audit plugin events, stage spans, and sync slots."""
-    if not candidates or not audit_records or earliest is None or latest is None:
-        return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": []}
+    cov_extra = {"coverage": coverage} if coverage is not None else {}
+    if not candidates or earliest is None or latest is None:
+        return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": [], **cov_extra}
+    if not audit_records:
+        tier = "insufficient_coverage" if coverage and (coverage.get("truncated") or coverage.get("corrupt_lines")) else "time_window_only"
+        return {"tier": tier, "plugin_match": None, "plugin_matches": [], **cov_extra}
     identity = event.get("identity")
     pod_uid = identity.get("pod_uid") if isinstance(identity, dict) else None
     pid, tid = _event_process_ids(event)
@@ -291,6 +338,15 @@ def build_plugin_attribution_evidence(
     for matcher in (_match_sys_audit, _match_stage_span, _match_sync_stage_slot):
         hit = matcher(audit_records, index, pod_uid, pid, tid, earliest, latest)
         if hit is not None:
-            return hit
+            return {**hit, **cov_extra}
 
-    return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": []}
+    oldest_dt = timestamp(coverage.get("oldest_record_wall")) if isinstance(coverage, dict) else None
+    if oldest_dt is not None and earliest < oldest_dt:
+        return {
+            "tier": "insufficient_coverage",
+            "reason": "event_before_oldest_audit_record",
+            "plugin_match": None,
+            "plugin_matches": [],
+            **cov_extra,
+        }
+    return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": [], **cov_extra}

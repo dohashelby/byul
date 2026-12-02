@@ -8,7 +8,7 @@ from serving_runtime.enforcement.attribution import clock_sample_window, timesta
 from serving_runtime.observation.engine_receipts import REQUEST_ID
 from serving_runtime.observation.plugin_attribution import (
     build_plugin_attribution_evidence,
-    load_engine_audit_records,
+    load_engine_audit_bundle,
 )
 
 
@@ -395,7 +395,7 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
     if not any(item.get("source") == "tetragon" for item in events):
         return events
     intervals, counts, window, coverage = _request_intervals(gateway_store)
-    audit_records = load_engine_audit_records(engine_audit_path)
+    audit_bundle = load_engine_audit_bundle(engine_audit_path)
     summary = _coverage_summary(coverage)
     projected = []
     for item in events:
@@ -405,12 +405,18 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
         attribution = _attribution(item, intervals, counts, window, coverage, late_clock=late_clock)
         req = attribution["request"]
         req["gateway_coverage"] = summary
-        if audit_records is not None:
+        if audit_bundle is not None:
+            audit_records, audit_coverage = audit_bundle
             clock = req.get("clock") or {}
             earliest = timestamp(clock.get("gateway_earliest_at")) if clock.get("state") == "bounded" else None
             latest = timestamp(clock.get("gateway_latest_at")) if clock.get("state") == "bounded" else None
             req["attribution_evidence"] = build_plugin_attribution_evidence(
-                item, req.get("candidates", []), audit_records, earliest, latest
+                item,
+                req.get("candidates", []),
+                audit_records,
+                earliest,
+                latest,
+                coverage=audit_coverage,
             )
         projected.append({**item, "request_attribution": attribution})
     return projected
@@ -460,7 +466,7 @@ def project_request_observations(
 
     seen = set()
     unqualified = set()
-    audit_records = load_engine_audit_records(engine_audit_path)
+    audit_bundle = load_engine_audit_bundle(engine_audit_path)
     for event in sorted(events, key=lambda item: str(item.get("observed_at", "")), reverse=True):
         event_key = event.get("event_key")
         if (
@@ -509,10 +515,15 @@ def project_request_observations(
                 **(
                     {
                         "attribution_evidence": build_plugin_attribution_evidence(
-                            event, request.get("candidates", []), audit_records, earliest, latest
+                            event,
+                            request.get("candidates", []),
+                            audit_bundle[0],
+                            earliest,
+                            latest,
+                            coverage=audit_bundle[1],
                         )
                     }
-                    if audit_records is not None
+                    if audit_bundle is not None
                     else {}
                 ),
             }

@@ -555,3 +555,63 @@ class PluginAttributionScenariosTests(unittest.TestCase):
         self.assertEqual(ambiguous_sys["tier"], "plugin_candidates")
         self.assertIsNone(ambiguous_sys["plugin_match"])
         self.assertEqual({m["request_id"] for m in ambiguous_sys["plugin_matches"]}, {req_a, req_b})
+
+    def test_audit_coverage_reports_truncation_corrupt_lines_and_insufficient_coverage_before_oldest_record(self) -> None:
+        from serving_runtime.observation.plugin_attribution import load_engine_audit_bundle
+
+        base = datetime(2026, 12, 2, 10, 0, 0, tzinfo=timezone.utc)
+        req_id = "f" * 32
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            audit_dir = root / "engine-audit"
+            audit_dir.mkdir()
+            audit_file = audit_dir / "engine_audit.api.pid10.jsonl"
+            old_line = json.dumps({"stage": "tokenize", "start_wall": _iso(base, 1.0), "end_wall": _iso(base, 1.1), "pad": "x" * 600})
+            kept_line = json.dumps(
+                {
+                    "stage": "tokenize",
+                    "pid": 10,
+                    "tid": 11,
+                    "request_id": f"chatcmpl-{req_id}",
+                    "gateway_request_id": req_id,
+                    "start_wall": _iso(base, 10.0),
+                    "end_wall": _iso(base, 10.2),
+                }
+            )
+            audit_file.write_text(
+                "\n".join([old_line, "{corrupt-1", "{corrupt-2", kept_line]) + "\n",
+                encoding="utf-8",
+            )
+
+            bundle = load_engine_audit_bundle(audit_dir, max_file_bytes=400)
+            self.assertIsNotNone(bundle)
+            assert bundle is not None
+            records, cov = bundle
+            self.assertTrue(cov["truncated"])
+            self.assertEqual(cov["corrupt_lines"], 2)
+            self.assertEqual(cov["oldest_record_wall"], _iso(base, 10.0))
+            self.assertEqual(len(records), 1)
+
+            # Full project_request_attribution check with corrupt lines and event before oldest_record_wall
+            audit_file.write_text(
+                "\n".join(["{corrupt-1", "{corrupt-2", kept_line]) + "\n",
+                encoding="utf-8",
+            )
+            gw_store = JsonlStore(root / "gateway_records.jsonl")
+            for row in _gateway_pair(base, request_id=req_id, upstream_id=f"chatcmpl-{req_id}", start_s=0.0, end_s=20.0):
+                gw_store.append(row)
+
+            ev_before = _tetragon_event(base, event_key="1" * 64, at_s=5.0, pid=99, tid=99)
+            ev_after = _tetragon_event(base, event_key="2" * 64, at_s=12.0, pid=99, tid=99)
+            projected = project_request_attribution([ev_before, ev_after], gw_store, engine_audit_path=audit_dir)
+
+            ev1_info = projected[0]["request_attribution"]["request"]["attribution_evidence"]
+            self.assertEqual(ev1_info["tier"], "insufficient_coverage")
+            self.assertIsNone(ev1_info["plugin_match"])
+            self.assertEqual(ev1_info["coverage"]["corrupt_lines"], 2)
+            self.assertEqual(ev1_info["coverage"]["oldest_record_wall"], _iso(base, 10.0))
+
+            ev2_info = projected[1]["request_attribution"]["request"]["attribution_evidence"]
+            self.assertEqual(ev2_info["tier"], "time_window_only")
+            self.assertEqual(ev2_info["coverage"]["corrupt_lines"], 2)

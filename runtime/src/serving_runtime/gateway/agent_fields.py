@@ -741,13 +741,15 @@ def validate_agent_fields(
         declared_tool_names, total_definition_bytes, tool_choice_mode, tools_policy
     )
     schema_meta: dict[str, Any] | None = None
-    if "response_format" in document:
+    if field_opening.handles_structured_output and "response_format" in document:
         err, schema_meta = _validate_response_format(document["response_format"], structured_policy, roles)
         if err is not None:
             return err
         passed_extras.append(("response_format", "validate"))
 
     messages = document.get("messages")
+    if not field_opening.handles_tools:
+        return AgentValidationResult(ok=True, extra_fields=tuple(passed_extras), schema_meta=schema_meta)
     tool_call_markers_meta = detect_tool_call_markers(
         messages, parser=tools_policy.tool_call_parser, custom_markers=tools_policy.tool_call_markers
     )

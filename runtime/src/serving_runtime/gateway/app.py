@@ -110,8 +110,11 @@ class GatewayApp:
         self.config = config
         self.policy_state = policy_state
         self._policy_bundle = copy.deepcopy(config.policy_bundle)
-        if self._policy_bundle is not None and policy_state.policy is not None and policy_state.policy.profile != "default":
-            raise ValueError("product Gateway bundles require the default policy profile")
+        policy = policy_state.policy
+        if self._policy_bundle is not None and policy is not None:
+            switches = policy.feature_switches
+            if policy.is_lab or switches.handles_agent_fields or switches.multimodal.enabled:
+                raise ValueError("product Gateway bundles require the default policy profile")
         if config.backend == "mock":
             if backend_config is not None:
                 raise ValueError("backend_config must not be supplied in mock mode")

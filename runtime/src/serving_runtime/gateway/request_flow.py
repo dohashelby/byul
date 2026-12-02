@@ -241,12 +241,13 @@ class RequestFlow:
                 raise ValueError("validated prompt is unavailable")
             # Sampling controls affect decoding, while the count must keep
             # approved extra fields that can alter how the prompt is rendered.
-            if policy.profile == "agent":
-                excluded = SAMPLING_FIELDS | {"response_format", "parallel_tool_calls", "tool_choice"}
-            elif policy.profile == "default":
-                excluded = SAMPLING_FIELDS
-            else:
-                excluded = frozenset()
+            switches = getattr(policy, "feature_switches", None)
+            excluded = frozenset() if policy.profile == "zeroday-lab" else SAMPLING_FIELDS
+            if switches is not None:
+                if switches.handles_tools:
+                    excluded = excluded | {"parallel_tool_calls", "tool_choice"}
+                if switches.handles_structured_output:
+                    excluded = excluded | {"response_format"}
             extra_fields = {
                 name: document[name]
                 for name, _mode in decision.extra_fields
@@ -700,7 +701,7 @@ class RequestFlow:
                 "tool_call_parser_configured": self._tool_call_parser_configured(),
                 "audit_digest_key": getattr(self._relay, "audit_digest_key", None),
             }
-            if policy_snapshot.policy is not None and policy_snapshot.policy.profile == "agent"
+            if policy_snapshot.policy is not None and policy_snapshot.policy.feature_switches.handles_agent_fields
             else {}
         )
         decision = validate_request(

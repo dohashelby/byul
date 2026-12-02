@@ -9,71 +9,48 @@ from pathlib import Path
 import re
 from typing import Any, ClassVar
 
+from serving_runtime.policy.multimodal_opening import MultimodalOpeningPolicy, parse_multimodal_opening
+from serving_runtime.policy.structured_opening import DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS, StructuredOutputPolicy
+from serving_runtime.policy.tool_opening import DEFAULT_AGENT_TOOL_CHOICES, ToolsOpeningPolicy
+
 
 _AGENT_ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _AGENT_TOOL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SHA256_HEX_PATTERN = re.compile(r"[0-9a-f]{64}")
 
-DEFAULT_AGENT_TOOL_CHOICES: tuple[str, ...] = ("none", "named", "required", "auto")
-DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS: tuple[str, ...] = (
-    "type",
-    "properties",
-    "required",
-    "items",
-    "enum",
-    "const",
-    "minimum",
-    "maximum",
-    "minLength",
-    "maxLength",
-    "minItems",
-    "maxItems",
-    "additionalProperties",
-    "description",
-    "title",
-)
 AGENT_MANAGED_REQUEST_FIELDS = frozenset(
     {"tools", "tool_choice", "parallel_tool_calls", "response_format", "structured_outputs"}
 )
 
 
 @dataclass(frozen=True)
-class ToolsOpeningPolicy:
-    """Bounds and role rules for tool-calling fields in the agent profile."""
-
-    enabled: bool = True
-    required_role: str = "tool_use"
-    allowed_tool_names: tuple[str, ...] | None = None
-    max_tools: int = 16
-    max_tool_definition_bytes: int = 8192
-    max_total_definition_bytes: int = 32768
-    tool_choice: tuple[str, ...] = DEFAULT_AGENT_TOOL_CHOICES
-    parallel_tool_calls: bool = True
-    tool_call_parser: str = "hermes"
-    tool_call_markers: tuple[str, ...] | None = None
-
-
-@dataclass(frozen=True)
-class StructuredOutputPolicy:
-    """Bounds and role rules for json_schema structured output in the agent profile."""
-
-    enabled: bool = True
-    required_role: str = "json_output"
-    mode: str = "limits"
-    max_schema_bytes: int = 16384
-    max_depth: int = 8
-    max_properties: int = 64
-    max_enum_items: int = 64
-    allowed_keywords: tuple[str, ...] = DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS
-    registered_sha256: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
 class FieldOpeningPolicy:
-    """Agent-profile field opening configuration."""
+    """Effective feature switches with legacy agent denial semantics."""
 
-    tools: ToolsOpeningPolicy = field(default_factory=ToolsOpeningPolicy)
-    structured_output: StructuredOutputPolicy = field(default_factory=StructuredOutputPolicy)
+    tools: ToolsOpeningPolicy = field(default_factory=lambda: ToolsOpeningPolicy(enabled=False))
+    structured_output: StructuredOutputPolicy = field(default_factory=lambda: StructuredOutputPolicy(enabled=False))
+    multimodal: MultimodalOpeningPolicy = field(default_factory=MultimodalOpeningPolicy)
+    legacy_agent: bool = False
+
+    @property
+    def handles_tools(self) -> bool:
+        return self.tools.enabled or self.legacy_agent
+
+    @property
+    def handles_structured_output(self) -> bool:
+        return self.structured_output.enabled or self.legacy_agent
+
+    @property
+    def handles_agent_fields(self) -> bool:
+        return self.handles_tools or self.handles_structured_output
+
+
+def _profile_switches(profile: str) -> FieldOpeningPolicy:
+    if profile == "agent":
+        return FieldOpeningPolicy(ToolsOpeningPolicy(), StructuredOutputPolicy(), legacy_agent=True)
+    if profile == "multimodal":
+        return FieldOpeningPolicy(multimodal=MultimodalOpeningPolicy(enabled=True))
+    return FieldOpeningPolicy()
 
 
 @dataclass(frozen=True)
@@ -106,6 +83,14 @@ class Policy:
     # Non-dataclass optional field so dataclasses.asdict(Policy) keeps its
     # 1.0-1.2 contract intact when field_opening is unused.
     field_opening: ClassVar[FieldOpeningPolicy | None] = None
+
+    @property
+    def feature_switches(self) -> FieldOpeningPolicy:
+        return self.field_opening if self.field_opening is not None else _profile_switches(self.profile)
+
+    @property
+    def is_lab(self) -> bool:
+        return self.profile == "zeroday-lab"
 
     def extra_field_rule(self, name: str) -> ExtraFieldRule | None:
         return next((rule for rule in self.extra_fields if rule.name == name), None)
@@ -158,7 +143,7 @@ _SCHEMA_FIELDS = {
     "runtime-mvp/1.2": _V12_FIELDS,
     "runtime-mvp/1.3": _V13_FIELDS,
 }
-_PROFILES = {"default", "zeroday-lab", "agent"}
+_PROFILES = {"default", "zeroday-lab", "agent", "multimodal"}
 # Fields the Gateway always validates or normalizes itself; a policy may not
 # reopen them as extra fields.
 RESERVED_REQUEST_FIELDS = frozenset({"model", "messages", "max_tokens", "stream", "n", "max_completion_tokens"})
@@ -514,19 +499,25 @@ def _parse_structured_output(value: object) -> StructuredOutputPolicy:
     )
 
 
-def _parse_field_opening(value: object) -> FieldOpeningPolicy:
+def _parse_field_opening(value: object, profile: str) -> FieldOpeningPolicy:
     if not isinstance(value, dict):
         raise ValueError("field_opening must be an object")
-    unknown = sorted(value.keys() - {"tools", "structured_output"})
+    unknown = sorted(value.keys() - {"tools", "structured_output", "multimodal"})
     if unknown:
         raise ValueError(f"field_opening has unknown key(s): {', '.join(unknown)}")
-    tools = _parse_tools_opening(value["tools"]) if "tools" in value else ToolsOpeningPolicy()
+    if profile == "zeroday-lab":
+        raise ValueError("field_opening is unavailable in profile zeroday-lab")
+    if profile != "agent" and any(not isinstance(config, dict) or "enabled" not in config for config in value.values()):
+        raise ValueError("field_opening requires profile agent or explicit enabled flags")
+    defaults = _profile_switches(profile)
+    tools = _parse_tools_opening(value["tools"]) if "tools" in value else defaults.tools
     structured = (
         _parse_structured_output(value["structured_output"])
         if "structured_output" in value
-        else StructuredOutputPolicy()
+        else defaults.structured_output
     )
-    return FieldOpeningPolicy(tools=tools, structured_output=structured)
+    multimodal = parse_multimodal_opening(value["multimodal"]) if "multimodal" in value else defaults.multimodal
+    return FieldOpeningPolicy(tools, structured, multimodal, defaults.legacy_agent)
 
 
 def parse_policy_time(value: str) -> datetime:
@@ -693,7 +684,7 @@ def load_policy(path: str | Path) -> PolicyState:
                 path_text,
                 loaded_at,
                 "INVALID_POLICY",
-                "profile must be default, zeroday-lab, or agent",
+                "profile must be default, zeroday-lab, agent, or multimodal",
                 digest,
             )
         cache_isolation = document.get("cache_isolation", "off")
@@ -705,14 +696,19 @@ def load_policy(path: str | Path) -> PolicyState:
                 "cache_isolation must be off or per_principal",
                 digest,
             )
+        if "field_opening" in document or profile in {"agent", "multimodal"}:
+            try:
+                field_opening = _parse_field_opening(document.get("field_opening", {}), profile)
+            except ValueError as error:
+                return _error(path_text, loaded_at, "INVALID_POLICY", str(error), digest)
         if "extra_fields" in document:
             try:
                 extra_fields = _parse_extra_fields(document["extra_fields"])
                 if cache_isolation == "per_principal" and any(rule.name == "cache_salt" for rule in extra_fields):
                     raise ValueError("extra_fields.cache_salt conflicts with per_principal cache isolation")
-                if profile in {"default", "agent"}:
+                if profile != "zeroday-lab":
                     _validate_default_extra_fields(extra_fields)
-                if profile == "agent":
+                if field_opening is not None and field_opening.handles_agent_fields:
                     conflict = sorted(rule.name for rule in extra_fields if rule.name in AGENT_MANAGED_REQUEST_FIELDS)
                     if conflict:
                         raise ValueError(
@@ -739,21 +735,6 @@ def load_policy(path: str | Path) -> PolicyState:
                     "max_n above 1 requires profile zeroday-lab",
                     digest,
                 )
-        if "field_opening" in document:
-            if profile != "agent":
-                return _error(
-                    path_text,
-                    loaded_at,
-                    "INVALID_POLICY",
-                    "field_opening requires profile agent",
-                    digest,
-                )
-            try:
-                field_opening = _parse_field_opening(document["field_opening"])
-            except ValueError as error:
-                return _error(path_text, loaded_at, "INVALID_POLICY", str(error), digest)
-        elif profile == "agent":
-            field_opening = FieldOpeningPolicy()
 
     policy = Policy(
         schema_version=document["schema_version"],

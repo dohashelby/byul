@@ -49,6 +49,8 @@ TRANSPORT = "kubectl-exec"
 TRUST = "untrusted_observation"
 STALE_AFTER_S = 15.0
 MAX_CHUNKS = 16
+ROTATION_CHUNKS = 64  # chunks one cycle may spend catching up on rotated backups of one stream
+MAX_RESTARTS = 4  # source changes one cycle follows before it stops and lets the next cycle go on
 MAX_LINE = 1024 * 1024
 MANAGEMENT_STREAM = ("management_access", "access.jsonl")
 HEARTBEAT_SOURCE = ("management_access", "heartbeat.json")
@@ -80,6 +82,14 @@ class RelayError(Exception):
 
 class OutputUnsafe(Exception):
     pass
+
+
+class _Changed(Exception):
+    """The file under a stream's name is not the one being read (`cause` is the gap cause)."""
+
+    def __init__(self, cause: str, answer: dict):
+        super().__init__(cause)
+        self.cause, self.answer = cause, answer
 
 
 class KubectlFetch:
@@ -306,28 +316,29 @@ class Relay:
         self._start_segment_file(live, stream["segment"])
         stream.update(segment=stream["segment"] + 1, inode=None if answer is None else answer["inode"], offset=0, head_b64="")
 
-    def _pull_stream(self, key: str, now: datetime, written: dict[str, int]) -> None:
+    def _read_into(self, key: str, source: str, now: datetime, written: dict[str, int], chunks: int) -> tuple[str, int, int]:
+        """Copy `source` from the saved offset to the stream's output copy.
+
+        Returns (status, chunks used, bytes of a last line that has no newline yet). Status is "eof",
+        "budget" (more to read), or "absent". A different file under that name raises _Changed.
+        """
         group, name = key.split("/", 1)
         directory = self._directory(group)
         live = directory / name
         stream = self._stream(key)
         pending = b""
-        for _ in range(MAX_CHUNKS):
+        for used in range(1, chunks + 1):
             head = base64.b64decode(stream["head_b64"])
             offset = stream["offset"] + len(pending)
-            answer = self.fetch(["read", group, name, str(offset), str(reader.MAX_READ), str(len(head))])
+            answer = self.fetch(["read", group, source, str(offset), str(reader.MAX_READ), str(len(head))])
             if not answer["ok"]:
                 if answer.get("code") == "ABSENT":
-                    if stream["inode"] is not None:
-                        self._new_segment(live, stream, "source_removed", None, now)
-                    return
+                    return "absent", used, 0
                 raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
             _need(answer, size=int, inode=int, eof=bool, data_b64=str, prefix_length=int, prefix_sha256=str, node_time_ns=int)
             cause = self._discontinuity(stream, answer)
             if cause:
-                self._new_segment(live, stream, cause, answer, now)
-                pending = b""
-                continue
+                raise _Changed(cause, answer)
             if stream["inode"] is None:
                 stream["inode"] = answer["inode"]
             try:
@@ -341,7 +352,7 @@ class Relay:
                 self._append(live, chunk)
                 self._provenance(directory, {
                     "schema": PROVENANCE_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
-                    "stream": key, "segment": stream["segment"], "start": start, "end": start + cut,
+                    "stream": key, "source": source, "segment": stream["segment"], "start": start, "end": start + cut,
                     "sha256": hashlib.sha256(chunk).hexdigest(), "received_at": _iso(now),
                     "origin_node_time_ns": answer["node_time_ns"],
                 })
@@ -351,7 +362,81 @@ class Relay:
                 written[key] = written.get(key, 0) + cut
             pending = buffer[cut:]
             if answer["eof"] or not data or len(pending) > MAX_LINE:
-                return
+                return "eof", used, len(pending)
+        return "budget", chunks, len(pending)
+
+    def _rotated_chain(self, group: str, name: str, inode: int | None) -> list[dict] | None:
+        """The backups of `name` from the file with `inode` up to the newest one, oldest first (None: not there)."""
+        answer = self.fetch(["list", group])
+        if not answer["ok"]:
+            if answer.get("code") == "ABSENT":
+                return None
+            raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
+        _need(answer, entries=list)
+        pattern = re.compile(re.escape(name) + r"\.([0-9]+)")
+        backups = sorted(
+            ((int(match.group(1)), entry) for entry in answer["entries"]
+             if isinstance(entry, dict) and isinstance(entry.get("name"), str) and type(entry.get("inode")) is int
+             and (match := pattern.fullmatch(entry["name"]))),
+            key=lambda item: -item[0],
+        )
+        for index, (_number, entry) in enumerate(backups):
+            if entry["inode"] == inode:
+                return [item[1] for item in backups[index:]]
+        return None
+
+    def _follow_rotation(self, key: str, live_answer: dict | None, now: datetime, written: dict[str, int]) -> str | None:
+        """The file this stream was reading was renamed to a backup: copy what is left of it and of any
+        newer backup, then move to the file now under the live name.
+
+        Returns "switched" (caught up; the stream now follows `live_answer`, or waits for a live file),
+        "partial" (more backup to copy next cycle) or None (the old file cannot be found or changed while
+        being read, so continuity is not proven and the caller records a gap).
+        """
+        group, name = key.split("/", 1)
+        stream = self._stream(key)
+        chain = self._rotated_chain(group, name, stream["inode"])
+        if not chain:
+            return None
+        budget = ROTATION_CHUNKS
+        try:
+            for step, entry in enumerate(chain):
+                if step:
+                    stream.update(inode=entry["inode"], offset=0, head_b64="")
+                status, used, tail = self._read_into(key, entry["name"], now, written, budget)
+                budget -= used
+                if status == "absent":
+                    return None
+                if status == "budget":
+                    return "partial"
+                if tail:
+                    self._open_gap("source_rotated", "PartialLine", now)
+        except _Changed:
+            return None
+        if live_answer is not None:
+            stream.update(inode=live_answer["inode"], offset=0, head_b64="")
+        return "switched"
+
+    def _pull_stream(self, key: str, now: datetime, written: dict[str, int]) -> None:
+        group, name = key.split("/", 1)
+        live = self._directory(group) / name
+        stream = self._stream(key)
+        for _ in range(MAX_RESTARTS):
+            try:
+                status, _used, _tail = self._read_into(key, name, now, written, MAX_CHUNKS)
+            except _Changed as change:
+                follows = group == "engine_audit" and change.cause == "source_replaced"
+                outcome = self._follow_rotation(key, change.answer, now, written) if follows else None
+                if outcome == "partial":
+                    return
+                if outcome is None:
+                    self._new_segment(live, stream, change.cause, change.answer, now)
+                continue
+            if status == "absent" and stream["inode"] is not None:
+                if group == "engine_audit" and self._follow_rotation(key, None, now, written) is not None:
+                    return
+                self._new_segment(live, stream, "source_removed", None, now)
+            return
 
     def _audit_keys(self) -> list[str]:
         keys = {k for k in self.state["streams"] if k.startswith("engine_audit/")}

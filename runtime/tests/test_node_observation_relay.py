@@ -466,20 +466,225 @@ def test_audit_records_are_collected_by_name_and_rotated_backups_are_left_alone(
     assert provenance(dirs["audit"])[0]["stream"] == "engine_audit/audit.jsonl"
 
 
-def test_a_rotated_audit_file_is_a_new_segment_with_a_gap(origin, dirs):
-    audit = origin.roots["engine_audit"]
-    path = os.path.join(audit, "audit.jsonl")
-    with open(path, "wb") as handle:
-        handle.write(b'{"a":1}\n{"a":2}\n')
+def audit_path(origin, name="audit.jsonl"):
+    return os.path.join(origin.roots["engine_audit"], name)
+
+
+def put(origin, name, items, mode="wb"):
+    with open(audit_path(origin, name), mode) as handle:
+        handle.write(b"".join(b'{"n":%d}\n' % number for number in items))
+
+
+def rotate(origin, name="audit.jsonl", keep=3):
+    """What the plugin's writer does when the file is full: shift the backups, then rename the live file to .1."""
+    base = audit_path(origin, name)
+    for index in range(keep - 1, 0, -1):
+        if os.path.exists(f"{base}.{index}"):
+            os.replace(f"{base}.{index}", f"{base}.{index + 1}")
+    os.replace(base, base + ".1")
+
+
+def copied(dirs, name="audit.jsonl"):
+    return [json.loads(line)["n"] for line in (dirs["audit"] / name).read_bytes().splitlines()]
+
+
+def test_a_rotation_with_nothing_missed_continues_without_a_gap_or_a_new_segment(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
     relay = make(origin, dirs, audit=True)
     relay.run_once()
-    os.rename(path, path + ".1")  # what the plugin's writer does when the file is full
-    with open(path, "wb") as handle:
-        handle.write(b'{"b":1}\n')
+    rotate(origin)
+    put(origin, "audit.jsonl", [3])
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and copied(dirs) == [1, 2, 3]
+    assert not (dirs["audit"] / "audit.jsonl.segment-1").exists()
+
+
+def test_the_unread_end_of_the_rotated_file_is_copied_before_the_new_file_with_no_duplicates(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3, 4], mode="ab")  # written after the last pull, then the file was rotated
+    rotate(origin)
+    put(origin, "audit.jsonl", [5, 6])
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and copied(dirs) == [1, 2, 3, 4, 5, 6]
+    put(origin, "audit.jsonl", [7], mode="ab")
+    relay.run_once()
+    relay.run_once()
+    assert copied(dirs) == [1, 2, 3, 4, 5, 6, 7]
+    sources = [(item["source"], item["start"], item["end"]) for item in provenance(dirs["audit"])]
+    assert ("audit.jsonl.1", 16, 32) in sources and sources[-1][0] == "audit.jsonl"
+
+
+def test_two_rotations_between_pulls_still_copy_every_file_in_order(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)  # our file is now .1
+    put(origin, "audit.jsonl", [4, 5])
+    rotate(origin)  # ours is .2, the file nobody has read is .1
+    put(origin, "audit.jsonl", [6])
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and copied(dirs) == [1, 2, 3, 4, 5, 6]
+    relay.run_once()
+    assert copied(dirs) == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_live_file_that_is_briefly_absent_during_rotation_is_not_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [2], mode="ab")
+    rotate(origin)  # renamed, not yet re-created
+    first = relay.run_once()
+    assert first["gaps_open"] == 0 and copied(dirs) == [1, 2]
+    put(origin, "audit.jsonl", [3])
+    second = relay.run_once()
+    assert second["gaps_open"] == 0 and copied(dirs) == [1, 2, 3]
+
+
+def test_a_rotated_file_that_is_gone_is_still_a_new_segment_with_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)
+    os.unlink(audit_path(origin, "audit.jsonl.1"))  # the writer's backup count ran out
+    put(origin, "audit.jsonl", [4])
     result = relay.run_once()
     assert result["gaps_open"] == 1
-    assert (dirs["audit"] / "audit.jsonl").read_bytes() == b'{"b":1}\n'
-    assert (dirs["audit"] / "audit.jsonl.segment-1").read_bytes() == b'{"a":1}\n{"a":2}\n'
+    assert copied(dirs) == [4] and copied(dirs, "audit.jsonl.segment-1") == [1, 2]
+
+
+def test_a_replaced_file_with_no_rotated_copy_of_the_same_file_is_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    os.unlink(audit_path(origin))
+    put(origin, "audit.jsonl", [9])
+    put(origin, "audit.jsonl.1", [7, 8])  # a different file under the backup name
+    result = relay.run_once()
+    assert result["gaps_open"] == 1 and copied(dirs) == [9]
+
+
+def test_a_large_rotated_remainder_is_copied_over_several_cycles_without_duplicates(origin, dirs, monkeypatch):
+    monkeypatch.setattr(relay_mod, "ROTATION_CHUNKS", 2)
+    monkeypatch.setattr(reader, "MAX_READ", 64)
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", range(2, 40), mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", range(40, 80))
+    rotate(origin)
+    put(origin, "audit.jsonl", [100])
+    cycles = 0
+    while copied(dirs)[-1] != 100 and cycles < 30:
+        before = (dirs["audit"] / "audit.jsonl").stat().st_size
+        relay.run_once()
+        assert (dirs["audit"] / "audit.jsonl").stat().st_size - before <= 2 * 64  # one cycle's catch-up budget
+        cycles += 1
+    assert 2 < cycles < 30 and copied(dirs) == [*range(1, 80), 100]
+    relay.run_once()
+    assert copied(dirs) == [*range(1, 80), 100]
+
+
+def test_a_backup_that_changes_while_it_is_being_copied_falls_back_to_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", [4])
+    inner, state = relay.fetch, {"lists": 0}
+
+    def racing(args, stdin=None):
+        answer = inner(args, stdin)
+        if args[0] == "list":
+            state["lists"] += 1
+        if args[0] == "list" and state["lists"] == 2:  # the first listing finds the audit files, the second one is the rotation chain
+            rotate(origin)  # the backups shift again right after the listing was taken
+            put(origin, "audit.jsonl", [5])
+        return answer
+
+    relay.fetch = racing
+    result = relay.run_once()
+    assert result["gaps_open"] == 1 and result["ok"] is True
+    assert copied(dirs)[-1] == 5 and all(copied(dirs).count(item) == 1 for item in copied(dirs))
+
+
+def test_a_backup_that_vanishes_after_it_was_listed_is_a_gap_not_a_silent_skip(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", [4])
+    inner, state = relay.fetch, {"lists": 0}
+
+    def racing(args, stdin=None):
+        answer = inner(args, stdin)
+        if args[0] == "list":
+            state["lists"] += 1
+            if state["lists"] == 2:
+                os.unlink(audit_path(origin, "audit.jsonl.1"))
+        return answer
+
+    relay.fetch = racing
+    result = relay.run_once()
+    assert result["gaps_open"] == 1 and copied(dirs) == [4]
+
+
+def test_a_rotated_file_that_ends_in_a_partial_line_loses_only_that_line_and_says_so(origin, dirs):
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    with open(audit_path(origin), "ab") as handle:
+        handle.write(b'{"n":2}\n{"n":')
+    rotate(origin)
+    put(origin, "audit.jsonl", [4])
+    result = relay.run_once()
+    assert copied(dirs) == [1, 2, 4] and result["gaps_open"] == 1
+    assert relay.state["gaps"][0]["cause"][0] == {"name": "source_rotated", "error": "PartialLine"}
+
+
+def test_per_process_files_are_separate_streams_and_their_backups_are_not(origin, dirs):
+    names = ("engine.api.pid11.jsonl", "engine.worker.pid12.jsonl")
+    for number, name in enumerate(names):
+        put(origin, name, [number * 10 + 1, number * 10 + 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    for number, name in enumerate(names):
+        put(origin, name, [number * 10 + 3], mode="ab")
+    rotate(origin, names[1])
+    put(origin, names[1], [14])
+    relay.run_once()
+    assert copied(dirs, names[0]) == [1, 2, 3] and copied(dirs, names[1]) == [11, 12, 13, 14]
+    assert sorted(key for key in relay.state["streams"] if key.startswith("engine_audit/")) == [f"engine_audit/{n}" for n in names]
+    assert relay.run_once()["gaps_open"] == 0
+
+
+def test_the_real_plugin_writer_rotating_many_times_is_relayed_whole_and_in_order(origin, dirs):
+    from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions
+
+    path = audit_path(origin, "engine.api.pid42.jsonl")
+    relay = make(origin, dirs, audit=True)
+    expected = []
+    with AuditSpanWriter(path, max_bytes=600, backup_count=3, options=WriterOptions(async_write=False)) as writer:
+        relay.run_once()  # the relay sees the stream before its first rotation; older backups are not copied by design
+        for batch in range(12):
+            for item in range(3):
+                request_id = f"req-{batch}-{item}"
+                expected.append(request_id)
+                assert writer.write_span(stage="s", request_id=request_id, start_mono_ns=1, end_mono_ns=2,
+                                         start_wall="2026-12-02T00:00:00Z", end_wall="2026-12-02T00:00:01Z")
+            relay.run_once()
+        relay.run_once()
+    got = [json.loads(line).get("request_id") for line in (dirs["audit"] / "engine.api.pid42.jsonl").read_bytes().splitlines()]
+    assert got == expected and relay.run_once()["gaps_open"] == 0
+    assert not list(dirs["audit"].glob("*.segment-*"))
+    assert any(name.endswith(".jsonl.1") for name in os.listdir(origin.roots["engine_audit"]))
 
 
 def test_audit_collection_is_off_when_no_audit_directory_is_given(origin, dirs):

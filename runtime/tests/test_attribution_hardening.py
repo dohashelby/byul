@@ -375,6 +375,45 @@ class AttributionHardeningTests(unittest.TestCase):
             self.assertNotEqual(res_exp["verdict"], "sole")
             self.assertIsNone(res_exp["sole_request"])
 
+    def test_item5_sync_stage_slot_only_matches_process_exit_not_exec_or_connect(self) -> None:
+        base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+        req_a = "a" * 32
+        cands = [_cand(req_a)]
+        slot = [
+            {
+                "record_kind": "sync_stage_slot",
+                "state": "entered",
+                "stage": "grammar_compile",
+                "request_id": f"chatcmpl-{req_a}",
+                "gateway_request_id": req_a,
+                "pod_uid": "pod-1",
+                "pid": 100,
+                "tid": 200,
+                "wall": _iso(base, 4.8),
+            }
+        ]
+        t_ev = base + timedelta(seconds=5.0)
+        for kind in ("process_exec", "process_connect"):
+            ev = {
+                "event_type": kind,
+                "observed_at": _iso(base, 5.0),
+                "process": {"pid": 100, "tid": 200},
+                "identity": {"pod_uid": "pod-1"},
+            }
+            res = build_plugin_attribution_evidence(ev, cands, slot, t_ev, t_ev)
+            self.assertEqual(res["tier"], "time_window_only", f"sync_stage_slot must NOT match {kind}")
+            self.assertIsNone(res["plugin_match"])
+
+        ev_exit = {
+            "event_type": "process_exit",
+            "observed_at": _iso(base, 5.0),
+            "process": {"pid": 100, "tid": 200},
+            "identity": {"pod_uid": "pod-1"},
+        }
+        res_exit = build_plugin_attribution_evidence(ev_exit, cands, slot, t_ev, t_ev)
+        self.assertEqual(res_exit["tier"], "plugin_matched")
+        self.assertEqual(res_exit["plugin_match"]["source"], "sync_stage_slot")
+
 
 if __name__ == "__main__":
     unittest.main()

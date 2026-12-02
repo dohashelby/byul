@@ -420,12 +420,14 @@ def build_plugin_attribution_evidence(
     index = _candidate_index(candidates)
     event_category = _tetragon_event_category(event)
 
-    combined: dict[str, dict[str, Any]] = {}
-    for partial in (
+    partials = [
         _match_sys_audit(audit_records, index, pod_uid, pid, tid, earliest, latest, event_category=event_category),
         _match_stage_span(audit_records, index, pod_uid, pid, tid, earliest, latest),
-        _match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest),
-    ):
+    ]
+    if event_category == "exit":
+        partials.append(_match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest))
+    combined: dict[str, dict[str, Any]] = {}
+    for partial in partials:
         for rid, evidence in partial.items():
             combined.setdefault(rid, evidence)
     hit = _finalize_matches(combined, coverage=coverage)

@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import subprocess
 from pathlib import Path
 from contextlib import redirect_stdout
@@ -220,7 +221,7 @@ def test_every_chunk_gets_a_provenance_entry_that_matches_its_bytes(origin, dirs
 
 # --- truncation, replacement and gaps -------------------------------------------------------
 
-def test_a_shrunk_source_starts_a_new_segment_and_leaves_a_gap_open(origin, dirs):
+def test_a_shrunk_source_starts_a_new_segment_and_records_a_closed_gap(origin, dirs):
     origin.record(3)
     relay = make(origin, dirs)
     relay.run_once()
@@ -230,14 +231,14 @@ def test_a_shrunk_source_starts_a_new_segment_and_leaves_a_gap_open(origin, dirs
         handle.write(first[:20] + b"\n")
     fresh = open(origin.access, "rb").read()
     result = relay.run_once()
-    assert result["gaps_open"] == 1
+    assert result["gaps_open"] == 0 and relay.state["gaps"] == []
     assert open(out(dirs), "rb").read() == fresh
     assert open(dirs["management"] / "access.jsonl.segment-1", "rb").read() == old
-    gap = relay.state["gaps"][0]
-    assert gap["cause"][0]["name"] == "source_truncated" and gap["closed_at"] is None
+    gap = relay.state["last_gap"]
+    assert gap["cause"][0]["name"] == "source_truncated" and gap["closed_at"] is not None
     relay.run_once()
     relay.run_once()
-    assert len(relay.state["gaps"]) == 1 and relay.state["gaps"][0]["gap_id"] == gap["gap_id"]
+    assert relay.state["gaps"] == [] and relay.state["last_gap"]["gap_id"] == gap["gap_id"]
     assert provenance(dirs["management"])[-1]["segment"] == 2
 
 
@@ -252,8 +253,8 @@ def test_a_different_head_with_a_bigger_file_is_a_replacement_not_growth(origin,
     with open(origin.access, "wb") as handle:
         handle.write(replaced)
     result = relay.run_once()
-    assert result["gaps_open"] == 1
-    assert relay.state["gaps"][0]["cause"][0]["name"] == "source_replaced"
+    assert result["gaps_open"] == 0
+    assert relay.state["last_gap"]["cause"][0]["name"] == "source_replaced"
     assert open(out(dirs), "rb").read() == replaced
 
 
@@ -267,7 +268,7 @@ def test_the_same_bytes_under_a_new_file_identity_are_still_a_replacement(origin
         handle.write(same)
     os.replace(copy, origin.access)  # a different inode now carries identical bytes
     result = relay.run_once()
-    assert result["gaps_open"] == 1 and relay.state["gaps"][0]["cause"][0]["name"] == "source_replaced"
+    assert result["gaps_open"] == 0 and relay.state["last_gap"]["cause"][0]["name"] == "source_replaced"
 
 
 def test_a_gap_records_when_the_source_was_last_known_good(origin, dirs):
@@ -280,21 +281,22 @@ def test_a_gap_records_when_the_source_was_last_known_good(origin, dirs):
     with open(origin.access, "wb") as handle:
         handle.write(b"")
     relay.run_once()
-    gap = relay.state["gaps"][0]
-    assert gap["last_healthy_at"] == good and gap["opened_at"] == clock().isoformat() == gap["backfill_since"]
+    gap = relay.state["last_gap"]
+    assert gap["last_healthy_at"] == good == gap["opened_at"] == gap["backfill_since"], "the loss began at the last good cycle"
+    assert gap["closed_at"] == clock().isoformat(), "and it was seen, and closed, now"
 
 
-def test_the_open_gap_survives_a_restart_and_keeps_its_identity(origin, dirs):
+def test_a_closed_gap_survives_a_restart_and_is_not_recorded_again(origin, dirs):
     origin.record(2)
     relay = make(origin, dirs)
     relay.run_once()
     with open(origin.access, "wb") as handle:
         handle.write(b"")
     relay.run_once()
-    gap_id = relay.state["gaps"][0]["gap_id"]
+    gap_id = relay.state["last_gap"]["gap_id"]
     again = make(origin, dirs)
     again.run_once()
-    assert [g["gap_id"] for g in again.state["gaps"]] == [gap_id]
+    assert again.state["gaps"] == [] and again.state["last_gap"]["gap_id"] == gap_id
 
 
 def test_a_removed_source_after_data_is_a_gap_too(origin, dirs):
@@ -303,20 +305,22 @@ def test_a_removed_source_after_data_is_a_gap_too(origin, dirs):
     relay.run_once()
     os.unlink(origin.access)
     result = relay.run_once()
-    assert result["failures"] == [] and result["gaps_open"] == 1
-    assert relay.state["gaps"][0]["cause"][0]["name"] == "source_removed"
+    assert result["failures"] == [] and result["gaps_open"] == 0
+    assert relay.state["last_gap"]["cause"][0]["name"] == "source_removed"
 
 
-def test_the_relayed_heartbeat_carries_the_open_gap_in_the_existing_format(origin, dirs):
+def test_the_relayed_heartbeat_carries_a_lost_stretch_as_a_closed_last_gap_in_the_existing_format(origin, dirs):
     origin.record(2)
     relay = make(origin, dirs)
     relay.run_once()
     with open(origin.access, "wb") as handle:
         handle.write(b"")
     relay.run_once()
-    gap = heartbeat(dirs)["open_gap"]
+    assert heartbeat(dirs)["open_gap"] is None
+    gap = heartbeat(dirs)["last_gap"]
     assert set(gap) == {"gap_id", "opened_at", "backfill_since", "last_healthy_at", "cause", "attempts", "closed_at", "backfill"}
-    assert gap["closed_at"] is None and gap["cause"] == [{"name": "source_truncated", "error": "SourceChanged"}]
+    assert gap["closed_at"] is not None and gap["cause"] == [{"name": "source_truncated", "error": "SourceChanged"}]
+    assert gap["backfill"] == "not_available"
 
 
 # --- transport failures ----------------------------------------------------------------------
@@ -435,7 +439,7 @@ def test_the_gateway_feed_marks_the_writer_stale_once_the_relay_stops_refreshing
         gateway_feed(dirs, tmp_path).collect()
 
 
-def test_the_gateway_feed_shows_the_gap_without_failing_the_feed(origin, dirs, tmp_path):
+def test_the_gateway_feed_shows_the_lost_stretch_as_the_last_gap_without_failing_the_feed(origin, dirs, tmp_path):
     origin.record(2)
     clock = Clock(datetime.now(timezone.utc))
     relay = make(origin, dirs, clock)
@@ -447,8 +451,9 @@ def test_the_gateway_feed_shows_the_gap_without_failing_the_feed(origin, dirs, t
     origin.record(1)
     relay.run_once()
     value, _ = feed.collect()
-    shown = value["writer"]["open_gap"]
-    assert shown["gap_id"] == relay.state["gaps"][0]["gap_id"] and shown["closed_at"] is None
+    shown = value["writer"]["last_gap"]
+    assert value["writer"]["open_gap"] is None
+    assert shown["gap_id"] == relay.state["last_gap"]["gap_id"] and shown["closed_at"] is not None
     assert value["accepted"] == 1
 
 
@@ -466,20 +471,225 @@ def test_audit_records_are_collected_by_name_and_rotated_backups_are_left_alone(
     assert provenance(dirs["audit"])[0]["stream"] == "engine_audit/audit.jsonl"
 
 
-def test_a_rotated_audit_file_is_a_new_segment_with_a_gap(origin, dirs):
-    audit = origin.roots["engine_audit"]
-    path = os.path.join(audit, "audit.jsonl")
-    with open(path, "wb") as handle:
-        handle.write(b'{"a":1}\n{"a":2}\n')
+def audit_path(origin, name="audit.jsonl"):
+    return os.path.join(origin.roots["engine_audit"], name)
+
+
+def put(origin, name, items, mode="wb"):
+    with open(audit_path(origin, name), mode) as handle:
+        handle.write(b"".join(b'{"n":%d}\n' % number for number in items))
+
+
+def rotate(origin, name="audit.jsonl", keep=3):
+    """What the plugin's writer does when the file is full: shift the backups, then rename the live file to .1."""
+    base = audit_path(origin, name)
+    for index in range(keep - 1, 0, -1):
+        if os.path.exists(f"{base}.{index}"):
+            os.replace(f"{base}.{index}", f"{base}.{index + 1}")
+    os.replace(base, base + ".1")
+
+
+def copied(dirs, name="audit.jsonl"):
+    return [json.loads(line)["n"] for line in (dirs["audit"] / name).read_bytes().splitlines()]
+
+
+def test_a_rotation_with_nothing_missed_continues_without_a_gap_or_a_new_segment(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
     relay = make(origin, dirs, audit=True)
     relay.run_once()
-    os.rename(path, path + ".1")  # what the plugin's writer does when the file is full
-    with open(path, "wb") as handle:
-        handle.write(b'{"b":1}\n')
+    rotate(origin)
+    put(origin, "audit.jsonl", [3])
     result = relay.run_once()
-    assert result["gaps_open"] == 1
-    assert (dirs["audit"] / "audit.jsonl").read_bytes() == b'{"b":1}\n'
-    assert (dirs["audit"] / "audit.jsonl.segment-1").read_bytes() == b'{"a":1}\n{"a":2}\n'
+    assert result["gaps_open"] == 0 and copied(dirs) == [1, 2, 3]
+    assert not (dirs["audit"] / "audit.jsonl.segment-1").exists()
+
+
+def test_the_unread_end_of_the_rotated_file_is_copied_before_the_new_file_with_no_duplicates(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3, 4], mode="ab")  # written after the last pull, then the file was rotated
+    rotate(origin)
+    put(origin, "audit.jsonl", [5, 6])
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and copied(dirs) == [1, 2, 3, 4, 5, 6]
+    put(origin, "audit.jsonl", [7], mode="ab")
+    relay.run_once()
+    relay.run_once()
+    assert copied(dirs) == [1, 2, 3, 4, 5, 6, 7]
+    sources = [(item["source"], item["start"], item["end"]) for item in provenance(dirs["audit"])]
+    assert ("audit.jsonl.1", 16, 32) in sources and sources[-1][0] == "audit.jsonl"
+
+
+def test_two_rotations_between_pulls_still_copy_every_file_in_order(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)  # our file is now .1
+    put(origin, "audit.jsonl", [4, 5])
+    rotate(origin)  # ours is .2, the file nobody has read is .1
+    put(origin, "audit.jsonl", [6])
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and copied(dirs) == [1, 2, 3, 4, 5, 6]
+    relay.run_once()
+    assert copied(dirs) == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_live_file_that_is_briefly_absent_during_rotation_is_not_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [2], mode="ab")
+    rotate(origin)  # renamed, not yet re-created
+    first = relay.run_once()
+    assert first["gaps_open"] == 0 and copied(dirs) == [1, 2]
+    put(origin, "audit.jsonl", [3])
+    second = relay.run_once()
+    assert second["gaps_open"] == 0 and copied(dirs) == [1, 2, 3]
+
+
+def test_a_rotated_file_that_is_gone_is_still_a_new_segment_with_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)
+    os.unlink(audit_path(origin, "audit.jsonl.1"))  # the writer's backup count ran out
+    put(origin, "audit.jsonl", [4])
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and len(gap_lines(dirs)) == 1
+    assert copied(dirs) == [4] and copied(dirs, "audit.jsonl.segment-1") == [1, 2]
+
+
+def test_a_replaced_file_with_no_rotated_copy_of_the_same_file_is_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    os.unlink(audit_path(origin))
+    put(origin, "audit.jsonl", [9])
+    put(origin, "audit.jsonl.1", [7, 8])  # a different file under the backup name
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and len(gap_lines(dirs)) == 1 and copied(dirs) == [9]
+
+
+def test_a_large_rotated_remainder_is_copied_over_several_cycles_without_duplicates(origin, dirs, monkeypatch):
+    monkeypatch.setattr(relay_mod, "ROTATION_CHUNKS", 2)
+    monkeypatch.setattr(reader, "MAX_READ", 64)
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", range(2, 40), mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", range(40, 80))
+    rotate(origin)
+    put(origin, "audit.jsonl", [100])
+    cycles = 0
+    while copied(dirs)[-1] != 100 and cycles < 30:
+        before = (dirs["audit"] / "audit.jsonl").stat().st_size
+        relay.run_once()
+        assert (dirs["audit"] / "audit.jsonl").stat().st_size - before <= 2 * 64  # one cycle's catch-up budget
+        cycles += 1
+    assert 2 < cycles < 30 and copied(dirs) == [*range(1, 80), 100]
+    relay.run_once()
+    assert copied(dirs) == [*range(1, 80), 100]
+
+
+def test_a_backup_that_changes_while_it_is_being_copied_falls_back_to_a_gap(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", [4])
+    inner, state = relay.fetch, {"lists": 0}
+
+    def racing(args, stdin=None):
+        answer = inner(args, stdin)
+        if args[0] == "list":
+            state["lists"] += 1
+        if args[0] == "list" and state["lists"] == 2:  # the first listing finds the audit files, the second one is the rotation chain
+            rotate(origin)  # the backups shift again right after the listing was taken
+            put(origin, "audit.jsonl", [5])
+        return answer
+
+    relay.fetch = racing
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and len(gap_lines(dirs)) == 1 and result["ok"] is True
+    assert copied(dirs)[-1] == 5 and all(copied(dirs).count(item) == 1 for item in copied(dirs))
+
+
+def test_a_backup_that_vanishes_after_it_was_listed_is_a_gap_not_a_silent_skip(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", [3], mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", [4])
+    inner, state = relay.fetch, {"lists": 0}
+
+    def racing(args, stdin=None):
+        answer = inner(args, stdin)
+        if args[0] == "list":
+            state["lists"] += 1
+            if state["lists"] == 2:
+                os.unlink(audit_path(origin, "audit.jsonl.1"))
+        return answer
+
+    relay.fetch = racing
+    result = relay.run_once()
+    assert result["gaps_open"] == 0 and len(gap_lines(dirs)) == 1 and copied(dirs) == [4]
+
+
+def test_a_rotated_file_that_ends_in_a_partial_line_loses_only_that_line_and_says_so(origin, dirs):
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    with open(audit_path(origin), "ab") as handle:
+        handle.write(b'{"n":2}\n{"n":')
+    rotate(origin)
+    put(origin, "audit.jsonl", [4])
+    result = relay.run_once()
+    assert copied(dirs) == [1, 2, 4] and result["gaps_open"] == 0
+    assert [g["cause"] for g in gap_lines(dirs)] == [{"name": "source_rotated", "error": "PartialLine"}]
+
+
+def test_per_process_files_are_separate_streams_and_their_backups_are_not(origin, dirs):
+    names = ("engine.api.pid11.jsonl", "engine.worker.pid12.jsonl")
+    for number, name in enumerate(names):
+        put(origin, name, [number * 10 + 1, number * 10 + 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    for number, name in enumerate(names):
+        put(origin, name, [number * 10 + 3], mode="ab")
+    rotate(origin, names[1])
+    put(origin, names[1], [14])
+    relay.run_once()
+    assert copied(dirs, names[0]) == [1, 2, 3] and copied(dirs, names[1]) == [11, 12, 13, 14]
+    assert sorted(key for key in relay.state["streams"] if key.startswith("engine_audit/")) == [f"engine_audit/{n}" for n in names]
+    assert relay.run_once()["gaps_open"] == 0
+
+
+def test_the_real_plugin_writer_rotating_many_times_is_relayed_whole_and_in_order(origin, dirs):
+    from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions
+
+    path = audit_path(origin, "engine.api.pid42.jsonl")
+    relay = make(origin, dirs, audit=True)
+    expected = []
+    with AuditSpanWriter(path, max_bytes=600, backup_count=3, options=WriterOptions(async_write=False)) as writer:
+        relay.run_once()  # the relay sees the stream before its first rotation; older backups are not copied by design
+        for batch in range(12):
+            for item in range(3):
+                request_id = f"req-{batch}-{item}"
+                expected.append(request_id)
+                assert writer.write_span(stage="s", request_id=request_id, start_mono_ns=1, end_mono_ns=2,
+                                         start_wall="2026-12-02T00:00:00Z", end_wall="2026-12-02T00:00:01Z")
+            relay.run_once()
+        relay.run_once()
+    got = [json.loads(line).get("request_id") for line in (dirs["audit"] / "engine.api.pid42.jsonl").read_bytes().splitlines()]
+    assert got == expected and relay.run_once()["gaps_open"] == 0
+    assert not list(dirs["audit"].glob("*.segment-*"))
+    assert any(name.endswith(".jsonl.1") for name in os.listdir(origin.roots["engine_audit"]))
 
 
 def test_audit_collection_is_off_when_no_audit_directory_is_given(origin, dirs):
@@ -493,6 +703,361 @@ def test_an_absent_audit_directory_on_the_engine_node_is_not_a_failure(origin, d
     os.rmdir(origin.roots["engine_audit"])
     result = make(origin, dirs, audit=True).run_once()
     assert result["failures"] == [] and result["ok"] is True
+
+
+def four_generations(origin, dirs):
+    """The relay has read [1]; before its next cycle the writer rotated three times: .3=[1] .2=[2] .1=[3], live=[4]."""
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    for number in (2, 3, 4):
+        rotate(origin)
+        put(origin, "audit.jsonl", [number])
+    return relay
+
+
+def test_rotations_with_every_backup_still_there_continue_without_a_gap(origin, dirs):
+    relay = four_generations(origin, dirs)
+    result = relay.run_once()
+    assert copied(dirs) == [1, 2, 3, 4] and result["gaps_open"] == 0
+
+
+@pytest.mark.parametrize("missing, expected", [(2, [1, 3, 4]), (1, [1, 2, 4])])
+def test_a_backup_generation_that_is_gone_before_it_was_copied_is_a_gap(origin, dirs, missing, expected):
+    relay = four_generations(origin, dirs)
+    os.unlink(audit_path(origin, f"audit.jsonl.{missing}"))
+    result = relay.run_once()
+    assert copied(dirs) == expected and result["gaps_open"] == 0
+    assert [(g["cause"]["name"], g["cause"]["error"]) for g in gap_lines(dirs)] == [("source_rotated", "MissingGeneration")]
+
+
+def test_two_missing_newest_generations_are_one_hole_and_one_line(origin, dirs):
+    relay = four_generations(origin, dirs)
+    os.unlink(audit_path(origin, "audit.jsonl.2"))
+    os.unlink(audit_path(origin, "audit.jsonl.1"))
+    result = relay.run_once()
+    assert copied(dirs) == [1, 4] and result["gaps_open"] == 0
+    assert [g["cause"]["error"] for g in gap_lines(dirs)] == ["MissingGeneration"], "one hole, one line"
+
+
+def test_a_missing_generation_is_found_even_when_the_copy_takes_several_cycles(origin, dirs, monkeypatch):
+    monkeypatch.setattr(relay_mod, "ROTATION_CHUNKS", 2)
+    monkeypatch.setattr(reader, "MAX_READ", 64)
+    put(origin, "audit.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put(origin, "audit.jsonl", range(2, 40), mode="ab")
+    rotate(origin)
+    put(origin, "audit.jsonl", range(40, 80))
+    rotate(origin)
+    put(origin, "audit.jsonl", [100])
+    rotate(origin)
+    put(origin, "audit.jsonl", [200])
+    os.unlink(audit_path(origin, "audit.jsonl.2"))  # the 40..79 generation
+    for _ in range(40):
+        relay.run_once()
+        if copied(dirs)[-1] == 200:
+            break
+    assert copied(dirs) == [*range(1, 40), 100, 200]
+    assert [g["cause"]["error"] for g in gap_lines(dirs)] == ["MissingGeneration"], "the hole is recorded, not skipped"
+
+
+def test_a_cut_listing_is_reported_and_the_newest_files_are_still_copied(origin, dirs, monkeypatch):
+    monkeypatch.setenv(reader.LIMIT_ENV, "2")
+    base = 1_700_000_000
+    for index, name in enumerate(("a.engine.pid1.jsonl", "a.engine.pid2.jsonl", "a.engine.pid3.jsonl")):
+        put(origin, name, [index + 1])
+        os.utime(audit_path(origin, name), ns=((base + index) * 10**9,) * 2)
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    result = relay.run_once()
+    assert result["failures"] == ["AUDIT_LIST_TRUNCATED"] and result["ok"] is False
+    assert result["heartbeat_refreshed"] is True
+    assert sorted(p.name for p in dirs["audit"].glob("*.jsonl") if p.name != "relay-provenance.jsonl") == [
+        "a.engine.pid2.jsonl", "a.engine.pid3.jsonl"]
+
+
+def test_a_file_that_fell_out_of_a_cut_listing_is_still_followed_once_known(origin, dirs, monkeypatch):
+    put(origin, "a.engine.pid1.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    monkeypatch.setenv(reader.LIMIT_ENV, "1")
+    put(origin, "a.engine.pid2.jsonl", [9])
+    os.utime(audit_path(origin, "a.engine.pid2.jsonl"), ns=(2 * 10**18,) * 2)
+    put(origin, "a.engine.pid1.jsonl", [2], mode="ab")
+    relay.run_once()
+    assert copied(dirs, "a.engine.pid1.jsonl") == [1, 2] and copied(dirs, "a.engine.pid2.jsonl") == [9]
+
+
+def test_a_listing_that_fits_is_not_reported(origin, dirs, monkeypatch):
+    monkeypatch.setenv(reader.LIMIT_ENV, "3")
+    for name in ("a.jsonl", "b.jsonl", "c.jsonl"):
+        put(origin, name, [1])
+    result = make(origin, dirs, audit=True).run_once()
+    assert result["failures"] == [] and result["ok"] is True
+
+
+def test_an_older_reader_without_the_truncation_fields_is_not_reported(origin, dirs):
+    put(origin, "a.jsonl", [1])
+    relay = make(origin, dirs, audit=True)
+    real = relay.fetch
+
+    def fetch(args, stdin=None):
+        answer = real(args, stdin)
+        if args[0] == "list":
+            for key in ("truncated", "total", "limit"):
+                answer.pop(key, None)
+        return answer
+
+    relay.fetch = fetch
+    assert relay.run_once()["failures"] == []
+
+
+# --- audit-plugin slot files (fixed size, overwritten in place) -------------------------------
+
+SLOT_BYTES = 64 * 1024
+SLOT_NAME = "audit.engine.pid4242.slots"
+
+
+def slot_body(tag, size=SLOT_BYTES):
+    unit = b"slot-%d|" % tag
+    return (unit * (size // len(unit) + 1))[:size]
+
+
+def put_slots(origin, name=SLOT_NAME, tag=1, size=SLOT_BYTES):
+    """The plugin keeps one fixed-size file per process and overwrites it in place."""
+    body = slot_body(tag, size)[:size]
+    path = audit_path(origin, name)
+    with open(path, "r+b" if os.path.exists(path) else "wb") as handle:
+        handle.write(body)
+    return body
+
+
+def slot_calls(origin):
+    return [call for call in origin.calls if call[:2] == ["read", "engine_audit"] and call[2].endswith(".slots")]
+
+
+def test_slot_files_are_never_appended_like_a_record_stream(origin, dirs):
+    put(origin, "audit.engine.pid4242.jsonl", [1, 2])
+    put_slots(origin)
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    assert sorted(relay.state["streams"]) == ["engine_audit/audit.engine.pid4242.jsonl", "management_access/access.jsonl"]
+    assert copied(dirs, "audit.engine.pid4242.jsonl") == [1, 2]
+    assert all(entry["stream"] != f"engine_audit/{SLOT_NAME}" for entry in provenance(dirs["audit"]))
+    assert not list(dirs["audit"].glob("*.segment-*"))
+
+
+def test_only_jsonl_names_are_appended(origin, dirs):
+    put(origin, "audit.engine.pid1.jsonl", [1])
+    for name in ("notes.txt", "audit.engine.pid1.slots.tmp"):
+        with open(audit_path(origin, name), "wb") as handle:
+            handle.write(b"x\n")
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    assert sorted(k for k in relay.state["streams"] if k.startswith("engine_audit/")) == ["engine_audit/audit.engine.pid1.jsonl"]
+    assert not (dirs["audit"] / "notes.txt").exists()
+
+
+def test_a_stream_state_left_by_an_older_relay_for_a_slot_file_is_not_followed(origin, dirs):
+    put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    relay.state["streams"][f"engine_audit/{SLOT_NAME}"] = {"segment": 1, "inode": 1, "offset": 10, "head_b64": ""}
+    relay.run_once()
+    assert not any(call[:2] == ["read", "engine_audit"] and call[2].endswith(".slots") and call[3] != "0" for call in origin.calls)
+    assert not list(dirs["audit"].glob("*.segment-*"))
+
+
+def test_a_slot_file_is_copied_whole_to_the_same_name_and_overwritten_every_cycle(origin, dirs):
+    first = put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    result = relay.run_once()
+    target = dirs["audit"] / SLOT_NAME
+    assert result["ok"] is True and target.read_bytes() == first and oct(target.stat().st_mode & 0o777) == "0o640"
+    second = put_slots(origin, tag=2)
+    relay.run_once()
+    assert target.read_bytes() == second and len(second) == SLOT_BYTES
+    assert not [n for n in os.listdir(dirs["audit"]) if n.endswith(".tmp")]
+    assert len(slot_calls(origin)) == 2, "one read per file per cycle"
+
+
+def test_a_slot_changed_beyond_the_first_4kib_still_reaches_the_control_node(origin, dirs):
+    """Same inode, same size, same first 4 KiB: only the whole-file snapshot can see this change."""
+    path = audit_path(origin, SLOT_NAME)
+    first = put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    before = os.stat(path)
+    for offset in (4096, 20000, SLOT_BYTES - 1):
+        with open(path, "r+b") as handle:
+            handle.seek(offset)
+            handle.write(b"\xee")
+        changed = bytearray(first)
+        for at in (4096, 20000, SLOT_BYTES - 1):
+            if at <= offset:
+                changed[at] = 0xEE
+        result = relay.run_once()
+        assert result["ok"] is True and result["gaps_open"] == 0
+        assert (dirs["audit"] / SLOT_NAME).read_bytes() == bytes(changed)
+        assert (dirs["audit"] / SLOT_NAME).read_bytes()[:4096] == first[:4096]
+    after = os.stat(path)
+    assert (before.st_ino, before.st_size) == (after.st_ino, after.st_size)
+
+
+def test_each_slot_copy_records_where_it_came_from_beside_it(origin, dirs):
+    body = put_slots(origin)
+    clock = Clock()
+    make(origin, dirs, clock, audit=True).run_once()
+    note = json.loads((dirs["audit"] / f"{SLOT_NAME}.relay.json").read_text())
+    assert note["node"] == NODE and note["trust"] == relay_mod.TRUST and note["transport"] == relay_mod.TRANSPORT
+    assert note["size"] == SLOT_BYTES and note["sha256"] == hashlib.sha256(body).hexdigest()
+    assert note["received_at"] == clock.now.isoformat() and note["origin_node_time_ns"] > 10**18
+
+
+def test_the_last_slot_arrives_in_the_cycle_after_the_engine_dies(origin, dirs):
+    put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    last = put_slots(origin, tag=2)  # written just before the process was killed
+    origin.beat(age_s=60, state="stopped")
+    result = relay.run_once()
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == last
+    assert result["ok"] is True and result["slots_copied"] == 1
+    relay.run_once()  # the file stays on the engine node; later cycles keep the same last slot
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == last
+
+
+def test_slots_of_every_process_are_copied_including_those_of_dead_ones(origin, dirs):
+    bodies = {n: put_slots(origin, n, tag=i) for i, n in enumerate(("a.engine.pid1.slots", "a.engine.pid2.slots", "a.plugin.pid3.slots"))}
+    relay = make(origin, dirs, audit=True)
+    assert relay.run_once()["slots_copied"] == 3
+    assert {n: (dirs["audit"] / n).read_bytes() for n in bodies} == bodies
+
+
+def test_a_cycle_that_cannot_reach_the_node_leaves_the_old_slot_copy_alone(origin, dirs):
+    old = put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put_slots(origin, tag=2)
+    origin.down = "TIMEOUT"
+    result = relay.run_once()
+    assert result["transport_failed"] is True and (dirs["audit"] / SLOT_NAME).read_bytes() == old
+    assert result["failures"] == ["TIMEOUT"] and len(slot_calls(origin)) == 1, "no slot read is tried once the hop is known to be down"
+    origin.down = None
+    relay.run_once()
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == slot_body(2)[:SLOT_BYTES]
+
+
+@pytest.mark.parametrize("size", [0, 100, SLOT_BYTES - 1, SLOT_BYTES + 1])
+def test_a_slot_file_of_the_wrong_size_is_refused_and_the_old_copy_stays(origin, dirs, size):
+    old = put_slots(origin, "good.engine.pid1.slots", tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    with open(audit_path(origin, "good.engine.pid1.slots"), "wb") as handle:
+        handle.write(slot_body(9, size)[:size])
+    result = relay.run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and result["ok"] is False
+    assert (dirs["audit"] / "good.engine.pid1.slots").read_bytes() == old
+
+
+def test_one_bad_slot_file_does_not_stop_the_others_or_the_heartbeat(origin, dirs):
+    with open(audit_path(origin, "a.engine.pid1.slots"), "wb") as handle:
+        handle.write(b"short")
+    body = put_slots(origin, "b.engine.pid2.slots", tag=3)
+    result = make(origin, dirs, audit=True).run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and result["slots_copied"] == 1
+    assert (dirs["audit"] / "b.engine.pid2.slots").read_bytes() == body and not (dirs["audit"] / "a.engine.pid1.slots").exists()
+    assert out(dirs, "heartbeat.json").exists()
+
+
+def test_a_hop_failure_while_reading_slots_stops_that_cycle_without_opening_a_stream_gap(origin, dirs):
+    first = put_slots(origin, "a.engine.pid1.slots", tag=1)
+    put_slots(origin, "b.engine.pid2.slots", tag=2)
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put_slots(origin, "a.engine.pid1.slots", tag=5)
+    real, reads = relay.fetch, []
+
+    def fetch(args, stdin=None):
+        if args[:2] == ["read", "engine_audit"] and args[2].endswith(".slots"):
+            reads.append(args[2])
+            raise relay_mod.PullFailure("TIMEOUT")
+        return real(args, stdin)
+
+    relay.fetch = fetch
+    result = relay.run_once()
+    assert result["failures"] == ["TIMEOUT"] and reads == ["a.engine.pid1.slots"]
+    assert result["transport_failed"] is False and relay.state["gaps"] == []
+    assert (dirs["audit"] / "a.engine.pid1.slots").read_bytes() == first
+
+
+def test_a_slot_file_removed_from_the_engine_node_is_no_longer_read_but_its_copy_is_kept(origin, dirs):
+    body = put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    os.unlink(audit_path(origin, SLOT_NAME))
+    reads_before = len(slot_calls(origin))
+    result = relay.run_once()
+    assert result["ok"] is True and len(slot_calls(origin)) == reads_before
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == body
+
+
+def test_an_answer_that_is_not_valid_base64_is_refused_like_a_wrong_size(origin, dirs):
+    put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    real = relay.fetch
+
+    def fetch(args, stdin=None):
+        answer = real(args, stdin)
+        if args[:2] == ["read", "engine_audit"] and args[2].endswith(".slots"):
+            answer["data_b64"] = "!!not base64!!"
+        return answer
+
+    relay.fetch = fetch
+    result = relay.run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and not (dirs["audit"] / SLOT_NAME).exists()
+
+
+def test_a_slot_file_that_vanishes_between_the_listing_and_the_read_is_skipped_quietly(origin, dirs):
+    put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    real = relay.fetch
+
+    def fetch(args, stdin=None):
+        if args[:2] == ["read", "engine_audit"] and args[2].endswith(".slots"):
+            os.unlink(audit_path(origin, SLOT_NAME))
+        return real(args, stdin)
+
+    relay.fetch = fetch
+    result = relay.run_once()
+    assert result["ok"] is True and result["slots_copied"] == 0 and not (dirs["audit"] / SLOT_NAME).exists()
+
+
+def test_an_unwritable_slot_destination_is_an_output_failure_not_a_crash(origin, dirs):
+    put_slots(origin)
+    (dirs["audit"] / SLOT_NAME).mkdir()
+    result = make(origin, dirs, audit=True).run_once()
+    assert result["failures"] == ["OUTPUT_UNSAFE"] and result["ok"] is False
+
+
+def test_slot_files_are_not_read_when_no_audit_directory_is_given(origin, dirs):
+    put_slots(origin)
+    make(origin, dirs).run_once()
+    assert not slot_calls(origin)
+
+
+def test_a_slot_failure_does_not_hold_back_the_heartbeat_or_the_stream_copies(origin, dirs):
+    put(origin, "audit.engine.pid1.jsonl", [1, 2, 3])
+    with open(audit_path(origin, "audit.engine.pid1.slots"), "wb") as handle:
+        handle.write(b"short")
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    result = relay.run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and result["heartbeat_refreshed"] is True
+    assert copied(dirs, "audit.engine.pid1.jsonl") == [1, 2, 3]
+    assert relay.state["last_ok_at"] is not None
 
 
 # --- the kubectl hop -------------------------------------------------------------------------
@@ -957,3 +1522,159 @@ def test_gpu_interval_must_be_positive():
         with pytest.raises(SystemExit) as caught:
             relay_mod.main(base + ["--gpu-interval", value], fetch=lambda args, stdin=None: {})
         assert caught.value.code == 2
+
+
+# --- gap log: relay-gaps.jsonl (one line per event, append only) ----------------------------
+
+GAP_KEYS = {"schema", "gap_id", "stream", "cause", "opened_at", "closed_at", "last_healthy_at", "segment_before", "segment_after"}
+
+
+def gap_lines(dirs):
+    return [json.loads(line) for line in (dirs["audit"] / "relay-gaps.jsonl").read_text().splitlines()]
+
+
+def test_a_lost_rotation_generation_is_one_closed_gap_line_and_no_open_gap(origin, dirs):
+    clock = Clock()
+    relay = four_generations(origin, dirs)
+    relay.clock = clock
+    good = relay.state["last_ok_at"]
+    os.unlink(audit_path(origin, "audit.jsonl.2"))
+    result = relay.run_once()
+    (line,) = gap_lines(dirs)
+    assert set(line) == GAP_KEYS and line["schema"] == "node-observation-relay-gap/1.0"
+    assert line["stream"] == "engine_audit/audit.jsonl"
+    assert line["cause"] == {"name": "source_rotated", "error": "MissingGeneration"}
+    assert line["closed_at"] == clock().isoformat() and line["opened_at"] == line["last_healthy_at"] == good
+    assert line["segment_before"] == line["segment_after"] == 1  # the stream goes on in the same segment
+    assert relay.state["gaps"] == [] and result["gaps_open"] == 0
+    assert stat.S_IMODE(os.stat(dirs["audit"] / "relay-gaps.jsonl").st_mode) == 0o640
+
+
+def test_a_new_segment_gap_line_names_the_segment_before_and_after(origin, dirs):
+    clock = Clock()
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, clock, audit=True)
+    relay.run_once()
+    good = clock().isoformat()
+    clock.advance(30)
+    os.unlink(audit_path(origin))
+    put(origin, "audit.jsonl", [9])
+    relay.run_once()
+    (line,) = gap_lines(dirs)
+    assert line["cause"] == {"name": "source_truncated", "error": "SourceChanged"}
+    assert (line["segment_before"], line["segment_after"]) == (1, 2)
+    assert line["opened_at"] == line["last_healthy_at"] == good and line["closed_at"] == clock().isoformat()
+    assert relay.state["gaps"] == [] and relay.state["last_gap"]["gap_id"] == line["gap_id"]
+
+
+def test_a_management_stream_gap_is_logged_under_the_management_name(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    with open(origin.access, "wb") as handle:
+        handle.write(b"")
+    origin.record(1)
+    relay.run_once()
+    (line,) = gap_lines(dirs)
+    assert line["stream"] == "management_access/access.jsonl" and line["cause"]["name"] == "source_truncated"
+    assert heartbeat(dirs)["open_gap"] is None and heartbeat(dirs)["last_gap"]["gap_id"] == line["gap_id"]
+
+
+def test_a_transport_break_is_an_open_line_and_later_a_closed_line_with_the_same_id(origin, dirs):
+    clock = Clock()
+    origin.record(1)
+    relay = make(origin, dirs, clock, audit=True)
+    relay.run_once()
+    good = clock().isoformat()
+    origin.down = "TIMEOUT"
+    clock.advance(5)
+    relay.run_once()
+    clock.advance(5)
+    relay.run_once()  # a second failed attempt is not a second event
+    (opened,) = gap_lines(dirs)
+    assert opened["closed_at"] is None and opened["stream"] is None and opened["last_healthy_at"] == good
+    assert opened["cause"] == {"name": "transport", "error": "TIMEOUT"}
+    assert (opened["segment_before"], opened["segment_after"]) == (None, None)
+    origin.down = None
+    clock.advance(5)
+    relay.run_once()
+    first, second = gap_lines(dirs)
+    assert first == opened, "the open line is never rewritten"
+    assert second["gap_id"] == opened["gap_id"] and second["closed_at"] == clock().isoformat()
+    assert second["opened_at"] == opened["opened_at"] and second["cause"] == opened["cause"]
+
+
+def test_the_gap_log_and_an_open_transport_gap_survive_a_restart(origin, dirs):
+    clock = Clock()
+    origin.record(1)
+    relay = make(origin, dirs, clock, audit=True)
+    relay.run_once()
+    origin.down = "TIMEOUT"
+    relay.run_once()
+    before = (dirs["audit"] / "relay-gaps.jsonl").read_bytes()
+    origin.down = None
+    again = make(origin, dirs, clock, audit=True)
+    again.run_once()
+    after = (dirs["audit"] / "relay-gaps.jsonl").read_bytes()
+    assert after.startswith(before) and len(gap_lines(dirs)) == 2
+    first, second = gap_lines(dirs)
+    assert first["gap_id"] == second["gap_id"] and second["closed_at"] is not None
+
+
+def test_events_are_appended_in_order_and_old_lines_stay_as_they_were(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    for number in (3, 4):
+        os.unlink(audit_path(origin))
+        put(origin, "audit.jsonl", [number])
+        relay.run_once()
+        if number == 3:
+            first_bytes = (dirs["audit"] / "relay-gaps.jsonl").read_bytes()
+    lines_ = gap_lines(dirs)
+    assert [(g["segment_before"], g["segment_after"]) for g in lines_] == [(1, 2), (2, 3)]
+    assert (dirs["audit"] / "relay-gaps.jsonl").read_bytes().startswith(first_bytes)
+    assert len({g["gap_id"] for g in lines_}) == 2
+
+
+def test_without_an_audit_dir_no_gap_log_is_written_and_the_heartbeat_still_shows_the_gap(origin, dirs):
+    origin.record(2)
+    relay = make(origin, dirs)
+    relay.run_once()
+    with open(origin.access, "wb") as handle:
+        handle.write(b"")
+    relay.run_once()
+    assert not (dirs["audit"] / "relay-gaps.jsonl").exists() and not relay.state.get("gap_lines"), "nothing piles up in the state"
+    assert heartbeat(dirs)["last_gap"]["cause"][0]["name"] == "source_truncated"
+
+
+def test_a_gap_line_that_cannot_be_written_is_reported_and_written_on_a_later_cycle(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    target = dirs["audit"] / "relay-gaps.jsonl"
+    os.symlink(dirs["audit"] / "elsewhere", target)  # the writer refuses to follow it
+    os.unlink(audit_path(origin))
+    put(origin, "audit.jsonl", [9])
+    result = relay.run_once()
+    assert "GAP_LOG_FAILED" in result["failures"] and result["ok"] is False
+    os.unlink(target)
+    again = make(origin, dirs, audit=True)  # even a restart keeps the line that is still owed
+    assert again.run_once()["failures"] == []
+    (line,) = gap_lines(dirs)
+    assert line["cause"]["name"] == "source_truncated"
+    assert again.run_once()["failures"] == [] and len(gap_lines(dirs)) == 1, "written once"
+
+
+def test_the_gap_log_is_readable_by_its_group_whatever_the_umask(origin, dirs):
+    put(origin, "audit.jsonl", [1, 2])
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    os.unlink(audit_path(origin))
+    put(origin, "audit.jsonl", [9])
+    previous = os.umask(0o077)
+    try:
+        relay.run_once()
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(os.stat(dirs["audit"] / "relay-gaps.jsonl").st_mode) == 0o640

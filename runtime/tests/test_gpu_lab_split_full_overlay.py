@@ -157,3 +157,17 @@ def test_the_relay_reads_the_approved_manifest_the_gateway_mounts(full):
     assert gateway_path.startswith(mount["mountPath"] + "/")
     assert relay.asset_manifest == host + gateway_path[len(mount["mountPath"]):]
     assert host in service["ReadOnlyPaths"]
+
+
+def test_the_pod_source_of_the_image_check_is_on_in_the_complete_path(full):
+    """An approved image digest is only compared when the Gateway has a Pod list to read."""
+    args = spec(full)["containers"][0]["args"]
+    assert value_of(args, "--target-pod-snapshot") == ["/srv/serving/observation/target-pods.json"]
+    assert "--target-pod-status" not in args, "the Gateway Pod has no kubectl; the host service writes the snapshot"
+    parsed = build_parser().parse_args(args)
+    options = _options_from_args(parsed)
+    options["data_dir"] = parsed.data_dir
+    assert MVPConfig(**options).target_pod_snapshot == "/srv/serving/observation/target-pods.json"
+    volumes = {v["name"]: v for v in spec(full)["volumes"]}
+    mounts = [m for m in spec(full)["containers"][0]["volumeMounts"] if "/srv/serving/observation/target-pods.json".startswith(m["mountPath"])]
+    assert mounts and all(m.get("readOnly") is True for m in mounts) and all(m["name"] in volumes for m in mounts)

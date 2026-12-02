@@ -9,7 +9,9 @@ already reads, as the Gateway's own user so its owner check passes unchanged.
 Rules (docs: 09_테스트베드 "끊겼을 때"):
 - Resume at the last complete line. If the source shrank, was replaced, or its
   leading bytes differ, do not append to the old copy: keep the old copy under a
-  segment name, start a new segment, and leave a gap open.
+  segment name, start a new segment, and record a closed gap (a loss is over the
+  moment it is seen; only a broken transport stays open until it recovers).
+- Every gap event is also one line of `relay-gaps.jsonl` in --audit-dir (append only).
 - The relayed heartbeat is written by the relay with the relay's own clock, and
   only when this cycle's pulls all worked AND the origin heartbeat is under 15 s
   old by the origin node's clock. Otherwise it is left alone, so the Gateway's
@@ -37,10 +39,10 @@ import sys
 import threading
 import time
 from typing import Any, Callable
-import uuid
 
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 from tools import node_agent_reader as reader
+from tools.node_relay_gaplog import GapLogMixin, new_gap
 
 STATE_SCHEMA = "node-observation-relay-state/1.0"
 PROVENANCE_SCHEMA = "node-observation-relay-provenance/1.0"
@@ -49,6 +51,8 @@ TRANSPORT = "kubectl-exec"
 TRUST = "untrusted_observation"
 STALE_AFTER_S = 15.0
 MAX_CHUNKS = 16
+ROTATION_CHUNKS = 64  # chunks one cycle may spend catching up on rotated backups of one stream
+MAX_RESTARTS = 4  # source changes one cycle follows before it stops and lets the next cycle go on
 MAX_LINE = 1024 * 1024
 MANAGEMENT_STREAM = ("management_access", "access.jsonl")
 HEARTBEAT_SOURCE = ("management_access", "heartbeat.json")
@@ -62,6 +66,10 @@ GPU_PROVENANCE_SCHEMA = "node-observation-relay-gpu-provenance/1.0"
 MAX_GPU_BYTES = 256 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _ROTATED = re.compile(r"\.[0-9]+$")
+AUDIT_SUFFIX = ".jsonl"  # the only audit files that are appended to
+SLOT_SUFFIX = ".slots"  # fixed-size, overwritten in place: copied whole every cycle, never appended
+SLOT_BYTES = 64 * 1024
+SLOT_PROVENANCE_SCHEMA = "node-observation-relay-slots-provenance/1.0"
 
 
 class PullFailure(Exception):
@@ -80,6 +88,14 @@ class RelayError(Exception):
 
 class OutputUnsafe(Exception):
     pass
+
+
+class _Changed(Exception):
+    """The file under a stream's name is not the one being read (`cause` is the gap cause)."""
+
+    def __init__(self, cause: str, answer: dict):
+        super().__init__(cause)
+        self.cause, self.answer = cause, answer
 
 
 class KubectlFetch:
@@ -167,15 +183,9 @@ def _need(answer: dict, **types: type) -> None:
             raise PullFailure("BAD_RESPONSE")
 
 
-def _gap(cause: str, error: str, now: datetime, last_healthy_at: str | None, attempts: int = 0) -> dict:
-    return {
-        "gap_id": uuid.uuid4().hex, "opened_at": _iso(now), "backfill_since": _iso(now),
-        "last_healthy_at": last_healthy_at, "cause": [{"name": cause, "error": error}],
-        "attempts": attempts, "closed_at": None, "backfill": None,
-    }
+class Relay(GapLogMixin):
+    _append_error = OutputUnsafe
 
-
-class Relay:
     def __init__(self, fetch: Callable[[list[str]], dict], *, node: str, management_dir: str | Path,
                  state_dir: str | Path, audit_dir: str | Path | None = None, expect_uid: int = 10000,
                  clock: Callable[[], datetime] | None = None):
@@ -187,6 +197,8 @@ class Relay:
         self.state_dir = Path(state_dir).absolute()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.state = self._load_state()
+        self._slot_names: list[str] = []
+        self._listing_cut = False  # the engine node's audit listing left files out (reader limit)
 
     # --- state ---------------------------------------------------------------------------
 
@@ -230,6 +242,7 @@ class Relay:
             info = os.fstat(descriptor)
             if info.st_uid != os.geteuid() or not os.path.isfile(path):
                 raise OutputUnsafe(str(path.name))
+            os.fchmod(descriptor, 0o640)  # not whatever the umask left: the reading group must be able to read it
             view = memoryview(data)
             while view:
                 view = view[os.write(descriptor, view):]
@@ -259,8 +272,9 @@ class Relay:
     # --- gaps ----------------------------------------------------------------------------
 
     def _open_gap(self, cause: str, error: str, now: datetime, attempts: int = 0) -> dict:
-        gap = _gap(cause, error, now, self.state["last_ok_at"], attempts)
+        gap = new_gap(cause, error, now, self.state["last_ok_at"], attempts)
         self.state["gaps"].append(gap)
+        self._log_gap(gap, None, None, None)
         return gap
 
     def _transport_gap(self) -> dict | None:
@@ -281,6 +295,7 @@ class Relay:
         gap.update(closed_at=_iso(now), backfill="resumed_from_saved_offset")
         self.state["gaps"].remove(gap)
         self.state["last_gap"] = gap
+        self._log_gap(gap, None, None, None)
         self.state["reconnect_count"] += 1
 
     # --- streams -------------------------------------------------------------------------
@@ -301,33 +316,34 @@ class Relay:
             return "source_replaced"
         return None
 
-    def _new_segment(self, live: Path, stream: dict, cause: str, answer: dict | None, now: datetime) -> None:
-        self._open_gap(cause, "SourceChanged", now)
+    def _new_segment(self, key: str, live: Path, stream: dict, cause: str, answer: dict | None, now: datetime) -> None:
+        self._lose(key, cause, "SourceChanged", now, stream["segment"], stream["segment"] + 1)
         self._start_segment_file(live, stream["segment"])
         stream.update(segment=stream["segment"] + 1, inode=None if answer is None else answer["inode"], offset=0, head_b64="")
 
-    def _pull_stream(self, key: str, now: datetime, written: dict[str, int]) -> None:
+    def _read_into(self, key: str, source: str, now: datetime, written: dict[str, int], chunks: int) -> tuple[str, int, int]:
+        """Copy `source` from the saved offset to the stream's output copy.
+
+        Returns (status, chunks used, bytes of a last line that has no newline yet). Status is "eof",
+        "budget" (more to read), or "absent". A different file under that name raises _Changed.
+        """
         group, name = key.split("/", 1)
         directory = self._directory(group)
         live = directory / name
         stream = self._stream(key)
         pending = b""
-        for _ in range(MAX_CHUNKS):
+        for used in range(1, chunks + 1):
             head = base64.b64decode(stream["head_b64"])
             offset = stream["offset"] + len(pending)
-            answer = self.fetch(["read", group, name, str(offset), str(reader.MAX_READ), str(len(head))])
+            answer = self.fetch(["read", group, source, str(offset), str(reader.MAX_READ), str(len(head))])
             if not answer["ok"]:
                 if answer.get("code") == "ABSENT":
-                    if stream["inode"] is not None:
-                        self._new_segment(live, stream, "source_removed", None, now)
-                    return
+                    return "absent", used, 0
                 raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
             _need(answer, size=int, inode=int, eof=bool, data_b64=str, prefix_length=int, prefix_sha256=str, node_time_ns=int)
             cause = self._discontinuity(stream, answer)
             if cause:
-                self._new_segment(live, stream, cause, answer, now)
-                pending = b""
-                continue
+                raise _Changed(cause, answer)
             if stream["inode"] is None:
                 stream["inode"] = answer["inode"]
             try:
@@ -341,7 +357,7 @@ class Relay:
                 self._append(live, chunk)
                 self._provenance(directory, {
                     "schema": PROVENANCE_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
-                    "stream": key, "segment": stream["segment"], "start": start, "end": start + cut,
+                    "stream": key, "source": source, "segment": stream["segment"], "start": start, "end": start + cut,
                     "sha256": hashlib.sha256(chunk).hexdigest(), "received_at": _iso(now),
                     "origin_node_time_ns": answer["node_time_ns"],
                 })
@@ -351,18 +367,153 @@ class Relay:
                 written[key] = written.get(key, 0) + cut
             pending = buffer[cut:]
             if answer["eof"] or not data or len(pending) > MAX_LINE:
-                return
+                return "eof", used, len(pending)
+        return "budget", chunks, len(pending)
+
+    def _rotated_chain(self, group: str, name: str, inode: int | None) -> list[tuple[int, dict]] | None:
+        """The backups of `name` from the file with `inode` up to the newest one, oldest first, as
+        (generation number, entry). None: the file is not among the backups."""
+        answer = self.fetch(["list", group])
+        if not answer["ok"]:
+            if answer.get("code") == "ABSENT":
+                return None
+            raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
+        _need(answer, entries=list)
+        pattern = re.compile(re.escape(name) + r"\.([0-9]+)")
+        backups = sorted(
+            ((int(match.group(1)), entry) for entry in answer["entries"]
+             if isinstance(entry, dict) and isinstance(entry.get("name"), str) and type(entry.get("inode")) is int
+             and (match := pattern.fullmatch(entry["name"]))),
+            key=lambda item: -item[0],
+        )
+        for index, (_number, entry) in enumerate(backups):
+            if entry["inode"] == inode:
+                return backups[index:]
+        return None
+
+    def _follow_rotation(self, key: str, live_answer: dict | None, now: datetime, written: dict[str, int]) -> str | None:
+        """The file this stream was reading was renamed to a backup: copy what is left of it and of any
+        newer backup, then move to the file now under the live name.
+
+        Returns "switched" (caught up; the stream now follows `live_answer`, or waits for a live file),
+        "partial" (more backup to copy next cycle) or None (the old file cannot be found or changed while
+        being read, so continuity is not proven and the caller records a gap).
+        """
+        group, name = key.split("/", 1)
+        stream = self._stream(key)
+        chain = self._rotated_chain(group, name, stream["inode"])
+        if not chain:
+            return None
+        budget = ROTATION_CHUNKS
+        try:
+            expected = chain[0][0]  # backups are numbered down to .1; a skipped number is a generation lost
+            for step, (number, entry) in enumerate(chain):
+                if number != expected:
+                    self._lose(key, "source_rotated", "MissingGeneration", now, stream["segment"], stream["segment"])
+                expected = number - 1
+                if step:
+                    stream.update(inode=entry["inode"], offset=0, head_b64="")
+                status, used, tail = self._read_into(key, entry["name"], now, written, budget)
+                budget -= used
+                if status == "absent":
+                    return None
+                if status == "budget":
+                    return "partial"
+                if tail:
+                    self._lose(key, "source_rotated", "PartialLine", now, stream["segment"], stream["segment"])
+        except _Changed:
+            return None
+        if expected != 0:  # the newest backup(s) are gone
+            self._lose(key, "source_rotated", "MissingGeneration", now, stream["segment"], stream["segment"])
+        if live_answer is not None:
+            stream.update(inode=live_answer["inode"], offset=0, head_b64="")
+        return "switched"
+
+    def _pull_stream(self, key: str, now: datetime, written: dict[str, int]) -> None:
+        group, name = key.split("/", 1)
+        live = self._directory(group) / name
+        stream = self._stream(key)
+        for _ in range(MAX_RESTARTS):
+            try:
+                status, _used, _tail = self._read_into(key, name, now, written, MAX_CHUNKS)
+            except _Changed as change:
+                follows = group == "engine_audit" and change.cause == "source_replaced"
+                outcome = self._follow_rotation(key, change.answer, now, written) if follows else None
+                if outcome == "partial":
+                    return
+                if outcome is None:
+                    self._new_segment(key, live, stream, change.cause, change.answer, now)
+                continue
+            if status == "absent" and stream["inode"] is not None:
+                if group == "engine_audit" and self._follow_rotation(key, None, now, written) is not None:
+                    return
+                self._new_segment(key, live, stream, "source_removed", None, now)
+            return
 
     def _audit_keys(self) -> list[str]:
-        keys = {k for k in self.state["streams"] if k.startswith("engine_audit/")}
+        """Stream keys to append (only `.jsonl`); the slot file names seen in the same listing are kept for `_pull_slots`."""
+        keys = {k for k in self.state["streams"] if k.startswith("engine_audit/") and k.endswith(AUDIT_SUFFIX)}
+        self._slot_names, self._listing_cut = [], False
         answer = self.fetch(["list", "engine_audit"])
         if answer["ok"]:
             _need(answer, entries=list)
-            keys |= {f"engine_audit/{e['name']}" for e in answer["entries"]
-                     if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])}
+            self._listing_cut = answer.get("truncated") is True
+            names = [e["name"] for e in answer["entries"]
+                     if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])]
+            keys |= {f"engine_audit/{n}" for n in names if n.endswith(AUDIT_SUFFIX)}
+            self._slot_names = sorted(n for n in names if n.endswith(SLOT_SUFFIX))
         elif answer.get("code") != "ABSENT":
             raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
         return sorted(keys)
+
+    # --- slot files ----------------------------------------------------------------------
+
+    def _pull_slots(self, now: datetime) -> tuple[int, list[str]]:
+        """Read each slot file whole and overwrite the control-node copy of the same name.
+
+        The newest slots are the last thing a process wrote, so a file is copied on
+        every cycle whether or not its process is still running: it stays on the
+        engine node after the process dies. A file of the wrong size is refused and
+        the copy already here is kept. These failures never hold back the heartbeat.
+        """
+
+        copied, failures = 0, []
+        for name in self._slot_names:
+            try:
+                answer = self.fetch(["read", "engine_audit", name, "0", str(SLOT_BYTES)])
+                if not answer["ok"] and answer.get("code") == "ABSENT":
+                    continue
+                if not answer["ok"]:
+                    raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
+                _need(answer, data_b64=str, node_time_ns=int, eof=bool)
+                data = base64.b64decode(answer["data_b64"], validate=True)
+                if len(data) != SLOT_BYTES or not answer["eof"]:
+                    code = "BAD_SLOTS"
+                else:
+                    self._write_slot(name, data, answer["node_time_ns"], now)
+                    copied += 1
+                    continue
+            except PullFailure as failure:
+                code = failure.code
+                if code not in failures:
+                    failures.append(code)
+                break
+            except ValueError:
+                code = "BAD_SLOTS"
+            except OSError:
+                code = "OUTPUT_UNSAFE"
+            if code not in failures:
+                failures.append(code)
+        return copied, failures
+
+    def _write_slot(self, name: str, data: bytes, node_time_ns: int, now: datetime) -> None:
+        self._atomic(self.audit_dir / name, data, 0o640)  # type: ignore[operator]
+        note = {
+            "schema": SLOT_PROVENANCE_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
+            "received_at": _iso(now), "origin_node_time_ns": node_time_ns,
+            "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        self._atomic(self.audit_dir / f"{name}.relay.json", (json.dumps(note, sort_keys=True) + "\n").encode(), 0o640)  # type: ignore[operator]
 
     # --- heartbeat -----------------------------------------------------------------------
 
@@ -430,13 +581,21 @@ class Relay:
                     refreshed = True
                 except OSError:
                     failures.append("OUTPUT_UNSAFE")
+        slots_copied = 0
+        if self.audit_dir is not None and not transport_failed:
+            slots_copied, slot_failures = self._pull_slots(now)
+            failures.extend(slot_failures)
+        if self._listing_cut:  # files known from earlier cycles are still followed; unseen ones wait for a larger limit
+            failures.append("AUDIT_LIST_TRUNCATED")
+        if not self._flush_gap_lines():
+            failures.append("GAP_LOG_FAILED")
         try:
             self._save_state()
         except OSError:
             failures.append("STATE_WRITE_FAILED")
         return {
             "ok": not failures, "node": self.node, "failures": failures, "transport_failed": transport_failed,
-            "heartbeat_refreshed": refreshed, "written": written,
+            "heartbeat_refreshed": refreshed, "written": written, "slots_copied": slots_copied,
             "gaps_open": sum(1 for g in self.state["gaps"] if g["closed_at"] is None),
         }
 

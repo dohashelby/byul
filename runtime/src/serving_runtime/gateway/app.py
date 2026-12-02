@@ -57,11 +57,13 @@ from serving_runtime.policy.approval import (
     unavailable_policy_result,
 )
 from serving_runtime.gateway.auth import AuthConfigReader, AuthState
+from serving_runtime.target.image_check import apply_image_check, check_running_image, not_configured
 from serving_runtime.target.pod_routes import PodRoute, pod_generation_sha256, select_pod_route
 from serving_runtime.target.target import (
     KubernetesTargetCollector,
     TargetPodSnapshotCollector,
     TargetRegistry,
+    TrustedPodSnapshotCollector,
     load_target,
 )
 from serving_runtime.policy.policy import PolicyState, load_policy, policy_feature_status, require_product_gateway_profile
@@ -498,22 +500,20 @@ class GatewayApp:
                 )
             )
         self._init_target_pod_collector(config, registration, collectors)
+        self._init_image_check(config, registration)
 
-    def _init_target_pod_collector(self, config, registration, collectors):
+    def _pod_source(self, config, registration, *, trusted_input=False, **route_options):
         selector = registration.kubernetes
-        if selector is None:
-            return
-        routing = config.target_pod_route_port is not None
-        route_options = {"route_image_digest": registration.image_digest} if routing else {}
         if config.target_pod_status:
-            source = KubernetesTargetCollector(
+            return KubernetesTargetCollector(
                 selector,
                 timeout_s=config.cilium_timeout_s,
                 engine_kind=registration.engine_kind,
                 **route_options,
             )
-        elif config.target_pod_snapshot is not None:
-            source = TargetPodSnapshotCollector(
+        if config.target_pod_snapshot is not None:
+            collector_class = TrustedPodSnapshotCollector if trusted_input else TargetPodSnapshotCollector
+            return collector_class(
                 config.target_pod_snapshot,
                 selector,
                 stale_after_s=config.collector_stale_after_s,
@@ -521,7 +521,42 @@ class GatewayApp:
                 engine_kind=registration.engine_kind,
                 **route_options,
             )
-        else:
+        return None
+
+    def _init_image_check(self, config, registration):
+        # A second, separate Pod read: the image is judged from the Kubernetes API,
+        # not from anything the engine node reports about itself. With an approved
+        # digest but no way to read the Pod the record still says so (not_configured).
+        self._image_check = None
+        approved = registration.image_digest
+        if approved is None:
+            return
+        selector = registration.kubernetes
+        if selector is None:
+            self._image_check = (None, approved, None, "NO_POD_SELECTOR")
+            return
+        source = self._pod_source(config, registration, trusted_input=True)
+        if source is None:
+            self._image_check = (None, approved, None, "NO_POD_SOURCE")
+            return
+        self._image_check = (source.collect, approved, selector.container, None)
+
+    def _with_image_check(self, result):
+        if self._image_check is None:
+            return result
+        collect, approved, container, reason = self._image_check
+        if collect is None:
+            return apply_image_check(result, not_configured(approved, reason), "engine")
+        return apply_image_check(result, check_running_image(approved, collect), container)
+
+    def _init_target_pod_collector(self, config, registration, collectors):
+        selector = registration.kubernetes
+        if selector is None:
+            return
+        routing = config.target_pod_route_port is not None
+        route_options = {"route_image_digest": registration.image_digest} if routing else {}
+        source = self._pod_source(config, registration, **route_options)
+        if source is None:
             return
         collectors.append(
             Collector(
@@ -644,10 +679,10 @@ class GatewayApp:
             report = read_node_report(
                 self.config.asset_report_path, manifest, max_age_s=self.config.asset_interval_s * 3
             )
-            return report, "node_report"
+            return self._with_image_check(report), "node_report"
         result = check_assets(manifest)
         result["duration_s"] = time.monotonic() - started
-        return result, "local_file"
+        return self._with_image_check(result), "local_file"
 
     @property
     def address(self) -> tuple[str, int]:

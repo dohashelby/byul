@@ -40,12 +40,19 @@ Gateway와 증거 기록을 엔진이 없는 CPU 노드(통제 노드)로 옮기
 완성 경로에서 달라지는 점과 한계:
 - 모델 파일 무결성은 엔진 노드가 승인 manifest(통제 노드에서 파이프로 전달)에 대해 해시하고, Gateway는 그 결과를 신뢰하지 않는 관측(`node_report`)으로 다시 확인한다. 결과가 없거나 오래됐거나 manifest와 다르면 오류로 두며 요청은 막지 않는다.
 - GPU 스냅샷은 바이트 그대로 복사한다. 전달이 멈추면 `stale`로 보이고 0으로 보이지 않는다. `collected_at`은 엔진 노드 시계이므로 엔진 노드가 통제 노드보다 5초 넘게 앞서면 항상 stale로, 뒤처지면 그만큼 일찍 stale로 판정된다. `gpu-state.relay.json`에 시계 차이(`origin_clock_offset_ms`)를 남긴다.
-- 전달이 끊겨도 요청은 막지 않는다. 중계는 gap을 열고 heartbeat 갱신을 멈춘다. Gateway의 15초 규칙으로 수집원이 error가 되고 복구하면 저장된 위치부터 이어 받아 gap을 닫는다(S4-07).
+- 전달이 끊겨도 요청은 막지 않는다. 중계는 전송 gap(`transport`)을 열고 heartbeat 갱신을 멈춘다. Gateway의 15초 규칙으로 수집원이 error가 되고 복구하면 저장된 위치부터 이어 받아 gap을 닫는다(S4-07).
+- 감사 플러그인 기록은 프로세스별 파일(`<stem>.<role>.pid<pid>.jsonl`)이고 가득 차면 `.jsonl.1`로 회전한다. 중계는 파일이 바뀐 것을 알면 읽던 파일의 남은 바이트(백업이 둘 이상 생겼으면 더 새 백업까지)를 먼저 복사하고 새 파일로 넘어가므로 같은 이름의 복사본이 끊김·중복 없이 이어진다. 읽던 파일이 백업에서 없어졌거나(백업 개수 초과), 복사 중 백업이 다시 밀리거나, 마지막 줄이 개행 없이 끝났으면 유실로 기록하고 새 구간으로 나눈다. 중계가 처음 보는 파일의 이전 백업은 복사하지 않는다(중계 시작 전 회전분). 읽던 파일부터 `.1`까지 백업 번호가 연속인지도 확인해, 번호가 비면(예: `.3`, `.1`만 있고 `.2`가 없음) 그 세대는 유실로 보고 `source_rotated`/`MissingGeneration`으로 기록한다. 나머지 세대는 계속 복사한다. 회전 도중(이름 이동 사이)에 목록을 읽으면 드물게 불필요한 gap이 생길 수 있다.
+- 같은 폴더의 `<stem>.<role>.pid<pid>.slots`는 64KiB 고정 크기 파일을 제자리에서 덮어쓰는 슬롯 기록이다. 중계는 `.jsonl`만 이어 붙이고, `.slots`는 매 주기 한 번에 읽어(파일당 `kubectl exec` 한 번) 통제 노드 같은 이름으로 원자적으로 덮어쓰며 옆에 `<이름>.relay.json`(받은 시각·원본 시각·크기·sha256)을 둔다. 엔진이 죽어도 파일은 엔진 노드에 남으므로 다음 주기에 마지막 슬롯이 넘어온다. 크기가 64KiB가 아니면 `BAD_SLOTS`로 거부하고 이전 사본을 그대로 둔다. 슬롯 실패는 heartbeat 갱신을 막지 않는다. 엔진 노드에서 지워진 슬롯 파일의 통제 노드 사본은 지우지 않는다.
+- gap 기록(`--audit-dir/relay-gaps.jsonl`, 권한 0640, 추가만 하고 고치지 않음): 한 줄이 한 사건이다. 키는 `schema`(`node-observation-relay-gap/1.0`), `gap_id`, `stream`(`engine_audit/<이름>` 또는 `management_access/access.jsonl`, 전송 끊김은 `null`), `cause`(`name`·`error`), `opened_at`, `closed_at`, `last_healthy_at`, `segment_before`, `segment_after`이고 시각은 통제 노드 시계의 UTC ISO다. 원본 교체·잘림·삭제·회전 유실(`source_replaced`/`source_truncated`/`source_removed`/`source_rotated`)은 알아챈 즉시 `closed_at`이 채워진 한 줄이다(`opened_at`=`last_healthy_at`=직전 정상 주기, `closed_at`=알아챈 시각). 새 구간이 생기면 `segment_before`→`segment_after`가 N→N+1이고, 구간이 안 바뀌는 회전 유실은 두 값이 같다. 전송 끊김(`transport`)은 열릴 때 `closed_at`이 null인 줄 하나, 복구될 때 같은 `gap_id`로 `closed_at`을 채운 줄 하나이며 재시도마다 줄이 늘지 않고 구간 값은 null이다. 읽는 쪽은 `gap_id`가 같은 줄 중 마지막을 그 사건의 현재 상태로 본다. 크기는 사건 수에 비례한다(한 줄 약 400 B). 쓰지 못하면 줄을 상태 파일에 쌓아 두고 다음 주기에 다시 쓰며 그동안 결과에 `GAP_LOG_FAILED`가 나온다. 쓰기와 상태 저장 사이에서 죽으면 같은 사건이 `gap_id`가 다른 두 줄로 남을 수 있고, 쓰다 실패한 줄은 일부만 남을 수 있어 읽는 쪽은 해석이 안 되는 줄을 건너뛰어야 한다. `--audit-dir` 없이 도는 최소 경로에는 이 파일이 없고, 관리 스트림의 유실은 중계 heartbeat의 `last_gap`(`closed_at` 채움, `backfill`=`not_available`)으로만 남는다. 순간 유실은 더 이상 `open_gap`으로 남지 않고 `relay-state.json`의 `gaps`에도 쌓이지 않는다. 열린 상태는 전송 끊김뿐이다.
+- 엔진 노드 읽기 도구의 파일 목록은 최신 수정 순이고 기본 64개까지만 돌려준다. 넘으면 오래된 파일이 빠지고 응답에 `truncated`·`total`·`limit`가 실린다. 중계는 이를 `AUDIT_LIST_TRUNCATED` 실패로 알리되 heartbeat와 복사는 막지 않는다. 이미 따라가던 파일은 목록에서 빠져도 계속 따라간다. 상한은 에이전트 Pod 환경 변수 `BYUL_READER_LIST_LIMIT`(1~1024)로 바꾸며, 잘못된 값은 `BAD_CONFIG`로 거부한다.
 - 네이티브 관측기 receipts는 되돌리지 않는다(12/1 결정). 완전 경로에서는 통제 노드에 복사한 `engine-audit`를 Gateway가 `--engine-audit-dir`로 읽는다.
 - 통제 노드 kubeconfig의 exec 권한은 새 보호 대상이다.
 
 ## 최소 경로에서 꺼지는 것
 관리 수신부 접근 기록, GPU 지표, 모델 파일 무결성 수집(자산 재검증 요청), 네이티브 관측기 receipts는 통제 노드에서 수집하지 않는다. Gateway 상태 화면에는 미수집으로 보이며 요청 차단과는 무관하다. 결과에는 "모델 파일 무결성 수집이 꺼져 있음"을 적는다. 네이티브 관측기는 12/8 후보판에서도 빼고 한계로 둔다(12/1 결정). 되살리는 경로는 완성 경로 G6~G10이다.
+
+## 이미지 digest 독립 대조
+엔진 노드의 자기 보고(모델 파일 해시)와 별개로, Gateway가 쿠버네티스 Pod 상태의 `imageID`를 직접 읽어 대상 등록의 `engine.image_digest`(승인값)와 비교한다. 결과는 자산 무결성 기록의 `image_check` 키에 따로 남고(상태 `match`/`mismatch`/`unknown`, 읽은 곳, 시각), 불일치면 `image:<컨테이너>` 항목 하나가 `changed`로 더해져 `intact=false`가 된다. 이후는 모델 파일 변경과 같은 `asset_changed` 재검증 경로다. 읽기에 실패하거나 실행 중인 Pod가 없으면 `unknown`으로 남기고 판정은 바꾸지 않는다. 승인 digest가 있으면 항상 기록에 남는다. 그런데 Pod 조회 원천(`--target-pod-status` 또는 `--target-pod-snapshot`)이 없거나 대상 등록에 `kubernetes` 선택자가 없으면 `image_check`를 빼지 않고 상태 `not_configured`(이유 `NO_POD_SOURCE` 또는 `NO_POD_SELECTOR`)로 승인 digest와 함께 남기며, 판정은 바꾸지 않는다. 완성 경로(`gpu-lab-split-full`)는 기본 배포 설정의 `--target-pod-snapshot`을 그대로 쓰므로 원천이 이미 켜져 있고 시험으로 고정했다. 호스트 스냅숏으로 읽을 때는 라우팅과 같은 신뢰 검사를 적용한다: 그룹·다른 사용자가 쓸 수 있는 파일(`mode & 0o022`)이나 미래 시각의 스냅숏은 거부해 `unknown`(`POD_READ_FAILED`)으로 남기고, 그 내용으로 일치·불일치를 판정하지 않는다.
 
 ## 설계와 다르게 한 곳
 - 완성 경로 오버레이는 `gpu-lab-split/full-path`가 아니라 형제 폴더 `gpu-lab-split-full`이다. kustomize는 하위 폴더가 상위를 리소스로 참조하면 순환으로 거부한다.
@@ -56,3 +63,16 @@ Gateway와 증거 기록을 엔진이 없는 CPU 노드(통제 노드)로 옮기
 
 ## 한계
 통제 노드의 kubeconfig(`pods/exec` 권한 포함)는 새 보호 대상이다. 같은 클러스터 안의 노드 분리이며 DMZ 같은 망 분리 구역은 시험하지 않았다. 이 폴더의 SGLang 변형은 없다(`../gpu-lab-sglang`은 분리하지 않았다).
+
+통제 노드의 복사본(`--audit-dir`·`--management-dir`)에는 크기 상한도 보관 기간도 없다. 중계는 `.jsonl`을 이어 붙이기만 하고, 원본이 바뀔 때마다 만드는 `.segment-N` 복사본, `.slots` 복사본과 `.relay.json` 부속 파일, `relay-provenance.jsonl`을 지우지 않는다. 엔진 노드 쪽 상한(플러그인 기본 파일당 32 MiB × 백업 3개)은 통제 노드 복사본에 적용되지 않는다. 정리는 운영자가 한다(승인 후 별도 절차).
+
+예상 크기(계산값, 실측 아님). 가정: 기록 한 줄 512 B, 중계 주기 2초(기본), `.slots` 64 KiB 파일 8개(프로세스·역할 조합), 출처 기록 한 건 약 440 B(예시 값으로 직렬화해 잰 길이).
+| 기록 속도 | 시간당 `.jsonl` | 4시간 | 8시간 |
+|---|---|---|---|
+| 1줄/초 | 1.8 MB | 7 MiB | 14 MiB |
+| 10줄/초 | 18.4 MB | 70 MiB | 141 MiB |
+| 100줄/초 | 184 MB | 703 MiB | 1.4 GiB |
+- `relay-provenance.jsonl`: 데이터가 들어온 주기마다 한 건이라 스트림당 시간당 최대 약 0.8 MB(1800주기 × 440 B).
+- `.slots`: 제자리 덮어쓰기라 늘지 않는다. 8개 기준 512 KiB와 부속 파일 몇 KB.
+- `.segment-N`: 하드링크라 원본 교체 한 번당 그 시점까지의 복사본 크기만큼 남는다. 교체 횟수는 예측할 수 없어 위 표에 넣지 않았다.
+- 엔진이 재시작해 pid가 바뀌면 `.jsonl`·`.slots` 파일이 새로 생겨 이전 pid 파일이 그대로 남는다.

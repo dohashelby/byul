@@ -48,6 +48,9 @@ Gateway와 증거 기록을 엔진이 없는 CPU 노드(통제 노드)로 옮기
 ## 최소 경로에서 꺼지는 것
 관리 수신부 접근 기록, GPU 지표, 모델 파일 무결성 수집(자산 재검증 요청), 네이티브 관측기 receipts는 통제 노드에서 수집하지 않는다. Gateway 상태 화면에는 미수집으로 보이며 요청 차단과는 무관하다. 결과에는 "모델 파일 무결성 수집이 꺼져 있음"을 적는다. 네이티브 관측기는 12/8 후보판에서도 빼고 한계로 둔다(12/1 결정). 되살리는 경로는 완성 경로 G6~G10이다.
 
+## 이미지 digest 독립 대조
+엔진 노드의 자기 보고(모델 파일 해시)와 별개로, Gateway가 쿠버네티스 Pod 상태의 `imageID`를 직접 읽어 대상 등록의 `engine.image_digest`(승인값)와 비교한다. 결과는 자산 무결성 기록의 `image_check` 키에 따로 남고(상태 `match`/`mismatch`/`unknown`, 읽은 곳, 시각), 불일치면 `image:<컨테이너>` 항목 하나가 `changed`로 더해져 `intact=false`가 된다. 이후는 모델 파일 변경과 같은 `asset_changed` 재검증 경로다. 읽기에 실패하거나 실행 중인 Pod가 없으면 `unknown`으로 남기고 판정은 바꾸지 않는다. `--target-pod-status`(직접 조회) 또는 `--target-pod-snapshot`(호스트 스냅숏) 중 하나와 승인 digest가 있을 때만 켜진다.
+
 ## 설계와 다르게 한 곳
 - 완성 경로 오버레이는 `gpu-lab-split/full-path`가 아니라 형제 폴더 `gpu-lab-split-full`이다. kustomize는 하위 폴더가 상위를 리소스로 참조하면 순환으로 거부한다.
 - G10은 별도 도구가 아니라 인수 시험 사례 `S4-07`(`mvp-acceptance`)로 넣었다. 사례 수는 40개가 됐다.

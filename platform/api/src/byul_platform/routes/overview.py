@@ -10,7 +10,7 @@ from ..models import Meta, Overview
 from ..sources.runtime import RuntimeUnauthorized, RuntimeUnavailable
 from ..state import AppState, get_state, partition
 from . import runtime as runtime_routes
-from .verification import latest_result
+from .verification import engine_identity, latest_result
 
 router = APIRouter(prefix="/api", tags=["overview"])
 
@@ -33,7 +33,7 @@ def meta(state: AppState = Depends(get_state)) -> dict[str, Any]:
 
 
 @router.get("/overview", response_model=Overview)
-def overview(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def overview(environment_id: str | None = None, state: AppState = Depends(get_state)) -> dict[str, Any]:
     out: dict[str, Any] = {"requests": None, "status": None, "open_revalidation": None}
     try:
         out["requests"] = runtime_routes.summary(state)
@@ -48,5 +48,20 @@ def overview(state: AppState = Depends(get_state)) -> dict[str, Any]:
         out["open_revalidation"] = sum(1 for r in valid if r["status"] == "open")
     except (RuntimeUnavailable, RuntimeUnauthorized) as error:
         out["revalidation_error"] = _error(error)
-    out["latest_verification"] = latest_result(state)
+    status = (out["status"] or {}).get("item") or {}
+    binding = status.get("update_verification") or {}
+    engine = binding.get("engine")
+    if environment_id is not None:
+        from ..store import InvalidDocId
+        try:
+            revisions = state.environments.revisions(environment_id)
+        except InvalidDocId:
+            revisions = []
+        engine = engine_identity(revisions[-1].document["target"]["engine"]) if revisions else None
+    report = latest_result(state, engine) if engine is not None else None
+    out["latest_verification"] = report
+    if engine is not None and (report is None or (
+        binding.get("engine") == engine and binding.get("state") == "unverified_allowed"
+    )):
+        out["update_verification_label"] = "업데이트 미검증 판본"
     return out

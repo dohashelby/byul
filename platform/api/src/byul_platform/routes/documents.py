@@ -25,6 +25,7 @@ from ..input_models import InputCatalog, PolicyInputRequest, PolicyInputPreview
 from ..inputs import MVP_PACK, environment_input_errors, input_catalog, resolve_policy
 from ..store import DocumentStore, InvalidDocId, RevisionExists, StoredRevision, now_utc
 from ..state import AppState, get_state
+from .verification import engine_identity, latest_result
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
@@ -215,6 +216,7 @@ def save_policy(document: PolicyDoc = Body(...), state: AppState = Depends(get_s
     if doc.get("status", "DRAFT") != "DRAFT":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "DRAFT로만 저장합니다. 확정은 판본 승인으로 합니다"}])
     doc["status"] = "DRAFT"
+    doc.pop("update_verification", None)
     doc["created_at"] = now_utc()
     doc_id = doc.get("policy_id")
     if not isinstance(doc_id, str):
@@ -270,6 +272,29 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, state: AppState = Depends(g
     if latest.document.get("status") != "DRAFT":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "이미 승인된 판본입니다"}])
     doc = copy.deepcopy(latest.document)
+    env_ref = doc.get("environment_ref")
+    engine = engine_identity({})
+    if not body.approved_by.strip():
+        return _reject("SCHEMA_INVALID", [{"path": "/approved_by", "message": "승인자가 필요합니다"}])
+    if env_ref is not None:
+        environment = state.environments.get(env_ref["id"], env_ref["revision"])
+        if environment is not None:
+            target = environment.document["target"]
+            if (environment.sha256 != env_ref["sha256"] or
+                    canonical_sha256(environment.document) != environment.sha256 or
+                    target["target_ref"] != doc["target_ref"]):
+                return _reject("BAD_REQUEST", [{"path": "/environment_ref",
+                               "message": "저장된 승인 대상과 환경이 다릅니다"}], 409)
+            engine = engine_identity(target["engine"])
+    report = latest_result(state, engine)
+    if report is None and not body.allow_unverified_update:
+        return _reject("STATUS_NOT_ALLOWED", [{"path": "/allow_unverified_update",
+                       "message": "대상 판본과 digest에 일치하는 RPT가 없습니다. 미검증 판본 허용을 확인하세요."}], 409)
+    doc["update_verification"] = {
+        "state": "report_found" if report is not None else "unverified_allowed",
+        "engine": engine,
+        "report_ref": report["report_ref"] if report is not None else None,
+    }
     doc["status"] = "CONFIRMED"
     revision = latest.revision + 1
     # 승인 번호는 사람이 정하지 않는다. 정책 ID와 승인 판본으로 만들고 local_id 길이(128자)에 맞춘다.

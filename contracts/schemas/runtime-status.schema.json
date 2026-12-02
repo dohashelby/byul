@@ -25,6 +25,7 @@
     "comparisons"
   ],
   "properties": {
+    "update_verification": {"$ref": "policy.schema.json#/properties/update_verification"},
     "schema_version": {
       "const": "byul-runtime-status/0.2"
     },

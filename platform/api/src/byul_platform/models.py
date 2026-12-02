@@ -445,6 +445,7 @@ class EnvironmentSaved(BaseModel):
 class PolicyConfirm(BaseModel):
     revision: int
     approved_by: str
+    allow_unverified_update: bool = Field(default=False, strict=True)
 
 
 class PolicySaved(BaseModel):
@@ -482,5 +483,6 @@ class Overview(BaseModel):
     status: RuntimeStatusResponse | None
     status_error: ErrorBody | None = None
     latest_verification: VerificationResultDoc | None
+    update_verification_label: str | None = None
     open_revalidation: int | None
     revalidation_error: ErrorBody | None = None

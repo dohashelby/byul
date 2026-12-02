@@ -173,7 +173,7 @@ export function PolicyEditorPage() {
         <PolicyForm doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && latest !== null && current.data && (
-        <ConfirmPolicy id={id} revision={latest} stored={current.data.document} edited={doc} onConfirmed={(d) => setDoc({ ...d, status: "DRAFT" })} />
+        <ConfirmPolicy key={`${id}:${latest}`} id={id} revision={latest} stored={current.data.document} edited={doc} onConfirmed={(d) => setDoc({ ...d, status: "DRAFT" })} />
       )}
       {!isNew && id && <History kind="policies" id={id} />}
       {!isNew && id && <BundleExport policyId={id} revisions={revs.data?.items ?? []} />}
@@ -189,6 +189,7 @@ function InputLoadError({ retry }: { retry: () => void }) {
 function ConfirmPolicy({ id, revision, stored, edited, onConfirmed }: { id: string; revision: number; stored: PolicyDoc; edited: PolicyDoc; onConfirmed: (d: PolicyDoc) => void }) {
   const confirm = useConfirmPolicy(id);
   const [approvedBy, setApprovedBy] = useState("");
+  const [allowUnverified, setAllowUnverified] = useState(false);
   const [issues, setIssues] = useState<FieldIssue[]>([]);
   if (stored.status === "CONFIRMED") {
     return (
@@ -203,7 +204,7 @@ function ConfirmPolicy({ id, revision, stored, edited, onConfirmed }: { id: stri
   const dirty = JSON.stringify({ ...edited, status: "DRAFT" }) !== JSON.stringify(stored);
   const onConfirm = () =>
     confirm.mutate(
-      { revision, approved_by: approvedBy.trim() },
+      { revision, approved_by: approvedBy.trim(), allow_unverified_update: allowUnverified },
       {
         onSuccess: (res) => {
           setIssues([]);
@@ -221,6 +222,7 @@ function ConfirmPolicy({ id, revision, stored, edited, onConfirmed }: { id: stri
           <span className={p.req}>승인자</span>
           <input className="input" value={approvedBy} onChange={(e) => setApprovedBy(e.target.value)} />
         </label>
+        <label className="small"><input type="checkbox" checked={allowUnverified} onChange={(e) => setAllowUnverified(e.target.checked)} /> 미검증 판본 허용</label>
         <button type="button" className="btn" disabled={dirty || !approvedBy.trim() || confirm.isPending} onClick={onConfirm}>
           이 판본 승인
         </button>

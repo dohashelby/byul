@@ -33,6 +33,24 @@
         ],
         "summary": "Overview",
         "operationId": "overview_api_overview_get",
+        "parameters": [
+          {
+            "name": "environment_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -40,6 +58,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3373,6 +3401,17 @@
             ],
             "title": "Latest Verification"
           },
+          "update_verification_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Verification Label"
+          },
           "open_revalidation": {
             "anyOf": [
               {
@@ -3587,6 +3626,11 @@
           "approved_by": {
             "type": "string",
             "title": "Approved By"
+          },
+          "allow_unverified_update": {
+            "type": "boolean",
+            "title": "Allow Unverified Update",
+            "default": false
           }
         },
         "type": "object",
@@ -9127,6 +9171,190 @@
                               "boolean",
                               "null"
                             ]
+                          },
+                          "enable_lora": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "lora_modules_configured": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "lora_target_modules_configured": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "enable_auto_tool_choice": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "tool_call_parser_configured": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "tool_parser_plugin_configured": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "trust_request_chat_template": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "language_model_only": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "enable_mm_embeds": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "allowed_local_media_path_configured": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "allowed_media_domains_configured": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "vllm_allow_runtime_lora_updating": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "vllm_media_url_allow_redirects": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "byul_audit_lab_inject": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "byul_audit_plugin_sha256": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^[0-9a-f]{64}$"
+                          },
+                          "vllm_plugins_mode": {
+                            "enum": [
+                              "default",
+                              "disabled",
+                              "allowlisted",
+                              null
+                            ]
+                          },
+                          "vllm_plugins_allowlist": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "maxItems": 64,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                            }
+                          },
+                          "tool_server_mode": {
+                            "enum": [
+                              "disabled",
+                              "demo",
+                              "configured",
+                              null
+                            ]
+                          },
+                          "vllm_max_n_sequences": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 1,
+                            "maximum": 2147483647
+                          },
+                          "media_url_max_file_size_mb": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 2147483647
+                          },
+                          "limit_mm_per_prompt": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "patternProperties": {
+                              "^(image|video|audio)$": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 2147483647
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "count"
+                                    ],
+                                    "properties": {
+                                      "count": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 2147483647
+                                      },
+                                      "num_frames": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 2147483647
+                                      },
+                                      "width": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 2147483647
+                                      },
+                                      "height": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 2147483647
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
                           }
                         }
                       }
@@ -10063,6 +10291,119 @@
                 "type": "null"
               }
             ]
+          },
+          "update_verification": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "engine",
+              "report_ref"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "report_found",
+                  "unverified_allowed"
+                ]
+              },
+              "engine": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "version",
+                  "image_digest"
+                ],
+                "properties": {
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "image_digest": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                }
+              },
+              "report_ref": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "id",
+                      "revision",
+                      "sha256"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "RPT"
+                      },
+                      "id": {
+                        "$ref": "#/components/schemas/Common_local_id"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "sha256": {
+                        "$ref": "#/components/schemas/Common_sha256"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "report_found"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "report_ref": {
+                  "type": "object"
+                },
+                "engine": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "image_digest": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "report_ref": {
+                  "type": "null"
+                }
+              }
+            }
           },
           "verification": {
             "description": "serving-guard POL 고유 필드와 같다(SPEC §4.2).",
@@ -11340,6 +11681,212 @@
                     }
                   }
                 ]
+              },
+              "tools": {
+                "description": "agent 프로필에서 허용된 도구 정의 요약(이름·개수·크기·tool_choice 모드만, 설명·파라미터 본문 제외).",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "names",
+                  "count",
+                  "definition_bytes",
+                  "tool_choice"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "definition_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "tool_choice": {
+                    "enum": [
+                      "none",
+                      "named",
+                      "required",
+                      "auto",
+                      null
+                    ]
+                  }
+                }
+              },
+              "tool_messages": {
+                "description": "요청 messages 중 role=tool 메시지 개수와 각 본문 크기·HMAC-SHA256(본문 제외, 키 없으면 해시 생략 및 digest_status 표시).",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "count",
+                  "items"
+                ],
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "digest_status": {
+                    "enum": [
+                      "hmac_sha256",
+                      "key_missing",
+                      "key_too_short",
+                      "key_invalid"
+                    ]
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "bytes"
+                      ],
+                      "properties": {
+                        "bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "hmac_sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "tool_call_markers": {
+                "description": "입력 메시지 내 도구 호출 표식 포함 여부(파서별 설정 표식 기준, 표시만 하고 거부하지 않음).",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "detected",
+                  "parser",
+                  "matched_markers"
+                ],
+                "properties": {
+                  "detected": {
+                    "type": "boolean"
+                  },
+                  "parser": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "matched_markers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "structured_output": {
+                "description": "agent 프로필에서 허용된 json_schema 요약(정규화 SHA-256·크기·깊이·속성 수·모드만, 스키마 본문 제외).",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "sha256",
+                  "bytes",
+                  "depth",
+                  "properties",
+                  "mode"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "depth": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "properties": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "mode": {
+                    "enum": [
+                      "limits",
+                      "registered"
+                    ]
+                  }
+                }
+              },
+              "priority": {
+                "description": "엔진 scheduling_policy=priority 기준선에서 Gateway가 계산해 주입한 요청 우선순위 요약.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "service_class",
+                  "class_base",
+                  "usage_penalty",
+                  "aging_bonus",
+                  "waited_ms"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "service_class": {
+                    "enum": [
+                      "interactive",
+                      "standard",
+                      "batch"
+                    ]
+                  },
+                  "class_base": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usage_penalty": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "aging_bonus": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "waited_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
               }
             }
           },
@@ -11472,6 +12019,75 @@
                   "node": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                  }
+                }
+              },
+              "response_tool_calls": {
+                "description": "엔진 응답에서 관측된 tool_calls 함수 이름·허용 목록 외 호출 표시·호출별 인자 크기 및 HMAC-SHA256(인자 본문 제외).",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "names",
+                  "unallowed_names",
+                  "unallowed_detected"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "unallowed_names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "unallowed_detected": {
+                    "type": "boolean"
+                  },
+                  "digest_status": {
+                    "enum": [
+                      "hmac_sha256",
+                      "key_missing",
+                      "key_too_short",
+                      "key_invalid"
+                    ]
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  },
+                  "calls": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "name",
+                        "arguments_bytes"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "arguments_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "arguments_hmac_sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "arguments_sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -11665,6 +12281,49 @@
                           "pattern": "^[0-9a-f]{32}$"
                         }
                       }
+                    },
+                    "exclusivity": {
+                      "description": "단독 진행 판정. sole_in_flight는 같은 Pod·세션에서 그 시각에 진행 중이던 요청이 이 요청뿐이라는 배제 판정이며 인과 확정이 아니다.",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "state",
+                        "reasons"
+                      ],
+                      "properties": {
+                        "state": {
+                          "enum": [
+                            "sole_in_flight",
+                            "not_sole",
+                            "unknown"
+                          ]
+                        },
+                        "reasons": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "caveats": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "partial_overlap_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "clock_derivation": {
+                      "enum": [
+                        "intersection",
+                        "bridged"
+                      ]
+                    },
+                    "clock_late_bound": {
+                      "const": true
                     }
                   }
                 }
@@ -12027,6 +12686,9 @@
           "comparisons"
         ],
         "properties": {
+          "update_verification": {
+            "$ref": "#/components/schemas/Policy"
+          },
           "schema_version": {
             "const": "byul-runtime-status/0.2"
           },

@@ -16,11 +16,12 @@ import { GpuPanel } from "./runtime/GpuPanel";
 const AREAS = ["SUP", "REQ", "PLT", "LIF", "OBS"] as const;
 
 export function DashboardPage() {
-  const overview = useOverview();
+
   const requests = useRequests();
   const events = useRuntimeEvents();
   const { range } = useGlobalFilters();
   const { env, targetRef } = useEnvTarget();
+  const overview = useOverview(env);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [requestMode, setRequestMode] = useState("total");
@@ -117,6 +118,7 @@ export function DashboardPage() {
       {status && <details className="card" style={{ padding: 16 }}><summary>요청 통제 정책 보기</summary><KeyValue items={[["Gateway 활성", status.policy.gateway_active ? "활성" : "비활성"], ["사용자별 캐시 분리", <span style={status.policy.cache_isolation.mode === "per_principal" && !status.policy.cache_isolation.ready ? { color: "var(--error)" } : undefined}>{status.policy.cache_isolation.mode === "off" ? "비활성 (사용자 간 prefix cache 공유)" : status.policy.cache_isolation.mode === "per_principal" ? status.policy.cache_isolation.ready ? "활성" : `준비 불가(${status.policy.cache_isolation.unavailable_reason_code ?? "unknown"})` : "확인 안 됨"}</span>]]} /></details>}
       <h2 className={ui.blockTitle}>최신 업데이트 검증</h2>
       <div className={ui.cardGrid}>
+        {o.update_verification_label && <p role="status">{o.update_verification_label}</p>}
         <MetricCard title="최신 검증 결과" dot={verification ? "ok" : "none"} onClick={() => go("/update/results")} label="업데이트 검증 결과 보기">{verification ? <div className="stack">{AREAS.map((a) => <div key={a}>{AREA[a]} <VerdictBadge verdict={verification.summary.by_area[a]?.security ?? null} /></div>)}<OriginBadge origin={verification.data_origin} /></div> : <span className="muted">검증 결과가 없습니다. 검증 결과에서 새 보고서를 확인하세요.</span>}</MetricCard>
         <MetricCard title="재검증 요청" value={o.open_revalidation ?? "–"} caption="미처리 요청" dot={o.open_revalidation ? "warn" : "none"} onClick={() => go("/runtime/revalidation")} label="재검증 요청 보기" />
       </div>

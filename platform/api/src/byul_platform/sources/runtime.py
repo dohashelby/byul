@@ -679,6 +679,8 @@ def runtime_status(
     store_state = record_store.get("state")
     return {
         "schema_version": STATUS_SCHEMA,
+        **({"update_verification": _d(status["policy_bundle"])["update_verification"]}
+           if "update_verification" in _d(status.get("policy_bundle")) else {}),
         "generated_at": collectors.get("generated_at") or policy.get("evaluated_at"),
         "observation_session_id": _str_or_none(status.get("observation_session_id")),
         "environment": _str_or_none(status.get("environment")),

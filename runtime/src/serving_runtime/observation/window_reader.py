@@ -3,15 +3,64 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from pathlib import Path
 import re
 from typing import Any
 
+from serving_runtime.config.config import MVPConfig
+
 
 DEFAULT_MAX_READ_BYTES = 128 * 1024 * 1024
 DEFAULT_BLOCK_SIZE = 512 * 1024
+DEFAULT_GATEWAY_MARGIN_S = float(MVPConfig.request_deadline_s)
+
+
+@dataclass(frozen=True)
+class WindowReadOptions:
+    max_read_bytes: int = DEFAULT_MAX_READ_BYTES
+    gateway_margin_s: float | None = None
+
+
+def _positive_finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    val = float(value)
+    return val if val > 0 and math.isfinite(val) else None
+
+
+def resolve_gateway_margin_s(
+    gateway_config_path: str | Path | None = None,
+    *,
+    request_deadline_s: float | None = None,
+) -> float:
+    """Resolve Gateway read margin from configured max request lifetime, falling back to 300s."""
+    explicit = _positive_finite_float(request_deadline_s)
+    if explicit is not None:
+        return explicit
+    if gateway_config_path is not None:
+        cfg_path = Path(gateway_config_path)
+        if cfg_path.is_file():
+            raw_cfg: Any = None
+            errors = 0
+            try:
+                raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                errors += 1
+            if errors == 0 and isinstance(raw_cfg, dict):
+                timeouts = raw_cfg.get("timeouts") if isinstance(raw_cfg.get("timeouts"), dict) else {}
+                for candidate in (
+                    raw_cfg.get("request_deadline_s"),
+                    raw_cfg.get("request_deadline"),
+                    timeouts.get("request_deadline_s"),
+                ):
+                    parsed = _positive_finite_float(candidate)
+                    if parsed is not None:
+                        return parsed
+    return DEFAULT_GATEWAY_MARGIN_S
 _ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(\d+))?$")
 _ENGINE_TIME_FIELDS = ("start_wall", "end_wall", "wall")
 _GATEWAY_TIME_FIELDS = ("recorded_at",)
@@ -299,18 +348,19 @@ def read_gateway_window(
     *,
     start_dt: datetime,
     end_dt: datetime,
-    margin_s: float = 300.0,
+    margin_s: float | None = None,
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
     block_size: int = DEFAULT_BLOCK_SIZE,
     row_filter: Callable[[dict[str, Any]], bool] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Read Gateway JSONL records for [start_dt, end_dt] without a fixed 4096-line tail cap."""
+    resolved_margin = resolve_gateway_margin_s(request_deadline_s=margin_s)
     return read_jsonl_window(
         gateway_records_path,
         start_dt=start_dt,
         end_dt=end_dt,
         time_fields=_GATEWAY_TIME_FIELDS,
-        margin_s=margin_s,
+        margin_s=resolved_margin,
         max_read_bytes=max_read_bytes,
         block_size=block_size,
         row_filter=row_filter,
@@ -590,25 +640,61 @@ def _pod_matches(pod_filter: str | None, pod_info: dict[str, Any] | None) -> boo
     )
 
 
+def _build_gw_candidates_result(
+    acc: dict[str, list[Any]],
+    *,
+    gw_start_iso: str,
+    gw_end_iso: str,
+    pod: str | None,
+    state: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    for rid in sorted(acc):
+        req_start, req_end, upstream, principal, pod_info, _ = acc[rid]
+        if req_end < gw_start_iso or req_start > gw_end_iso or not _pod_matches(pod, pod_info):
+            continue
+        candidates.append(
+            {
+                "request_id": rid,
+                "upstream_request_id": upstream,
+                "principal_id": principal,
+                "pod": pod_info,
+                "started_at": req_start,
+                "ended_at": req_end,
+            }
+        )
+    oldest_b = state["oldest_b"]
+    coverage = {
+        "bytes_read": state["bytes_read"],
+        "max_read_bytes": state["max_read_bytes"],
+        "byte_limit_hit": state["byte_limit_hit"],
+        "truncated": state["truncated"],
+        "corrupt_lines": state["corrupt_lines"],
+        "files_read": state["files_read"],
+        "oldest_record_wall": f"{oldest_b.decode('ascii')}+00:00" if oldest_b is not None else None,
+        "record_count": len(candidates),
+    }
+    return candidates, coverage
+
+
 def read_gateway_candidates_window(
     gateway_records_path: str | Path,
     *,
     start_dt: datetime,
     end_dt: datetime,
     pod: str | None = None,
-    margin_s: float = 300.0,
+    margin_s: float | None = None,
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
     block_size: int = DEFAULT_BLOCK_SIZE,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Stream-extract ALL Gateway requests overlapping [start_dt, end_dt] without full JSON parsing."""
     if max_read_bytes <= 0 or block_size <= 0:
         raise ValueError("max_read_bytes and block_size must be positive")
-    lower_dt = (start_dt - timedelta(seconds=margin_s + 1.0)).astimezone(timezone.utc)
-    upper_dt = (end_dt + timedelta(seconds=margin_s + 1.0)).astimezone(timezone.utc)
+    resolved_margin = resolve_gateway_margin_s(request_deadline_s=margin_s)
+    lower_dt = (start_dt - timedelta(seconds=resolved_margin + 1.0)).astimezone(timezone.utc)
+    upper_dt = (end_dt + timedelta(seconds=resolved_margin + 1.0)).astimezone(timezone.utc)
     lower_b = lower_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
     upper_b = upper_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
-    gw_start_iso = start_dt.astimezone(timezone.utc).isoformat()
-    gw_end_iso = end_dt.astimezone(timezone.utc).isoformat()
     time_re = _compile_time_regex(_GATEWAY_TIME_FIELDS)
     acc: dict[str, list[Any]] = {}
     pod_cache: dict[bytes, dict[str, Any] | None] = {}
@@ -638,33 +724,10 @@ def read_gateway_candidates_window(
                 break
         if state["byte_limit_hit"]:
             break
-
-    candidates: list[dict[str, Any]] = []
-    for rid in sorted(acc):
-        req_start, req_end, upstream, principal, pod_info, _ = acc[rid]
-        if req_end < gw_start_iso or req_start > gw_end_iso:
-            continue
-        if not _pod_matches(pod, pod_info):
-            continue
-        candidates.append(
-            {
-                "request_id": rid,
-                "upstream_request_id": upstream,
-                "principal_id": principal,
-                "pod": pod_info,
-                "started_at": req_start,
-                "ended_at": req_end,
-            }
-        )
-    oldest_b = state["oldest_b"]
-    coverage = {
-        "bytes_read": state["bytes_read"],
-        "max_read_bytes": max_read_bytes,
-        "byte_limit_hit": state["byte_limit_hit"],
-        "truncated": state["truncated"],
-        "corrupt_lines": state["corrupt_lines"],
-        "files_read": state["files_read"],
-        "oldest_record_wall": f"{oldest_b.decode('ascii')}+00:00" if oldest_b is not None else None,
-        "record_count": len(candidates),
-    }
-    return candidates, coverage
+    return _build_gw_candidates_result(
+        acc,
+        gw_start_iso=start_dt.astimezone(timezone.utc).isoformat(),
+        gw_end_iso=end_dt.astimezone(timezone.utc).isoformat(),
+        pod=pod,
+        state=state,
+    )

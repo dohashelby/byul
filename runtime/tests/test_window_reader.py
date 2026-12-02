@@ -165,6 +165,44 @@ class WindowReaderTests(unittest.TestCase):
             self.assertLessEqual(elapsed, 10.0)
             self.assertLessEqual(peak_bytes, 1024 * 1024 * 1024)
 
+    def test_gateway_margin_resolves_from_gateway_config_and_falls_back_to_300s(self) -> None:
+        from serving_runtime.observation.window_reader import (
+            resolve_gateway_margin_s,
+            read_gateway_candidates_window,
+        )
+
+        self.assertEqual(resolve_gateway_margin_s(None), 300.0)
+        base = datetime(2026, 12, 2, 16, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            cfg_path = root / "gateway.json"
+            cfg_path.write_text(json.dumps({"request_deadline_s": 600.0}), encoding="utf-8")
+            self.assertEqual(resolve_gateway_margin_s(cfg_path), 600.0)
+            self.assertEqual(resolve_gateway_margin_s(root / "missing.json"), 300.0)
+
+            # A request started 450s before window start (t=50s), finished inside window (t=505s).
+            # With 600s margin from gateway.json, both started and final are read so started_at == t+50s.
+            gw_path = root / "gateway_records.jsonl"
+            rid = "f" * 32
+            gw_path.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"request_id": rid, "phase": "started", "recorded_at": _iso(base, 50.0)}),
+                        json.dumps({"request_id": rid, "phase": "final", "recorded_at": _iso(base, 505.0)}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            cands, _ = read_gateway_candidates_window(
+                gw_path,
+                start_dt=base + timedelta(seconds=500.0),
+                end_dt=base + timedelta(seconds=510.0),
+                margin_s=resolve_gateway_margin_s(cfg_path),
+            )
+            self.assertEqual(len(cands), 1)
+            self.assertEqual(cands[0]["started_at"], _iso(base, 50.0))
+
 
 if __name__ == "__main__":
     unittest.main()

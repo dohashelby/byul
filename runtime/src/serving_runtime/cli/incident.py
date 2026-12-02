@@ -10,7 +10,11 @@ from typing import Any
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.observation.plugin_attribution import query_stage_latency_window
 from serving_runtime.observation.request_attribution import attribute_incident_window
-from serving_runtime.observation.window_reader import load_latest_clock_sample
+from serving_runtime.observation.window_reader import (
+    WindowReadOptions,
+    load_latest_clock_sample,
+    resolve_gateway_margin_s,
+)
 
 
 DEFAULT_GATEWAY_RECORDS = "/srv/serving/runtime/gateway_records.jsonl"
@@ -25,6 +29,7 @@ _COMMON_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--gateway-records", {"default": DEFAULT_GATEWAY_RECORDS, "help": "Gateway 기록 JSONL 경로"}),
     ("--engine-audit-dir", {"default": DEFAULT_ENGINE_AUDIT_DIR, "help": "엔진 감사 기록 디렉터리"}),
     ("--observation-records", {"default": DEFAULT_OBSERVATION_RECORDS, "help": "관측(Tetragon/clock_sample) JSONL 경로"}),
+    ("--gateway-config", {"default": None, "help": "Gateway 설정 JSON 경로(request_deadline_s로 읽기 여유 계산, 없으면 300초)"}),
     ("--max-read-mb", {"type": float, "default": DEFAULT_MAX_READ_MB, "help": "조회당 최대 읽기 상한(MiB)"}),
 )
 
@@ -62,6 +67,13 @@ def _max_read_bytes(max_read_mb: float) -> int:
     return int(max_read_mb * 1024 * 1024)
 
 
+def _read_options(args: argparse.Namespace) -> WindowReadOptions:
+    return WindowReadOptions(
+        max_read_bytes=_max_read_bytes(args.max_read_mb),
+        gateway_margin_s=resolve_gateway_margin_s(getattr(args, "gateway_config", None)),
+    )
+
+
 def _run_stage_latency(args: argparse.Namespace) -> dict[str, Any]:
     start_dt, end_dt = timestamp(args.start), timestamp(args.end)
     if start_dt is None or end_dt is None or start_dt > end_dt:
@@ -75,7 +87,7 @@ def _run_stage_latency(args: argparse.Namespace) -> dict[str, Any]:
         min_stage_duration_ms=args.min_ms,
         pod=args.pod,
         clock_sample=clock_sample,
-        max_read_bytes=_max_read_bytes(args.max_read_mb),
+        read_options=_read_options(args),
     )
 
 
@@ -87,7 +99,7 @@ def _run_attribute(args: argparse.Namespace) -> dict[str, Any]:
         start_at=args.start,
         end_at=args.end,
         pod=args.pod,
-        max_read_bytes=_max_read_bytes(args.max_read_mb),
+        read_options=_read_options(args),
     )
 
 

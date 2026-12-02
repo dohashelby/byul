@@ -10,7 +10,7 @@ from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.observation.window_reader import (
-    DEFAULT_MAX_READ_BYTES,
+    WindowReadOptions,
     make_stage_latency_filter,
     read_engine_audit_window,
     read_gateway_candidates_window,
@@ -548,7 +548,7 @@ def query_stage_latency_window(
     min_stage_duration_ms: float = 100.0,
     pod: str | None = None,
     clock_sample: dict[str, Any] | None = None,
-    max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
+    read_options: WindowReadOptions | None = None,
 ) -> dict[str, Any]:
     """Query CPU-monopoly stage spans overlapping a latency-spike window without requiring Tetragon events."""
     gw_start, gw_end = timestamp(start_at), timestamp(end_at)
@@ -557,6 +557,7 @@ def query_stage_latency_window(
     if min_stage_duration_ms < 0:
         raise ValueError("min_stage_duration_ms must be non-negative")
 
+    opts = read_options or WindowReadOptions()
     eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, clock_sample)
     audit_records: list[dict[str, Any]] = []
     coverage: dict[str, Any] | None = None
@@ -566,7 +567,7 @@ def query_stage_latency_window(
             start_dt=eng_start,
             end_dt=eng_end,
             margin_s=60.0,
-            max_read_bytes=max_read_bytes,
+            max_read_bytes=opts.max_read_bytes,
             row_filter=make_stage_latency_filter(min_stage_duration_ms, _DEFAULT_LATENCY_STAGES, timestamp),
         )
     if isinstance(gateway_records, (str, Path)):
@@ -575,7 +576,8 @@ def query_stage_latency_window(
             start_dt=gw_start,
             end_dt=gw_end,
             pod=pod,
-            max_read_bytes=max_read_bytes,
+            margin_s=opts.gateway_margin_s,
+            max_read_bytes=opts.max_read_bytes,
         )
     else:
         time_candidates = _gateway_window_candidates(gateway_records, gw_start, gw_end, pod)

@@ -15,7 +15,7 @@ from serving_runtime.observation.plugin_attribution import (
     widen_engine_window,
 )
 from serving_runtime.observation.window_reader import (
-    DEFAULT_MAX_READ_BYTES,
+    WindowReadOptions,
     load_latest_clock_sample,
     read_engine_audit_window,
     read_gateway_window,
@@ -569,6 +569,21 @@ class _WindowGatewayStore:
         return self._rows, corrupt, truncated, metadata
 
 
+def _filter_obs_by_pod(obs_rows: list[dict], pod: str | None) -> list[dict]:
+    if not pod:
+        return obs_rows
+    return [
+        ev
+        for ev in obs_rows
+        if pod_matches_filter(
+            pod,
+            ev.get("pod") if isinstance(ev.get("pod"), dict) else None,
+            ev.get("identity", {}).get("pod_uid") if isinstance(ev.get("identity"), dict) else None,
+        )
+        or (isinstance(ev.get("pod"), dict) and ev["pod"].get("pod") == pod)
+    ]
+
+
 def attribute_incident_window(
     *,
     gateway_records_path: str | Path,
@@ -577,30 +592,21 @@ def attribute_incident_window(
     start_at: str,
     end_at: str,
     pod: str | None = None,
-    max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
+    read_options: WindowReadOptions | None = None,
 ) -> dict:
     """Attribute Tetragon events in [start_at, end_at] via project_request_attribution over window_reader inputs."""
     gw_start, gw_end = timestamp(start_at), timestamp(end_at)
     if gw_start is None or gw_end is None or gw_start > gw_end:
         raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")
+    opts = read_options or WindowReadOptions()
     obs_rows, obs_cov = read_observation_window(
         observation_records_path,
         start_dt=gw_start,
         end_dt=gw_end,
         margin_s=0.0,
-        max_read_bytes=max_read_bytes,
+        max_read_bytes=opts.max_read_bytes,
     )
-    if pod:
-        obs_rows = [
-            ev
-            for ev in obs_rows
-            if pod_matches_filter(
-                pod,
-                ev.get("pod") if isinstance(ev.get("pod"), dict) else None,
-                ev.get("identity", {}).get("pod_uid") if isinstance(ev.get("identity"), dict) else None,
-            )
-            or (isinstance(ev.get("pod"), dict) and ev["pod"].get("pod") == pod)
-        ]
+    obs_rows = _filter_obs_by_pod(obs_rows, pod)
     fallback_clock = load_latest_clock_sample(observation_records_path, start_dt=gw_start, end_dt=gw_end)
     eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)
     gw_path = Path(gateway_records_path)
@@ -608,7 +614,8 @@ def attribute_incident_window(
         gw_path,
         start_dt=gw_start,
         end_dt=gw_end,
-        max_read_bytes=max_read_bytes,
+        margin_s=opts.gateway_margin_s,
+        max_read_bytes=opts.max_read_bytes,
     )
     gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
 
@@ -620,7 +627,7 @@ def attribute_incident_window(
             start_dt=eng_start,
             end_dt=eng_end,
             margin_s=60.0,
-            max_read_bytes=max_read_bytes,
+            max_read_bytes=opts.max_read_bytes,
         )
         slot_rows, slot_corrupt = read_slots_from_dir(engine_audit_path)
         audit_records.extend(slot_rows)

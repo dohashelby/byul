@@ -64,6 +64,10 @@ GPU_PROVENANCE_SCHEMA = "node-observation-relay-gpu-provenance/1.0"
 MAX_GPU_BYTES = 256 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _ROTATED = re.compile(r"\.[0-9]+$")
+AUDIT_SUFFIX = ".jsonl"  # the only audit files that are appended to
+SLOT_SUFFIX = ".slots"  # fixed-size, overwritten in place: copied whole every cycle, never appended
+SLOT_BYTES = 64 * 1024
+SLOT_PROVENANCE_SCHEMA = "node-observation-relay-slots-provenance/1.0"
 
 
 class PullFailure(Exception):
@@ -197,6 +201,7 @@ class Relay:
         self.state_dir = Path(state_dir).absolute()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.state = self._load_state()
+        self._slot_names: list[str] = []
 
     # --- state ---------------------------------------------------------------------------
 
@@ -439,15 +444,68 @@ class Relay:
             return
 
     def _audit_keys(self) -> list[str]:
-        keys = {k for k in self.state["streams"] if k.startswith("engine_audit/")}
+        """Stream keys to append (only `.jsonl`); the slot file names seen in the same listing are kept for `_pull_slots`."""
+        keys = {k for k in self.state["streams"] if k.startswith("engine_audit/") and k.endswith(AUDIT_SUFFIX)}
+        self._slot_names = []
         answer = self.fetch(["list", "engine_audit"])
         if answer["ok"]:
             _need(answer, entries=list)
-            keys |= {f"engine_audit/{e['name']}" for e in answer["entries"]
-                     if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])}
+            names = [e["name"] for e in answer["entries"]
+                     if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])]
+            keys |= {f"engine_audit/{n}" for n in names if n.endswith(AUDIT_SUFFIX)}
+            self._slot_names = sorted(n for n in names if n.endswith(SLOT_SUFFIX))
         elif answer.get("code") != "ABSENT":
             raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
         return sorted(keys)
+
+    # --- slot files ----------------------------------------------------------------------
+
+    def _pull_slots(self, now: datetime) -> tuple[int, list[str]]:
+        """Read each slot file whole and overwrite the control-node copy of the same name.
+
+        The newest slots are the last thing a process wrote, so a file is copied on
+        every cycle whether or not its process is still running: it stays on the
+        engine node after the process dies. A file of the wrong size is refused and
+        the copy already here is kept. These failures never hold back the heartbeat.
+        """
+
+        copied, failures = 0, []
+        for name in self._slot_names:
+            try:
+                answer = self.fetch(["read", "engine_audit", name, "0", str(SLOT_BYTES)])
+                if not answer["ok"] and answer.get("code") == "ABSENT":
+                    continue
+                if not answer["ok"]:
+                    raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
+                _need(answer, data_b64=str, node_time_ns=int, eof=bool)
+                data = base64.b64decode(answer["data_b64"], validate=True)
+                if len(data) != SLOT_BYTES or not answer["eof"]:
+                    code = "BAD_SLOTS"
+                else:
+                    self._write_slot(name, data, answer["node_time_ns"], now)
+                    copied += 1
+                    continue
+            except PullFailure as failure:
+                code = failure.code
+                if code not in failures:
+                    failures.append(code)
+                break
+            except ValueError:
+                code = "BAD_SLOTS"
+            except OSError:
+                code = "OUTPUT_UNSAFE"
+            if code not in failures:
+                failures.append(code)
+        return copied, failures
+
+    def _write_slot(self, name: str, data: bytes, node_time_ns: int, now: datetime) -> None:
+        self._atomic(self.audit_dir / name, data, 0o640)  # type: ignore[operator]
+        note = {
+            "schema": SLOT_PROVENANCE_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
+            "received_at": _iso(now), "origin_node_time_ns": node_time_ns,
+            "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        self._atomic(self.audit_dir / f"{name}.relay.json", (json.dumps(note, sort_keys=True) + "\n").encode(), 0o640)  # type: ignore[operator]
 
     # --- heartbeat -----------------------------------------------------------------------
 
@@ -515,13 +573,17 @@ class Relay:
                     refreshed = True
                 except OSError:
                     failures.append("OUTPUT_UNSAFE")
+        slots_copied = 0
+        if self.audit_dir is not None and not transport_failed:
+            slots_copied, slot_failures = self._pull_slots(now)
+            failures.extend(slot_failures)
         try:
             self._save_state()
         except OSError:
             failures.append("STATE_WRITE_FAILED")
         return {
             "ok": not failures, "node": self.node, "failures": failures, "transport_failed": transport_failed,
-            "heartbeat_refreshed": refreshed, "written": written,
+            "heartbeat_refreshed": refreshed, "written": written, "slots_copied": slots_copied,
             "gaps_open": sum(1 for g in self.state["gaps"] if g["closed_at"] is None),
         }
 

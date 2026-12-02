@@ -700,6 +700,230 @@ def test_an_absent_audit_directory_on_the_engine_node_is_not_a_failure(origin, d
     assert result["failures"] == [] and result["ok"] is True
 
 
+# --- audit-plugin slot files (fixed size, overwritten in place) -------------------------------
+
+SLOT_BYTES = 64 * 1024
+SLOT_NAME = "audit.engine.pid4242.slots"
+
+
+def slot_body(tag, size=SLOT_BYTES):
+    unit = b"slot-%d|" % tag
+    return (unit * (size // len(unit) + 1))[:size]
+
+
+def put_slots(origin, name=SLOT_NAME, tag=1, size=SLOT_BYTES):
+    """The plugin keeps one fixed-size file per process and overwrites it in place."""
+    body = slot_body(tag, size)[:size]
+    path = audit_path(origin, name)
+    with open(path, "r+b" if os.path.exists(path) else "wb") as handle:
+        handle.write(body)
+    return body
+
+
+def slot_calls(origin):
+    return [call for call in origin.calls if call[:2] == ["read", "engine_audit"] and call[2].endswith(".slots")]
+
+
+def test_slot_files_are_never_appended_like_a_record_stream(origin, dirs):
+    put(origin, "audit.engine.pid4242.jsonl", [1, 2])
+    put_slots(origin)
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    assert sorted(relay.state["streams"]) == ["engine_audit/audit.engine.pid4242.jsonl", "management_access/access.jsonl"]
+    assert copied(dirs, "audit.engine.pid4242.jsonl") == [1, 2]
+    assert all(entry["stream"] != f"engine_audit/{SLOT_NAME}" for entry in provenance(dirs["audit"]))
+    assert not list(dirs["audit"].glob("*.segment-*"))
+
+
+def test_only_jsonl_names_are_appended(origin, dirs):
+    put(origin, "audit.engine.pid1.jsonl", [1])
+    for name in ("notes.txt", "audit.engine.pid1.slots.tmp"):
+        with open(audit_path(origin, name), "wb") as handle:
+            handle.write(b"x\n")
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    assert sorted(k for k in relay.state["streams"] if k.startswith("engine_audit/")) == ["engine_audit/audit.engine.pid1.jsonl"]
+    assert not (dirs["audit"] / "notes.txt").exists()
+
+
+def test_a_stream_state_left_by_an_older_relay_for_a_slot_file_is_not_followed(origin, dirs):
+    put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    relay.state["streams"][f"engine_audit/{SLOT_NAME}"] = {"segment": 1, "inode": 1, "offset": 10, "head_b64": ""}
+    relay.run_once()
+    assert not any(call[:2] == ["read", "engine_audit"] and call[2].endswith(".slots") and call[3] != "0" for call in origin.calls)
+    assert not list(dirs["audit"].glob("*.segment-*"))
+
+
+def test_a_slot_file_is_copied_whole_to_the_same_name_and_overwritten_every_cycle(origin, dirs):
+    first = put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    result = relay.run_once()
+    target = dirs["audit"] / SLOT_NAME
+    assert result["ok"] is True and target.read_bytes() == first and oct(target.stat().st_mode & 0o777) == "0o640"
+    second = put_slots(origin, tag=2)
+    relay.run_once()
+    assert target.read_bytes() == second and len(second) == SLOT_BYTES
+    assert not [n for n in os.listdir(dirs["audit"]) if n.endswith(".tmp")]
+    assert len(slot_calls(origin)) == 2, "one read per file per cycle"
+
+
+def test_each_slot_copy_records_where_it_came_from_beside_it(origin, dirs):
+    body = put_slots(origin)
+    clock = Clock()
+    make(origin, dirs, clock, audit=True).run_once()
+    note = json.loads((dirs["audit"] / f"{SLOT_NAME}.relay.json").read_text())
+    assert note["node"] == NODE and note["trust"] == relay_mod.TRUST and note["transport"] == relay_mod.TRANSPORT
+    assert note["size"] == SLOT_BYTES and note["sha256"] == hashlib.sha256(body).hexdigest()
+    assert note["received_at"] == clock.now.isoformat() and note["origin_node_time_ns"] > 10**18
+
+
+def test_the_last_slot_arrives_in_the_cycle_after_the_engine_dies(origin, dirs):
+    put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    last = put_slots(origin, tag=2)  # written just before the process was killed
+    origin.beat(age_s=60, state="stopped")
+    result = relay.run_once()
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == last
+    assert result["ok"] is True and result["slots_copied"] == 1
+    relay.run_once()  # the file stays on the engine node; later cycles keep the same last slot
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == last
+
+
+def test_slots_of_every_process_are_copied_including_those_of_dead_ones(origin, dirs):
+    bodies = {n: put_slots(origin, n, tag=i) for i, n in enumerate(("a.engine.pid1.slots", "a.engine.pid2.slots", "a.plugin.pid3.slots"))}
+    relay = make(origin, dirs, audit=True)
+    assert relay.run_once()["slots_copied"] == 3
+    assert {n: (dirs["audit"] / n).read_bytes() for n in bodies} == bodies
+
+
+def test_a_cycle_that_cannot_reach_the_node_leaves_the_old_slot_copy_alone(origin, dirs):
+    old = put_slots(origin, tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put_slots(origin, tag=2)
+    origin.down = "TIMEOUT"
+    result = relay.run_once()
+    assert result["transport_failed"] is True and (dirs["audit"] / SLOT_NAME).read_bytes() == old
+    assert result["failures"] == ["TIMEOUT"] and len(slot_calls(origin)) == 1, "no slot read is tried once the hop is known to be down"
+    origin.down = None
+    relay.run_once()
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == slot_body(2)[:SLOT_BYTES]
+
+
+@pytest.mark.parametrize("size", [0, 100, SLOT_BYTES - 1, SLOT_BYTES + 1])
+def test_a_slot_file_of_the_wrong_size_is_refused_and_the_old_copy_stays(origin, dirs, size):
+    old = put_slots(origin, "good.engine.pid1.slots", tag=1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    with open(audit_path(origin, "good.engine.pid1.slots"), "wb") as handle:
+        handle.write(slot_body(9, size)[:size])
+    result = relay.run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and result["ok"] is False
+    assert (dirs["audit"] / "good.engine.pid1.slots").read_bytes() == old
+
+
+def test_one_bad_slot_file_does_not_stop_the_others_or_the_heartbeat(origin, dirs):
+    with open(audit_path(origin, "a.engine.pid1.slots"), "wb") as handle:
+        handle.write(b"short")
+    body = put_slots(origin, "b.engine.pid2.slots", tag=3)
+    result = make(origin, dirs, audit=True).run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and result["slots_copied"] == 1
+    assert (dirs["audit"] / "b.engine.pid2.slots").read_bytes() == body and not (dirs["audit"] / "a.engine.pid1.slots").exists()
+    assert out(dirs, "heartbeat.json").exists()
+
+
+def test_a_hop_failure_while_reading_slots_stops_that_cycle_without_opening_a_stream_gap(origin, dirs):
+    first = put_slots(origin, "a.engine.pid1.slots", tag=1)
+    put_slots(origin, "b.engine.pid2.slots", tag=2)
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    put_slots(origin, "a.engine.pid1.slots", tag=5)
+    real, reads = relay.fetch, []
+
+    def fetch(args, stdin=None):
+        if args[:2] == ["read", "engine_audit"] and args[2].endswith(".slots"):
+            reads.append(args[2])
+            raise relay_mod.PullFailure("TIMEOUT")
+        return real(args, stdin)
+
+    relay.fetch = fetch
+    result = relay.run_once()
+    assert result["failures"] == ["TIMEOUT"] and reads == ["a.engine.pid1.slots"]
+    assert result["transport_failed"] is False and relay.state["gaps"] == []
+    assert (dirs["audit"] / "a.engine.pid1.slots").read_bytes() == first
+
+
+def test_a_slot_file_removed_from_the_engine_node_is_no_longer_read_but_its_copy_is_kept(origin, dirs):
+    body = put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    relay.run_once()
+    os.unlink(audit_path(origin, SLOT_NAME))
+    reads_before = len(slot_calls(origin))
+    result = relay.run_once()
+    assert result["ok"] is True and len(slot_calls(origin)) == reads_before
+    assert (dirs["audit"] / SLOT_NAME).read_bytes() == body
+
+
+def test_an_answer_that_is_not_valid_base64_is_refused_like_a_wrong_size(origin, dirs):
+    put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    real = relay.fetch
+
+    def fetch(args, stdin=None):
+        answer = real(args, stdin)
+        if args[:2] == ["read", "engine_audit"] and args[2].endswith(".slots"):
+            answer["data_b64"] = "!!not base64!!"
+        return answer
+
+    relay.fetch = fetch
+    result = relay.run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and not (dirs["audit"] / SLOT_NAME).exists()
+
+
+def test_a_slot_file_that_vanishes_between_the_listing_and_the_read_is_skipped_quietly(origin, dirs):
+    put_slots(origin)
+    relay = make(origin, dirs, audit=True)
+    real = relay.fetch
+
+    def fetch(args, stdin=None):
+        if args[:2] == ["read", "engine_audit"] and args[2].endswith(".slots"):
+            os.unlink(audit_path(origin, SLOT_NAME))
+        return real(args, stdin)
+
+    relay.fetch = fetch
+    result = relay.run_once()
+    assert result["ok"] is True and result["slots_copied"] == 0 and not (dirs["audit"] / SLOT_NAME).exists()
+
+
+def test_an_unwritable_slot_destination_is_an_output_failure_not_a_crash(origin, dirs):
+    put_slots(origin)
+    (dirs["audit"] / SLOT_NAME).mkdir()
+    result = make(origin, dirs, audit=True).run_once()
+    assert result["failures"] == ["OUTPUT_UNSAFE"] and result["ok"] is False
+
+
+def test_slot_files_are_not_read_when_no_audit_directory_is_given(origin, dirs):
+    put_slots(origin)
+    make(origin, dirs).run_once()
+    assert not slot_calls(origin)
+
+
+def test_a_slot_failure_does_not_hold_back_the_heartbeat_or_the_stream_copies(origin, dirs):
+    put(origin, "audit.engine.pid1.jsonl", [1, 2, 3])
+    with open(audit_path(origin, "audit.engine.pid1.slots"), "wb") as handle:
+        handle.write(b"short")
+    origin.record(1)
+    relay = make(origin, dirs, audit=True)
+    result = relay.run_once()
+    assert result["failures"] == ["BAD_SLOTS"] and result["heartbeat_refreshed"] is True
+    assert copied(dirs, "audit.engine.pid1.jsonl") == [1, 2, 3]
+    assert relay.state["last_ok_at"] is not None
+
+
 # --- the kubectl hop -------------------------------------------------------------------------
 
 def pod_list(*pods):

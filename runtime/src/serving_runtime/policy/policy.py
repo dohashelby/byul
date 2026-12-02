@@ -96,6 +96,26 @@ class Policy:
         return next((rule for rule in self.extra_fields if rule.name == name), None)
 
 
+def require_product_gateway_profile(policy: Policy) -> None:
+    if policy.is_lab:
+        raise ValueError("product Gateway bundles do not accept the zeroday-lab profile")
+
+
+def policy_feature_status(policy: Policy | None) -> dict[str, Any]:
+    if policy is None:
+        return {"feature_switches": None, "tested_combination": False}
+    switches = policy.feature_switches
+    enabled = {
+        "tools": switches.tools.enabled,
+        "structured_output": switches.structured_output.enabled,
+        "multimodal": switches.multimodal.enabled,
+    }
+    tested = tuple(enabled.values()) in {
+        (False, False, False), (True, True, False), (False, False, True),
+    }
+    return {"feature_switches": enabled, "tested_combination": tested and not policy.is_lab}
+
+
 @dataclass(frozen=True)
 class PolicyState:
     ok: bool
@@ -545,6 +565,12 @@ def load_policy(path: str | Path) -> PolicyState:
     except (OSError, ValueError) as error:
         return _error(path_text, loaded_at, "POLICY_READ_ERROR", f"could not read policy: {error}")
 
+    return parse_policy_bytes(raw, path_text, loaded_at=loaded_at)
+
+
+def parse_policy_bytes(raw: bytes, path_text: str, *, loaded_at: str | None = None) -> PolicyState:
+    """Validate bytes from a policy file or a verified bundle snapshot."""
+    loaded_at = loaded_at or _utc_now()
     digest = hashlib.sha256(raw).hexdigest()
     try:
         text = raw.decode("utf-8")

@@ -75,3 +75,10 @@ class FieldSwitchTests(unittest.TestCase):
         self.assertEqual(validate(alias), validate(explicit))
         self.assertEqual(validate(alias, tool_choice="none").reason_code, "UNSUPPORTED_FIELD")
         self.assertEqual(validate(explicit, response_format=_SCHEMA).reason_code, "UNSUPPORTED_FIELD")
+
+    def test_agent_explicit_tools_off_keeps_legacy_403(self):
+        settings = {"tools": {"enabled": False}, "structured_output": {"enabled": True}}
+        agent = validate(load(profile="agent", field_opening=settings), tool_choice="none")
+        standalone = validate(load(field_opening=settings), tool_choice="none")
+        self.assertEqual((agent.http_status, agent.reason_code), (403, "TOOLS_NOT_ALLOWED_FOR_ROLE"))
+        self.assertEqual((standalone.http_status, standalone.reason_code), (400, "UNSUPPORTED_FIELD"))

@@ -12,12 +12,13 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import pytest
 
 from serving_runtime.cli import main
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.config.config import MVPConfig
+from serving_runtime.gateway.validator import validate_request
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.policy.policy_bundle import PolicyBundleError, verify_policy_bundle
 from serving_runtime.enforcement.intent import load_intent
@@ -76,6 +77,67 @@ def _refresh_entry(directory: Path, entry: dict[str, object]) -> None:
     raw = (directory / str(entry["path"])).read_bytes()
     entry["bytes"] = len(raw)
     entry["sha256"] = hashlib.sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("settings", "enabled", "tested"),
+    [
+        ({}, (False, False, False), True),
+        ({"profile": "agent"}, (True, True, False), True),
+        ({"profile": "multimodal"}, (False, False, True), True),
+        ({"field_opening": {"tools": {"enabled": True}, "structured_output": {"enabled": True}}},
+         (True, True, False), True),
+        ({"field_opening": {"tools": {"enabled": True}, "multimodal": {"enabled": True}}},
+         (True, False, True), False),
+        ({"profile": "agent", "field_opening": {"tools": {"enabled": False}}},
+         (False, True, False), False),
+    ],
+)
+def test_product_bundle_displays_effective_switches_in_status_and_records(tmp_path, settings, enabled, tested):
+    directory = _copy_bundle(tmp_path)
+    manifest = _manifest(directory)
+    entry = _entry(manifest, "gateway_policy")
+    path = directory / str(entry["path"])
+    policy_doc = json.loads(path.read_text())
+    policy_doc.update(settings)
+    if settings:
+        policy_doc["schema_version"] = entry["schema_version"] = "runtime-mvp/1.3"
+    path.write_text(json.dumps(policy_doc))
+    _refresh_entry(directory, entry)
+    _write_manifest(directory, manifest)
+    bundle = verify_policy_bundle(directory, now=NOW)
+    bundle.require_product_gateway_profile()
+    options, bundle_status = bundle.mvp_options(())
+    config = MVPConfig(data_dir=str(tmp_path / "data"), policy_bundle=bundle_status, **options)
+    state = load_policy(config.policy_path)
+    gateway = GatewayApp(config, state, ("127.0.0.1", 1))
+    decision = validate_request(
+        b'{"model":"test-model","messages":[{"role":"user","content":"hi"}]}',
+        "application/json", state,
+    )
+    record = gateway._records.build("final", "req", decision, attempted=False, backend_receipt="unknown",
+                                   response="none", error_code=None)
+    expected = dict(zip(("tools", "structured_output", "multimodal"), enabled))
+    gateway._server = MagicMock(server_address=("127.0.0.1", 18080))
+    for row in (gateway.status()["policy"], gateway.policy_status()["current"], record["policy"]):
+        assert row["feature_switches"] == expected
+        assert row["tested_combination"] is tested
+
+
+def test_product_bundle_preflight_rejects_invalid_switch(tmp_path):
+    directory = _copy_bundle(tmp_path)
+    manifest = _manifest(directory)
+    entry = _entry(manifest, "gateway_policy")
+    path = directory / str(entry["path"])
+    policy_doc = json.loads(path.read_text())
+    policy_doc.update(schema_version="runtime-mvp/1.3", field_opening={"multimodal": {"enabled": "yes"}})
+    path.write_text(json.dumps(policy_doc))
+    entry["schema_version"] = policy_doc["schema_version"]
+    _refresh_entry(directory, entry)
+    _write_manifest(directory, manifest)
+    bundle = verify_policy_bundle(directory, now=NOW)
+    with pytest.raises(PolicyBundleError, match="boolean enabled"):
+        bundle.require_product_gateway_profile()
 
 
 class PolicyBundleVerificationTests(unittest.TestCase):

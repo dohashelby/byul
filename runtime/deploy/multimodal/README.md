@@ -19,6 +19,14 @@
 | multimodal | 이미지 단독, 두 엔진 설정을 넣은 Gateway 로컬 시험 대상 |
 | 그 외 스위치 조합 | 미시험 |
 
+Gateway `/api/status`의 `policy`와 요청 기록의 `policy`에는 실제 켜진 세 스위치
+(`feature_switches`)와 `tested_combination`이 표시된다.
+`tested_combination`은 표의 strict·agent·이미지 단독 조합에 해당하는지 표시하며,
+실제 엔진이나 현장 시험의 통과 여부는 별도 증거로 확인한다.
+기존 `agent` 정책에서 도구를 명시적으로 끄면 도구 요청의 기존 403
+`TOOLS_NOT_ALLOWED_FOR_ROLE`을 유지한다. 별칭 없이 같은 스위치를 구성하면
+꺼진 도구 필드에 400 `UNSUPPORTED_FIELD`를 반환한다.
+
 ## 엔진 선언 기준선
 
 | 엔진 | 시작 인자 |

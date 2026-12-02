@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import timedelta
+from pathlib import Path
 import re
 
 from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
@@ -9,6 +10,16 @@ from serving_runtime.observation.engine_receipts import REQUEST_ID
 from serving_runtime.observation.plugin_attribution import (
     build_plugin_attribution_evidence,
     load_engine_audit_bundle,
+    pod_matches_filter,
+    read_slots_from_dir,
+    widen_engine_window,
+)
+from serving_runtime.observation.window_reader import (
+    DEFAULT_MAX_READ_BYTES,
+    load_latest_clock_sample,
+    read_engine_audit_window,
+    read_gateway_window,
+    read_observation_window,
 )
 
 
@@ -390,12 +401,13 @@ def _coverage_summary(coverage):
     }
 
 
-def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None):
+def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None, audit_bundle=None):
     """Expose concurrent candidates without asserting a causal request link."""
     if not any(item.get("source") == "tetragon" for item in events):
         return events
     intervals, counts, window, coverage = _request_intervals(gateway_store)
-    audit_bundle = load_engine_audit_bundle(engine_audit_path)
+    if audit_bundle is None:
+        audit_bundle = load_engine_audit_bundle(engine_audit_path)
     summary = _coverage_summary(coverage)
     projected = []
     for item in events:
@@ -535,3 +547,104 @@ def project_request_observations(
     if not projection["entries"] and not projection["reasons"]:
         projection["reasons"] = ["no_qualified_sensor_events"]
     return projection
+
+
+class _WindowGatewayStore:
+    """Read-only adapter exposing window_reader Gateway rows to project_request_attribution."""
+
+    def __init__(self, rows: list[dict], coverage: dict, exists: bool) -> None:
+        self._rows = rows
+        self._coverage = coverage
+        self._exists = exists
+
+    def read_recent_with_metadata(self):
+        corrupt = [None] * int(self._coverage.get("corrupt_lines", 0))
+        truncated = bool(self._coverage.get("truncated", False))
+        metadata = {
+            "file_state": "present" if self._exists else "missing",
+            "byte_limit_hit": bool(self._coverage.get("byte_limit_hit", False)),
+            "record_limit_hit": False,
+            "incomplete_final_line": False,
+        }
+        return self._rows, corrupt, truncated, metadata
+
+
+def attribute_incident_window(
+    *,
+    gateway_records_path: str | Path,
+    engine_audit_path: str | Path | None,
+    observation_records_path: str | Path,
+    start_at: str,
+    end_at: str,
+    pod: str | None = None,
+    max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
+) -> dict:
+    """Attribute Tetragon events in [start_at, end_at] via project_request_attribution over window_reader inputs."""
+    gw_start, gw_end = timestamp(start_at), timestamp(end_at)
+    if gw_start is None or gw_end is None or gw_start > gw_end:
+        raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")
+    obs_rows, obs_cov = read_observation_window(
+        observation_records_path,
+        start_dt=gw_start,
+        end_dt=gw_end,
+        margin_s=0.0,
+        max_read_bytes=max_read_bytes,
+    )
+    if pod:
+        obs_rows = [
+            ev
+            for ev in obs_rows
+            if pod_matches_filter(
+                pod,
+                ev.get("pod") if isinstance(ev.get("pod"), dict) else None,
+                ev.get("identity", {}).get("pod_uid") if isinstance(ev.get("identity"), dict) else None,
+            )
+            or (isinstance(ev.get("pod"), dict) and ev["pod"].get("pod") == pod)
+        ]
+    fallback_clock = load_latest_clock_sample(observation_records_path, start_dt=gw_start, end_dt=gw_end)
+    eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)
+    gw_path = Path(gateway_records_path)
+    gw_rows, gw_cov = read_gateway_window(
+        gw_path,
+        start_dt=gw_start,
+        end_dt=gw_end,
+        max_read_bytes=max_read_bytes,
+    )
+    gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
+
+    audit_bundle = None
+    audit_cov = None
+    if engine_audit_path is not None:
+        audit_records, audit_cov = read_engine_audit_window(
+            engine_audit_path,
+            start_dt=eng_start,
+            end_dt=eng_end,
+            margin_s=60.0,
+            max_read_bytes=max_read_bytes,
+        )
+        slot_rows, slot_corrupt = read_slots_from_dir(engine_audit_path)
+        audit_records.extend(slot_rows)
+        audit_cov["corrupt_lines"] += slot_corrupt
+        audit_cov["record_count"] = len(audit_records)
+        audit_bundle = (audit_records, audit_cov)
+
+    projected = project_request_attribution(
+        obs_rows,
+        gw_adapter,
+        engine_audit_path=engine_audit_path,
+        audit_bundle=audit_bundle,
+    )
+    return {
+        "window": {
+            "start_at": gw_start.isoformat(),
+            "end_at": gw_end.isoformat(),
+            "engine_start_at": eng_start.isoformat(),
+            "engine_end_at": eng_end.isoformat(),
+            "clock_state": clock_state,
+            "pod": pod,
+        },
+        "events": projected,
+        "gateway_coverage": gw_cov,
+        "audit_coverage": audit_cov,
+        "observation_coverage": obs_cov,
+    }

@@ -126,7 +126,11 @@ class IncidentCliTests(unittest.TestCase):
             self.assertIsNotNone(payload["coverage"])
             self.assertIsNotNone(payload["gateway_coverage"])
 
-    def test_incident_attribute_cli_attributes_tetragon_events_across_rotated_audit_and_slots(self) -> None:
+    def test_incident_attribute_cli_matches_api_project_request_attribution_and_17_4_not_sole(self) -> None:
+        from serving_runtime.observation.request_attribution import project_request_attribution
+        from serving_runtime.observation.store import JsonlStore
+        from test_plugin_attribution import _gateway_pair, _tetragon_event
+
         base = datetime(2026, 12, 2, 14, 0, 0, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -137,29 +141,42 @@ class IncidentCliTests(unittest.TestCase):
 
             rid_exec = "1" * 32
             rid_crash = "2" * 32
-            gw_path.write_text(
+            rid_normal = "3" * 32
+            gw_store = JsonlStore(gw_path)
+            for row in (
+                _gateway_pair(base, request_id=rid_exec, upstream_id=f"chatcmpl-{rid_exec}", start_s=0.0, end_s=15.0)
+                + _gateway_pair(base, request_id=rid_crash, upstream_id=f"chatcmpl-{rid_crash}", start_s=0.0, end_s=15.0)
+                + _gateway_pair(base, request_id=rid_normal, upstream_id=f"chatcmpl-{rid_normal}", start_s=0.0, end_s=15.0)
+            ):
+                gw_store.append(row)
+
+            # Live audit file has an earlier normal span (so coverage precedes t=5s) + 17-3 sys_audit
+            (audit_dir / "engine_audit.api.pid100.jsonl").write_text(
                 "\n".join(
                     [
-                        json.dumps({"request_id": rid_exec, "phase": "started", "recorded_at": _iso(base, 10.0)}),
                         json.dumps(
                             {
-                                "request_id": rid_exec,
-                                "phase": "final",
-                                "recorded_at": _iso(base, 12.0),
-                                "upstream_request_id": f"chatcmpl-{rid_exec}",
-                                "auth": {"principal_id": "tenant-1"},
-                                "delivery": {"backend_pod": {"pod_name": "serving-engine-0", "pod_uid": "pod-u1"}},
+                                "stage": "chat_template_render",
+                                "request_id": f"chatcmpl-{rid_normal}",
+                                "gateway_request_id": rid_normal,
+                                "pod_uid": "pod-uid-a",
+                                "pid": 100,
+                                "tid": 102,
+                                "start_wall": _iso(base, 0.5),
+                                "end_wall": _iso(base, 0.6),
                             }
                         ),
-                        json.dumps({"request_id": rid_crash, "phase": "started", "recorded_at": _iso(base, 20.0)}),
                         json.dumps(
                             {
-                                "request_id": rid_crash,
-                                "phase": "final",
-                                "recorded_at": _iso(base, 22.0),
-                                "upstream_request_id": f"chatcmpl-{rid_crash}",
-                                "auth": {"principal_id": "tenant-2"},
-                                "delivery": {"backend_pod": {"pod_name": "serving-engine-0", "pod_uid": "pod-u1"}},
+                                "record_kind": "sys_audit",
+                                "scope": "request",
+                                "audit_event": "subprocess.Popen",
+                                "request_id": f"chatcmpl-{rid_exec}",
+                                "gateway_request_id": rid_exec,
+                                "pod_uid": "pod-uid-a",
+                                "pid": 100,
+                                "tid": 101,
+                                "wall": _iso(base, 5.0),
                             }
                         ),
                     ]
@@ -167,68 +184,30 @@ class IncidentCliTests(unittest.TestCase):
                 + "\n",
                 encoding="utf-8",
             )
-            # sys_audit event in rotated .jsonl.1
-            (audit_dir / "engine_audit.api.pid100.jsonl.1").write_text(
-                json.dumps(
-                    {
-                        "record_kind": "sys_audit",
-                        "scope": "request",
-                        "audit_event": "subprocess.Popen",
-                        "request_id": f"chatcmpl-{rid_exec}",
-                        "pod_uid": "pod-u1",
-                        "pid": 100,
-                        "tid": 101,
-                        "wall": _iso(base, 11.0),
-                    }
-                )
-                + "\n",
-                encoding="utf-8",
-            )
-            # sync_stage_slot (1024-byte slot) in .slots file for crash
+            # Sync slot for 17-2 crash
             slot_obj = json.dumps(
                 {
                     "record_kind": "sync_stage_slot",
                     "state": "entered",
                     "stage": "grammar_compile",
                     "request_id": f"chatcmpl-{rid_crash}",
-                    "pod_uid": "pod-u1",
+                    "gateway_request_id": rid_crash,
+                    "pod_uid": "pod-uid-a",
                     "pid": 200,
                     "tid": 201,
-                    "wall": _iso(base, 21.0),
+                    "wall": _iso(base, 6.0),
                 }
             ).encode("utf-8")
             (audit_dir / "engine_audit.core.pid200.slots").write_bytes(slot_obj.ljust(1024, b" "))
 
-            obs_path.write_text(
-                "\n".join(
-                    [
-                        json.dumps(
-                            {
-                                "event_type": "process_exec",
-                                "observed_at": _iso(base, 11.0),
-                                "process": {"pid": 100, "tid": 101},
-                                "identity": {
-                                    "pod_uid": "pod-u1",
-                                    "clock_sample": {"offset_lower_ms": -50, "offset_upper_ms": 50},
-                                },
-                            }
-                        ),
-                        json.dumps(
-                            {
-                                "event_type": "process_exit",
-                                "observed_at": _iso(base, 21.2),
-                                "process": {"pid": 200, "tid": 201},
-                                "identity": {
-                                    "pod_uid": "pod-u1",
-                                    "clock_sample": {"offset_lower_ms": -50, "offset_upper_ms": 50},
-                                },
-                            }
-                        ),
-                    ]
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+            events = [
+                _tetragon_event(base, event_key="a" * 64, at_s=5.0, pid=100, tid=101),  # 17-3
+                _tetragon_event(base, event_key="b" * 64, at_s=6.2, pid=200, tid=201),  # 17-2
+                _tetragon_event(base, event_key="c" * 64, at_s=5.0, pid=9999, tid=9999),  # 17-4 operator id
+            ]
+            obs_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+
+            api_projected = project_request_attribution(events, gw_store, engine_audit_path=audit_dir)
 
             buf = io.StringIO()
             with redirect_stdout(buf):
@@ -239,7 +218,7 @@ class IncidentCliTests(unittest.TestCase):
                         "--start",
                         _iso(base, 0.0),
                         "--end",
-                        _iso(base, 30.0),
+                        _iso(base, 15.0),
                         "--gateway-records",
                         str(gw_path),
                         "--engine-audit-dir",
@@ -250,14 +229,30 @@ class IncidentCliTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             payload = json.loads(buf.getvalue())
-            self.assertEqual(len(payload["events"]), 2)
-            by_type = {item["event_type"]: item for item in payload["events"]}
-            self.assertEqual(by_type["process_exec"]["attribution"]["tier"], "plugin_matched")
-            self.assertEqual(by_type["process_exec"]["attribution"]["plugin_match"]["request_id"], rid_exec)
-            self.assertEqual(by_type["process_exec"]["attribution"]["plugin_match"]["source"], "sys_audit")
-            self.assertEqual(by_type["process_exit"]["attribution"]["tier"], "plugin_matched")
-            self.assertEqual(by_type["process_exit"]["attribution"]["plugin_match"]["request_id"], rid_crash)
-            self.assertEqual(by_type["process_exit"]["attribution"]["plugin_match"]["source"], "sync_stage_slot")
+            cli_events = payload["events"]
+            self.assertEqual(len(cli_events), len(api_projected))
+
+            for api_ev, cli_ev in zip(api_projected, cli_events):
+                self.assertIn("request_attribution", cli_ev)
+                api_attr = api_ev["request_attribution"]
+                cli_attr = cli_ev["request_attribution"]
+                self.assertEqual(cli_attr["actor_state"], api_attr["actor_state"])
+                api_req, cli_req = api_attr["request"], cli_attr["request"]
+                for key in ("state", "reason", "basis", "candidates", "candidate_count", "exclusivity", "clock", "counts"):
+                    self.assertEqual(cli_req[key], api_req[key], f"mismatch on {key} for {api_ev['event_key']}")
+                for key in ("tier", "plugin_match", "plugin_matches"):
+                    self.assertEqual(
+                        cli_req["attribution_evidence"][key],
+                        api_req["attribution_evidence"][key],
+                        f"mismatch on attribution_evidence.{key}",
+                    )
+
+            # 17-4 operator id event: 3 candidates, not sole, no plugin match
+            ev_17_4 = cli_events[2]["request_attribution"]["request"]
+            self.assertEqual(ev_17_4["candidate_count"], 3)
+            self.assertEqual(ev_17_4["exclusivity"]["state"], "not_sole")
+            self.assertEqual(ev_17_4["attribution_evidence"]["tier"], "time_window_only")
+            self.assertIsNone(ev_17_4["attribution_evidence"]["plugin_match"])
             self.assertIn("audit_coverage", payload)
             self.assertIn("gateway_coverage", payload)
 

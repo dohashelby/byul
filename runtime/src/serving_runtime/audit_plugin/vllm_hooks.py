@@ -27,6 +27,11 @@ _CORE_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+def extract_chat_template_input(*args: Any, **kwargs: Any) -> object:
+    request = kwargs.get("request", args[1] if len(args) > 1 else None)
+    return getattr(request, "messages", None)
+
+
 def extract_tool_parser_input(*args: Any, **kwargs: Any) -> object:
     if "model_output" in kwargs:
         return kwargs["model_output"]
@@ -323,7 +328,12 @@ def resolve_vllm_stage_hook_specs(hook_spec_cls: Any, *, fail_closed_startup: bo
             if fail_closed_startup:
                 raise RuntimeError(f"required vLLM target missing for {stage}: {module_name}.{class_name}")
             continue
-        specs.append(hook_spec_cls(target=target, attr_name=attr_name, stage=stage))
+        specs.append(hook_spec_cls(
+            target=target,
+            attr_name=attr_name,
+            stage=stage,
+            input_extractor=extract_chat_template_input if stage == "chat_template_render" else None,
+        ))
     specs.extend(_resolve_tool_parser_specs(hook_spec_cls))
     specs.extend(_resolve_grammar_specs(hook_spec_cls))
     return specs

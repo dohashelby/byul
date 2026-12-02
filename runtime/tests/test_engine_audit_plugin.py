@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -408,9 +409,14 @@ class VllmPluginRegistrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             log_path = Path(tmpdir) / "engine_audit.jsonl"
 
+            @dataclass
+            class ChatCompletionRequestFields:
+                model: str
+                messages: list[dict[str, object]]
+
             class StubServingChat:
-                async def render_chat_request(self, messages):
-                    return "rendered"
+                async def render_chat_request(self, request: ChatCompletionRequestFields) -> str:
+                    return request.model
 
             class StubRenderer:
                 def _tokenize_prompt(self, prompt):
@@ -458,10 +464,30 @@ class VllmPluginRegistrationTests(unittest.TestCase):
                 # Calling wrapped method writes a span to per-process log_path
                 with request_context("chatcmpl-r1-test"):
                     StubRenderer()._tokenize_prompt("hello")
+                    chat = StubServingChat()
+                    text_request = ChatCompletionRequestFields(
+                        "test-model", [{"role": "user", "content": "안녕하세요"}],
+                    )
+                    parts_request = ChatCompletionRequestFields(
+                        "test-model", [{"role": "user", "content": [{"type": "text", "text": "두 번째 메시지"}]}],
+                    )
+                    self.assertEqual(asyncio.run(chat.render_chat_request(text_request)), "test-model")
+                    self.assertEqual(asyncio.run(chat.render_chat_request(request=parts_request)), "test-model")
                 actual_log_path = Path(info["log_path"])
                 self.assertIn(f".pid{os.getpid()}.jsonl", actual_log_path.name)
                 rows = [json.loads(line) for line in actual_log_path.read_text(encoding="utf-8").splitlines()]
                 self.assertTrue(any(r["stage"] == "tokenize" and r["gateway_request_id"] == "r1-test" for r in rows))
+                render_rows = [r for r in rows if r["stage"] == "chat_template_render"]
+                self.assertEqual(len(render_rows), 2)
+                for request, row, raw_text in zip(
+                    (text_request, parts_request), render_rows, ("안녕하세요", "두 번째 메시지"), strict=True,
+                ):
+                    payload = json.dumps(
+                        request.messages, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+                    ).encode("utf-8")
+                    self.assertEqual(row["input_bytes"], len(payload))
+                    self.assertEqual(row["input_sha256"], hashlib.sha256(payload).hexdigest())
+                    self.assertNotIn(raw_text, json.dumps(row, ensure_ascii=False))
             finally:
                 plugin_mod.reset_registered_plugin()
                 for k, v in saved.items():

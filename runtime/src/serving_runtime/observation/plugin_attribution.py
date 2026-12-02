@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
+from serving_runtime.observation.relay_gaps import relay_gap_affects_pids
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
     make_stage_latency_filter,
@@ -219,7 +220,7 @@ def _resolve_candidates(
     return []
 
 
-def _coverage_degraded(coverage: dict[str, Any] | None) -> bool:
+def _coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bool = True) -> bool:
     if not isinstance(coverage, dict):
         return False
     return bool(
@@ -227,7 +228,7 @@ def _coverage_degraded(coverage: dict[str, Any] | None) -> bool:
         or coverage.get("byte_limit_hit")
         or coverage.get("corrupt_lines")
         or coverage.get("read_errors")
-        or coverage.get("relay_gap_overlap")
+        or (include_relay_gap and coverage.get("relay_gap_overlap"))
     )
 
 
@@ -274,11 +275,12 @@ def _finalize_matches(
     *,
     coverage: dict[str, Any] | None = None,
     force_candidates: bool = False,
+    include_relay_gap: bool = True,
 ) -> dict[str, Any] | None:
     if not by_req:
         return None
     ordered = [by_req[key] for key in sorted(by_req)]
-    degraded = _coverage_degraded(coverage)
+    degraded = _coverage_degraded(coverage, include_relay_gap=include_relay_gap)
     if len(ordered) == 1 and not degraded and not force_candidates:
         return {"tier": "plugin_matched", "plugin_match": ordered[0], "plugin_matches": ordered}
     extra = {"reason": "degraded_coverage"} if (len(ordered) == 1 and degraded) else {}
@@ -440,10 +442,11 @@ def build_plugin_attribution_evidence(
     for partial in partials:
         for rid, evidence in partial.items():
             combined.setdefault(rid, evidence)
-    hit = _finalize_matches(combined, coverage=coverage, force_candidates=slot_overflow)
+    gap_affected = relay_gap_affects_pids(coverage, [pid] if pid is not None else [])
+    hit = _finalize_matches(combined, coverage=coverage, force_candidates=slot_overflow or gap_affected, include_relay_gap=False)
     if hit is not None:
-        if slot_overflow and "reason" not in hit:
-            hit["reason"] = "slot_overflow"
+        if "reason" not in hit and (slot_overflow or gap_affected):
+            hit["reason"] = "slot_overflow" if slot_overflow else "relay_gap_overlap"
         return {**hit, **cov_extra}
 
     oldest_dt = timestamp(coverage.get("oldest_record_wall")) if isinstance(coverage, dict) else None
@@ -632,18 +635,11 @@ def _collect_long_stage_hits(
                 continue
             matched_stages.append(
                 {
-                    "request_id": cand["request_id"],
-                    "upstream_request_id": cand["upstream_request_id"],
-                    "principal_id": cand["principal_id"],
-                    "pod": cand["pod"],
-                    "stage": stage,
-                    "cpu_ms": round(cpu_ms, 3),
-                    "duration_ms": round(duration_ms, 3),
-                    "start_wall": rec.get("start_wall"),
-                    "end_wall": rec.get("end_wall"),
-                    "input_bytes": rec.get("input_bytes"),
-                    "pid": rec.get("pid"),
-                    "tid": rec.get("tid"),
+                    "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
+                    "principal_id": cand["principal_id"], "pod": cand["pod"],
+                    "stage": stage, "cpu_ms": round(cpu_ms, 3), "duration_ms": round(duration_ms, 3),
+                    "start_wall": rec.get("start_wall"), "end_wall": rec.get("end_wall"),
+                    "input_bytes": rec.get("input_bytes"), "pid": rec.get("pid"), "tid": rec.get("tid"),
                 }
             )
             matched_by_req.setdefault(cand["request_id"], cand)
@@ -660,7 +656,13 @@ def _build_latency_verdict(
     eng_start: datetime,
 ) -> dict[str, Any]:
     clock_ok = base_result["window"].get("clock_state") == "bounded"
-    degraded = _coverage_degraded(coverage) or _coverage_degraded(base_result.get("gateway_coverage"))
+    matched_pids = [s["pid"] for s in matched_stages if isinstance(s.get("pid"), int)]
+    gap_affected = relay_gap_affects_pids(coverage, matched_pids)
+    degraded = (
+        _coverage_degraded(coverage, include_relay_gap=False)
+        or _coverage_degraded(base_result.get("gateway_coverage"))
+        or gap_affected
+    )
     if len(matched_by_req) == 1 and clock_ok and not degraded:
         sole = next(iter(matched_by_req.values()))
         return {
@@ -675,7 +677,9 @@ def _build_latency_verdict(
         ordered = [matched_by_req[k] for k in sorted(matched_by_req)]
         extra = {}
         if len(matched_by_req) == 1:
-            extra["reason"] = "clock_unknown" if not clock_ok else "degraded_coverage"
+            extra["reason"] = (
+                "clock_unknown" if not clock_ok else ("relay_gap_overlap" if gap_affected else "degraded_coverage")
+            )
         return {
             **base_result,
             "verdict": "candidate_set",
@@ -729,6 +733,7 @@ def query_stage_latency_window(
             margin_s=60.0,
             max_read_bytes=opts.max_read_bytes,
             row_filter=make_stage_latency_filter(min_stage_duration_ms, _DEFAULT_LATENCY_STAGES, timestamp),
+            gap_window=(gw_start, gw_end),
         )
     if isinstance(gateway_records, (str, Path)):
         time_candidates, gateway_coverage = read_gateway_candidates_window(

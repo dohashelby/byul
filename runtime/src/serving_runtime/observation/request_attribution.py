@@ -688,6 +688,7 @@ def attribute_incident_window(
             end_dt=eng_end,
             margin_s=60.0,
             max_read_bytes=opts.max_read_bytes,
+            gap_window=(gw_start, gw_end),
         )
         slot_rows, slot_corrupt = read_slots_from_dir(engine_audit_path)
         audit_records.extend(slot_rows)

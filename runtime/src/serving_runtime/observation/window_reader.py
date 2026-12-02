@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from serving_runtime.config.config import MVPConfig
+from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
 
 
 DEFAULT_MAX_READ_BYTES = 128 * 1024 * 1024
@@ -61,7 +62,7 @@ def resolve_gateway_margin_s(
                     if parsed is not None:
                         return parsed
     return DEFAULT_GATEWAY_MARGIN_S
-_ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(?:segment-)?(\d+))?$")
+_ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(?:(segment)-(\d+)(?:\.(\d+))?|(\d+)))?$")
 _ENGINE_TIME_FIELDS = ("start_wall", "end_wall", "wall")
 _GATEWAY_TIME_FIELDS = ("recorded_at",)
 _OBS_TIME_FIELDS = ("observed_at", "recorded_at", "time")
@@ -106,12 +107,24 @@ def _discover_streams(
         return []
 
     for path in candidates:
+        if path.name == RELAY_GAPS_FILENAME:
+            continue
         match = rotation_pattern.match(path.name)
         if not match:
             continue
         base_name = match.group(1)
-        rot_idx = int(match.group(2)) if match.group(2) is not None else 0
-        groups.setdefault(base_name, []).append((rot_idx, path))
+        ngroups = len(match.groups())
+        if ngroups >= 5 and match.group(2) == "segment":
+            seg_num = int(match.group(3))
+            sub_num = int(match.group(4)) if match.group(4) is not None else 0
+            sort_key = (2, -seg_num, -sub_num)
+        elif ngroups >= 5 and match.group(5) is not None:
+            sort_key = (1, int(match.group(5)), 0)
+        elif ngroups >= 2 and match.group(2) is not None and match.group(2).isdigit():
+            sort_key = (1, int(match.group(2)), 0)
+        else:
+            sort_key = (0, 0, 0)
+        groups.setdefault(base_name, []).append((sort_key, path))
 
     streams: list[list[Path]] = []
     for base_name in sorted(groups):
@@ -358,9 +371,10 @@ def read_engine_audit_window(
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
     block_size: int = DEFAULT_BLOCK_SIZE,
     row_filter: Callable[[dict[str, Any]], bool] | None = None,
+    gap_window: tuple[datetime, datetime] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Read engine audit plugin records across rotated files for [start_dt, end_dt]."""
-    return read_jsonl_window(
+    """Read engine audit plugin records across rotated/segment files for [start_dt, end_dt]."""
+    rows, coverage = read_jsonl_window(
         engine_audit_path,
         start_dt=start_dt,
         end_dt=end_dt,
@@ -370,6 +384,12 @@ def read_engine_audit_window(
         block_size=block_size,
         row_filter=row_filter,
     )
+    g_start, g_end = gap_window if gap_window is not None else (start_dt, end_dt)
+    gap_margin = 0.0 if gap_window is not None else margin_s
+    gap_cov = read_relay_gap_coverage(engine_audit_path, start_dt=g_start, end_dt=g_end, margin_s=gap_margin)
+    coverage["read_errors"] += gap_cov.pop("relay_gap_read_errors", 0)
+    coverage.update(gap_cov)
+    return rows, coverage
 
 
 def read_gateway_window(

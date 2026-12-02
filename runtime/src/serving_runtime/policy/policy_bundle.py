@@ -68,6 +68,7 @@ class VerifiedPolicyBundle:
     target_ref: str
     files: tuple[VerifiedBundleFile, ...]
     verified_at: str
+    update_verification: dict[str, Any] | None = None
 
     def role_paths(self) -> dict[str, str]:
         return {item.role: item.path for item in self.files}
@@ -81,6 +82,7 @@ class VerifiedPolicyBundle:
     def status(self, applied_roles: Iterable[str] = ()) -> dict[str, Any]:
         applied = set(applied_roles)
         return {
+            **({"update_verification": self.update_verification} if self.update_verification is not None else {}),
             "bundle_id": self.bundle_id,
             "sha256": self.sha256,
             "policy_ref": dict(self.policy_ref),
@@ -230,6 +232,31 @@ def _read_file(path: Path, display_name: str) -> bytes:
         raise _error(display_name, f"파일을 읽을 수 없습니다({type(error).__name__})") from error
 
 
+def _verify_update_binding(bundle, files, manifest_name):
+    if "update_verification" not in bundle:
+        return None
+    binding = _exact_object(bundle["update_verification"], {"state", "engine", "report_ref"}, manifest_name, "update_verification")
+    engine = _exact_object(binding["engine"], {"name", "version", "image_digest"}, manifest_name, "engine")
+    target = next((item for item in files if item.role == "target"), None)
+    target_engine = _strict_json(target.content, target.relative_path).get("engine") if target else None
+    if not isinstance(target_engine, dict) or engine != {
+        "name": target_engine.get("kind"), "version": target_engine.get("version"),
+        "image_digest": target_engine.get("image_digest"),
+    }:
+        raise _error(manifest_name, "update_verification engine does not match target")
+    ref = binding["report_ref"]
+    if binding["state"] == "unverified_allowed" and ref is None:
+        return binding
+    if binding["state"] != "report_found":
+        raise _error(manifest_name, "invalid update_verification state")
+    ref = _exact_object(ref, {"kind", "id", "revision", "sha256"}, manifest_name, "report_ref")
+    _local_id(ref["id"], manifest_name, "report_ref.id")
+    if (ref["kind"] != "RPT" or type(ref["revision"]) is not int or ref["revision"] < 1
+            or not isinstance(ref["sha256"], str) or not _SHA256.fullmatch(ref["sha256"])):
+        raise _error(manifest_name, "invalid update verification report reference")
+    return binding
+
+
 def verify_policy_bundle(bundle_dir: str | Path, *, now: datetime | None = None) -> VerifiedPolicyBundle:
     """Validate one immutable-at-startup directory against policy-bundle 0.1."""
 
@@ -250,7 +277,8 @@ def verify_policy_bundle(bundle_dir: str | Path, *, now: datetime | None = None)
         raise _error(manifest_name, "심볼릭 링크가 묶음 디렉터리 밖을 가리킵니다")
     raw_manifest = _read_file(manifest_path, manifest_name)
     document = _strict_json(raw_manifest, manifest_name)
-    bundle = _exact_object(document, _TOP_FIELDS, manifest_name, "최상위")
+    fields = _TOP_FIELDS | ({"update_verification"} if isinstance(document, dict) and "update_verification" in document else set())
+    bundle = _exact_object(document, fields, manifest_name, "최상위")
     if bundle["schema_version"] != SCHEMA_VERSION:
         raise _error(manifest_name, f"schema_version은 {SCHEMA_VERSION}이어야 합니다")
 
@@ -372,6 +400,7 @@ def verify_policy_bundle(bundle_dir: str | Path, *, now: datetime | None = None)
         gateway_path = next(item.relative_path for item in verified_files if item.role == "gateway_policy")
         raise _error(gateway_path, "target_id가 bundle.json의 target_ref와 다릅니다")
 
+    binding = _verify_update_binding(bundle, verified_files, manifest_name)
     return VerifiedPolicyBundle(
         bundle_id=bundle_id,
         sha256=hashlib.sha256(raw_manifest).hexdigest(),
@@ -383,4 +412,5 @@ def verify_policy_bundle(bundle_dir: str | Path, *, now: datetime | None = None)
         target_ref=target_ref,
         files=tuple(verified_files),
         verified_at=checked_at.isoformat(),
+        update_verification=binding,
     )

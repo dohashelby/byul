@@ -76,7 +76,7 @@ def test_overview(example_client):
     assert o["requests"]["counts"]["allowed"] == 1
     assert o["requests"]["counts"]["denied"] == 1
     assert o["open_revalidation"] == 1
-    assert o["latest_verification"]["report_ref"]["id"] == "RPT-01M598RR3HPSJNHA1MENFA6P74"
+    assert o["latest_verification"] is None
     assert o["status"]["item"]["policy"]["approval_state"] == "verified"
 
 

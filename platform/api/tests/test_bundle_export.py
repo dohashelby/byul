@@ -143,7 +143,7 @@ def test_saved_confirmed_export_starts_temporary_gateway(store_client, tmp_path)
     draft = store_client.post("/api/policies", json=policy)
     assert draft.status_code == 201, draft.text
     policy_id = policy["policy_id"]
-    confirmed = store_client.post(f"/api/policies/{policy_id}/confirm", json={"revision": 1, "approved_by": "runtime_operator"})
+    confirmed = store_client.post(f"/api/policies/{policy_id}/confirm", json={"revision": 1, "approved_by": "runtime_operator", "allow_unverified_update": True})
     assert confirmed.status_code == 201, confirmed.text
     response = store_client.post(f"/api/policies/{policy_id}/revisions/2/bundle", json={
         "environment_id": env["environment_id"], "environment_revision": 1,
@@ -212,3 +212,33 @@ def test_export_cannot_override_environment_launch_settings(store_client):
         'target': {'launch_settings': {'trust_remote_code': True}}})
     assert response.status_code == 422
     assert response.json()['code'] == 'LAUNCH_SETTINGS_OVERRIDE_FORBIDDEN'
+
+
+def test_update_binding_requires_acknowledgment_and_survives_export(store_client, tmp_path):
+    env, policy = _inputs()
+    policy["verification"]["pack"] = dict(MVP_PACK)
+    saved = store_client.post("/api/environments", json=env)
+    assert saved.status_code == 201, saved.text
+    policy["environment_ref"]["sha256"] = saved.json()["saved"]["meta"]["sha256"]
+    policy.update(status="DRAFT", approval=None)
+    assert store_client.post("/api/policies", json=policy).status_code == 201
+    url = f"/api/policies/{policy['policy_id']}"
+    body = {"revision": 1, "approved_by": "runtime_operator"}
+    refused = store_client.post(url + "/confirm", json=body)
+    assert refused.status_code == 409, refused.text
+    confirmed = store_client.post(url + "/confirm", json={**body, "allow_unverified_update": True})
+    assert confirmed.status_code == 201, confirmed.text
+    exported = store_client.post(url + "/revisions/2/bundle", json={
+        "environment_id": env["environment_id"], "environment_revision": 1,
+        "requested_by_role": "runtime_operator"})
+    assert exported.status_code == 200, exported.text
+    with tarfile.open(fileobj=io.BytesIO(exported.content)) as archive:
+        archive.extractall(tmp_path, filter="data")
+        names = archive.getnames()
+    from serving_runtime.policy.policy_bundle import verify_policy_bundle
+    bundle = verify_policy_bundle(tmp_path / Path(names[0]).parts[0])
+    binding = bundle.status()["update_verification"]
+    assert binding["report_ref"] is None
+    assert binding["state"] == "unverified_allowed"
+    assert binding["engine"] == {"name": "vllm", "version": env["target"]["engine"]["version"],
+                                 "image_digest": env["target"]["engine"]["image_digest"]}

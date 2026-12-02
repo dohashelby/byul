@@ -933,6 +933,7 @@ class GatewayApp:
         }
 
     def status(self) -> dict[str, Any]:
+        update_verification = (self._policy_bundle or {}).get("update_verification")
         policy = self.policy_state.policy
         engine = self._status_engine_client.status()
         record_store = self._records.status()
@@ -1005,6 +1006,10 @@ class GatewayApp:
                 "approval": policy_runtime["approval"],
             },
             "policy_bundle": copy.deepcopy(self._policy_bundle),
+            **({"update_verification": {
+                **copy.deepcopy(update_verification),
+                "label": "업데이트 미검증 판본" if update_verification["state"] == "unverified_allowed" else "업데이트 검증 보고서 연결",
+            }} if update_verification is not None else {}),
             "route_audit": self._route_rejections.status(),
             "policy_history_store": policy_runtime["history_storage"],
             "record_store": record_store,

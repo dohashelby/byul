@@ -128,7 +128,7 @@ def build_bundle(
             "verification",
             "runtime",
         },
-        {"framework_values"},
+        {"framework_values", "update_verification"},
         "플랫폼 정책",
     )
     if policy["schema_version"] != "byul-policy/0.1" or policy["status"] != "CONFIRMED":
@@ -250,6 +250,7 @@ def build_bundle(
                 "sha256": policy_sha256,
             },
             "target_ref": policy["target_ref"],
+            **({"update_verification": policy["update_verification"]} if "update_verification" in policy else {}),
             "approval": approval,
             "validity": validity,
             "files": files,

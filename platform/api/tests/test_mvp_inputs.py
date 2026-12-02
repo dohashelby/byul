@@ -163,7 +163,7 @@ def test_keep_materializes_approved_values_and_pending_stays_pending(prepared_cl
     doc = policy()
     doc["framework_values"]["requirements"]["1.4"] = answer({"allowed_devices": ["/dev/gpu"]})
     assert prepared_client.post("/api/policies", json=doc).status_code == 201
-    approved = prepared_client.post("/api/policies/mvp-policy/confirm", json={"revision": 1, "approved_by": "fixture-user"})
+    approved = prepared_client.post("/api/policies/mvp-policy/confirm", json={"revision": 1, "approved_by": "fixture-user", "allow_unverified_update": True})
     assert approved.status_code == 201
     doc["framework_values"]["requirements"]["1.4"] = answer({"allowed_devices": []}, decision="keep")
     doc["framework_values"]["requirements"]["5.6"] = answer({"cache_timing_max_auc_percent": 90}, decision="needs_confirmation")

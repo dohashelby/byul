@@ -1262,6 +1262,8 @@ export interface components {
             status_error?: components["schemas"]["ErrorBody"] | null;
             /** Latest Verification */
             latest_verification: components["schemas"]["VerificationResult"] | null;
+            /** Update Verification Label */
+            update_verification_label?: string | null;
             /** Open Revalidation */
             open_revalidation: number | null;
             revalidation_error?: components["schemas"]["ErrorBody"] | null;
@@ -1323,6 +1325,11 @@ export interface components {
             revision: number;
             /** Approved By */
             approved_by: string;
+            /**
+             * Allow Unverified Update
+             * @default false
+             */
+            allow_unverified_update: boolean;
         };
         /** PolicyInputPreview */
         PolicyInputPreview: {
@@ -2889,6 +2896,36 @@ export interface components {
                     revision?: string | null;
                     tokenizer_revision?: string | null;
                     enable_multimodal?: boolean | null;
+                    enable_lora?: boolean | null;
+                    lora_modules_configured?: boolean | null;
+                    lora_target_modules_configured?: boolean | null;
+                    enable_auto_tool_choice?: boolean | null;
+                    tool_call_parser_configured?: boolean | null;
+                    tool_parser_plugin_configured?: boolean | null;
+                    trust_request_chat_template?: boolean | null;
+                    language_model_only?: boolean | null;
+                    enable_mm_embeds?: boolean | null;
+                    allowed_local_media_path_configured?: boolean | null;
+                    allowed_media_domains_configured?: boolean | null;
+                    vllm_allow_runtime_lora_updating?: boolean | null;
+                    vllm_media_url_allow_redirects?: boolean | null;
+                    byul_audit_lab_inject?: boolean | null;
+                    byul_audit_plugin_sha256?: string | null;
+                    /** @enum {unknown} */
+                    vllm_plugins_mode?: "default" | "disabled" | "allowlisted" | null;
+                    vllm_plugins_allowlist?: string[] | null;
+                    /** @enum {unknown} */
+                    tool_server_mode?: "disabled" | "demo" | "configured" | null;
+                    vllm_max_n_sequences?: number | null;
+                    media_url_max_file_size_mb?: number | null;
+                    limit_mm_per_prompt?: {
+                        [key: string]: number | {
+                            count: number;
+                            num_frames?: number;
+                            width?: number;
+                            height?: number;
+                        };
+                    } | null;
                 };
                 engine_container?: string | null;
                 /** @enum {unknown} */
@@ -3087,6 +3124,22 @@ export interface components {
             environment_ref: components["schemas"]["Common_doc_ref"] | null;
             validity: components["schemas"]["Common_validity"];
             approval: components["schemas"]["Common_approval"] | null;
+            update_verification?: {
+                /** @enum {unknown} */
+                state: "report_found" | "unverified_allowed";
+                engine: {
+                    name: string | null;
+                    version: string | null;
+                    image_digest: string | null;
+                };
+                report_ref: null | {
+                    /** @constant */
+                    kind: "RPT";
+                    id: components["schemas"]["Common_local_id"];
+                    revision: number;
+                    sha256: components["schemas"]["Common_sha256"];
+                };
+            };
             /** @description serving-guard POL 고유 필드와 같다(SPEC §4.2). */
             verification: {
                 pack: {
@@ -3360,6 +3413,50 @@ export interface components {
                     input_tokens: number | null;
                     limit: number | null;
                 };
+                /** @description agent 프로필에서 허용된 도구 정의 요약(이름·개수·크기·tool_choice 모드만, 설명·파라미터 본문 제외). */
+                tools?: {
+                    names: string[];
+                    count: number;
+                    definition_bytes: number;
+                    /** @enum {unknown} */
+                    tool_choice: "none" | "named" | "required" | "auto" | null;
+                } | null;
+                /** @description 요청 messages 중 role=tool 메시지 개수와 각 본문 크기·HMAC-SHA256(본문 제외, 키 없으면 해시 생략 및 digest_status 표시). */
+                tool_messages?: {
+                    count: number;
+                    /** @enum {unknown} */
+                    digest_status?: "hmac_sha256" | "key_missing" | "key_too_short" | "key_invalid";
+                    items: {
+                        bytes: number;
+                        hmac_sha256?: string;
+                        sha256?: string;
+                    }[];
+                } | null;
+                /** @description 입력 메시지 내 도구 호출 표식 포함 여부(파서별 설정 표식 기준, 표시만 하고 거부하지 않음). */
+                tool_call_markers?: {
+                    detected: boolean;
+                    parser: string | null;
+                    matched_markers: string[];
+                } | null;
+                /** @description agent 프로필에서 허용된 json_schema 요약(정규화 SHA-256·크기·깊이·속성 수·모드만, 스키마 본문 제외). */
+                structured_output?: {
+                    sha256: string | null;
+                    bytes: number;
+                    depth: number;
+                    properties: number;
+                    /** @enum {unknown} */
+                    mode: "limits" | "registered";
+                } | null;
+                /** @description 엔진 scheduling_policy=priority 기준선에서 Gateway가 계산해 주입한 요청 우선순위 요약. */
+                priority?: {
+                    value: number;
+                    /** @enum {unknown} */
+                    service_class: "interactive" | "standard" | "batch";
+                    class_base: number;
+                    usage_penalty: number;
+                    aging_bonus: number;
+                    waited_ms: number;
+                } | null;
             };
             auth: {
                 state: string | null;
@@ -3386,6 +3483,21 @@ export interface components {
                     pod_uid: string;
                     node: string;
                 };
+                /** @description 엔진 응답에서 관측된 tool_calls 함수 이름·허용 목록 외 호출 표시·호출별 인자 크기 및 HMAC-SHA256(인자 본문 제외). */
+                response_tool_calls?: {
+                    names: string[];
+                    unallowed_names: string[];
+                    unallowed_detected: boolean;
+                    /** @enum {unknown} */
+                    digest_status?: "hmac_sha256" | "key_missing" | "key_too_short" | "key_invalid";
+                    truncated?: boolean;
+                    calls?: {
+                        name: string;
+                        arguments_bytes: number;
+                        arguments_hmac_sha256?: string;
+                        arguments_sha256?: string;
+                    }[];
+                } | null;
             };
             termination_observation?: {
                 gateway_outcome: string | null;
@@ -3437,6 +3549,18 @@ export interface components {
                         gateway_latest_at: string;
                         gateway_observation_session_id: string;
                     };
+                    /** @description 단독 진행 판정. sole_in_flight는 같은 Pod·세션에서 그 시각에 진행 중이던 요청이 이 요청뿐이라는 배제 판정이며 인과 확정이 아니다. */
+                    exclusivity?: {
+                        /** @enum {unknown} */
+                        state: "sole_in_flight" | "not_sole" | "unknown";
+                        reasons: string[];
+                        caveats?: string[];
+                    };
+                    partial_overlap_count?: number;
+                    /** @enum {unknown} */
+                    clock_derivation?: "intersection" | "bridged";
+                    /** @constant */
+                    clock_late_bound?: true;
                 }[];
             };
             stream: boolean | null;
@@ -3519,6 +3643,7 @@ export interface components {
          * @description runtime 조회 API(/api/status·/api/policy·/api/collectors·/api/target·/api/summary·/api/revalidation·/api/observations)를 읽은 시점의 합성값. 적용 설정은 동작 성공이 아니고, 미확인을 정상으로 바꾸지 않는다. 0.2부터 runtime 자체 대시보드(2026-10-25 삭제)가 보여주던 항목을 모두 담는다. 비밀값(토큰·자격정보 내용)은 없다.
          */
         RuntimeStatus: {
+            update_verification?: components["schemas"]["Policy"];
             /** @constant */
             schema_version: "byul-runtime-status/0.2";
             generated_at: components["schemas"]["Common_timestamp"];
@@ -4098,7 +4223,9 @@ export interface operations {
     };
     overview_api_overview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                environment_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4112,6 +4239,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

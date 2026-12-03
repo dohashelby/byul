@@ -710,15 +710,28 @@ class TargetRegistry:
         """Target fields attached to every request record."""
 
         if status is None and backend_kind is not None:
-            _, _, verification, tracker = self._evaluate(
+            _, hold, verification, tracker = self._evaluate(
                 policy_target_id=policy_target_id,
                 backend_kind=backend_kind,
                 engine_info=engine_info,
                 kubernetes=kubernetes,
             )
         else:
+            hold = status.get("gateway_hold") if status is not None else None
             tracker = status["instance"] if status is not None else None
             verification = status["verification"] if status is not None else None
+        prior = kubernetes.get("last_value") if isinstance(kubernetes, dict) else None
+        stale_snapshot = bool(
+            hold is None
+            and isinstance(kubernetes, dict)
+            and kubernetes.get("state") != "ok"
+            and "stale_grace_s" in kubernetes
+            and isinstance(prior, dict)
+            and prior.get("state") == "ok"
+            and prior.get("origin_note") == "host_snapshot"
+            and verification is not None
+            and verification.get("state") == "unavailable"
+        )
         with self._lock:
             current = tracker["current"] if tracker is not None else self._current
             k8s_state = tracker["state"] if tracker is not None else self._k8s_state
@@ -729,6 +742,8 @@ class TargetRegistry:
             "instance_state": (k8s_state if self.registration.kubernetes is not None else "not_configured"),
             "verification_state": verification["state"] if verification else None,
             "last_confirmed_at": verification["last_confirmed_at"] if verification else None,
+            "target_snapshot_stale": stale_snapshot,
+            "target_snapshot_last_confirmed_at": prior.get("collected_at") if stale_snapshot else None,
             **{
                 key: current.get(key) if current else None
                 for key in (
@@ -1033,6 +1048,17 @@ def comparison_hold(
             prior = kubernetes.get("last_value") if isinstance(kubernetes, dict) else None
             if not isinstance(prior, dict) or prior.get("state") != "ok":
                 return ("TARGET_UNAVAILABLE", f"target pod snapshot is {state or 'not collected'}")
+            limit = kubernetes.get("stale_grace_s")
+            if limit is not None:
+                try:
+                    confirmed = datetime.fromisoformat(str(prior["collected_at"]).replace("Z", "+00:00"))
+                    if confirmed.tzinfo is None:
+                        raise ValueError("snapshot time has no timezone")
+                    age_s = (datetime.now(timezone.utc) - confirmed.astimezone(timezone.utc)).total_seconds()
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    return ("TARGET_UNAVAILABLE", "last good target pod snapshot time is invalid")
+                if age_s > limit:
+                    return ("TARGET_UNAVAILABLE", "last good target pod snapshot expired")
         if isinstance(kubernetes, dict) and "route_candidates" in kubernetes:
             if state != "ok" or not kubernetes["route_candidates"]:
                 return ("TARGET_UNAVAILABLE", "no ready routing Pod can be confirmed")

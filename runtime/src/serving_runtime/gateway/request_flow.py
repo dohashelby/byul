@@ -650,6 +650,7 @@ class RequestFlow:
                 close_connection=True,
             )
             return
+        self._records.mark_target_admitted()
 
         mode = policy.cache_isolation if policy is not None else None
         cache_status = isolation_status(

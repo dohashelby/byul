@@ -4,9 +4,9 @@
 
 ## 대상 Pod 스냅숏
 
-통제 노드의 `byul-observation-feed`가 Kubernetes API에서 `serving-lab`의 `app=serving-engine` Pod를 조회해 `/srv/serving/observation/target-pods.json`을 5초마다 원자 교체한다. 이 원천은 엔진 노드 에이전트와 별개다. Gateway는 같은 파일을 `--target-pod-snapshot`으로 읽고, `collected_at`이 15초를 넘으면 수집 상태를 오류로 둔다. 직전 정상 확인이 있으면 요청은 계속 처리하고 `/api/target.verification.state=unavailable`로 표시한다. 정상 확인 전에 원천이 없으면 `TARGET_UNAVAILABLE` 503으로 보류한다.
+통제 노드의 `byul-observation-feed`가 Kubernetes API에서 `serving-lab`의 `app=serving-engine` Pod를 조회해 `/srv/serving/observation/target-pods.json`을 5초마다 원자 교체한다. 이 원천은 엔진 노드 에이전트와 별개다. Gateway는 같은 파일을 `--target-pod-snapshot`으로 읽고, `collected_at`이 15초를 넘으면 수집 상태를 오류로 둔다. 직전 정상 확인이 있으면 `--target-stale-grace-s`(기본 600초) 이내에 요청을 처리하고 대상 검증을 `unavailable`로 표시한다. 마지막 정상 `collected_at`부터 설정값을 넘으면 `TARGET_UNAVAILABLE` 503으로 보류한다. 정상 확인 전에 원천이 없으면 즉시 503이다.
 
-중단 재시험: 통제 노드에서 실제 유닛의 `ExecStart`와 PID가 위 파일의 작성자인지 확인한다. 유닛 중지 뒤 파일의 `collected_at`·mtime이 고정되고 다른 작성자가 없는지 확인한다. 20초 이상 기다린 다음 `/api/collectors`의 `target_pods` 오류, `/api/status`의 대상 검증 `unavailable`·`gateway_hold=null`, 정상 요청 200을 한 세트로 기록한다. 복구 후 새 `collected_at`과 수집 `ok`를 확인한다. 503 보류 시험은 직전 정상 확인이 없는 새 Gateway 세션에서 별도로 수행한다.
+중단 재시험: 통제 노드에서 실제 유닛의 `ExecStart`와 PID가 위 파일의 작성자인지 확인한다. 유닛 중지 뒤 파일의 `collected_at`·mtime이 고정되고 다른 작성자가 없는지 확인한다. 마지막 정상 `collected_at`부터 15초 초과·설정값 이내에 `/api/collectors`의 `target_pods` 오류, 대상 검증 `unavailable`·`gateway_hold=null`, 정상 요청 200과 요청 기록의 `target_snapshot_stale=true`·`target_snapshot_last_confirmed_at`을 한 세트로 기록한다. 유예 재시험은 Gateway를 `--target-stale-grace-s 35`로 먼저 기동해 정상 스냅숏을 확인한 뒤 수집기를 중단한다. 설정값 초과와 Gateway의 다음 수집 주기 뒤에는 같은 정상 요청의 503 `TARGET_UNAVAILABLE`과 엔진 미전달을 확인한다. 복구 후 새 `collected_at`, 수집 `ok`, 정상 요청 200을 확인한다. 설정값을 바꾸면 두 시간창을 그 값으로 계산한다.
 
 ## 기록 볼륨
 

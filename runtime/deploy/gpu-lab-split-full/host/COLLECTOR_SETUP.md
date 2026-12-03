@@ -22,12 +22,13 @@
 
 [(가) 세팅 / (나) 주입 실행표](BLOCK_A_SETUP_AND_INJECTION.md)의 순서를 기준으로 한다. 이 절의 `<작업트리>`와 `<통제_워커_SSH>`는 현장에서 확인한 판본과 SSH 별칭으로 바꾼다. 관리자 kubeconfig는 제어 노드 밖으로 보내지 않는다.
 
-1. **(가) 설치 전 — 판본·배치:** 제어 노드·통제 워커만 시작한다. W1·W2는 stopped로 유지한다. `/opt/byul/runtime`가 이번 판본의 서비스 템플릿과 맞는지 대조한다. 기존 코드가 다르면 덮어쓰지 않고 중지한다. 이번 판본의 `collector_install.py`, `collector_remove.py` 두 파일만 전송하고 양쪽 SHA-256을 대조한다. 기존 `/srv/serving/observation`의 ubuntu:GID10010·mode2750, `runtime-agent`, baseline, `kubectl`을 확인한다.
+1. **(가) 설치 전 — 판본·배치:** 제어 노드·통제 워커만 시작한다. W1·W2는 stopped로 유지한다. `/opt/byul/runtime`의 기존 수집기 서비스 템플릿·도구를 이번 판본과 해시로 대조한다. 기존 파일이 다르면 덮어쓰지 않고 중지한다. 이번 판본의 설치기·회수기·split-full target 템플릿 세 파일을 전송하고 양쪽 SHA-256을 대조한다. target 템플릿이 없다면 승인 판본에서 새로 배치한다. 기존 `/srv/serving/observation`의 ubuntu:GID10010·mode2750, `runtime-agent`, baseline, `kubectl`을 확인한다.
 
    ```bash
-   for name in collector_install.py collector_remove.py; do
+   for name in collector_install.py collector_remove.py byul-split-full-observation.target; do
      scp "<작업트리>/runtime/deploy/gpu-lab-split-full/host/$name" "<통제_워커_SSH>:/tmp/$name"
-     ssh <통제_워커_SSH> "sudo install -o root -g root -m 0755 /tmp/$name /opt/byul/runtime/deploy/gpu-lab-split-full/host/$name && rm /tmp/$name"
+     mode=0755; case "$name" in *.target) mode=0644;; esac
+     ssh <통제_워커_SSH> "sudo install -o root -g root -m $mode /tmp/$name /opt/byul/runtime/deploy/gpu-lab-split-full/host/$name && rm /tmp/$name"
      shasum -a 256 "<작업트리>/runtime/deploy/gpu-lab-split-full/host/$name"
      ssh <통제_워커_SSH> "sha256sum /opt/byul/runtime/deploy/gpu-lab-split-full/host/$name"
    done

@@ -6,7 +6,7 @@ operator file or Pod imageID equality. Full package/mutation coverage stays open
 from copy import deepcopy
 
 from guard.models import DataOrigin, ORIGIN_STRENGTH, canonical_json, sha256_hex
-from . import node_image_proof
+from . import execution_scope, node_image_proof
 from .container_config import kubernetes_process_control
 from .running_image_approval import collect_kubernetes_running_image_approval
 
@@ -92,5 +92,18 @@ def collect(ctx,*,containerd_address=None):
         'A verified approved image is not full package, entrypoint, mounted-code or deployment-gate challenge coverage.',
         'Collector provenance is preserved; injected, lab or declared receipts are not promoted to MEASURED.',
     ]
+    summary['execution_scope'] = _execution_scope(ctx, transport, verified)
     summary['kubernetes'] = transport.report()
     return observations, normal, challenges, summary
+
+
+def _execution_scope(ctx, transport, verified):
+    # Evidence only (pack 39): a separate raw Pod read after every existing read and control, so
+    # its failure or time use never changes the identity result, observations or challenges.
+    try:
+        pods = transport._verify()
+        scope = execution_scope.analyze(ctx.target, pods['engine'], transport.binding['engine']['container'])
+    except Exception:
+        scope = execution_scope.unavailable('SUP04_EXECUTION_SCOPE_UNAVAILABLE')
+    scope['scope_bound_to_verified_image'] = verified
+    return scope

@@ -19,6 +19,7 @@ from guard.adapters.model_inventory import inventory
 from guard.adapters.vllm_release_profiles import usage_report_profile
 from guard.adapters.vllm_startup_load import (compile_cache_profile, graph_capture_profile,
                                               safetensors_reader_profile, source_profile)
+from guard.executors.execution_scope import SENSOR_MOUNTS_SCHEMA
 from guard.executors.kubernetes_normal_startup_load import capture_startup_log_prefix
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import capture_pipes, strict_json
@@ -292,6 +293,15 @@ def strip_sensor_overlay(pod, overlay):
     container["volumeMounts"] = [row for row in container.get("volumeMounts", []) if row.get("name") not in names]
     spec["volumes"] = [row for row in spec.get("volumes", []) if row.get("name") not in names]
     return pod
+
+
+def sensor_mounts_declaration(overlay):
+    """The overlay's mounts as a separate target key: SUP-04 compares them with the running Pod.
+
+    The `guard-sensor-overlay/1` declaration LIF-01 reads stays unchanged.
+    """
+    return {"schema": SENSOR_MOUNTS_SCHEMA, "mounts": deepcopy(overlay["mounts"]),
+            "volumes": deepcopy(overlay["volumes"])}
 
 
 def _approved_template(args, container, volumes, chat_template):
@@ -618,6 +628,7 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
             "request_overrides": False}
     if metadata.get("sensor_overlay") is not None:
         target["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
+        target["guard_sensor_mounts"] = sensor_mounts_declaration(metadata["sensor_overlay"])
     try:
         target["startup_log_prefix"] = capture_startup_log_prefix(target, env)
     except ValueError as error:

@@ -32,6 +32,7 @@ import time
 
 from guard.adapters.vllm_campaign_lifecycle_sensor import CAMPAIGN_030_PROFILE, CAMPAIGN_031_PROFILE
 from guard.collectors import sensor_chain
+from guard.executors import execution_scope
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 
@@ -39,26 +40,17 @@ from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 CAMPAIGN_PROFILES = {"0.30.0": CAMPAIGN_030_PROFILE, "0.31.0": CAMPAIGN_031_PROFILE}
 PROFILER_MIDDLEWARE = "guard_lifecycle_sensor.Middleware"
 LIFECYCLE_SETTINGS = "/guard-lifecycle/settings.json"
-PROFILER_TRACES = "/guard-profiler-traces"
+PROFILER_TRACES = sensor_chain.PROFILER_TRACES
 # guard waits at most this long for the candidate; the campaign config sets this bound.
 TRANSITION_WAIT_SECONDS = MAX_TRANSITION_SECONDS
-# In-container mount points a campaign engine Pod may add, and whether each is writable.
-SENSOR_MOUNTS = {
-    "sensor-chain": (sensor_chain.CHAIN_ROOT, True),
-    "lifecycle-assets": (sensor_chain.ROOTS["lifecycle"], True),
-    "lifecycle-data": (sensor_chain.ROOTS["lifecycle"] + "/data", False),
-    "engine-callbacks": (sensor_chain.ROOTS["engine_callbacks"], True),
-    "native-input": (sensor_chain.ROOTS["native_input"], True),
-    "native-input-data": (sensor_chain.ROOTS["native_input"] + "/data", False),
-    "profiler-traces": (PROFILER_TRACES, False),
-    # PLT-09 lab transport: the engine's CA and sender certificate (read-only).
-    "record-transport": ("/guard-record-transport", True),
-}
-REQUIRED_MOUNTS = {"sensor-chain"}
+# In-container mount points a campaign engine Pod may add, and whether each is read-only
+# ({name: (mountPath, readOnly)}). The closed list lives in the product: SUP-04 excludes exactly these.
+SENSOR_MOUNTS = sensor_chain.OVERLAY_MOUNTS
+REQUIRED_MOUNTS = sensor_chain.REQUIRED_MOUNTS
 # Each chain part and the mounts it needs. Callback rows go to the lifecycle data root as well.
-PART_MOUNTS = {"lifecycle": {"lifecycle-assets", "lifecycle-data", "profiler-traces"},
-               "engine_callbacks": {"engine-callbacks", "lifecycle-data"},
-               "native_input": {"native-input", "native-input-data"}}
+PART_MOUNTS = sensor_chain.PART_MOUNTS
+# Separate target key beside the `guard-sensor-overlay/1` declaration (that schema stays unchanged).
+SENSOR_MOUNTS_SCHEMA = execution_scope.SENSOR_MOUNTS_SCHEMA
 
 
 def campaign_profile(version):

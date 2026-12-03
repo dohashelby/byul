@@ -1,3 +1,10 @@
+## 2026-12-03 — SUP-04 실행 코드 범위 증거 (1단계, 팩 39 유지)
+
+- 한 일: SUP-04 실행기가 이미지 신원·정상 대조를 모두 마친 뒤 별도 try에서 엔진 Pod 원문을 한 번 더 읽고 `summary.execution_scope`(`guard-sup04-execution-scope/1`)를 남긴다(새 `executors/execution_scope.py`). 센서 마운트는 닫힌 목록과 정확히 일치할 때만 `guard_sensor_overlay`로 제외해 증거에 적고(2026-12-03 결정), 나머지 마운트·코드 경로 env(이름과 SHA-256만)·command·args 차이는 후보와 이유 코드로 남긴다. 닫힌 목록 `SENSOR_MOUNTS`·`REQUIRED_MOUNTS`·`PART_MOUNTS`는 제품 `collectors/sensor_chain.py`로 옮기고 앞단은 같은 이름으로 다시 노출한다(둘째 값이 readOnly라는 주석 오류도 고침). 일괄 앞단은 target에 별도 키 `guard_sensor_mounts`(`guard-sensor-mounts/1`)를 싣는다. `guard-sensor-overlay/1`과 LIF-01은 그대로다. 관측값·도전·`collection_errors`·자료 출처는 바꾸지 않고 `supply_execution_scope_complete`는 False 유지. 소스 목록 재생성과 검토 기록 행 추가.
+- 테스트 결과: 로컬 실행 없음. 새 `tests/test_execution_scope.py`, `test_kubernetes_image_live_relation.py`의 결과 불변 시험, `test_campaign_update.py`의 닫힌 목록·선언 시험은 PR CI로 확인한다.
+- 다음 단계: 팩 40에서 SUP-04 FAIL 규칙과 PLT-01 `mounts` 관측값 연결(결정 D2~D7). PLT-01 새 소비 계층은 producer 해시 결정(D4) 뒤.
+- 막힌 것: 실측 증거는 노드 고정 `grpcurl` 설치 전까지 `scope_bound_to_verified_image: false`로 남는다.
+
 ## 2026-12-03 — VE-NURI 열린 결정 6건 해소
 
 - 한 일: 사용자 위임("열린 결정은 너가 판단해서 정해줘")으로 가상기업 README의 열린 결정 6건을 정했다. (1) OBS-02 어휘는 값 유지, composite 경로 거부(fail-closed) 유지. (2) REQ-07 `max_rendered_input_tokens` 127→1792(회사 업무 예산), 개정 기록 20261202에 결정 추가, 일괄 실측이 `check_config.REQ-07.max_total_probe_tokens` 65536을 두 판본에 같게 준다(`campaign_update.REQ07_PROBE_TOKEN_BUDGET`). (3) PLT-01 Kubernetes 마운트 수집은 다음 팩 판본 PLT-01 보완과 함께. (4) OBS-03 gateway 유지, runtime Gateway 로그 결과는 platform 보고 단계에서 같은 environment_ref로 나란히 참조. (5) 센서 오버레이 제외는 `SENSOR_MOUNTS` 닫힌 목록과 정확히 일치할 때만, 제외분은 `guard_sensor_overlay`로 증거에 남김. (6) 4.2 `shared_account_measure` = `not_applicable`(공유 단위가 팀 주체이고 같은 팀은 같은 접근 경계).

@@ -24,6 +24,26 @@ ROOTS = {'lifecycle': '/guard-lifecycle',
 ORDER = tuple(ROOTS)
 # Directories that must be importable besides the chain (the callback bootstrap imports its package).
 IMPORT_ROOTS = {'engine_callbacks'}
+PROFILER_TRACES = '/guard-profiler-traces'
+RECORD_TRANSPORT = '/guard-record-transport'
+# Closed list of mounts a campaign engine Pod may add for the sensors: {name: (mountPath, readOnly)}.
+# Order matters: a parent mount precedes its nested mounts.
+OVERLAY_MOUNTS = {
+    'sensor-chain': (CHAIN_ROOT, True),
+    'lifecycle-assets': (ROOTS['lifecycle'], True),
+    'lifecycle-data': (ROOTS['lifecycle'] + '/data', False),
+    'engine-callbacks': (ROOTS['engine_callbacks'], True),
+    'native-input': (ROOTS['native_input'], True),
+    'native-input-data': (ROOTS['native_input'] + '/data', False),
+    'profiler-traces': (PROFILER_TRACES, False),
+    # PLT-09 lab transport: the engine's CA and sender certificate.
+    'record-transport': (RECORD_TRANSPORT, True),
+}
+REQUIRED_MOUNTS = {'sensor-chain'}
+# Each chain part and the mounts it needs. Callback rows go to the lifecycle data root as well.
+PART_MOUNTS = {'lifecycle': {'lifecycle-assets', 'lifecycle-data', 'profiler-traces'},
+               'engine_callbacks': {'engine-callbacks', 'lifecycle-data'},
+               'native_input': {'native-input', 'native-input-data'}}
 
 _TEMPLATE = '''"""guard sensor chain: start each listed sensor bootstrap once."""
 def _guard_sensor_chain():

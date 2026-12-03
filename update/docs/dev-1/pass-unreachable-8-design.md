@@ -57,6 +57,7 @@ REQ-07은 끝났다(9·10회차 두 판본 모두 CONFIRMED_VIOLATION). 나머�
 - 실측 환경을 다시 만들 때 고정 `grpcurl`을 설치하고 해시를 확인하는 단계가 필요하다.
 - 실행 코드 범위(`supply_execution_scope_complete`)는 2절 계획대로 센서 추가분 선언 규칙이 필요하다.
 - 후보 판본 digest가 승인 목록에 없는 문제는 기업 결정으로 남는다.
+- 2026-12-03 증거 생산(1단계), 판정 연결은 팩 40(결정 D2~D7 필요): SUP-04 실행기가 엔진 Pod 원문을 한 번 더 읽어 `summary.execution_scope`(`guard-sup04-execution-scope/1`)를 남긴다(`executors/execution_scope.py`). 센서 마운트는 닫힌 목록(`sensor_chain.OVERLAY_MOUNTS`)과 이름·경로·readOnly가 정확히 같고 subPath 등이 없고 같은 이름 volume이 `hostPath{type: Directory}`일 때만 제외하고, 나머지는 후보로 남긴다. 일괄 앞단은 target에 별도 키 `guard_sensor_mounts`(`guard-sensor-mounts/1`)로 마운트 선언을 싣고, 선언과 실제가 다르면 `declared_not_observed`로 적는다. `complete`는 항상 False이고 관측값·도전·`collection_errors`·자료 출처는 바꾸지 않는다. 팩 39 판정은 그대로다.
 
 ### 순서 조정
 

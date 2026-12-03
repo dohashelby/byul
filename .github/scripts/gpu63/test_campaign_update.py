@@ -611,3 +611,36 @@ def test_image_source_failure_is_a_diagnostic_not_a_run_failure(tmp_path, reply)
     _, stock = _source_stock(tmp_path, reply)
     assert front.image_sources(stock, "kc", SOURCE_TARGET, tmp_path)
     assert not (tmp_path / "image-sources.json").exists()
+
+
+def test_the_closed_sensor_mount_list_is_the_products_and_its_flag_is_read_only():
+    assert front.SENSOR_MOUNTS is sensor_chain.OVERLAY_MOUNTS
+    assert front.REQUIRED_MOUNTS is sensor_chain.REQUIRED_MOUNTS and front.PART_MOUNTS is sensor_chain.PART_MOUNTS
+    assert {name for name, (_, read_only) in front.SENSOR_MOUNTS.items() if not read_only} == {
+        "lifecycle-data", "native-input-data", "profiler-traces"}
+
+
+def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_overlay():
+    from guard.executors import execution_scope
+
+    deployment, metadata = _stock()
+    hosts = {**HOSTS, "record-transport": "/run/transport"}
+    # A declared launch command, so the launch comparison runs instead of SUP04_LAUNCH_UNDECLARED.
+    deployment["spec"]["template"]["spec"]["containers"][0]["command"] = ["/usr/local/bin/entry"]
+    overlay = front.attach_sensors(deployment, metadata, hosts, PARTS, SESSION)
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert {row["mountPath"]: row["readOnly"] for row in container["volumeMounts"]}["/guard-record-transport"] is True
+    target = {"guard_sensor_overlay": overlay, "guard_sensor_mounts": stock.sensor_mounts_declaration(metadata["sensor_overlay"]),
+              "engine": {"command": container.get("command")}, "comparison_config": {"launch": {"argv": list(ARGV)}}}
+    assert target["guard_sensor_mounts"]["schema"] == front.SENSOR_MOUNTS_SCHEMA == "guard-sensor-mounts/1"
+    # The overlay declaration LIF-01 reads is unchanged.
+    assert set(target["guard_sensor_overlay"]) == {"schema", "env", "args"}
+    result = execution_scope.analyze(target, {"spec": deployment["spec"]["template"]["spec"]}, "engine")
+    excluded = result["guard_sensor_overlay"]["excluded"]
+    assert [row["name"] for row in excluded["mounts"]] == list(front.SENSOR_MOUNTS)
+    assert [row["name"] for row in result["candidates"]["mounts"]] == ["models"]
+    assert result["guard_sensor_overlay"]["declared_not_observed"] == [] and result["complete"] is False
+    # The lifecycle profiler args and settings env are the overlay too: nothing else is a reason.
+    assert excluded["args"] == overlay["args"] and len(overlay["args"]) == 4
+    assert [row["name"] for row in excluded["env"]] == ["PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"]
+    assert result["reasons"] == [] and result["diagnostic_codes"] == []

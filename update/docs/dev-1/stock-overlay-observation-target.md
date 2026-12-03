@@ -312,5 +312,9 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
 ### 9.3 남은 확인
 
 - PR CI(단위 시험, `reviewed-source` diff).
-- 시험 공백: 자격 있는 기본 대상으로 실행기 `collect`를 끝까지 도는 시험(`for_reader` → reader → `recheck`, 재확인 실패 gap)과 `_run_one`에서 LIF-07·14가 NOT_RUN이 되는 시험은 없습니다. 함수 단위 시험으로만 덮었고, GPU 사전 기동에서 실제 경로를 봅니다.
+- 시험 공백 보완(2026-12-03, `tests/test_sensor_overlay_executors.py`, CI 확인 전):
+  - 실행기 수준: LIF-10·REQ-12·LIF-12(엔진 경로)·REQ-05가 자격 있는 기본 대상으로 `for_reader` → 실제 reader(자격 문서 전달) → `recheck` 순서로 도는지, 보고에 `target_class: stock_sensor_overlay`·`producer_authenticated: False`가 남고 출처가 DECLARED인지, 비공유 경로에서는 봉인이 거부돼 seal gap이 남는지 봅니다.
+  - 재확인 실패: 읽기 뒤 Pod가 바뀌면 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED`만 더해지고 요청·관측값은 같습니다(판정은 그대로, gap만). 선언 없는 대상과 Pod 불일치 대상은 예전처럼 reader 단계에서 거부됩니다(선언 없으면 Pod 읽기 없음).
+  - `_run_one` 수준: `REVIEW_ALL_SELECTED`·`lab: false`에서 LIF-07·14는 선언 오버레이가 있어도 실행기 생성 전에 NOT_RUN(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`, 출처 DECLARED)이 됩니다. LIF-12·REQ-12는 정적 선언이 있을 때만 관문을 지나고, LIF-10은 관문 밖입니다.
+  - kubectl·Pod·응답은 EXAMPLE 대역입니다. 실제 경로는 GPU 사전 기동에서 봅니다.
 - GPU 사전 기동(6장 4단계): /37·/38 적재, 실제 API Pod에서 `guard_stock_container` 비교가 통과하는지(볼륨 기본값 정규화 포함), LIF-01·SUP-04 제외 회귀.

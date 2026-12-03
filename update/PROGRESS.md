@@ -1,3 +1,10 @@
+## 2026-12-03 — 선언 오버레이 실행기·관문 시험 보완(설계 9.3)
+
+- 한 일: 새 `tests/test_sensor_overlay_executors.py`로 9.3 시험 공백을 메웠다. 실행기 수준에서는 LIF-10·REQ-12·LIF-12(엔진 경로)·REQ-05를 본다. 자격 있는 기본 대상이 `for_reader` → 실제 reader(자격 문서 전달) → `recheck` 순서로 돌고, 보고에 `stock_sensor_overlay`가 남으며 출처가 DECLARED인지 확인한다. 재확인 실패는 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED` gap만 더하고 요청·관측값은 바꾸지 않는지, 자격 없는 기본 대상은 예전처럼 거부되는지도 본다. `_run_one` 수준에서는 LIF-07·14가 실행기 생성 전 NOT_RUN(출처 DECLARED)이 되는지, LIF-12·REQ-12는 정적 선언이 있을 때만 관문을 지나는지, LIF-10은 관문 밖인지 본다. 제품 코드는 바꾸지 않았다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인한다.
+- 다음 단계: CI 통과 뒤 GPU 사전 기동에서 실제 Pod 자격과 재확인을 본다.
+- 막힌 것: 없음.
+
 ## 2026-12-03 — 기본 대상 + 선언 오버레이 센서 읽기 구현(설계안 D1~D7)
 
 - 한 일: 사용자 결정("설계안으로")대로 `docs/dev-1/stock-overlay-observation-target.md` 5.1의 1~8을 구현했다. 새 `executors/sensor_overlay_target.py`가 `lab: false` 대상의 선언 오버레이와 실제 Pod(오버레이를 뺀 원본 컨테이너 기록 포함)를 정확히 대조해 자격을 주고, 자격이 있으면 lifecycle reader가 기록 읽기만 한다(seal 거부, 출처 DECLARED 유지, `producer_authenticated: False`). 종료·시도(LIF-12 상속)·REQ-05 실행기가 reader 생성 전에 자격을 확인하고 읽은 뒤 다시 확인한다. 대상에 원본 컨테이너 기록 `guard_stock_container`(env는 이름과 값 SHA-256만)를 더했다. LIF-07·LIF-14를 실행 전 관문에 넣고 원인 코드를 점검별로 붙였다(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`). 공유 세션 정리는 기본 대상에서 봉인하지 않는다. 일괄 앞단은 두 판본에 lifecycle 부품과 profiler-traces 마운트를 다시 붙이고 profiler 인자는 붙이지 않으며, 판본별 prepared를 공유 구성원에 준다. 이미지 소스 수집에 uvicorn 2개를 더했다. 설계 문서의 "확인 필요"를 코드 확인 결과로 바꾸고 결정·구현 결과를 적었다. 원인 표 2개 갱신, 소스 목록 재생성과 검토 기록 행 추가. 검토 반영: LIF-10은 설계대로 실행 전 관문에서 뺐다(넣으면 기존 검토 경로 종료 시험이 깨짐). `qualify`가 오버레이 볼륨의 중복 마운트(subPath 등)를 `SENSOR_OVERLAY_MOUNTS_DUPLICATED`로 거부하고, `for_reader`는 정적 선언을 먼저 확인해 선언 없는 대상에서는 Pod를 읽지 않는다. 원인 표 2절의 8·9회차 기록 상태를 원래대로 되돌렸다.

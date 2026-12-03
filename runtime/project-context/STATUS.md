@@ -854,3 +854,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 기준 `bd2396fd`. vLLM 0.34 `render_chat_request(self, request)`의 `request.messages`를 기존 LAB 표식 검사에서 읽고, 감사 단계 래퍼의 템플릿 렌더 단계에서 17-3 콜백을 요청 문맥 안에 연결했다. `BYUL_AUDIT_LAB_INJECT=1`과 각 표식이 함께 있을 때만 기존 모의 동작이 실행된다.
 - 수정 전 17-2·17-3 시험 각 1건 실패, 수정 후 공식 vLLM wheel 시그니처 시험 포함 집중 9건 통과. 래퍼 연결 제거·요청 객체 메시지 무시 변이 각 1건을 시험이 검출했다. macOS 전체와 Colima Linux/ARM64 전체를 기준판 실패 ID와 대조해 관측된 신규 실패 ID 0건. contracts·품질 2종 통과. 실제 엔진/Tetragon/Hubble 재시험은 남았다. 자세한 수치와 원본은 작업 공간 `outputs/runtime-v3-20261125/20261203_lab_inject_link_evidence/결과.md`에 둔다.
+
+## 2026-12-03 문법 컴파일 경과 지표·17-1 로컬 모의 시험
+
+- 기준 `fce90fc1`. xgrammar 내부 스레드풀 CPU는 `grammar_compile.cpu_ns`에 포함되지 않으므로, 문법 단계 단조 시계 `elapsed_ns`를 별도 기록하고 17-1에서 `grammar_elapsed` 후보로 조회한다. 경과 시간만 높은 경우 `elapsed_only_cpu_unconfirmed` 후보 집합으로 남겨 CPU 독점·단독 귀속을 확정하지 않는다. 05 설계 한계에 이 조건을 기록했다.
+- 375 B 큰 스키마 후보와 정상 입력을 고정 Qwen 토크나이저·xgrammar 0.2.8로 각 3회 래퍼 안에서 측정했다. 후보 경과 중앙값 249.55ms, 정상 0.24ms이고 후보 호출 스레드 CPU 중앙값은 0.82ms다. 합성 Gateway·시계 기록의 17-1 조회는 후보 1건만 찾되 단독 CPU 근거로 판정하지 않았다. 수정 전 실패 시험 2건, 생산·조회 변이 2건 검출. macOS runtime 전체는 기준판 실패·오류·건너뜀 ID가 같고 품질 2종·계약 통과. 실 vLLM·Linux 전체는 이번 변경에서 미검증이다. 근거는 `outputs/runtime-v3-20261125/20261203_grammar_elapsed_evidence/결과.md`.

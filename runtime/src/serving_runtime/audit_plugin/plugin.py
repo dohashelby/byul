@@ -307,6 +307,7 @@ class AuditSpanWriter:
             "input_sha256": span.input_sha256,
             "net_key": dict(span.net_key) if span.net_key is not None else None,
         }
+        if span.stage == "grammar_compile": record["elapsed_ns"] = max(0, span.end_mono_ns - span.start_mono_ns)
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
         return self._enqueue_line(line)
 

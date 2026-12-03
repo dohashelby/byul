@@ -83,7 +83,9 @@ def rbac(config: Path, dry_run: bool, allow_control_node_admin: bool = False) ->
     if not allow_control_node_admin:
         no_admin(config)
     for kind, name, namespace in operations:
-        command = ["kubectl", "--kubeconfig", str(config), "--context", CONTEXT]
+        command = ["kubectl", "--kubeconfig", str(config)]
+        if not allow_control_node_admin:
+            command += ["--context", CONTEXT]
         if namespace:
             command += ["-n", namespace]
         run(*command, "delete", kind, name, "--ignore-not-found=true")

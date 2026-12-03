@@ -178,12 +178,17 @@ def kubectl(config: Path, *args: str) -> str:
     return run("kubectl", "--kubeconfig", str(config), "--context", CONTEXT, *args)
 
 
+def issuer_kubectl(config: Path, *args: str) -> str:
+    # The existing control-node admin kubeconfig keeps its own context name.
+    return run("kubectl", "--kubeconfig", str(config), *args)
+
+
 def no_admin(config: Path) -> None:
-    who = json.loads(kubectl(config, "auth", "whoami", "-o", "json"))["status"]["userInfo"]
+    who = json.loads(issuer_kubectl(config, "auth", "whoami", "-o", "json"))["status"]["userInfo"]
     name, groups = who.get("username", ""), set(who.get("groups", []))
     if name in {"kubernetes-admin", "system:admin"} or "system:masters" in groups:
         raise ValueError("administrator identity is forbidden for this procedure")
-    if kubectl(config, "auth", "can-i", "*", "*", "--all-namespaces").strip() != "no":
+    if issuer_kubectl(config, "auth", "can-i", "*", "*", "--all-namespaces").strip() != "no":
         raise ValueError("issuer or provisioner has unrestricted cluster authority")
 
 
@@ -277,11 +282,11 @@ def issue(args: argparse.Namespace) -> None:
     config = args.issuer_kubeconfig
     if not args.allow_control_node_admin:
         no_admin(config)
-    raw = json.loads(kubectl(config, "config", "view", "--raw", "--flatten", "--minify", "-o", "json"))
+    raw = json.loads(issuer_kubectl(config, "config", "view", "--raw", "--flatten", "--minify", "-o", "json"))
     cluster = raw["clusters"][0]["cluster"]
     if not cluster.get("server", "").startswith("https://") or not cluster.get("certificate-authority-data"):
         raise ValueError("CA-pinned HTTPS cluster is required")
-    token = kubectl(config, "-n", NAMESPACE, "create", "token", SA, "--duration=4h").strip()
+    token = issuer_kubectl(config, "-n", NAMESPACE, "create", "token", SA, "--duration=4h").strip()
     expiry = token_expiry(token)
     if (expiry - datetime.now(timezone.utc)).total_seconds() < args.minimum_lifetime_seconds:
         raise ValueError("API server granted a token shorter than the field end plus two hours")

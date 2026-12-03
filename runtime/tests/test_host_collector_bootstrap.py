@@ -1,8 +1,11 @@
 """The field credential cannot grow into a general Kubernetes operator."""
 
 import importlib.util
+import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -19,6 +22,24 @@ spec.loader.exec_module(collector)
 
 
 class CollectorBootstrapTests(unittest.TestCase):
+    def test_admin_issuer_uses_existing_context_and_writes_limited_context(self):
+        expiry = int((datetime.now(timezone.utc) + timedelta(hours=4)).timestamp())
+        claims = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")
+        calls = []
+        def fake_run(*args, **_kwargs):
+            calls.append(args)
+            if "view" in args:
+                return json.dumps({"clusters": [{"cluster": {"server": "https://example.test", "certificate-authority-data": "ZmFrZQ=="}}]})
+            return f"header.{claims}.signature\n"
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "collector.kubeconfig"
+            args = SimpleNamespace(issuer_kubeconfig=Path(folder) / "admin.conf", allow_control_node_admin=True,
+                                   output=output, minimum_lifetime_seconds=10800)
+            with patch.object(collector, "run", side_effect=fake_run):
+                collector.issue(args)
+            self.assertTrue(all("--context" not in call for call in calls))
+            self.assertEqual(json.loads(output.read_text())["current-context"], collector.CONTEXT)
+
     def test_official_cli_pins_and_idempotent_verified_install(self):
         self.assertEqual(collector.PINNED_CLIS["cilium"]["version"], "v0.20.1")
         self.assertEqual(collector.PINNED_CLIS["hubble"]["version"], "v1.20.2")

@@ -28,7 +28,7 @@
    for name in collector_install.py collector_remove.py byul-split-full-observation.target; do
      scp "<작업트리>/runtime/deploy/gpu-lab-split-full/host/$name" "<통제_워커_SSH>:/tmp/$name"
      mode=0755; case "$name" in *.target) mode=0644;; esac
-     ssh <통제_워커_SSH> "sudo install -o root -g root -m $mode /tmp/$name /opt/byul/runtime/deploy/gpu-lab-split-full/host/$name && rm /tmp/$name"
+     ssh <통제_워커_SSH> "sudo install -d -o root -g root -m 0755 /opt/byul/runtime/deploy/gpu-lab-split-full/host && sudo install -o root -g root -m $mode /tmp/$name /opt/byul/runtime/deploy/gpu-lab-split-full/host/$name && rm /tmp/$name"
      shasum -a 256 "<작업트리>/runtime/deploy/gpu-lab-split-full/host/$name"
      ssh <통제_워커_SSH> "sha256sum /opt/byul/runtime/deploy/gpu-lab-split-full/host/$name"
    done
@@ -43,7 +43,7 @@
    sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py cleanup-legacy
    ```
 
-3. **(가) 설치 전 — RBAC·제한 토큰:** 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Tetragon Pod 이름과 `hubble-relay` Service selector의 Pod 이름을 조회한다. 같은 노드에서 `render-rbac --tetragon-pod <현재 이름> --relay-pod <현재 이름>`을 반복 옵션으로 렌더해 7개 객체와 `resourceNames`를 검토·적용한다. `ClusterRole` 한 개의 `tracingpoliciesnamespaced list` 예외를 별도 대조한다. 이어 `issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output <보호경로/collector.kubeconfig>`로 제한 토큰을 발급한다. 실제 만료가 3시간 이상 남아야 한다. `--duration=4h`는 요청값이다. [TokenRequest 설명](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
+3. **(가) 설치 전 — RBAC·제한 토큰:** 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Tetragon Pod 이름과 `hubble-relay` Service selector의 Pod 이름을 조회한다. 설치기는 `deploy/gpu-lab-split-full/host/collector_install.py`의 디렉터리 깊이를 유지한 제어 노드의 보호된 임시 경로에 두며, 관리자 kubeconfig 자체는 옮기지 않는다. 같은 노드에서 `render-rbac --tetragon-pod <현재 이름> --relay-pod <현재 이름>`을 반복 옵션으로 렌더해 7개 객체와 `resourceNames`를 검토·적용한다. `ClusterRole` 한 개의 `tracingpoliciesnamespaced list` 예외를 별도 대조한다. 이어 `issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output <보호경로/collector.kubeconfig>`로 제한 토큰을 발급한다. 발급에는 기존 관리자 컨텍스트를 사용하며 제한 kubeconfig에는 수집기 컨텍스트를 만든다. 실제 만료가 3시간 이상 남아야 한다. `--duration=4h`는 요청값이다. [TokenRequest 설명](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
 
 4. **(가) 설치 — 제한 kubeconfig만 전달:** 통제 워커의 root 전용 staging 경로에 위 제한 kubeconfig만 전송한다. 토큰 값은 인자·표준 출력·원장에 넣지 않는다. 관리자/발급 계정 kubeconfig는 전송하지 않는다. 두 수집 계정 소유 0600 사본은 설치 스크립트가 `/etc/byul` 아래에 만든다.
 

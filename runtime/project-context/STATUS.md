@@ -849,3 +849,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 2026-11-27 재개에서 모델의 실제 경로를 가리는 하위 마운트와 같은 볼륨을 쓰는 상시 컨테이너를 기동 검사에서 거부했다. 특수 파일을 가진 트리는 대조 실패로 처리한다. 로컬 관리 API에서 모델 변경 재검증 요청, 승인 목록 SHA와 파일 경로, 원래 내용 복원 뒤 같은 건의 조건 해소를 확인했다.
 - 고정 두 엔진 형식의 Gateway 로컬 소켓에서 tokenizer 실패·미전달, 캐시 키 주입과 빈도·동시성 구분을 검증했다. 응답을 읽지 않는 실제 로컬 TCP 연결의 송신 중단에서 기한 종료와 원장 기록, 다른 요청 정상 처리와 슬롯 회수를 함께 확인했다.
+
+## 2026-12-03 블록 A LAB 모의 주입 연결
+
+- 기준 `bd2396fd`. vLLM 0.34 `render_chat_request(self, request)`의 `request.messages`를 기존 LAB 표식 검사에서 읽고, 감사 단계 래퍼의 템플릿 렌더 단계에서 17-3 콜백을 요청 문맥 안에 연결했다. `BYUL_AUDIT_LAB_INJECT=1`과 각 표식이 함께 있을 때만 기존 모의 동작이 실행된다.
+- 수정 전 17-2·17-3 시험 각 1건 실패, 수정 후 공식 vLLM wheel 시그니처 시험 포함 집중 9건 통과. 래퍼 연결 제거·요청 객체 메시지 무시 변이 각 1건을 시험이 검출했다. macOS 전체와 Colima Linux/ARM64 전체를 기준판 실패 ID와 대조해 관측된 신규 실패 ID 0건. contracts·품질 2종 통과. 실제 엔진/Tetragon/Hubble 재시험은 남았다. 자세한 수치와 원본은 작업 공간 `outputs/runtime-v3-20261125/20261203_lab_inject_link_evidence/결과.md`에 둔다.

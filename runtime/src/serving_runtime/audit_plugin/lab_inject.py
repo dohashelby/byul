@@ -1,4 +1,4 @@
-"""LAB-only simulated injection for Scenario 17-3 (disabled unless BYUL_AUDIT_LAB_INJECT=1)."""
+"""LAB-only simulated injections for 17-2 and 17-3, disabled by default."""
 
 from __future__ import annotations
 
@@ -41,6 +41,12 @@ def _payload_contains_marker(payload: object, marker: str = LAB_INJECT_MARKER) -
         if "messages" in payload and _payload_contains_marker(payload["messages"], marker):
             return True
         if "prompt" in payload and _payload_contains_marker(payload["prompt"], marker):
+            return True
+        if "request" in payload and _payload_contains_marker(payload["request"], marker):
+            return True
+    else:
+        messages = getattr(payload, "messages", None)
+        if messages is not None and _payload_contains_marker(messages, marker):
             return True
     return False
 

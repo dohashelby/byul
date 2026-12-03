@@ -8,11 +8,14 @@ import os
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import pytest
 
 from serving_runtime.audit_plugin import HookSpec, request_context
+from serving_runtime.audit_plugin import lab_inject
+from serving_runtime.audit_plugin.context import current_request_id
 from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions, install_audit_hooks
 from serving_runtime.audit_plugin.resource_usage import install_resource_usage_hooks
 from serving_runtime.audit_plugin.vllm_hooks import resolve_vllm_stage_hook_specs
@@ -131,3 +134,33 @@ def test_pinned_wheel_hook_inputs_and_request_ids(wheel_classes, tmp_path):
     assert resource["external_request_id"] == core_request.external_req_id
     assert resource["input_tokens"] == 4 and resource["output_tokens"] == 2
     assert resource["max_kv_blocks"] == 3
+
+
+def test_pinned_wheel_render_lab_markers_are_switch_gated_and_request_scoped(wheel_classes, tmp_path, monkeypatch):
+    """Run the real wheel's render_chat_request signature with inert LAB side effects."""
+    with AuditSpanWriter(tmp_path / "wheel-lab.jsonl", options=WriterOptions(async_write=False)) as writer:
+        specs = resolve_vllm_stage_hook_specs(HookSpec, fail_closed_startup=True)
+        install_audit_hooks(specs, writer=writer)
+        chat = wheel_classes[CHAT]()
+        request_17_3 = SimpleNamespace(messages=[{"role": "user", "content": "[BYUL_LAB_INJECT_17_3]"}])
+        request_17_2 = SimpleNamespace(messages=[{"role": "user", "content": [
+            {"type": "text", "text": "[BYUL_LAB_INJECT_17_2]"}]}])
+        actions = []
+        with (patch.object(lab_inject, "_default_run_id", side_effect=lambda cmd: actions.append(("id", cmd, current_request_id()))),
+              patch.object(lab_inject, "_default_connect", side_effect=lambda addr: actions.append(("connect", addr, current_request_id()))),
+              patch.object(lab_inject, "_default_terminate", side_effect=lambda code: actions.append(("exit", code, current_request_id())))):
+            monkeypatch.delenv("BYUL_AUDIT_LAB_INJECT", raising=False)
+            with request_context("chatcmpl-off-17-3"):
+                asyncio.run(chat.render_chat_request(request=request_17_3))
+            with request_context("chatcmpl-off-17-2"):
+                asyncio.run(chat.render_chat_request(request=request_17_2))
+            monkeypatch.setenv("BYUL_AUDIT_LAB_INJECT", "1")
+            with request_context("chatcmpl-on-17-3"):
+                asyncio.run(chat.render_chat_request(request=request_17_3))
+            with request_context("chatcmpl-on-17-2"):
+                asyncio.run(chat.render_chat_request(request=request_17_2))
+        assert actions == [
+            ("id", ["id"], "chatcmpl-on-17-3"),
+            ("connect", lab_inject.LAB_DISALLOWED_ADDR, "chatcmpl-on-17-3"),
+            ("exit", 137, "chatcmpl-on-17-2"),
+        ]

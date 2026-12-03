@@ -36,7 +36,11 @@ from serving_runtime.audit_plugin.context import (
     request_context,
     stage_cpu_accumulator,
 )
-from serving_runtime.audit_plugin.lab_inject import is_lab_inject_enabled, maybe_run_lab_17_2_injection
+from serving_runtime.audit_plugin.lab_inject import (
+    is_lab_inject_enabled,
+    maybe_run_lab_17_2_injection,
+    maybe_run_lab_17_3_injection,
+)
 
 
 def compute_file_sha256(path: str | Path) -> str:
@@ -433,11 +437,13 @@ def wrap_sync_stage(
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
-            # Keep the new audit extractors separate from the legacy LAB callback input.
+            # Keep audit-input extraction separate from the LAB marker check.
             lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
             if lab_payload is None:
                 lab_payload = args[1] if len(args) > 1 else kwargs
             maybe_run_lab_17_2_injection(lab_payload, stage=stage)
+            if stage == "chat_template_render":
+                maybe_run_lab_17_3_injection(lab_payload)
         outcome = "ok"
         error_type: str | None = None
         try:
@@ -496,11 +502,13 @@ def wrap_async_stage(
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
-            # Keep the new audit extractors separate from the legacy LAB callback input.
+            # Keep audit-input extraction separate from the LAB marker check.
             lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
             if lab_payload is None:
                 lab_payload = args[1] if len(args) > 1 else kwargs
             maybe_run_lab_17_2_injection(lab_payload, stage=stage)
+            if stage == "chat_template_render":
+                maybe_run_lab_17_3_injection(lab_payload)
         outcome = "ok"
         error_type: str | None = None
         cpu_ns: int | None = None

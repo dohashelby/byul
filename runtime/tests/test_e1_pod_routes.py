@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -392,7 +392,92 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         assert status == 200
         assert final_record(store, recovery_id)["delivery"]["backend_pod"]["pod_uid"] == str(UUID(int=1))
 
+        if split_full:
+            # The collector has a previously verified route, then its host
+            # snapshot stops advancing. Exercise admission and actual dispatch.
+            original_get = gateway._collectors.get
+            original_status = gateway.collectors_status
+            previous = deepcopy(original_get("target_pods"))
+            confirmed_at = (datetime.now(timezone.utc) - timedelta(seconds=16)).isoformat()
+            previous["last_value"]["collected_at"] = confirmed_at
+            previous.update(state="error", last_error_kind="OSError")
+
+            def scoped_status():
+                document = original_status()
+                return {**document, "collectors": [
+                    previous if item["source"] == "target_pods" else item
+                    for item in document["collectors"]
+                ]}
+
+            with (
+                patch.object(
+                    gateway._collectors, "get",
+                    side_effect=lambda name: previous if name == "target_pods" else original_get(name),
+                ),
+                patch.object(gateway, "collectors_status", side_effect=scoped_status),
+            ):
+                before = direct.request_count
+                status, stale_id, body = post(gateway, False, tokens[0])
+                assert status == 200, body
+                stale_record = final_record(store, stale_id)
+                assert direct.request_count == before + 1
+                assert stale_record["target_snapshot_stale"] is True
+                assert stale_record["target_snapshot_last_confirmed_at"] == confirmed_at
+                assert stale_record["delivery"]["backend_pod"]["source"] == "direct_pod"
+
+                previous["last_value"]["collected_at"] = (datetime.now(timezone.utc) - timedelta(seconds=601)).isoformat()
+                before = direct.request_count
+                status, _, body = post(gateway, False, tokens[0])
+                assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
+                assert direct.request_count == before
+
+                previous["last_value"] = None
+                status, _, body = post(gateway, False, tokens[0])
+                assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
+
+                previous["last_value"] = {**deepcopy(original_get("target_pods")["last_value"]), "route_candidates": []}
+                previous.update(state="ok", last_error_kind=None)
+                status, _, body = post(gateway, False, tokens[0])
+                assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
+
+        if split_full:
+            for field, bad in (("version", "unapproved-version"), ("model_id", "unapproved-model")):
+                original = getattr(direct, field)
+                setattr(direct, field, bad)
+                next_path = snapshot_path.with_suffix(".next")
+                next_path.write_text(json.dumps({
+                    "schema": POD_SNAPSHOT_SCHEMA, "context": "unit-cluster", "namespace": NAMESPACE,
+                    "selector": SELECTOR, "collected_at": datetime.now(timezone.utc).isoformat(),
+                    "state": "ok", "error": None,
+                    "items": [_reduce_pod(item, "engine") for item in candidates],
+                }))
+                next_path.chmod(0o640)
+                next_path.replace(snapshot_path)
+                wait_until(
+                    lambda: gateway._collectors.get("target_pods")["last_value"].get("route_candidates") == [],
+                    f"{field} mismatch did not withdraw the verified route",
+                )
+                status, _, body = post(gateway, False, tokens[0])
+                assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
+                setattr(direct, field, original)
+                wait_until(
+                    lambda: bool(gateway._collectors.get("target_pods")["last_value"].get("route_candidates")),
+                    f"{field} recovery did not restore the route",
+                )
+
         admitted["status"]["conditions"][0]["status"] = "False"
+        if split_full:
+            # A new confirmed snapshot withdraws the route immediately;
+            # elapsed time on the old snapshot alone now uses the grace.
+            next_path = snapshot_path.with_suffix(".next")
+            next_path.write_text(json.dumps({
+                "schema": POD_SNAPSHOT_SCHEMA, "context": "unit-cluster", "namespace": NAMESPACE,
+                "selector": SELECTOR, "collected_at": datetime.now(timezone.utc).isoformat(),
+                "state": "ok", "error": None,
+                "items": [_reduce_pod(item, "engine") for item in candidates],
+            }))
+            next_path.chmod(0o640)
+            next_path.replace(snapshot_path)
         wait_until(
             lambda: gateway.target_status()["gateway_hold"] is not None,
             "request routing did not react to withdrawal of Ready",
@@ -400,4 +485,4 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         status, _, body = post(gateway, False, tokens[0])
         assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
         assert service.request_count == 0
-        assert direct.request_count == len(salts) + 1
+        assert direct.request_count == len(salts) + 1 + int(split_full)

@@ -918,7 +918,7 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 ## 남은 일 · 2026-12-03 갱신
 
-1. **split-full Pod 직접 전달 유예 — 로컬 개발 중.** 마지막 확인된 Pod 경로를 `target_stale_grace_s=600` 안에서 계속 쓰며 요청 기록에 stale 표시와 마지막 확인 시각을 남긴다. 유예 초과·초기 경로 없음·경로 검증 실패는 503. 실패 시험→구현→변이→Linux 전체·기준판 대조 후 커밋한다.
+1. **split-full Pod 직접 전달 유예 — 로컬 개발·검증 완료.** 마지막 확인된 Pod 경로를 `target_stale_grace_s=600` 안에서 계속 쓰며 요청 기록에 stale 표시와 마지막 확인 시각을 남긴다. 유예 초과·초기 경로 없음·새 경로의 엔진 판본·모델 검증 실패는 503. 실패 시험→구현→변이→Linux 전체·기준판 대조를 마쳤다. 현장 재검증은 (나)에 남았다.
 2. **통제 노드 세팅 보완 — 완료.** 고정 공식 Cilium·Hubble CLI 검증 설치, 옛 유닛 정리, (가)/(나) 실행표 분리와 현장 보완을 작은 커밋으로 확정했다.
 3. **(가) 세팅 회차 — 완료.** 제어 노드·통제 워커만 기동해 수집 서비스·heartbeat·경로·권한을 확인했고 네 대상 모두 AWS에서 stopped 재조회했다. [현장 결과](../../../20261203_collector_setup_field_evidence/결과.md). 실제 엔진 사건·시계·귀속은 (나)에 남았다.
 4. **(나) 주입 회차 — 별도 승인 대기.** W1 기동·cordon 해제·formal 엔진 확인 뒤 실제 사건 범위를 확인하고 17-3 → 17-2(`.prev` 슬롯·`.relay.json`) → 17-4를 실행한다. 비용 USD 1.5, 가동 60분 상한. 실행표의 새 종료 순서로 stop한다.
@@ -936,3 +936,9 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 제어 노드·통제 워커만 기동해 공식 CLI 해시 설치, 옛 유닛 정리, 제한 RBAC 7개 객체·토큰, 수집기 설치를 확인했다. 현장 보완은 `45dd6820`(누락 target), `19a6beb2`(관리자 기존 컨텍스트), `242696d9`(kubectl 이름 지정 문법), `fabec144`(실제 sentinel 정책 이름)로 커밋했다. 꺼진 W1의 오래된 Hubble Relay와 sentinel Pod가 영향을 주어 현재 통제 워커 쪽 배치로 정상화했다. `check-host` 모든 행 PASS, Tetragon 정책 상태는 GPU가 꺼진 조건에서 `error`이며 실제 엔진 사건·시계·귀속은 미확인이다. 일반 stop 후 네 대상 모두 stopped, 15분 49초 이하·USD 0.12 이하 추정(청구 미확정). [결과·원본·해시](../../../20261203_collector_setup_field_evidence/결과.md).
 - `docs/plan`의 유일한 원본은 Claude의 Desktop/BoB/프로젝트/runtime/claude-dev-20261129/정리/docs/plan이며 Claude만 원본을 고친다. 통합 판본에는 원본 폴더를 바이트 그대로 복사한다. 앞으로 계획 문서 수정 필요 사항은 이 STATUS에 적어 보고하며, push 전마다 원본을 다시 복사·해시 대조한다.
+
+## 2026-12-03 23:38 KST · split-full 직접 전달 유예 로컬 확인
+
+- split-full 경로를 지난 15초 신선도와 600초 유예로 나눴다. 마지막으로 판본·모델이 검증된 Pod 경로만 유예 동안 쓰며 새 정상 스냅숏에서 후보가 사라지면 즉시 503이다. 실제 HTTP 시험은 수정 전 실패, 수정 후 16초 된 경로의 200·요청 기록 `target_snapshot_stale=true`·마지막 `collected_at`, 601초 초과·초기 경로 없음·새 스냅숏의 엔진 판본 및 모델 불일치 각각의 503을 확인했다. 관련 Linux 50건·하위 검사 32건 통과. 유예 제거·기록 제거 변이 2건 모두 시험이 검출했다.
+- Linux 전체 runtime은 `ee81c761` 저장 결과 4,911 통과·14 실패·7 건너뜀에서 이번 4,919 통과·15 실패·7 건너뜀이다. 추가 실패 ID는 `test_nonreading_tcp_client_releases_slot_without_blocking_normal_requests` 하나. 앞선 저장 Linux 회차에서 같은 `AssertionError: 2 != 1`이 있었고 이번 단독 반복 3회는 통과 1·실패 2로 시간 의존을 확인했다. 공통 실패 ID는 유지되고 해결 ID는 없다. [회귀 대조·원본](../../../20261203_direct_grace_evidence/comparison.json). 품질 기준 561 검사 통과. 실엔진 현장 경로는 미시험이다.
+- **Claude 원본 09 수정 요청:** [09 테스트베드](../docs/plan/09_테스트베드.md)의 137행은 600초 유예 대상을 서비스 주소 전달뿐 아니라 마지막 검증 Pod 경로를 쓰는 split-full 직접 전달에도 적용하도록, 164행은 15초 신선도 초과 후 유예 동안 200·stale 표시·마지막 확인 시각과 유예 초과·초기 경로 없음·새 경로 검증 실패의 즉시 503으로, 175행은 직접 전달 재시험의 기대값을 15초 뒤 즉시 503에서 유예 전후 판정으로 고쳐야 한다. 통합 `docs/plan`은 직접 수정하지 않았다.

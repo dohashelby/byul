@@ -727,7 +727,10 @@ class TargetRegistry:
             and kubernetes.get("state") != "ok"
             and "stale_grace_s" in kubernetes
             and isinstance(prior, dict)
-            and prior.get("state") == "ok"
+            and (
+                prior.get("state") == "ok"
+                or (bool(prior.get("route_candidates")) and "route_candidates" in kubernetes)
+            )
             and prior.get("origin_note") == "host_snapshot"
             and verification is not None
             and verification.get("state") == "unavailable"
@@ -1042,11 +1045,19 @@ def comparison_hold(
             return ("TARGET_MISMATCH", f"last observed {row['field']} differs from the registered target")
     if kubernetes_declared:
         state = kubernetes.get("state") if isinstance(kubernetes, dict) else None
+        within_grace = False
         if isinstance(kubernetes, dict) and kubernetes.get("last_error_kind") == "TargetSnapshotInvalidError":
             return ("TARGET_UNAVAILABLE", "target pod snapshot is invalid")
         if state != "ok":
             prior = kubernetes.get("last_value") if isinstance(kubernetes, dict) else None
-            if not isinstance(prior, dict) or prior.get("state") != "ok":
+            prior_routes = (
+                isinstance(kubernetes, dict)
+                and "route_candidates" in kubernetes
+                and isinstance(prior, dict)
+                and prior.get("origin_note") == "host_snapshot"
+                and bool(prior.get("route_candidates"))
+            )
+            if not isinstance(prior, dict) or (prior.get("state") != "ok" and not prior_routes):
                 return ("TARGET_UNAVAILABLE", f"target pod snapshot is {state or 'not collected'}")
             limit = kubernetes.get("stale_grace_s")
             if limit is not None:
@@ -1059,8 +1070,9 @@ def comparison_hold(
                     return ("TARGET_UNAVAILABLE", "last good target pod snapshot time is invalid")
                 if age_s > limit:
                     return ("TARGET_UNAVAILABLE", "last good target pod snapshot expired")
+                within_grace = 0 <= age_s <= limit
         if isinstance(kubernetes, dict) and "route_candidates" in kubernetes:
-            if state != "ok" or not kubernetes["route_candidates"]:
+            if (state != "ok" and not within_grace) or not kubernetes["route_candidates"]:
                 return ("TARGET_UNAVAILABLE", "no ready routing Pod can be confirmed")
         elif state == "ok" and isinstance(kubernetes, dict) and kubernetes.get("instance") is None:
             return ("TARGET_UNAVAILABLE", "target pod has no confirmed instance")

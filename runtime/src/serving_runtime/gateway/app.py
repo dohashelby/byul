@@ -595,18 +595,33 @@ class GatewayApp:
         summary["route_candidates"] = verified
         return summary, origin
 
-    def _verified_pod_rows(self, snapshot):
-        if not snapshot or snapshot["state"] != "ok" or snapshot["data_origin"] != "kubernetes_api":
-            return []
-        value = snapshot["last_value"]
+    def _verified_pod_route_state(self, snapshot):
+        if not isinstance(snapshot, dict) or snapshot.get("data_origin") != "kubernetes_api":
+            return [], False
+        value = snapshot.get("last_value")
         if not isinstance(value, dict) or not isinstance(value.get("route_candidates"), list):
-            return []
+            return [], False
         try:
             collected_at = datetime.fromisoformat(value["collected_at"].replace("Z", "+00:00"))
+            if collected_at.tzinfo is None:
+                return [], False
             age_s = (datetime.now(timezone.utc) - collected_at).total_seconds()
         except (AttributeError, KeyError, TypeError, ValueError):
-            return []
-        return value["route_candidates"] if 0 <= age_s <= self.config.collector_stale_after_s else []
+            return [], False
+        if snapshot.get("state") == "ok" and 0 <= age_s <= self.config.collector_stale_after_s:
+            return value["route_candidates"], False
+        if (
+            self.config.target_pod_snapshot is not None
+            and value.get("origin_note") == "host_snapshot"
+            and snapshot.get("state") in {"ok", "stale", "error"}
+            and snapshot.get("last_error_kind") in {None, "OSError"}
+            and 0 <= age_s <= self.config.target_stale_grace_s
+        ):
+            return value["route_candidates"], True
+        return [], False
+
+    def _verified_pod_rows(self, snapshot):
+        return self._verified_pod_route_state(snapshot)[0]
 
     def _select_pod_dispatch(self, request_id):
         rows = self._verified_pod_rows(self._collectors.get("target_pods"))
@@ -732,16 +747,18 @@ class GatewayApp:
             if self.config.target_pod_snapshot is not None else {}
         )
         if self.config.target_pod_route_port is not None:
-            routes = self._verified_pod_rows(pods)
+            routes, route_stale = self._verified_pod_route_state(pods)
             return {
                 "backend_kind": self.backend.kind,
                 "engine_info": by_source.get("engine_info"),
                 "kubernetes": {
                     **snapshot_limit,
                     **(pod_value if isinstance(pod_value, dict) else {}),
-                    "state": "ok" if routes else "unavailable",
+                    "state": "stale" if route_stale and routes else "ok" if routes else "unavailable",
                     "route_candidates": routes,
+                    "last_value": pod_value,
                     "last_success_at": pod_confirmed_at,
+                    "last_error_kind": pods.get("last_error_kind") if pods else None,
                 },
             }
         return {

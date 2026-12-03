@@ -40,6 +40,7 @@ from serving_runtime.target.target import (
     TargetSnapshotInvalidError,
 )
 from tools.k8s_observation_feed import _reduce_pod
+from test_gpu_lab_split_full_overlay import FULL, render, spec, value_of
 
 POLICY = Path(__file__).resolve().parents[1] / "examples/mvp/policy-v1.1-context.json"
 NAMESPACE = "engine-test"
@@ -180,22 +181,31 @@ def post(gateway, stream, token=None):
 
 
 @pytest.mark.parametrize(
-    ("kind", "qualified", "withdraw_at"),
+    ("kind", "qualified", "withdraw_at", "split_full"),
     [
-        ("vllm", True, None),
-        ("sglang", True, None),
-        ("sglang", False, None),
-        ("vllm", True, "tokenizer_connected"),
-        ("sglang", True, "tokenizer_counted"),
+        ("vllm", True, None, False),
+        pytest.param("vllm", True, None, True, id="split-full-snapshot"),
+        ("sglang", True, None, False),
+        ("sglang", False, None, False),
+        ("vllm", True, "tokenizer_connected", False),
+        ("sglang", True, "tokenizer_counted", False),
     ],
 )
-def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, request, kind, qualified, withdraw_at):
+def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, request, kind, qualified, withdraw_at, split_full):
+    route_port = 0
+    snapshot_path = None
+    if split_full:
+        args = spec(render(FULL))["containers"][0]["args"]
+        assert value_of(args, "--target-pod-snapshot") == ["/srv/serving/observation/target-pods.json"]
+        assert value_of(args, "--target-pod-route-port") == ["8000"]
+        route_port = int(value_of(args, "--target-pod-route-port")[0])
+        snapshot_path = tmp_path / "target-pods.json"
     version = SGLANG_CACHE_ISOLATION_VERSION if kind == "sglang" else "fake-vllm-test-0"
     digest = SGLANG_CACHE_ISOLATION_IMAGE if kind == "sglang" and qualified else DIGEST
     try:
         service = FakeBackend(port=0, version=version, flavor=kind).start()
         request.addfinalizer(service.stop)
-        direct = FakeBackend(port=0, version=version, flavor=kind).start()
+        direct = FakeBackend(port=route_port, version=version, flavor=kind).start()
         request.addfinalizer(direct.stop)
     except PermissionError as error:
         pytest.skip(f"local sockets are unavailable: {error}")
@@ -264,7 +274,8 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         auth_config_path=str(auth_path),
         data_dir=str(tmp_path / "data"),
         target_path=str(target_path),
-        target_pod_status=True,
+        target_pod_status=not split_full,
+        target_pod_snapshot=str(snapshot_path) if snapshot_path else None,
         target_pod_route_port=direct.address[1],
         collector_interval_s=0.05,
         collector_stale_after_s=2,
@@ -279,6 +290,20 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
             config, load_policy(policy_path), backend_config=load_backend_config(backend_path),
         ) as gateway,
     ):
+        if snapshot_path:
+            next_path = snapshot_path.with_suffix(".next")
+            next_path.write_text(json.dumps({
+                "schema": POD_SNAPSHOT_SCHEMA,
+                "context": "unit-cluster",
+                "namespace": NAMESPACE,
+                "selector": SELECTOR,
+                "collected_at": datetime.now(timezone.utc).isoformat(),
+                "state": "ok",
+                "error": None,
+                "items": [_reduce_pod(item, "engine") for item in candidates],
+            }))
+            next_path.chmod(0o640)
+            next_path.replace(snapshot_path)
         wait_until(lambda: gateway.target_status()["gateway_hold"] is None, "direct Pod never became ready")
         store = JsonlStore(tmp_path / "data" / "gateway_records.jsonl")
         if not qualified:

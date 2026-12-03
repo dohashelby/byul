@@ -72,9 +72,9 @@ def test_the_arguments_are_the_minimum_ones_plus_the_split_inputs_in_order(full,
     assert complete[: len(minimum)] == minimum
     added = complete[len(minimum):]
     assert [item for item in added if item.startswith("--")] == [
-        "--asset-manifest", "--asset-report", "--observation-feed", "--observation-heartbeat", "--gpu-state",
+        "--target-pod-route-port", "--asset-manifest", "--asset-report", "--observation-feed", "--observation-heartbeat", "--gpu-state",
         "--engine-audit-dir"]
-    assert len(added) == 12
+    assert len(added) == 14
     for flag in ("--asset-manifest", "--asset-report", "--gpu-state", "--engine-audit-dir"):
         assert flag not in minimum
     assert not any(a.startswith("management_listener=") for a in minimum)
@@ -91,6 +91,7 @@ def test_the_complete_arguments_are_accepted_by_the_gateway_cli_and_config(full)
     options = _options_from_args(parsed)
     options["data_dir"] = parsed.data_dir
     config = MVPConfig(**options)
+    assert config.target_pod_route_port == 8000
     assert config.asset_manifest_path == "/etc/serving/verification/asset-manifest.json"
     assert config.asset_report_path == "/srv/serving/runtime/asset-report/asset-report.json"
     assert config.gpu_state_path == "/srv/serving/observation/gpu-status/gpu-state.json"

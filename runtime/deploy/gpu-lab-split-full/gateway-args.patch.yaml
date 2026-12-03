@@ -4,6 +4,8 @@
 - op: test
   path: /spec/template/spec/containers/0/name
   value: gateway
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --target-pod-route-port}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: "8000"}
 - {op: add, path: /spec/template/spec/containers/0/args/-, value: --asset-manifest}
 - {op: add, path: /spec/template/spec/containers/0/args/-, value: /etc/serving/verification/asset-manifest.json}
 - {op: add, path: /spec/template/spec/containers/0/args/-, value: --asset-report}

@@ -183,6 +183,8 @@ class CollectorBootstrapTests(unittest.TestCase):
         self.assertIn("--context byul-runtime-e1", stream)
         self.assertIn("--hubble-only", feed)
         self.assertIn("--include-forwarded", feed)
+        self.assertIn("--policy runtime-tg-health-01-sentinel-v2", stream)
+        self.assertNotIn("--policy runtime-tg-health-01 --output", stream)
         self.assertIn(f"--clock-gateway-pod gateway-a --clock-gateway-session-id {session}", identity)
         self.assertNotIn("--hubble-only", stream)
 

@@ -68,6 +68,7 @@
    ```
 
 scoped stream이 Tetragon의 유일한 writer가 되도록 feed에는 `--hubble-only`·`--include-forwarded`가 붙는다. `/etc/byul/observation.kubeconfig`는 `ubuntu`, `/etc/byul/status.kubeconfig`는 `runtime-agent`가 각각 0600으로 소유한다. `/etc/byul`은 traverse 전용 0711이다. 원래 유닛 파일은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 주입 회차의 재실행은 그 원본을 덮어쓰지 않는다.
+split-full stream은 현장에 설치된 `runtime-tg-health-01-sentinel-v2`를 포함한다. 정책 이름이 다르면 설치 전에 실제 정책과 승인 기준을 대조한다.
 
 ## (나) 주입 전 한 화면 게이트
 

@@ -319,6 +319,8 @@ def render_unit(name: str, gateway_pod: str | None, session: str | None) -> str:
             text = text.replace(" --phase-timeline\n", " --phase-timeline --hubble-only --include-forwarded\n")
         elif name == "byul-tetragon-identities.service" and gateway_pod is not None:
             text = text.replace(" --watch\n", f" --watch --clock-gateway-pod {gateway_pod} --clock-gateway-session-id {session}\n")
+        elif name == "byul-tetragon-stream.service":
+            text = text.replace("--policy runtime-tg-health-01 --output", "--policy runtime-tg-health-01-sentinel-v2 --output")
     return MARK + text
 
 

@@ -622,7 +622,7 @@ def _normalize_raw_tetragon_row(row: dict, parse_errors: list[int]) -> dict:
             norm["event_type"] = key
             proc = _extract_raw_proc(row[key])
             if proc is not None:
-                norm["process"] = proc
+                norm["process"] = {**norm.get("process", {}), **proc}
             if isinstance(row.get("identity"), dict) and "identity" not in norm:
                 norm["identity"] = row["identity"]
             return norm

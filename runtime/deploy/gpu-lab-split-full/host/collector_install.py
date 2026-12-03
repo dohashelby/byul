@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""Prepare scoped collector RBAC/token, then install the split-full host units.
+
+No administrator kubeconfig is copied to the collector host. The provisioner
+phase runs where a separately scoped RBAC/token issuer already exists.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from urllib.request import Request, urlopen
+
+
+HERE = Path(__file__).resolve().parent
+RUNTIME = HERE.parents[2]
+SA = "byul-host-collector"
+CONTEXT = "byul-runtime-e1"
+NAMESPACE = "serving-lab"
+OBS = Path("/srv/serving/observation")
+ETC = Path("/etc/byul")
+OBS_CONFIG = ETC / "observation.kubeconfig"
+STATUS_CONFIG = ETC / "status.kubeconfig"
+STATE = ETC / "collector-install-state.json"
+USER_UNITS = {
+    "byul-observation-feed.service": RUNTIME / "deploy/gpu-lab/host/byul-observation-feed.service",
+    "byul-tetragon-identities.service": RUNTIME / "deploy/gpu-lab/host/byul-tetragon-identities.service",
+    "byul-tetragon-stream.service": RUNTIME / "deploy/gpu-lab/host/byul-tetragon-stream.service",
+    "byul-split-full-observation.target": HERE / "byul-split-full-observation.target",
+}
+STATUS_UNIT = RUNTIME / "deploy/agent/serving-runtime-tetragon-status.service"
+MARK = "# managed-by: byul-host-collector\n"
+
+
+def run(*args: str, input_text: str | None = None) -> str:
+    result = subprocess.run(args, input=input_text, text=True, capture_output=True, check=False)
+    if result.returncode:
+        raise RuntimeError(f"command failed ({result.returncode}): {' '.join(args[:3])}: {result.stderr[:300]}")
+    return result.stdout
+
+
+def kubectl(config: Path, *args: str) -> str:
+    return run("kubectl", "--kubeconfig", str(config), "--context", CONTEXT, *args)
+
+
+def no_admin(config: Path) -> None:
+    who = json.loads(kubectl(config, "auth", "whoami", "-o", "json"))["status"]["userInfo"]
+    name, groups = who.get("username", ""), set(who.get("groups", []))
+    if name in {"kubernetes-admin", "system:admin"} or "system:masters" in groups:
+        raise ValueError("administrator identity is forbidden for this procedure")
+    if kubectl(config, "auth", "can-i", "*", "*", "--all-namespaces").strip() != "no":
+        raise ValueError("issuer or provisioner has unrestricted cluster authority")
+
+
+def resource(kind: str, name: str, namespace: str | None = None, **extra: object) -> dict:
+    meta: dict[str, str] = {"name": name}
+    if namespace:
+        meta["namespace"] = namespace
+    return {
+        "apiVersion": "v1" if kind == "ServiceAccount" else "rbac.authorization.k8s.io/v1",
+        "kind": kind,
+        "metadata": meta,
+        **extra,
+    }
+
+
+def rule(group: str, resources: list[str], verbs: list[str], names: list[str] | None = None) -> dict:
+    result: dict[str, object] = {"apiGroups": [group], "resources": resources, "verbs": verbs}
+    if names is not None:
+        result["resourceNames"] = names
+    return result
+
+
+def binding(name: str, namespace: str | None, role_kind: str) -> dict:
+    return resource(
+        "ClusterRoleBinding" if namespace is None else "RoleBinding",
+        name,
+        namespace,
+        subjects=[{"kind": "ServiceAccount", "name": SA, "namespace": NAMESPACE}],
+        roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": role_kind, "name": name},
+    )
+
+
+def rbac(tetragon_pods: list[str], relay_pods: list[str]) -> dict:
+    if not tetragon_pods or not relay_pods or any(
+        not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", name) or len(name) > 63
+        for name in tetragon_pods + relay_pods
+    ):
+        raise ValueError("current Tetragon and Hubble Relay Pod names are required")
+    return {
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": [
+            resource("ServiceAccount", SA, NAMESPACE, automountServiceAccountToken=False),
+            resource("Role", SA, NAMESPACE, rules=[
+                rule("", ["pods"], ["get", "list"]),
+                rule("", ["pods/log"], ["get"]),
+            ]),
+            binding(SA, NAMESPACE, "Role"),
+            resource("Role", SA, "kube-system", rules=[
+                rule("", ["pods"], ["get", "list"]),
+                rule("", ["pods/exec"], ["create"], sorted(set(tetragon_pods))),
+                rule("", ["pods/portforward"], ["create"], sorted(set(relay_pods))),
+                rule("", ["services"], ["get"], ["hubble-relay"]),
+            ]),
+            binding(SA, "kube-system", "Role"),
+            # Both stream and status deliberately run `get ... -A` to reject
+            # ambiguous policy names. A namespaced Role cannot authorize it.
+            resource("ClusterRole", SA + "-policy-scope", rules=[
+                rule("cilium.io", ["tracingpoliciesnamespaced"], ["list"]),
+            ]),
+            binding(SA + "-policy-scope", None, "ClusterRole"),
+        ],
+    }
+
+
+def token_expiry(token: str) -> datetime:
+    try:
+        body = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return datetime.fromtimestamp(int(claims["exp"]), timezone.utc)
+    except (IndexError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("issued token has no verifiable expiration") from error
+
+
+def write_private(path: Path, content: bytes, uid: int, gid: int) -> None:
+    temp = path.with_name("." + path.name + f".{os.getpid()}.new")
+    fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chown(temp, uid, gid)
+        os.chmod(temp, 0o600)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def issue(args: argparse.Namespace) -> None:
+    config = args.issuer_kubeconfig
+    no_admin(config)
+    raw = json.loads(kubectl(config, "config", "view", "--raw", "--flatten", "--minify", "-o", "json"))
+    cluster = raw["clusters"][0]["cluster"]
+    if not cluster.get("server", "").startswith("https://") or not cluster.get("certificate-authority-data"):
+        raise ValueError("CA-pinned HTTPS cluster is required")
+    token = kubectl(config, "-n", NAMESPACE, "create", "token", SA, "--duration=4h").strip()
+    expiry = token_expiry(token)
+    if (expiry - datetime.now(timezone.utc)).total_seconds() < args.minimum_lifetime_seconds:
+        raise ValueError("API server granted a token shorter than the field end plus two hours")
+    doc = {
+        "apiVersion": "v1", "kind": "Config", "preferences": {},
+        "clusters": [{"name": CONTEXT, "cluster": {"server": cluster["server"], "certificate-authority-data": cluster["certificate-authority-data"]}}],
+        "users": [{"name": SA, "user": {"token": token}}],
+        "contexts": [{"name": CONTEXT, "context": {"cluster": CONTEXT, "user": SA, "namespace": NAMESPACE}}],
+        "current-context": CONTEXT,
+    }
+    if args.output.exists():
+        raise ValueError("output exists; revoke/remove the previous field credential first")
+    args.output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write_private(args.output, (json.dumps(doc, separators=(",", ":")) + "\n").encode(), os.getuid(), os.getgid())
+    print(f"collector kubeconfig created; expires {expiry.isoformat()}; token not printed")
+
+
+def render_unit(name: str, gateway_pod: str, session: str) -> str:
+    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", gateway_pod) or len(gateway_pod) > 63:
+        raise ValueError("Gateway Pod name is not a Kubernetes DNS label")
+    if not re.fullmatch(r"[a-f0-9]{32}", session):
+        raise ValueError("Gateway observation session must be a UUID hex value")
+    text = USER_UNITS[name].read_text()
+    if name.endswith(".service"):
+        text = text.replace("byul-aws-lab", CONTEXT)
+        text = text.replace("Environment=PATH=", f"Environment=KUBECONFIG={OBS_CONFIG}\nEnvironment=PATH=")
+        if name == "byul-observation-feed.service":
+            text = text.replace(" --phase-timeline\n", " --phase-timeline --hubble-only --include-forwarded\n")
+        elif name == "byul-tetragon-identities.service":
+            text = text.replace(" --watch\n", f" --watch --clock-gateway-pod {gateway_pod} --clock-gateway-session-id {session}\n")
+    return MARK + text
+
+
+def render_status_unit() -> str:
+    return MARK + STATUS_UNIT.read_text().replace("/etc/serving-runtime/kubeconfig", str(STATUS_CONFIG)).replace("lab-context", CONTEXT)
+
+
+def validate_collector_config(path: Path) -> None:
+    st = path.stat()
+    if stat.S_IMODE(st.st_mode) != 0o600 or not stat.S_ISREG(st.st_mode):
+        raise ValueError("source collector kubeconfig must be a regular 0600 file")
+    doc = json.loads(path.read_text())
+    if len(doc.get("users", [])) != 1 or set(doc["users"][0]["user"]) != {"token"}:
+        raise ValueError("source kubeconfig must contain only the short-lived collector token")
+    if doc["users"][0]["name"] != SA or doc.get("current-context") != CONTEXT:
+        raise ValueError("source kubeconfig identity/context mismatch")
+    if (token_expiry(doc["users"][0]["user"]["token"]) - datetime.now(timezone.utc)).total_seconds() < 3 * 3600:
+        raise ValueError("collector token does not cover field end plus two hours")
+    who = json.loads(kubectl(path, "auth", "whoami", "-o", "json"))["status"]["userInfo"]
+    if who["username"] != f"system:serviceaccount:{NAMESPACE}:{SA}":
+        raise ValueError("source kubeconfig is not the collector ServiceAccount")
+
+
+def check_permissions(path: Path) -> None:
+    def allowed(verb: str, resource_name: str, namespace: str | None = None, name: str | None = None) -> None:
+        args = ["auth", "can-i", verb, resource_name]
+        args += ["-n", namespace] if namespace else ["--all-namespaces"]
+        if name:
+            args += ["--resource-name", name]
+        if kubectl(path, *args).strip() != "yes":
+            raise ValueError(f"collector RBAC lacks {namespace or 'cluster'} {verb} {resource_name} {name or ''}")
+
+    for namespace in (NAMESPACE, "kube-system"):
+        allowed("get", "pods", namespace)
+        allowed("list", "pods", namespace)
+    allowed("get", "pods/log", NAMESPACE)
+    allowed("list", "tracingpoliciesnamespaced.cilium.io")
+    allowed("get", "services", "kube-system", "hubble-relay")
+    tetra = json.loads(kubectl(path, "-n", "kube-system", "get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json"))
+    relay_service = json.loads(kubectl(path, "-n", "kube-system", "get", "service", "hubble-relay", "-o", "json"))
+    selector = relay_service.get("spec", {}).get("selector", {})
+    if not selector:
+        raise ValueError("Hubble Relay Service has no Pod selector")
+    label = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
+    relay = json.loads(kubectl(path, "-n", "kube-system", "get", "pods", "-l", label, "-o", "json"))
+    tetra_names = [pod["metadata"]["name"] for pod in tetra.get("items", []) if not pod["metadata"].get("deletionTimestamp")]
+    relay_names = [pod["metadata"]["name"] for pod in relay.get("items", []) if not pod["metadata"].get("deletionTimestamp")]
+    if not tetra_names or not relay_names:
+        raise ValueError("current Tetragon or Relay Pod is absent")
+    for name in tetra_names:
+        allowed("create", "pods/exec", "kube-system", name)
+    for name in relay_names:
+        allowed("create", "pods/portforward", "kube-system", name)
+
+
+def save_unit(path: Path, content: str, uid: int, gid: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name("." + path.name + f".{os.getpid()}.new")
+    temp.write_text(content)
+    os.chown(temp, uid, gid)
+    os.chmod(temp, 0o644)
+    os.replace(temp, path)
+
+
+def userctl(*args: str) -> str:
+    uid = pwd.getpwnam("ubuntu").pw_uid
+    return run("runuser", "-u", "ubuntu", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "systemctl", "--user", *args)
+
+
+def install(args: argparse.Namespace) -> None:
+    if args.dry_run:
+        for name in USER_UNITS:
+            rendered = render_unit(name, args.gateway_pod, args.gateway_session)
+            command = next((line for line in rendered.splitlines() if line.startswith("ExecStart=")), "target only")
+            print(f"would install {name}: {command}")
+        print("would install status unit and two 0600 collector-owned kubeconfigs under /etc/byul")
+        print("would start host feed, scoped stream, identities and canonical status; would run fail-closed gate")
+        return
+    if os.geteuid() != 0:
+        raise PermissionError("install must run as root on the approved control worker")
+    for binary in ("kubectl", "cilium", "hubble", "systemctl", "runuser"):
+        if shutil.which(binary) is None:
+            raise ValueError(f"required installed binary missing: {binary}")
+    for path in (RUNTIME / ".venv/bin/python", Path("/var/lib/serving-runtime/baseline.json")):
+        if not path.exists():
+            raise ValueError(f"required existing runtime artifact missing: {path}")
+    ubuntu, agent = pwd.getpwnam("ubuntu"), pwd.getpwnam("runtime-agent")
+    if 10010 not in os.getgrouplist("ubuntu", ubuntu.pw_gid):
+        raise ValueError("ubuntu user manager must have serving-observe GID 10010")
+    if not OBS.is_dir() or OBS.stat().st_uid != ubuntu.pw_uid or OBS.stat().st_gid != 10010 or stat.S_IMODE(OBS.stat().st_mode) != 0o2750:
+        raise ValueError("existing observation directory owner/GID/mode differs from approved field layout")
+    validate_collector_config(args.source_kubeconfig)
+    check_permissions(args.source_kubeconfig)
+    previous = json.loads(STATE.read_text()) if STATE.exists() else None
+    prior_linger = previous["prior_linger"] if previous else run("loginctl", "show-user", "ubuntu", "-p", "Linger", "--value").strip()
+    if ETC.exists() and stat.S_IMODE(ETC.stat().st_mode) != 0o711:
+        raise ValueError("existing /etc/byul mode differs from approved 0711; do not alter shared configuration")
+    ETC.mkdir(mode=0o711, parents=True, exist_ok=True)
+    os.chmod(ETC, 0o711)  # traverse only; each collector file remains 0600
+    STATE.write_text(json.dumps({"schema": "byul-host-collector-install/1", "gateway_pod": args.gateway_pod, "gateway_session": args.gateway_session, "prior_linger": prior_linger}) + "\n")
+    os.chmod(STATE, 0o600)
+    write_private(OBS_CONFIG, args.source_kubeconfig.read_bytes(), ubuntu.pw_uid, ubuntu.pw_gid)
+    write_private(STATUS_CONFIG, args.source_kubeconfig.read_bytes(), agent.pw_uid, agent.pw_gid)
+    home = Path(ubuntu.pw_dir) / ".config/systemd/user"
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chown(home, ubuntu.pw_uid, ubuntu.pw_gid)
+    # Preserve one original copy, once. Re-running install never replaces it.
+    backup = ETC / "unit-backup"
+    backup.mkdir(mode=0o700, exist_ok=True)
+    for name in USER_UNITS:
+        destination = home / name
+        if destination.exists() and not destination.read_text().startswith(MARK):
+            copy = backup / name
+            if not copy.exists():
+                shutil.copy2(destination, copy)
+        save_unit(destination, render_unit(name, args.gateway_pod, args.gateway_session), ubuntu.pw_uid, ubuntu.pw_gid)
+    destination = Path("/etc/systemd/system/serving-runtime-tetragon-status.service")
+    if destination.exists() and not destination.read_text().startswith(MARK):
+        copy = backup / destination.name
+        if not copy.exists():
+            shutil.copy2(destination, copy)
+    save_unit(destination, render_status_unit(), 0, 0)
+    run("loginctl", "enable-linger", "ubuntu")
+    run("systemctl", "start", f"user@{ubuntu.pw_uid}.service")
+    run("systemctl", "daemon-reload")
+    userctl("daemon-reload")
+    userctl("enable", "--now", "byul-split-full-observation.target", "byul-tetragon-stream.service")
+    userctl("restart", "byul-observation-feed.service", "byul-tetragon-identities.service")
+    run("systemctl", "enable", "--now", "serving-runtime-tetragon-status.service")
+    run("systemctl", "restart", "serving-runtime-tetragon-status.service")
+    check(args)
+
+
+def api(url: str, token: str, path: str) -> dict:
+    req = Request(url.rstrip("/") + path, headers={"Authorization": "Bearer " + token})
+    with urlopen(req, timeout=5) as response:
+        if response.status != 200:
+            raise ValueError(f"Gateway {path} returned {response.status}")
+        return json.loads(response.read(4 * 1024 * 1024))
+
+
+def fresh(path: Path) -> tuple[bool, str]:
+    try:
+        data = json.loads(path.read_text())
+        stamp = datetime.fromisoformat(data["updated_at"].replace("Z", "+00:00"))
+        age = (datetime.now(timezone.utc) - stamp).total_seconds()
+        st = path.stat()
+        okay = (
+            0 <= age <= 15
+            and data.get("state") == "running"
+            and data.get("kube_context") == CONTEXT
+            and data.get("feed_path") == str(OBS / path.name.replace(".heartbeat.json", ".jsonl"))
+            and st.st_gid == 10010
+            and stat.S_IMODE(st.st_mode) == 0o640
+        )
+        return okay, f"{age:.1f}s/{data.get('state')}"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, "missing-or-invalid"
+
+
+def check(args: argparse.Namespace) -> None:
+    rows: list[tuple[str, bool, str]] = []
+    started = datetime.fromisoformat(args.started_at.replace("Z", "+00:00"))
+    if started.tzinfo is None:
+        raise ValueError("--started-at needs an explicit timezone")
+    started = started.astimezone(timezone.utc)
+    if os.geteuid() == 0:
+        for unit in ("byul-observation-feed.service", "byul-tetragon-identities.service", "byul-tetragon-stream.service"):
+            try:
+                state = userctl("is-active", unit).strip()
+            except RuntimeError:
+                state = "inactive"
+            rows.append((unit, state == "active", state))
+        try:
+            state = run("systemctl", "is-active", "serving-runtime-tetragon-status.service").strip()
+        except RuntimeError:
+            state = "inactive"
+        rows.append(("tetragon status service", state == "active", state))
+    else:
+        rows.append(("systemd service check", False, "run check as root on control worker"))
+    heartbeat_deadline = time.monotonic() + 30
+    for name in ("hubble", "tetragon"):
+        heartbeat = OBS / f"{name}.heartbeat.json"
+        ok, detail = fresh(heartbeat)
+        while not ok and time.monotonic() < heartbeat_deadline:
+            time.sleep(2)
+            ok, detail = fresh(heartbeat)
+        rows.append((name + " heartbeat", ok, detail))
+        source = OBS / f"{name}.jsonl"
+        try:
+            st = source.stat()
+            readable = st.st_gid == 10010 and stat.S_IMODE(st.st_mode) == 0o640
+        except OSError:
+            readable = False
+        rows.append((name + " Gateway path", readable, f"{source} gid10010 mode0640"))
+    current_targets = []
+    for name, stamp_name in (("target-pods.json", "collected_at"), ("tetragon-identities.json", "generated_at"), ("tetragon-status/tetragon-state.json", "generated_at")):
+        path = OBS / name
+        try:
+            document = json.loads(path.read_text())
+            if name == "target-pods.json":
+                current_targets = document.get("items", [])
+            stamp = datetime.fromisoformat(document[stamp_name].replace("Z", "+00:00"))
+            age = (datetime.now(timezone.utc) - stamp).total_seconds()
+            okay = 0 <= age <= 30 and document.get("state") == "ok"
+            detail = f"{age:.1f}s/{document.get('state')}"
+        except (OSError, ValueError, KeyError, TypeError):
+            okay, detail = False, "missing-or-invalid"
+        rows.append((name, okay, detail))
+    try:
+        identity = json.loads((OBS / "tetragon-identities.json").read_text())
+        engine_nodes = {
+            pod.get("spec", {}).get("nodeName") for pod in current_targets
+            if pod.get("metadata", {}).get("labels", {}).get("app") == "serving-engine"
+            and pod.get("status", {}).get("phase") == "Running"
+        }
+        engine_nodes.discard(None)
+        clock_nodes = {
+            row.get("node") for row in identity.get("node_coverage", []) if row.get("clock_sample") is True
+        }
+        matched_nodes = engine_nodes & clock_nodes
+        rows.append(("engine node clock sample", bool(matched_nodes), ",".join(sorted(matched_nodes)) or "absent"))
+    except (OSError, ValueError, TypeError):
+        rows.append(("engine node clock sample", False, "missing-or-invalid"))
+    try:
+        token = args.token_file.read_text().strip()
+        status = api(args.gateway_url, token, "/api/status")
+        collectors = api(args.gateway_url, token, "/api/collectors")
+        session = status.get("observation_session_id")
+        rows.append(("current Gateway session", session == args.gateway_session, str(session)))
+        by_source = {c.get("source"): c for c in collectors.get("collectors", [])}
+        for source in ("observation_feed_hubble", "observation_feed_tetragon", "target_pods"):
+            state = by_source.get(source, {}).get("state")
+            rows.append((source, state == "ok", str(state)))
+        for source in ("hubble", "tetragon"):
+            doc = api(args.gateway_url, token, f"/api/observations?source={source}")
+            matches = []
+            for event in doc.get("observations", []):
+                if event.get("environment") != args.environment or event.get("run_id") != args.run_id or event.get("data_origin") != "real":
+                    continue
+                try:
+                    observed = datetime.fromisoformat(event["observed_at"].replace("Z", "+00:00")).astimezone(timezone.utc)
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if observed >= started:
+                    matches.append(event)
+            if source == "tetragon":
+                good = [
+                    e for e in matches
+                    if isinstance(e.get("identity"), dict)
+                    and e["identity"].get("state") == "confirmed"
+                    and e["identity"].get("pod_uid")
+                    and e["identity"].get("node") in matched_nodes
+                    and isinstance(e["identity"].get("clock_sample"), dict)
+                    and e["identity"]["clock_sample"].get("gateway_observation_session_id") == session
+                ]
+            else:
+                good = [e for e in matches if any(isinstance(e.get(side), dict) and e[side].get("namespace") == NAMESPACE and e[side].get("pod") for side in ("src", "dst"))]
+            rows.append((source + " scoped sample", bool(good), f"real scope={args.environment}/{args.run_id}; count={len(good)}"))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        rows.append(("authenticated Gateway API", False, type(error).__name__))
+    print("BYUL collector pre-injection gate")
+    for label, okay, detail in rows:
+        print(f"{'PASS' if okay else 'STOP'}  {label:32} {detail}")
+    if not all(okay for _, okay, _ in rows):
+        raise RuntimeError("collector gate failed: do not inject; collect evidence and run recovery")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    render = sub.add_parser("render-rbac")
+    render.add_argument("--tetragon-pod", action="append", required=True)
+    render.add_argument("--relay-pod", action="append", required=True)
+    token = sub.add_parser("issue")
+    token.add_argument("--issuer-kubeconfig", type=Path, required=True)
+    token.add_argument("--output", type=Path, required=True)
+    token.add_argument("--minimum-lifetime-seconds", type=int, default=10800)
+    for name in ("install", "check"):
+        item = sub.add_parser(name)
+        item.add_argument("--gateway-pod", required=True)
+        item.add_argument("--gateway-session", required=True)
+        item.add_argument("--gateway-url", required=True)
+        item.add_argument("--token-file", type=Path, required=True)
+        item.add_argument("--environment", required=True)
+        item.add_argument("--run-id", required=True)
+        item.add_argument("--started-at", required=True, help="field start time as RFC3339 with timezone")
+        if name == "install":
+            item.add_argument("--source-kubeconfig", type=Path, required=True)
+            item.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    if args.action == "render-rbac":
+        print(json.dumps(rbac(args.tetragon_pod, args.relay_pod), indent=2))
+    elif args.action == "issue":
+        issue(args)
+    elif args.action == "install":
+        install(args)
+    else:
+        check(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, ValueError, PermissionError) as error:
+        print(f"STOP: {error}", file=sys.stderr)
+        sys.exit(1)

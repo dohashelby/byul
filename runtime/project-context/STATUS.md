@@ -895,3 +895,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 현장 `409cdaf8`에서 추론 전달 기록의 Pod 정보 누락, Hubble·Tetragon heartbeat 파일 부재를 확인했다. 직접 전달 `faf8dc92`는 호스트 스냅숏의 확인된 Pod를 포트 8000으로 사용한다. 관측 `05069742`는 통제 노드 작성기·식별 서비스의 systemd 시작 구성을 제공한다. 기존 관리·감사 기록의 GID 변경은 센서 파일 부재와 별개다.
 - 수정 전 실패 시험 2건과 적용 후 통과, Pod 기록 호출 및 센서 작성기 연결 제거 변이 검출. 직접 전달이 신선한 Pod 경로를 요구하는 점을 09 설계에 반영했다. 17-3·17-2·17-4에 앞서 현재 Pod와 전달 기록, 두 피드, 현재 Gateway 세션의 식별·시각 표본을 대조한다. 40분 재확인은 현장 미실시다.
+
+## 2026-12-03 통제 워커 수집기 제한 권한 설치 준비 (로컬)
+
+- 기준 `6bce5daf`의 별도 `work/collector-bootstrap-20261203`에서 실제 호스트 도구의 Kubernetes 호출을 대조했다. 이전 `blocka-relay`는 90분 Pod 중계 토큰이었다. 새 `byul-host-collector`는 `serving-lab`·`kube-system` 이름공간 Role과 현재 Tetragon/Relay Pod 이름에 묶인 exec/portforward만 사용한다. 두 도구의 `-A` 중복 정책 검사를 위해 클러스터 전체 `tracingpoliciesnamespaced list` 단일 예외가 필요하다.
+- 제한 토큰 kubeconfig 생성·각 수집 계정 소유 0600 배치, 05069742 유닛 설치·시작, heartbeat/파일 권한/현재 Gateway 세션·엔진 노드 시계·실제 사건 범위 한 화면 게이트, 회수 절차를 추가했다. RBAC 렌더·유닛/회수 dry-run·Python 시험 2건 통과. `kubectl`·systemd가 로컬에 없어 실제 RBAC 적용/서비스 기동·Hubble CLI 권한은 현장 확인이 남았다. AWS·push 미실시. 재확인 실행표와 W1 정상 종료 제안을 갱신했다.

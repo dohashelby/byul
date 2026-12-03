@@ -955,3 +955,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - (나) 실행표를 17-4 운영자 `id`와 겹친 정상 요청 → 실제 Tetragon 신원·Pod UID·현재 세션 시계 게이트 → LAB 스위치 → 17-3 → 17-2로 변경했다. 게이트 실패 시 주입 없이 정리한다. 17-4 단독 귀속 0 판정도 유지한다. 현장 적용·사건 귀속은 미실시이며 민기 승인을 기다린다.
 - 수정 전 새 시험 3건 실패/오류, 수정 후 Colima Linux 관련 103건·하위 58건 통과. Node Ready 판정을 무력화한 변이는 2건이 검출했다. 전체 Linux 첫 실행은 4,921 통과·16 실패·7 건너뜀으로, 새 실패 `test_default_code_policy_identity_index_can_classify_kernel_only_event`는 Node 목록 모의 응답 누락이었다. 모의 응답 수정 후 관련 시험은 통과했다. 기존 시간 의존 `test_nonreading_tcp_client_releases_slot_without_blocking_normal_requests`도 이번 전체에서 실패했다. 최종 코드로 전체 재실행은 하지 않았고 [실패 ID 비교](../../../20261204_tetragon_gate_evidence/linux-failure-comparison.json)와 최종 관련 Linux 시험을 남겼다. 품질 `cli_add_argument_calls=561` 및 다른 지표 기준값 유지, 추가 품질 동일, `git diff --check` 통과.
 - 데스크탑 원본 `docs/plan` 12개를 통합 판본에 바이트 그대로 재복사했다. `07_목표_매핑표.md`와 `결정.md`의 PLT-007 만족 결정을 확인했다. 09 고정 베이스로 최종 Gateway 이미지를 linux/amd64 재빌드했다. 수집기 도구는 호스트 코드이므로 Gateway 이미지 digest `sha256:b32fd4914c466f7c3ee0cc2411410a169c82ebb0a06bb22a42031054e05ca4c7`와 wheel SHA-256 `f3f5d0378662ddd504632a7658a9921ba8902e44e497b9d528cba61a0bc27141`는 이전과 동일하다. [빌드 원본·OCI 검증](../../../20261204_tetragon_gate_evidence/gateway-identities.json). AWS·push 미실시.
+
+## 2026-12-04 사고 조회 필수 보완
+
+- 종료 사건의 신원·시계와 컨테이너 PID·범위, 분리 슬롯 복사 영수증, Pod UID 일치를 확인한다. 사고 조회는 단계 구간을 원인 증거로 사용하지 않는다. CLI는 대상 노드와 당시 Gateway 세션을 맞추고 시계 불확실성만큼 relay gap 확인 범위를 넓힌다. 배치는 요청 후보만 남긴다.
+- 보존된 17-2 현장 원본은 표식 요청 entered 슬롯을 포함하지 않는다. 이를 추가한 반사실 재생에서 표식 단독을 확인했다. 17-3 및 17-4, 직접 전달 600초 유예 설명을 갱신했다. (나)는 재승인 대기.

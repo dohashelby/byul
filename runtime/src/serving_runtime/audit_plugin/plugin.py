@@ -74,6 +74,7 @@ class WriterOptions:
     runtime_fail_closed: bool = False
     async_write: bool = True
     batch_size: int = 64
+    pod_uid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ class AuditSpanWriter:
         opts = options or WriterOptions()
         self.path = Path(path)
         self.engine = opts.engine
+        self.pod_uid = opts.pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
         self.max_bytes = max_bytes
         self.backup_count = backup_count
         self.plugin_sha256 = opts.plugin_sha256 or compute_file_sha256(__file__)
@@ -293,6 +295,7 @@ class AuditSpanWriter:
             "external_request_id": ext_req_id,
             "gateway_request_id": _gateway_request_id(span.request_id, explicit_external_id=ext_req_id),
             "stage": span.stage,
+            "pod_uid": self.pod_uid,
             "pid": os.getpid(),
             "tid": threading.get_native_id(),
             "start_mono_ns": span.start_mono_ns,
@@ -772,6 +775,7 @@ def register(
                 process_log_path,
                 options=WriterOptions(
                     engine=engine,
+                    pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"),
                     runtime_fail_closed=runtime_fail_closed,
                     async_write=async_write,
                 ),

@@ -60,3 +60,24 @@ def test_incident_stage_span_is_not_causal_evidence():
             event, [{"request_id": "marker", "upstream_request_id": "up"}], [stage], AT, AT,
         )
         assert result["tier"] == "time_window_only"
+
+
+def test_stage_pod_uid_is_written_and_scoped(monkeypatch, tmp_path):
+    import json
+    from serving_runtime.audit_plugin.plugin import AuditSpan, AuditSpanWriter, WriterOptions
+    from serving_runtime.observation.plugin_attribution import _collect_long_stage_hits, _ids_match
+
+    monkeypatch.setenv("BYUL_AUDIT_POD_UID", "uid")
+    path = tmp_path / "stages.jsonl"
+    writer = AuditSpanWriter(path, options=WriterOptions(async_write=False))
+    writer.write_record(AuditSpan("tokenize", "rq", 0, 200_000_000, AT.isoformat(),
+                                 (AT + timedelta(seconds=1)).isoformat(), "ok", cpu_ns=200_000_000))
+    writer.close()
+    row = json.loads(path.read_text())
+    assert row["pod_uid"] == "uid"
+    candidates = [{"request_id": "rq", "upstream_request_id": "up", "principal_id": None,
+                   "pod": {"pod_uid": "uid", "pod_name": "engine"}}]
+    args = (candidates, AT, AT + timedelta(seconds=1), 100, "engine")
+    assert len(_collect_long_stage_hits([row], *args)[1]) == 1
+    assert not _collect_long_stage_hits([{**row, "pod_uid": None}], *args)[1]
+    assert not _ids_match({"pid": 12, "tid": 12}, "uid", 12, 12)

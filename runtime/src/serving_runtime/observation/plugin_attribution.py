@@ -182,7 +182,7 @@ def _candidate_index(
 
 def _ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None, tid: int | None) -> bool:
     rec_pod = record.get("pod_uid")
-    if pod_uid and isinstance(rec_pod, str) and rec_pod and rec_pod != pod_uid:
+    if pod_uid and rec_pod != pod_uid:
         return False
     rec_pid = record.get("pid")
     rec_tid = record.get("tid")
@@ -365,7 +365,7 @@ def _has_process_slot_overflow(
         if rec.get("record_kind") != "slot_overflow" or rec.get("pid") != pid:
             continue
         rec_pod = rec.get("pod_uid")
-        if pod_uid and isinstance(rec_pod, str) and rec_pod and rec_pod != pod_uid:
+        if pod_uid and rec_pod != pod_uid:
             continue
         ov_time = timestamp(rec.get("wall"))
         if ov_time is None or (earliest - _SLOT_LOOKBACK <= ov_time <= latest + _SYS_AUDIT_SLACK):
@@ -622,6 +622,9 @@ def _collect_long_stage_hits(
             continue
         duration_ms = _span_duration_ms(rec, span_start, span_end)
         for cand in _resolve_candidates(rec, index):
+            candidate_uid = (cand.get("pod") or {}).get("pod_uid")
+            if candidate_uid and rec.get("pod_uid") != candidate_uid:
+                continue
             if not pod_matches_filter(pod, cand.get("pod"), rec.get("pod_uid")):
                 continue
             matched_stages.append(

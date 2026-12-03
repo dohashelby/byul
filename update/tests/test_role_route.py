@@ -13,7 +13,7 @@ from guard.executors.fake import SCENARIOS_BY_CHECK
 from guard.executors.role_route import RoleRouteExecutor
 from guard.models import ExecStatus, Verdict
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
 
 GENERAL, ADMIN, WRONG = "general-key-111", "admin-key-222", "wrong-key-333"
 ENGINE_ROUTES = {"/health": "get", "/metrics": "get", "/load": "get", "/v1/models": "get", "/v1/completions": "post",
@@ -99,7 +99,7 @@ def test_enforced_gateway_is_pass(tmp_path):
     store, evd, res = _run(tmp_path, RoleWorld(enforced=True))
     assert evd.execution.status == ExecStatus.COMPLETED
     assert res.verdicts.security == Verdict.PASS, res.reasons
-    assert res.verdicts.functional == Verdict.PASS
+    assert_security_only(res)
     nonadmin = evd.observations["nonadmin_outcomes"].value
     assert set(nonadmin) == {"POST /is_scaling_elastic_ep", "GET /load", "GET /metrics", "POST /scale_elastic_ep"}  # 관리·진단만
     assert set(nonadmin.values()) <= {401, 403}

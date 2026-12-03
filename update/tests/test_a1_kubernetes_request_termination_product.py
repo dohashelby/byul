@@ -18,7 +18,7 @@ from guard.models import canonical_json,load_pack,sha256_hex,utcnow
 from guard.runtime import kubernetes_http as http
 from guard.runtime.bounded import capture_pipes
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_a1_kubernetes_model_authorization_product import World as BaseWorld
 from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_lifecycle_capture import case,external,revised
@@ -130,7 +130,7 @@ def test_registered_cli_native_deadline_candidates_and_exact_ref_roundtrip(tmp_p
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert e.observations['termination_scope_complete'].value is False and e.observations['worker_gpu_release_verified'].value is False
     trials=e.observations['termination_attempts'].value;events=e.observations['termination_native_events'].value
     candidates=e.observations['termination_deadline_conflict_candidates'].value

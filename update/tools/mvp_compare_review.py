@@ -1,4 +1,9 @@
-"""Review the security UNKNOWN limit from original saved update RPTs and stores."""
+"""Review original saved update RPTs and stores: replay each side and comparison.
+
+Legacy and binary-v1 reports may carry security UNKNOWN and are counted against the old limit.
+binary-v2 reports (2026-12-04) carry only PASS or FAIL on the security axis; an unproven FAIL
+is listed as unconfirmed and never accepted, and functional/performance are not judged.
+"""
 from __future__ import annotations
 
 import argparse
@@ -7,8 +12,15 @@ import json
 from pathlib import Path
 import re
 
-from guard.core.compare import compare, comparison_differences, security_comparison_verdict
-from guard.core.judge import judge_evidence
+from guard.core.compare import (
+    EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT,
+    compare,
+    comparison_differences,
+    security_comparison_v2,
+    security_comparison_verdict,
+)
+from guard.core.failure_reason import failure_reason
+from guard.core.judge import VERDICT_V2, judge_evidence, verdict_mode_of
 from guard.core.report import _side as report_side
 from guard.core.select import _in_scope, check_policy_value, evaluate_check
 from guard.executors import passive_api_hop, run_binding
@@ -116,6 +128,17 @@ def _verify_side(check, item, evd, result, shown, env, policy, plan, report, *, 
     if shown is None or shown.result is None:
         blockers.append('ORIGINAL_RPT_SIDE_MISSING')
     binary = report.security_verdict_version is not None
+    mode = verdict_mode_of(report)
+    v2 = mode == VERDICT_V2
+    if shown is not None and v2 and (
+        shown.functional is not None or shown.performance is not None
+        or shown.failure_reason != (failure_reason(shown.security_failure_tags)
+                                    if shown.security == Verdict.FAIL else None)
+    ):
+        # binary-v2 shows only the security axis and a FAIL reason derived from its tags.
+        blockers.append('ORIGINAL_RPT_V2_SIDE_INVALID')
+    if shown is not None and not v2 and shown.failure_reason is not None:
+        blockers.append('ORIGINAL_RPT_V2_SIDE_INVALID')
     if shown is not None and (
         (shown.evidence_ref != (evd.ref() if evd else None) and (binary or shown.evidence_ref is not None))
         or (shown.data_origin != (evd.data_origin if evd else None) and (binary or shown.data_origin is not None))
@@ -123,12 +146,15 @@ def _verify_side(check, item, evd, result, shown, env, policy, plan, report, *, 
     ):
         blockers.append('ORIGINAL_RPT_EVIDENCE_MISMATCH')
     if result is None and shown is not None and shown.result is None:
-        placeholder = report_side(None, evd, binary_security=binary)
+        placeholder = report_side(None, evd, verdict_mode=mode)
         if ('ORIGINAL_RPT_EVIDENCE_MISMATCH' not in blockers and shown.security == placeholder.security
                 and shown.security_failure_tags == placeholder.security_failure_tags
+                and shown.failure_reason == placeholder.failure_reason
                 and shown.functional is None and shown.performance is None and shown.verification_level is None):
             side['reported_security'] = shown.security.value
             side['security_failure_tags'] = [tag.value for tag in shown.security_failure_tags]
+            if v2 and shown.failure_reason is not None:
+                side['failure_reason'] = shown.failure_reason.model_dump(mode='json')
     if evd is not None:
         execution = evd.execution
         if execution.status != 'COMPLETED':
@@ -166,12 +192,14 @@ def _verify_side(check, item, evd, result, shown, env, policy, plan, report, *, 
     if evd is not None and result is not None and shown is not None and shown.result is not None:
         as_of = report.as_of or result.as_of or report.created_at
         replay = judge_evidence(check, evd, policy, as_of,
-                                condition_origins=[condition.origin for condition in item.conditions], plan=plan, binary_security=binary)
+                                condition_origins=[condition.origin for condition in item.conditions], plan=plan,
+                                verdict_mode=mode)
         if (result.evidence != evd.ref() or len(result.refs) != len(replay.refs)
                 or {_key(ref) for ref in result.refs} != {_key(ref) for ref in replay.refs}
                 or shown.result != result.ref() or shown.verification_level != result.verification_level
                 or result.evaluation_mode is not None or (report.as_of is not None and result.as_of != report.as_of)
                 or result.security_verdict_version != report.security_verdict_version
+                or result.verdict_version != report.verdict_version
                 or shown.security_failure_tags != result.security_failure_tags
                 or any(getattr(shown, axis) != getattr(result.verdicts, axis)
                        for axis in ('security', 'functional', 'performance'))
@@ -181,6 +209,8 @@ def _verify_side(check, item, evd, result, shown, env, policy, plan, report, *, 
         elif 'ORIGINAL_RPT_EVIDENCE_MISMATCH' not in blockers:
             side['reported_security'] = shown.security.value
             side['security_failure_tags'] = [tag.value for tag in result.security_failure_tags]
+            if v2 and shown.failure_reason is not None:
+                side['failure_reason'] = shown.failure_reason.model_dump(mode='json')
             if not blockers:
                 side['verdicts'] = result.verdicts.model_dump(mode='json')
     if evd is not None and (evd.execution.cleanup_errors
@@ -308,12 +338,30 @@ def _verified_rows(original_report, objects, pack, expected, artifact_store=None
         base_evd, cand_evd = (evidence.get((check_id, side)) for side in SIDES)
         observed_diff = comparison_differences(base_evd.comparability, cand_evd.comparability) if base_evd and cand_evd else []
         same_attempt = base_evd and cand_evd and base_evd.execution.attempt_id == cand_evd.execution.attempt_id
+        v2 = verdict_mode_of(report) == VERDICT_V2
         if not same_attempt and (base_evd or cand_evd or report.security_verdict_version is not None):
-            observed_diff = ['EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT']
-            functional = 'NOT_COMPARABLE' if base_evd or cand_evd else None
+            observed_diff = [EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT]
+            # binary-v2 reports have no functional comparison.
+            functional = 'NOT_COMPARABLE' if (base_evd or cand_evd) and not v2 else None
             if (shown.comparison != 'NOT_COMPARABLE' or shown.functional_comparison != functional
                     or shown.comparison_reasons != observed_diff):
                 blockers.append('ORIGINAL_RPT_COMPARISON_MISMATCH')
+        elif v2:
+            if shown.functional_comparison is not None:
+                blockers.append('ORIGINAL_RPT_COMPARISON_MISMATCH')
+            if all(side['reported_security'] is not None for side in sides.values()):
+                # Security-only comparison; an unproven FAIL gives NOT_COMPARABLE with its reason code.
+                replay, reasons = security_comparison_v2(
+                    Verdict(sides['baseline']['reported_security']), sides['baseline']['security_failure_tags'],
+                    base_evd.comparability,
+                    Verdict(sides['candidate']['reported_security']), sides['candidate']['security_failure_tags'],
+                    cand_evd.comparability,
+                )
+                if shown.comparison != replay:
+                    blockers.append('ORIGINAL_RPT_COMPARISON_MISMATCH')
+                if shown.comparison_reasons != reasons:
+                    blockers.append('ORIGINAL_RPT_COMPARISON_REASONS_MISMATCH')
+                observed_diff = reasons
         elif all(side['verdicts'] is not None for side in sides.values()):
             for axis, name in (('security', 'comparison'), ('functional', 'functional_comparison')):
                 baseline = sides['baseline']['verdicts'][axis] or 'UNKNOWN'
@@ -385,7 +433,10 @@ def review(run_inputs, *, pack, expected, assignments=None):
             reviews.append({'verified': False, 'reason': 'EVIDENCE_CONTRACT_INVALID'})
             continue
         policies.append(refs['policy'])
-        reviews.append({'verified': True, 'official': official, 'refs': refs})
+        entry = {'verified': True, 'official': official, 'refs': refs}
+        if report.get('verdict_version') is not None:
+            entry['verdict_version'] = report['verdict_version']
+        reviews.append(entry)
         for check_id, row in rows.items():
             by_check[check_id].append({**row, 'report': refs['report']})
 

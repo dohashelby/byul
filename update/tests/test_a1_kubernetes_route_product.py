@@ -27,7 +27,7 @@ from guard.judges.rule_table import RuleTableJudge
 from guard.models import canonical_json, load_pack, utcnow
 from guard.models.checkdef import PolicyParam
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, evidence, policy, T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, evidence, policy, T0
 from tests.test_kubernetes_gateway_observation import ordinary_gateway_record
 from tests.test_kubernetes_request_binding import env, target
 from tests.test_kubernetes_sampling import World as PodWorld, PRIVATE
@@ -263,7 +263,7 @@ def test_product_cli_unknown_exact_ref_and_failure_boundaries(tmp_path, monkeypa
     assert not e.observations["route_producer_authenticated"].value
     assert not e.observations["route_authorization_scope_complete"].value
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert not e.normal_control.attempted and e.normal_control.succeeded is None
     assert bool(e.execution.cleanup_errors) is (mode == "cleanup")
     assert e.execution.status.value == ("COMPLETED" if mode in {"normal", "reported-bypass", "cleanup"} else "ABORTED")

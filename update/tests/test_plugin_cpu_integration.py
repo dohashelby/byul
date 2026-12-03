@@ -205,8 +205,8 @@ def test_example_capture_core_refs_privacy_and_registry_restoration(tmp_path, mo
     for path in output.rglob('*'):
         if path.is_file():
             assert CANARY not in path.read_text(errors='replace')
-    # The reused product judge has no functional PASS rule (INV-18).
-    assert summary['verdicts']['functional'] == 'UNKNOWN'
+    # binary-v2 judges only the security axis; functional is not serialized.
+    assert set(summary['verdicts']) == {'security'}
     if scenario == 'normal':
         assert summary['artifact_count'] == 1
         assert json.loads((output / 'EVD.json').read_text())['normal_control']['succeeded'] is True

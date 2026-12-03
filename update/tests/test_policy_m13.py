@@ -10,7 +10,7 @@ from guard.core.report import build_report
 from guard.judges import manual_cache_context as cache
 from guard.judges.declared import DeclaredJudge
 from guard.models import Verdict
-from tests.builders import T0, policy
+from tests.builders import T0, assert_security_only, policy
 from tests.test_policy_m4 import snapshot
 from tests.test_policy_m12 import AXES, CONTEXTS, baseline_pack, setup, unit, write_input
 
@@ -134,8 +134,7 @@ def test_real_import_unknown_state_reports_refs_sides_history_and_bytes(tmp_path
     results=judge_plan(st,pack,plan,T0)
     for r in results:
         assert r.verdicts.security=="PASS"
-        assert r.verdicts.functional==("UNKNOWN" if r.side==("candidate" if mode=="update" else "single") else "PASS")
-        assert r.verdicts.performance=="UNKNOWN"
+        assert_security_only(r)  # binary-v2: the functional inference gap leaves no functional verdict
         assert not any("RECORD_INCOMPLETE" in s for s in r.reasons)
     evds=list(st.iter_kind("EVD"))
     assert all(e.artifacts[0].sha256==digest and e.artifacts[0].bytes==len(data) for e in evds)
@@ -145,4 +144,4 @@ def test_real_import_unknown_state_reports_refs_sides_history_and_bytes(tmp_path
     assert not rpt.official and "CACHE_CONTEXT_INFERENCE_UNRESOLVED" in json.dumps(rpt.to_dict(),ensure_ascii=False)
     row=next(r for r in rpt.by_check if r.check_id=="REQ-16")
     assert row.evidence_source=="manual"
-    if mode=="update":assert row.functional_comparison=="NOT_COMPARABLE"
+    if mode=="update":assert row.functional_comparison is None and row.comparison!="UNKNOWN"

@@ -13,7 +13,7 @@ from guard.models import canonical_json,load_pack,sha256_hex,utcnow
 from guard.runtime import kubernetes_http as http
 from guard.runtime.kubernetes_stream_buffer_http import KubernetesStreamBufferHTTP
 from guard.store import Store
-from tests.builders import T0, assert_unconfirmed_security_failure, baseline_pack, policy
+from tests.builders import T0, assert_security_only, assert_unconfirmed_security_failure, baseline_pack, policy
 from tests.test_a1_kubernetes_model_authorization_product import World as BaseWorld
 from tests.test_a1_stream_buffer_sensor import make_observer,invoke,REPO
 from tests.test_kubernetes_lifecycle import group,target as native_target
@@ -119,7 +119,7 @@ def test_registered_cli_native_samples_and_exact_ref_roundtrip(tmp_path,group,na
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value == "EXAMPLE"
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert e.normal_control.succeeded is None
     flags=('buffer_producer_authenticated','buffer_inventory_complete','buffer_release_verified','buffer_scope_complete')
     if mode=='actual-lab-false':assert all(e.observations[key].value is None and not e.observations[key].collected for key in flags)

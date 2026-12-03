@@ -1,4 +1,4 @@
-"""Final reports cannot erase a previously confirmed EXAMPLE deadline FAIL."""
+"""Final reports cannot erase a previously observed EXAMPLE deadline violation (binary-v2: security axis only)."""
 import pytest
 from guard.models import canonical_json,Policy,new_id,utcnow
 from guard.core.select import select
@@ -15,6 +15,7 @@ from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_lifecycle_capture import case,external,revised
 from tests.test_lifecycle_sensor import writer_factory
 from tests.test_a1_resource_recovery_product import inputs
+from tests.builders import assert_security_only
 
 
 def product(tmp_path,group,native_target,monkeypatch,mode,branch):
@@ -53,7 +54,8 @@ def test_report_error_preserves_deadline_violation_and_saved_res(tmp_path,group,
     monkeypatch.setattr(cls,'report',failure)
     evd,result=product(tmp_path,group,native_target,monkeypatch,'retained',branch)
     assert calls
-    assert result.verdicts.functional.value=='FAIL'
+    assert result.verdicts.security.value=='FAIL'
+    assert_security_only(result)
     assert evd.observations['recovery_absolute_deadline_violated'].value is True
     assert evd.execution.status.value=='ABORTED' and evd.execution.cleanup_errors
     assert code in evd.execution.abort_reason
@@ -62,5 +64,6 @@ def test_report_error_preserves_deadline_violation_and_saved_res(tmp_path,group,
 
 def test_actual_census_failure_diagnostic_reaches_abort_reason(tmp_path,group,native_target,monkeypatch):
     evd,result=product(tmp_path,group,native_target,monkeypatch,'census-failure','runtime-failure')
-    assert result.verdicts.functional.value=='UNKNOWN'
+    assert result.verdicts.security.value=='FAIL'
+    assert_security_only(result)
     assert 'RESOURCE_RECOVERY_CENSUS_BINDING_UNAVAILABLE' in evd.execution.abort_reason

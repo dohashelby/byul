@@ -162,8 +162,9 @@ def test_v2_end_to_end_report_and_rejudge(tmp_path,pack):
     st,plan,doc=setup(tmp_path,pack)
     import_evidence(st,pack,write(tmp_path,fill(doc)),now=T0)
     outcomes=judge(st,pack,plan)
-    assert outcomes["SUP-14"].verdicts.model_dump()=={"security":"PASS","functional":"UNKNOWN","performance":"UNKNOWN"}
-    assert outcomes["LIF-07"].verdicts.model_dump()=={"security":"PASS","functional":"PASS","performance":"UNKNOWN"}
+    # binary-v2: only the security axis is judged.
+    assert outcomes["SUP-14"].verdicts.model_dump()=={"security":"PASS"}
+    assert outcomes["LIF-07"].verdicts.model_dump()=={"security":"PASS"}
     assert outcomes["SUP-05"].verdicts.security=="PASS"
     for evd in st.iter_kind("EVD"):
         assert evd.data_origin=="DECLARED" and evd.execution.executor.version=="0.5.0"

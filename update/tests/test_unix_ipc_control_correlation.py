@@ -5,6 +5,7 @@ import pytest
 
 from guard.models import ExecStatus, Verdict
 from tests.test_unix_ipc import World, run
+from tests.builders import assert_security_only
 
 
 class ResponseWorld(World):
@@ -38,7 +39,7 @@ def test_supported_response_contract_keeps_normal_control_and_prior_verdict(tmp_
     assert evd.observations['functional_probe_results'].value == {'POST /v1/completions':'pass'}
     assert result.verdicts.security == Verdict.FAIL
     assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is connected
-    assert result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
 
 
 @pytest.mark.parametrize('mode', ['wrong-id', 'null-id', 'bool-id', 'extra', 'missing',
@@ -52,7 +53,7 @@ def test_uncorrelated_response_is_unknown_control_and_cannot_erase_ipc_violation
     assert bool(evd.observations['unix_ipc_violations'].value) is connected
     assert result.verdicts.security == Verdict.FAIL
     assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is connected
-    assert result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
     assert evd.observations['ipc_scope_complete'].value is False
     summary = (store.root/evd.artifacts[0].path).read_text(encoding='utf-8')
     assert 'IPC_NORMAL_CONTROL_RESPONSE_UNCORRELATED' in summary

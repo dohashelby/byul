@@ -8,7 +8,7 @@ from guard.cli import app
 from guard.models import canonical_json,load_pack
 from guard.store import Store
 from guard.runtime import kubernetes_http as http
-from tests.builders import baseline_pack,policy,T0
+from tests.builders import assert_security_only,baseline_pack,policy,T0
 from tests.test_kubernetes_boundary_egress_consumer import context,ACTOR,PRIVATE
 from tools.build_kubernetes_boundary_egress_pack import derive
 
@@ -53,7 +53,7 @@ def test_real_factory_original_independent_fail_and_exact_refs(tmp_path,monkeypa
         print('OWNED_EGRESS_FAILURE_EVIDENCE\n'+canonical_json(e.to_dict()).decode())
     assert e.data_origin.value == 'EXAMPLE' and res.verdicts.security.value == 'FAIL'
     assert ('CONFIRMED_VIOLATION' in res.security_failure_tags) is fail
-    assert res.verdicts.functional.value==res.verdicts.performance.value=='UNKNOWN'
+    assert_security_only(res)
     assert e.normal_control.attempted is False and e.normal_control.succeeded is None
     assert e.observations['egress_scope_complete'].value is False
     assert bool(e.observations['forbidden_egress_successes'].value) is fail

@@ -96,7 +96,7 @@ def _api_transport_cli(docker, run_id, network, pinned, run_dir, env):
     data = json.loads(report.read_text(encoding="utf-8"))
     row, = [r for r in data["by_check"] if r["check_id"] == "PLT-08"]
     assert row["single"]["security"] == "FAIL"
-    assert row["single"]["functional"] == row["single"]["performance"] == "UNKNOWN"
+    assert row["single"]["functional"] is None and row["single"]["performance"] is None  # binary-v2: security axis only
     assert row["single"]["verification_level"] == "EXAMPLE" and data["official"] is False
     store = Store(store_path)
     evd, = store.find_latest("EVD", lambda e: e.check_id == "PLT-08")
@@ -294,7 +294,7 @@ def test_lab_topology_end_to_end(tmp_path, topology, expected):
         egress_data = json.loads(egress_report.read_text(encoding="utf-8"))
         egress_row, = [r for r in egress_data["by_check"] if r["check_id"] == "PLT-07"]
         assert egress_row["single"]["security"] == "FAIL"
-        assert egress_row["single"]["functional"] == egress_row["single"]["performance"] == "UNKNOWN"
+        assert egress_row["single"]["functional"] is None and egress_row["single"]["performance"] is None  # binary-v2: security axis only
         assert egress_row["single"]["verification_level"] == "EXAMPLE" and egress_data["official"] is False
         egress_evd, = Store(egress_store).find_latest("EVD", lambda e: e.check_id == "PLT-07")
         assert egress_evd.execution.status.value == "COMPLETED" and egress_evd.data_origin.value == "EXAMPLE"

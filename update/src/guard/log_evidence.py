@@ -15,7 +15,7 @@ import stat
 import sqlite3
 from types import SimpleNamespace
 
-from guard.core.judge import judge_evidence, pass_gate
+from guard.core.judge import VERDICT_V2, judge_evidence, pass_gate, verdict_mode_of
 from guard.executors import kubernetes_log_analysis, passive_api_hop, run_binding
 from guard.executors.kubernetes_log_integrity import SOURCE_PROFILE as K8S_NATIVE_SOURCE_PROFILE
 from guard.executors.log_analysis_contract import LEGACY_JSON_PROFILE, STRICT_JSON_PROFILE, analyze_log_captures, strict_json_loads
@@ -533,6 +533,7 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             if side_row.verification_level != res.verification_level:
                 raise ValueError("report verification level differs from pinned result")
             if (res.security_verdict_version != report.security_verdict_version
+                    or res.verdict_version != report.verdict_version
                     or side_row.security_failure_tags != res.security_failure_tags
                     or any(getattr(side_row, axis) != getattr(res.verdicts, axis)
                            for axis in ("security", "functional", "performance"))):
@@ -614,9 +615,12 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             expected_tags = []
             if res.security_verdict_version is not None:
                 current = judge_evidence(check, evd, policy, report.as_of or res.as_of or report.created_at,
-                                         plan=plan, binary_security=True)
+                                         plan=plan, verdict_mode=verdict_mode_of(res))
                 expected["security"] = current.verdicts.security.value
                 expected_tags = current.security_failure_tags
+                if res.verdict_version == VERDICT_V2:
+                    # binary-v2 judges only the security axis.
+                    expected = current.verdicts.model_dump(mode="json")
             if expected != res.verdicts.model_dump(mode="json") or expected_tags != res.security_failure_tags:
                 raise ValueError("pinned result differs from fixed-rule replay")
             row.update(status="PROJECTION_REPLAY_MATCH" if row.get("replay_basis") else "REPLAY_MATCH",

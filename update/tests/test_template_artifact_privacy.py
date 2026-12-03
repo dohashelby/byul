@@ -9,6 +9,7 @@ from guard.models import Verdict, canonical_json, sha256_hex
 from guard.executors.template_validation import ARTIFACT_PROFILE, SAFE_OVERRIDE
 from tests import test_template_validation as req
 from tests import test_template_supply_approval as supply
+from tests.builders import assert_security_only
 
 PRIVATE_INPUT = "EXAMPLE_PRIVATE_TEMPLATE_INPUT"
 PRIVATE_OUTPUT = "EXAMPLE_PRIVATE_GENERATED_TEXT_AND_DIAGNOSTIC"
@@ -152,7 +153,8 @@ def test_product_pipeline_preserves_hashes_refs_and_fail_after_late_collection_g
     store.put(plan)
     (evd,) = run_plan(store, pack, plan, RunConfig(executors={"template_validation": "privacy-sim"}, adapter="vllm"))
     (result,) = judge_plan(store, pack, plan, as_of=T0)
-    assert result.verdicts.security == Verdict.FAIL and result.verdicts.functional == Verdict.UNKNOWN
+    assert result.verdicts.security == Verdict.FAIL
+    assert_security_only(result)
     assert evd.data_origin.value == "EXAMPLE" and evd.execution.executor.version == "0.4.1"
     for artifact in evd.artifacts:
         assert PRIVATE_OUTPUT not in (store.root / artifact.path).read_text(encoding="utf-8")

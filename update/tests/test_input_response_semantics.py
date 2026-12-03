@@ -15,7 +15,7 @@ from guard.executors.input_response_semantics import OBSERVATIONS, contract_stat
 from guard.executors.input_validation import InputValidationExecutor
 from guard.models import ExecStatus, Verdict
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, completion_response, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, completion_response, environment, policy
 
 
 def error(message, *, param=None, code=400, kind="BadRequestError"):
@@ -181,7 +181,7 @@ def test_healthy_controls_with_only_challenge_http200_error_are_security_unknown
     assert evd.execution.status == ExecStatus.COMPLETED and evd.data_origin.value == "EXAMPLE"
     assert evd.execution.executor.version == "0.7.1" and evd.execution.adapter.version == "0.5.0"
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == Verdict.PASS
+    assert_security_only(result)
     assert evd.normal_control.succeeded is True and len(sent) == 5
     assert evd.observations["challenge_outcomes"].value == {"token_id": "200", "length": "200"}
     assert evd.observations["accepted_challenges"].value == ["token_id", "length"]
@@ -197,7 +197,8 @@ def test_healthy_controls_with_only_challenge_http200_error_are_security_unknown
 def test_reviewed_rejections_allow_bounded_pass_without_inventing_consumption(tmp_path, monkeypatch):
     store, evd, result, _sent = _pipeline(tmp_path, monkeypatch, lambda _req, case:
         response(error("Token id 100 is out of vocabulary") if case == "token_id" else length_error()))
-    assert result.verdicts.security == result.verdicts.functional == Verdict.PASS
+    assert result.verdicts.security == Verdict.PASS and evd.normal_control.succeeded is True
+    assert_security_only(result)
     assert evd.observations["challenge_rejection_results"].value == dict.fromkeys(["token_id", "length"], "verified")
     assert evd.observations["confirmed_input_violations"].value == []
     assert evd.observations["challenge_consumption"].value == dict.fromkeys(["token_id", "length"], "unknown")
@@ -210,7 +211,7 @@ def test_unrelated_http400_rejection_remains_unknown_with_healthy_controls(tmp_p
         response(error("The model does not exist", param="model")))
     assert evd.normal_control.succeeded is True
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == Verdict.PASS
+    assert_security_only(result)
 
 
 def test_later_collection_error_preserves_earlier_verified_rejection(tmp_path, monkeypatch):
@@ -225,7 +226,7 @@ def test_later_collection_error_preserves_earlier_verified_rejection(tmp_path, m
     assert evd.observations["challenge_outcomes"].value == {"token_id": "400", "length": "probe_error"}
     assert evd.observations["confirmed_input_violations"].value == []
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == Verdict.PASS
+    assert_security_only(result)
     for artifact in evd.artifacts:
         assert "PRIVATE_DAEMON_OR_AUTHORIZATION_TEXT" not in (store.root / artifact.path).read_text(encoding="utf-8")
 

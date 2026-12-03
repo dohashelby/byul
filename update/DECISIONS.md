@@ -1,3 +1,17 @@
+## 2026-12-04 — 판정은 보안 PASS/FAIL만, FAIL마다 사유
+
+사용자 결정(2026-12-04, "저것도 성능이 아니라 보안 항목인데"). 설계는 [verdict-pass-fail-only.md](docs/dev-1/verdict-pass-fail-only.md), 공용 계약 제안은 [verdict-binary-v2-contract-proposal.md](docs/dev-1/verdict-binary-v2-contract-proposal.md).
+
+- 새 판정(`verdict_version: binary-v2`)은 보안 판정 하나이고 값은 PASS 또는 FAIL뿐이다. 판정기에서 UNKNOWN·NOT_APPLICABLE은 나오지 않는다. 보안 PASS 규칙이 수집된 관측으로 성립하고 PASS 관문(실행 완료, 정상 대조 성공, 챌린지 전부 시도, 필수 관측 수집, 정책 값 사용 가능)을 모두 통과할 때만 PASS다. 그 밖은 FAIL이다.
+- FAIL마다 사람이 읽는 사유를 남긴다. 태그 6종을 모두 남긴다: `CONFIRMED_VIOLATION`(위반 확인), `INSUFFICIENT_EVIDENCE`(증거 부족), `NO_PASS_RULE`(판정 기준 부재), `CONDITIONS_UNMET`(조건 미충족), `NOT_RUN`(미실행), `ABORTED`(실행 실패). 대표 사유는 이 순서에서 처음 나오는 태그다. 보고서는 대표 사유의 한국어 이름과 전체 태그·상세 사유를 보인다. 엔진·판본 미지원은 `INSUFFICIENT_EVIDENCE`이고 원인 코드는 reasons에 둔다.
+- 기능·성능은 판정하지 않는다. 사용자는 기능·성능 "축"도 보안 항목이라고 지적했고, 정상 기능 확인은 이미 보안 PASS 관문 안에 있다. v2 RES의 기능·성능은 None으로 직렬화에서 빠진다(FAIL도 UNKNOWN도 아니다). v2 보고서·비교는 보안 축만 보인다. 이전 객체는 값 그대로 읽는다.
+- 점검에 기능·성능 규칙(`axes.functional`·`axes.performance`)이 있으면 그 규칙도 보안 질문의 일부로 본다. 축으로 판정하지는 않지만, PASS 조건이 있는데 성립하지 않았거나 FAIL이면 보안 PASS가 되지 않고 FAIL(`CONDITIONS_UNMET`, 조건 미충족)이다.
+- 비교(v2, 보안만): PASS/PASS NO_CHANGE, PASS→위반 확인 REGRESSED, 위반 확인→PASS FIXED, 위반 확인/위반 확인 STILL_FAILING. 어느 쪽이든 미입증 FAIL(`CONFIRMED_VIOLATION` 없음)이면 NOT_COMPARABLE + `BASELINE_SECURITY_UNVERIFIED`·`CANDIDATE_SECURITY_UNVERIFIED`. `Comparison.UNKNOWN`은 내지 않는다. 집계도 UNKNOWN을 내지 않고, 점검 목록 미완결은 FAIL(미입증)이다.
+- 승인·재검사 도구(update_acceptance, log_evidence, mvp_compare_review 등)는 미입증 FAIL을 받아들이지 않는다.
+- `security_verdict_version: binary-v1`은 v2에서도 유지한다(공용 계약 const). `Verdict.UNKNOWN`·`Comparison.UNKNOWN` enum과 이전 RES/RPT는 지우지 않는다(INV-16). 이전 RES의 이월은 v2로 사전 재판정한 뒤 한다(INV-19).
+- 대체: 2026-12-01 항목들의 "원인을 기록한 UNKNOWN"은 같은 원인 태그의 FAIL(PASS 미입증)로 낸다. 원인 기록과 보고 의무는 그대로다. 2026-11-25 항목의 기능·성능 판정 기록과 2026-10-19 "규칙이 없는 축은 UNKNOWN"은 이전 판정 재생에만 적용된다. 해당 줄은 고치지 않고 "대체됨"만 표시했다.
+- 공용 계약(`../contracts/`)은 바꾸지 않는다. 스키마는 이미 상위집합이라 그대로 유효하다. 선택 필드와 README 문구는 제안만 한다.
+
 ## 2026-12-03 — 기본 대상 + 선언 오버레이 센서 읽기(설계안 D1~D7)
 
 사용자 결정("설계안으로", 2026-12-03). 설계는 `docs/dev-1/stock-overlay-observation-target.md`.
@@ -20,20 +34,20 @@
 
 ## 2026-12-01 — 기본 대상 일괄의 센서 점검과 Gateway 점검
 
-- 제품의 lifecycle 기록 읽기와 초기화·종료·profiler·usage 실행기는 소유 lab 대상(`lab: true`)만 받는다(`runtime/kubernetes_binding.validate_capture_target`의 `require_lab`). 기본 대상 일괄(1안)에서는 LIF-07·10·12·14, REQ-12, OBS-05가 센서를 읽을 수 없다. 사용자 결정: lab 경계를 바꾸지 않고 이 6개는 "lab 대상 필요"를 원인으로 기록한 UNKNOWN으로 둔다. 읽을 수 없는 lifecycle 센서·LIF-14 profiler 인자는 일괄 엔진 Pod에서 뺀다. callback 센서(REQ-17·18)는 기본 대상에서 읽히므로 남긴다. (reader 범위와 lifecycle 센서 제거는 2026-12-03 D1·D4로 대체됨)
+- 제품의 lifecycle 기록 읽기와 초기화·종료·profiler·usage 실행기는 소유 lab 대상(`lab: true`)만 받는다(`runtime/kubernetes_binding.validate_capture_target`의 `require_lab`). 기본 대상 일괄(1안)에서는 LIF-07·10·12·14, REQ-12, OBS-05가 센서를 읽을 수 없다. 사용자 결정: lab 경계를 바꾸지 않고 이 6개는 "lab 대상 필요"를 원인으로 기록한 UNKNOWN으로 둔다. 읽을 수 없는 lifecycle 센서·LIF-14 profiler 인자는 일괄 엔진 Pod에서 뺀다. callback 센서(REQ-17·18)는 기본 대상에서 읽히므로 남긴다. (reader 범위와 lifecycle 센서 제거는 2026-12-03 D1·D4로 대체됨) (UNKNOWN 표기는 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 - REQ-01·03·06의 Kubernetes 실행기는 Gateway·바깥 probe Pod가 있는 대상(`kubernetes_routes`)을 요구한다. 사용자 결정: 실측 앞단이 판본 namespace에 lab Gateway·바깥 probe Pod를 띄워 대상에 선언한다.
 
 ## 2026-12-01 — 기본 대상 일괄 유지, UNKNOWN 수치 목표 대신 원인 보고, 팩 정의 보완
 
 - 다섯 번째 AWS 일괄 실측과 실행기 조사 결과, 기본 대상(`lab: false`) 한 번 기동에서는 정상 전용 검토 모드 25개 대부분이 PASS를 낼 수 없다. 전체 모드는 약 17개가 소유 lab 대상을, SUP 7개·OBS-02는 두 기동 세션도 요구하고, 8개는 어떤 모드로도 PASS가 없다.
-- 사용자 결정: (1) 기본 대상 한 번 기동을 유지하고 "UNKNOWN 6개 이하" 수치 목표 대신 실행 실패를 없애며 남는 UNKNOWN은 원인을 기록해 보고한다. (3) PASS가 구조적으로 불가능한 OBS-03·PLT-01·PLT-02·PLT-07·PLT-08·REQ-07·SUP-03·SUP-04는 다음 팩 판본에서 정의·실행기를 보완한다. lab 대상 전환(2)은 하지 않는다(lab 대상은 lifecycle 증거 출처를 EXAMPLE로 낮춘다).
+- 사용자 결정: (1) 기본 대상 한 번 기동을 유지하고 "UNKNOWN 6개 이하" 수치 목표 대신 실행 실패를 없애며 남는 UNKNOWN은 원인을 기록해 보고한다. (3) PASS가 구조적으로 불가능한 OBS-03·PLT-01·PLT-02·PLT-07·PLT-08·REQ-07·SUP-03·SUP-04는 다음 팩 판본에서 정의·실행기를 보완한다. lab 대상 전환(2)은 하지 않는다(lab 대상은 lifecycle 증거 출처를 EXAMPLE로 낮춘다). (UNKNOWN 표기는 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 
 ## 2026-12-01 — 일괄 실측 범위 45개(단일 L4 43개)
 
 - SUP-13은 시험용 chat template으로 엔진을 따로 기동해야 측정돼 한 번 기동 원칙에 따라 update 범위에서 뺀다(`SUPPLY_REBOOT_CHECKS`).
 - OBS-01·REQ-05·PLT-12는 Gateway 주체·허용/거부 행위자·권위 있는 이벤트 생산자·실행 중 자격 사본 목록이 필요해 runtime 솔루션으로 옮긴다(`RUNTIME_OWNED_CHECKS`). 팩 퇴역은 다음 팩 판본에서 한다.
 - PLT-09는 소유 namespace에 lab TLS 수집기·저장소 Pod를 띄워 구간별로 측정한다.
-- REQ-19·20은 소유 lab 대상이 필요해 한 번 기동 일괄에서는 원인을 기록한 UNKNOWN을 허용한다.
+- REQ-19·20은 소유 lab 대상이 필요해 한 번 기동 일괄에서는 원인을 기록한 UNKNOWN을 허용한다. (UNKNOWN 표기는 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 - 69 활성 − 재기동 10 − 공급 재기동 6 − runtime 8 = 45, 단일 L4는 REQ-14·16을 빼 43.
 
 ## 2026-12-01 — 판본 교체 대기 상한 600초
@@ -90,7 +104,7 @@
 
 ## 2026-11-25 — 적용 점검의 보안 판정과 실패 근거
 
-사용자 결정에 따라 새 적용 점검의 보안 판정은 PASS와 FAIL을 사용한다. EVD 실행 상태, 보안 FAIL 사유, 기능·성능 판정은 독립적으로 기록한다. FAIL 태그는 위반 확인, 조건 미충족, 증거 부족, 미실행, 실행 중단, PASS 규칙 미정의를 나타낸다. 버전 비교는 새 보안 FAIL 중 위반이 확인된 결과를 기존 회귀 판단표에 사용한다. 봉인 보고서와 결과의 Ref 및 판정 방식은 보존한다.
+사용자 결정에 따라 새 적용 점검의 보안 판정은 PASS와 FAIL을 사용한다. EVD 실행 상태, 보안 FAIL 사유, 기능·성능 판정은 독립적으로 기록한다. FAIL 태그는 위반 확인, 조건 미충족, 증거 부족, 미실행, 실행 중단, PASS 규칙 미정의를 나타낸다. 버전 비교는 새 보안 FAIL 중 위반이 확인된 결과를 기존 회귀 판단표에 사용한다. 봉인 보고서와 결과의 Ref 및 판정 방식은 보존한다. (기능·성능 판정 기록과 비교표 사용은 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 ## 2026-11-18 — #292 병합 뒤 0.30.0 → 0.31.0 비교를 A·B 병렬로 시작
 
 사용자는 69개 비교에서 보안 UNKNOWN 점검을 6개 이하로 줄이고 AWS가 필요한 모든 시험은 A에, 개발과 CI는 B에 맡겼다. 양쪽 보안 판정의 UNKNOWN 합집합으로 센다. 제품 판본 표를 전환하고 AWS를 쓰지 않는 준비부터 시작한다. 새 비용·기한과 0.31.0의 정책 적용 범위는 별도 확인한다. [A/B 개발지시서](docs/WORK_ORDER_VLLM_030_031_AB.md)
@@ -509,7 +523,7 @@ main9365a65b에서 새 브랜치를 만들고 승인된 #281 소스972783ea와 #
 - 2026-10-19 · 정책 `scope.include`가 비어 있지 않으면 include에 맞지 않는 점검도 `POLICY_SCOPE`로 미선정한다. · SPEC은 exclude만 명시. 사람 확인("진행").
 - ~~2026-10-19 · REQ-01 관측 키는 SPEC 예시대로 `direct_route_status`, `gateway_route_status` 2개.~~ → 2026-10-19 5a에서 경로별 관측으로 대체(아래).
 - 2026-10-19 · REQ-01 `executor: direct_route`. 실제 실행기는 5단계에서 만든다. 이번에는 `guard.toml`의 `[executors]`에서 `direct_route = "fake"`로 연결한다.
-- 2026-10-19 · `rule_table`의 평면 `pass_when_all`/`fail_when_any`는 security 축이다. 다른 축은 `axes.<축>`에 같은 형식으로 둔다. 규칙이 없는 축은 UNKNOWN. · INV-18.
+- 2026-10-19 · `rule_table`의 평면 `pass_when_all`/`fail_when_any`는 security 축이다. 다른 축은 `axes.<축>`에 같은 형식으로 둔다. 규칙이 없는 축은 UNKNOWN. · INV-18. (2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 - 2026-10-19 · INV-11의 PASS 관문(정상 대조 성공·모든 챌린지 시도·필수 관측 수집)은 판정 플러그인과 별개로 judge 코어가 강제한다. FAIL 조건이 수집된 관측으로 성립하면 관문과 무관하게 FAIL을 유지한다. · INV-04.
 - 2026-10-19 · 정책 예외의 만료 여부는 판정 시각(`--as-of`, 기본값 현재 시각)을 judge 코어가 받아 확인한다. 판정 플러그인은 시계에 접근하지 않는다. · INV-14.
 - 2026-10-19 · FakeExecutor 증거와 예시 env/policy는 `data_origin: EXAMPLE`이다. · INV-02.

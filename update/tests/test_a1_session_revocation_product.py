@@ -12,7 +12,7 @@ from guard.executors.persistent_session_probe import SCHEMA,SLOTS
 from guard.executors.session_revocation_contract import normalize_policy,epoch_ns
 from guard.store import Store
 from tests.run_binding_support import for_pack, run_table_toml
-from tests.builders import baseline_pack,policy,T0
+from tests.builders import assert_security_only,baseline_pack,policy,T0
 from tests.test_a1_credential_revocation_product import World as AuthWorld,RETIRED,CONTROL,PRIVATE,serving_loop
 from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_lifecycle_capture import case,external,revised
@@ -104,9 +104,10 @@ def test_registered_cli_existing_connection_constraints_and_exact_refs(tmp_path,
     cli(['judge','--plan',plan.id,'--as-of',T0.isoformat(),*common]);cli(['report','--plan',plan.id,'--as-of',T0.isoformat(),'--json',tmp_path/'report.json',*common]);cli(['verify',*common])
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     fail=mode in {'accepted','seal-failure','native-one-missing','attachment','after-timeout','http-cleanup','late-capture-gap'}
-    assert e.data_origin.value=='EXAMPLE' and res.verdicts.functional.value==('FAIL' if fail else 'UNKNOWN')
+    assert e.data_origin.value=='EXAMPLE'
+    assert_security_only(res)
     assert res.verdicts.security.value == 'FAIL' and 'CONFIRMED_VIOLATION' not in res.security_failure_tags
-    assert res.verdicts.performance.value == 'UNKNOWN' and e.normal_control.succeeded is None
+    assert e.normal_control.succeeded is None
     if mode in {'actual-lab-false','version032','missing-credential','same-credential'}:
         assert not world.sent and e.observations['session_existing_connection_constraint_violated'].value is None
     else:

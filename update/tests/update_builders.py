@@ -112,11 +112,12 @@ class _PureGraph:
 
 def build_update_case(tmp_path, *, candidate_fail=False, baseline_fail=False, different_config=False,
                       same_version=False, same_image=False, mutate_evidence=None, in_memory=False,
-                      model_metadata=None, binary_security=True):
+                      model_metadata=None, binary_security=True, verdict_mode=None):
     """Build only synthetic objects with the real pack/rules and product report.
 
     mutate_evidence(cid, side, raw) may modify test input before sealing and
     judging, so a negative scenario cannot pass only because of a stale hash.
+    binary_security=True keeps the sealed binary-v1 graph; verdict_mode="binary-v2" builds the current graph.
     Returns (sealed_report_dict, all_stored_object_dicts, verified_pack).
     """
     pack = baseline_pack()
@@ -170,8 +171,10 @@ def build_update_case(tmp_path, *, candidate_fail=False, baseline_fail=False, di
                 mutate_evidence(cid, side, raw)
             store.put(Evidence(**raw).seal())
     judge = judge_plan_locked if in_memory else judge_plan
-    judge(store, pack, plan, T0, binary_security=binary_security)
-    report = build_report(store, pack, plan, T0, binary_security=binary_security)
+    if verdict_mode is not None:
+        binary_security = None
+    judge(store, pack, plan, T0, binary_security=binary_security, verdict_mode=verdict_mode)
+    report = build_report(store, pack, plan, T0, binary_security=binary_security, verdict_mode=verdict_mode)
     store.put(report)
     objects = [obj.to_dict() for kind in ("ENV", "POL", "CHG", "PLAN", "EVD", "RES", "RPT")
                for obj in store.iter_kind(kind)]

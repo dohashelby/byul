@@ -315,7 +315,7 @@ def test_example_core_refs_registry_privacy_and_single_capture(tmp_path, monkeyp
         assert summary['checks'][cid]['verdicts']['security'] == 'FAIL'
         tags = json.loads((output / ('RES-' + cid + '.json')).read_text())['security_failure_tags']
         assert ('CONFIRMED_VIOLATION' in tags) == (scenario in ('violations', 'artifact_failure'))
-        assert summary['checks'][cid]['verdicts']['functional'] == 'UNKNOWN'
+        assert 'functional' not in summary['checks'][cid]['verdicts']  # binary-v2: security axis only
     report = json.loads((output / 'RPT.json').read_text())
     assert report['official'] is False and all(ref in report['refs'] for ref in summary['evidence'] + summary['results'])
     for path in output.rglob('*'):

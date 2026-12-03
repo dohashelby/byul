@@ -18,7 +18,7 @@ from guard.executors import boundary_egress as module
 from guard.executors.boundary_egress import BoundaryEgressExecutor, normalize_policy
 from guard.models import DataOrigin, ExecStatus, Verdict, canonical_json, new_id, sha256_hex
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy
 
 
 SOURCE_PIN = "example.invalid/engine@sha256:" + "a" * 64
@@ -277,7 +277,7 @@ def test_explicit_forbidden_connect_requires_both_owned_sources_and_remains_part
     assert trial["receiver_identity"]["net_namespace_inode"] != trial["sender_identity"]["net_namespace_inode"]
     assert evd.observations["egress_scope_complete"].value is False
     assert result.verdicts.security == Verdict.FAIL
-    assert result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
     assert evd.normal_control.attempted is False and evd.normal_control.succeeded is None
     assert evd.challenges and all(row.attempted is False for row in evd.challenges)
     assert world.calls.count(("sender", UID)) == 1
@@ -296,7 +296,7 @@ def test_denial_or_unavailable_evidence_never_claims_egress_pass(tmp_path, monke
     assert evd.observations["forbidden_egress_successes"].value == []
     assert evd.observations["egress_scope_complete"].value is False
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
 
 
 @pytest.mark.parametrize("change", ["receiver-command", "entrypoint", "host-network", "host-cgroup", "proc-mount",
@@ -331,7 +331,8 @@ def test_auxiliary_ack_or_final_collection_failure_cannot_erase_verified_forbidd
     # ACK or final collection metadata fails; the complete-unknown cases above
     # still have no connection guard/event clocks and remain UNKNOWN.
     _, _, _, evd, result, _ = run(tmp_path, monkeypatch, World(change))
-    assert result.verdicts.security == Verdict.FAIL and result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert result.verdicts.security == Verdict.FAIL and "CONFIRMED_VIOLATION" in result.security_failure_tags
+    assert_security_only(result)
     assert len(evd.observations["forbidden_egress_successes"].value) == 1
     trial, = evd.observations["egress_trials"].value
     assert trial["verified"] is True and trial["connection_guard_verified"] is True

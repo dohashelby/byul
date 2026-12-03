@@ -9,7 +9,7 @@ from guard.cli import app
 from guard.executors import registry,structured_tools_cpu as producer
 from guard.models import canonical_json
 from guard.store import Store
-from tests.builders import T0
+from tests.builders import T0, assert_security_only
 from tests.test_structured_tools_target031 import rows
 from tools.build_req10_cpu_inputs import prepare,PACK_REFS
 
@@ -60,8 +60,7 @@ def test_b_fixed_cpu_registered_cli_and_exact_ref_roundtrip(tmp_path,monkeypatch
     assert e.execution.status.value==('ABORTED' if mode in {'missing','attachment'} else 'COMPLETED')
     assert res.verdicts.security.value == 'FAIL'
     assert ('CONFIRMED_VIOLATION' in res.security_failure_tags) == (mode in {'violation-followup-gap', 'attachment'})
-    assert res.verdicts.functional.value==('PASS' if mode=='normal' else 'UNKNOWN')
-    assert res.verdicts.performance.value=='UNKNOWN'
+    assert_security_only(res)
     if mode=='missing':
         assert set(e.observations)=={'structured_tools_validator_violation','structured_tools_controls',
             'structured_tools_controls_planned','structured_tools_cpu_rows','runner_consumption_verified'}

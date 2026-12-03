@@ -9,8 +9,14 @@ from __future__ import annotations
 
 import re
 
-from guard.core.compare import compare_results, comparison_differences, security_comparison_verdict
-from guard.core.judge import judge_evidence, pass_gate
+from guard.core.compare import (
+    compare_results,
+    comparison_differences,
+    proven,
+    security_comparison_v2,
+    security_comparison_verdict,
+)
+from guard.core.judge import VERDICT_V2, judge_evidence, pass_gate, verdict_mode_of
 from guard.core.select import check_policy_value
 from guard.input_matrix_policy import PROFILE as INPUT_MATRIX_PROFILE, planned as planned_input_matrix
 from guard.judges.rule_table import RuleTableJudge
@@ -149,6 +155,7 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             raise ValueError("report JSON differs from its sealed stored RPT")
         if saved.mode.value != "update":
             raise ValueError("an update RPT is required")
+        v2 = saved.verdict_version == VERDICT_V2
         # Product-owned sandbox teardown can fail after COMPLETED EVD was
         # committed. It deliberately preserves those EVD/FAIL and records the
         # lifecycle failure on RPT instead; read-only replay must not erase it.
@@ -301,6 +308,7 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     check_policy_value(cid, param.key, param.type, values[param.key])
             checks[cid] = {}
             comparable_security: dict[str, Verdict] = {}
+            side_results: dict = {}
             for side, env in zip(SIDES, environments):
                 evd = evd_by_pair[cid, side]
                 if evd.plan != plan.ref() or evd.environment != env.ref():
@@ -341,6 +349,7 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 if len(matches) != 1:
                     raise ValueError(f"{cid}/{side}: exact original RES/EVD relation is required")
                 result = matches[0]
+                side_results[side] = result
                 if {_key(ref) for ref in result.refs} != {_key(evd.ref()), _key(policy.ref())}:
                     raise ValueError(f"{cid}/{side}: RES refs differ from original EVD/POL")
                 if saved.as_of is not None and result.as_of != saved.as_of:
@@ -362,10 +371,13 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 if saved.security_verdict_version is not None:
                     current = judge_evidence(
                         check, evd, policy, saved.as_of or result.as_of or saved.created_at,
-                        plan=plan, binary_security=True,
+                        plan=plan, verdict_mode=verdict_mode_of(saved),
                     )
                     expected["security"] = current.verdicts.security.value
                     expected_tags = current.security_failure_tags
+                    if v2:
+                        # binary-v2 judges only the security axis.
+                        expected = current.verdicts.model_dump(mode="json")
                 actual = result.verdicts.model_dump(mode="json")
                 shown = getattr(row, side)
                 comparable_security[side] = security_comparison_verdict(
@@ -381,10 +393,12 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 if result.security_failure_tags:
                     checks[cid][side]["security_failure_tags"] = [tag.value for tag in result.security_failure_tags]
                 if (actual != expected or result.security_verdict_version != saved.security_verdict_version
+                        or result.verdict_version != saved.verdict_version
                         or result.security_failure_tags != expected_tags):
                     contract_problems.append(f"{cid}/{side}: saved RES differs from the fixed rules and PASS gate")
                 if (shown is None or shown.result != result.ref()
-                        or any(str(getattr(shown, axis)) != actual[axis] for axis in AXES)
+                        or any(str(getattr(shown, axis)) != actual[axis] for axis in AXES if axis in actual)
+                        or (v2 and (shown.functional is not None or shown.performance is not None))
                         or shown.security_failure_tags != result.security_failure_tags
                         or shown.verification_level != result.verification_level):
                     contract_problems.append(f"{cid}/{side}: report differs from the original RES/ref")
@@ -397,12 +411,26 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     incomplete.append(f"{cid}/{side}: incomplete normal control/challenges/observations: {blocks}")
                 if coverage_blocks:
                     incomplete.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
-                if (comparable_security[side] not in {Verdict.PASS, Verdict.FAIL}
+                if v2:
+                    # An unproven FAIL (no CONFIRMED_VIOLATION) is never accepted.
+                    if not proven(result.verdicts.security, result.security_failure_tags):
+                        incomplete.append(f"{cid}/{side}: security PASS or a confirmed violation is required")
+                elif (comparable_security[side] not in {Verdict.PASS, Verdict.FAIL}
                         or actual["functional"] not in {"PASS", "FAIL"}):
                     incomplete.append(f"{cid}/{side}: concrete security and functional PASS/FAIL are required")
             base, cand = (evd_by_pair[cid, side] for side in SIDES)
             differences = comparison_differences(base.comparability, cand.comparability)
-            for axis, field in (("security", "comparison"), ("functional", "functional_comparison")):
+            expected_reasons = differences
+            if v2:
+                expected_comparison, expected_reasons = security_comparison_v2(
+                    side_results["baseline"].verdicts.security, side_results["baseline"].security_failure_tags,
+                    base.comparability,
+                    side_results["candidate"].verdicts.security, side_results["candidate"].security_failure_tags,
+                    cand.comparability,
+                )
+                if row.comparison != expected_comparison or row.functional_comparison is not None:
+                    contract_problems.append(f"{cid}: report comparison differs from the binary-v2 comparison rules")
+            for axis, field in (() if v2 else (("security", "comparison"), ("functional", "functional_comparison"))):
                 verdicts = (comparable_security if axis == "security"
                             else {side: checks[cid][side]["actual"][axis] for side in SIDES})
                 expected_comparison = str(compare_results(
@@ -410,11 +438,12 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 ))
                 if str(getattr(row, field)) != expected_comparison:
                     contract_problems.append(f"{cid}: report {field} differs from the original comparison rules")
-            if row.comparison_reasons != differences:
+            if row.comparison_reasons != expected_reasons:
                 contract_problems.append(f"{cid}: comparison reasons differ from original execution conditions")
             checks[cid]["comparison"] = str(row.comparison)
-            checks[cid]["functional_comparison"] = str(row.functional_comparison)
-            checks[cid]["comparison_reasons"] = differences
+            if not v2:  # binary-v2 rows have no functional comparison to show.
+                checks[cid]["functional_comparison"] = str(row.functional_comparison)
+            checks[cid]["comparison_reasons"] = expected_reasons
             if differences:
                 comparison_problems.append(f"{cid}: NOT_COMPARABLE execution conditions: {differences}")
     except (ValueError, KeyError, TypeError, AttributeError) as exc:

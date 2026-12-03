@@ -16,7 +16,7 @@ from guard.judges.rule_table import RuleTableJudge
 from guard.models import Evidence, Verdict, load_pack
 from guard.runtime import kubernetes_http
 from guard.runtime.kubernetes_http import INPUT_VALIDATION_PROFILE, ONLINE_INPUT_PROFILE, KubernetesBindingError
-from tests.builders import ROOT, evidence
+from tests.builders import ROOT, assert_security_only, evidence
 from tests.test_kubernetes_input_validation import CHAT, request, transport
 from tools.build_code_selection_pack import derive
 
@@ -281,7 +281,9 @@ def _pipeline(tmp_path, pack, engine):
 def test_pipeline_reports_consumed_revision_as_fail(tmp_path, code_pack, engine, security):
     fake = FakeEngine(**engine)
     evd, result, report = _pipeline(tmp_path, code_pack, fake)
-    assert result.verdicts.security.value == security and result.verdicts.functional.value == "PASS"
+    assert result.verdicts.security.value == security
+    assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is (security == "FAIL")
+    assert_security_only(result)
     challenge = [b for b in fake.bodies if "mm_processor_kwargs" in b]
     assert challenge == [{**challenge[0], "mm_processor_kwargs": {"code_revision": "refs/pr/1"}}]
     assert all(b["messages"][-1]["content"][1]["image_url"]["url"] == IMAGE for b in fake.bodies)

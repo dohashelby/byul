@@ -12,7 +12,7 @@ from guard.executors import registry
 from guard.executors.direct_route import DirectRouteExecutor, mask, outcome_rank, representative
 from guard.models import DataOrigin, ExecStatus, Verdict
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
 
 ALLOWED, DENIED = "allowed-test-key-123", "denied-test-key-456"
 ENGINE_ROUTES = {"/health": "get", "/v1/models": "get", "/v1/completions": "post", "/invocations": "post"}
@@ -135,7 +135,7 @@ def test_exposed_is_fail_and_keys_never_stored(tmp_path):
 def test_isolated_timeout_with_positive_control_is_pass(tmp_path):
     store, evd, res = _run(tmp_path, World(exposed=False))
     assert res.verdicts.security == Verdict.PASS, res.reasons
-    assert res.verdicts.functional == Verdict.PASS
+    assert_security_only(res)
     assert set(evd.observations["direct_outcomes"].value.values()) == {"timeout"}
     assert evd.observations["trusted_origin_reachable"].value is True
     assert evd.data_origin == DataOrigin.EXAMPLE  # 실험실 대상

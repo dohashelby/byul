@@ -34,6 +34,7 @@ def test_full_pack_report_structure(tmp_path):
     assert rows["SUP-01"].tested_while_undetermined
     assert len(rpt.manual_required) == 76 and "REQ-01" not in rpt.manual_required
     assert rpt.by_purpose[PURPOSE].security == Verdict.FAIL  # 선택된 REQ-02에 근거가 없다.
+    assert rpt.by_purpose[PURPOSE].failure_basis == "UNVERIFIED"  # REQ-01 PASS, REQ-02 PASS 미입증
     assert rpt.by_purpose[PURPOSE].inventory_complete is False
     assert set(rpt.by_area) == {"SUP", "REQ", "PLT", "LIF", "OBS"}
     refs = {(r.kind, r.id) for r in rpt.inputs_manifest}
@@ -46,6 +47,8 @@ def test_fail_propagates_to_purpose_and_area(tmp_path):
     rpt = build_report(store, pack, plan, as_of=T0)
     assert rpt.by_purpose[PURPOSE].security == Verdict.FAIL
     assert rpt.by_area["REQ"].security == Verdict.FAIL
+    assert rpt.by_purpose[PURPOSE].failure_basis == "CONFIRMED_VIOLATION"
+    assert rpt.by_purpose[PURPOSE].failure_reason.label == "위반 확인"
     assert rpt.by_check[0].check_id == "REQ-01"  # 미충족이 맨 앞
     assert len(rpt.not_selected) == 56 and all(n.reason == "POLICY_SCOPE" for n in rpt.not_selected)
 
@@ -57,7 +60,12 @@ def test_scope_excluded_checks_not_aggregated(tmp_path):
     # 정책 범위 밖만 있는 영역·목적은 집계하지 않는다(빈 집계로 판정을 만들지 않음)
     assert set(rpt.by_area) == {"REQ"}
     assert set(rpt.by_purpose) == {PURPOSE}
-    assert rpt.by_purpose[PURPOSE].security == Verdict.UNKNOWN  # DRAFT 팩 → inventory 미완결
+    # binary-v2: an incomplete inventory (DRAFT pack) is an aggregated FAIL whose PASS is unproven, never UNKNOWN.
+    summary = rpt.by_purpose[PURPOSE]
+    assert summary.security == Verdict.FAIL and summary.inventory_complete is False
+    assert summary.failure_basis == "UNVERIFIED"
+    assert summary.failure_reason.primary == SecurityFailureTag.INSUFFICIENT_EVIDENCE
+    assert any("집계 FAIL(PASS 미입증)" in note for note in rpt.limitations)
 
 
 def test_approved_exception_displayed_without_changing_verdict(tmp_path):
@@ -152,11 +160,15 @@ def test_missing_evd_and_res_close_selected_update_sides_as_fail(tmp_path):
     (row,) = [r for r in report.by_check if r.selected]
     assert report.security_verdict_version == "binary-v1"
     assert row.comparison == "NOT_COMPARABLE"
+    assert report.verdict_version == "binary-v2"
+    assert row.comparison_reasons == ["EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT"]
     assert row.functional_comparison is None
     for side in (row.baseline, row.candidate):
         assert side.security == Verdict.FAIL
         assert side.security_failure_tags == [SecurityFailureTag.INSUFFICIENT_EVIDENCE]
         assert side.result is None and side.evidence_ref is None and side.execution_status is None
+        assert side.failure_reason.primary == SecurityFailureTag.INSUFFICIENT_EVIDENCE
+        assert side.failure_reason.label == "증거 부족"
     assert report.evidence_counts["REQ"].not_run == 1
     assert report.by_area["REQ"].security == Verdict.FAIL
 

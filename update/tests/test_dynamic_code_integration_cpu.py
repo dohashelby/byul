@@ -241,7 +241,7 @@ def test_example_pipeline_core_consumes_once_and_preserves_refs_privacy_and_rule
     for cid in pipeline.CHECKS:
         result = summary['checks'][cid]
         assert result['data_origin'] == 'EXAMPLE' and result['execution_status'] == execution
-        assert result['verdicts']['security'] == 'FAIL' and result['verdicts']['functional'] == 'UNKNOWN'
+        assert result['verdicts'] == {'security': 'FAIL'}  # binary-v2: security axis only
         tags = json.loads((output / f'RES-{cid}.json').read_text())['security_failure_tags']
         assert tags and ('CONFIRMED_VIOLATION' in tags) is (cid in confirmed)
         assert ('ABORTED' in tags) is (execution == 'ABORTED')

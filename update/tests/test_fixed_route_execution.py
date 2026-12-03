@@ -15,7 +15,7 @@ from guard.executors.direct_route import DirectRouteExecutor
 from guard.executors.role_route import RoleRouteExecutor
 from guard.models import ExecStatus, Verdict
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy
 from tests.test_direct_route import ALLOWED, DENIED, World, _target as direct_target
 from tests.test_role_route import ADMIN, GENERAL, WRONG, RoleWorld, _target as role_target
 
@@ -82,7 +82,8 @@ def test_same_union_is_submitted_without_inventing_registration(tmp_path, monkey
     for evd, result, summary, submitted in (baseline, candidate):
         assert evd.execution.status == ExecStatus.COMPLETED, evd.execution.abort_reason
         assert result.verdicts.security == (Verdict.FAIL if exposed else Verdict.PASS)
-        assert result.verdicts.functional == Verdict.PASS
+        assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is exposed
+        assert_security_only(result)
         assert evd.execution.executor.version == "0.7.0"
         assert any(r["url"].endswith("/v1/systemone") for r in submitted)
         assert summary["fixture"]["protocol"] == "fixed-route-fixture/1"
@@ -101,7 +102,8 @@ def test_reviewed_admin_probes_keep_the_same_material_and_fail_detection(tmp_pat
     for evd, result, summary, submitted in (old, new):
         assert evd.execution.status == ExecStatus.COMPLETED, evd.execution.abort_reason
         assert result.verdicts.security == (Verdict.PASS if enforced else Verdict.FAIL)
-        assert result.verdicts.functional == Verdict.PASS
+        assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is not enforced
+        assert_security_only(result)
         assert set(evd.observations["routes_registered"].value) == set(evd.observations["routes_tested"].value)
         assert summary["skipped_routes"] == {}
         scaling = [r for r in submitted if r["url"].endswith("/scale_elastic_ep")]
@@ -116,7 +118,7 @@ def test_unexpected_registered_route_aborts_before_security_requests(tmp_path, m
         sorted(["GET /v1/models", "POST /invocations", "POST /v1/completions"]))
     assert evd.execution.status == ExecStatus.ABORTED
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == Verdict.UNKNOWN
+    assert_security_only(result)
     assert summary is None
     assert all(r["url"].endswith("/openapi.json") for r in submitted)
 

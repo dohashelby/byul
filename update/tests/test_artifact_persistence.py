@@ -26,7 +26,7 @@ from guard.models.objects import ExecutorInfo, Observation, PluginInfo
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
 from guard.store.packs import get_pack, put_pack
-from tests.builders import PACK_DIR, ROUTES, T0, assert_unconfirmed_security_failure, baseline_pack, environment, policy, req01_obs
+from tests.builders import PACK_DIR, ROUTES, T0, assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy, req01_obs
 
 
 ERROR_CANARY = "EXAMPLE_ARTIFACT_ERROR_CANARY"
@@ -148,7 +148,8 @@ def test_second_artifact_failure_keeps_prior_and_later_files_and_independent_fai
         assert (case.store.root / artifact.path).read_bytes() == case.payloads[index]
     assert not (case.store.root / "artifacts" / sha256_hex(case.payloads[1])).exists()
     assert case.result.verdicts.security == Verdict.FAIL
-    assert case.result.verdicts.functional == case.result.verdicts.performance == Verdict.UNKNOWN
+    assert "CONFIRMED_VIOLATION" in case.result.security_failure_tags  # independent failure survives
+    assert_security_only(case.result)
     assert case.result.verification_level is None and case.result.data_origin == DataOrigin.EXAMPLE
     persisted = canonical_json(case.evd.to_dict()) + canonical_json(case.result.to_dict())
     for canary in (ERROR_CANARY, PATH_CANARY, str(case.paths[1])):
@@ -162,7 +163,7 @@ def test_passing_rule_candidates_remain_unknown_after_auxiliary_persistence_fail
     assert raw.verdicts["security"] == raw.verdicts["functional"] == Verdict.PASS
     assert case.evd.execution.status == ExecStatus.ABORTED
     assert_unconfirmed_security_failure(case.result)
-    assert case.result.verdicts.functional == case.result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(case.result)
     assert_draft_metadata_preserved(case)
 
 
@@ -187,7 +188,8 @@ def test_zero_or_successful_artifacts_leave_existing_draft_semantics_unchanged(r
     assert case.evd.data_origin == case.draft.data_origin == origin
     assert case.evd.execution.abort_reason == case.draft.abort_reason is None
     assert len(case.evd.artifacts) == artifact_count and len(case.events["successful_puts"]) == artifact_count
-    assert case.result.verdicts.security == case.result.verdicts.functional == Verdict.PASS
+    assert case.result.verdicts.security == Verdict.PASS
+    assert_security_only(case.result)
     assert_draft_metadata_preserved(case)
 
 

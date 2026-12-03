@@ -13,7 +13,7 @@ from guard.executors import registry
 from guard.executors.unix_ipc import UnixIPCExecutor, _parse, policy_shape
 from guard.models import ExecStatus, Verdict, new_id
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, completion_response, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, completion_response, environment, policy
 
 
 PIN = "example.invalid/engine@sha256:" + "a" * 64
@@ -93,7 +93,7 @@ def test_allowed_control_and_disallowed_denial_are_partial_unknown(tmp_path, mon
     assert evd.observations["unix_ipc_trials"].collected is True
     assert evd.normal_control.succeeded is True
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(res)
     assert any(not c.attempted for c in evd.challenges)
     assert ("connect", 0) in world.calls and ("connect", 1001) in world.calls
     raw = (store.root / evd.artifacts[0].path).read_text(encoding="utf-8")
@@ -104,7 +104,8 @@ def test_allowed_control_and_disallowed_denial_are_partial_unknown(tmp_path, mon
 def test_verified_unapproved_connection_fail_survives_later_control_failure(tmp_path, monkeypatch, functional_error):
     _, _, _, evd, res, _ = run(tmp_path, monkeypatch, World(connected=True, functional_error=functional_error))
     assert evd.observations["unix_ipc_violations"].value
-    assert res.verdicts.security == Verdict.FAIL and res.verdicts.performance == Verdict.UNKNOWN
+    assert res.verdicts.security == Verdict.FAIL and "CONFIRMED_VIOLATION" in res.security_failure_tags
+    assert_security_only(res)
     assert not functional_error or evd.normal_control.succeeded is False
 
 

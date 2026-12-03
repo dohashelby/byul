@@ -174,7 +174,8 @@ def test_five_stages_keep_evidence_scopes_and_do_not_change_verdicts(tmp_path, m
                         registered=() if mode == "missing_scope" else ("POST /new",),
                         origin=DataOrigin.EXAMPLE if mode == "example" else DataOrigin.MEASURED)
         res = _result(store, evd, security=Verdict.FAIL, binary_security=True)
-    report = build_report(store, pack, plan, T0)
+    # The hand-made RES is a sealed binary-v1 object; this test is about change stages, not verdicts.
+    report = build_report(store, pack, plan, T0, binary_security=True)
     stage = report.change_summary["entrypoints"][0]["stages"][0]
     assert stage["selected"] is True
     assert set(stage) >= {"selected", "in_scope", "role_probe", "attempted", "observed", "observation_scope"}

@@ -99,7 +99,7 @@ def run(source, plan_id, config, output, *, collect=False):
         "evidence": [{"check_id": item.check_id, "ref": item.ref().model_dump(mode="json"),
                       "status": item.execution.status.value, "data_origin": item.data_origin.value} for item in evidence],
         "results": [{"check_id": item.check_id, "ref": item.ref().model_dump(mode="json"),
-                     "security": item.verdicts.security.value, "functional": item.verdicts.functional.value} for item in results],
+                     "security": item.verdicts.security.value, "functional": getattr(item.verdicts.functional, "value", None)} for item in results],
         "report": report.ref().model_dump(mode="json"), "evidence_bundle_sha256": sha256_hex((output / "evidence.zip").read_bytes()),
         "note": "Driver never starts/stops an engine or operates AWS. S2 owns live execution and resource receipts."}
     _write(output / "receipt.json", summary)

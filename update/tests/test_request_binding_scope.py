@@ -169,7 +169,9 @@ def test_json_and_html_report_explain_input_only_scope_and_output_gap(tmp_path, 
     row = next(row for row in data["by_check"] if row["check_id"] == "REQ-11")
     assert row["single"]["security"] == "FAIL"
     assert row["single"]["security_failure_tags"] == ["NO_PASS_RULE"]
-    assert row["single"]["functional"] == "PASS"
+    assert row["single"]["failure_reason"]["primary"] == "NO_PASS_RULE"
+    assert row["single"]["failure_reason"]["label"] == "판정 기준 부재"
+    assert row["single"]["functional"] is None and data["verdict_version"] == "binary-v2"
     assert data["official"] is False and data["data_origin"] == "EXAMPLE"
     for required in ("입력 projection", "생성 출력 자체의 귀속은 미검증", "보안 PASS를 보류"):
         assert any(required in note for note in data["limitations"])

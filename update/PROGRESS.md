@@ -1,3 +1,15 @@
+## 2026-12-04 — 판정은 보안 PASS/FAIL만(binary-v2), FAIL마다 사유
+
+- 한 일: 사용자 결정(2026-12-04)대로 새 판정 binary-v2를 넣었다. 보안 판정 하나이고 값은 PASS 또는 FAIL뿐이다. 기능·성능은 판정하지 않는다(v2 RES·보고서에서 빠짐).
+  - 모델: `Verdicts`의 기능·성능을 선택값으로, `Result`·`Report`에 `verdict_version`, `SideResult.failure_reason`, `AxisSummary.failure_basis`·`failure_reason`을 더했다. 모두 비면 직렬화에서 빠져 이전 객체 해시가 같다.
+  - 코어: judge(기본 v2, 보안만), compare(`failure_basis`·`proven`·`security_comparison_v2`), aggregate(`aggregate_v2`), report(보안 축만, 한국어 FAIL 사유, 미입증은 NOT_COMPARABLE + `*_SECURITY_UNVERIFIED`), integrity(v2 비교·사유·집계 재계산), 이월 전 v2 사전 재판정. 새 `core/failure_reason.py`가 태그를 대표 사유(위반 확인 → 증거 부족 → 판정 기준 부재 → 조건 미충족 → 미실행 → 실행 실패)와 한국어 이름으로 바꾼다.
+  - 재검사 도구: update_acceptance·log_evidence·update_validation·cli·mvp_compare_review·gpu63 일괄이 원본 표지로 방식을 고르고, 미입증 FAIL을 받아들이지 않는다.
+  - 문서: 설계 `docs/dev-1/verdict-pass-fail-only.md`를 최종 결정(보안만)으로 고쳤다. SPEC(INV-01·04·09·10·11·13·15·18·19, enum 주석, RES·RPT 예시, 비교표, 집계, 판정기 절, D6, 이력 절 주석), DECISIONS 2026-12-04 항목(이전 UNKNOWN 항목은 "대체됨" 표시만), CLAUDE.md·AGENTS.md를 맞췄다. 공용 계약은 고치지 않고 `docs/dev-1/verdict-binary-v2-contract-proposal.md`에 제안만 적었다.
+  - `release/reviewed-source.json`을 바뀐 제품 소스 해시로 갱신하고 `tools/reviewed_manifest_receipts.json`에 검토 면제 기록 한 줄을 더했다.
+- 테스트 결과: 로컬 실행 없음. 새 `tests/test_verdict_binary_v2.py`와 기존 시험 이전(UNKNOWN 단언 → 태그 있는 FAIL, v2 기능·성능 None)은 PR CI로 확인한다.
+- 다음 단계: PR CI 결과 확인과 실패 수정. 그 뒤 0.30.0→0.31.0 저장 EVD로 `guard judge`/`report`를 다시 돌려 v2 revision을 append한다(GPU 재실측 없음, 원본 보존). platform 표시(unknown 건수 분리, 기능 열 감춤)는 별도 PR.
+- 막힌 것: 공용 계약 선택 필드·README 문구는 사용자 검토가 필요하다.
+
 ## 2026-12-03 — 실측 원격 실행 분리와 남은 소유 namespace 정리
 
 - 한 일: 시드니 노드에서 운영자 Mac의 SSH가 두 번 끊겼다(exit 255). 그때 기동 중이던 작업이 죽고, 보고가 사라지고, 소유 namespace와 Deployment가 남았다.

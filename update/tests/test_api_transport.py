@@ -14,7 +14,7 @@ from guard.core.select import PolicyValueError, select
 from guard.executors import api_transport as api, stream_pressure, stream_probe
 from guard.models import DataOrigin, ExecStatus, Verdict, canonical_json, sha256_hex
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, T0, baseline_pack, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, T0, baseline_pack, policy
 from tests.test_stream_pressure import inputs, owner, CONTAINER_ID
 
 
@@ -91,7 +91,7 @@ def test_product_path_preserves_independent_plaintext_fail_and_example_origin(ca
     evd, result = case.run()
     assert evd.execution.status == ExecStatus.COMPLETED and evd.data_origin == DataOrigin.EXAMPLE
     assert result.verdicts.security == Verdict.FAIL
-    assert result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
     assert case.state.captures == case.state.cleaned == 1
     assert evd.observations["api_transport_scope_complete"].value is False
     trial, = evd.observations["api_transport_trials"].value
@@ -118,7 +118,7 @@ def test_allowed_denied_and_incomplete_are_unknown_never_pass(case, mode):
         case.state.mutation = mutate
     evd, result = case.run()
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
     assert evd.observations["forbidden_plaintext_successes"].value == []
 
 

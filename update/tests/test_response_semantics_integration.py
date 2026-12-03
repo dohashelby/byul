@@ -193,21 +193,23 @@ def test_mount_policy_fail_does_not_turn_unknown_candidate_into_credential_acces
     assert not any("exposed_credential_paths nonempty" in reason for reason in new_result.reasons)
 
 
-def test_separated_axes_survive_report_export_snapshot_rejudge_and_original_bytes(tmp_path):
-    def mutate(check_id, side, raw):
-        raw["data_origin"] = "EXAMPLE"  # Never record this graph as an engine measurement.
-        if side != "candidate":
-            return
-        obs = raw["observations"]
-        if check_id == "REQ-09":
-            obs["challenge_outcomes"]["value"]["length"] = "206"
-            obs["accepted_challenges"]["value"] = ["length"]
-            obs["challenge_rejection_results"]["value"]["length"] = "unverified"
-        elif check_id == "PLT-04":
-            obs["worker_env_names"]["value"] = list(UPDATE_VALUES["PLT-04"]["forbidden_env_names"])
-            obs["credential_candidates_complete"]["value"] = False
+def _separated_axes_mutation(check_id, side, raw):
+    raw["data_origin"] = "EXAMPLE"  # Never record this graph as an engine measurement.
+    if side != "candidate":
+        return
+    obs = raw["observations"]
+    if check_id == "REQ-09":
+        obs["challenge_outcomes"]["value"]["length"] = "206"
+        obs["accepted_challenges"]["value"] = ["length"]
+        obs["challenge_rejection_results"]["value"]["length"] = "unverified"
+    elif check_id == "PLT-04":
+        obs["worker_env_names"]["value"] = list(UPDATE_VALUES["PLT-04"]["forbidden_env_names"])
+        obs["credential_candidates_complete"]["value"] = False
 
-    report, _objects, _pack = build_update_case(tmp_path, mutate_evidence=mutate)
+
+def test_separated_axes_survive_report_export_snapshot_rejudge_and_original_bytes(tmp_path):
+    # Sealed binary-v1 graph: replay keeps its own verdict version.
+    report, _objects, _pack = build_update_case(tmp_path, mutate_evidence=_separated_axes_mutation)
     rows = {row["check_id"]: row for row in report["by_check"] if row["selected"]}
     assert rows["REQ-09"]["candidate"]["security"] == "FAIL"
     assert "CONFIRMED_VIOLATION" not in rows["REQ-09"]["candidate"]["security_failure_tags"]
@@ -229,10 +231,39 @@ def test_separated_axes_survive_report_export_snapshot_rejudge_and_original_byte
     restored = Store(tmp_path / "restored")
     plan = next(restored.iter_kind("PLAN"))
     saved_pack = get_pack(restored, plan.inputs.pack)
-    judge_plan(restored, saved_pack, plan, T0)
-    replay = build_report(restored, saved_pack, plan, T0).to_dict()
+    judge_plan(restored, saved_pack, plan, T0, binary_security=True)
+    replay = build_report(restored, saved_pack, plan, T0, binary_security=True).to_dict()
     assert replay["by_check"] == report["by_check"]
     assert replay["official"] is False and replay["data_origin"] == "EXAMPLE"
     assert {item.id: canonical_json(item.to_dict()) for item in restored.iter_kind("EVD")} == original_evds
     assert inventory_tree(original.root) == before
     assert original.verify() == restored.verify() == []
+
+
+def test_binary_v2_update_report_shows_security_only_and_unproven_fail_is_not_comparable(tmp_path):
+    report, _objects, _pack = build_update_case(tmp_path, mutate_evidence=_separated_axes_mutation,
+                                                verdict_mode="binary-v2")
+    assert report["verdict_version"] == "binary-v2" and report["security_verdict_version"] == "binary-v1"
+    rows = {row["check_id"]: row for row in report["by_check"] if row["selected"]}
+    req09, plt04 = rows["REQ-09"], rows["PLT-04"]
+    # An unproven FAIL never yields a security comparison conclusion.
+    assert req09["candidate"]["security"] == "FAIL"
+    assert "CONFIRMED_VIOLATION" not in req09["candidate"]["security_failure_tags"]
+    assert req09["comparison"] == "NOT_COMPARABLE"
+    assert req09["comparison_reasons"] == ["CANDIDATE_SECURITY_UNVERIFIED"]
+    assert req09["candidate"]["failure_reason"]["primary"] != "CONFIRMED_VIOLATION"
+    # A confirmed violation against a PASS baseline is a regression.
+    assert plt04["baseline"]["security"] == "PASS" and "failure_reason" not in plt04["baseline"]
+    assert "CONFIRMED_VIOLATION" in plt04["candidate"]["security_failure_tags"]
+    assert plt04["candidate"]["failure_reason"]["primary"] == "CONFIRMED_VIOLATION"
+    assert plt04["candidate"]["failure_reason"]["label"] == "위반 확인"
+    assert plt04["comparison"] == "REGRESSED"
+    for row in rows.values():
+        assert row["comparison"] != "UNKNOWN" and row.get("functional_comparison") is None
+        for side in ("baseline", "candidate"):
+            assert row[side]["functional"] is None and row[side]["performance"] is None
+            assert not any(reason.startswith(("functional:", "performance:"))
+                           for reason in row[side].get("reasons") or [])
+    store = Store(tmp_path / "store")
+    assert all(result.verdict_version == "binary-v2" for result in store.iter_kind("RES"))
+    assert store.verify() == []

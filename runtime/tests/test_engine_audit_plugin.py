@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlparse
 
 from serving_runtime.audit_plugin import (
@@ -471,8 +472,14 @@ class VllmPluginRegistrationTests(unittest.TestCase):
                     parts_request = ChatCompletionRequestFields(
                         "test-model", [{"role": "user", "content": [{"type": "text", "text": "두 번째 메시지"}]}],
                     )
-                    self.assertEqual(asyncio.run(chat.render_chat_request(text_request)), "test-model")
-                    self.assertEqual(asyncio.run(chat.render_chat_request(request=parts_request)), "test-model")
+                    with (
+                        patch.object(plugin_mod, "is_lab_inject_enabled", return_value=True),
+                        patch.object(plugin_mod, "maybe_run_lab_17_2_injection") as observe_legacy_input,
+                    ):
+                        self.assertEqual(asyncio.run(chat.render_chat_request(text_request)), "test-model")
+                        self.assertEqual(asyncio.run(chat.render_chat_request(request=parts_request)), "test-model")
+                    self.assertIs(observe_legacy_input.call_args_list[0].args[0], text_request)
+                    self.assertEqual(observe_legacy_input.call_args_list[1].args[0], {"request": parts_request})
                 actual_log_path = Path(info["log_path"])
                 self.assertIn(f".pid{os.getpid()}.jsonl", actual_log_path.name)
                 rows = [json.loads(line) for line in actual_log_path.read_text(encoding="utf-8").splitlines()]

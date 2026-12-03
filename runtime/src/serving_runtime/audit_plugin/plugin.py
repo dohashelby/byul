@@ -433,7 +433,10 @@ def wrap_sync_stage(
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
-            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            # Keep chat-template telemetry separate from the legacy LAB callback input.
+            lab_payload = raw_input if stage != "chat_template_render" else None
+            if lab_payload is None:
+                lab_payload = args[1] if len(args) > 1 else kwargs
             maybe_run_lab_17_2_injection(lab_payload, stage=stage)
         outcome = "ok"
         error_type: str | None = None
@@ -493,7 +496,10 @@ def wrap_async_stage(
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
-            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            # Keep chat-template telemetry separate from the legacy LAB callback input.
+            lab_payload = raw_input if stage != "chat_template_render" else None
+            if lab_payload is None:
+                lab_payload = args[1] if len(args) > 1 else kwargs
             maybe_run_lab_17_2_injection(lab_payload, stage=stage)
         outcome = "ok"
         error_type: str | None = None

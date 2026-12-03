@@ -918,11 +918,12 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 ## 남은 일 · 2026-12-03 갱신
 
-1. **통제 노드 세팅 보완 — 로컬 구현·검증 완료.** 09 고정 판본의 공식 Cilium·Hubble CLI를 아카이브·바이너리 SHA-256 검증 후 설치하고 일치하면 건너뛴다. 알려진 옛 수집 유닛과 오류 상태 Tetragon 서비스를 새 수집기 설치 전에 정리하며 모르는 writer가 있으면 멈춘다. 실행표를 (가) 세팅 / (나) 주입 회차로 나누고 설치 전후 점검을 구분했다. 아래 검증을 마치고 작은 커밋으로 확정했다.
-2. **(가) 세팅 회차 — 사용자 승인 대기.** 제어 노드와 통제 워커만 기동하고 GPU는 끈다. 도구·옛 유닛·RBAC·제한 토큰·수집기·heartbeat·경로·권한을 순서대로 확인한다. 비용 USD 1, 가동 90분 상한. 설치 상태를 유지하고 두 대를 stop한다.
-3. **(나) 주입 회차 — 2번 결과 보고 뒤 별도 승인 대기.** W1 기동·cordon 해제·formal 엔진 확인 뒤 시험 엔진과 실제 사건 범위를 확인하고 17-3 → 17-2(`.prev` 슬롯·`.relay.json`) → 17-4를 실행한다. 비용 USD 1.5, 가동 60분 상한. 실행표의 새 종료 순서로 stop한다.
-4. **블록 A 종료 뒤 — 승인·실행 대기.** 민기 승인 뒤 `runtime-v3`·`main` push. CI `on.push.branches`에 `runtime-v3`를 추가하고 Linux 기준판의 기존 실패는 사유를 적어 `xfail(strict=False)`와 `known_failures` 목록에 기록한다. force·rebase·amend는 사용하지 않는다.
-5. **12/8 후보판·블록 B — 대기.** 후보판 고정 준비와 환경 A·M의 블록 B 실행표를 갱신한다.
+1. **split-full Pod 직접 전달 유예 — 로컬 개발 중.** 마지막 확인된 Pod 경로를 `target_stale_grace_s=600` 안에서 계속 쓰며 요청 기록에 stale 표시와 마지막 확인 시각을 남긴다. 유예 초과·초기 경로 없음·경로 검증 실패는 503. 실패 시험→구현→변이→Linux 전체·기준판 대조 후 커밋한다.
+2. **통제 노드 세팅 보완 — 완료.** 고정 공식 Cilium·Hubble CLI 검증 설치, 옛 유닛 정리, (가)/(나) 실행표 분리와 현장 보완을 작은 커밋으로 확정했다.
+3. **(가) 세팅 회차 — 완료.** 제어 노드·통제 워커만 기동해 수집 서비스·heartbeat·경로·권한을 확인했고 네 대상 모두 AWS에서 stopped 재조회했다. [현장 결과](../../../20261203_collector_setup_field_evidence/결과.md). 실제 엔진 사건·시계·귀속은 (나)에 남았다.
+4. **(나) 주입 회차 — 별도 승인 대기.** W1 기동·cordon 해제·formal 엔진 확인 뒤 실제 사건 범위를 확인하고 17-3 → 17-2(`.prev` 슬롯·`.relay.json`) → 17-4를 실행한다. 비용 USD 1.5, 가동 60분 상한. 실행표의 새 종료 순서로 stop한다.
+5. **블록 A 종료 뒤 — 승인·실행 대기.** 민기 승인 뒤 `runtime-v3`·`main` push. CI `on.push.branches`에 `runtime-v3`를 추가하고 Linux 기준판의 기존 실패는 사유를 적어 `xfail(strict=False)`와 `known_failures` 목록에 기록한다. force·rebase·amend는 사용하지 않는다.
+6. **12/8 후보판·블록 B — 대기.** 후보판 고정 준비와 환경 A·M의 블록 B 실행표를 갱신한다.
 
 공통 제약: 비밀값·IP·계정 ID를 새 문서나 커밋에 기록하지 않고, 관리자 kubeconfig를 통제 워커로 복사하지 않는다. AWS 회차별 상한과 terminate 금지를 유지한다.
 
@@ -930,3 +931,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - `collector_install.py`에 고정 공식 `cilium-cli v0.20.1`·`Hubble CLI v1.20.2` 아카이브와 내부 실행 파일의 SHA-256 대조·원자적 설치·일치 파일 다운로드 생략, 옛 유닛 제한 정리, Gateway 없이 설치하는 `--setup-only`·`check-host`를 추가했다. (나)에서는 현재 Gateway Pod·세션으로 유닛을 다시 묶고 기존 전체 게이트를 실행한다. [(가)/(나) 실행표](../deploy/gpu-lab-split-full/host/BLOCK_A_SETUP_AND_INJECTION.md)와 [설치 절차](../deploy/gpu-lab-split-full/host/COLLECTOR_SETUP.md)를 갱신했다.
 - 공식 릴리스 아카이브 원본을 로컬에서 해시 대조하고 모의 설치·재실행에서 두 도구 모두 `installed`→`already_verified`를 확인했다. 해시 오류·예상 밖 tar 항목·알 수 없는 writer·Gateway 없는 setup gate 실패를 시험했다. Colima Linux 관련 36건 통과, 계약 13 schema/11 example/오류 0, 품질 기준 `cli_add_argument_calls=561`과 추가 품질 통과. `git diff --check` 통과. [로컬 아카이브 점검](../../../20261203_collector_setup_dev_evidence/official-cli-local-check.log). 현장 설치·AWS·push는 아직 하지 않았다.
+
+## 2026-12-03 23:25 KST · (가) 현장 세팅 완료와 문서 원본 규칙
+
+- 제어 노드·통제 워커만 기동해 공식 CLI 해시 설치, 옛 유닛 정리, 제한 RBAC 7개 객체·토큰, 수집기 설치를 확인했다. 현장 보완은 `45dd6820`(누락 target), `19a6beb2`(관리자 기존 컨텍스트), `242696d9`(kubectl 이름 지정 문법), `fabec144`(실제 sentinel 정책 이름)로 커밋했다. 꺼진 W1의 오래된 Hubble Relay와 sentinel Pod가 영향을 주어 현재 통제 워커 쪽 배치로 정상화했다. `check-host` 모든 행 PASS, Tetragon 정책 상태는 GPU가 꺼진 조건에서 `error`이며 실제 엔진 사건·시계·귀속은 미확인이다. 일반 stop 후 네 대상 모두 stopped, 15분 49초 이하·USD 0.12 이하 추정(청구 미확정). [결과·원본·해시](../../../20261203_collector_setup_field_evidence/결과.md).
+- `docs/plan`의 유일한 원본은 Claude의 Desktop/BoB/프로젝트/runtime/claude-dev-20261129/정리/docs/plan이며 Claude만 원본을 고친다. 통합 판본에는 원본 폴더를 바이트 그대로 복사한다. 앞으로 계획 문서 수정 필요 사항은 이 STATUS에 적어 보고하며, push 전마다 원본을 다시 복사·해시 대조한다.

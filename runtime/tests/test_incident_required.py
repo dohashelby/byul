@@ -47,3 +47,16 @@ def test_exit_uses_container_pid_and_slot_container():
     for changed in ({"pid": 77}, {"pod_uid": None}, {"container_name": "sidecar"},
                     {"container_id": "b" * 64}, {"wall": (AT - timedelta(seconds=21)).isoformat()}):
         assert evidence({**slot, **changed})["plugin_match"] is None
+
+
+def test_incident_stage_span_is_not_causal_evidence():
+    from serving_runtime.observation.plugin_attribution import build_plugin_attribution_evidence
+
+    stage = {"stage": "tokenize", "pod_uid": "uid", "pid": 12, "tid": 12, "gateway_request_id": "marker",
+             "start_wall": (AT - timedelta(seconds=1)).isoformat(), "end_wall": AT.isoformat()}
+    for kind in ("process_exec", "process_exit", "process_connect"):
+        event = {"kind": kind, "pid": 12, "tid": 12, "identity": {"pod_uid": "uid"}}
+        result = build_plugin_attribution_evidence(
+            event, [{"request_id": "marker", "upstream_request_id": "up"}], [stage], AT, AT,
+        )
+        assert result["tier"] == "time_window_only"

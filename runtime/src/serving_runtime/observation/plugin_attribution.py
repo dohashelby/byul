@@ -27,7 +27,6 @@ from serving_runtime.observation.window_reader import (
 
 _MAX_FILE_BYTES = 4 * 1024 * 1024
 _SYS_AUDIT_SLACK = timedelta(seconds=1.0)
-_STAGE_SPAN_SLACK = timedelta(milliseconds=50)
 _SLOT_LOOKBACK = timedelta(seconds=60.0)
 
 
@@ -304,39 +303,6 @@ def _match_sys_audit(
     return by_req
 
 
-def _match_stage_span(
-    audit_records: list[dict[str, Any]],
-    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
-    pod_uid: str | None,
-    pid: int | None,
-    tid: int | None,
-    earliest: datetime,
-    latest: datetime,
-) -> dict[str, dict[str, Any]]:
-    by_req: dict[str, dict[str, Any]] = {}
-    for rec in audit_records:
-        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot") or not isinstance(rec.get("stage"), str):
-            continue
-        if not _ids_match(rec, pod_uid, pid, tid):
-            continue
-        span_start = timestamp(rec.get("start_wall"))
-        span_end = timestamp(rec.get("end_wall"))
-        if span_start is None or span_end is None:
-            continue
-        if span_start - _STAGE_SPAN_SLACK <= latest and earliest <= span_end + _STAGE_SPAN_SLACK:
-            for cand in _resolve_candidates(rec, index):
-                if cand["request_id"] in by_req:
-                    continue
-                by_req[cand["request_id"]] = {
-                    "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
-                    "source": "stage_span", "stage": rec.get("stage"),
-                    "pid": rec.get("pid"), "tid": rec.get("tid"),
-                    "span_start_wall": rec.get("start_wall"), "span_end_wall": rec.get("end_wall"),
-                    "input_bytes": rec.get("input_bytes"), "plugin_sha256": rec.get("plugin_sha256"),
-                }
-    return by_req
-
-
 def _match_sync_stage_slot(
     audit_records: list[dict[str, Any]],
     index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
@@ -437,10 +403,7 @@ def build_plugin_attribution_evidence(
             audit_records, index, pod_uid, audit_pid, audit_tid, earliest, latest,
             executable=executable,
         )
-    partials = [
-        sys_matches,
-        _match_stage_span(audit_records, index, pod_uid, pid, tid, earliest, latest),
-    ]
+    partials = [sys_matches]
     slot_overflow = False
     if event_category == "exit":
         ns_pid = event.get("container_pid")

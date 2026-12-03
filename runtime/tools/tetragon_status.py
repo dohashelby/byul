@@ -128,7 +128,7 @@ class StatusCollector:
                         )
                     ),
                 )
-                for p in pod_docs
+                for p in pod_docs if ready_nodes.get(p.get("spec", {}).get("nodeName"), False)
             )
             if fingerprint != self.spec_fingerprint:
                 self.spec_fingerprint = fingerprint
@@ -233,7 +233,7 @@ class StatusCollector:
             if refresh:
                 self.capabilities = capabilities
                 self.capabilities_at = time.monotonic()
-            result["capabilities"] = self.capabilities
+            result["capabilities"] = [c for c in self.capabilities if c.get("node") in available_nodes]
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
             result.update(state="error", error=str(error)[:300])
             # Preserve the previous per-node sample only with an explicit stale state.

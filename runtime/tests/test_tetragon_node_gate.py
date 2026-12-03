@@ -23,6 +23,7 @@ class Cluster:
         self.second_ready = second_ready
         self.first_agent_ready = first_agent_ready
         self.proof_on_w2 = proof_on_w2
+        self.second_restart = 0
         self.calls = []
 
     def __call__(self, command):
@@ -39,7 +40,8 @@ class Cluster:
                 {"metadata": {"name": "tetra-w1", "uid": "agent-w1"}, "spec": {"nodeName": "w1"},
                  "status": {"containerStatuses": [{"name": "tetragon", "ready": self.first_agent_ready, "restartCount": 0}]}},
                 {"metadata": {"name": "tetra-w2", "uid": "agent-w2"}, "spec": {"nodeName": "w2"},
-                 "status": {"containerStatuses": [{"name": "tetragon", "ready": self.second_ready, "restartCount": 0}]}},
+                 "status": {"containerStatuses": [{"name": "tetragon", "ready": self.second_ready,
+                                                   "restartCount": self.second_restart}]}},
             ]})
         if "pods" in command:
             pods = [
@@ -71,6 +73,8 @@ class NodeGateTests(unittest.TestCase):
             self.assertEqual(result["state"], "ok", result["error"])
             self.assertEqual(next(a for a in result["agents"] if a["node"] == "w2")["query_state"], "unavailable")
             self.assertFalse(any("tetra-w2" in c and "exec" in c for c in cluster.calls))
+            cluster.second_restart += 1
+            self.assertEqual(collector.collect()["state"], "ok")
             failed_other = Cluster(second_ready=True)
             collector = StatusCollector("test", Path(directory) / "other.json", directory, runner=failed_other,
                                         engine_namespace="serving-lab")

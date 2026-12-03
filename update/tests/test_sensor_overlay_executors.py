@@ -217,7 +217,18 @@ def test_recheck_failure_is_a_gap_code_and_changes_nothing_else(monkeypatch, gro
     assert getattr(changed.ctx, gap) is True
     # The same probes and the same observed values: the recheck adds a collection gap only, never a verdict.
     assert changed.transport.sent == same.transport.sent
-    assert _stable(changed.observations) == _stable(same.observations)
+    if check == "LIF-12":
+        # LIF-12 turns any collection gap into one ENGINE_OBSERVATION_INCOMPLETE row, which blocks
+        # PASS (activation_scope_complete false); every other observed value stays the same.
+        incomplete = {"kind": "ENGINE_OBSERVATION_INCOMPLETE", "cases": []}
+        before_obs, after_obs = _stable(same.observations), _stable(changed.observations)
+        assert incomplete not in before_obs["activation_missing"]["value"]
+        assert after_obs["activation_missing"]["value"] == [*before_obs["activation_missing"]["value"], incomplete]
+        assert after_obs["activation_scope_complete"]["value"] is False
+        for key in set(before_obs) - {"activation_missing", "activation_scope_complete"}:
+            assert after_obs[key] == before_obs[key], key
+    else:
+        assert _stable(changed.observations) == _stable(same.observations)
     assert changed.draft.data_origin == same.draft.data_origin == DataOrigin.DECLARED
     if check == "REQ-05":
         # REQ-05 counts every diagnostic code as a gap: the recheck alone turns a complete collection incomplete.

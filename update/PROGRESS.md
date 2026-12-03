@@ -1,3 +1,10 @@
+## 2026-12-03 — OBS-09 0.30.0 로그 계약 행 검토 도구(실측 전 준비)
+
+- 한 일: 11회차 앞단이 판본별로 내보낼 `image-sources.json` 두 개로 0.30.0 `request-info-v1` 후보 행을 검토하는 `tools/obs09_release_row.py`를 만들었다. 도구는 base64를 되돌려 sha256·크기를 대조하고, 0.31.0 export가 검토된 계약 SHA와 같은지 확인한다. 계약 `lines`와 겹치는 함수·클래스 멤버·모듈 상수를 ast로 찾아 0.30.0과 정규화 ast로 비교한다(docstring만 달라도 거부, 계약 줄과 겹친 클래스 머리줄은 `<header>`로 따로 비교, 글자만 다른 대상의 넓힌 줄은 `lines_widened_for`에 표시). "Received request" INFO 줄을 양쪽에서 구하고, 0.30.0 저장 재생 핀(파일 SHA·줄 63)과 대조한다. 모두 같을 때만 `candidate_row`(`candidate: true`, `candidate_pin`)를 보고서에 싣는다. adapters·assets에는 쓰지 않는다. 0.30.0 행·핀은 더하지 않았다. 위치 지도와 막힌 층 넷(판본 관문, B1 실행기 SHA 상수, B2 INFO 줄 65 고정, B3 앞단 요청 로그 선언 누락: 0.31.0도 막힘)과 절차를 `docs/dev-1/campaign-aws-run-causes.md` 4장에 적었다.
+- 테스트 결과: 로컬 실행 없음. 새 `tests/test_obs09_release_row.py`(합성 image-sources: 같은 bytes, 줄 이동, 글자만 다른 대상의 줄 넓힘 표시, 클래스 상속 변경 거부, 함수 변경, docstring만 변경, 파일 누락, 해시·크기 불일치, 기준 불일치, 재생 핀 불일치, 이동, adapters 무변경)는 PR CI로 확인한다.
+- 다음 단계: 11회차 뒤 CI·원격에서 도구 실행. 후보 행을 더하기 전에 B1·B2(실행기·readiness가 provider 검토 행으로 계약을 조회하고 INFO 줄을 행 데이터로 쓰게)를 먼저 한다.
+- 막힌 것: B3(두 판본 공유 기동에 요청 로깅을 켜는 것)은 점검 요청 앞 512자가 엔진 로그에 남는 운영 대상 변경이라 사용자 결정이 필요하다.
+
 ## 2026-12-03 — 일괄 전 GPU 사전 기동 실행기
 
 - 한 일: 설계 6장 4단계의 사전 기동을 만들었다. `campaign_update.py --preboot`가 0.30.0, 0.31.0 순서로 일괄과 같은 렌더와 오버레이(lifecycle 부분과 profiler-traces mount, profiler 인자 없음, callback 부분, 시작 추적 설치)로 기동한다. 판본마다 다음을 본다: Ready, lifecycle journal의 START 머리(/37·/38)와 CHECKPOINT(제품 `parse_recording`·`lifecycle_checkpoint.marker`), 실제 API Pod의 `sensor_overlay_target.qualify`, LIF-01 오버레이 선언과 기동 명령 확인, SUP-04 제외, engine Pod GPU가 호스트 GPU와 같은지(다르면 `PREBOOT_GPU_BINDING_MISMATCH`). 그 뒤 workload·namespace를 지우고 GPU가 빈 것을 확인한다. 한 판본이 실패하면 멈춘다. SIGTERM(시간 상한·운영자)은 `PREBOOT_INTERRUPTED`로 적고 namespace를 지운다. 결과는 `<실행 폴더>/preboot/preboot.json`(`PREBOOT_READY`·`PREBOOT_FAILED`)과 판본별 `preboot-<판본>.json`이고, 모두 `evidence: false`, `measurement: false`, `counts_as_run: false`다. `campaign_local_run.sh --preboot`로 원격 실행한다(실행 폴더 `preboot-<id>`, 60분 상한, `preboot.tar.gz`만 받음). GPU 반환 대기는 `release_gpu`로 빼서 일괄 handoff와 함께 쓴다(동작 같음). 제품 `src/guard`는 바꾸지 않았다.

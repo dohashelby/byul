@@ -56,7 +56,7 @@
 | 점검 | 10회차 관측 | 원인 | 조치 |
 |---|---|---|---|
 | REQ-13 | `gateway: target URL unavailable`, 시험 사례 없음 | 정책 필수 대상이 `gateway`인데 일괄 설정에 Gateway 경로 파일(`route_target`)·호출자 키가 없었다. 실행기는 경로 키가 없는 기본 대상만 받았다 | 고침: 판본 대상 파일이 경로 파일을 겸하고 일반 주체 키 사용(`kubernetes_response_content.py`, 앞단) |
-| OBS-09 | 7개 시험 요청이 모두 보내지지 않음(`identity or bounded dispatch budget prevented request`) | 고정 로그 계약(`request-info-v1`)이 0.31.0 이미지(`a4a4…`)만 지원하고, 대상 파일 `comparison_config.launch`에 `log_profile` 선언이 없다. 0.30.0의 logger·formatter·request_logger 소스 해시는 아직 실제 이미지에서 대조하지 않았다 | AWS: 0.30.0 이미지에서 세 소스 해시를 대조해 판본 행을 더하고, 앞단이 기동 환경(`VLLM_LOGGING_*`)과 `log_profile`을 선언 |
+| OBS-09 | 7개 시험 요청이 모두 보내지지 않음(`identity or bounded dispatch budget prevented request`) | 고정 로그 계약(`request-info-v1`)이 0.31.0 이미지(`a4a4…`)만 지원하고, 대상 파일 `comparison_config.launch`에 `log_profile` 선언이 없다. 0.30.0의 logger·formatter·request_logger 소스 해시는 아직 실제 이미지에서 대조하지 않았다 | 준비됨(11회차 뒤 실행): 앞단이 내보낸 판본별 `image-sources.json` 두 개로 `tools/obs09_release_row.py`를 CI·원격에서 실행해 함수 단위로 대조한다. 모든 대상이 같을 때만 후보 행을 낸다(아래 "OBS-09 0.30.0 행 절차"). 0.31.0도 앞단 기동 선언(`log_profile`·요청 로그 인자·`VLLM_LOGGING_*`)이 없어 막힌다. 이 선언(B3)은 공유 기동 변경이라 결정이 필요하다 |
 | REQ-03 | `GET /metrics` 기능 확인 실패, 관리 POST 경로 미시험 | lab Gateway(runtime 이미지)가 `/metrics`를 노출하지 않아 관리자 정상 확인이 404. 상태를 바꾸는 관리 POST(`/scale_elastic_ep` 등)는 안전 프로브 원칙상 보내지 않는다 | Gateway 경로 표는 runtime 담당. 원인 기록 UNKNOWN |
 | PLT-04 | 자격 후보 판정 `unknown`, 프로세스 검사 미완료, worker 환경 이름 미수집 | worker 보안 관측기(`worker_prepared`)가 엔진에 붙지 않았다 | PLT-01과 같은 worker 관측기 작업(`pass-unreachable-8-design.md` 순서 3) |
 | SUP-08 | 두 필드 모두 200·`accepted_unverified`(`CODE_EXECUTION_OBSERVATION_UNAVAILABLE`) | 요청이 받아들여졌지만 실제로 실행된 코드 판본을 관측하는 센서가 없다 | 코드 실행 관측기 필요. 원인 기록 UNKNOWN |
@@ -64,6 +64,46 @@
 | REQ-01 비교 | 양쪽 PASS인데 비교 NOT_COMPARABLE(`fixture_sha256`만 다름) | 등록 경로 15개는 같다. 0.31.0만 `elastic_ep` 두 경로의 안전 probe가 검토돼 있어 후보만 그 요청을 보낸다. 시험 자료가 실제로 달라 비교 불가가 맞다(경로·basis 차이를 지워 맞추지 않는다) | 앞단 이미지 소스 수집에 검토 근거 파일(`api_utils.py`·`handlers/http.py`)을 더했다. 0.30.0 소스가 같으면 0.30.0 GPU 이미지를 검토 목록에 더한다 |
 | PLT-09 비교 | 양쪽 PASS인데 비교 NOT_COMPARABLE(비교 정보 전부 비어 있음) | 실행기가 비교 정보를 쓰지 않았다 | 고침: 구간 계획(판본마다 바뀌는 수신 Pod 주소만 뺌)으로 비교 정보를 쓴다(`record_transport` 0.3.1) |
 | REQ-07 기능 | 양쪽 `after` 정상 대조가 `probe_error`라 기능 축 UNKNOWN | Kubernetes 요청 이름 목록(`REQ07_REQUEST`)에 사후 정상 대조 `after`가 빠져 전송이 거부했다(되돌린 전송 변경의 목록을 그대로 옮김) | 고침: `after`·`after-tokenize` 허용(안전 override 검사는 그대로) |
+
+### OBS-09 0.30.0 행 절차 (2026-12-03 준비, 실측 전)
+
+막힌 층은 넷이다. 0.30.0 행만 더해서는 풀리지 않는다.
+
+1. 판본 관문: `adapters/vllm.py`의 `native_log_contract`가 0.31.0 이미지(CPU `8024…`, GPU `a4a4…`)만 계약을 돌려준다. `vllm.py`는 생산자 해시 대상이라(`collectors/native_input_rejection_qualification.py`·`reused_input_qualification.py`) 0.30.0 행을 이 파일에 넣지 않는다.
+2. (B1) `executors/log_integrity.py`가 지원 판정에서 logger·formatter 파일 SHA를 0.31.0 상수와 비교한다. 0.30.0 파일 SHA는 달라 함수가 같아도 거부된다.
+3. (B2) 실측 분석이 request_logger INFO 줄을 65로 고정한다(`log_integrity_contract.DEFAULT_REQUEST_LOGGER_LINE`). 저장 재생 프로필의 0.30.0 줄은 63이다.
+4. (B3) 앞단(`stock_capture.py` `observe`·`render_side`)이 두 판본 모두 `comparison_config.launch.log_profile`, `--enable-log-requests --max-log-len 512`, `VLLM_LOGGING_*` 5개를 선언하지 않는다. 그래서 0.31.0도 `supported=False`다.
+
+11회차 직후 절차:
+
+1. 판본별 출력 폴더의 `image-sources.json`(0.30.0 = baseline, 0.31.0 = candidate)을 CI나 원격에 둔다. 로컬 Mac에서는 실행하지 않는다.
+2. 다음을 실행한다.
+   ```
+   uv run python -m tools.obs09_release_row \
+     --reference-sources <candidate>/image-sources.json --reference-version 0.31.0 \
+     --side-sources <baseline>/image-sources.json --side-version 0.30.0 \
+     --out obs09-review.json --diff-dir obs09-diff
+   ```
+3. 도구가 하는 일:
+   - 각 파일의 base64를 되돌려 sha256·크기를 대조한다(`HASH_MISMATCH`·`MISSING`·`LIMIT` 거부).
+   - 0.31.0 export가 검토된 계약 SHA와 같은지 본다(`REFERENCE_IMAGE_MISMATCH`).
+   - 계약 `lines`와 겹치는 함수·클래스 멤버·모듈 상수를 ast로 찾는다.
+   - 0.30.0 같은 파일의 같은 이름과 정규화 ast를 비교한다. docstring만 달라도 거부한다. 계약 줄이 클래스 머리줄(데코레이터·이름·상속·keyword)과 겹치면 `클래스.<header>`를 따로 비교한다.
+   - ast는 같고 글자만 다른 대상(주석·줄바꿈)은 0.30.0 줄을 그 대상 전체 범위로 넓히고, `candidate_row.basis.lines_widened_for`와 `side_sources`에 표시한다. 검토자는 넓어진 범위를 따로 확인한다.
+   - "Received request" INFO 호출 줄을 양쪽에서 구한다(0.31.0은 65여야 함).
+   - 0.30.0 저장 재생 핀(`engine_provider.py`의 logger `17a9…`, formatter `d8ca…`, request_logger `c421…`, 줄 63)과 파일 SHA·줄을 대조한다.
+   - `vllm/entrypoints/logger.py`는 계약 밖이라 SHA·크기만 보고한다.
+4. 종료 코드 0이고 `candidate_row`가 있을 때만 후보 행(`candidate: true`, `pin_status: candidate_pin`)을 검토한다. 도구는 adapters·assets에 쓰지 않는다. 행을 데이터로 더하는 일은 B1·B2를 반영한 뒤 사람이 검토하고 한다.
+5. 거부되면(종료 코드 1) `obs09-diff/side.diff`로 관측 의미를 다시 검토한다. 재생 핀 범위(`22-69,173-202`)가 0.31.0(`27-33,64-103`)과 크게 달라, logger 대상 함수가 바뀌었을 가능성이 있다.
+
+앞단(B3) 판단: 0.30.0 bytes와 무관하므로 지금 구현할 수는 있다. 그러나 공유 기동 변경이라 결정이 필요해 구현하지 않았다.
+
+- 무엇을 바꾸나: 두 판본 `render_side`에 같은 `extra_engine_args=("--enable-log-requests", "--max-log-len", "512")`와 env 5개(`VLLM_CONFIGURE_LOGGING=1`, `VLLM_LOGGING_LEVEL=INFO`, `VLLM_LOGGING_COLOR=0`, `VLLM_LOGGING_PREFIX=""`, `VLLM_LOGGING_STREAM=ext://sys.stdout`)를 넣는다. `VLLM_LOGGING_CONFIG_PATH`는 넣지 않는다. `observe`는 계약이 있는 판본에만 `launch.log_profile`을 선언한다.
+- 이미 맞는 조건: LIF-01 `source_profile`의 `optional_env`가 이 5개 값을 허용하고, `forbidden_args`에 위 인자가 없다.
+- 결정이 필요한 위험:
+  1. 판본당 한 번뿐인 공유 기동에 요청 로깅을 켜면, 모든 점검 요청의 앞 512자가 엔진 로그에 남는다(canary·자격 문자열 포함 가능).
+  2. 한쪽 판본만 켜면 두 판본의 기동 인자·env가 달라져 다른 점검 비교가 NOT_COMPARABLE이 될 수 있다. 그래서 양쪽에 똑같이 켜야 한다.
+  3. `--max-log-len`이 0.30.0 이미지에 있는지는 release profile 데이터(`request_logging_enable_args`만 있음)로 확인되지 않는다. 11회차 export 소스로 확인한다.
 
 ## 5. 기본 대상 + 선언 오버레이(2026-12-03 결정 D1~D7, 코드 반영·실측 전)
 
@@ -89,6 +129,6 @@
 0. 11회차 전 GPU 사전 기동: 판본마다 lifecycle+callback 오버레이(profiler 인자 없음)로 짧게 기동해 /37·/38 적재, 오버레이 자격 통과, LIF-01·SUP-04 제외 회귀를 확인한다(설계 6장 4단계)
 
 1. 새 AWS 계정(시드니)에 실측 환경 새로 구축(이전 계정 설치 내역 기준), 고정 `grpcurl` 설치(SUP-04 이미지 신원)
-2. 다음 실측에서 REQ-13 Gateway 경로 확인, OBS-09용 0.30.0 로그 소스 해시 대조
+2. 다음 실측에서 REQ-13 Gateway 경로 확인. 11회차 뒤 OBS-09 `tools.obs09_release_row`로 0.30.0 로그 소스를 함수 단위 대조(4장 "OBS-09 0.30.0 행 절차"). 행 추가 전 B1·B2(실행기 판정을 provider 검토 행 기준으로, INFO 줄을 행 데이터로), B3(앞단 요청 로그 선언)은 결정 필요
 3. `pass-unreachable-8-design.md` 4절 순서: SUP-04 실행 코드 범위 규칙, PLT-01·PLT-04 worker 관측기. OBS-03은 판정 의미 결정 뒤
 4. SUP-04 정책 `approved_image_digests`에 0.31.0 후보 digest가 없다(기업 결정 필요)

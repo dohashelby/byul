@@ -180,7 +180,8 @@ class AccessRecorder:
         self._last_write_error_at = None
         self._store = None
         if path is not None:
-            store = JsonlStore(path)
+            # The host directory is setgid to the agent's read-only group.
+            store = JsonlStore(path, allowed_reader_gids=(path.parent.stat().st_gid,))
             store.check_writable()
             self._store = store
 
@@ -215,7 +216,7 @@ class AccessRecorder:
             write_atomic(
                 self._heartbeat_path,
                 temporary=temporary,
-                options=AtomicWriteOptions(text=True, cleanup=False, close_unowned_descriptor=False),
+                options=AtomicWriteOptions(create_mode=0o640, final_mode=0o640, text=True, cleanup=False, close_unowned_descriptor=False),
                 writer=lambda output: output.write(json.dumps(document) + "\n"),
             )
         except OSError:

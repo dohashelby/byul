@@ -44,11 +44,10 @@ spec:
         - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
       securityContext:
         runAsNonRoot: true
-        # 10005 is a project choice (10000-10004 are in use). Groups 10000 and
-        # 10010 are the ones the Gateway already reads these paths with.
+        # The writer UID is 10000. The agent reads through group 10010 only.
         runAsUser: 10005
         runAsGroup: 10005
-        supplementalGroups: [10000, 10010]
+        supplementalGroups: [10010]
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: agent

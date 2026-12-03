@@ -67,7 +67,7 @@ class JsonlStore:
                 descriptor = os.open(
                     self.path.name,
                     flags | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_CREAT if create else 0),
-                    0o600,
+                    0o640 if self._allowed_reader_gids else 0o600,
                     dir_fd=directory,
                 )
             except PermissionError:
@@ -80,6 +80,11 @@ class JsonlStore:
                 raise PermissionError(f"{self.path.name}: record file owner differs from writer UID")
             if mode & 0o137 or (mode & 0o040 and info.st_gid not in self._allowed_reader_gids):
                 raise PermissionError(f"{self.path.name}: record file reader permissions are unsafe (mode {mode:04o})")
+            if create and self._allowed_reader_gids:
+                if info.st_gid not in self._allowed_reader_gids:
+                    raise PermissionError(f"{self.path.name}: record file group differs from reader group")
+                if mode != 0o640:
+                    os.fchmod(descriptor, 0o640)
             try:
                 current = os.stat(self.path.name, dir_fd=directory, follow_symlinks=False)
             except FileNotFoundError:

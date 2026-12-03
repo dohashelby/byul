@@ -2,8 +2,8 @@
 # node. The directory below is where the administrator mounts the dedicated
 # record disk (docs/plan 09 "목표 배치" 5절: one 32 GiB gp3 volume [제안]); owner
 # 10000, group GATEWAY_DATA_GID, mode 0750 (deploy/install). The PV is pinned to
-# the control node by nodeAffinity and the claim is ReadWriteOncePod, so only the
-# one Gateway Pod can write. Reclaim policy Retain: deleting the claim must never
+# the control node by nodeAffinity. Local PVs use ReadWriteOnce; the Gateway's
+# replicas=1 and Recreate strategy keep a single writer. Reclaim policy Retain: deleting the claim must never
 # delete evidence. Needs no dynamic provisioner or EBS CSI driver.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
@@ -21,7 +21,7 @@ spec:
   capacity:
     storage: 32Gi
   volumeMode: Filesystem
-  accessModes: [ReadWriteOncePod]
+  accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: byul-local-journal
   local:
@@ -37,7 +37,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: byul-gateway-journal
 spec:
-  accessModes: [ReadWriteOncePod]
+  accessModes: [ReadWriteOnce]
   storageClassName: byul-local-journal
   volumeName: byul-gateway-journal
   resources:

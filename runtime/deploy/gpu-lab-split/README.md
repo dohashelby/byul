@@ -7,7 +7,7 @@ Gateway와 증거 기록을 엔진이 없는 CPU 노드(통제 노드)로 옮기
 | `kustomization.yaml` | 기반 `../gpu-lab` + 아래 조각. 이미지 자리표시자는 기반과 같은 값을 쓴다(시험이 비교) |
 | `gateway-placement.patch.yaml` | Gateway를 `byul.io/role=control` 노드에 고정(nodeSelector·toleration). `model`·`management-access` 볼륨과 마운트 제거(이름·mountPath 기준) |
 | `gateway-args.patch.yaml` | 엔진 노드 전용 인자 제거: `--asset-manifest`, `--native-receipt-*` 3개, 관리 수신부 피드·heartbeat, `--gpu-state`. 기반 값을 먼저 `test`하므로 기반 인자가 바뀌면 렌더가 실패한다 |
-| `journal-volume.yaml`, `journal-claim.patch.yaml` | 증거 기록을 통제 노드 로컬 PV(`/srv/serving/runtime/data`, 32Gi, Retain)와 ReadWriteOncePod PVC로. 볼륨은 이름으로 바꾼다(기존 `existing-pvc.yaml`은 순번 6 기준이라 여기서는 쓸 수 없다) |
+| `journal-volume.yaml`, `journal-claim.patch.yaml` | 증거 기록을 통제 노드 로컬 PV(`/srv/serving/runtime/data`, 32Gi, Retain)와 ReadWriteOnce PVC로. Gateway 1개와 Recreate 전략으로 단일 작성자를 유지한다. 볼륨은 이름으로 바꾼다(기존 `existing-pvc.yaml`은 순번 6 기준이라 여기서는 쓸 수 없다) |
 | `observer-placement.patch.yaml` | `serving-observer`도 통제 노드에 고정 |
 | `lab-probes.yaml` | 시나리오 2용 시험 Pod `lab-probe-engine-node`, `lab-probe-control-node` |
 
@@ -35,7 +35,7 @@ Gateway와 증거 기록을 엔진이 없는 CPU 노드(통제 노드)로 옮기
 | [`../agent/serving-runtime-node-relay.service.example`](../agent/serving-runtime-node-relay.service.example) | 통제 노드 중계. 관리 수신부 사본·감사 기록·asset 보고서·GPU 스냅샷을 Gateway 사용자(10000)로 쓴다. 설치기는 이 서비스를 설치하지 않으므로 값을 바꿔 직접 둔다 |
 | [`../gpu-lab-split-full/`](../gpu-lab-split-full/kustomization.yaml) | 최소 경로 렌더 위에 Gateway 인자 6개(`--asset-manifest`, `--asset-report`, 관리 수신부 피드·heartbeat, `--gpu-state`, `--engine-audit-dir`)와 읽기 전용 마운트 2개를 되돌린다. 렌더는 `kubectl kustomize deploy/gpu-lab-split-full` |
 
-순서: (1) 엔진 노드에 `kubectl label node <엔진 노드> byul.io/engine-node=true`, `kubectl apply -k deploy/gpu-lab-split/engine-agent`. 설치기 `--role engine`의 수집기(관리 수신부·GPU·감사 플러그인)는 엔진 노드에서 계속 돈다. (2) 통제 노드에 폴더를 소유자 10000, 모드 0750으로 만든다: `/srv/serving/runtime/management-access`, `/srv/serving/runtime/asset-report`, `/srv/serving/runtime/relay-state`, `/srv/serving/observation/gpu-status`, `/srv/serving/observation/engine-audit`. (3) 통제 노드 kubeconfig의 사용자는 서빙 네임스페이스에서 pods `get`·`list`와 pods/exec `create`만 갖는다. (4) 중계 서비스를 켠 뒤 `python -B -m tools.node_observation_relay run ... --once`로 한 번 돌려 종료 코드 0을 확인한다. (5) 마지막으로 `gpu-lab-split-full`을 렌더·diff·적용한다.
+순서: (1) 엔진 노드에 `kubectl label node <엔진 노드> byul.io/engine-node=true`, `kubectl apply -k deploy/gpu-lab-split/engine-agent`. 설치기 `--role engine`의 수집기(관리 수신부·GPU·감사 플러그인)는 엔진 노드에서 계속 돈다. **에이전트 UID 10005, 읽기 그룹 10010**을 유지한다. 엔진 노드 관리·감사 폴더는 작성자 UID 10000, GID 10010, mode 2750으로 준비한다. 기존 `access.jsonl`, `heartbeat.json`, 감사 `.jsonl`·회전본·`.slots`는 배포 전에 소유 UID 10000을 확인하고 GID 10010·mode 0640으로 이관한다. 에이전트의 UID를 작성자 10000으로 바꾸지 않는다. (2) 통제 노드에 폴더를 소유자 10000, 모드 0750으로 만든다: `/srv/serving/runtime/management-access`, `/srv/serving/runtime/asset-report`, `/srv/serving/runtime/relay-state`, `/srv/serving/observation/gpu-status`, `/srv/serving/observation/engine-audit`. (3) 통제 노드 kubeconfig의 사용자는 서빙 네임스페이스에서 pods `get`·`list`와 pods/exec `create`만 갖는다. (4) 중계 서비스를 켠 뒤 `python -B -m tools.node_observation_relay run ... --once`로 한 번 돌려 종료 코드 0을 확인한다. (5) 마지막으로 `gpu-lab-split-full`을 렌더·diff·적용한다.
 
 완성 경로에서 달라지는 점과 한계:
 - 모델 파일 무결성은 엔진 노드가 승인 manifest(통제 노드에서 파이프로 전달)에 대해 해시하고, Gateway는 그 결과를 신뢰하지 않는 관측(`node_report`)으로 다시 확인한다. 결과가 없거나 오래됐거나 manifest와 다르면 오류로 두며 요청은 막지 않는다.

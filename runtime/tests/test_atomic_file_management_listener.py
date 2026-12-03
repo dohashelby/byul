@@ -33,7 +33,7 @@ class ManagementAtomicContractTests(unittest.TestCase):
         def swapped(source, target):
             source = Path(source)
             self.assertIsNotNone(re.fullmatch(r"\.heartbeat\.json\.[0-9a-f]{32}\.tmp", source.name))
-            self.assertEqual(stat.S_IMODE(source.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(source.stat().st_mode), 0o640)
             raw = source.read_text()
             self.assertTrue(raw.endswith("\n"))
             document = json.loads(raw)

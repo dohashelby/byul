@@ -859,3 +859,10 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 기준 `fce90fc1`. xgrammar 내부 스레드풀 CPU는 `grammar_compile.cpu_ns`에 포함되지 않으므로, 문법 단계 단조 시계 `elapsed_ns`를 별도 기록하고 17-1에서 `grammar_elapsed` 후보로 조회한다. 경과 시간만 높은 경우 `elapsed_only_cpu_unconfirmed` 후보 집합으로 남겨 CPU 독점·단독 귀속을 확정하지 않는다. 05 설계 한계에 이 조건을 기록했다.
 - 375 B 큰 스키마 후보와 정상 입력을 고정 Qwen 토크나이저·xgrammar 0.2.8로 각 3회 래퍼 안에서 측정했다. 후보 경과 중앙값 249.55ms, 정상 0.24ms이고 후보 호출 스레드 CPU 중앙값은 0.82ms다. 합성 Gateway·시계 기록의 17-1 조회는 후보 1건만 찾되 단독 CPU 근거로 판정하지 않았다. 수정 전 실패 시험 2건, 생산·조회 변이 2건 검출. macOS runtime 전체는 기준판 실패·오류·건너뜀 ID가 같고 품질 2종·계약 통과. 실 vLLM·Linux 전체는 이번 변경에서 미검증이다. 근거는 `outputs/runtime-v3-20261125/20261203_grammar_elapsed_evidence/결과.md`.
+
+## 2026-12-03 블록 A 분리 배치 후속 (로컬)
+
+- 현장 `a4a41ce2`의 대상 스냅숏 중단 10건 200은 직전 정상 확인 뒤 조회 실패에도 요청을 처리하는 현재 규칙과 일치한다. 원장에는 중단 유닛과 실제 스냅숏 파일 작성자의 PID·mtime 대조가 없어 원천 중단 여부는 미확인. 503 기대를 수정하고 재시험 절차를 `deploy/gpu-lab-split-full/README.md`에 기록했다. 이 항목의 제품 코드 변경은 없다.
+- 관리 기록과 감사 JSONL·슬롯을 0640, 엔진 노드 폴더를 UID 10000/GID 10010/mode 2750으로 맞췄다. 읽기 에이전트는 UID 10005와 보조 그룹 10010만 쓴다. 기존 파일의 GID·모드는 현장 이관이 필요하다.
+- local PV/PVC는 RWO, Gateway 1개·Recreate로 정정했다. split-full README에 CSI 노드 라벨과 볼륨 연결·분리 권한을 기록했다.
+- 관련 시험 93 통과, 렌더 실행기·로컬 소켓 제한으로 28 건너뜀, 오프라인 wheel 빌드 시험 1 제외. YAML 구조 정적 대조 통과. 실엔진·AWS·push 미실시. 현장 입력표: `../../../20261203_blockA_17_2_17_3_evidence/보충_회차_실행표_입력.md`.

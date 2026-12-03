@@ -712,10 +712,12 @@ def install_files(config, account, artifacts, role="all"):
 
 
 def prepare_engine_folders(config, account):
-    """Engine node: only the GPU status collector's output folder."""
+    """Engine node: writer-owned folders readable by the agent observation group."""
     observer = pwd.getpwnam(config["OBSERVATION_USER"])
     directory(OBSERVATION, observer.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
     directory(OBSERVATION / "gpu-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
+    directory(OBSERVATION / "engine-audit", 10000, int(config["OBSERVE_GID"]), 0o2750)
+    directory(Path("/srv/serving/runtime/management-access"), 10000, int(config["OBSERVE_GID"]), 0o2750)
     run(["sudo", "-u", "runtime-agent", "--", "test", "-r", OBSERVATION])
     print("6–7/9 엔진 노드 관측 폴더(gpu-status) 준비 완료")
 

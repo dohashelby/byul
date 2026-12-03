@@ -1,3 +1,21 @@
+## 2026-12-03 — 실측 원격 실행 분리와 남은 소유 namespace 정리
+
+- 한 일: 시드니 노드에서 운영자 Mac의 SSH가 두 번 끊겼다(exit 255). 그때 기동 중이던 작업이 죽고, 보고가 사라지고, 소유 namespace와 Deployment가 남았다.
+  - `campaign_local_run.sh`는 이제 작업을 노드의 일시 systemd 단위 `byul-<실행 이름>`으로 띄운다. 환경, `timeout` 상한, 명령은 이전과 같다.
+  - Mac은 짧은 SSH로만 동작한다. 올리기는 SHA-256을 대조하고, 끊기면 다시 시도한다. 준비와 시작은 다시 시도해도 결과가 같다. 상태는 30초마다 확인한다. 결과 받기는 gzip을 확인하고 다시 시도한다.
+  - 상태 확인 실패 한 번은 작업 실패가 아니다. 기한(단위 상한 + 10분)이 지나면 `systemctl stop`으로 멈춘 뒤 결과를 받는다.
+  - 기존 기록 이름은 유지했다. `WORKLOAD_STARTED_DETACHED`, `WORKLOAD_FINISHED`, `POLL_RETRY` 등을 더했다.
+  - `campaign_update.py`의 `execute`와 `preboot`는 호스트 확인 전에 `byul.lab/owned=true` namespace(`serving-lab` 제외)를 정리한다. 정리는 context 확인 뒤 기존 `cleanup_namespaces`로 하고, 지운 이름은 `stale_namespaces_removed`에 적는다. 없어졌는지 확인하지 못하면 `STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED`로 기동 전에 멈춘다.
+  - 호스트 확인은 `release_gpu`의 GPU 반환 대기를 거친다.
+- 테스트 결과: 로컬 실행 없음. 셸은 `bash -n`(macOS `/bin/bash` 3.2)만 확인했다. `test_campaign_update.py`에 새 시험을 넣었고 PR CI로 확인한다. 넣은 시험은 다음과 같다.
+  - 라벨 붙은 것만 정리하고 `serving-lab`과 라벨 없는 namespace는 남긴다.
+  - 정리할 것이 없으면 클러스터를 바꾸지 않는다.
+  - 다음 경우에는 멈춘다: 삭제가 확인되지 않음, 소유 라벨 변경(삭제 전 거부), 다른 context(아무것도 지우지 않음).
+  - GPU 반환 대기를 재시도한다.
+  - 일괄과 사전 기동 모두 호스트 확인과 기동 전에 멈추고 부분 정리를 기록한다.
+- 다음 단계: PR CI 통과 뒤 비용 확인을 받고 `campaign_local_run.sh --preboot`로 다시 실행한다. 이번 시드니 노드에 남은 namespace는 그 실행 앞단이 정리한다. systemd 단위 실행(`systemd-run`, `KillMode=mixed`, root 환경)은 노드에서 처음 확인한다.
+- 막힌 것: 없음.
+
 ## 2026-12-03 — OBS-09 0.30.0 로그 계약 행 검토 도구(실측 전 준비)
 
 - 한 일: 11회차 앞단이 판본별로 내보낼 `image-sources.json` 두 개로 0.30.0 `request-info-v1` 후보 행을 검토하는 `tools/obs09_release_row.py`를 만들었다. 도구는 base64를 되돌려 sha256·크기를 대조하고, 0.31.0 export가 검토된 계약 SHA와 같은지 확인한다. 계약 `lines`와 겹치는 함수·클래스 멤버·모듈 상수를 ast로 찾아 0.30.0과 정규화 ast로 비교한다(docstring만 달라도 거부, 계약 줄과 겹친 클래스 머리줄은 `<header>`로 따로 비교, 글자만 다른 대상의 넓힌 줄은 `lines_widened_for`에 표시). "Received request" INFO 줄을 양쪽에서 구하고, 0.30.0 저장 재생 핀(파일 SHA·줄 63)과 대조한다. 모두 같을 때만 `candidate_row`(`candidate: true`, `candidate_pin`)를 보고서에 싣는다. adapters·assets에는 쓰지 않는다. 0.30.0 행·핀은 더하지 않았다. 위치 지도와 막힌 층 넷(판본 관문, B1 실행기 SHA 상수, B2 INFO 줄 65 고정, B3 앞단 요청 로그 선언 누락: 0.31.0도 막힘)과 절차를 `docs/dev-1/campaign-aws-run-causes.md` 4장에 적었다.

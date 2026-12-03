@@ -6,6 +6,10 @@
 # commit, run `campaign_update.py` as root on the node, fetch `export/`, then always
 # stop the instance and remove the SSH rule this script added.
 #
+# Since 2026-12-03 the workload runs detached on the node as a transient systemd unit
+# (`byul-<run>`): this Mac only makes short, retried SSH calls (upload, start, a poll every
+# 30 s, fetch), so a dropped connection or a sleeping Mac no longer ends the workload.
+#
 # Account-specific values live outside the public repository in a private env file
 # (default ~/.byul/aws-campaign.env, mode 0600):
 #   BYUL_AWS_PROFILE BYUL_AWS_REGION BYUL_AWS_ACCOUNT BYUL_INSTANCE BYUL_INSTANCE_TYPE
@@ -86,13 +90,19 @@ cloud() {
 describe() { cloud ec2 describe-instances --instance-ids "$BYUL_INSTANCE" | jq -er '.Reservations[0].Instances[0]'; }
 state() { describe | jq -er '.State.Name'; }
 description="byul-$campaign"
-source_cidr="" rule_id="" start_attempted=0
+source_cidr="" rule_id="" start_attempted=0 workload_running=0 unit=""
 
 cleanup() {
     rc=$?
     trap - EXIT
     trap '' INT TERM
     set +e
+    if [ "$workload_running" -eq 1 ] && [ -n "$unit" ]; then
+        # Interrupted here or unreachable: stop the detached unit first (its own namespace cleanup runs);
+        # if the node cannot be reached, the instance stop below shuts the unit down with the OS.
+        "${remote[@]}" "sudo -n systemctl stop $unit" </dev/null >>"$out/ssh.stdout" 2>>"$out/ssh.stderr" \
+            && receipt WORKLOAD_STOPPED
+    fi
     if [ "$start_attempted" -eq 1 ]; then
         [ "$(state)" != stopped ] && cloud ec2 stop-instances --instance-ids "$BYUL_INSTANCE" >"$out/stop.json"
         cloud ec2 wait instance-stopped --instance-ids "$BYUL_INSTANCE"
@@ -153,51 +163,228 @@ receipt HOST_KEY_AND_SUDO_VERIFIED
 
 stage="/var/tmp/byul-$campaign"
 git -C "$repo" archive --format=tar.gz "$commit" >"$out/source.tar.gz"
-"${remote[@]}" "mkdir -m 700 $stage" </dev/null
-"${remote[@]}" "cat > $stage/source.tar.gz" <"$out/source.tar.gz"
-"${remote[@]}" "cat > $stage/model-reference.json" <"$BYUL_MODEL_REFERENCE"
-test "$("${remote[@]}" "sha256sum $stage/source.tar.gz" </dev/null | cut -d ' ' -f 1)" = "$(shasum -a 256 "$out/source.tar.gz" | cut -d ' ' -f 1)"
+
+# Short SSH calls only from here on (2026-12-03: an operator network drop in one long session killed
+# the workload mid-boot). Each call retries a dropped connection (ssh exit 255) a few times.
+remote_status() {  # one short remote command; returns its status, retrying only ssh failures
+    local attempt status
+    for attempt in 1 2 3 4 5; do
+        status=0
+        "${remote[@]}" "$1" </dev/null >>"$out/ssh.stdout" 2>>"$out/ssh.stderr" || status=$?
+        [ "$status" -ne 255 ] && return "$status"
+        [ "$attempt" -lt 5 ] && { receipt "SSH_RETRY $attempt"; sleep 10; }
+    done
+    return 255
+}
+upload() {  # local file -> remote path, verified by SHA-256, a few attempts
+    local want got attempt
+    want=$(shasum -a 256 "$1" | cut -d ' ' -f 1)
+    for attempt in 1 2 3 4; do
+        if "${remote[@]}" "cat > $2" <"$1" 2>>"$out/ssh.stderr"; then
+            got=$("${remote[@]}" "sha256sum $2" </dev/null 2>>"$out/ssh.stderr" | cut -d ' ' -f 1) || got=""
+            [ "$got" = "$want" ] && return 0
+        fi
+        [ "$attempt" -lt 4 ] && { receipt "UPLOAD_RETRY ${2##*/} $attempt"; sleep 10; }
+    done
+    return 1
+}
+fetch() {  # remote command output -> local file (whole or nothing); $2 gzip also checks the archive
+    local file=$1 check=$2 attempt
+    for attempt in 1 2 3 4 5; do
+        if "${remote[@]}" "$3" </dev/null >"$file.part" 2>>"$out/ssh.stderr" \
+                && { [ "$check" != gzip ] || gzip -t "$file.part" 2>/dev/null; }; then
+            mv -f "$file.part" "$file"
+            return 0
+        fi
+        [ "$attempt" -lt 5 ] && { receipt "FETCH_RETRY ${file##*/} $attempt"; sleep 10; }
+    done
+    rm -f "$file.part"
+    return 1
+}
+
+# A fresh stage (never an existing one someone else made); a retried mkdir accepts only its own directory.
+remote_status "mkdir -m 700 $stage 2>/dev/null || { test -d $stage && test ! -L $stage && test -O $stage; }" \
+    || { receipt UPLOAD_FAILED; exit 3; }
+upload "$out/source.tar.gz" "$stage/source.tar.gz" || { receipt UPLOAD_FAILED; exit 3; }
+upload "$BYUL_MODEL_REFERENCE" "$stage/model-reference.json" || { receipt UPLOAD_FAILED; exit 3; }
 receipt SOURCE_UPLOADED
 
-runner_status=0
-"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
+# Same limits as before: the pre-boot is two short boots and teardowns (60m), the campaign the full
+# one-boot run (190m). The unit itself ends at most 15 minutes after that (systemd RuntimeMaxSec), and
+# this Mac stops waiting 10 minutes after the unit's own end.
+if [ "$mode" = preboot ]; then limit_minutes=60 session_minutes=70; else limit_minutes=190 session_minutes=200; fi
+runtime_max=$(( (limit_minutes + 15) * 60 ))
+unit="byul-$campaign"
+
+# Preparation (as the SSH user, short and repeatable): extract the source and sync the offline venv.
+prepare_status=1
+for attempt in 1 2 3; do
+    prepare_status=0
+    "${remote[@]}" bash -s -- "$stage" "$campaign" >>"$out/prepare.stdout" 2>>"$out/prepare.stderr" <<'REMOTE' || prepare_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2 context=$3 model=$4 mode=$5
-# The pre-boot is two short boots and teardowns; the campaign is the full one-boot run.
-extra=() session=200 limit=190m
-if [ "$mode" = preboot ]; then
-    extra=(--preboot) session=70 limit=60m
-fi
+stage=$1 campaign=$2
 cd "$stage"
+# A retry after a dropped connection waits for any earlier preparation still running, then starts over.
+exec 9>"$stage/prepare.lock"
+flock 9
+rm -rf tree
 mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree
 uv=$(command -v uv || echo "$HOME/.local/bin/uv")
-env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
+timeout 900 env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
 sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
-cd tree/update
-sudo -n env PYTHONDONTWRITEBYTECODE=1 KUBECONFIG=/etc/kubernetes/admin.conf \
-    BYUL_SESSION_DEADLINE="$(date -u -d "+$session minutes" +%Y-%m-%dT%H:%M:%SZ)" BYUL_GPU63_RUN_ROOT=/srv/byul-a \
-    BYUL_EXPECTED_CONTEXT_SHA256="$context" BYUL_VERIFIED_RESIDENT_MODEL="$model" \
-    PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
-    timeout --signal=TERM --kill-after=210s "$limit" "$stage/tree/update/.venv/bin/python" -B \
+REMOTE
+    [ "$prepare_status" -ne 255 ] && break
+    [ "$attempt" -lt 3 ] && { receipt "SSH_RETRY prepare $attempt"; sleep 10; }
+done
+[ "$prepare_status" -eq 0 ] || { receipt "WORKLOAD_PREPARE_FAILED $prepare_status"; exit 3; }
+receipt WORKLOAD_PREPARED
+
+# Detached start: the workload runs on the node as a transient systemd unit, so an SSH drop or a
+# sleeping Mac no longer ends it. The unit's main process forwards one SIGTERM (KillMode=mixed) to
+# `timeout`, which passes it to the front step (its own namespace cleanup), and records the exit status.
+start_status=1
+for attempt in 1 2 3; do
+    start_status=0
+    "${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" \
+        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" \
+        >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
+set -euo pipefail
+umask 077
+stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9
+# Idempotent: a start retried after a dropped connection never starts a second workload.
+if [ -e "$stage/workload.started" ] || [ -e "$stage/workload.exit" ] || systemctl is-active --quiet "$unit" \
+        || [ "$(systemctl show -p LoadState --value "$unit" 2>/dev/null)" = loaded ]; then
+    echo already-started
+    exit 0
+fi
+extra=()
+[ "$mode" = preboot ] && extra=(--preboot)
+cat >"$stage/unit.sh" <<'UNIT'
+# Main process of the transient unit (root): run the workload, forward one SIGTERM, record its exit status.
+stage=$1
+shift
+exec >"$stage/workload.stdout" 2>"$stage/workload.stderr" </dev/null
+: >"$stage/workload.started"
+"$@" &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null || true' TERM
+status=0
+wait "$child" || status=$?
+while kill -0 "$child" 2>/dev/null; do
+    status=0
+    wait "$child" || status=$?
+done
+printf '%s\n' "$status" >"$stage/workload.exit.part"
+mv -f "$stage/workload.exit.part" "$stage/workload.exit"
+UNIT
+# The same environment, limit and command as the earlier `sudo -n env ... timeout ...` call.
+sudo -n systemd-run --unit="$unit" --collect --quiet --description="byul $campaign" \
+    -p RuntimeMaxSec="$runtime_max" -p KillMode=mixed -p TimeoutStopSec=330 -p UMask=0077 \
+    -p WorkingDirectory="$stage/tree/update" \
+    --setenv=HOME=/root --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
+    --setenv=PYTHONDONTWRITEBYTECODE=1 --setenv=KUBECONFIG=/etc/kubernetes/admin.conf \
+    --setenv=BYUL_SESSION_DEADLINE="$(date -u -d "+$session minutes" +%Y-%m-%dT%H:%M:%SZ)" \
+    --setenv=BYUL_GPU63_RUN_ROOT=/srv/byul-a \
+    --setenv=BYUL_EXPECTED_CONTEXT_SHA256="$context" --setenv=BYUL_VERIFIED_RESIDENT_MODEL="$model" \
+    --setenv=PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
+    /bin/bash "$stage/unit.sh" "$stage" \
+    timeout --signal=TERM --kill-after=210s "${limit}m" "$stage/tree/update/.venv/bin/python" -B \
     "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign" \
     --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model" \
     ${extra[@]+"${extra[@]}"}
+# unit.sh writes workload.started itself (as root, before the workload starts); touching it here
+# would race that write and fail with EACCES on the root-owned 0600 marker.
+echo started
 REMOTE
+    [ "$start_status" -ne 255 ] && break
+    [ "$attempt" -lt 3 ] && { receipt "SSH_RETRY start $attempt"; sleep 10; }
+done
+[ "$start_status" -eq 0 ] || { receipt "WORKLOAD_START_FAILED $start_status"; exit 3; }
+workload_running=1
+receipt WORKLOAD_STARTED_DETACHED
+
+# Poll with short SSH calls. One failed poll is never a workload failure: the Mac may be offline.
+poll() {  # prints "<exit status|none> <unit state>"
+    local line
+    line=$("${remote[@]}" "s=\$(sudo -n cat $stage/workload.exit 2>/dev/null || echo none); a=\$(systemctl is-active $unit 2>/dev/null); echo \"\$s \${a:-unknown}\"" \
+        </dev/null 2>>"$out/ssh.stderr") || return 1
+    [[ "$line" =~ ^([0-9]+|none)\ [a-z-]+$ ]] || return 1
+    printf '%s\n' "$line"
+}
+stop_workload() {  # systemctl stop waits for the unit (TERM -> front-step cleanup, at most TimeoutStopSec)
+    local attempt
+    for attempt in 1 2 3; do
+        if "${remote[@]}" "sudo -n systemctl stop $unit" </dev/null >>"$out/ssh.stdout" 2>>"$out/ssh.stderr"; then
+            receipt WORKLOAD_STOPPED
+            return 0
+        fi
+        [ "$attempt" -lt 3 ] && sleep 10
+    done
+    receipt WORKLOAD_STOP_UNVERIFIED
+    return 1
+}
+runner_status="" failures=0 gone=0
+local_deadline=$(( $(date +%s) + runtime_max + 600 ))
+while :; do
+    if line=$(poll); then
+        [ "$failures" -gt 0 ] && receipt "POLL_RESUMED after $failures"
+        failures=0
+        read -r seen unit_state <<<"$line"
+        if [ "$seen" != none ]; then
+            runner_status=$seen
+            receipt WORKLOAD_FINISHED
+            break
+        fi
+        case "$unit_state" in
+            active|activating|deactivating|reloading) gone=0;;
+            *)  # The unit ended without a recorded status (killed hard): confirm once more first.
+                gone=$((gone + 1))
+                if [ "$gone" -ge 2 ]; then runner_status=125; receipt WORKLOAD_EXIT_UNRECORDED; break; fi;;
+        esac
+        if [ "$(date +%s)" -ge "$local_deadline" ]; then
+            receipt WORKLOAD_DEADLINE_PASSED
+            stop_workload || true
+            line=$(poll) && read -r seen unit_state <<<"$line" || seen=none
+            if [ "$seen" != none ]; then runner_status=$seen; else runner_status=124; fi
+            break
+        fi
+    else
+        failures=$((failures + 1))
+        if [ "$failures" -eq 1 ] || [ $((failures % 10)) -eq 0 ]; then receipt "POLL_RETRY $failures"; fi
+        # Unreachable well past the deadline: stop waiting; the cleanup stops the instance (and the unit).
+        if [ "$(date +%s)" -ge $((local_deadline + 600)) ]; then
+            runner_status=255
+            receipt WORKLOAD_UNREACHABLE
+            break
+        fi
+    fi
+    sleep 30
+done
+workload_running=0
+[ "$runner_status" = 255 ] && workload_running=1  # still possibly running: the cleanup tries a stop
+fetch "$out/workload.stdout" plain "sudo -n cat $stage/workload.stdout" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE stdout"
+fetch "$out/workload.stderr" plain "sudo -n cat $stage/workload.stderr" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE stderr"
 printf '%s\n' "$runner_status" >"$out/workload.exit"
 if [ "$mode" = preboot ]; then
     # Readiness reports only (not evidence, not a run): preboot.json and preboot-<version>.json.
     receipt "PREBOOT_EXIT_$runner_status"
-    if "${remote[@]}" "sudo -n test -d /srv/byul-a/$campaign/preboot" </dev/null; then
-        "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$campaign preboot" </dev/null >"$out/preboot.tar.gz"
-        receipt PREBOOT_REPORT_RECEIVED
+    if remote_status "sudo -n test -d /srv/byul-a/$campaign/preboot"; then
+        if fetch "$out/preboot.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$campaign preboot"; then
+            receipt PREBOOT_REPORT_RECEIVED
+        else
+            receipt PREBOOT_REPORT_FETCH_FAILED
+        fi
     fi
     exit "$runner_status"
 fi
 receipt "FRONT_STEP_EXIT_$runner_status"
-if "${remote[@]}" "sudo -n test -d /srv/byul-a/$campaign/export" </dev/null; then
-    "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$campaign --ignore-failed-read export store update" </dev/null >"$out/export.tar.gz"
-    receipt EXPORT_RECEIVED
+if remote_status "sudo -n test -d /srv/byul-a/$campaign/export"; then
+    if fetch "$out/export.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$campaign --ignore-failed-read export store update"; then
+        receipt EXPORT_RECEIVED
+    else
+        receipt EXPORT_FETCH_FAILED
+    fi
 fi
 exit "$runner_status"

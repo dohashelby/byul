@@ -82,6 +82,34 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 - 추정 비용은 플랫폼·워크플로와 같은 규칙으로 계산한다. `--estimate`로 보고, 실행할 때 `--confirm-estimate`에 같은 값을 넣어야 시작한다.
 - 결과는 `~/.byul/runs/campaign-<id>/`에 남는다: `milestones.log`, `workload.stdout|stderr`, `export.tar.gz`.
 
+### 원격 실행 분리와 남은 소유 namespace 정리 (2026-12-03)
+
+시드니 노드에서 운영자 Mac의 네트워크가 끊기거나 잠자기에 들어가 SSH가 두 번 끊겼다(`Connection reset by peer`, exit 255). 이전에는 SSH 세션 하나 안에서 작업을 돌려서, 끊기면 기동 중이던 작업도 함께 죽었다. 보고는 남지 않았고, 소유 namespace와 Deployment는 노드에 남았다. 그 뒤 정리 trap이 약 1시간 뒤에 인스턴스를 정지했다. 그래서 다음처럼 바꿨다.
+
+- 원격 실행은 노드의 일시 systemd 단위 `byul-<실행 이름>`(`systemd-run --collect`)로 분리한다. 환경 변수, `timeout` 상한(사전 기동 60분, 일괄 190분), 명령은 이전과 같다. 단위 자체의 상한(`RuntimeMaxSec`)은 그보다 15분 길다.
+- 단위의 주 프로세스는 SIGTERM 한 번만 `timeout`에 넘긴다(`KillMode=mixed`). 앞단은 그 신호를 받고 자기 namespace를 정리한다. 종료 코드는 단계 폴더의 `workload.exit`에, 출력은 `workload.stdout|stderr`에 남는다.
+- Mac은 짧은 SSH만 쓴다. 각 호출은 끊기면 몇 번 다시 시도한다.
+  - 올리기: SHA-256 대조.
+  - 준비: 소스 풀기와 `uv sync --offline`. 다시 시도하면 처음부터 다시 하고, `flock`으로 겹치지 않게 한다.
+  - 시작: 이미 시작했으면 다시 시작하지 않는다.
+  - 상태 확인: 30초마다.
+  - 결과 받기: gzip 무결성까지 확인한다.
+- 상태 확인이 한 번 실패한 것을 작업 실패로 보지 않는다. Mac이 끊겨도 노드의 작업은 계속된다. 다시 연결되면 이어서 확인한다.
+- Mac 쪽 기한은 단위 상한에 10분을 더한 값이다. 기한이 지났는데 작업이 아직 돌고 있으면 `systemctl stop`으로 멈춘 뒤 결과를 받는다. 기한 뒤 10분 동안 연결이 안 되면 기다리지 않고 정리로 넘어간다. 인스턴스를 정지하면 OS가 단위를 멈춘다. 운영자 중단(Ctrl-C)도 인스턴스를 정지하기 전에 단위를 먼저 멈춘다.
+- 기록(`milestones.log`): 기존 이름(`SOURCE_UPLOADED`, `PREBOOT_EXIT_*`, `PREBOOT_REPORT_RECEIVED`, `FRONT_STEP_EXIT_*`, `EXPORT_RECEIVED`, `INSTANCE_STOPPED` 등)은 그대로 둔다. 새 이름은 다음과 같다.
+  - 진행: `WORKLOAD_PREPARED`, `WORKLOAD_STARTED_DETACHED`, `WORKLOAD_FINISHED`.
+  - 재시도: `POLL_RETRY <n>`, `POLL_RESUMED`, `SSH_RETRY`, `UPLOAD_RETRY`, `FETCH_RETRY`.
+  - 기한·중단: `WORKLOAD_DEADLINE_PASSED`, `WORKLOAD_STOPPED`, `WORKLOAD_STOP_UNVERIFIED`, `WORKLOAD_UNREACHABLE`.
+  - 실패: `WORKLOAD_EXIT_UNRECORDED`(종료 코드 125), `WORKLOAD_START_FAILED`, `WORKLOAD_PREPARE_FAILED`, `UPLOAD_FAILED`.
+- 남은 소유 namespace 정리: 일괄(`execute`)과 사전 기동(`--preboot`) 모두 호스트 확인 전에 이전 실행이 남긴 namespace를 정리한다.
+  - 대상: `byul.lab/owned=true` 라벨이 붙은 namespace만. 라벨이 없는 namespace와 보존 `serving-lab`은 건드리지 않는다.
+  - 지우기 전에 클러스터 context SHA를 확인한다.
+  - 기존 `cleanup_namespaces`와 같은 방식이다. uid로 소유 라벨을 다시 확인하고, 지우고, 없어졌는지 확인한다.
+  - 지운 이름은 결과의 `stale_namespaces_removed`에 남는다.
+  - 목록을 읽은 뒤 이미 사라진 namespace(이전 정리가 시간 초과로 Terminating에 남긴 것 등)는 `--ignore-not-found`로 다시 확인해 없으면 건너뛴다. 이번 실행이 지운 것이 아니므로 `stale_namespaces_removed`에 넣지 않는다.
+  - 하나라도 없어졌는지 확인하지 못하면 기동하지 않고 멈춘다. 코드는 `STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED`이고, 사전 기동이면 `PREBOOT_STALE_NAMESPACES_FAILED`도 붙는다.
+  - 그 뒤 호스트 확인은 teardown과 같은 GPU 반환 대기(`release_gpu`, 최대 약 60초)를 거친다. 남은 engine이 잡고 있던 GPU가 늦게 풀려도 실패하지 않는다.
+
 ### GPU 사전 기동 (2026-12-03, CI·GPU 확인 전)
 
 일괄 실측 전에 같은 노드에서 판본마다 짧게 기동해 센서 오버레이가 기동을 깨지 않는지 본다([설계 6장 4단계](stock-overlay-observation-target.md#6-단계별-순서)). 측정이 아니라 준비 확인이다. `guard update`도 점검도 돌리지 않고, 증거 저장소에 쓰지 않으며, 일괄 실행 회차로 세지 않는다.

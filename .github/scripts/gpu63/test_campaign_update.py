@@ -915,3 +915,166 @@ def test_lifecycle_load_marker_keeps_exited_journals_as_history(tmp_path, monkey
     assert report["codes"] == codes and report["closed_normally"] == closed
     assert report["files"] == len(ends) and report["start_profiles"] == [profile] * len(ends)
     assert report["checkpoint_seen"] is (None in ends)
+
+
+def _stale_cluster(monkeypatch, namespaces, *, stuck=(), context="owned-context"):
+    """A fake cluster for the stale owned-namespace cleanup: the real `cleanup_namespaces` and
+    `owned_namespace` run against it (owner labels re-checked by uid, delete, verified gone)."""
+    import uuid
+    cluster = {}
+    for name, labels in namespaces.items():
+        cluster[name] = {"metadata": {"name": name, "uid": str(uuid.uuid4()), "labels": dict(labels)}}
+    deleted = []
+
+    def kube(kubeconfig, *args, data=None, limit=stock.CAP, timeout=28):
+        if args[:4] == ("get", "namespaces", "-l", front.OWNED_SELECTOR):
+            owned = [name for name, ns in cluster.items() if ns["metadata"]["labels"].get("byul.lab/owned") == "true"]
+            return "".join(f"namespace/{name}\n" for name in owned).encode()
+        if args[:2] == ("config", "current-context"):
+            return (context + "\n").encode()
+        if args[0] == "delete":
+            assert args[1] == "namespace"
+            deleted.append(args[2])
+            if args[2] not in stuck:
+                cluster.pop(args[2], None)
+            return b""
+        if args[:2] == ("get", "namespace") and "--ignore-not-found" in args:
+            return json.dumps(cluster[args[2]]).encode() if args[2] in cluster else b""
+        raise AssertionError(args)
+
+    def read(kubeconfig, *args):
+        if args[:2] == ("get", "namespace") and args[2] in cluster:
+            return deepcopy(cluster[args[2]])
+        raise ValueError("NO_CLUSTER")
+
+    monkeypatch.setattr(stock, "kube", kube)
+    monkeypatch.setattr(stock, "read", read)
+    monkeypatch.setattr(stock, "CONTEXT_SHA", stock.sha256_hex(b"owned-context"))
+    return cluster, deleted
+
+
+def _owned(name):
+    return {"byul.lab/owned": "true", stock.LABEL: name, "guard.run": name}
+
+
+def test_stale_owned_namespaces_are_removed_and_nothing_else(monkeypatch):
+    cluster, deleted = _stale_cluster(monkeypatch, {
+        "campaign-old-baseline": _owned("campaign-old-baseline"),
+        "preboot-old-candidate": _owned("preboot-old-candidate"),
+        # The retained serving lab is never touched, even if it carried the owned label.
+        "serving-lab": {"byul.lab/owned": "true"},
+        "kube-system": {},
+        "someone-else": {"team": "other"},
+    })
+    removed = []
+    assert front.remove_stale_namespaces(stock, "kubeconfig", removed) is removed
+    assert removed == ["campaign-old-baseline", "preboot-old-candidate"] == deleted
+    assert set(cluster) == {"serving-lab", "kube-system", "someone-else"}
+
+
+def test_no_stale_owned_namespace_needs_no_cluster_change(monkeypatch):
+    cluster, deleted = _stale_cluster(monkeypatch, {"serving-lab": {}, "kube-system": {}}, context="elsewhere")
+    # Nothing to delete: not even the context is needed, and nothing changes.
+    assert front.remove_stale_namespaces(stock, "kubeconfig", []) == []
+    assert deleted == [] and set(cluster) == {"serving-lab", "kube-system"}
+
+
+@pytest.mark.parametrize("case", ["stuck", "owner-labels-changed", "other-context"])
+def test_unverified_stale_cleanup_stops_before_anything_boots(monkeypatch, case):
+    namespaces = {"campaign-a-baseline": _owned("campaign-a-baseline"), "campaign-b-baseline": _owned("campaign-b-baseline")}
+    if case == "owner-labels-changed":
+        namespaces["campaign-b-baseline"][stock.LABEL] = "campaign-x"
+    cluster, deleted = _stale_cluster(monkeypatch, namespaces, stuck={"campaign-b-baseline"} if case == "stuck" else (),
+                                      context="elsewhere" if case == "other-context" else "owned-context")
+    removed = []
+    with pytest.raises(ValueError) as error:
+        front.remove_stale_namespaces(stock, "kubeconfig", removed)
+    if case == "other-context":
+        # Another cluster: nothing is deleted at all.
+        assert str(error.value) == "MAIN_OWNED_CLUSTER_CONTEXT_CHANGED"
+        assert removed == deleted == [] and set(cluster) == set(namespaces)
+        return
+    assert str(error.value) == "STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED"
+    # The one removed before the failure stays recorded.
+    assert removed == ["campaign-a-baseline"] and "campaign-b-baseline" in cluster
+    # A namespace whose owner labels changed is refused before any delete.
+    assert deleted == (["campaign-a-baseline", "campaign-b-baseline"] if case == "stuck" else ["campaign-a-baseline"])
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_stale_namespace_that_vanishes_after_the_list_is_skipped(monkeypatch, gone):
+    cluster, deleted = _stale_cluster(monkeypatch, {"campaign-a-baseline": _owned("campaign-a-baseline"),
+                                                    "campaign-b-baseline": _owned("campaign-b-baseline")})
+    real_read = stock.read
+
+    def read(kubeconfig, *args):
+        # An earlier timed-out cleanup finishes between the list and the read (or the read fails).
+        if args[:3] == ("get", "namespace", "campaign-a-baseline"):
+            if gone:
+                cluster.pop("campaign-a-baseline", None)
+            raise ValueError("NO_CLUSTER")
+        return real_read(kubeconfig, *args)
+
+    monkeypatch.setattr(stock, "read", read)
+    removed = []
+    if gone:
+        assert front.remove_stale_namespaces(stock, "kubeconfig", removed) == ["campaign-b-baseline"] == deleted
+        assert set(cluster) == set()
+        return
+    with pytest.raises(ValueError) as error:
+        front.remove_stale_namespaces(stock, "kubeconfig", removed)
+    # Still there but unreadable: unverified, nothing deleted.
+    assert str(error.value) == "STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED"
+    assert removed == deleted == [] and "campaign-a-baseline" in cluster
+
+
+def test_host_check_waits_for_the_gpu_a_stale_engine_held(monkeypatch):
+    calls = []
+
+    def verify_host(kubeconfig, releases):
+        calls.append(1)
+        if len(calls) < 3:
+            raise ValueError("MAIN_RETAINED_GPU_ALLOCATION_NOT_IDLE")
+        return "owned-context", {"GPU-1"}
+
+    monkeypatch.setattr(front.time, "sleep", lambda seconds: None)
+    assert front.release_gpu(SimpleNamespace(verify_host=verify_host), "kubeconfig", {}) == ("owned-context", {"GPU-1"})
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("mode", ["preboot", "execute"])
+def test_a_stale_namespace_that_stays_stops_the_run_before_the_host_check(tmp_path, monkeypatch, mode):
+    import os
+    from tools.mvp_versions import versions
+
+    run_root = tmp_path / "runs"
+    root = run_root / f"{mode}-test"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(stock, "RUN_ROOT", run_root)
+    fake_os = SimpleNamespace(**{name: getattr(os, name) for name in dir(os) if not name.startswith("__")})
+    fake_os.geteuid, fake_os.chown = (lambda: 0), (lambda *args, **kwargs: None)
+    monkeypatch.setattr(front, "os", fake_os)
+    monkeypatch.setenv("BYUL_SESSION_DEADLINE", "2099-01-01T00:00:00Z")
+    releases = versions()
+    hosts, created = [], []
+    monkeypatch.setattr(stock, "preflight", lambda reference: ({}, releases))
+    monkeypatch.setattr(stock, "require_model", lambda *args: {"files": []})
+    monkeypatch.setattr(stock, "verify_host", lambda *args: hosts.append(1) or ("owned-context", {"GPU-1"}))
+    monkeypatch.setattr(stock, "source_provenance", lambda *args: {})
+    monkeypatch.setattr(stock, "create", lambda kubeconfig, document: created.append(document))
+    _stale_cluster(monkeypatch, {"campaign-old-baseline": _owned("campaign-old-baseline"),
+                                 "campaign-old-candidate": _owned("campaign-old-candidate")},
+                   stuck={"campaign-old-candidate"})
+    args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
+                           model_root=tmp_path / "model", preboot=mode == "preboot")
+    ok = (front.preboot if mode == "preboot" else front.execute)(args)
+    assert not ok and hosts == [] and created == []
+    if mode == "preboot":
+        result = json.loads((root / "preboot" / "preboot.json").read_bytes())
+        assert result["verdict"] == "PREBOOT_FAILED" and result["phase"] == "stale-namespaces"
+        assert result["reason_codes"] == ["STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED", "PREBOOT_STALE_NAMESPACES_FAILED"]
+    else:
+        result = json.loads((root / "export" / "result.json").read_bytes())
+        assert result["phase"] == "stale-namespaces"
+        assert result["diagnostic"] == "STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED" and "report_id" not in result
+    assert result["stale_namespaces_removed"] == ["campaign-old-baseline"] and result["namespace_cleanup"] == {}

@@ -622,15 +622,67 @@ def release_gpu(stock, kubeconfig, releases):
     """Wait until the host GPU is idle again after a version's workloads are gone.
 
     The next version starts only on an idle, released GPU (the driver may lag the Pod deletion).
+    Returns what `verify_host` returns (owned context, host GPU identifiers).
     """
     for attempt in range(31):
         try:
-            stock.verify_host(kubeconfig, releases)
-            return
+            return stock.verify_host(kubeconfig, releases)
         except ValueError as error:
             if str(error) != "MAIN_RETAINED_GPU_ALLOCATION_NOT_IDLE" or attempt == 30:
                 raise
             time.sleep(2)
+
+
+# Owned namespaces an earlier interrupted run left on this owned lab node (2026-12-03: an operator
+# SSH drop killed the workload mid-boot and left its namespace and Deployment holding the GPU).
+OWNED_SELECTOR = "byul.lab/owned=true"
+RETAINED_NAMESPACES = frozenset({"serving-lab"})
+NAMESPACE_NAME = r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"
+
+
+def remove_stale_namespaces(stock, kubeconfig, removed):
+    """Delete owned namespaces left by earlier runs before this run checks the host.
+
+    Only namespaces labelled `byul.lab/owned=true` are listed, the retained `serving-lab` is never
+    touched, and each one goes through `cleanup_namespaces` (owner labels re-checked against its uid,
+    deleted, verified gone). A namespace that is not verified gone stops the run before any boot.
+    `removed` receives each removed name as it goes, so a partial cleanup is still recorded.
+    """
+    import re
+    raw = stock.kube(kubeconfig, "get", "namespaces", "-l", OWNED_SELECTOR, "-o", "name", limit=64 * 1024)
+    names = []
+    for line in raw.decode("ascii").splitlines():
+        if not line.strip():
+            continue
+        kind, _, name = line.strip().partition("/")
+        if kind != "namespace" or re.fullmatch(NAMESPACE_NAME, name) is None:
+            raise ValueError("STALE_OWNED_NAMESPACE_LIST_INVALID")
+        if name not in RETAINED_NAMESPACES:
+            names.append(name)
+    if not names:
+        return removed
+    # Deleting is only for the owned cluster: the same context check as verify_host, first.
+    context = stock.kube(kubeconfig, "config", "current-context", limit=256).decode("ascii").strip()
+    if stock.sha256_hex(context.encode()) != stock.CONTEXT_SHA:
+        raise ValueError("MAIN_OWNED_CLUSTER_CONTEXT_CHANGED")
+    for name in sorted(set(names)):
+        try:
+            uid = stock.read(kubeconfig, "get", "namespace", name)["metadata"]["uid"]
+        except (KeyError, OSError, TypeError, ValueError):
+            # A namespace already Terminating (e.g. an earlier cleanup that hit its timeout) can
+            # vanish between the list and this read: gone is fine, anything else is unverified.
+            try:
+                still = stock.kube(kubeconfig, "get", "namespace", name, "--ignore-not-found", "-o", "name",
+                                   limit=4096).strip()
+            except (OSError, ValueError):
+                still = b"unknown"
+            if still:
+                raise ValueError("STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED") from None
+            continue
+        if stock.cleanup_namespaces(kubeconfig, {name: uid}).get(name) != "owned_namespace_removed":
+            raise ValueError("STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED")
+        removed.append(name)
+    return removed
 
 
 # REQ-01·03·06 lab Gateway (2026-12-01 user decision): the runtime Gateway image already resident on
@@ -1066,7 +1118,8 @@ def execute(args):
     captures = _owned_directory(export / "capture", 0o700)
     published = _owned_directory(root / "published", 0o755)
     deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
-    result = {"schema": RESULT_SCHEMA, **stock.source_provenance(), "phase": "preflight", "namespace_cleanup": {}}
+    result = {"schema": RESULT_SCHEMA, **stock.source_provenance(), "phase": "preflight", "namespace_cleanup": {},
+              "stale_namespaces_removed": []}
     namespaces = {}
     guard = None
     try:
@@ -1076,7 +1129,11 @@ def execute(args):
         stock.save(export, "policy.json", policy.model_dump(mode="json"))
         approved, releases = stock.preflight(args.reference)
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
-        context, devices = stock.verify_host(kubeconfig, releases)
+        result["phase"] = "stale-namespaces"
+        remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
+        result["phase"] = "host"
+        # A removed stale engine may still hold the GPU for a moment: the same bounded wait as a teardown.
+        context, devices = release_gpu(stock, kubeconfig, releases)
         result["phase"] = "prepare-sensors"
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                      collection_probe="OBS-11" in checks) for side in SIDES}
@@ -1449,7 +1506,7 @@ def preboot(args):
     export = _owned_directory(root / "preboot", 0o700)
     result = {"schema": PREBOOT_SCHEMA, **PREBOOT_LABELS, "note": PREBOOT_NOTE, **stock.source_provenance(),
               "phase": "preflight", "verdict": "PREBOOT_FAILED", "reason_codes": [], "versions": {},
-              "namespace_cleanup": {}}
+              "namespace_cleanup": {}, "stale_namespaces_removed": []}
     namespaces = {}
     try:
         deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
@@ -1457,7 +1514,15 @@ def preboot(args):
         checks = campaign.single_gpu_checks(pack)
         approved, releases = stock.preflight(args.reference)
         stock.require_model(root, args.model_root, approved)
-        context, devices = stock.verify_host(kubeconfig, releases)
+        result["phase"] = "stale-namespaces"
+        try:
+            remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
+        except ValueError as error:
+            if str(error) == "STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED":
+                result["reason_codes"].append(str(error))
+            raise
+        result["phase"] = "host"
+        context, devices = release_gpu(stock, kubeconfig, releases)
         result["phase"] = "prepare-sensors"
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                      collection_probe="OBS-11" in checks) for side in SIDES}

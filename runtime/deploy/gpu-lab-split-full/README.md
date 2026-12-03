@@ -4,9 +4,21 @@
 
 ## 대상 Pod 스냅숏
 
-통제 노드의 `byul-observation-feed`가 Kubernetes API에서 `serving-lab`의 `app=serving-engine` Pod를 조회해 `/srv/serving/observation/target-pods.json`을 5초마다 원자 교체한다. 이 원천은 엔진 노드 에이전트와 별개다. Gateway는 같은 파일을 `--target-pod-snapshot`으로 읽고, `collected_at`이 15초를 넘으면 수집 상태를 오류로 둔다. 직전 정상 확인이 있으면 `--target-stale-grace-s`(기본 600초) 이내에 요청을 처리하고 대상 검증을 `unavailable`로 표시한다. 마지막 정상 `collected_at`부터 설정값을 넘으면 `TARGET_UNAVAILABLE` 503으로 보류한다. 정상 확인 전에 원천이 없으면 즉시 503이다.
+통제 노드의 `byul-observation-feed`가 Kubernetes API에서 `serving-lab`의 `app=serving-engine` Pod를 조회해 `/srv/serving/observation/target-pods.json`을 5초마다 원자 교체한다. 이 원천은 엔진 노드 에이전트와 별개다. Gateway는 같은 파일을 `--target-pod-snapshot`으로 읽고, `collected_at`이 15초를 넘으면 수집 상태를 오류로 둔다. split-full Gateway는 `--target-pod-route-port 8000`으로 준비 상태·승인 이미지·엔진 정보를 확인한 Pod 주소에 추론 요청을 보낸다. 정상 요청의 `delivery.backend_pod`(Pod UID·이름·노드·namespace)와 `delivery.backend_generation_sha256`을 확인한다. 서비스 주소는 기존 상태 조회에 쓰인다.
 
-중단 재시험: 통제 노드에서 실제 유닛의 `ExecStart`와 PID가 위 파일의 작성자인지 확인한다. 유닛 중지 뒤 파일의 `collected_at`·mtime이 고정되고 다른 작성자가 없는지 확인한다. 마지막 정상 `collected_at`부터 15초 초과·설정값 이내에 `/api/collectors`의 `target_pods` 오류, 대상 검증 `unavailable`·`gateway_hold=null`, 정상 요청 200과 요청 기록의 `target_snapshot_stale=true`·`target_snapshot_last_confirmed_at`을 한 세트로 기록한다. 유예 재시험은 Gateway를 `--target-stale-grace-s 35`로 먼저 기동해 정상 스냅숏을 확인한 뒤 수집기를 중단한다. 설정값 초과와 Gateway의 다음 수집 주기 뒤에는 같은 정상 요청의 503 `TARGET_UNAVAILABLE`과 엔진 미전달을 확인한다. 복구 후 새 `collected_at`, 수집 `ok`, 정상 요청 200을 확인한다. 설정값을 바꾸면 두 시간창을 그 값으로 계산한다.
+직접 전달은 현재 확인된 경로가 없으면 `TARGET_UNAVAILABLE` 503을 반환한다. 최초 확인 전에도 같은 기준을 적용한다. 직전 정상 스냅숏에 대한 `target_stale_grace_s`는 서비스 주소를 사용하는 구성에서 적용된다. 따라서 과거 split-full의 35초 유예 시험 결과는 직접 전달을 켠 배포의 기대값에서 제외한다.
+
+
+## 통제 노드의 Hubble·Tetragon 피드
+
+통제 노드에서 Gateway가 마운트하는 `/srv/serving/observation`을 호스트 서비스의 출력 디렉터리로 사용한다. 관측 폴더는 호스트 작성자 소유, GID 10010, mode 2750으로 준비한다. 같은 호스트 사용자 매니저에서 `id -G`에 10010이 있는지 확인한다. Gateway는 보조 그룹 10010과 읽기 전용 마운트로 이 경로를 읽는다. 관리·감사 중계의 별도 작성자와 파일 권한은 엔진 노드 쪽 설정을 따른다.
+
+1. `deploy/gpu-lab/host/`의 `byul-observation-feed.service`와 `byul-tetragon-identities.service`, 이 폴더의 `host/byul-split-full-observation.target`을 같은 호스트 사용자의 systemd 사용자 유닛으로 설치한다. 두 서비스의 실제 `ExecStart`에서 kubeconfig context를 승인 묶음 대상 등록과 맞춘다. 호스트가 사용하는 설치 경로와 도구, `--reader-group 10010`, 출력 디렉터리를 확인한다. 기존 snapshot 전용 transient writer가 있으면 저장한 뒤 중지해 `target-pods.json` 작성자를 하나로 맞춘다.
+2. `systemctl --user daemon-reload` 후 `systemctl --user enable --now byul-split-full-observation.target`을 실행한다. 이미 두 서비스 중 하나가 실행 중일 때 설정을 바꿨다면 그 서비스를 재시작한다. 기본 feed 유닛은 Hubble·legacy Tetragon·대상 스냅숏을 쓴다. 기존 scoped Tetragon 구성이면 feed의 `--hubble-only`를 유지하고 설치기의 scoped stream 유닛이 같은 디렉터리에 쓰는지 확인한다. 한 Tetragon 출력에 두 작성자를 두지 않는다. [scoped 전환 절차](../install/README.md#scoped-tetragon-stream으로-명시-전환)
+3. `hubble.jsonl`·`hubble.heartbeat.json`, `tetragon.jsonl`·`tetragon.heartbeat.json` 각각의 소유자·GID 10010·mode 0640과 Gateway 컨테이너의 읽기를 확인한다. heartbeat의 `feed_path`는 위 Gateway 경로, `kube_context`는 승인 묶음의 context, `updated_at`은 15초 이내여야 한다. 두 수집기가 인증된 `/api/collectors`에서 `ok`이고 새 관측 행이 Gateway 기록에 들어오는지 확인한다.
+4. 식별 서비스는 Gateway가 뜬 후 현재 Gateway Pod 이름·`observation_session_id`를 `--clock-gateway-pod`·`--clock-gateway-session-id`로 반영해 재시작한다. 재기동 시 다시 맞춘다. 대상 엔진 노드의 `clock_sample: true`와 대상 Pod UID의 식별 자료를 확인한다. [식별 수집 절차](../gpu-lab/README.md)
+
+`409cdaf8` 보충 회차에서 `target_pods`는 `ok`였으나 두 센서 수집기는 `observation writer heartbeat is missing`이었다. 당시 사용한 snapshot 전용 작성기는 센서 JSONL과 heartbeat를 만들지 않는다. 별도 원본 수집 결과는 보존하되 위 서비스와 Gateway 수집 상태를 재시험에서 직접 확인한다.
 
 ## 기록 볼륨
 

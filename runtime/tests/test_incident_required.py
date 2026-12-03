@@ -96,3 +96,33 @@ def test_split_slot_without_relay_sidecar_is_stale(tmp_path):
     assert not read_slots_file(path)[0][0].get("_slot_relay_meta_error")
     (tmp_path / "relay-provenance.jsonl").touch()
     assert read_slots_file(path)[0][0]["_slot_relay_meta_error"] is True
+
+
+def test_cli_clock_is_scoped_and_relay_gap_is_padded(tmp_path):
+    import json
+    from serving_runtime.observation.window_reader import (
+        clock_gap_window, gateway_clock_scope, load_latest_clock_sample,
+    )
+
+    def t(seconds):
+        return (AT + timedelta(seconds=seconds)).isoformat()
+
+    observations = tmp_path / "obs.jsonl"
+    required = {"schema_version": "runtime-node-clock-sample/1.0", "node": "node",
+                "gateway_observation_session_id": "a" * 32, "evidence_sha256": "b" * 64,
+                "valid_from": t(-5), "valid_until": t(5), "sampled_at": t(0),
+                "offset_lower_ms": -100, "offset_upper_ms": 200}
+    samples = [required, {**required, "node": "other"},
+               {**required, "gateway_observation_session_id": "c" * 32}]
+    observations.write_text("".join(json.dumps({"observed_at": t(0), "clock_sample": x}) + "\n" for x in samples))
+    gateway = [{"phase": "final", "recorded_at": t(-1), "observation_session_id": "a" * 32,
+                "delivery": {"attempted": True, "backend_pod": {"source": "direct_pod", "node": "node",
+                                                               "pod_name": "engine", "pod_uid": "uid"}}}]
+    scope = gateway_clock_scope(gateway, "engine", AT)
+    assert scope == ("node", "a" * 32)
+    qualified = load_latest_clock_sample(observations, start_dt=AT, end_dt=AT, scope=scope)
+    assert qualified == required
+    assert clock_gap_window(AT, AT, qualified) == (
+        AT - timedelta(milliseconds=200), AT + timedelta(milliseconds=200),
+    )
+    assert gateway_clock_scope(gateway, "other", AT) is None

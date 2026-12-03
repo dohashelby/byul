@@ -18,6 +18,8 @@ from serving_runtime.observation.plugin_attribution import (
 from serving_runtime.observation.relay_gaps import read_relay_gap_coverage
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
+    clock_gap_window,
+    gateway_clock_scope,
     load_latest_clock_sample,
     read_engine_audit_window,
     read_gateway_window,
@@ -670,8 +672,6 @@ def attribute_incident_window(
     obs_rows = [_normalize_raw_tetragon_row(row, parse_errors) for row in obs_rows]
     obs_cov["corrupt_lines"] = int(obs_cov.get("corrupt_lines", 0)) + parse_errors[0]
     obs_rows = _filter_obs_by_pod(obs_rows, pod)
-    fallback_clock = load_latest_clock_sample(observation_records_path, start_dt=gw_start, end_dt=gw_end)
-    eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)
     gw_path = Path(gateway_records_path)
     gw_rows, gw_cov = read_gateway_window(
         gw_path,
@@ -680,6 +680,16 @@ def attribute_incident_window(
         margin_s=opts.gateway_margin_s,
         max_read_bytes=opts.max_read_bytes,
     )
+    scope = gateway_clock_scope(gw_rows, pod, gw_end)
+    fallback_clock = load_latest_clock_sample(
+        observation_records_path, start_dt=gw_start, end_dt=gw_end, scope=scope,
+    ) if scope else None
+    eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)
+    for row in obs_rows:
+        identity = row.get("identity")
+        sample = identity.get("clock_sample") if isinstance(identity, dict) else None
+        if isinstance(sample, dict) and (sample.get("node"), sample.get("gateway_observation_session_id")) != scope:
+            row["identity"] = {key: value for key, value in identity.items() if key != "clock_sample"}
     gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
 
     audit_bundle = None
@@ -691,7 +701,7 @@ def attribute_incident_window(
             end_dt=eng_end,
             margin_s=60.0,
             max_read_bytes=opts.max_read_bytes,
-            gap_window=(gw_start, gw_end),
+            gap_window=clock_gap_window(gw_start, gw_end, fallback_clock if clock_state == "bounded" else None),
         )
         slot_rows, slot_corrupt = read_slots_from_dir(engine_audit_path)
         audit_records.extend(slot_rows)
@@ -702,6 +712,7 @@ def attribute_incident_window(
     projected = project_request_attribution(
         obs_rows,
         gw_adapter,
+        late_clock=(lambda node, _at: (fallback_clock if node == scope[0] else None, None)) if scope else None,
         engine_audit_path=engine_audit_path,
         audit_bundle=audit_bundle,
     )

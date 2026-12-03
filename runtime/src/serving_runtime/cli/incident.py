@@ -12,6 +12,8 @@ from serving_runtime.observation.plugin_attribution import query_stage_latency_w
 from serving_runtime.observation.request_attribution import attribute_incident_window
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
+    gateway_clock_scope,
+    read_gateway_window,
     load_latest_clock_sample,
     resolve_gateway_margin_s,
 )
@@ -78,7 +80,15 @@ def _run_stage_latency(args: argparse.Namespace) -> dict[str, Any]:
     start_dt, end_dt = timestamp(args.start), timestamp(args.end)
     if start_dt is None or end_dt is None or start_dt > end_dt:
         raise ValueError("--start and --end must be valid ISO8601 timestamps with start <= end")
-    clock_sample = load_latest_clock_sample(args.observation_records, start_dt=start_dt, end_dt=end_dt)
+    options = _read_options(args)
+    rows, _ = read_gateway_window(
+        args.gateway_records, start_dt=start_dt, end_dt=end_dt,
+        margin_s=options.gateway_margin_s, max_read_bytes=options.max_read_bytes,
+    )
+    scope = gateway_clock_scope(rows, args.pod, end_dt)
+    clock_sample = load_latest_clock_sample(
+        args.observation_records, start_dt=start_dt, end_dt=end_dt, scope=scope,
+    ) if scope else None
     return query_stage_latency_window(
         args.gateway_records,
         args.engine_audit_dir,
@@ -87,7 +97,7 @@ def _run_stage_latency(args: argparse.Namespace) -> dict[str, Any]:
         min_stage_duration_ms=args.min_ms,
         pod=args.pod,
         clock_sample=clock_sample,
-        read_options=_read_options(args),
+        read_options=options,
     )
 
 

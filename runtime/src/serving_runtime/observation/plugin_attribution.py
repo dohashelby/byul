@@ -19,6 +19,7 @@ from serving_runtime.observation.relay_gaps import (
 )
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
+    clock_gap_window,
     make_stage_latency_filter,
     read_engine_audit_window,
     read_gateway_candidates_window,
@@ -733,7 +734,7 @@ def query_stage_latency_window(
             margin_s=60.0,
             max_read_bytes=opts.max_read_bytes,
             row_filter=make_stage_latency_filter(min_stage_duration_ms, _DEFAULT_LATENCY_STAGES, timestamp),
-            gap_window=(gw_start, gw_end),
+            gap_window=clock_gap_window(gw_start, gw_end, clock_sample if clock_state == "bounded" else None),
         )
     if isinstance(gateway_records, (str, Path)):
         time_candidates, gateway_coverage = read_gateway_candidates_window(

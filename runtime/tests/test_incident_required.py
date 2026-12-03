@@ -126,3 +126,20 @@ def test_cli_clock_is_scoped_and_relay_gap_is_padded(tmp_path):
         AT - timedelta(milliseconds=200), AT + timedelta(milliseconds=200),
     )
     assert gateway_clock_scope(gateway, "other", AT) is None
+
+
+def test_batch_sys_audit_keeps_every_resolved_member_and_never_sole():
+    from serving_runtime.observation.plugin_attribution import build_plugin_attribution_evidence
+
+    event = {"kind": "process_connect", "pid": 12, "tid": 14, "identity": {"pod_uid": "uid"}}
+    candidates = [{"request_id": key, "upstream_request_id": f"chatcmpl-{key}"} for key in ("a", "b", "other")]
+    batch = {"record_kind": "sys_audit", "scope": "batch", "audit_event": "socket.connect",
+             "pid": 12, "tid": 14, "pod_uid": "uid", "wall": AT.isoformat(),
+             "batch_request_ids": ["chatcmpl-a", "chatcmpl-b", "not-scoped"]}
+    for batch_ids, expected in ((batch["batch_request_ids"], {"a", "b"}), (["chatcmpl-a"], {"a"})):
+        result = build_plugin_attribution_evidence(
+            event, candidates, [{**batch, "batch_request_ids": batch_ids}], AT, AT,
+        )
+        assert result["tier"] == "plugin_candidates" and result["reason"] == "batch_scope"
+        assert result["plugin_match"] is None
+        assert {row["request_id"] for row in result["plugin_matches"]} == expected

@@ -273,11 +273,12 @@ def _match_sys_audit(
     latest: datetime,
     *,
     executable: str | None = None,
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], bool]:
     by_req: dict[str, dict[str, Any]] = {}
+    batch_scope = False
     event_category = "exec" if executable is not None else "connect"
     for rec in audit_records:
-        if rec.get("record_kind") != "sys_audit" or rec.get("scope") != "request":
+        if rec.get("record_kind") != "sys_audit" or rec.get("scope") not in ("request", "batch"):
             continue
         if _sys_audit_category(rec.get("audit_event")) != event_category:
             continue
@@ -292,7 +293,18 @@ def _match_sys_audit(
         rec_time = timestamp(rec.get("wall"))
         if rec_time is None or rec_time < earliest - _SYS_AUDIT_SLACK or rec_time > latest + _SYS_AUDIT_SLACK:
             continue
-        for cand in _resolve_candidates(rec, index):
+        if rec["scope"] == "batch":
+            member_ids = rec.get("batch_request_ids")
+            if not isinstance(member_ids, list) or not member_ids:
+                continue
+            batch_scope = True
+            matches = [
+                candidate for member in member_ids if isinstance(member, str)
+                for candidate in _resolve_candidates({"request_id": member}, index)
+            ]
+        else:
+            matches = _resolve_candidates(rec, index)
+        for cand in matches:
             if cand["request_id"] in by_req:
                 continue
             by_req[cand["request_id"]] = {
@@ -301,7 +313,7 @@ def _match_sys_audit(
                 "pid": rec.get("pid"), "tid": rec.get("tid"),
                 "wall": rec.get("wall"), "plugin_sha256": rec.get("plugin_sha256"),
             }
-    return by_req
+    return by_req, batch_scope
 
 
 def _match_sync_stage_slot(
@@ -398,9 +410,9 @@ def build_plugin_attribution_evidence(
 
     exec_key = _exec_audit_key(event) if event_category == "exec" else None
     audit_pid, audit_tid, executable = (exec_key[0], None, exec_key[1]) if exec_key else (pid, tid, None)
-    sys_matches = {}
+    sys_matches, batch_scope = {}, False
     if event_category == "connect" or exec_key is not None:
-        sys_matches = _match_sys_audit(
+        sys_matches, batch_scope = _match_sys_audit(
             audit_records, index, pod_uid, audit_pid, audit_tid, earliest, latest,
             executable=executable,
         )
@@ -425,10 +437,12 @@ def build_plugin_attribution_evidence(
     hit = _finalize_matches(
         combined,
         coverage=coverage,
-        force_candidates=slot_overflow or gap_affected or stale_slot,
+        force_candidates=batch_scope or slot_overflow or gap_affected or stale_slot,
         include_relay_gap=False,
     )
     if hit is not None:
+        if batch_scope:
+            hit["reason"] = "batch_scope"
         if "reason" not in hit and (slot_overflow or gap_affected or stale_slot):
             hit["reason"] = (
                 "slot_overflow" if slot_overflow else ("slot_copy_predates_event" if stale_slot else "relay_gap_overlap")

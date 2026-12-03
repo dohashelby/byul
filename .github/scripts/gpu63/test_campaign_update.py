@@ -1078,3 +1078,31 @@ def test_a_stale_namespace_that_stays_stops_the_run_before_the_host_check(tmp_pa
         assert result["phase"] == "stale-namespaces"
         assert result["diagnostic"] == "STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED" and "report_id" not in result
     assert result["stale_namespaces_removed"] == ["campaign-old-baseline"] and result["namespace_cleanup"] == {}
+
+
+def test_lifecycle_diagnostics_keep_only_sensor_log_lines_and_path_modes(tmp_path):
+    folder = tmp_path / "run" / "baseline"
+    (folder / "lifecycle-assets").mkdir(parents=True)
+    (folder / "lifecycle-assets" / "settings.json").write_text("{}")
+    (folder / "lifecycle-data" / "s1").mkdir(parents=True)
+
+    class Stock:
+        calls = []
+
+        def kube(self, kubeconfig, *args, **kwargs):
+            self.calls.append(args)
+            return (b"INFO model loaded\nguard sensor: install failed: PermissionError\n"
+                    b"user prompt text that must not be kept\n")
+
+        def diagnostic(self, error):
+            return type(error).__name__
+
+    stock = Stock()
+    out = front.lifecycle_diagnostics(stock, "kc", {"run": "r1", "folder": folder, "session": "s1"})
+    assert out["engine_log"] == ["guard sensor: install failed: PermissionError"]
+    assert stock.calls[0][:4] == ("-n", "r1", "logs", "deployment/serving-engine")
+    by_path = {row["path"]: row for row in out["paths"]}
+    assert by_path["baseline/lifecycle-assets/settings.json"]["kind"] == "file"
+    assert by_path["baseline/lifecycle-data/s1"]["kind"] == "dir"
+    assert by_path["baseline/sensor-chain"]["kind"] == "absent"
+    assert all(set(row) <= {"path", "kind", "mode", "uid", "gid"} for row in out["paths"])

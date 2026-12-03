@@ -31,6 +31,7 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 import os
+import re
 from pathlib import Path
 import time
 
@@ -1433,6 +1434,46 @@ def overlay_readiness(stock, kubeconfig, state, captured, container_name="engine
     return report
 
 
+SENSOR_LOG_PATTERN = re.compile(r"guard|sitecustomize|lifecycle|sensor|Traceback|Error|denied", re.IGNORECASE)
+
+
+def lifecycle_diagnostics(stock, kubeconfig, state, *, limit=80):
+    """Why the sensor wrote nothing: boot-time engine log lines and the host modes of its paths.
+
+    The pre-boot sends no inference request, so the engine log holds startup lines only.
+    Only lines matching the sensor pattern are kept (at most `limit`, each cut to 300 chars).
+    Host paths are reported as mode/owner/kind relative to the side folder, never their content.
+    """
+    out = {"engine_log": None, "log_error": None, "paths": []}
+    try:
+        raw = stock.kube(kubeconfig, "-n", state["run"], "logs", "deployment/serving-engine", "-c", "engine",
+                         "--tail=2000", limit=4 * 1024 * 1024, timeout=40)
+        lines = [line[:300] for line in raw.decode("utf-8", "replace").splitlines() if SENSOR_LOG_PATTERN.search(line)]
+        out["engine_log"] = lines[-limit:]
+    except Exception as error:  # noqa: BLE001 - diagnostics never change the verdict
+        out["log_error"] = stock.diagnostic(error)
+    folder = Path(state["folder"])
+    candidates = [folder.parent, folder, *(folder / name for name in ("lifecycle-assets", "lifecycle-data", "profiler-traces",
+                                                         "sensor-chain"))]
+    if state.get("session"):
+        candidates.append(folder / "lifecycle-data" / state["session"])
+    for child in ("lifecycle-assets", "sensor-chain"):
+        base = folder / child
+        if base.is_dir():
+            candidates += sorted(base.rglob("*"))[:40]
+    for path in candidates:
+        name = str(path.relative_to(folder.parent))
+        try:
+            info = path.lstat()
+        except OSError:
+            out["paths"].append({"path": name, "kind": "absent"})
+            continue
+        kind = "link" if path.is_symlink() else "dir" if path.is_dir() else "file"
+        out["paths"].append({"path": name, "kind": kind, "mode": oct(info.st_mode & 0o7777),
+                             "uid": info.st_uid, "gid": info.st_gid})
+    return out
+
+
 def preboot_version(stock, kubeconfig, context, devices, releases, state, namespaces, output):
     """Boot one version with the campaign render and overlay, check readiness, tear it down."""
     version = state["release"]["version"]
@@ -1457,6 +1498,8 @@ def preboot_version(stock, kubeconfig, context, devices, releases, state, namesp
         report["phase"] = "lifecycle"
         report["lifecycle"] = lifecycle_loaded(state, version)
         codes += report["lifecycle"]["codes"]
+        if report["lifecycle"]["codes"]:
+            report["lifecycle_diagnostics"] = lifecycle_diagnostics(stock, kubeconfig, state)
         report["phase"] = "overlay"
         overlay = overlay_readiness(stock, kubeconfig, state, captured)
         report.update({key: overlay[key] for key in ("overlay_qualification", "lif01_overlay", "sup04")})

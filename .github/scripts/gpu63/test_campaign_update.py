@@ -31,7 +31,7 @@ def _stock():
 
 def test_sensors_are_added_as_the_declared_overlay_only():
     deployment, metadata = _stock()
-    overlay = front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION)
+    overlay = front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION, profiler=True)
     container = deployment["spec"]["template"]["spec"]["containers"][0]
     # LIF-01 accepts exactly this declaration and compares argv + overlay args.
     env, args = sensor_overlay({"guard_sensor_overlay": overlay})
@@ -141,7 +141,7 @@ def test_publish_is_atomic_and_readable(tmp_path):
 def test_stock_checks_see_the_stock_pod_under_the_declared_overlay():
     deployment, metadata = _stock()
     original = deepcopy(deployment["spec"]["template"])
-    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION)
+    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION, profiler=True)
     template = deployment["spec"]["template"]
     assert stock.strip_sensor_overlay(template, None) is template
     assert stock.strip_sensor_overlay(template, metadata["sensor_overlay"]) == original
@@ -151,7 +151,7 @@ def test_stock_checks_see_the_stock_pod_under_the_declared_overlay():
 @pytest.mark.parametrize("change", ["extra-env", "dropped-arg", "moved-mount", "other-host"])
 def test_anything_beyond_the_declared_overlay_still_fails_the_stock_checks(change):
     deployment, metadata = _stock()
-    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION)
+    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION, profiler=True)
     template = deployment["spec"]["template"]
     container = template["spec"]["containers"][0]
     if change == "extra-env":
@@ -367,8 +367,8 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     assert all("REQ-07" not in cfg["sides"][side].get("check_config", {}) for side in front.SIDES)
     for side in front.SIDES:
         checks = cfg["sides"][side]["check_config"]
-        # The lifecycle sensor is not attached on the stock target (2026-12-01): no lifecycle prepared.
-        assert "prepared" not in checks.get("LIF-10", {})
+        # The lifecycle sensor is attached again (2026-12-03 D1): every shared member gets the prepared.
+        assert checks["LIF-10"]["prepared"].endswith(f"/{side}/lifecycle-prepared/manifest.json")
         assert checks["REQ-18"]["prepared"].endswith(f"/{side}/engine-callbacks/manifest.json")
         assert cfg["sides"][side]["run_binding"]["OBS-11"]["record_session"]
     # Candidate callback manifests appear before the target and name the published target.
@@ -419,7 +419,7 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
 def test_the_api_servers_omitted_false_read_only_is_the_same_mount():
     deployment, metadata = _stock()
     original = deepcopy(deployment["spec"]["template"])
-    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION)
+    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION, profiler=True)
     live = deepcopy(deployment["spec"]["template"])
     # As read back from Kubernetes (first AWS campaign run, 2026-12-01): `readOnly: false` is omitted.
     for row in live["spec"]["containers"][0]["volumeMounts"]:
@@ -627,7 +627,7 @@ def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_ov
     hosts = {**HOSTS, "record-transport": "/run/transport"}
     # A declared launch command, so the launch comparison runs instead of SUP04_LAUNCH_UNDECLARED.
     deployment["spec"]["template"]["spec"]["containers"][0]["command"] = ["/usr/local/bin/entry"]
-    overlay = front.attach_sensors(deployment, metadata, hosts, PARTS, SESSION)
+    overlay = front.attach_sensors(deployment, metadata, hosts, PARTS, SESSION, profiler=True)
     container = deployment["spec"]["template"]["spec"]["containers"][0]
     assert {row["mountPath"]: row["readOnly"] for row in container["volumeMounts"]}["/guard-record-transport"] is True
     target = {"guard_sensor_overlay": overlay, "guard_sensor_mounts": stock.sensor_mounts_declaration(metadata["sensor_overlay"]),
@@ -644,3 +644,35 @@ def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_ov
     assert excluded["args"] == overlay["args"] and len(overlay["args"]) == 4
     assert [row["name"] for row in excluded["env"]] == ["PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"]
     assert result["reasons"] == [] and result["diagnostic_codes"] == []
+
+
+def test_campaign_overlay_carries_lifecycle_without_profiler_arguments_and_qualifies_for_reads():
+    # 2026-12-03 D4: the lifecycle part and the profiler-traces mount, no LIF-14 profiler arguments.
+    # D1/D5: the stock target records the original container; the readers admit exactly this Pod.
+    from guard.executors import sensor_overlay_target
+    deployment, metadata = _stock()
+    template = deployment["spec"]["template"]
+    template["spec"]["containers"][0]["command"] = ["/usr/local/bin/entry"]
+    original = deepcopy(template)
+    hosts = {name: path for name, path in HOSTS.items() if not name.startswith("native-input")}
+    parts = {"lifecycle": "a" * 64, "engine_callbacks": "b" * 64}
+    overlay = front.attach_sensors(deployment, metadata, hosts, parts, SESSION)
+    container = template["spec"]["containers"][0]
+    env, args = sensor_overlay({"guard_sensor_overlay": overlay})
+    assert args == [] and container["args"] == ARGV and set(env) == {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"}
+    assert "/guard-profiler-traces" in {row["mountPath"] for row in container["volumeMounts"]}
+    with pytest.raises(ValueError, match="^CAMPAIGN_SENSOR_MOUNTS_INVALID$"):
+        front.attach_sensors(*_stock(), {"sensor-chain": "/run/chain", "lifecycle-data": "/run/data",
+                                          "engine-callbacks": "/run/c"}, {"engine_callbacks": "b" * 64}, profiler=True)
+    stock_pod = stock.strip_sensor_overlay(template, metadata["sensor_overlay"])
+    assert stock_pod == original
+    target = {"lab": False, "guard_sensor_overlay": overlay,
+              "guard_sensor_mounts": stock.sensor_mounts_declaration(metadata["sensor_overlay"]),
+              "guard_stock_container": sensor_overlay_target.stock_container_record(stock_pod, "engine"),
+              "engine": {"command": container["command"]}, "comparison_config": {"launch": {"argv": list(ARGV)}}}
+    pod = {"metadata": {"uid": "u"}, "spec": deepcopy(template["spec"])}
+    qualification = sensor_overlay_target.qualify(target, pod, "engine")
+    assert qualification["excluded_mounts"] == sorted(hosts)
+    # The env record keeps names and value hashes only.
+    assert [set(row) for row in target["guard_stock_container"]["env"]] == [
+        {"name", "value_sha256", "value_from_sha256"}]

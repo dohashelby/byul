@@ -68,6 +68,11 @@ def finalize(raw, env, pack, *, runner=None):
         # The sealing member's target first; any member's Kubernetes target names the same engine Pod.
         order = sorted(members, key=lambda cid: cid != 'LIF-14')
         target = load_bounded_json(members[order[0]]['target'])
+        if target['lab'] is not True:
+            # Sealing writes the session control file: a state change, never done on a stock
+            # target even under its qualified sensor overlay (2026-12-03 D3). The members there
+            # close on live checkpoint coverage; the session stays open until the Pod goes.
+            raise ValueError('SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED')
         native_target = {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': target['lab'],
                          'run_id': target['kubernetes']['run_id'], 'environment_ref': env.ref().model_dump(mode='json'),
                          'kubernetes': {key: target['kubernetes'][key] for key in ('context', 'engine')}}

@@ -1,3 +1,16 @@
+## 2026-12-03 — 기본 대상 + 선언 오버레이 센서 읽기(설계안 D1~D7)
+
+사용자 결정("설계안으로", 2026-12-03). 설계는 `docs/dev-1/stock-overlay-observation-target.md`.
+
+- D1 경계: `lab: false` 대상이라도 해시된 대상에 선언한 guard 센서 오버레이(env·args·마운트)가 실제 엔진 Pod와 정확히 맞고, 오버레이를 뺀 Pod가 대상에 기록한 원본 컨테이너와 같으면 guard 센서 기록 읽기만 허용한다. 고정 읽기 프로그램의 `kubectl exec` 실행도 포함한다. 새 모듈 `executors/sensor_overlay_target.py`가 판정하고, SUP-04 `execution_scope` 함수를 입장 조건으로 다시 쓴다(판정 관측값으로 쓰지 않음). 이 결정은 아래 2026-12-01 "기본 대상 일괄의 센서 점검과 Gateway 점검" 첫 항목의 reader 범위(lifecycle 기록 읽기는 lab 대상만)와 "읽을 수 없는 lifecycle 센서를 일괄 엔진 Pod에서 뺀다"를 대체한다. 상태 변경은 소유 표식이 있을 때만 보낸다는 2026-11-02 결정은 유지한다.
+- 같은 날 2026-12-01 "기본 대상 일괄 유지"의 lab 대상 전환 기각(lab 대상은 출처를 EXAMPLE로 낮춤)은 유지한다. 이 결정은 `lab: false`를 그대로 두므로 그 기각에 해당하지 않는다.
+- D2 출처: 오버레이 대상에서 읽은 증거의 출처 상한은 DECLARED다. MEASURED로 올리지 않는다(생산자 인증 수단이 없음, INV-02). reader 보고는 `producer_authenticated: False`를 유지하고 `target_class: stock_sensor_overlay`와 자격 문서 SHA-256을 남긴다. 처음 목표 "MEASURED 관측 대상"은 "COMPLETED·DECLARED"로 고친다.
+- D3 seal: 기본 대상에서는 세션 봉인을 막는다(reader가 seal 프로그램을 거부, 공유 세션 정리는 `SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED`). 2026-11-30 "판본의 마지막에 한 번만 봉인"은 기본 대상에는 적용하지 않는다. 공유 구성원(LIF-10·12, REQ-12)은 checkpoint coverage로 닫으므로 판정은 열린다.
+- D4 센서: 두 판본 모두 lifecycle 부품과 profiler-traces 마운트를 다시 붙이고 LIF-14 profiler 인자는 붙이지 않는다(`attach_sensors(..., profiler=False)`).
+- D5 대상 계약: 대상에 원본 컨테이너 기록 `guard_stock_container`(`guard-stock-container/1`: 마운트·볼륨·env 이름과 값 SHA-256·컨테이너 이름 목록)를 더한다. env 원문은 넣지 않는다. 일괄 앞단(`stock_capture.observe`)이 오버레이를 뺀 실제 Pod에서 만든다.
+- D6 원인: 코드는 `KUBERNETES_LAB_TARGET_REQUIRED`를 유지하고 점검별 원인 코드를 "; " 뒤에 붙인다(`kubernetes_lab_targets.LAB_TARGET_CAUSES`). LIF-07(초기화)·LIF-14(profiler 제어)를 실행 전 관문에 더해 NOT_RUN으로 멈춘다. LIF-12, REQ-12는 정적 오버레이 선언이 유효하면 관문을 통과하고 실제 Pod 확인은 실행기 안에서 한다. LIF-10은 설계대로 관문에 넣지 않는다(검토 경로 확인이 먼저이고, 자격 없는 대상은 실행기 안의 reader가 거부한다).
+- D7 REQ-08: 11회차에는 uvicorn 소스 2개(`uvicorn/protocols/http/h11_impl.py`, `httptools_impl.py`)만 이미지 소스 수집에 더한다. 관문·프로필·두 판본 GPU 재자격은 12회차에 따로 결정한다.
+
 ## 2026-12-03 — 가상기업 VE-NURI 열린 결정(사용자 위임)
 
 - REQ-07 렌더 입력 한도는 회사 업무 예산(VE-NURI 1792)을 쓰고, 일괄 실측은 REQ-07에만 관측 토큰 예산 65536을 두 판본에 같게 준다. REQ-09는 실행기 상한 512 때문에 127을 유지한다.
@@ -7,7 +20,7 @@
 
 ## 2026-12-01 — 기본 대상 일괄의 센서 점검과 Gateway 점검
 
-- 제품의 lifecycle 기록 읽기와 초기화·종료·profiler·usage 실행기는 소유 lab 대상(`lab: true`)만 받는다(`runtime/kubernetes_binding.validate_capture_target`의 `require_lab`). 기본 대상 일괄(1안)에서는 LIF-07·10·12·14, REQ-12, OBS-05가 센서를 읽을 수 없다. 사용자 결정: lab 경계를 바꾸지 않고 이 6개는 "lab 대상 필요"를 원인으로 기록한 UNKNOWN으로 둔다. 읽을 수 없는 lifecycle 센서·LIF-14 profiler 인자는 일괄 엔진 Pod에서 뺀다. callback 센서(REQ-17·18)는 기본 대상에서 읽히므로 남긴다.
+- 제품의 lifecycle 기록 읽기와 초기화·종료·profiler·usage 실행기는 소유 lab 대상(`lab: true`)만 받는다(`runtime/kubernetes_binding.validate_capture_target`의 `require_lab`). 기본 대상 일괄(1안)에서는 LIF-07·10·12·14, REQ-12, OBS-05가 센서를 읽을 수 없다. 사용자 결정: lab 경계를 바꾸지 않고 이 6개는 "lab 대상 필요"를 원인으로 기록한 UNKNOWN으로 둔다. 읽을 수 없는 lifecycle 센서·LIF-14 profiler 인자는 일괄 엔진 Pod에서 뺀다. callback 센서(REQ-17·18)는 기본 대상에서 읽히므로 남긴다. (reader 범위와 lifecycle 센서 제거는 2026-12-03 D1·D4로 대체됨)
 - REQ-01·03·06의 Kubernetes 실행기는 Gateway·바깥 probe Pod가 있는 대상(`kubernetes_routes`)을 요구한다. 사용자 결정: 실측 앞단이 판본 namespace에 lab Gateway·바깥 probe Pod를 띄워 대상에 선언한다.
 
 ## 2026-12-01 — 기본 대상 일괄 유지, UNKNOWN 수치 목표 대신 원인 보고, 팩 정의 보완

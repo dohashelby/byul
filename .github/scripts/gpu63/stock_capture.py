@@ -21,6 +21,7 @@ from guard.adapters.vllm_startup_load import (compile_cache_profile, graph_captu
                                               safetensors_reader_profile, source_profile)
 from guard.executors.execution_scope import SENSOR_MOUNTS_SCHEMA
 from guard.executors.kubernetes_normal_startup_load import capture_startup_log_prefix
+from guard.executors.sensor_overlay_target import stock_container_record
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import capture_pipes, strict_json
 from guard.runtime.kubernetes_binding import verify_owned_pod
@@ -629,6 +630,10 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
     if metadata.get("sensor_overlay") is not None:
         target["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
         target["guard_sensor_mounts"] = sensor_mounts_declaration(metadata["sensor_overlay"])
+        # The original container under the overlay (2026-12-03 D5): mounts, volumes and environment
+        # names with value SHA-256 only. The sensor record readers admit this stock target only when
+        # the running Pod minus the declared overlay is exactly this.
+        target["guard_stock_container"] = stock_container_record(stock_engine, "engine")
     try:
         target["startup_log_prefix"] = capture_startup_log_prefix(target, env)
     except ValueError as error:

@@ -10,6 +10,7 @@ from guard.runtime.kubernetes_http import REQUEST_ATTEMPTS_PROFILE
 from .kubernetes_request_termination import KubernetesRequestTerminationExecutor,_time
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from . import sensor_overlay_target
 from guard.configuration import SHARED_LIFECYCLE_OPTION
 
 
@@ -64,10 +65,13 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
         target={"schema":"guard-kubernetes-lifecycle-target/1","lab":ctx.target["lab"],"run_id":ctx.cprobe.binding["run_id"],
             "environment_ref":ctx.env.ref().model_dump(mode="json"),
             "kubernetes":{"context":ctx.cprobe.binding["context"],"engine":ctx.cprobe.binding["engine"]}}
-        reader=None;packet=None;bycase={};sealed=False;binding_hashes={}
+        reader=None;packet=None;bycase={};sealed=False;binding_hashes={};overlay=None
         try:
+            # A stock target reads its sensor records only under its exact declared overlay (2026-12-03 D1).
+            overlay=sensor_overlay_target.for_reader(ctx.target,ctx.cprobe,summary)
             reader=KubernetesLifecycleReader(target,ctx.env,ctx._termination_prepared,runner=self.runner,
-                binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120))
+                binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120),
+                overlay_qualification=overlay)
             reader.snapshot()
             for case in CASES:
                 if case in {"disconnect","replacement"} and not all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]):continue
@@ -132,6 +136,7 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                     packet=capture_session(reader,target,container=engine["container"],image=engine["image"],prepared=ctx._termination_prepared,
                         owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                 except Exception:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CAPTURE_UNAVAILABLE")
+                sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,summary)
                 summary["native"]={"sealed":sealed,"session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),
                     "recorded_files_covered":bool(packet and packet["recorded_files_covered"]),"transport":reader.report(),
                     "capture_sha256":[r["capture"]["provenance"]["capture_sha256"] for r in packet["recordings"] if r["capture"]] if packet else []}
@@ -147,7 +152,8 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "REQUEST_ATTEMPT_POLICY_WINDOW_UNVERIFIED","REQUEST_ATTEMPT_NATIVE_PREFLIGHT_UNAVAILABLE","REQUEST_ATTEMPT_SEAL_UNVERIFIED","REQUEST_ATTEMPT_CAPTURE_UNAVAILABLE",
             "REQUEST_ATTEMPT_OUTPUT_CAPTURE_INCOMPLETE","REQUEST_ATTEMPT_OUTPUT_LINK_UNAVAILABLE",
             "REQUEST_ATTEMPT_EVENT_BOUND_REACHED","REQUEST_ATTEMPT_INVOCATION_CAPTURE_INCOMPLETE","REQUEST_ATTEMPT_BODY_CALLBACK_UNAVAILABLE",
-            "REQUEST_ATTEMPT_BINDING_KEY_UNAVAILABLE","REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED"}
+            "REQUEST_ATTEMPT_BINDING_KEY_UNAVAILABLE","REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED",
+            sensor_overlay_target.RECHECK_UNVERIFIED}
         ctx._termination_gap=bool(incomplete or gaps.intersection(summary["diagnostic_codes"]) or summary["http_transport"]["collection_gap"])
         ctx._termination_cleanup=list(summary["http_transport"]["cleanup_errors"])
         if reader is not None and reader.report().get("parent_cleanup_unverified"):

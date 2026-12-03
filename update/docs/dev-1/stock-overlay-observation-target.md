@@ -1,6 +1,6 @@
 # 기본 대상 + 선언 오버레이를 센서 읽기 대상으로 받기 (2번 설계)
 
-이 문서는 설계 문서입니다. 아직 아무것도 구현하지 않았습니다. 경로는 `update/src/guard/` 기준이고, `.github/`와 `update/` 최상위 문서는 따로 적었습니다. 조사는 읽기와 grep만으로 했습니다. 코드로 확인하지 못한 내용은 "확인 필요"로 표시했습니다.
+사용자가 2026-12-03에 권장안(D1~D7 모두 가)으로 결정했고("설계안으로"), 5.1의 1~8과 7장 시험을 구현했습니다. 결정 기록은 `DECISIONS.md` 2026-12-03 항목입니다. 경로는 `update/src/guard/` 기준이고, `.github/`와 `update/` 최상위 문서는 따로 적었습니다. 처음 "확인 필요"로 남긴 항목은 코드를 읽어 그 자리에 답을 적었습니다. 구현 결과와 설계와 다른 점은 9장에 있습니다. 시험은 로컬에서 실행하지 않았고 PR CI로 확인합니다. GPU 실측 전이므로 아래 "예상"은 완료·PASS가 아닙니다.
 
 ## 1. 배경과 목표
 
@@ -65,9 +65,10 @@ lab이 아닐 때 lifecycle 계열 증거의 상한은 DECLARED입니다.
    - 필요한 part의 마운트가 모두 `excluded`에 있습니다.
 5. `classify_code_surface`(`execution_scope.py:138-188`)의 **`reasons` 전체가 비어 있습니다.** `unexplained_code_env`만 보면 안 됩니다. command 변경, args 변경, 오버레이 env 변경·누락, envFrom, 코드 경로 위 후보 마운트는 모두 `reasons`에만 들어갑니다. 이 검사로 command와 args가 "원본 launch argv + 오버레이 args"와 정확히 같은지 확인됩니다.
 6. **후보 마운트(`candidates`)가 캠페인 원본 Pod의 마운트 집합과 같습니다.** `classify_mounts`는 목록 밖 마운트를 candidates로 옮길 뿐 진단 코드를 붙이지 않습니다(:113 부근). 그래서 이 조건이 없으면 일반 마운트를 하나 더해도 통과합니다.
-   - **확인 필요**: 대상 JSON에 원본 마운트 목록이 기록돼 있는지. 없으면 기록 항목을 추가해야 하고, 그것은 대상 계약 변경입니다(결정 D5).
-7. **env 전체 비교 (확인 필요)**: 오버레이 env를 뺀 live env가 원본 launch env와 같은지 보는 기존 함수가 없습니다. `classify_code_surface`는 오버레이 env와 `CODE_PATH_ENV`만 봅니다. 새로 구현하거나, 범위를 "코드 경로 env만"으로 한정한다고 문서에 적어야 합니다.
-   - 참고: 앞단이 `VLLM_USE_V2_MODEL_RUNNER`를 따로 넣습니다(`stock_capture.py:406`).
+   - 확인 결과: 대상 JSON에는 원본 마운트·볼륨·env 목록이 없었습니다. 있던 것은 `engine.command`, `comparison_config.launch`(argv·max_model_len·offline_env·chat_template), Pod 결합(`kubernetes.engine`)과 오버레이 선언뿐입니다(`.github/scripts/gpu63/stock_capture.py` `observe`, `tools/gpu_a_run_inputs.py` `target`). 그래서 D5(가)로 대상에 `guard_stock_container`(`guard-stock-container/1`)를 더했습니다. 앞단이 오버레이를 뗀 실제 Pod에서 만들고(`stock_container_record`), 키는 `container`, `pod_containers`(initContainers·containers·ephemeralContainers 이름), `mounts`, `volumes`, `env`입니다.
+7. **env 전체 비교**: 기존 함수가 없어 새로 구현했습니다. 원본 기록에는 env 이름과 값의 SHA-256(값이 `valueFrom`이면 그 선언의 SHA-256)만 넣고 원문은 넣지 않습니다. 실제 Pod env에서 오버레이 이름을 뺀 목록을 같은 방식으로 해시해 순서까지 정확히 비교합니다(`SENSOR_OVERLAY_STOCK_ENV_CHANGED`). 그래서 "코드 경로 env만"으로 한정하지 않았습니다.
+   - 앞단이 넣는 `VLLM_USE_V2_MODEL_RUNNER=0`(`stock_capture.py` `render_side`)은 원본 env에 들어 있으므로 기록과 같이 비교됩니다.
+   - 비교하지 않는 것: 컨테이너의 securityContext·resources·ports·probe·workingDir, Pod 수준 다른 필드입니다. Pod의 컨테이너 이름 목록은 비교해서 sidecar·init·ephemeral 컨테이너 추가는 거부합니다.
 
 **결과와 실패**
 - 통과하면 `{schema:'guard-sensor-overlay-target/1', target_sha256, overlay_sha256, pod_uid, excluded_mounts}`를 돌려줍니다.
@@ -75,7 +76,7 @@ lab이 아닐 때 lifecycle 계열 증거의 상한은 DECLARED입니다.
 
 **raw Pod 읽기와 TOCTOU**
 - raw Pod는 SUP-04 선례(`executors/kubernetes_image_approval.py:100-107`)처럼 transport의 `_verify()`를 호출해서 읽습니다. 고정 파일 `runtime/kubernetes_http.py:552`는 고치지 않습니다.
-- **확인 필요**: 실행기 안에서 `_verify()`를 한 번 더 부르면 transport report나 snapshot 증거가 바뀌는지(`kubernetes_http.py:558,577-580`).
+- 확인 결과(`_verify()` 재호출): transport `report()`에는 행이 생기지 않습니다(`_call`은 `rows`에 쓰지 않음). 실패해도 `KubernetesBindingError`만 내고 `failed`를 세우지 않으므로 `collection_gap`도 바뀌지 않습니다. 모델 매핑이 있는 결합 프로필이면 `model_snapshots`의 마지막 칸을 바꾸지만, 이 값은 `kubernetes_request_binding.py`만 읽고 종료·시도·REQ-05 실행기는 읽지 않습니다. 실행기 시간 예산(`deadline`)은 그만큼 씁니다. 자격 판정은 `sensor_overlay_target.for_reader`가 reader 생성 직전에 한 번, `recheck`가 기록을 읽은 뒤 한 번 합니다.
 - TOCTOU를 줄이려고 `pod_uid`를 reader snapshot과 묶고, 읽은 뒤 한 번 더 확인합니다.
 
 ### 3.3 기존 read_only 경로 유지
@@ -96,14 +97,14 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
 |---|---|---|---|---|
 | LIF-12 | 넣음 | 두 판본 모두 COMPLETED, PASS 또는 FAIL 가능 | DECLARED | FORBID 판정(`executors/kubernetes_retry_nonoccurrence.py:55-86`), VE-NURI 정책은 FORBID(`policy-vllm0310.json:174`). `assign_request_id` 행과 checkpoint coverage가 GPU에서 실제로 나오는지 미검증 |
 | LIF-10 | 넣음 | 0.31.0(/38): PASS 또는 FAIL 가능. 0.30.0(/37): FAIL 가능, PASS 불가 | DECLARED | PASS는 `modern`(/38만 해당, `kubernetes_request_termination.py:150`)과 7개 scope 관측(`gpu_transfers`, `kv_references` 포함)에 달림. `activation_violations`는 modern과 무관하게 판정에 쓰임(:272, `LIF-10.yaml:60-62`). 7개 scope 실측은 미검증 |
-| REQ-12 | 넣음(같은 세션) | COMPLETED·UNKNOWN 또는 ABORTED | DECLARED | 실행기는 `activation_*`를 내지 않음(`kubernetes_request_attempts.py:155-161`). 이 관측값은 lab activation wrapper만 만듦(`lab_activation.py:2482-2484`). 관측값이 빠졌을 때 core가 UNKNOWN으로 처리하는지는 확인 필요 |
+| REQ-12 | 넣음(같은 세션) | COMPLETED·UNKNOWN 또는 ABORTED | DECLARED | 실행기는 `activation_*`를 내지 않음(`kubernetes_request_attempts.py:155-161`). 이 관측값은 lab activation wrapper만 만듦(`lab_activation.py:2482-2484`). 확인 결과: 빠진 관측값은 `rule_table`에서 판단 불가(None)라 FAIL도 PASS도 아닌 UNKNOWN이고(`judges/rule_table.py` `observed`·`check_rule`), `core/judge.py` `_pass_gate`가 "required observations not collected"로 PASS를 막습니다 |
 | REQ-05 (9개 밖, 회귀) | prepared가 함께 돌아옴 | reader에 자격을 넘기면 실행됨 | DECLARED | 넘기지 않으면 `kubernetes_model_authorization.py:147-154` reader가 lab:false를 거부하고, `MODEL_NATIVE_PREFLIGHT_UNAVAILABLE`로 요청 없이 끝남 |
-| LIF-07 | 뺌 | NOT_RUN 유지(원인 코드 구체화) | — | 초기화 HTTP lab 관문(`runtime/kubernetes_initialization.py:19`), 출처 EXAMPLE 고정(:251), `activation_scope_complete` False 고정(:60). TP=1이라 multiproc 지점이 불리지 않는다는 점은 확인 필요 |
-| LIF-14 | 뺌 | NOT_RUN 유지 | — | profiler start/stop은 상태 변경. 출처 EXAMPLE 고정(:330), scope False 고정(:313). profiler 인자의 `--middleware`가 모든 ASGI 요청을 감쌈(`vllm_campaign_lifecycle_sensor.py:158-166`). 시간 측정 영향은 확인 필요 |
+| LIF-07 | 뺌 | NOT_RUN 유지(원인 코드 구체화) | — | 초기화 HTTP lab 관문(`runtime/kubernetes_initialization.py:19`), 출처 EXAMPLE 고정(:251), `activation_scope_complete` False 고정(:60). TP=1 multiproc 여부는 저장소에 0.31.0 실행기 선택 원본이 없어 코드로 확정하지 못했습니다. 이번 결정으로 실행 전 NOT_RUN이므로 판정에 영향은 없습니다 |
+| LIF-14 | 뺌 | NOT_RUN 유지 | — | profiler start/stop은 상태 변경. 출처 EXAMPLE 고정(:330), scope False 고정(:313). profiler 인자의 `--middleware`가 모든 ASGI 요청을 감쌈(`vllm_campaign_lifecycle_sensor.py:158-166`). D4로 profiler 인자를 붙이지 않으므로 middleware가 없고 시간 측정 영향도 없습니다 |
 | REQ-06 | 범위 밖 | NOT_RUN 유지 | — | 저장 Responses 생성·보존이라는 상태 변경(`stored_response_contract.py:28`). lab이어도 EXAMPLE(:158), PASS 관측값 False 고정(:152-153) |
 | OBS-05 | 범위 밖 | NOT_RUN 유지. 원인에 "정책 분기 비활성" 추가 | — | VE-NURI `usage_allowed=false`. 엔진 env와 sink Pod가 필요하고, native target `lab: True`가 하드코딩됨(`kubernetes_usage_report.py:396-397`) |
 | REQ-08 | 2단계로 분리 | 이번에는 NOT_RUN | — | 아래 5.4. capture 관문 `native_input_link.py:44`, reused 자격 0건(`kubernetes_reused_input_matrix.py:119`), 0.31.0 프로필 없음 |
-| REQ-19 | 범위 밖 | 원인 기록한 UNKNOWN/NOT_RUN 유지 | — | `ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB`(`engine_sensor.py:463-465`), GPU 동기화 부작용. 기본 엔진이 V1 runner(`stock_capture.py:405-406`)라 감싼 V2 함수가 불리지 않는다는 점은 확인 필요 |
+| REQ-19 | 범위 밖 | 원인 기록한 UNKNOWN/NOT_RUN 유지 | — | `ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB`(`engine_sensor.py:463-465`), GPU 동기화 부작용. 확인 결과: 앞단이 `VLLM_USE_V2_MODEL_RUNNER=0`으로 V1 runner를 고르고(`stock_capture.py` `render_side`), callback 센서는 V2 runner 모듈(`vllm.v1.worker.gpu.states`·`sample.sampler`)이 import될 때만 감쌉니다(`adapters/vllm_engine_callback_sensor.py` `SLOT_V2_*`, V2 경로 주석). 기본 기동에서는 그 지점이 불리지 않습니다 |
 
 판정이 실제로 열릴 수 있는 것은 LIF-12(두 판본), LIF-10 0.31.0 PASS/FAIL, LIF-10 0.30.0 FAIL 쪽입니다.
 
@@ -180,7 +181,7 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
   - 0.31.0 프로필 3종이 없습니다.
   - `reused_input_qualifications.json`은 0건입니다.
   - runtime이 `cpython-3.12.3`로 하드코딩돼 있습니다(`native_input.py:56,97`).
-  - uvicorn 소스 2개를 export에 추가해야 합니다(확인 필요).
+  - uvicorn 소스 2개를 export에 추가해야 합니다. 확인 결과 REQ-08 프로필이 고정하는 소스 중 이미지 소스 수집에 없던 것은 `uvicorn/protocols/http/h11_impl.py`, `uvicorn/protocols/http/httptools_impl.py` 두 개뿐입니다(`adapters/assets/vllm_native_input_profiles.json`). 나머지 vllm 6개는 이미 들어 있습니다. D7로 이 둘을 `IMAGE_SOURCE_PATHS`에 더했습니다. vllm과 같은 site 폴더 기준으로 읽고, 없으면 null로 남습니다.
 - 비용을 줄이려면 11회차에서 `IMAGE_SOURCE_PATHS`(`campaign_update.py:294-306`)에 uvicorn 2개 경로를 더해 0.31.0 소스 bytes만 함께 수집할 수 있습니다.
 
 ## 6. 단계별 순서
@@ -232,7 +233,7 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
 - LIF-07과 LIF-14: 기본 대상에서 NOT_RUN이고, EXAMPLE EVD가 없으며, official이 유지됩니다.
 - finalize: D3 결정에 맞는 진단 코드가 나옵니다.
 
-## 8. 사용자 결정 필요 항목
+## 8. 사용자 결정 (2026-12-03 결정: D1~D7 모두 권장안 (가))
 
 - **D1 경계**
   - 선택지
@@ -258,7 +259,7 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
     - (다) 붙이지 않습니다.
   - **권장: (가).** 두 판본에 같게 적용합니다.
 - **D5 대상 계약**
-  - 3.2의 6번(원본 마운트 집합)과 7번(env 전체 비교)에 필요한 원본 정보를 대상에 기록할지 정합니다(확인 필요).
+  - 3.2의 6번(원본 마운트 집합)과 7번(env 전체 비교)에 필요한 원본 정보를 대상에 기록할지 정합니다. 확인 결과 대상에 없었으므로 (가)로 기록 항목을 더했습니다.
   - 선택지
     - (가) 기록 항목을 추가합니다. 대상 계약 변경입니다.
     - (나) 범위를 "코드 경로 env와 오버레이 목록"으로 한정하고, 한계를 문서에 적습니다.
@@ -279,4 +280,37 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
     - (나) 이번에는 하지 않습니다.
     - (다) 11회차에 함께 진행합니다.
   - **권장: (가).** AWS 비용이 들므로 확인 후 진행합니다.
+  - **결정: (가).** 11회차는 uvicorn 소스 수집만 합니다.
 
+
+## 9. 구현 결과 (2026-12-03, CI·GPU 확인 전)
+
+### 9.1 바뀐 파일
+
+- 새 `executors/sensor_overlay_target.py`: `declaration`(정적 조건 1~3과 원본 기록), `qualify`(3.2 전체), `stock_container_record`, `for_reader`·`recheck`(실행기용), `valid_qualification`.
+- `runtime/kubernetes_binding.py` `validate_capture_target`: `overlay_qualified` 키워드. lab 대상과 함께 주면 거부합니다.
+- `executors/kubernetes_lifecycle_capture.py`: `overlay_qualification` 인자(read_only와 함께 거부, Pod UID 결합 확인), seal 프로그램 거부, 보고에 `target_class`·`overlay_qualification_sha256`. `self.lab`은 False 그대로입니다.
+- 실행기 3곳(`kubernetes_request_termination.py`, `kubernetes_request_attempts.py`(LIF-12 상속), `kubernetes_model_authorization.py`): lab이 아니면 reader 생성 직전에 자격을 확인하고, 기록을 읽은 뒤 다시 확인합니다. 결과는 `summary.sensor_overlay_target`에 남습니다. 출처 상한 코드는 바꾸지 않았습니다.
+- `executors/shared_session.py` `finalize`: 기본 대상이면 봉인하지 않고 `SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED`.
+- `executors/kubernetes_lab_targets.py`: LIF-07·LIF-14 추가, 점검별 원인 코드(`LAB_TARGET_CAUSES`), LIF-12, REQ-12는 정적 오버레이 선언이 유효하면 통과. LIF-10은 관문에 넣지 않는다(아래 9.2).
+- `.github/scripts/gpu63/campaign_update.py`: lifecycle 자산·`lifecycle-data/<session>`·profiler-traces 마운트와 세션 폴더·체인 `lifecycle` 부품·`lifecycle_prepared` 반환과 판본별 prepared 조각을 되살림. `attach_sensors(..., profiler=False)`. uvicorn 소스 2개.
+- `.github/scripts/gpu63/stock_capture.py` `observe`: 대상에 `guard_stock_container`를 기록.
+- 시험: 새 `tests/test_sensor_overlay_target.py`, `tests/test_campaign_abort_causes.py`, `tests/test_shared_session_finalize.py`, `.github/scripts/gpu63/test_campaign_update.py`.
+
+### 9.2 설계와 다른 점
+
+- `qualify`는 오버레이 env·args를 인자로 받지 않고 대상의 선언에서 직접 읽습니다(`qualify(target, raw_pod, container, *, parts)`). 같은 선언을 두 번 넘기다 어긋날 여지를 없앴습니다.
+- LIF-10은 설계대로 실행 전 관문에 넣지 않습니다. 처음에는 넣었으나, 일괄 검토 경로에서 LIF-10은 검토 경로 확인(대상 고정·prepared 대조, `core/run.py`)이 관문 뒤에 오므로 기존 시험(`test_reviewed_normal_dispatch.py`의 종료 사례)이 깨져 되돌렸습니다. 오버레이 선언이 없는 기본 대상에서 LIF-10은 실행기 안에서 `SENSOR_OVERLAY_TARGET_UNQUALIFIED`를 남기고 reader가 거부합니다.
+- `qualify`는 오버레이 볼륨이 정확히 한 번씩, 제외된 행으로만 마운트됐는지도 봅니다. 같은 오버레이 볼륨을 subPath 등으로 한 번 더 마운트하거나 선언하지 않은 guard 오버레이 이름을 쓰면 `SENSOR_OVERLAY_MOUNTS_DUPLICATED`입니다. SUP-04 `classify_mounts`는 두 번째 행을 후보로만 보내고 코드를 남기지 않으며, 원본 대조는 오버레이 이름 행을 빼고 하므로 이 검사 없이는 엔진 코드 경로를 덮는 마운트가 통과할 수 있었습니다.
+- `for_reader`는 정적 선언(`declaration`)을 먼저 확인하고 그 뒤에만 Pod를 읽습니다. 선언 없는 기업 기본 대상에서 Kubernetes 읽기가 늘지 않고, 원인 코드도 `SENSOR_OVERLAY_UNDECLARED` 등 정적 코드로 남습니다. `recheck`는 자격이 있을 때만 Pod를 읽으므로 그대로입니다.
+- 원본 기록의 한계: env 값은 솔트 없는 SHA-256이라 값의 경우의 수가 적으면(예: `0`/`1`) 해시로 값을 짐작할 수 있습니다. 비밀 값은 env 원문이 아니라 Secret 참조(`valueFrom`)로 두는 것이 전제이고, `valueFrom`은 선언 자체의 해시만 남습니다. 마운트·볼륨 행은 API 선언 그대로 복사하므로 Secret·ConfigMap 이름, CSI 속성, NFS 서버 주소 같은 선언 값이 대상 파일에 남습니다(비밀 값 자체는 아님). 정확 대조에 필요한 범위라 줄이지 않았습니다.
+- 정적 관문에 원본 기록(`guard_stock_container`) 유무도 넣었습니다. 기록 없는 대상은 실행 전에 멈춥니다.
+- finalize는 "바꾸지 않아도 된다"는 안 대신 기본 대상 전용 진단 코드를 내게 했습니다. 원인을 바로 읽을 수 있게 하려는 것이고, EVD·판정과는 무관합니다.
+- D6 원인 표기는 `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_…` 형식입니다(기존 "; " 연결 관례).
+- TOCTOU: Pod의 command·args·env·volumeMounts·volumes는 생성 뒤 바꿀 수 없는 필드이고, reader의 모든 exec가 앞뒤로 소유 Pod 신원(UID·container ID 등)을 다시 확인합니다. 그 위에 읽은 뒤 자격을 한 번 더 확인합니다(`SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED`는 gap).
+
+### 9.3 남은 확인
+
+- PR CI(단위 시험, `reviewed-source` diff).
+- 시험 공백: 자격 있는 기본 대상으로 실행기 `collect`를 끝까지 도는 시험(`for_reader` → reader → `recheck`, 재확인 실패 gap)과 `_run_one`에서 LIF-07·14가 NOT_RUN이 되는 시험은 없습니다. 함수 단위 시험으로만 덮었고, GPU 사전 기동에서 실제 경로를 봅니다.
+- GPU 사전 기동(6장 4단계): /37·/38 적재, 실제 API Pod에서 `guard_stock_container` 비교가 통과하는지(볼륨 기본값 정규화 포함), LIF-01·SUP-04 제외 회귀.

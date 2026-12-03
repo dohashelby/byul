@@ -5,9 +5,9 @@ one `guard update` (all selected checks, `after_baseline` candidate binding) run
 both versions. guard never deploys: this front step does, outside the product.
 
 Parts that need no cluster:
-- `attach_sensors`: mounts, environment and the LIF-14 profiler arguments added to
-  the stock engine Pod, returned as the `guard_sensor_overlay` declaration that
-  LIF-01 accepts (only closed values; anything else still disqualifies it).
+- `attach_sensors`: mounts and environment (and, only on request, the LIF-14 profiler
+  arguments) added to the stock engine Pod, returned as the `guard_sensor_overlay`
+  declaration that LIF-01 accepts (only closed values; anything else still disqualifies it).
 - `handoff`: after guard marks the baseline as dispatched, remove the baseline
   workload, start the candidate, verify it and only then publish the candidate
   inputs, inside guard's read-only transition wait.
@@ -16,9 +16,10 @@ Parts that need no cluster:
 preflight → per version: lifecycle and callback assets, sensor chain, render + attach
 → boot the baseline and observe it → declare the candidate ENV from the baseline host
 and the candidate release → assemble the one campaign TOML → `guard update` in a
-thread → `handoff` → report → namespace cleanup. Attached: the lifecycle sensor (six
-shared-session checks, LIF-07 scenarios, the LIF-14 profiler) and the engine callback
-sensor (REQ-17 timing group, REQ-18 slot cases; REQ-19/20 need an owned lab target).
+thread → `handoff` → report → namespace cleanup. Attached: the lifecycle sensor (its records
+read by LIF-10, LIF-12 and REQ-12 on the stock target under the exact declared overlay,
+2026-12-03 D1; no profiler arguments, D4) and the engine callback sensor (REQ-17 timing
+group, REQ-18 slot cases; REQ-19/20 need an owned lab target).
 The owned startup trace (SUP-05·09·11) goes into each version's cache before its boot.
 Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
 """
@@ -68,18 +69,22 @@ def profiler_args(session):
     return ["--middleware", PROFILER_MIDDLEWARE, "--profiler-config", json.dumps(config, separators=(",", ":"))]
 
 
-def attach_sensors(deployment, metadata, hosts, parts, session=None):
+def attach_sensors(deployment, metadata, hosts, parts, session=None, *, profiler=False):
     """Add the sensors to a rendered stock engine Deployment in place.
 
     `hosts`: {mount name: host directory}; `parts`: the chain parts {sensor: sha256}.
     The original argv in `metadata["launch"]` stays unchanged: LIF-01 compares the
     running argv with it plus the declared overlay. Returns that overlay.
+    `profiler`: also append the LIF-14 profiler arguments (lifecycle part only). The
+    one-boot campaign leaves them out (2026-12-03 D4): LIF-14 profiler control is a
+    state change a stock target never runs, and the middleware would wrap every request.
     """
     if (type(hosts) is not dict or set(hosts) - set(SENSOR_MOUNTS) or not REQUIRED_MOUNTS <= set(hosts)
             or any(type(v) is not str or not v.startswith("/") for v in hosts.values())
             or type(parts) is not dict or not parts
             or set().union(*(PART_MOUNTS[name] for name in parts if name in PART_MOUNTS)) - set(hosts)
-            or set(parts) - set(PART_MOUNTS)):
+            or set(parts) - set(PART_MOUNTS) or type(profiler) is not bool
+            or profiler and "lifecycle" not in parts):
         raise ValueError("CAMPAIGN_SENSOR_MOUNTS_INVALID")
     spec = deployment["spec"]["template"]["spec"]
     container, = spec["containers"]
@@ -92,7 +97,7 @@ def attach_sensors(deployment, metadata, hosts, parts, session=None):
     if any(path in used or any(volume["name"] == name for volume in spec.get("volumes", []))
            for name, (path, _) in SENSOR_MOUNTS.items() if name in hosts):
         raise ValueError("CAMPAIGN_SENSOR_MOUNT_CONFLICT")
-    # The lifecycle settings and the LIF-14 profiler arguments come only with the lifecycle sensor.
+    # The lifecycle settings come only with the lifecycle sensor; its profiler arguments only on request.
     overlay_env = {"PYTHONPATH": sensor_chain.pythonpath(parts),
                    **({"GUARD_LIFECYCLE_CONFIG": LIFECYCLE_SETTINGS} if "lifecycle" in parts else {})}
     env_rows = [{"name": name, "value": value} for name, value in overlay_env.items()]
@@ -102,7 +107,7 @@ def attach_sensors(deployment, metadata, hosts, parts, session=None):
             path, read_only = SENSOR_MOUNTS[name]
             volumes.append({"name": name, "hostPath": {"path": hosts[name], "type": "Directory"}})
             mounts.append({"name": name, "mountPath": path, "readOnly": read_only})
-    overlay_args = profiler_args(session) if "lifecycle" in parts else []
+    overlay_args = profiler_args(session) if profiler else []
     environment.extend(deepcopy(env_rows))
     spec.setdefault("volumes", []).extend(deepcopy(volumes))
     container.setdefault("volumeMounts", []).extend(deepcopy(mounts))
@@ -217,31 +222,53 @@ def _owned_directory(path, mode, *, engine=False):
 
 
 def prepare_side(stock, root, side, release, model_root, *, collection_probe=False):
-    """The callback sensor, the sensor chain and the sensor-carrying engine Pod of one version.
+    """Lifecycle and callback sensors, the sensor chain and the sensor-carrying engine Pod of one version.
 
-    The lifecycle sensor is not attached (2026-12-01 user decision): its readers accept only an
-    owned lab target, and the one-boot campaign keeps the stock `lab: false` target. Those
-    checks stay UNKNOWN with that cause.
+    The one-boot campaign keeps the stock `lab: false` target. Its lifecycle sensor records are
+    read only under the exact declared overlay (2026-12-03 D1, replacing the 2026-12-01 removal):
+    the lifecycle part and the profiler-traces mount are attached on both versions, the LIF-14
+    profiler arguments are not (D4). LIF-07 and LIF-14 stop before access on a stock target.
     """
+    import shutil
+    from guard.collectors import lifecycle
     folder = _owned_directory(root / side, 0o755)
+    assets = folder / "lifecycle-prepared"
+    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=campaign_profile(release["version"]))
+    if lifecycle.load_prepared(assets / "manifest.json") != prepared:
+        raise ValueError("CAMPAIGN_LIFECYCLE_PREPARED_CHANGED")
+    pod_assets = folder / "lifecycle-assets"
+    shutil.copytree(assets, pod_assets)
+    pod_assets.chmod(0o755)
+    (pod_assets / "data").mkdir(mode=0o755)  # Mount point of the writable journal inside the read-only assets.
+    for asset in pod_assets.iterdir():
+        if asset.is_file():
+            os.chown(asset, ENGINE_UID, 0)
+            asset.chmod(0o600 if asset.name == "request-binding-key.json" else 0o444)
+    (pod_assets / "engine-callbacks").mkdir(mode=0o755)  # Mount point of the callback sensor.
     journal = _owned_directory(folder / "lifecycle-data", 0o755)
+    _owned_directory(journal / prepared["session"], 0o700, engine=True)
+    # PART_MOUNTS["lifecycle"] needs this mount even without profiler arguments (SUP-04 / overlay qualification).
+    traces = _owned_directory(folder / "profiler-traces", 0o755)
+    _owned_directory(traces / prepared["session"], 0o700, engine=True)
     callbacks, callback = prepare_callbacks(folder / "engine-callbacks")
     # The callback sensor writes its rows under the lifecycle data root, in its own session directory.
     _owned_directory(journal / callback["session"], 0o700, engine=True)
-    chain = sensor_chain.prepare(folder / "sensor-chain", {"engine_callbacks": callbacks})
+    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets, "engine_callbacks": callbacks})
     parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
                                                          collection_probe=collection_probe, approved_template=True)
     install_approved_template(metadata["chat_template"])
     record_dirs = record_transport_assets(stock, folder)
-    hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-data": str(journal),
-             "engine-callbacks": str(callbacks), "record-transport": str(record_dirs["engine"])}
-    overlay = attach_sensors(deployment, metadata, hosts, parts)
+    hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
+             "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks),
+             "record-transport": str(record_dirs["engine"])}
+    overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"], profiler=False)
     # The PLT-09 lab receivers share the namespace; the stock Pod checks leave them out.
     metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})
     return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
-            "probe": probe, "cache": cache, "folder": folder, "overlay": overlay, "chain": chain,
+            "probe": probe, "cache": cache, "folder": folder, "overlay": overlay,
+            "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
             "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs}
 
@@ -307,6 +334,10 @@ IMAGE_SOURCE_PATHS = (
     # same probe on both releases; today only 0.31.0 is reviewed, so the fixtures differ).
     "vllm/entrypoints/serve/utils/api_utils.py", "vllm/entrypoints/serve/exception_handling/handlers/http.py",
     "vllm/tracing/__init__.py", "vllm/tracing/otel.py", "vllm/tracing/utils.py", "vllm/utils/system_utils.py",
+    # REQ-08 native-input profiles also pin these two HTTP protocol sources (adapters/assets/
+    # vllm_native_input_profiles.json); collected now for the stage-2 rows (2026-12-03 D7). Read
+    # relative to the same site root as vllm; a file absent there comes back as null.
+    "uvicorn/protocols/http/h11_impl.py", "uvicorn/protocols/http/httptools_impl.py",
 )
 IMAGE_SOURCE_FILE_LIMIT = 1024 * 1024
 # No `vllm` import (no engine code runs): locate the installed package directory and read files.
@@ -874,12 +905,16 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
 
 def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None, roles=None,
                            functional_roles=None):
-    """The one campaign TOML with each version's callback manifests and LIF-07 scenarios."""
+    """The one campaign TOML with each version's shared lifecycle prepared, callback manifests and LIF-07 scenarios."""
+    from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store))
     selected = config["update"]["allowed_checks"]
-    # No lifecycle prepared: those checks need an owned lab target (2026-12-01 user decision).
-    fragments = []
+    # Every shared-session member gets the version's lifecycle prepared (2026-12-03 D1). On the stock
+    # target the readers (LIF-10, LIF-12, REQ-12) qualify by the declared overlay; LIF-07 and LIF-14
+    # stop before access as NOT_RUN (kubernetes_lab_targets), the member order stays unchanged.
+    fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
+                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in selected]
     # One callback session per version; the candidate manifests appear with its target.
     fragments += [(side, {"engine_sensor": {"prepared": str(states[side]["callback_prepared"]),
                                             "manifest": str(states[side]["callback_manifests"] / cid / "manifest.json"),

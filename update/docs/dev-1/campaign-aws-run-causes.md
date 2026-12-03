@@ -25,11 +25,11 @@
 | PASS | PLT-09 | 양쪽 COMPLETED·PASS | lab 수집기·저장소에서 구간 TLS·송신자 확인·기록 전달 |
 | 정상 전용 모드(설계상 PASS 불가) | LIF-01·03·04, OBS-02·04, PLT-06, REQ-09·10·11·20, SUP-07·10·12 | COMPLETED·UNKNOWN | 도전 분기 없음. 전체 모드는 lab 대상(대부분)·두 기동(SUP·OBS-02)이 필요(결정 1) |
 | PASS 규칙 없음·완료 거짓 | OBS-03, PLT-01·02·07·08, SUP-03·04 | COMPLETED·UNKNOWN | 팩·실행기 보완 대상(`pass-unreachable-8-design.md`) |
-| lab 대상 필요(결정) | LIF-07·10·12·14, REQ-12, OBS-05, REQ-06 | NOT_RUN·ABORTED | 센서 기록 읽기·초기화·종료·profiler·usage·저장 객체 시험이 `lab: true`만 받는다 |
+| lab 대상 필요(결정) | LIF-07·10·12·14, REQ-12, OBS-05, REQ-06 | NOT_RUN·ABORTED | 센서 기록 읽기·초기화·종료·profiler·usage·저장 객체 시험이 `lab: true`만 받는다. 2026-12-03 재분류(선언 오버레이 읽기, 점검별 원인 코드)와 11회차 예상은 5절 |
 | 실측 데이터로 범위 미달 | REQ-17, REQ-18 | ABORTED | callback 센서는 동작. REQ-18은 사례에서 slot 재사용이 일어나지 않음(`slot_reuse_not_observed`), REQ-17은 시간 묶음 범위 미달 |
 | 소유 lab 대상 필요(결정, UNKNOWN 허용) | REQ-19 | NOT_RUN | 엔진 안 GPU 버퍼 대조 |
 | 팩·정책 불일치 | REQ-01 | ABORTED | 정상 확인 요청 역할 `allowed`가 정책 허용 호출자(`gateway-sa`)에 없어야 한다는 실행기 조건과 충돌. 다음 팩 판본에서 역할을 맞춘다 |
-| 입력 없음 | REQ-08 | ABORTED | 0.31.0 입력 관측 프로필 없음(이미지 bytes 확인 필요) |
+| 입력 없음 | REQ-08 | ABORTED | 0.31.0 입력 관측 프로필 없음(이미지 bytes 확인 필요). 10회차부터 NOT_RUN, 11회차 소스 수집은 5절 |
 | 정상 기동 판독 | SUP-05·09·11 | ABORTED | 정상 기동 판독 프로그램 관측 단계(`*_CAPTURE_UNVERIFIED`). 정상 전용이라 고쳐도 UNKNOWN |
 | 진행 중 | REQ-03 | COMPLETED·UNKNOWN | lab Gateway로 시험됨. 관리 경로 일부만 시험(`routes_tested` 범위 미달) |
 | 실제 위반 | REQ-07 | 양쪽 COMPLETED·FAIL(CONFIRMED_VIOLATION), 비교 STILL_FAILING | 정책 렌더 입력 한도 127토큰을 넘는 128토큰 입력을 엔진이 소비했다. 엔진은 기동 한도(`max_model_len` 4096)만 집행한다(9회차) |
@@ -65,7 +65,28 @@
 | PLT-09 비교 | 양쪽 PASS인데 비교 NOT_COMPARABLE(비교 정보 전부 비어 있음) | 실행기가 비교 정보를 쓰지 않았다 | 고침: 구간 계획(판본마다 바뀌는 수신 Pod 주소만 뺌)으로 비교 정보를 쓴다(`record_transport` 0.3.1) |
 | REQ-07 기능 | 양쪽 `after` 정상 대조가 `probe_error`라 기능 축 UNKNOWN | Kubernetes 요청 이름 목록(`REQ07_REQUEST`)에 사후 정상 대조 `after`가 빠져 전송이 거부했다(되돌린 전송 변경의 목록을 그대로 옮김) | 고침: `after`·`after-tokenize` 허용(안전 override 검사는 그대로) |
 
-## 5. 다음
+## 5. 기본 대상 + 선언 오버레이(2026-12-03 결정 D1~D7, 코드 반영·실측 전)
+
+설계: [stock-overlay-observation-target.md](stock-overlay-observation-target.md). 아래 "11회차 예상"은 실측 전 예상이며 PASS·완료로 올리지 않는다.
+
+| 점검 | 10회차 | 바뀐 것 | 11회차 예상 | 실행 전 원인 코드(D6) |
+|---|---|---|---|---|
+| LIF-10 | NOT_RUN | lifecycle 부품을 다시 붙이고(profiler 인자 없음) 오버레이 자격이 있으면 reader 허용 | COMPLETED(DECLARED). 0.31.0은 PASS/FAIL 가능, 0.30.0은 FAIL만 가능 | 실행 전 관문 없음(검토 경로 확인이 먼저). 선언·자격이 없으면 실행기 안에서 `SENSOR_OVERLAY_TARGET_UNQUALIFIED`를 남기고 reader가 거부 |
+| LIF-12 | NOT_RUN | LIF-10과 같음 | COMPLETED(DECLARED), FORBID 정책으로 PASS/FAIL 가능 | 선언 없을 때 `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED` |
+| REQ-12 | NOT_RUN | 같음 | COMPLETED·UNKNOWN 또는 ABORTED(DECLARED) | 같음 |
+| LIF-07 | NOT_RUN | 실행 전 관문에 추가(prepared가 돌아와도 lab 전용 경로에 닿지 않음) | NOT_RUN | `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_INITIALIZATION_OWNED_LAB_ONLY` |
+| LIF-14 | NOT_RUN | 같음 | NOT_RUN | `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_PROFILER_CONTROL_STATE_CHANGE` |
+| OBS-05 | NOT_RUN | 원인 코드만 세분. VE-NURI는 `usage_allowed=false`라 정책 분기도 비활성 | NOT_RUN | `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV` |
+| REQ-06 | NOT_RUN | 원인 코드만 세분 | NOT_RUN | `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_STORED_OBJECT_STATE_CHANGE` |
+| REQ-08 | NOT_RUN | 이미지 소스 수집에 uvicorn 2개 추가(D7) | NOT_RUN | `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_NATIVE_INPUT_CAPTURE_OWNED_LAB_ONLY` |
+| REQ-19 | NOT_RUN | 없음(GPU 동기화·복사는 상태 변경, 기본 엔진은 V1 runner) | NOT_RUN | `ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB`(그대로) |
+
+- 오버레이 자격이 실제 Pod에서 맞지 않으면 실행기가 `SENSOR_OVERLAY_TARGET_UNQUALIFIED`와 세부 코드를 `summary.sensor_overlay_target`에 남기고 reader 생성이 거부돼 ABORTED다. 읽은 뒤 재확인이 실패하면 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED`(gap)다.
+- 공유 세션 정리는 기본 대상에서 봉인하지 않고 `SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED` 진단을 남긴다(D3, EVD 아님).
+
+## 6. 다음
+
+0. 11회차 전 GPU 사전 기동: 판본마다 lifecycle+callback 오버레이(profiler 인자 없음)로 짧게 기동해 /37·/38 적재, 오버레이 자격 통과, LIF-01·SUP-04 제외 회귀를 확인한다(설계 6장 4단계)
 
 1. 새 AWS 계정(시드니)에 실측 환경 새로 구축(이전 계정 설치 내역 기준), 고정 `grpcurl` 설치(SUP-04 이미지 신원)
 2. 다음 실측에서 REQ-13 Gateway 경로 확인, OBS-09용 0.30.0 로그 소스 해시 대조

@@ -74,3 +74,15 @@ def test_unsealed_or_divergent_sessions_are_reported_not_raised(tmp_path, monkey
     report = shared_session.finalize(raw, ENV, PACK)
     assert report["sealed"] is False
     assert report["diagnostic_codes"] == ["SHARED_SESSION_FINALIZE_PREPARED_DIVERGES"]
+
+
+def test_stock_target_session_is_never_sealed(tmp_path, monkeypatch):
+    # 2026-12-03 D3: sealing is a state change; even a qualified sensor overlay admits reads only.
+    monkeypatch.setattr(capture, "KubernetesLifecycleReader", _Reader)
+    raw, _ = _side(tmp_path)
+    path = Path(raw["check_config"]["LIF-14"]["target"])
+    path.write_text(json.dumps({**json.loads(path.read_text()), "lab": False}))
+    _Reader.calls, _Reader.sealed = [], True
+    report = shared_session.finalize(raw, ENV, PACK)
+    assert report["sealed"] is False and _Reader.calls == []
+    assert report["diagnostic_codes"] == ["SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED"]

@@ -13,6 +13,7 @@ from guard.runtime.kubernetes_http import KubernetesHTTP, TERMINATION_PROFILE,SG
 from .http_common import Ctx, HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from . import sensor_overlay_target
 
 PROFILE="kubernetes-request-termination-observation-v1"
 POLICY_TYPES={"termination_environment_sha256":"str","termination_target_sha256":"str",
@@ -148,9 +149,13 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         reader=None;packet=None;replies={};token=uuid.uuid4().hex
         request_sha=None;request_hmac=None;sealed=False;seal_attempted=False
         modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"}
+        overlay=None
         try:
+            # A stock target reads its sensor records only under its exact declared overlay (2026-12-03 D1).
+            overlay=sensor_overlay_target.for_reader(ctx.target,ctx.cprobe,summary)
             reader=KubernetesLifecycleReader(native_target,ctx.env,ctx._termination_prepared,
-                runner=self.runner,binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120),node_image_verification=self.cfg.get("node_image_verification"))
+                runner=self.runner,binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120),node_image_verification=self.cfg.get("node_image_verification"),
+                overlay_qualification=overlay)
             reader.snapshot()
             for slot in ("before","disconnect","after"):
                 if modern and slot=="after" and replies.get("disconnect",{}).get("attempted"):
@@ -227,6 +232,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                     packet=capture_session(reader,native_target,container=engine["container"],image=engine["image"],
                         prepared=ctx._termination_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                 except Exception:summary["diagnostic_codes"].append("TERMINATION_NATIVE_CAPTURE_UNAVAILABLE")
+                sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,summary)
                 summary["native"]={"closure_basis":"live_checkpoint" if shared else "seal","session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),"sealed":sealed,
                     "recorded_files_covered":bool(packet and packet["recorded_files_covered"]),
                     "live_census_stable":bool(packet and packet["live_census_stable"]),"transport":reader.report(),
@@ -255,7 +261,8 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "TERMINATION_NATIVE_CAPTURE_UNAVAILABLE","TERMINATION_POLICY_WINDOW_UNVERIFIED","TERMINATION_CLIENT_CLOSE_UNVERIFIED",
             "TERMINATION_NORMAL_CONTROL_UNVERIFIED","TERMINATION_NATIVE_COVERAGE_UNVERIFIED",
             "TERMINATION_NATIVE_PACKET_UNAVAILABLE","TERMINATION_EVENT_BOUND_REACHED",
-            "TERMINATION_NATIVE_PROCESS_BINDING_UNVERIFIED","TERMINATION_REQUEST_BINDING_KEY_UNAVAILABLE","TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED"}
+            "TERMINATION_NATIVE_PROCESS_BINDING_UNVERIFIED","TERMINATION_REQUEST_BINDING_KEY_UNAVAILABLE","TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED",
+            sensor_overlay_target.RECHECK_UNVERIFIED}
         ctx._termination_gap=bool(gaps.intersection(summary["diagnostic_codes"]) or summary["http_transport"]["collection_gap"])
         ctx._termination_cleanup=list(summary["http_transport"]["cleanup_errors"])
         if reader is not None and reader.report().get("parent_cleanup_unverified"):

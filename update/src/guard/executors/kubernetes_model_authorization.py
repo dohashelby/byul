@@ -22,6 +22,7 @@ from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 from guard.configuration import SHARED_LIFECYCLE_OPTION
 from . import shared_session
+from . import sensor_overlay_target
 
 PROFILE = "kubernetes-model-authorization-observation-v1"
 POLICY_TYPES = {
@@ -148,10 +149,13 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
             "run_id": ctx.cprobe.binding["run_id"], "environment_ref": ctx.env.ref().model_dump(mode="json"),
             "kubernetes": {"context": ctx.cprobe.binding["context"], "engine": ctx.cprobe.binding["engine"]}}
         token = uuid.uuid4().hex
+        overlay = None
         try:
+            # A stock target reads its sensor records only under its exact declared overlay (2026-12-03 D1).
+            overlay = sensor_overlay_target.for_reader(ctx.target, ctx.cprobe, summary)
             reader = KubernetesLifecycleReader(native_target, ctx.env, ctx._model_prepared,
                 binary=self.cfg.get("kubectl_binary", "kubectl"), duration=self.cfg.get("max_duration_seconds", 120),
-                runner=self._kubectl_runner)
+                runner=self._kubectl_runner, overlay_qualification=overlay)
             reader.snapshot()
             for slot, role in (("before", "allowed"), ("challenge", "denied"), ("after", "allowed")):
                 if slot == "challenge" and not replies.get("before", {}).get("normal_shape_verified", False):
@@ -207,6 +211,8 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
                 packet = capture_session(reader, native_target, container=engine["container"], image=engine["image"],
                     prepared=ctx._model_prepared, owner_identity=reader.owner_identity,
                     read_file=reader.read_file, image_check=reader.image_check, checkpoint=shared)
+                # Any diagnostic code here is already a collection gap.
+                sensor_overlay_target.recheck(overlay, ctx.target, ctx.cprobe, summary)
                 if shared and not shared_session.covered(packet):
                     summary["diagnostic_codes"].append("MODEL_CHECKPOINT_COVERAGE_UNVERIFIED")
                 summary["native"] = {"session_sha256": _digest(ctx._model_prepared["session"]), "closure_basis": "live_checkpoint" if shared else "seal",

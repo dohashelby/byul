@@ -5,7 +5,8 @@ import pytest
 
 from guard.adapters import vllm_engine_callback_sensor as sensor
 from guard.executors.engine_sensor import CALLBACK_ROW_MARGIN, callback_file_limit_reached
-from guard.executors.kubernetes_lab_targets import LAB_TARGET_CHECKS, LAB_TARGET_REQUIRED, lab_target_gap
+from guard.executors.kubernetes_lab_targets import (LAB_TARGET_CAUSES, LAB_TARGET_CHECKS, LAB_TARGET_REQUIRED,
+                                                    SENSOR_OVERLAY_CHECKS, lab_target_gap)
 
 
 def _target(tmp_path, **values):
@@ -16,9 +17,21 @@ def _target(tmp_path, **values):
 
 @pytest.mark.parametrize('check,executor', sorted(LAB_TARGET_CHECKS))
 def test_stock_target_is_a_recorded_lab_requirement(tmp_path, check, executor):
-    assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=False)}) == LAB_TARGET_REQUIRED
-    assert lab_target_gap(check, executor, {'target': _target(tmp_path)}) == LAB_TARGET_REQUIRED
+    # The code stays first; the per-check cause follows (2026-12-03 D6).
+    expected = f'{LAB_TARGET_REQUIRED}; {LAB_TARGET_CAUSES[(check, executor)]}'
+    assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=False)}) == expected
+    assert lab_target_gap(check, executor, {'target': _target(tmp_path)}) == expected
     assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=True)}) is None
+
+
+def test_initialization_and_profiler_stop_before_access_and_readers_may_qualify():
+    # LIF-07 and LIF-14 stop as NOT_RUN instead of reaching their lab-only paths and aborting;
+    # only the sensor record readers may pass on a stock target with the declared overlay (D1, D6).
+    assert {('LIF-07', 'initialization'), ('LIF-14', 'profiler_observation')} <= LAB_TARGET_CHECKS
+    assert SENSOR_OVERLAY_CHECKS == {('LIF-12', 'request_termination'), ('REQ-12', 'request_termination')}
+    # LIF-10 stays outside the gate (design 5.1): its reviewed-normal dispatch checks come first.
+    assert ('LIF-10', 'request_termination') not in LAB_TARGET_CHECKS
+    assert SENSOR_OVERLAY_CHECKS <= LAB_TARGET_CHECKS
 
 
 @pytest.mark.parametrize('section', [None, {}, {'target': ''}, {'target': 3}, {'target': '/nonexistent/target.json'}])

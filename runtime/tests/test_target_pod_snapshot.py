@@ -266,7 +266,7 @@ class TargetSnapshotTests(unittest.TestCase):
             self.assertEqual(app.target_status()["verification"]["last_confirmed_at"], pods["last_success_at"])
 
     def test_last_good_host_snapshot_has_configured_admission_deadline(self) -> None:
-        self.assertEqual(MVPConfig().target_pod_last_good_max_age_s, 60)
+        self.assertEqual(MVPConfig().target_stale_grace_s, 600)
         now = datetime.now(timezone.utc)
         item = feed._reduce_pod(raw_pod("uid-1", "containerd://one"))
         path = self.write_snapshot(snapshot([item], collected_at=now.isoformat()))
@@ -276,7 +276,7 @@ class TargetSnapshotTests(unittest.TestCase):
         app = GatewayApp(
             MVPConfig(
                 data_dir=str(self.root / "gateway"), target_path=str(self.target_path),
-                target_pod_snapshot=str(path), target_pod_last_good_max_age_s=60,
+                target_pod_snapshot=str(path), target_stale_grace_s=600,
             ),
             load_policy(POLICY), ("127.0.0.1", 1),
         )
@@ -288,26 +288,29 @@ class TargetSnapshotTests(unittest.TestCase):
         }
         pods = {"source": "target_pods", "state": "error", "last_error_kind": "OSError", "last_value": value}
         with patch.object(app, "collectors_status", return_value={"collectors": [engine, pods]}):
-            value["collected_at"] = (now - timedelta(seconds=59)).isoformat()
+            value["collected_at"] = (now - timedelta(seconds=599)).isoformat()
             self.assertIsNone(app._target_hold(app.policy_state.policy.target_id))
-            value["collected_at"] = (now - timedelta(seconds=61)).isoformat()
+            stale_context = app._target_record_context()
+            self.assertIs(stale_context["target_snapshot_stale"], True)
+            self.assertEqual(stale_context["last_confirmed_at"], value["collected_at"])
+            value["collected_at"] = (now - timedelta(seconds=601)).isoformat()
             self.assertEqual(app._target_hold(app.policy_state.policy.target_id)[0], "TARGET_UNAVAILABLE")
             self.assertEqual(app.target_status()["gateway_hold"]["reason_code"], "TARGET_UNAVAILABLE")
 
         slower = GatewayApp(
             MVPConfig(
                 data_dir=str(self.root / "gateway-slower"), target_path=str(self.target_path),
-                target_pod_snapshot=str(path), target_pod_last_good_max_age_s=120,
+                target_pod_snapshot=str(path), target_stale_grace_s=1200,
             ),
             load_policy(POLICY), ("127.0.0.1", 1),
         )
         slower._target.observe_kubernetes(value, origin)
         with patch.object(slower, "collectors_status", return_value={"collectors": [engine, pods]}):
             self.assertIsNone(slower._target_hold(slower.policy_state.policy.target_id))
-        with self.assertRaisesRegex(ValueError, "target_pod_last_good_max_age_s"):
-            MVPConfig(target_pod_last_good_max_age_s=0)
-        parsed = build_parser().parse_args(["mvp", "--target-pod-last-good-max-age", "120"])
-        self.assertEqual(_options_from_args(parsed)["target_pod_last_good_max_age_s"], 120)
+        with self.assertRaisesRegex(ValueError, "target_stale_grace_s"):
+            MVPConfig(target_stale_grace_s=0)
+        parsed = build_parser().parse_args(["mvp", "--target-stale-grace-s", "1200"])
+        self.assertEqual(_options_from_args(parsed)["target_stale_grace_s"], 1200)
 
     def test_gateway_restart_cannot_confirm_a_prestartup_snapshot(self) -> None:
         item = feed._reduce_pod(raw_pod("uid-1", "containerd://one"))

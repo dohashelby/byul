@@ -861,3 +861,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - 후속 사용자 결정: 호스트 스냅숏은 직전 정상값이 있어도 마지막 정상 `collected_at`부터 설정값 60초 초과 뒤 503 `TARGET_UNAVAILABLE`로 보류한다. 15초 수집 오류부터 60초까지는 대상 검증 unavailable로 표시하고 요청을 처리한다. 초기 정상값 부재와 잘못된 스냅숏은 기존 즉시 보류를 유지한다.
 - `--target-pod-last-good-max-age` 설정값과 비교 판정을 추가했다. 09 설계의 즉시 보류 문장 및 끊김 시험 기준을 새 결정에 맞췄다. split-full README·AWS-07 설명·보충 실행표의 시간창도 갱신했다. 수정 전 실패 시험, 구현 뒤 통과, 기한 두 배 변이 검출 확인. 현장 유닛 작성자와 실엔진 HTTP 재시험은 미실시, push 없음.
 - 집중 회귀·CLI 표면 계약 46 통과·16 건너뜀(소켓·렌더 실행기 제한)·54 subtest 통과. 설치형 CLI 8건은 시험 가상환경에 `serving_runtime`이 설치되지 않아 실행 환경 단계에서 실패했다. 대상 판정 집중 시험은 통과했다.
+
+# 2026-12-03 대상 Pod 스냅숏 최종 600초 유예 (로컬)
+
+- `8652a007`에서 설정을 `target_stale_grace_s` 기본 600초로 확정. 마지막 정상 `collected_at`부터 600초 이내 수집 오류·검증 unavailable 상태로 요청 처리, 유예 중 처리한 요청 기록에 `target_snapshot_stale=true`·`target_snapshot_last_confirmed_at`을 남긴다. 초과 뒤 503 `TARGET_UNAVAILABLE`, 초기 미확인 503 유지. 앞의 60초 기록은 이전 판본 이력이다.
+- 09 설계 §4·§7의 60초 문구를 갱신했다. 35초 유예 재시험은 Gateway가 정상 스냅숏을 확인한 뒤 작성 유닛을 중단한다. 수정 전 실패 시험, 시간·기록 표시 변이 2건 검출, 집중 50 통과·16 건너뜀·54 subtest 통과. 현장 재시험·push 미실시. [번들](../../../프로젝트/byul-bundles/byul-blockA-snapshot-600s-20261203.bundle).

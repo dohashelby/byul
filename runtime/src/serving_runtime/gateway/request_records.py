@@ -52,6 +52,7 @@ class RequestRecords:
         self._request_local.cache_isolation_applied = False
         self._request_local.policy_snapshot = None
         self._request_local.target_snapshot = None
+        self._request_local.target_admitted = False
         self._request_local.backend_pod = None
         self._request_local.backend_generation_sha256 = None
         self._request_local.priority = None
@@ -83,6 +84,9 @@ class RequestRecords:
 
     def mark_cache_isolation_applied(self) -> None:
         self._request_local.cache_isolation_applied = True
+
+    def mark_target_admitted(self) -> None:
+        self._request_local.target_admitted = True
 
     def set_auth(self, auth: dict[str, Any]) -> None:
         """Attach the authentication outcome (never the credential) to this request."""
@@ -152,6 +156,16 @@ class RequestRecords:
         )
         policy_state = getattr(self._request_local, "policy_snapshot", None) or self._policy_state()
         policy = policy_state.policy
+        target = (
+            deepcopy(self._request_local.target_snapshot)
+            if getattr(self._request_local, "target_snapshot", None) is not None
+            else self._target_context()
+            if self._target_context is not None
+            else {"registration": "not_configured", "target_id": None, "instance_id": None, "instance_state": "not_configured"}
+        )
+        target_snapshot_stale = bool(
+            getattr(self._request_local, "target_admitted", False) and target.get("target_snapshot_stale")
+        )
         return {
             "schema_version": "runtime-mvp-record/1.0",
             "phase": phase,
@@ -162,17 +176,10 @@ class RequestRecords:
             "environment": self._environment,
             "run_id": self._run_id,
             "target_id": policy.target_id if policy else None,
-            "target": (
-                deepcopy(self._request_local.target_snapshot)
-                if getattr(self._request_local, "target_snapshot", None) is not None
-                else self._target_context()
-                if self._target_context is not None
-                else {
-                    "registration": "not_configured",
-                    "target_id": None,
-                    "instance_id": None,
-                    "instance_state": "not_configured",
-                }
+            "target": target,
+            "target_snapshot_stale": target_snapshot_stale,
+            "target_snapshot_last_confirmed_at": (
+                target.get("target_snapshot_last_confirmed_at") if target_snapshot_stale else None
             ),
             "recorded_at": _utc_now(),
             "policy": {

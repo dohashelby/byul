@@ -728,7 +728,7 @@ class GatewayApp:
         if isinstance(pod_value, dict) and pod_value.get("origin_note") == "host_snapshot":
             pod_confirmed_at = pod_value.get("collected_at")
         snapshot_limit = (
-            {"last_good_max_age_s": self.config.target_pod_last_good_max_age_s}
+            {"stale_grace_s": self.config.target_stale_grace_s}
             if self.config.target_pod_snapshot is not None else {}
         )
         if self.config.target_pod_route_port is not None:

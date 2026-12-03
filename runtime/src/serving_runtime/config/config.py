@@ -11,7 +11,7 @@ from serving_runtime.common.kube_context import validate_kube_context
 
 DEFAULT_COLLECTOR_INTERVAL_S = 5.0
 DEFAULT_COLLECTOR_STALE_AFTER_S = 15.0
-DEFAULT_TARGET_POD_LAST_GOOD_MAX_AGE_S = 60.0
+DEFAULT_TARGET_STALE_GRACE_S = 600.0
 DEFAULT_PRODUCTION_AUTH_CONFIG = "/etc/serving/auth/auth.json"
 
 
@@ -59,7 +59,7 @@ class MVPConfig:
     manifest_path: str | None = None
     collector_interval_s: float = DEFAULT_COLLECTOR_INTERVAL_S
     collector_stale_after_s: float = DEFAULT_COLLECTOR_STALE_AFTER_S
-    target_pod_last_good_max_age_s: float = DEFAULT_TARGET_POD_LAST_GOOD_MAX_AGE_S
+    target_stale_grace_s: float = DEFAULT_TARGET_STALE_GRACE_S
     asset_manifest_path: str | None = None
     # Split deployment: read the engine node's transferred check instead of hashing /models here.
     asset_report_path: str | None = None
@@ -204,8 +204,8 @@ class MVPConfig:
             raise ValueError("collector_interval_s must be positive")
         if not positive_finite(self.collector_stale_after_s):
             raise ValueError("collector_stale_after_s must be positive")
-        if not positive_finite(self.target_pod_last_good_max_age_s):
-            raise ValueError("target_pod_last_good_max_age_s must be positive")
+        if not positive_finite(self.target_stale_grace_s):
+            raise ValueError("target_stale_grace_s must be positive")
         if not positive_finite(self.asset_interval_s):
             raise ValueError("asset_interval_s must be positive")
         if self.asset_report_path and not self.asset_manifest_path:

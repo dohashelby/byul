@@ -90,11 +90,11 @@ def _add_arguments_1(mvp_parser, *, production):
         help=("호스트가 쓴 runtime-target-pods-snapshot/1.0 파일로 대상 Pod를 관측"),
     )
     mvp_parser.add_argument(
-        "--target-pod-last-good-max-age",
+        "--target-stale-grace-s",
         type=float,
-        default=60.0,
+        default=600.0,
         metavar="SECONDS",
-        help="직전 정상 대상 Pod 스냅숏으로 요청을 처리할 수 있는 최대 경과 시간(기본 60초)",
+        help="직전 정상 대상 Pod 스냅숏으로 요청을 처리할 수 있는 유예 시간(기본 600초)",
     )
     mvp_parser.add_argument(
         "--target-pod-route-port",
@@ -237,7 +237,7 @@ def _options_from_args(args):
         "manifest_path": args.manifest,
         "collector_interval_s": args.collector_interval,
         "collector_stale_after_s": args.collector_stale_after,
-        "target_pod_last_good_max_age_s": args.target_pod_last_good_max_age,
+        "target_stale_grace_s": args.target_stale_grace_s,
         "asset_manifest_path": args.asset_manifest,
         "asset_report_path": args.asset_report,
         "asset_interval_s": args.asset_interval,

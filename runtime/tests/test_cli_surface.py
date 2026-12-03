@@ -132,11 +132,11 @@ class CliSurfaceContractTests(unittest.TestCase):
         )
         snapshot_age = next(
             action for action in actual["parsers"]["mvp"]["actions"]
-            if action["options"] == ["--target-pod-last-good-max-age"]
+            if action["options"] == ["--target-stale-grace-s"]
         )
         self.assertEqual(
             (snapshot_age["required"], snapshot_age["default"], snapshot_age["type"], snapshot_age["metavar"]),
-            (False, 60.0, "float", "SECONDS"),
+            (False, 600.0, "float", "SECONDS"),
         )
         self.assertEqual(surface.summary(legacy)["arguments_total"], 165)
         # Approved environment-dependent default: preserve the checkout/tools rule.
@@ -148,7 +148,7 @@ class CliSurfaceContractTests(unittest.TestCase):
             legacy,
             set(),
             {
-                "mvp --config", "mvp --target-pod-route-port", "mvp --target-pod-last-good-max-age", "mvp --require-client-auth", "mvp --stream-liveness-interval",
+                "mvp --config", "mvp --target-pod-route-port", "mvp --target-stale-grace-s", "mvp --require-client-auth", "mvp --stream-liveness-interval",
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
                 "mvp --engine-audit-dir",
                 "agent --deployment-guard", "agent --deployment-token-env-file",

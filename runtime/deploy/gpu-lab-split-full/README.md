@@ -6,7 +6,7 @@
 
 통제 노드의 `byul-observation-feed`가 Kubernetes API에서 `serving-lab`의 `app=serving-engine` Pod를 조회해 `/srv/serving/observation/target-pods.json`을 5초마다 원자 교체한다. 이 원천은 엔진 노드 에이전트와 별개다. Gateway는 같은 파일을 `--target-pod-snapshot`으로 읽고, `collected_at`이 15초를 넘으면 수집 상태를 오류로 둔다. split-full Gateway는 `--target-pod-route-port 8000`으로 준비 상태·승인 이미지·엔진 정보를 확인한 Pod 주소에 추론 요청을 보낸다. 정상 요청의 `delivery.backend_pod`(Pod UID·이름·노드·namespace)와 `delivery.backend_generation_sha256`을 확인한다. 서비스 주소는 기존 상태 조회에 쓰인다.
 
-직접 전달은 현재 확인된 경로가 없으면 `TARGET_UNAVAILABLE` 503을 반환한다. 최초 확인 전에도 같은 기준을 적용한다. 직전 정상 스냅숏에 대한 `target_stale_grace_s`는 서비스 주소를 사용하는 구성에서 적용된다. 따라서 과거 split-full의 35초 유예 시험 결과는 직접 전달을 켠 배포의 기대값에서 제외한다.
+직접 전달도 마지막 정상 스냅숏부터 `target_stale_grace_s`(기본 600초)까지만 직전 확인 경로를 쓴다. 요청 기록에 스냅숏이 오래됐다는 표시와 마지막 확인 시각을 남긴다. 최초 확인 전, 스냅숏이 잘못됐거나 검증에서 불일치가 확인된 경우, 유예 초과 때는 503을 반환한다. 중단 시험에서는 `--target-stale-grace-s 35` 등으로 유예를 줄여 전환을 확인할 수 있다.
 
 
 ## 통제 노드의 Hubble·Tetragon 피드

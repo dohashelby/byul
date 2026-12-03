@@ -958,7 +958,12 @@ class TargetRegistry:
             "limits": [
                 "model.id 일치는 weight 해시·revision·실제 로딩을 증명하지 않음",
                 "Pod 관측은 대상 등록의 kubernetes.context에서 직접 읽기 전용 조회하거나 같은 API 조회의 host snapshot을 읽음",
-                "확인된 불일치·초기 미확인·잘못된 스냅샷은 503. 직전 확인이 정상이면 조회 중단 동안 요청 처리·대상 미확인 표시(model.revision은 자산 manifest로 확인)",
+                "확인된 불일치·초기 미확인·잘못된 스냅샷은 503(model.revision은 자산 manifest로 확인)",
+                (
+                    f"호스트 스냅샷 조회 중단 시 마지막 정상 확인부터 {(kubernetes or {})['stale_grace_s']:g}초까지 유예, 초과하면 503"
+                    if "stale_grace_s" in (kubernetes or {}) else
+                    "직전 정상 확인을 사용해 일시 조회 실패 중 요청을 처리하고 대상 미확인 표시"
+                ),
             ],
         }
 

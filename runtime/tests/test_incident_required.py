@@ -143,3 +143,16 @@ def test_batch_sys_audit_keeps_every_resolved_member_and_never_sole():
         assert result["tier"] == "plugin_candidates" and result["reason"] == "batch_scope"
         assert result["plugin_match"] is None
         assert {row["request_id"] for row in result["plugin_matches"]} == expected
+
+
+def test_target_limits_report_configured_grace(tmp_path):
+    from pathlib import Path
+    from serving_runtime.target.target import TargetRegistry, load_target
+
+    reg = TargetRegistry(load_target(None), data_dir=tmp_path, observation_session_id="session")
+    status = reg.status(policy_target_id=None, backend_kind="vllm", engine_info=None,
+                        kubernetes={"stale_grace_s": 35})
+    assert any("35초" in text and "503" in text for text in status["limits"])
+    readme = Path(__file__).resolve().parents[1] / "deploy/gpu-lab-split-full/README.md"
+    assert "기본 600초" in readme.read_text()
+    assert "현재 확인된 경로가 없으면" not in readme.read_text()

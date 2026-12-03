@@ -350,6 +350,7 @@ class RelayGapsTests(unittest.TestCase):
                                 "record_kind": "sys_audit",
                                 "scope": "request",
                                 "audit_event": "subprocess.Popen",
+                                "detail": {"executable": "id"},
                                 "request_id": f"chatcmpl-{req_a}",
                                 "gateway_request_id": req_a,
                                 "pod_uid": "pod-uid-a",
@@ -363,6 +364,7 @@ class RelayGapsTests(unittest.TestCase):
                                 "record_kind": "sys_audit",
                                 "scope": "request",
                                 "audit_event": "subprocess.Popen",
+                                "detail": {"executable": "id"},
                                 "request_id": f"chatcmpl-{req_a}",
                                 "gateway_request_id": req_a,
                                 "pod_uid": "pod-uid-a",
@@ -376,10 +378,12 @@ class RelayGapsTests(unittest.TestCase):
                 + "\n",
                 encoding="utf-8",
             )
-            ev_in_gap = _tetragon_event(base, event_key="1" * 64, at_s=15.0, pid=100, tid=101)
+            ev_in_gap = _tetragon_event(base, event_key="1" * 64, at_s=15.0, pid=233, tid=233)
             ev_in_gap["event_type"] = "process_exec"
-            ev_after = _tetragon_event(base, event_key="2" * 64, at_s=35.0, pid=100, tid=101)
+            ev_in_gap["process"]["parent"] = {"pid": 100}
+            ev_after = _tetragon_event(base, event_key="2" * 64, at_s=35.0, pid=233, tid=233)
             ev_after["event_type"] = "process_exec"
+            ev_after["process"]["parent"] = {"pid": 100}
 
             projected = project_request_attribution([ev_in_gap, ev_after], gw_store, engine_audit_path=audit_dir)
             r_in = projected[0]["request_attribution"]["request"]["attribution_evidence"]

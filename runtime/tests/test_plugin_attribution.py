@@ -180,8 +180,12 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             events = [
                 # 17-1: Tetragon event on pid=1000, tid=2001 at t=4.0s
                 _tetragon_event(base, event_key="1" * 64, at_s=4.0, pid=1000, tid=2001),
-                # 17-3: Tetragon exec event on pid=1000, tid=2003 at t=5.0s
-                _tetragon_event(base, event_key="3" * 64, at_s=5.0, pid=1000, tid=2003),
+                # 17-3: child execution is attributed to the parent's audit row.
+                {
+                    **_tetragon_event(base, event_key="3" * 64, at_s=5.0, pid=1001, tid=1001),
+                    "event_type": "process_exec",
+                    "process": {"pid": 1001, "tid": 1001, "binary": "/usr/bin/id", "parent": {"pid": 1000}},
+                },
                 # 17-4: Operator manually ran `id` in container (different pid=9999, tid=9999) at t=5.0s
                 _tetragon_event(base, event_key="4" * 64, at_s=5.0, pid=9999, tid=9999),
             ]
@@ -528,11 +532,12 @@ class PluginAttributionScenariosTests(unittest.TestCase):
         self.assertIsNone(ambiguous_span["plugin_match"])
         self.assertEqual({m["request_id"] for m in ambiguous_span["plugin_matches"]}, {req_a, req_b})
 
-        # 3) Two sys_audit events for different requests on same (pid, tid) -> plugin_candidates
+        # 3) Two requests match the same exec parent, executable and time.
         sys_a = {
             "record_kind": "sys_audit",
             "scope": "request",
             "audit_event": "subprocess.Popen",
+            "detail": {"executable": "id"},
             "pod_uid": "pod-uid-a",
             "pid": 4242,
             "tid": 4245,
@@ -544,6 +549,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             "record_kind": "sys_audit",
             "scope": "request",
             "audit_event": "subprocess.Popen",
+            "detail": {"executable": "id"},
             "pod_uid": "pod-uid-a",
             "pid": 4242,
             "tid": 4245,
@@ -551,12 +557,33 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             "gateway_request_id": req_b,
             "wall": _iso(base, 4.5),
         }
-        ev_exec = _tetragon_event(base, event_key="6" * 64, at_s=4.5, pid=4242, tid=4245)
+        ev_exec = _tetragon_event(base, event_key="6" * 64, at_s=4.5, pid=4910, tid=4910)
         ev_exec["event_type"] = "process_exec"
+        ev_exec["process"]["parent"] = {"pid": 4242}
         ambiguous_sys = build_plugin_attribution_evidence(ev_exec, candidates, [sys_a, sys_b], earliest, latest)
         self.assertEqual(ambiguous_sys["tier"], "plugin_candidates")
         self.assertIsNone(ambiguous_sys["plugin_match"])
         self.assertEqual({m["request_id"] for m in ambiguous_sys["plugin_matches"]}, {req_a, req_b})
+
+        for changed in (
+            {"pid": 4910, "tid": 4910},
+            {"detail": {"executable": "other"}},
+            {"wall": _iso(base, 8.0)},
+            {"pod_uid": "unrelated-pod"},
+        ):
+            with self.subTest(changed=changed):
+                other = {**sys_a, **changed}
+                result = build_plugin_attribution_evidence(ev_exec, candidates, [other], earliest, latest)
+                self.assertIsNone(result["plugin_match"])
+
+        ev_connect = {**ev_exec, "event_type": "process_connect"}
+        conn = {**sys_a, "audit_event": "socket.connect", "pid": 4910, "tid": 4910}
+        wrong_tid = {**sys_b, "audit_event": "socket.connect", "pid": 4910, "tid": 4245}
+        wrong_process = {**sys_b, "audit_event": "socket.connect", "pid": 4242, "tid": 4910}
+        result = build_plugin_attribution_evidence(
+            ev_connect, candidates, [conn, wrong_tid, wrong_process], earliest, latest,
+        )
+        self.assertEqual(result["plugin_match"]["request_id"], req_a)
 
     def test_audit_coverage_reports_truncation_corrupt_lines_and_insufficient_coverage_before_oldest_record(self) -> None:
         from serving_runtime.observation.plugin_attribution import load_engine_audit_bundle

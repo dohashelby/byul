@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
+from serving_runtime.enforcement.process_events import tetragon_event_category
 from serving_runtime.observation.relay_gaps import (
     RELAY_GAPS_FILENAME,
     read_relay_gap_coverage,
@@ -222,34 +223,6 @@ def _coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bo
     )
 
 
-def _tetragon_event_category(event: dict[str, Any]) -> str | None:
-    raw_kind = event.get("event_type") or event.get("event_kind") or event.get("kind") or event.get("type")
-    if isinstance(raw_kind, str):
-        low = raw_kind.lower()
-        if "exit" in low:
-            return "exit"
-        if "connect" in low:
-            return "connect"
-        if "exec" in low:
-            return "exec"
-    if isinstance(event.get("process_exit"), dict):
-        return "exit"
-    if isinstance(event.get("process_connect"), dict):
-        return "connect"
-    kprobe = event.get("process_kprobe") if isinstance(event.get("process_kprobe"), dict) else {}
-    fn_name = str(kprobe.get("function_name") or event.get("function_name") or "").lower()
-    if "connect" in fn_name:
-        return "connect"
-    if "exec" in fn_name or "bprm" in fn_name:
-        return "exec"
-    if isinstance(event.get("process_exec"), dict):
-        return "exec"
-    proc = event.get("process")
-    if isinstance(proc, dict) and proc.get("binary"):
-        return "exec"
-    return None
-
-
 def _sys_audit_category(audit_event: object) -> str | None:
     if not isinstance(audit_event, str) or not audit_event:
         return None
@@ -277,20 +250,32 @@ def _finalize_matches(
     return {"tier": "plugin_candidates", "plugin_match": None, "plugin_matches": ordered, **extra}
 
 
+def _exec_audit_key(event: dict[str, Any]) -> tuple[int, str] | None:
+    event_type = event.get("event_type") or event.get("kind")
+    process = event.get("process")
+    if event_type != "process_exec" or not isinstance(process, dict):
+        return None
+    parent, binary = process.get("parent"), process.get("binary")
+    pid = parent.get("pid") if isinstance(parent, dict) else None
+    executable = Path(binary).name if isinstance(binary, str) and binary else ""
+    if type(pid) is int and pid > 0 and executable:
+        return pid, executable
+    return None
+
+
 def _match_sys_audit(
     audit_records: list[dict[str, Any]],
-    index: dict[str, dict[str, Any]],
+    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
     pod_uid: str | None,
     pid: int | None,
     tid: int | None,
     earliest: datetime,
     latest: datetime,
     *,
-    event_category: str | None = None,
+    executable: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     by_req: dict[str, dict[str, Any]] = {}
-    if event_category not in ("exec", "connect"):
-        return by_req
+    event_category = "exec" if executable is not None else "connect"
     for rec in audit_records:
         if rec.get("record_kind") != "sys_audit" or rec.get("scope") != "request":
             continue
@@ -298,6 +283,12 @@ def _match_sys_audit(
             continue
         if not _ids_match(rec, pod_uid, pid, tid):
             continue
+        if event_category == "exec":
+            detail = rec.get("detail")
+            if not pod_uid or rec.get("pod_uid") != pod_uid or not isinstance(detail, dict):
+                continue
+            if detail.get("executable") != executable:
+                continue
         rec_time = timestamp(rec.get("wall"))
         if rec_time is None or rec_time < earliest - _SYS_AUDIT_SLACK or rec_time > latest + _SYS_AUDIT_SLACK:
             continue
@@ -424,10 +415,18 @@ def build_plugin_attribution_evidence(
     pod_uid = identity.get("pod_uid") if isinstance(identity, dict) else None
     pid, tid = _event_process_ids(event)
     index = _candidate_index(candidates)
-    event_category = _tetragon_event_category(event)
+    event_category = tetragon_event_category(event)
 
+    exec_key = _exec_audit_key(event) if event_category == "exec" else None
+    audit_pid, audit_tid, executable = (exec_key[0], None, exec_key[1]) if exec_key else (pid, tid, None)
+    sys_matches = {}
+    if event_category == "connect" or exec_key is not None:
+        sys_matches = _match_sys_audit(
+            audit_records, index, pod_uid, audit_pid, audit_tid, earliest, latest,
+            executable=executable,
+        )
     partials = [
-        _match_sys_audit(audit_records, index, pod_uid, pid, tid, earliest, latest, event_category=event_category),
+        sys_matches,
         _match_stage_span(audit_records, index, pod_uid, pid, tid, earliest, latest),
     ]
     slot_overflow = False
@@ -441,7 +440,10 @@ def build_plugin_attribution_evidence(
             if evidence.pop("_stale_slot_copy", False):
                 stale_slot = True
             combined.setdefault(rid, evidence)
-    gap_affected = relay_gap_affects_pids(coverage, [pid] if pid is not None else [])
+    gap_pids = [pid] if pid is not None else []
+    if exec_key and sys_matches:
+        gap_pids.append(exec_key[0])
+    gap_affected = relay_gap_affects_pids(coverage, gap_pids)
     hit = _finalize_matches(
         combined,
         coverage=coverage,

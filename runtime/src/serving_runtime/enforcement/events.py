@@ -9,7 +9,7 @@ import re
 from typing import Any, Iterable
 
 from serving_runtime.common.clock import utc_now as _utc_now
-from serving_runtime.enforcement.process_events import EventError, process_exit, process_metadata
+from serving_runtime.enforcement.process_events import EventError, exec_process, process_exit, process_metadata
 from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
 from serving_runtime.observation.store import JsonlStore
 
@@ -311,6 +311,7 @@ def parse_tetragon(
                 ),
             }
         )
+        normalized["process"] = exec_process(event)
         # Suspect paths are suspicious in every Pod. Engine phases, exceptions,
         # and the engine cache root require positive selector attribution.
         if exec_policy is not None and _matches_engine(event, exec_policy.intent):

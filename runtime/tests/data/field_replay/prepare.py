@@ -88,25 +88,41 @@ class Sanitize:
         for key, realm in (("pod_uid", "uid"), ("plugin_sha256", "hash")):
             if key in row:
                 item[key] = self.name(realm, row[key])
+        detail = row.get("detail")
+        if isinstance(detail, dict) and isinstance(detail.get("executable"), str) and detail["executable"]:
+            item["detail"] = {"executable": self.executable(detail["executable"])}
         return item
 
-    def tetragon(self, row):
-        kind = next(key for key in row if key.startswith("process_"))
-        event = row[kind]
-        process = event.get("process", {})
+    def executable(self, binary):
+        basename = Path(binary).name
+        if basename in {Path(known).name for known in KNOWN_BINS}:
+            return basename
+        return self.name("binary", basename)
+
+    def process(self, process):
         proc = pick(process, "pid tid")
         if process.get("binary"):
             binary = process["binary"]
-            proc["binary"] = binary if binary in KNOWN_BINS else "/replay/" + self.name("binary", binary)
+            proc["binary"] = binary if binary in KNOWN_BINS else "/replay/" + self.executable(binary)
         if isinstance(process.get("pod"), dict):
             pod = process["pod"]
             proc["pod"] = {
                 key: self.name(realm, pod[key])
                 for key, realm in (("namespace", "namespace"), ("name", "pod"), ("uid", "uid")) if key in pod
             }
-        body = {**pick(event, "status signal time"), "process": proc}
+            container = pod.get("container")
+            if isinstance(container, dict):
+                proc["pod"]["container"] = pick(container, "pid")
+                if container.get("id"):
+                    proc["pod"]["container"]["id"] = self.name("container", container["id"])
+        return proc
+
+    def tetragon(self, row):
+        kind = next(key for key in row if key.startswith("process_"))
+        event = row[kind]
+        body = {**pick(event, "status signal time"), "process": self.process(event.get("process", {}))}
         if isinstance(event.get("parent"), dict):
-            body["parent"] = pick(event["parent"], "pid tid")
+            body["parent"] = self.process(event["parent"])
         if kind == "process_kprobe":
             body.update(pick(event, "function_name policy_name action"))
             body["args"] = []

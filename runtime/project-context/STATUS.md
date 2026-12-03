@@ -900,3 +900,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - `409cdaf8`의 보충 회차를 비식별 재생했다. 원본 대조 6개가 두 판본에서 통과했다. `6bce5daf`의 증거 보충과 관련 회귀까지 43개·하위 시험 8개 통과.
 - Pod 직접 전달·확인 신원·시계만 붙이면 17-2/3/4는 사건 환경·실행 범위가 빠져 `event_scope_incomplete`. 범위를 추가해도 17-3 PID/TID 불일치, 17-2 표식 진입 기록 부재, 17-4 저널 범위 부족으로 단독 0건. 17-1은 시계 보충 뒤에도 경과 시간 후보 1건이다. [판정표](../tests/data/field_replay/판정표.md)
+
+## 2026-12-03 17-3 실행 사건과 부모 감사 행 연결
+
+- `af253bff` 재생의 자식 실행 PID/TID와 부모 감사 PID/TID 불일치를 확인했다. Tetragon에 같은 Pod UID·컨테이너 ID의 부모 식별값이 있으면 부모 컨테이너 PID를 감사의 실행 파일 basename·시각과 대조한다. 접속은 기존 같은 프로세스 PID/TID로 대조한다.
+- 보충 입력 17-3 표식 요청 `plugin_matched`, 17-4 단독 0, 여러 요청 일치 시 단독 금지. 현장 재생 실패를 먼저 확인했고 호스트 PID 사용·basename 검사 제거 변이를 각각 검출했다. AWS·push 미실시.

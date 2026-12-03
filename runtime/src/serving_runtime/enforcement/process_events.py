@@ -33,6 +33,60 @@ def process_metadata(
     return binary or None, _pod(process.get("pod"))
 
 
+def _container_process(process: dict[str, Any]) -> tuple[str, str, int] | None:
+    pod = process.get("pod")
+    container = pod.get("container") if isinstance(pod, dict) else None
+    if not isinstance(container, dict):
+        return None
+    uid, container_id, pid = pod.get("uid"), container.get("id"), container.get("pid")
+    if isinstance(uid, str) and uid and isinstance(container_id, str) and container_id and type(pid) is int and pid > 0:
+        return uid, container_id, pid
+    return None
+
+
+def exec_process(event: dict[str, Any]) -> dict[str, Any]:
+    """Keep the child identity and an audit-domain parent PID when both share a container."""
+    child = event["process"]
+    result = {key: child[key] for key in ("pid", "tid") if type(child.get(key)) is int and child[key] > 0}
+    if isinstance(child.get("binary"), str):
+        result["binary"] = child["binary"]
+    parent = event.get("parent")
+    if not isinstance(parent, dict):
+        return result
+    child_container, parent_container = _container_process(child), _container_process(parent)
+    if child_container and parent_container and child_container[:2] == parent_container[:2]:
+        result["parent"] = {"pid": parent_container[2]}
+    return result
+
+
+def tetragon_event_category(event: dict[str, Any]) -> str | None:
+    raw_kind = event.get("event_type") or event.get("event_kind") or event.get("kind") or event.get("type")
+    if isinstance(raw_kind, str):
+        low = raw_kind.lower()
+        if "exit" in low:
+            return "exit"
+        if "connect" in low:
+            return "connect"
+        if "exec" in low:
+            return "exec"
+    if isinstance(event.get("process_exit"), dict):
+        return "exit"
+    if isinstance(event.get("process_connect"), dict):
+        return "connect"
+    kprobe = event.get("process_kprobe") if isinstance(event.get("process_kprobe"), dict) else {}
+    fn_name = str(kprobe.get("function_name") or event.get("function_name") or "").lower()
+    if "connect" in fn_name:
+        return "connect"
+    if "exec" in fn_name or "bprm" in fn_name:
+        return "exec"
+    if isinstance(event.get("process_exec"), dict):
+        return "exec"
+    proc = event.get("process")
+    if isinstance(proc, dict) and proc.get("binary"):
+        return "exec"
+    return None
+
+
 def _exit_uint(value: Any, path: str, *, minimum: int = 0) -> int:
     if type(value) is not int or not minimum <= value <= 0xFFFFFFFF:
         raise EventError(f"{path} must be a uint32 of at least {minimum}")

@@ -12,7 +12,7 @@ from zipfile import ZipFile
 import pytest
 
 from serving_runtime.cli import main
-from serving_runtime.enforcement.events import parse_hubble
+from serving_runtime.enforcement.events import parse_hubble, parse_tetragon
 from serving_runtime.observation.request_attribution import _normalize_raw_tetragon_row
 
 FIXTURE = Path(__file__).parent / "data/field_replay/field.zip"
@@ -175,8 +175,8 @@ def summarize(result, case):
                 "reason": request["reason"], "candidates": [x["request_id"] for x in request["candidates"]],
                 "exclusivity": request.get("exclusivity"), "tier": evidence.get("tier"),
                 "evidence_reason": evidence.get("reason"),
+                "match": evidence.get("plugin_match"),
             })
-        assert evidence.get("plugin_match") is None
     return {"counts": counts, "events": events}
 
 
@@ -195,17 +195,25 @@ def test_supplemented_field_inputs(replay, case, bind_scope, capsys, tmp_path):
         assert summary == {**window["unscoped"], "reason": "elapsed_only_cpu_unconfirmed"}
     elif not bind_scope:
         assert summary["counts"] == {"unknown|event_scope_incomplete|time_window_only": sum(window["counts"].values())}
-    elif case in {"17-3", "17-2"}:
-        overlap = 2 if case == "17-3" else 1
-        expected = {"candidate|time_overlap|time_window_only": overlap}
-        if case == "17-2":
-            expected["unknown|no_time_overlap|time_window_only"] = 24
-        assert summary["counts"] == expected
+    elif case == "17-3":
+        matched, = (event for event in summary["events"] if event["type"] == "process_exec")
+        marker = next(key for key, label in metadata["roles"][case].items() if label == "marker")
+        assert matched["tier"] == "plugin_matched"
+        assert matched["match"]["request_id"] == marker
+        assert matched["match"]["audit_event"] == "subprocess.Popen"
+        assert set(matched["candidates"]) == set(metadata["roles"][case])
+        assert not any(event["match"] for event in summary["events"] if event["type"] == "process_exit")
+    elif case == "17-2":
+        assert summary["counts"] == {
+            "candidate|time_overlap|time_window_only": 1,
+            "unknown|no_time_overlap|time_window_only": 24,
+        }
         candidates = next(event for event in summary["events"] if event["reason"] == "time_overlap")
         assert set(candidates["candidates"]) == set(metadata["roles"][case])
         assert candidates["exclusivity"]["reasons"] == ["multiple_candidates"]
     else:
         assert summary["counts"] == {"candidate|time_overlap|time_window_only": 4}
+        assert not any(event["match"] for event in summary["events"])
         assert all(set(event["candidates"]) == set(metadata["roles"][case]) and event["exclusivity"] == {
             "state": "unknown", "reasons": ["journal_starts_too_close_to_event"]
         } for event in summary["events"])
@@ -224,12 +232,23 @@ def test_audit_pids_and_slots_explain_field_gaps(replay):
         assert len(data) == sidecar["size"] == 65536
         slots.extend(json.loads(data[i:i + 1024]) for i in range(0, len(data), 1024) if data[i:i + 1024].strip())
     assert len(slots) == 94 and all(row["state"] == "exited" for row in slots)
-    event, = (row["process_exec"] for row in read_jsonl(root / "17-3" / "tetragon.jsonl")
+    raw_exec, = (row for row in read_jsonl(root / "17-3" / "tetragon.jsonl")
               if row.get("process_exec", {}).get("process", {}).get("binary") == "/usr/bin/id"
               and row["process_exec"]["process"].get("pod", {}).get("name") == metadata["cases"]["17-3"]["pod"])
+    event = raw_exec["process_exec"]
+    assert parse_tetragon(raw_exec, data_origin="real")["process"]["parent"] == {
+        "pid": event["parent"]["pod"]["container"]["pid"],
+    }
+    operator_id, = (row for row in read_jsonl(root / "17-4" / "tetragon.jsonl")
+                    if row.get("process_exec", {}).get("process", {}).get("binary") == "/usr/bin/id"
+                    and row["process_exec"]["process"].get("pod", {}).get("name") == metadata["cases"]["17-4"]["pod"])
+    assert "parent" not in parse_tetragon(operator_id, data_origin="real")["process"]
     marker_audits = [row for row in audits if row.get("gateway_request_id") == "byul-cb-" + marker["17-3"]
                      and row.get("audit_event") in {"subprocess.Popen", "socket.connect"}]
     assert {row["audit_event"] for row in marker_audits} == {"subprocess.Popen", "socket.connect"}
+    assert event["parent"]["pid"] != event["parent"]["pod"]["container"]["pid"]
+    assert any(row["detail"]["executable"] == "id" and row["pid"] == event["parent"]["pod"]["container"]["pid"]
+               for row in marker_audits if row["audit_event"] == "subprocess.Popen")
     assert all((row["pid"], row["tid"]) != (event["process"]["pid"], event["process"]["tid"])
                for row in marker_audits)
     assert not any(marker["17-2"] in (row.get(key) or "") for row in audits + slots

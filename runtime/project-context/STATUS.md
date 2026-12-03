@@ -877,3 +877,10 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - `8652a007`에서 설정을 `target_stale_grace_s` 기본 600초로 확정. 마지막 정상 `collected_at`부터 600초 이내 수집 오류·검증 unavailable 상태로 요청 처리, 유예 중 처리한 요청 기록에 `target_snapshot_stale=true`·`target_snapshot_last_confirmed_at`을 남긴다. 초과 뒤 503 `TARGET_UNAVAILABLE`, 초기 미확인 503 유지. 앞의 60초 기록은 이전 판본 이력이다.
 - 09 설계 §4·§7의 60초 문구를 갱신했다. 35초 유예 재시험은 Gateway가 정상 스냅숏을 확인한 뒤 작성 유닛을 중단한다. 수정 전 실패 시험, 시간·기록 표시 변이 2건 검출, 집중 50 통과·16 건너뜀·54 subtest 통과. 현장 재시험·push 미실시. [번들](../../../프로젝트/byul-bundles/byul-blockA-snapshot-600s-20261203.bundle).
+
+## 2026-12-03 블록 A 보충 통합판 (로컬)
+
+- `a4a41ce2`에서 `649b41d6` → `fa9cdf39` → `ce7be646`을 차례로 `merge --no-ff`했다. 분리 배치와 LAB 변경이 함께 들어와 `plugin.py` 길이와 CLI helper 길이를 정리했고, 병합 뒤 새 API·설정에 맞춰 시험 보조 코드와 독립 설정 fixture를 갱신했다. 런타임 동작 변경은 이 통합 정리 커밋에 없다.
+- Colima Linux/ARM64에서 같은 조건의 `a4a41ce2`와 대조했다. 최종 runtime 전체는 4,860 통과·12 실패·40 건너뜀·1,417 subtest 통과로 기준판의 실패·오류 ID 대비 신규 0건이다. 귀속 재현 7/7, platform/api 547/547, 계약, 추가 품질, 웹 시험·빌드 통과. vLLM 0.34 wheel 경로가 없어 새 wheel 대조 시험 2건은 건너뛰었다.
+- UPDATE 전체는 기준판 16,178 통과·33 실패·4 오류, 통합판 16,177 통과·34 실패·4 오류로 신규 실패 ID 1건이다. 해당 `test_startup_code_qualification_is_cached_but_replacement_is_detected`는 기준판·통합판 단독 재시험에서 각각 3/3 실패했고 `update/` 변경 파일은 0개다. 전체 실행 순서에 따른 변동으로 보고 판본 회귀로 확정하지 않았다.
+- 요청한 품질 기준 `cli_add_argument_calls=560`은 새 `--target-stale-grace-s` 때문에 실제 561로 실패한다. 다른 품질 지표와 추가 품질은 통과했다. 기준선 승인 없이 560 판정을 통과로 바꾸지 않았다. 상세 XML·로그·비교표는 작업 공간 `outputs/runtime-v3-20261125/20261203_supplement_integration_evidence/`에 보관한다. 실엔진·AWS·push는 수행하지 않았다.

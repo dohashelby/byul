@@ -616,18 +616,6 @@ def verify_plugin_baseline(
 _REGISTERED_LOCK = threading.Lock()
 _REGISTERED_WRITER: AuditSpanWriter | None = None
 
-_DEFAULT_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
-    (
-        "chat_template_render",
-        "vllm.entrypoints.openai.chat_completion.serving",
-        "OpenAIServingChat",
-        "render_chat_request",
-    ),
-    ("tokenize", "vllm.renderers.base", "BaseRenderer", "_tokenize_prompt"),
-    ("media_fetch", "vllm.multimodal.media.connector", "MediaConnector", "load_from_url_async"),
-)
-
-
 def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     raw = env.get(name)
     if raw is None or not raw.strip():

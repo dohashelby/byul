@@ -264,6 +264,10 @@ def _eligible(store, previous, oldpack, pack, cid, env, policy, cfg, as_of, read
     # A prior result from an older verdict version is re-judged as binary-v2 before carry-over
     # (INV-19 pre-rejudgment), the same way as a changed judge version.
     from .judge import VERDICT_V2
+    if result.judge.version == signature[1] and result.verdict_version != VERDICT_V2 \
+            and result.verdicts.security != Verdict.PASS:
+        # Only a prior security PASS is carried; a sealed older non-PASS is never upgraded by re-judging.
+        return None, "PRIOR_SECURITY_NOT_PASS", None
     if result.judge.version != signature[1] or result.verdict_version != VERDICT_V2:
         if read_only:
             return None, "READ_ONLY_REJUDGMENT_PENDING", None

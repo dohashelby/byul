@@ -343,7 +343,7 @@
   "update/src/guard/conformance.py": "b2f79356d51827707a4830f18f5398117c55a52611bbc586d67268e5f5dc32da",
   "update/src/guard/core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "update/src/guard/core/aggregate.py": "90d2e99c434cbf6384caaa8efdae4a93fdbf6ae1323794674091e2ef4ee5642d",
-  "update/src/guard/core/change_selection.py": "8fea37c4119be4ea0a03707921d7eafbc1ec275b88199be03bbba464b7e49547",
+  "update/src/guard/core/change_selection.py": "e423b882a64c7aa6d63210c67bc6595eb6cbb8b9790a3460f4db08958ea59dbf",
   "update/src/guard/core/compare.py": "c2985a1b307d755b0a95e5da0f6669841a5fd1030f232bb96a1e0f286366dae9",
   "update/src/guard/core/execution_recipe.py": "73017f6e9cfffd5762316d6800951782f7d100efde8fd58101b99fc6d969d768",
   "update/src/guard/core/failure_reason.py": "9caae58c359cdce170b0208732d4f4339edf6f14be031f791bdb3205200b4a02",

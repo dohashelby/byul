@@ -1,6 +1,6 @@
 # 통제 워커 수집기 설치 · 귀속 재확인
 
-대상은 `6bce5daf`에서 두 후속 갈래를 합친 `serving-lab` split-full 배치, Kubernetes context `byul-runtime-e1`이다. 관리자 kubeconfig를 통제 워커로 보내지 않는다. 이번 블록 A 마지막 재확인에서는 기존 제어 노드의 관리자 접속으로 RBAC 7개 객체와 제한 토큰 발급이 승인됐다.
+대상은 `ee81c761`에서 이어지는 `serving-lab` split-full 배치, Kubernetes context `byul-runtime-e1`이다. 관리자 kubeconfig를 통제 워커로 보내지 않는다. 기존 제어 노드의 관리자 접속으로 RBAC 7개 객체와 제한 토큰을 발급한다. 현장 실행은 [(가) 세팅 / (나) 주입 실행표](BLOCK_A_SETUP_AND_INJECTION.md)를 따른다. (가)는 별도 승인 뒤, (나)는 (가)의 결과 보고 뒤 다시 승인받아 시작한다.
 
 ## 기존 제한 계정과 실제 API
 
@@ -20,10 +20,9 @@
 
 ## 준비·설치 순서
 
-1. 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Tetragon Pod 이름과 `hubble-relay` Service selector가 가리키는 Pod 이름을 조회한다. 제어 노드 밖으로 관리자 kubeconfig를 복사하지 않는다.
-2. 이 폴더의 `collector_install.py render-rbac --tetragon-pod <실제 이름> --relay-pod <실제 이름>`에 현재 Pod마다 옵션을 반복해 `/보호경로/collector-rbac.json`으로 저장한다. JSON의 7개 객체·정확한 `resourceNames`를 검토한 뒤 **제어 노드에서** `kubectl --kubeconfig <기존_관리자_kubeconfig> --context byul-runtime-e1 apply -f /보호경로/collector-rbac.json`을 실행한다. `ClusterRole` 한 개의 클러스터 전체 `list` 예외를 여기서 별도 대조한다.
-3. 같은 제어 노드에서 `collector_install.py issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output /보호경로/collector.kubeconfig`로 API 서버용 제한 토큰 kubeconfig를 만든다. 스크립트는 CA·서버와 **새 토큰만** 담고 실제 만료가 3시간 이상 남았는지 확인한다. `--duration=4h`는 요청값이며 서버가 줄 수 있는 실제 만료가 다르면 중지한다. [TokenRequest 명령·기간](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
-4. 통제 워커의 `/opt/byul/runtime`가 기준 `6bce5daf`의 05069742 서비스 템플릿을 포함하는지 먼저 대조한다. 이 커밋에서 추가한 `collector_install.py`, `collector_remove.py` 두 파일을 **코드만** 전송해 같은 `host/` 폴더에 0755로 둔다. 기존 런타임 소스가 다르면 덮어쓰지 않고 중지한다. 아래 `<작업트리>`는 이 문서가 있는 로컬 작업트리, `<통제_워커_SSH>`는 승인된 호스트 별칭이다. 전송 후 양쪽 SHA-256을 대조한다.
+[(가) 세팅 / (나) 주입 실행표](BLOCK_A_SETUP_AND_INJECTION.md)의 순서를 기준으로 한다. 이 절의 `<작업트리>`와 `<통제_워커_SSH>`는 현장에서 확인한 판본과 SSH 별칭으로 바꾼다. 관리자 kubeconfig는 제어 노드 밖으로 보내지 않는다.
+
+1. **(가) 설치 전 — 판본·배치:** 제어 노드·통제 워커만 시작한다. W1·W2는 stopped로 유지한다. `/opt/byul/runtime`가 이번 판본의 서비스 템플릿과 맞는지 대조한다. 기존 코드가 다르면 덮어쓰지 않고 중지한다. 이번 판본의 `collector_install.py`, `collector_remove.py` 두 파일만 전송하고 양쪽 SHA-256을 대조한다. 기존 `/srv/serving/observation`의 ubuntu:GID10010·mode2750, `runtime-agent`, baseline, `kubectl`을 확인한다.
 
    ```bash
    for name in collector_install.py collector_remove.py; do
@@ -34,28 +33,42 @@
    done
    ```
 
-   그다음 **제한된 collector kubeconfig만** 통제 워커의 root 전용 `/run/byul-collector/collector.kubeconfig`에 전달한다. 관리자/발급 계정 kubeconfig는 전달하지 않는다. 아래 명령은 토큰을 인자·표준 출력에 두지 않는다. 전송 뒤 로컬 발급 파일도 회차 증거 보존 정책에 따라 회수한다.
+2. **(가) 설치 전 — 도구·옛 유닛:** 통제 워커에서 아래 순서로 실행한다. `install-tools`는 [cilium-cli v0.20.1 공식 릴리스](https://github.com/cilium/cilium-cli/releases/tag/v0.20.1)와 [Hubble CLI v1.20.2 공식 릴리스](https://github.com/cilium/hubble/releases/tag/v1.20.2)의 `linux-amd64` 아카이브·실행 파일 SHA-256을 고정한다. 일치하는 기존 파일은 건너뛰고, 실패한 다운로드는 기존 파일을 보존한다. `cleanup-legacy`는 알려진 네 사용자 유닛과 옛 Tetragon 상태 서비스만 stop/reset-failed한다. 알 수 없는 BYUL 관측 writer가 남으면 중지한다. 새 수집기 설치 전에 이 단계를 끝낸다.
+
+   ```bash
+   sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install-tools --dry-run
+   sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install-tools
+   sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py cleanup-legacy --dry-run
+   sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py cleanup-legacy
+   ```
+
+3. **(가) 설치 전 — RBAC·제한 토큰:** 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Tetragon Pod 이름과 `hubble-relay` Service selector의 Pod 이름을 조회한다. 같은 노드에서 `render-rbac --tetragon-pod <현재 이름> --relay-pod <현재 이름>`을 반복 옵션으로 렌더해 7개 객체와 `resourceNames`를 검토·적용한다. `ClusterRole` 한 개의 `tracingpoliciesnamespaced list` 예외를 별도 대조한다. 이어 `issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output <보호경로/collector.kubeconfig>`로 제한 토큰을 발급한다. 실제 만료가 3시간 이상 남아야 한다. `--duration=4h`는 요청값이다. [TokenRequest 설명](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
+
+4. **(가) 설치 — 제한 kubeconfig만 전달:** 통제 워커의 root 전용 staging 경로에 위 제한 kubeconfig만 전송한다. 토큰 값은 인자·표준 출력·원장에 넣지 않는다. 관리자/발급 계정 kubeconfig는 전송하지 않는다. 두 수집 계정 소유 0600 사본은 설치 스크립트가 `/etc/byul` 아래에 만든다.
 
    ```bash
    ssh <통제_워커_SSH> 'sudo install -d -o root -g root -m 0700 /run/byul-collector'
    ssh <통제_워커_SSH> 'sudo sh -c "umask 077; cat > /run/byul-collector/collector.kubeconfig"' < /보호경로/collector.kubeconfig
    ssh <통제_워커_SSH> 'sudo stat -c "%U:%G %a" /run/byul-collector/collector.kubeconfig'
+   ssh <통제_워커_SSH> 'sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install --source-kubeconfig /run/byul-collector/collector.kubeconfig --setup-only'
+   ssh <통제_워커_SSH> 'sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py check-host'
    ```
 
-   이전 회차의 `/srv/serving/observation`(ubuntu:GID10010, mode2750), `/opt/byul/runtime`, `cilium`·`hubble`·`kubectl` CLI, `runtime-agent` 상태 baseline을 먼저 확인한다. 하나라도 없으면 새 파일을 만들어 전제를 바꾸지 말고 중지한다.
-5. 새 Gateway를 같은 노드에서 기동하고 배포 인자의 `--environment`·`--observation-environment`가 `aws-lab`, `--run-id`·`--observation-run-id`가 이번 회차의 **고유한 같은 값**인지 확인한다. 인증된 `/api/status`의 현재 `observation_session_id`와 실제 Gateway Pod 이름을 확인한다. 일반 요청 한 건의 `delivery.backend_pod.source=direct_pod`·UID·generation SHA를 실 Pod와 대조한다. 그 뒤 통제 워커에서 아래 `install`을 실행한다. 인자는 실제 값과 보호된 운영자 토큰 파일로 채운다. `--dry-run`은 비밀값이나 호스트 상태를 읽지 않고 계획만 출력한다.
+   `check-host`는 네 서비스 active, heartbeat·JSONL 경로와 권한, 에이전트의 읽기 성공·쓰기 거부, 상태·대상·식별 파일 신선도를 한 화면에 출력한다. 설치 직후 사건이 아직 없으면 정상 관측 뒤 반복한다. (가) 종료에는 유닛·RBAC·제한 자격을 유지하고 제어 노드·통제 워커만 stop한다.
+
+5. **(나) 주입 전 — Gateway 세션 결합:** 별도 승인을 받은 뒤 제어 노드·통제 워커·W1을 기동한다. 제한 토큰 수명이 짧으면 제어 노드에서 새로 발급·교체한다. Gateway의 `--environment`·`--observation-environment`와 `--run-id`·`--observation-run-id` 일치를 확인하고 인증된 `/api/status`의 세션 ID와 실제 Gateway Pod를 기록한다. 정상 요청 200의 직접 전달 Pod UID·generation을 대조한다. 다음 `install` 재실행은 식별 유닛을 현재 세션에 묶고 전체 주입 전 게이트를 실행한다.
 
    ```bash
    sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install \
      --source-kubeconfig /run/byul-collector/collector.kubeconfig \
      --gateway-pod <현재_Gateway_Pod> --gateway-session <현재_세션_ID> \
-     --gateway-url http://127.0.0.1:8080 --token-file /보호경로/operator.token \
+     --gateway-url http://localhost:8080 --token-file /보호경로/operator.token \
      --environment aws-lab --run-id <현재_run_id> --started-at <회차_시작_RFC3339>
    ```
 
-설치는 `05069742`의 feed·identity·stream 사용자 유닛을 현재 context와 kubeconfig 경로로 렌더하고 scoped stream 단일 writer를 위해 feed에 `--hubble-only`를 넣는다. 주입 전 정상 흐름의 Hubble 표본을 얻도록 `--include-forwarded`도 넣는다. canonical `serving-runtime-tetragon-status.service`는 기존 baseline/evidence 경로를 유지한다. 사용자 유닛의 계정은 `ubuntu`, 상태 유닛의 계정은 `runtime-agent`라서 `/etc/byul/observation.kubeconfig`와 `/etc/byul/status.kubeconfig`를 같은 제한 토큰의 **각 계정 소유 0600 사본**으로 둔다. `/etc/byul`은 traverse 전용 0711이다. 원래 유닛은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 설치를 다시 실행하면 현재 Pod·세션 값으로 유닛을 갱신하고 재시작한다. staging kubeconfig는 설치 뒤 회수한다.
+scoped stream이 Tetragon의 유일한 writer가 되도록 feed에는 `--hubble-only`·`--include-forwarded`가 붙는다. `/etc/byul/observation.kubeconfig`는 `ubuntu`, `/etc/byul/status.kubeconfig`는 `runtime-agent`가 각각 0600으로 소유한다. `/etc/byul`은 traverse 전용 0711이다. 원래 유닛 파일은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 주입 회차의 재실행은 그 원본을 덮어쓰지 않는다.
 
-## 주입 전 한 화면 게이트
+## (나) 주입 전 한 화면 게이트
 
 `install` 마지막 또는 같은 인자의 `check`가 다음을 `PASS`/`STOP`으로 출력한다. 설치 직후 새 정상 사건이 아직 없으면 `install`이 STOP으로 끝나되 유닛은 실행 상태로 남는다. 그때 정상 대조 사건을 만들고 `check`를 재실행한다. `check`에는 위 `install` 인자 중 `--source-kubeconfig`만 제외하고 같은 현재 세션·시작 시각을 넣는다. **STOP이 하나라도 있으면 17-3·17-2·17-4를 시작하지 않는다.**
 
@@ -65,7 +78,7 @@
 
 사전 게이트용 실제 사건은 **기존 정상 요청과 승인된 정상 네트워크 대조**에서 얻는다. 표식 요청이나 새 주입 코드를 사용하지 않는다. Gateway API의 원본 응답·heartbeat·유닛 journal·현장 `kubectl auth can-i` 결과를 보호된 증거 폴더에 보관하고 SHA-256을 남긴다. 이 검사는 연결과 범위의 사전 조건이며, 사건별 단독 귀속의 합격을 대신하지 않는다.
 
-## 회수와 W1 정상 종료 시도
+## (나) 회수와 W1 정상 종료 시도
 
 회수는 `sudo python3 collector_remove.py host`로 모든 시험 수집 유닛을 중지하고 두 제한 kubeconfig를 삭제하며 기존 유닛 원본을 복원한다. 기존 관측 원본은 삭제하지 않는다. **제어 노드에서** `python3 collector_remove.py rbac --provisioner-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin`을 실행해 정확한 7개 객체를 삭제한다. 사용자 유닛·Secret·토큰·Gateway Pod를 회수한 뒤 API 서버에서 SA 삭제를 재조회한다. 호스트 회수 뒤 `/run/byul-collector/collector.kubeconfig`도 삭제한다.
 

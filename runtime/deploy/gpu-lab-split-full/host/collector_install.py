@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import base64
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 from urllib.request import Request, urlopen
 
@@ -41,6 +44,127 @@ USER_UNITS = {
 }
 STATUS_UNIT = RUNTIME / "deploy/agent/serving-runtime-tetragon-status.service"
 MARK = "# managed-by: byul-host-collector\n"
+CLI_DIR = Path("/usr/local/bin")
+PINNED_CLIS = {
+    "cilium": {
+        "version": "v0.20.1",
+        "url": "https://github.com/cilium/cilium-cli/releases/download/v0.20.1/cilium-linux-amd64.tar.gz",
+        "archive_sha256": "24e817dcfcc8a12e325ce7547617bcbcf171c5b0b335bb24d2bb1207ba047f61",
+        "binary_sha256": "1409138d78f4215fb342949233ea91dde4847a4923910255e78ac52a0bdf54aa",
+    },
+    "hubble": {
+        "version": "v1.20.2",
+        "url": "https://github.com/cilium/hubble/releases/download/v1.20.2/hubble-linux-amd64.tar.gz",
+        "archive_sha256": "03f248a50cad11e728bf9383382392c57148fd6a19853ad359fb7598dae29312",
+        "binary_sha256": "71e7df27c787b64626eb5f79bd6b10b9627b69eec19ca59be982988d7b0fa369",
+    },
+}
+LEGACY_USER_UNITS = (
+    "byul-split-full-observation.target",
+    "byul-observation-feed.service",
+    "byul-tetragon-identities.service",
+    "byul-tetragon-stream.service",
+)
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def install_cli(name: str) -> str:
+    pin = PINNED_CLIS[name]
+    if CLI_DIR.is_symlink() or not CLI_DIR.is_dir():
+        raise ValueError("CLI destination directory is not a regular directory")
+    destination = CLI_DIR / name
+    if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+        raise ValueError(f"{name} destination is not a regular file")
+    if destination.exists() and file_sha256(destination) == pin["binary_sha256"]:
+        if os.geteuid() == 0:
+            metadata = destination.stat()
+            if metadata.st_uid != 0 or stat.S_IMODE(metadata.st_mode) != 0o755:
+                os.chown(destination, 0, 0)
+                destination.chmod(0o755)
+                return "metadata_corrected"
+        return "already_verified"
+    with tempfile.TemporaryDirectory(prefix=f".byul-{name}-", dir=CLI_DIR) as folder:
+        archive_path = Path(folder) / "release.tar.gz"
+        with urlopen(Request(pin["url"], headers={"User-Agent": "byul-collector-installer"}), timeout=60) as response, archive_path.open("wb") as output:
+            size = 0
+            while block := response.read(1024 * 1024):
+                size += len(block)
+                if size > 100 * 1024 * 1024:
+                    raise ValueError(f"{name} archive exceeds size limit")
+                output.write(block)
+        if file_sha256(archive_path) != pin["archive_sha256"]:
+            raise ValueError(f"{name} archive sha256 mismatch")
+        candidate = Path(folder) / name
+        with tarfile.open(archive_path, "r:gz") as archive:
+            members = archive.getmembers()
+            if len(members) != 1 or members[0].name != name or not members[0].isfile() or members[0].size > 200 * 1024 * 1024:
+                raise ValueError(f"{name} archive has unexpected members")
+            source = archive.extractfile(members[0])
+            if source is None:
+                raise ValueError(f"{name} archive member is unreadable")
+            with source, candidate.open("wb") as output:
+                shutil.copyfileobj(source, output)
+                output.flush()
+                os.fsync(output.fileno())
+        if file_sha256(candidate) != pin["binary_sha256"]:
+            raise ValueError(f"{name} binary sha256 mismatch")
+        candidate.chmod(0o755)
+        os.replace(candidate, destination)
+    return "installed"
+
+
+def install_tools(dry_run: bool = False) -> None:
+    if not dry_run and (os.uname().sysname != "Linux" or os.uname().machine not in {"x86_64", "amd64"}):
+        raise ValueError("pinned CLI archives require Linux amd64")
+    if not dry_run and os.geteuid() != 0:
+        raise PermissionError("CLI installation requires root on the control worker")
+    for name, pin in PINNED_CLIS.items():
+        if dry_run:
+            print(f"would verify/install {name} {pin['version']} from pinned official release")
+        else:
+            print(f"{name} {pin['version']}: {install_cli(name)}")
+
+
+def cleanup_legacy_units(dry_run: bool = False) -> None:
+    if STATE.exists():
+        print("collector install state exists; legacy cleanup skipped")
+        return
+    if dry_run:
+        print("would stop/reset only named BYUL user units and the old Tetragon status service")
+        return
+    if os.geteuid() != 0:
+        raise PermissionError("legacy unit cleanup requires root on the control worker")
+    uid = pwd.getpwnam("ubuntu").pw_uid
+    run("systemctl", "start", f"user@{uid}.service")
+    for unit in LEGACY_USER_UNITS:
+        if userctl("show", unit, "--property=LoadState", "--value").strip() == "not-found":
+            continue
+        userctl("stop", unit)
+        # A stopped transient unit may unload before reset-failed.
+        if userctl("show", unit, "--property=LoadState", "--value").strip() != "not-found":
+            userctl("reset-failed", unit)
+    loaded = userctl("list-units", "--all", "--no-legend", "--plain")
+    unknown = []
+    for line in loaded.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        unit = fields[1] if fields[0] in {"●", "*"} and len(fields) > 1 else fields[0]
+        if unit.startswith("byul-") and any(word in unit for word in ("observation", "tetragon", "hubble")) and unit not in LEGACY_USER_UNITS:
+            unknown.append(unit)
+    if unknown:
+        raise ValueError("unrecognized BYUL collector units remain: " + ", ".join(sorted(unknown)))
+    status_unit = "serving-runtime-tetragon-status.service"
+    if run("systemctl", "show", status_unit, "--property=LoadState", "--value").strip() != "not-found":
+        run("systemctl", "stop", status_unit)
+        run("systemctl", "reset-failed", status_unit)
 
 
 def run(*args: str, input_text: str | None = None) -> str:
@@ -175,10 +299,12 @@ def issue(args: argparse.Namespace) -> None:
     print(f"collector kubeconfig created; expires {expiry.isoformat()}; token not printed")
 
 
-def render_unit(name: str, gateway_pod: str, session: str) -> str:
-    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", gateway_pod) or len(gateway_pod) > 63:
+def render_unit(name: str, gateway_pod: str | None, session: str | None) -> str:
+    if (gateway_pod is None) != (session is None):
+        raise ValueError("Gateway Pod and observation session must be supplied together")
+    if gateway_pod is not None and (not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", gateway_pod) or len(gateway_pod) > 63):
         raise ValueError("Gateway Pod name is not a Kubernetes DNS label")
-    if not re.fullmatch(r"[a-f0-9]{32}", session):
+    if session is not None and not re.fullmatch(r"[a-f0-9]{32}", session):
         raise ValueError("Gateway observation session must be a UUID hex value")
     text = USER_UNITS[name].read_text()
     if name.endswith(".service"):
@@ -186,7 +312,7 @@ def render_unit(name: str, gateway_pod: str, session: str) -> str:
         text = text.replace("Environment=PATH=", f"Environment=KUBECONFIG={OBS_CONFIG}\nEnvironment=PATH=")
         if name == "byul-observation-feed.service":
             text = text.replace(" --phase-timeline\n", " --phase-timeline --hubble-only --include-forwarded\n")
-        elif name == "byul-tetragon-identities.service":
+        elif name == "byul-tetragon-identities.service" and gateway_pod is not None:
             text = text.replace(" --watch\n", f" --watch --clock-gateway-pod {gateway_pod} --clock-gateway-session-id {session}\n")
     return MARK + text
 
@@ -258,19 +384,31 @@ def userctl(*args: str) -> str:
 
 
 def install(args: argparse.Namespace) -> None:
+    if args.setup_only and (args.gateway_pod is not None or args.gateway_session is not None):
+        raise ValueError("setup-only installation does not bind a Gateway session")
+    if not args.setup_only and (args.gateway_pod is None or args.gateway_session is None):
+        raise ValueError("field installation needs the current Gateway Pod and session")
+    if not args.setup_only and any(getattr(args, name) is None for name in ("gateway_url", "token_file", "environment", "run_id", "started_at")):
+        raise ValueError("field installation needs Gateway URL, operator token file and scope")
+    render_unit("byul-tetragon-identities.service", args.gateway_pod, args.gateway_session)
     if args.dry_run:
         for name in USER_UNITS:
             rendered = render_unit(name, args.gateway_pod, args.gateway_session)
             command = next((line for line in rendered.splitlines() if line.startswith("ExecStart=")), "target only")
             print(f"would install {name}: {command}")
-        print("would install status unit and two 0600 collector-owned kubeconfigs under /etc/byul")
-        print("would start host feed, scoped stream, identities and canonical status; would run fail-closed gate")
+        print("would verify pinned CLIs, clean legacy units if needed, and install status unit plus two 0600 collector-owned kubeconfigs")
+        print("would start host feed, scoped stream, identities and canonical status")
+        print("would run host gate" if args.setup_only else "would run full pre-injection gate")
         return
     if os.geteuid() != 0:
         raise PermissionError("install must run as root on the approved control worker")
-    for binary in ("kubectl", "cilium", "hubble", "systemctl", "runuser"):
+    for binary in ("kubectl", "systemctl", "runuser"):
         if shutil.which(binary) is None:
             raise ValueError(f"required installed binary missing: {binary}")
+    for name, pin in PINNED_CLIS.items():
+        path = CLI_DIR / name
+        if path.is_symlink() or not path.is_file() or file_sha256(path) != pin["binary_sha256"]:
+            raise ValueError(f"{name} is not the pinned official CLI; run install-tools first")
     for path in (RUNTIME / ".venv/bin/python", Path("/var/lib/serving-runtime/baseline.json")):
         if not path.exists():
             raise ValueError(f"required existing runtime artifact missing: {path}")
@@ -279,12 +417,13 @@ def install(args: argparse.Namespace) -> None:
         raise ValueError("ubuntu user manager must have serving-observe GID 10010")
     if not OBS.is_dir() or OBS.stat().st_uid != ubuntu.pw_uid or OBS.stat().st_gid != 10010 or stat.S_IMODE(OBS.stat().st_mode) != 0o2750:
         raise ValueError("existing observation directory owner/GID/mode differs from approved field layout")
-    validate_collector_config(args.source_kubeconfig)
-    check_permissions(args.source_kubeconfig)
-    previous = json.loads(STATE.read_text()) if STATE.exists() else None
-    prior_linger = previous["prior_linger"] if previous else run("loginctl", "show-user", "ubuntu", "-p", "Linger", "--value").strip()
     if ETC.exists() and stat.S_IMODE(ETC.stat().st_mode) != 0o711:
         raise ValueError("existing /etc/byul mode differs from approved 0711; do not alter shared configuration")
+    validate_collector_config(args.source_kubeconfig)
+    check_permissions(args.source_kubeconfig)
+    cleanup_legacy_units()
+    previous = json.loads(STATE.read_text()) if STATE.exists() else None
+    prior_linger = previous["prior_linger"] if previous else run("loginctl", "show-user", "ubuntu", "-p", "Linger", "--value").strip()
     ETC.mkdir(mode=0o711, parents=True, exist_ok=True)
     os.chmod(ETC, 0o711)  # traverse only; each collector file remains 0600
     STATE.write_text(json.dumps({"schema": "byul-host-collector-install/1", "gateway_pod": args.gateway_pod, "gateway_session": args.gateway_session, "prior_linger": prior_linger}) + "\n")
@@ -318,7 +457,7 @@ def install(args: argparse.Namespace) -> None:
     userctl("restart", "byul-observation-feed.service", "byul-tetragon-identities.service")
     run("systemctl", "enable", "--now", "serving-runtime-tetragon-status.service")
     run("systemctl", "restart", "serving-runtime-tetragon-status.service")
-    check(args)
+    check(args, host_only=args.setup_only)
 
 
 def api(url: str, token: str, path: str) -> dict:
@@ -331,6 +470,8 @@ def api(url: str, token: str, path: str) -> dict:
 
 def fresh(path: Path) -> tuple[bool, str]:
     try:
+        if path.is_symlink():
+            return False, "symlink"
         data = json.loads(path.read_text())
         stamp = datetime.fromisoformat(data["updated_at"].replace("Z", "+00:00"))
         age = (datetime.now(timezone.utc) - stamp).total_seconds()
@@ -348,12 +489,13 @@ def fresh(path: Path) -> tuple[bool, str]:
         return False, "missing-or-invalid"
 
 
-def check(args: argparse.Namespace) -> None:
+def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
     rows: list[tuple[str, bool, str]] = []
-    started = datetime.fromisoformat(args.started_at.replace("Z", "+00:00"))
-    if started.tzinfo is None:
-        raise ValueError("--started-at needs an explicit timezone")
-    started = started.astimezone(timezone.utc)
+    if not host_only:
+        started = datetime.fromisoformat(args.started_at.replace("Z", "+00:00"))
+        if started.tzinfo is None:
+            raise ValueError("--started-at needs an explicit timezone")
+        started = started.astimezone(timezone.utc)
     if os.geteuid() == 0:
         for unit in ("byul-observation-feed.service", "byul-tetragon-identities.service", "byul-tetragon-stream.service"):
             try:
@@ -379,10 +521,44 @@ def check(args: argparse.Namespace) -> None:
         source = OBS / f"{name}.jsonl"
         try:
             st = source.stat()
-            readable = st.st_gid == 10010 and stat.S_IMODE(st.st_mode) == 0o640
+            readable = not source.is_symlink() and st.st_gid == 10010 and stat.S_IMODE(st.st_mode) == 0o640
         except OSError:
             readable = False
         rows.append((name + " Gateway path", readable, f"{source} gid10010 mode0640"))
+        if host_only:
+            agent = ("runuser", "-u", "runtime-agent", "-G", "serving-observe", "--", "test")
+            read_ok = subprocess.run((*agent, "-r", str(source)), capture_output=True, check=False).returncode == 0
+            write_denied = subprocess.run((*agent, "-w", str(source)), capture_output=True, check=False).returncode != 0
+            rows.append((name + " agent read-only", read_ok and write_denied, "read=yes write=no"))
+    if host_only:
+        for path, owner in ((OBS_CONFIG, "ubuntu"), (STATUS_CONFIG, "runtime-agent")):
+            try:
+                st = path.stat()
+                okay = not path.is_symlink() and st.st_uid == pwd.getpwnam(owner).pw_uid and stat.S_IMODE(st.st_mode) == 0o600
+            except (OSError, KeyError):
+                okay = False
+            rows.append((path.name + " owner/mode", okay, f"{owner} 0600"))
+        for name, stamp_name in (("target-pods.json", "collected_at"), ("tetragon-identities.json", "generated_at"), ("tetragon-status/tetragon-state.json", "generated_at")):
+            path = OBS / name
+            state = "missing"
+            try:
+                data = json.loads(path.read_text())
+                stamp = datetime.fromisoformat(data[stamp_name].replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    raise ValueError("collector timestamp needs timezone")
+                age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
+                state = data.get("state")
+                state_ok = state == "ok" or (name == "tetragon-status/tetragon-state.json" and state in {"error", "partial", "not_configured"})
+                okay = not path.is_symlink() and state_ok and 0 <= age <= 30
+            except (OSError, ValueError, TypeError, KeyError):
+                okay = False
+            rows.append((name + " current path", okay, f"state={state}; age<=30s"))
+        print("BYUL collector setup gate")
+        for label, okay, detail in rows:
+            print(f"{'PASS' if okay else 'STOP'}  {label:32} {detail}")
+        if not all(okay for _, okay, _ in rows):
+            raise RuntimeError("collector setup gate failed: keep injection disabled")
+        return
     current_targets = []
     for name, stamp_name in (("target-pods.json", "collected_at"), ("tetragon-identities.json", "generated_at"), ("tetragon-status/tetragon-state.json", "generated_at")):
         path = OBS / name
@@ -459,6 +635,10 @@ def check(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    tools = sub.add_parser("install-tools")
+    tools.add_argument("--dry-run", action="store_true")
+    cleanup = sub.add_parser("cleanup-legacy")
+    cleanup.add_argument("--dry-run", action="store_true")
     render = sub.add_parser("render-rbac")
     render.add_argument("--tetragon-pod", action="append", required=True)
     render.add_argument("--relay-pod", action="append", required=True)
@@ -469,23 +649,32 @@ def main() -> None:
     token.add_argument("--minimum-lifetime-seconds", type=int, default=10800)
     for name in ("install", "check"):
         item = sub.add_parser(name)
-        item.add_argument("--gateway-pod", required=True)
-        item.add_argument("--gateway-session", required=True)
-        item.add_argument("--gateway-url", required=True)
-        item.add_argument("--token-file", type=Path, required=True)
-        item.add_argument("--environment", required=True)
-        item.add_argument("--run-id", required=True)
-        item.add_argument("--started-at", required=True, help="field start time as RFC3339 with timezone")
+        required = name == "check"
+        item.add_argument("--gateway-pod", required=required)
+        item.add_argument("--gateway-session", required=required)
+        item.add_argument("--gateway-url", required=required)
+        item.add_argument("--token-file", type=Path, required=required)
+        item.add_argument("--environment", required=required)
+        item.add_argument("--run-id", required=required)
+        item.add_argument("--started-at", required=required, help="field start time as RFC3339 with timezone")
         if name == "install":
             item.add_argument("--source-kubeconfig", type=Path, required=True)
+            item.add_argument("--setup-only", action="store_true", help="start host collectors without a GPU/Gateway session")
             item.add_argument("--dry-run", action="store_true")
+    sub.add_parser("check-host")
     args = parser.parse_args()
-    if args.action == "render-rbac":
+    if args.action == "install-tools":
+        install_tools(args.dry_run)
+    elif args.action == "cleanup-legacy":
+        cleanup_legacy_units(args.dry_run)
+    elif args.action == "render-rbac":
         print(json.dumps(rbac(args.tetragon_pod, args.relay_pod), indent=2))
     elif args.action == "issue":
         issue(args)
     elif args.action == "install":
         install(args)
+    elif args.action == "check-host":
+        check(args, host_only=True)
     else:
         check(args)
 
@@ -493,6 +682,6 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, ValueError, PermissionError) as error:
+    except (RuntimeError, ValueError, PermissionError, OSError, tarfile.TarError) as error:
         print(f"STOP: {error}", file=sys.stderr)
         sys.exit(1)

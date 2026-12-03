@@ -1,8 +1,14 @@
 """The field credential cannot grow into a general Kubernetes operator."""
 
 import importlib.util
+import hashlib
+import io
 from pathlib import Path
+import tarfile
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "deploy/gpu-lab-split-full/host/collector_install.py"
@@ -13,6 +19,101 @@ spec.loader.exec_module(collector)
 
 
 class CollectorBootstrapTests(unittest.TestCase):
+    def test_official_cli_pins_and_idempotent_verified_install(self):
+        self.assertEqual(collector.PINNED_CLIS["cilium"]["version"], "v0.20.1")
+        self.assertEqual(collector.PINNED_CLIS["hubble"]["version"], "v1.20.2")
+        self.assertEqual(len(collector.PINNED_CLIS["cilium"]["archive_sha256"]), 64)
+        binary = b"verified-cli-binary"
+        output = io.BytesIO()
+        with tarfile.open(fileobj=output, mode="w:gz") as archive:
+            member = tarfile.TarInfo("cilium")
+            member.size = len(binary)
+            archive.addfile(member, io.BytesIO(binary))
+        payload = output.getvalue()
+        pin = {
+            "version": "test", "url": "https://github.com/cilium/cilium-cli/releases/download/test/cilium-linux-amd64.tar.gz",
+            "archive_sha256": hashlib.sha256(payload).hexdigest(),
+            "binary_sha256": hashlib.sha256(binary).hexdigest(),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(collector, "CLI_DIR", Path(folder)), patch.dict(collector.PINNED_CLIS, {"cilium": pin}):
+                with patch.object(collector, "urlopen", return_value=io.BytesIO(payload)) as download:
+                    self.assertEqual(collector.install_cli("cilium"), "installed")
+                    download.assert_called_once()
+                self.assertEqual((Path(folder) / "cilium").read_bytes(), binary)
+                with patch.object(collector, "urlopen", side_effect=AssertionError("downloaded again")):
+                    self.assertEqual(collector.install_cli("cilium"), "already_verified")
+
+    def test_cli_hash_mismatch_leaves_existing_binary_untouched(self):
+        existing = b"old-cli"
+        payload = b"not-the-approved-archive"
+        pin = {
+            "version": "test", "url": "https://github.com/cilium/hubble/releases/download/test/hubble-linux-amd64.tar.gz",
+            "archive_sha256": "0" * 64, "binary_sha256": "1" * 64,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "hubble"
+            destination.write_bytes(existing)
+            with patch.object(collector, "CLI_DIR", Path(folder)), patch.dict(collector.PINNED_CLIS, {"hubble": pin}):
+                with patch.object(collector, "urlopen", return_value=io.BytesIO(payload)):
+                    with self.assertRaisesRegex(ValueError, "archive sha256 mismatch"):
+                        collector.install_cli("hubble")
+            self.assertEqual(destination.read_bytes(), existing)
+
+    def test_cli_rejects_unapproved_member_after_archive_hash_passes(self):
+        output = io.BytesIO()
+        with tarfile.open(fileobj=output, mode="w:gz") as archive:
+            member = tarfile.TarInfo("../hubble")
+            member.size = 3
+            archive.addfile(member, io.BytesIO(b"bad"))
+        payload = output.getvalue()
+        pin = {
+            "version": "test", "url": "https://github.com/cilium/hubble/releases/download/test/hubble-linux-amd64.tar.gz",
+            "archive_sha256": hashlib.sha256(payload).hexdigest(), "binary_sha256": "1" * 64,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(collector, "CLI_DIR", Path(folder)), patch.dict(collector.PINNED_CLIS, {"hubble": pin}):
+                with patch.object(collector, "urlopen", return_value=io.BytesIO(payload)):
+                    with self.assertRaisesRegex(ValueError, "unexpected members"):
+                        collector.install_cli("hubble")
+            self.assertFalse((Path(folder) / "hubble").exists())
+
+    def test_legacy_cleanup_stops_only_named_units_before_install(self):
+        calls = []
+        def fake_userctl(*args):
+            calls.append(("user",) + args)
+            if args[0] == "show":
+                return "loaded\n"
+            return ""
+        def fake_run(*args, **_kwargs):
+            calls.append(args)
+            return "loaded\n" if args[1:3] == ("show", "serving-runtime-tetragon-status.service") else ""
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(collector, "STATE", Path(folder) / "absent"), patch.object(collector, "userctl", side_effect=fake_userctl), patch.object(collector, "run", side_effect=fake_run), patch.object(collector.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000)), patch.object(collector.os, "geteuid", return_value=0):
+                collector.cleanup_legacy_units()
+        self.assertTrue(any(call[:3] == ("user", "stop", "byul-observation-feed.service") for call in calls))
+        self.assertTrue(any(call[:3] == ("systemctl", "stop", "serving-runtime-tetragon-status.service") for call in calls))
+        self.assertFalse(any("*" in str(call) for call in calls))
+
+    def test_legacy_cleanup_rejects_unrecognized_writer(self):
+        def fake_userctl(*args):
+            return "● byul-hubble-old.service loaded failed\n" if args[0] == "list-units" else "not-found\n"
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(collector, "STATE", Path(folder) / "absent"), patch.object(collector, "userctl", side_effect=fake_userctl), patch.object(collector, "run", return_value="not-found\n"), patch.object(collector.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000)), patch.object(collector.os, "geteuid", return_value=0):
+                with self.assertRaisesRegex(ValueError, "unrecognized BYUL collector units remain"):
+                    collector.cleanup_legacy_units()
+
+    def test_setup_unit_has_no_gateway_session_binding(self):
+        identity = collector.render_unit("byul-tetragon-identities.service", None, None)
+        self.assertNotIn("--clock-gateway-pod", identity)
+        self.assertIn("KUBECONFIG=/etc/byul/observation.kubeconfig", identity)
+
+    def test_setup_gate_fails_without_heartbeats_before_gateway_access(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(collector, "OBS", Path(folder)), patch.object(collector, "OBS_CONFIG", Path(folder) / "observation.kubeconfig"), patch.object(collector, "STATUS_CONFIG", Path(folder) / "status.kubeconfig"), patch.object(collector, "fresh", return_value=(False, "missing")), patch.object(collector.time, "monotonic", side_effect=[0, 31, 31]), patch.object(collector.subprocess, "run", return_value=SimpleNamespace(returncode=1)), patch.object(collector.os, "geteuid", return_value=1), patch.object(collector, "api", side_effect=AssertionError("Gateway was accessed")):
+                with self.assertRaisesRegex(RuntimeError, "collector setup gate failed"):
+                    collector.check(SimpleNamespace(), host_only=True)
+
     def test_rbac_is_scoped_to_exact_read_and_sensor_subresources(self):
         items = collector.rbac(["tetra-a", "tetra-b"], ["relay-a"])["items"]
         self.assertEqual([item["kind"] for item in items], [

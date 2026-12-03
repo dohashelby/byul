@@ -915,3 +915,18 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - `6bce5daf`에 field-replay `4769d53e`와 collector-bootstrap `edf74044`를 차례로 `merge --no-ff`했다. 현장 관리자 접속 승인을 명시적 `--allow-control-node-admin` 옵션으로 한정하고, 관리자 kubeconfig는 기존 제어 노드에만 둔다. 통제 워커에는 제한 토큰 kubeconfig만 설치하도록 절차를 갱신했다.
 - Linux 관련 시험 42건·하위 시험 4건, 수집기 호스트 시험 2건, 계약 13 schema/11 example, 품질 기준 `cli_add_argument_calls=561` 및 추가 품질 통과. 전체 runtime은 동일 Colima 환경에서 기준 4,895 통과·14 실패·7 건너뜀, 통합 4,911 통과·14 실패·7 건너뜀이다. 새로 관측한 스트림 기한 실패는 앞선 기준판 반복에서 실패/통과가 모두 확인된 시간 의존 항목이다. 재생 17-3 표식 요청 매칭과 17-4 단독 지목 0을 확인했다. 실제 귀속 판정은 현장 재시험 전이다.
 - Gateway linux/amd64 이미지와 정책 묶음을 재발급했다. 이미지 digest·wheel SHA와 전체 시험 XML은 `outputs/runtime-v3-20261125/20261203_blocka_final_recheck_evidence/`에 보관한다. 이 기록 시점의 AWS 대상 네 인스턴스는 모두 stopped였으며 현장 주입은 아직 미실시다. push·terminate 없음.
+
+## 남은 일 · 2026-12-03 갱신
+
+1. **통제 노드 세팅 보완 — 로컬 구현·검증 완료.** 09 고정 판본의 공식 Cilium·Hubble CLI를 아카이브·바이너리 SHA-256 검증 후 설치하고 일치하면 건너뛴다. 알려진 옛 수집 유닛과 오류 상태 Tetragon 서비스를 새 수집기 설치 전에 정리하며 모르는 writer가 있으면 멈춘다. 실행표를 (가) 세팅 / (나) 주입 회차로 나누고 설치 전후 점검을 구분했다. 아래 검증을 마치고 작은 커밋으로 확정했다.
+2. **(가) 세팅 회차 — 사용자 승인 대기.** 제어 노드와 통제 워커만 기동하고 GPU는 끈다. 도구·옛 유닛·RBAC·제한 토큰·수집기·heartbeat·경로·권한을 순서대로 확인한다. 비용 USD 1, 가동 90분 상한. 설치 상태를 유지하고 두 대를 stop한다.
+3. **(나) 주입 회차 — 2번 결과 보고 뒤 별도 승인 대기.** W1 기동·cordon 해제·formal 엔진 확인 뒤 시험 엔진과 실제 사건 범위를 확인하고 17-3 → 17-2(`.prev` 슬롯·`.relay.json`) → 17-4를 실행한다. 비용 USD 1.5, 가동 60분 상한. 실행표의 새 종료 순서로 stop한다.
+4. **블록 A 종료 뒤 — 승인·실행 대기.** 민기 승인 뒤 `runtime-v3`·`main` push. CI `on.push.branches`에 `runtime-v3`를 추가하고 Linux 기준판의 기존 실패는 사유를 적어 `xfail(strict=False)`와 `known_failures` 목록에 기록한다. force·rebase·amend는 사용하지 않는다.
+5. **12/8 후보판·블록 B — 대기.** 후보판 고정 준비와 환경 A·M의 블록 B 실행표를 갱신한다.
+
+공통 제약: 비밀값·IP·계정 ID를 새 문서나 커밋에 기록하지 않고, 관리자 kubeconfig를 통제 워커로 복사하지 않는다. AWS 회차별 상한과 terminate 금지를 유지한다.
+
+## 2026-12-03 23:03 KST · 1번 로컬 완료
+
+- `collector_install.py`에 고정 공식 `cilium-cli v0.20.1`·`Hubble CLI v1.20.2` 아카이브와 내부 실행 파일의 SHA-256 대조·원자적 설치·일치 파일 다운로드 생략, 옛 유닛 제한 정리, Gateway 없이 설치하는 `--setup-only`·`check-host`를 추가했다. (나)에서는 현재 Gateway Pod·세션으로 유닛을 다시 묶고 기존 전체 게이트를 실행한다. [(가)/(나) 실행표](../deploy/gpu-lab-split-full/host/BLOCK_A_SETUP_AND_INJECTION.md)와 [설치 절차](../deploy/gpu-lab-split-full/host/COLLECTOR_SETUP.md)를 갱신했다.
+- 공식 릴리스 아카이브 원본을 로컬에서 해시 대조하고 모의 설치·재실행에서 두 도구 모두 `installed`→`already_verified`를 확인했다. 해시 오류·예상 밖 tar 항목·알 수 없는 writer·Gateway 없는 setup gate 실패를 시험했다. Colima Linux 관련 36건 통과, 계약 13 schema/11 example/오류 0, 품질 기준 `cli_add_argument_calls=561`과 추가 품질 통과. `git diff --check` 통과. [로컬 아카이브 점검](../../../20261203_collector_setup_dev_evidence/official-cli-local-check.log). 현장 설치·AWS·push는 아직 하지 않았다.

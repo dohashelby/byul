@@ -152,6 +152,41 @@ def _module_available(module_name: str) -> bool:
     return importlib.util.find_spec(module_name) is not None
 
 
+def install_uniproc_batch_attribution() -> bool:
+    """Scope audit attribution to synchronous work inside vLLM's single-process executor."""
+    from serving_runtime.audit_plugin.sys_audit import active_batch_context
+
+    module_name = "vllm.v1.executor.uniproc_executor"
+    try:
+        if not _module_available(module_name):
+            return False
+        module = importlib.import_module(module_name)
+    except ImportError:
+        return False
+    executor = getattr(module, "UniProcExecutor", None)
+    original = getattr(executor, "execute_model", None)
+    if not callable(original) or getattr(original, "_byul_batch_wrapped", False):
+        return False
+
+    @functools.wraps(original)
+    def execute_model(self: Any, scheduler_output: Any, non_block: bool = False) -> Any:
+        parallel = getattr(self, "parallel_config", None)
+        if (
+            type(self) is not executor
+            or getattr(parallel, "tensor_parallel_size", None) != 1
+            or getattr(parallel, "world_size", None) != 1
+        ):
+            return original(self, scheduler_output, non_block=non_block)
+
+        scheduled = scheduler_output.num_scheduled_tokens
+        with active_batch_context(request_id for request_id, tokens in scheduled.items() if tokens > 0):
+            return original(self, scheduler_output, non_block=non_block)
+
+    execute_model._byul_batch_wrapped = True  # type: ignore[attr-defined]
+    setattr(executor, "execute_model", execute_model)
+    return True
+
+
 def _wrap_make_async_on_module(module_name: str) -> bool:
     if not _module_available(module_name):
         return False

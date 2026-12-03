@@ -705,6 +705,7 @@ def _install_aux_collectors(
     from serving_runtime.audit_plugin.vllm_hooks import (
         install_make_async_context_propagation,
         install_request_context_bindings,
+        install_uniproc_batch_attribution,
     )
 
     pod_uid = env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID")
@@ -734,6 +735,8 @@ def _install_aux_collectors(
 
         collector = SysAuditCollector(writer, pod_uid=pod_uid)
         install_sys_audit_hook(collector)
+        if engine == "vllm":
+            install_uniproc_batch_attribution()
     return slot_table
 
 

@@ -10,7 +10,9 @@ import sys
 import tempfile
 import threading
 import time
+from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions, request_context
 
@@ -104,6 +106,54 @@ class SysAuditHookTests(unittest.TestCase):
             bg_rows = [r for r in rows if r["scope"] == "background"]
             self.assertEqual(len(bg_rows), 1)
             self.assertEqual(bg_rows[0]["audit_event"], "socket.connect")
+
+    def test_uniproc_execute_model_binds_only_the_scheduled_batch(self) -> None:
+        from serving_runtime.audit_plugin import sys_audit, vllm_hooks
+
+        collector = sys_audit.SysAuditCollector(None)
+
+        class StubUniProcExecutor:
+            parallel_config = SimpleNamespace(tensor_parallel_size=1, world_size=1)
+
+            def execute_model(self, scheduler_output, non_block=False):
+                self.observed = sys_audit.get_active_batch_request_ids()
+                self.scope = collector._resolve_scope()
+                sibling = threading.Thread(
+                    target=lambda: setattr(self, "sibling_ids", sys_audit.get_active_batch_request_ids()),
+                )
+                sibling.start()
+                sibling.join()
+                if scheduler_output.fail:
+                    raise RuntimeError("model failed")
+                return non_block
+
+        module = ModuleType("vllm.v1.executor.uniproc_executor")
+        module.UniProcExecutor = StubUniProcExecutor
+        batch = SimpleNamespace(num_scheduled_tokens={"r2": 2, "r1": 1, "unscheduled": 0}, fail=False)
+        with patch.dict(sys.modules, {module.__name__: module}):
+            self.assertTrue(vllm_hooks.install_uniproc_batch_attribution())
+            self.assertFalse(vllm_hooks.install_uniproc_batch_attribution())
+            executor = StubUniProcExecutor()
+            self.assertTrue(executor.execute_model(scheduler_output=batch, non_block=True))
+            self.assertEqual(executor.observed, ("r1", "r2"))
+            self.assertEqual(executor.scope, ("batch", None, None, ["r1", "r2"]))
+            self.assertEqual(executor.sibling_ids, ())
+            self.assertEqual(sys_audit.get_active_batch_request_ids(), ())
+
+            batch.fail = True
+            with self.assertRaisesRegex(RuntimeError, "model failed"):
+                executor.execute_model(batch)
+            self.assertEqual(sys_audit.get_active_batch_request_ids(), ())
+            self.assertEqual(executor.observed, ("r1", "r2"))
+
+            batch.fail = False
+            with sys_audit.active_batch_context(("outer",)):
+                executor.execute_model(SimpleNamespace(num_scheduled_tokens={}, fail=False))
+                self.assertEqual(executor.observed, ())
+                self.assertEqual(sys_audit.get_active_batch_request_ids(), ("outer",))
+            executor.parallel_config = SimpleNamespace(tensor_parallel_size=2, world_size=2)
+            executor.execute_model(batch)
+            self.assertEqual(executor.observed, ())
 
     def test_audit_hook_overhead_within_plan_05_section_8_budget(self) -> None:
         from serving_runtime.audit_plugin.sys_audit import (

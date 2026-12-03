@@ -101,7 +101,7 @@ def test_split_slot_without_relay_sidecar_is_stale(tmp_path):
 
 def test_cli_clock_is_scoped_and_relay_gap_is_padded(tmp_path):
     import json
-    from serving_runtime.observation.window_reader import (
+    from serving_runtime.observation.incident_clock import (
         clock_gap_window, gateway_clock_scope, load_latest_clock_sample,
     )
 

@@ -8,13 +8,12 @@ import sys
 from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
+from serving_runtime.observation.incident_clock import gateway_clock_scope, load_latest_clock_sample
 from serving_runtime.observation.plugin_attribution import query_stage_latency_window
 from serving_runtime.observation.request_attribution import attribute_incident_window
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
-    gateway_clock_scope,
     read_gateway_window,
-    load_latest_clock_sample,
     resolve_gateway_margin_s,
 )
 

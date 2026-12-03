@@ -31,6 +31,7 @@ from typing import Any, Callable, Iterator, Mapping, TextIO
 from serving_runtime.audit_plugin.context import (
     AUDIT_SCHEMA_VERSION,
     PLUGIN_VERSION,
+    WriterOptions,
     current_request_id,
     gateway_request_id as _gateway_request_id,
     request_context,
@@ -65,16 +66,6 @@ def _digest_input(value: object) -> tuple[int, str]:
         except Exception:
             raw = repr(type(value).__name__).encode("utf-8")
     return len(raw), hashlib.sha256(raw).hexdigest()
-
-
-@dataclass(frozen=True)
-class WriterOptions:
-    engine: str = "vllm"
-    plugin_sha256: str | None = None
-    runtime_fail_closed: bool = False
-    async_write: bool = True
-    batch_size: int = 64
-    pod_uid: str | None = None
 
 
 @dataclass(frozen=True)

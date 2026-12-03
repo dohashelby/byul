@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 import hashlib
 from importlib.metadata import PackageNotFoundError, version
+from os import link
 import json
 from pathlib import Path
 from shutil import copytree
@@ -273,7 +274,7 @@ def test_replayed_exit_with_entered_slot_attributes_marker(replay, capsys, tmp_p
     container = pod["container"]
     at = datetime.fromisoformat(raw_exit["time"])
     audit_path = tmp_path / "variant-audit"
-    copytree(root / "audit", audit_path)
+    copytree(root / "audit", audit_path, copy_function=link)
     slot = {"schema_version": "engine-audit-slot/1.0", "record_kind": "sync_stage_slot",
             "state": "entered", "pod_uid": pod["uid"], "container_name": container["name"],
             "pid": container["pid"], "tid": container["pid"], "stage": "chat_template_render",

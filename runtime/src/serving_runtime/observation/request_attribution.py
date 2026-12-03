@@ -8,6 +8,9 @@ import re
 from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
 from serving_runtime.enforcement.events import EventError, UnsupportedTetragonEvent, parse_tetragon
 from serving_runtime.observation.engine_receipts import REQUEST_ID
+from serving_runtime.observation.incident_clock import (
+    clock_gap_window, gateway_clock_scope, keep_scoped_event_clocks, load_latest_clock_sample,
+)
 from serving_runtime.observation.plugin_attribution import (
     build_plugin_attribution_evidence,
     load_engine_audit_bundle,
@@ -18,9 +21,6 @@ from serving_runtime.observation.plugin_attribution import (
 from serving_runtime.observation.relay_gaps import read_relay_gap_coverage
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
-    clock_gap_window,
-    gateway_clock_scope,
-    load_latest_clock_sample,
     read_engine_audit_window,
     read_gateway_window,
     read_observation_window,
@@ -685,11 +685,7 @@ def attribute_incident_window(
         observation_records_path, start_dt=gw_start, end_dt=gw_end, scope=scope,
     ) if scope else None
     eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)
-    for row in obs_rows:
-        identity = row.get("identity")
-        sample = identity.get("clock_sample") if isinstance(identity, dict) else None
-        if isinstance(sample, dict) and (sample.get("node"), sample.get("gateway_observation_session_id")) != scope:
-            row["identity"] = {key: value for key, value in identity.items() if key != "clock_sample"}
+    keep_scoped_event_clocks(obs_rows, scope)
     gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
 
     audit_bundle = None

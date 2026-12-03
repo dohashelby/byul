@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import contextvars
+from dataclasses import dataclass
 import re
 import threading
 from typing import Iterator
@@ -15,6 +16,16 @@ _INTERNAL_CORE_SUFFIX_RE = re.compile(r"^((?:chatcmpl|cmpl)-.+)-[0-9a-fA-F]{8}$"
 _CURRENT_REQUEST_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "byul_audit_request_id", default=None
 )
+
+
+@dataclass(frozen=True)
+class WriterOptions:
+    engine: str = "vllm"
+    plugin_sha256: str | None = None
+    runtime_fail_closed: bool = False
+    async_write: bool = True
+    batch_size: int = 64
+    pod_uid: str | None = None
 
 
 class StageCpuAccumulator:

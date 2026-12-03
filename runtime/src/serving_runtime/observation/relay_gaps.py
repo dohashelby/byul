@@ -162,7 +162,7 @@ def read_slot_relay_origin_ns(slot_path: Path) -> tuple[int | None, bool]:
     )
     meta_path = next((p for p in candidates if p.is_file()), None)
     if meta_path is None:
-        return None, False
+        return None, any((slot_path.parent / name).exists() for name in (RELAY_GAPS_FILENAME, "relay-provenance.jsonl"))
     errors = 0
     doc: Any = None
     try:

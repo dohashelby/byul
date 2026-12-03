@@ -81,3 +81,18 @@ def test_stage_pod_uid_is_written_and_scoped(monkeypatch, tmp_path):
     assert len(_collect_long_stage_hits([row], *args)[1]) == 1
     assert not _collect_long_stage_hits([{**row, "pod_uid": None}], *args)[1]
     assert not _ids_match({"pid": 12, "tid": 12}, "uid", 12, 12)
+
+
+def test_split_slot_without_relay_sidecar_is_stale(tmp_path):
+    from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable
+    from serving_runtime.observation.relay_gaps import read_slots_file
+
+    path = tmp_path / "audit.slots"
+    table = SyncStageSlotTable(path)
+    try:
+        table.enter("tokenize", "rq")
+    finally:
+        table.close()
+    assert not read_slots_file(path)[0][0].get("_slot_relay_meta_error")
+    (tmp_path / "relay-provenance.jsonl").touch()
+    assert read_slots_file(path)[0][0]["_slot_relay_meta_error"] is True

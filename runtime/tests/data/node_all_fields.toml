@@ -54,6 +54,7 @@ target_path = "fixtures/target_path.json"
 target_pod_route_port = 8000
 target_pod_status = false
 target_pod_snapshot = "fixtures/target_pod_snapshot.json"
+target_stale_grace_s = 600.0
 kube_context = "formal-cluster"
 observation_exceptions_path = "fixtures/observation_exceptions_path.json"
 observation_timeline_path = "fixtures/observation_timeline_path.json"

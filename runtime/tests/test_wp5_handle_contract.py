@@ -164,6 +164,9 @@ class Records(EventSource):
     def mark_cache_isolation_applied(self):
         self.event("mark_cache")
 
+    def mark_target_admitted(self):
+        pass
+
     def build(self, event, request_id, decision, **kwargs):
         self.event("build:" + event, request_id, decision, **kwargs)
         return {"event": event, "request_id": request_id, "decision": asdict(decision), **kwargs}

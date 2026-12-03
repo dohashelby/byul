@@ -284,7 +284,7 @@ def test_actual_writer_sink_failure_recovers_without_erasing_failure_count(tmp_p
         recorder.close()
 
 
-@pytest.mark.parametrize("mode", [0o666, 0o644, 0o640])
+@pytest.mark.parametrize("mode", [0o666, 0o644])
 def test_writer_uses_shared_store_private_permission_admission(tmp_path, mode):
     path = tmp_path / "access.jsonl"
     path.write_text("")
@@ -292,6 +292,17 @@ def test_writer_uses_shared_store_private_permission_admission(tmp_path, mode):
     with pytest.raises(PermissionError):
         AccessRecorder(path)
     assert path.stat().st_mode & 0o777 == mode
+
+
+def test_writer_accepts_owner_write_group_read_permission(tmp_path):
+    path = tmp_path / "access.jsonl"
+    path.write_text("")
+    path.chmod(0o640)
+    recorder = AccessRecorder(path)
+    try:
+        assert path.stat().st_mode & 0o777 == 0o640
+    finally:
+        recorder.close()
 
 
 def test_writer_rechecks_boundary_after_open_and_retains_failure_receipt(tmp_path):

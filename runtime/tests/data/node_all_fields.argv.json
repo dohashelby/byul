@@ -121,6 +121,8 @@
   "8000",
   "--target-pod-snapshot",
   "fixtures/target_pod_snapshot.json",
+  "--target-stale-grace-s",
+  "600.0",
   "--kube-context",
   "formal-cluster",
   "--data-dir",

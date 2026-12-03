@@ -24,6 +24,7 @@ OPTIONS = {
     "retention_interval_s": "--retention-interval",
     "cilium_timeout_s": None,
     "fair_queue_wait_s": "--fair-queue-wait",
+    "target_stale_grace_s": "--target-stale-grace-s",
 }
 BAD = ["nan", "inf", "-inf"]
 

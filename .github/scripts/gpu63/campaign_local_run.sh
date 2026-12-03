@@ -280,8 +280,10 @@ printf '%s\n' "$status" >"$stage/workload.exit.part"
 mv -f "$stage/workload.exit.part" "$stage/workload.exit"
 UNIT
 # The same environment, limit and command as the earlier `sudo -n env ... timeout ...` call.
+# UMask 0022 as under sudo: the engine (uid 2000) must read the sensor chain and lifecycle assets the
+# front step writes; private journal folders are set to 0700 for uid 2000 explicitly (2026-12-04 pre-boot).
 sudo -n systemd-run --unit="$unit" --collect --quiet --description="byul $campaign" \
-    -p RuntimeMaxSec="$runtime_max" -p KillMode=mixed -p TimeoutStopSec=330 -p UMask=0077 \
+    -p RuntimeMaxSec="$runtime_max" -p KillMode=mixed -p TimeoutStopSec=330 -p UMask=0022 \
     -p WorkingDirectory="$stage/tree/update" \
     --setenv=HOME=/root --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
     --setenv=PYTHONDONTWRITEBYTECODE=1 --setenv=KUBECONFIG=/etc/kubernetes/admin.conf \

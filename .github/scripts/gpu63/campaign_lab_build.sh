@@ -135,12 +135,29 @@ receipt KEY_PAIR_AND_GROUP_READY
 # 3. Launch: Ubuntu 24.04 amd64, encrypted gp3 300 GiB root, IMDSv2 hop 1, no instance profile.
 ami=$(cloud ssm get-parameter --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
     | jq -er .Parameter.Value)
-cloud ec2 run-instances --image-id "$ami" --instance-type "$BYUL_INSTANCE_TYPE" --key-name "$key_name" \
-    --security-group-ids "$group" --count 1 --instance-initiated-shutdown-behavior stop \
-    --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
-    --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":300,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
-    --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=byul-campaign-l4},{Key=byul:gpu63-session,Value=campaign}]' \
-    >"$out/run-instances.json"
+# One default subnet per zone that offers the type; a zone without capacity moves on to the next.
+zones=$(cloud ec2 describe-instance-type-offerings --location-type availability-zone \
+    --filters "Name=instance-type,Values=$BYUL_INSTANCE_TYPE" | jq -r '[.InstanceTypeOfferings[].Location] | sort | .[]')
+launched=false
+for zone in $zones; do
+    subnet=$(cloud ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" Name=default-for-az,Values=true \
+        "Name=availability-zone,Values=$zone" | jq -r '.Subnets[0].SubnetId // empty')
+    [ -n "$subnet" ] || continue
+    if cloud ec2 run-instances --image-id "$ami" --instance-type "$BYUL_INSTANCE_TYPE" --key-name "$key_name" \
+        --security-group-ids "$group" --subnet-id "$subnet" --count 1 --instance-initiated-shutdown-behavior stop \
+        --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
+        --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":300,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
+        --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=byul-campaign-l4},{Key=byul:gpu63-session,Value=campaign}]' \
+        >"$out/run-instances.json"; then
+        launched=true
+        break
+    fi
+    grep -q InsufficientInstanceCapacity "$out/provider.stderr" || break
+    receipt "ZONE_CAPACITY_UNAVAILABLE $zone"
+    cat "$out/provider.stderr" >>"$out/provider.stderr.capacity"
+    : >"$out/provider.stderr"
+done
+$launched || { echo "BUILD_INSTANCE_LAUNCH_FAILED" >&2; exit 3; }
 instance=$(jq -er '.Instances[0].InstanceId' "$out/run-instances.json")
 receipt "INSTANCE_LAUNCHED $instance ami=$ami"
 cloud ec2 wait instance-running --instance-ids "$instance"

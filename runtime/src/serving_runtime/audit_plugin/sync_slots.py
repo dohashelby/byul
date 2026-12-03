@@ -93,6 +93,21 @@ class SyncStageSlotTable:
         self.overflow_count = 0
         self._seen_streaming: OrderedDict[tuple[str, str], None] = OrderedDict()
 
+        if self._path.is_file() and any(
+            row.get("state") == "entered" for row in read_sync_slots(self._path)
+        ):
+            # The container can restart with the same PID and reuse this path.
+            # Move the old fixed-size table before the initialization pwrite.
+            while True:
+                suffix = f".prev-{time.time_ns()}.slots"
+                # The node reader accepts file names up to 128 bytes. Keep the
+                # role/PID tail when a long configured log stem uses that space.
+                stem = self._path.stem[-(128 - len(suffix)) :]
+                previous = self._path.with_name(f"{stem}{suffix}")
+                if not previous.exists():
+                    break
+            self._path.rename(previous)
+
         fd = os.open(self._path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o640)
         try:
             os.fchmod(fd, 0o640)

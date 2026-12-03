@@ -15,6 +15,66 @@ from tools import node_agent_reader as reader
 
 
 class SyncStageSlotTests(unittest.TestCase):
+    def test_reopening_same_pid_preserves_entered_slot_before_initialization(self) -> None:
+        from serving_runtime.audit_plugin.sync_slots import (
+            TOTAL_SLOT_BYTES,
+            SyncStageSlotTable,
+            read_sync_slots,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            audit_dir = Path(tmpdir)
+            slot_path = audit_dir / "engine_audit.api.pid200.slots"
+            crashed = SyncStageSlotTable(slot_path)
+            crashed.enter("chat_template_render", "chatcmpl-crashed-request")
+            crashed.close()
+
+            restarted = SyncStageSlotTable(slot_path)
+            try:
+                previous = list(audit_dir.glob("engine_audit.api.pid200.prev-*.slots"))
+                self.assertEqual(len(previous), 1)
+                self.assertEqual(previous[0].stat().st_size, TOTAL_SLOT_BYTES)
+                self.assertTrue(reader._allowed(reader.GROUPS["engine_audit"], previous[0].name))
+                self.assertEqual(
+                    [(row["request_id"], row["state"]) for row in read_sync_slots(previous[0])],
+                    [("chatcmpl-crashed-request", "entered")],
+                )
+                self.assertEqual(read_sync_slots(slot_path), [])
+                self.assertEqual(
+                    [(row["request_id"], row["state"]) for row in read_sync_slots(audit_dir)],
+                    [("chatcmpl-crashed-request", "entered")],
+                )
+            finally:
+                restarted.close()
+
+            # A later restart with an empty current table leaves the archive intact.
+            reopened = SyncStageSlotTable(slot_path)
+            reopened.close()
+            self.assertEqual(len(list(audit_dir.glob("*.prev-*.slots"))), 1)
+            self.assertEqual(read_sync_slots(previous[0])[0]["state"], "entered")
+
+    def test_preserved_long_slot_name_stays_readable_by_node_agent(self) -> None:
+        from serving_runtime.audit_plugin.sync_slots import (
+            SyncStageSlotTable,
+            read_sync_slots,
+            resolve_process_slot_path,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            audit_dir = Path(tmpdir)
+            slot_path = resolve_process_slot_path(
+                audit_dir / ("a" * 64 + ".jsonl"), role="r" * 24, pid=1234567
+            )
+            crashed = SyncStageSlotTable(slot_path)
+            crashed.enter("chat_template_render", "chatcmpl-long-name")
+            crashed.close()
+            restarted = SyncStageSlotTable(slot_path)
+            restarted.close()
+            previous = [path for path in audit_dir.glob("*.prev-*.slots")]
+            self.assertEqual(len(previous), 1)
+            self.assertTrue(reader._allowed(reader.GROUPS["engine_audit"], previous[0].name))
+            self.assertEqual(read_sync_slots(previous[0])[0]["request_id"], "chatcmpl-long-name")
+
     def test_sync_slot_survives_sigkill_while_async_span_queue_is_lost(self) -> None:
         from serving_runtime.audit_plugin.sync_slots import read_sync_slots
 

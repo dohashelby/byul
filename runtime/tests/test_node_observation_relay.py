@@ -929,10 +929,14 @@ def test_the_last_slot_arrives_in_the_cycle_after_the_engine_dies(origin, dirs):
 
 
 def test_slots_of_every_process_are_copied_including_those_of_dead_ones(origin, dirs):
-    bodies = {n: put_slots(origin, n, tag=i) for i, n in enumerate(("a.engine.pid1.slots", "a.engine.pid2.slots", "a.plugin.pid3.slots"))}
+    bodies = {n: put_slots(origin, n, tag=i) for i, n in enumerate((
+        "a.engine.pid1.slots", "a.engine.pid1.prev-20261203T081559Z.slots",
+        "a.engine.pid2.slots", "a.plugin.pid3.slots",
+    ))}
     relay = make(origin, dirs, audit=True)
-    assert relay.run_once()["slots_copied"] == 3
+    assert relay.run_once()["slots_copied"] == 4
     assert {n: (dirs["audit"] / n).read_bytes() for n in bodies} == bodies
+    assert (dirs["audit"] / "a.engine.pid1.prev-20261203T081559Z.slots.relay.json").is_file()
 
 
 def test_a_cycle_that_cannot_reach_the_node_leaves_the_old_slot_copy_alone(origin, dirs):

@@ -1,6 +1,6 @@
 # 통제 워커 수집기 설치 · 귀속 재확인
 
-대상은 `6bce5daf`의 `serving-lab` split-full 배치, Kubernetes context `byul-runtime-e1`이다. 관리자 kubeconfig를 통제 워커로 보내지 않는다. 이 절차는 **준비용**이다. 현장 기동·RBAC 적용·토큰 발급은 별도 승인 회차에서만 한다.
+대상은 `6bce5daf`에서 두 후속 갈래를 합친 `serving-lab` split-full 배치, Kubernetes context `byul-runtime-e1`이다. 관리자 kubeconfig를 통제 워커로 보내지 않는다. 이번 블록 A 마지막 재확인에서는 기존 제어 노드의 관리자 접속으로 RBAC 7개 객체와 제한 토큰 발급이 승인됐다.
 
 ## 기존 제한 계정과 실제 API
 
@@ -20,9 +20,9 @@
 
 ## 준비·설치 순서
 
-1. 기존 통제 평면에서 **클러스터 관리자가 아닌 별도 RBAC 배포 계정**으로 현재 Tetragon Pod 이름과 `hubble-relay` Service selector가 가리키는 Pod 이름을 조회한다. 그 계정이 정확한 SA/Role/RoleBinding/ClusterRole/ClusterRoleBinding 생성·갱신 권한을 갖지 않으면 이 단계에서 중지한다. 승인 범위 밖의 관리자 계정으로 대체하지 않는다.
-2. 이 폴더의 `collector_install.py render-rbac --tetragon-pod <실제 이름> --relay-pod <실제 이름>`에 현재 Pod마다 옵션을 반복해 `/보호경로/collector-rbac.json`으로 저장한다. JSON의 7개 객체·정확한 `resourceNames`를 검토한 뒤 같은 제한된 배포 계정으로 `kubectl --kubeconfig <RBAC 배포 계정> --context byul-runtime-e1 apply -f /보호경로/collector-rbac.json`을 실행한다. `ClusterRole` 한 개의 클러스터 전체 `list` 예외를 여기서 별도 대조한다.
-3. 토큰 발급 계정도 관리자 권한 없이 `serving-lab`의 `byul-host-collector`에 대한 `serviceaccounts/token create`만 갖는다. `collector_install.py issue --issuer-kubeconfig <제한된 발급 계정> --output /보호경로/collector.kubeconfig`로 API 서버용 토큰 kubeconfig를 만든다. 스크립트는 CA·서버와 **새 토큰만** 담고 실제 만료가 3시간 이상 남았는지 확인한다. `--duration=4h`는 요청값이며 서버가 줄 수 있는 실제 만료가 다르면 중지한다. [TokenRequest 명령·기간](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
+1. 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Tetragon Pod 이름과 `hubble-relay` Service selector가 가리키는 Pod 이름을 조회한다. 제어 노드 밖으로 관리자 kubeconfig를 복사하지 않는다.
+2. 이 폴더의 `collector_install.py render-rbac --tetragon-pod <실제 이름> --relay-pod <실제 이름>`에 현재 Pod마다 옵션을 반복해 `/보호경로/collector-rbac.json`으로 저장한다. JSON의 7개 객체·정확한 `resourceNames`를 검토한 뒤 **제어 노드에서** `kubectl --kubeconfig <기존_관리자_kubeconfig> --context byul-runtime-e1 apply -f /보호경로/collector-rbac.json`을 실행한다. `ClusterRole` 한 개의 클러스터 전체 `list` 예외를 여기서 별도 대조한다.
+3. 같은 제어 노드에서 `collector_install.py issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output /보호경로/collector.kubeconfig`로 API 서버용 제한 토큰 kubeconfig를 만든다. 스크립트는 CA·서버와 **새 토큰만** 담고 실제 만료가 3시간 이상 남았는지 확인한다. `--duration=4h`는 요청값이며 서버가 줄 수 있는 실제 만료가 다르면 중지한다. [TokenRequest 명령·기간](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
 4. 통제 워커의 `/opt/byul/runtime`가 기준 `6bce5daf`의 05069742 서비스 템플릿을 포함하는지 먼저 대조한다. 이 커밋에서 추가한 `collector_install.py`, `collector_remove.py` 두 파일을 **코드만** 전송해 같은 `host/` 폴더에 0755로 둔다. 기존 런타임 소스가 다르면 덮어쓰지 않고 중지한다. 아래 `<작업트리>`는 이 문서가 있는 로컬 작업트리, `<통제_워커_SSH>`는 승인된 호스트 별칭이다. 전송 후 양쪽 SHA-256을 대조한다.
 
    ```bash
@@ -67,7 +67,7 @@
 
 ## 회수와 W1 정상 종료 시도
 
-회수는 `sudo python3 collector_remove.py host`로 모든 시험 수집 유닛을 중지하고 두 제한 kubeconfig를 삭제하며 기존 유닛 원본을 복원한다. 기존 관측 원본은 삭제하지 않는다. RBAC 배포 계정이 있는 통제 평면에서 `python3 collector_remove.py rbac --provisioner-kubeconfig <제한된_RBAC_배포_계정>`을 실행해 정확한 7개 객체를 삭제한다. 사용자 유닛·Secret·토큰·Gateway Pod를 회수한 뒤 API 서버에서 SA 삭제를 재조회한다. 호스트 회수 뒤 `/run/byul-collector/collector.kubeconfig`도 삭제한다.
+회수는 `sudo python3 collector_remove.py host`로 모든 시험 수집 유닛을 중지하고 두 제한 kubeconfig를 삭제하며 기존 유닛 원본을 복원한다. 기존 관측 원본은 삭제하지 않는다. **제어 노드에서** `python3 collector_remove.py rbac --provisioner-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin`을 실행해 정확한 7개 객체를 삭제한다. 사용자 유닛·Secret·토큰·Gateway Pod를 회수한 뒤 API 서버에서 SA 삭제를 재조회한다. 호스트 회수 뒤 `/run/byul-collector/collector.kubeconfig`도 삭제한다.
 
 W1 종료는 다음 순서를 제안한다. 현장 적용 전 W1의 현재 schedulable 상태와 formal 배포의 원래 replicas·이미지·Pod 템플릿을 저장한다.
 

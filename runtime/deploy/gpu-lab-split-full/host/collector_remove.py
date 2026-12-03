@@ -66,7 +66,7 @@ def host(dry_run: bool) -> None:
     print("host collector units stopped; limited kubeconfigs removed; original units restored but not started")
 
 
-def rbac(config: Path, dry_run: bool) -> None:
+def rbac(config: Path, dry_run: bool, allow_control_node_admin: bool = False) -> None:
     operations = [
         ("clusterrolebinding", SA + "-policy-scope", None),
         ("clusterrole", SA + "-policy-scope", None),
@@ -80,7 +80,8 @@ def rbac(config: Path, dry_run: bool) -> None:
         for kind, name, namespace in operations:
             print(f"would delete {namespace or 'cluster'}/{kind}/{name}")
         return
-    no_admin(config)
+    if not allow_control_node_admin:
+        no_admin(config)
     for kind, name, namespace in operations:
         command = ["kubectl", "--kubeconfig", str(config), "--context", CONTEXT]
         if namespace:
@@ -97,11 +98,12 @@ def main() -> None:
     rbac_parser = sub.add_parser("rbac")
     rbac_parser.add_argument("--provisioner-kubeconfig", type=Path, required=True)
     rbac_parser.add_argument("--dry-run", action="store_true")
+    rbac_parser.add_argument("--allow-control-node-admin", action="store_true", help="only for the explicitly approved control-node administrator session")
     args = parser.parse_args()
     if args.action == "host":
         host(args.dry_run)
     else:
-        rbac(args.provisioner_kubeconfig, args.dry_run)
+        rbac(args.provisioner_kubeconfig, args.dry_run, args.allow_control_node_admin)
 
 
 if __name__ == "__main__":

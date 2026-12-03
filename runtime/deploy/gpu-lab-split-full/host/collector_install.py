@@ -151,7 +151,8 @@ def write_private(path: Path, content: bytes, uid: int, gid: int) -> None:
 
 def issue(args: argparse.Namespace) -> None:
     config = args.issuer_kubeconfig
-    no_admin(config)
+    if not args.allow_control_node_admin:
+        no_admin(config)
     raw = json.loads(kubectl(config, "config", "view", "--raw", "--flatten", "--minify", "-o", "json"))
     cluster = raw["clusters"][0]["cluster"]
     if not cluster.get("server", "").startswith("https://") or not cluster.get("certificate-authority-data"):
@@ -464,6 +465,7 @@ def main() -> None:
     token = sub.add_parser("issue")
     token.add_argument("--issuer-kubeconfig", type=Path, required=True)
     token.add_argument("--output", type=Path, required=True)
+    token.add_argument("--allow-control-node-admin", action="store_true", help="only for the explicitly approved control-node administrator session; never transfer that kubeconfig")
     token.add_argument("--minimum-lifetime-seconds", type=int, default=10800)
     for name in ("install", "check"):
         item = sub.add_parser(name)

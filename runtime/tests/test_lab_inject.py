@@ -4,6 +4,81 @@ from __future__ import annotations
 
 import unittest
 
+
+class LabInjectVllm034WrapperTests(unittest.TestCase):
+    """Use the vLLM 0.34 render_chat_request(self, request) call shape."""
+
+    def test_render_wrapper_runs_17_3_only_with_switch_and_marker_in_request_context(self) -> None:
+        import asyncio
+        import os
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from serving_runtime.audit_plugin.context import current_request_id, request_context
+        from serving_runtime.audit_plugin import lab_inject
+        from serving_runtime.audit_plugin.plugin import AuditSpanWriter, HookSpec, WriterOptions, install_audit_hooks
+
+        class ServingChat:
+            async def render_chat_request(self, request):
+                return request.model
+
+        with tempfile.TemporaryDirectory() as directory:
+            with AuditSpanWriter(Path(directory) / "audit.jsonl", options=WriterOptions(async_write=False)) as writer:
+                install_audit_hooks([HookSpec(ServingChat, "render_chat_request", "chat_template_render")], writer)
+                events = []
+                with (patch.object(lab_inject, "_default_run_id", side_effect=lambda cmd: events.append(("id", cmd, current_request_id()))),
+                      patch.object(lab_inject, "_default_connect", side_effect=lambda addr: events.append(("connect", addr, current_request_id())))):
+                    marker = SimpleNamespace(model="test-model", messages=[{"role": "user", "content": "[BYUL_LAB_INJECT_17_3]"}])
+                    clean = SimpleNamespace(model="test-model", messages=[{"role": "user", "content": "normal"}])
+                    with patch.dict(os.environ, {"BYUL_AUDIT_LAB_INJECT": "0"}):
+                        with request_context("chatcmpl-disabled"):
+                            self.assertEqual(asyncio.run(ServingChat().render_chat_request(request=marker)), "test-model")
+                    with patch.dict(os.environ, {"BYUL_AUDIT_LAB_INJECT": "1"}):
+                        with request_context("chatcmpl-clean"):
+                            self.assertEqual(asyncio.run(ServingChat().render_chat_request(request=clean)), "test-model")
+                        with request_context("chatcmpl-17-3"):
+                            self.assertEqual(asyncio.run(ServingChat().render_chat_request(request=marker)), "test-model")
+                self.assertEqual(events, [
+                    ("id", ["id"], "chatcmpl-17-3"),
+                    ("connect", lab_inject.LAB_DISALLOWED_ADDR, "chatcmpl-17-3"),
+                ])
+
+    def test_render_wrapper_runs_17_2_for_request_messages_text_parts_only_when_enabled(self) -> None:
+        import asyncio
+        import os
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from serving_runtime.audit_plugin.context import current_request_id, request_context
+        from serving_runtime.audit_plugin import lab_inject
+        from serving_runtime.audit_plugin.plugin import AuditSpanWriter, HookSpec, WriterOptions, install_audit_hooks
+
+        class ServingChat:
+            async def render_chat_request(self, request):
+                return request.model
+
+        with tempfile.TemporaryDirectory() as directory:
+            with AuditSpanWriter(Path(directory) / "audit.jsonl", options=WriterOptions(async_write=False)) as writer:
+                install_audit_hooks([HookSpec(ServingChat, "render_chat_request", "chat_template_render")], writer)
+                exits = []
+                with patch.object(lab_inject, "_default_terminate", side_effect=lambda code: exits.append((code, current_request_id()))):
+                    marker = SimpleNamespace(model="test-model", messages=[{"role": "user", "content": [
+                        {"type": "text", "text": "[BYUL_LAB_INJECT_17_2]"}]}])
+                    clean = SimpleNamespace(model="test-model", messages=[{"role": "user", "content": "normal"}])
+                    with patch.dict(os.environ, {"BYUL_AUDIT_LAB_INJECT": "0"}):
+                        with request_context("chatcmpl-disabled"):
+                            self.assertEqual(asyncio.run(ServingChat().render_chat_request(request=marker)), "test-model")
+                    with patch.dict(os.environ, {"BYUL_AUDIT_LAB_INJECT": "1"}):
+                        with request_context("chatcmpl-clean"):
+                            self.assertEqual(asyncio.run(ServingChat().render_chat_request(request=clean)), "test-model")
+                        with request_context("chatcmpl-17-2"):
+                            self.assertEqual(asyncio.run(ServingChat().render_chat_request(request=marker)), "test-model")
+                self.assertEqual(exits, [(137, "chatcmpl-17-2")])
+
 from serving_runtime.target.launch_settings import REVIEWED_IMAGES, comparison_rows
 from serving_runtime.target.target import summarize_pods
 from test_launch_settings import pod

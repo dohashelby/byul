@@ -633,7 +633,13 @@ def _collect_long_stage_hits(
         if span_start is None or span_end is None or span_start > eng_end or span_end < eng_start:
             continue
         cpu_ms = _span_cpu_ms(rec)
-        if cpu_ms is None or cpu_ms < min_stage_duration_ms:
+        elapsed_ns = rec.get("elapsed_ns")
+        elapsed_ms = elapsed_ns / 1_000_000.0 if type(elapsed_ns) is int and elapsed_ns >= 0 else None
+        if cpu_ms is not None and cpu_ms >= min_stage_duration_ms:
+            metric = "thread_cpu"
+        elif stage == "grammar_compile" and elapsed_ms is not None and elapsed_ms >= min_stage_duration_ms:
+            metric = "grammar_elapsed"
+        else:
             continue
         duration_ms = _span_duration_ms(rec, span_start, span_end)
         for cand in _resolve_candidates(rec, index):
@@ -643,7 +649,10 @@ def _collect_long_stage_hits(
                 {
                     "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
                     "principal_id": cand["principal_id"], "pod": cand["pod"],
-                    "stage": stage, "cpu_ms": round(cpu_ms, 3), "duration_ms": round(duration_ms, 3),
+                    "stage": stage, "metric": metric,
+                    "cpu_ms": round(cpu_ms, 3) if cpu_ms is not None else None,
+                    "elapsed_ms": round(elapsed_ms, 3) if elapsed_ms is not None else None,
+                    "duration_ms": round(duration_ms, 3),
                     "start_wall": rec.get("start_wall"), "end_wall": rec.get("end_wall"),
                     "input_bytes": rec.get("input_bytes"), "pid": rec.get("pid"), "tid": rec.get("tid"),
                 }
@@ -669,7 +678,8 @@ def _build_latency_verdict(
         or _coverage_degraded(base_result.get("gateway_coverage"))
         or gap_affected
     )
-    if len(matched_by_req) == 1 and clock_ok and not degraded:
+    cpu_corrob = any(s["metric"] == "thread_cpu" for s in matched_stages)
+    if len(matched_by_req) == 1 and clock_ok and not degraded and cpu_corrob:
         sole = next(iter(matched_by_req.values()))
         return {
             **base_result,
@@ -684,7 +694,9 @@ def _build_latency_verdict(
         extra = {}
         if len(matched_by_req) == 1:
             extra["reason"] = (
-                "clock_unknown" if not clock_ok else ("relay_gap_overlap" if gap_affected else "degraded_coverage")
+                "clock_unknown" if not clock_ok else
+                ("relay_gap_overlap" if gap_affected else
+                 ("degraded_coverage" if degraded else "elapsed_only_cpu_unconfirmed"))
             )
         return {
             **base_result,
@@ -720,7 +732,7 @@ def query_stage_latency_window(
     clock_sample: dict[str, Any] | None = None,
     read_options: WindowReadOptions | None = None,
 ) -> dict[str, Any]:
-    """Query CPU-monopoly stage spans overlapping a latency-spike window without requiring Tetragon events."""
+    """Query stage CPU hits and separate grammar elapsed candidates in a latency window."""
     gw_start, gw_end = timestamp(start_at), timestamp(end_at)
     if gw_start is None or gw_end is None or gw_start > gw_end:
         raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")

@@ -480,6 +480,7 @@ def load_latest_clock_sample(
 
 
 _CPU_NS_RE = re.compile(rb'"cpu_ns"\s*:\s*(\d+)')
+_ELAPSED_NS_RE = re.compile(rb'"elapsed_ns"\s*:\s*(\d+)')
 
 
 def make_stage_latency_filter(
@@ -490,16 +491,24 @@ def make_stage_latency_filter(
     min_ns = int(min_stage_duration_ms * 1_000_000.0)
 
     def _raw_bytes_filter(line: bytes) -> bool:
-        if b'"stage"' not in line or b'"cpu_ns"' not in line:
+        if b'"stage"' not in line:
             return False
-        match = _CPU_NS_RE.search(line)
-        return match is not None and int(match.group(1)) >= min_ns
+        cpu_match = _CPU_NS_RE.search(line)
+        if cpu_match is not None and int(cpu_match.group(1)) >= min_ns:
+            return True
+        if b'"grammar_compile"' not in line:
+            return False
+        elapsed_match = _ELAPSED_NS_RE.search(line)
+        return elapsed_match is not None and int(elapsed_match.group(1)) >= min_ns
 
     def _keep(rec: dict[str, Any]) -> bool:
         if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow") or rec.get("stage") not in allowed_stages:
             return False
         cpu_ns = rec.get("cpu_ns")
         if isinstance(cpu_ns, int) and not isinstance(cpu_ns, bool) and cpu_ns >= min_ns:
+            return True
+        elapsed_ns = rec.get("elapsed_ns")
+        if rec.get("stage") == "grammar_compile" and type(elapsed_ns) is int and elapsed_ns >= min_ns:
             return True
         return False
 

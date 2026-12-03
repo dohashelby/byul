@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
 import os
@@ -92,6 +93,7 @@ DEFAULT_SENSITIVE_PATH_PREFIXES: tuple[str, ...] = (
 
 _BATCH_LOCK = threading.Lock()
 _ACTIVE_BATCH_IDS: tuple[str, ...] = ()
+_SCOPED_BATCH_IDS: ContextVar[tuple[str, ...] | None] = ContextVar("audit_scoped_batch_ids", default=None)
 
 _HOOK_LOCK = threading.Lock()
 _DISPATCHER_INSTALLED = False
@@ -107,14 +109,21 @@ def _strip_request_prefix(request_id: str | None) -> str | None:
     return request_id
 
 
+def _normalized_batch_ids(request_ids: Iterable[str]) -> tuple[str, ...]:
+    return tuple(sorted({rid for raw in request_ids if (rid := _strip_request_prefix(str(raw)))}))
+
+
 def set_active_batch_request_ids(request_ids: Iterable[str]) -> None:
     global _ACTIVE_BATCH_IDS
-    cleaned = sorted({rid for raw in request_ids if (rid := _strip_request_prefix(str(raw)))})
+    cleaned = _normalized_batch_ids(request_ids)
     with _BATCH_LOCK:
-        _ACTIVE_BATCH_IDS = tuple(cleaned)
+        _ACTIVE_BATCH_IDS = cleaned
 
 
 def get_active_batch_request_ids() -> tuple[str, ...]:
+    scoped_ids = _SCOPED_BATCH_IDS.get()
+    if scoped_ids is not None:
+        return scoped_ids
     with _BATCH_LOCK:
         return _ACTIVE_BATCH_IDS
 
@@ -122,14 +131,11 @@ def get_active_batch_request_ids() -> tuple[str, ...]:
 @contextmanager
 def active_batch_context(request_ids: Iterable[str]) -> Iterator[None]:
     """Bind the engine-core/worker active batch request IDs for sys.audit attribution."""
-    previous = get_active_batch_request_ids()
-    set_active_batch_request_ids(request_ids)
+    token = _SCOPED_BATCH_IDS.set(_normalized_batch_ids(request_ids))
     try:
         yield
     finally:
-        with _BATCH_LOCK:
-            global _ACTIVE_BATCH_IDS
-            _ACTIVE_BATCH_IDS = previous
+        _SCOPED_BATCH_IDS.reset(token)
 
 
 def _sanitize_open_path(raw_path: object, prefixes: tuple[str, ...]) -> str | None:
@@ -281,11 +287,12 @@ class SysAuditCollector:
             if not self._startup_complete:
                 self._startup_complete = True
             return "request", req_id, _strip_request_prefix(req_id), None
-        if not self._startup_complete:
-            return "startup", None, None, None
         batch_ids = get_active_batch_request_ids()
         if batch_ids:
+            self._startup_complete = True
             return "batch", None, None, list(batch_ids)
+        if not self._startup_complete:
+            return "startup", None, None, None
         return "background", None, None, None
 
     def handle(self, event: str, args: tuple[Any, ...]) -> None:

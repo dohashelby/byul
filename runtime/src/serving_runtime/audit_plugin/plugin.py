@@ -36,7 +36,11 @@ from serving_runtime.audit_plugin.context import (
     request_context,
     stage_cpu_accumulator,
 )
-from serving_runtime.audit_plugin.lab_inject import is_lab_inject_enabled, maybe_run_lab_17_2_injection
+from serving_runtime.audit_plugin.lab_inject import (
+    is_lab_inject_enabled,
+    maybe_run_lab_17_2_injection,
+    maybe_run_lab_17_3_injection,
+)
 
 
 def compute_file_sha256(path: str | Path) -> str:
@@ -303,6 +307,7 @@ class AuditSpanWriter:
             "input_sha256": span.input_sha256,
             "net_key": dict(span.net_key) if span.net_key is not None else None,
         }
+        if span.stage == "grammar_compile": record["elapsed_ns"] = max(0, span.end_mono_ns - span.start_mono_ns)
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
         return self._enqueue_line(line)
 
@@ -433,8 +438,13 @@ def wrap_sync_stage(
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
-            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            # Keep audit-input extraction separate from the LAB marker check.
+            lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
+            if lab_payload is None:
+                lab_payload = args[1] if len(args) > 1 else kwargs
             maybe_run_lab_17_2_injection(lab_payload, stage=stage)
+            if stage == "chat_template_render":
+                maybe_run_lab_17_3_injection(lab_payload)
         outcome = "ok"
         error_type: str | None = None
         try:
@@ -493,8 +503,13 @@ def wrap_async_stage(
         slot_table = writer.slot_table
         slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
         if is_lab_inject_enabled():
-            lab_payload = raw_input if raw_input is not None else (args[1] if len(args) > 1 else kwargs)
+            # Keep audit-input extraction separate from the LAB marker check.
+            lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
+            if lab_payload is None:
+                lab_payload = args[1] if len(args) > 1 else kwargs
             maybe_run_lab_17_2_injection(lab_payload, stage=stage)
+            if stage == "chat_template_render":
+                maybe_run_lab_17_3_injection(lab_payload)
         outcome = "ok"
         error_type: str | None = None
         cpu_ns: int | None = None
@@ -610,18 +625,6 @@ def verify_plugin_baseline(
 _REGISTERED_LOCK = threading.Lock()
 _REGISTERED_WRITER: AuditSpanWriter | None = None
 
-_DEFAULT_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
-    (
-        "chat_template_render",
-        "vllm.entrypoints.openai.chat_completion.serving",
-        "OpenAIServingChat",
-        "render_chat_request",
-    ),
-    ("tokenize", "vllm.renderers.base", "BaseRenderer", "_tokenize_prompt"),
-    ("media_fetch", "vllm.multimodal.media.connector", "MediaConnector", "load_from_url_async"),
-)
-
-
 def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     raw = env.get(name)
     if raw is None or not raw.strip():
@@ -699,6 +702,7 @@ def _install_aux_collectors(
     from serving_runtime.audit_plugin.vllm_hooks import (
         install_make_async_context_propagation,
         install_request_context_bindings,
+        install_uniproc_batch_attribution,
     )
 
     pod_uid = env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID")
@@ -728,6 +732,8 @@ def _install_aux_collectors(
 
         collector = SysAuditCollector(writer, pod_uid=pod_uid)
         install_sys_audit_hook(collector)
+        if engine == "vllm":
+            install_uniproc_batch_attribution()
     return slot_table
 
 

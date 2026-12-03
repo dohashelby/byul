@@ -27,6 +27,16 @@ _CORE_VLLM_TARGETS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+def extract_chat_template_input(*args: Any, **kwargs: Any) -> object:
+    request = kwargs.get("request", args[1] if len(args) > 1 else None)
+    return getattr(request, "messages", None)
+
+
+def extract_tokenizer_input(*args: Any, **kwargs: Any) -> object:
+    prompt = kwargs.get("prompt", args[1] if len(args) > 1 else None)
+    return prompt.get("prompt") if isinstance(prompt, dict) else prompt
+
+
 def extract_tool_parser_input(*args: Any, **kwargs: Any) -> object:
     if "model_output" in kwargs:
         return kwargs["model_output"]
@@ -63,6 +73,9 @@ def extract_grammar_input(*args: Any, **kwargs: Any) -> object:
     req = kwargs.get("request") if "request" in kwargs else (args[1] if len(args) > 1 else None)
     if req is None:
         return None
+    structured = getattr(req, "structured_output_request", None)
+    if structured is not None:
+        return structured.structured_output_key
     for attr in ("structured_output_params", "structured_output", "params", "sampling_params"):
         val = getattr(req, attr, None)
         if val is not None:
@@ -145,6 +158,41 @@ def _module_available(module_name: str) -> bool:
         if parent is not None and not hasattr(parent, "__path__"):
             return False
     return importlib.util.find_spec(module_name) is not None
+
+
+def install_uniproc_batch_attribution() -> bool:
+    """Scope audit attribution to synchronous work inside vLLM's single-process executor."""
+    from serving_runtime.audit_plugin.sys_audit import active_batch_context
+
+    module_name = "vllm.v1.executor.uniproc_executor"
+    try:
+        if not _module_available(module_name):
+            return False
+        module = importlib.import_module(module_name)
+    except ImportError:
+        return False
+    executor = getattr(module, "UniProcExecutor", None)
+    original = getattr(executor, "execute_model", None)
+    if not callable(original) or getattr(original, "_byul_batch_wrapped", False):
+        return False
+
+    @functools.wraps(original)
+    def execute_model(self: Any, scheduler_output: Any, non_block: bool = False) -> Any:
+        parallel = getattr(self, "parallel_config", None)
+        if (
+            type(self) is not executor
+            or getattr(parallel, "tensor_parallel_size", None) != 1
+            or getattr(parallel, "world_size", None) != 1
+        ):
+            return original(self, scheduler_output, non_block=non_block)
+
+        scheduled = scheduler_output.num_scheduled_tokens
+        with active_batch_context(request_id for request_id, tokens in scheduled.items() if tokens > 0):
+            return original(self, scheduler_output, non_block=non_block)
+
+    execute_model._byul_batch_wrapped = True  # type: ignore[attr-defined]
+    setattr(executor, "execute_model", execute_model)
+    return True
 
 
 def _wrap_make_async_on_module(module_name: str) -> bool:
@@ -311,6 +359,7 @@ def install_make_async_context_propagation() -> list[str]:
 
 def resolve_vllm_stage_hook_specs(hook_spec_cls: Any, *, fail_closed_startup: bool) -> list[Any]:
     specs: list[Any] = []
+    input_extractors = {"chat_template_render": extract_chat_template_input, "tokenize": extract_tokenizer_input}
     for stage, module_name, class_name, attr_name in _CORE_VLLM_TARGETS:
         try:
             mod = importlib.import_module(module_name)
@@ -323,7 +372,12 @@ def resolve_vllm_stage_hook_specs(hook_spec_cls: Any, *, fail_closed_startup: bo
             if fail_closed_startup:
                 raise RuntimeError(f"required vLLM target missing for {stage}: {module_name}.{class_name}")
             continue
-        specs.append(hook_spec_cls(target=target, attr_name=attr_name, stage=stage))
+        specs.append(hook_spec_cls(
+            target=target,
+            attr_name=attr_name,
+            stage=stage,
+            input_extractor=input_extractors.get(stage),
+        ))
     specs.extend(_resolve_tool_parser_specs(hook_spec_cls))
     specs.extend(_resolve_grammar_specs(hook_spec_cls))
     return specs

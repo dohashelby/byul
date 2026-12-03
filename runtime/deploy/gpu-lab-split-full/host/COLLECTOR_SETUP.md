@@ -80,7 +80,9 @@ split-full stream은 현장에 설치된 `runtime-tg-health-01-sentinel-v2`를 �
 
 사전 게이트용 실제 사건은 **기존 정상 요청과 승인된 정상 네트워크 대조**에서 얻는다. 표식 요청이나 새 주입 코드를 사용하지 않는다. Gateway API의 원본 응답·heartbeat·유닛 journal·현장 `kubectl auth can-i` 결과를 보호된 증거 폴더에 보관하고 SHA-256을 남긴다. 이 검사는 연결과 범위의 사전 조건이며, 사건별 단독 귀속의 합격을 대신하지 않는다.
 
-## (나) 회수와 W1 정상 종료 시도
+## (나) 종료와 별도 회수 절차
+
+이번 (나) 승인에서는 (가)의 수집기 설치 상태를 유지한다. 아래 `collector_remove.py` 회수는 민기가 별도로 회수를 지시할 때 실행한다. 이번 종료에는 임시 Gateway 인증과 `/run/byul-collector` staging 자격만 지운다.
 
 회수는 `sudo python3 collector_remove.py host`로 모든 시험 수집 유닛을 중지하고 두 제한 kubeconfig를 삭제하며 기존 유닛 원본을 복원한다. 기존 관측 원본은 삭제하지 않는다. **제어 노드에서** `python3 collector_remove.py rbac --provisioner-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin`을 실행해 정확한 7개 객체를 삭제한다. 사용자 유닛·Secret·토큰·Gateway Pod를 회수한 뒤 API 서버에서 SA 삭제를 재조회한다. 호스트 회수 뒤 `/run/byul-collector/collector.kubeconfig`도 삭제한다.
 

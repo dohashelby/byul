@@ -10,7 +10,7 @@ source /etc/os-release
 [[ ! -e /etc/kubernetes/admin.conf && ! -e /etc/containerd/config.toml ]] || {
   echo 'Existing cluster/containerd configuration found. Stop and review; no reset is performed.'; exit 1;
 }
-sudo -v
+sudo -n true  # non-interactive: cloud images grant NOPASSWD, but `sudo -v` still asks for a password
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl gnupg jq git python3-venv runc \
   socat conntrack iptables ethtool ebtables ubuntu-drivers-common \

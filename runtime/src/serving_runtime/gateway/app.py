@@ -727,12 +727,17 @@ class GatewayApp:
         pod_confirmed_at = pods.get("last_success_at") if pods else None
         if isinstance(pod_value, dict) and pod_value.get("origin_note") == "host_snapshot":
             pod_confirmed_at = pod_value.get("collected_at")
+        snapshot_limit = (
+            {"last_good_max_age_s": self.config.target_pod_last_good_max_age_s}
+            if self.config.target_pod_snapshot is not None else {}
+        )
         if self.config.target_pod_route_port is not None:
             routes = self._verified_pod_rows(pods)
             return {
                 "backend_kind": self.backend.kind,
                 "engine_info": by_source.get("engine_info"),
                 "kubernetes": {
+                    **snapshot_limit,
                     **(pod_value if isinstance(pod_value, dict) else {}),
                     "state": "ok" if routes else "unavailable",
                     "route_candidates": routes,
@@ -743,9 +748,10 @@ class GatewayApp:
             "backend_kind": self.backend.kind,
             "engine_info": by_source.get("engine_info"),
             "kubernetes": (
-                {**pods["last_value"], "last_success_at": pod_confirmed_at}
+                {**snapshot_limit, **pods["last_value"], "last_success_at": pod_confirmed_at}
                 if pods and pods.get("state") == "ok" and isinstance(pods.get("last_value"), dict)
                 else {
+                    **snapshot_limit,
                     "state": pods.get("state"),
                     "last_value": pods.get("last_value"),
                     "last_success_at": pod_confirmed_at,

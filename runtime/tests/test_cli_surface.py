@@ -130,7 +130,15 @@ class CliSurfaceContractTests(unittest.TestCase):
             (liveness["required"], liveness["default"], liveness["type"], liveness["metavar"]),
             (False, None, "float", "SECONDS"),
         )
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 164)
+        snapshot_age = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--target-pod-last-good-max-age"]
+        )
+        self.assertEqual(
+            (snapshot_age["required"], snapshot_age["default"], snapshot_age["type"], snapshot_age["metavar"]),
+            (False, 60.0, "float", "SECONDS"),
+        )
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 165)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
@@ -140,7 +148,7 @@ class CliSurfaceContractTests(unittest.TestCase):
             legacy,
             set(),
             {
-                "mvp --config", "mvp --target-pod-route-port", "mvp --require-client-auth", "mvp --stream-liveness-interval",
+                "mvp --config", "mvp --target-pod-route-port", "mvp --target-pod-last-good-max-age", "mvp --require-client-auth", "mvp --stream-liveness-interval",
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
                 "mvp --engine-audit-dir",
                 "agent --deployment-guard", "agent --deployment-token-env-file",
@@ -148,7 +156,7 @@ class CliSurfaceContractTests(unittest.TestCase):
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 11)
+        self.assertEqual(len(allowed), 12)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

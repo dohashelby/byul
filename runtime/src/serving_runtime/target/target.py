@@ -1033,6 +1033,17 @@ def comparison_hold(
             prior = kubernetes.get("last_value") if isinstance(kubernetes, dict) else None
             if not isinstance(prior, dict) or prior.get("state") != "ok":
                 return ("TARGET_UNAVAILABLE", f"target pod snapshot is {state or 'not collected'}")
+            limit = kubernetes.get("last_good_max_age_s")
+            if limit is not None:
+                try:
+                    confirmed = datetime.fromisoformat(str(prior["collected_at"]).replace("Z", "+00:00"))
+                    if confirmed.tzinfo is None:
+                        raise ValueError("snapshot time has no timezone")
+                    age_s = (datetime.now(timezone.utc) - confirmed.astimezone(timezone.utc)).total_seconds()
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    return ("TARGET_UNAVAILABLE", "last good target pod snapshot time is invalid")
+                if age_s > limit:
+                    return ("TARGET_UNAVAILABLE", "last good target pod snapshot expired")
         if isinstance(kubernetes, dict) and "route_candidates" in kubernetes:
             if state != "ok" or not kubernetes["route_candidates"]:
                 return ("TARGET_UNAVAILABLE", "no ready routing Pod can be confirmed")

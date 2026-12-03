@@ -48,8 +48,10 @@ class CollectorBootstrapTests(unittest.TestCase):
                 return "yes\n"
             if "service" in args:
                 return json.dumps({"spec": {"selector": {"k8s-app": "hubble-relay"}}})
+            if "nodes" in args:
+                return json.dumps({"items": [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]})
             name = "tetragon-a" if "app.kubernetes.io/name=tetragon" in args else "relay-a"
-            return json.dumps({"items": [{"metadata": {"name": name}}]})
+            return json.dumps({"items": [{"metadata": {"name": name}, "spec": {"nodeName": "node"}}]})
         with patch.object(collector, "kubectl", side_effect=fake_kubectl):
             collector.check_permissions(Path("limited.kubeconfig"))
         self.assertFalse(any("--resource-name" in args for args in calls))
@@ -160,9 +162,10 @@ class CollectorBootstrapTests(unittest.TestCase):
         all_rules = [rule for item in items if item["kind"] in {"Role", "ClusterRole"} for rule in item["rules"]]
         self.assertFalse(any("*" in rule["resources"] or "*" in rule["verbs"] for rule in all_rules))
         cluster = next(item for item in items if item["kind"] == "ClusterRole")
-        self.assertEqual(cluster["rules"], [{
-            "apiGroups": ["cilium.io"], "resources": ["tracingpoliciesnamespaced"], "verbs": ["list"]
-        }])
+        self.assertEqual(cluster["rules"], [
+            {"apiGroups": ["cilium.io"], "resources": ["tracingpoliciesnamespaced"], "verbs": ["list"]},
+            {"apiGroups": [""], "resources": ["nodes"], "verbs": ["list"]},
+        ])
         system = next(item for item in items if item["kind"] == "Role" and item["metadata"]["namespace"] == "kube-system")
         by_resource = {tuple(rule["resources"]): rule for rule in system["rules"]}
         self.assertEqual(by_resource[("pods/exec",)]["resourceNames"], ["tetra-a", "tetra-b"])

@@ -29,6 +29,7 @@ from tools.k8s_observation_feed import (
     GAP_SCHEMA,
 )
 from tools.tetragon_trial import run, atomic_json
+from tools.tetragon_node_scope import node_readiness, engine_nodes
 
 
 class StreamScopeError(ValueError):
@@ -71,10 +72,13 @@ def discovery_pending(output, context, opened_at, gap_id, *, first, heartbeat_fe
 
 
 class AgentEpochGuard:
-    def __init__(self, context, *, runner=run):
-        self.context, self.run, self.epochs = context, runner, None
+    def __init__(self, context, *, namespace, runner=run):
+        self.context, self.namespace, self.run, self.epochs = context, namespace, runner, None
+        self.unavailable_nodes = []
 
     def agents(self):
+        ready_nodes = node_readiness(self.run, self.context)
+        targets = engine_nodes(self.run, self.context, self.namespace)
         result = self.run(
             [
                 "kubectl",
@@ -93,23 +97,38 @@ class AgentEpochGuard:
         if result.returncode:
             raise ValueError("agent discovery unavailable")
         by_node = {}
+        unavailable = []
         for pod in json.loads(result.stdout).get("items", []):
             if pod["metadata"].get("deletionTimestamp"):
                 continue
             agent = next(
                 (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == "tetragon"), {}
             )
-            if not agent.get("ready"):
-                raise ValueError("agent is not ready")
             node = pod["spec"]["nodeName"]
-            if node in by_node:
-                raise ValueError("agent node is ambiguous")
+            reason = (
+                "node_not_ready" if not ready_nodes.get(node, False)
+                else "agent_not_ready" if not agent.get("ready")
+                else "agent_ambiguous" if node in by_node
+                else None
+            )
+            if reason:
+                unavailable.append({"node": node, "reason": reason})
+                if node in targets:
+                    raise ValueError("engine node Tetragon agent is unavailable or ambiguous")
+                by_node.pop(node, None)
+                continue
+            # A namespaced policy needs a stream only on nodes
+            # currently hosting an engine Pod. Keep discovery alive before
+            # that Pod is scheduled so setup-round heartbeats still run.
+            if targets and node not in targets:
+                continue
             by_node[node] = {
                 "name": pod["metadata"]["name"],
                 "uid": pod["metadata"]["uid"],
                 "restarts": agent.get("restartCount"),
             }
-        if not by_node:
+        self.unavailable_nodes = unavailable
+        if not by_node or targets - by_node.keys():
             raise ValueError("agents are missing")
         return by_node
 
@@ -131,7 +150,7 @@ class TetragonStream:
         self.output = Path(output).absolute()
         self.heartbeat_feed_path = heartbeat_feed_path
         self.run = (lambda command: run(command, timeout=5)) if runner is run else runner
-        self.guard = AgentEpochGuard(context, runner=self.run)
+        self.guard = AgentEpochGuard(context, namespace=namespace, runner=self.run)
         self.tag = "byul-tetragon-stream-" + uuid4().hex
         self.stack, self.group, self.supervisor = ExitStack(), None, None
         self.stop_requested = threading.Event()

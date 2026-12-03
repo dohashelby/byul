@@ -248,6 +248,7 @@ def rbac(tetragon_pods: list[str], relay_pods: list[str]) -> dict:
             # ambiguous policy names. A namespaced Role cannot authorize it.
             resource("ClusterRole", SA + "-policy-scope", rules=[
                 rule("cilium.io", ["tracingpoliciesnamespaced"], ["list"]),
+                rule("", ["nodes"], ["list"]),
             ]),
             binding(SA + "-policy-scope", None, "ClusterRole"),
         ],
@@ -360,15 +361,23 @@ def check_permissions(path: Path) -> None:
         allowed("list", "pods", namespace)
     allowed("get", "pods/log", NAMESPACE)
     allowed("list", "tracingpoliciesnamespaced.cilium.io")
+    allowed("list", "nodes")
     allowed("get", "services", "kube-system", "hubble-relay")
     tetra = json.loads(kubectl(path, "-n", "kube-system", "get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json"))
+    nodes = json.loads(kubectl(path, "get", "nodes", "-o", "json"))
+    ready_nodes = {
+        node["metadata"]["name"] for node in nodes.get("items", [])
+        if any(c.get("type") == "Ready" and c.get("status") == "True"
+               for c in node.get("status", {}).get("conditions", []))
+    }
     relay_service = json.loads(kubectl(path, "-n", "kube-system", "get", "service", "hubble-relay", "-o", "json"))
     selector = relay_service.get("spec", {}).get("selector", {})
     if not selector:
         raise ValueError("Hubble Relay Service has no Pod selector")
     label = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
     relay = json.loads(kubectl(path, "-n", "kube-system", "get", "pods", "-l", label, "-o", "json"))
-    tetra_names = [pod["metadata"]["name"] for pod in tetra.get("items", []) if not pod["metadata"].get("deletionTimestamp")]
+    tetra_names = [pod["metadata"]["name"] for pod in tetra.get("items", [])
+                   if not pod["metadata"].get("deletionTimestamp") and pod.get("spec", {}).get("nodeName") in ready_nodes]
     relay_names = [pod["metadata"]["name"] for pod in relay.get("items", []) if not pod["metadata"].get("deletionTimestamp")]
     if not tetra_names or not relay_names:
         raise ValueError("current Tetragon or Relay Pod is absent")

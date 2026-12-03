@@ -122,7 +122,11 @@ def test_default_code_policy_identity_index_can_classify_kernel_only_event(tmp_p
 
     # Exercise the collector's actual spec-based decision, without a cluster.
     def runner(command):
-        items = list(manifests.values()) if "tracingpoliciesnamespaced" in command else []
+        items = (
+            [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]
+            if "nodes" in command else
+            list(manifests.values()) if "tracingpoliciesnamespaced" in command else []
+        )
         return SimpleNamespace(returncode=0, stdout=json.dumps({"items": items}))
 
     index = IdentityCollector(

@@ -170,7 +170,9 @@ class ClockCollectorTests(TestCase):
         def runner(command, *, timeout=None):
             nonlocal gateway_reads
             calls.append((command, timeout))
-            if command[-3:] == ["gateway-pod", "-o", "json"]:
+            if "nodes" in command:
+                value = {"items": [{"metadata": {"name": node}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}} for node in ("gateway-node", *workers.keys())]}
+            elif command[-3:] == ["gateway-pod", "-o", "json"]:
                 gateway_reads += 1
                 value = {
                     "metadata": {"uid": "gateway-uid"},

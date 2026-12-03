@@ -921,7 +921,7 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 1. **split-full Pod 직접 전달 유예 — 로컬 개발·검증 완료.** 마지막 확인된 Pod 경로를 `target_stale_grace_s=600` 안에서 계속 쓰며 요청 기록에 stale 표시와 마지막 확인 시각을 남긴다. 유예 초과·초기 경로 없음·새 경로의 엔진 판본·모델 검증 실패는 503. 실패 시험→구현→변이→Linux 전체·기준판 대조를 마쳤다. 현장 재검증은 (나)에 남았다.
 2. **통제 노드 세팅 보완 — 완료.** 고정 공식 Cilium·Hubble CLI 검증 설치, 옛 유닛 정리, (가)/(나) 실행표 분리와 현장 보완을 작은 커밋으로 확정했다.
 3. **(가) 세팅 회차 — 완료.** 제어 노드·통제 워커만 기동해 수집 서비스·heartbeat·경로·권한을 확인했고 네 대상 모두 AWS에서 stopped 재조회했다. [현장 결과](../../../20261203_collector_setup_field_evidence/결과.md). 실제 엔진 사건·시계·귀속은 (나)에 남았다.
-4. **(나) 주입 회차 — 사전 게이트 STOP.** W1·formal·split-full 직접 전달·Hubble 표본은 확인했다. Tetragon 정책 상태와 현재 세션의 확인된 신원·시계 사건 표본이 없어 LAB 스위치를 켜지 않았고 17-3·17-2·17-4는 미실시다. [현장 결과](../../../20261203_blocka_injection_evidence/결과.md). 후속 재시험은 오류 원인을 고친 판본과 별도 승인 뒤 진행한다.
+4. **(나) 주입 회차 — 게이트 보완 로컬 완료, 재실행 승인 대기.** 지난 현장 회차는 꺼진 W2의 잔류 Tetragon Pod로 상태가 error였고 실제 신원·시계 사건 0건이라 LAB 스위치 없이 중단했다. [현장 결과](../../../20261203_blocka_injection_evidence/결과.md). 수집기 노드별 판정과 17-4 선행 게이트를 로컬에서 보완했다. 새 RBAC의 `nodes list`를 제어 노드에서 적용하고 17-4 실사건을 확인하는 재실행은 민기 별도 승인 뒤 진행한다.
 5. **블록 A 종료 뒤 — 승인·실행 대기.** 민기 승인 뒤 `runtime-v3`·`main` push. CI `on.push.branches`에 `runtime-v3`를 추가하고 Linux 기준판의 기존 실패는 사유를 적어 `xfail(strict=False)`와 `known_failures` 목록에 기록한다. force·rebase·amend는 사용하지 않는다.
 6. **12/8 후보판·블록 B — 대기.** 후보판 고정 준비와 환경 A·M의 블록 B 실행표를 갱신한다.
 
@@ -948,3 +948,9 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - `3b242bf4` Gateway를 09 규칙의 linux/amd64로 재빌드했다. 이미지 digest `sha256:b32fd4914c466f7c3ee0cc2411410a169c82ebb0a06bb22a42031054e05ca4c7`, wheel SHA-256 `f3f5d0378662ddd504632a7658a9921ba8902e44e497b9d528cba61a0bc27141`. 새 wheel 값을 넣은 환경 A 묶음을 플랫폼 내보내기·verify로 확인했고 만료는 2026-12-19 23:59 KST다.
 - 현장에서 W1·formal Ready 확인 뒤 formal 1→0, 시험 엔진·Gateway 배치. 정상 요청 HTTP 200과 `backend_pod.source=direct_pod`·대상 Pod UID 일치, Hubble 실제 사건 50건·엔진 노드 시계 표본은 확인했다. 그러나 Tetragon 상태 `error`와 신원·현재 세션 시계가 확인된 Tetragon 사건 0건으로 `collector_install.py check`가 STOP했다. 꺼진 W2의 잔류 Tetragon Pod가 Running/Ready로 남았고, 수집 상태 도구는 이를 포함해 정책을 조회한다. 제한 RBAC의 W1 조회는 성공·W2 조회는 실패했다. 현재 Tetragon 행 3건은 TG-HEALTH 파일 접근이며 identity unavailable이다. 이 원인을 해결하고 실제 사건 표본을 확보하기 전에는 주입을 시작하지 않는다.
 - LAB 스위치는 처음부터 없었고 기준선 해당 필드 `match`; 17-3·17-2·17-4 미실시. 시험 배치 0, formal spec 1·원본 이미지/템플릿 일치, 임시 인증 회수. 수집기 유닛·RBAC·제한 kubeconfig는 사용자 지시대로 유지하고 실행표의 종료 문장을 맞췄다. W1 kubelet 정지 뒤 일반 stop만 사용했고 00:19:07 KST 네 대 모두 AWS `stopped` 재조회. 보수적 가동 상한 30분 19초·증분 비용 USD 0.80 이하 추정(청구 미확정), push·terminate·force stop 없음. [현장 원본·해시](../../../20261203_blocka_injection_evidence/결과.md).
+
+## 2026-12-04 · Tetragon 게이트 로컬 보완
+
+- 꺼진 비대상 노드와 해당 Tetragon Pod 정책 조회 실패를 노드별 `unavailable`로 남긴다. 엔진 Pod 노드의 조회 실패는 전체 error로 유지한다. 신원 수집은 비대상 proof/sentinel Pod가 꺼진 노드에 남아도 현재 엔진 노드의 신원·시계 수집을 계속한다. Tetragon 스트림은 엔진 Pod가 배치된 노드만 구독하고, 엔진 배치 전에는 Ready 노드로 heartbeat를 유지한다. 노드 Ready 조회에 필요한 제한 RBAC `nodes list`를 기존 7개 객체의 ClusterRole에 추가했다. Hubble 피드와 대상 스냅숏 작성기는 Tetragon Pod를 조회하지 않아 변경하지 않았다.
+- (나) 실행표를 17-4 운영자 `id`와 겹친 정상 요청 → 실제 Tetragon 신원·Pod UID·현재 세션 시계 게이트 → LAB 스위치 → 17-3 → 17-2로 변경했다. 게이트 실패 시 주입 없이 정리한다. 17-4 단독 귀속 0 판정도 유지한다. 현장 적용·사건 귀속은 미실시이며 민기 승인을 기다린다.
+- 수정 전 새 시험 3건 실패/오류, 수정 후 Colima Linux 관련 103건·하위 58건 통과. Node Ready 판정을 무력화한 변이는 2건이 검출했다. 전체 Linux 첫 실행은 4,921 통과·16 실패·7 건너뜀으로, 새 실패 `test_default_code_policy_identity_index_can_classify_kernel_only_event`는 Node 목록 모의 응답 누락이었다. 모의 응답 수정 후 관련 시험은 통과했다. 기존 실패군과 시간 의존 항목은 [기준 비교](../../../20261204_tetragon_gate_evidence/runtime.xml)에서 확인한다. 품질 `cli_add_argument_calls=561` 및 다른 지표 기준값 유지, 추가 품질 동일, `git diff --check` 통과. Gateway 이미지 재빌드와 wheel 해시는 코드 커밋 뒤 기록한다.

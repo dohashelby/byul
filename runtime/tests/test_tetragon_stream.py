@@ -220,6 +220,10 @@ class StreamTests(unittest.TestCase):
         current = {"uid": "first", "ready": True, "restarts": 0}
 
         def run(command):
+            if "nodes" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}))
+            if "app=serving-engine" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [{"metadata": {"name": "engine"}, "spec": {"nodeName": "node"}, "status": {"phase": "Running"}}]}))
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps(
@@ -243,7 +247,7 @@ class StreamTests(unittest.TestCase):
                 ),
             )
 
-        guard = AgentEpochGuard("kind-test", runner=run)
+        guard = AgentEpochGuard("kind-test", namespace="serving", runner=run)
         self.assertEqual(guard.check(), [])
         current["restarts"] = 1
         self.assertEqual(guard.check()[0]["error"], "AgentEpochChanged")

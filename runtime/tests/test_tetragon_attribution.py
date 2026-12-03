@@ -314,7 +314,9 @@ class IdentityCollectorTests(unittest.TestCase):
 
         def runner(command):
             calls.append(command)
-            if "sh" in command:
+            if "nodes" in command:
+                value = {"items": [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}
+            elif "sh" in command:
                 value = "\0".join(
                     [CID, "77", "pid:[123]", "1000", "12", "/usr/bin/python3", "100", "7:123", "/usr/bin/python", ""]
                 )

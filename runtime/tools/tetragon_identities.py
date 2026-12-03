@@ -15,6 +15,7 @@ from serving_runtime.enforcement.tetragon import comparable_spec
 from tools.tetragon_trial import atomic_json, run
 from tools.k8s_observation_feed import check_reader_group
 from tools.tetragon_clock_sample import NODE_CLOCK_COMMAND, make_clock_sample, read_bracket
+from tools.tetragon_node_scope import node_readiness
 
 # The process list is restricted by Kubernetes container IDs before any exe
 # metadata is read. Only argv0 and PATH are used locally to verify an alias;
@@ -246,9 +247,11 @@ class IdentityCollector:
             "records": [],
             "policies": [],
             "agents": [],
+            "unavailable_nodes": [],
             "node_coverage": [],
         }
         try:
+            ready_nodes = node_readiness(self.run, self.context)
             pods = json.loads(self.kube("get", "pods", "-l", self.selector, "-o", "json"))["items"]
             agents = json.loads(
                 self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json", namespace="kube-system")
@@ -257,6 +260,20 @@ class IdentityCollector:
             agent_uids = {}
             policies = json.loads(self.kube("get", "tracingpoliciesnamespaced", "-o", "json"))["items"]
             label_keys = {k for p in policies for k in p.get("spec", {}).get("podSelector", {}).get("matchLabels", {})}
+            engine_nodes = {
+                pod.get("spec", {}).get("nodeName") for pod in pods
+                if not pod.get("metadata", {}).get("deletionTimestamp")
+                and pod.get("metadata", {}).get("labels", {}).get("app") == "serving-engine"
+                and pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"}
+                and pod.get("spec", {}).get("nodeName")
+            }
+            if "serving-engine" not in self.selector:
+                engine_nodes = {
+                    pod.get("spec", {}).get("nodeName") for pod in pods
+                    if not pod.get("metadata", {}).get("deletionTimestamp")
+                    and pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"}
+                    and pod.get("spec", {}).get("nodeName")
+                }
             for agent in agents:
                 if agent["metadata"].get("deletionTimestamp"):
                     continue
@@ -264,8 +281,17 @@ class IdentityCollector:
                     (s for s in agent.get("status", {}).get("containerStatuses", []) if s.get("name") == "tetragon"), {}
                 )
                 node = agent["spec"]["nodeName"]
-                if not state.get("ready") or node in by_node:
-                    raise ValueError("identity agent is unavailable or ambiguous")
+                reason = (
+                    "node_not_ready" if not ready_nodes.get(node, False)
+                    else "agent_not_ready" if not state.get("ready")
+                    else "agent_ambiguous" if node in by_node
+                    else None
+                )
+                if reason:
+                    result["unavailable_nodes"].append({"node": node, "reason": reason})
+                    if node in engine_nodes:
+                        raise ValueError("engine node Tetragon agent is unavailable or ambiguous")
+                    continue
                 by_node[node] = agent["metadata"]["name"]
                 agent_uids[node] = agent["metadata"]["uid"]
                 result["agents"].append(
@@ -274,6 +300,11 @@ class IdentityCollector:
             containers = {}
             for pod in pods:
                 if pod.get("status", {}).get("phase") != "Running" or pod["metadata"].get("deletionTimestamp"):
+                    continue
+                node = pod.get("spec", {}).get("nodeName")
+                if node not in by_node and node not in engine_nodes:
+                    if not any(row["node"] == node for row in result["unavailable_nodes"]):
+                        result["unavailable_nodes"].append({"node": node, "reason": "scoped_node_unavailable"})
                     continue
                 for c in pod.get("status", {}).get("containerStatuses", []):
                     cid = str(c.get("containerID", "")).removeprefix("containerd://")

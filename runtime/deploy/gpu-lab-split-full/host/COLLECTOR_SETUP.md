@@ -12,11 +12,11 @@
 | 같은 도구의 phase timeline | `pods get/list`, `pods/log get` | `serving-lab` |
 | `kubectl logs --follow daemonset/tetragon -c export-stdout`(legacy 피드) | `daemonsets get`, `pods get/list`, `pods/log get` | `kube-system`; 이번 scoped 전환에서는 `--hubble-only`로 이 writer를 끈다 |
 | `cilium hubble port-forward` | `services get`, `pods get/list`, `pods/portforward create` | `kube-system` Hubble Relay. 실제 Cilium CLI의 추가 조회는 현장에서 `auth can-i`·journal로 확인한다 |
-| `tetragon_stream` | Tetragon `pods get/list`, `pods/exec create`; `tracingpoliciesnamespaced list -A` | Pod는 `kube-system`, 정책 이름 중복 검사는 클러스터 전체 |
-| `tetragon_identities` | 엔진/시험 `pods get/list`, Gateway Pod `get`, 정책 `list`; Tetragon Pod `get/list`, `pods/exec create` | `serving-lab`·`kube-system` |
-| `tetragon_status` | Tetragon `pods get/list`, `pods/exec create`, 정책 `list -A` | `kube-system` 및 정책 이름 검사만 전체 |
+| `tetragon_stream` | `nodes list`, 엔진 `pods list`, Tetragon `pods get/list`, `pods/exec create`; `tracingpoliciesnamespaced list -A` | 노드 준비 상태·엔진 Pod는 클러스터/`serving-lab`, Tetragon Pod는 `kube-system` |
+| `tetragon_identities` | `nodes list`, 엔진/시험 `pods get/list`, Gateway Pod `get`, 정책 `list`; Tetragon Pod `get/list`, `pods/exec create` | 노드 준비 상태는 클러스터, Pod는 `serving-lab`·`kube-system` |
+| `tetragon_status` | `nodes list`, 엔진 `pods list`, Tetragon `pods get/list`, `pods/exec create`, 정책 `list -A` | 노드 준비 상태는 클러스터, Pod는 `serving-lab`·`kube-system` |
 
-`pods/exec`는 현재 Tetragon Pod 이름에만, `pods/portforward`는 현재 Hubble Relay Pod 이름에만 묶는다. Pod가 교체되면 새 이름을 검토해 RBAC를 다시 렌더·적용한다. label selector만으로 RBAC의 exec 권한을 제한할 수 없으므로 범위를 자동 확대하지 않는다. 두 도구의 `-A` 정책 중복 검사에는 **`tracingpoliciesnamespaced`의 `list` 하나만 가진 ClusterRole**이 필요하다. 이를 네임스페이스 Role로 바꾸면 현재 코드가 403을 받고, 검사를 없애면 다른 namespace의 동명 정책을 구분하지 못한다. 그 밖의 권한은 두 namespace의 Role이다. [Kubernetes RBAC의 subresource·resourceNames 규칙](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+`pods/exec`는 현재 Tetragon Pod 이름에만, `pods/portforward`는 현재 Hubble Relay Pod 이름에만 묶는다. Pod가 교체되면 새 이름을 검토해 RBAC를 다시 렌더·적용한다. label selector만으로 RBAC의 exec 권한을 제한할 수 없으므로 범위를 자동 확대하지 않는다. `ClusterRole`은 정책 이름 중복 검사용 `tracingpoliciesnamespaced list`와 노드별 Ready 판정용 `nodes list`만 허용한다. 둘 다 네임스페이스 Role로는 조회할 수 없다. 그 밖의 권한은 두 namespace의 Role이다. [Kubernetes RBAC의 subresource·resourceNames 규칙](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
 ## 준비·설치 순서
 
@@ -43,7 +43,7 @@
    sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py cleanup-legacy
    ```
 
-3. **(가) 설치 전 — RBAC·제한 토큰:** 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Tetragon Pod 이름과 `hubble-relay` Service selector의 Pod 이름을 조회한다. 설치기는 `deploy/gpu-lab-split-full/host/collector_install.py`의 디렉터리 깊이를 유지한 제어 노드의 보호된 임시 경로에 두며, 관리자 kubeconfig 자체는 옮기지 않는다. 같은 노드에서 `render-rbac --tetragon-pod <현재 이름> --relay-pod <현재 이름>`을 반복 옵션으로 렌더해 7개 객체와 `resourceNames`를 검토·적용한다. `ClusterRole` 한 개의 `tracingpoliciesnamespaced list` 예외를 별도 대조한다. 이어 `issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output <보호경로/collector.kubeconfig>`로 제한 토큰을 발급한다. 발급에는 기존 관리자 컨텍스트를 사용하며 제한 kubeconfig에는 수집기 컨텍스트를 만든다. 실제 만료가 3시간 이상 남아야 한다. `--duration=4h`는 요청값이다. [TokenRequest 설명](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
+3. **(가) 설치 전 — RBAC·제한 토큰:** 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Ready 노드의 Tetragon Pod 이름과 `hubble-relay` Service selector의 Pod 이름을 조회한다. 설치기는 `deploy/gpu-lab-split-full/host/collector_install.py`의 디렉터리 깊이를 유지한 제어 노드의 보호된 임시 경로에 두며, 관리자 kubeconfig 자체는 옮기지 않는다. 같은 노드에서 `render-rbac --tetragon-pod <현재 이름> --relay-pod <현재 이름>`을 반복 옵션으로 렌더해 7개 객체와 `resourceNames`를 검토·적용한다. `ClusterRole` 한 개의 `tracingpoliciesnamespaced list`·`nodes list`를 별도 대조한다. 이어 `issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output <보호경로/collector.kubeconfig>`로 제한 토큰을 발급한다. 발급에는 기존 관리자 컨텍스트를 사용하며 제한 kubeconfig에는 수집기 컨텍스트를 만든다. 실제 만료가 3시간 이상 남아야 한다. `--duration=4h`는 요청값이다. [TokenRequest 설명](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
 
 4. **(가) 설치 — 제한 kubeconfig만 전달:** 통제 워커의 root 전용 staging 경로에 위 제한 kubeconfig만 전송한다. 토큰 값은 인자·표준 출력·원장에 넣지 않는다. 관리자/발급 계정 kubeconfig는 전송하지 않는다. 두 수집 계정 소유 0600 사본은 설치 스크립트가 `/etc/byul` 아래에 만든다.
 
@@ -72,13 +72,13 @@ split-full stream은 현장에 설치된 `runtime-tg-health-01-sentinel-v2`를 �
 
 ## (나) 주입 전 한 화면 게이트
 
-`install` 마지막 또는 같은 인자의 `check`가 다음을 `PASS`/`STOP`으로 출력한다. 설치 직후 새 정상 사건이 아직 없으면 `install`이 STOP으로 끝나되 유닛은 실행 상태로 남는다. 그때 정상 대조 사건을 만들고 `check`를 재실행한다. `check`에는 위 `install` 인자 중 `--source-kubeconfig`만 제외하고 같은 현재 세션·시작 시각을 넣는다. **STOP이 하나라도 있으면 17-3·17-2·17-4를 시작하지 않는다.**
+`install` 마지막 또는 같은 인자의 `check`가 다음을 `PASS`/`STOP`으로 출력한다. 설치 직후 적격 Tetragon 사건이 없으면 `install`이 STOP으로 끝나되 유닛은 실행 상태로 남는다. 실행표 B2의 17-4 운영자 `id`와 겹친 정상 요청으로 사건을 만들고 `check`를 재실행한다. `check`에는 위 `install` 인자 중 `--source-kubeconfig`만 제외하고 같은 현재 세션·시작 시각을 넣는다. **STOP이 하나라도 있으면 LAB 스위치와 17-3·17-2를 시작하지 않는다.**
 
 - Hubble·Tetragon heartbeat 각각 15초 이내 `running`, context 일치, 실제 Gateway 마운트 경로, GID10010·0640. JSONL도 같은 GID·0640이고 상태·대상 스냅숏·식별 파일이 존재해야 한다.
 - 인증된 `/api/collectors`의 `observation_feed_hubble`, `observation_feed_tetragon`, `target_pods` 모두 `ok`. 현재 `/api/status` 세션 ID와 식별 수집기의 세션 바인딩 및 **현재 Running 엔진 Pod의 노드** `clock_sample: true`.
 - 인증된 `/api/observations?source=tetragon`의 **회차 시작 이후 실제 사건** 하나에 `data_origin=real`, `environment`, `run_id`, 확인된 `identity.pod_uid/node`, 현재 세션의 `identity.clock_sample`이 있어야 한다. `/api/observations?source=hubble`의 회차 시작 이후 실제 사건 하나에도 같은 범위 값과 `serving-lab` Pod endpoint가 있어야 한다. Hubble 정규화 스키마에는 프로세스 identity·clock_sample 필드가 없으므로 그 값은 Tetragon 행에서 검사한다. 과거 행과 합성 행은 통과 근거로 쓰지 않는다.
 
-사전 게이트용 실제 사건은 **기존 정상 요청과 승인된 정상 네트워크 대조**에서 얻는다. 표식 요청이나 새 주입 코드를 사용하지 않는다. Gateway API의 원본 응답·heartbeat·유닛 journal·현장 `kubectl auth can-i` 결과를 보호된 증거 폴더에 보관하고 SHA-256을 남긴다. 이 검사는 연결과 범위의 사전 조건이며, 사건별 단독 귀속의 합격을 대신하지 않는다.
+사전 게이트용 Tetragon 실제 사건은 실행표 B2의 **17-4 운영자 `id`**에서 얻고, 정상 요청을 겹쳐 단독 귀속 0을 함께 확인한다. Hubble은 승인된 정상 네트워크 대조 사건을 사용한다. 표식 요청이나 새 주입 코드는 사용하지 않는다. Gateway API의 원본 응답·heartbeat·유닛 journal·현장 `kubectl auth can-i` 결과를 보호된 증거 폴더에 보관하고 SHA-256을 남긴다. 이 검사는 연결과 범위의 사전 조건이며, 사건별 단독 귀속의 합격을 대신하지 않는다.
 
 ## (나) 종료와 별도 회수 절차
 

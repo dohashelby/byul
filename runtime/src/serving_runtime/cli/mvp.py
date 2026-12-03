@@ -90,13 +90,6 @@ def _add_arguments_1(mvp_parser, *, production):
         help=("호스트가 쓴 runtime-target-pods-snapshot/1.0 파일로 대상 Pod를 관측"),
     )
     mvp_parser.add_argument(
-        "--target-stale-grace-s",
-        type=float,
-        default=600.0,
-        metavar="SECONDS",
-        help="직전 정상 대상 Pod 스냅숏으로 요청을 처리할 수 있는 유예 시간(기본 600초)",
-    )
-    mvp_parser.add_argument(
         "--target-pod-route-port",
         type=int,
         metavar="PORT",
@@ -122,6 +115,13 @@ def _add_fair_queue_arguments(mvp_parser):
 
 
 def _add_arguments_2(mvp_parser):
+    mvp_parser.add_argument(
+        "--target-stale-grace-s",
+        type=float,
+        default=600.0,
+        metavar="SECONDS",
+        help="직전 정상 대상 Pod 스냅숏으로 요청을 처리할 수 있는 유예 시간(기본 600초)",
+    )
     mvp_parser.add_argument(
         "--auth-config",
         metavar="PATH",

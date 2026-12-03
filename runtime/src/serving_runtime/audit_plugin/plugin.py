@@ -36,11 +36,8 @@ from serving_runtime.audit_plugin.context import (
     request_context,
     stage_cpu_accumulator,
 )
-from serving_runtime.audit_plugin.lab_inject import (
-    is_lab_inject_enabled,
-    maybe_run_lab_17_2_injection,
-    maybe_run_lab_17_3_injection,
-)
+from serving_runtime.audit_plugin.lab_inject import (is_lab_inject_enabled,
+                                                     maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection)
 
 
 def compute_file_sha256(path: str | Path) -> str:

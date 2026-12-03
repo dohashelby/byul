@@ -1,0 +1,33 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: env-t-engine
+  namespace: serving-t
+specs:
+  - endpointSelector: &head
+      matchLabels: {app: serving-engine, byul.io/tp-role: head}
+    ingress:
+      - fromEndpoints: [{matchLabels: {app: serving-gateway}}]
+        toPorts: [{ports: [{port: "8000", protocol: TCP}]}]
+      - fromEndpoints: [{matchLabels: {app: serving-observer}}]
+        toPorts: [{ports: [{port: "8001", protocol: TCP}]}]
+      - fromEndpoints:
+          - &worker
+            matchLabels: {app: serving-engine-worker, byul.io/tp-role: worker}
+        toPorts: &headPorts
+          - ports:
+              - {port: "29501", protocol: TCP}
+              - &dynamic {port: "32768", endPort: 60999, protocol: TCP}
+    egress:
+      - toEndpoints: [*worker]
+        toPorts: &workerPorts [{ports: [*dynamic]}]
+  - endpointSelector: *worker
+    ingress:
+      - fromEndpoints: [*head]
+        toPorts: *workerPorts
+    egress:
+      - toEndpoints: [*head]
+        toPorts: *headPorts
+      - toEndpoints:
+          - matchLabels: {"k8s:io.kubernetes.pod.namespace": kube-system, "k8s:k8s-app": kube-dns}
+        toPorts: [{ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]}]

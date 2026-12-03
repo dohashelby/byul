@@ -1,0 +1,22 @@
+# Check each inherited value before changing it. A release that moves a flag
+# must fail to render until its argument list has been reviewed.
+- {op: test, path: /spec/template/spec/containers/0/name, value: gateway}
+- {op: test, path: /spec/template/spec/containers/0/args/22, value: --environment}
+- {op: test, path: /spec/template/spec/containers/0/args/23, value: aws-lab}
+- {op: replace, path: /spec/template/spec/containers/0/args/23, value: byul-t}
+- {op: test, path: /spec/template/spec/containers/0/args/38, value: --kube-context}
+- {op: test, path: /spec/template/spec/containers/0/args/39, value: byul-aws-lab}
+- {op: replace, path: /spec/template/spec/containers/0/args/39, value: byul-env-s}
+- {op: test, path: /spec/template/spec/containers/0/args/42, value: --observation-environment}
+- {op: test, path: /spec/template/spec/containers/0/args/43, value: aws-lab}
+- {op: replace, path: /spec/template/spec/containers/0/args/43, value: byul-t}
+- {op: test, path: /spec/template/spec/containers/0/args/49, value: management_listener=/srv/serving/runtime/management-access/access.jsonl}
+- {op: replace, path: /spec/template/spec/containers/0/args/49, value: management_listener=/srv/byul-t/runtime/management-access/access.jsonl}
+- {op: test, path: /spec/template/spec/containers/0/args/51, value: management_listener=/srv/serving/runtime/management-access/heartbeat.json}
+- {op: replace, path: /spec/template/spec/containers/0/args/51, value: management_listener=/srv/byul-t/runtime/management-access/heartbeat.json}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --target-pod-route-port}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: "8000"}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --run-id}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: byul-t-tp2}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --observation-run-id}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: byul-t-tp2}

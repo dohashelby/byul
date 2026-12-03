@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-gateway
+  namespace: serving-lab
+spec:
+  template:
+    spec:
+      containers:
+        - name: gateway
+          env:
+            - name: SERVING_RUNTIME_CACHE_SALT_KEY
+              valueFrom: {secretKeyRef: {name: byul-t-cache-salt, key: salt}}
+          volumeMounts:
+            - {mountPath: /srv/serving/runtime/management-access, $patch: delete}
+            - {name: management-access, mountPath: /srv/byul-t/runtime/management-access, readOnly: true}
+      volumes:
+        - {name: bundles, hostPath: {path: /srv/byul-t/bundles, type: Directory}}
+        - {name: verification, hostPath: {path: /srv/byul-t/verification/approved, type: Directory}}
+        - {name: observation, hostPath: {path: /srv/byul-t/observation, type: Directory}}
+        - {name: asset-report, hostPath: {path: /srv/byul-t/runtime/asset-report, type: Directory}}
+        - {name: management-access, hostPath: {path: /srv/byul-t/runtime/management-access, type: Directory}}
+        - {name: runtime-data, persistentVolumeClaim: {claimName: byul-t-journal}}

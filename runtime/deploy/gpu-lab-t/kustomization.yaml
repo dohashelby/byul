@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: serving-t
+resources:
+  - head
+  - worker
+  - control
+  - ../gpu-lab-split/engine-agent
+  - services.yaml
+  - network.yaml
+  - journal.yaml
+images:
+  - name: serving-gateway
+    newName: localhost/byul/serving-gateway
+    digest: sha256:a8ddde1d6d937bfe5168a68851a4eec1e3eb3f5cb5c533ce053aadc8b465956a
+  - name: python
+    newName: docker.io/library/python
+    digest: sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217
+patches:
+  - path: node-agent.yaml
+configMapGenerator:
+  - name: serving-gateway-backend
+    files: [backend.json]
+generatorOptions:
+  # The split Gateway mounts this name.
+  disableNameSuffixHash: true

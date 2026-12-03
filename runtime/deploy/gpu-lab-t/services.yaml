@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: serving-t
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: engine
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: serving-engine
+spec:
+  selector: {app: serving-engine, byul.io/tp-role: head}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: serving-engine-management
+spec:
+  selector: {app: serving-engine, byul.io/tp-role: head}
+  ports: [{name: management, port: 8001, targetPort: management}]
+---
+# Rank 1 needs the actual head Pod IP before the inference /health probe succeeds.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tp-head
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: serving-engine, byul.io/tp-role: head}
+  ports: [{name: rendezvous, port: 29501, targetPort: 29501}]

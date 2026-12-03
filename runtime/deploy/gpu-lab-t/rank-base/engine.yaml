@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-engine
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {byul.io/tp-group: env-t}
+  template:
+    metadata:
+      labels: {byul.io/tp-group: env-t}
+    spec:
+      serviceAccountName: engine
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      nodeSelector: {byul.io/engine-node: "true"}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: byul.io/role, operator: DoesNotExist}
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 2000
+        runAsGroup: 2000
+        seccompProfile: {type: RuntimeDefault}
+        sysctls:
+          - {name: net.ipv4.ip_local_port_range, value: "32768 60999"}
+      containers:
+        - name: engine
+          image: docker.io/vllm/vllm-openai@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484
+          imagePullPolicy: Never
+          workingDir: /cache
+          command: [vllm, serve]
+          args:
+            - /models
+            - --served-model-name
+            - test-model
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+            - --tensor-parallel-size
+            - "2"
+            - --distributed-executor-backend
+            - mp
+            - --nnodes
+            - "2"
+            - --node-rank
+            - $(TP_RANK)
+            - --master-addr
+            - $(TP_MASTER)
+            - --master-port
+            - "29501"
+            - --max-model-len
+            - "2048"
+            - --max-num-seqs
+            - "2"
+            - --gpu-memory-utilization
+            - "0.70"
+            - --enable-prefix-caching
+            - --enable-request-id-headers
+          env:
+            - name: VLLM_HOST_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+            - {name: NCCL_SOCKET_IFNAME, value: "=eth0"}
+            - {name: GLOO_SOCKET_IFNAME, value: eth0}
+            - {name: NCCL_IB_DISABLE, value: "1"}
+            - {name: HOME, value: /cache}
+            - {name: XDG_CACHE_HOME, value: /cache/xdg}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+            - {name: VLLM_NO_USAGE_STATS, value: "1"}
+            - {name: VLLM_CACHE_ROOT, value: /cache/vllm}
+            - {name: TORCHINDUCTOR_CACHE_DIR, value: /cache/inductor}
+            - {name: TRITON_CACHE_DIR, value: /cache/triton}
+            - {name: CUDA_CACHE_PATH, value: /cache/cuda}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: "1", memory: 6Gi, nvidia.com/gpu: "1"}
+            limits: {memory: 12Gi, nvidia.com/gpu: "1"}
+          volumeMounts:
+            - {name: model, mountPath: /models, readOnly: true}
+            - {name: cache, mountPath: /cache}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: model
+          hostPath: {path: /srv/byul-t/models/66285546d2b821cf421d4f5eb2576359d3770cd3, type: Directory}
+        - name: cache
+          hostPath: {path: /srv/byul-t/cache/vllm, type: Directory}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 2Gi}

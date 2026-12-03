@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../rank-base]
+nameSuffix: -worker
+labels:
+  - pairs: {app: serving-engine-worker, byul.io/tp-role: worker}
+    includeSelectors: true
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: serving-engine
+      spec:
+        template:
+          spec:
+            nodeSelector: {byul.io/tp-role: worker}
+            containers:
+              - name: engine
+                env:
+                  - {name: TP_RANK, value: "1"}
+                  - {name: TP_MASTER, value: tp-head.serving-t.svc.cluster.local}
+  - target: {kind: Deployment}
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: engine
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --headless

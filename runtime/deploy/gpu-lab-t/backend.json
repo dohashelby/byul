@@ -1,0 +1,10 @@
+{
+  "schema_version": "runtime-backend/1.0",
+  "kind": "vllm",
+  "base_url": "http://serving-engine.serving-t.svc.cluster.local:8000",
+  "model_map": {"test-model": "test-model"},
+  "health_path": "/health",
+  "models_path": "/v1/models",
+  "version_path": "/version",
+  "metrics_url": "http://serving-engine.serving-t.svc.cluster.local:8000/metrics"
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": "runtime-target/1.0",
+  "target_id": "byul-t-vllm",
+  "engine": {
+    "kind": "vllm",
+    "version": "0.34.0",
+    "image_digest": "sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484"
+  },
+  "model": {"id": "test-model", "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3"},
+  "kubernetes": {
+    "context": "byul-env-s",
+    "namespace": "serving-t",
+    "selector": {"app": "serving-engine", "byul.io/tp-role": "head"},
+    "container": "engine"
+  }
+}

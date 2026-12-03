@@ -1,0 +1,30 @@
+# The control worker mounts the record disk at /srv/byul-journals. Its S
+# and T directories share free space and are exposed through separate PVs.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: byul-t-journal}
+spec:
+  capacity: {storage: 32Gi}
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOncePod]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: serving-t, name: byul-t-journal}
+  local: {path: /srv/byul-journals/serving-t}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: kubernetes.io/hostname, operator: In, values: [byul-s-control-worker]}
+            - {key: byul.io/role, operator: In, values: [control]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: byul-t-journal}
+spec:
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOncePod]
+  storageClassName: ""
+  volumeName: byul-t-journal
+  resources:
+    requests: {storage: 32Gi}

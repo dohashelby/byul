@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../gpu-lab-split-full
+  - identities.yaml
+# Import the Gateway and observer Deployments from the split release. The parent
+# T overlay supplies its own head Service, backend, journal and node agent.
+patches:
+  - target:
+      kind: ConfigMap|Service|StorageClass|PersistentVolume|PersistentVolumeClaim|NetworkPolicy|DaemonSet|TracingPolicyNamespaced|Pod
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: unused}
+  - target: {kind: Deployment, name: serving-gateway}
+    path: gateway-args.yaml
+  - path: gateway-volumes.yaml

@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: byul-node-agent, namespace: serving-lab}
+spec:
+  template:
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: byul.io/role, operator: DoesNotExist}
+                  - {key: byul.io/tp-role, operator: In, values: [head, worker]}
+      volumes:
+        - {name: model, hostPath: {path: /srv/byul-t/models/66285546d2b821cf421d4f5eb2576359d3770cd3, type: Directory}}
+        - {name: management-access, hostPath: {path: /srv/byul-t/runtime/management-access, type: Directory}}
+        - {name: observation, hostPath: {path: /srv/byul-t/observation, type: Directory}}

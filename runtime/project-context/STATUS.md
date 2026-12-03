@@ -884,3 +884,9 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - Colima Linux/ARM64에서 같은 조건의 `a4a41ce2`와 대조했다. 최종 runtime 전체는 4,860 통과·12 실패·40 건너뜀·1,417 subtest 통과로 기준판의 실패·오류 ID 대비 신규 0건이다. 귀속 재현 7/7, platform/api 547/547, 계약, 추가 품질, 웹 시험·빌드 통과. vLLM 0.34 wheel 경로가 없어 새 wheel 대조 시험 2건은 건너뛰었다.
 - UPDATE 전체는 기준판 16,178 통과·33 실패·4 오류, 통합판 16,177 통과·34 실패·4 오류로 신규 실패 ID 1건이다. 해당 `test_startup_code_qualification_is_cached_but_replacement_is_detected`는 기준판·통합판 단독 재시험에서 각각 3/3 실패했고 `update/` 변경 파일은 0개다. 전체 실행 순서에 따른 변동으로 보고 판본 회귀로 확정하지 않았다.
 - 요청한 품질 기준 `cli_add_argument_calls=560`은 새 `--target-stale-grace-s` 때문에 실제 561로 실패한다. 다른 품질 지표와 추가 품질은 통과했다. 기준선 승인 없이 560 판정을 통과로 바꾸지 않았다. 상세 XML·로그·비교표는 작업 공간 `outputs/runtime-v3-20261125/20261203_supplement_integration_evidence/`에 보관한다. 실엔진·AWS·push는 수행하지 않았다.
+
+## 2026-12-03 17-2 슬롯 보존 (로컬)
+
+- 기준 `409cdaf8`의 `SyncStageSlotTable`은 같은 PID 경로를 다시 열 때 기존 64KiB 파일을 초기화해 `entered` 슬롯을 지운다. 수정 전 재현 시험에서 보존 파일 0개로 실패했다. 기존 `entered`가 있으면 초기화 전에 `.prev-<시각>.slots`로 옮기고 새 64KiB 파일을 만든다. 긴 파일명도 노드 리더의 128자 한도에 맞춘다.
+- 보존 파일의 디렉터리 조회, 노드 중계 복사 및 `.slots.relay.json` 신선도 판정을 시험했다. 집중 11건 통과, 보존 조건 제거 변이에서 재현 시험 실패. macOS runtime 전체는 기준판과 수정판 모두 198 실패·6 오류·223 건너뜀, 실패/오류 ID 신규 0건이며 수정판은 새 시험 2개가 더 통과했다. 품질 기준 561·추가 품질·계약 통과. Colima 중지로 Linux 전체는 미실시했다.
+- 로컬 파일 재개방 메커니즘은 확인했으나 보충 현장의 표식 슬롯 유실을 이 원인 하나로 확정하지 않았다. 실엔진 재시험·AWS·push는 수행하지 않았다. 상세 로그는 `outputs/runtime-v3-20261125/20261203_slot_preserve_evidence/`에 보관한다.

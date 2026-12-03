@@ -405,7 +405,7 @@ class RelayGapsTests(unittest.TestCase):
                 gw_store.append(row)
             audit_dir = root / "engine-audit"
             audit_dir.mkdir()
-            slot_path = audit_dir / "engine_audit.core.pid200.slots"
+            slot_path = audit_dir / "engine_audit.core.pid200.prev-20261203T081559Z.slots"
             slot_obj = json.dumps(
                 {
                     "record_kind": "sync_stage_slot",

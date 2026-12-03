@@ -676,3 +676,209 @@ def test_campaign_overlay_carries_lifecycle_without_profiler_arguments_and_quali
     # The env record keeps names and value hashes only.
     assert [set(row) for row in target["guard_stock_container"]["env"]] == [
         {"name", "value_sha256", "value_from_sha256"}]
+
+
+@pytest.mark.parametrize("live", ["stock", "extra-env", "gpu-mismatch", "interrupted"])
+def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeypatch, live):
+    """The pre-boot readiness check: campaign render and overlay, product qualification, teardown.
+
+    Only kubectl/GPU/model custody are replaced; the lifecycle load marker is stubbed because real
+    /37 and /38 journals exist only on the GPU node (its refusals are tested below). The live Pod is
+    the created Deployment's template; "extra-env" adds one variable the stock record does not have.
+    "gpu-mismatch" binds the engine to another GPU than the host check found (the campaign stops there).
+    "interrupted" stands for a SIGTERM (timeout or operator) while the first version is being observed.
+    """
+    import os
+    import uuid
+    from guard.executors import sensor_overlay_target
+    from tools.mvp_versions import versions
+
+    run_root = tmp_path / "runs"
+    root = run_root / "preboot-test"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(stock, "RUN_ROOT", run_root)
+    fake_os = SimpleNamespace(**{name: getattr(os, name) for name in dir(os) if not name.startswith("__")})
+    fake_os.geteuid, fake_os.chown = (lambda: 0), (lambda *args, **kwargs: None)
+    monkeypatch.setattr(front, "os", fake_os)
+    monkeypatch.setenv("BYUL_SESSION_DEADLINE", "2099-01-01T00:00:00Z")
+    monkeypatch.setattr(front, "ROLLOUT_SECONDS", 1)
+    releases = versions()
+    hosts = []
+    monkeypatch.setattr(stock, "preflight", lambda reference: ({}, releases))
+    monkeypatch.setattr(stock, "require_model", lambda *args: {"files": []})
+    monkeypatch.setattr(stock, "verify_host", lambda *args: hosts.append(1) or ("owned-context", {"GPU-1"}))
+    monkeypatch.setattr(stock, "source_provenance", lambda *args: {})
+    created, removed, pod_uids = [], [], {}
+
+    def create(kubeconfig, document):
+        created.append(document)
+        return {"metadata": {"uid": str(uuid.uuid4())}}
+
+    monkeypatch.setattr(stock, "create", create)
+    monkeypatch.setattr(stock, "kube", lambda *args, **kwargs: b"")
+    monkeypatch.setattr(stock, "default_service_account", lambda *args, **kwargs: str(uuid.uuid4()))
+    monkeypatch.setattr(stock, "add_network_policy", lambda *args: None)
+    monkeypatch.setattr(stock, "verify_network", lambda *args, **kwargs: {"deny_all_verified": True})
+    monkeypatch.setattr(stock, "owned_namespace", lambda *args, **kwargs: {"metadata": {}})
+
+    def deployment_of(run):
+        deployment, = [doc for doc in created if doc["kind"] == "Deployment" and doc["metadata"]["namespace"] == run]
+        return deployment
+
+    def read(kubeconfig, *args):
+        run = args[1]
+        if "-l" in args:  # The raw engine Pod (the running Deployment template).
+            assert args[-1] == "app=" + stock.ROLE_LABELS["engine"]
+            spec = deepcopy(deployment_of(run)["spec"]["template"]["spec"])
+            if live == "extra-env":
+                spec["containers"][0]["env"].append({"name": "EXTRA_FLAG", "value": "1"})
+            return {"items": [{"metadata": {"uid": pod_uids.setdefault(run, str(uuid.uuid4()))}, "spec": spec}]}
+        if args[-1] == "pods":  # Workloads removed: the namespace is empty.
+            return {"items": []}
+        raise ValueError("NO_CLUSTER")
+
+    monkeypatch.setattr(stock, "read", read)
+
+    def cleanup(kubeconfig, namespaces):
+        removed.extend(namespaces)
+        return {run: "owned_namespace_removed" for run in namespaces}
+
+    monkeypatch.setattr(stock, "cleanup_namespaces", cleanup)
+
+    def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
+        assert declared_environment is None and augment is None
+        if live == "interrupted":
+            raise KeyboardInterrupt
+        template = deployment_of(run)["spec"]["template"]
+        # Same target keys as stock.observe: the stock Pod under the declared overlay.
+        stock_engine = stock.strip_sensor_overlay(template, metadata["sensor_overlay"])
+        env = stock.inputs.environment(metadata, inventory=stock.MODEL_INVENTORY, gpu_model="NVIDIA L4",
+                                       driver="550.90.07", observed_engine_version=metadata["engine_version"],
+                                       external_platform="Linux x86_64")
+        env = env.model_copy(update={"runtime": env.runtime.model_copy(update={"tp_size": 1, "pp_size": 1, "dp_size": 1})}).seal()
+        target = {"lab": False,
+                  "kubernetes": {"context": context, "run_id": run,
+                                 "engine": {"pod_uid": pod_uids.setdefault(run, str(uuid.uuid4()))}},
+                  "guard_sensor_overlay": deepcopy(metadata["sensor_overlay"]["declaration"]),
+                  "guard_sensor_mounts": stock.sensor_mounts_declaration(metadata["sensor_overlay"]),
+                  "guard_stock_container": sensor_overlay_target.stock_container_record(stock_engine, "engine"),
+                  "engine": {"command": list(metadata["launch"]["command"])},
+                  "comparison_config": {"launch": {"argv": list(metadata["launch"]["argv"])}}}
+        target_path = stock.save(output, "target.json", target)
+        devices = ["GPU-2"] if live == "gpu-mismatch" else ["GPU-1"]
+        return ({"environment": env, "target": target, "target_path": target_path, "gpu_devices": devices},
+                {"owner": run}, None)
+
+    monkeypatch.setattr(stock, "observe", observe)
+    loaded = []
+
+    def lifecycle_loaded(state, version, **kwargs):
+        loaded.append(version)
+        assert state["lifecycle_prepared"].is_file() and state["session"]
+        return {"expected_profile": front.campaign_profile(version), "files": 1,
+                "start_profiles": [front.campaign_profile(version)], "checkpoint_seen": True,
+                "callback_files": 0, "codes": []}
+
+    monkeypatch.setattr(front, "lifecycle_loaded", lifecycle_loaded)
+    args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
+                           model_root=tmp_path / "model", preboot=True)
+    if live == "interrupted":
+        with pytest.raises(KeyboardInterrupt):
+            front.preboot(args)
+        result = json.loads((root / "preboot" / "preboot.json").read_bytes())
+        # Still a coded failure, and the listed namespace is removed by the finally block.
+        assert result["verdict"] == "PREBOOT_FAILED" and result["reason_codes"] == ["PREBOOT_INTERRUPTED"]
+        assert result["phase"] == "version-baseline" and result["evidence"] is False
+        assert removed == [root.name + "-baseline"]
+        assert result["namespace_cleanup"] == {root.name + "-baseline": "owned_namespace_removed"}
+        return
+    ok = front.preboot(args)
+    result = json.loads((root / "preboot" / "preboot.json").read_bytes())
+    # A readiness check only: no guard update, no evidence store, never counted as a run.
+    assert not (root / "store").exists() and not (root / "update").exists() and not (root / "export").exists()
+    for document in [result, *(json.loads(path.read_bytes()) for path in (root / "preboot").glob("preboot-*.json"))]:
+        assert document["evidence"] is False and document["measurement"] is False
+        assert document["counts_as_run"] is False and document["stored_as_evidence"] is False
+        assert document["kind"] == "readiness_check" and document["schema"] == front.PREBOOT_SCHEMA
+    # The same Pod as the campaign: lifecycle part and profiler-traces mount, no profiler arguments, no Gateway.
+    deployments = [doc for doc in created if doc["kind"] == "Deployment"]
+    for doc in deployments:
+        container = doc["spec"]["template"]["spec"]["containers"][0]
+        assert "--profiler-config" not in container["args"] and "--middleware" not in container["args"]
+        assert "/guard-profiler-traces" in {row["mountPath"] for row in container["volumeMounts"]}
+        assert {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"} <= {row["name"] for row in container["env"]}
+    assert not [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"] == "serving-gateway"]
+    baseline, candidate = releases["baseline"]["version"], releases["candidate"]["version"]
+    if live == "stock":
+        assert ok, result
+        assert result["verdict"] == "PREBOOT_READY" and result["reason_codes"] == []
+        assert removed == [root.name + "-baseline", root.name + "-candidate"] and loaded == [baseline, candidate]
+        assert set(result["namespace_cleanup"].values()) == {"owned_namespace_removed"}
+        for version in (baseline, candidate):
+            report = json.loads((root / "preboot" / f"preboot-{version}.json").read_bytes())
+            assert report["verdict"] == "READY" and report["reason_codes"] == [] and report["boot_ready"]
+            assert report["lifecycle"]["expected_profile"] == front.campaign_profile(version)
+            assert report["overlay_qualification"]["qualified"] and report["lif01_overlay"] == {"qualified": True, "codes": []}
+            sup04 = report["sup04"]
+            assert sup04["reasons"] == [] and sup04["diagnostic_codes"] == [] and sup04["declared_not_observed"] == []
+            assert sup04["excluded_env"] == ["GUARD_LIFECYCLE_CONFIG", "PYTHONPATH"] and sup04["excluded_args"] == []
+            assert sup04["code_env"] == [] and sup04["mounts_on_code_path"] == []
+            assert "profiler-traces" in sup04["excluded_mounts"] and {"model", "cache"} <= set(sup04["candidate_mounts"])
+            assert not set(sup04["excluded_mounts"]) & set(sup04["candidate_mounts"])
+            assert report["teardown"] == {"workloads_removed": True, "namespace_cleanup": "owned_namespace_removed",
+                                          "gpu_idle": True}
+            assert (root / "preboot" / report["side"] / "target.json").is_file()
+    else:
+        # The first failed version stops the pre-boot; the other one never boots.
+        assert not ok and result["verdict"] == "PREBOOT_FAILED"
+        report = json.loads((root / "preboot" / f"preboot-{baseline}.json").read_bytes())
+        assert report["verdict"] == "FAILED"
+        if live == "extra-env":
+            assert not report["overlay_qualification"]["qualified"]
+            assert report["overlay_qualification"]["codes"] == ["SENSOR_OVERLAY_STOCK_ENV_CHANGED"]
+            assert {"PREBOOT_OVERLAY_UNQUALIFIED", "SENSOR_OVERLAY_STOCK_ENV_CHANGED"} <= set(report["reason_codes"])
+        else:
+            # Only the GPU binding differs from the campaign: the overlay itself still qualifies.
+            assert report["reason_codes"] == ["PREBOOT_GPU_BINDING_MISMATCH"]
+            assert report["overlay_qualification"]["qualified"]
+        assert report["teardown"]["gpu_idle"] and report["teardown"]["workloads_removed"]
+        assert report["teardown"]["namespace_cleanup"] == "owned_namespace_removed"
+        assert result["versions"][candidate] == {"side": "candidate", "verdict": "NOT_ATTEMPTED",
+                                                 "reason_codes": ["PREBOOT_NOT_ATTEMPTED"]}
+        assert not (root / "preboot" / f"preboot-{candidate}.json").exists()
+        assert removed == [root.name + "-baseline"] and loaded == [baseline]
+        assert len(deployments) == 1
+
+
+def test_lifecycle_load_marker_refuses_missing_or_invalid_journals(tmp_path):
+    # The positive path (a real /37 or /38 journal with a live CHECKPOINT) exists only on the GPU node.
+    from guard.collectors import lifecycle
+    profile = front.campaign_profile("0.31.0")
+    prepared = lifecycle.prepare_assets(tmp_path / "prepared", stock.UPDATE.parent, profile=profile)
+    journal = tmp_path / "side" / "lifecycle-data" / prepared["session"]
+    journal.mkdir(parents=True)
+    state = {"lifecycle_prepared": tmp_path / "prepared" / "manifest.json", "folder": tmp_path / "side",
+             "session": prepared["session"], "callback": {"session": "c" * 32}}
+    waits = []
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=waits.append)
+    assert report["codes"] == ["LIFECYCLE_SENSOR_NOT_LOADED"] and report["files"] == 0
+    assert report["expected_profile"] == profile and report["checkpoint_seen"] is False
+    assert report["callback_files"] == 0 and waits == []
+    (journal / "pid-1-1.jsonl").write_bytes(b"not a journal row\n")
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=waits.append)
+    assert "LIFECYCLE_RECORDING_INVALID" in report["codes"] and "LIFECYCLE_CHECKPOINT_UNSEEN" in report["codes"]
+    assert report["files"] == 1 and report["start_profiles"] == [] and report["checkpoint_seen"] is False
+    # The prepared manifest of another release is refused before any journal is read.
+    assert front.lifecycle_loaded(state, "0.30.0", deadline_seconds=0)["codes"] == ["LIFECYCLE_PROFILE_MISMATCH"]
+
+
+def test_lifecycle_load_marker_retries_until_its_deadline(tmp_path):
+    from guard.collectors import lifecycle
+    prepared = lifecycle.prepare_assets(tmp_path / "prepared", stock.UPDATE.parent,
+                                        profile=front.campaign_profile("0.30.0"))
+    state = {"lifecycle_prepared": tmp_path / "prepared" / "manifest.json", "folder": tmp_path / "side",
+             "session": prepared["session"]}
+    clock = _Clock()
+    report = front.lifecycle_loaded(state, "0.30.0", deadline_seconds=5, sleep=clock.sleep, clock=clock)
+    assert report["codes"] == ["LIFECYCLE_SENSOR_NOT_LOADED"] and clock.now == 5
+    assert report["callback_files"] is None

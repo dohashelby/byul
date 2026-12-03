@@ -1,3 +1,10 @@
+## 2026-12-03 — 일괄 전 GPU 사전 기동 실행기
+
+- 한 일: 설계 6장 4단계의 사전 기동을 만들었다. `campaign_update.py --preboot`가 0.30.0, 0.31.0 순서로 일괄과 같은 렌더와 오버레이(lifecycle 부분과 profiler-traces mount, profiler 인자 없음, callback 부분, 시작 추적 설치)로 기동한다. 판본마다 다음을 본다: Ready, lifecycle journal의 START 머리(/37·/38)와 CHECKPOINT(제품 `parse_recording`·`lifecycle_checkpoint.marker`), 실제 API Pod의 `sensor_overlay_target.qualify`, LIF-01 오버레이 선언과 기동 명령 확인, SUP-04 제외, engine Pod GPU가 호스트 GPU와 같은지(다르면 `PREBOOT_GPU_BINDING_MISMATCH`). 그 뒤 workload·namespace를 지우고 GPU가 빈 것을 확인한다. 한 판본이 실패하면 멈춘다. SIGTERM(시간 상한·운영자)은 `PREBOOT_INTERRUPTED`로 적고 namespace를 지운다. 결과는 `<실행 폴더>/preboot/preboot.json`(`PREBOOT_READY`·`PREBOOT_FAILED`)과 판본별 `preboot-<판본>.json`이고, 모두 `evidence: false`, `measurement: false`, `counts_as_run: false`다. `campaign_local_run.sh --preboot`로 원격 실행한다(실행 폴더 `preboot-<id>`, 60분 상한, `preboot.tar.gz`만 받음). GPU 반환 대기는 `release_gpu`로 빼서 일괄 handoff와 함께 쓴다(동작 같음). 제품 `src/guard`는 바꾸지 않았다.
+- 테스트 결과: 로컬 실행 없음. `.github/scripts/gpu63/test_campaign_update.py`의 사전 기동 대역 시험(통과·env 추가 실패·GPU 묶음 불일치·중단)과 load 표시 거부 시험은 PR CI로 확인한다. 실제 /37·/38 journal을 읽는 경로는 GPU에서만 확인한다.
+- 다음 단계: PR CI 통과 뒤 비용 확인을 받고 `campaign_local_run.sh --preboot`로 사전 기동, `PREBOOT_READY`면 11회차 일괄.
+- 막힌 것: 새 AWS 계정 GPU 할당량(별개).
+
 ## 2026-12-03 — 선언 오버레이 실행기·관문 시험 보완(설계 9.3)
 
 - 한 일: 새 `tests/test_sensor_overlay_executors.py`로 9.3 시험 공백을 메웠다. 실행기 수준에서는 LIF-10·REQ-12·LIF-12(엔진 경로)·REQ-05를 본다. 자격 있는 기본 대상이 `for_reader` → 실제 reader(자격 문서 전달) → `recheck` 순서로 돌고, 보고에 `stock_sensor_overlay`가 남으며 출처가 DECLARED인지 확인한다. 재확인 실패는 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED` gap만 더하고 요청·관측값은 바꾸지 않는지, 자격 없는 기본 대상은 예전처럼 거부되는지도 본다. `_run_one` 수준에서는 LIF-07·14가 실행기 생성 전 NOT_RUN(출처 DECLARED)이 되는지, LIF-12·REQ-12는 정적 선언이 있을 때만 관문을 지나는지, LIF-10은 관문 밖인지 본다. 제품 코드는 바꾸지 않았다.

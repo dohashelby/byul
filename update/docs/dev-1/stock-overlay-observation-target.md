@@ -190,6 +190,8 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
 2. **코드**: 5.1의 1~7과 7장 시험을 하나의 PR로 냅니다. `reviewed-source.json`도 갱신합니다. 로컬에서는 실행하지 않습니다.
 3. **CI**: PR CI에서 단위 시험과 `reviewed-source` diff 검증을 통과시킵니다. GPU는 쓰지 않습니다.
 4. **GPU 재검증(사전 기동)**: 판본마다 lifecycle과 callback 오버레이(profiler 인자 없음)로 짧게 기동합니다. /37과 /38 적재, 오버레이 자격 통과, LIF-01과 SUP-04 제외 회귀를 확인합니다. 실패하면 원인을 기록하고 멈춥니다.
+   - 실행: `campaign_local_run.sh --preboot --commit <SHA> --confirm-estimate <USD>`(노드에서는 `campaign_update.py --preboot`). 판정 방법과 결과 위치는 [AWS 실측 설정의 "GPU 사전 기동"](campaign-measure-aws-setup.md#gpu-사전-기동-2026-12-03-cigpu-확인-전)에 있습니다.
+   - 준비 확인이지 측정이 아닙니다. `guard update`를 돌리지 않고 증거 저장소에 쓰지 않으며, 보고(`preboot/preboot.json`, `PREBOOT_READY` 또는 `PREBOOT_FAILED`)는 증거나 실행 회차로 쓰지 않습니다.
 5. **11회차 AWS 일괄**: 판본당 한 번 기동을 유지합니다. 확인할 것은 다음입니다.
    - LIF-12, LIF-10, REQ-12, REQ-05 결과
    - LIF-10의 7개 scope 관측 여부
@@ -317,4 +319,4 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
   - 재확인 실패: 읽기 뒤 Pod가 바뀌면 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED`만 더해지고 요청·관측값은 같습니다(판정은 그대로, gap만). 선언 없는 대상과 Pod 불일치 대상은 예전처럼 reader 단계에서 거부됩니다(선언 없으면 Pod 읽기 없음).
   - `_run_one` 수준: `REVIEW_ALL_SELECTED`·`lab: false`에서 LIF-07·14는 선언 오버레이가 있어도 실행기 생성 전에 NOT_RUN(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`, 출처 DECLARED)이 됩니다. LIF-12·REQ-12는 정적 선언이 있을 때만 관문을 지나고, LIF-10은 관문 밖입니다.
   - kubectl·Pod·응답은 EXAMPLE 대역입니다. 실제 경로는 GPU 사전 기동에서 봅니다.
-- GPU 사전 기동(6장 4단계): /37·/38 적재, 실제 API Pod에서 `guard_stock_container` 비교가 통과하는지(볼륨 기본값 정규화 포함), LIF-01·SUP-04 제외 회귀.
+- GPU 사전 기동(6장 4단계): /37·/38 적재, 실제 API Pod에서 `guard_stock_container` 비교가 통과하는지(볼륨 기본값 정규화 포함), LIF-01·SUP-04 제외 회귀. 실행기는 `campaign_update.py --preboot`입니다(2026-12-03 추가, CI·GPU 확인 전). 대역 클러스터 시험은 `.github/scripts/gpu63/test_campaign_update.py`에 있고, 실제 /37·/38 journal을 읽는 경로는 GPU에서만 확인합니다.

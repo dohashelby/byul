@@ -12,14 +12,19 @@
 #   BYUL_SECURITY_GROUP BYUL_SSH_KEY BYUL_KNOWN_HOSTS BYUL_HOST_KEY_ALIAS
 #   BYUL_CONTEXT_SHA256 BYUL_RESIDENT_MODEL BYUL_MODEL_REFERENCE
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
+#   optional: BYUL_PREBOOT_EXPECTED_HOURS (estimate hours of a --preboot run; default BYUL_EXPECTED_HOURS)
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR]
-#        campaign_local_run.sh --estimate [--config FILE]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot]
+#        campaign_local_run.sh --estimate [--config FILE] [--preboot]
+#
+# --preboot: the GPU pre-boot before a campaign (`campaign_update.py --preboot`). Each version boots
+# with the campaign render and sensor overlay, is checked for readiness and torn down. No guard
+# update runs and nothing is evidence; only the `preboot/` readiness reports are fetched.
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false
+commit="" confirmed="" out="" estimate_only=false mode=campaign
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -27,6 +32,7 @@ while [ $# -gt 0 ]; do
         --confirm-estimate) confirmed=$2; shift 2;;
         --out) out=$2; shift 2;;
         --estimate) estimate_only=true; shift;;
+        --preboot) mode=preboot; shift;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
@@ -42,7 +48,9 @@ done
 
 # Same rule as the platform and the workflow: hourly x hours, rounded up to a cent, within the budget.
 number='^[0-9]+(\.[0-9]+)?$'
-for value in "$BYUL_HOURLY_USD" "$BYUL_EXPECTED_HOURS" "$BYUL_BUDGET_USD"; do
+hours=$BYUL_EXPECTED_HOURS
+[ "$mode" = preboot ] && hours=${BYUL_PREBOOT_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
+for value in "$BYUL_HOURLY_USD" "$hours" "$BYUL_BUDGET_USD"; do
     [[ "$value" =~ $number ]] || { echo "CAMPAIGN_PRICE_INVALID: $value" >&2; exit 2; }
 done
 cents_up() {  # ceil(value * 100) for a non-negative decimal
@@ -53,12 +61,12 @@ cents_up() {  # ceil(value * 100) for a non-negative decimal
     [[ "$fraction" =~ [1-9] ]] && whole=$((whole + 1))
     echo "$whole"
 }
-cents=$(cents_up "$BYUL_HOURLY_USD * $BYUL_EXPECTED_HOURS")
+cents=$(cents_up "$BYUL_HOURLY_USD * $hours")
 budget=$(echo "scale=0; ($BYUL_BUDGET_USD * 100) / 1" | bc)
 [ "$cents" -gt 0 ] && [ "$cents" -le "$budget" ] || { echo "CAMPAIGN_ESTIMATE_OVER_BUDGET" >&2; exit 2; }
 estimate=$(printf '%d.%02d' $((cents / 100)) $((cents % 100)))
 if [ "$estimate_only" = true ]; then
-    echo "estimate_usd=$estimate hourly_usd=$BYUL_HOURLY_USD hours=$BYUL_EXPECTED_HOURS budget_usd=$BYUL_BUDGET_USD"
+    echo "mode=$mode estimate_usd=$estimate hourly_usd=$BYUL_HOURLY_USD hours=$hours budget_usd=$BYUL_BUDGET_USD"
     exit 0
 fi
 [ "$confirmed" = "$estimate" ] || { echo "CAMPAIGN_ESTIMATE_NOT_CONFIRMED: estimate is $estimate" >&2; exit 2; }
@@ -67,7 +75,7 @@ repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
 
 id=$(openssl rand -hex 6)
-campaign="campaign-$id"
+campaign="$mode-$id"  # A pre-boot gets its own run root; the campaign never reuses it.
 out=${out:-"$HOME/.byul/runs/$campaign"}
 mkdir -p "$out"
 receipt() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" | tee -a "$out/milestones.log"; }
@@ -152,10 +160,15 @@ test "$("${remote[@]}" "sha256sum $stage/source.tar.gz" </dev/null | cut -d ' ' 
 receipt SOURCE_UPLOADED
 
 runner_status=0
-"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
+"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2 context=$3 model=$4
+stage=$1 campaign=$2 context=$3 model=$4 mode=$5
+# The pre-boot is two short boots and teardowns; the campaign is the full one-boot run.
+extra=() session=200 limit=190m
+if [ "$mode" = preboot ]; then
+    extra=(--preboot) session=70 limit=60m
+fi
 cd "$stage"
 mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree
@@ -164,14 +177,24 @@ env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offlin
 sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
 cd tree/update
 sudo -n env PYTHONDONTWRITEBYTECODE=1 KUBECONFIG=/etc/kubernetes/admin.conf \
-    BYUL_SESSION_DEADLINE="$(date -u -d '+200 minutes' +%Y-%m-%dT%H:%M:%SZ)" BYUL_GPU63_RUN_ROOT=/srv/byul-a \
+    BYUL_SESSION_DEADLINE="$(date -u -d "+$session minutes" +%Y-%m-%dT%H:%M:%SZ)" BYUL_GPU63_RUN_ROOT=/srv/byul-a \
     BYUL_EXPECTED_CONTEXT_SHA256="$context" BYUL_VERIFIED_RESIDENT_MODEL="$model" \
     PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
-    timeout --signal=TERM --kill-after=210s 190m "$stage/tree/update/.venv/bin/python" -B \
+    timeout --signal=TERM --kill-after=210s "$limit" "$stage/tree/update/.venv/bin/python" -B \
     "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign" \
-    --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model"
+    --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model" \
+    ${extra[@]+"${extra[@]}"}
 REMOTE
 printf '%s\n' "$runner_status" >"$out/workload.exit"
+if [ "$mode" = preboot ]; then
+    # Readiness reports only (not evidence, not a run): preboot.json and preboot-<version>.json.
+    receipt "PREBOOT_EXIT_$runner_status"
+    if "${remote[@]}" "sudo -n test -d /srv/byul-a/$campaign/preboot" </dev/null; then
+        "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$campaign preboot" </dev/null >"$out/preboot.tar.gz"
+        receipt PREBOOT_REPORT_RECEIVED
+    fi
+    exit "$runner_status"
+fi
 receipt "FRONT_STEP_EXIT_$runner_status"
 if "${remote[@]}" "sudo -n test -d /srv/byul-a/$campaign/export" </dev/null; then
     "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$campaign --ignore-failed-read export store update" </dev/null >"$out/export.tar.gz"

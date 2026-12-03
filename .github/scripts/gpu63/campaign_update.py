@@ -22,6 +22,9 @@ read by LIF-10, LIF-12 and REQ-12 on the stock target under the exact declared o
 group, REQ-18 slot cases; REQ-19/20 need an owned lab target).
 The owned startup trace (SUP-05·09·11) goes into each version's cache before its boot.
 Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
+
+`preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
+per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
 """
 from __future__ import annotations
 
@@ -613,6 +616,21 @@ def remove_workloads(stock, kubeconfig, state):
     stock.owned_namespace(kubeconfig, run, state["uid"])
 
 
+def release_gpu(stock, kubeconfig, releases):
+    """Wait until the host GPU is idle again after a version's workloads are gone.
+
+    The next version starts only on an idle, released GPU (the driver may lag the Pod deletion).
+    """
+    for attempt in range(31):
+        try:
+            stock.verify_host(kubeconfig, releases)
+            return
+        except ValueError as error:
+            if str(error) != "MAIN_RETAINED_GPU_ALLOCATION_NOT_IDLE" or attempt == 30:
+                raise
+            time.sleep(2)
+
+
 # REQ-01·03·06 lab Gateway (2026-12-01 user decision): the runtime Gateway image already resident on
 # the node, with a relay to its loopback port, and an external probe outside the trusted network.
 GATEWAY_PORT, GATEWAY_LOOPBACK_PORT = 8080, 8081
@@ -1116,15 +1134,7 @@ def execute(args):
             # guard's transition waits for the baseline engine Pod to end inside a namespace that
             # stays (an owned namespace being deleted is UNVERIFIED). The namespace goes at the end.
             remove_workloads(stock, kubeconfig, baseline)
-            # The candidate starts only on an idle, released GPU (the driver may lag the Pod deletion).
-            for attempt in range(31):
-                try:
-                    stock.verify_host(kubeconfig, releases)
-                    break
-                except ValueError as error:
-                    if str(error) != "MAIN_RETAINED_GPU_ALLOCATION_NOT_IDLE" or attempt == 30:
-                        raise
-                    time.sleep(2)
+            release_gpu(stock, kubeconfig, releases)
 
         def start_candidate():
             result["phase"] = "start-" + candidate["release"]["version"]
@@ -1173,6 +1183,327 @@ def execute(args):
     return "report_id" in result and set(result["namespace_cleanup"].values()) <= {"owned_namespace_removed"}
 
 
+# ---------------------------------------------------------------------------
+# GPU pre-boot before a campaign (stock-overlay-observation-target.md section 6 step 4).
+# Per version, the same render and sensor overlay as `execute`: boot until Ready, read the
+# lifecycle sensor's own journal header and checkpoint, qualify the live Pod with the product
+# functions the readers use (sensor_overlay_target, LIF-01 overlay launch check, SUP-04 exclusion),
+# then tear the version down. A readiness check only: no `guard update`, no check runs, no
+# evidence store, nothing is MEASURED and it is never counted as a campaign run.
+
+PREBOOT_SCHEMA = "byul-campaign-preboot/1"
+PREBOOT_LOAD_SECONDS = 60
+PREBOOT_NOTE = "readiness check, not a measurement: no guard update, no checks, no evidence store, not a run"
+PREBOOT_LABELS = {"kind": "readiness_check", "evidence": False, "measurement": False, "stored_as_evidence": False,
+                  "counts_as_run": False}
+# The overlay the one-boot campaign attaches (2026-12-03 D4): lifecycle settings, no profiler arguments.
+PREBOOT_OVERLAY_ENV = frozenset({"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"})
+
+
+def lifecycle_loaded(state, version, *, deadline_seconds=PREBOOT_LOAD_SECONDS, sleep=time.sleep,
+                     clock=time.monotonic):
+    """The lifecycle sensor's own load marker, read from its hostPath journal directory.
+
+    The sensor writes nothing when its install fails, so an empty session directory means
+    it did not load. Each `pid-*.jsonl` journal is validated with the product parser
+    against the prepared manifest (START header: schema, profile, commit, session,
+    settings and sensor hashes; hash chain); one live CHECKPOINT marker must be present
+    and no journal may be closed. Retries until `deadline_seconds`, then reports the codes.
+    """
+    from guard.adapters.vllm_termination_sensor import MAX_BYTES
+    from guard.collectors import lifecycle
+    from guard.executors import lifecycle_checkpoint
+    from guard.executors.lifecycle_capture import parse_recording
+    expected = campaign_profile(version)
+    report = {"expected_profile": expected, "files": 0, "start_profiles": [], "checkpoint_seen": False,
+              "callback_files": None, "codes": []}
+    try:
+        prepared = lifecycle.load_prepared(state["lifecycle_prepared"])
+    except (KeyError, OSError, TypeError, ValueError):
+        report["codes"] = ["LIFECYCLE_PREPARED_UNAVAILABLE"]
+        return report
+    if prepared.get("profile") != expected:
+        report["codes"] = ["LIFECYCLE_PROFILE_MISMATCH"]
+        return report
+    data = Path(state["folder"]) / "lifecycle-data"
+    journal = data / state["session"]
+    end = clock() + deadline_seconds
+    while True:
+        codes, profiles, seen = [], [], False
+        files = sorted(journal.glob("pid-*.jsonl"))
+        for path in files:
+            try:
+                with path.open("rb") as stream:
+                    raw = stream.read(MAX_BYTES + 1)
+            except OSError:
+                codes.append("LIFECYCLE_JOURNAL_UNREADABLE")
+                continue
+            try:
+                rows, summary = parse_recording(raw, prepared)
+            except (IndexError, KeyError, TypeError, ValueError) as error:
+                codes.append("LIFECYCLE_RECORDING_INVALID")
+                code = failure_code(error)["code"]
+                if code is not None:
+                    codes.append(code)
+                continue
+            first = rows[0] if rows and type(rows[0]) is dict else {}
+            payload = first.get("payload") if type(first.get("payload")) is dict else {}
+            profiles.append(payload.get("profile"))
+            if first.get("event") != "START" or payload.get("profile") != expected:
+                codes.append("LIFECYCLE_PROFILE_MISMATCH")
+            if summary.get("recording_end") is not None:
+                codes.append("LIFECYCLE_RECORDING_CLOSED")
+            seen = seen or any(type(row) is dict and lifecycle_checkpoint.marker(row, prepared["session"])
+                               for row in rows)
+        if not files:
+            codes.append("LIFECYCLE_SENSOR_NOT_LOADED")
+        elif not seen:
+            codes.append("LIFECYCLE_CHECKPOINT_UNSEEN")
+        if not codes or clock() >= end:
+            break
+        sleep(1.0)
+    report.update(files=len(files), start_profiles=profiles, checkpoint_seen=seen, codes=sorted(set(codes)))
+    callback = state.get("callback") or {}
+    if type(callback.get("session")) is str:
+        # Information only: the callback sensor's journals in its own session directory.
+        report["callback_files"] = len(list((data / callback["session"]).glob("*.jsonl")))
+    return report
+
+
+def overlay_readiness(stock, kubeconfig, state, captured, container_name="engine"):
+    """Qualify the live engine Pod the way the readers will, with the product functions only.
+
+    (2) `sensor_overlay_target.qualify` on the raw API Pod and the captured stock target,
+    bound to the target's engine Pod UID. (3a) the LIF-01 overlay: the declaration has no
+    profiler arguments and exactly the lifecycle env, and the running container passes the
+    LIF-01 launch check against the release's startup source profile. (3b) SUP-04 excludes
+    exactly the declared overlay: no reason, no diagnostic, no code env, nothing on the code
+    path, every declared mount observed, and the candidates are exactly the stock mounts.
+    """
+    from guard.adapters.engine_provider import get_provider
+    from guard.executors import sensor_overlay_target
+    from guard.executors.kubernetes_normal_startup_load import _validate_source_profile, _verify_launch, sensor_overlay
+    target = captured["target"]
+    report = {"overlay_qualification": {"qualified": False, "codes": [], "excluded_mounts": []},
+              "lif01_overlay": {"qualified": False, "codes": []}, "sup04": None, "reason_codes": []}
+    try:
+        pods = stock.read(kubeconfig, "-n", state["run"], "get", "pods", "-l",
+                          "app=" + stock.ROLE_LABELS["engine"])["items"]
+    except (KeyError, OSError, TypeError, ValueError):
+        pods = []
+    if len(pods) != 1 or type(pods[0]) is not dict:
+        report["reason_codes"] = ["PREBOOT_ENGINE_POD_UNAVAILABLE"]
+        return report
+    pod = pods[0]
+    containers = [row for row in (pod.get("spec") or {}).get("containers") or []
+                  if type(row) is dict and row.get("name") == container_name]
+    codes = []
+    try:
+        value = sensor_overlay_target.qualify(target, pod, container_name)
+        bound = ((target.get("kubernetes") or {}).get("engine") or {}).get("pod_uid")
+        if bound is not None and value["pod_uid"] != bound:
+            raise sensor_overlay_target.SensorOverlayTargetError(["SENSOR_OVERLAY_TARGET_POD_CHANGED"])
+    except sensor_overlay_target.SensorOverlayTargetError as error:
+        codes = error.codes
+    except (AttributeError, KeyError, TypeError, ValueError):
+        codes = ["SENSOR_OVERLAY_TARGET_POD_UNAVAILABLE"]
+    else:
+        report["overlay_qualification"].update(qualified=True, excluded_mounts=value["excluded_mounts"])
+    report["overlay_qualification"]["codes"] = codes
+    if codes:
+        report["reason_codes"] += ["PREBOOT_OVERLAY_UNQUALIFIED", *codes]
+
+    lif01 = []
+    try:
+        env, args = sensor_overlay(target)
+    except ValueError:
+        lif01.append("LIF01_SENSOR_OVERLAY_INVALID")
+    else:
+        if args != []:
+            lif01.append("PREBOOT_PROFILER_ARGUMENTS_PRESENT")
+        if set(env) != PREBOOT_OVERLAY_ENV:
+            lif01.append("PREBOOT_OVERLAY_ENV_CHANGED")
+        try:
+            if len(containers) != 1:
+                raise ValueError("LIF01_BOOT_LAUNCH_UNQUALIFIED")
+            environment = captured["environment"]
+            source = _validate_source_profile(
+                get_provider(environment.engine.name).evidence_contract("startup_load_source", environment))
+            _verify_launch(target, containers[0], source)
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            lif01.append(failure_code(error)["code"] or "LIF01_BOOT_LAUNCH_UNQUALIFIED")
+    report["lif01_overlay"] = {"qualified": not lif01, "codes": sorted(set(lif01))}
+    report["reason_codes"] += sorted(set(lif01))
+
+    scope = execution_scope.analyze(target, pod, container_name)
+    overlay = scope.get("guard_sensor_overlay") or {}
+    excluded = overlay.get("excluded") or {}
+    candidates = scope.get("candidates") or {}
+
+    def names(rows):
+        return sorted(row.get("name") for row in rows or [] if type(row) is dict)
+
+    sup04 = {"collected": scope.get("collected") is True, "reasons": scope.get("reasons", []),
+             "diagnostic_codes": scope.get("diagnostic_codes", []),
+             "excluded_mounts": names(excluded.get("mounts")), "excluded_env": names(excluded.get("env")),
+             "excluded_args": excluded.get("args"), "candidate_mounts": names(candidates.get("mounts")),
+             "code_env": names(candidates.get("code_env")),
+             "mounts_on_code_path": candidates.get("mounts_on_code_path"),
+             "declared_not_observed": overlay.get("declared_not_observed")}
+    try:
+        declared_mounts = names(target["guard_sensor_mounts"]["mounts"])
+        stock_mounts = names(target["guard_stock_container"]["mounts"])
+    except (KeyError, TypeError):
+        declared_mounts = stock_mounts = None
+    unchanged = (sup04["collected"] and sup04["reasons"] == [] and sup04["diagnostic_codes"] == []
+                 and sup04["declared_not_observed"] == [] and declared_mounts is not None
+                 and sup04["excluded_mounts"] == declared_mounts and sup04["excluded_env"] == sorted(PREBOOT_OVERLAY_ENV)
+                 and sup04["excluded_args"] == [] and sup04["code_env"] == [] and sup04["mounts_on_code_path"] == []
+                 and sup04["candidate_mounts"] == stock_mounts)
+    report["sup04"] = sup04
+    if not unchanged:
+        report["reason_codes"] += ["SUP04_EXCLUSION_CHANGED", *sup04["reasons"], *sup04["diagnostic_codes"]]
+    return report
+
+
+def preboot_version(stock, kubeconfig, context, devices, releases, state, namespaces, output):
+    """Boot one version with the campaign render and overlay, check readiness, tear it down."""
+    version = state["release"]["version"]
+    report = {"schema": PREBOOT_SCHEMA, **PREBOOT_LABELS, "note": PREBOOT_NOTE, "version": version,
+              "side": state["side"], "run": state["run"], "phase": "boot", "boot_ready": False,
+              "lifecycle": None, "overlay_qualification": None, "lif01_overlay": None, "sup04": None,
+              "startup_log_prefix_error": None,
+              "teardown": {"workloads_removed": False, "namespace_cleanup": None, "gpu_idle": False},
+              "reason_codes": [], "verdict": "FAILED"}
+    codes = report["reason_codes"]
+    try:
+        print("preboot-start-" + version, flush=True)
+        boot(stock, kubeconfig, state, namespaces)
+        report["boot_ready"] = True
+        report["phase"] = "observe"
+        captured, _, prefix_error = stock.observe(kubeconfig, context, state["run"], state["uid"], state["metadata"],
+                                                  state["probe"]["metadata"]["name"], output)
+        report["startup_log_prefix_error"] = prefix_error
+        if set(captured["gpu_devices"]) != devices:
+            # The campaign (observe_side) stops here, so the pre-boot must not say READY.
+            codes.append("PREBOOT_GPU_BINDING_MISMATCH")
+        report["phase"] = "lifecycle"
+        report["lifecycle"] = lifecycle_loaded(state, version)
+        codes += report["lifecycle"]["codes"]
+        report["phase"] = "overlay"
+        overlay = overlay_readiness(stock, kubeconfig, state, captured)
+        report.update({key: overlay[key] for key in ("overlay_qualification", "lif01_overlay", "sup04")})
+        codes += overlay["reason_codes"]
+    except Exception as error:  # noqa: BLE001 - the report records where it stopped
+        codes += ["PREBOOT_BOOT_NOT_READY" if not report["boot_ready"] else "PREBOOT_CAPTURE_FAILED",
+                  stock.diagnostic(error)]
+    teardown = report["teardown"]
+    run = state["run"]
+    if run in namespaces:
+        state.setdefault("uid", namespaces[run])
+        try:
+            remove_workloads(stock, kubeconfig, state)
+            teardown["workloads_removed"] = True
+        except Exception as error:  # noqa: BLE001
+            codes += ["PREBOOT_WORKLOADS_NOT_REMOVED", stock.diagnostic(error)]
+        teardown["namespace_cleanup"] = stock.cleanup_namespaces(kubeconfig, {run: namespaces.pop(run)})[run]
+        if teardown["namespace_cleanup"] != "owned_namespace_removed":
+            codes.append("PREBOOT_NAMESPACE_CLEANUP_UNVERIFIED")
+    try:
+        release_gpu(stock, kubeconfig, releases)
+        teardown["gpu_idle"] = True
+    except Exception as error:  # noqa: BLE001
+        codes += ["PREBOOT_GPU_NOT_RELEASED", stock.diagnostic(error)]
+    report["phase"] = "done"
+    report["reason_codes"] = list(dict.fromkeys(codes))
+    report["verdict"] = "READY" if not report["reason_codes"] else "FAILED"
+    stock.save(output.parent, f"preboot-{version}.json", report)
+    return report
+
+
+def preboot(args):
+    """Pre-boot both versions in order on the campaign node; stop at the first failed version."""
+    import signal
+    from datetime import datetime
+    import stock_capture as stock
+    from guard.models import load_pack
+    from guard.update_validation import _plain_path
+    from tools import campaign_config as campaign
+
+    root = _plain_path(args.root).resolve(strict=True)
+    if root.parent != stock.RUN_ROOT.resolve(strict=True) or os.geteuid() != 0:
+        raise ValueError("EXACT_OWNED_NODE_ROOT_REQUIRED")
+    signal.signal(signal.SIGTERM, stock.interrupted)
+    os.environ["KUBECONFIG"] = str(args.kubeconfig)
+    kubeconfig = args.kubeconfig
+    export = _owned_directory(root / "preboot", 0o700)
+    result = {"schema": PREBOOT_SCHEMA, **PREBOOT_LABELS, "note": PREBOOT_NOTE, **stock.source_provenance(),
+              "phase": "preflight", "verdict": "PREBOOT_FAILED", "reason_codes": [], "versions": {},
+              "namespace_cleanup": {}}
+    namespaces = {}
+    try:
+        deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
+        pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
+        checks = campaign.single_gpu_checks(pack)
+        approved, releases = stock.preflight(args.reference)
+        stock.require_model(root, args.model_root, approved)
+        context, devices = stock.verify_host(kubeconfig, releases)
+        result["phase"] = "prepare-sensors"
+        states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
+                                     collection_probe="OBS-11" in checks) for side in SIDES}
+        if set(STARTUP_TRACE_CHECKS) & set(checks):
+            # The same owned startup trace as the campaign goes into each version's cache (the Pod spec is unchanged).
+            policy = campaign_policy(pack, checks, deadline)
+            for side, state in states.items():
+                try:
+                    state["startup_trace"] = startup_trace_profile(state["release"], policy.source_document_sha256,
+                                                                   trace_session())
+                except (KeyError, TypeError, ValueError) as error:
+                    result.setdefault("startup_trace_errors", {})[side] = stock.diagnostic(error)
+                else:
+                    result.setdefault("startup_trace_sessions", {})[side] = state["startup_trace"]["session"]
+        failed = False
+        for side in SIDES:
+            state = states[side]
+            version = state["release"]["version"]
+            if failed:
+                result["versions"][version] = {"side": side, "verdict": "NOT_ATTEMPTED",
+                                               "reason_codes": ["PREBOOT_NOT_ATTEMPTED"]}
+                continue
+            result["phase"] = "version-" + side
+            report = preboot_version(stock, kubeconfig, context, devices, releases, state, namespaces,
+                                     _owned_directory(export / side, 0o700))
+            result["versions"][version] = {"side": side, "verdict": report["verdict"],
+                                           "reason_codes": report["reason_codes"],
+                                           "report": f"preboot-{version}.json"}
+            result["namespace_cleanup"][state["run"]] = report["teardown"]["namespace_cleanup"]
+            failed = report["verdict"] != "READY"
+        result["phase"] = "done"
+    except Exception as error:  # noqa: BLE001 - the result records where it stopped
+        result["reason_codes"].append("PREBOOT_" + result["phase"].upper().replace("-", "_") + "_FAILED")
+        result["diagnostic"] = stock.diagnostic(error)
+    except KeyboardInterrupt:
+        # SIGTERM (timeout or operator): the finally block still removes listed namespaces and writes the report.
+        result["reason_codes"].append("PREBOOT_INTERRUPTED")
+        result["diagnostic"] = "interrupted during " + result["phase"]
+        raise
+    finally:
+        if namespaces:
+            result["namespace_cleanup"].update(stock.cleanup_namespaces(kubeconfig, namespaces))
+        for version, row in result["versions"].items():
+            result["reason_codes"] += [f"{version}:{code}" for code in row["reason_codes"]]
+        ready = (result["phase"] == "done" and len(result["versions"]) == len(SIDES)
+                 and all(row["verdict"] == "READY" for row in result["versions"].values())
+                 and set(result["namespace_cleanup"].values()) == {"owned_namespace_removed"})
+        if not ready and not result["reason_codes"]:
+            result["reason_codes"].append(
+                "PREBOOT_CLEANUP_UNVERIFIED" if result["phase"] == "done" else "PREBOOT_INCOMPLETE")
+        result["verdict"] = "PREBOOT_READY" if ready else "PREBOOT_FAILED"
+        stock.save(export, "preboot.json", result)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+    return result["verdict"] == "PREBOOT_READY"
+
+
 if __name__ == "__main__":
     import argparse
     import sys
@@ -1181,4 +1512,7 @@ if __name__ == "__main__":
     parser.add_argument("--kubeconfig", required=True, type=Path)
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--model-root", required=True, type=Path)
-    sys.exit(0 if execute(parser.parse_args()) else 1)
+    # Readiness check only (section 6 step 4): boot each version, check, tear down; no guard update.
+    parser.add_argument("--preboot", action="store_true")
+    arguments = parser.parse_args()
+    sys.exit(0 if (preboot if arguments.preboot else execute)(arguments) else 1)

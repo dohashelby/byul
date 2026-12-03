@@ -909,3 +909,9 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 기준 `6bce5daf`의 별도 `work/collector-bootstrap-20261203`에서 실제 호스트 도구의 Kubernetes 호출을 대조했다. 이전 `blocka-relay`는 90분 Pod 중계 토큰이었다. 새 `byul-host-collector`는 `serving-lab`·`kube-system` 이름공간 Role과 현재 Tetragon/Relay Pod 이름에 묶인 exec/portforward만 사용한다. 두 도구의 `-A` 중복 정책 검사를 위해 클러스터 전체 `tracingpoliciesnamespaced list` 단일 예외가 필요하다.
 - 제한 토큰 kubeconfig 생성·각 수집 계정 소유 0600 배치, 05069742 유닛 설치·시작, heartbeat/파일 권한/현재 Gateway 세션·엔진 노드 시계·실제 사건 범위 한 화면 게이트, 회수 절차를 추가했다. RBAC 렌더·유닛/회수 dry-run·Python 시험 2건 통과. `kubectl`·systemd가 로컬에 없어 실제 RBAC 적용/서비스 기동·Hubble CLI 권한은 현장 확인이 남았다. AWS·push 미실시. 재확인 실행표와 W1 정상 종료 제안을 갱신했다.
+
+## 2026-12-03 블록 A 마지막 귀속 재확인 통합판 (로컬)
+
+- `6bce5daf`에 field-replay `4769d53e`와 collector-bootstrap `edf74044`를 차례로 `merge --no-ff`했다. 현장 관리자 접속 승인을 명시적 `--allow-control-node-admin` 옵션으로 한정하고, 관리자 kubeconfig는 기존 제어 노드에만 둔다. 통제 워커에는 제한 토큰 kubeconfig만 설치하도록 절차를 갱신했다.
+- Linux 관련 시험 42건·하위 시험 4건, 수집기 호스트 시험 2건, 계약 13 schema/11 example, 품질 기준 `cli_add_argument_calls=561` 및 추가 품질 통과. 전체 runtime은 동일 Colima 환경에서 기준 4,895 통과·14 실패·7 건너뜀, 통합 4,911 통과·14 실패·7 건너뜀이다. 새로 관측한 스트림 기한 실패는 앞선 기준판 반복에서 실패/통과가 모두 확인된 시간 의존 항목이다. 재생 17-3 표식 요청 매칭과 17-4 단독 지목 0을 확인했다. 실제 귀속 판정은 현장 재시험 전이다.
+- Gateway linux/amd64 이미지와 정책 묶음을 재발급했다. 이미지 digest·wheel SHA와 전체 시험 XML은 `outputs/runtime-v3-20261125/20261203_blocka_final_recheck_evidence/`에 보관한다. 이 기록 시점의 AWS 대상 네 인스턴스는 모두 stopped였으며 현장 주입은 아직 미실시다. push·terminate 없음.

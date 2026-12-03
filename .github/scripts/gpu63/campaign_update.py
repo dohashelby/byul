@@ -1271,7 +1271,8 @@ def lifecycle_loaded(state, version, *, deadline_seconds=PREBOOT_LOAD_SECONDS, s
         if not codes or clock() >= end:
             break
         sleep(1.0)
-    report.update(files=len(files), start_profiles=profiles, checkpoint_seen=seen, codes=sorted(set(codes)))
+    report.update(files=len(files), closed_normally=exited, start_profiles=profiles, checkpoint_seen=seen,
+                  codes=sorted(set(codes)))
     callback = state.get("callback") or {}
     if type(callback.get("session")) is str:
         # Information only: the callback sensor's journals in its own session directory.

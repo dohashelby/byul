@@ -178,6 +178,8 @@ RESULT_SCHEMA = "byul-campaign-front-step/1"
 ROLLOUT_SECONDS = 540
 # REQ-07 observed-token ceiling (the template_validation maximum) for an enterprise input-budget boundary search.
 REQ07_PROBE_TOKEN_BUDGET = 65536
+# Journal close reasons the lifecycle readers treat as normal history (lifecycle_capture, lifecycle_rolling).
+NORMAL_RECORDING_ENDS = frozenset({"PROCESS_EXIT", "SEGMENT_ROLLOVER"})
 
 
 def campaign_policy(pack, checks, deadline):
@@ -1207,8 +1209,9 @@ def lifecycle_loaded(state, version, *, deadline_seconds=PREBOOT_LOAD_SECONDS, s
     The sensor writes nothing when its install fails, so an empty session directory means
     it did not load. Each `pid-*.jsonl` journal is validated with the product parser
     against the prepared manifest (START header: schema, profile, commit, session,
-    settings and sensor hashes; hash chain); one live CHECKPOINT marker must be present
-    and no journal may be closed. Retries until `deadline_seconds`, then reports the codes.
+    settings and sensor hashes; hash chain). A journal closed by its own process exit or a
+    segment rollover is normal (the readers keep its past identity only); any other close
+    reason fails. One live CHECKPOINT marker must be present in a journal still open. Retries until `deadline_seconds`, then reports the codes.
     """
     from guard.adapters.vllm_termination_sensor import MAX_BYTES
     from guard.collectors import lifecycle
@@ -1229,7 +1232,7 @@ def lifecycle_loaded(state, version, *, deadline_seconds=PREBOOT_LOAD_SECONDS, s
     journal = data / state["session"]
     end = clock() + deadline_seconds
     while True:
-        codes, profiles, seen = [], [], False
+        codes, profiles, seen, exited = [], [], False, 0
         files = sorted(journal.glob("pid-*.jsonl"))
         for path in files:
             try:
@@ -1251,8 +1254,14 @@ def lifecycle_loaded(state, version, *, deadline_seconds=PREBOOT_LOAD_SECONDS, s
             profiles.append(payload.get("profile"))
             if first.get("event") != "START" or payload.get("profile") != expected:
                 codes.append("LIFECYCLE_PROFILE_MISMATCH")
-            if summary.get("recording_end") is not None:
+            end_reason = summary.get("recording_end")
+            if end_reason in NORMAL_RECORDING_ENDS:
+                # An exited process (or a rolled segment) keeps its past rows only, as the readers treat it.
+                exited += 1
+                continue
+            if end_reason is not None:
                 codes.append("LIFECYCLE_RECORDING_CLOSED")
+                continue
             seen = seen or any(type(row) is dict and lifecycle_checkpoint.marker(row, prepared["session"])
                                for row in rows)
         if not files:

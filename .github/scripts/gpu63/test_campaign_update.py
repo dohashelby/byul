@@ -882,3 +882,36 @@ def test_lifecycle_load_marker_retries_until_its_deadline(tmp_path):
     report = front.lifecycle_loaded(state, "0.30.0", deadline_seconds=5, sleep=clock.sleep, clock=clock)
     assert report["codes"] == ["LIFECYCLE_SENSOR_NOT_LOADED"] and clock.now == 5
     assert report["callback_files"] is None
+
+
+@pytest.mark.parametrize("ends,codes,closed", [
+    # 0.30.0 pre-boot (2026-12-03): six journals, short-lived processes closed by their own exit.
+    ([None, "PROCESS_EXIT", "PROCESS_EXIT"], [], 2),
+    ([None, "SEGMENT_ROLLOVER"], [], 1),
+    # Any other close reason is a sensor failure, and a checkpoint only in a closed journal is not live.
+    ([None, "CONTROL_UNAVAILABLE"], ["LIFECYCLE_RECORDING_CLOSED"], 0),
+    (["PROCESS_EXIT"], ["LIFECYCLE_CHECKPOINT_UNSEEN"], 1),
+])
+def test_lifecycle_load_marker_keeps_exited_journals_as_history(tmp_path, monkeypatch, ends, codes, closed):
+    from guard.collectors import lifecycle
+    from guard.executors import lifecycle_capture, lifecycle_checkpoint
+    profile = front.campaign_profile("0.30.0")
+    prepared = lifecycle.prepare_assets(tmp_path / "prepared", stock.UPDATE.parent, profile=profile)
+    journal = tmp_path / "side" / "lifecycle-data" / prepared["session"]
+    journal.mkdir(parents=True)
+    for index, end in enumerate(ends):
+        (journal / f"pid-{index + 1}-1.jsonl").write_bytes(json.dumps({"end": end}).encode())
+    rows = [{"event": "START", "payload": {"profile": profile}}, {"event": "CHECKPOINT"}]
+
+    def parse(raw, manifest):
+        assert manifest["session"] == prepared["session"]
+        return rows, {"recording_end": json.loads(raw)["end"], "incomplete_final_row": False}
+
+    monkeypatch.setattr(lifecycle_capture, "parse_recording", parse)
+    monkeypatch.setattr(lifecycle_checkpoint, "marker", lambda row, session: row["event"] == "CHECKPOINT")
+    state = {"lifecycle_prepared": tmp_path / "prepared" / "manifest.json", "folder": tmp_path / "side",
+             "session": prepared["session"]}
+    report = front.lifecycle_loaded(state, "0.30.0", deadline_seconds=0)
+    assert report["codes"] == codes and report["closed_normally"] == closed
+    assert report["files"] == len(ends) and report["start_profiles"] == [profile] * len(ends)
+    assert report["checkpoint_seen"] is (None in ends)

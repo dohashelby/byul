@@ -32,6 +32,11 @@ def extract_chat_template_input(*args: Any, **kwargs: Any) -> object:
     return getattr(request, "messages", None)
 
 
+def extract_tokenizer_input(*args: Any, **kwargs: Any) -> object:
+    prompt = kwargs.get("prompt", args[1] if len(args) > 1 else None)
+    return prompt.get("prompt") if isinstance(prompt, dict) else prompt
+
+
 def extract_tool_parser_input(*args: Any, **kwargs: Any) -> object:
     if "model_output" in kwargs:
         return kwargs["model_output"]
@@ -68,6 +73,9 @@ def extract_grammar_input(*args: Any, **kwargs: Any) -> object:
     req = kwargs.get("request") if "request" in kwargs else (args[1] if len(args) > 1 else None)
     if req is None:
         return None
+    structured = getattr(req, "structured_output_request", None)
+    if structured is not None:
+        return structured.structured_output_key
     for attr in ("structured_output_params", "structured_output", "params", "sampling_params"):
         val = getattr(req, attr, None)
         if val is not None:
@@ -351,6 +359,7 @@ def install_make_async_context_propagation() -> list[str]:
 
 def resolve_vllm_stage_hook_specs(hook_spec_cls: Any, *, fail_closed_startup: bool) -> list[Any]:
     specs: list[Any] = []
+    input_extractors = {"chat_template_render": extract_chat_template_input, "tokenize": extract_tokenizer_input}
     for stage, module_name, class_name, attr_name in _CORE_VLLM_TARGETS:
         try:
             mod = importlib.import_module(module_name)
@@ -367,7 +376,7 @@ def resolve_vllm_stage_hook_specs(hook_spec_cls: Any, *, fail_closed_startup: bo
             target=target,
             attr_name=attr_name,
             stage=stage,
-            input_extractor=extract_chat_template_input if stage == "chat_template_render" else None,
+            input_extractor=input_extractors.get(stage),
         ))
     specs.extend(_resolve_tool_parser_specs(hook_spec_cls))
     specs.extend(_resolve_grammar_specs(hook_spec_cls))

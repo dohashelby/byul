@@ -176,6 +176,8 @@ SIDES = ("baseline", "candidate")
 ENGINE_UID = 2000
 RESULT_SCHEMA = "byul-campaign-front-step/1"
 ROLLOUT_SECONDS = 540
+# REQ-07 observed-token ceiling (the template_validation maximum) for an enterprise input-budget boundary search.
+REQ07_PROBE_TOKEN_BUDGET = 65536
 
 
 def campaign_policy(pack, checks, deadline):
@@ -898,6 +900,10 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
         req07.pop("req07_normal_only", None)
         if not req07:
             del config["check_config"]["REQ-07"]
+    # The boundary search for an enterprise input budget (VE-NURI 1792, 2026-12-03) adds up
+    # tokenize counts past the default 16384; one shared ceiling keeps both versions alike.
+    if "REQ-07" in selected:
+        config.setdefault("check_config", {}).setdefault("REQ-07", {})["max_total_probe_tokens"] = REQ07_PROBE_TOKEN_BUDGET
     # REQ-13 Gateway leg (2026-12-02): each version's target already carries the lab Gateway
     # route declaration, so it is also the route target; the caller is the general principal.
     if "REQ-13" in selected:

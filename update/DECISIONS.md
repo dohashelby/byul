@@ -1,3 +1,10 @@
+## 2026-12-03 — 가상기업 VE-NURI 열린 결정(사용자 위임)
+
+- REQ-07 렌더 입력 한도는 회사 업무 예산(VE-NURI 1792)을 쓰고, 일괄 실측은 REQ-07에만 관측 토큰 예산 65536을 두 판본에 같게 준다. REQ-09는 실행기 상한 512 때문에 127을 유지한다.
+- PLT-01 센서 오버레이 제외 규칙: 검증 도구 마운트는 `campaign_update.SENSOR_MOUNTS`의 닫힌 목록과 경로·쓰기 여부가 정확히 같을 때만 허용 마운트 비교에서 빼고 `guard_sensor_overlay`로 증거에 남긴다. 그 밖의 마운트는 위반 후보다. Kubernetes 마운트 수집과 함께 다음 팩 판본 PLT-01 보완에서 구현한다.
+- OBS-03의 gateway 필수 원본은 유지한다. update는 Gateway 원본을 읽지 않고 원인이 기록된 gap으로 남기며, platform 보고가 같은 environment_ref의 runtime Gateway 로그 검증 결과를 나란히 참조한다.
+- OBS-02 composite 경로는 engine_core·worker를 독립 관측하지 못하므로 그 값을 거부(fail-closed)하는 현재 동작을 유지한다.
+
 ## 2026-12-01 — 기본 대상 일괄의 센서 점검과 Gateway 점검
 
 - 제품의 lifecycle 기록 읽기와 초기화·종료·profiler·usage 실행기는 소유 lab 대상(`lab: true`)만 받는다(`runtime/kubernetes_binding.validate_capture_target`의 `require_lab`). 기본 대상 일괄(1안)에서는 LIF-07·10·12·14, REQ-12, OBS-05가 센서를 읽을 수 없다. 사용자 결정: lab 경계를 바꾸지 않고 이 6개는 "lab 대상 필요"를 원인으로 기록한 UNKNOWN으로 둔다. 읽을 수 없는 lifecycle 센서·LIF-14 profiler 인자는 일괄 엔진 Pod에서 뺀다. callback 센서(REQ-17·18)는 기본 대상에서 읽히므로 남긴다.

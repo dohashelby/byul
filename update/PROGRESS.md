@@ -1,9 +1,16 @@
+## 2026-12-03 — VE-NURI 열린 결정 6건 해소
+
+- 한 일: 사용자 위임("열린 결정은 너가 판단해서 정해줘")으로 가상기업 README의 열린 결정 6건을 정했다. (1) OBS-02 어휘는 값 유지, composite 경로 거부(fail-closed) 유지. (2) REQ-07 `max_rendered_input_tokens` 127→1792(회사 업무 예산), 개정 기록 20261202에 결정 추가, 일괄 실측이 `check_config.REQ-07.max_total_probe_tokens` 65536을 두 판본에 같게 준다(`campaign_update.REQ07_PROBE_TOKEN_BUDGET`). (3) PLT-01 Kubernetes 마운트 수집은 다음 팩 판본 PLT-01 보완과 함께. (4) OBS-03 gateway 유지, runtime Gateway 로그 결과는 platform 보고 단계에서 같은 environment_ref로 나란히 참조. (5) 센서 오버레이 제외는 `SENSOR_MOUNTS` 닫힌 목록과 정확히 일치할 때만, 제외분은 `guard_sensor_overlay`로 증거에 남김. (6) 4.2 `shared_account_measure` = `not_applicable`(공유 단위가 팀 주체이고 같은 팀은 같은 접근 경계).
+- 테스트 결과: 로컬 실행 없음. `test_campaign_update.py` 앞단 시험에 REQ-07 예산 assert 추가, 플랫폼 가상기업 시험·census는 PR CI로 확인한다.
+- 다음 단계: 다음 실측에서 REQ-07 1792 경계 탐색이 예산 안에서 끝나는지(경계·초과 입력 렌더 확보) 확인. PLT-01 보완 때 결정 3·5 구현.
+- 막힌 것: 없음(GPU 할당량 승인 대기는 별개).
+
 ## 2026-12-03 — 가상 시험 기업 VE-NURI 입력값
 
 - 한 일: 사용자 지시(2026-12-02)로 가공 시험 기업 `VE-NURI 가상헬프데스크`를 만들고 플랫폼 웹 입력 전체를 채웠다(`update/examples/virtual-enterprise-ve-nuri/`): 기준·후보 환경 문서, 판본별 정책 문서(보안 기능 요구 36개, Pack@39 활성 점검 정책값), 집행 intent, 값마다 출처·근거, README. 확정 결정 연쇄와 다른 값 19개는 개정 문서 `docs/dev-1/mvp-enterprise-policy-20261202.json`으로 캠페인 연쇄 4번째에 연결했다(단일 L4 rank 0, 회사 실제 마운트·공급 객체, SUP-04 승인 이미지 0.30.0·0.31.0, REQ-13 금지 옵션 확대 등). 결과에 맞춘 값은 넣지 않았다: REQ-07 127, PLT-08 평문 금지, OBS-03 필수 원본 gateway 유지.
 - 테스트 결과: 로컬 실행 없음. 플랫폼 계약 시험(`platform/api/tests/test_virtual_enterprise_inputs.py`)과 census 시험은 PR CI로 확인한다.
 - 다음 단계: 다음 실측에서 SUP-04 후보 승인과 REQ-13 확대 목록 반영 확인.
-- 막힌 것: 열린 결정(README 열린 결정 절) — OBS-02 구성요소 어휘, REQ-07 업무 예산 1792 시험 경로, PLT-01 Kubernetes 마운트 미수집, OBS-03 Gateway 원본 연결, 4.2 공용 계정 보완 선택지.
+- 막힌 것: 없음. 열린 결정 6건은 2026-12-03 항목에서 정했다.
 
 ## 2026-12-02 — OBS-03·SUP-04 막힘 재확인, AWS 계정 교체
 

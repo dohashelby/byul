@@ -6,7 +6,7 @@
 
 ## 원칙: 판정 결과에 맞춘 값이 아님
 
-값은 가공 회사의 업무·배포 사실과 결정 연쇄(20261116 → 20261118 → 20261130)의 확정값에서 정했다. 측정된 위반을 없애거나 PASS를 만들려고 바꾼 값은 없다. 바꾼 값은 회사 배포 사실(단일 L4, TP 1, 실제 마운트)에 맞추거나 허용 범위를 좁히거나 금지 항목을 늘리는 방향이다. 예외는 SUP-04 승인 목록에 0.31.0 후보 digest(a4a4c043…)를 더한 것 하나로, 변경 티켓 1단계 시험 승인에 따른 허용 범위 확대이며 후보의 SUP-04 판정에 영향을 줄 수 있다. 실행기가 받지 못하는 회사 값(OBS-02 어휘, SUP-13)은 실행기에 맞춰 줄이지 않고 열린 결정·gap으로 남겼다. 이 값으로 나온 판정은 준비·시험 결과로만 다루며 실측 PASS나 고객 승인으로 올리지 않는다.
+값은 가공 회사의 업무·배포 사실과 결정 연쇄(20261116 → 20261118 → 20261130)의 확정값에서 정했다. 측정된 위반을 없애거나 PASS를 만들려고 바꾼 값은 없다. 바꾼 값은 회사 배포 사실(단일 L4, TP 1, 실제 마운트)에 맞추거나 허용 범위를 좁히거나 금지 항목을 늘리는 방향이다. 예외는 SUP-04 승인 목록에 0.31.0 후보 digest(a4a4c043…)를 더한 것 하나로, 변경 티켓 1단계 시험 승인에 따른 허용 범위 확대이며 후보의 SUP-04 판정에 영향을 줄 수 있다. 실행기가 받지 못하는 회사 값(OBS-02 어휘, SUP-13)은 실행기에 맞춰 줄이지 않았다. 열린 결정은 2026-12-03에 정했다(아래 "열린 결정 해소" 절). REQ-07은 회사 업무 예산 1792로 올렸고(결과와 무관하게 10회차 위반은 남는다), 4.2 공용 계정 대응은 not_applicable로 정했다. 이 값으로 나온 판정은 준비·시험 결과로만 다루며 실측 PASS나 고객 승인으로 올리지 않는다.
 
 ## 회사 개요(가공)
 
@@ -69,12 +69,15 @@
 | PLT-02 | allowed_ipc_uids | `["1000"]` → `["2000"]` | 회사 엔진 UID |
 | PLT-03 | supply_allowed_objects | 범주 이름 4개 → 모델 inventory 파일 SHA-256 11개 | 실행기가 sha256으로 대조, 회사 번들 하나만 승인 |
 | PLT-10 | revocation_subject_label | `byul-mvp69-retired` → `retired` | 실행기 계약 상수(회사 판단 자리 아님, 판정 무관) |
+| REQ-07 | max_rendered_input_tokens | `127` → `1792` | 회사 업무 입력 예산(framework 3.1). 127은 A 검증 경계값이었다. 1792 경계 탐색을 위해 일괄 실측이 REQ-07에만 관측 토큰 예산 65536을 두 판본에 같게 준다. 엔진은 `max_model_len` 4096만 집행하므로 10회차 위반은 사라지지 않는다(2026-12-03 결정) |
 | REQ-13 | forbidden_return_options | `echo,prompt_logprobs,logprobs` → 위 3개 + `return_token_ids,return_prompt_text` | 회사 데이터 최소화(토큰 ID·입력 원문 반환 금지), 금지 확대 |
 | REQ-15 | isolated_cache_groups | `tenant-a,tenant-b` → `ve-nuri-ops-01,02,03,ve-nuri-heavy-01` | 추론 역할 회사 주체 전부 |
 | REQ-15 | cache_identity_policy_ref | `policy:byul-mvp69-cache-isolation-20261116-v1` → `policy:ve-nuri-cache-isolation-20261202-v1` | 회사 자신의 캐시 격리 정책(가공 문서 ID) |
 | SUP-04 | approved_image_digests | 0.7.0·0.30.0 → 0.30.0·0.31.0 | 회사가 승인한 판본은 0.30.0(운영)과 0.31.0(변경 티켓 1단계 시험 승인)뿐이다. 0.7.0은 SUP-08 이력 비교(0.7.0↔0.30.0) 전용이며 이 회사의 판본이 아니라 뺐다(축소). 0.31.0(a4a4c043…) 추가는 1단계 시험 승인에 따른 허용 범위 확대이며, 10회차 정책에는 없던 값이라 후보의 SUP-04 판정에 영향을 줄 수 있다. 단일 목록이라 '시험 노드에서만'은 값으로 표현되지 않음 |
 
-유지한 값 중 주의: REQ-07.max_rendered_input_tokens와 REQ-09.max_input_tokens는 127(A 확정 검증 경계값, 회사 업무 예산 아님)이다. 회사 업무 입력 예산 1792는 정책 `framework_values` 3.1 numbers에만 있다. OBS-03.required_sources는 [engine, gateway]를 유지한다.
+유지한 값 중 주의: REQ-09.max_input_tokens는 127(A 확정 검증 경계값)이다. REQ-09 Kubernetes 실행기가 512 이하만 받아 회사 업무 예산 1792를 시험할 수 없기 때문이다. OBS-03.required_sources는 [engine, gateway]를 유지한다.
+
+정책 `framework_values` 4.2 `shared_account_measure`는 `not_applicable`이다(아래 결정 6).
 
 ## 빼 둔 키와 이유
 
@@ -105,14 +108,16 @@ Pack@39에서 폐기(`retired: true`)된 OBS-07·OBS-08·SUP-01·SUP-02·SUP-14�
 | SUP-02.approval_record_system | 같은 체계에 모델×환경 허용 기록(1단계는 시험 노드만) |
 | SUP-14.required_checks | SUP-03·04·05·08·09·10·12·13을 운영 사용 전 필수 검사로 봄. SUP-13 지원 실행기나 승인된 동등 대체 검사가 생길 때까지 운영 승인(2단계) 보류 |
 
-## 남은 열린 결정
+## 열린 결정 해소(2026-12-03)
 
-1. **OBS-02 어휘**: `observation_state_required_components` 확정값 [http_listener, request_selection, engine_core, worker]를 유지했다. 캠페인 경로(normal_serving_readiness)는 받지만, 팩 executor observation_state(composite) 경로의 어휘에는 engine_core·worker가 없어 비캠페인 전체 관측 실행에서는 정책 검증이 실패한다. 값을 바꿀지, 실행기 어휘를 넓힐지 정해야 한다.
-2. **REQ-07 1792 시험 경로**: 회사 업무 예산 1792를 정책값으로 쓰려면 REQ-07 수집 예산(`max_total_probe_tokens`, 기본 16384)을 양쪽(baseline·candidate)에 같게 올리는 캠페인 설정이 필수다. 지금 캠페인 구성에는 없어 127을 유지했다. REQ-09 Kubernetes 실행기는 512 이하만 받는다.
-3. **PLT-01 Kubernetes 경로 마운트 미수집**: `collect_kubernetes_process_permissions`가 mounts·devices·exec_writable_mounts를 수집하지 않아 PLT-01은 값과 관계없이 미수집 gap이다. Docker 경로에서는 /dev/shm이 `_mount_key`에 나오지 않고 장치 형식도 다르다.
-4. **OBS-03 Gateway 원본 연결**: required_sources에 gateway를 유지했다. Gateway 원본을 결과에 연결하는 runtime 방식이 생기기 전까지 gateway는 gap이다.
-5. **guard 센서 추가분 제외 규칙**: 검증 도구 센서 마운트(/guard-sensor-chain, /guard-lifecycle/*, /guard-record-transport 등)는 회사 자산이 아니라 허용 목록에 넣지 않았다. 판정에서 센서 오버레이를 어떻게 제외할지(guard_sensor_overlay)는 Pack 판정 의미로 정해야 한다.
-6. **4.2 `shared_account_measure`**: 팀 주체 하나를 상담원 약 20명이 함께 쓴다. 회사의 실제 대응은 상담원 앱이 개별 상담원 신원을 기록하는 것인데, 카탈로그 선택지(사용자 신원 전달·실행 분리·prefix cache 끔·해당 없음) 중 맞는 것이 없다(신원이 Gateway로 전달되지 않음). 그래서 null(미정)로 두었다. 선택지를 늘릴지, 회사가 기존 선택지 중 하나로 대응을 바꿀지 정해야 한다.
+사용자가 열린 결정을 Claude 판단으로 정하도록 위임했다("열린 결정은 너가 판단해서 정해줘", 2026-12-03). 판정 결과에 맞춰 고른 것은 없다.
+
+1. **OBS-02 어휘: 값 유지, 실행기 어휘는 넓히지 않음.** `observation_state_required_components`는 [http_listener, request_selection, engine_core, worker] 그대로다. 일괄 실측은 normal_serving_readiness 경로라 이 값을 받는다. 비캠페인 composite 경로(observation_state)가 이 값을 거부하는 것은 그대로 둔다. 그 경로는 engine_core·worker의 실제 상태를 독립 관측하지 못하므로, 어휘만 넓혀 받아들이면 관측할 수 없는 요구를 받은 것처럼 보인다. 거부(fail-closed)가 정확한 표현이다. 독립 worker 상태 관측이 생기면 그때 넓힌다.
+2. **REQ-07: 회사 업무 예산 1792로 시험.** `max_rendered_input_tokens`를 127에서 1792로 바꿨다(개정 기록에 결정 추가). 경계 탐색의 tokenize 누적이 기본 관측 예산 16384를 넘으므로, 일괄 실측(`.github/scripts/gpu63/campaign_update.py`)이 `check_config.REQ-07.max_total_probe_tokens`를 65536(실행기 상한)으로 두 판본에 같게 준다. REQ-07 전용 설정이라 같은 실행기를 쓰는 SUP-03(상한 16384)에는 닿지 않는다. 입력 바이트 상한 4096 안에서 1793토큰 입력을 만들 수 있고, Kubernetes 요청 본문 상한(16384바이트) 안이다. REQ-09는 실행기 상한 512 때문에 127을 유지한다.
+3. **PLT-01 Kubernetes 마운트 미수집: 다음 팩 판본의 PLT-01 보완에서 수집을 넣는다.** PLT-01은 PASS 규칙이 없는 8개(OBS-03·PLT-01·PLT-02·PLT-07·PLT-08·REQ-07·SUP-03·SUP-04) 중 하나라, 마운트만 먼저 모아도 판정이 바뀌지 않는다. 수집(Pod spec의 volumeMounts·devices와 실제 프로세스 mountinfo 대조)은 판정 규칙과 함께 한 번에 넣는다. 그때까지 PLT-01은 원인이 기록된 미수집 gap이다.
+4. **OBS-03 Gateway 원본: gateway 유지, 연결은 platform 보고 단계에서.** Gateway 로그 수집은 runtime 솔루션 소유(2026-11-30 사용자 결정)다. update는 Gateway 원본을 읽지 않고 gateway를 원인이 기록된 gap으로 남긴다. platform 보고가 같은 `environment_ref`의 runtime Gateway 로그 검증 결과를 나란히 참조한다. gateway를 빼면 측정된 gap이 사라지는 결과 맞춤이 되므로 빼지 않는다.
+5. **guard 센서 추가분 제외 규칙: 선언된 오버레이만 정확히 일치할 때 제외.** 검증 도구가 붙이는 마운트는 `campaign_update.SENSOR_MOUNTS`의 닫힌 목록(경로·쓰기 여부)과 정확히 같은 것만 `guard_sensor_overlay`로 따로 기록하고 허용 마운트 비교에서 뺀다. 목록에 없거나 쓰기 여부가 다른 마운트는 회사 허용 목록과 비교해 위반 후보가 된다. 제외한 마운트는 증거에 남겨 숨기지 않는다. 구현은 결정 3의 PLT-01 보완과 함께 한다.
+6. **4.2 `shared_account_measure`: `not_applicable`.** 회사는 공유 단위를 팀 주체로 정했고, 같은 팀 상담원은 같은 고객사 티켓에 같은 접근 권한을 가진다. 팀 주체 뒤 상담원끼리 prefix cache를 공유해도 회사의 기밀 경계를 넘지 않는다. 상담원 앱의 개별 신원 기록은 책임 추적용이고 캐시 격리 수단이 아니다. 팀 사이 격리는 주체 분리(ve-nuri-ops-01·02·03)와 REQ-15 `isolated_cache_groups`가 맡는다.
 
 그 밖에 확인할 것:
 

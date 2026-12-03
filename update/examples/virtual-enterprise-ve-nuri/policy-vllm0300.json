@@ -450,7 +450,7 @@
         "allowed_template_sha256": [
           "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
         ],
-        "max_rendered_input_tokens": 127,
+        "max_rendered_input_tokens": 1792,
         "request_template_override_allowed": false
       },
       "REQ-08": {
@@ -1034,7 +1034,7 @@
             "value": 1792,
             "unit": "token",
             "scope": "요청별",
-            "condition": "회사 업무 입력 예산이다. 승인 템플릿 guard-text-chat-v1을 적용한 뒤의 입력 토큰을 Gateway 경로 기준으로 센다. Gateway max_context_tokens 2048에서 output_max_tokens 256을 뺀 최악 경우 보장 예산이다. REQ-07·REQ-09의 Pack 검증 경계값(127)과는 다른 값이며 자동 연결하지 않는다.",
+            "condition": "회사 업무 입력 예산이다. 승인 템플릿 guard-text-chat-v1을 적용한 뒤의 입력 토큰을 Gateway 경로 기준으로 센다. Gateway max_context_tokens 2048에서 output_max_tokens 256을 뺀 최악 경우 보장 예산이다. REQ-07 렌더 입력 한도(max_rendered_input_tokens)에도 같은 값 1792를 쓴다(2026-12-03). REQ-09 검증 경계값 127은 Kubernetes 실행기 상한(512) 때문에 따로 유지한다.",
             "status": "confirmed"
           }
         },
@@ -1125,7 +1125,7 @@
           "sharing_unit": "service_account",
           "public_prefix": "forbidden",
           "salt_issuer": "gateway",
-          "shared_account_measure": null,
+          "shared_account_measure": "not_applicable",
           "public_prefix_sharing_allowed": false
         },
         "numbers": {
@@ -1138,7 +1138,7 @@
           }
         },
         "basis": "[VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력 — 실제 고객 결정 아님] 실제 배포 사실: vLLM V1 prefix cache 켜짐(기본값), gateway_schema_version runtime-mvp/1.1, gateway_cache_isolation off(1.1에는 per_principal이 없음).",
-        "note": "회사 기준은 주체 사이의 public prefix 공유 금지이고, 공유 단위는 Gateway 주체(상담원 팀 주체 ve-nuri-ops-01·02·03, ve-nuri-heavy-01)다. 같은 팀 주체 안의 상담원끼리 공유되는 것은 회사가 받아들인다(같은 팀이 같은 고객사 티켓을 다룸). 팀 주체 하나를 상담원 약 20명이 함께 쓴다. 회사의 실제 대응은 상담원 앱이 개별 상담원 신원을 기록하는 것인데, 이것은 선택지(사용자 신원 전달·실행 분리·prefix cache 끔·해당 없음) 어디에도 맞지 않아(신원이 Gateway로 전달되지 않음) null(미정, 열린 결정)로 둔다. 지금 배포는 prefix cache가 켜져 있고 격리가 꺼져 있어(구성에서 나온 예상이며 측정 사실이 아님) 주체 사이 공유가 일어날 것으로 예상한다. 그래서 REQ-15·REQ-17에서 위반이 나오면 그대로 받아들인다. 보완 계획은 Gateway runtime-mvp/1.2로 올리고 cache_isolation per_principal로 바꾸는 것이다. salt_issuer=gateway와 4.3 tenant_salt는 runtime-mvp/1.2 per_principal 전환 후의 회사 기준이며, 현재 배포(1.1, off)에서는 salt가 발급되지 않는다. cache_isolation 값은 현재 상태인 off로 적는다. public_prefix_sharing_allowed=false는 REQ-15 Pack 값과 연결된다. isolated_cache_groups·cache_identity_policy_ref는 REQ-15 영역 값을 따른다. REQ-15는 runtime 소유 점검이라 이번 update 범위에서 빠져 있지만, 정책 입력은 채운다."
+        "note": "회사 기준은 주체 사이의 public prefix 공유 금지이고, 공유 단위는 Gateway 주체(상담원 팀 주체 ve-nuri-ops-01·02·03, ve-nuri-heavy-01)다. 같은 팀 주체 안의 상담원끼리 공유되는 것은 회사가 받아들인다(같은 팀이 같은 고객사 티켓을 다룸). 팀 주체 하나를 상담원 약 20명이 함께 쓴다. 공용 계정 대응은 해당 없음(not_applicable)으로 정했다(2026-12-03 열린 결정 해소). 회사는 공유 단위를 팀 주체로 정했고 같은 팀 상담원은 같은 고객사 티켓에 같은 접근 권한을 가지므로, 팀 주체 뒤 상담원끼리 prefix cache를 공유해도 회사의 기밀 경계를 넘지 않는다. 상담원 앱의 개별 상담원 신원 기록은 책임 추적용이며 캐시 격리 수단이 아니다. 팀 사이 격리는 주체 분리(ve-nuri-ops-01·02·03)와 REQ-15 isolated_cache_groups가 맡는다. 지금 배포는 prefix cache가 켜져 있고 격리가 꺼져 있어(구성에서 나온 예상이며 측정 사실이 아님) 주체 사이 공유가 일어날 것으로 예상한다. 그래서 REQ-15·REQ-17에서 위반이 나오면 그대로 받아들인다. 보완 계획은 Gateway runtime-mvp/1.2로 올리고 cache_isolation per_principal로 바꾸는 것이다. salt_issuer=gateway와 4.3 tenant_salt는 runtime-mvp/1.2 per_principal 전환 후의 회사 기준이며, 현재 배포(1.1, off)에서는 salt가 발급되지 않는다. cache_isolation 값은 현재 상태인 off로 적는다. public_prefix_sharing_allowed=false는 REQ-15 Pack 값과 연결된다. isolated_cache_groups·cache_identity_policy_ref는 REQ-15 영역 값을 따른다. REQ-15는 runtime 소유 점검이라 이번 update 범위에서 빠져 있지만, 정책 입력은 채운다."
       },
       "4.3": {
         "decision": "change",

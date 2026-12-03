@@ -361,6 +361,10 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     cfg = seen["cfg"]
     assert cfg["update"]["transition_timeout"] == front.TRANSITION_WAIT_SECONDS == 600
     assert cfg["update"]["kubernetes_candidate_binding"] == "after_baseline"
+    # REQ-07 runs its full challenge with one shared observed-token ceiling for both versions.
+    assert front.REQ07_PROBE_TOKEN_BUDGET == 65536
+    assert cfg["check_config"]["REQ-07"] == {"max_total_probe_tokens": 65536}
+    assert all("REQ-07" not in cfg["sides"][side].get("check_config", {}) for side in front.SIDES)
     for side in front.SIDES:
         checks = cfg["sides"][side]["check_config"]
         # The lifecycle sensor is not attached on the stock target (2026-12-01): no lifecycle prepared.

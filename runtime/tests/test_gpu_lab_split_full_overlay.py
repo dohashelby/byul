@@ -172,3 +172,33 @@ def test_the_pod_source_of_the_image_check_is_on_in_the_complete_path(full):
     volumes = {v["name"]: v for v in spec(full)["volumes"]}
     mounts = [m for m in spec(full)["containers"][0]["volumeMounts"] if "/srv/serving/observation/target-pods.json".startswith(m["mountPath"])]
     assert mounts and all(m.get("readOnly") is True for m in mounts) and all(m["name"] in volumes for m in mounts)
+
+
+def test_control_host_profile_produces_the_gateway_sensor_inputs(full):
+    profile = configparser.ConfigParser(interpolation=None)
+    profile.read_string((FULL / "host/byul-split-full-observation.target").read_text())
+    assert set(profile["Unit"]["Wants"].split()) == {
+        "byul-observation-feed.service",
+        "byul-tetragon-identities.service",
+    }
+
+    def unit_args(name):
+        unit = configparser.ConfigParser(strict=False, interpolation=None)
+        unit.read(BASE / "host" / f"{name}.service")
+        return shlex.split(unit["Service"]["ExecStart"])
+
+    sensor = unit_args("byul-observation-feed")
+    identity = unit_args("byul-tetragon-identities")
+    pod = spec(full)
+    args = pod["containers"][0]["args"]
+    output = Path(value_of(sensor, "--output-dir")[0])
+    assert value_of(args, "--target-pod-snapshot") == [str(output / "target-pods.json")]
+    for kind in ("hubble", "tetragon"):
+        assert value_of(args, "--observation-feed", kind + "=") == [f"{kind}={output}/{kind}.jsonl"]
+        assert value_of(args, "--observation-heartbeat", kind + "=") == [f"{kind}={output}/{kind}.heartbeat.json"]
+    assert value_of(identity, "--output") == value_of(args, "--tetragon-identities")
+    for unit in (sensor, identity):
+        assert int(value_of(unit, "--reader-group")[0]) in pod["securityContext"]["supplementalGroups"]
+    mount = next(m for m in pod["containers"][0]["volumeMounts"] if m["mountPath"] == str(output))
+    volume = next(v for v in pod["volumes"] if v["name"] == mount["name"])
+    assert mount["readOnly"] is True and volume["hostPath"]["path"] == str(output)

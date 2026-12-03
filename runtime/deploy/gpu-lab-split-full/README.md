@@ -9,6 +9,17 @@
 직접 전달은 현재 확인된 경로가 없으면 `TARGET_UNAVAILABLE` 503을 반환한다. 최초 확인 전에도 같은 기준을 적용한다. 직전 정상 스냅숏에 대한 `target_stale_grace_s`는 서비스 주소를 사용하는 구성에서 적용된다. 따라서 과거 split-full의 35초 유예 시험 결과는 직접 전달을 켠 배포의 기대값에서 제외한다.
 
 
+## 통제 노드의 Hubble·Tetragon 피드
+
+통제 노드에서 Gateway가 마운트하는 `/srv/serving/observation`을 호스트 서비스의 출력 디렉터리로 사용한다. 관측 폴더는 호스트 작성자 소유, GID 10010, mode 2750으로 준비한다. 같은 호스트 사용자 매니저에서 `id -G`에 10010이 있는지 확인한다. Gateway는 보조 그룹 10010과 읽기 전용 마운트로 이 경로를 읽는다. 관리·감사 중계의 별도 작성자와 파일 권한은 엔진 노드 쪽 설정을 따른다.
+
+1. `deploy/gpu-lab/host/`의 `byul-observation-feed.service`와 `byul-tetragon-identities.service`, 이 폴더의 `host/byul-split-full-observation.target`을 같은 호스트 사용자의 systemd 사용자 유닛으로 설치한다. 두 서비스의 실제 `ExecStart`에서 kubeconfig context를 승인 묶음 대상 등록과 맞춘다. 호스트가 사용하는 설치 경로와 도구, `--reader-group 10010`, 출력 디렉터리를 확인한다. 기존 snapshot 전용 transient writer가 있으면 저장한 뒤 중지해 `target-pods.json` 작성자를 하나로 맞춘다.
+2. `systemctl --user daemon-reload` 후 `systemctl --user enable --now byul-split-full-observation.target`을 실행한다. 이미 두 서비스 중 하나가 실행 중일 때 설정을 바꿨다면 그 서비스를 재시작한다. 기본 feed 유닛은 Hubble·legacy Tetragon·대상 스냅숏을 쓴다. 기존 scoped Tetragon 구성이면 feed의 `--hubble-only`를 유지하고 설치기의 scoped stream 유닛이 같은 디렉터리에 쓰는지 확인한다. 한 Tetragon 출력에 두 작성자를 두지 않는다. [scoped 전환 절차](../install/README.md#scoped-tetragon-stream으로-명시-전환)
+3. `hubble.jsonl`·`hubble.heartbeat.json`, `tetragon.jsonl`·`tetragon.heartbeat.json` 각각의 소유자·GID 10010·mode 0640과 Gateway 컨테이너의 읽기를 확인한다. heartbeat의 `feed_path`는 위 Gateway 경로, `kube_context`는 승인 묶음의 context, `updated_at`은 15초 이내여야 한다. 두 수집기가 인증된 `/api/collectors`에서 `ok`이고 새 관측 행이 Gateway 기록에 들어오는지 확인한다.
+4. 식별 서비스는 Gateway가 뜬 후 현재 Gateway Pod 이름·`observation_session_id`를 `--clock-gateway-pod`·`--clock-gateway-session-id`로 반영해 재시작한다. 재기동 시 다시 맞춘다. 대상 엔진 노드의 `clock_sample: true`와 대상 Pod UID의 식별 자료를 확인한다. [식별 수집 절차](../gpu-lab/README.md)
+
+`409cdaf8` 보충 회차에서 `target_pods`는 `ok`였으나 두 센서 수집기는 `observation writer heartbeat is missing`이었다. 당시 사용한 snapshot 전용 작성기는 센서 JSONL과 heartbeat를 만들지 않는다. 별도 원본 수집 결과는 보존하되 위 서비스와 Gateway 수집 상태를 재시험에서 직접 확인한다.
+
 ## 기록 볼륨
 
 공식 로컬 대안은 통제 노드에 32GiB 기록 디스크를 `/srv/serving/runtime/data`로 마운트하고 `byul-local-journal` local PV/PVC를 `ReadWriteOnce`로 묶는 구성이다. Gateway Deployment는 `replicas: 1`, `strategy: Recreate`를 유지한다. local PV의 nodeAffinity는 `byul.io/role=control` 노드를 가리키고 reclaim policy는 `Retain`이다. 장애 복구 시 같은 디스크·노드 경로와 단일 Gateway 작성자를 확인한다.

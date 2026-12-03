@@ -95,6 +95,7 @@ class SyncStageSlotTable:
 
         fd = os.open(self._path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o640)
         try:
+            os.fchmod(fd, 0o640)
             os.ftruncate(fd, TOTAL_SLOT_BYTES)
             os.pwrite(fd, _EMPTY_SLOT * MAX_SLOTS, 0)
             self._mm = mmap.mmap(fd, TOTAL_SLOT_BYTES, access=mmap.ACCESS_WRITE)

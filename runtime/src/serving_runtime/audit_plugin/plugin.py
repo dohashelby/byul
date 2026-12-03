@@ -136,6 +136,7 @@ class AuditSpanWriter:
         # Fail-closed at startup: verify output directory and file can be opened.
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh: TextIO = open(self.path, "a", encoding="utf-8")
+        os.fchmod(self._fh.fileno(), 0o640)
         self._current_bytes = self.path.stat().st_size if self.path.exists() else 0
 
         self._queue: queue.Queue[str | None] | None = None
@@ -171,6 +172,7 @@ class AuditSpanWriter:
             if self.path.exists():
                 self.path.replace(Path(f"{self.path}.1"))
         self._fh = open(self.path, "a", encoding="utf-8")
+        os.fchmod(self._fh.fileno(), 0o640)
         self._current_bytes = 0
 
     def _write_lines_locked(self, lines: list[str]) -> None:

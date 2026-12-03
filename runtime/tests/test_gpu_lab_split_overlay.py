@@ -147,7 +147,7 @@ def test_evidence_records_use_a_local_volume_pinned_to_the_control_node():
         {"matchExpressions": [{"key": CONTROL_LABEL, "operator": "In", "values": ["control"]}]}
     ]
     assert volume["persistentVolumeReclaimPolicy"] == "Retain"
-    assert volume["accessModes"] == claim["spec"]["accessModes"] == ["ReadWriteOncePod"]
+    assert volume["accessModes"] == claim["spec"]["accessModes"] == ["ReadWriteOnce"]
     assert volume["storageClassName"] == claim["spec"]["storageClassName"] == "byul-local-journal"
     assert claim["spec"]["volumeName"] == JOURNAL
     assert claim["metadata"]["namespace"] == "serving-lab"

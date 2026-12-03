@@ -238,9 +238,12 @@ def parse_tetragon(
     event_name = event_names[0]
     event = _object(root[event_name], f"$.{event_name}")
     if event_name == "process_exit":
-        return process_exit(event, _base(
+        result = process_exit(event, _base(
             observed_at, "tetragon", event_name, data_origin, environment=environment, run_id=run_id,
         ))
+        if identity is not None:
+            result["identity"] = identity
+        return result
     if event_name not in {"process_exec", "process_kprobe", "process_lsm"}:
         raise UnsupportedTetragonEvent(f"unsupported Tetragon event: {event_name}")
     if event_name == "process_exec":

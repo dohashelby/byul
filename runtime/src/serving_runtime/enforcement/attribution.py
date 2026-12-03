@@ -388,7 +388,7 @@ def kernel_task(event: dict) -> dict | None:
 
 def bind_event(root: dict, index: dict | None) -> tuple[dict, dict]:
     """Do not invent attribution from a policy name, path or PID alone."""
-    names = [name for name in ("process_kprobe", "process_exec", "process_lsm") if isinstance(root.get(name), dict)]
+    names = [name for name in ("process_kprobe", "process_exec", "process_lsm", "process_exit") if isinstance(root.get(name), dict)]
     result = {"state": "unavailable", "source": None, "reason": "identity_snapshot_unavailable"}
     if len(names) != 1 or not index or index.get("state") != "ok":
         return root, result
@@ -435,7 +435,7 @@ def bind_event(root: dict, index: dict | None) -> tuple[dict, dict]:
             # A native exec_id + binary + container ID still identifies the
             # native actor; only fill its workload, never a guessed host PID.
             if (
-                names[0] in {"process_exec", "process_lsm"}
+                names[0] in {"process_exec", "process_lsm", "process_exit"}
                 and type(process.get("pid")) is int
                 and process["pid"] > 0
                 and process.get("exec_id")

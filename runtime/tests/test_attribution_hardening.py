@@ -21,7 +21,7 @@ def _cand(rid: str, upstream: str | None = None) -> dict[str, object]:
 
 
 class AttributionHardeningTests(unittest.TestCase):
-    def test_item1_aggregates_all_matchers_instead_of_first_match_wins(self) -> None:
+    def test_item1_stage_span_does_not_override_exec_audit(self) -> None:
         base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
         req_a, req_b = "a" * 32, "b" * 32
         cands = [_cand(req_a), _cand(req_b)]
@@ -63,9 +63,9 @@ class AttributionHardeningTests(unittest.TestCase):
             base + timedelta(seconds=5.1),
             coverage={"truncated": False, "corrupt_lines": 0, "read_errors": 0},
         )
-        self.assertEqual(ev["tier"], "plugin_candidates")
-        self.assertIsNone(ev["plugin_match"])
-        self.assertEqual({m["request_id"] for m in ev["plugin_matches"]}, {req_a, req_b})
+        self.assertEqual(ev["tier"], "plugin_matched")
+        self.assertEqual(ev["plugin_match"]["request_id"], req_a)
+        self.assertEqual({m["request_id"] for m in ev["plugin_matches"]}, {req_a})
 
     def test_item1_sys_audit_kind_must_match_tetragon_event_kind(self) -> None:
         base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
@@ -391,6 +391,7 @@ class AttributionHardeningTests(unittest.TestCase):
             {
                 "record_kind": "sync_stage_slot",
                 "state": "entered",
+                "container_id": "engine",
                 "stage": "grammar_compile",
                 "request_id": f"chatcmpl-{req_a}",
                 "gateway_request_id": req_a,
@@ -414,6 +415,8 @@ class AttributionHardeningTests(unittest.TestCase):
 
         ev_exit = {
             "event_type": "process_exit",
+            "container_id": "engine",
+            "container_pid": 100,
             "observed_at": _iso(base, 5.0),
             "process": {"pid": 100, "tid": 200},
             "identity": {"pod_uid": "pod-1"},
@@ -470,6 +473,7 @@ class AttributionHardeningTests(unittest.TestCase):
             slot_rec = {
                 "record_kind": "sync_stage_slot",
                 "state": "entered",
+                "container_id": "engine",
                 "stage": "tokenize",
                 "request_id": f"chatcmpl-{req_a}",
                 "gateway_request_id": req_a,
@@ -488,6 +492,8 @@ class AttributionHardeningTests(unittest.TestCase):
             }
             ev_exit = {
                 "event_type": "process_exit",
+                "container_id": "engine",
+                "container_pid": 100,
                 "observed_at": _iso(base, 5.0),
                 "process": {"pid": 100, "tid": 200},
                 "identity": {"pod_uid": "pod-1"},

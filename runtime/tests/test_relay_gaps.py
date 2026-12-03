@@ -138,19 +138,23 @@ class RelayGapsTests(unittest.TestCase):
             self.assertIn(100, cov_ov["relay_gap_pids"])
             self.assertNotIn(200, cov_ov["relay_gap_pids"])
 
-            ev_100 = {"event_type": "process_exec", "observed_at": _iso(base, 15.2), "process": {"pid": 100, "tid": 101}, "identity": {"pod_uid": "pod-1"}}
-            ev_200 = {"event_type": "process_exec", "observed_at": _iso(base, 15.2), "process": {"pid": 200, "tid": 201}, "identity": {"pod_uid": "pod-1"}}
+            ev_100 = {"event_type": "process_connect", "observed_at": _iso(base, 15.2), "process": {"pid": 100, "tid": 101}, "identity": {"pod_uid": "pod-1"}}
+            ev_200 = {"event_type": "process_connect", "observed_at": _iso(base, 15.2), "process": {"pid": 200, "tid": 201}, "identity": {"pod_uid": "pod-1"}}
             cands = [
                 {"request_id": req_100, "upstream_request_id": f"chatcmpl-{req_100}"},
                 {"request_id": req_200, "upstream_request_id": f"chatcmpl-{req_200}"},
             ]
             t_ev = base + timedelta(seconds=15.2)
-            res_100 = build_plugin_attribution_evidence(ev_100, cands, rows_ov, t_ev, t_ev, coverage=cov_ov)
+            connect_rows = [
+                {**row, "record_kind": "sys_audit", "scope": "request", "audit_event": "socket.connect",
+                 "wall": row["start_wall"]} for row in rows_ov
+            ]
+            res_100 = build_plugin_attribution_evidence(ev_100, cands, connect_rows, t_ev, t_ev, coverage=cov_ov)
             self.assertEqual(res_100["tier"], "plugin_candidates")
             self.assertIsNone(res_100["plugin_match"])
 
             # pid200 has NO gap on its stream -> still plugin_matched!
-            res_200 = build_plugin_attribution_evidence(ev_200, cands, rows_ov, t_ev, t_ev, coverage=cov_ov)
+            res_200 = build_plugin_attribution_evidence(ev_200, cands, connect_rows, t_ev, t_ev, coverage=cov_ov)
             self.assertEqual(res_200["tier"], "plugin_matched")
             self.assertEqual(res_200["plugin_match"]["request_id"], req_200)
 
@@ -414,6 +418,7 @@ class RelayGapsTests(unittest.TestCase):
                 {
                     "record_kind": "sync_stage_slot",
                     "state": "entered",
+                    "container_id": "engine",
                     "stage": "grammar_compile",
                     "request_id": f"chatcmpl-{req_crash}",
                     "gateway_request_id": req_crash,
@@ -426,7 +431,7 @@ class RelayGapsTests(unittest.TestCase):
             slot_path.write_bytes(slot_obj.ljust(1024, b" "))
 
             ev_exit = _tetragon_event(base, event_key="3" * 64, at_s=6.0, pid=200, tid=201)
-            ev_exit["event_type"] = "process_exit"
+            ev_exit.update(event_type="process_exit", container_pid=200, container_id="engine")
 
             # Case A: relay.json origin_node_time_ns is t+5.5s (BEFORE exit at t+6.0s) -> candidate only!
             relay_meta = audit_dir / f"{slot_path.name}.relay.json"

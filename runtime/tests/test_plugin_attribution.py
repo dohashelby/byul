@@ -192,13 +192,12 @@ class PluginAttributionScenariosTests(unittest.TestCase):
 
             projected = project_request_attribution(events, gw_store, engine_audit_path=audit_dir)
 
-            # 17-1: all 3 overlapping candidates preserved, exclusivity=not_sole, plugin_match pinpoints attacker_17_1
+            # 17-1 spans belong only in the latency query, not in incident attribution.
             r1 = projected[0]["request_attribution"]["request"]
             self.assertEqual(r1["candidate_count"], 3)
             self.assertEqual(r1["exclusivity"]["state"], "not_sole")
-            self.assertEqual(r1["attribution_evidence"]["tier"], "plugin_matched")
-            self.assertEqual(r1["attribution_evidence"]["plugin_match"]["request_id"], req_attacker_17_1)
-            self.assertEqual(r1["attribution_evidence"]["plugin_match"]["stage"], "grammar_compile")
+            self.assertEqual(r1["attribution_evidence"]["tier"], "time_window_only")
+            self.assertIsNone(r1["attribution_evidence"]["plugin_match"])
 
             # 17-3: all 3 overlapping candidates preserved, plugin_match pinpoints attacker_17_3
             r3 = projected[1]["request_attribution"]["request"]
@@ -331,26 +330,18 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 for row in _gateway_pair(now, request_id=rid, upstream_id=uid, start_s=-5.0, end_s=5.0):
                     gw_store.append(row)
 
-            # Use distinct tids on the written spans so each Tetragon event targets one span
-            all_rows = [json.loads(line) for line in audit_file.read_text(encoding="utf-8").splitlines()]
-            all_rows[0]["tid"] = 5001
-            all_rows[1]["tid"] = 5002
-            all_rows[2]["tid"] = 5003
-            audit_file.write_text("\n".join(json.dumps(r) for r in all_rows) + "\n", encoding="utf-8")
+            # A controlled duration isolates ID resolution in the latency query.
+            from serving_runtime.observation.plugin_attribution import query_stage_latency_window
 
-            pid = os.getpid()
-            events = [
-                _tetragon_event(now, event_key="a" * 64, at_s=0.0, pid=pid, tid=5001),
-                _tetragon_event(now, event_key="b" * 64, at_s=0.0, pid=pid, tid=5002),
-                _tetragon_event(now, event_key="c" * 64, at_s=0.0, pid=pid, tid=5003),
-            ]
-            projected = project_request_attribution(events, gw_store, engine_audit_path=audit_dir)
-            for idx, expected_gw_id in enumerate((req_alpha, req_beta, req_gamma)):
-                req_info = projected[idx]["request_attribution"]["request"]
-                self.assertEqual(req_info["candidate_count"], 4)
-                self.assertEqual(req_info["attribution_evidence"]["tier"], "plugin_matched")
-                self.assertEqual(req_info["attribution_evidence"]["plugin_match"]["request_id"], expected_gw_id)
-                self.assertEqual(req_info["attribution_evidence"]["plugin_match"]["stage"], "grammar_compile")
+            all_rows = [json.loads(line) for line in audit_file.read_text(encoding="utf-8").splitlines()]
+            for row in all_rows:
+                row.update(pod_uid="pod-uid-a", cpu_ns=200_000_000)
+            audit_file.write_text("\n".join(json.dumps(r) for r in all_rows) + "\n", encoding="utf-8")
+            result = query_stage_latency_window(
+                gw_store.path, audit_dir, start_at=_iso(now, -2.0), end_at=_iso(now, 2.0),
+            )
+            self.assertEqual({row["request_id"] for row in result["matched_stages"]}, {req_alpha, req_beta, req_gamma})
+            self.assertEqual(result["verdict"], "candidate_set")
 
     def test_scenario_17_2_process_exit_attributes_to_last_entered_sync_slot_with_zero_false_positives(self) -> None:
         from serving_runtime.audit_plugin.sync_slots import SLOT_SIZE, SLOT_SCHEMA_VERSION
@@ -388,6 +379,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                     "outcome": "ok",
                     "seq": 1,
                     "pod_uid": "pod-uid-a",
+                    "container_id": "engine-a",
                     "pid": 4242,
                     "tid": 4243,
                     "stage": "chat_template_render",
@@ -407,6 +399,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                     "state": "entered",
                     "seq": 2,
                     "pod_uid": "pod-uid-a",
+                    "container_id": "engine-b",
                     "pid": 4242,
                     "tid": 4245,
                     "stage": "grammar_compile",
@@ -420,11 +413,11 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             slot_file.write_bytes(b"".join(_pack_slot(r) for r in slot_records))
 
             exit_crash = _tetragon_event(base, event_key="2" * 64, at_s=4.5, pid=4242, tid=4245)
-            exit_crash["event_type"] = "process_exit"
+            exit_crash.update(event_type="process_exit", container_pid=4242, container_id="engine-b")
             exit_unrelated = _tetragon_event(base, event_key="9" * 64, at_s=4.5, pid=9999, tid=9999)
-            exit_unrelated["event_type"] = "process_exit"
+            exit_unrelated.update(event_type="process_exit", container_pid=9999, container_id="engine-b")
             exit_exited_tid = _tetragon_event(base, event_key="1" * 64, at_s=4.5, pid=4242, tid=4243)
-            exit_exited_tid["event_type"] = "process_exit"
+            exit_exited_tid.update(event_type="process_exit", container_pid=4242, container_id="engine-a")
 
             projected = project_request_attribution(
                 [exit_crash, exit_unrelated, exit_exited_tid],
@@ -447,7 +440,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             self.assertEqual(r_unrel["attribution_evidence"]["tier"], "time_window_only")
             self.assertIsNone(r_unrel["attribution_evidence"]["plugin_match"])
 
-            # 3) Thread whose slot already exited -> zero false positives
+            # 3) Container whose slot already exited -> zero false positives
             r_exited = projected[2]["request_attribution"]["request"]
             self.assertEqual(r_exited["attribution_evidence"]["tier"], "time_window_only")
             self.assertIsNone(r_exited["attribution_evidence"]["plugin_match"])
@@ -473,6 +466,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             "state": "entered",
             "seq": 1,
             "pod_uid": "pod-uid-a",
+            "container_id": "engine-a",
             "pid": 4242,
             "tid": 4245,
             "stage": "chat_template_render",
@@ -486,6 +480,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             "state": "entered",
             "seq": 99,
             "pod_uid": "pod-uid-a",
+            "container_id": "engine-a",
             "pid": 4242,
             "tid": 4245,
             "stage": "chat_template_render",
@@ -494,7 +489,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             "wall": _iso(base, 4.2),
         }
         ev_exit = _tetragon_event(base, event_key="5" * 64, at_s=4.5, pid=4242, tid=4245)
-        ev_exit["event_type"] = "process_exit"
+        ev_exit.update(event_type="process_exit", container_pid=4242, container_id="engine-a")
 
         ambiguous_slot = build_plugin_attribution_evidence(ev_exit, candidates, [slot_a, slot_b], earliest, latest)
         self.assertEqual(ambiguous_slot["tier"], "plugin_candidates")
@@ -506,10 +501,11 @@ class PluginAttributionScenariosTests(unittest.TestCase):
         self.assertEqual(sole_slot["tier"], "plugin_matched")
         self.assertEqual(sole_slot["plugin_match"]["request_id"], req_a)
 
-        # 2) Two overlapping stage_spans on same (pid, tid) -> plugin_candidates, never first-match sole
+        # 2) Overlapping stage spans provide no causal evidence for an exit.
         span_a = {
             "stage": "chat_template_render",
             "pod_uid": "pod-uid-a",
+            "container_id": "engine-a",
             "pid": 4242,
             "tid": 4245,
             "request_id": f"chatcmpl-{req_a}",
@@ -520,6 +516,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
         span_b = {
             "stage": "chat_template_render",
             "pod_uid": "pod-uid-a",
+            "container_id": "engine-a",
             "pid": 4242,
             "tid": 4245,
             "request_id": f"chatcmpl-{req_b}",
@@ -528,9 +525,9 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             "end_wall": _iso(base, 5.0),
         }
         ambiguous_span = build_plugin_attribution_evidence(ev_exit, candidates, [span_a, span_b], earliest, latest)
-        self.assertEqual(ambiguous_span["tier"], "plugin_candidates")
+        self.assertEqual(ambiguous_span["tier"], "time_window_only")
         self.assertIsNone(ambiguous_span["plugin_match"])
-        self.assertEqual({m["request_id"] for m in ambiguous_span["plugin_matches"]}, {req_a, req_b})
+        self.assertEqual(ambiguous_span["plugin_matches"], [])
 
         # 3) Two requests match the same exec parent, executable and time.
         sys_a = {

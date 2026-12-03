@@ -60,13 +60,14 @@ def test_corrupt_concurrent_stage_cannot_prove_sole_request():
     assert result["reason"] == "degraded_coverage"
 
 
-def test_distinct_audit_and_stage_candidates_cannot_prove_one_request():
+def test_stage_candidates_do_not_change_exec_audit_match():
     data = _input("matching.json")
     observed = timestamp(data["event"]["observed_at"])
     result = attribution.build_plugin_attribution_evidence(
         data["event"], data["candidates"], [data["sys_audit"], data["stage_span"]], observed, observed,
     )
-    assert result["plugin_match"] is None, result
+    assert result["plugin_match"]["request_id"] == "A", result
+    assert len(result["plugin_matches"]) == 1
 
 
 def test_entered_slot_does_not_attribute_non_exit_event():

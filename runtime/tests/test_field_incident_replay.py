@@ -1,11 +1,12 @@
 """Replay sanitized field records through the incident CLI without a Gateway or cluster."""
 
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 from importlib.metadata import PackageNotFoundError, version
 import json
 from pathlib import Path
+from shutil import copytree
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -34,13 +35,13 @@ def replay(tmp_path_factory):
     return root, json.loads((root / "cases.json").read_text())
 
 
-def query(root, case, window, capsys, *, inputs=None, scoped=True):
+def query(root, case, window, capsys, *, inputs=None, scoped=True, audit_path=None):
     gateway, observation = inputs or (root / "gateway.jsonl", root / case / "tetragon.jsonl")
     args = [
         "incident", "stage-latency" if case == "17-1" else "attribute",
         "--start", window["start"], "--end", window["end"],
         "--gateway-records", str(gateway), "--observation-records", str(observation),
-        "--engine-audit-dir", str(root / "audit"),
+        "--engine-audit-dir", str(audit_path or root / "audit"),
     ]
     if scoped:
         args += ["--pod", window["pod"]]
@@ -192,7 +193,10 @@ def test_supplemented_field_inputs(replay, case, bind_scope, capsys, tmp_path):
     summary = summarize(result, case)
     if case == "17-1":
         assert result["window"]["clock_state"] == "bounded"
-        assert summary == {**window["unscoped"], "reason": "elapsed_only_cpu_unconfirmed"}
+        # The archived span predated Pod UID recording; it cannot qualify for this Pod.
+        assert summary == {**window["scoped"], "candidates": [
+            row["request_id"] for row in result["time_window_candidates"]
+        ]}
     elif not bind_scope:
         assert summary["counts"] == {"unknown|event_scope_incomplete|time_window_only": sum(window["counts"].values())}
     elif case == "17-3":
@@ -253,3 +257,42 @@ def test_audit_pids_and_slots_explain_field_gaps(replay):
                for row in marker_audits)
     assert not any(marker["17-2"] in (row.get(key) or "") for row in audits + slots
                    for key in ("gateway_request_id", "request_id", "external_request_id"))
+
+
+def test_replayed_exit_with_entered_slot_attributes_marker(replay, capsys, tmp_path):
+    root, metadata = replay
+    case = "17-2"
+    window = metadata["cases"][case]
+    inputs = supplemented(replay, case, tmp_path, bind_scope=True)
+    marker = next(rid for rid, role in metadata["roles"][case].items() if role == "marker")
+    raw_exit, = (row for row in read_jsonl(root / case / "tetragon.jsonl")
+                 if row.get("process_exit", {}).get("status") == 137
+                 and row["process_exit"]["process"].get("binary") == "/usr/local/bin/vllm")
+    raw_process = raw_exit["process_exit"]["process"]
+    pod = raw_process["pod"]
+    container = pod["container"]
+    at = datetime.fromisoformat(raw_exit["time"])
+    audit_path = tmp_path / "variant-audit"
+    copytree(root / "audit", audit_path)
+    slot = {"schema_version": "engine-audit-slot/1.0", "record_kind": "sync_stage_slot",
+            "state": "entered", "pod_uid": pod["uid"], "container_name": container["name"],
+            "pid": container["pid"], "tid": container["pid"], "stage": "chat_template_render",
+            "gateway_request_id": marker, "wall": (at - timedelta(milliseconds=5)).isoformat()}
+    # The archive never contained this entry. Add it only to this counterfactual replay.
+    slot_path = audit_path / f"engine_audit.synthetic.pid{container['pid']}.slots"
+    data = json.dumps(slot).encode().ljust(1023, b" ") + b"\n" + (b" " * 1023 + b"\n") * 63
+    slot_path.write_bytes(data)
+    Path(str(slot_path) + ".relay.json").write_text(json.dumps({
+        "origin_node_time_ns": int((at + timedelta(seconds=1)).timestamp() * 1_000_000_000),
+        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+    }))
+    result = query(root, case, window, capsys, inputs=inputs, audit_path=audit_path)
+    terminated, = (row for row in result["events"] if row.get("exit_code") == 137
+                   and row.get("binary") == "/usr/local/bin/vllm")
+    request = terminated["request_attribution"]["request"]
+    evidence = request["attribution_evidence"]
+    assert raw_process["pid"] != container["pid"] == terminated["container_pid"]
+    assert set(row["request_id"] for row in request["candidates"]) == set(metadata["roles"][case])
+    assert evidence["tier"] == "plugin_matched"
+    assert evidence["plugin_match"]["request_id"] == marker
+    assert evidence["plugin_matches"] == [evidence["plugin_match"]]

@@ -112,7 +112,7 @@ class Sanitize:
             }
             container = pod.get("container")
             if isinstance(container, dict):
-                proc["pod"]["container"] = pick(container, "pid")
+                proc["pod"]["container"] = pick(container, "pid start_time name")
                 if container.get("id"):
                     proc["pod"]["container"]["id"] = self.name("container", container["id"])
         return proc

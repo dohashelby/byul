@@ -905,3 +905,7 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - `af253bff` 재생의 자식 실행 PID/TID와 부모 감사 PID/TID 불일치를 확인했다. Tetragon에 같은 Pod UID·컨테이너 ID의 부모 식별값이 있으면 부모 컨테이너 PID를 감사의 실행 파일 basename·시각과 대조한다. 접속은 기존 같은 프로세스 PID/TID로 대조한다.
 - 보충 입력 17-3 표식 요청 `plugin_matched`, 17-4 단독 0, 여러 요청 일치 시 단독 금지. 현장 재생 실패를 먼저 확인했고 호스트 PID 사용·basename 검사 제거 변이를 각각 검출했다. AWS·push 미실시.
+## 2026-12-03 통제 워커 수집기 제한 권한 설치 준비 (로컬)
+
+- 기준 `6bce5daf`의 별도 `work/collector-bootstrap-20261203`에서 실제 호스트 도구의 Kubernetes 호출을 대조했다. 이전 `blocka-relay`는 90분 Pod 중계 토큰이었다. 새 `byul-host-collector`는 `serving-lab`·`kube-system` 이름공간 Role과 현재 Tetragon/Relay Pod 이름에 묶인 exec/portforward만 사용한다. 두 도구의 `-A` 중복 정책 검사를 위해 클러스터 전체 `tracingpoliciesnamespaced list` 단일 예외가 필요하다.
+- 제한 토큰 kubeconfig 생성·각 수집 계정 소유 0600 배치, 05069742 유닛 설치·시작, heartbeat/파일 권한/현재 Gateway 세션·엔진 노드 시계·실제 사건 범위 한 화면 게이트, 회수 절차를 추가했다. RBAC 렌더·유닛/회수 dry-run·Python 시험 2건 통과. `kubectl`·systemd가 로컬에 없어 실제 RBAC 적용/서비스 기동·Hubble CLI 권한은 현장 확인이 남았다. AWS·push 미실시. 재확인 실행표와 W1 정상 종료 제안을 갱신했다.

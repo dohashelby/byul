@@ -339,7 +339,7 @@
   "update/src/guard/collectors/updates.py": "d7353451d0630652831e115e243554cf8d2097031c7ebdcf5833f7efa9dbc249",
   "update/src/guard/collectors/worker_security.py": "952ac3904634232cc771c287d403246fde13d92c37efef33956d5dfcb688cff2",
   "update/src/guard/collectors/worker_shard_producer.py": "627f2918373a2e41c558b72b657ffb9a1c6efd32818d809283550ce89b7e6dec",
-  "update/src/guard/configuration.py": "cc0a1e14c52221837605d01e548d91b7c08f2d528f2a5499a0fda774d10f0426",
+  "update/src/guard/configuration.py": "f5f2bc0fc47d376acd296012fd2116c9f654737a108941285d48d27a2b52ca6d",
   "update/src/guard/conformance.py": "b2f79356d51827707a4830f18f5398117c55a52611bbc586d67268e5f5dc32da",
   "update/src/guard/core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "update/src/guard/core/aggregate.py": "90d2e99c434cbf6384caaa8efdae4a93fdbf6ae1323794674091e2ef4ee5642d",

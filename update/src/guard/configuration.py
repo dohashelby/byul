@@ -385,6 +385,13 @@ def requested_input_paths(config, *, base_dir=None):
                         path = Path(item)
                         deferred = (key == "target" and location[:2] == ("sides", "candidate")
                                     and (path in deferred_paths or len(location) == 3 and location[2] in staged_observers))
+                        # A candidate route target that names the section's own deferred target is the same
+                        # file published after baseline; it is bound with that target, not at selection
+                        # (11th campaign stopped with EXECUTION_RECIPE_CHANGED_RESELECT_REQUIRED, 2026-12-04).
+                        if (key == "route_target" and location[:2] == ("sides", "candidate") and len(location) == 3
+                                and location[2] in staged_observers and isinstance(value.get("target"), (str, Path))
+                                and Path(value["target"]) == path):
+                            deferred = True
                         # A candidate engine-sensor manifest names the running candidate Pod, so it is
                         # written after that Pod is up; its hash is bound when the check runs (2026-11-30).
                         deferred = deferred or (staged_candidate and key == "manifest" and location[:2] == ("sides", "candidate")

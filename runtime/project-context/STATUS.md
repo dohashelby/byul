@@ -884,3 +884,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - Colima Linux/ARM64에서 같은 조건의 `a4a41ce2`와 대조했다. 최종 runtime 전체는 4,860 통과·12 실패·40 건너뜀·1,417 subtest 통과로 기준판의 실패·오류 ID 대비 신규 0건이다. 귀속 재현 7/7, platform/api 547/547, 계약, 추가 품질, 웹 시험·빌드 통과. vLLM 0.34 wheel 경로가 없어 새 wheel 대조 시험 2건은 건너뛰었다.
 - UPDATE 전체는 기준판 16,178 통과·33 실패·4 오류, 통합판 16,177 통과·34 실패·4 오류로 신규 실패 ID 1건이다. 해당 `test_startup_code_qualification_is_cached_but_replacement_is_detected`는 기준판·통합판 단독 재시험에서 각각 3/3 실패했고 `update/` 변경 파일은 0개다. 전체 실행 순서에 따른 변동으로 보고 판본 회귀로 확정하지 않았다.
 - 요청한 품질 기준 `cli_add_argument_calls=560`은 새 `--target-stale-grace-s` 때문에 실제 561로 실패한다. 다른 품질 지표와 추가 품질은 통과했다. 기준선 승인 없이 560 판정을 통과로 바꾸지 않았다. 상세 XML·로그·비교표는 작업 공간 `outputs/runtime-v3-20261125/20261203_supplement_integration_evidence/`에 보관한다. 실엔진·AWS·push는 수행하지 않았다.
+
+# 2026-12-03 split-full 사고 귀속 경로 (로컬)
+
+- 현장 `409cdaf8`에서 추론 전달 기록의 Pod 정보 누락, Hubble·Tetragon heartbeat 파일 부재를 확인했다. 직접 전달 `faf8dc92`는 호스트 스냅숏의 확인된 Pod를 포트 8000으로 사용한다. 관측 `05069742`는 통제 노드 작성기·식별 서비스의 systemd 시작 구성을 제공한다. 기존 관리·감사 기록의 GID 변경은 센서 파일 부재와 별개다.
+- 수정 전 실패 시험 2건과 적용 후 통과, Pod 기록 호출 및 센서 작성기 연결 제거 변이 검출. 직접 전달이 신선한 Pod 경로를 요구하는 점을 09 설계에 반영했다. 17-3·17-2·17-4에 앞서 현재 Pod와 전달 기록, 두 피드, 현재 Gateway 세션의 식별·시각 표본을 대조한다. 40분 재확인은 현장 미실시다.

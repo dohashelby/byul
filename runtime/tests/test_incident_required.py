@@ -25,3 +25,25 @@ def test_exit_binds_native_identity_and_clock():
     assert exit_row["exit_code"] == 137
     process["docker"] = "c" * 16
     assert parse_tetragon(raw, data_origin="real", identity_index=index)["identity"]["state"] == "unavailable"
+
+
+def test_exit_uses_container_pid_and_slot_container():
+    from serving_runtime.observation.plugin_attribution import build_plugin_attribution_evidence
+
+    raw, index = sample()
+    raw.pop("process_kprobe")
+    raw["process_exit"] = {"process": {
+        "pid": 77, "tid": 78, "binary": "/usr/bin/python3", "exec_id": "actor",
+        "docker": CID[:16], "pod": {"uid": "uid", "container": {
+            "name": "engine", "id": CID, "pid": 12, "start_time": (AT - timedelta(seconds=20)).isoformat(),
+        }},
+    }}
+    event = parse_tetragon(raw, data_origin="real", identity_index=index)
+    slot = {"record_kind": "sync_stage_slot", "state": "entered", "pid": 12, "tid": 13,
+            "pod_uid": "uid", "container_name": "engine", "gateway_request_id": "marker",
+            "wall": (AT - timedelta(seconds=1)).isoformat()}
+    evidence = lambda row: build_plugin_attribution_evidence(event, [{"request_id": "marker", "upstream_request_id": "up"}], [row], AT, AT)
+    assert evidence(slot)["tier"] == "plugin_matched"
+    for changed in ({"pid": 77}, {"pod_uid": None}, {"container_name": "sidecar"},
+                    {"container_id": "b" * 64}, {"wall": (AT - timedelta(seconds=21)).isoformat()}):
+        assert evidence({**slot, **changed})["plugin_match"] is None

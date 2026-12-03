@@ -91,6 +91,8 @@ spec:
               value: "1"
             - name: BYUL_AUDIT_SYS_HOOK
               value: "1"
+            - name: BYUL_AUDIT_CONTAINER_NAME
+              value: engine
             - name: BYUL_AUDIT_POD_UID
               valueFrom:
                 fieldRef:

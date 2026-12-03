@@ -77,6 +77,7 @@ class SyncStageSlotTable:
         plugin_sha256: str | None = None,
         pod_uid: str | None = None,
         writer: Any = None,
+        container_name: str | None = None,
     ) -> None:
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +85,7 @@ class SyncStageSlotTable:
         self._plugin_sha256 = plugin_sha256
         self._pod_uid = pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
         self._writer = writer
+        self._container_name = container_name or os.environ.get("BYUL_AUDIT_CONTAINER_NAME")
         self._pid = os.getpid()
         self._lock = threading.Lock()
         self._seq = 0
@@ -139,6 +141,8 @@ class SyncStageSlotTable:
                 "record_kind": "sync_stage_slot",
                 "state": record.get("state"),
                 "seq": record.get("seq"),
+                "pod_uid": record.get("pod_uid"),
+                "container_name": record.get("container_name"),
                 "pid": record.get("pid"),
                 "tid": record.get("tid"),
                 "stage": str(record.get("stage") or "")[:48],
@@ -184,6 +188,7 @@ class SyncStageSlotTable:
                     "plugin_version": PLUGIN_VERSION,
                     "plugin_sha256": self._plugin_sha256,
                     "pod_uid": self._pod_uid,
+                    "container_name": self._container_name,
                     "pid": self._pid,
                     "tid": tid,
                     "stage": stage,
@@ -206,6 +211,7 @@ class SyncStageSlotTable:
                         "state": "entered",
                         "seq": self._seq,
                         "pod_uid": self._pod_uid,
+                        "container_name": self._container_name,
                         "pid": self._pid,
                         "tid": tid,
                         "stage": stage,
@@ -255,6 +261,7 @@ class SyncStageSlotTable:
                     "outcome": outcome,
                     "seq": self._seq,
                     "pod_uid": self._pod_uid,
+                    "container_name": self._container_name,
                     "pid": self._pid,
                     "tid": tid,
                     "stage": stage,

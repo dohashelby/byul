@@ -342,19 +342,31 @@ def _match_sync_stage_slot(
     index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
     pod_uid: str | None,
     pid: int | None,
-    tid: int | None,
+    event: dict[str, Any],
     earliest: datetime,
     latest: datetime,
 ) -> dict[str, dict[str, Any]]:
     """Match a process exit / crash event to all synchronous mmap slots still in state='entered'."""
     by_req: dict[str, dict[str, Any]] = {}
+    container_id = event.get("container_id")
+    identity = event.get("identity") or {}
+    if not pod_uid or pid is None or not container_id:
+        return by_req
+    if identity.get("container_id") and identity["container_id"].removeprefix("containerd://") != container_id.removeprefix("containerd://"):
+        return by_req
+    started = timestamp(event.get("container_started_at"))
     for rec in audit_records:
         if rec.get("record_kind") != "sync_stage_slot" or rec.get("state") != "entered":
             continue
-        if not _ids_match(rec, pod_uid, pid, tid):
+        if rec.get("pod_uid") != pod_uid or rec.get("pid") != pid:
             continue
         entered_at = timestamp(rec.get("wall"))
         if entered_at is None or entered_at > latest + _SYS_AUDIT_SLACK or entered_at < earliest - _SLOT_LOOKBACK:
+            continue
+        if rec.get("container_id"):
+            if rec["container_id"] != container_id:
+                continue
+        elif not event.get("container_name") or rec.get("container_name") != event["container_name"] or started is None or entered_at < started:
             continue
         origin_ns = rec.get("_slot_origin_node_time_ns")
         stale_copy = bool(rec.get("_slot_relay_meta_error"))
@@ -431,7 +443,9 @@ def build_plugin_attribution_evidence(
     ]
     slot_overflow = False
     if event_category == "exit":
-        partials.append(_match_sync_stage_slot(audit_records, index, pod_uid, pid, tid, earliest, latest))
+        ns_pid = event.get("container_pid")
+        pid = ns_pid if type(ns_pid) is int and ns_pid > 0 else None
+        partials.append(_match_sync_stage_slot(audit_records, index, pod_uid, pid, event, earliest, latest))
         slot_overflow = _has_process_slot_overflow(audit_records, pod_uid, pid, earliest, latest)
     stale_slot = False
     combined: dict[str, dict[str, Any]] = {}

@@ -712,6 +712,7 @@ def _install_aux_collectors(
         plugin_sha256=writer.plugin_sha256,
         pod_uid=pod_uid,
         writer=writer,
+        container_name=env.get("BYUL_AUDIT_CONTAINER_NAME"),
     )
     install_request_context_bindings()
     install_make_async_context_propagation()

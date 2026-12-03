@@ -113,7 +113,11 @@ def process_exit(event: dict[str, Any], record: dict[str, Any]) -> dict[str, Any
         uid = process["pod"].get("uid")
         if isinstance(uid, str) and uid:
             pod["uid"] = uid
+    scope = _container_process(process)
+    container = process["pod"]["container"] if scope else {}
     return {
         **record, "pid": pid, "tid": tid, "exit_code": status,
         "signal": signal or None, "pod": pod, "binary": binary,
+        **({"container_pid": scope[2], "container_id": scope[1], "container_name": container.get("name"),
+            "container_started_at": container.get("start_time")} if scope else {}),
     }

@@ -612,7 +612,7 @@ def _extract_raw_proc(payload: dict) -> dict | None:
 def _normalize_raw_tetragon_row(row: dict, parse_errors: list[int]) -> dict:
     if row.get("source") == "tetragon":
         return row
-    for key in ("process_exec", "process_kprobe", "process_lsm"):
+    for key in ("process_exec", "process_kprobe", "process_lsm", "process_exit"):
         if isinstance(row.get(key), dict):
             try:
                 norm = parse_tetragon(row, data_origin="real")
@@ -626,24 +626,6 @@ def _normalize_raw_tetragon_row(row: dict, parse_errors: list[int]) -> dict:
             if isinstance(row.get("identity"), dict) and "identity" not in norm:
                 norm["identity"] = row["identity"]
             return norm
-    if isinstance(row.get("process_exit"), dict):
-        payload = row["process_exit"]
-        proc_raw = payload.get("process") if isinstance(payload.get("process"), dict) else {}
-        pod_raw = proc_raw.get("pod") if isinstance(proc_raw.get("pod"), dict) else None
-        pod = (
-            {"namespace": pod_raw.get("namespace"), "pod": pod_raw.get("name")}
-            if isinstance(pod_raw, dict) and pod_raw.get("namespace") and pod_raw.get("name")
-            else None
-        )
-        return {
-            "source": "tetragon",
-            "data_origin": "real",
-            "event_type": "process_exit",
-            "observed_at": row.get("time") or row.get("observed_at"),
-            "process": _extract_raw_proc(payload),
-            "pod": pod,
-            **({"identity": row["identity"]} if isinstance(row.get("identity"), dict) else {}),
-        }
     return row
 
 

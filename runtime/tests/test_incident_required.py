@@ -45,6 +45,7 @@ def test_exit_uses_container_pid_and_slot_container():
     evidence = lambda row: build_plugin_attribution_evidence(event, [{"request_id": "marker", "upstream_request_id": "up"}], [row], AT, AT)
     assert evidence(slot)["tier"] == "plugin_matched"
     for changed in ({"pid": 77}, {"pod_uid": None}, {"container_name": "sidecar"},
+                    {"wall": (AT + timedelta(milliseconds=10)).isoformat()},
                     {"container_id": "b" * 64}, {"wall": (AT - timedelta(seconds=21)).isoformat()}):
         assert evidence({**slot, **changed})["plugin_match"] is None
 

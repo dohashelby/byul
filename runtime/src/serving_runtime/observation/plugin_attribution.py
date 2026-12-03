@@ -328,10 +328,11 @@ def _match_sync_stage_slot(
     """Match a process exit / crash event to all synchronous mmap slots still in state='entered'."""
     by_req: dict[str, dict[str, Any]] = {}
     container_id = event.get("container_id")
-    identity = event.get("identity") or {}
-    if not pod_uid or pid is None or not container_id:
+    identity = event.get("identity")
+    verified_id = identity.get("container_id") if isinstance(identity, dict) else None
+    if not pod_uid or pid is None or not isinstance(container_id, str) or not container_id:
         return by_req
-    if identity.get("container_id") and identity["container_id"].removeprefix("containerd://") != container_id.removeprefix("containerd://"):
+    if verified_id is not None and (not isinstance(verified_id, str) or verified_id.split("://")[-1] != container_id.split("://")[-1]):
         return by_req
     started = timestamp(event.get("container_started_at"))
     for rec in audit_records:
@@ -340,7 +341,7 @@ def _match_sync_stage_slot(
         if rec.get("pod_uid") != pod_uid or rec.get("pid") != pid:
             continue
         entered_at = timestamp(rec.get("wall"))
-        if entered_at is None or entered_at > latest + _SYS_AUDIT_SLACK or entered_at < earliest - _SLOT_LOOKBACK:
+        if entered_at is None or entered_at > latest or entered_at < earliest - _SLOT_LOOKBACK:
             continue
         if rec.get("container_id"):
             if rec["container_id"] != container_id:

@@ -31,15 +31,20 @@ class IncidentCliTests(unittest.TestCase):
             gw_path.write_text(
                 "\n".join(
                     [
-                        json.dumps({"request_id": rid, "phase": "started", "recorded_at": _iso(base, 10.0)}),
+                        json.dumps({"request_id": rid, "phase": "started", "observation_session_id": "1" * 32, "recorded_at": _iso(base, 10.0)}),
                         json.dumps(
                             {
                                 "request_id": rid,
                                 "phase": "final",
+                                "observation_session_id": "1" * 32,
                                 "recorded_at": _iso(base, 12.0),
                                 "upstream_request_id": f"chatcmpl-{rid}",
                                 "auth": {"principal_id": "tenant-alpha"},
-                                "delivery": {"backend_pod": {"pod_name": "serving-engine-0", "pod_uid": "pod-u1"}},
+                                "delivery": {
+                                    "attempted": True,
+                                    "backend_pod": {"pod_name": "serving-engine-0", "pod_uid": "pod-u1",
+                                                    "node": "gpu-node-1", "source": "direct_pod"},
+                                },
                             }
                         ),
                     ]
@@ -179,6 +184,7 @@ class IncidentCliTests(unittest.TestCase):
                                 "record_kind": "sys_audit",
                                 "scope": "request",
                                 "audit_event": "subprocess.Popen",
+                                "detail": {"executable": "id"},
                                 "request_id": f"chatcmpl-{rid_exec}",
                                 "gateway_request_id": rid_exec,
                                 "pod_uid": "pod-uid-a",
@@ -198,6 +204,7 @@ class IncidentCliTests(unittest.TestCase):
                     "record_kind": "sync_stage_slot",
                     "state": "entered",
                     "stage": "grammar_compile",
+                    "container_id": "engine",
                     "request_id": f"chatcmpl-{rid_crash}",
                     "gateway_request_id": rid_crash,
                     "pod_uid": "pod-uid-a",
@@ -213,6 +220,10 @@ class IncidentCliTests(unittest.TestCase):
                 _tetragon_event(base, event_key="b" * 64, at_s=6.2, pid=200, tid=201),  # 17-2
                 _tetragon_event(base, event_key="c" * 64, at_s=5.0, pid=9999, tid=9999),  # 17-4 operator id
             ]
+            events[0].update(event_type="process_exec")
+            events[0]["process"].update(pid=400, tid=400, parent={"pid": 100})
+            events[1].update(event_type="process_exit", container_id="engine", container_pid=200)
+            events[2].update(event_type="process_exec")
             obs_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
 
             api_projected = project_request_attribution(events, gw_store, engine_audit_path=audit_dir)
@@ -255,6 +266,8 @@ class IncidentCliTests(unittest.TestCase):
                         f"mismatch on attribution_evidence.{key}",
                     )
 
+            for event, rid in zip(cli_events[:2], (rid_exec, rid_crash)):
+                assert event["request_attribution"]["request"]["attribution_evidence"]["plugin_match"]["request_id"] == rid
             # 17-4 operator id event: 3 candidates, not sole, no plugin match
             ev_17_4 = cli_events[2]["request_attribution"]["request"]
             self.assertEqual(ev_17_4["candidate_count"], 3)
@@ -277,16 +290,21 @@ class IncidentCliTests(unittest.TestCase):
             rids = [f"{i:032x}" for i in range(1, 6)]
             slow_rid = rids[2]
             for rid in rids:
-                gw_lines.append(json.dumps({"request_id": rid, "phase": "started", "recorded_at": _iso(base, 10.0)}))
+                gw_lines.append(json.dumps({"request_id": rid, "phase": "started", "observation_session_id": "1" * 32, "recorded_at": _iso(base, 10.0)}))
                 gw_lines.append(
                     json.dumps(
                         {
                             "request_id": rid,
                             "phase": "final",
+                            "observation_session_id": "1" * 32,
                             "recorded_at": _iso(base, 12.0),
                             "upstream_request_id": f"chatcmpl-{rid}",
                             "auth": {"principal_id": f"tenant-{rid[-1]}"},
-                            "delivery": {"backend_pod": {"pod_name": "serving-engine-0", "pod_uid": "pod-u1"}},
+                            "delivery": {
+                                    "attempted": True,
+                                    "backend_pod": {"pod_name": "serving-engine-0", "pod_uid": "pod-u1",
+                                                    "node": "gpu-node-1", "source": "direct_pod"},
+                                },
                         }
                     )
                 )

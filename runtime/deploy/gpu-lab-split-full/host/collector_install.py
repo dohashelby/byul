@@ -344,10 +344,12 @@ def validate_collector_config(path: Path) -> None:
 
 def check_permissions(path: Path) -> None:
     def allowed(verb: str, resource_name: str, namespace: str | None = None, name: str | None = None) -> None:
-        args = ["auth", "can-i", verb, resource_name]
+        resource, _, subresource = resource_name.partition("/")
+        target = f"{resource}/{name}" if name else resource
+        args = ["auth", "can-i", verb, target]
         args += ["-n", namespace] if namespace else ["--all-namespaces"]
-        if name:
-            args += ["--resource-name", name]
+        if subresource:
+            args.append(f"--subresource={subresource}")
         if kubectl(path, *args).strip() != "yes":
             raise ValueError(f"collector RBAC lacks {namespace or 'cluster'} {verb} {resource_name} {name or ''}")
 

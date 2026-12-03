@@ -40,6 +40,23 @@ class CollectorBootstrapTests(unittest.TestCase):
             self.assertTrue(all("--context" not in call for call in calls))
             self.assertEqual(json.loads(output.read_text())["current-context"], collector.CONTEXT)
 
+    def test_permission_preflight_uses_kubectl_named_subresource_syntax(self):
+        calls = []
+        def fake_kubectl(_config, *args):
+            calls.append(args)
+            if "can-i" in args:
+                return "yes\n"
+            if "service" in args:
+                return json.dumps({"spec": {"selector": {"k8s-app": "hubble-relay"}}})
+            name = "tetragon-a" if "app.kubernetes.io/name=tetragon" in args else "relay-a"
+            return json.dumps({"items": [{"metadata": {"name": name}}]})
+        with patch.object(collector, "kubectl", side_effect=fake_kubectl):
+            collector.check_permissions(Path("limited.kubeconfig"))
+        self.assertFalse(any("--resource-name" in args for args in calls))
+        self.assertIn(("auth", "can-i", "create", "pods/tetragon-a", "-n", "kube-system", "--subresource=exec"), calls)
+        self.assertIn(("auth", "can-i", "create", "pods/relay-a", "-n", "kube-system", "--subresource=portforward"), calls)
+        self.assertIn(("auth", "can-i", "get", "pods", "-n", "serving-lab", "--subresource=log"), calls)
+
     def test_official_cli_pins_and_idempotent_verified_install(self):
         self.assertEqual(collector.PINNED_CLIS["cilium"]["version"], "v0.20.1")
         self.assertEqual(collector.PINNED_CLIS["hubble"]["version"], "v1.20.2")

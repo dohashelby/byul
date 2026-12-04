@@ -657,7 +657,7 @@ def summary(draft):
     raw = next(a.path for a in draft.artifacts if a.name == 'probe_log.jsonl').read_text(encoding='utf-8')
     return json.loads(raw.splitlines()[-1])
 
-tmp_path, monkeypatch, *, image=GPU_031, version='0.31.0', declaration=DECLARATION,
+def campaign_run(tmp_path, monkeypatch, *, image=GPU_031, version='0.31.0', declaration=DECLARATION,
                  declared_overlay=None, pod_args=None):
     world = World()
     data = target(); data['kubernetes'] = {'run_id': 'EXAMPLE-log-run'}

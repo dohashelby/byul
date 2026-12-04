@@ -2,7 +2,7 @@ name: UPDATE and shared contracts
 
 on:
   push:
-    branches: [main, "codex/**", byul_update]
+    branches: [main, "codex/**", byul_update, runtime-v3]
     paths:
       - ".github/workflows/update.yml"
       - ".github/workflows/runtime-platform.yml"

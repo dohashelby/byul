@@ -9,7 +9,7 @@ on:
       - 'contracts/**'
       - '.github/workflows/runtime-platform.yml'
   push:
-    branches: [main, 'codex/**']
+    branches: [main, 'codex/**', runtime-v3]
     paths:
       - 'runtime/**'
       - 'update/**'

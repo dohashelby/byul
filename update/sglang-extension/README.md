@@ -1,0 +1,16 @@
+# Guard SGLang extension
+
+Install the core from `update/` and this separately selectable package from `update/sglang-extension/`. The package registers only the SGLang provider. Loading it requires the base Guard package and does not import SGLang, PyTorch or CUDA.
+
+The Environment S inventory keeps 44 checks for each of SGLang 0.5.22 and 0.5.23. It pins the existing rev 39 pack. Use `guard-sglang inspect --pack PACK --out INVENTORY` to see availability per check and version.
+
+The product path for saved Gateway originals uses the existing Guard plan, evidence store, judge and report. It reads files without dispatching a request. Use `guard-sglang replay-gateway --pack PACK --inputs RUN.json --store STORE --out RECEIPT.json` with a policy whose selected checks are within REQ-01, REQ-03, REQ-13 and OBS-01.
+
+The run document has schema `guard-sglang-saved-gateway-run/1`, a `policy` file, and `sides.baseline` and `sides.candidate`. Each side carries `environment`, `target`, `target_sha256`, `bundle` and `bundle_sha256`. The target hash is Guard's canonical JSON SHA-256. The bundle hash covers the exact stored byte sequence. The bundle supplies the pinned normal HTTP body and receipt, both Gateway journal entries, readiness, Runtime policy and product policy. Paths in the run document are resolved relative to that document.
+
+REQ-01, REQ-03 and REQ-13 can store completed replay evidence. OBS-01 still requires upstream's live producer/run binding for official execution. The replay receipt carries its archived observation as a supplemental review. The official report keeps the execution status that Guard returns.
+
+- `guard-sglang review-obs09 --store STORE --evidence-ref EVD.json --out REVIEW.json` reads the projection and display cited by a sealed OBS-09 evidence record.
+- `guard-sglang review-obs11 --store STORE --report-ref RPT.json --out REVIEW.json` replays the dependency assessment from the exact references in a sealed report.
+
+The two review commands require a standalone serialized Guard Ref. Their outputs document the saved scope. Live collectors for the remaining checks and GPU qualification require further integration.

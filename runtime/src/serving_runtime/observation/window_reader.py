@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from serving_runtime.audit_plugin.health import AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
 
@@ -362,6 +363,26 @@ def read_jsonl_window(
     return state["records"], coverage
 
 
+def audit_drop_coverage(rows: Iterable[dict[str, Any]], start_dt: datetime, end_dt: datetime) -> dict[str, Any]:
+    hit = 0
+    for row in rows:
+        if row.get("record_kind") != AUDIT_SPAN_LOSS_KIND:
+            continue
+        try:
+            first = datetime.fromisoformat(row["start_wall"])
+            last = datetime.fromisoformat(row["end_wall"])
+            count = row["dropped_spans"]
+            if (row.get("schema_version") != AUDIT_SPAN_LOSS_SCHEMA or type(count) is not int
+                    or count <= 0 or not first.tzinfo or not last.tzinfo or first > last):
+                raise ValueError("invalid drop report")
+        except (KeyError, ValueError, TypeError):
+            # An invalid loss report cannot establish complete coverage.
+            hit += 1
+            continue
+        hit += first <= end_dt and start_dt <= last
+    return {"state": "degraded", "dropped_span_reports": hit} if hit else {}
+
+
 def read_engine_audit_window(
     engine_audit_path: str | Path,
     *,
@@ -389,6 +410,7 @@ def read_engine_audit_window(
     gap_cov = read_relay_gap_coverage(engine_audit_path, start_dt=g_start, end_dt=g_end, margin_s=gap_margin)
     coverage["read_errors"] += gap_cov.pop("relay_gap_read_errors", 0)
     coverage.update(gap_cov)
+    coverage.update(audit_drop_coverage(rows, start_dt, end_dt))
     return rows, coverage
 
 
@@ -449,6 +471,8 @@ def make_stage_latency_filter(
     min_ns = int(min_stage_duration_ms * 1_000_000.0)
 
     def _raw_bytes_filter(line: bytes) -> bool:
+        if b'"audit_span_loss"' in line:
+            return True
         if b'"stage"' not in line:
             return False
         cpu_match = _CPU_NS_RE.search(line)
@@ -460,6 +484,8 @@ def make_stage_latency_filter(
         return elapsed_match is not None and int(elapsed_match.group(1)) >= min_ns
 
     def _keep(rec: dict[str, Any]) -> bool:
+        if rec.get("record_kind") == AUDIT_SPAN_LOSS_KIND:
+            return True
         if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow") or rec.get("stage") not in allowed_stages:
             return False
         cpu_ns = rec.get("cpu_ns")

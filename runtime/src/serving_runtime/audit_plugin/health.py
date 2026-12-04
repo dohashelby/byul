@@ -11,6 +11,8 @@ AUDIT_HEARTBEAT_SUFFIX = ".audit-heartbeat.json"
 AUDIT_HEARTBEAT_MAX_BYTES = 4096
 AUDIT_HEARTBEAT_INTERVAL_S = 5.0
 AUDIT_HEARTBEAT_STALE_S = 30.0
+AUDIT_SPAN_LOSS_KIND = "audit_span_loss"
+AUDIT_SPAN_LOSS_SCHEMA = "runtime-audit-span-loss/1.0"
 
 
 def parse_audit_heartbeat(data: bytes) -> dict:

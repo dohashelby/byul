@@ -137,6 +137,11 @@ def test_audit_writer_drops_survive_the_split_relay(origin, dirs):
             assert not writer.write_event({"type": "test_span"})
         wait_for_drops(1)
         assert make(origin, dirs, audit=True).run_once()["ok"]
+        journal = dirs["audit"] / "engine_audit.api.pid1.jsonl"
+        loss, = [json.loads(line) for line in journal.read_bytes().splitlines()]
+        assert loss["record_kind"] == "audit_span_loss"
+        assert loss["dropped_spans"] == 1
+        assert datetime.fromisoformat(loss["start_wall"]) <= datetime.fromisoformat(loss["end_wall"])
         heartbeat, = dirs["audit"].glob("*.audit-heartbeat.json")
         assert stat.S_IMODE(heartbeat.stat().st_mode) == 0o640
         status = collect_audit_writer_health(dirs["audit"])

@@ -260,6 +260,35 @@ def test_audit_pids_and_slots_explain_field_gaps(replay):
                    for key in ("gateway_request_id", "request_id", "external_request_id"))
 
 
+@pytest.mark.parametrize("offset_seconds", [-1, 0, 1])
+def test_audit_loss_only_blocks_sole_attribution_in_the_query_window(replay, tmp_path, capsys, offset_seconds):
+    root, metadata = replay
+    case = "17-3"
+    window = metadata["cases"][case]
+    inputs = supplemented(replay, case, tmp_path, bind_scope=True)
+    start, end = (datetime.fromisoformat(window[key]) for key in ("start", "end"))
+    at = start - timedelta(seconds=1) if offset_seconds < 0 else (
+        end + timedelta(seconds=1) if offset_seconds > 0 else start
+    )
+    audit_path = tmp_path / "variant-audit"
+    copytree(root / "audit", audit_path, copy_function=link)
+    write_jsonl(audit_path / "audit-loss.jsonl", [{
+        "schema_version": "runtime-audit-span-loss/1.0", "record_kind": "audit_span_loss",
+        "start_wall": at.isoformat(), "end_wall": at.isoformat(), "dropped_spans": 2,
+    }])
+    result = query(root, case, window, capsys, inputs=inputs, audit_path=audit_path)
+    matched, = (event for event in summarize(result, case)["events"] if event["type"] == "process_exec")
+    if offset_seconds == 0:
+        assert result["audit_coverage"]["state"] == "degraded"
+        assert result["audit_coverage"]["dropped_span_reports"] == 1
+        assert matched["tier"] == "plugin_candidates"
+        assert matched["evidence_reason"] == "degraded_coverage"
+        assert matched["match"] is None
+    else:
+        assert not result["audit_coverage"].get("dropped_span_reports")
+        assert matched["tier"] == "plugin_matched"
+
+
 def test_replayed_exit_with_entered_slot_attributes_marker(replay, capsys, tmp_path):
     root, metadata = replay
     case = "17-2"

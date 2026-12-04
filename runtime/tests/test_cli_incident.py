@@ -109,10 +109,10 @@ class IncidentCliTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                rc = cli_main(
-                    [
+            def query():
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = cli_main([
                         "incident",
                         "stage-latency",
                         "--start",
@@ -129,15 +129,25 @@ class IncidentCliTests(unittest.TestCase):
                         str(audit_dir),
                         "--observation-records",
                         str(obs_path),
-                    ]
-                )
-            self.assertEqual(rc, 0)
-            payload = json.loads(buf.getvalue())
+                    ])
+                self.assertEqual(rc, 0)
+                return json.loads(buf.getvalue())
+
+            payload = query()
             self.assertEqual(payload["verdict"], "sole")
             self.assertEqual(payload["sole_request"]["request_id"], rid)
             self.assertEqual(payload["window"]["clock_state"], "bounded")
             self.assertIsNotNone(payload["coverage"])
             self.assertIsNotNone(payload["gateway_coverage"])
+            (audit_dir / "audit-loss.jsonl").write_text(json.dumps({
+                "schema_version": "runtime-audit-span-loss/1.0", "record_kind": "audit_span_loss",
+                "start_wall": _iso(base, 10.7), "end_wall": _iso(base, 10.7), "dropped_spans": 3,
+            }) + "\n", encoding="utf-8")
+            payload = query()
+            self.assertEqual(payload["coverage"]["state"], "degraded")
+            self.assertEqual(payload["verdict"], "candidate_set")
+            self.assertIsNone(payload["sole_request"])
+            self.assertEqual(payload["reason"], "degraded_coverage")
 
     def test_incident_attribute_cli_matches_api_project_request_attribution_and_17_4_not_sole(self) -> None:
         from serving_runtime.observation.request_attribution import project_request_attribution

@@ -41,6 +41,7 @@ from serving_runtime.audit_plugin.lab_inject import (is_lab_inject_enabled,
                                                      maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection)
 from serving_runtime.audit_plugin.health import (
     AUDIT_HEARTBEAT_INTERVAL_S, AUDIT_HEARTBEAT_SCHEMA, AUDIT_HEARTBEAT_SUFFIX,
+    AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA,
 )
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 
@@ -126,6 +127,9 @@ class AuditSpanWriter:
         self._batch_size = max(1, opts.batch_size)
         self._lock = threading.Lock()
         self.dropped_spans = 0
+        self._unreported_drops = 0
+        self._first_drop_at: str | None = None
+        self._last_drop_at: str | None = None
         self.written_spans = 0
         self.slot_table: Any = None
         self.memory_sampler: Any = None
@@ -175,13 +179,36 @@ class AuditSpanWriter:
         os.fchmod(self._fh.fileno(), 0o640)
         self._current_bytes = 0
 
-    def _write_lines_locked(self, lines: list[str]) -> None:
+    def _write_lines_locked(self, lines: list[str], *, count_spans: bool = True) -> None:
         for line in lines:
             self._rotate_locked()
             self._fh.write(line)
             self._current_bytes += len(line.encode("utf-8"))
-            self.written_spans += 1
+            if count_spans:
+                self.written_spans += 1
         self._fh.flush()
+
+    def _note_drops_locked(self, count: int) -> None:
+        self.dropped_spans += count
+        self._unreported_drops += count
+        stamp = _utc_iso_now()
+        self._first_drop_at = min(self._first_drop_at or stamp, stamp)
+        self._last_drop_at = max(self._last_drop_at or stamp, stamp)
+
+    def _write_drop_report_locked(self) -> None:
+        if not self._unreported_drops:
+            return
+        row = {
+            "schema_version": AUDIT_SPAN_LOSS_SCHEMA, "record_kind": AUDIT_SPAN_LOSS_KIND,
+            "pid": os.getpid(), "pod_uid": self.pod_uid, "dropped_spans": self._unreported_drops,
+            "start_wall": self._first_drop_at, "end_wall": self._last_drop_at,
+        }
+        try:
+            self._write_lines_locked([json.dumps(row, separators=(",", ":")) + "\n"], count_spans=False)
+        except OSError:
+            return  # Keep the same loss range pending while storage is unavailable.
+        self._unreported_drops = 0
+        self._first_drop_at = self._last_drop_at = None
 
     @property
     def healthy(self) -> bool:
@@ -213,6 +240,8 @@ class AuditSpanWriter:
         pod_key = hashlib.sha256(self.pod_uid.encode()).hexdigest()[:16] if self.pod_uid else "local"
         path = self.path.with_name(f"{self.path.stem[:80]}.{pod_key}{AUDIT_HEARTBEAT_SUFFIX}")
         while not self._heartbeat_stop.wait(interval_s):
+            with self._lock:
+                self._write_drop_report_locked()
             status = self.health_status()
             document = {
                 "schema_version": AUDIT_HEARTBEAT_SCHEMA, "updated_at": _utc_iso_now(),
@@ -260,7 +289,7 @@ class AuditSpanWriter:
                     self._write_lines_locked(lines)
             except OSError as exc:
                 with self._lock:
-                    self.dropped_spans += len(batch)
+                    self._note_drops_locked(len(batch))
                     if self._unhealthy_error is None:
                         self._unhealthy_error = f"{type(exc).__name__}: {exc}"
             finally:
@@ -300,6 +329,8 @@ class AuditSpanWriter:
             self.memory_sampler = None
         with self._lock:
             if not self._fh.closed:
+                if self._heartbeat_worker is not None:
+                    self._write_drop_report_locked()
                 self._fh.flush()
                 self._fh.close()
         if self.slot_table is not None:
@@ -311,7 +342,7 @@ class AuditSpanWriter:
             with self._lock:
                 unhealthy = self._unhealthy_error
                 if unhealthy is not None:
-                    self.dropped_spans += 1
+                    self._note_drops_locked(1)
             if unhealthy is not None:
                 raise OSError(f"audit writer unhealthy: {unhealthy}")
         ext_req_id = span.external_request_id
@@ -357,7 +388,7 @@ class AuditSpanWriter:
                 return True
             except queue.Full:
                 with self._lock:
-                    self.dropped_spans += 1
+                    self._note_drops_locked(1)
                 if self.runtime_fail_closed:
                     raise OSError("audit span queue is full")
                 return False
@@ -370,7 +401,7 @@ class AuditSpanWriter:
                 return True
             except queue.Full:
                 with self._lock:
-                    self.dropped_spans += 1
+                    self._note_drops_locked(1)
                 if self.runtime_fail_closed:
                     raise OSError("audit span queue is full")
                 return False
@@ -380,7 +411,7 @@ class AuditSpanWriter:
             return True
         except OSError as exc:
             with self._lock:
-                self.dropped_spans += 1
+                self._note_drops_locked(1)
                 if self._unhealthy_error is None:
                     self._unhealthy_error = f"{type(exc).__name__}: {exc}"
             if self.runtime_fail_closed:

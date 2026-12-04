@@ -20,6 +20,7 @@ from serving_runtime.observation.relay_gaps import (
 )
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
+    audit_drop_coverage,
     make_stage_latency_filter,
     read_engine_audit_window,
     read_gateway_candidates_window,
@@ -215,7 +216,8 @@ def _coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bo
     if not isinstance(coverage, dict):
         return False
     return bool(
-        coverage.get("truncated")
+        coverage.get("dropped_span_reports")
+        or coverage.get("truncated")
         or coverage.get("byte_limit_hit")
         or coverage.get("corrupt_lines")
         or coverage.get("read_errors")
@@ -396,7 +398,10 @@ def build_plugin_attribution_evidence(
     *,
     coverage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Match a Tetragon event against engine audit plugin events, stage spans, and sync slots."""
+    """Match a Tetragon event against engine sys.audit events and sync slots."""
+    if earliest is not None and latest is not None and not (coverage or {}).get("dropped_span_reports"):
+        if loss := audit_drop_coverage(audit_records, earliest, latest):
+            coverage = {**(coverage or {}), **loss}
     cov_extra = {"coverage": coverage} if coverage is not None else {}
     if not candidates or earliest is None or latest is None:
         return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": [], **cov_extra}

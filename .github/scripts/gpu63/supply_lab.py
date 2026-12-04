@@ -78,6 +78,28 @@ def model_code_assets():
     return out
 
 
+def _tool_constants(module, names, namespace=None):
+    """Pinned constants of a `tools` collector read from its source, without importing it.
+
+    The node venv has no dev dependencies (`uv sync --no-dev`), and `tools.b1_plugin_cpu` imports
+    a chain that needs pytest (14th campaign, 2026-12-04: ModuleNotFoundError while bundling). Only
+    top-level `NAME = <expression>` assignments are evaluated, with no builtins and the given names.
+    """
+    import ast
+    import importlib.util
+    origin = Path(importlib.util.find_spec(f"tools.{module}").origin)
+    tree = ast.parse(origin.read_bytes(), filename=str(origin))
+    found = {}
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in names):
+            found[node.targets[0].id] = eval(compile(ast.Expression(node.value), str(origin), "eval"),  # noqa: S307
+                                             {"__builtins__": {}}, dict(namespace or {}))
+    if set(found) != set(names):
+        raise ValueError("TOOL_CONSTANTS_UNAVAILABLE")
+    return origin, found
+
+
 PLUGIN_ASSETS = {f"byul_b_cpu_probe/{name}.py": f"plugin-fixture-{name}.py"
                  for name in ("__init__", "approved", "events", "mismatch", "runtime", "unapproved")}
 PLUGIN_PROJECT_ASSET = "plugin-fixture-pyproject.toml"
@@ -92,9 +114,12 @@ def plugin_assets():
     `byul-supply-plugin-cases/1`). The fixture folder itself is read, never changed.
     """
     import tomllib
-    from guard.executors.plugin_loading import CASES
-    from tools import b1_plugin_cpu as b1
-    root = Path(b1.__file__).resolve().parents[2] / b1.FIXTURE_SCOPE[0]
+    from types import SimpleNamespace
+    from guard.executors.plugin_loading import CASES, GROUPS
+    origin, values = _tool_constants("b1_plugin_cpu", {"FIXTURE_SCOPE", "FIXTURE_SHA256", "FIXTURE_PROJECT_SHA256",
+                                                       "FIXTURE_DIST", "FIXTURE_ENTRYPOINTS"}, {"GROUPS": GROUPS})
+    b1 = SimpleNamespace(**values)
+    root = origin.resolve().parents[2] / b1.FIXTURE_SCOPE[0]
     present = {path.relative_to(root).as_posix() for path in root.rglob("*.py")}
     if set(b1.FIXTURE_SHA256) != set(PLUGIN_ASSETS) or present != set(PLUGIN_ASSETS):
         raise ValueError("PLUGIN_CPU_FIXTURE_SOURCE_MISMATCH")

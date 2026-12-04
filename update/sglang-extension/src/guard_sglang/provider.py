@@ -1,6 +1,7 @@
 """Register SGLang without loading observation or engine dependencies."""
 
 from functools import partial
+from importlib import import_module
 from pathlib import Path
 
 from guard.adapters.engine_provider import EngineProvider
@@ -21,7 +22,29 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_sampling_inputs", "sglang_owned_template_inputs",
     "sglang_owned_input_session", "sglang_owned_input_parse",
     "sglang_owned_model_session", "sglang_owned_model_exact_selection_bind", "sglang_owned_model_parse",
+    "sglang_owned_tokenizer_control_request", "sglang_owned_token_fixture", "sglang_owned_field_inputs",
 })
+
+_OBSERVATION_CONTRACTS = {
+    "sglang_owned_profiler_control": (".native_b.profiler_control", "normal_profiler_control_contract"),
+    "sglang_owned_profiler_trace_input": (".native_b.profiler_trace", "prepare_trace_input"),
+    "sglang_owned_profiler_trace_recipe": (".native_b.profiler_trace", "trace_metadata_contract"),
+    "sglang_owned_profiler_trace_correspondence": (".native_b.profiler_trace", "correlate_profiler_trace"),
+    "sglang_owned_native_collection": (".native_b.collector", "collect_native_session"),
+    "sglang_owned_model_input_collection": (".native_b.collector", "collect_model_inputs"),
+    "sglang_owned_cache_lineage": (".native_b.cache_lineage", "analyze_cache_publication"),
+    "sglang_owned_renderer_consumption": (".native_b.renderer_consumption", "analyze_renderer_consumption"),
+    "sglang_owned_egress_policy_capture": (".native_c.egress_policy", "capture_policy_inventory"),
+    "sglang_owned_egress_policy_review": (".native_c.egress_policy", "review_policy_inventory"),
+    "sglang_owned_platform_preparation": (".native_c.platform_preparation", "prepare_platform_probe"),
+    "sglang_owned_platform_review": (".native_c.platform_review", "review_platform_metadata"),
+    "sglang_owned_store_api_support": (".native_c.owned_support", "probe_owned_api"),
+    "sglang_owned_store_subject_inputs": (".native_c.owned_support", "prepare_owned_subjects"),
+    "sglang_owned_store_observation_support": (".native_c.owned_contract_probe", "probe_store_observation_contract"),
+    "sglang_owned_copy_inputs": (".native_c.copy_inputs", "prepare_copy_inputs"),
+    "sglang_owned_copy_review": (".native_c.copy_inputs", "review_copy_action_inputs"),
+    "sglang_owned_field_original_review": (".native_c.field_scope", "review_field_original"),
+}
 
 
 class SGLangProvider(EngineProvider):
@@ -61,6 +84,10 @@ class SGLangProvider(EngineProvider):
                 | stored_recipe_files(factory))
 
     def evidence_contract(self, name, *args, **kwargs):
+        observation = _OBSERVATION_CONTRACTS.get(name)
+        if observation is not None:
+            module, function = observation
+            return getattr(import_module(module, package=__package__), function)(*args, **kwargs)
         if name in _OWNED_EVIDENCE_CONTRACTS:
             from .native_a.sglang_reuse_a_factory import evidence_contract
 

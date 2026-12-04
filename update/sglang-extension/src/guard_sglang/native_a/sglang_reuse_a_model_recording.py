@@ -115,9 +115,6 @@ def parse_recording(raw, prepared):
                     or not _context(p['context'])):
                 raise ValueError('SGLANG_MODEL_RECORDING_BINDING_INVALID')
             context = p['context']
-            selected = prepared['exact_selection_scope']
-            if selected is not None and sha256_hex(canonical_json(context)) != selected['context_sha256']:
-                raise ValueError('SGLANG_MODEL_EXACT_CONTEXT_UNMATCHED')
         elif event == 'MODULE':
             name, verified = p.get('module'), p.get('verified')
             keys = {'module', 'verified', 'source_sha256', 'code_sha256'}
@@ -157,6 +154,8 @@ def parse_recording(raw, prepared):
             i, phase = p['asgi_invocation_hmac_sha256'], p['phase']
             if phase == 'APP_ENTER':
                 selected=prepared['exact_selection_scope']
+                if selected is not None and sha256_hex(canonical_json(context))!=selected['context_sha256']:
+                    raise ValueError('SGLANG_MODEL_EXACT_CONTEXT_UNMATCHED')
                 if selected is not None and not selected['window_ns']['start_ns']<=timestamp<=selected['window_ns']['end_ns']:
                     raise ValueError('SGLANG_MODEL_EXACT_WINDOW_UNMATCHED')
                 if i in invocations: raise ValueError('SGLANG_MODEL_ASGI_REUSED')

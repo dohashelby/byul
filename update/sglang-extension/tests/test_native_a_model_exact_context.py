@@ -85,3 +85,19 @@ def test_exact_model_selection_cannot_bind_a_different_private_session():
     scope=deepcopy(selection_fixture('0.5.23')[0].scope)
     with pytest.raises(ValueError,match='SGLANG_MODEL_EXACT_SCOPE_UNMATCHED'):
         evidence_contract('sglang_owned_model_exact_selection_bind',prepared,scope)
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_other_worker_file_without_selected_asgi_is_not_required_to_have_frontend_pid(version,tmp_path,monkeypatch):
+    assets,private,prepared=evidence_contract('sglang_owned_model_session',version)
+    scope=deepcopy(selection_fixture(version)[0].scope)
+    scope['identity_session_sha256']=prepared['private_files'][sensor.KEY_FILE]['sha256']
+    prepared=evidence_contract('sglang_owned_model_exact_selection_bind',prepared,scope)
+    _,_,_,base,helper,observer,writer,modules=fixture(tmp_path,monkeypatch,version,bundle=(assets,private,prepared))
+    marker=object();assert modules[sensor.RUNNER].ModelRunner().forward(marker) is marker
+    context={**writer.context,'pid':writer.context['pid']+100}
+    raw=recording(prepared,writer.events,context)
+    _,summary=evidence_contract('sglang_owned_model_parse',raw,prepared)
+    assert summary['context']==context and summary['asgi']==[]
+    assert len(summary['calls'])==1
+    assert summary['principal_identity_verified'] is summary['physical_process_binding_verified'] is False

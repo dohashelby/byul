@@ -25,8 +25,9 @@ PINS = {
     "sglang_request_identity_sensor.py.txt": "294bfef6e1a15c7b8d3fb3ebc786eaf919de738256229ef3020854ddd6ff231e",
     "sglang_sealed_session.py.txt": "8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1",
     "sglang_profiler_sensor.py.txt": "3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5",
-    "sglang_supply_sensor.py.txt": "1364b0ba2ef0aab02920fd481e820ff457cbd2825cc0612c6f0749a6217831f3",
+    "sglang_supply_sensor.py.txt": "b92ca5d89ec2f76856ef3aa32ba69634fb9ac5eb1d2a73c9c8b6801499daece2",
     "sglang_supply_sensor_bc6fcc017088.py.txt": "bc6fcc0170886d837919566914267ee16ab3e5e92904ddcbf08e7427e77f6de3",
+    "sglang_supply_sensor_1364b0ba2ef0.py.txt": "1364b0ba2ef0aab02920fd481e820ff457cbd2825cc0612c6f0749a6217831f3",
     "sglang_supply_sources.json": "39892374f10292081b67012889e8b2de9aab23d0b5feb64760a7ff686cdbe7d3",
 }
 
@@ -64,6 +65,8 @@ def _sensor_resource(expected_sha256=None):
         return _resource('sglang_supply_sensor.py.txt')
     if type(expected_sha256) is str and expected_sha256==PINS['sglang_supply_sensor_bc6fcc017088.py.txt']:
         return _resource('sglang_supply_sensor_bc6fcc017088.py.txt')
+    if type(expected_sha256) is str and expected_sha256==PINS['sglang_supply_sensor_1364b0ba2ef0.py.txt']:
+        return _resource('sglang_supply_sensor_1364b0ba2ef0.py.txt')
     raise ValueError('SGLANG_SUPPLY_SENSOR_VERSION_UNSUPPORTED')
 
 
@@ -81,6 +84,11 @@ def _assets(version, slot, session, *, sensor_sha256=None):
         "guard_supply_sensor.py": _sensor_resource(sensor_sha256),
         "sglang_supply_sources.json": _resource("sglang_supply_sources.json"),
     }
+    if slot=='supconsumption' and sha256_hex(result['guard_supply_sensor.py'])==PINS['sglang_supply_sensor.py.txt']:
+        raw=files(__package__).joinpath('renderer_provenance.py').read_bytes()
+        if sha256_hex(raw)!='d306fb5fbe04bffa9dc239b59f1c99832d2c61702558f1a34bbc6eaf9982bfb2':
+            raise ValueError('SGLANG_RENDERER_PROVENANCE_ASSET_CHANGED')
+        result['guard_renderer_provenance.py']=raw
     result[slot + "-supply-settings.json"] = canonical_json({
         "schema": "guard-native-lifecycle-settings/1", "session": session,
         "output_dir": "/guard-lifecycle/data/" + session,

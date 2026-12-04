@@ -45,6 +45,12 @@ def main(argv=None):
     log_chain.add_argument("--attempt-id")
     log_chain.add_argument("--target-sha256")
     log_chain.add_argument("--out", required=True, type=Path)
+    log_publish = commands.add_parser("publish-obs09-archive", help="Publish a pair of saved OBS-09 archive reviews")
+    log_publish.add_argument("--store", required=True, type=Path)
+    log_publish.add_argument("--plan-ref", required=True, type=Path)
+    log_publish.add_argument("--attempt-id", required=True)
+    log_publish.add_argument("--inputs", required=True, type=Path)
+    log_publish.add_argument("--out", required=True, type=Path)
     notices = commands.add_parser("review-obs11-notices", help="Collect saved notice and acknowledgement metadata")
     notices.add_argument("--inputs", required=True, type=Path)
     notices.add_argument("--directory", required=True, type=Path)
@@ -165,6 +171,14 @@ def main(argv=None):
             )
         else:
             payload = review_chain(args.manifest, args.manifest_sha256)
+    elif args.command == "publish-obs09-archive":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .obs09_archive import publish_archive
+
+        payload = publish_archive(Store(args.store), Ref.model_validate(load_bounded_json(args.plan_ref)),
+                                  args.attempt_id, load_bounded_json(args.inputs), root=args.inputs.parent)
     elif args.command == "review-obs11-notices":
         from guard.collectors.file import load_bounded_json
         from .obs11_notices import collect_existing_notices

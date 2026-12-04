@@ -8,6 +8,7 @@ from guard.runtime.bounded import strict_json
 from .supply import release, validate_supply_receipt as validate_session
 from . import sensor
 from .backend_records import sglang_reuse_b_backend
+from .renderer_consumption import valid_provenance
 
 FLAGS = {'gpu_completion_verified', 'whole_scope_complete'}
 IDENTITY = {'point', 'source_module', 'operation', 'parent_operation', 'source_verified',
@@ -441,10 +442,14 @@ def parse_recording(raw, prepared):
             model_fields=p.get('model_field_consumption')
             hook_context=p.get('profile_hook_context')
             receiver = bool(set(p) & RECEIVER_FIELDS)
-            shapes = [CONSUMPTION_FIELDS | r | d | m | f | h for r in (set(),CONFIG_REFERENCE)
+            shapes = [CONSUMPTION_FIELDS | r | d | m | f | h | v for r in (set(),CONFIG_REFERENCE)
                 for d in (set(),{'config_derivation'}) for m in (set(),RECEIVER_FIELDS)
-                for f in (set(),{'model_field_consumption'}) for h in (set(),{'profile_hook_context'})]
+                for f in (set(),{'model_field_consumption'}) for h in (set(),{'profile_hook_context'})
+                for v in (set(),{'renderer_provenance'})]
             if (slot != 'supconsumption' or set(p) not in shapes
+                    or 'renderer_provenance' in p and (point!='OpenAIServingChat._render_and_encode_chat_template'
+                        or 'guard_renderer_provenance.py' not in prepared['assets']
+                        or not valid_provenance(p['renderer_provenance'],context=context,event_ns=stamp))
                     or not sglang_reuse_b_profile_context(hook_context)
                     or 'profile_hook_context' in p and hook_context is None
                     or hook_context is not None and hook_context['mode']=='foreign_unmodified' and p['profile_hook_installed'] is not False

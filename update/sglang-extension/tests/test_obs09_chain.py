@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from guard.core.select import select
-from guard.models import Mode, canonical_json, load_pack, sha256_hex
+from guard.models import Mode, Ref, canonical_json, load_pack, sha256_hex
 from guard.store import Store
 from guard.store.packs import put_pack
 from guard_sglang.cli import main
@@ -117,6 +117,41 @@ def test_selected_log_archive_rejects_a_different_target(tmp_path, version, side
     with pytest.raises(ValueError, match="CHAIN_SELECTION_MISMATCH"):
         main([*args, "--target-sha256", fingerprint("different target"),
               "--out", str(tmp_path / "mismatched-review.json")])
+
+
+def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qualification(tmp_path):
+    from guard_sglang.obs09_archive import publish_archive
+
+    pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE")
+    rule = policy(pack.ref(), scope={"include": ["OBS-09"]}, values={"OBS-09": {
+        "collector_profile": "example", "required_trusted_fields": ["logger"],
+        "client_request_id_trust": "untrusted",
+    }})
+    envs = [environment(id=f"ENV-{side.upper()}", engine={"name": "sglang", "version": version})
+            for side, version in (("baseline", "0.5.22"), ("candidate", "0.5.23"))]
+    plan = select(pack, envs, rule, mode=Mode.update)
+    store = Store(tmp_path / "store")
+    put_pack(store, pack.path)
+    store.put_many([*envs, rule, plan])
+    inputs = {}
+    for side, env in zip(("baseline", "candidate"), envs, strict=True):
+        directory = tmp_path / side
+        directory.mkdir()
+        manifest = bundle(directory, env.engine.version, scope_overrides={
+            "plan_sha256": plan.ref().sha256, "policy_sha256": rule.ref().sha256,
+            "environment_sha256": env.ref().sha256,
+        })
+        inputs[side] = {"target_sha256": fingerprint("target"), "manifest": f"{side}/{manifest['path']}",
+                        "manifest_sha256": manifest["sha256"]}
+    result = publish_archive(store, plan.ref(), "ATTEMPT-EXAMPLE-LOGS", inputs, root=tmp_path)
+    report = store.resolve(Ref.model_validate(result["report"]))
+    assert report.execution_attempt_id == "ATTEMPT-EXAMPLE-LOGS"
+    evidence = [store.resolve(Ref.model_validate(ref)) for ref in result["evidence"]]
+    assert len(evidence) == len(result["results"]) == 2
+    assert all(item.execution.status.value == "ABORTED" and item.data_origin.value == "EXAMPLE" for item in evidence)
+    assert all(item.artifacts[0].name == "obs09-archive-review.json" for item in evidence)
+    assert all(store.resolve(Ref.model_validate(ref)).verdicts.security.value != "PASS" for ref in result["results"])
+    assert publish_archive(store, plan.ref(), "ATTEMPT-EXAMPLE-LOGS", inputs, root=tmp_path) == result
 
 
 @pytest.mark.parametrize("damage,assessment,field,expected", [

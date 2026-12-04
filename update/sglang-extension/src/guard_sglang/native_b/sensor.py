@@ -25,6 +25,7 @@ ROOT = Path('/guard-lifecycle')
 CATALOG_SHA256 = '39892374f10292081b67012889e8b2de9aab23d0b5feb64760a7ff686cdbe7d3'
 PROFILE = 'sglang-source-bound-supply-candidate-v1'
 DISPATCH_HELPER_SHA256 = '3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'
+RENDERER_PROBE_SHA256 = 'd306fb5fbe04bffa9dc239b59f1c99832d2c61702558f1a34bbc6eaf9982bfb2'
 SCHEMA = 'guard-sglang-supply-candidate-recording/1'
 SLOTS = ('sup07', 'sup12', 'supconsumption')
 CACHE = 'sglang.kernels.jit.utils.compile.cache'
@@ -676,9 +677,38 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
     return Probe()
 
 
+def sglang_reuse_b_renderer_probe(module,expected_sha256,source_sha256,helper,base):
+    if module is None and expected_sha256 is None and source_sha256 is None:return None
+    if (type(module) is not types.ModuleType or expected_sha256!=RENDERER_PROBE_SHA256
+            or type(source_sha256) is not str or len(source_sha256)!=64
+            or any(c not in '0123456789abcdef' for c in source_sha256)):
+        raise ValueError('SGLANG_SUPPLY_RENDERER_PROBE_UNVERIFIED')
+    raw=helper._dependency(module.__file__,expected_sha256)
+    reference=types.ModuleType('_guard_sglang_renderer_probe_reference')
+    exec(compile(raw,module.__file__,'exec',dont_inherit=True,optimize=0),vars(reference))
+    for name,value in vars(reference).items():
+        if type(value) is types.FunctionType:
+            actual=vars(module).get(name)
+            if (type(actual) is not types.FunctionType or actual.__globals__ is not vars(module)
+                    or base.code_digest(actual.__code__)!=base.code_digest(value.__code__)):
+                raise ValueError('SGLANG_SUPPLY_RENDERER_PROBE_CODE_UNVERIFIED')
+    for name,value in (('hashlib',hashlib),('os',os),('Path',Path),('stat',stat),('sys',sys),('time',time),('types',types)):
+        if vars(module).get(name) is not value:raise ValueError('SGLANG_SUPPLY_RENDERER_PROBE_GLOBALS_UNVERIFIED')
+    for name in ('SELECTED_MODULE','SELECTED_QUALNAME','REASONS'):
+        if vars(module).get(name)!=vars(reference)[name]:raise ValueError('SGLANG_SUPPLY_RENDERER_PROBE_GLOBALS_UNVERIFIED')
+    return functools.partial(module.inspect_selected_renderer,expected_source_sha256=source_sha256,
+        code_digest=base.code_digest,context_reader=base._context)
+
+
 def configure(base, release, private, helper, slot, *, dispatch_probe=None, profile_registry=None,
               model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
-              reader_dependency_inventory=False):
+              reader_dependency_inventory=False,renderer_probe_module=None,expected_renderer_probe_sha256=None,
+              expected_renderer_source_sha256=None):
+    if slot!='supconsumption' and any(v is not None for v in (
+            renderer_probe_module,expected_renderer_probe_sha256,expected_renderer_source_sha256)):
+        raise ValueError('SGLANG_SUPPLY_RENDERER_PROBE_SLOT_INVALID')
+    renderer_probe=sglang_reuse_b_renderer_probe(renderer_probe_module,expected_renderer_probe_sha256,
+        expected_renderer_source_sha256,helper,base)
     if type(reader_native_monitor) is not bool or reader_native_monitor and slot!='sup12':
         raise ValueError('SGLANG_SUPPLY_READER_MONITOR_SLOT_INVALID')
     if type(reader_dependency_inventory) is not bool or reader_dependency_inventory and slot!='sup12':
@@ -1157,6 +1187,12 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                         'renderer_dependency_source_verified': False,
                         'phase': 'CALL', 'file_bytes_consumed_verified': False, 'gpu_completion_verified': False}
                     metadata['profile_hook_context']=dict(profile_context)
+                    if point=='OpenAIServingChat._render_and_encode_chat_template' and renderer_probe is not None:
+                        metadata['renderer_provenance']=None
+                        # Before the native call and before any profile-hook
+                        # installation. Read/compile only; never invoke renderer.
+                        try:metadata['renderer_provenance']=renderer_probe(renderer)
+                        except Exception:pass
                     metadata['config_reference_hmac_sha256'] = observer.sglang_reuse_b_config_reference(
                         owner, create=True) if point == 'ModelConfig.__init__' else None
                     metadata['config_derivation'] = None
@@ -1293,7 +1329,8 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
 def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             expected_helper_sha256, expected_sealed_sha256, allow_sealed=False, profile_registry=None,
             model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
-            reader_dependency_inventory=False):
+            reader_dependency_inventory=False,expected_renderer_source_sha256=None,
+            expected_renderer_probe_sha256=None):
     global _BASE
     if _BASE is not None or type(allow_sealed) is not bool:
         return False
@@ -1313,9 +1350,18 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
         monitor_path=ROOT/'guard_reuse_b_dispatch.py'
         exec(compile(helper._dependency(monitor_path,DISPATCH_HELPER_SHA256),str(monitor_path),'exec',
                      dont_inherit=True,optimize=0),vars(monitor))
+        renderer_module=None
+        if expected_renderer_source_sha256 is not None or expected_renderer_probe_sha256 is not None:
+            if slot!='supconsumption' or expected_renderer_probe_sha256!=RENDERER_PROBE_SHA256:return False
+            renderer_path=ROOT/'guard_renderer_provenance.py'
+            renderer_module=types.ModuleType('_guard_sglang_renderer_provenance');renderer_module.__file__=str(renderer_path)
+            exec(compile(helper._dependency(renderer_path,RENDERER_PROBE_SHA256),str(renderer_path),'exec',
+                         dont_inherit=True,optimize=0),vars(renderer_module))
         configure(base, release, private, helper, slot,dispatch_probe=monitor.sglang_reuse_b_dispatch_probe,profile_registry=profile_registry,
             model_load_probe_module=model_load_probe_module,expected_model_load_probe_sha256=expected_model_load_probe_sha256,
-            reader_native_monitor=reader_native_monitor,reader_dependency_inventory=reader_dependency_inventory)
+            reader_native_monitor=reader_native_monitor,reader_dependency_inventory=reader_dependency_inventory,
+            renderer_probe_module=renderer_module,expected_renderer_probe_sha256=expected_renderer_probe_sha256,
+            expected_renderer_source_sha256=expected_renderer_source_sha256)
         if allow_sealed:
             filename = ROOT/'guard_sealed_session.py'
             sealed = types.ModuleType('_guard_sglang_supply_sealed_'+slot)

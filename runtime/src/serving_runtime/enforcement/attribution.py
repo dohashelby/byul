@@ -182,7 +182,7 @@ def _bridge(before, after, at):
     return bridged, None
 
 
-def resolve_clock_sample(index, *, node, at):
+def resolve_clock_sample(index, *, node, at, session=None):
     """Find clock evidence for one event and explain the outcome.
 
     Returns ``(sample_or_None, resolution)``. ``resolution`` counts how many
@@ -201,6 +201,8 @@ def resolve_clock_sample(index, *, node, at):
     node_samples, matches = [], []
     for sample in samples:
         if isinstance(sample, dict) and sample.get("node") != node:
+            continue
+        if isinstance(sample, dict) and session is not None and sample.get("gateway_observation_session_id") != session:
             continue
         window, reason = clock_sample_check(sample, node=node, at=at)
         if window is not None and not _clock_sample_digest_matches(sample):
@@ -229,8 +231,9 @@ def resolve_clock_sample(index, *, node, at):
     if at is None:
         resolution["reason"] = "event_time_invalid"
         return None, resolution
-    before = [sample for sample in node_samples if timestamp(sample["valid_until"]) < at]
-    after = [sample for sample in node_samples if timestamp(sample["valid_from"]) > at]
+    direct = [sample for sample in node_samples if sample.get("derivation") in (None, "direct")]
+    before = [sample for sample in direct if timestamp(sample["valid_until"]) < at]
+    after = [sample for sample in direct if timestamp(sample["valid_from"]) > at]
     if not before or not after:
         resolution["reason"] = "not_bracketed"
         return None, resolution
@@ -244,7 +247,7 @@ def resolve_clock_sample(index, *, node, at):
     return bridged, resolution
 
 
-def snapshot_clock_resolver(path, context_supplier, *, cache_s=1.0, monotonic=None):
+def snapshot_clock_resolver(path, context_supplier, *, cache_s=1.0, monotonic=None, session=None, archived=False):
     """Return ``resolve(node, at)`` that reads clock samples from the identity snapshot.
 
     Used at query time for events collected before a later sample could
@@ -265,11 +268,11 @@ def snapshot_clock_resolver(path, context_supplier, *, cache_s=1.0, monotonic=No
         with lock:
             now = monotonic()
             if cache["read_at"] is None or now - cache["read_at"] > cache_s or cache["context"] != context:
-                cache.update(read_at=now, index=read_identities(path, context=context), context=context)
+                cache.update(read_at=now, index=read_identities(path, context=context, archived=archived), context=context)
             index = cache["index"]
         if not isinstance(index, dict) or index.get("state") != "ok":
             return None, {"node_samples": 0, "derivation": None, "reason": "identity_snapshot_unavailable", "rejections": {}}
-        return resolve_clock_sample(index, node=node, at=at)
+        return resolve_clock_sample(index, node=node, at=at, session=session)
 
     return resolve
 
@@ -316,7 +319,7 @@ def verified_binary_paths(row):
     return paths
 
 
-def read_identities(path: str | Path, *, context: str, now=None) -> dict:
+def read_identities(path: str | Path, *, context: str, now=None, archived=False) -> dict:
     unavailable = {"state": "error", "records": [], "policies": [], "context": context}
     try:
         path = Path(path)
@@ -329,7 +332,7 @@ def read_identities(path: str | Path, *, context: str, now=None) -> dict:
             value.get("schema_version") != SCHEMA
             or value.get("context") != context
             or age is None
-            or not -5 <= age <= 20
+            or (not archived and not -5 <= age <= 20)
             or value.get("state") != "ok"
             or not isinstance(value.get("records"), list)
             or not isinstance(value.get("policies"), list)

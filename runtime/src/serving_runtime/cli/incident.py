@@ -8,7 +8,9 @@ import sys
 from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
-from serving_runtime.observation.incident_clock import gateway_clock_scope, load_latest_clock_sample
+from serving_runtime.observation.incident_clock import (
+    gateway_clock_scope, load_incident_clock_index, resolve_incident_clock_window,
+)
 from serving_runtime.observation.plugin_attribution import query_stage_latency_window
 from serving_runtime.observation.request_attribution import attribute_incident_window
 from serving_runtime.observation.window_reader import (
@@ -30,6 +32,8 @@ _COMMON_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--gateway-records", {"default": DEFAULT_GATEWAY_RECORDS, "help": "Gateway 기록 JSONL 경로"}),
     ("--engine-audit-dir", {"default": DEFAULT_ENGINE_AUDIT_DIR, "help": "엔진 감사 기록 디렉터리"}),
     ("--observation-records", {"default": DEFAULT_OBSERVATION_RECORDS, "help": "관측(Tetragon/clock_sample) JSONL 경로"}),
+    ("--clock-snapshot", {"default": None, "help": "시계 표본을 포함한 Tetragon 신원 스냅숏"}),
+    ("--clock-context", {"default": None, "help": "신원 스냅숏의 Kubernetes context"}),
     ("--gateway-config", {"default": None, "help": "Gateway 설정 JSON 경로(request_deadline_s로 읽기 여유 계산, 없으면 300초)"}),
     ("--max-read-mb", {"type": float, "default": DEFAULT_MAX_READ_MB, "help": "조회당 최대 읽기 상한(MiB)"}),
 )
@@ -85,9 +89,10 @@ def _run_stage_latency(args: argparse.Namespace) -> dict[str, Any]:
         margin_s=options.gateway_margin_s, max_read_bytes=options.max_read_bytes,
     )
     scope = gateway_clock_scope(rows, args.pod, end_dt)
-    clock_sample = load_latest_clock_sample(
-        args.observation_records, start_dt=start_dt, end_dt=end_dt, scope=scope,
-    ) if scope else None
+    clock_index = load_incident_clock_index(
+        args.observation_records, start_dt=start_dt, end_dt=end_dt, session=scope[1] if scope else None,
+        snapshot_path=args.clock_snapshot, context=args.clock_context,
+    )
     return query_stage_latency_window(
         args.gateway_records,
         args.engine_audit_dir,
@@ -95,7 +100,7 @@ def _run_stage_latency(args: argparse.Namespace) -> dict[str, Any]:
         end_at=args.end,
         min_stage_duration_ms=args.min_ms,
         pod=args.pod,
-        clock_sample=clock_sample,
+        clock_window=resolve_incident_clock_window(clock_index, start_dt, end_dt, scope),
         read_options=options,
     )
 
@@ -109,6 +114,8 @@ def _run_attribute(args: argparse.Namespace) -> dict[str, Any]:
         end_at=args.end,
         pod=args.pod,
         read_options=_read_options(args),
+        clock_snapshot_path=args.clock_snapshot,
+        clock_context=args.clock_context,
     )
 
 

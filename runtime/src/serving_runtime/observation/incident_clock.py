@@ -1,25 +1,32 @@
 """Select incident clocks from current Gateway session and target node evidence."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from serving_runtime.enforcement.attribution import timestamp
+from serving_runtime.enforcement.attribution import (
+    CLOCK_MAX_DRIFT_PPM, read_identities, resolve_clock_sample, timestamp,
+)
 from serving_runtime.observation.window_reader import read_observation_window
 
 
-def gateway_clock_scope(
-    rows: list[dict[str, Any]], pod: str | None, at: datetime,
-) -> tuple[str, str] | None:
-    """Use the latest Gateway session at the query end and a single routed target node."""
+def gateway_clock_session(rows: list[dict[str, Any]], at: datetime) -> str | None:
     sessions = [
         (when, row["observation_session_id"]) for row in rows
         if isinstance(row.get("observation_session_id"), str)
         and (when := timestamp(row.get("recorded_at"))) is not None and when <= at
     ]
-    if not sessions:
+    return max(sessions, key=lambda pair: pair[0])[1] if sessions else None
+
+
+def gateway_clock_scope(
+    rows: list[dict[str, Any]], pod: str | None, at: datetime,
+) -> tuple[str, str] | None:
+    """Use the Gateway session at the query end and a single routed target node."""
+    session = gateway_clock_session(rows, at)
+    if session is None:
         return None
-    session = max(sessions, key=lambda pair: pair[0])[1]
     nodes = set()
     for row in rows:
         if row.get("observation_session_id") != session:
@@ -43,54 +50,103 @@ def clock_gap_window(start: datetime, end: datetime, sample: dict[str, Any] | No
     return start - margin, end + margin
 
 
-def load_latest_clock_sample(
+def load_incident_clock_index(
     observation_path: str | Path | None,
     *,
     start_dt: datetime,
     end_dt: datetime,
-    max_read_bytes: int = 8 * 1024 * 1024,
-    scope: tuple[str, str] | None = None,
-) -> dict[str, Any] | None:
-    """Find the most recent valid clock_sample overlapping [start_dt, end_dt]."""
+    session: str | None,
+    snapshot_path: str | Path | None = None,
+    context: str | None = None,
+) -> dict:
+    if not session:
+        return {}
+    if snapshot_path is not None:
+        if not context:
+            raise ValueError("--clock-context is required with --clock-snapshot")
+        return read_identities(snapshot_path, context=context, archived=True)
     if observation_path is None:
-        return None
-    target = Path(observation_path)
-    if not target.exists():
-        return None
+        return {}
     rows, _ = read_observation_window(
-        target,
-        start_dt=start_dt,
-        end_dt=end_dt,
-        margin_s=60.0,
-        max_read_bytes=max_read_bytes,
+        observation_path, start_dt=start_dt, end_dt=end_dt, margin_s=60, max_read_bytes=8 * 1024 * 1024,
     )
-    for row in reversed(rows):
+    samples = {}
+    for row in rows:
         identity = row.get("identity")
         sample = identity.get("clock_sample") if isinstance(identity, dict) else row.get("clock_sample")
-        if not isinstance(sample, dict) or sample.get("schema_version") != "runtime-node-clock-sample/1.0":
+        if (isinstance(sample, dict) and sample.get("gateway_observation_session_id") == session
+                and isinstance(sample.get("evidence_sha256"), str)):
+            samples.setdefault(sample["evidence_sha256"], sample)
+    return {"clock_samples": list(samples.values())}
+
+
+@dataclass(frozen=True)
+class IncidentClockWindow:
+    lower_ms: int
+    upper_ms: int
+    derivations: tuple[str, ...]
+
+    def engine_bounds(self, start: datetime, end: datetime) -> tuple[datetime, datetime]:
+        return start - timedelta(milliseconds=self.upper_ms), end - timedelta(milliseconds=self.lower_ms)
+
+    def gap_bounds(self, start: datetime, end: datetime) -> tuple[datetime, datetime]:
+        return clock_gap_window(start, end, {"offset_lower_ms": self.lower_ms, "offset_upper_ms": self.upper_ms})
+
+
+def resolve_incident_clock_window(
+    index: dict, start: datetime, end: datetime, scope: tuple[str, str] | None,
+) -> IncidentClockWindow | None:
+    """Conservatively bound the query using the same resolver as individual events."""
+    if scope is None:
+        return None
+    node, session = scope
+    samples = index.get("clock_samples")
+    if not isinstance(samples, list) or len(samples) > 256:
+        return None
+    boundaries = {
+        instant for row in samples if isinstance(row, dict)
+        and (row.get("node"), row.get("gateway_observation_session_id")) == scope
+        for field in ("valid_from", "valid_until")
+        if (instant := timestamp(row.get(field))) is not None
+    }
+    walls = sorted(boundaries)
+    anchors = boundaries | {lo + (hi - lo) / 2 for lo, hi in zip(walls, walls[1:])}
+    segments = []
+    offsets = []
+    derivations = set()
+    for anchor in sorted(anchors):
+        sample, resolution = resolve_clock_sample(index, node=node, at=anchor, session=session)
+        if sample is None:
             continue
-        if scope is not None and (sample.get("node"), sample.get("gateway_observation_session_id")) != scope:
-            continue
-        lower, upper = sample.get("offset_lower_ms"), sample.get("offset_upper_ms")
-        if type(lower) is not int or type(upper) is not int or not (-60_000 <= lower <= upper <= 60_000):
-            continue
-        if upper - lower > 5_000:
-            continue
-        vf_raw, vu_raw = sample.get("valid_from"), sample.get("valid_until")
-        if not isinstance(vf_raw, str) or not isinstance(vu_raw, str):
-            continue
-        vf_dt = timestamp(vf_raw)
-        vu_dt = timestamp(vu_raw)
-        if vf_dt is None or vu_dt is None or vu_dt < vf_dt:
-            continue
-        if vf_dt + timedelta(milliseconds=lower) <= end_dt and start_dt <= vu_dt + timedelta(milliseconds=upper):
-            return sample
+        first, last = (timestamp(sample[field]) for field in ("valid_from", "valid_until"))
+        derivation = resolution["derivation"]
+        lower, upper = sample["offset_lower_ms"], sample["offset_upper_ms"]
+        if derivation == "bridged":
+            # The point estimate uses the drift to its anchor. Bound the
+            # entire segment too, so a stage near either edge is covered.
+            drift = int((last - first).total_seconds() * CLOCK_MAX_DRIFT_PPM / 1000) + 1
+            lower, upper = lower - drift, upper + drift
+        left, right = first + timedelta(milliseconds=lower), last + timedelta(milliseconds=upper)
+        if left <= end and start <= right:
+            segments.append((left, right))
+            offsets.append((lower, upper))
+            derivations.add(derivation)
+    covered_until = start
+    for left, right in sorted(segments):
+        if left > covered_until:
+            break
+        covered_until = max(covered_until, right)
+        if covered_until >= end:
+            return IncidentClockWindow(
+                min(low for low, _ in offsets), max(high for _, high in offsets), tuple(sorted(derivations)),
+            )
     return None
 
 
-def keep_scoped_event_clocks(rows: list[dict[str, Any]], scope: tuple[str, str] | None) -> None:
+def keep_scoped_event_clocks(rows: list[dict[str, Any]], session: str | None) -> None:
     for row in rows:
         identity = row.get("identity")
         sample = identity.get("clock_sample") if isinstance(identity, dict) else None
-        if isinstance(sample, dict) and (sample.get("node"), sample.get("gateway_observation_session_id")) != scope:
+        if isinstance(sample, dict) and (sample.get("node") != identity.get("node")
+                or sample.get("gateway_observation_session_id") != session):
             row["identity"] = {key: value for key, value in identity.items() if key != "clock_sample"}

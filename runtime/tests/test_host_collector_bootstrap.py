@@ -161,8 +161,10 @@ class CollectorBootstrapTests(unittest.TestCase):
                                               "pod_labels": {"app": "serving-engine"}}}}}
         event = {"kind": "process_exec", "binary": "/usr/bin/id",
                  "observed_at": "2026-12-04T00:29:09.398292+00:00",
-                 "identity": {"state": "confirmed", "pod_uid": "engine-uid", "node": "w1", "pid": 101,
-                              "clock_sample": {"gateway_observation_session_id": "current"}}}
+                 "identity": {"state": "confirmed", "pod_uid": "engine-uid", "node": "w1", "pid": 101},
+                 "request_attribution": {"actor_state": "confirmed", "request": {
+                     "clock": {"state": "bounded", "gateway_observation_session_id": "current"},
+                     "clock_derivation": "bridged"}}}
         operator = {"started_at": "2026-12-04T00:29:09Z", "ended_at": "2026-12-04T00:29:10Z",
                     "pod_uid": "engine-uid", "exit_code": 0}
         with tempfile.TemporaryDirectory() as folder:
@@ -173,10 +175,28 @@ class CollectorBootstrapTests(unittest.TestCase):
                             {"observed_at": "2026-12-04T00:29:09.699999Z"}):
                 self.assertEqual(collector.operator_exec_samples(path, operator, [{**event, **changed}], {"w1"}, "current"), (1, 0))
             self.assertEqual(collector.operator_exec_samples(path, operator, [event], {"w1"}, "previous"), (1, 0))
+            attached_only = {**event, "request_attribution": {}, "identity": {
+                **event["identity"], "clock_sample": {"gateway_observation_session_id": "current"}}}
+            self.assertEqual(collector.operator_exec_samples(path, operator, [attached_only], {"w1"}, "current"), (1, 0))
             wrong_pod = deepcopy(row)
             wrong_pod["process_exec"]["process"]["pod"]["pod_labels"]["app"] = "other"
             path.write_text(json.dumps(wrong_pod) + "\n")
             self.assertEqual(collector.operator_exec_samples(path, operator, [event], {"w1"}, "current"), (0, 0))
+
+    def test_gateway_gate_keeps_checking_after_api_errors(self):
+        from datetime import datetime, timezone
+
+        with tempfile.TemporaryDirectory() as folder:
+            token = Path(folder) / "reader"
+            token.write_text("local-test-token")
+            args = SimpleNamespace(token_file=token, gateway_url="http://local", gateway_session="current",
+                                   operator_exec_evidence=None, environment="lab", run_id="test")
+            with patch.object(collector, "api", side_effect=[OSError(), ValueError(), OSError(), {}]) as query:
+                rows = collector.gateway_gate_rows(args, datetime.now(timezone.utc), set(), "serving-lab", "app=serving-engine")
+            self.assertEqual(query.call_count, 4)
+            self.assertIn("current Gateway session", {name for name, _, _ in rows})
+            self.assertIn("17-4 engine process_exec", {name for name, _, _ in rows})
+            self.assertFalse(any(ok for _, ok, _ in rows))
 
     def test_rbac_is_scoped_to_exact_read_and_sensor_subresources(self):
         items = collector.rbac(["tetra-a", "tetra-b"], ["relay-a"])["items"]

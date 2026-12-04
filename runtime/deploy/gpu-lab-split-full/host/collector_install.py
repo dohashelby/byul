@@ -585,10 +585,13 @@ def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes
         actor = event.get("identity")
         if event.get("kind") != "process_exec" or not isinstance(actor, dict):
             continue
-        sample = actor.get("clock_sample")
+        attribution = event.get("request_attribution") or {}
+        request = attribution.get("request") or {}
+        clock = request.get("clock") or {}
         if (actor.get("state") != "confirmed" or actor.get("pod_uid") != pod_uid
-                or actor.get("node") not in engine_nodes or not isinstance(sample, dict)
-                or sample.get("gateway_observation_session_id") != session):
+                or actor.get("node") not in engine_nodes or attribution.get("actor_state") != "confirmed"
+                or clock.get("state") != "bounded" or clock.get("gateway_observation_session_id") != session
+                or request.get("clock_derivation") not in (None, "direct", "intersection", "bridged")):
             continue
         try:
             observed = datetime.fromisoformat(event["observed_at"].replace("Z", "+00:00"))
@@ -597,6 +600,70 @@ def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes
         if (observed, event.get("binary"), actor.get("pid")) in stamps:
             confirmed += 1
     return len(stamps), confirmed
+
+
+def gateway_gate_rows(args, started: datetime, matched_nodes: set, namespace: str, label: str) -> list:
+    rows = []
+    try:
+        token = args.token_file.read_text().strip()
+        if not token:
+            raise ValueError("empty token")
+    except (OSError, ValueError, AttributeError) as error:
+        rows.append(("authenticated Gateway API", False, type(error).__name__))
+        token = None
+
+    def fetch(path: str) -> dict:
+        if token is not None:
+            try:
+                document = api(args.gateway_url, token, path)
+                if not isinstance(document, dict):
+                    raise ValueError("unexpected response")
+                return document
+            except (OSError, ValueError, TypeError) as error:
+                rows.append((path, False, type(error).__name__))
+        return {}
+
+    status = fetch("/api/status")
+    session = status.get("observation_session_id")
+    rows.append(("current Gateway session", session == args.gateway_session, str(session)))
+    collectors = fetch("/api/collectors").get("collectors") or []
+    by_source = {c.get("source"): c for c in collectors if isinstance(c, dict)}
+    for source in ("observation_feed_hubble", "observation_feed_tetragon", "target_pods"):
+        state = by_source.get(source, {}).get("state")
+        rows.append((source, state == "ok", str(state)))
+
+    for source in ("hubble", "tetragon"):
+        matches = []
+        for event in fetch(f"/api/observations?source={source}").get("observations") or []:
+            if (not isinstance(event, dict) or event.get("environment") != args.environment
+                    or event.get("run_id") != args.run_id or event.get("data_origin") != "real"):
+                continue
+            try:
+                observed = datetime.fromisoformat(event["observed_at"].replace("Z", "+00:00"))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if observed.tzinfo and observed >= started:
+                matches.append(event)
+        if source == "hubble":
+            good = [e for e in matches if any(isinstance(e.get(side), dict)
+                    and e[side].get("namespace") == namespace and e[side].get("pod") for side in ("src", "dst"))]
+            rows.append(("hubble scoped sample", bool(good), f"real scope={args.environment}/{args.run_id}; count={len(good)}"))
+            continue
+        if args.operator_exec_evidence is None:
+            rows.append(("17-4 engine process_exec", False, "waiting for --operator-exec-evidence"))
+            continue
+        try:
+            operator = json.loads(args.operator_exec_evidence.read_text())["operator"]
+            feed_count, confirmed = operator_exec_samples(
+                OBS / "tetragon.jsonl", operator, matches, matched_nodes, args.gateway_session,
+                namespace=namespace, label=label,
+            )
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            rows.append(("17-4 engine process_exec", False, type(error).__name__))
+        else:
+            rows.append(("17-4 engine process_exec", (feed_count, confirmed) == (1, 1),
+                         f"raw feed={feed_count}, Gateway current identity and clock={confirmed}"))
+    return rows
 
 
 def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
@@ -705,45 +772,7 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
         rows.append(("engine node clock sample", bool(matched_nodes), ",".join(sorted(matched_nodes)) or "absent"))
     except (OSError, ValueError, TypeError):
         rows.append(("engine node clock sample", False, "missing-or-invalid"))
-    try:
-        token = args.token_file.read_text().strip()
-        status = api(args.gateway_url, token, "/api/status")
-        collectors = api(args.gateway_url, token, "/api/collectors")
-        session = status.get("observation_session_id")
-        rows.append(("current Gateway session", session == args.gateway_session, str(session)))
-        by_source = {c.get("source"): c for c in collectors.get("collectors", [])}
-        for source in ("observation_feed_hubble", "observation_feed_tetragon", "target_pods"):
-            state = by_source.get(source, {}).get("state")
-            rows.append((source, state == "ok", str(state)))
-        for source in ("hubble", "tetragon"):
-            doc = api(args.gateway_url, token, f"/api/observations?source={source}")
-            matches = []
-            for event in doc.get("observations", []):
-                if event.get("environment") != args.environment or event.get("run_id") != args.run_id or event.get("data_origin") != "real":
-                    continue
-                try:
-                    observed = datetime.fromisoformat(event["observed_at"].replace("Z", "+00:00")).astimezone(timezone.utc)
-                except (ValueError, KeyError, TypeError):
-                    continue
-                if observed >= started:
-                    matches.append(event)
-            if source == "tetragon":
-                if args.operator_exec_evidence is None:
-                    rows.append(("17-4 engine process_exec", False, "waiting for --operator-exec-evidence"))
-                    continue
-                operator = json.loads(args.operator_exec_evidence.read_text())["operator"]
-                feed_count, confirmed = operator_exec_samples(
-                    OBS / "tetragon.jsonl", operator, matches, matched_nodes, args.gateway_session,
-                    namespace=namespace, label=label,
-                )
-                rows.append(("17-4 engine process_exec", (feed_count, confirmed) == (1, 1),
-                             f"raw feed={feed_count}, Gateway current identity and clock={confirmed}"))
-                continue
-            else:
-                good = [e for e in matches if any(isinstance(e.get(side), dict) and e[side].get("namespace") == NAMESPACE and e[side].get("pod") for side in ("src", "dst"))]
-            rows.append((source + " scoped sample", bool(good), f"real scope={args.environment}/{args.run_id}; count={len(good)}"))
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        rows.append(("authenticated Gateway API", False, type(error).__name__))
+    rows.extend(gateway_gate_rows(args, started, matched_nodes, namespace, label))
     print("BYUL collector pre-injection gate")
     for label, okay, detail in rows:
         print(f"{'PASS' if okay else 'STOP'}  {label:32} {detail}")

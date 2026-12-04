@@ -148,6 +148,21 @@ class IncidentCliTests(unittest.TestCase):
             self.assertEqual(payload["verdict"], "candidate_set")
             self.assertIsNone(payload["sole_request"])
             self.assertEqual(payload["reason"], "degraded_coverage")
+            (audit_dir / "audit-loss.jsonl").unlink()
+            original = json.loads(obs_path.read_text())
+            sample = original["identity"]["clock_sample"]
+            left = {**sample, "valid_from": _iso(base, 8), "sampled_at": _iso(base, 8),
+                    "valid_until": _iso(base, 9), "evidence_sha256": "b" * 64}
+            right = {**sample, "valid_from": _iso(base, 12), "sampled_at": _iso(base, 12),
+                     "valid_until": _iso(base, 13), "evidence_sha256": "c" * 64}
+            decoy = {**sample, "gateway_observation_session_id": "0" * 32,
+                     "offset_lower_ms": 4000, "offset_upper_ms": 5000}
+            obs_path.write_text("".join(json.dumps({"observed_at": row["sampled_at"], "clock_sample": row}) + "\n"
+                                        for row in (left, right, decoy)), encoding="utf-8")
+            payload = query()
+            self.assertEqual(payload["window"]["clock_derivations"], ["bridged"])
+            self.assertEqual(payload["verdict"], "sole")
+            self.assertEqual(payload["sole_request"]["request_id"], rid)
 
     def test_incident_attribute_cli_matches_api_project_request_attribution_and_17_4_not_sole(self) -> None:
         from serving_runtime.observation.request_attribution import project_request_attribution

@@ -20,6 +20,10 @@
 
 scoped 수집 설치기 `host/collector_install.py`의 `install`, `check-host`, `check`는 엔진 실행·종료 스트림에 `--engine-process-namespace`(기본 `serving-lab`)와 `--engine-process-label`(기본 `app=serving-engine`)을 받는다. 사용자 지정 시 두 점검에도 같은 값을 넘기고 대상 스냅숏·신원 수집 범위와 이미 승인된 RBAC를 맞춘다. 설치기는 유닛을 다시 읽은 뒤 실행 중인 스트림을 재시작한다. root로 실행하는 설치 후 점검은 스트림의 실제 시작 인자를 확인한다. 현장 게이트는 17-4에서 같은 엔진 Pod 실행 사건이 원본 피드와 Gateway 조회에 들어온 경우 통과한다.
 
+현장 게이트는 Gateway 조회의 확인 신원과 현재 세션에 대해 계산한 시계를 사용한다. 현재 세션의 같은 노드에서 사건 앞뒤에 수집한 직접 표본으로 연결한 `bridged`도 유효하다. `incident attribute`와 `incident stage-latency`에 `--clock-snapshot`으로 캡처한 `tetragon-identities.json`, `--clock-context`로 같은 Kubernetes context를 지정하면 같은 표본을 재생한다.
+
+AWS 회차를 시작하기 전에 `BYUL_PREVIOUS_CLOCK_FIELD`를 직전 회차의 원본 `17-4` 디렉터리로 지정해 `tests/test_incident_clock_field.py`를 실행한다. 원본 피드와 Gateway 사건 대조, 사건별 시계·후보·판정의 Gateway/CLI 일치, 운영자 사건 신원 확인과 단독 0건을 확인한다.
+
 `409cdaf8` 보충 회차에서 `target_pods`는 `ok`였으나 두 센서 수집기는 `observation writer heartbeat is missing`이었다. 당시 사용한 snapshot 전용 작성기는 센서 JSONL과 heartbeat를 만들지 않는다. 별도 원본 수집 결과는 보존하되 위 서비스와 Gateway 수집 상태를 재시험에서 직접 확인한다.
 
 ## 기록 볼륨

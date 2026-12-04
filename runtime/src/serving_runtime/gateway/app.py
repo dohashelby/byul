@@ -282,7 +282,8 @@ class GatewayApp:
             **(
                 {
                     "late_clock": snapshot_clock_resolver(
-                        config.tetragon_identities_path, lambda: getattr(self, "_tetragon_context", None)
+                        config.tetragon_identities_path, lambda: getattr(self, "_tetragon_context", None),
+                        session=self.observation_session_id,
                     )
                 }
                 if config.tetragon_identities_path

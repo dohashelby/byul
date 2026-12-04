@@ -5,18 +5,18 @@ from datetime import timedelta
 from pathlib import Path
 import re
 
-from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
+from serving_runtime.enforcement.attribution import clock_sample_window, resolve_clock_sample, timestamp
 from serving_runtime.enforcement.events import EventError, UnsupportedTetragonEvent, parse_tetragon
 from serving_runtime.observation.engine_receipts import REQUEST_ID
 from serving_runtime.observation.incident_clock import (
-    clock_gap_window, gateway_clock_scope, keep_scoped_event_clocks, load_latest_clock_sample,
+    gateway_clock_scope, gateway_clock_session, keep_scoped_event_clocks, load_incident_clock_index,
+    resolve_incident_clock_window,
 )
 from serving_runtime.observation.plugin_attribution import (
     build_plugin_attribution_evidence,
     load_engine_audit_bundle,
     pod_matches_filter,
     read_slots_from_dir,
-    widen_engine_window,
 )
 from serving_runtime.observation.relay_gaps import read_relay_gap_coverage
 from serving_runtime.observation.window_reader import (
@@ -655,6 +655,8 @@ def attribute_incident_window(
     end_at: str,
     pod: str | None = None,
     read_options: WindowReadOptions | None = None,
+    clock_snapshot_path: str | Path | None = None,
+    clock_context: str | None = None,
 ) -> dict:
     """Attribute Tetragon events in [start_at, end_at] via project_request_attribution over window_reader inputs."""
     gw_start, gw_end = timestamp(start_at), timestamp(end_at)
@@ -681,11 +683,14 @@ def attribute_incident_window(
         max_read_bytes=opts.max_read_bytes,
     )
     scope = gateway_clock_scope(gw_rows, pod, gw_end)
-    fallback_clock = load_latest_clock_sample(
-        observation_records_path, start_dt=gw_start, end_dt=gw_end, scope=scope,
-    ) if scope else None
-    eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, fallback_clock)
-    keep_scoped_event_clocks(obs_rows, scope)
+    session = gateway_clock_session(gw_rows, gw_end)
+    clock_index = load_incident_clock_index(
+        observation_records_path, start_dt=gw_start, end_dt=gw_end, session=session,
+        snapshot_path=clock_snapshot_path, context=clock_context,
+    )
+    clock_window = resolve_incident_clock_window(clock_index, gw_start, gw_end, scope)
+    eng_start, eng_end = clock_window.engine_bounds(gw_start, gw_end) if clock_window else (gw_start, gw_end)
+    keep_scoped_event_clocks(obs_rows, session)
     gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
 
     audit_bundle = None
@@ -697,7 +702,7 @@ def attribute_incident_window(
             end_dt=eng_end,
             margin_s=60.0,
             max_read_bytes=opts.max_read_bytes,
-            gap_window=clock_gap_window(gw_start, gw_end, fallback_clock if clock_state == "bounded" else None),
+            gap_window=clock_window.gap_bounds(gw_start, gw_end) if clock_window else (gw_start, gw_end),
         )
         slot_rows, slot_corrupt = read_slots_from_dir(engine_audit_path)
         audit_records.extend(slot_rows)
@@ -708,7 +713,7 @@ def attribute_incident_window(
     projected = project_request_attribution(
         obs_rows,
         gw_adapter,
-        late_clock=(lambda node, _at: (fallback_clock if node == scope[0] else None, None)) if scope else None,
+        late_clock=(lambda node, at: resolve_clock_sample(clock_index, node=node, at=at, session=session)) if session else None,
         engine_audit_path=engine_audit_path,
         audit_bundle=audit_bundle,
     )
@@ -718,7 +723,7 @@ def attribute_incident_window(
             "end_at": gw_end.isoformat(),
             "engine_start_at": eng_start.isoformat(),
             "engine_end_at": eng_end.isoformat(),
-            "clock_state": clock_state,
+            "clock_state": "bounded" if clock_window else "clock_unknown",
             "pod": pod,
         },
         "events": projected,

@@ -10,7 +10,7 @@ from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.enforcement.process_events import tetragon_event_category
-from serving_runtime.observation.incident_clock import clock_gap_window
+from serving_runtime.observation.incident_clock import IncidentClockWindow, clock_gap_window
 from serving_runtime.observation.relay_gaps import (
     RELAY_GAPS_FILENAME,
     read_relay_gap_coverage,
@@ -733,6 +733,7 @@ def query_stage_latency_window(
     min_stage_duration_ms: float = 100.0,
     pod: str | None = None,
     clock_sample: dict[str, Any] | None = None,
+    clock_window: IncidentClockWindow | None = None,
     read_options: WindowReadOptions | None = None,
 ) -> dict[str, Any]:
     """Query stage CPU hits and separate grammar elapsed candidates in a latency window."""
@@ -744,6 +745,11 @@ def query_stage_latency_window(
 
     opts = read_options or WindowReadOptions()
     eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, clock_sample)
+    gap_window = clock_gap_window(gw_start, gw_end, clock_sample if clock_state == "bounded" else None)
+    if clock_window is not None:
+        eng_start, eng_end = clock_window.engine_bounds(gw_start, gw_end)
+        clock_state = "bounded"
+        gap_window = clock_window.gap_bounds(gw_start, gw_end)
     audit_records: list[dict[str, Any]] = []
     coverage: dict[str, Any] | None = None
     if engine_audit_path is not None:
@@ -754,7 +760,7 @@ def query_stage_latency_window(
             margin_s=60.0,
             max_read_bytes=opts.max_read_bytes,
             row_filter=make_stage_latency_filter(min_stage_duration_ms, _DEFAULT_LATENCY_STAGES, timestamp),
-            gap_window=clock_gap_window(gw_start, gw_end, clock_sample if clock_state == "bounded" else None),
+            gap_window=gap_window,
         )
     if isinstance(gateway_records, (str, Path)):
         time_candidates, gateway_coverage = read_gateway_candidates_window(
@@ -775,6 +781,7 @@ def query_stage_latency_window(
             "engine_start_at": eng_start.isoformat(),
             "engine_end_at": eng_end.isoformat(),
             "clock_state": clock_state,
+            **({"clock_derivations": list(clock_window.derivations)} if clock_window else {}),
             "min_stage_duration_ms": min_stage_duration_ms,
             "pod": pod,
         },

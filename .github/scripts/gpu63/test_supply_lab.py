@@ -211,6 +211,6 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(values, {name: getattr(b1, name) for name in names})
         with self.assertRaisesRegex(ValueError, "TOOL_CONSTANTS_UNAVAILABLE"):
             supply_lab._tool_constants("b1_plugin_cpu", {"FIXTURE_SCOPE", "NO_SUCH_CONSTANT"})
-        with patch.dict("sys.modules", {"tools.b1_plugin_cpu": None, "tools.lif14_profiler_cpu": None}):
+        with patch.dict("sys.modules", {"tools.lif14_profiler_cpu": None}):  # the pytest chain is unavailable
             assets = supply_lab.plugin_assets()
         self.assertIn("plugin-cases.json", assets)

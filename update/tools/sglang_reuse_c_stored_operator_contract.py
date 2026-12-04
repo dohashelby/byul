@@ -63,7 +63,7 @@ def review(inputs):
     required={'schema', 'cycle_id', 'bridge', 'driver'}
     if (type(inputs) is not dict or set(inputs) not in (required,required|{'require_selector_preservation'})
             or inputs['schema'] != 'guard-owned-stored-operator-contract-input/1'
-            or type(inputs['cycle_id']) is not str or not re.fullmatch(r'R[0-9]{1,4}', inputs['cycle_id'])
+            or type(inputs['cycle_id']) is not str or not re.fullmatch(r'R[0-9]{1,4}(?:-scope-dev)?', inputs['cycle_id'])
             or 'require_selector_preservation' in inputs and inputs['require_selector_preservation'] is not True):
         raise ValueError('C_STORED_OPERATOR_INPUT_INVALID')
     raw = {k: _read(inputs[k], 256*1024) for k in ('bridge', 'driver')}

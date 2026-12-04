@@ -61,6 +61,9 @@ class OwnedNormalResponseFixture:
         self._get_raw = None
         self._completed_proof = None
         self._clock_diagnostic = None
+        self._dispatch_plans = {}
+        self._dispatch_started = set()
+        self._dispatch_diagnostic = None
         self._check_time(stage='constructor')
 
     def _fail(self, code):
@@ -125,9 +128,11 @@ class OwnedNormalResponseFixture:
         self._state = 'CREATE_PLANNED'
         self._history.append({'phase':'create-planned','at':now.isoformat(),
                               'request_body_sha256':sha256_hex(canonical_json(body))})
-        return {'method':'POST','path':'/v1/responses','body':body,
+        request = {'method':'POST','path':'/v1/responses','body':body,
                 'scope_sha256':sha256_hex(canonical_json(self._scope)),
                 'owner_principal_sha256':self._scope['owner_principal_sha256']}
+        self._dispatch_plans['POST'] = deepcopy(request)
+        return request
 
     def accept_create(self, raw, *, status, session, target_sha256, owner_principal_sha256):
         now = self._require('CREATE_PLANNED',stage='accept_create')
@@ -149,9 +154,65 @@ class OwnedNormalResponseFixture:
         now = self._require('CREATED',stage='get_request')
         self._state = 'GET_PLANNED'
         self._history.append({'phase':'get-planned','at':now.isoformat()})
-        return {'method':'GET','path':'/v1/responses/'+self._object_id,
+        request = {'method':'GET','path':'/v1/responses/'+self._object_id,
                 'scope_sha256':sha256_hex(canonical_json(self._scope)),
                 'owner_principal_sha256':self._scope['owner_principal_sha256']}
+        self._dispatch_plans['GET'] = deepcopy(request)
+        return request
+
+    def dispatch_once(self, request, sender):
+        """Recheck a bound plan immediately before one approved transport call.
+
+        No HTTP client/credentials/retry is provided. Main supplies its existing
+        same-owner transport and persistent attempt journal. A callback entry
+        is not proof that HTTP started or that any worker/store effect occurred.
+        An exception invalidates this lifetime and preserves its original type.
+        """
+        method = request.get('method') if type(request) is dict else None
+        self._dispatch_diagnostic = {
+            'schema':'guard-owned-response-dispatch-diagnostic/1',
+            'scope_sha256':sha256_hex(canonical_json(self._scope)),
+            'method':method if method in ('POST','GET') else None,
+            'callback_entered':False,'outcome':'NOT_DISPATCHED','error_type':None,
+            'prior_callback_methods':sorted(self._dispatch_started),
+            'callback_may_have_started_in_lifetime':bool(self._dispatch_started),
+            'request_plan_sha256':None,'clock':None,'retry_authorized':False,
+            'HTTP_effect_verified':False,'principal_authenticated':False,'whole_scope_complete':False}
+        diagnostic = self._dispatch_diagnostic
+        try:
+            if method not in ('POST','GET') or request != self._dispatch_plans.get(method):
+                self._fail('C_OWNER_FIXTURE_DISPATCH_PLAN_CHANGED')
+            self._require('CREATE_PLANNED' if method=='POST' else 'GET_PLANNED',
+                          stage='dispatch_create' if method=='POST' else 'dispatch_get')
+            diagnostic['clock'] = deepcopy(self._clock_diagnostic)
+            diagnostic['request_plan_sha256'] = sha256_hex(canonical_json(self._dispatch_plans[method]))
+            if method in self._dispatch_started:
+                self._fail('C_OWNER_FIXTURE_DISPATCH_REPLAY')
+            if not callable(sender):
+                self._fail('C_OWNER_FIXTURE_SENDER_INVALID')
+            # Mark before entering the transport, including uncertain outcomes.
+            self._dispatch_started.add(method)
+            diagnostic.update(callback_entered=True,callback_may_have_started_in_lifetime=True,
+                              outcome='CALLBACK_ENTERED')
+            raw,status = sender(deepcopy(self._dispatch_plans[method]))
+            if type(raw) is not bytes or len(raw)>128*1024 or type(status) is not int or not 100<=status<=599:
+                self._fail('C_OWNER_FIXTURE_TRANSPORT_RESULT_INVALID')
+            diagnostic.update(outcome='RETURNED',response_sha256=sha256_hex(raw),response_bytes=len(raw),status=status)
+            return raw,status
+        except BaseException as error:
+            self._state = 'INVALIDATED'
+            diagnostic.update(outcome='ERROR',error_type=type(error).__name__,
+                              clock=deepcopy(self._clock_diagnostic))
+            # No exception text, raw object ID/body or transport command is saved.
+            try:
+                error.fixture_dispatch_diagnostic = deepcopy(diagnostic)
+            except (AttributeError,TypeError):
+                pass
+            raise
+
+    def dispatch_diagnostic(self):
+        """Bounded copy for main's actual attempt journal; never retry approval."""
+        return deepcopy(self._dispatch_diagnostic)
 
     def accept_get(self, raw, *, status, session, target_sha256, owner_principal_sha256):
         now = self._require('GET_PLANNED',stage='accept_get')

@@ -8,11 +8,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from serving_runtime.gateway.agent_audit import AuditDigestKey
+from serving_runtime.gateway.image_dimensions import image_dimensions
 from serving_runtime.policy.multimodal_opening import MultimodalOpeningPolicy
 
 _IMAGE_DOMAIN = b"serving-runtime/chat-image/v1\x00"
 _MIME_PREFIX = "data:image/"
 _ENCODING_SUFFIX = ";base64"
+_MAX_IMAGE_SIDE = 8192
+_MAX_IMAGE_PIXELS = 16_777_216
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,11 @@ def _summarize_image(image: _InlineImage, key: AuditDigestKey | None) -> dict[st
         raise ImageValidationError("IMAGE_BASE64_INVALID", "image data must be valid base64")
     if not _has_expected_magic(decoded, image.mime):
         raise ImageValidationError("IMAGE_FORMAT_MISMATCH", "image header does not match the declared MIME type")
+    dimensions = image_dimensions(decoded, image.mime)
+    if dimensions is not None:
+        width, height = dimensions
+        if max(width, height) > _MAX_IMAGE_SIDE or width * height > _MAX_IMAGE_PIXELS:
+            raise ImageValidationError("IMAGE_DIMENSIONS_EXCEEDED", "image dimensions exceed the Gateway limit", 413)
     summary: dict[str, Any] = {"bytes": image.size}
     if key is not None and (digest := key.digest(_IMAGE_DOMAIN, decoded)) is not None:
         summary["hmac_sha256"] = digest

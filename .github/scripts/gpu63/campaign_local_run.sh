@@ -254,7 +254,8 @@ set -euo pipefail
 umask 077
 stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9
 # Idempotent: a start retried after a dropped connection never starts a second workload.
-if [ -e "$stage/workload.started" ] || [ -e "$stage/workload.exit" ] || systemctl is-active --quiet "$unit" \
+if [ -e "$stage/workload.once" ] || [ -e "$stage/workload.started" ] || [ -e "$stage/workload.exit" ] \
+        || systemctl is-active --quiet "$unit" \
         || [ "$(systemctl show -p LoadState --value "$unit" 2>/dev/null)" = loaded ]; then
     echo already-started
     exit 0
@@ -265,17 +266,26 @@ cat >"$stage/unit.sh" <<'UNIT'
 # Main process of the transient unit (root): run the workload, forward one SIGTERM, record its exit status.
 stage=$1
 shift
-exec >"$stage/workload.stdout" 2>"$stage/workload.stderr" </dev/null
+# Run the workload once per run root. A restart of this unit from outside (14th campaign, 2026-12-04:
+# the same unit was stopped and started again on the node) must not run the front step a second time
+# over the first run's export, nor erase its output. mkdir is the atomic once-marker.
+if ! mkdir "$stage/workload.once" 2>/dev/null; then
+    printf '%s REFUSED_SECOND_START invocation=%s\n' "$(date -u +%FT%TZ)" "${INVOCATION_ID:-unknown}" >>"$stage/workload.starts"
+    exit 0
+fi
+exec >>"$stage/workload.stdout" 2>>"$stage/workload.stderr" </dev/null
+printf '%s START pid=%s invocation=%s\n' "$(date -u +%FT%TZ)" "$$" "${INVOCATION_ID:-unknown}" >>"$stage/workload.starts"
 : >"$stage/workload.started"
 "$@" &
 child=$!
-trap 'kill -TERM "$child" 2>/dev/null || true' TERM
+trap 'printf "%s SIGTERM_RECEIVED\n" "$(date -u +%FT%TZ)" >>"$stage/workload.starts"; kill -TERM "$child" 2>/dev/null || true' TERM
 status=0
 wait "$child" || status=$?
 while kill -0 "$child" 2>/dev/null; do
     status=0
     wait "$child" || status=$?
 done
+printf '%s EXIT status=%s\n' "$(date -u +%FT%TZ)" "$status" >>"$stage/workload.starts"
 printf '%s\n' "$status" >"$stage/workload.exit.part"
 mv -f "$stage/workload.exit.part" "$stage/workload.exit"
 UNIT
@@ -305,6 +315,7 @@ REMOTE
 done
 [ "$start_status" -eq 0 ] || { receipt "WORKLOAD_START_FAILED $start_status"; exit 3; }
 workload_running=1
+started_epoch=$(date +%s)
 receipt WORKLOAD_STARTED_DETACHED
 
 # Poll with short SSH calls. One failed poll is never a workload failure: the Mac may be offline.
@@ -368,6 +379,13 @@ workload_running=0
 [ "$runner_status" = 255 ] && workload_running=1  # still possibly running: the cleanup tries a stop
 fetch "$out/workload.stdout" plain "sudo -n cat $stage/workload.stdout" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE stdout"
 fetch "$out/workload.stderr" plain "sudo -n cat $stage/workload.stderr" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE stderr"
+# Who started or stopped the unit (14th campaign: an outside restart ran the front step twice). Reads only.
+fetch "$out/workload.starts" plain "sudo -n cat $stage/workload.starts" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE starts"
+fetch "$out/node-journal.txt" plain "sudo -n journalctl -o short-iso --no-pager --since @$((started_epoch - 120)) -u $unit -u apt-daily.service -u apt-daily-upgrade.service -u unattended-upgrades.service -u kubelet -u containerd 2>&1 | tail -n 400; echo '--- sudo'; sudo -n journalctl -o short-iso --no-pager --since @$((started_epoch - 120)) _COMM=sudo 2>&1 | tail -n 200; echo '--- needrestart'; sudo -n journalctl -o short-iso --no-pager --since @$((started_epoch - 120)) 2>&1 | grep -iE 'needrestart|unattended|dpkg' | tail -n 100" \
+    || receipt "NODE_JOURNAL_UNAVAILABLE"
+starts=$(grep -c ' START ' "$out/workload.starts" 2>/dev/null) || true; starts=${starts:-0}
+refused=$(grep -c REFUSED_SECOND_START "$out/workload.starts" 2>/dev/null) || true; refused=${refused:-0}
+if [ "$starts" -gt 1 ] || [ "$refused" -gt 0 ]; then receipt "WORKLOAD_RESTART_DETECTED starts=$starts refused=$refused"; fi
 printf '%s\n' "$runner_status" >"$out/workload.exit"
 if [ "$mode" = preboot ]; then
     # Readiness reports only (not evidence, not a run): preboot.json and preboot-<version>.json.

@@ -40,6 +40,7 @@ class ObservationFeed:
     _SEEN_LIMIT = 10_000
     _MAX_BATCH_BYTES = 4 * 1024 * 1024
     _MAX_LINE_BYTES = 1024 * 1024
+    _IDENTITY_WAIT_S = 12
 
     def __init__(
         self,
@@ -688,7 +689,7 @@ class ObservationFeed:
                 data_origin=self.data_origin,
             )
 
-        raw_lines = payload[:complete_length].splitlines()
+        raw_lines = payload[:complete_length].splitlines(keepends=True)
         accepted_count = 0
         duplicate_count = 0
         out_of_window_count = 0
@@ -697,7 +698,11 @@ class ObservationFeed:
         skipped_count = 0
         rejected: list[dict[str, Any]] = []
         first_line_number = self._line_number + 1
-        for index, raw_line in enumerate(raw_lines, start=1):
+        processed = consumed = 0
+        for index, raw_record in enumerate(raw_lines, start=1):
+            processed = index
+            consumed += len(raw_record)
+            raw_line = raw_record.removesuffix(b"\n").removesuffix(b"\r")
             line_number = self._line_number + index
             if len(raw_line) > self._MAX_LINE_BYTES:
                 rejected.append(
@@ -769,6 +774,12 @@ class ObservationFeed:
             if event_key in self._seen_set:
                 duplicate_count += 1
                 continue
+            if self._await_identity_sample(item, identity_index):
+                # Keep this row at the durable cursor. The next collection
+                # retries it with a fresh index before consuming newer rows.
+                processed -= 1
+                consumed -= len(raw_record)
+                break
             if losses:
                 loss = losses[0]
                 self._lost_events_total += loss["num_events_lost"]
@@ -787,8 +798,8 @@ class ObservationFeed:
             self._remember(event_key)
             accepted_count += 1
 
-        self._offset += complete_length
-        self._line_number += len(raw_lines)
+        self._offset += consumed
+        self._line_number += processed
         self._corrupt_lines_total += corrupt_count
         self._skipped_unsupported_total += skipped_count
         self._out_of_window_total += out_of_window_count
@@ -797,7 +808,7 @@ class ObservationFeed:
         self._save_checkpoint(heartbeat)
         value = self._status(
             mode=mode,
-            processed=len(raw_lines),
+            processed=processed,
             accepted=accepted_count,
             duplicates=duplicate_count,
             rejected=rejected,
@@ -807,8 +818,26 @@ class ObservationFeed:
             idle=False,
         )
         value["checkpoint_reset_reason"] = checkpoint_error
+        if processed < len(raw_lines):
+            value["waiting_for_identity_sample"] = True
         self._checkpoint_error = None
         return (
             value,
             self.data_origin,
         )
+
+    def _await_identity_sample(self, item: dict, identity_index: dict | None) -> bool:
+        if item.get("kind") not in {"process_exec", "process_exit"}:
+            return False
+        identity = item.get("identity")
+        if (not isinstance(identity, dict) or identity.get("reason") != "event_outside_identity_window"
+                or not identity_index or identity_index.get("state") != "ok"):
+            return False
+        from serving_runtime.enforcement.attribution import timestamp
+
+        observed = timestamp(item.get("observed_at"))
+        sampled = timestamp(identity_index.get("generated_at"))
+        if observed is None or sampled is None or observed <= sampled:
+            return False
+        age = (datetime.now(timezone.utc) - observed).total_seconds()
+        return -1 <= age <= self._IDENTITY_WAIT_S

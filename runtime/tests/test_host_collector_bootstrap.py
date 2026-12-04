@@ -171,6 +171,12 @@ class CollectorBootstrapTests(unittest.TestCase):
             path = Path(folder) / "tetragon.jsonl"
             path.write_text(json.dumps(row) + "\n")
             self.assertEqual(collector.operator_exec_samples(path, operator, [event], {"w1"}, "current"), (1, 1))
+            direct = deepcopy(event)
+            direct["request_attribution"]["request"].pop("clock_derivation")
+            self.assertEqual(collector.operator_exec_samples(path, operator, [direct], {"w1"}, "current"), (1, 1))
+            intersection = deepcopy(event)
+            intersection["request_attribution"]["request"]["clock_derivation"] = "intersection"
+            self.assertEqual(collector.operator_exec_samples(path, operator, [intersection], {"w1"}, "current"), (1, 0))
             for changed in ({"kind": "process_exit"}, {"binary": "/bin/sleep"},
                             {"observed_at": "2026-12-04T00:29:09.699999Z"}):
                 self.assertEqual(collector.operator_exec_samples(path, operator, [{**event, **changed}], {"w1"}, "current"), (1, 0))

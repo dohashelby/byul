@@ -591,7 +591,7 @@ def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes
         if (actor.get("state") != "confirmed" or actor.get("pod_uid") != pod_uid
                 or actor.get("node") not in engine_nodes or attribution.get("actor_state") != "confirmed"
                 or clock.get("state") != "bounded" or clock.get("gateway_observation_session_id") != session
-                or request.get("clock_derivation") not in (None, "direct", "intersection", "bridged")):
+                or request.get("clock_derivation") not in (None, "direct", "bridged")):
             continue
         try:
             observed = datetime.fromisoformat(event["observed_at"].replace("Z", "+00:00"))

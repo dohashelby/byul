@@ -20,6 +20,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_request_lifetime", "sglang_owned_request_options_bind",
     "sglang_owned_sampling_inputs", "sglang_owned_template_inputs",
     "sglang_owned_input_session", "sglang_owned_input_parse",
+    "sglang_owned_model_session", "sglang_owned_model_exact_selection_bind", "sglang_owned_model_parse",
 })
 
 
@@ -64,13 +65,7 @@ class SGLangProvider(EngineProvider):
             from .native_a.sglang_reuse_a_factory import evidence_contract
 
             return evidence_contract(name, *args, **kwargs)
-        if name == "sglang_owned_options_review":
-            from .native_a.sglang_reuse_a_factory import evidence_contract
-            from .native_c.asset_sources import asset_bytes
-
-            reader = asset_bytes("assets/sglang_profiler_recording_reader_v1.py.txt")
-            return evidence_contract(name, *args, reader_template=reader, **kwargs)
-        if name == "sglang_owned_input_capture":
+        if name in {"sglang_owned_options_review", "sglang_owned_input_capture", "sglang_owned_model_capture"}:
             from .native_a.sglang_reuse_a_factory import evidence_contract
             from .native_c.asset_sources import asset_bytes
 

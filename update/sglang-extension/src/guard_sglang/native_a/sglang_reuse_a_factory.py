@@ -76,7 +76,15 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_input_session':
+    if name=='sglang_owned_model_session':
+        from .sglang_reuse_a_model_preparation import candidate_session as selected
+    elif name=='sglang_owned_model_exact_selection_bind':
+        from .sglang_reuse_a_model_preparation import bind_exact_selection as selected
+    elif name=='sglang_owned_model_capture':
+        from .sglang_reuse_a_model_collection import model_capture_contract as selected
+    elif name=='sglang_owned_model_parse':
+        from .sglang_reuse_a_model_recording import parse_recording as selected
+    elif name=='sglang_owned_input_session':
         from .sglang_reuse_a_input_preparation import candidate_session as selected
     elif name=='sglang_owned_input_capture':
         from .sglang_reuse_a_input_collection import input_capture_contract as selected

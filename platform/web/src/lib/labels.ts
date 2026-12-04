@@ -47,6 +47,22 @@ export const SECURITY_FAILURE_TAG = {
   NO_PASS_RULE: { label: "PASS 규칙 미정의", tone: "muted" },
 } as const satisfies Record<string, Entry>;
 
+// binary-v2 보고서(2026-12-04 결정)의 FAIL 대표 사유. 이름은 update 결정 문서의 한국어 이름을 쓴다.
+// 위반 확인이 없는 FAIL은 PASS 미입증이고, 대표 사유는 이 순서에서 처음 나오는 태그다.
+export const FAILURE_REASON_ORDER = [
+  "CONFIRMED_VIOLATION", "INSUFFICIENT_EVIDENCE", "NO_PASS_RULE", "CONDITIONS_UNMET", "NOT_RUN", "ABORTED",
+] as const;
+
+export const FAILURE_REASON: Record<string, Entry> = {
+  CONFIRMED_VIOLATION: { label: "위반 확인", tone: "error" },
+  INSUFFICIENT_EVIDENCE: { label: "증거 부족", tone: "muted" },
+  NO_PASS_RULE: { label: "판정 기준 부재", tone: "muted" },
+  CONDITIONS_UNMET: { label: "조건 미충족", tone: "warn" },
+  NOT_RUN: { label: "미실행", tone: "muted" },
+  ABORTED: { label: "실행 실패", tone: "muted" },
+  UNRECORDED: { label: "사유 기록 없음", tone: "muted" },
+};
+
 export const DATA_ORIGIN: Record<string, Entry> = {
   MEASURED: { label: "측정", tone: "accent" },
   DECLARED: { label: "신고", tone: "neutral" },

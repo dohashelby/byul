@@ -1581,6 +1581,17 @@ export interface components {
             /** Operators */
             operators?: string[];
         };
+        /** ReportFailures */
+        ReportFailures: {
+            /** Confirmed */
+            confirmed: string[];
+            /** Unverified */
+            unverified: string[];
+            /** Unverified By Reason */
+            unverified_by_reason: {
+                [key: string]: string[];
+            };
+        };
         /** ReportFinding */
         ReportFinding: {
             /**
@@ -1701,6 +1712,7 @@ export interface components {
             /** Incomplete Areas */
             incomplete_areas: string[];
             focus: components["schemas"]["ReportFocus"];
+            failures: components["schemas"]["ReportFailures"];
             /** By Area */
             by_area: components["schemas"]["AxisRow"][];
             /** By Purpose */
@@ -1734,6 +1746,8 @@ export interface components {
             byul_policy_ref?: components["schemas"]["Common_nullable_policy_ref"];
             /** Security Verdict Version */
             security_verdict_version?: "binary-v1" | null;
+            /** Verdict Version */
+            verdict_version: "binary-v2" | null;
         };
         /** RequestCounts */
         RequestCounts: {

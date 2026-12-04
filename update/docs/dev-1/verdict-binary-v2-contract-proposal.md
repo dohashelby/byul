@@ -38,3 +38,10 @@
 - v2 보고서에서는 기능·성능 열과 기능 비교를 감춘다.
 - FAIL 행은 대표 사유의 한국어 이름과 전체 태그·상세 사유를 함께 보인다.
 - 이전 보고서의 UNKNOWN 표시는 그대로 둔다.
+
+### 4.1 platform 구현 메모 (2026-12-04, CI 확인 전)
+
+- 계약 문서에는 `verdict_version`이 없으므로 platform은 계약을 바꾸지 않고, RPT 원본을 읽을 때 `verdict_version`을 `ReportEntry`에 따로 담아 화면 투영(`report_view`)에만 쓴다. 계약 예시만 읽는 예시 모드처럼 원본 RPT가 없으면 이전 보고서로 보인다. 제안 1이 반영되면 계약 필드에서 읽도록 바꾼다.
+- 화면 자료(`ReportView`)에 `verdict_version`과 `failures`(`confirmed`·`unverified`·`unverified_by_reason`)를 더했다. 나눔은 `security_failure_tags`만으로 정한다(태그 없는 FAIL은 위반 확인, guard `failure_basis`와 같음).
+- v2에서 `focus.fail`은 위반 확인 FAIL만 담고, `regressed`는 후보 쪽이 위반 확인인 REGRESSED만 센다. v2 headline은 값이 없으면 null이다. v1 보고서의 counts·focus·headline은 그대로다.
+- web은 v2 보고서에서 기능·성능 열과 기능 비교를 감추고, FAIL마다 "위반 확인" 또는 "PASS 미입증 · 대표 사유 …"와 전체 태그를 보인다.

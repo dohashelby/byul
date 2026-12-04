@@ -4478,6 +4478,41 @@
         ],
         "title": "ReportDecisionObservation"
       },
+      "ReportFailures": {
+        "properties": {
+          "confirmed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confirmed"
+          },
+          "unverified": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unverified"
+          },
+          "unverified_by_reason": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Unverified By Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmed",
+          "unverified",
+          "unverified_by_reason"
+        ],
+        "title": "ReportFailures"
+      },
       "ReportFinding": {
         "properties": {
           "code": {
@@ -5005,6 +5040,9 @@
           "focus": {
             "$ref": "#/components/schemas/ReportFocus"
           },
+          "failures": {
+            "$ref": "#/components/schemas/ReportFailures"
+          },
           "by_area": {
             "items": {
               "$ref": "#/components/schemas/AxisRow"
@@ -5110,6 +5148,18 @@
               }
             ],
             "title": "Security Verdict Version"
+          },
+          "verdict_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "binary-v2"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict Version"
           }
         },
         "type": "object",
@@ -5128,6 +5178,7 @@
           "counts",
           "incomplete_areas",
           "focus",
+          "failures",
           "by_area",
           "by_purpose",
           "evidence_counts",
@@ -5135,7 +5186,8 @@
           "manual_required",
           "not_selected",
           "inputs_manifest",
-          "checks"
+          "checks",
+          "verdict_version"
         ],
         "title": "ReportView",
         "description": "update 보고서 화면(삭제된 update HTML 보고서의 내용). 값은 계약 verification-result(0.2)에서 꺼낸다."

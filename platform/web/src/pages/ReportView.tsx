@@ -17,6 +17,8 @@ import {
   COMPARISON,
   EVIDENCE_SOURCE,
   EXCEPTION_STATUS,
+  FAILURE_REASON,
+  FAILURE_REASON_ORDER,
   GAP,
   MODE_LONG,
   NOT_SELECTED,
@@ -24,6 +26,7 @@ import {
   POLICY_STATUS,
   SECURITY_FAILURE_TAG,
   VERDICT,
+  entry,
   label,
 } from "../lib/labels";
 import { OBSERVATION_NAMES } from "./reportObservationNames";
@@ -51,6 +54,8 @@ const VERDICT_COLOR: Record<string, string> = {
   FAIL: "var(--error)",
   UNKNOWN: "var(--chart-gray)",
   NOT_APPLICABLE: "var(--chart-gray-2)",
+  // binary-v2 PASS 미입증 FAIL. 위반 확인(빨강)·충족과 구분하고 PASS처럼 보이지 않게 한다.
+  UNVERIFIED: "var(--warn)",
 };
 
 /** 표시 항목 한 줄 문구(update 보고서와 같은 문구). */
@@ -73,31 +78,59 @@ export function markText(m: ReportMark): string {
   }
 }
 
-function SecurityFailureBadges({ side }: { side: ReportSide | null | undefined }) {
-  return side?.security_failure_tags?.map((tag) => <EnumBadge key={tag} table={SECURITY_FAILURE_TAG} value={tag} />);
+const CONFIRMED = "CONFIRMED_VIOLATION";
+
+/** binary-v2 보고서인지. 원본 RPT의 판정 판본이며 이전 보고서는 null이다. */
+export function isBinaryV2(report: Report) {
+  return report.verdict_version === "binary-v2";
 }
 
-function SecurityCell({ side }: { side: ReportSide | null | undefined }) {
+/** 보안 FAIL의 대표 사유(판정을 다시 하지 않고 태그만 읽는다). 태그 없는 FAIL은 태그 이전 기록이라 위반 확인이다. */
+export function primaryFailureReason(side: ReportSide | null | undefined): string | null {
+  if (side?.security !== "FAIL") return null;
+  const tags: readonly string[] = side.security_failure_tags ?? [];
+  if (tags.length === 0) return CONFIRMED;
+  return FAILURE_REASON_ORDER.find((tag) => tags.includes(tag)) ?? "UNRECORDED";
+}
+
+function SecurityFailureBadges({ side, v2 = false }: { side: ReportSide | null | undefined; v2?: boolean }) {
+  return side?.security_failure_tags?.map((tag) => <EnumBadge key={tag} table={v2 ? FAILURE_REASON : SECURITY_FAILURE_TAG} value={tag} />);
+}
+
+/** binary-v2 FAIL의 근거: 위반 확인 또는 PASS 미입증과 대표 사유. */
+function FailureBasisBadge({ side }: { side: ReportSide | null | undefined }) {
+  const reason = primaryFailureReason(side);
+  if (!reason) return null;
+  return reason === CONFIRMED
+    ? <Badge tone="error" title={reason}>대표 사유 위반 확인</Badge>
+    : <Badge tone="muted" title={reason}>PASS 미입증 · 대표 사유 {entry(FAILURE_REASON, reason).label}</Badge>;
+}
+
+function SecurityCell({ side, v2 = false }: { side: ReportSide | null | undefined; v2?: boolean }) {
   return (
     <span className="row wrap" style={{ gap: 4 }}>
       <VerdictBadge verdict={side?.security} />
-      <SecurityFailureBadges side={side} />
+      {v2 && <FailureBasisBadge side={side} />}
+      <SecurityFailureBadges side={side} v2={v2} />
     </span>
   );
 }
 
-function SideChips({ side }: { side: ReportSide | null | undefined }) {
+function SideChips({ side, v2 = false }: { side: ReportSide | null | undefined; v2?: boolean }) {
   if (!side) return <Value v={null} />;
+  // binary-v2는 기능·성능을 판정하지 않으므로 보안 축만 보인다.
+  const axes: ReadonlyArray<(typeof AXES)[number]> = v2 ? AXES.filter(([k]) => k === "security") : AXES;
   return (
     <span className="row wrap" style={{ gap: 4 }}>
-      {AXES.map(([k, name]) =>
+      {axes.map(([k, name]) =>
         side[k] ? (
           <Badge key={k} tone={VERDICT[side[k] as string]?.tone ?? "muted"} title={side[k] ?? undefined}>
             {name} {VERDICT[side[k] as string]?.label ?? side[k]}
           </Badge>
         ) : null,
       )}
-      <SecurityFailureBadges side={side} />
+      {v2 && <FailureBasisBadge side={side} />}
+      <SecurityFailureBadges side={side} v2={v2} />
     </span>
   );
 }
@@ -114,11 +147,11 @@ function Marks({ marks }: { marks: ReportMark[] }) {
 }
 
 /** 주요 결과 카드 한 장 (update 보고서의 결과 카드). */
-function FindingCard({ c, update, onOpen }: { c: ReportCheck; update: boolean; onOpen: () => void }) {
+function FindingCard({ c, update, v2, onOpen }: { c: ReportCheck; update: boolean; v2: boolean; onOpen: () => void }) {
   return (
     <button type="button" className={`card ${p.finding}`} onClick={onOpen}>
       <span className="row" style={{ gap: 8 }}>
-        <Dot state={c.headline === "FAIL" ? "bad" : c.headline === "UNKNOWN" ? "none" : "ok"} />
+        <Dot state={c.headline === "FAIL" ? "bad" : c.headline === "UNKNOWN" || c.headline == null ? "none" : "ok"} />
         <span className="mono">{c.check_id}</span>
         <span className="small muted">{c.purpose}</span>
         {update && c.comparison && (
@@ -132,22 +165,22 @@ function FindingCard({ c, update, onOpen }: { c: ReportCheck; update: boolean; o
         <span className="stack" style={{ gap: 4 }}>
           <span className="row small">
             <span className="muted" style={{ width: 28 }}>기준</span>
-            <SideChips side={c.baseline} />
+            <SideChips side={c.baseline} v2={v2} />
           </span>
           <span className="row small">
             <span className="muted" style={{ width: 28 }}>후보</span>
-            <SideChips side={c.candidate} />
+            <SideChips side={c.candidate} v2={v2} />
           </span>
         </span>
       ) : (
-        <SideChips side={c.single} />
+        <SideChips side={c.single} v2={v2} />
       )}
       <Marks marks={c.marks} />
     </button>
   );
 }
 
-function FindingGroup({ title, note, ids, byId, update, onOpen, pageParam }: { title: string; note?: string; ids: string[]; byId: Map<string, ReportCheck>; update: boolean; onOpen: (id: string) => void; pageParam: string }) {
+function FindingGroup({ title, note, ids, byId, update, v2 = false, onOpen, pageParam }: { title: string; note?: string; ids: string[]; byId: Map<string, ReportCheck>; update: boolean; v2?: boolean; onOpen: (id: string) => void; pageParam: string }) {
   const pagination = usePagination(ids.length, pageParam);
   if (ids.length === 0) return null;
   const shown = ids.slice(pagination.start, pagination.end);
@@ -159,7 +192,7 @@ function FindingGroup({ title, note, ids, byId, update, onOpen, pageParam }: { t
       <div className={p.findings}>
         {shown.map((id) => {
           const c = byId.get(id);
-          return c ? <FindingCard key={id} c={c} update={update} onOpen={() => onOpen(id)} /> : null;
+          return c ? <FindingCard key={id} c={c} update={update} v2={v2} onOpen={() => onOpen(id)} /> : null;
         })}
       </div>
       <Pagination state={pagination} />
@@ -176,7 +209,16 @@ function targetLabel(report: Report, side: SideKey) {
   return `${target.name === "vllm" ? "vLLM" : target.name} ${target.version}`;
 }
 
+const UNVERIFIED_SIDES = [
+  ["BASELINE_SECURITY_UNVERIFIED", "기준"],
+  ["CANDIDATE_SECURITY_UNVERIFIED", "후보"],
+] as const;
+
 function comparisonText(check: ReportCheck) {
+  const unverified = UNVERIFIED_SIDES.filter(([code]) => check.comparison_reasons.includes(code)).map(([, name]) => name);
+  if (check.comparison === "NOT_COMPARABLE" && unverified.length) {
+    return `${unverified.join("·")} 판본의 보안 FAIL이 PASS 미입증(위반 확인 아님)이라 비교 결론을 내지 않았습니다.`;
+  }
   switch (check.comparison) {
     case "REGRESSED": return "보안 비교에서 기준 충족과 후보 미충족이 확인됐습니다.";
     case "FIXED": return "보안 비교에서 기준 미충족과 후보 충족이 확인됐습니다.";
@@ -327,6 +369,7 @@ function unconfirmedReasons(side: ReportSide) {
 
 function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; report: Report; raw: unknown; onClose: () => void }) {
   const update = report.mode === "update";
+  const v2 = isBinaryV2(report);
   const rawRow = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
   const sides: SideKey[] = update ? ["baseline", "candidate"] : ["single"];
   const present = sides.filter((key) => c[key]);
@@ -357,7 +400,7 @@ function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; report: Repo
                     return <div key={key} className="card stack">
                       <strong>{SIDE_LABEL[key]} · {targetLabel(report, key)}</strong>
                       {side ? <>
-                        <SideChips side={side} />
+                        <SideChips side={side} v2={v2} />
                         <span className="small">실행 상태 {side.execution_status ? EXECUTION_LABELS[side.execution_status] : "확인 기록 없음"}</span>
                         <span className="row small">증거 등급 {side.data_origin ? <OriginBadge origin={side.data_origin} /> : "확인 기록 없음"}</span>
                       </> : <span className="muted">판정 기록 없음</span>}
@@ -397,7 +440,7 @@ function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; report: Repo
               ))}
               {present.some((key) => needsEvidenceNote(c[key]!) || unconfirmedReasons(c[key]!).length) && (
                 <section>
-                  <h4>미확인 범위</h4>
+                  <h4>{v2 ? "PASS를 입증하지 못한 범위" : "미확인 범위"}</h4>
                   {present.map((key) => {
                     const side = c[key]!;
                     const messages = unconfirmedReasons(side);
@@ -428,7 +471,8 @@ function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; report: Repo
                   ["증거 출처", <Value v={c.evidence_source ? label(EVIDENCE_SOURCE, c.evidence_source) : null} />],
                   ...(update ? [
                     ["보안 비교", <EnumBadge table={COMPARISON} value={c.comparison} />],
-                    ["기능 비교", <EnumBadge table={COMPARISON} value={c.functional_comparison} />],
+                    // binary-v2는 기능을 판정하지 않으므로 기능 비교를 보이지 않는다.
+                    ...(v2 ? [] : [["기능 비교", <EnumBadge table={COMPARISON} value={c.functional_comparison} />] as [string, ReactNode]]),
                   ] as [string, ReactNode][] : []),
                 ]} />
                 {c.comparison_reasons.length > 0 && <JsonView value={c.comparison_reasons} />}
@@ -476,11 +520,40 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
   const total = Math.max(1, n.fail + n.unknown + n.pass + n.not_applicable);
   const current = selected ? byId.get(selected) : undefined;
 
+  // binary-v2: FAIL을 위반 확인과 PASS 미입증(대표 사유별)으로 나눠 보인다. 나눔은 서버가 태그로 정한 값이다.
+  const v2 = isBinaryV2(report);
+  const confirmedIds = new Set(report.failures.confirmed);
+  const unverifiedIds = new Set(report.failures.unverified);
+  const knownReasons: readonly string[] = FAILURE_REASON_ORDER;
+  const reasonOrder = [...knownReasons, ...Object.keys(report.failures.unverified_by_reason).filter((reason) => !knownReasons.includes(reason))];
+  const unverifiedByReason = reasonOrder.flatMap((reason): [string, string[]][] => {
+    const ids = report.failures.unverified_by_reason[reason] ?? [];
+    return ids.length ? [[reason, ids]] : [];
+  });
+
+  const verdictBars: ReadonlyArray<readonly [string, string, number]> = v2
+    ? [
+        ["FAIL", "위반 확인", report.failures.confirmed.length],
+        ["UNVERIFIED", "PASS 미입증", report.failures.unverified.length],
+        ["PASS", "충족", n.pass],
+        ["NOT_APPLICABLE", "해당 없음", n.not_applicable],
+      ]
+    : [
+        ["FAIL", "미충족", n.fail],
+        ["UNKNOWN", "미확인", n.unknown],
+        ["PASS", "충족", n.pass],
+        ["NOT_APPLICABLE", "해당 없음", n.not_applicable],
+      ];
+
   // 영역별 대표 판정 분포(표시용 개수 세기. 판정은 다시 계산하지 않는다)
   const areaRows = report.by_area.map((a) => {
     const rows = selectedRows.filter((c) => c.area === a.name);
     const count = (v: string) => rows.filter((c) => c.headline === v).length;
-    return { ...a, pass: count("PASS"), fail: count("FAIL"), unknown: count("UNKNOWN") };
+    return {
+      ...a, pass: count("PASS"), fail: count("FAIL"), unknown: count("UNKNOWN"),
+      confirmed: rows.filter((c) => confirmedIds.has(c.check_id)).length,
+      unverified: rows.filter((c) => unverifiedIds.has(c.check_id)).length,
+    };
   });
   const evidence = Object.entries(report.evidence_counts);
   const sum = (k: string) => evidence.reduce((acc, [, c]) => acc + (c[k] ?? 0), 0);
@@ -497,14 +570,17 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
     { id: "applicability", header: "적용", cell: (c) => <EnumBadge table={APPLICABILITY} value={c.applicability} />, sort: (c) => c.applicability },
     ...(update
       ? ([
-          { id: "baseline", header: "기준 보안", cell: (c) => <SecurityCell side={c.baseline} />, sort: (c) => c.baseline?.security },
-          { id: "candidate", header: "후보 보안", cell: (c) => <SecurityCell side={c.candidate} />, sort: (c) => c.candidate?.security },
+          { id: "baseline", header: "기준 보안", cell: (c) => <SecurityCell side={c.baseline} v2={v2} />, sort: (c) => c.baseline?.security },
+          { id: "candidate", header: "후보 보안", cell: (c) => <SecurityCell side={c.candidate} v2={v2} />, sort: (c) => c.candidate?.security },
           { id: "comparison", header: "비교", cell: (c) => <EnumBadge table={COMPARISON} value={c.comparison} />, sort: (c) => c.comparison },
         ] as Column<ReportCheck>[])
       : ([
-          { id: "security", header: "보안", cell: (c) => <SecurityCell side={c.single} />, sort: (c) => c.single?.security },
-          { id: "functional", header: "기능", cell: (c) => <VerdictBadge verdict={c.single?.functional} />, sort: (c) => c.single?.functional },
-          { id: "performance", header: "성능", cell: (c) => <VerdictBadge verdict={c.single?.performance} />, sort: (c) => c.single?.performance, hidden: true },
+          { id: "security", header: "보안", cell: (c) => <SecurityCell side={c.single} v2={v2} />, sort: (c) => c.single?.security },
+          // binary-v2는 기능·성능을 판정하지 않으므로 열을 두지 않는다.
+          ...(v2 ? [] : [
+            { id: "functional", header: "기능", cell: (c) => <VerdictBadge verdict={c.single?.functional} />, sort: (c) => c.single?.functional },
+            { id: "performance", header: "성능", cell: (c) => <VerdictBadge verdict={c.single?.performance} />, sort: (c) => c.single?.performance, hidden: true },
+          ] as Column<ReportCheck>[]),
         ] as Column<ReportCheck>[])),
     { id: "source", header: "증거 출처", cell: (c) => <Value v={c.evidence_source ? label(EVIDENCE_SOURCE, c.evidence_source) : null} />, sort: (c) => c.evidence_source },
     { id: "marks", header: "표시", cell: (c) => (c.marks.length ? <span className="small muted">{c.marks.map(markText).join(" · ")}</span> : <Value v={null} />), sort: (c) => c.marks.length },
@@ -525,7 +601,7 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
           {sides.map((side) => {
             const rows = selectedRows.map((row) => row[side]);
             const verdicts = update ? rows.flatMap((row) => row?.security ?? []) : [];
-            const tagCounts = Object.entries(SECURITY_FAILURE_TAG).flatMap(([tag, { label }]) => {
+            const tagCounts = Object.entries(v2 ? FAILURE_REASON : SECURITY_FAILURE_TAG).flatMap(([tag, { label }]) => {
               const count = rows.filter((row) => row?.security_failure_tags?.some((value) => value === tag)).length;
               return count ? [`${label} ${count}건`] : [];
             });
@@ -541,13 +617,14 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
                   {" · "}상태 기록 없음 {rows.filter((row) => !row?.execution_status).length}</span>
                 {verdicts.length > 0 && (
                   <span className="small muted">
-                    보안 {["PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE"].map((value) =>
+                    보안 {(v2 ? ["PASS", "FAIL"] : ["PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE"]).map((value) =>
                       `${VERDICT[value].label} ${verdicts.filter((verdict) => verdict === value).length}`,
                     ).join(" · ")}
+                    {v2 && ` (위반 확인 ${rows.filter((row) => primaryFailureReason(row) === CONFIRMED).length} · PASS 미입증 ${rows.filter((row) => { const reason = primaryFailureReason(row); return reason !== null && reason !== CONFIRMED; }).length})`}
                   </span>
                 )}
                 {tagCounts.length > 0 && (
-                  <span className="small muted">보안 미충족 사유별 집계 · {tagCounts.join(" · ")}</span>
+                  <span className="small muted">{v2 ? "보안 FAIL 사유 태그별 집계" : "보안 미충족 사유별 집계"} · {tagCounts.join(" · ")}</span>
                 )}
               </article>
             );
@@ -555,28 +632,26 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
         </div>
         {update && selectedRows.length > 0 && <p className="small">보안 비교에서 변화가 확인된 점검 {changed}건</p>}
         {update && <p className="small">비교 판정 확보 {comparable}/{selectedRows.length}건</p>}
-        <p className="small muted">PASS 충족 · FAIL 미충족 · UNKNOWN 미확인</p>
+        <p className="small muted">{v2
+          ? "PASS 충족(입증됨) · FAIL 위반 확인 또는 PASS 미입증(대표 사유 표시)"
+          : "PASS 충족 · FAIL 미충족 · UNKNOWN 미확인"}</p>
       </section>
 
       <div className={ui.cards}>
         <MetricCard title="종합 보안 판정" dot={report.overall === "FAIL" ? "bad" : report.overall === "PASS" ? "ok" : "none"} value={VERDICT[report.overall]?.label ?? report.overall} caption={`선정 ${n.selected}건`}>
           <div className={ui.barList} style={{ width: "100%" }}>
-            {(
-              [
-                ["FAIL", "미충족", n.fail],
-                ["UNKNOWN", "미확인", n.unknown],
-                ["PASS", "충족", n.pass],
-                ["NOT_APPLICABLE", "해당 없음", n.not_applicable],
-              ] as const
-            ).map(([k, name, v]) => (
+            {verdictBars.map(([k, name, v]) => (
               <div key={k} className={`${ui.barRow} ${k === "FAIL" ? ui.isError : ""}`} style={{ cursor: "default" }}>
                 <span className={ui.barLabel}>{name}</span>
                 <span className={ui.barTrack}>
-                  <span className={ui.barFill} style={{ width: `${(v / total) * 100}%`, background: k === "UNKNOWN" || k === "NOT_APPLICABLE" ? "var(--chart-gray)" : undefined }} />
+                  <span className={ui.barFill} style={{ width: `${(v / total) * 100}%`, background: k === "UNVERIFIED" ? VERDICT_COLOR.UNVERIFIED : k === "UNKNOWN" || k === "NOT_APPLICABLE" ? "var(--chart-gray)" : undefined }} />
                 </span>
                 <span className={ui.barCount}>{v}</span>
               </div>
             ))}
+            {v2 && unverifiedByReason.length > 0 && (
+              <span className="small muted">PASS 미입증 대표 사유 · {unverifiedByReason.map(([reason, ids]) => `${entry(FAILURE_REASON, reason).label} ${ids.length}건`).join(" · ")}</span>
+            )}
             {report.incomplete_areas.length > 0 && <span className="small muted">점검 목록 미완결: {report.incomplete_areas.join(", ")}</span>}
           </div>
         </MetricCard>
@@ -643,7 +718,7 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
       <div className={ui.cardGrid}>
         <MetricCard title="수동 시험 필요" value={n.manual_required} caption="선정됐지만 자동 실행 불가" />
         <MetricCard title="미선정" value={n.not_selected} caption="범위 밖" />
-        {update && <MetricCard title="위험" dot={n.regressed ? "bad" : "none"} value={n.regressed} caption="기준 충족 → 후보 미충족" />}
+        {update && <MetricCard title="위험" dot={n.regressed ? "bad" : "none"} value={n.regressed} caption={v2 ? "기준 충족 → 후보 위반 확인" : "기준 충족 → 후보 미충족"} />}
         <MetricCard title="승인" dot={report.approval ? "ok" : "none"}>
           {report.approval ? (
             <span>
@@ -658,7 +733,26 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
       <div className={p.chartRow}>
         <ChartCard title="영역별 판정 분포" total={n.selected} note="선정 점검의 대표 판정">
           <div className={ui.barList}>
-            {areaRows.map((a) => {
+            {v2 && areaRows.map((a) => {
+              const t = Math.max(1, a.pass + a.confirmed + a.unverified);
+              return (
+                <div key={a.name} className={ui.barRow} style={{ cursor: "default", gridTemplateColumns: "96px minmax(0,1fr) 92px" }}>
+                  <span className={ui.barLabel}>
+                    {a.name} {AREA[a.name] ?? ""}
+                  </span>
+                  <span className={ui.barTrack} style={{ display: "flex" }}>
+                    <span style={{ width: `${(a.pass / t) * 100}%`, background: VERDICT_COLOR.PASS }} title={`충족 ${a.pass}`} />
+                    <span style={{ width: `${(a.confirmed / t) * 100}%`, background: VERDICT_COLOR.FAIL }} title={`위반 확인 ${a.confirmed}`} />
+                    <span style={{ width: `${(a.unverified / t) * 100}%`, background: VERDICT_COLOR.UNVERIFIED }} title={`PASS 미입증 ${a.unverified}`} />
+                  </span>
+                  <span className={ui.barCount}>
+                    {a.pass} / {a.confirmed} / {a.unverified}
+                  </span>
+                </div>
+              );
+            })}
+            {v2 && <span className="small muted">충족 / 위반 확인 / PASS 미입증</span>}
+            {!v2 && areaRows.map((a) => {
               const t = Math.max(1, a.pass + a.fail + a.unknown);
               return (
                 <div key={a.name} className={ui.barRow} style={{ cursor: "default", gridTemplateColumns: "96px minmax(0,1fr) 92px" }}>
@@ -676,12 +770,17 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
                 </div>
               );
             })}
-            <span className="small muted">충족 / 미충족 / 미확인</span>
+            {!v2 && <span className="small muted">충족 / 미충족 / 미확인</span>}
           </div>
         </ChartCard>
         <ChartCard title="판정 구성" total={n.selected} note="선정 점검">
           <Donut
-            items={[
+            items={v2 ? [
+              { key: "PASS", label: "충족", value: n.pass, color: VERDICT_COLOR.PASS },
+              { key: "FAIL", label: "위반 확인", value: report.failures.confirmed.length, color: VERDICT_COLOR.FAIL },
+              { key: "UNVERIFIED", label: "PASS 미입증", value: report.failures.unverified.length, color: VERDICT_COLOR.UNVERIFIED },
+              { key: "NOT_APPLICABLE", label: "해당 없음", value: n.not_applicable, color: VERDICT_COLOR.NOT_APPLICABLE },
+            ] : [
               { key: "PASS", label: "충족", value: n.pass, color: VERDICT_COLOR.PASS },
               { key: "FAIL", label: "미충족", value: n.fail, color: VERDICT_COLOR.FAIL },
               { key: "UNKNOWN", label: "미확인", value: n.unknown, color: VERDICT_COLOR.UNKNOWN },
@@ -693,7 +792,20 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
       </div>
 
       <h2 className={ui.blockTitle}>주요 결과</h2>
-      {report.focus.regressed.length + report.focus.fail.length + report.focus.unknown.length === 0 ? (
+      {v2 ? (
+        report.focus.regressed.length + report.focus.fail.length + report.failures.unverified.length === 0 ? (
+          <p className="notice">FAIL 항목 없음</p>
+        ) : (
+          <>
+            <FindingGroup title="위험" note="(기준 충족 → 후보 위반 확인)" ids={report.focus.regressed} byId={byId} update={update} v2 onOpen={onSelect} pageParam="page_regressed" />
+            <FindingGroup title="위반 확인" ids={report.focus.fail} byId={byId} update={update} v2 onOpen={onSelect} pageParam="page_failed" />
+            {unverifiedByReason.map(([reason, ids]) => (
+              <FindingGroup key={reason} title={`PASS 미입증 · ${entry(FAILURE_REASON, reason).label}`} note="(위반 확인 아님)" ids={ids}
+                byId={byId} update={update} v2 onOpen={onSelect} pageParam={`page_unverified_${reason.toLowerCase()}`} />
+            ))}
+          </>
+        )
+      ) : report.focus.regressed.length + report.focus.fail.length + report.focus.unknown.length === 0 ? (
         <p className="notice">미충족·미확인 항목 없음</p>
       ) : (
         <>

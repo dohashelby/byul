@@ -25,7 +25,7 @@ def _profile(env):
     if not supports(env.engine.name, env.engine.version, "runner_capture"):
         raise ValueError("B_REQ_CAPTURE_SCOPE_INVALID")
     profile = get_provider(env.engine.name).evidence_contract("runner_capture_profile", env.engine.version)
-    if profile is None or env.engine.image_digest != profile.image:
+    if profile is None or not profile.accepts_image(env.engine.image_digest):
         raise ValueError("B_REQ_CAPTURE_SCOPE_INVALID")
     return profile
 
@@ -129,7 +129,7 @@ class Capture:
                 env[row["name"]] = row.get("value", "")
         if (any(env.get(key) != value for key, value in self.profile.required_environment.items())
                 or self.profile.callback_root not in env.get("PYTHONPATH", "").split(":")
-                or container.get("image") != self.profile.image):
+                or not self.profile.accepts_image(container.get("image"))):
             raise ValueError("B_REQ_VERIFIED_LAB_V1_ENV_REQUIRED")
         mounts = [row for row in container.get("volumeMounts", [])
                   if self.profile.callback_root == row.get("mountPath") or self.profile.callback_root.startswith(str(row.get("mountPath", "!")) + "/")]

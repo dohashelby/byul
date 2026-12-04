@@ -67,7 +67,7 @@ class _Legs:
 
 
 class KubernetesResponseContentExecutor(ResponseContentExecutor):
-    version = "0.2.1+k8s.1"
+    version = "0.2.2+k8s.1"
 
     def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None, expected_route_target_sha256=None):
         super().__init__(cfg, environ=environ)

@@ -161,6 +161,37 @@ def test_missing_gateway_is_unknown_not_silently_omitted(tmp_path, monkeypatch):
     assert evd.observations["response_targets_tested"].value == ["engine"]
 
 
+@pytest.mark.parametrize("endpoint", ["/v1/completions", "/v1/chat/completions"])
+def test_gateway_leg_leaves_sampling_to_the_gateway_and_engine_leg_is_unchanged(tmp_path, monkeypatch, endpoint):
+    # 12th GPU campaign: a fixed-schema Gateway answered the normal control's temperature with 400
+    # UNSUPPORTED_FIELD, so no challenge was sent and the Gateway error body was judged instead.
+    base = response_probe()
+    sent = []
+    def transport(network, requests, timeout):
+        sent.extend((network, request["id"], dict(request["body"])) for request in requests)
+        results = base(network, requests, timeout)
+        for request, result in zip(requests, results):
+            if network == "outside" and "temperature" in request["body"]:
+                raw = json.dumps({"error": {"code": "UNSUPPORTED_FIELD", "message": "unsupported field(s): temperature"}})
+                result.update(outcome=400, body=raw, body_bytes=len(raw))
+        return results
+    _, evd, _ = run_content(tmp_path, monkeypatch, transport, endpoint=endpoint,
+                            values={**VALUES, "required_targets": ["engine", "gateway"]},
+                            target_extra={"gateway": {"url": "http://gateway:8080"}})
+    engine = [body for network, _, body in sent if network == "inside"]
+    gateway = [(rid, body) for network, rid, body in sent if network == "outside"]
+    assert engine and all(body["temperature"] == 0 for body in engine)
+    assert [rid for rid, _ in gateway][0] == "normal" and "after" in [rid for rid, _ in gateway]
+    assert all("temperature" not in body and body["max_tokens"] is not None for _, body in gateway)
+    # Only the sampling setting differs; the tested request content is the same on both legs.
+    strip = lambda body: {k: v for k, v in body.items() if k != "temperature"}
+    assert [strip(body) for body in engine] == [body for _, body in gateway]
+    assert evd.observations["functional_probe_results"].value["gateway:before"] == "pass"
+    assert evd.observations["functional_probe_results"].value["gateway:after"] == "pass"
+    assert evd.observations["response_targets_tested"].value == ["engine", "gateway"]
+    assert evd.execution.executor.version == "0.2.2"
+
+
 def test_unsupported_policy_option_aborts_before_requests(tmp_path, monkeypatch):
     def never(*args):
         raise AssertionError("must validate before requests")

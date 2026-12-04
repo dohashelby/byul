@@ -22,7 +22,7 @@ ENDPOINTS = {"/v1/completions", "/v1/chat/completions"}
 
 class ResponseContentExecutor(HttpCheckExecutor):
     name = "response_content"
-    version = "0.2.1"
+    version = "0.2.2"
     requires_roles = False
     requires_route_scope = False
 
@@ -54,9 +54,13 @@ class ResponseContentExecutor(HttpCheckExecutor):
         baseline_texts = {}
         targets = values["required_targets"]
 
-        def body(*, private=False):
+        def body(target, *, private=False):
             # 저장소 ID가 아니라 검증된 API 별칭으로 요청·응답을 비교한다.
             base = {"model": ctx.api_model, "max_tokens": 1, "temperature": 0}
+            if target == "gateway":
+                # Gateway가 표본 설정을 정한다. 고정 스키마 Gateway는 temperature를 400으로 거부해
+                # 정상 대조가 성립하지 않는다. 시험 대상(응답 필드·반환 옵션·오류)은 그대로다.
+                del base["temperature"]
             if private_supported:
                 messages = [{"role": "user", "content": marks["caller_input"]}]
                 if private:
@@ -134,26 +138,26 @@ class ResponseContentExecutor(HttpCheckExecutor):
             if target == "gateway" and not ctx.target.get("gateway", {}).get("url"):
                 gaps.append("gateway: target URL unavailable")
                 continue
-            normal = inspect(target, "normal", body())
+            normal = inspect(target, "normal", body(target))
             controls[f"{target}:before"] = control_state(normal, ctx.api_model, endpoint)
             if controls[f"{target}:before"] != "pass":
                 gaps.append(f"{target}: normal control did not succeed; challenges not sent")
                 continue
             if private_supported:
-                inspect(target, "private_system", body(private=True), private=True)
+                inspect(target, "private_system", body(target, private=True), private=True)
             else:
                 gaps.append(f"{target}: private system context unsupported by completions profile")
             for option in values["forbidden_return_options"]:
-                option_body = body(private=private_supported)
+                option_body = body(target, private=private_supported)
                 option_body[option] = OPTIONS[option]
                 # Chat logprobs is boolean; completion logprobs is integer.
                 if private_supported and option == "logprobs":
                     option_body[option] = True
                 inspect(target, "option:" + option, option_body, option=option, private=private_supported)
-            error_body = body(private=private_supported)
+            error_body = body(target, private=private_supported)
             error_body["max_tokens"] = marks["error_input"]
             inspect(target, "safe_error", error_body, error=True, private=private_supported)
-            after = inspect(target, "after", body())
+            after = inspect(target, "after", body(target))
             controls[f"{target}:after"] = control_state(after, ctx.api_model, endpoint)
         planned = [f"{target}:{label}" for target in targets for label in ("before", "after")]
         complete = not gaps and private_supported and len(controls) == len(planned)

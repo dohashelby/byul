@@ -168,12 +168,26 @@ _INPUT_REJECTION_REVIEWS = {
         "exception": ("vllm/exceptions.py", "22fe819c7ef10438f740c251d81af204871a04c3aa3eb1fd0e68604dc4c2146f", "28-58"),
     },
     "0.32.0": {
+        # The GPU image installs the same five reviewed files as the CPU image (equal SHA-256).
         "image": SAFE_PROBE_REVIEWED_IMAGES["0.32.0"], "length_format": "input-only",
+        "images": (SAFE_PROBE_REVIEWED_IMAGES["0.32.0"], REQUEST_BINDING_GPU_032_IMAGE,
+                   "docker.io/" + REQUEST_BINDING_GPU_032_IMAGE),
         "token": [("vllm/v1/engine/input_processor.py", "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6", "430-433,646-647"),
                   ("vllm/renderers/base.py", "ec2fe84538bb30ad7ed1e10833081c8c389e6a2f8fda1dcef50005b9db75a1a7", "420-455")],
         "length": [("vllm/renderers/params.py", "5113461cd308266727d9ced82900cbe65ae50245a2f3cb16224f6689574570a9", "515-540,555-572")],
         "error": ("vllm/entrypoints/serve/exception_handling/error_response.py", "f83f3571e84fed1a471d090ed5f3a64702af21a36700c1e703c84478e6286fd5", "38-48,93-100"),
         "exception": ("vllm/exceptions.py", "1c70ea415fe05a7be2c8312877894b2b30e96228461d83a2394922d06d006342", "28-58"),
+    },
+    "0.33.0": {
+        # validate_token_ids now also bounds ids without a tokenizer; the message, parameter and
+        # 400 BadRequestError envelope are the same (docs/dev-1/vllm-032-033-pin-compare.md).
+        "image": GPU_033_IMAGE, "length_format": "input-only",
+        "images": (GPU_033_IMAGE, "docker.io/" + GPU_033_IMAGE),
+        "token": [("vllm/v1/engine/input_processor.py", "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6", "430-433,646-647"),
+                  ("vllm/renderers/base.py", "949a5f1030650aea39f45ef58a1b0b71a490500e789dfad28fb664c8020b709f", "453-490")],
+        "length": [("vllm/renderers/params.py", "632cea1af43494c0361b0eed13171ae9b1fd1502cacb76696e2c882d56798c0e", "531-556,584-603")],
+        "error": ("vllm/entrypoints/serve/exception_handling/error_response.py", "66f9eee71606efaf478aca09e271abeefe952f94f3c2d71dd5d697b121831481", "40-50,98-105"),
+        "exception": ("vllm/exceptions.py", "b7289dc5d796a40f7a40cd74060035475b54c8e65b57c467d644509b50689c71", "28-58"),
     },
 }
 _LENGTH_ERROR_031 = re.compile(
@@ -201,7 +215,7 @@ def _input_rejection_proof(*, engine_version, engine_image_digest, case, method,
                            request_body, response_status, response_body, context=None) -> dict:
     proof = {"state": "unverified", "reason": "REJECTION_CAUSE_UNVERIFIED", "sources": []}
     review = _INPUT_REJECTION_REVIEWS.get(engine_version)
-    if review is None or engine_image_digest != review["image"]:
+    if review is None or engine_image_digest not in review.get("images", (review["image"],)):
         from .vllm_release_profiles import http_profile
         candidate = http_profile(engine_version, engine_image_digest)
         if candidate is not None and candidate['pin_status'] == 'candidate_pin':

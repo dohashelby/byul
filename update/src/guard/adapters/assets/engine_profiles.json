@@ -143,6 +143,20 @@
       "qualification": "엔진 callback 관측기는 판본 이미지 bytes 행(vllm_observer_release_rows.json)이 있는 모듈만 감싸고, 대상 함수가 바뀐 모듈은 감싸지 않고 공백으로 남긴다(0.30.0 vllm-callback-candidate-source/1과 같은 방식). 런타임의 기본 판본 확인(native_lifecycle)도 이 행으로 연다. runner capture(REQ-08·09·10)는 0.31.0과 같은 요청 ID 경로(random_uuid·_base_request_id·cmpl-/chatcmpl- 규칙)를 판본 profile 행으로 쓴다. GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/vllm-032-033-pin-compare.md."
     },
     {
+      "id": "vllm-request-input-release-source/2",
+      "engine": "vllm",
+      "versions": [
+        "0.32.0",
+        "0.33.0"
+      ],
+      "features": [
+        "native_input",
+        "request_input_checks"
+      ],
+      "pin_status": "image_pin",
+      "qualification": "GPU 이미지 설치 소스의 토큰 범위·길이 거부 형식을 검토했다(vllm.py _INPUT_REJECTION_REVIEWS). 0.32.0은 CPU 이미지 검토와 같은 다섯 파일이고 길이 오류는 input-only 형식이다. 0.33.0은 validate_token_ids가 tokenizer 없이도 경계를 적용하도록 강화됐고 메시지·param·400 형식은 같다. 0.32.0부터 재사용 kv_transfer_params.prompt_token_ids도 같은 검증을 거친다. HTTP 실행 경로만 열며 원 거부 위치 관측 프로필(native input observer)은 0.31.0처럼 없다. 근거 docs/dev-1/vllm-032-033-pin-compare.md."
+    },
+    {
       "id": "vllm-validation-error-http/1",
       "engine": "vllm",
       "versions": [

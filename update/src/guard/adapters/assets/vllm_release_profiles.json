@@ -394,19 +394,6 @@
         ]
       },
       "executor_gaps": {
-        "input_validation": {
-          "cause": "OBSERVER_PIN_ROWS_ABSENT",
-          "observers": [
-            "vllm_native_input_rejection"
-          ],
-          "checks": [
-            "REQ-08",
-            "REQ-09",
-            "SUP-08"
-          ],
-          "basis": "vllm-032-033-pin-compare.md: 입력 거부 원본 프로필(vllm_native_input_profiles.json·native_input_rejection_profiles.json)은 0.30.0 이미지 행만 있고 0.31.0에도 없다. 0.32.0부터 token ID 거부가 renderer.validate_token_ids로 옮겨져 거부 위치를 CPython 3.12.3에서 다시 계산해야 한다",
-          "next": "거부 위치 계산 도구와 판본별 입력 관측 프로필"
-        },
         "model_authorization": {
           "cause": "OBSERVER_PIN_ROWS_ABSENT",
           "observers": [
@@ -492,19 +479,6 @@
         ]
       },
       "executor_gaps": {
-        "input_validation": {
-          "cause": "OBSERVER_PIN_ROWS_ABSENT",
-          "observers": [
-            "vllm_native_input_rejection"
-          ],
-          "checks": [
-            "REQ-08",
-            "REQ-09",
-            "SUP-08"
-          ],
-          "basis": "vllm-032-033-pin-compare.md: 입력 거부 원본 프로필(vllm_native_input_profiles.json·native_input_rejection_profiles.json)은 0.30.0 이미지 행만 있고 0.31.0에도 없다. 0.32.0부터 token ID 거부가 renderer.validate_token_ids로 옮겨져 거부 위치를 CPython 3.12.3에서 다시 계산해야 한다",
-          "next": "거부 위치 계산 도구와 판본별 입력 관측 프로필"
-        },
         "model_authorization": {
           "cause": "OBSERVER_PIN_ROWS_ABSENT",
           "observers": [

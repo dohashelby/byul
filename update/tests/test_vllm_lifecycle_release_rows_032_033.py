@@ -141,9 +141,10 @@ def test_catalog_releases_open_only_base_row_features():
         assert engine_profiles.resolve('vllm', version, 'lifecycle_release_rows').profile == 'vllm-lifecycle-release-rows/2'
         for executor in ('request_termination', 'observation_state', 'native_route', 'initialization', 'profiler_observation'):
             assert resolve_executor(executor, 'kubernetes', engine='vllm', version=version) is not None
-        for feature in ('stream_buffer', 'native_input', 'scoped_consumption', 'rank_failure'):
+        for feature in ('stream_buffer', 'scoped_consumption', 'rank_failure'):
             assert not engine_profiles.supports('vllm', version, feature)
-        for feature in ('native_lifecycle', 'unix_ipc', 'response_error', 'runner_capture', 'sampling'):
+        for feature in ('native_lifecycle', 'unix_ipc', 'response_error', 'runner_capture', 'sampling', 'native_input',
+                        'request_input_checks'):
             assert engine_profiles.supports('vllm', version, feature)
     for version in ('0.31.0', 'EXAMPLE-future'):
         assert not engine_profiles.supports('vllm', version, 'lifecycle_release_rows')

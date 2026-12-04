@@ -201,7 +201,11 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 
 - 요청 ID 경로가 세 판본에서 같다: `random_uuid`(64비트, 16진 16자리), `_base_request_id`, completion `cmpl-` + `-{i}`, chat `chatcmpl-`, `assign_request_id`, `VLLM_DISABLE_REQUEST_ID_RANDOMIZATION`. 0.31.0과 같은 규칙으로 0.32.0·0.33.0 runner capture profile(원본 7개 SHA)을 더했다. 지원표에 `runner_capture`·`sampling`을 열었다.
 - 공급 기동 정상 경로(`kubernetes_supply_boot`)는 `/8` 준비 파일의 커밋을 runner capture profile과 대조한다. 같은 `/8`을 판본 행으로 설정한 `/39`·`/40`도 받는다.
-- REQ-08·09(입력 거부 원본 프로필)는 아직 닫혀 있다. 0.32.0부터 token ID 거부가 `renderer.validate_token_ids`로 옮겨져, 거부 위치(모듈·함수·바이트코드 오프셋)를 이미지 CPython 판본으로 다시 계산해야 한다.
+- REQ-08·09·SUP-08(입력 검증) HTTP 경로를 열었다(`vllm-request-input-release-source/2`). 거부 응답 검토(`_INPUT_REJECTION_REVIEWS`)를 GPU 이미지로 넓혔다.
+  - 0.32.0: CPU 이미지 검토와 같은 다섯 파일이다(SHA 동일). 길이 오류는 `input-only` 형식이다.
+  - 0.33.0: `validate_token_ids`가 tokenizer 없이도 모델 vocab 경계를 적용하도록 강화됐다. 메시지·`param`·400 `BadRequestError` 형식은 같다. 오류 응답 변경은 엔진 정지 오류 분기와 메시지 계산 위치뿐이다.
+  - 0.32.0부터 재사용 `kv_transfer_params.prompt_token_ids`도 비어 있지 않은 정수 목록 검사와 `validate_token_ids`를 거친다(REQ-08 동작 변화, 차이 보고 대상).
+  - 원 거부 위치를 엔진 안에서 관측하는 입력 관측 프로필은 0.31.0처럼 없다. 0.32.0부터는 거부 위치가 `renderer.validate_token_ids`로 옮겨졌다.
 
 ## SUP-05·09·11 사전 검토
 
@@ -221,4 +225,4 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 
 - profiler·termination·initialization·stream 관측기의 자기 코드 지문 표에는 `cpython-3.12.3` 행이 있다. 따라서 합성 `/41`·`/42`의 설정 단계는 런타임 때문에 막히지 않는다.
 - stream(LIF-03·04)은 uvicorn 원본이 같다. 다만 `/39`·`/40` 위에 stream을 얹는 변형(0.30.0 `/29`에 해당)이 없어 닫혀 있다. 일괄 합성에 stream이 들어가지 않는 것은 0.30·0.31과 같다.
-- 입력 거부 원본 프로필(REQ-08·09·SUP-08)은 0.30.0 이미지 행만 있고 0.31.0에도 없다. 0.32.0부터는 token ID 거부 위치가 `renderer.validate_token_ids`로 옮겨졌으므로, 같은 CPython 3.12.3에서 거부 위치를 다시 계산하는 도구가 필요하다.
+- 입력 거부 위치의 엔진 안 관측 프로필은 0.30.0 이미지 행만 있고 0.31.0에도 없다. HTTP 거부 근거는 위 "REQ-10 runner capture와 공급 기동" 절대로 열었다.

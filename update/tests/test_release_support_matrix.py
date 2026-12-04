@@ -9,7 +9,8 @@ def test_matrix_reports_open_and_recorded_gaps_per_release():
     for version in ('0.32.0', '0.33.0'):
         assert rows['LIF-10']['releases'][version]['open']
         assert rows['REQ-17']['releases'][version]['profile'] == 'vllm-callback-release-rows/1'
-        cell = rows['REQ-08']['releases'][version]
+        assert rows['REQ-08']['releases'][version]['profile'] == 'vllm-request-input-release-source/2'
+        cell = rows['LIF-03']['releases'][version]
         assert not cell['open'] and cell['gap'] == 'OBSERVER_PIN_ROWS_ABSENT'
     assert rows['REQ-08']['releases']['0.31.0']['open']
     assert rows['REQ-08']['releases']['0.31.0']['profile'] == 'vllm-native-source/1'

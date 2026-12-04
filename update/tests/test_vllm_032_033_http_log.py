@@ -88,3 +88,30 @@ def test_runner_capture_profile_keeps_the_reviewed_request_id_rules(version):
     assert hashlib.sha256(raw).hexdigest() == selected.sources['v1/engine/input_processor.py']
     assert selected.request_id('REQ-10', 'cmpl-' + 'a' * 16) == 'cmpl-' + 'a' * 16 + '-0'
     assert engine_profiles.supports('vllm', version, 'runner_capture')
+
+
+@pytest.mark.parametrize('version', VERSIONS)
+def test_gpu_input_rejection_proofs_use_the_release_review(version):
+    from guard.adapters.vllm_release_profiles import release_profile
+    adapter = VllmAdapter()
+    for image in release_profile(version)['images']:
+        body = {'model': 'EXAMPLE', 'prompt': [999999], 'max_tokens': 1}
+        token = adapter.input_rejection_proof(engine_version=version, engine_image_digest=image, case='token_id',
+            method='POST', path='/v1/completions', request_body=body, response_status=400,
+            response_body={'error': {'message': 'Token id 999999 is out of vocabulary', 'type': 'BadRequestError',
+                                     'param': None, 'code': 400}})
+        assert token['state'] == 'verified' and token['sources']
+        body = {'model': 'EXAMPLE', 'prompt': [0] * 5, 'max_tokens': 1}
+        message = ("This model's maximum context length is 4 tokens. However, your prompt contains at least 5 input "
+                   "tokens, which exceeds this limit even without any output tokens. Please reduce the length of the "
+                   "input prompt. (parameter=input_tokens, value=5)")
+        length = adapter.input_rejection_proof(engine_version=version, engine_image_digest=image, case='length',
+            method='POST', path='/v1/completions', request_body=body, response_status=400,
+            response_body={'error': {'message': message, 'type': 'BadRequestError', 'param': 'input_tokens', 'code': 400}})
+        assert length['state'] == 'verified'
+    other = adapter.input_rejection_proof(engine_version=version, engine_image_digest=release_profile('0.31.0')['images'][0],
+        case='token_id', method='POST', path='/v1/completions', request_body={'model': 'E', 'prompt': [9], 'max_tokens': 1},
+        response_status=400, response_body={'error': {'message': 'Token id 9 is out of vocabulary',
+                                                      'type': 'BadRequestError', 'param': None, 'code': 400}})
+    assert other['state'] == 'unverified'
+    assert engine_profiles.supports('vllm', version, 'request_input_checks')

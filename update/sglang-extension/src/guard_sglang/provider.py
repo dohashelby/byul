@@ -8,6 +8,11 @@ from guard.adapters.openai_engine import SGLangAdapter
 
 from .catalog import OWNED_COHORT_BUDGET_IMPL, RELEASES, SAVED_GATEWAY, SAVED_GATEWAY_IMPL
 
+_OWNED_EVIDENCE_CONTRACTS = frozenset({
+    "sglang_owned_asgi_send_wait", "sglang_owned_input_boundaries",
+    "sglang_owned_model_descriptor", "sglang_owned_termination_receipts",
+})
+
 
 class SGLangProvider(EngineProvider):
     def __init__(self):
@@ -18,7 +23,9 @@ class SGLangProvider(EngineProvider):
                 and executor in SAVED_GATEWAY.values()):
             return partial(_saved_gateway, executor)
         if implementation == OWNED_COHORT_BUDGET_IMPL and executor == "stream_buffer" and version in RELEASES.values():
-            return _cohort_budget
+            from .native_a.sglang_reuse_a_factory import executor_factory
+
+            return executor_factory(executor, implementation, version)
         return super().executor(executor, implementation, version)
 
     def execution_recipe_files(self, factory):
@@ -28,6 +35,10 @@ class SGLangProvider(EngineProvider):
                    if path.is_file() and path.suffix in {".py", ".txt", ".json"}})
 
     def evidence_contract(self, name, *args):
+        if name in _OWNED_EVIDENCE_CONTRACTS:
+            from .native_a.sglang_reuse_a_factory import evidence_contract
+
+            return evidence_contract(name, *args)
         if name == "supply_observer_session":
             from .native_b.supply import prepare_supply_session
 
@@ -41,12 +52,6 @@ def _saved_gateway(executor, config):
     if config.get("lab_activation") or config.get("record_attestation"):
         raise ValueError("SGLANG_SAVED_GATEWAY_CONFIGURATION_INVALID")
     return SavedGatewayExecutor(executor, config.get(executor))
-
-
-def _cohort_budget(config):
-    from .native_a.sglang_reuse_a_factory import factory
-
-    return factory("stream_buffer", config)
 
 
 def contribution():

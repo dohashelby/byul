@@ -62,3 +62,28 @@ def factory(executor, config):
         return dependency(capture_path, capture_sha)
     return SglangReuseACohortBudgetExecutor(scope,
         policy_values_sha256=selected['policy_values_sha256'], collector=collect)
+
+
+def executor_factory(executor, implementation, version=None):
+    """Existing provider selector hook. None means use the caller's fallback."""
+    from functools import partial
+    if (type(executor) is str and executor==EXECUTOR
+            and type(implementation) is str and implementation==IMPLEMENTATION
+            and type(version) is str and version in VERSIONS):
+        return partial(factory,executor)
+    return None
+
+
+def evidence_contract(name,*args,**kwargs):
+    """Explicit SGLang-only source consumers; never replace a common name."""
+    if name=='sglang_owned_termination_receipts':
+        from .sglang_reuse_a_termination import sglang_reuse_a_review_termination_provider_receipts as selected
+    elif name=='sglang_owned_model_descriptor':
+        from .sglang_reuse_a_model_consumer import sglang_reuse_a_analyze_model_descriptor_artifacts as selected
+    elif name=='sglang_owned_input_boundaries':
+        from .sglang_reuse_a_input_consumer import analyze as selected
+    elif name=='sglang_owned_asgi_send_wait':
+        from .sglang_reuse_a_send_wait import review_send_wait_originals as selected
+    else:
+        raise ValueError('SGLANG_A_EVIDENCE_CONTRACT_UNSUPPORTED')
+    return selected(*args,**kwargs)

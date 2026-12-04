@@ -26,6 +26,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
 })
 
 _OBSERVATION_CONTRACTS = {
+    "sglang_owned_selected_native_pod_collection": (".native_pod_collection", "collect_selected_native"),
     "sglang_owned_profiler_control": (".native_b.profiler_control", "normal_profiler_control_contract"),
     "sglang_owned_profiler_trace_input": (".native_b.profiler_trace", "prepare_trace_input"),
     "sglang_owned_profiler_trace_recipe": (".native_b.profiler_trace", "trace_metadata_contract"),

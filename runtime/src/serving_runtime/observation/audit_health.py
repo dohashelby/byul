@@ -6,9 +6,11 @@ import os
 from pathlib import Path
 import stat
 
+from serving_runtime.common.engine_dependencies import canonical_inventory, inventory_sha256, normalize_modules
+
 AUDIT_HEARTBEAT_SCHEMA = "runtime-audit-writer-heartbeat/1.0"
 AUDIT_HEARTBEAT_SUFFIX = ".audit-heartbeat.json"
-AUDIT_HEARTBEAT_MAX_BYTES = 4096
+AUDIT_HEARTBEAT_MAX_BYTES = 256 * 1024
 AUDIT_HEARTBEAT_INTERVAL_S = 5.0
 AUDIT_HEARTBEAT_STALE_S = 30.0
 AUDIT_SPAN_LOSS_KIND = "audit_span_loss"
@@ -30,10 +32,33 @@ def parse_audit_heartbeat(data: bytes) -> dict:
     pod_uid = row.get("pod_uid")
     if pod_uid is not None and (not isinstance(pod_uid, str) or len(pod_uid) > 128):
         raise ValueError("invalid audit writer Pod UID")
+    dependencies = _parse_dependencies(row.get("dependencies"))
     return {
+        **({"dependencies": dependencies} if dependencies is not None else {}),
         "updated_at": stamp, "pid": pid, "pod_uid": pod_uid,
         "dropped_spans": dropped, "written_spans": written,
         "state": "ok" if row["healthy"] and dropped == 0 else "degraded",
+    }
+
+
+def _parse_dependencies(value):
+    if not isinstance(value, dict):
+        return None
+    try:
+        inventory = canonical_inventory(value["inventory"])
+        digest = inventory_sha256(inventory)
+        role, at = value["role"], value["registered_at"]
+        modules = normalize_modules(value["runtime_modules"])
+        truncated = value["imports_truncated"]
+        if (value["sha256"] != digest or not isinstance(role, str) or len(role) > 24
+                or not datetime.fromisoformat(at).tzinfo or type(truncated) is not bool):
+            return None
+    except (TypeError, ValueError, KeyError):
+        # Inventory failure does not invalidate audit-loss information in the same heartbeat.
+        return None
+    return {
+        "inventory": inventory, "sha256": digest, "role": role, "registered_at": at,
+        "runtime_modules": modules, "imports_truncated": truncated,
     }
 
 

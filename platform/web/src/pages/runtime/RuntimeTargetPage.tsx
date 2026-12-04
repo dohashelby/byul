@@ -19,7 +19,15 @@ function CompareRows({ table, withTime, pagination }: { table: CompareTable; wit
         <tr key={row.field}>
           <td className="mono">{row.field}</td>
           <td><AnyValue v={row.expected} /></td>
-          <td title={row.note ?? ""}><AnyValue v={row.observed} /></td>
+          <td title={row.note ?? ""}>
+            <AnyValue v={row.observed} />
+            {!!row.dependency_changes?.length && (
+              <details>
+                <summary>의존성 변경 {row.dependency_changes.length}건</summary>
+                <ul>{row.dependency_changes.map((change) => <li key={change}>{change}</li>)}</ul>
+              </details>
+            )}
+          </td>
           <td>{row.source ?? "–"}</td>
           {withTime && <td>{formatTime(row.observed_at)}</td>}
           <td><StateBadge value={row.state} /></td>

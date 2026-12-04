@@ -78,7 +78,8 @@ from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.route_rejections import RouteRejections
 from serving_runtime.observation.store import JsonlStore
-from serving_runtime.common.audit_health import collect_audit_writer_health
+from serving_runtime.observation.audit_health import collect_audit_writer_health
+from serving_runtime.observation.dependency_baseline import FIELD as DEPENDENCY_BASELINE_FIELD, dependency_comparison_row
 
 
 class GatewayApp:
@@ -396,6 +397,7 @@ class GatewayApp:
                     lambda: collect_audit_writer_health(config.engine_audit_dir),
                     config.collector_interval_s,
                     config.collector_stale_after_s,
+                    on_collected=self._evaluate_baseline_revalidation,
                 )
             )
         if self._native_receipts is not None:
@@ -968,6 +970,12 @@ class GatewayApp:
                     registration.launch_settings, self._collectors.get("target_pods"), engine=registration.engine_kind
                 )
             )
+            dependency = dependency_comparison_row(
+                registration.launch_settings, self._collectors.get("target_pods"),
+                self._collectors.get("engine_audit_health"),
+            )
+            if dependency is not None:
+                comparison["rows"].append(dependency)
         return comparison
 
     def _observe_target_pods(self, result: Any, data_origin: str | None) -> None:
@@ -975,10 +983,18 @@ class GatewayApp:
         self._evaluate_baseline_revalidation(result, data_origin)
 
     def collectors_status(self) -> dict[str, Any]:
-        return {
-            "collectors": self._collectors.snapshots(),
-            "generated_at": _utc_now(),
-        }
+        snapshots = self._collectors.snapshots()
+        selected = {row["source"]: row for row in snapshots}
+        audit = selected.get("engine_audit_health")
+        if audit is not None and isinstance(audit.get("last_value"), dict):
+            dependency = dependency_comparison_row(
+                self._target.registration.launch_settings, selected.get("target_pods"), audit,
+            )
+            if dependency is not None:
+                audit["last_value"] = {**audit["last_value"],
+                                       "unapproved_import_count": dependency["unapproved_import_count"],
+                                       "import_coverage_complete": dependency["import_coverage_complete"]}
+        return {"collectors": snapshots, "generated_at": _utc_now()}
 
     def revalidation_status(self) -> dict[str, Any]:
         return self._revalidation.summary()
@@ -1138,6 +1154,10 @@ class GatewayApp:
                 "state": audit_health["state"],
                 "dropped_spans": (audit_health["last_value"] or {}).get("dropped_spans")
                 if audit_health["state"] in {"ok", "degraded"} else None,
+                "unapproved_import_count": next((
+                    row["unapproved_import_count"] for row in baseline["rows"]
+                    if row.get("field") == DEPENDENCY_BASELINE_FIELD
+                ), None),
             }} if audit_health is not None else {}),
             "revalidation": {
                 "open_count": revalidation["open_count"],

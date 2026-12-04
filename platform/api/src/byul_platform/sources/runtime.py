@@ -466,6 +466,8 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
             "dropped_spans": dropped if item.get("state") in {"ok", "degraded"}
             and type(dropped) is int and dropped >= 0 else None,
             "active_writers": len(_l(value.get("writers"))),
+            **({k: value[k] for k in ("unapproved_import_count", "import_coverage_complete") if k in value}
+               if item.get("state") in {"ok", "degraded"} else {}),
         }
     if source == "native_receipt_observer":
         return {"kind":"native_receipt", "capture_state":_str_or_none(value.get("capture_state")),
@@ -820,6 +822,24 @@ def _scalar(value: Any) -> Any:
     return value if value is None or isinstance(value, (str, int, float, bool)) else json.dumps(value, ensure_ascii=False)
 
 
+def _dependency_changes(value: Any) -> list[str]:
+    changes = []
+    difference = _d(value)
+    for key, label in (("installed_packages", "설치"), ("loaded_packages", "로드")):
+        group = _d(difference.get(key))
+        for operation, mark in (("added", "+"), ("removed", "−"), ("changed", "↔")):
+            for entry in _l(group.get(operation)):
+                if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                    continue
+                version = (f"{entry.get('expected')} → {entry.get('observed')}" if operation == "changed"
+                           else str(entry.get("version") or ""))
+                changes.append(f"{label} {mark} {entry['name']} {version}")
+    for operation, mark in (("added", "+"), ("removed", "−")):
+        changes.extend(f"모듈 {mark} {name}" for name in _l(_d(difference.get("loaded_modules")).get(operation))
+                       if isinstance(name, str))
+    return changes
+
+
 def _comparison_rows(rows: Iterable[Any]) -> list[dict[str, Any]]:
     return [
         {
@@ -830,6 +850,9 @@ def _comparison_rows(rows: Iterable[Any]) -> list[dict[str, Any]]:
             "state": str(row.get("state") or "unknown"),
             "observed_at": _str_or_none(row.get("observed_at")),
             "note": _str_or_none(row.get("note")),
+            **({"dependency_changes": _dependency_changes(row["difference"])}
+               if row.get("field") == "launch_settings.byul_engine_dependency_sha256"
+               and isinstance(row.get("difference"), dict) else {}),
         }
         for row in rows if isinstance(row, dict)
     ]

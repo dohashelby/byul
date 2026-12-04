@@ -236,6 +236,24 @@
                         "null"
                       ]
                     },
+                    "byul_engine_dependency_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "byul_engine_dependency_inventory": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["installed_packages", "loaded_packages", "loaded_modules"],
+                      "properties": {
+                        "installed_packages": { "$ref": "#/$defs/dependency_packages" },
+                        "loaded_packages": { "$ref": "#/$defs/dependency_packages" },
+                        "loaded_modules": {
+                          "type": "array",
+                          "maxItems": 1024,
+                          "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,126}$" }
+                        }
+                      }
+                    },
                     "byul_audit_plugin_sha256": {
                       "type": [
                         "string",
@@ -384,6 +402,19 @@
   },
   "allOf": [{"if": {"properties": {"schema_version": {"const": "byul-environment/0.1"}}}, "then": {"properties": {"deployment": {"not": {"type": "object", "required": ["launch_settings"]}}}}}],
   "$defs": {
+    "dependency_packages": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "object",
+        "required": ["name", "version"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$"},
+          "version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_!-]{0,126}$"}
+        }
+      }
+    },
     "labels": {
       "type": "object",
       "additionalProperties": { "type": "string" }

@@ -302,6 +302,10 @@ class SysAuditCollector:
             return
         self._local.in_hook = True
         try:
+            if event == "import" and args:
+                monitor = getattr(self._writer, "dependency_monitor", None)
+                if monitor is not None:
+                    monitor.track(args[0])
             detail = _sanitize_event_detail(
                 event, args, self._allowed_import_roots, self._sensitive_path_prefixes
             )

@@ -483,8 +483,8 @@ class VllmPluginRegistrationTests(unittest.TestCase):
                 actual_log_path = Path(info["log_path"])
                 self.assertIn(f".pid{os.getpid()}.jsonl", actual_log_path.name)
                 rows = [json.loads(line) for line in actual_log_path.read_text(encoding="utf-8").splitlines()]
-                self.assertTrue(any(r["stage"] == "tokenize" and r["gateway_request_id"] == "r1-test" for r in rows))
-                render_rows = [r for r in rows if r["stage"] == "chat_template_render"]
+                self.assertTrue(any(r.get("stage") == "tokenize" and r["gateway_request_id"] == "r1-test" for r in rows))
+                render_rows = [r for r in rows if r.get("stage") == "chat_template_render"]
                 self.assertEqual(len(render_rows), 2)
                 for request, row, raw_text in zip(
                     (text_request, parts_request), render_rows, ("안녕하세요", "두 번째 메시지"), strict=True,
@@ -605,7 +605,7 @@ class ToolParserAndGrammarStageHookTests(unittest.TestCase):
                 for secret in ("SECRET_ID_1", "SECRET_DELTA", "SECRET_PROP"):
                     self.assertNotIn(secret, raw)
                 rows = [json.loads(line) for line in raw.splitlines()]
-                by_stage = {r["stage"]: r for r in rows}
+                by_stage = {r["stage"]: r for r in rows if "stage" in r}
                 self.assertIn("tool_parser", by_stage)
                 self.assertEqual(by_stage["tool_parser"]["gateway_request_id"], "p1-req-tool")
                 self.assertEqual(by_stage["tool_parser"]["input_bytes"], len(model_out.encode("utf-8")))
@@ -735,7 +735,7 @@ class ToolParserAndGrammarStageHookTests(unittest.TestCase):
 
                 asyncio.run(run_in_pool())
                 rows = [json.loads(line) for line in Path(info["log_path"]).read_text(encoding="utf-8").splitlines()]
-                tok_rows = [r for r in rows if r["stage"] == "tokenize"]
+                tok_rows = [r for r in rows if r.get("stage") == "tokenize"]
                 self.assertEqual(len(tok_rows), 1)
                 self.assertNotEqual(tok_rows[0]["tid"], caller_tid)
                 self.assertEqual(tok_rows[0]["request_id"], "chatcmpl-p6-pool-req")

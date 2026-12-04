@@ -1,6 +1,6 @@
 """Preserve imports of the shared audit writer health records."""
 
-from serving_runtime.common.audit_health import (
+from serving_runtime.observation.audit_health import (
     AUDIT_HEARTBEAT_INTERVAL_S,
     AUDIT_HEARTBEAT_MAX_BYTES,
     AUDIT_HEARTBEAT_SCHEMA,

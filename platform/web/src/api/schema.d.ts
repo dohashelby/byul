@@ -2911,6 +2911,12 @@ export interface components {
                     vllm_media_url_allow_redirects?: boolean | null;
                     byul_audit_resource_usage?: boolean | null;
                     byul_audit_lab_inject?: boolean | null;
+                    byul_engine_dependency_sha256?: string;
+                    byul_engine_dependency_inventory?: {
+                        installed_packages: components["schemas"]["Environment_dependency_packages"];
+                        loaded_packages: components["schemas"]["Environment_dependency_packages"];
+                        loaded_modules: string[];
+                    };
                     byul_audit_plugin_sha256?: string | null;
                     /** @enum {unknown} */
                     vllm_plugins_mode?: "default" | "disabled" | "allowlisted" | null;
@@ -2947,6 +2953,10 @@ export interface components {
             /** @description 선택. 프레임워크 12개 환경 조건·환경 역할·확인 상태·구조화된 비사용 근거. 없거나 null이면 기존 소비자 동작과 같다. */
             framework_profile?: components["schemas"]["FrameworkInput_framework_profile"];
         } & unknown;
+        Environment_dependency_packages: {
+            name: string;
+            version: string;
+        }[];
         Environment_labels: {
             [key: string]: string;
         };
@@ -3845,6 +3855,8 @@ export interface components {
             kind: "engine_audit_health";
             dropped_spans: number | null;
             active_writers: number;
+            unapproved_import_count?: number | null;
+            import_coverage_complete?: boolean | null;
         };
         /** @description Native observer의 reader liveness와 source recorder 상태를 분리한다. 봉인 자료는 과거 요청 근거이며 향후 감시 가능성을 뜻하지 않는다. */
         RuntimeStatus_native_receipt_detail: {
@@ -4024,6 +4036,7 @@ export interface components {
                 state: string;
                 observed_at: string | null;
                 note: string | null;
+                dependency_changes?: string[];
             }[];
             notes: string[];
         };

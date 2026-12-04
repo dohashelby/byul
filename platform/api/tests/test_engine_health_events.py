@@ -69,3 +69,22 @@ def test_engine_audit_dropped_spans_retains_unknown_and_positive_counts():
         "kind": "engine_audit_health", "dropped_spans": 3, "active_writers": 1,
     }
     assert _collector_detail({**collector, "state": "stale"})["dropped_spans"] is None
+
+
+def test_dependency_changes_and_import_counts_are_visible_to_platform():
+    from byul_platform.sources.runtime import _collector_detail, _comparison_rows
+
+    entry = {
+        "field": "launch_settings.byul_engine_dependency_sha256",
+        "difference": {
+            "installed_packages": {"changed": [{"name": "staging-loader", "expected": "1.2", "observed": "1.3"}]},
+            "loaded_modules": {"added": ["staging_loader"]},
+        },
+    }
+    row, = _comparison_rows([entry])
+    assert row["dependency_changes"] == ["설치 ↔ staging-loader 1.2 → 1.3", "모듈 + staging_loader"]
+    observed = _collector_detail({"source": "engine_audit_health", "state": "ok", "last_value": {
+        "writers": [{}], "dropped_spans": 0, "unapproved_import_count": 2, "import_coverage_complete": False,
+    }})
+    assert observed["unapproved_import_count"] == 2
+    assert observed["import_coverage_complete"] is False

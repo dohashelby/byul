@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from serving_runtime.common.audit_health import AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA
+from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
 

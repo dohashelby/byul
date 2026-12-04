@@ -37,12 +37,14 @@ from serving_runtime.audit_plugin.context import (
 )
 from serving_runtime.audit_plugin.lab_inject import (is_lab_inject_enabled,
                                                      maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection)
+from serving_runtime.audit_plugin.dependencies import start_dependency_monitor
 from serving_runtime.audit_plugin.process_setup import (
+    infer_process_role,
     env_bool as _env_bool,
     install_aux_collectors as _install_aux_collectors,
     resolve_process_log_path as resolve_process_log_path,
 )
-from serving_runtime.common.audit_health import (
+from serving_runtime.observation.audit_health import (
     AUDIT_HEARTBEAT_INTERVAL_S, AUDIT_HEARTBEAT_SCHEMA, AUDIT_HEARTBEAT_SUFFIX,
     AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA,
 )
@@ -136,6 +138,7 @@ class AuditSpanWriter:
         self.written_spans = 0
         self.slot_table: Any = None
         self.memory_sampler: Any = None
+        self.dependency_monitor: Any = None
         self._unhealthy_error: str | None = None
         self._closed = False
         self._heartbeat_stop = threading.Event()
@@ -251,6 +254,8 @@ class AuditSpanWriter:
                 "pid": os.getpid(), "pod_uid": self.pod_uid, "healthy": status["healthy"],
                 "dropped_spans": status["dropped_spans"], "written_spans": status["written_spans"],
             }
+            if self.dependency_monitor is not None:
+                document["dependencies"] = self.dependency_monitor.snapshot(self.write_event)
             try:
                 write_atomic(
                     path, json.dumps(document, separators=(",", ":")).encode() + b"\n",
@@ -761,6 +766,8 @@ def register(
             fail_closed_startup=fail_closed_startup,
             slot_table=slot_table,
         )
+        if writer.dependency_monitor is None:
+            start_dependency_monitor(writer, env, role=infer_process_role(env.get("BYUL_AUDIT_PROCESS_ROLE")))
         writer.start_heartbeat()
     except Exception:
         reset_registered_plugin()

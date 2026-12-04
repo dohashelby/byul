@@ -953,7 +953,9 @@
       "properties": {
         "kind": { "const": "engine_audit_health" },
         "dropped_spans": { "type": ["integer", "null"], "minimum": 0 },
-        "active_writers": { "type": "integer", "minimum": 0 }
+        "active_writers": { "type": "integer", "minimum": 0 },
+        "unapproved_import_count": { "type": ["integer", "null"], "minimum": 0 },
+        "import_coverage_complete": { "type": ["boolean", "null"] }
       }
     },
     "native_receipt_detail": {
@@ -1804,6 +1806,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "dependency_changes": {
+                "type": "array",
+                "items": {"type": "string"}
               }
             }
           }

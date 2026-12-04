@@ -7,6 +7,8 @@ import json
 import re
 from typing import Any
 
+from serving_runtime.common.engine_dependencies import canonical_inventory, inventory_sha256
+
 LEGACY_KEYS = (
     "trust_remote_code",
     "trust_request_mm_kwargs",
@@ -188,10 +190,18 @@ def _safe_value(key: str, value: Any, engine: str | None = None) -> bool:
 def validate_settings(value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
-    if not isinstance(value, dict) or value.keys() - set(KEYS):
+    digest_key = "byul_engine_dependency_sha256"
+    inventory_key = "byul_engine_dependency_inventory"
+    if not isinstance(value, dict) or value.keys() - (set(KEYS) | {digest_key, inventory_key}):
         raise ValueError("launch_settings must contain only allowlisted keys")
+    result = dict(value)
+    if digest_key in value or inventory_key in value:
+        approved = canonical_inventory(value.get(inventory_key))
+        if value.get(digest_key) != inventory_sha256(approved):
+            raise ValueError("dependency inventory SHA-256 does not match")
+        result[inventory_key] = approved
     for key, item in value.items():
-        if item is None:
+        if item is None or key in {digest_key, inventory_key}:
             continue
         if key in LEGACY_KEYS and key not in BOOL_KEYS:
             valid = isinstance(item, str) and len(item) <= 128
@@ -199,7 +209,7 @@ def validate_settings(value: Any) -> dict[str, Any] | None:
             valid = _safe_value(key, item)
         if not valid:
             raise ValueError("launch_settings value has invalid type or length")
-    return dict(value)
+    return result
 
 
 def _revision(value: str) -> str | None:

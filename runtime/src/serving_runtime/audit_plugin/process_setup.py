@@ -14,7 +14,7 @@ def env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _infer_process_role(role: str | None = None) -> str:
+def infer_process_role(role: str | None = None) -> str:
     raw = (role or "").strip()
     if not raw:
         proc_name = multiprocessing.current_process().name.lower()
@@ -38,7 +38,7 @@ def resolve_process_log_path(
 ) -> Path:
     """Return a flat per-process JSONL path compatible with G6 node_agent_reader allowlist."""
     path = Path(base_path)
-    proc_role = _infer_process_role(role)
+    proc_role = infer_process_role(role)
     proc_pid = os.getpid() if pid is None else pid
     if path.suffix == ".jsonl":
         parent = path.parent

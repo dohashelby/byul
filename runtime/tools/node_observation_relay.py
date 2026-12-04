@@ -40,7 +40,7 @@ import time
 from typing import Any, Callable
 
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
-from serving_runtime.common.audit_health import AUDIT_HEARTBEAT_MAX_BYTES, AUDIT_HEARTBEAT_SUFFIX, parse_audit_heartbeat
+from serving_runtime.observation.audit_health import AUDIT_HEARTBEAT_MAX_BYTES, AUDIT_HEARTBEAT_SUFFIX, parse_audit_heartbeat
 from tools import node_agent_reader as reader
 from tools.node_relay_gaplog import GapLogMixin, new_gap
 from tools.node_relay_transport import KubectlFetch, PullFailure

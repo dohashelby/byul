@@ -377,6 +377,8 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
         return SimpleNamespace(id="RPT-TEST", official=False, to_dict=lambda: {"id": "RPT-TEST"}), False
 
     monkeypatch.setattr(application, "execute_update", execute_update)
+    # The supply window bundles the model reference into its role producer before guard starts.
+    (tmp_path / "reference.json").write_text("{}", encoding="utf-8")
     args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
                            model_root=tmp_path / "model")
     ok = front.execute(args)

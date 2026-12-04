@@ -5,6 +5,8 @@ from pathlib import Path
 
 
 def main(argv=None):
+    from .field_preparation import CHECK_INPUTS
+
     parser = argparse.ArgumentParser(prog="guard-sglang")
     commands = parser.add_subparsers(dest="command", required=True)
     inventory = commands.add_parser("inspect", help="List the pinned Environment S scope")
@@ -70,7 +72,7 @@ def main(argv=None):
     field.add_argument("--store", required=True, type=Path)
     field.add_argument("--plan-ref", required=True, type=Path)
     field.add_argument("--side", choices=("baseline", "candidate"), required=True)
-    field.add_argument("--check", action="append", required=True, choices=("OBS-04", "OBS-05", "PLT-07", "REQ-06"))
+    field.add_argument("--check", action="append", required=True, choices=tuple(CHECK_INPUTS))
     field.add_argument("--directory", required=True, type=Path)
     field.add_argument("--out", required=True, type=Path)
     code = commands.add_parser("code-readiness", help="Count versioned offline readiness from development evidence")

@@ -1,4 +1,4 @@
-"""Stage pinned observer assets for the four field-input-dependent checks."""
+"""Stage pinned observer assets for selected Environment S field checks."""
 
 from guard.models import Kind, Mode, canonical_json, sha256_hex
 from guard.store.packs import get_pack
@@ -16,6 +16,11 @@ CHECK_INPUTS = {
         "approved_test_report_schema_and_fields",
         "actual_usage_sender_process_and_source",
         "owned_sink_and_independent_clock",
+    ),
+    "OBS-09": (
+        "installed_logger_and_process_binding",
+        "pre_cri_and_cri_same_event_originals",
+        "independent_collector_and_display_receipts",
     ),
     "PLT-07": (
         "approved_stage_destination_and_policy_bindings",
@@ -62,6 +67,7 @@ def prepare_field_observers(store, plan_ref, side, checks, directory):
     receipt = write_session(
         directory, environment.engine.version,
         include_usage_network=bool(set(checks) & SAVED_USAGE_CHECKS),
+        include_log_integrity="OBS-09" in checks,
         include_stored_responses="REQ-06" in checks,
     )
     return {

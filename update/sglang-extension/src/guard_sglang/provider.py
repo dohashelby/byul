@@ -89,6 +89,10 @@ class SGLangProvider(EngineProvider):
             from .native_c.sglang_usage_network_collection import contract
 
             return contract(*args, **kwargs)
+        if name == "sglang_owned_log_integrity_capture":
+            from .native_c.sglang_log_integrity_collection import contract
+
+            return contract(*args, **kwargs)
         if name == "sglang_owned_usage_receiver_preparation":
             from .field_preparation import prepare_usage_receiver
 

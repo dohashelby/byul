@@ -18,6 +18,8 @@ VALUES = {
     "OBS-04": {"usage_allowed": False, "usage_report_paths": [], "usage_settings_fresh_process": True},
     "OBS-05": {"usage_allowed": True, "usage_report_paths": [], "usage_settings_fresh_process": True,
                "allowed_usage_fields": ["example_count"], "allowed_usage_sinks": ["internal-example"]},
+    "OBS-09": {"collector_profile": "test-only", "required_trusted_fields": ["actor"],
+               "client_request_id_trust": "untrusted"},
     "PLT-07": {"forbidden_protocol": "TCP", "forbidden_operation": "example"},
     "REQ-06": {"stored_origins": ["example"], "stored_operations": ["read"], "stored_retention": "test-only"},
 }
@@ -49,10 +51,14 @@ def test_prepare_field_observers_from_a_sealed_update_plan(tmp_path, side):
     assert json.loads(receipt)["stored_responses_integrated"]
     assert assets.stat().st_mode & 0o777 == 0o700
     assert all(item.stat().st_mode & 0o777 == 0o600 for item in assets.iterdir())
-    assert len(report["rows"]) == 4 and not report["new_live_observation"]
+    assert len(report["rows"]) == len(VALUES) and not report["new_live_observation"]
     assert not any(row["field_inputs_verified"] for row in report["rows"])
     assert not list(store.iter_kind("EVD"))
     provider = get_provider("sglang")
+    log_capture = provider.evidence_contract("sglang_owned_log_integrity_capture", envs[list(RELEASES).index(side)],
+                                            json.loads(receipt), action="seal")
+    assert log_capture["source_group"] == "log_integrity_candidate_collection"
+    assert callable(log_capture["project"])
     sink = provider.evidence_contract("sglang_owned_usage_receiver_preparation",
                                       store, plan.ref(), side, "internal-example")
     assert sink["scope"]["environment_sha256"] == report["environment"]["sha256"]

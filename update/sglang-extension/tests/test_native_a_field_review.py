@@ -27,7 +27,7 @@ def trial(version='0.5.23'):
             upstream_request_id=rid, route=scope['path'], environment='S', run_id='EXAMPLE-run',
             observation_session_id='EXAMPLE-session', target_id='EXAMPLE-target',
             target={'instance_id':'EXAMPLE'}, backend_kind='sglang', data_origin='external_backend',
-            policy={'sha256':'d'*64,'profile':'strict'}, stream=False,
+            policy={'sha256':'d'*64,'profile':'default'}, stream=False,
             auth={'state':'authenticated','principal_id':'EXAMPLE-owned-actor'},
             recorded_at='2026-12-04T00:00:00Z')
         if phase == 'challenge':

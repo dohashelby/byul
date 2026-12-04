@@ -99,6 +99,8 @@ def normal_code_candidates(native, trials, check, values, *, version, scope_sha2
             'native_request_hmac_sha256':row['normal_native_rid_hmac_sha256'],
             'normal_shape_reported':row['attempted'] and row['normal_shape_verified'],
             'validation_create_object_correspondence':row['validation_create_object_correspondence'],
+            'normal_tokenized_length':transfer.get('tokenizer_input_length') if transfer else None,
+            'normal_scheduler_length':transfer.get('scheduler_input_length') if transfer else None,
             'native_membership_binding':membership,
             'normal_input_transfer_gap':row.get('normal_input_transfer_gap'),
             'python_code_candidates':candidates,

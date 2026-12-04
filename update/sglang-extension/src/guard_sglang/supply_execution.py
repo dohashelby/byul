@@ -6,12 +6,13 @@ from pathlib import Path
 from guard.executors.base import DraftArtifact, EvidenceDraft
 from guard.executors.kubernetes_container_config import KubernetesContainerConfigExecutor
 from guard.models import DataOrigin, ExecStatus, Ref, canonical_json, sha256_hex
+from guard.runtime.bounded import strict_json
 from guard.store import Store
 from guard.store.integrity import is_content_digest
 from guard.store.packs import get_pack
 
 from .field_preparation import read_pinned_observer_document
-from .supply_pod import collect_supply_inventory
+from .supply_pod import collect_supply_artifacts, collect_supply_inventory
 from .supply_study import read_study_approval, review_study_installation, supply_study_scope
 
 IMPLEMENTATION = "sglang-owned-supply-execution-v1"
@@ -19,11 +20,12 @@ _SETTINGS = {"store", "side", "target", "target_sha256", "study", "study_sha256"
              "inventory_sha256", "node_image_verification"}
 _TRIAL = {"target", "target_sha256", "inventory", "inventory_sha256", "expected_changed"}
 _CONSUMPTION = {"capture", "capture_sha256", "capture_attempt_sha256", "approved_sources", "approved_sources_sha256"}
+_FILES = {"config", "config_sha256"}
 
 
 def supply_execution_factory(config):
     local = config.get("container_config") if type(config) is dict else None
-    if (type(local) is not dict or set(local) - {"changed_copy", "consumption"} != _SETTINGS
+    if (type(local) is not dict or set(local) - {"changed_copy", "consumption", "selected_artifacts"} != _SETTINGS
             or any(type(local[key]) is not str or not local[key] for key in _SETTINGS)
             or local["node_image_verification"] not in {"local-containerd-v1", "local-k3s-containerd-v1"}
             or config.get("lab_activation") or config.get("record_attestation")):
@@ -41,6 +43,11 @@ def supply_execution_factory(config):
                 or any(type(value) is not str or not value for value in source.values())
                 or not is_content_digest(source["capture_attempt_sha256"])):
             raise ValueError("SGLANG_SUP04_CONSUMPTION_CONFIG_INVALID")
+    if "selected_artifacts" in local:
+        files = local["selected_artifacts"]
+        if (type(files) is not dict or set(files) != _FILES or type(files["config"]) is not str
+                or not files["config"] or not is_content_digest(files["config_sha256"])):
+            raise ValueError("SGLANG_SUP04_SELECTED_ARTIFACT_CONFIG_INVALID")
     return SupplyExecution(local)
 
 
@@ -99,6 +106,8 @@ class SupplyExecution:
             draft = EvidenceDraft(status=ExecStatus.ABORTED, data_origin=DataOrigin.EXAMPLE,
                                   normal_control={"attempted": False},
                                   abort_reason="SGLANG_SUP04_EXECUTOR_INVENTORY_UNQUALIFIED")
+        if "selected_artifacts" in cfg and draft.normal_control.succeeded is True:
+            self._append_selected_artifacts(draft, output, store, plan_ref, target, inventory)
         draft.data_origin = DataOrigin.EXAMPLE
         workdir.mkdir(parents=True, exist_ok=True)
         for name, raw in output:
@@ -112,6 +121,31 @@ class SupplyExecution:
                             expected_change_detected=changed["expected_change_detected"] if changed else None,
                             deployment_change_control_verified=False)
         return draft
+
+    def _append_selected_artifacts(self, draft, output, store, plan_ref, target, inventory):
+        observed = next((artifact for artifact in draft.artifacts if artifact.name == "probe_log.jsonl"), None)
+        if observed is None:
+            draft.config["selected_artifact_status"] = "NORMAL_IMAGE_PROOF_MISSING"
+            return
+        with observed.path.open("rb") as stream:
+            raw = stream.read(262145)
+        proof = _normal_image_proof(raw)
+        if proof is None:
+            draft.config["selected_artifact_status"] = "NORMAL_IMAGE_PROOF_UNVERIFIED"
+            return
+        selected = self.settings["selected_artifacts"]
+        config = read_pinned_observer_document(selected["config"], selected["config_sha256"], 131072)
+        identity = ("version", "environment_sha256", "target_sha256", "binding_sha256", "attempt_sha256",
+                    "input_kind", "expected_context", "expected_mount_namespace")
+        if (type(config) is not dict or "image_proof_sha256" in config
+                or any(key not in config or config[key] != inventory[key] for key in identity)):
+            raise ValueError("SGLANG_SUP04_SELECTED_ARTIFACT_SCOPE_INVALID")
+        result = collect_supply_artifacts(store, plan_ref, self.settings["side"], target,
+                                          {**config, "image_proof_sha256": sha256_hex(canonical_json(proof))})
+        details = {key: value for key, value in result.items() if key != "raw_stdout"}
+        output.extend([("selected-artifact-stdout.json", result["raw_stdout"]),
+                       ("selected-artifact-review.json", canonical_json(details))])
+        draft.config["selected_artifact_status"] = result["status"]
 
     def _changed_copy(self, store, plan_ref, study, normal_target, normal_inventory, approval):
         cfg = self.settings["changed_copy"]
@@ -129,3 +163,17 @@ class SupplyExecution:
         return {**review, "expected_change_detected": detected,
                 "copy_target_sha256": collection["target_sha256"], "copy_inference_attempted": False,
                 "deployment_enforcement_verified": False}, collection["raw_stdout"]
+
+
+def _normal_image_proof(raw):
+    if not 0 < len(raw) <= 262144 or not raw.endswith(b"\n"):
+        return None
+    summary = strict_json(raw.splitlines()[-1], limit=262144)
+    if type(summary) is not dict or summary.get("summary") is not True:
+        return None
+    proof, relation = summary.get("node_image_proof"), summary.get("kubernetes_image")
+    if (type(proof) is not dict or proof.get("schema") != "guard-node-image-proof/1"
+            or type(relation) is not dict or relation.get("runtime_image_relation_verified") is not True
+            or relation.get("node_image_proof_sha256") != sha256_hex(canonical_json(proof))):
+        return None
+    return proof

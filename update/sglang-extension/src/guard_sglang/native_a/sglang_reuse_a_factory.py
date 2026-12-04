@@ -67,6 +67,10 @@ def factory(executor, config):
 def executor_factory(executor, implementation, version=None):
     """Existing provider selector hook. None means use the caller's fallback."""
     from functools import partial
+    if (executor=='input_validation' and implementation=='sglang-owned-strict-reused-input'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_reused_executor import factory as reused_factory
+        return partial(reused_factory,executor)
     if (executor == 'input_validation' and implementation == 'sglang-owned-strict-code-selection'
             and type(version) is str and version in VERSIONS):
         from .sglang_reuse_a_field_executor import factory as field_factory
@@ -80,7 +84,13 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_normal_code_candidates':
+    if name=='sglang_owned_strict_reused_executor':
+        from .sglang_reuse_a_reused_executor import SglangReuseAStrictReusedInputExecutor as selected
+    elif name=='sglang_owned_reused_trials':
+        from .sglang_reuse_a_reused_executor import review_reused_trials as selected
+    elif name=='sglang_owned_normal_input_receipt':
+        from .sglang_reuse_a_reused_executor import normal_input_receipt as selected
+    elif name=='sglang_owned_normal_code_candidates':
         from .sglang_reuse_a_normal_code import normal_code_candidates as selected
     elif name=='sglang_owned_approved_normal_code':
         from .sglang_reuse_a_normal_code import approved_normal_code_receipt as selected

@@ -60,6 +60,17 @@ def test_installation_differences_do_not_imply_the_change_was_used(version):
             approval_sha256=sha256_hex(rhs), observation_sha256=sha256_hex(rhs))
 
 
+def test_selected_artifacts_reference_exact_normal_runtime_image_receipt():
+    from guard_sglang.supply_execution import _normal_image_proof
+
+    proof = {"schema": "guard-node-image-proof/1", "root_digest": "sha256:" + "a" * 64}
+    relation = {"runtime_image_relation_verified": True, "node_image_proof_sha256": sha256_hex(canonical_json(proof))}
+    report = {"summary": True, "kubernetes_image": relation, "node_image_proof": proof}
+    assert _normal_image_proof(canonical_json(report) + b"\n") == proof
+    report["node_image_proof"] = {**proof, "root_digest": "sha256:" + "b" * 64}
+    assert _normal_image_proof(canonical_json(report) + b"\n") is None
+
+
 @pytest.mark.parametrize("digest_changed", [False, True])
 def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(tmp_path, monkeypatch, digest_changed):
     baseline = Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE"

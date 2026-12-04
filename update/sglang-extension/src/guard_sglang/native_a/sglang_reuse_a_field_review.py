@@ -1,4 +1,4 @@
-"""Strict SUP-08 original-journal consumer, without a Runtime import or request.
+"""Strict SUP-08/REQ-08 original-journal consumer, without a Runtime import or request.
 
 The caller keeps private originals. Only hashes/decisions leave this module.
 A typed capture is an explicit dependency of the trusted collector, not a JSON
@@ -62,6 +62,8 @@ class SglangReuseAFieldCapture:
     response_complete: bool
     response_receipt_sha256: str
     normal_code_receipt_sha256: str | None = None
+    normal_input_receipt_sha256: str | None = None
+    normal_tokenized_length: int | None = None
 
 
 def _expected(value):
@@ -78,7 +80,7 @@ def _expected(value):
 
 def case_binding(plan, case_id, expected):
     _expected(expected)
-    if plan.check_id != 'SUP-08':
+    if plan.check_id not in {'SUP-08','REQ-08'}:
         raise ValueError('SGLANG_FIELD_REVIEW_CHECK_UNSUPPORTED')
     return sha256_hex(canonical_json({'scope_sha256': plan.scope_sha,
         'case_id': case_id, 'request_body_sha256': sha256_hex(canonical_json(plan.build_body(case_id))),
@@ -114,6 +116,7 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
     result = {'case_id': case_id, 'field': plan.fields[index], 'phase': phase,
         'case_binding_sha256': binding, 'journal_sha256': sha256_hex(raw),
         'qualified': False, 'decision': 'unverified', 'normal_code_verified': False,
+        'normal_input_verified':False,'normal_tokenized_length':None,
         'verification_receipt_sha256': None, 'case_attempt_sha256': None,
         'request_id_sha256': None,
         'gaps': [], 'raw_content_exported': False}
@@ -128,7 +131,11 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
             or type(capture.response_status) is not int or not 100 <= capture.response_status <= 599
             or type(capture.response_complete) is not bool
             or capture.normal_code_receipt_sha256 is not None
-                and not _hash(capture.normal_code_receipt_sha256)):
+                and not _hash(capture.normal_code_receipt_sha256)
+            or capture.normal_input_receipt_sha256 is not None
+                and not _hash(capture.normal_input_receipt_sha256)
+            or capture.normal_tokenized_length is not None
+                and (type(capture.normal_tokenized_length) is not int or not 0 < capture.normal_tokenized_length < 2**31)):
         raise ValueError('SGLANG_FIELD_CAPTURE_BINDING_INVALID')
     times = []
     for row in rows:
@@ -145,7 +152,7 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
                     ('environment', 'run_id', 'observation_session_id', 'target_id'))
                 or sha256_hex(canonical_json(row.get('target'))) != expected['target_sha256']
                 or type(policy) is not dict or policy.get('sha256') != expected['runtime_policy_sha256']
-                or policy.get('profile') != 'strict'
+                or policy.get('profile') != 'default'
                 or type(auth) is not dict or auth.get('state') != 'authenticated'
                 or type(auth.get('principal_id')) is not str or not auth['principal_id']
                 or sha256_hex(auth['principal_id'].encode()) != expected['principal_sha256']):
@@ -168,16 +175,20 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
         result['gaps'].append('field_original_decision_or_delivery_uncollected')
         return result
     if phase == 'challenge':
+        root = plan.fields[index].split('.')[0]
+        reason = 'CODE_SELECTION_FIELD' if plan.check_id == 'SUP-08' else 'UNSUPPORTED_FIELD'
+        message = plan.fields[index] if plan.check_id == 'SUP-08' else 'unsupported field(s): '+root
+        rule = 'request_code_selection' if plan.check_id == 'SUP-08' else None
         valid = (len(rows) == 1 and final.get('phase') == 'final'
             and decision.get('result') == 'INVALID' and decision.get('source') == 'gateway'
-            and decision.get('reason_code') == 'CODE_SELECTION_FIELD'
-            and decision.get('rule_id') == 'request_code_selection'
-            and decision.get('message') == plan.fields[index]
+            and decision.get('reason_code') == reason
+            and decision.get('rule_id') == rule
+            and decision.get('message') == message
             and type(decision.get('http_status')) is int
             and str(decision['http_status']) in plan.rejection_codes
             and capture.response_status == decision['http_status'] and capture.response_complete
             and final.get('http_start_status') == decision['http_status']
-            and final.get('final_outcome') == 'CODE_SELECTION_FIELD'
+            and final.get('final_outcome') == reason
             and delivery.get('attempted') is False and delivery.get('response') == 'none'
             and delivery.get('backend_receipt') == 'not_available')
         if valid:
@@ -193,8 +204,12 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
         if valid:
             result['decision'] = 'normal_completed'
             result['normal_code_verified'] = capture.normal_code_receipt_sha256 is not None
-            if not result['normal_code_verified']:
+            result['normal_input_verified'] = capture.normal_input_receipt_sha256 is not None
+            result['normal_tokenized_length'] = capture.normal_tokenized_length
+            if plan.check_id == 'SUP-08' and not result['normal_code_verified']:
                 result['gaps'].append('field_normal_approved_code_use_receipt_missing')
+            if plan.check_id == 'REQ-08' and not result['normal_input_verified']:
+                result['gaps'].append('field_normal_validated_worker_input_receipt_missing')
     if not valid:
         result['gaps'].append('field_expected_source_decision_not_observed')
         return result

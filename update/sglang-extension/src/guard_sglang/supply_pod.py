@@ -5,6 +5,7 @@ from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
 
 from .native_b.installation import installation_contract
+from .native_b.artifacts import artifact_contract
 from .native_pod_collection import _EXEC, _PodReaders
 from .supply_study import supply_study_scope
 
@@ -23,33 +24,88 @@ with os.fdopen(fd,'rb') as stream:
             or stamp(before)!=stamp(path.stat(follow_symlinks=False))): raise ValueError()
 print(json.dumps({'sha256':hashlib.sha256(raw).hexdigest()}))
 """
+_INSTALLATION_ASSET = _PROCESS_ASSET.replace(
+    b"guard_sglang_process_observation.py", b"guard_sglang_installation_observation.py"
+)
+
+
+def collect_supply_artifacts(store, plan_ref, side, target, config, *, duration=120, runner=None):
+    """Collect only explicitly approved complete files from the selected process."""
+    plan, policy, env, transport, binding = _selected_target(store, plan_ref, side, target, config, duration, runner)
+    recipe = artifact_contract(config)
+    readers = _SupplyReaders(transport, {"expected": {"binding_sha256": binding}})
+    helpers = {"process": (_PROCESS_ASSET, "guard_sglang_process_observation.py"),
+               "installation": (_INSTALLATION_ASSET, "guard_sglang_installation_observation.py")}
+    expected = {key: recipe["dependency_assets"][name]["sha256"] for key, (_, name) in helpers.items()}
+    before = {key: readers.helper_source(source) for key, (source, _) in helpers.items()}
+    if before != expected:
+        raise ValueError("SGLANG_SUP04_ARTIFACT_HELPERS_CHANGED")
+    capture = readers._read_exact(recipe["source"], recipe["stdin"], 30000, recipe["stdout_byte_limit"])
+    raw = _complete_stdout(capture, recipe["source"], recipe["stdin"])
+    candidate = None
+    try:
+        after = {key: readers.helper_source(source) for key, (source, _) in helpers.items()}
+        if after != expected:
+            raise ValueError("SGLANG_SUP04_ARTIFACT_HELPERS_CHANGED")
+        envelope = {
+            "source_before_sha256": capture["source_sha256"], "source_after_sha256": capture["source_sha256"],
+            "stdin_sha256": capture["stdin_sha256"], "binding_before_sha256": capture["binding_before_sha256"],
+            "binding_after_sha256": readers.binding("artifact_final"),
+            "packet": strict_json(raw, limit=recipe["stdout_byte_limit"]), "transport_report": readers.finish(),
+        }
+        for key in helpers:
+            envelope[f"{key}_source_before_sha256"] = before[key]
+            envelope[f"{key}_source_after_sha256"] = after[key]
+        candidate = recipe["project"](envelope)
+        status = "COLLECTED" if candidate["collection_usable"] else "INCOMPLETE"
+    except (KeyError, TypeError, ValueError, KubernetesBindingError):
+        status = "FINAL_BINDING_OR_ORIGINAL_UNVERIFIED"
+    return {
+        "schema": "guard-sglang-selected-artifact-collection/1", "status": status,
+        "plan": plan.ref().model_dump(mode="json"), "policy": policy.ref().model_dump(mode="json"),
+        "environment": env.ref().model_dump(mode="json"), "target_sha256": transport.target_sha256,
+        "binding_sha256": binding, "attempt_sha256": config["attempt_sha256"], "version": env.engine.version,
+        "image_proof_sha256": config["image_proof_sha256"], "source_sha256": recipe["source_sha256"],
+        "raw_stdout": raw, "raw_stdout_sha256": sha256_hex(raw), "candidate": candidate,
+        "whole_scope_complete": False,
+    }
 
 
 def collect_supply_inventory(store, plan_ref, side, target, config, *, duration=120, runner=None):
     """Return a bound candidate plus the exact bounded reader stdout."""
+    plan, policy, env, transport, binding = _selected_target(store, plan_ref, side, target, config, duration, runner)
+    recipe = installation_contract(config)
+    readers = _SupplyReaders(transport, {"expected": {"binding_sha256": binding}})
+    launch_before = readers.launch(target)
+    digest_before = readers.helper_source(_PROCESS_ASSET)
+    if digest_before != recipe["dependency_asset"]["sha256"]:
+        raise ValueError("SGLANG_SUP04_PROCESS_SOURCE_CHANGED")
+    raw_capture = readers._read_exact(recipe["source"], recipe["stdin"], 30000, recipe["stdout_byte_limit"])
+    raw = _complete_stdout(raw_capture, recipe["source"], recipe["stdin"])
+    return _finish_inventory(readers, recipe, raw_capture, raw, digest_before, launch_before, target, config,
+                             plan, policy, env, transport, binding)
+
+
+def _selected_target(store, plan_ref, side, target, config, duration, runner):
     plan, policy, env = supply_study_scope(store, plan_ref, side)
     if (type(target) is not dict or target.get("schema") != "guard-kubernetes-request-binding-target/1"
             or target.get("environment_ref") != env.ref().model_dump(mode="json")
             or type(config) is not dict or config.get("version") != env.engine.version
             or config.get("environment_sha256") != env.ref().sha256):
         raise ValueError("SGLANG_SUP04_TARGET_SCOPE_INVALID")
-    recipe = installation_contract(config)
     transport = KubernetesHTTP(target, env, duration=duration, runner=runner)
     binding = sha256_hex(canonical_json(transport.binding))
-    if config["target_sha256"] != transport.target_sha256 or config["binding_sha256"] != binding:
+    if config.get("target_sha256") != transport.target_sha256 or config.get("binding_sha256") != binding:
         raise ValueError("SGLANG_SUP04_TARGET_SCOPE_INVALID")
-    readers = _SupplyReaders(transport, {"expected": {"binding_sha256": binding}})
-    launch_before = readers.launch(target)
-    digest_before = readers.process_source()
-    if digest_before != recipe["dependency_asset"]["sha256"]:
-        raise ValueError("SGLANG_SUP04_PROCESS_SOURCE_CHANGED")
-    raw_capture = readers._read_exact(recipe["source"], recipe["stdin"], 30000, recipe["stdout_byte_limit"])
-    raw = _complete_stdout(raw_capture, recipe["source"], recipe["stdin"])
+    return plan, policy, env, transport, binding
+
+
+def _finish_inventory(readers, recipe, raw_capture, raw, digest_before, launch_before, target, config, plan, policy, env, transport, binding):
     # Preserve incomplete evidence without deriving a package comparison if the
     # launch or target changed after the observed byte stream was acquired.
     envelope = None
     try:
-        digest_after = readers.process_source()
+        digest_after = readers.helper_source(_PROCESS_ASSET)
         binding_after = readers.binding("installation_final")
         launch_after = readers.launch(target)
         report = readers.finish()
@@ -93,9 +149,9 @@ class _SupplyReaders(_PodReaders):
     # Only this fixed reader accepts 1 MiB stdin and its base64 envelope.
     exec_script = _EXEC.replace("read(524289)", "read(2097153)")
 
-    def process_source(self):
-        capture = self._read_exact(_PROCESS_ASSET, b"", 5000, 1024)
-        packet = strict_json(_complete_stdout(capture, _PROCESS_ASSET, b""), limit=1024)
+    def helper_source(self, source):
+        capture = self._read_exact(source, b"", 5000, 1024)
+        packet = strict_json(_complete_stdout(capture, source, b""), limit=1024)
         if type(packet) is not dict or set(packet) != {"sha256"}:
             raise ValueError("SGLANG_SUP04_PROCESS_SOURCE_CHANGED")
         return packet["sha256"]

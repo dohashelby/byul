@@ -27,6 +27,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_input_exact_selection_bind",
     "sglang_owned_input_native_membership", "sglang_owned_input_membership_capture",
     "sglang_owned_normal_code_candidates", "sglang_owned_approved_normal_code",
+    "sglang_owned_strict_reused_executor", "sglang_owned_reused_trials", "sglang_owned_normal_input_receipt",
 })
 
 _OBSERVATION_CONTRACTS = {
@@ -49,6 +50,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_reader_trial_recipe": (".native_b.reader_trial_analysis", "reader_trial_contract"),
     "sglang_owned_reader_trial_evidence": (".native_b.reader_trial_analysis", "header_trial_evidence_inputs"),
     "sglang_owned_selected_installation_inventory": (".supply_pod", "collect_supply_inventory"),
+    "sglang_owned_selected_artifact_inventory": (".native_b.artifacts", "artifact_contract"),
+    "sglang_owned_bound_artifact_inventory": (".supply_pod", "collect_supply_artifacts"),
     "sglang_owned_study_installation_review": (".supply_study", "review_study_installation"),
     "sglang_owned_publish_supply_archive": (".supply_archive", "publish_supply_archive"),
     "sglang_owned_egress_policy_capture": (".native_c.egress_policy", "capture_policy_inventory"),
@@ -93,7 +96,8 @@ class SGLangProvider(EngineProvider):
                 and executor in SAVED_GATEWAY.values()):
             return partial(_saved_gateway, executor)
         if (version in RELEASES.values() and (executor, implementation) in (
-                ("stream_buffer", OWNED_COHORT_BUDGET_IMPL), ("input_validation", "sglang-owned-strict-code-selection"))):
+                ("stream_buffer", OWNED_COHORT_BUDGET_IMPL), ("input_validation", "sglang-owned-strict-code-selection"),
+                ("input_validation", "sglang-owned-strict-reused-input"))):
             from .native_a.sglang_reuse_a_factory import executor_factory
 
             return executor_factory(executor, implementation, version)

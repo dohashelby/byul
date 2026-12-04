@@ -26,3 +26,16 @@ def test_saved_stored_factory_is_available_only_for_pinned_sglang_versions():
         assert "startup_bootstrap.py.txt" in assets
     assert resolve("sglang", "0.5.21") is None
     assert resolve("vllm", "0.31.0") is None
+
+
+def test_usage_metadata_registry_requires_the_sglang_replay_profile():
+    from guard_sglang.catalog import SAVED_USAGE_IMPL
+
+    for version in RELEASES.values():
+        factory = resolve_executor("boundary_egress", SAVED_USAGE_IMPL, engine="sglang", version=version)
+        assert factory is not None
+        assert factory({}).profile == "sglang-saved-usage-metadata/1"
+        assets = {path.name for path in get_provider("sglang").execution_recipe_files(factory)}
+        assert "sglang_usage_network_recording.py" in assets
+    assert resolve_executor("boundary_egress", SAVED_USAGE_IMPL, engine="sglang", version="0.5.21") is None
+    assert resolve_executor("boundary_egress", SAVED_USAGE_IMPL, engine="vllm", version="0.31.0") is None

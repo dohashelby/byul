@@ -6,7 +6,10 @@ from pathlib import Path
 from guard.adapters.engine_provider import EngineProvider
 from guard.adapters.openai_engine import SGLangAdapter
 
-from .catalog import OWNED_COHORT_BUDGET_IMPL, OWNED_STORED_ORIGINALS_IMPL, RELEASES, SAVED_GATEWAY, SAVED_GATEWAY_IMPL
+from .catalog import (
+    OWNED_COHORT_BUDGET_IMPL, OWNED_STORED_ORIGINALS_IMPL, RELEASES,
+    SAVED_GATEWAY, SAVED_GATEWAY_IMPL, SAVED_USAGE_IMPL,
+)
 
 _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_asgi_send_wait", "sglang_owned_input_boundaries",
@@ -31,6 +34,10 @@ class SGLangProvider(EngineProvider):
             from .native_c import stored_factory
 
             return stored_factory
+        if implementation == SAVED_USAGE_IMPL and executor == "boundary_egress" and version in RELEASES.values():
+            from .native_c.usage_review import usage_factory
+
+            return usage_factory
         return super().executor(executor, implementation, version)
 
     def execution_recipe_files(self, factory):

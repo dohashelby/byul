@@ -19,6 +19,8 @@ SAVED_GATEWAY = {
 SAVED_GATEWAY_IMPL = "sglang-saved-gateway"
 OWNED_COHORT_BUDGET_IMPL = "sglang-owned-cohort-budget"
 OWNED_STORED_ORIGINALS_IMPL = "sglang-owned-stored-originals-v1"
+SAVED_USAGE_CHECKS = frozenset({"OBS-04", "OBS-05", "PLT-07"})
+SAVED_USAGE_IMPL = "sglang-saved-usage-metadata-v1"
 
 
 def validate_pack_scope(pack):
@@ -47,6 +49,11 @@ def inspect(pack):
         "saved_stored_response_executor_available": (
             check == "REQ-06" and resolve_executor(
                 pack.checks[check].executor, OWNED_STORED_ORIGINALS_IMPL, engine="sglang", version=version,
+            ) is not None
+        ),
+        "saved_usage_metadata_executor_available": (
+            check in SAVED_USAGE_CHECKS and resolve_executor(
+                pack.checks[check].executor, SAVED_USAGE_IMPL, engine="sglang", version=version,
             ) is not None
         ),
         "live_execution_qualified": False,

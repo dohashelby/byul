@@ -50,17 +50,22 @@ def release(version):
     return selected[0]
 
 
+def lifecycle_base():
+    """Read the unchanged upstream helper; never reconfigure its module."""
+    helper = (Path(guard.adapters.__file__).parent / "vllm_lifecycle_sensor.py").read_bytes()
+    if sha256_hex(helper) != BASE_SHA256:
+        raise ValueError("SGLANG_SUPPLY_BASE_SOURCE_CHANGED")
+    return helper
+
+
 def _assets(version, slot, session):
     release(version)
     if type(slot) is not str or slot not in SLOTS:
         raise ValueError("SGLANG_SUPPLY_SLOT_INVALID")
     if type(session) is not str or re.fullmatch("[0-9a-f]{32}", session) is None:
         raise ValueError("SGLANG_SUPPLY_SESSION_INVALID")
-    helper = (Path(guard.adapters.__file__).parent / "vllm_lifecycle_sensor.py").read_bytes()
-    if sha256_hex(helper) != BASE_SHA256:
-        raise ValueError("SGLANG_SUPPLY_BASE_SOURCE_CHANGED")
     result = {
-        "guard_lifecycle_base.py": helper,
+        "guard_lifecycle_base.py": lifecycle_base(),
         "guard_request_identity_sensor.py": _resource("sglang_request_identity_sensor.py.txt"),
         "guard_sealed_session.py": _resource("sglang_sealed_session.py.txt"),
         "guard_reuse_b_dispatch.py": _resource("sglang_profiler_sensor.py.txt"),
@@ -133,6 +138,19 @@ def write_supply_bundle(version, slot, directory):
     if os.name != "posix":
         raise ValueError("SGLANG_SUPPLY_PRIVATE_OUTPUT_REQUIRES_POSIX")
     assets, private, receipt = prepare_supply_session(version, slot)
+    write_assets_bundle(assets, private, directory)
+    return receipt
+
+
+def write_assets_bundle(assets, private, directory):
+    """Create the same private bundle boundary for SGLang native sessions."""
+    if os.name != "posix":
+        raise ValueError("SGLANG_SUPPLY_PRIVATE_OUTPUT_REQUIRES_POSIX")
+    if (type(assets) is not dict or type(private) is not dict or set(assets)&set(private)
+            or not assets or len(assets)+len(private)>32
+            or any(type(name) is not str or re.fullmatch('[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}',name) is None
+                or type(raw) is not bytes or not 0<len(raw)<=2*1024**2 for name,raw in {**assets,**private}.items())):
+        raise ValueError('SGLANG_NATIVE_BUNDLE_ASSETS_INVALID')
     directory = Path(directory).absolute()
     if directory.parent.resolve() != directory.parent:
         raise ValueError("SGLANG_SUPPLY_OUTPUT_PARENT_UNVERIFIED")
@@ -155,4 +173,3 @@ def write_supply_bundle(version, slot, directory):
                     raise ValueError("SGLANG_SUPPLY_KEY_NOT_PRIVATE")
     finally:
         os.close(descriptor)
-    return receipt

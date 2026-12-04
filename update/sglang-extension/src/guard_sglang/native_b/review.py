@@ -39,3 +39,16 @@ def review_supply_recording(receipt, path, expected_sha256):
         "record_count": len(rows), "summary": summary, "saved_originals": True,
         "new_live_execution": False,
     }
+
+
+def review_initialization_recording(receipt,path,expected_sha256):
+    """Read the matching passive-stage receipt; no historical substitution."""
+    from .initialization_recording import parse_recording as parse_initialization
+    from .initialization_analysis import sglang_reuse_b_stage_inventory
+    raw=read_pinned_recording(path,expected_sha256)
+    rows,summary=parse_initialization(raw,receipt)
+    return {'schema':'guard-sglang-saved-startup-review/1','version':receipt['version'],
+        'component':'stages','session':receipt['session'],'recording_sha256':sha256_hex(raw),
+        'record_count':len(rows),'summary':summary,
+        'stage_inventory':sglang_reuse_b_stage_inventory([{'summary':summary,'sha256':sha256_hex(raw)}]),
+        'saved_originals':True,'new_live_execution':False,'physical_binding_reauthenticated':False}

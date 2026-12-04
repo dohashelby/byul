@@ -76,7 +76,9 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_termination_receipts':
+    if name=='sglang_owned_retry_effective':
+        from .sglang_reuse_a_retry import review_retry_effective_originals as selected
+    elif name=='sglang_owned_termination_receipts':
         from .sglang_reuse_a_termination import sglang_reuse_a_review_termination_provider_receipts as selected
     elif name=='sglang_owned_model_descriptor':
         from .sglang_reuse_a_model_consumer import sglang_reuse_a_analyze_model_descriptor_artifacts as selected

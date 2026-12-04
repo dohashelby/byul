@@ -57,6 +57,15 @@ def main(argv=None):
     supply_review.add_argument("--recording", required=True, type=Path)
     supply_review.add_argument("--recording-sha256", required=True)
     supply_review.add_argument("--out", required=True, type=Path)
+    startup = commands.add_parser("prepare-startup", help="Write pinned SGLang startup observer assets")
+    startup.add_argument("--version", required=True)
+    startup.add_argument("--directory", required=True, type=Path)
+    startup.add_argument("--out", required=True, type=Path)
+    startup_review = commands.add_parser("review-startup", help="Review a pinned saved SGLang startup recording")
+    startup_review.add_argument("--receipt", required=True, type=Path)
+    startup_review.add_argument("--recording", required=True, type=Path)
+    startup_review.add_argument("--recording-sha256", required=True)
+    startup_review.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
 
     from guard.models import canonical_json, load_pack
@@ -110,6 +119,13 @@ def main(argv=None):
         from guard.collectors.file import load_bounded_json
         from .native_b.review import review_supply_recording
         payload = review_supply_recording(load_bounded_json(args.receipt), args.recording, args.recording_sha256)
+    elif args.command == "prepare-startup":
+        from .native_b.initialization import write_initialization_bundle
+        payload = write_initialization_bundle(args.version, args.directory)
+    elif args.command == "review-startup":
+        from guard.collectors.file import load_bounded_json
+        from .native_b.review import review_initialization_recording
+        payload = review_initialization_recording(load_bounded_json(args.receipt), args.recording, args.recording_sha256)
     else:
         from .campaign import run_saved_gateway
         payload = run_saved_gateway(load_pack(args.pack), args.inputs, args.store)

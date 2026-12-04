@@ -1,0 +1,28 @@
+"""Installed provider integration for version-scoped saved evidence."""
+
+import pytest
+
+from guard.adapters.engine_provider import get_provider
+from guard.executors.registry import resolve_executor
+from guard_sglang.catalog import OWNED_STORED_ORIGINALS_IMPL, RELEASES
+
+
+def test_retry_scope_validation_reached_through_installed_provider():
+    with pytest.raises(ValueError, match="SGLANG_RETRY_SCOPE_INVALID"):
+        get_provider("sglang").evidence_contract(
+            "sglang_owned_retry_effective", scope={}, originals={}, original_sha256={}
+        )
+
+
+def test_saved_stored_factory_is_available_only_for_pinned_sglang_versions():
+    def resolve(engine, version):
+        return resolve_executor("stored_responses", OWNED_STORED_ORIGINALS_IMPL, engine=engine, version=version)
+
+    for version in RELEASES.values():
+        factory = resolve("sglang", version)
+        assert factory is not None
+        assets = {path.name for path in get_provider("sglang").execution_recipe_files(factory)}
+        assert "sglang_audit_auth_sources.json" in assets
+        assert "startup_bootstrap.py.txt" in assets
+    assert resolve("sglang", "0.5.21") is None
+    assert resolve("vllm", "0.31.0") is None

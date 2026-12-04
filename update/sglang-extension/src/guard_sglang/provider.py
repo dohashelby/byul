@@ -11,6 +11,7 @@ from .catalog import OWNED_COHORT_BUDGET_IMPL, OWNED_STORED_ORIGINALS_IMPL, RELE
 _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_asgi_send_wait", "sglang_owned_input_boundaries",
     "sglang_owned_model_descriptor", "sglang_owned_termination_receipts",
+    "sglang_owned_retry_effective",
 })
 
 
@@ -41,16 +42,16 @@ class SGLangProvider(EngineProvider):
                    if path.is_file() and path.suffix in {".py", ".txt", ".json"}}
                 | stored_recipe_files(factory))
 
-    def evidence_contract(self, name, *args):
+    def evidence_contract(self, name, *args, **kwargs):
         if name in _OWNED_EVIDENCE_CONTRACTS:
             from .native_a.sglang_reuse_a_factory import evidence_contract
 
-            return evidence_contract(name, *args)
+            return evidence_contract(name, *args, **kwargs)
         if name == "supply_observer_session":
             from .native_b.supply import prepare_supply_session
 
-            return prepare_supply_session(*args)
-        return super().evidence_contract(name, *args)
+            return prepare_supply_session(*args, **kwargs)
+        return super().evidence_contract(name, *args, **kwargs)
 
 
 def _saved_gateway(executor, config):

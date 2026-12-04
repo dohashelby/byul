@@ -10,10 +10,10 @@ from guard.core.run import RunConfig
 from guard.core.select import select
 from guard.executors.base import DraftArtifact, EvidenceDraft
 from guard.models import DataOrigin, ExecStatus, Mode, canonical_json, sha256_hex
-from guard.runtime.bounded import strict_json
 
 from .campaign import publish_report
 from .catalog import RELEASES, validate_pack_scope
+from .field_preparation import ARCHIVE_LIMIT, read_pinned_observer_document
 
 IMPLEMENTATION = "sglang-owned-observer-archive-v1"
 EXECUTORS = {
@@ -31,15 +31,6 @@ _GUARD_FILES = {
     "SUP-12": {"normal", "challenge", "record_producer"},
 }
 _HASH = re.compile(r"[0-9a-f]{64}")
-_ARCHIVE_LIMIT = 8 * 1024 * 1024
-
-
-def _pinned_document(path, expected, limit):
-    with Path(path).open("rb") as stream:
-        raw = stream.read(limit + 1)
-    if len(raw) > limit or sha256_hex(raw) != expected:
-        raise ValueError("SGLANG_OBSERVER_ARCHIVE_PIN_MISMATCH")
-    return strict_json(raw, limit=limit)
 
 
 def _guard_binding(check, root, binding):
@@ -89,10 +80,10 @@ class SavedObserverExecutor:
                 or any(type(value) is not str or not value for value in cfg.values())
                 or any(not _HASH.fullmatch(cfg[key]) for key in cfg if key.endswith("_sha256"))):
             raise ValueError("SGLANG_OBSERVER_ARCHIVE_SCOPE_INVALID")
-        receipt = _pinned_document(cfg["receipt"], cfg["receipt_sha256"], 262144)
+        receipt = read_pinned_observer_document(cfg["receipt"], cfg["receipt_sha256"], 262144)
         if type(receipt) is not dict or receipt.get("version") != env.engine.version:
             raise ValueError("SGLANG_OBSERVER_ARCHIVE_WRONG_VERSION")
-        envelope = _pinned_document(cfg["envelope"], cfg["envelope_sha256"], _ARCHIVE_LIMIT)
+        envelope = read_pinned_observer_document(cfg["envelope"], cfg["envelope_sha256"], ARCHIVE_LIMIT)
         scope = {
             "environment_ref": env.ref().model_dump(mode="json"),
             "target_sha256": cfg["target_sha256"],

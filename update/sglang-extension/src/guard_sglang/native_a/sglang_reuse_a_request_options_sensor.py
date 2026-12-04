@@ -5,6 +5,7 @@ This wrapper never selects a request, normalizes data, calls a tokenizer or
 renderer itself, starts/retries a request, or imports an engine library.
 """
 import contextvars
+from array import array
 from dataclasses import dataclass
 import functools
 import hashlib
@@ -20,11 +21,14 @@ import types
 from .sglang_reuse_a_recording_context import _context,_integer
 from .sglang_reuse_a_send_wait import canonical_json,sha256_hex,_hash
 
-CATALOG_SHA256='7236bc21271a549c4c7283703187b4f22ee417e5599ec8b051da2aa91c656514'
+CATALOG_SHA256='a1e28a80944623fe9619f5dbdba0642078b19d34a93ab303621ed6cebbd359a1'
 PARAMS='sglang.srt.sampling.sampling_params'
 CHAT='sglang.srt.entrypoints.openai.serving_chat'
+TOKENIZER='sglang.srt.managers.tokenizer_manager'
+IO='sglang.srt.managers.io_struct'
 POINTS={PARAMS:{'SamplingParams.__post_init__','SamplingParams.normalize','SamplingParams.verify'},
-    CHAT:{'OpenAIServingChat._render_and_encode_chat_template'}}
+    CHAT:{'OpenAIServingChat._render_and_encode_chat_template'},
+    TOKENIZER:{'TokenizerManager._validate_one_request','TokenizerManager._create_tokenized_object'}}
 SCALARS=('temperature','top_p','top_k','min_p','max_new_tokens','min_new_tokens',
     'frequency_penalty','presence_penalty','repetition_penalty','beam_width','is_normalized')
 COUNTS=('stop_token_ids','stop_strs','stop_regex_strs','logit_bias')
@@ -116,6 +120,38 @@ def _snapshot(owner,point,fields,call_kwargs):
     return {'kind':'sampling_params','scalars':scalars,'container_counts':counts,'structured_presence':presence}
 
 
+def _input_snapshot(point, args, kwargs, result, fields, fingerprint, exported):
+    """Exact container length and object identity only; no elements or text.
+
+    Reuse the explicit options object domain so the renderer, normalizer and
+    returned tokenized request can be compared within this private session.
+    Container conversion is preserved as a different object, never equality
+    of token values. Only a checked exact IO export may supply return fields.
+    """
+    def identity(value):
+        if value is None:
+            return None
+        digest = fingerprint('native-state', b'request-options-object/1\0' + str(id(value)).encode())
+        return digest if _hash(digest) else None
+    def container(value):
+        kind = 'none' if value is None else 'list' if type(value) is list else 'array' if type(value) is array else 'unknown'
+        return {'kind': kind, 'length': len(value) if kind in {'list', 'array'} else None,
+                'object_hmac_sha256': identity(value)}
+    index = 2 if point.endswith('_validate_one_request') else 3
+    supplied = args[index] if len(args) > index else kwargs.get('input_ids')
+    known = any(type(result) is exported(IO, name) for name in
+                ('TokenizedGenerateReqInput', 'TokenizedEmbeddingReqInput'))
+    returned_ids = params = None
+    if known:
+        _, returned_ids = _read(result, 'input_ids', fields, allow_slots=True)
+        _, params = _read(result, 'sampling_params', fields, allow_slots=True)
+    return {'kind': 'input_boundary', 'argument_input': container(supplied),
+            'returned_input': container(returned_ids), 'returned_class_verified': known,
+            'returned_sampling_params_object_hmac_sha256': identity(params),
+            'returned_object_hmac_sha256': identity(result) if known else None,
+            'token_values_equal_verified': False, 'worker_consumption_verified': False}
+
+
 def wrap_options_call(original,*,module,point,version,binding_provider,context_provider,
         fingerprint,emit,fields,exported):
     """Wrap one exact, already qualified source point, preserving native behavior.
@@ -173,7 +209,8 @@ def wrap_options_call(original,*,module,point,version,binding_provider,context_p
                             'attempt_hmac_sha256':binding.attempt_hmac_sha256,'context':dict(context),
                             'operation_hmac_sha256':operation,'owner_hmac_sha256':owner_id,
                             'started_ns':time.monotonic_ns(),'native_started_ns':None,'finished_ns':None,'phase':'CALL',
-                            'state':_snapshot(owner,point,fields,kwargs),'render_result':None,
+                            'state':(_input_snapshot(point,args,kwargs,None,fields,fingerprint,exported)
+                                if module==TOKENIZER else _snapshot(owner,point,fields,kwargs)), 'render_result':None,
                             'token_values_observed':False,'runner_consumption_verified':False,
                             'approved_template_verified':False,'producer_authenticated':False,'whole_scope_complete':False}
                         output('SG_REQUEST_OPTIONS',frame)
@@ -190,7 +227,8 @@ def wrap_options_call(original,*,module,point,version,binding_provider,context_p
             native_finished=time.monotonic_ns() if frame is not None else None
             if frame is not None:
                 try:output('SG_REQUEST_OPTIONS',{**frame,'phase':'RAISE','native_started_ns':native_started,'finished_ns':native_finished,
-                    'state':_snapshot(owner,point,fields,kwargs)})
+                    'state':(_input_snapshot(point,args,kwargs,None,fields,fingerprint,exported)
+                        if module==TOKENIZER else _snapshot(owner,point,fields,kwargs))})
                 except Exception:pass
             raise
         native_finished=time.monotonic_ns() if frame is not None else None
@@ -202,7 +240,8 @@ def wrap_options_call(original,*,module,point,version,binding_provider,context_p
                     if _hash(identity):rendered={'token_count':len(result[0]),'list_object_hmac_sha256':identity,
                         'token_values_equal_verified':False}
                 output('SG_REQUEST_OPTIONS',{**frame,'phase':'RETURN','native_started_ns':native_started,'finished_ns':native_finished,
-                    'state':_snapshot(owner,point,fields,kwargs),'render_result':rendered})
+                    'state':(_input_snapshot(point,args,kwargs,result,fields,fingerprint,exported)
+                        if module==TOKENIZER else _snapshot(owner,point,fields,kwargs)), 'render_result':rendered})
             except Exception:pass
         return result
     return observed
@@ -235,6 +274,10 @@ def configure(base,*,version,scope_sha256,bootstrap_receipt_sha256,request_conte
         for point in sorted(selected):
             name,method=point.split('.')
             classes[name]=tuple(dict.fromkeys((*classes.get(name,()),method)))
+    # IO exact classes are metadata dependencies, not new callable hooks.
+    io_source=release['sources'][IO.replace('.','/')+'.py']['sha256']
+    if IO in sources and sources[IO]!=io_source:raise ValueError('SGLANG_OPTIONS_SOURCE_CONFLICT')
+    sources[IO]=io_source
     parent=base.Observer
     class Observer(parent):
         def wrap(self,module,point,original):
@@ -249,6 +292,7 @@ def configure(base,*,version,scope_sha256,bootstrap_receipt_sha256,request_conte
                 return SglangReuseAOptionsBinding(scope_sha256,context['request'],context['invocation'],
                     context.get('attempt'),sha256_hex(canonical_json(actual)),bootstrap_receipt_sha256)
             def exported(module,name):
+                if module==IO and module not in getattr(self,'modules',{}):return None
                 loaded=sys.modules.get(module)
                 return vars(loaded).get(name) if type(loaded) is types.ModuleType else None
             return wrap_options_call(original,module=module,point=point,version=version,

@@ -18,6 +18,8 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_identity_session", "sglang_owned_identity_parse",
     "sglang_owned_exact_selection_bind", "sglang_owned_identity_capture",
     "sglang_owned_request_lifetime", "sglang_owned_request_options_bind",
+    "sglang_owned_sampling_inputs", "sglang_owned_template_inputs",
+    "sglang_owned_input_session", "sglang_owned_input_parse",
 })
 
 
@@ -62,6 +64,18 @@ class SGLangProvider(EngineProvider):
             from .native_a.sglang_reuse_a_factory import evidence_contract
 
             return evidence_contract(name, *args, **kwargs)
+        if name == "sglang_owned_options_review":
+            from .native_a.sglang_reuse_a_factory import evidence_contract
+            from .native_c.asset_sources import asset_bytes
+
+            reader = asset_bytes("assets/sglang_profiler_recording_reader_v1.py.txt")
+            return evidence_contract(name, *args, reader_template=reader, **kwargs)
+        if name == "sglang_owned_input_capture":
+            from .native_a.sglang_reuse_a_factory import evidence_contract
+            from .native_c.asset_sources import asset_bytes
+
+            reader = asset_bytes("assets/sglang_profiler_recording_reader_v1.py.txt")
+            return evidence_contract(name, *args, reader_template=reader, **kwargs)
         if name == "supply_observer_session":
             from .native_b.supply import prepare_supply_session
 
@@ -94,6 +108,20 @@ class SGLangProvider(EngineProvider):
             from .native_b.readiness import analyze_normal_phases
 
             return analyze_normal_phases(*args, **kwargs)
+        if name == "sglang_owned_process_watch":
+            from .native_b.process_analysis import process_watch_contract
+
+            return process_watch_contract(*args, **kwargs)
+        if name == "sglang_owned_process_startup_evidence":
+            from .native_b.process_analysis import correlate_startup_state
+
+            return correlate_startup_state(*args, **kwargs)
+        if name in ("sglang_owned_model_input_recipe", "sglang_owned_model_input_correspondence"):
+            from .native_b import model_inputs
+
+            build_or_correlate = (model_inputs.model_input_contract if name == "sglang_owned_model_input_recipe"
+                                  else model_inputs.correlate_model_consumption)
+            return build_or_correlate(*args, **kwargs)
         if name == "sglang_owned_graph_bootstrap":
             from .native_b.graph import graph_bootstrap_contract
 
@@ -128,6 +156,30 @@ class SGLangProvider(EngineProvider):
             from .field_preparation import prepare_usage_receiver
 
             return prepare_usage_receiver(*args, **kwargs)
+        if name == "sglang_owned_usage_receiver_capture":
+            from .bound_usage_sink import open_bound_usage_sink
+
+            return open_bound_usage_sink(*args, **kwargs)
+        if name == "sglang_owned_usage_sender_support":
+            from .native_c.usage_support import probe_usage_interfaces
+
+            return probe_usage_interfaces(*args, **kwargs)
+        if name == "sglang_owned_usage_settings_session":
+            from .native_c.usage_settings import prepare_usage_settings
+
+            return prepare_usage_settings(*args, **kwargs)
+        if name == "sglang_owned_usage_settings_recording":
+            from .native_c.usage_settings import parse_settings_recording
+
+            return parse_settings_recording(*args, **kwargs)
+        if name == "sglang_owned_store_trial_inputs":
+            from .native_c.owned_inputs import prepare_owned_inputs
+
+            return prepare_owned_inputs(*args, **kwargs)
+        if name == "sglang_owned_egress_trial_inputs":
+            from .native_c.egress_inputs import prepare_egress_inputs
+
+            return prepare_egress_inputs(*args, **kwargs)
         return super().evidence_contract(name, *args, **kwargs)
 
 

@@ -21,6 +21,13 @@ def main(argv=None):
     observers.add_argument("--inputs", required=True, type=Path)
     observers.add_argument("--store", required=True, type=Path)
     observers.add_argument("--out", required=True, type=Path)
+    request_boundary = commands.add_parser("review-request-boundary", help="Review a sealed SGLang request observer packet")
+    request_boundary.add_argument("--store", required=True, type=Path)
+    request_boundary.add_argument("--plan-ref", required=True, type=Path)
+    request_boundary.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    request_boundary.add_argument("--check", choices=("LIF-04", "LIF-10", "LIF-12", "REQ-11"), required=True)
+    request_boundary.add_argument("--inputs", required=True, type=Path)
+    request_boundary.add_argument("--out", required=True, type=Path)
     review = commands.add_parser("review-obs11", help="Review OBS-11 dependencies cited by a saved Guard report")
     review.add_argument("--store", required=True, type=Path)
     review.add_argument("--report-ref", required=True, type=Path)
@@ -32,6 +39,11 @@ def main(argv=None):
     log_chain = commands.add_parser("review-obs09-chain", help="Compare the saved OBS-09 metadata stages")
     log_chain.add_argument("--manifest", required=True, type=Path)
     log_chain.add_argument("--manifest-sha256", required=True)
+    log_chain.add_argument("--store", type=Path)
+    log_chain.add_argument("--plan-ref", type=Path)
+    log_chain.add_argument("--side", choices=("baseline", "candidate"))
+    log_chain.add_argument("--attempt-id")
+    log_chain.add_argument("--target-sha256")
     log_chain.add_argument("--out", required=True, type=Path)
     notices = commands.add_parser("review-obs11-notices", help="Collect saved notice and acknowledgement metadata")
     notices.add_argument("--inputs", required=True, type=Path)
@@ -60,6 +72,29 @@ def main(argv=None):
     delivery.add_argument("--side", choices=("baseline", "candidate"), required=True)
     delivery.add_argument("--inputs", required=True, type=Path)
     delivery.add_argument("--out", required=True, type=Path)
+    usage_source = commands.add_parser("inspect-usage-sender", help="Check pinned SGLang usage interfaces without importing the engine")
+    usage_source.add_argument("--version", choices=("0.5.22", "0.5.23"), required=True)
+    usage_source.add_argument("--source-root", required=True, type=Path)
+    usage_source.add_argument("--out", required=True, type=Path)
+    usage_settings = commands.add_parser("prepare-usage-settings", help="Stage the separate pre-engine usage settings observer")
+    usage_settings.add_argument("--store", required=True, type=Path)
+    usage_settings.add_argument("--plan-ref", required=True, type=Path)
+    usage_settings.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    usage_settings.add_argument("--check", choices=("OBS-04", "OBS-05"), required=True)
+    usage_settings.add_argument("--session", required=True)
+    usage_settings.add_argument("--directory", required=True, type=Path)
+    usage_settings.add_argument("--out", required=True, type=Path)
+    arrivals = commands.add_parser("review-usage-arrivals", help="Review the protected journal of the official receiver")
+    arrivals.add_argument("--store", required=True, type=Path)
+    arrivals.add_argument("--plan-ref", required=True, type=Path)
+    arrivals.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    arrivals.add_argument("--sink-id", required=True)
+    arrivals.add_argument("--journal", required=True, type=Path)
+    arrivals.add_argument("--journal-sha256", required=True)
+    arrivals.add_argument("--target-sha256", required=True)
+    arrivals.add_argument("--session", required=True)
+    arrivals.add_argument("--attempt", required=True, type=int)
+    arrivals.add_argument("--out", required=True, type=Path)
     supply = commands.add_parser("prepare-supply", help="Prepare pinned SGLang observer assets, without engine execution")
     supply.add_argument("--version", required=True)
     supply.add_argument("--slot", required=True, choices=("sup07", "sup12", "supconsumption"))
@@ -114,8 +149,22 @@ def main(argv=None):
         payload = {"schema": "guard-sglang-extension-inventory/1",
                    "releases": RELEASES, "rows": inspect(load_pack(args.pack))}
     elif args.command == "review-obs09-chain":
-        from .obs09_chain import review_chain
-        payload = review_chain(args.manifest, args.manifest_sha256)
+        from .obs09_chain import review_chain, review_selected_chain
+
+        selection = (args.store, args.plan_ref, args.side, args.attempt_id, args.target_sha256)
+        if any(value is not None for value in selection):
+            if not all(value is not None for value in selection):
+                parser.error("OBS-09 selection requires --store, --plan-ref, --side, --attempt-id and --target-sha256")
+            from guard.collectors.file import load_bounded_json
+            from guard.models import Ref
+            from guard.store import Store
+
+            payload = review_selected_chain(
+                Store.read_only(args.store), Ref.model_validate(load_bounded_json(args.plan_ref)),
+                args.side, args.attempt_id, args.target_sha256, args.manifest, args.manifest_sha256,
+            )
+        else:
+            payload = review_chain(args.manifest, args.manifest_sha256)
     elif args.command == "review-obs11-notices":
         from guard.collectors.file import load_bounded_json
         from .obs11_notices import collect_existing_notices
@@ -149,6 +198,32 @@ def main(argv=None):
 
         plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
         payload = review_delivery(Store.read_only(args.store), plan_ref, args.side, load_bounded_json(args.inputs))
+    elif args.command == "inspect-usage-sender":
+        from .native_c.usage_support import probe_usage_interfaces
+
+        payload = probe_usage_interfaces(args.version, args.source_root)
+    elif args.command == "prepare-usage-settings":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .field_preparation import stage_usage_settings
+
+        plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
+        payload = stage_usage_settings(
+            Store.read_only(args.store), plan_ref, args.side, args.check, args.session, args.directory
+        )
+    elif args.command == "review-usage-arrivals":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .bound_usage_sink import review_usage_journal
+
+        plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
+        payload = review_usage_journal(
+            Store.read_only(args.store), plan_ref, args.side, args.sink_id,
+            journal=args.journal, journal_sha256=args.journal_sha256, target_sha256=args.target_sha256,
+            session=args.session, attempt=args.attempt,
+        )
     elif args.command == "prepare-supply":
         from .native_b.supply import write_supply_bundle
         payload = write_supply_bundle(args.version, args.slot, args.directory)
@@ -185,6 +260,16 @@ def main(argv=None):
         from .observer_replay import replay_observers
 
         payload = replay_observers(load_pack(args.pack), args.inputs, args.store)
+    elif args.command == "review-request-boundary":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .request_boundary_review import review_request_boundary
+
+        plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
+        payload = review_request_boundary(
+            Store.read_only(args.store), plan_ref, args.side, args.check, load_bounded_json(args.inputs)
+        )
     else:
         from .campaign import run_saved_gateway
         payload = run_saved_gateway(load_pack(args.pack), args.inputs, args.store)

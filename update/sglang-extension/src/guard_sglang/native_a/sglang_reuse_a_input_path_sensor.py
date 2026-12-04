@@ -1,0 +1,605 @@
+"""Read-only object/length/control-flow metadata; never token or code values."""
+from array import array
+import contextvars
+import functools
+import hashlib
+import hmac
+import importlib.metadata
+import inspect
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import threading
+import time
+import types
+
+PROFILE = 'sglang-native-input-path-candidate/1'
+SCHEMA = 'guard-sglang-native-input-path-events/1'
+BASE_SHA256 = 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
+HELPER_SHA256 = '922bf5a704d4010608028abf4ec95d2d7fe75cae9746f0a3ba6e03d7466a3aae'
+SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1'
+CATALOG_SHA256 = 'f6ad215ec3a641212d0e3383ddf6f500218ba62676d639c852ac96094d49a3c6'
+TOKENIZER = 'sglang.srt.managers.tokenizer_manager'
+SCHEDULER = 'sglang.srt.managers.scheduler'
+SCHEDULE_BATCH = 'sglang.srt.managers.schedule_batch'
+TP_WORKER = 'sglang.srt.managers.tp_worker'
+MODEL_RUNNER = 'sglang.srt.model_executor.model_runner'
+FORWARD_BATCH = 'sglang.srt.model_executor.forward_batch_info'
+DECODE_GRAPH = 'sglang.srt.model_executor.runner.decode_cuda_graph_runner'
+PREFILL_GRAPH = 'sglang.srt.model_executor.runner.prefill_cuda_graph_runner'
+FULL_GRAPH = 'sglang.srt.model_executor.runner_backend.full_cuda_graph_backend'
+EAGER_RUNNER = 'sglang.srt.model_executor.runner.eager_runner'
+IO = 'sglang.srt.managers.io_struct'
+CHAT = 'sglang.srt.entrypoints.openai.serving_chat'
+COMPLETION = 'sglang.srt.entrypoints.openai.serving_completions'
+PROTOCOL = 'sglang.srt.entrypoints.openai.protocol'
+SLOTS = ('req08', 'req09', 'sup08')
+POINTS = {TOKENIZER: {'TokenizerManager': ('init_tokenizer_and_processor', '_tokenize_one_request', '_validate_one_request', '_create_tokenized_object')},
+    CHAT: {'OpenAIServingChat': ('_convert_to_internal_request',)}, COMPLETION: {'OpenAIServingCompletion': ('_convert_to_internal_request',)}}
+SEND = 'TokenizerManager._send_one_request'
+RECEIVE = 'Scheduler.handle_generate_request'
+BUILD_REQ = 'Req.__init__'
+WORKER_FORWARD = 'TpModelWorker.forward_batch_generation'
+MODEL_FORWARD = 'ModelRunner.forward'
+EAGER_LOAD = 'EagerRunner.load_batch'
+GRAPH_POINTS = {'DecodeCudaGraphRunner.execute':DECODE_GRAPH,'PrefillCudaGraphRunner.execute':PREFILL_GRAPH,
+                'FullCudaGraphBackend.replay':FULL_GRAPH}
+SCHEDULER_POINTS = {RECEIVE: SCHEDULER, BUILD_REQ: SCHEDULE_BATCH, WORKER_FORWARD: TP_WORKER,
+                    MODEL_FORWARD: MODEL_RUNNER, EAGER_LOAD: EAGER_RUNNER, **GRAPH_POINTS}
+TRANSFER_POINTS = {SEND: TOKENIZER, **SCHEDULER_POINTS}
+_NORMAL_REQ08 = re.compile(r'byul-(?:req08|sup08)-[0-9a-f]{32}-[0-9]+-(?:before|after)')
+FUNCTIONS = {TOKENIZER: ('get_processor_wrapper',)}
+POINT_MODULES = {owner + '.' + name: module for module, classes in POINTS.items() for owner, names in classes.items() for name in names}
+POINT_MODULES['tokenizer_manager.get_processor_wrapper'] = TOKENIZER
+POINT_MODULES.update(TRANSFER_POINTS)
+STARTUP = {'TokenizerManager.init_tokenizer_and_processor', 'tokenizer_manager.get_processor_wrapper'}
+_CHAIN = contextvars.ContextVar('guard_input_path_chain', default=None)
+ROOT = Path('/guard-lifecycle')
+_BASE, Middleware = None, None
+
+
+def session_paths(slot):
+    if type(slot) is not str or slot not in SLOTS: raise ValueError('SGLANG_INPUT_SLOT_INVALID')
+    stem = 'input-path-' + slot
+    return '/guard-lifecycle/' + stem + '-settings.json', stem + '-key.json'
+
+
+def fingerprint(key, domain, value):
+    if domain not in {'object', 'native-request', 'class-module', 'class-name'} or type(value) is not str or not 0 < len(value) <= 512: return None
+    return hmac.new(key, b'guard-sglang-input-path/1\0' + domain.encode() + b'\0' + value.encode('utf-8', 'surrogatepass'), hashlib.sha256).hexdigest()
+
+
+def _normal_rid(value):
+    return type(value) is str and len(value) <= 80 and _NORMAL_REQ08.fullmatch(value) is not None
+
+
+def _model_forward_descriptor(model):
+    """Resolve plain function metadata without calling decorators or descriptors.
+
+    The returned inner function still needs the existing exact source/code and
+    actual profile-call checks. Resolving __wrapped__ does not verify wrappers.
+    """
+    cls = type(model)
+    module_name = type.__getattribute__(cls, '__dict__').get('__module__')
+    name = type.__getattribute__(cls, '__name__')
+    if type(module_name) is not str or re.fullmatch(r'sglang\.srt\.models(?:\.[a-zA-Z_][a-zA-Z_0-9]*)+', module_name) is None:
+        return None
+    module = sys.modules.get(module_name)
+    if type(module) is not types.ModuleType or vars(module).get(name) is not cls:
+        return None
+    descriptor = None
+    for ancestor in type.__getattribute__(cls, '__mro__'):
+        descriptor = type.__getattribute__(ancestor, '__dict__').get('forward')
+        if descriptor is not None: break
+    seen = set()
+    for depth in range(9):
+        if type(descriptor) is not types.FunctionType or id(descriptor) in seen:
+            return None
+        seen.add(id(descriptor))
+        wrapped = vars(descriptor).get('__wrapped__')
+        if wrapped is None:
+            return module_name, name, descriptor, depth
+        descriptor = wrapped
+    return None
+
+
+def sglang_reuse_a_model_code_probe(runner, fields, object_id, code_digest):
+    """Observe the selected Python forward only; no imports or model calls.
+
+    Exact source/code correspondence is local provenance, not an
+    approved model revision. Graph replay may make no Python call.
+    An existing thread profile hook is preserved and leaves a gap.
+    """
+    info = {'status':'selected_code_unavailable', 'module':None, 'class_name':None,
+        'source_sha256':None, 'source_bytes':None, 'code_sha256':None, 'model_object_hmac_sha256':None,
+        'loaded_source_code_match':False, 'python_calls':[], 'profile_hook_added':False,
+        'profile_hook_restored':False, 'captured_calls_truncated':False,
+         'actual_gpu_execution_verified':False, 'approved_revision_binding_verified':False,
+         'forward_wrapper_depth':None, 'outer_wrapper_execution_verified':False}
+    finish = lambda: info
+    descriptor = None
+    try:
+        model = fields(runner).get('model')
+        info['model_object_hmac_sha256'] = object_id(model)
+        resolved = _model_forward_descriptor(model)
+        if resolved is None:
+            return info, finish
+        module_name, name, descriptor, depth = resolved
+        module = sys.modules[module_name]
+        info['forward_wrapper_depth'] = depth
+        code = descriptor.__code__
+        runner_module = sys.modules.get(MODEL_RUNNER)
+        runner_path = Path(vars(runner_module)['__file__'])
+        if runner_path.parts[-4:] != ('sglang', 'srt', 'model_executor', 'model_runner.py'):
+            return info, finish
+        path = runner_path.parents[2].joinpath(*module_name.split('.')[1:]).with_suffix('.py')
+        if (str(path) != vars(module).get('__file__') or code.co_filename != str(path)
+                or any(p.is_symlink() for p in (path, *path.parents)) or not hasattr(os, 'O_NOFOLLOW')):
+            return info, finish
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 1024**2:
+                return info, finish
+            raw = os.read(fd, 1024**2+1)
+            stamp = lambda s: (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+            identity = stamp(before)
+            if len(raw) != before.st_size or stamp(os.fstat(fd)) != identity or stamp(path.stat()) != identity:
+                return info, finish
+        finally:
+            os.close(fd)
+        candidates = []
+        def visit(value):
+            if type(value) is types.CodeType:
+                if value.co_qualname == code.co_qualname: candidates.append(value)
+                for item in value.co_consts:
+                    if type(item) is types.CodeType: visit(item)
+        visit(compile(raw, str(path), 'exec', dont_inherit=True, optimize=0))
+        digest = code_digest(code)
+        info.update(module=module_name, class_name=name, source_sha256=hashlib.sha256(raw).hexdigest(),
+            source_bytes=len(raw), code_sha256=digest)
+        if len(candidates) != 1 or code_digest(candidates[0]) != digest:
+            info['status'] = 'loaded_source_code_mismatch'
+            return info, finish
+        info.update(status='python_forward_unobserved', loaded_source_code_match=True)
+        if sys.getprofile() is not None:
+            info['status'] = 'existing_profile_hook'
+            return info, finish
+        active = {}
+        def profile(frame, event, arg):
+            try:
+                if frame.f_code is not code or frame.f_locals.get('self') is not model:
+                    return
+                if event == 'call':
+                    if len(info['python_calls']) >= 8:
+                        info['captured_calls_truncated'] = True
+                        return
+                    row = {'entered_ns':time.monotonic_ns(), 'return_event_ns':None,
+                        'input_object_hmac_sha256':object_id(frame.f_locals.get('input_ids')),
+                        'forward_batch_hmac_sha256':object_id(frame.f_locals.get('forward_batch'))}
+                    info['python_calls'].append(row); active[id(frame)] = row
+                elif event == 'return' and id(frame) in active:
+                    active.pop(id(frame))['return_event_ns'] = time.monotonic_ns()
+            except BaseException:
+                info['status'] = 'profile_observer_gap'
+        def finish():
+            try:
+                if sys.getprofile() is profile:
+                    sys.setprofile(None); info['profile_hook_restored'] = True
+                else:
+                    info['status'] = 'profile_hook_changed'
+                if stamp(path.stat()) != identity:
+                    info.update(status='selected_source_changed', loaded_source_code_match=False)
+                elif info['python_calls'] and info['status'] == 'python_forward_unobserved':
+                    info['status'] = 'python_forward_observed'
+            except BaseException:
+                info['status'] = 'profile_finalization_gap'
+            return info
+        sys.setprofile(profile); info['profile_hook_added'] = True
+    except BaseException:
+        info['status'] = 'selected_code_unavailable'
+    return info, finish
+
+
+def configure(base, release, private, slot, helper):
+    if (base.PROFILE != 'vllm-native-lifecycle-metadata/8' or base.SCHEMA != 'guard-native-lifecycle-events/8'
+            or release.get('source_status') != 'TAG_SOURCE_CANDIDATE'):
+        raise ValueError('SGLANG_INPUT_PATH_BASE_INVALID')
+    helper._dependency(base.__file__, BASE_SHA256)
+    settings, _ = session_paths(slot)
+    session, key, key_sha = helper.decode_key(private)
+    base.PROFILE, base.SCHEMA, base.COMMIT = PROFILE, SCHEMA, release['source_commit']
+    base.CONFIG_PATH = settings
+    base.SOURCE_SHA = {p.removesuffix('.py').replace('/', '.'): m['sha256'] for p, m in release['sources'].items()}
+    points = POINTS
+    if slot in {'req08', 'sup08'}:
+        points = {**POINTS, TOKENIZER: {'TokenizerManager': (*POINTS[TOKENIZER]['TokenizerManager'], SEND.split('.')[1])},
+                  SCHEDULER: {'Scheduler': ('handle_generate_request',)},
+                  SCHEDULE_BATCH: {'Req': ('__init__',)},
+                  TP_WORKER: {'TpModelWorker': ('forward_batch_generation',)},
+                  MODEL_RUNNER: {'ModelRunner': ('forward',)},
+                  EAGER_RUNNER: {'EagerRunner': ('load_batch',)},
+                  DECODE_GRAPH: {'DecodeCudaGraphRunner': ('execute',)},
+                  PREFILL_GRAPH: {'PrefillCudaGraphRunner': ('execute',)},
+                  FULL_GRAPH: {'FullCudaGraphBackend': ('replay',)}}
+    base.POINTS, base.FUNCTION_POINTS, base.HANDLER_POINTS = points, FUNCTIONS, {}
+    base.MAX_ROWS, base.MAX_BYTES, base.__file__ = 2048, 2 * 1024**2, __file__
+    base.request_header_prefix = ('byul-' + slot + '-').encode()
+    base.request_fingerprint = lambda domain, raw: helper.fingerprint(key, domain, raw)
+    parent, writer_parent = base.Observer, base.Writer
+    active_scopes, scope_lock = {}, threading.Lock()
+
+    def reset_after_fork():
+        nonlocal active_scopes, scope_lock
+        active_scopes, scope_lock = {}, threading.Lock()
+
+    if hasattr(os, 'register_at_fork'):
+        os.register_at_fork(after_in_child=reset_after_fork)
+
+    class InputPathMiddleware:
+        def __init__(self, app):
+            self.app = app
+            self.wrapped = helper.Middleware(self.observe_scope)
+
+        async def __call__(self, scope, receive, send):
+            return await self.wrapped(scope, receive, send)
+
+        async def observe_scope(self, scope, receive, send):
+            context = helper._REQUEST.get()
+            registered = False
+            if context is not None:
+                with scope_lock:
+                    if len(active_scopes) < 128 and context['scope_id'] not in active_scopes:
+                        active_scopes[context['scope_id']] = (scope, context)
+                        registered = True
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                if registered:
+                    with scope_lock:
+                        del active_scopes[context['scope_id']]
+
+    class Writer(writer_parent):
+        def write(self, event, payload):
+            if event == 'START': payload = {**payload, 'slot': slot, 'key_sha256': key_sha, 'catalog_sha256': CATALOG_SHA256}
+            return super().write(event, payload)
+
+    class Observer(parent):
+        def __init__(self, config, config_sha):
+            if config['session'] != session: raise ValueError('SGLANG_INPUT_KEY_SESSION_INVALID')
+            super().__init__(config, config_sha)
+            self.serial_pid, self.serial_number, self.serial_lock = os.getpid(), 0, threading.Lock()
+            self.salt = os.urandom(32).hex()
+
+        def emit(self, event, payload):
+            if event == 'MODULE' and payload.get('verified') is False: self.modules.pop(payload.get('module'), None)
+            return super().emit(event, payload)
+
+        def serial(self):
+            if self.serial_pid != os.getpid():
+                self.serial_pid, self.serial_number, self.serial_lock = os.getpid(), 0, threading.Lock()
+                self.salt = os.urandom(32).hex()
+            with self.serial_lock:
+                self.serial_number += 1
+                return self.serial_number
+
+        def object_id(self, obj):
+            return fingerprint(key, 'object', self.salt + ':' + str(id(obj))) if obj is not None else None
+
+        def input_state(self, value):
+            # No indexing, iteration, hashing of contents or array conversion.
+            kind = 'none' if value is None else 'list' if type(value) is list else 'array' if type(value) is array else 'unknown'
+            size = len(value) if kind in {'list', 'array'} else None
+            return {'kind': kind, 'length': size if size is not None and size < 2**63 else None,
+                    'object_hmac_sha256': self.object_id(value)}
+
+        def class_info(self, value):
+            cls = type(value)
+            if value is None or type(cls) is not type: return None
+            fields = type.__getattribute__(cls, '__dict__')
+            module, name = fields.get('__module__'), type.__getattribute__(cls, '__name__')
+            return {'module_hmac_sha256': fingerprint(key, 'class-module', module),
+                    'name_hmac_sha256': fingerprint(key, 'class-name', name)}
+
+        def tokenized_fields(self, value):
+            module = sys.modules.get(IO)
+            exports = vars(module) if type(module) is types.ModuleType and IO in self.modules else {}
+            if not any(type(value) is exports.get(name) for name in ('TokenizedGenerateReqInput', 'TokenizedEmbeddingReqInput')):
+                return None
+            fields = helper._fields(value)
+            result = {}
+            # msgspec.Struct uses member descriptors, including an inherited RID.
+            # Read these two declared fields without invoking properties or inspecting token values.
+            for field in ('rid', 'input_ids'):
+                if field in fields:
+                    result[field] = fields[field]
+                    continue
+                for cls in type.__getattribute__(type(value), '__mro__'):
+                    descriptor = type.__getattribute__(cls, '__dict__').get(field)
+                    if descriptor is not None:
+                        if type(descriptor) is types.MemberDescriptorType:
+                            result[field] = descriptor.__get__(value, type(value))
+                        break
+            return result
+
+        def exact_batch_class(self, name):
+            module = sys.modules.get(SCHEDULE_BATCH)
+            return vars(module).get(name) if type(module) is types.ModuleType and SCHEDULE_BATCH in self.modules else None
+
+        def normal_batch_request(self, batch):
+            if type(batch) is not self.exact_batch_class('ScheduleBatch'):
+                return None, None
+            requests = helper._fields(batch).get('reqs')
+            if type(requests) is not list or len(requests) > 32:
+                return None, None
+            cls = self.exact_batch_class('Req')
+            selected = [(req, helper._fields(req).get('rid')) for req in requests if type(req) is cls]
+            matches = [(req, rid) for req, rid in selected if _normal_rid(rid) and rid.startswith('byul-' + slot + '-')]
+            return matches[0] if len(matches) == 1 else (None, None)
+
+        def final_input(self, batch, request_object):
+            module = sys.modules.get(FORWARD_BATCH)
+            cls = vars(module).get('ForwardBatch') if type(module) is types.ModuleType and FORWARD_BATCH in self.modules else None
+            if type(batch) is not cls:
+                return None
+            data = helper._fields(batch)
+            tensor = data.get('input_ids')
+            return {'forward_batch_hmac_sha256': self.object_id(batch),
+                'input_object_hmac_sha256': self.object_id(tensor),
+                'positions_object_hmac_sha256': self.object_id(data.get('positions')),
+                'worker_request_object_hmac_sha256': request_object,
+                'boundary': 'model_runner_argument', 'token_values_observed': False,
+                'cuda_graph_physical_input_verified': False, 'device_execution_verified': False}
+
+        def model_code_probe(self, runner):
+            return sglang_reuse_a_model_code_probe(runner, helper._fields, self.object_id, base.code_digest)
+
+        def native_ids(self, value, tokenized):
+            selected = helper._selected(value, IO in self.modules)
+            if selected or IO not in self.modules: return selected
+            rid = tokenized.get('rid') if tokenized is not None else None
+            if type(rid) is str and 0 < len(rid) <= 512:
+                return [rid]
+            return []
+
+        def wrap(self, module, point, original):
+            if (POINT_MODULES.get(point) != module or not inspect.isfunction(original)
+                    or inspect.isgeneratorfunction(original) or inspect.isasyncgenfunction(original)):
+                raise ValueError('SGLANG_INPUT_POINT_INVALID')
+            observer = self
+
+            def enter(args, kwargs):
+                context = helper._REQUEST.get()
+                context = context if type(context) is dict and not context['closed'] and context['pid'] == os.getpid() else None
+                off_thread_scope = None
+                if module in {CHAT, COMPLETION}:
+                    raw_request = args[2] if len(args) > 2 else kwargs.get('raw_request')
+                    scope = helper._fields(raw_request).get('scope')
+                    if context is None and type(scope) is dict:
+                        with scope_lock:
+                            registered = active_scopes.get(id(scope))
+                            if registered and registered[0] is scope and registered[1]['pid'] == os.getpid():
+                                off_thread_scope, context = registered
+                else:
+                    scope = None
+                if point in SCHEDULER_POINTS:
+                    context = None
+                elif context is None and point not in STARTUP:
+                    return None
+                owner = (args[0] if args else kwargs.get('self')) if point != 'tokenizer_manager.get_processor_wrapper' else None
+                chain = _CHAIN.get()
+                if type(chain) is not dict or chain['closed'] or chain['pid'] != os.getpid():
+                    chain = None
+                ids = kwargs.get('input_ids')
+                rid = None
+                if point in {SEND, RECEIVE}:
+                    obj = args[1] if len(args) > 1 else kwargs.get('recv_req' if point == RECEIVE else 'tokenized_obj')
+                    tokenized = observer.tokenized_fields(obj)
+                    rid = tokenized.get('rid') if tokenized is not None else None
+                    if not _normal_rid(rid):
+                        return None
+                elif point == BUILD_REQ:
+                    if chain is None or chain['point'] != RECEIVE or type(owner) is not observer.exact_batch_class('Req'):
+                        return None
+                    obj = owner
+                    rid = args[1] if len(args) > 1 else kwargs.get('rid')
+                    if type(rid) is not str or rid != chain['rid']:
+                        return None
+                    ids = args[3] if len(args) > 3 else kwargs.get('origin_input_ids')
+                elif point == WORKER_FORWARD:
+                    batch = args[1] if len(args) > 1 else kwargs.get('batch')
+                    obj, rid = observer.normal_batch_request(batch)
+                    if obj is None:
+                        return None
+                elif point in GRAPH_POINTS:
+                    allowed = {'DecodeCudaGraphRunner.execute','PrefillCudaGraphRunner.execute'} if module == FULL_GRAPH else {MODEL_FORWARD}
+                    if chain is None or chain['point'] not in allowed or not _normal_rid(chain['rid']): return None
+                    obj = (args[2] if len(args)>2 else kwargs.get('static_forward_batch')) if module == FULL_GRAPH else (
+                        args[1] if len(args)>1 else kwargs.get('forward_batch'))
+                    rid = chain['rid']
+                    if observer.final_input(obj,chain.get('request_object')) is None: return None
+                elif point == MODEL_FORWARD:
+                    if chain is None or chain['point'] != WORKER_FORWARD or not _normal_rid(chain['rid']):
+                        return None
+                    obj = args[1] if len(args) > 1 else kwargs.get('forward_batch')
+                    rid = chain['rid']
+                    if observer.final_input(obj, chain.get('request_object')) is None:
+                        return None
+                elif point == EAGER_LOAD:
+                    if chain is None or chain['point'] != MODEL_FORWARD or not _normal_rid(chain['rid']):
+                        return None
+                    obj = args[1] if len(args) > 1 else kwargs.get('forward_batch')
+                    rid = chain['rid']
+                    if observer.final_input(obj, chain.get('request_object')) is None:
+                        return None
+                else:
+                    obj = args[1] if len(args) > 1 else kwargs.get('request' if module in {CHAT, COMPLETION} else 'obj')
+                    if point.endswith('_validate_one_request') and len(args) > 2:
+                        ids = args[2]
+                    elif point.endswith('_create_tokenized_object') and len(args) > 3:
+                        ids = args[3]
+                operation = observer.serial()
+                parent_operation = chain['operation'] if chain else None
+                metadata = {'point': point, 'source_module': module, 'operation': operation, 'parent_operation': parent_operation,
+                    'asgi_request_hmac_sha256': context['request'] if context else None,
+                    'asgi_invocation_hmac_sha256': context['invocation'] if context else None,
+                    'scope_identity_matched': bool(context and type(scope) is dict and id(scope) == context['scope_id']),
+                    'owner_hmac_sha256': observer.object_id(owner)}
+                return metadata, owner, obj, ids, off_thread_scope, context, rid
+
+            def emit(frame, phase, result=None, model_code=None):
+                try:
+                    metadata, owner, obj, ids, off_thread_scope, context, rid = frame
+                    adapted = result[0] if phase == 'RETURN' and module in {CHAT, COMPLETION} and type(result) is tuple and len(result) == 2 else result if phase == 'RETURN' and (point.endswith(('_tokenize_one_request', '_create_tokenized_object')) or point == EAGER_LOAD) else obj
+                    fields = helper._fields(adapted)
+                    tokenized = observer.tokenized_fields(adapted)
+                    value = (ids if point.endswith(('_validate_one_request', '_create_tokenized_object'))
+                             and phase != 'RETURN' or point.endswith('_validate_one_request')
+                             else (tokenized if tokenized is not None else fields).get('input_ids'))
+                    kwargs_fields = fields.get('mm_processor_kwargs')
+                    code = {'code_revision': 'code_revision' in fields,
+                        'mm_processor_kwargs.code_revision': 'code_revision' in kwargs_fields if type(kwargs_fields) is dict else None}
+                    if point in {MODEL_FORWARD, EAGER_LOAD} or point in GRAPH_POINTS:
+                        value, native_ids = fields.get('input_ids'), [rid]
+                    elif point in {BUILD_REQ, WORKER_FORWARD}:
+                        if point == BUILD_REQ and phase != 'RETURN':
+                            value, native_ids = ids, [rid]
+                        else:
+                            value = fields.get('origin_input_ids')
+                            native_ids = [rid] if fields.get('rid') == rid else []
+                    else:
+                        native_ids = observer.native_ids(adapted, tokenized)
+                    state = {'object_hmac_sha256': observer.object_id(adapted), 'input': observer.input_state(value),
+                        'native_request_hmac_sha256': [fingerprint(key, 'native-request', rid) for rid in native_ids],
+                        'code_field_presence': code, 'tokenizer_class': observer.class_info(helper._fields(owner).get('tokenizer')),
+                        'returned_class': observer.class_info(result) if point == 'tokenizer_manager.get_processor_wrapper' and phase == 'RETURN' else None}
+                    if point in {MODEL_FORWARD, EAGER_LOAD} or point in GRAPH_POINTS:
+                        chain = _CHAIN.get()
+                        state['final_model_input'] = observer.final_input(adapted if point == EAGER_LOAD else obj, chain.get('request_object'))
+                        if point == EAGER_LOAD:
+                            if state['final_model_input'] is None:
+                                return
+                            state['final_model_input']['boundary'] = 'eager_load_return' if phase == 'RETURN' else 'eager_load_argument'
+                        elif point in GRAPH_POINTS:
+                            state['final_model_input']['boundary'] = 'graph_backend_argument' if module == FULL_GRAPH else 'graph_runner_argument'
+                            state['graph_launch'] = {'model_forward_operation':chain['model_forward_operation'],
+                                'source_forward_batch_hmac_sha256':chain['model_forward_batch'],
+                                'boundary_kind':'full_backend_replay' if module == FULL_GRAPH else 'runner_execute',
+                                'graph_buffer_contents_verified':False,'device_execution_verified':False,
+                                'token_values_equal_verified':False}
+                        elif model_code is not None: state['selected_model_code'] = model_code
+                    current = helper._REQUEST.get()
+                    active = bool(type(current) is dict and not current['closed'] and current['pid'] == os.getpid()
+                        and current['invocation'] == metadata['asgi_invocation_hmac_sha256'])
+                    payload = {**metadata, 'phase': phase, 'source_verified': module in observer.modules,
+                        'asgi_context_active': active, 'state': state, 'token_values_observed': False,
+                        'final_code_identity_verified': False, 'actual_worker_consumption_verified': False}
+                    if off_thread_scope is None:
+                        observer.emit('SG_INPUT_CALL', payload)
+                    else:
+                        # Serialize the event with scope removal before the outer middleware emits APP_RETURN/APP_RAISE.
+                        with scope_lock:
+                            registered = active_scopes.get(id(off_thread_scope))
+                            payload['asgi_context_active'] = bool(registered and registered[1] is context)
+                            observer.emit('SG_INPUT_CALL', payload)
+                except BaseException: pass
+
+            def start(args, kwargs):
+                try:
+                    frame = enter(args, kwargs)
+                    if frame is None: return None, None
+                    emit(frame, 'CALL')
+                    token = _CHAIN.set({'pid': os.getpid(), 'operation': frame[0]['operation'],
+                                        'point': point, 'rid': frame[-1], 'closed': False,
+                                        'request_object': observer.object_id(frame[2]) if point == WORKER_FORWARD
+                                            else (_CHAIN.get() or {}).get('request_object'),
+                                        'model_forward_batch':observer.object_id(frame[2]) if point == MODEL_FORWARD
+                                            else (_CHAIN.get() or {}).get('model_forward_batch'),
+                                        'model_forward_operation':frame[0]['operation'] if point == MODEL_FORWARD
+                                            else (_CHAIN.get() or {}).get('model_forward_operation')})
+                    return frame, token
+                except BaseException: return None, None
+
+            if inspect.iscoroutinefunction(original):
+                @functools.wraps(original)
+                async def wrapped(*args, **kwargs):
+                    frame, token = start(args, kwargs)
+                    try:
+                        try: result = await original(*args, **kwargs)
+                        except BaseException:
+                            if frame is not None: emit(frame, 'RAISE')
+                            raise
+                        if frame is not None: emit(frame, 'RETURN', result)
+                        return result
+                    finally:
+                        if token is not None:
+                            _CHAIN.get()['closed'] = True
+                            _CHAIN.reset(token)
+            else:
+                @functools.wraps(original)
+                def wrapped(*args, **kwargs):
+                    frame, token = start(args, kwargs)
+                    code_info, finish_code = (observer.model_code_probe(frame[1])
+                        if frame is not None and point == MODEL_FORWARD and slot in {'req08', 'sup08'} else (None, lambda: None))
+                    try:
+                        try: result = original(*args, **kwargs)
+                        except BaseException:
+                            if frame is not None: emit(frame, 'RAISE', model_code=finish_code())
+                            raise
+                        if frame is not None: emit(frame, 'RETURN', result, model_code=finish_code())
+                        return result
+                    finally:
+                        if token is not None:
+                            _CHAIN.get()['closed'] = True
+                            _CHAIN.reset(token)
+            return wrapped
+
+    base.Observer, base.Writer = Observer, Writer
+    base.INPUT_PATH_MIDDLEWARE = InputPathMiddleware
+    helper._BASE = base
+    return base
+
+
+def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow_sealed=False):
+    global _BASE, Middleware
+    if _BASE is not None or type(allow_sealed) is not bool: return False
+    try:
+        # Execute only the exact private SGLang helper bytes. No Guard package
+        # or global/shared helper module is installed or replaced in the target.
+        # Main supplies these bytes from the prepared readonly source recipe;
+        # the helper then checks its actual installed file and base assets.
+        if helper is None:
+            if type(helper_source) is not bytes or hashlib.sha256(helper_source).hexdigest() != HELPER_SHA256:
+                return False
+            helper = types.ModuleType('_guard_owned_a_input_identity_' + slot)
+            helper.__file__ = str(ROOT / 'owned_a' / 'sglang_reuse_a_identity_sensor.py')
+            exec(compile(helper_source, helper.__file__, 'exec', dont_inherit=True, optimize=0), vars(helper))
+        elif helper_source is not None:
+            return False
+        if type(helper) is not types.ModuleType or helper._BASE is not None:
+            return False
+        settings, filename = session_paths(slot)
+        helper._dependency(helper.__file__, HELPER_SHA256)
+        data = json.loads(helper._dependency(ROOT / 'sglang_input_path_sources.json', CATALOG_SHA256))
+        release, = [r for r in data['releases'] if r['version'] == importlib.metadata.version('sglang')]
+        raw = helper._dependency(ROOT / 'guard_lifecycle_base.py', BASE_SHA256)
+        base = types.ModuleType('_guard_sglang_input_path_base8_' + slot)
+        base.__file__ = str(ROOT / 'guard_lifecycle_base.py')
+        exec(compile(raw, base.__file__, 'exec', dont_inherit=True, optimize=0), vars(base))
+        private = helper._read_key(base, filename)
+        if hashlib.sha256(private).hexdigest() != expected_key_sha256: return False
+        configure(base, release, private, slot, helper)
+        if allow_sealed:
+            raw = helper._dependency(ROOT / 'guard_sealed_session.py', SEALED_HELPER_SHA256)
+            sealed = types.ModuleType('_guard_sglang_input_path_sealed')
+            exec(compile(raw, str(ROOT / 'guard_sealed_session.py'), 'exec', dont_inherit=True, optimize=0), vars(sealed))
+            installed = sealed.install_observer(base, settings)
+        else:
+            installed = base.install(settings, open_sink=True);base.SESSION_SEALED = False
+        if not installed: return False
+        _BASE, Middleware = base, base.INPUT_PATH_MIDDLEWARE
+        return True
+    except Exception: return False

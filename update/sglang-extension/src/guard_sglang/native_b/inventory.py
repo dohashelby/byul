@@ -55,7 +55,17 @@ def session_source_inventory_contract(receipt):
     """Read the exact source subset for this validated native session."""
     from .collection import _selection
     _,_,_,_,expected=_selection(receipt)
-    profile=initialization.source_profile(receipt['version'])
+    return _source_subset_contract(receipt['version'],expected,'native_session_sources')
+
+
+def model_source_inventory_contract(version):
+    from .supply import release
+    path='sglang/srt/models/qwen2_5_vl.py'
+    return _source_subset_contract(version,{path:release(version)['sources'][path]},'selected_model')
+
+
+def _source_subset_contract(version,expected,group):
+    profile=initialization.source_profile(version)
     catalog=json.loads(initialization._resource('assets/sglang_serving_sources.json'))
     raw=files(__package__).joinpath('assets','sglang_image_inventory_v1.py.txt').read_bytes()
     if sha256_hex(raw)!=catalog['inventory_script_sha256']:
@@ -64,7 +74,7 @@ def session_source_inventory_contract(receipt):
     if not marker:raise ValueError('SGLANG_NATIVE_SOURCE_INVENTORY_INVALID')
     selected=tuple(p.removeprefix('sglang/') for p in expected)
     reader=prefix+f'\nFILES = {selected!r}\nprint(json.dumps(collect(),sort_keys=True))\n'
-    profile.update(sources=deepcopy(expected),groups={'native_session_sources':list(expected)},
+    profile.update(sources=deepcopy(expected),groups={group:list(expected)},
         inventory_script=reader,inventory_script_sha256=sha256_hex(reader.encode()))
     return {'reader_source':reader,'reader_source_sha256':sha256_hex(reader.encode()),
         'source_profile':profile,'analyze':partial(_assess_sources,profile=profile)}

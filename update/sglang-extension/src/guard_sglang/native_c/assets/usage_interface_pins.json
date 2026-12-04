@@ -1,0 +1,145 @@
+{
+  "schema": "guard-sglang-usage-interface-pins/1",
+  "sources": [
+    {
+      "bytes": 4439,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/entrypoints/openai/usage_processor.py",
+      "sha256": "044d5fc86036e5242a94c8243e1e23c9c3dcb7f387064dc38d4fa0e62bd976b5",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 113688,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/environ.py",
+      "sha256": "80017ce7326d2af4d331518f1c3a3d24f1a379c8193f59b2ffabd54017c21441",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 28861,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/observability/trace.py",
+      "sha256": "80744047cd397f72c346b4752694bb540d6942f550260c5f50d18524b02ba8e2",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 37991,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/observability/trace_async.py",
+      "sha256": "1208ed781ed1b00c9bdadd382fc99999ecd35d69131a23d3b71af406947893c3",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 11475,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/arg_groups/fields/observability.py",
+      "sha256": "b8b5086afdff9fcbc65934b1fbf948188067cebc822cc67452881dbc78c1ce92",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 8529,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/observability/request_metrics_exporter.py",
+      "sha256": "e6ea76deabcb218a3e37ddd8a205cd6f4bf07f77b9395ef65cbebc3bd9692d3e",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 114873,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/observability/metrics_collector.py",
+      "sha256": "d2a67048a00ca965ff6608f4c0a4f49cbf7ea0145759c9362ba0cdd67ca87396",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 63584,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/managers/scheduler_components/metrics_reporter.py",
+      "sha256": "000fd1810f797d96db1134329517a4742a49875eb2c70cdd2de74b98980b7b44",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 35396,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/server_args.py",
+      "sha256": "d1b9ffc79edcbc857efd02a47d47eed9b414f8ac44bc4e3214d78a7922e90e03",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 14606,
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "path": "sglang/srt/arg_groups/arg_utils.py",
+      "sha256": "2a5b4e36dfb5ffcf2fe9dc9ead716f2e7951e3c5658e6333e2f68d2de4df4400",
+      "version": "0.5.22"
+    },
+    {
+      "bytes": 4673,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/entrypoints/openai/usage_processor.py",
+      "sha256": "c45598b6e1b558fbe76ccfa3764c2af95d6ae1768980d5e7269a278e8729c734",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 131005,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/environ.py",
+      "sha256": "967ede87488967cf87a95f8c38ccd72a3a0055a03cbdac303b38c2322b987c55",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 28976,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/observability/trace.py",
+      "sha256": "d512e1ec2230542f3349e2d2b244b78874b42c85c2cbe7d93df22504d3bf3ea1",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 37991,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/observability/trace_async.py",
+      "sha256": "1208ed781ed1b00c9bdadd382fc99999ecd35d69131a23d3b71af406947893c3",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 11475,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/arg_groups/fields/observability.py",
+      "sha256": "b8b5086afdff9fcbc65934b1fbf948188067cebc822cc67452881dbc78c1ce92",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 8529,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/observability/request_metrics_exporter.py",
+      "sha256": "e6ea76deabcb218a3e37ddd8a205cd6f4bf07f77b9395ef65cbebc3bd9692d3e",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 118373,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/observability/metrics_collector.py",
+      "sha256": "745d697dcf71ab8aa148059bccba27a286658bd736ee4b8a08489d90797f19f2",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 65880,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/managers/scheduler_components/metrics_reporter.py",
+      "sha256": "db788b8f156a79823f43caadd2dc1e10660854a50e66a8fba1f30c1fb206cc5d",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 35953,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/server_args.py",
+      "sha256": "fa41e6e4298eab15fd598179e4d85fb31ed815e57146f0be8f4d2761cdba08e8",
+      "version": "0.5.23"
+    },
+    {
+      "bytes": 14606,
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "path": "sglang/srt/arg_groups/arg_utils.py",
+      "sha256": "2a5b4e36dfb5ffcf2fe9dc9ead716f2e7951e3c5658e6333e2f68d2de4df4400",
+      "version": "0.5.23"
+    }
+  ]
+}

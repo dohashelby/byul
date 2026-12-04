@@ -1,9 +1,14 @@
 """Stage pinned observer assets for selected Environment S field checks."""
 
+from pathlib import Path
+
 from guard.models import Kind, Mode, canonical_json, sha256_hex
+from guard.runtime.bounded import strict_json
 from guard.store.packs import get_pack
 
 from .catalog import RELEASES, SAVED_USAGE_CHECKS, validate_pack_scope
+
+ARCHIVE_LIMIT = 8 * 1024 * 1024
 
 CHECK_INPUTS = {
     "OBS-04": (
@@ -56,6 +61,14 @@ def prepared_scope(store, plan_ref, side, checks, *, supported=CHECK_INPUTS):
     ):
         raise ValueError("SGLANG_FIELD_PREPARATION_CHECK_NOT_SELECTED")
     return plan, policy, envs[side]
+
+
+def read_pinned_observer_document(path, expected_sha256, limit):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit or sha256_hex(raw) != expected_sha256:
+        raise ValueError("SGLANG_OBSERVER_ARCHIVE_PIN_MISMATCH")
+    return strict_json(raw, limit=limit)
 
 
 def prepare_field_observers(store, plan_ref, side, checks, directory):
@@ -114,4 +127,25 @@ def prepare_usage_receiver(store, plan_ref, side, sink_id):
         "scope": scope, "scope_sha256": sha256_hex(canonical_json(scope)),
         "allowed_fields": list(fields), "receiver_started": False, "sender_supported": None,
         "target_transport_and_clock_pending": True,
+    }
+
+
+def stage_usage_settings(store, plan_ref, side, check, session, directory):
+    """Write the independent pre-engine observer for one selected usage check."""
+    from .native_b.supply import write_assets_bundle
+    from .native_c.usage_settings import prepare_usage_settings
+
+    if check not in ("OBS-04", "OBS-05"):
+        raise ValueError("SGLANG_USAGE_SETTINGS_CHECK_UNSUPPORTED")
+    plan, policy, env = prepared_scope(store, plan_ref, side, (check,))
+    assets, receipt = prepare_usage_settings(env.engine.version, session)
+    write_assets_bundle(assets, {}, directory)
+    return {
+        "schema": "guard-sglang-owned-usage-settings-preparation/1",
+        "check_id": check, "side": side, "version": env.engine.version,
+        "source_plan": plan.ref().model_dump(mode="json"),
+        "source_policy": policy.ref().model_dump(mode="json"),
+        "environment": env.ref().model_dump(mode="json"),
+        "observer_receipt": receipt,
+        "observer_installed": False, "actual_selected_sender_verified": False,
     }

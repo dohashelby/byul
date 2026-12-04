@@ -13,6 +13,14 @@
         "sglang/srt/entrypoints/openai/serving_chat.py": {
           "sha256": "de02cd317a4208c7357f6860644e1a7d114cc3a3c55affa68829ab06bd2322c0",
           "bytes": 138492
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "size": 176560,
+          "sha256": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355"
+        },
+        "sglang/srt/managers/io_struct.py": {
+          "size": 110227,
+          "sha256": "3d01e239ffb7918d7ab6959544007d8ec785932f548430b8dac8243a0afbbec0"
         }
       }
     },
@@ -28,6 +36,14 @@
         "sglang/srt/entrypoints/openai/serving_chat.py": {
           "sha256": "b5af9a2be0d566d0340611f963dae566d9bbd00e5a78d3e443a6a184abea6930",
           "bytes": 162169
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "size": 177003,
+          "sha256": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba"
+        },
+        "sglang/srt/managers/io_struct.py": {
+          "size": 111191,
+          "sha256": "0518aa62b3d864be6f4d76a7fcf14720a2f5854b557df19ddd8ea717de62cb57"
         }
       }
     }

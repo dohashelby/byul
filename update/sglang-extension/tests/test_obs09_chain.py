@@ -1,12 +1,17 @@
 """Exercise the saved metadata chain with bounded, synthetic records only."""
 
 import json
+from pathlib import Path
 
 import pytest
 
-from guard.models import canonical_json, sha256_hex
+from guard.core.select import select
+from guard.models import Mode, canonical_json, load_pack, sha256_hex
+from guard.store import Store
+from guard.store.packs import put_pack
 from guard_sglang.cli import main
 from guard_sglang.obs09_chain import CASES, STAGES, render_display, review_chain
+from tests.builders import environment, policy
 
 
 def reference(path, content):
@@ -19,11 +24,12 @@ def fingerprint(text):
     return sha256_hex(text.encode())
 
 
-def bundle(path, version, damage=None):
+def bundle(path, version, damage=None, scope_overrides=None):
     scope = {key + "_sha256": fingerprint(key) for key in
              ("plan", "policy", "environment", "target", "generation", "capture_window")}
     scope.update(side={"0.5.22": "baseline", "0.5.23": "candidate"}[version],
                  version=version, attempt_id="ATTEMPT-EXAMPLE-LOGS")
+    scope.update(scope_overrides or {})
     scope_sha = sha256_hex(canonical_json(scope))
     common = [{"case": case, "event_hmac_sha256": fingerprint("event/" + case),
                "frame_sha256": fingerprint("frame/" + case),
@@ -79,6 +85,38 @@ def test_cli_replays_explicitly_saved_cases_with_no_live_claim(tmp_path, version
     assert all(row["assessment"] == "correspondence_verified" for row in receipt["cases"])
     assert not receipt["source_runtime_authenticated"] and not receipt["trusted_identity_verified"]
     assert not receipt["whole_scope_complete"] and not receipt["new_live_observation"]
+
+
+@pytest.mark.parametrize("version,side", [("0.5.22", "baseline"), ("0.5.23", "candidate")])
+def test_selected_log_archive_rejects_a_different_target(tmp_path, version, side):
+    pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE")
+    rule = policy(pack.ref(), scope={"include": ["OBS-09"]}, values={"OBS-09": {
+        "collector_profile": "example", "required_trusted_fields": ["logger"],
+        "client_request_id_trust": "untrusted",
+    }})
+    baseline = environment(id="ENV-BASELINE", engine={"name": "sglang", "version": "0.5.22"})
+    candidate = environment(id="ENV-CANDIDATE", engine={"name": "sglang", "version": "0.5.23"})
+    plan = select(pack, [baseline, candidate], rule, mode=Mode.update)
+    store = Store(tmp_path / "store")
+    put_pack(store, pack.path)
+    store.put_many([baseline, candidate, rule, plan])
+    chosen = baseline if side == "baseline" else candidate
+    manifest = bundle(tmp_path, version, scope_overrides={
+        "plan_sha256": plan.ref().sha256, "policy_sha256": rule.ref().sha256,
+        "environment_sha256": chosen.ref().sha256,
+    })
+    plan_path = tmp_path / "plan.json"
+    reference(plan_path, plan.ref().model_dump(mode="json"))
+    args = ["review-obs09-chain", "--manifest", str(tmp_path / manifest["path"]),
+            "--manifest-sha256", manifest["sha256"], "--store", str(store.root),
+            "--plan-ref", str(plan_path), "--side", side, "--attempt-id", "ATTEMPT-EXAMPLE-LOGS"]
+    output = tmp_path / "selected-review.json"
+    main([*args, "--target-sha256", fingerprint("target"), "--out", str(output)])
+    result = json.loads(output.read_bytes())
+    assert result["sealed_plan_selection_matched"] and not result["source_runtime_authenticated"]
+    with pytest.raises(ValueError, match="CHAIN_SELECTION_MISMATCH"):
+        main([*args, "--target-sha256", fingerprint("different target"),
+              "--out", str(tmp_path / "mismatched-review.json")])
 
 
 @pytest.mark.parametrize("damage,assessment,field,expected", [

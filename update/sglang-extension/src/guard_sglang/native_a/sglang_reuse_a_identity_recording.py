@@ -155,6 +155,10 @@ def parse_recording(raw, prepared):
             if event=='SG_REQUEST_OPTIONS':
                 qualified=p['source_module'] in ready
                 used_sources.add(p['source_module'])
+                if p['state']['kind']=='input_boundary' and p['state']['returned_class_verified']:
+                    from .sglang_reuse_a_request_options_sensor import IO as options_io
+                    used_sources.add(options_io)
+                    qualified=qualified and options_io in ready
                 if not qualified:gaps.add('request_options_source_unverified')
                 if p['phase']=='CALL':options_source_calls[p['operation_hmac_sha256']]=qualified
                 else:options_parser.pairs[-1]['source_pair_verified']=qualified and options_source_calls.get(p['operation_hmac_sha256'],False)

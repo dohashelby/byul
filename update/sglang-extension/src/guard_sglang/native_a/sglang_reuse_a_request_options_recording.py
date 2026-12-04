@@ -14,6 +14,26 @@ _KEYS={'schema','scope_sha256','version','source_commit','source_module','point'
 
 def _state(value):
     if type(value) is not dict or type(value.get('kind')) is not str:return False
+    if value['kind']=='input_boundary':
+        if (set(value)!={'kind','argument_input','returned_input','returned_class_verified',
+                'returned_sampling_params_object_hmac_sha256','returned_object_hmac_sha256',
+                'token_values_equal_verified','worker_consumption_verified'}
+                or type(value['returned_class_verified']) is not bool
+                or value['token_values_equal_verified'] is not False
+                or value['worker_consumption_verified'] is not False
+                or any(value[k] is not None and not _hash(value[k]) for k in
+                    ('returned_sampling_params_object_hmac_sha256','returned_object_hmac_sha256'))):return False
+        for row in (value['argument_input'],value['returned_input']):
+            if (type(row) is not dict or set(row)!={'kind','length','object_hmac_sha256'}
+                    or type(row['kind']) is not str or row['kind'] not in {'none','list','array','unknown'}
+                    or row['object_hmac_sha256'] is not None and not _hash(row['object_hmac_sha256'])
+                    or (not _integer(row['length']) if row['kind'] in {'list','array'} else row['length'] is not None)
+                    or row['kind']=='none' and row['object_hmac_sha256'] is not None):return False
+        if not value['returned_class_verified'] and (value['returned_input']['kind']!='none'
+                or value['returned_object_hmac_sha256'] is not None
+                or value['returned_sampling_params_object_hmac_sha256'] is not None):return False
+        if value['returned_class_verified'] and not _hash(value['returned_object_hmac_sha256']):return False
+        return True
     if value['kind']=='renderer':
         if set(value)!={'kind','template_candidate'}:return False
         candidate=value['template_candidate']
@@ -80,8 +100,12 @@ class RequestOptionsParser:
                 or p['attempt_hmac_sha256'] is not None and not _hash(p['attempt_hmac_sha256'])
                 or type(p['phase']) is not str or p['phase'] not in {'CALL','RETURN','RAISE'}
                 or any(p[k] is not False for k in _FLAGS) or not _state(p['state'])
-                or p['point'].startswith('OpenAIServingChat.')!=(p['state']['kind']=='renderer')
+                or p['state']['kind']!=('renderer' if p['point'].startswith('OpenAIServingChat.')
+                    else 'input_boundary' if p['point'].startswith('TokenizerManager.') else 'sampling_params')
                 or not _integer(p['started_ns']) or p['started_ns']>stamp):
+            raise ValueError('SGLANG_OPTIONS_SOURCE_ROW_INVALID')
+        if (p['state']['kind']=='input_boundary' and p['state']['returned_class_verified']
+                and (p['phase']!='RETURN' or not p['point'].endswith('_create_tokenized_object'))):
             raise ValueError('SGLANG_OPTIONS_SOURCE_ROW_INVALID')
         render=p['render_result']
         if render is not None:

@@ -169,6 +169,10 @@ def _review_case(case, trial, stages, display_sha):
 
 def review_chain(manifest, manifest_sha):
     """Read closed metadata; keep archived byte integrity and live authority separate."""
+    return _review_chain(manifest, manifest_sha, expected_scope=None)
+
+
+def _review_chain(manifest, manifest_sha, *, expected_scope):
     manifest = Path(manifest)
     value = _pinned_read(manifest, manifest_sha)
     if (type(value) is not dict or set(value) != {"schema", "scope", "trials", "stages", "display"}
@@ -176,13 +180,30 @@ def review_chain(manifest, manifest_sha):
         raise ValueError("OBS09_CHAIN_MANIFEST_INVALID")
     scope = value["scope"]
     scope_sha = _scope_sha(scope)
+    if expected_scope is not None and any(scope.get(key) != item for key, item in expected_scope.items()):
+        raise ValueError("OBS09_CHAIN_SELECTION_MISMATCH")
     root = manifest.resolve().parent
     stages = _read_stages(value["stages"], root, scope_sha)
     display_sha = _verify_display(root, value["display"], stages["display"])
     trials = _trial_index(value["trials"])
     return {"schema": "guard-sglang-obs09-chain-review/1", "check_id": "OBS-09",
             "version": scope["version"], "scope_sha256": scope_sha, "manifest_sha256": manifest_sha,
+            "sealed_plan_selection_matched": expected_scope is not None,
             "display_artifact_sha256": display_sha,
             "cases": [_review_case(case, trials[case], stages, display_sha) for case in CASES],
             "source_runtime_authenticated": False, "trusted_identity_verified": False,
             "new_live_observation": False, "whole_scope_complete": False}
+
+
+def review_selected_chain(store, plan_ref, side, attempt_id, target_sha256, manifest, manifest_sha):
+    """Bind an archive to the selected Guard plan and caller's expected target."""
+    from .field_preparation import prepared_scope
+
+    if type(attempt_id) is not str or not _RUN.fullmatch(attempt_id) or not _hash(target_sha256):
+        raise ValueError("OBS09_CHAIN_SELECTION_INVALID")
+    plan, policy, environment = prepared_scope(store, plan_ref, side, ("OBS-09",))
+    return _review_chain(manifest, manifest_sha, expected_scope={
+        "plan_sha256": plan.ref().sha256, "policy_sha256": policy.ref().sha256,
+        "environment_sha256": environment.ref().sha256, "version": environment.engine.version,
+        "side": side, "attempt_id": attempt_id, "target_sha256": target_sha256,
+    })

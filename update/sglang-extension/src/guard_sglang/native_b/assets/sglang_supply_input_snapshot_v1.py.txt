@@ -1,0 +1,116 @@
+"""Bounded, read-only model config and process invocation projection."""
+import hashlib
+import json
+import os
+import stat
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def config():
+    root = os.open("/models", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        identity = stamp(os.fstat(root))
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open("config.json", flags, dir_fd=root), "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 65536:
+                raise ValueError
+            raw = stream.read(before.st_size + 1)
+            if (len(raw) != before.st_size or stamp(before) != stamp(os.fstat(stream.fileno()))
+                    or stamp(before) != stamp(os.stat("config.json", dir_fd=root, follow_symlinks=False))
+                    or identity != stamp(os.stat("/models", follow_symlinks=False))):
+                raise ValueError
+        value = json.loads(raw, object_pairs_hook=unique)
+        if type(value) is not dict:
+            raise ValueError
+        return {"bytes": len(raw), "sha256": digest(raw),
+                "expected_architecture": value.get("architectures") == [ARCH],
+                "auto_map_present": "auto_map" in value}
+    finally:
+        os.close(root)
+
+
+def process():
+    def identity():
+        with open("/proc/1/stat", "rb") as handle:
+            ticks = int(handle.read(4097).rsplit(b")", 1)[1].split()[19])
+        return ticks, os.readlink("/proc/1/exe"), os.stat("/proc/1/ns/pid").st_ino
+
+    before = identity()
+    with open("/proc/1/cmdline", "rb") as handle:
+        raw = handle.read(65537)
+    if not 0 < len(raw) <= 65536 or not raw.endswith(b"\0") or before != identity():
+        raise ValueError
+    executable, arguments = raw[:-1].split(b"\0", 1)
+    return {"first_argument_is_python3": executable.rsplit(b"/", 1)[-1] == b"python3",
+            "argument_list_sha256": digest(arguments), "start_ticks": before[0],
+            "executable_sha256": digest(os.fsencode(before[1])), "pid_namespace": before[2]}
+
+
+def plugin_metadata():
+    """Installed metadata only: never import an entrypoint or engine."""
+    from importlib import metadata
+    source_inventory = collect()
+    roots, _ = installation_paths()
+    entries, diagnostics, distributions = [], [], 0
+    for dist in metadata.distributions(path=roots):
+        distributions += 1
+        if distributions > 512:
+            diagnostics.append('DISTRIBUTION_BOUND_REACHED')
+            break
+        selected = []
+        for index, ep in enumerate(dist.entry_points):
+            if index >= 256:
+                diagnostics.append('ENTRY_POINT_BOUND_REACHED')
+                break
+            if ep.group not in ('sglang.srt.plugins', 'sglang.srt.platforms'):
+                continue
+            name, value = ep.name, ep.value
+            if (type(name) is not str or type(value) is not str
+                    or not 0 < len(name) <= 256 or not 0 < len(value) <= 1024):
+                diagnostics.append('ENTRY_POINT_METADATA_INVALID')
+                continue
+            selected.append({'group':ep.group,'name_sha256':digest(name.encode()),
+                'value_sha256':digest(value.encode())})
+        if selected:
+            name, version = dist.metadata.get('Name'), dist.version
+            if (type(name) is not str or type(version) is not str
+                    or not 0 < len(name) <= 256 or not 0 < len(version) <= 128):
+                diagnostics.append('DISTRIBUTION_METADATA_INVALID')
+                continue
+            for ep in selected:
+                entries.append({**ep,'distribution_name_sha256':digest(name.encode()),
+                    'distribution_version_sha256':digest(version.encode())})
+                if len(entries) >= 256:
+                    diagnostics.append('SELECTED_ENTRY_POINT_BOUND_REACHED')
+                    break
+        if len(entries) >= 256:
+            break
+    return {'schema':'guard-sglang-plugin-installation-metadata/1',
+        'source_inventory':source_inventory,'entry_points':entries,
+        'groups':['sglang.srt.plugins','sglang.srt.platforms'],
+        'scope':'collector_process_installed_metadata', 'diagnostics':sorted(set(diagnostics)),
+        'metadata_file_stability_verified':False, 'worker_discovery_verified':False,
+        'plugin_loaded_verified':False,'registration_verified':False,'policy_enforcement_verified':False,
+        'engine_started':False,'gpu_execution':False}
+
+
+try:
+    value = plugin_metadata() if CHECK == 'SUP-10' else process() if CHECK == "SUP-11" else config()
+    print(json.dumps({"schema": "guard-sglang-supply-input-snapshot/1", "value": value}, sort_keys=True))
+except (OSError, ValueError, IndexError):
+    print("{}")

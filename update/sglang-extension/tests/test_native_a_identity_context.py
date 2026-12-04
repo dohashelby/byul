@@ -48,8 +48,10 @@ def test_one_exact_asgi_invocation_binds_existing_tokenizer_assignment_once(monk
     async def app(actual,r,s):
         assert actual is scope
         assert manager._init_req_state(obj,types.SimpleNamespace(scope=actual)) is obj
+        message={'type':'http.response.body'}
+        assert await s(message) is message
         return obj
-    middleware=admission.OwnedInvocationMiddleware(app,registry=registry,emit=observer.emit)
+    middleware=admission.OwnedInvocationMiddleware(app,registry=registry,emit=observer.emit,observe_send_wait=True)
     assert asyncio.run(middleware(scope,receive,send)) is obj and manager.calls==1
     assignments=[payload for event,payload in events if event=='SG_ASSIGNMENT']
     assert [row['phase'] for row in assignments]==['CALL','RETURN']
@@ -59,6 +61,8 @@ def test_one_exact_asgi_invocation_binds_existing_tokenizer_assignment_once(monk
     assert all(row['asgi_request_hmac_sha256']==identity.fingerprint(key,'asgi-header',scope['headers'][0][1]) for row in assignments)
     assert all(row['scope_identity_matched'] is True and row['source_verified'] is True for row in assignments)
     assert all(row['worker_connection_verified'] is row['gpu_resource_release_verified'] is False for row in assignments)
+    assert [p['phase'] for e,p in events if e=='SG_ASGI_SEND_WAIT']==['ENTER','RETURN']
+    assert not any(e=='SG_ASGI_SEND_WAIT_GAP' for e,p in events)
     assert registry.request_context.get() is identity._REQUEST.get() is None
     assert base.request_header_prefix==b'byul-lif10-'  # Original selector not broadened.
 

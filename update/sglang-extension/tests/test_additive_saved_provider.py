@@ -61,3 +61,18 @@ def test_sglang_identity_source_provider_prepares_without_installing():
     assert "owned_a/sglang_reuse_a_exact_asgi.py" in bundle["assets"]
     assert not bundle["engine_imported"] and not bundle["key_read"]
     assert not bundle["installed"] and not bundle["producer_authenticated"]
+
+
+def test_sglang_target_capture_provider_pins_both_packaged_readers():
+    from guard_sglang.native_b.initialization import prepare_initialization_session
+
+    _, _, receipt = prepare_initialization_session(RELEASES["candidate"])
+    provider = get_provider("sglang")
+    contract = provider.evidence_contract(
+        "sglang_owned_target_capture", receipt, target_sha256="1" * 64, binding_sha256="2" * 64,
+        environment_ref={"id": "ENV-EXAMPLE", "kind": "ENV", "revision": 1, "sha256": "3" * 64},
+    )
+    assert len(contract["source_and_asset_template_hashes"]) == 2
+    assert contract["execution_order"][0] == "inspect_target_before"
+    assert callable(contract["preflight"]) and callable(contract["project"])
+    assert not contract["producer_authenticated"]

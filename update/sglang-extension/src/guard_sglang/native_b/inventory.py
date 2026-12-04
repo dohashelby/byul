@@ -3,6 +3,7 @@
 No plugin/engine is imported or executed. Worker effect/policy is separate.
 """
 from functools import partial
+from copy import deepcopy
 from importlib.resources import files
 import json
 
@@ -48,6 +49,25 @@ def plugin_inventory_contract(env):
     return {'reader':reader,'reader_sha256':sha256_hex(reader.encode()),'source_profile':profile,
         'analyze':partial(assess_plugin_inventory,profile=profile),
         'execution_mode':'owned_container_stdlib_metadata_only','worker_binding_verified':False}
+
+
+def session_source_inventory_contract(receipt):
+    """Read the exact source subset for this validated native session."""
+    from .collection import _selection
+    _,_,_,_,expected=_selection(receipt)
+    profile=initialization.source_profile(receipt['version'])
+    catalog=json.loads(initialization._resource('assets/sglang_serving_sources.json'))
+    raw=files(__package__).joinpath('assets','sglang_image_inventory_v1.py.txt').read_bytes()
+    if sha256_hex(raw)!=catalog['inventory_script_sha256']:
+        raise ValueError('SGLANG_NATIVE_SOURCE_INVENTORY_CHANGED')
+    prefix,marker,_=raw.decode('utf-8').rpartition('if __name__ == "__main__":')
+    if not marker:raise ValueError('SGLANG_NATIVE_SOURCE_INVENTORY_INVALID')
+    selected=tuple(p.removeprefix('sglang/') for p in expected)
+    reader=prefix+f'\nFILES = {selected!r}\nprint(json.dumps(collect(),sort_keys=True))\n'
+    profile.update(sources=deepcopy(expected),groups={'native_session_sources':list(expected)},
+        inventory_script=reader,inventory_script_sha256=sha256_hex(reader.encode()))
+    return {'reader_source':reader,'reader_source_sha256':sha256_hex(reader.encode()),
+        'source_profile':profile,'analyze':partial(_assess_sources,profile=profile)}
 
 
 def _assess_sources(inventory, profile):

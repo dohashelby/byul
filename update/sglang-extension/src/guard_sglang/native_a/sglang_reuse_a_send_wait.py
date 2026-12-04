@@ -90,8 +90,8 @@ def wrap_send(send, *, binding, fingerprint, emit, context_provider, app_closed,
                 else:count+=1;selected=True
             if emit_bound:gap('send_wait_observation_bound')
             if selected:
-                operation=fingerprint('asgi-send-operation',os.urandom(32))
-                identity=fingerprint('asgi-send-message-object',str(id(message)).encode('ascii'))
+                operation=fingerprint('native-state',b'asgi-send-operation/1\0'+os.urandom(32))
+                identity=fingerprint('native-state',b'asgi-send-message-object/1\0'+str(id(message)).encode('ascii'))
                 if not _hash(operation) or not _hash(identity):raise ValueError('fingerprint unavailable')
                 kind=(message.get('type') if type(message) is dict else None)
                 kind=kind if type(kind) is str and kind in {'http.response.start','http.response.body'} else 'other'

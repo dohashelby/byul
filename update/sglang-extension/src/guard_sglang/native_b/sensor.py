@@ -364,6 +364,86 @@ def sglang_reuse_b_load_body_receipt(value,source_sha256,body_code_sha256,pid,*,
     return dict(value)
 
 
+def sglang_reuse_b_loaded_reader_extension(observer, reader_type, *,
+        module_name='safetensors._safetensors_rust',export_name='safe_open'):
+    """Loaded export/file/mapping metadata only; never invoke a native API.
+
+    A mapped file and exported object do not authenticate code approval, prove
+    which bytes a reader consumed, or establish native/device completion.
+    """
+    started=time.monotonic_ns()
+    value={'schema':'guard-sglang-reader-extension-observation/1','dependency_module':module_name,
+        'export_name':export_name,'status':'observation_unavailable','reader_type_export_matches':False,
+        'file_identity':None,'file_sha256':None,'file_path_hmac_sha256':None,
+        'mapped_executable_segments':0,'read_bytes':0,'observation_elapsed_ns':0,
+        'native_dependency_source_verified':False,'file_content_consumed_verified':False,
+        'gpu_completion_verified':False}
+    def finish(status):
+        value.update(status=status,observation_elapsed_ns=max(0,time.monotonic_ns()-started))
+        return value
+    try:
+        if (sys.platform!='linux' or os.name!='posix' or sys.implementation.name!='cpython'
+                or sys.version_info[:2]!=(3,12)):return finish('unsupported_runtime')
+        module=sys.modules.get(module_name)
+        if (type(module) is not types.ModuleType or type(reader_type) is not type
+                or vars(module).get(export_name) is not reader_type):return finish('module_or_export_unverified')
+        value['reader_type_export_matches']=True
+        filename=vars(module).get('__file__')
+        if type(filename) is not str or not 0<len(filename)<=4096 or '\0' in filename:
+            return finish('source_file_unverified')
+        encoded=filename.encode('utf-8','surrogatepass')
+        if len(encoded)>2048:return finish('source_file_unverified')
+        path=Path(filename)
+        roots=(Path(sys.prefix)/'lib/python3.12',Path(sys.base_prefix)/'lib/python3.12')
+        if (not path.is_absolute() or path.suffix!='.so' or any(p in ('.','..') for p in path.parts)
+                or not any(path.is_relative_to(root) for root in roots)
+                or any(p.is_symlink() for p in (path,*path.parents))):return finish('source_file_unverified')
+        stamp=lambda s:[s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_size,s.st_mtime_ns,s.st_ctime_ns]
+        def mappings(info):
+            fd=os.open('/proc/self/maps',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as stream:raw=stream.read(2*1024**2+1)
+            if len(raw)>2*1024**2:raise ValueError
+            count=0
+            for line in raw.splitlines():
+                parts=line.split(None,5)
+                if len(parts)<5 or b'x' not in parts[1]:continue
+                major,minor=parts[3].split(b':',1)
+                if (int(major,16)==os.major(info.st_dev) and int(minor,16)==os.minor(info.st_dev)
+                        and int(parts[4])==info.st_ino):count+=1
+            return count
+        before=path.stat(follow_symlinks=False)
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as stream:
+            opened=os.fstat(stream.fileno())
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_mode&0o022
+                    or not 0<opened.st_size<=16*1024**2 or stamp(before)!=stamp(opened)
+                    or any(type(n) is not int or not 0<=n<2**64 for n in stamp(opened)[:2])
+                    or any(type(n) is not int or not 0<=n<2**63 for n in stamp(opened)[2:])):
+                return finish('source_file_unverified')
+            first=stream.read(4)
+            if first!=b'\x7fELF':return finish('source_file_unverified')
+            mapped_before=mappings(opened);digest=hashlib.sha256(first);size=4
+            while True:
+                block=stream.read(65536)
+                if not block:break
+                size+=len(block)
+                if size>16*1024**2:return finish('source_file_unverified')
+                digest.update(block)
+            after=os.fstat(stream.fileno());mapped_after=mappings(opened)
+        if (len({tuple(stamp(s)) for s in (before,opened,after,path.stat(follow_symlinks=False))})!=1
+                or any(p.is_symlink() for p in (path,*path.parents))
+                or size!=opened.st_size or vars(module).get(export_name) is not reader_type
+                or vars(module).get('__file__')!=filename):return finish('source_file_unverified')
+        path_hmac=observer.digest('reader-extension-path',encoded)
+        if type(path_hmac) is not str or len(path_hmac)!=64 or any(c not in '0123456789abcdef' for c in path_hmac):
+            return finish('observation_unavailable')
+        value.update(file_identity=stamp(opened),file_sha256=digest.hexdigest(),read_bytes=size,
+            file_path_hmac_sha256=path_hmac,
+            mapped_executable_segments=min(mapped_before,mapped_after))
+        return finish('mapped_extension_observed' if min(mapped_before,mapped_after)>0 else 'mapped_file_unobserved')
+    except Exception:return finish('observation_unavailable')
+
+
 def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, operation, *,
                                       methods=('get_tensor','__exit__')):
     """Code-local C call pairs in a returned load window, including pool threads.
@@ -597,9 +677,12 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
 
 
 def configure(base, release, private, helper, slot, *, dispatch_probe=None, profile_registry=None,
-              model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False):
+              model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
+              reader_dependency_inventory=False):
     if type(reader_native_monitor) is not bool or reader_native_monitor and slot!='sup12':
         raise ValueError('SGLANG_SUPPLY_READER_MONITOR_SLOT_INVALID')
+    if type(reader_dependency_inventory) is not bool or reader_dependency_inventory and slot!='sup12':
+        raise ValueError('SGLANG_SUPPLY_READER_DEPENDENCY_SLOT_INVALID')
     if slot!='supconsumption' and (model_load_probe_module is not None or expected_model_load_probe_sha256 is not None):
         raise ValueError('SGLANG_SUPPLY_LOAD_BODY_PROBE_SLOT_INVALID')
     load_interface=sglang_reuse_b_load_probe(model_load_probe_module,expected_model_load_probe_sha256,helper,base.code_digest)
@@ -777,6 +860,7 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                             'owner_hmac_sha256':observer.digest('owner',f'{os.getpid()}:{id(owner)}'.encode()),
                             'body_code_sha256':base.code_digest(body.__code__),'phase':'CALL','dispatch':None,
                             'gpu_completion_verified':False,'reader_values_collected':False}
+                        if reader_dependency_inventory:metadata['reader_native_dependency']=None
                         reference=observer.digest('profile-scope',f'{os.getpid()}:{threading.get_ident()}:{metadata["operation"]}'.encode())
                         metadata.update(profile_owner_scope_hmac_sha256=None,profile_callback_registered=False)
                         if (probe is not None and probe.installed and sys.getprofile() is probe.callback
@@ -804,6 +888,8 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                         if metadata is not None:
                             try:observer.emit('SG_SUPPLY_READER_SCOPE',{**metadata,'phase':phase,
                                 'dispatch':probe.summary() if probe is not None else None,
+                                **({'reader_native_dependency':sglang_reuse_b_loaded_reader_extension(observer,observer._reader_type)}
+                                    if reader_dependency_inventory else {}),
                                 **({'native_reader_monitor':native.summary()} if native is not None else {})})
                             except Exception:pass
                         if context_token is not None:_CALL.reset(context_token)
@@ -1206,7 +1292,8 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
 
 def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             expected_helper_sha256, expected_sealed_sha256, allow_sealed=False, profile_registry=None,
-            model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False):
+            model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
+            reader_dependency_inventory=False):
     global _BASE
     if _BASE is not None or type(allow_sealed) is not bool:
         return False
@@ -1228,7 +1315,7 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
                      dont_inherit=True,optimize=0),vars(monitor))
         configure(base, release, private, helper, slot,dispatch_probe=monitor.sglang_reuse_b_dispatch_probe,profile_registry=profile_registry,
             model_load_probe_module=model_load_probe_module,expected_model_load_probe_sha256=expected_model_load_probe_sha256,
-            reader_native_monitor=reader_native_monitor)
+            reader_native_monitor=reader_native_monitor,reader_dependency_inventory=reader_dependency_inventory)
         if allow_sealed:
             filename = ROOT/'guard_sealed_session.py'
             sealed = types.ModuleType('_guard_sglang_supply_sealed_'+slot)

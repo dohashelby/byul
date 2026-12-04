@@ -14,7 +14,10 @@ from .catalog import (
 _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_asgi_send_wait", "sglang_owned_input_boundaries",
     "sglang_owned_model_descriptor", "sglang_owned_termination_receipts",
-    "sglang_owned_retry_effective",
+    "sglang_owned_retry_effective", "sglang_owned_identity_source_bundle",
+    "sglang_owned_identity_session", "sglang_owned_identity_parse",
+    "sglang_owned_exact_selection_bind", "sglang_owned_identity_capture",
+    "sglang_owned_request_lifetime",
 })
 
 
@@ -54,10 +57,6 @@ class SGLangProvider(EngineProvider):
             from .native_a.sglang_reuse_a_factory import evidence_contract
 
             return evidence_contract(name, *args, **kwargs)
-        if name == "sglang_owned_identity_source_bundle":
-            from .native_a.sglang_reuse_a_source_bundle import identity_source_bundle
-
-            return identity_source_bundle(*args, **kwargs)
         if name == "supply_observer_session":
             from .native_b.supply import prepare_supply_session
 
@@ -72,6 +71,28 @@ class SGLangProvider(EngineProvider):
 
             reader = asset_bytes("assets/sglang_profiler_recording_reader_v1.py.txt")
             return recording_capture_contract(*args, reader_template=reader, **kwargs)
+        if name == "sglang_owned_target_capture":
+            from .native_b.live import live_capture_contract
+            from .native_c.asset_sources import asset_bytes
+
+            return live_capture_contract(
+                *args, reader_template=asset_bytes("assets/sglang_profiler_recording_reader_v1.py.txt"),
+                asset_inventory_template=asset_bytes("assets/sglang_profiler_asset_inventory_v1.py.txt"), **kwargs,
+            )
+        if name in ("sglang_owned_startup_budget_evidence", "sglang_owned_startup_state_evidence"):
+            from .native_b import startup_budget
+
+            projector = (startup_budget.startup_evidence_inputs if name == "sglang_owned_startup_budget_evidence"
+                         else startup_budget.startup_state_evidence_inputs)
+            return projector(*args, **kwargs)
+        if name == "sglang_owned_usage_network_capture":
+            from .native_c.sglang_usage_network_collection import contract
+
+            return contract(*args, **kwargs)
+        if name == "sglang_owned_usage_receiver_preparation":
+            from .field_preparation import prepare_usage_receiver
+
+            return prepare_usage_receiver(*args, **kwargs)
         return super().evidence_contract(name, *args, **kwargs)
 
 

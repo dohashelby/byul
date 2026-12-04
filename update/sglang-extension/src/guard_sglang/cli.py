@@ -66,6 +66,17 @@ def main(argv=None):
     startup_review.add_argument("--recording", required=True, type=Path)
     startup_review.add_argument("--recording-sha256", required=True)
     startup_review.add_argument("--out", required=True, type=Path)
+    field = commands.add_parser("prepare-field-observers", help="Stage pinned assets for selected field checks")
+    field.add_argument("--store", required=True, type=Path)
+    field.add_argument("--plan-ref", required=True, type=Path)
+    field.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    field.add_argument("--check", action="append", required=True, choices=("OBS-04", "OBS-05", "PLT-07", "REQ-06"))
+    field.add_argument("--directory", required=True, type=Path)
+    field.add_argument("--out", required=True, type=Path)
+    code = commands.add_parser("code-readiness", help="Count versioned offline readiness from development evidence")
+    code.add_argument("--inputs", required=True, type=Path)
+    code.add_argument("--evidence-root", required=True, type=Path)
+    code.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
 
     from guard.models import canonical_json, load_pack
@@ -126,6 +137,18 @@ def main(argv=None):
         from guard.collectors.file import load_bounded_json
         from .native_b.review import review_initialization_recording
         payload = review_initialization_recording(load_bounded_json(args.receipt), args.recording, args.recording_sha256)
+    elif args.command == "prepare-field-observers":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .field_preparation import prepare_field_observers
+
+        plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
+        payload = prepare_field_observers(Store.read_only(args.store), plan_ref, args.side, args.check, args.directory)
+    elif args.command == "code-readiness":
+        from .readiness import read_readiness
+
+        payload = read_readiness(args.inputs, args.evidence_root)
     else:
         from .campaign import run_saved_gateway
         payload = run_saved_gateway(load_pack(args.pack), args.inputs, args.store)

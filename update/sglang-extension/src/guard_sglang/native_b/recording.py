@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import stat
 
 from guard.runtime.bounded import strict_json
 from .supply import release, validate_supply_receipt as validate_session
@@ -42,6 +43,35 @@ WORKER_CONFIG_FIELDS = {'point','source_module','source_verified','source_sha256
 READER_TASK_FIELDS={'scope_operation','task_operation','parent_task_operation','source_module','source_sha256',
     'task_code_sha256','task_qualname_sha256','thread_id','source_verified','future_parent_verified',
     'task_result_consumed_verified','result_values_collected','gpu_completion_verified','phase','result_object_hmac_sha256'}
+
+
+def sglang_reuse_b_reader_dependency(value):
+    if value is None:return True
+    fields={'schema','dependency_module','export_name','status','reader_type_export_matches','file_identity',
+        'file_sha256','file_path_hmac_sha256','mapped_executable_segments','read_bytes','observation_elapsed_ns',
+        'native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified'}
+    statuses=('unsupported_runtime','module_or_export_unverified','source_file_unverified',
+        'mapped_file_unobserved','mapped_extension_observed','observation_unavailable')
+    if (type(value) is not dict or set(value)!=fields or value['schema']!='guard-sglang-reader-extension-observation/1'
+            or value['dependency_module']!='safetensors._safetensors_rust' or value['export_name']!='safe_open'
+            or type(value['status']) is not str or value['status'] not in statuses
+            or type(value['reader_type_export_matches']) is not bool
+            or any(not _integer(value[k]) for k in ('mapped_executable_segments','read_bytes','observation_elapsed_ns'))
+            or value['read_bytes']>16*1024**2
+            or any(value[k] is not False for k in ('native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified'))):return False
+    if value['status'] in ('mapped_file_unobserved','mapped_extension_observed'):
+        identity=value['file_identity']
+        return (value['reader_type_export_matches'] and type(identity) is list and len(identity)==8
+            and all(type(n) is int and 0<=n<2**64 for n in identity[:2])
+            and all(_integer(n) for n in identity[2:]) and stat.S_ISREG(identity[2]) and not identity[2]&0o022
+            and 0<identity[5]==value['read_bytes']<=16*1024**2
+            and _hash(value['file_sha256']) and _hash(value['file_path_hmac_sha256'])
+            and (value['mapped_executable_segments']>0 if value['status']=='mapped_extension_observed'
+                else value['mapped_executable_segments']==0))
+    return (value['file_identity'] is value['file_sha256'] is value['file_path_hmac_sha256'] is None
+        and value['mapped_executable_segments']==value['read_bytes']==0
+        and (value['reader_type_export_matches'] is False if value['status'] in
+            ('unsupported_runtime','module_or_export_unverified') else True))
 
 
 def sglang_reuse_b_reader_accounting(accounting, monitor):
@@ -543,8 +573,9 @@ def parse_recording(raw, prepared):
             scope_fields={'point','source_module','source_verified','operation','owner_hmac_sha256',
                     'body_code_sha256','phase','dispatch','gpu_completion_verified','reader_values_collected'}
             if (slot!='sup12' or set(p) not in [scope_fields|r|n for r in (set(),READER_PROFILE_FIELDS)
-                    for n in (set(),{'native_reader_monitor'})]
+                    for n in (set(),{'native_reader_monitor'},{'reader_native_dependency'},{'native_reader_monitor','reader_native_dependency'})]
                     or not sglang_reuse_b_reader_monitor(p.get('native_reader_monitor'))
+                    or not sglang_reuse_b_reader_dependency(p.get('reader_native_dependency'))
                     or READER_PROFILE_FIELDS<=set(p) and (type(p['profile_callback_registered']) is not bool
                         or (not _hash(p['profile_owner_scope_hmac_sha256']) if p['profile_callback_registered']
                             else p['profile_owner_scope_hmac_sha256'] is not None))
@@ -560,12 +591,13 @@ def parse_recording(raw, prepared):
                 raise ValueError('SGLANG_READER_SCOPE_PROFILE_INVALID')
             op=p['operation'];qualified=p['source_verified'] and {sensor.MODEL_RUNNER,sensor.WEIGHTS}<=ready
             if p['phase']=='CALL':
-                if op in operations or op in calls or p['dispatch'] is not None or p.get('native_reader_monitor') is not None:
+                if (op in operations or op in calls or p['dispatch'] is not None or p.get('native_reader_monitor') is not None
+                        or p.get('reader_native_dependency') is not None):
                     raise ValueError('SGLANG_READER_SCOPE_ENTRY_INVALID')
                 operations.add(op);reader_active[op]=(dict(p),stamp,index,qualified)
             else:
                 start=reader_active.pop(op,None)
-                if (start is None or set(start[0])!=set(p) or any(start[0][k]!=p[k] for k in set(p)-{'phase','dispatch','native_reader_monitor'})
+                if (start is None or set(start[0])!=set(p) or any(start[0][k]!=p[k] for k in set(p)-{'phase','dispatch','native_reader_monitor','reader_native_dependency'})
                         or any(not c['closed'] and c['identity']['parent_operation']==op for c in calls.values())):
                     raise ValueError('SGLANG_READER_SCOPE_PAIR_INVALID')
                 reader_scopes.append({**p,'started_ns':start[1],'finished_ns':stamp,'call_seq':start[2],

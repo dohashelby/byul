@@ -25,7 +25,8 @@ PINS = {
     "sglang_request_identity_sensor.py.txt": "294bfef6e1a15c7b8d3fb3ebc786eaf919de738256229ef3020854ddd6ff231e",
     "sglang_sealed_session.py.txt": "8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1",
     "sglang_profiler_sensor.py.txt": "3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5",
-    "sglang_supply_sensor.py.txt": "bc6fcc0170886d837919566914267ee16ab3e5e92904ddcbf08e7427e77f6de3",
+    "sglang_supply_sensor.py.txt": "1364b0ba2ef0aab02920fd481e820ff457cbd2825cc0612c6f0749a6217831f3",
+    "sglang_supply_sensor_bc6fcc017088.py.txt": "bc6fcc0170886d837919566914267ee16ab3e5e92904ddcbf08e7427e77f6de3",
     "sglang_supply_sources.json": "39892374f10292081b67012889e8b2de9aab23d0b5feb64760a7ff686cdbe7d3",
 }
 
@@ -58,7 +59,15 @@ def lifecycle_base():
     return helper
 
 
-def _assets(version, slot, session):
+def _sensor_resource(expected_sha256=None):
+    if expected_sha256 is None or expected_sha256==PINS['sglang_supply_sensor.py.txt']:
+        return _resource('sglang_supply_sensor.py.txt')
+    if type(expected_sha256) is str and expected_sha256==PINS['sglang_supply_sensor_bc6fcc017088.py.txt']:
+        return _resource('sglang_supply_sensor_bc6fcc017088.py.txt')
+    raise ValueError('SGLANG_SUPPLY_SENSOR_VERSION_UNSUPPORTED')
+
+
+def _assets(version, slot, session, *, sensor_sha256=None):
     release(version)
     if type(slot) is not str or slot not in SLOTS:
         raise ValueError("SGLANG_SUPPLY_SLOT_INVALID")
@@ -69,7 +78,7 @@ def _assets(version, slot, session):
         "guard_request_identity_sensor.py": _resource("sglang_request_identity_sensor.py.txt"),
         "guard_sealed_session.py": _resource("sglang_sealed_session.py.txt"),
         "guard_reuse_b_dispatch.py": _resource("sglang_profiler_sensor.py.txt"),
-        "guard_supply_sensor.py": _resource("sglang_supply_sensor.py.txt"),
+        "guard_supply_sensor.py": _sensor_resource(sensor_sha256),
         "sglang_supply_sources.json": _resource("sglang_supply_sources.json"),
     }
     result[slot + "-supply-settings.json"] = canonical_json({
@@ -124,7 +133,8 @@ def validate_supply_receipt(receipt):
                 or type(metadata["sha256"]) is not str
                 or re.fullmatch("[0-9a-f]{64}", metadata["sha256"]) is None):
             raise ValueError
-        assets = _assets(receipt["version"], receipt["slot"], receipt["session"])
+        assets = _assets(receipt["version"], receipt["slot"], receipt["session"],
+                         sensor_sha256=receipt['assets']['guard_supply_sensor.py']['sha256'])
         expected = _receipt(receipt["version"], receipt["slot"], receipt["session"], assets, private)
         if canonical_json(receipt) != canonical_json(expected):
             raise ValueError

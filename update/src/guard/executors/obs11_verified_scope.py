@@ -3,9 +3,11 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from pathlib import Path
+import re
 from typing import Callable
 
-from guard.models import Evidence, ExecStatus, Plan, Policy, Result, canonical_json, sha256_hex
+from guard.models import Evidence, ExecStatus, Mode, Plan, Policy, Result, canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from .log_collection_gap import dependency_projection, validate_record
 
@@ -15,11 +17,52 @@ DEPENDENT_EVENT_ARTIFACT = "collection-event-dependency.json"
 CAPTURE_RECEIPT_LIMIT = 64 * 1024
 CAPTURE_ROLES = ("management_listener", "observation_feed", "requester", "notice_receiver")
 _ACTIVE = ContextVar("guard_obs11_verified_scope", default=None)
+_DEPENDENT_READER = ContextVar("guard_obs11_dependent_reader", default=None)
 _DEPENDENCY = {"check_id": "PLT-09", "observation": "record_transport_trials"}
 
 
 def witness_bound():
     return _ACTIVE.get() is not None
+
+
+@contextmanager
+def bind_dependent_reader(*, store, plan, attempt_id, scope, collector):
+    """Scope the owned event reader to one selected product invocation."""
+    from guard.adapters.sglang_audit_auth_collection_event import scope_digest
+
+    scope_digest(scope)
+    plan = store.resolve(plan.ref())
+    policy = store.resolve(plan.inputs.policy)
+    if (plan.mode is not Mode.update or not plan.inputs.execution_recipe_sha256
+            or not isinstance(policy, Policy) or policy.data_origin.value != "EXAMPLE"
+            or scope["policy_ref"] != policy.ref().model_dump(mode="json")
+            or len(plan.inputs.environments) != 2 or not plan.item("OBS-11").selected or not plan.item("PLT-09").selected
+            or not callable(collector) or type(attempt_id) is not str
+            or re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,95}", attempt_id) is None):
+        raise ValueError("OBS11_DEPENDENT_READER_SCOPE_INVALID")
+    environment = plan.inputs.environments[0 if scope["side"] == "baseline" else 1]
+    engine = store.resolve(environment).engine
+    if (scope["environment_ref"] != environment.model_dump(mode="json")
+            or engine.name != "sglang" or engine.version != scope["version"]):
+        raise ValueError("OBS11_DEPENDENT_READER_ENVIRONMENT_CHANGED")
+    output_path = Path(store.root).resolve() / "work" / plan.id / attempt_id / "PLT-09" / scope["side"] / "event-dependency"
+    digest, expected_session = scope["target_sha256"], scope["session"]
+
+    def scoped_collector(*, environment_ref, target_sha256, session, output):
+        if (Path(output).resolve() != output_path or environment_ref != environment.model_dump(mode="json")
+                or target_sha256 != digest or session != expected_session):
+            raise ValueError("OBS11_DEPENDENT_READER_INVOCATION_CHANGED")
+        return collector(environment_ref=environment_ref, target_sha256=target_sha256, session=session, output=output)
+
+    token = _DEPENDENT_READER.set(scoped_collector)
+    try:
+        yield
+    finally:
+        _DEPENDENT_READER.reset(token)
+
+
+def active_dependent_reader():
+    return _DEPENDENT_READER.get()
 
 
 @dataclass(frozen=True)
@@ -62,21 +105,28 @@ def receipt_artifact(role):
     return f"collection-witness-{role}.json"
 
 
-def dependent_event_matches(store, evidence, *, review, record):
-    """Require the dependent collector to bind the event it actually looked for."""
+def sealed_dependency_event(store, evidence):
+    """Read the event-specific original from the sealed PLT-09 EVD."""
     if evidence.check_id != _DEPENDENCY["check_id"]:
-        return False
+        return None
     originals = [item for item in evidence.artifacts if item.name == DEPENDENT_EVENT_ARTIFACT]
-    candidates = [item["event_key"] for item in review["request_matches"]
-                  if item["record"] == record and item["case"] == "outage"]
-    if len(originals) != 1 or len(candidates) != 1:
-        return False
+    if len(originals) != 1:
+        return None
     original, = originals
     with (store.root / original.path).open("rb") as stream:
         raw = stream.read(CAPTURE_RECEIPT_LIMIT + 1)
     if not 0 < len(raw) <= CAPTURE_RECEIPT_LIMIT or len(raw) != original.bytes or sha256_hex(raw) != original.sha256:
+        return None
+    return strict_json(raw, limit=CAPTURE_RECEIPT_LIMIT)
+
+
+def dependent_event_matches(store, evidence, *, review, record):
+    """Require the dependent collector to bind the event it actually looked for."""
+    candidates = [item["event_key"] for item in review["request_matches"]
+                  if item["record"] == record and item["case"] == "outage"]
+    if len(candidates) != 1:
         return False
-    return strict_json(raw, limit=CAPTURE_RECEIPT_LIMIT) == {
+    return sealed_dependency_event(store, evidence) == {
         "schema": "guard-collection-event-dependency/1", "scope_sha256": review["scope_sha256"],
         "record": record, "event_key": candidates[0], "observation": _DEPENDENCY["observation"],
         "source_read_state": "EVENT_ABSENT_IN_VERIFIED_JOURNAL",

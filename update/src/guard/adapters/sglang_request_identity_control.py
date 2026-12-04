@@ -17,6 +17,54 @@ LIF10_ABORT_OBSERVATION_MS = 2250
 LIF10_DISCONNECT_MAX_TOKENS = 512
 
 
+def sglang_reuse_a_gateway_response_fingerprint(response_headers, private_raw=None, *,
+        expected_session, expected_key_sha256=None, response_source_sha256=None):
+    """Postreceipt candidate only; never expands Middleware request admission.
+
+    The caller supplies a private, actually owned response header list and
+    its original artifact reference. Neither those labels nor this HMAC
+    authenticate a Gateway, an actor, isolation or upstream consumption.
+    """
+    result = {'schema': 'guard-sglang-gateway-response-id-candidate/1',
+        'session': expected_session, 'response_source_sha256': response_source_sha256,
+        'asgi_request_hmac_sha256': None, 'response_id_candidate_collected': False,
+        'request_selection_armed': False, 'same_request_runtime_mapping_verified': False,
+        'producer_authenticated': False, 'principal_identity_verified': False,
+        'actual_client_receipt_verified': False, 'whole_scope_complete': False, 'gaps': []}
+    if (type(expected_session) is not str or re.fullmatch('[0-9a-f]{32}', expected_session) is None):
+        raise ValueError('SGLANG_GATEWAY_RESPONSE_SESSION_INVALID')
+    if private_raw is None:
+        result['gaps'].append('private_session_key_unprovided')
+    else:
+        session, key, digest = decode_key(private_raw)
+        if (session != expected_session or type(expected_key_sha256) is not str
+                or re.fullmatch('[0-9a-f]{64}', expected_key_sha256) is None
+                or digest != expected_key_sha256):
+            raise ValueError('SGLANG_GATEWAY_RESPONSE_PRIVATE_KEY_UNVERIFIED')
+    if (type(response_source_sha256) is not str
+            or re.fullmatch('[0-9a-f]{64}', response_source_sha256) is None):
+        result['gaps'].append('gateway_response_original_reference_unprovided')
+    if response_headers is None:
+        result['gaps'].append('gateway_response_headers_unprovided')
+        return result
+    if (type(response_headers) is not list or len(response_headers) > 128
+            or any(type(row) not in (list, tuple) or len(row) != 2 or type(row[0]) is not str
+                for row in response_headers)):
+        raise ValueError('SGLANG_GATEWAY_RESPONSE_HEADERS_INVALID')
+    values = [row[1] for row in response_headers if row[0].lower() == 'x-request-id']
+    if len(values) != 1:
+        result['gaps'].append('gateway_response_request_id_unobserved_or_ambiguous')
+        return result
+    value, = values
+    if (type(value) is not str or len(value) != 32 or any(c not in '0123456789abcdef' for c in value)):
+        result['gaps'].append('gateway_response_generated_id_shape_unverified')
+        return result
+    if not result['gaps']:
+        result['asgi_request_hmac_sha256'] = fingerprint(key, 'asgi-header', value.encode('ascii'))
+        result['response_id_candidate_collected'] = True
+    return result
+
+
 def _probe_single_dispatch_source(source, reported_sha256):
     """Identify the existing pinned probe, without executing it or its source."""
     from guard.runtime.kubernetes_http import BINDING_PROBE_SHA256

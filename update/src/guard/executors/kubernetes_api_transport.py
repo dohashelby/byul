@@ -11,8 +11,9 @@ def kubernetes_api_transport(cfg, **pins):
 
     if RECORD_DELIVERY_SESSION_OPTION in cfg:
         from .kubernetes_record_delivery import KubernetesRecordDeliveryExecutor
+        from .obs11_verified_scope import active_dependent_reader
 
-        return KubernetesRecordDeliveryExecutor(cfg, **pins)
+        return KubernetesRecordDeliveryExecutor(cfg, event_dependency_collector=active_dependent_reader(), **pins)
     return KubernetesAPITransportExecutor(cfg, **pins)
 
 

@@ -1,6 +1,7 @@
 """PLT-09 passive record delivery evidence from the owned collector journal."""
 
 from pathlib import Path
+from dataclasses import dataclass
 import re
 
 from guard.collectors.file import load_bounded_json
@@ -21,6 +22,45 @@ _RECORD = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 _ROW_HASHES = ("event_key", "source_line_sha256", "arrival_line_sha256")
 _HOP_ORIGINALS = 'runtime_hop_originals'
 _HOP_ORIGINALS_PIN = 'runtime_hop_originals_sha256'
+
+
+@dataclass(frozen=True)
+class EventDependencyRead:
+    """Internal collector result; never construct this from RunConfig/JSON.
+
+    The supplied collector owns actual file reads and authentication. This
+    executor retains its originals in the same EVD, without qualifying TLS or
+    treating an unrelated previous normal arrival as the selected event.
+    """
+    environment_ref: dict
+    target_sha256: str
+    session: str
+    scope_sha256: str
+    record: str
+    event_key: str
+    source_read_state: str
+    artifacts: tuple
+    data_origin: DataOrigin = DataOrigin.EXAMPLE
+
+
+def _event_artifacts(read, *, environment_ref, target_sha256, session, workdir):
+    if (type(read) is not EventDependencyRead or read.environment_ref != environment_ref
+            or read.target_sha256 != target_sha256 or read.session != session
+            or not all(type(v) is str and _HEX64.fullmatch(v) for v in (read.scope_sha256, read.event_key))
+            or type(read.record) is not str or not _RECORD.fullmatch(read.record)
+            or type(read.source_read_state) is not str or not _RECORD.fullmatch(read.source_read_state)
+            or type(read.artifacts) is not tuple or len(read.artifacts) > 12
+            or type(read.data_origin) is not DataOrigin
+            or read.data_origin not in (DataOrigin.EXAMPLE, DataOrigin.DECLARED)):
+        raise ValueError('KUBERNETES_EVENT_READ_COLLECTOR_SCOPE_INVALID')
+    root = Path(workdir).resolve(); names = set()
+    for artifact in read.artifacts:
+        if (type(artifact) is not DraftArtifact or artifact.name in names
+                or Path(artifact.name).name != artifact.name or artifact.path.is_symlink() or not artifact.path.is_file()
+                or not artifact.path.resolve().is_relative_to(root)):
+            raise ValueError('KUBERNETES_EVENT_READ_ARTIFACT_INVALID')
+        names.add(artifact.name)
+    return list(read.artifacts)
 
 
 def matching_arrivals(receipt, status, *, environment_ref, target_sha256, session, status_sha256):
@@ -61,10 +101,16 @@ class KubernetesRecordDeliveryExecutor:
     name = "api_transport"
     version = "0.2.0+k8s-record-delivery"
 
-    def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None):
+    def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None,
+                 event_dependency_collector=None):
         self.cfg = cfg
         self.runner = runner
         self.expected_target = expected_target_sha256
+        # Code-only dependency, bound by the main same-attempt collector.
+        # No configuration flag, descriptor or default issuer enables it.
+        if event_dependency_collector is not None and not callable(event_dependency_collector):
+            raise ValueError('KUBERNETES_EVENT_READ_COLLECTOR_INVALID')
+        self.event_dependency_collector = event_dependency_collector
 
     def validate_policy(self, check, values):
         if (check.id != "PLT-09" or check.executor != self.name
@@ -118,6 +164,19 @@ class KubernetesRecordDeliveryExecutor:
                         "status_capture": status_capture, "normal_arrivals": len(arrivals)}
         except (KubernetesBindingError, OSError, TypeError, ValueError):
             diagnostics.append("KUBERNETES_RECORD_DELIVERY_EVIDENCE_UNAVAILABLE")
+        event_read, event_artifacts, event_error = None, [], False
+        if self.event_dependency_collector is not None:
+            try:
+                Path(workdir).mkdir(parents=True, exist_ok=True)
+                event_read = self.event_dependency_collector(
+                    environment_ref=env.ref().model_dump(mode='json'), target_sha256=self.expected_target,
+                    session=session, output=Path(workdir)/'event-dependency')
+                event_artifacts = _event_artifacts(event_read,
+                    environment_ref=env.ref().model_dump(mode='json'), target_sha256=self.expected_target,
+                    session=session, workdir=workdir)
+            except (KubernetesBindingError, OSError, TypeError, ValueError):
+                event_read, event_artifacts, event_error = None, [], True
+                diagnostics.append('KUBERNETES_EVENT_READ_COLLECTOR_UNAVAILABLE')
         cleanup.extend(transport.report()["cleanup_errors"])
         if cleanup:
             evidence = None
@@ -145,11 +204,15 @@ class KubernetesRecordDeliveryExecutor:
                 runtime_path_error = True
                 diagnostics.append('KUBERNETES_RUNTIME_PATH_EVIDENCE_UNVERIFIED')
         path = Path(workdir) / "record_delivery.json"
-        artifacts = []
+        artifacts = event_artifacts if not cleanup else []
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as stream:
                 stream.write(canonical_json({"evidence": evidence, "diagnostics": diagnostics,
+                    **({'event_read': {'scope_sha256': event_read.scope_sha256,
+                        'record': event_read.record, 'event_key': event_read.event_key,
+                        'source_read_state': event_read.source_read_state}}
+                       if event_read is not None else {}),
                     **({'runtime_path': runtime_path} if RUNTIME_PATH_OPTION in self.cfg else {}),
                     **({'hop_originals':hop_originals} if _HOP_ORIGINALS in self.cfg else {}),
                     "target_sha256": self.expected_target, "session": session,
@@ -159,11 +222,16 @@ class KubernetesRecordDeliveryExecutor:
         except OSError:
             cleanup.append("KUBERNETES_RECORD_DELIVERY_ARTIFACT_UNAVAILABLE")
         normal_arrivals = evidence["normal_arrivals"] if evidence and not cleanup else 0
-        return EvidenceDraft(status=ExecStatus.ABORTED if cleanup or runtime_path_error else ExecStatus.COMPLETED,
+        return EvidenceDraft(status=ExecStatus.ABORTED if cleanup or runtime_path_error or event_error else ExecStatus.COMPLETED,
             data_origin=record_origin_ceiling(env.data_origin, local_example=(
-                transport.process_observation_origin == DataOrigin.EXAMPLE.value)),
+                transport.process_observation_origin == DataOrigin.EXAMPLE.value
+                or event_read is not None and event_read.data_origin == DataOrigin.EXAMPLE)),
             normal_control={"attempted": False, "succeeded": None},
             observations={
+                **({'record_transport_event_read': {'value': {
+                    'scope_sha256': event_read.scope_sha256, 'record': event_read.record,
+                    'event_key': event_read.event_key, 'source_read_state': event_read.source_read_state} if not cleanup else None,
+                    'collected': not bool(cleanup)}} if event_read is not None else {}),
                 "record_transport_trials": {"value": [{"state": "normal_record_arrived", "scope": SOURCE,
                     "arrivals": normal_arrivals,
                     "event_line_relations":runtime_path['arrivals'] if runtime_path is not None else [],
@@ -176,11 +244,15 @@ class KubernetesRecordDeliveryExecutor:
             },
             challenges=[{"step": step, "attempted": False} for step in check.challenge_steps],
             config={"target_sha256": self.expected_target, RECORD_DELIVERY_SESSION_OPTION: session,
+                    **({'event_dependency': {'scope_sha256': event_read.scope_sha256,
+                        'record': event_read.record, 'event_key': event_read.event_key}}
+                       if event_read is not None else {}),
                     **({RUNTIME_PATH_PIN: self.cfg[RUNTIME_PATH_PIN]} if RUNTIME_PATH_OPTION in self.cfg else {}),
                     **({_HOP_ORIGINALS_PIN:self.cfg[_HOP_ORIGINALS_PIN]} if _HOP_ORIGINALS in self.cfg else {})},
             artifacts=artifacts, cleanup_errors=cleanup,
             abort_reason=("KUBERNETES_RECORD_DELIVERY_CAPTURE_INCOMPLETE" if cleanup else
-                          'KUBERNETES_RUNTIME_PATH_EVIDENCE_UNVERIFIED' if runtime_path_error else None),
+                          'KUBERNETES_RUNTIME_PATH_EVIDENCE_UNVERIFIED' if runtime_path_error else
+                          'KUBERNETES_EVENT_READ_COLLECTOR_UNAVAILABLE' if event_error else None),
             started_at=started, finished_at=utcnow())
 
 

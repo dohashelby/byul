@@ -5,17 +5,55 @@ import json
 
 import pytest
 
+from guard.configuration import RECORD_DELIVERY_SESSION_OPTION
 from guard.core.judge import judge_plan
 from guard.core.report import build_report
 from guard.core.select import select
+from guard.executors.kubernetes_api_transport import kubernetes_api_transport
 from guard.executors.log_collection_gap import DEPENDENCY_ARTIFACT, STATUS_ORIGINAL_ARTIFACT, dependency_projection
-from guard.executors.obs11_verified_scope import ARTIFACT as WITNESS_ARTIFACT, CAPTURE_ROLES, DEPENDENT_EVENT_ARTIFACT, receipt_artifact
+from guard.executors.obs11_verified_scope import ARTIFACT as WITNESS_ARTIFACT, CAPTURE_ROLES, DEPENDENT_EVENT_ARTIFACT, bind_dependent_reader, receipt_artifact
 from guard.models import Evidence, Mode, SecurityFailureTag, Side, Verdict, canonical_json, sha256_hex
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
 from guard.store.packs import put_pack
 from tests.builders import T0, environment, policy
 from tests.test_sglang_record_consumers import PACK
+
+
+def test_event_reader_factory_only_captures_the_bound_product_attempt(tmp_path):
+    store = Store(tmp_path / 'store')
+    baseline, candidate = (environment(id=f'ENV-{side}', engine={'name': 'sglang', 'version': version})
+                           for side, version in (('OLD', '0.5.22'), ('NEW', '0.5.23')))
+    pol = policy(PACK.ref(), scope={'include': ['OBS-11', 'PLT-09']})
+    put_pack(store, PACK.path)
+    store.put_many([baseline, candidate, pol])
+    plan = select(PACK, [baseline, candidate], pol, mode=Mode.update)
+    plan = plan.model_copy(update={'inputs': plan.inputs.model_copy(update={'execution_recipe_sha256': '1' * 64})}).seal()
+    store.put(plan)
+    attempt, journal_session, target = 'ATTEMPT-SCOPED-READER', '2' * 32, '3' * 64
+    env_ref = candidate.ref().model_dump(mode='json')
+    scope = {'cycle_id': 'R46', 'version': '0.5.23', 'side': 'candidate', 'session': journal_session,
+             'environment_ref': env_ref, 'target_sha256': target, 'policy_ref': pol.ref().model_dump(mode='json'),
+             'runtime_environment': 'example', 'runtime_target_ref': 'owned', 'runtime_policy_ref': 'example',
+             'run_id': 'example-run', 'generation_started_ms': 0, 'max_source_clock_error_ms': 1, 'trial_nonce': '4' * 32}
+    cfg = {RECORD_DELIVERY_SESSION_OPTION: journal_session}
+    output = store.root / 'work' / plan.id / attempt / 'PLT-09' / 'candidate' / 'event-dependency'
+    inputs = dict(environment_ref=env_ref, target_sha256=target, session=journal_session, output=output)
+    observed = []
+
+    def record_input(**provided):
+        observed.append(provided)
+
+    assert kubernetes_api_transport(cfg).event_dependency_collector is None
+    with bind_dependent_reader(store=store, plan=plan, attempt_id=attempt, scope=scope, collector=record_input):
+        read = kubernetes_api_transport(cfg).event_dependency_collector
+        for substitution in ({'output': output.with_name('other')}, {'session': '5' * 32},
+                             {'environment_ref': baseline.ref().model_dump(mode='json')}, {'target_sha256': '6' * 64}):
+            with pytest.raises(ValueError, match='OBS11_DEPENDENT_READER_INVOCATION_CHANGED'):
+                read(**{**inputs, **substitution})
+        read(**inputs)
+    assert observed == [inputs]
+    assert kubernetes_api_transport(cfg).event_dependency_collector is None
 
 
 @pytest.mark.parametrize('case,expected', [

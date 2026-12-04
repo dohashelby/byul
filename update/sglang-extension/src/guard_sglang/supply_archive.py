@@ -5,11 +5,10 @@ from guard.core.judge import judge_plan_locked
 from guard.core.report import build_report
 from guard.models import DataOrigin, Evidence, ExecStatus, Side, canonical_json, new_id, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
-from guard.store.integrity import is_content_digest
 from guard.store.packs import get_pack
 
 from .catalog import RELEASES
-from .supply_study import review_study_installation, supply_study_scope
+from .supply_study import read_study_approval, review_study_installation, supply_study_scope
 
 _REASON = "SGLANG_SUP04_ARCHIVE_RUNTIME_APPROVAL_AND_CONTROL_UNVERIFIED"
 
@@ -28,18 +27,7 @@ def publish_supply_archive(store, plan_ref, attempt_id, study, collections):
         packet = strict_json(raw, limit=2 * 1024 * 1024)
         if type(packet) is not dict or packet.get("schema") != "guard-sglang-installation-observation/1":
             raise ValueError("SGLANG_SUP04_ORIGINAL_COLLECTION_CHANGED")
-        if sha256_hex(canonical_json(study.get("input_approval_refs"))) != policy.source_document_sha256:
-            raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
-        approval = study["input_approval_refs"]["approved"][side]["approval_sha256"]
-        if not is_content_digest(approval):
-            raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
-        path = store.root / "artifacts" / approval
-        if path.is_symlink():
-            raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
-        with path.open("rb") as stream:
-            source = stream.read(2 * 1024 * 1024 + 1)
-        if len(source) > 2 * 1024 * 1024 or sha256_hex(source) != approval:
-            raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
+        source = read_study_approval(store, policy, study, side)
         review = review_study_installation(store, plan_ref, side, study, original, source)
         sides[Side(side)] = (env, raw, canonical_json(review))
     pack = get_pack(store, plan.inputs.pack)

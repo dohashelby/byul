@@ -61,7 +61,7 @@ def test_installation_differences_do_not_imply_the_change_was_used(version):
 
 
 @pytest.mark.parametrize("digest_changed", [False, True])
-def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(tmp_path, digest_changed):
+def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(tmp_path, monkeypatch, digest_changed):
     baseline = Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE"
     sides = {}
     allowed = []
@@ -143,3 +143,41 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
     assert all(item.execution.status.value == "ABORTED" and item.check_id == "SUP-04" for item in evidence_objects)
     assert all(any(asset.sha256 == sha256_hex(raw) for asset in item.artifacts) for item in evidence_objects)
     assert len(report["results"]) == 2
+
+    from guard.executors.base import EvidenceDraft
+    from guard.executors.registry import build_executor
+    from guard_sglang import supply_execution
+
+    current = store.resolve(plan.inputs.environments[1])
+    target = tmp_path / "target.json"
+    target.write_bytes(canonical_json({"environment_ref": current.ref().model_dump(mode="json")}))
+    inputs_digest = sha256_hex(inputs.read_bytes())
+    target_digest = sha256_hex(target.read_bytes())
+    wanted = {**collection, "target_sha256": target_digest}
+    calls = []
+
+    class Stock:
+        def __init__(self, cfg, *, expected_target_sha256):
+            assert cfg["node_image_verification"] == "local-k3s-containerd-v1"
+            assert expected_target_sha256 == target_digest
+
+        def run(self, check, env, values, adapter, workdir):
+            calls.append((check.id, env.engine.version))
+            return EvidenceDraft(status="COMPLETED", data_origin="EXAMPLE",
+                                 normal_control={"attempted": True, "succeeded": True})
+
+    monkeypatch.setattr(supply_execution, "KubernetesContainerConfigExecutor", Stock)
+    monkeypatch.setattr(supply_execution, "collect_supply_inventory", lambda *args: wanted)
+    cfg = {"container_config": {"store": str(store_path), "side": "candidate",
+            "target": str(target), "target_sha256": target_digest,
+            "study": str(out), "study_sha256": sha256_hex(out.read_bytes()),
+            "inventory": str(inputs), "inventory_sha256": inputs_digest,
+            "node_image_verification": "local-k3s-containerd-v1"}}
+    executor = build_executor("container_config", supply_execution.IMPLEMENTATION, cfg, engine="sglang", version="0.5.23")
+    check = load_pack(staged).checks["SUP-04"]
+    draft = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "normal")
+    assert draft.normal_control.succeeded and calls == [("SUP-04", "0.5.23")]
+    assert not draft.config["deployment_change_control_verified"]
+    wanted = {**wanted, "status": "INCOMPLETE"}
+    blocked = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "blocked")
+    assert blocked.status.value == "ABORTED" and len(calls) == 1 and len(blocked.artifacts) == 2

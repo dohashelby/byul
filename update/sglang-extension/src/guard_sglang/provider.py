@@ -75,6 +75,11 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-supply-execution-v1" and executor == "container_config"
+                and version in RELEASES.values()):
+            from .supply_execution import supply_execution_factory
+
+            return supply_execution_factory
         if (implementation == "sglang-owned-permission-effects-v1" and executor == "container_config"
                 and version in RELEASES.values()):
             from .native_c.permission_effects import permission_factory

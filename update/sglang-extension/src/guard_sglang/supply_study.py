@@ -8,6 +8,7 @@ from guard.executors.running_image_approval import validate_image_approval_polic
 from guard.models import DataOrigin, Kind, Mode, Policy, canonical_json, load_pack, new_id, sha256_hex
 from guard.runtime.bounded import strict_json
 from guard.store import Store
+from guard.store.integrity import is_content_digest
 from guard.store.packs import get_pack, put_pack
 
 from .catalog import RELEASES, validate_pack_scope
@@ -66,6 +67,23 @@ def review_study_installation(store, plan_ref, side, study, collection, approved
         observation_sha256=candidate["comparison_sha256"],
     )
     return {**comparison, "comparison_performed": True, "raw_stdout_sha256": sha256_hex(raw)}
+
+
+def read_study_approval(store, policy, study, side):
+    approvals = study.get("input_approval_refs") if type(study) is dict else None
+    if type(approvals) is not dict or sha256_hex(canonical_json(approvals)) != policy.source_document_sha256:
+        raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
+    approval = approvals["approved"][side]["approval_sha256"]
+    if not is_content_digest(approval):
+        raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
+    path = store.root / "artifacts" / approval
+    if path.is_symlink():
+        raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
+    with path.open("rb") as stream:
+        source = stream.read(2 * 1024 * 1024 + 1)
+    if len(source) > 2 * 1024 * 1024 or sha256_hex(source) != approval:
+        raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
+    return source
 
 
 def prepare_supply_study(baseline_path, inputs_path, directory, store_path):

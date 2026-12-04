@@ -2,7 +2,7 @@
 
 - **2026-12-04 블록 B 준비:** [환경 A·M 실행표](block_b_execution.md)에 직전 원본 선행 재생, 한 가동 창 내 수정·재시도, 사례별 판정, 겹치는 정상 요청, 플러그인 켬·끔 비용, 17-3·17-2 한정 LAB wheel 및 실엔진 첫 등록 목록 채취 절차를 기록했다. 현장 실행과 목록 승인은 대기다.
 
-- **2026-12-04 Gateway 베이스 보안 갱신:** 09의 `191083cdf6c7…`에서 공식 `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`으로 빌드·CI 기본값을 맞췄다. linux/amd64 매니페스트는 동일한 `sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217`이다. Debian 보안 저장소에서 `libssl3t64`·`openssl`·`openssl-provider-legacy`를 `3.5.10-1~deb13u1`, `libzstd1`을 `1.5.7+dfsg-1+deb13u1` 이상으로 적용한다. 취약점 14개 분류와 Gateway 사용 경로는 [취약점 원장](known_vulnerabilities.md)에 있다. 09의 편집은 민기가 맡는다.
+- **2026-12-04 Gateway 베이스 보안 갱신:** 09의 `191083cdf6c7…`에서 공식 `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`으로 빌드·CI 기본값을 맞췄다. linux/amd64 매니페스트는 동일한 `sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217`이다. Debian 보안 저장소에서 `libssl3t64`·`openssl`·`openssl-provider-legacy`를 `3.5.10-1~deb13u1`, `libzstd1`을 `1.5.7+dfsg-1+deb13u1` 이상으로 적용한다. 재빌드한 amd64 Gateway 매니페스트는 `sha256:8a29b53eaf6454fff635323c6604699213cc161ce3310dbb8e2116c6691808e5`이다. 같은 Trivy DB에서 HIGH 54→47, 고유 CVE 14→11, 신규·CRITICAL 0을 확인했다. 취약점별 출처·수정판·Gateway 사용 경로는 [취약점 원장](known_vulnerabilities.md)에 있다. 09의 편집은 민기가 맡는다.
 
 - **2026-12-02 M 갈래 보완:** `62754c79` 이후 제품 묶음 사전검사와 Gateway의 프로필 판정을 통일하고, 정책 1.3 묶음 생성·기동 및 유효 스위치/시험 조합 표기를 연결했다. 컨텍스트 한도 거부의 이미지 감사 요약을 보존했다. [블록 B 인계](../deploy/multimodal/README.md)에 대상·Cilium 일치와 정상 이미지 HMAC 확인 절차를 추가했다. 로컬 CLI·검증기·기록 시험까지 확인했다. Linux 전체 회귀, 현장 엔진·Cilium 집행은 미실시다.
 

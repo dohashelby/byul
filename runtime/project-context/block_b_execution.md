@@ -49,9 +49,9 @@
 
 ## 첫 실엔진 기동 의존성 목록
 
-1. 제품 배치·제품 wheel·모델과 플래그를 고정하고, `BYUL_AUDIT_POD_UID`로 등록 신원이 Pod와 묶이는지 확인한다. 정상 요청/워밍업 전후 시각을 적고 재시작 없이 같은 Pod의 감사 디렉터리와 통제 노드 중계 사본을 읽는다. 실제 경로는 설치 설정의 감사 루트와 대상 등록에서 확인한다.
+1. 제품 배치·제품 wheel·모델과 플래그를 고정하고, `BYUL_AUDIT_POD_UID`로 등록 신원이 Pod와 묶이는지 확인한다. 정상 요청/워밍업 전후 시각을 적고 재시작 없이 같은 Pod의 감사 기록과 통제 노드 중계 사본을 읽는다. 원본은 `BYUL_AUDIT_LOG_PATH`가 가리키는 파일과 역할별 기록, 중계 사본은 대상 등록과 설치 설정의 감사 루트에서 확인한다.
 2. `record_kind == "dependency_inventory"`, `schema_version == "runtime-engine-dependency-inventory/1.0"`의 전체 행을 원본 보존한다. Pod UID·role·PID·wall·SHA-256을 대조하고 API 서버 역할의 `installed_packages`, `loaded_packages`, `loaded_modules`를 뽑는다. 다른 역할의 행은 별도 보관한다. Gateway가 읽은 같은 Pod의 인벤토리와 해시를 확인한다.
-3. 09 고정 이미지 초안과 패키지 이름·판본을 대조한다. initContainer가 설치한 제품 wheel과 환경 차이를 표시하고, 실엔진의 모듈 목록은 이 등록 행에서 가져온다. 기존 `canonical_inventory`·`inventory_sha256`로 전체 해시를 확인해 목록과 근거를 민기에게 전달한다. 승인 후에만 정책 묶음에 전체 목록과 `byul_engine_dependency_sha256`을 넣고 재발급·verify한다. 승인값 반영을 시험하는 경우 새로운 회차·Pod에서 match와 드리프트 대조를 각각 확인한다.
+3. 09 고정 이미지 초안과 패키지 이름·판본을 대조한다. initContainer가 설치한 제품 wheel과 환경 차이를 표시하고, 실엔진의 모듈 목록은 이 등록 행에서 가져온다. 기존 `canonical_inventory`·`inventory_sha256`로 전체 해시를 확인해 목록과 근거를 민기에게 전달한다. 승인 후에만 환경 A의 `deployment.launch_settings`에 `byul_engine_dependency_inventory`와 `byul_engine_dependency_sha256`을 넣고 정책 묶음을 재발급·verify한다. 승인값 반영을 시험하는 경우 새로운 회차·Pod에서 match와 드리프트 대조를 각각 확인한다.
 
 ## 환경 M · 멀티모달
 

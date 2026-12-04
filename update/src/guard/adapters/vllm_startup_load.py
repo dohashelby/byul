@@ -73,10 +73,13 @@ _SOURCE_PROFILES = {
     # 0.32.0·0.33.0: 이미지 설치 bytes(태그 원본과 같음). 로그 호출 줄은 0.31.0 행과 문구·인자 블록이 같은
     # 호출로 옮겼고 weight_utils 판단 구간은 세 판본이 같다(docs/dev-1/vllm-032-033-pin-compare.md).
     # compile 로그는 0.32.0부터 모델 tag 접두("[backbone] ")가 붙는다(디렉터리·완료·AOT 저장·적재 모두).
-    # config parser 항목은 transformers 설치 bytes 확인 전이라 없다.
     "0.32.0": {
         "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
         "commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+        # SUP-05: vLLM get_config·HFConfigParser.parse(Qwen2 경로)와 transformers 5.19.0
+        # PreTrainedConfig._dict_from_json_file이 0.31.0과 같은 흐름이다.
+        "config_parser_sha256": "4bba67c5f85e1fc0b956e6bb9f09f27dbcb4a8683ab0e4c3eb2a4de0150228cc",
+        "config_filesystem_sha256": "2f85c43a79770f43dfb98acb1f47e6fb35657c5dbe86325e21672640413d5f84",
         "line": 5149,
         "graph_capture_line": 6581,
         "compile_backend": ("938d729926fe0681a2f9c0fff72428520e1099eeb38a0d62756dccb47596a065", 1104),
@@ -104,6 +107,8 @@ _SOURCE_PROFILES = {
     "0.33.0": {
         "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
         "commit": "4ba787ec9959e566d3b587a796dff07673324da5",
+        "config_parser_sha256": "db2a6f8d292b6e4e545c51df3e7e0756ff5377ca1b2879be204d04f06d854ff7",
+        "config_filesystem_sha256": "9b27e37bfcfa33fdcca8389ddac6bcd87285057aa64fbb1205d380909525c736",
         "line": 5088,
         "graph_capture_line": 6516,
         "compile_backend": ("5b860bbb94374d83bdc9a4a050d33faaf44384b9c44193741b0e75009c1145c1", 1125),
@@ -177,7 +182,9 @@ def config_parser_profile(env):
     return {
         "source_pins": {
             engine_parser: profile["config_parser_sha256"],
-            filesystem_parser: "02826ac9e987487b645135d8f1d747f60a7e567d1b8f72327de8514d02b6f15d",
+            # The image's installed transformers parser; rows without this key keep the reviewed constant.
+            filesystem_parser: profile.get(
+                "config_filesystem_sha256", "02826ac9e987487b645135d8f1d747f60a7e567d1b8f72327de8514d02b6f15d"),
         },
         "argv_tokens": ("/usr/local/bin/vllm", "/models"),
         "actor": "stock-vllm-cli",

@@ -175,7 +175,7 @@
         "termination"
       ],
       "pin_status": "image_pin",
-      "qualification": "기반 /8 센서를 판본 카탈로그(vllm_lifecycle_release_rows.json)의 정확 설치 bytes 행으로 설정하는 /39(0.32.0)·/40(0.33.0) profile(사용자 결정 2026-12-04, /25와 같은 방식). 행은 /8 대상 함수가 0.31.0과 code 객체까지 같은 모듈만이며, 바뀐 모듈(gpu_model_runner·model_loader 등)은 검증되지 않은 모듈로 남는다. initialization은 판본 MP 행(감싼 세 함수 의미 같음)으로 열고, 일괄 합성 /41·/42가 /8 행·initialization·profiler·checkpoint 기록기를 묶는다. profiler는 판본 wrapper·worker·router 행(종료 관측 의미 같음)으로 열고 합성에 포함한다. stream 판본 행은 없다. GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/vllm-032-033-pin-compare.md."
+      "qualification": "기반 /8 센서를 판본 카탈로그(vllm_lifecycle_release_rows.json)의 정확 설치 bytes 행으로 설정하는 /39(0.32.0)·/40(0.33.0) profile(사용자 결정 2026-12-04, /25와 같은 방식). 행은 /8 대상 함수가 0.31.0과 code 객체까지 같거나, 바뀐 함수를 관측 의미 기준으로 검토한(카탈로그 reviews) 모듈이다. initialization은 판본 MP 행(감싼 세 함수 의미 같음)으로 열고, 일괄 합성 /41·/42가 /8 행·initialization·profiler·checkpoint 기록기를 묶는다. profiler는 판본 wrapper·worker·router 행(종료 관측 의미 같음)으로 열고 합성에 포함한다. stream 판본 행은 없다. GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/vllm-032-033-pin-compare.md."
     },
     {
       "id": "sglang-runtime-request-lifecycle/1",

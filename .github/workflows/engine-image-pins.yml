@@ -11,6 +11,8 @@ on:
       - "update/tools/image_engine_tree.py"
       - "update/tools/engine_pin_compare.py"
       - "update/src/guard/adapters/vllm_*.py"
+      - "update/src/guard/adapters/assets/**"
+      - "update/tools/release_support_matrix.py"
 
 permissions:
   contents: read
@@ -78,6 +80,8 @@ jobs:
           print("point summary:", json.dumps(report["point_summary"], indent=1))
           print("module summary:", json.dumps(report["module_summary"], indent=1))
           PY
+          uv run python -m tools.release_support_matrix --version 0.30.0 --version 0.31.0 --version 0.32.0 --version 0.33.0 \
+            --out "$out/release-support-matrix.json"
           mkdir -p "$out/trees"
           for v in v0310 v0320 v0330; do cp "$out/$v/image-tree.json" "$out/trees/$v-image-tree.json"; done
       - uses: actions/upload-artifact@v7

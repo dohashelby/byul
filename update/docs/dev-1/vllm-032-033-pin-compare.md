@@ -84,7 +84,7 @@ callback 관측기에서 이번 행으로 열리는 모듈:
 | LIF-01 모델 적재 로그(gpu_model_runner) | 5354 | 5149 | 5088 | 열림 |
 | REQ-20 graph capture 완료 | 6854 | 6581 | 6516 | 열림 |
 | SUP-12 filesystem·기본 전략·적재 완료 | 1063·1086·484 | 1108·1131·501 | 1144·1167·506 | 열림 |
-| SUP-07 compile cache | 행 있음 | 없음 | 없음 | 0.32.0부터 완료 로그가 `info`(여러 번)와 `[tag] ` 접두로 바뀌고 `monitor.py` 고정값이 판본 공통 상수다 |
+| SUP-07 compile cache | 행 있음 | 1104·62·743·319 | 1125·62·752·326 | 0.32.0부터 compile 로그에 모델 tag 접두(`[backbone] `)가 붙는다. 판본 데이터 `log_prefix`로 수집기가 접두를 떼고 읽는다 |
 | SUP-05 config parser | 행 있음 | 없음 | 없음 | transformers `configuration_utils.py` 고정값이 판본 공통 상수이고 두 이미지의 transformers bytes를 꺼내지 않았다 |
 
 SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot identity(`kubernetes_normal_boot_identity.py`)도 두 판본에서 닫혀 있다. `logger.py`는 0.32.0부터 JSON 형식(`--logging-config.formatter json`)을 지원한다. 기본은 같은 text 형식이다. 금지 인자 비교는 정확 일치라 `--logging-config.<필드>` 점 표기를 막지 않는데, 이것은 0.31.0에도 있던 공백이다.
@@ -100,8 +100,8 @@ SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot ide
 
 | 프로필 | 판본 | 행(모듈) | 행 없이 공백인 모듈(`/8` 대상 함수 바뀜) |
 |---|---|---:|---|
-| `vllm-native-lifecycle-metadata/39` | 0.32.0 | 12 | gpu_model_runner(`execute_model`·`load_model`), base_loader·default_loader·weight_utils |
-| `vllm-native-lifecycle-metadata/40` | 0.33.0 | 10 | 위 4개와 block_pool·scheduler(`finish_requests`)·single_type_kv_cache_manager·output_processor(`_finish_request`) |
+| `vllm-native-lifecycle-metadata/39` | 0.32.0 | 16 | 없음(바뀐 4개 모듈은 검토해 열었다. 아래 "추가 검토") |
+| `vllm-native-lifecycle-metadata/40` | 0.33.0 | 18 | 없음(바뀐 8개 모듈은 검토해 열었다) |
 
 - 대상 함수가 같고 파일이 0.31.0 고정값과 이미 같은 모듈은 행이 필요 없다(0.32.0: authenticate·models.serving·completion.api_router·models.api_router, 0.33.0: authenticate·models.api_router).
 - 대상 함수가 없는 자료형 모듈(`sched.output`·`core_client` 등)은 `/25`처럼 별도 의미 검토를 하지 않았으므로 행을 두지 않았다. 기반이 `SchedulerOutput`에서 읽는 `num_scheduled_tokens`·`finished_req_ids`는 세 판본에서 같고, 이 필드는 행이 없는 gpu_model_runner 지점에서만 읽는다.
@@ -184,3 +184,41 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 ## 시험 예시 판본
 
 "0.32.0"을 미지원 판본 예시로 쓰던 시험(예시 이미지 `example.invalid`와 함께 판본 문자열만 바꾸는 경우)은 예시를 `0.99.0`으로 옮겼다. 예전 0.32.0과 같이 어디서도 지원하지 않는 판본이라 기대 동작은 같다. 실제 0.32.0 데이터(GPU·CPU 이미지, 안전 프로브, semver 규칙, git 태그)를 쓰는 시험은 그대로 두었다.
+
+## 추가 검토 (0.32.0·0.33.0 공통)
+
+| 모듈·함수 | 변경 | 관측 의미 |
+|---|---|---|
+| V1 `GPUModelRunner.execute_model` | cascade attention 제거, 투기 디코딩 판단, PP 전송 인자 정리 | 진입에서 읽는 `scheduler_output` 필드가 같다 |
+| V1 `GPUModelRunner.load_model` | 키워드 전용 인자 `model`(미리 적재한 모델) | 기동 경로에서는 `None`이라 로더 경로가 같다. 이 인자로 로더를 건너뛰는 호출은 관측기가 읽지 않는다(내부 호출 전용) |
+| `BaseModelLoader.load_model` | 시간 로그·캐시 비우기 | 인자와 반환 모델이 같다 |
+| `DefaultModelLoader._prepare_weights`·`_get_weights_iterator`·`load_weights` | allow 패턴 덮어쓰기·미사용 가중치 표시가 있을 때만 다른 거름. instanttensor 인자. quantized 키워드 | 기본 safetensors 구성에서 같은 파일 목록과 흐름이다. 반환 4원소 형태도 같다 |
+| `instanttensor_weights_iterator` | instanttensor 전용 인자 | `--load-format`이 금지 인자라 검토 구성에서 실행되지 않는다 |
+| `InputProcessor.process_inputs`·`_validate_params`·`_validate_model_input` | watermark 해석, `prompt_logprob_token_ids` 행 수 검증, 범위 밖 token ID 검증을 `renderer.validate_token_ids`로 이동 | consumption 관측기는 진입 인자(요청 ID·입력 token·params)만 읽는다 |
+| worker shard `track_weights_loading` | 키워드 `quantized` | 관측기는 반환·예외만 읽는다 |
+
+## REQ-10 runner capture와 공급 기동
+
+- 요청 ID 경로가 세 판본에서 같다: `random_uuid`(64비트, 16진 16자리), `_base_request_id`, completion `cmpl-` + `-{i}`, chat `chatcmpl-`, `assign_request_id`, `VLLM_DISABLE_REQUEST_ID_RANDOMIZATION`. 0.31.0과 같은 규칙으로 0.32.0·0.33.0 runner capture profile(원본 7개 SHA)을 더했다. 지원표에 `runner_capture`·`sampling`을 열었다.
+- 공급 기동 정상 경로(`kubernetes_supply_boot`)는 `/8` 준비 파일의 커밋을 runner capture profile과 대조한다. 같은 `/8`을 판본 행으로 설정한 `/39`·`/40`도 받는다.
+- REQ-08·09(입력 거부 원본 프로필)는 아직 닫혀 있다. 0.32.0부터 token ID 거부가 `renderer.validate_token_ids`로 옮겨져, 거부 위치(모듈·함수·바이트코드 오프셋)를 이미지 CPython 판본으로 다시 계산해야 한다.
+
+## SUP-05·09·11 사전 검토
+
+- vLLM `get_config`·`_ModelRegistry.resolve_model_cls`는 세 판본이 같다.
+- `HFConfigParser.parse`는 Longcat·vlm·gemma4_text 같은 다른 모델 형식의 분기만 더해졌다. Qwen2 설정의 `PreTrainedConfig.get_config_dict` 경로는 같다.
+- 이미지 추출 결과 transformers는 5.17.0(0.31.0) → 5.19.0(0.32.0) → 5.20.2(0.33.0)이다. `PreTrainedConfig._dict_from_json_file`과 `get_config_dict`의 호출은 세 판본이 같다. config parser 행에 판본별 `configuration_utils.py` SHA를 넣어 SUP-05를 열었다.
+- boot identity(SUP-09·11): 판본별 registry·qwen2_vl·base_loader SHA를 넣었다. `qwen2_vl.py`는 0.32.0·0.33.0이 같고 0.31.0과는 다르다.
+
+## 이미지 런타임 확인 (CI 추출, run 47278130205)
+
+| 항목 | 0.31.0 | 0.32.0 | 0.33.0 |
+|---|---|---|---|
+| CPython(헤더 `PY_VERSION`·실행 파일·dpkg) | 3.12.3 | 3.12.3 | 3.12.3 |
+| transformers | 5.17.0 | 5.19.0 | 5.20.2 |
+| uvicorn | 0.54.0 | 0.54.0 | 0.54.0 |
+| uvicorn HTTP 원본 3개(stream 센서 고정값) | 같음 | 같음 | 같음 |
+
+- profiler·termination·initialization·stream 관측기의 자기 코드 지문 표에는 `cpython-3.12.3` 행이 있다. 따라서 합성 `/41`·`/42`의 설정 단계는 런타임 때문에 막히지 않는다.
+- stream(LIF-03·04)은 uvicorn 원본이 같다. 다만 `/39`·`/40` 위에 stream을 얹는 변형(0.30.0 `/29`에 해당)이 없어 닫혀 있다. 일괄 합성에 stream이 들어가지 않는 것은 0.30·0.31과 같다.
+- 입력 거부 원본 프로필(REQ-08·09·SUP-08)은 0.30.0 이미지 행만 있고 0.31.0에도 없다. 0.32.0부터는 token ID 거부 위치가 `renderer.validate_token_ids`로 옮겨졌으므로, 같은 CPython 3.12.3에서 거부 위치를 다시 계산하는 도구가 필요하다.

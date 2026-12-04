@@ -19,11 +19,19 @@ MODEL = INSTALL + "vllm/model_executor/models/qwen2_vl.py"
 LOADER = INSTALL + "vllm/model_executor/model_loader/base_loader.py"
 REGISTRY = INSTALL + "vllm/model_executor/models/registry.py"
 LOADER_SHA = "5291c330c4ed5634a9ea1d535364c26162b60251aa2af03fd409b88c34d836e2"
+# Releases whose installed base_loader differs from the reviewed constant.
+LOADER_SHAS = {"0.32.0": "cba765f6e669c51834ea5ac4146d5de9648635cfbc00c987601009865e869b36",
+               "0.33.0": "cba765f6e669c51834ea5ac4146d5de9648635cfbc00c987601009865e869b36"}
 REVIEWED = {
     "0.30.0": ("a08a98aaae52ced32226aa647f58d682ac600b9572651a9b377b97846bc99212",
                "24233e656920e3ae05c45d04993ddcaf4c87bf82d60b82b35305498b63356057"),
     "0.31.0": ("7f1d56e2f4c24ff7a949b0d4e796d6af70fa85a2b97c224652949f8d993dcc22",
                "5021855de72a2b1b04befcb2bb766eab17afd0e7892dc6d4135c8eeef8c99978"),
+    # 0.32.0·0.33.0: resolve_model_cls는 같고 BaseModelLoader.load_model은 시간 로그·캐시 비우기만 더해졌다.
+    "0.32.0": ("16ed7ca91ec949ab88e5210d4fecb2cf3d08641c352b58a152fa48e785fc0243",
+               "ddc16e11483a9aab5387ebb87c80d0cd773965624427e93bca07c4df46c582c5"),
+    "0.33.0": ("b0b2221e740dd40f7e9f7532b92cf764458fd188b77ff16859a4dc529e78154c",
+               "ddc16e11483a9aab5387ebb87c80d0cd773965624427e93bca07c4df46c582c5"),
 }
 FUNCTIONS = {"model-registry-return": ("_ModelRegistry.resolve_model_cls", REGISTRY),
              "model-loader-return": ("BaseModelLoader.load_model", LOADER)}
@@ -105,7 +113,7 @@ print(json.dumps({"session": session, "profile_sha256": digest(profile_raw),
 def _pinned_sources(version, parser_pins):
     registry, model = REVIEWED[version]
     return {**parser_pins,
-            REGISTRY: registry, LOADER: LOADER_SHA, MODEL: model}
+            REGISTRY: registry, LOADER: LOADER_SHAS.get(version, LOADER_SHA), MODEL: model}
 
 
 def _module_sha(name):

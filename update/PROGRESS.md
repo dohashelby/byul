@@ -6,7 +6,7 @@
   - callback·runner capture·sampling 지원표, REQ-10 runner capture profile, 입력 처리 관측 행, SUP-07 compile 행(0.32부터 `[backbone] ` 접두)을 더했다.
   - 닫힌 실행기 원인을 `executor_gaps`에 기록했다. 이미지 추출에 Python·transformers·uvicorn 파일을 더했다.
 - 테스트 결과: 이전 커밋 `8bf50178` CI에서 UPDATE 전체 시험이 처음 끝까지 돌았다(16,441 통과, 실패 4·오류 6). 그 10건을 이번 묶음에서 고쳤다(시험 fixture 경로, callback 패키지 자산 누락, CI 문서 경로, 미지원 예시 판본).
-- 다음 단계: 이미지 Python 패치 판본 확인(profiler·termination·initialization 자기 코드 지문), SUP-05 transformers bytes, approved file read(SUP)·stream·rank·model_authorization 판본 행.
+- 다음 단계: (후속 커밋에서 이미지 Python 3.12.3·transformers·uvicorn 확인, SUP-05·09·11·/8 전체 모듈 행 완료) 입력 거부 위치 계산 도구(REQ-08·09·SUP-08), stream 변형 프로필(LIF-03·04).
 - 막힌 것: 없음.
 
 ## 2026-12-04 — vLLM 0.32.0·0.33.0 지원 데이터(비교 없음)

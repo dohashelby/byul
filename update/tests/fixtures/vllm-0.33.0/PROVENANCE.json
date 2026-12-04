@@ -28,6 +28,10 @@
       "sha256": "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6",
       "source": "vllm/logging_utils/formatter.py"
     },
+    "vllm/model_executor/model_loader/base_loader.py.txt": {
+      "sha256": "cba765f6e669c51834ea5ac4146d5de9648635cfbc00c987601009865e869b36",
+      "source": "vllm/model_executor/model_loader/base_loader.py"
+    },
     "vllm/model_executor/model_loader/default_loader.py.txt": {
       "sha256": "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
       "source": "vllm/model_executor/model_loader/default_loader.py"

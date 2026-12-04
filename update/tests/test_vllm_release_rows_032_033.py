@@ -76,6 +76,8 @@ def test_release_row_opens_only_when_every_target_point_is_equal(observer, name,
     (distributed.DistributedCallbackObserver, distributed.MP, {'0.32.0'}),
     # monitor_death_pipe 0.33.0 변경은 watchdog 처리뿐이라 검토로 열었다.
     (shards.WorkerShardObserver, shards.MP, {'0.32.0', '0.33.0'}),
+    # default_loader 변경은 반환·예외만 읽으므로 검토로 열었다.
+    (shards.WorkerShardObserver, shards.LOADER, {'0.32.0', '0.33.0'}),
     # 0.33.0 요청 필드가 cache_config에서 cache_key로 바뀌었다.
     (weights.WeightsLifetimeObserver, weights.DAEMON_MODULE, {'0.32.0'}),
     # 입력 검증 세 함수 변경은 검토로 열었다(진입 인자만 읽음).
@@ -147,10 +149,14 @@ def test_startup_rows_point_at_the_same_log_calls(version):
 
 
 @pytest.mark.parametrize('version', VERSIONS)
-def test_startup_rows_leave_unreviewed_sources_closed(version):
+def test_startup_config_parser_and_boot_identity_rows(version):
     env = _env(version)
-    with pytest.raises(ValueError, match='SUP05_CONFIG_PARSER_SOURCE_UNQUALIFIED'):
-        startup.config_parser_profile(env)
+    pins = startup.config_parser_profile(env)['source_pins']
+    reference = startup.config_parser_profile(_env('0.31.0'))['source_pins']
+    assert set(pins) == set(reference) and all(pins[path] != reference[path] for path in pins)
+    from guard.executors import kubernetes_normal_boot_identity as boot
+    assert set(boot._pinned_sources(version, {})) == set(boot._pinned_sources('0.31.0', {}))
+    assert boot._pinned_sources(version, {})[boot.LOADER] == boot.LOADER_SHAS[version] != boot.LOADER_SHA
     with pytest.raises(ValueError, match='LIF01_BOOT_SOURCE_UNQUALIFIED'):
         startup.source_profile(_env(version, image=_env('0.31.0').engine.image_digest))
     with pytest.raises(ValueError, match='LIF01_BOOT_SOURCE_UNQUALIFIED'):

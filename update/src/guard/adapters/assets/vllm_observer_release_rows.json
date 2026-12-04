@@ -73,6 +73,19 @@
           "sha256": "ceb576aa3c053a5bcf145cfbe3f81def0f7213480c4aa1531fc4c00e32955225",
           "size": 2355
         },
+        "vllm.model_executor.model_loader.default_loader": {
+          "path": "vllm/model_executor/model_loader/default_loader.py",
+          "points": {
+            "DefaultModelLoader._prepare_weights": "f67ec3b5f9e0c617e07f78d179fda544b6c326927fd51bf29a04360b1ef80632",
+            "DefaultModelLoader.track_weights_loading": "7ecbe71049d6704436e5f0258ca5de14a7e9930fe49d87351887dbc0993d7191"
+          },
+          "reviewed_changes": {
+            "DefaultModelLoader._prepare_weights": "allow 패턴 덮어쓰기가 있을 때만 index 중복 제거를 건너뛴다. 관측기가 읽는 반환(가중치 파일 목록·index 파일)은 기본 구성에서 같다.",
+            "DefaultModelLoader.track_weights_loading": "키워드 인자 quantized가 생겼다. 관측기는 인자를 읽지 않고 반환·예외(적재 완료·누락 텐서)만 기록한다."
+          },
+          "sha256": "3101d49e14d78321ad9aa2aa5fb1a8d478d1c8a57511d12433afa5a174a53615",
+          "size": 23548
+        },
         "vllm.model_executor.model_loader.weight_cache.daemon": {
           "path": "vllm/model_executor/model_loader/weight_cache/daemon.py",
           "points": {
@@ -439,6 +452,19 @@
           },
           "sha256": "ceb576aa3c053a5bcf145cfbe3f81def0f7213480c4aa1531fc4c00e32955225",
           "size": 2355
+        },
+        "vllm.model_executor.model_loader.default_loader": {
+          "path": "vllm/model_executor/model_loader/default_loader.py",
+          "points": {
+            "DefaultModelLoader._prepare_weights": "f67ec3b5f9e0c617e07f78d179fda544b6c326927fd51bf29a04360b1ef80632",
+            "DefaultModelLoader.track_weights_loading": "fb43c0c57e0e7fc84951acf8566376b06258ca9e8ee54a8018471a6adf0d6b2a"
+          },
+          "reviewed_changes": {
+            "DefaultModelLoader._prepare_weights": "allow 패턴 덮어쓰기가 있을 때만 index 중복 제거를 건너뛴다. 관측기가 읽는 반환(가중치 파일 목록·index 파일)은 기본 구성에서 같다.",
+            "DefaultModelLoader.track_weights_loading": "키워드 인자 quantized가 생겼다. 관측기는 인자를 읽지 않고 반환·예외(적재 완료·누락 텐서)만 기록한다."
+          },
+          "sha256": "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+          "size": 23864
         },
         "vllm.model_executor.model_loader.weight_cache.daemon": {
           "path": "vllm/model_executor/model_loader/weight_cache/daemon.py",

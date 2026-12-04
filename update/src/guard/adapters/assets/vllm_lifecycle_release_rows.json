@@ -21,10 +21,29 @@
         "vllm.v1.worker.gpu_worker": "e970aa29a738aa15cd963d9f9202ca6d3d504e98fd344959fd998e940472a5a0"
       },
       "review": "docs/dev-1/vllm-032-033-pin-compare.md",
-      "reviews": {},
+      "reviews": {
+        "vllm.model_executor.model_loader.base_loader": {
+          "BaseModelLoader.load_model": "시간 로그와 캐시 비우기만 더해졌다. model_config 인자와 반환 모델은 같다."
+        },
+        "vllm.model_executor.model_loader.default_loader": {
+          "DefaultModelLoader._get_weights_iterator": "미사용 가중치 표시가 있을 때만 safetensors 파일을 거르고 instanttensor 인자가 늘었다. 기본 safetensors 경로는 같다.",
+          "DefaultModelLoader._prepare_weights": "allow 패턴 덮어쓰기가 있을 때만 index 중복 제거를 건너뛴다. 기본 구성에서는 같은 파일 목록이다.",
+          "DefaultModelLoader.load_weights": "track_weights_loading에 quantized 키워드를 넘긴다. 읽는 model·model_config 인자는 같다."
+        },
+        "vllm.model_executor.model_loader.weight_utils": {
+          "instanttensor_weights_iterator": "load_format=instanttensor 전용이다. --load-format이 금지 인자라 검토 구성에서는 실행되지 않고, 다른 반복자는 같다."
+        },
+        "vllm.v1.worker.gpu_model_runner": {
+          "GPUModelRunner.execute_model": "cascade attention 제거, 투기 디코딩 판단, PP 전송 인자 정리다. 진입에서 읽는 scheduler_output의 num_scheduled_tokens·finished_req_ids는 같다.",
+          "GPUModelRunner.load_model": "키워드 전용 인자 model(미리 적재한 모델)이 생겼다. 기동 경로에서는 None이라 모델 로더를 거치는 흐름이 같고, 읽는 load_dummy_weights 위치도 같다."
+        }
+      },
       "rows": {
         "vllm.entrypoints.generate.base.serving": "74948d88c9e5edfed6993f749644f3da41719b8a670bb675fd837753b40b89fe",
         "vllm.entrypoints.serve.engine.serving": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+        "vllm.model_executor.model_loader.base_loader": "cba765f6e669c51834ea5ac4146d5de9648635cfbc00c987601009865e869b36",
+        "vllm.model_executor.model_loader.default_loader": "3101d49e14d78321ad9aa2aa5fb1a8d478d1c8a57511d12433afa5a174a53615",
+        "vllm.model_executor.model_loader.weight_utils": "a8fd6c258774406b4611474a351c1e64ac320cda21d9e8f10d648ebaf621f7b8",
         "vllm.v1.core.block_pool": "6d1e0d89b43e3b2ae396906b9c2f0551dbe192b60d05f8c1ca2d93a91bbbeea3",
         "vllm.v1.core.kv_cache_manager": "d08315437c6b07040d1b7e12d7bd7d6e966c976a286f05a9788098cfdd9754c7",
         "vllm.v1.core.sched.scheduler": "d9a39870286c424cef2fc0730e24092ee3df67e848608e2278944846bab804ae",
@@ -34,7 +53,8 @@
         "vllm.v1.engine.input_processor": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
         "vllm.v1.engine.output_processor": "e78c5af6b0db10c93f19af359d4cb003a82f7ddfde1ae2c58084a53a56d0adb4",
         "vllm.v1.worker.cpu_model_runner": "d2810a0bae39552342cb447d4e864763e76c5802422d830a9022d084263fc50c",
-        "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388"
+        "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+        "vllm.v1.worker.gpu_model_runner": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81"
       },
       "schema": "guard-native-lifecycle-events/39",
       "termination_rows": {
@@ -73,6 +93,17 @@
       },
       "review": "docs/dev-1/vllm-032-033-pin-compare.md",
       "reviews": {
+        "vllm.model_executor.model_loader.base_loader": {
+          "BaseModelLoader.load_model": "시간 로그와 캐시 비우기만 더해졌다. model_config 인자와 반환 모델은 같다."
+        },
+        "vllm.model_executor.model_loader.default_loader": {
+          "DefaultModelLoader._get_weights_iterator": "미사용 가중치 표시가 있을 때만 safetensors 파일을 거르고 instanttensor 인자가 늘었다. 기본 safetensors 경로는 같다.",
+          "DefaultModelLoader._prepare_weights": "allow 패턴 덮어쓰기가 있을 때만 index 중복 제거를 건너뛴다. 기본 구성에서는 같은 파일 목록이다.",
+          "DefaultModelLoader.load_weights": "track_weights_loading에 quantized 키워드를 넘긴다. 읽는 model·model_config 인자는 같다."
+        },
+        "vllm.model_executor.model_loader.weight_utils": {
+          "instanttensor_weights_iterator": "load_format=instanttensor 전용이다. --load-format이 금지 인자라 검토 구성에서는 실행되지 않고, 다른 반복자는 같다."
+        },
         "vllm.v1.core.block_pool": {
           "BlockPool.free_blocks": "null 블록을 참조 수 감소 전에 건너뛴다. null 블록은 해제 대상이 아니던 것과 같고, 받는 블록 목록 인자는 같다."
         },
@@ -84,6 +115,10 @@
         },
         "vllm.v1.engine.output_processor": {
           "OutputProcessor._finish_request": "n>1 부모 요청의 자식 집합에서 끝난 요청을 지운다. 종료 요청 ID와 상태 제거는 같다."
+        },
+        "vllm.v1.worker.gpu_model_runner": {
+          "GPUModelRunner.execute_model": "cascade attention 제거, 투기 디코딩 판단, PP 전송 인자 정리다. 진입에서 읽는 scheduler_output의 num_scheduled_tokens·finished_req_ids는 같다.",
+          "GPUModelRunner.load_model": "키워드 전용 인자 model(미리 적재한 모델)이 생겼다. 기동 경로에서는 None이라 모델 로더를 거치는 흐름이 같고, 읽는 load_dummy_weights 위치도 같다."
         }
       },
       "rows": {
@@ -91,6 +126,9 @@
         "vllm.entrypoints.openai.completion.api_router": "1a165944d49b0255bae3fff1da204b83afefe0bfd4063932a2fe0f0b11310605",
         "vllm.entrypoints.openai.models.serving": "12cb693f1bb11da87de829fc8a096ca905f45e97325c0f695ef2fc9e7a6e88df",
         "vllm.entrypoints.serve.engine.serving": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+        "vllm.model_executor.model_loader.base_loader": "cba765f6e669c51834ea5ac4146d5de9648635cfbc00c987601009865e869b36",
+        "vllm.model_executor.model_loader.default_loader": "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+        "vllm.model_executor.model_loader.weight_utils": "d601523002f2f40a5467a7e68ad3c25625cda82bf5bdd888d6ef0ffcee5b1ec7",
         "vllm.v1.core.block_pool": "64d304d2b431a6ce9a0a0425610122354e1ac11b6aff1ca7d467d4218183774c",
         "vllm.v1.core.kv_cache_manager": "39ae1c1564a034fd59736a92d962bfab5a0af03529e01349b765422dbd5a355d",
         "vllm.v1.core.sched.scheduler": "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a",
@@ -100,7 +138,8 @@
         "vllm.v1.engine.input_processor": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
         "vllm.v1.engine.output_processor": "f855e23e61ad572dd463b2f97e0cb5c6786f7530b15eb05cdf5bf27c3b0c35a1",
         "vllm.v1.worker.cpu_model_runner": "d2810a0bae39552342cb447d4e864763e76c5802422d830a9022d084263fc50c",
-        "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388"
+        "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+        "vllm.v1.worker.gpu_model_runner": "3ba41733f7062b9b70801025ee263979a0b11b8c0cea418d5d18caa26de6524d"
       },
       "schema": "guard-native-lifecycle-events/40",
       "termination_rows": {

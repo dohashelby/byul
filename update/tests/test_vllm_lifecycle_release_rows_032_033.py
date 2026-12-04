@@ -22,11 +22,12 @@ from tests.test_lifecycle_sensor import CONTEXT, FakeOS, SilentThread
 REPO = Path(__file__).resolve().parents[2]
 P032, P033 = 'vllm-native-lifecycle-metadata/39', 'vllm-native-lifecycle-metadata/40'
 RELEASES = {P032: '0.32.0', P033: '0.33.0'}
-# /8 대상 함수가 0.31.0과 달라 행을 두지 않은 모듈(대조 결과).
-CHANGED = {P032: {'vllm.v1.worker.gpu_model_runner', 'vllm.model_executor.model_loader.base_loader',
-                  'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils'},
-           P033: {'vllm.v1.worker.gpu_model_runner', 'vllm.model_executor.model_loader.base_loader',
-                  'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils'}}
+# /8 대상 함수가 0.31.0과 달라 행을 두지 않은 모듈: 바뀐 함수는 모두 검토해 reviews에 근거를 두고 열었다.
+CHANGED = {P032: set(), P033: set()}
+REVIEWED = {P032: {'vllm.v1.worker.gpu_model_runner', 'vllm.model_executor.model_loader.base_loader',
+                   'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils'}}
+REVIEWED[P033] = REVIEWED[P032] | {'vllm.v1.core.sched.scheduler', 'vllm.v1.core.block_pool',
+                                   'vllm.v1.core.single_type_kv_cache_manager', 'vllm.v1.engine.output_processor'}
 
 
 def _rendered(profile, path='/guard-lifecycle/guard_lifecycle_sensor.py'):
@@ -273,8 +274,7 @@ def test_release_source_bytes_qualify_every_termination_point(release, monkeypat
 
 
 def test_reviewed_changed_base_functions_are_recorded():
-    reviews = catalog.row(P033)['reviews']
-    assert set(reviews) == {'vllm.v1.core.sched.scheduler', 'vllm.v1.core.block_pool',
-                            'vllm.v1.core.single_type_kv_cache_manager', 'vllm.v1.engine.output_processor'}
-    assert set(reviews) <= set(catalog.row(P033)['rows'])
-    assert catalog.row(P032)['reviews'] == {}
+    for profile in (P032, P033):
+        reviews = catalog.row(profile)['reviews']
+        assert set(reviews) == REVIEWED[profile] and set(reviews) <= set(catalog.row(profile)['rows'])
+        assert all(text for module in reviews.values() for text in module.values())

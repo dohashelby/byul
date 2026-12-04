@@ -299,7 +299,9 @@ class LogIntegrityExecutor(HttpCheckExecutor):
                 source_display_sha256=hashlib.sha256(source_html.encode()).hexdigest(),
                 collection_sha256=hashlib.sha256(json.dumps(projected, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
                 display_sha256=hashlib.sha256(html.encode()).hexdigest(), display_verified=display_verified)
-            replay_native(sample, request_logger_line=logger_line)
+            # The 0.31.0 default line keeps the original call shape.
+            (replay_native(sample) if logger_line == DEFAULT_REQUEST_LOGGER_LINE
+             else replay_native(sample, request_logger_line=logger_line))
             # Format every safe value before any write. Each later IO failure
             # remains independent so successful companion references survive.
             documents = {"log_integrity_display.html": html,

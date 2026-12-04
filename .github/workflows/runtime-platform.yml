@@ -35,9 +35,9 @@ jobs:
       - name: Build and identify the Gateway image
         run: |
           mkdir gateway-image-evidence
-          docker pull python:3.12-slim
-          base=$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
-          docker build --build-arg "PYTHON_IMAGE=$base" --file runtime/deploy/gateway/Dockerfile \
+          dockerfile=runtime/deploy/gateway/Dockerfile
+          base=$(sed -n 's/^ARG PYTHON_IMAGE=//p' "$dockerfile")
+          docker build --pull --build-arg "PYTHON_IMAGE=$base" --file "$dockerfile" \
             --tag byul-gateway:ci runtime
           docker image inspect byul-gateway:ci --format '{{json .Id}}' > gateway-image-evidence/image-id.json
           printf '%s\n' "$base" > gateway-image-evidence/base-image.txt

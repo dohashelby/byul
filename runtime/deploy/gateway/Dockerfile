@@ -1,8 +1,8 @@
 # serving-runtime Gateway image for the formal GPU lab (deploy/gpu-lab).
 #
-# The runtime uses the Python standard library only, so the package is copied
-# as source instead of installed: the build needs no network and no build
-# backend download. Pin the base image by digest when building:
+# The runtime uses the Python standard library only. Its wheel is built
+# offline. The image build needs the Debian repositories for security updates.
+# Override the pinned base explicitly when verifying a new base:
 #
 #   docker build -f deploy/gateway/Dockerfile \
 #     --build-arg PYTHON_IMAGE=python:3.12-slim@sha256:<digest> \
@@ -10,8 +10,20 @@
 #
 # Run from runtime/ (the build context is the runtime project root).
 # Unlike deploy/lab/Dockerfile this image carries no test assets or probe files.
-ARG PYTHON_IMAGE=python:3.12-slim
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 FROM ${PYTHON_IMAGE}
+
+# Debian has published fixes ahead of the upstream slim image rebuild.
+# Require a fixed version even if the mirror returns stale package indexes.
+RUN set -eu; \
+    apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update; \
+    apt-get install -y --no-install-recommends --only-upgrade \
+        libssl3t64 libzstd1 openssl openssl-provider-legacy; \
+    for package in libssl3t64 openssl openssl-provider-legacy; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1'; \
+    done; \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
+    rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

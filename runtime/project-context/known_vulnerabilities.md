@@ -1,0 +1,24 @@
+# Gateway 이미지 취약점 원장
+
+기준은 `ce751836` linux/amd64 Gateway의 [Trivy 원본](https://github.com/dohashelby/byul/actions/runs/47285407832)이다. HIGH 54건은 모두 Debian 13 베이스 OS에서 나왔다. Python 의존성 검출은 0건이다. 수정 판본은 Debian trixie 배포판 기준이다.
+
+| CVE | 베이스 OS 바이너리 | 기존 판본 | trixie 수정 판본 | Gateway 사용 경로 |
+| --- | --- | --- | --- | --- |
+| [CVE-2025-69720](https://security-tracker.debian.org/tracker/CVE-2025-69720) | ncurses-base, ncurses-bin, libncursesw6, libtinfo6 | 6.5+20250216-2 | 없음 | HTTP 서비스와 조회에서 터미널·curses 기능을 호출하지 않는다. |
+| [CVE-2026-107494](https://security-tracker.debian.org/tracker/CVE-2026-107494) | libssl3t64, openssl, openssl-provider-legacy | 3.5.9-1~deb13u1 | 3.5.10-1~deb13u1 | Python ssl로 TLS 수신·HTTPS 전달을 수행한다. 영향을 받는 QUIC은 Gateway의 TCP TLS 경로에서 쓰지 않는다. |
+| [CVE-2026-119373](https://security-tracker.debian.org/tracker/CVE-2026-119373) | libsqlite3-0 | 3.46.1-7+deb13u2 | 없음 | Gateway의 저장·조회는 레코드 저널을 사용한다. FTS5 호출이 없다. |
+| [CVE-2026-119374](https://security-tracker.debian.org/tracker/CVE-2026-119374) | libsqlite3-0 | 3.46.1-7+deb13u2 | 없음 | 요청과 사고 조회에서 SQLite DB나 FTS5 인덱스를 열지 않는다. |
+| [CVE-2026-119379](https://security-tracker.debian.org/tracker/CVE-2026-119379) | libsqlite3-0 | 3.46.1-7+deb13u2 | 없음 | Gateway에서 SQLite session changeset 입력·적용 경로를 확인하지 못했다. |
+| [CVE-2026-124709](https://security-tracker.debian.org/tracker/CVE-2026-124709) | libssl3t64, openssl, openssl-provider-legacy | 3.5.9-1~deb13u1 | 3.5.10-1~deb13u1 | Python ssl은 TCP TLS에 쓰며 QUIC 스트림은 사용하지 않는다. |
+| [CVE-2026-124851](https://security-tracker.debian.org/tracker/CVE-2026-124851) | libzstd1 | 1.5.7+dfsg-1 | 1.5.7+dfsg-1+deb13u1 | OS 간접 의존성이다. 요청과 관측 경로에서 Zstandard 압축 해제 호출을 확인하지 못했다. |
+| [CVE-2026-16742](https://security-tracker.debian.org/tracker/CVE-2026-16742) | libsystemd0, libudev1 | 257.13-1~deb13u1 | 없음 | 비특권 Python 서비스가 systemd-homed 홈 레코드를 처리하는 경로를 확인하지 못했다. |
+| [CVE-2026-54369](https://security-tracker.debian.org/tracker/CVE-2026-54369) | libacl1 | 2.3.2-2+b1 | 없음 | Gateway는 기록 파일 모드와 소유권을 확인한다. ACL 변경 API 또는 setfacl 호출을 확인하지 못했다. |
+| [CVE-2026-76642](https://security-tracker.debian.org/tracker/CVE-2026-76642) | util-linux 바이너리 9개¹ | 아래 ¹ | 없음 · 차기 포인트 릴리스 예정 | 이미 연결된 볼륨을 사용한다. mount 외부 헬퍼나 X-mount 훅을 호출하지 않는다. |
+| [CVE-2026-78408](https://security-tracker.debian.org/tracker/CVE-2026-78408) | util-linux 바이너리 9개¹ | 아래 ¹ | 없음 · 차기 포인트 릴리스 예정 | 요청 처리와 관측에 nsenter 또는 cgroup 이동 호출이 없다. |
+| [CVE-2026-78409](https://security-tracker.debian.org/tracker/CVE-2026-78409) | util-linux 바이너리 9개¹ | 아래 ¹ | 없음 · 차기 포인트 릴리스 예정 | 볼륨 연결은 배포 계층이 수행한다. Gateway는 X-mount.subdir 또는 mount tree를 다루지 않는다. |
+| [CVE-2026-78410](https://security-tracker.debian.org/tracker/CVE-2026-78410) | util-linux 바이너리 9개¹ | 아래 ¹ | 없음 · 차기 포인트 릴리스 예정 | Gateway의 기록 읽기·쓰기에서 bind mount나 X-mount 소유권·모드를 설정하지 않는다. |
+| [CVE-2026-9538](https://security-tracker.debian.org/tracker/CVE-2026-9538) | perl-base | 5.40.1-6+deb13u1 | 없음 · Debian postponed | Gateway에서 Perl을 호출하지 않는다. 별도 에이전트의 자료 반출은 Python tarfile로 처리한다. |
+
+¹ `2.41.5-0+deb13u1`의 `libblkid1`, `liblastlog2-2`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`와 `bsdutils`(`1:2.41.5-0+deb13u1`), `login`(`1:4.16.0-2+really2.41.5-0+deb13u1`)이다.
+
+범위는 제품 Gateway의 `serve` 진입점, HTTP/TLS, 전달, 기록 및 사고 조회다. 포함된 패키지와 해당 기능 호출을 구분했다. 최신 공식 slim digest의 amd64 이미지가 기존과 같으므로, 수정판이 발표된 3개 CVE의 OpenSSL 및 Zstandard 바이너리 4개를 Debian 보안 저장소에서 갱신한다. 미해결 항목도 CI HIGH 차단 기준을 계속 적용한다. [컨테이너 진입점](../deploy/gateway/Dockerfile) · [TLS 설정](../src/serving_runtime/gateway/app.py) · [백엔드 전달](../src/serving_runtime/gateway/backend.py) · [요청 기록](../src/serving_runtime/gateway/request_records.py)

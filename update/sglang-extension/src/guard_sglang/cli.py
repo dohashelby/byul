@@ -14,6 +14,12 @@ def main(argv=None):
     supply_pack.add_argument("--baseline-pack", required=True, type=Path)
     supply_pack.add_argument("--directory", required=True, type=Path)
     supply_pack.add_argument("--out", required=True, type=Path)
+    supply_study = commands.add_parser("prepare-sup04-study", help="Bind an approved two-release SUP-04 test plan")
+    supply_study.add_argument("--baseline-pack", required=True, type=Path)
+    supply_study.add_argument("--inputs", required=True, type=Path)
+    supply_study.add_argument("--directory", required=True, type=Path)
+    supply_study.add_argument("--store", required=True, type=Path)
+    supply_study.add_argument("--out", required=True, type=Path)
     replay = commands.add_parser("replay-gateway", help="Build a Guard report from saved, pinned originals")
     for command in (inventory, replay):
         command.add_argument("--pack", required=True, type=Path)
@@ -159,6 +165,10 @@ def main(argv=None):
         from .supply_pack import stage_supply_pack
 
         payload = stage_supply_pack(args.baseline_pack, args.directory)
+    elif args.command == "prepare-sup04-study":
+        from .supply_study import prepare_supply_study
+
+        payload = prepare_supply_study(args.baseline_pack, args.inputs, args.directory, args.store)
     elif args.command == "inspect":
         from .catalog import RELEASES, inspect
         payload = {"schema": "guard-sglang-extension-inventory/1",

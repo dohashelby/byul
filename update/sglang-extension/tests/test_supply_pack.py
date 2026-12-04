@@ -7,9 +7,12 @@ from guard.judges.rule_table import RuleTableJudge
 import pytest
 
 from guard.adapters.engine_provider import get_provider
-from guard.models import Evidence, canonical_json, load_pack, sha256_hex
+from guard.models import Evidence, Ref, canonical_json, load_pack, sha256_hex
+from guard.store import Store
+from guard_sglang.catalog import RELEASES
 from guard_sglang.cli import main
-from tests.builders import evidence
+from guard_sglang.native_c.trial_scope import MODEL_ID, MODEL_REVISION
+from tests.builders import environment, evidence, policy
 
 
 def test_separate_supply_draft_can_judge_complete_missing_and_unapproved_observations(tmp_path):
@@ -55,3 +58,45 @@ def test_installation_differences_do_not_imply_the_change_was_used(version):
     with pytest.raises(ValueError, match="ORIGINAL_CHANGED"):
         provider.evidence_contract("sglang_owned_supply_installation_review", lhs, rhs, version=version,
             approval_sha256=sha256_hex(rhs), observation_sha256=sha256_hex(rhs))
+
+
+@pytest.mark.parametrize("digest_changed", [False, True])
+def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(tmp_path, digest_changed):
+    baseline = Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE"
+    sides = {}
+    allowed = []
+    for side, version in RELEASES.items():
+        image = "example.invalid/sglang@sha256:" + ("a" if side == "baseline" else "b") * 64
+        allowed.append(image)
+        env = environment(id="ENV-"+side.upper(), engine={"name": "sglang", "version": version, "image_digest": image},
+                          model={"id": MODEL_ID, "revision": MODEL_REVISION},
+                          runtime={"gpu_count": 1, "gpu_model": "L4", "tp_size": 1, "pp_size": 1, "dp_size": 1})
+        approval = canonical_json({"schema": "guard-sglang-sup04-installation/1", "version": version, "kind": "approved",
+            "launch_argv_sha256": "a" * 64, "package_entries": {"b" * 64: "a" * 64}, "mount_entries": {}})
+        (tmp_path / f"{side}-env.json").write_bytes(canonical_json(env.to_dict()))
+        (tmp_path / f"{side}-approval.json").write_bytes(approval)
+        sides[side] = {"environment": f"{side}-env.json", "approval": f"{side}-approval.json",
+                       "approval_sha256": "0" * 64 if digest_changed and side == "candidate" else sha256_hex(approval)}
+    base = policy(load_pack(baseline).ref(), values={"SUP-04": {"approved_image_digests": allowed}},
+                  scope={"include": ["SUP-04"]})
+    (tmp_path / "policy.json").write_bytes(canonical_json(base.to_dict()))
+    inputs = tmp_path / "inputs.json"
+    inputs.write_bytes(canonical_json({"schema": "guard-sglang-sup04-study/1", "sides": sides, "policy": "policy.json"}))
+    staged, store_path, out = (tmp_path / name for name in ("draft", "store", "receipt.json"))
+    args = ["prepare-sup04-study", "--baseline-pack", str(baseline), "--inputs", str(inputs),
+            "--directory", str(staged), "--store", str(store_path), "--out", str(out)]
+    if digest_changed:
+        with pytest.raises(ValueError, match="OBSERVER_ARCHIVE_PIN_MISMATCH"):
+            main(args)
+        assert not staged.exists() and not store_path.exists()
+        return
+    assert main(args) == 0
+    receipt = json.loads(out.read_bytes())
+    store = Store.read_only(store_path)
+    plan = store.resolve(Ref.model_validate(receipt["plan"]))
+    assert {item.check_id for item in plan.items if item.selected} == {"SUP-04"}
+    assert [store.resolve(ref).engine.version for ref in plan.inputs.environments] == ["0.5.22", "0.5.23"]
+    scoped = store.resolve(plan.inputs.policy)
+    assert scoped.values == base.values and scoped.data_origin.value == "EXAMPLE"
+    assert scoped.source_document_sha256 == sha256_hex(canonical_json(receipt["input_approval_refs"]))
+    assert not list(store.iter_kind("EVD")) and not receipt["field_execution"]

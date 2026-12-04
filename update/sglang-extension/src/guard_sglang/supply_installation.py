@@ -31,7 +31,14 @@ def review_supply_installation(approved_raw, observed_raw, *, version, approval_
 def _read(raw, sha, version, role):
     if type(raw) is not bytes or sha256_hex(raw) != sha:
         raise ValueError("SGLANG_SUPPLY_INSTALLATION_ORIGINAL_CHANGED")
-    data = strict_json(raw, limit=2 * 1024 * 1024)
+    return _records(strict_json(raw, limit=2 * 1024 * 1024), version, role)
+
+
+def validate_approval_inventory(data, version):
+    _records(data, version, "approved")
+
+
+def _records(data, version, role):
     keys = {"schema", "version", "kind", "package_entries", "launch_argv_sha256", "mount_entries"}
     if (type(data) is not dict or set(data) != keys or data["schema"] != "guard-sglang-sup04-installation/1"
             or data["version"] != version or data["kind"] != role or not _is_hash(data["launch_argv_sha256"])):

@@ -181,3 +181,50 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
     wanted = {**wanted, "status": "INCOMPLETE"}
     blocked = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "blocked")
     assert blocked.status.value == "ABORTED" and len(calls) == 1 and len(blocked.artifacts) == 2
+    base_target = {"environment_ref": current.ref().model_dump(mode="json"), "lab": True,
+                   "kubernetes": {"engine": {"pod_uid": "example-normal"}}}
+    copy_target = {**base_target, "lab": True, "kubernetes": {"engine": {"pod_uid": "example-copy"}}}
+    target.write_bytes(canonical_json(base_target))
+    target_digest = sha256_hex(target.read_bytes())
+    copy_path, config_path = tmp_path / "copy.json", tmp_path / "inventory.json"
+    copy_path.write_bytes(canonical_json(copy_target))
+    config_path.write_bytes(canonical_json({"attempt_sha256": "a" * 64}))
+    altered = {**observed, "launch_argv_sha256": "b" * 64}
+    copy = {**collection, "target_sha256": sha256_hex(copy_path.read_bytes()),
+            "candidate": {**collection["candidate"], "comparison": altered,
+                          "comparison_sha256": sha256_hex(canonical_json(altered))}}
+    wanted = {**collection, "target_sha256": target_digest}
+    selected = cfg["container_config"]
+    selected.update(target_sha256=target_digest, inventory=str(config_path), inventory_sha256=sha256_hex(config_path.read_bytes()),
+                    changed_copy={"target": str(copy_path), "target_sha256": sha256_hex(copy_path.read_bytes()),
+                      "inventory": str(config_path), "inventory_sha256": sha256_hex(config_path.read_bytes()),
+                      "expected_changed": "launch"})
+    monkeypatch.setattr(supply_execution, "collect_supply_inventory",
+                        lambda _store, _plan, _side, doc, _inventory: copy
+                        if doc["kubernetes"]["engine"]["pod_uid"] == "example-copy" else wanted)
+    executor = build_executor("container_config", supply_execution.IMPLEMENTATION, cfg, engine="sglang", version="0.5.23")
+    trial = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "change-detected")
+    assert trial.normal_control.succeeded and trial.config["expected_change_detected"] and len(calls) == 2
+    changed_receipt = json.loads(next(a.path.read_bytes() for a in trial.artifacts if a.name == "changed-copy-review.json"))
+    assert not changed_receipt["copy_inference_attempted"] and not changed_receipt["deployment_enforcement_verified"]
+    selected["changed_copy"]["expected_changed"] = "package_entries/" + "f" * 64
+    executor = build_executor("container_config", supply_execution.IMPLEMENTATION, cfg, engine="sglang", version="0.5.23")
+    trial = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "unexpected-change")
+    assert not trial.config["expected_change_detected"] and not trial.normal_control.attempted and len(calls) == 2
+    selected.pop("changed_copy")
+    selected["consumption"] = {"capture": str(config_path), "capture_sha256": sha256_hex(config_path.read_bytes()),
+                               "capture_attempt_sha256": "a" * 64,
+                               "approved_sources": str(inputs), "approved_sources_sha256": inputs_digest}
+    wanted.update(installation_envelope={"schema": "EXAMPLE"}, launch_configuration_sha256="b" * 64)
+    from guard_sglang.native_b import installation_consumption
+
+    def provenance(record, envelope, **kwargs):
+        assert envelope == wanted["installation_envelope"]
+        assert kwargs["capture_attempt_sha256"] == record["attempt_sha256"]
+        assert kwargs["target_sha256"] == target_digest and kwargs["launch_argv_sha256"] == "b" * 64
+        return {"whole_scope_complete": False, "selected_python_body_to_installed_file_correspondence_complete": True}
+
+    monkeypatch.setattr(installation_consumption, "correlate_installation_consumption", provenance)
+    executor = build_executor("container_config", supply_execution.IMPLEMENTATION, cfg, engine="sglang", version="0.5.23")
+    trial = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "source-consumption")
+    assert any(item.name == "installed-source-consumption.json" for item in trial.artifacts)

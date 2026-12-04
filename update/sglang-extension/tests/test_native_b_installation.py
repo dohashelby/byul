@@ -107,3 +107,13 @@ def test_changed_package_or_entrypoint_changes_comparison_without_inventing_runt
     assert a['comparison']['package_entries']!=b['comparison']['package_entries']
     assert a['comparison']['launch_argv_sha256']!=b['comparison']['launch_argv_sha256']
     assert not b['metadata_approval_match'] and not b['image_approval_verified']
+
+
+def test_equal_metadata_on_same_mount_with_a_different_selected_root_is_a_distinct_approval_input():
+    c,recipe,p,e=world();before=recipe['project'](e,launch_argv_sha256='7'*64)
+    c['roots'][0]['path']='/EXAMPLE/other-site-packages'
+    e['stdin_sha256']=reader.sha(host.canonical(c))
+    after=host.project_installation(e,config=c,launch_argv_sha256='7'*64)
+    assert before['comparison']['package_entries']==after['comparison']['package_entries']
+    assert before['comparison']['mount_entries']!=after['comparison']['mount_entries']
+    assert before['comparison_sha256']!=after['comparison_sha256']

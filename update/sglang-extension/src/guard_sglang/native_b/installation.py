@@ -170,7 +170,9 @@ def project_installation(envelope,*,config,launch_argv_sha256):
         add(mounts,['source',row['root'],row['relative_sha256']],mount_content(row['mount']))
     for row in packet['pth_files']:add(entries,['pth',row['root'],row['relative_sha256']],{'sha256':row['sha256'],'executable_import_line_present':row['executable_import_line_present']})
     for row in packet['roots']:
-        add(mounts,['root',row['id']],mount_content(row['mount']))
+        selected_root=next(root for root in config['roots'] if root['id']==row['id'])
+        add(mounts,['root',row['id']],{**mount_content(row['mount']),
+            'selected_root_path_sha256':reader.sha(selected_root['path'].encode('utf-8'))})
         for descendant in row['descendant_mounts']:add(mounts,['descendant',row['id'],descendant['point_sha256']],mount_content(descendant))
     if not entries:gaps.append('installation_package_or_source_records_missing')
     comparison={'schema':'guard-sglang-sup04-installation/1','version':config['version'],'kind':'observed',

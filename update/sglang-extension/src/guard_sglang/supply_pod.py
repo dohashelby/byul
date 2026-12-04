@@ -47,6 +47,7 @@ def collect_supply_inventory(store, plan_ref, side, target, config, *, duration=
     raw = _complete_stdout(raw_capture, recipe["source"], recipe["stdin"])
     # Preserve incomplete evidence without deriving a package comparison if the
     # launch or target changed after the observed byte stream was acquired.
+    envelope = None
     try:
         digest_after = readers.process_source()
         binding_after = readers.binding("installation_final")
@@ -54,13 +55,15 @@ def collect_supply_inventory(store, plan_ref, side, target, config, *, duration=
         report = readers.finish()
         if digest_after != digest_before or launch_after != launch_before:
             raise ValueError("SGLANG_SUP04_FINAL_SOURCE_OR_LAUNCH_CHANGED")
-        candidate = recipe["project"]({
-            "source_before_sha256": raw_capture["source_sha256"], "source_after_sha256": recipe["source_sha256"],
+        checked_envelope = {
+            "source_before_sha256": raw_capture["source_sha256"], "source_after_sha256": raw_capture["source_sha256"],
             "process_source_before_sha256": digest_before, "process_source_after_sha256": digest_after,
             "stdin_sha256": raw_capture["stdin_sha256"], "binding_before_sha256": raw_capture["binding_before_sha256"],
             "binding_after_sha256": binding_after, "packet": strict_json(raw, limit=recipe["stdout_byte_limit"]),
             "transport_report": report,
-        }, launch_argv_sha256=launch_before)
+        }
+        candidate = recipe["project"](checked_envelope, launch_argv_sha256=launch_before)
+        envelope = checked_envelope
         status = "COLLECTED" if candidate["collection_usable"] else "INCOMPLETE"
     except (KeyError, TypeError, ValueError, KubernetesBindingError):
         candidate = None
@@ -72,6 +75,7 @@ def collect_supply_inventory(store, plan_ref, side, target, config, *, duration=
         "binding_sha256": binding, "attempt_sha256": config["attempt_sha256"], "version": env.engine.version,
         "source_sha256": recipe["source_sha256"], "stdin_sha256": recipe["stdin_sha256"],
         "raw_stdout": raw, "raw_stdout_sha256": sha256_hex(raw), "candidate": candidate,
+        "installation_envelope": envelope, "launch_configuration_sha256": launch_before,
         "deployed_package_execution_verified": False, "whole_scope_complete": False,
     }
 

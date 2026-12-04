@@ -52,7 +52,7 @@ def inputs(tmp_path,group,target,patch,mode):
         finally:loop.close()
         group.raw_by_pid[43]=insert_profiler(group.raw_by_pid[43],producer.observer.recorded,mode)
     env=group.env.model_copy(deep=True);env.model.id='EXAMPLE-model';env.model.revision='EXAMPLE-revision'
-    if mode=='version032':env.engine.version='0.32.0'
+    if mode=='version032':env.engine.version='0.99.0'
     group.env=env.seal();target=deepcopy(target);target['environment_ref']=group.env.ref().model_dump(mode='json')
     world=StateWorld(group,target,mode);derive(baseline_pack().path,tmp_path/'pack');pack=load_pack(tmp_path/'pack');now=utcnow()
     values={'observation_state_environment_sha256':group.env.ref().sha256,'observation_state_target_sha256':sha256_hex(canonical_json(world.target)),

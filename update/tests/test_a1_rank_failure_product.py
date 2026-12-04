@@ -92,7 +92,7 @@ class NormalWorld(World):
 
 def inputs(tmp_path,group,target,mode,*,world_type=World,release=None):
     environment=group.env.model_copy(deep=True);environment.model.id='EXAMPLE-model';environment.model.revision='EXAMPLE-revision'
-    if mode=='version032':environment.engine.version='0.32.0'
+    if mode=='version032':environment.engine.version='0.99.0'
     target=deepcopy(target)
     observer_kwargs=None
     profile,schema,commit=sensor.PROFILE,sensor.SCHEMA,sensor.COMMIT

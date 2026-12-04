@@ -265,7 +265,7 @@ def test_policy_and_exact_configuration_rejected_before_any_io(tmp_path,damage):
     elif damage=='same-claim':keys['REQ04_ALTERNATE']=NORMAL
     elif damage=='credential-claim':keys['REQ04_NORMAL']=CREDENTIAL
     elif damage=='production':world.t['lab']=False
-    elif damage=='native032':env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':'0.32.0'})}).seal()
+    elif damage=='native032':env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':'0.99.0'})}).seal()
     else:expected='0'*64
     if damage in {'production','native032'}:
         values['forwarded_environment_sha256']=env.ref().sha256

@@ -1,3 +1,14 @@
+## 2026-12-04 — vLLM 0.32.0·0.33.0 지원 확대(외부 관측·로그·termination·callback·runner capture·compile)
+
+- 한 일:
+  - 외부 관측 실행기 10개와 REQ-13 검증 오류 경로를 0.32·0.33에 열었다. native INFO 로그 계약을 판본 데이터로 바꿨다(0.33.0 요청 로그 줄 66).
+  - termination(`/23`)을 그 판본 행으로 합성 `/41`·`/42`에 넣었다. `/40`에는 검토한 scheduler 등 4개 모듈을 더했다.
+  - callback·runner capture·sampling 지원표, REQ-10 runner capture profile, 입력 처리 관측 행, SUP-07 compile 행(0.32부터 `[backbone] ` 접두)을 더했다.
+  - 닫힌 실행기 원인을 `executor_gaps`에 기록했다. 이미지 추출에 Python·transformers·uvicorn 파일을 더했다.
+- 테스트 결과: 이전 커밋 `8bf50178` CI에서 UPDATE 전체 시험이 처음 끝까지 돌았다(16,441 통과, 실패 4·오류 6). 그 10건을 이번 묶음에서 고쳤다(시험 fixture 경로, callback 패키지 자산 누락, CI 문서 경로, 미지원 예시 판본).
+- 다음 단계: 이미지 Python 패치 판본 확인(profiler·termination·initialization 자기 코드 지문), SUP-05 transformers bytes, approved file read(SUP)·stream·rank·model_authorization 판본 행.
+- 막힌 것: 없음.
+
 ## 2026-12-04 — vLLM 0.32.0·0.33.0 지원 데이터(비교 없음)
 
 - 한 일: 사용자 지시("필요한 거만 추가, 비교하지 말고", 개발·CI까지)로 두 판본의 amd64 이미지에서 설치 vLLM 파일을 스트림 추출하는 도구(`tools/image_engine_tree.py`)와 CI 대조(`engine-image-pins.yml`)를 더했다. 관측 대상 152개 중 0.31.0과 같은 함수는 0.32.0 104개, 0.33.0 85개다. 같은 함수만 판본별 관측기 행(`vllm_observer_release_rows.json`)으로 넣고, callback 관측기는 대상 함수가 모두 같을 때만 그 판본 SHA를 받는다. 판본 profile 행 두 개, 태그 원본 고정 자료(이미지 bytes와 일치), 대조 문서([vllm-032-033-pin-compare.md](docs/dev-1/vllm-032-033-pin-compare.md))를 더했다.

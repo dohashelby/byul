@@ -148,7 +148,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "kubernetes":{"context":ctx.cprobe.binding["context"],"engine":ctx.cprobe.binding["engine"]}}
         reader=None;packet=None;replies={};token=uuid.uuid4().hex
         request_sha=None;request_hmac=None;sealed=False;seal_attempted=False
-        modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"}
+        modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"} or ctx._termination_prepared["profile"] in _RELEASE_CAMPAIGN_PROFILES
         try:
             reader=KubernetesLifecycleReader(native_target,ctx.env,ctx._termination_prepared,
                 runner=self.runner,binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120),node_image_verification=self.cfg.get("node_image_verification"))
@@ -235,7 +235,8 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                         "capture_sha256":r["capture"]["provenance"]["capture_sha256"] if r["capture"] else None,
                         "image_digest_verified":r["capture"]["image_digest_verified"] if r["capture"] else False}
                         for r in packet["recordings"]] if packet else []}
-        if shared and ctx._termination_prepared["profile"]=="vllm-native-lifecycle-metadata/38":
+        if shared and (ctx._termination_prepared["profile"]=="vllm-native-lifecycle-metadata/38"
+                       or ctx._termination_prepared["profile"] in _RELEASE_CAMPAIGN_PROFILES):
             # Shared session (decision A): live checkpoint coverage instead of a seal.
             from guard.adapters.vllm_termination_projection import project_checkpoint
             projected=project_checkpoint(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"])

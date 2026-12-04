@@ -182,7 +182,7 @@ def test_partial_response_remains_transient_and_explicitly_incomplete():
 def test_constructor_eligibility_is_checked_before_io(damage):
     environment = env(); world = World()
     if damage == "version":
-        environment.engine.version = "0.32.0"; environment = environment.seal()
+        environment.engine.version = "0.99.0"; environment = environment.seal()
         world.target["environment_ref"] = environment.ref().model_dump(mode="json")
     elif damage == "env-ref": world.target["environment_ref"]["sha256"] = "0" * 64
     elif damage == "model": world.target["model_mapping"]["repository_id"] = "other"

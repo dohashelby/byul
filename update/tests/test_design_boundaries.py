@@ -51,7 +51,7 @@ def test_common_sandbox_dispatches_provider_without_vllm_launch_knowledge(monkey
 
 
 def test_sensor_readiness_uses_the_same_profile_resolver_as_execution():
-    for version, implemented in [('0.31.0', True), ('0.32.0', False)]:
+    for version, implemented in [('0.31.0', True), ('0.99.0', False)]:
         env = environment(engine={'name': 'vllm', 'version': version})
         state = EngineSensorExecutor({}).support('REQ-14', PROFILES['REQ-14'], env)
         assert state['implemented'] is implemented

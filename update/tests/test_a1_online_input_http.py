@@ -243,7 +243,7 @@ def test_injected_observer_ceiling_and_unsupported_engine(origin):
     world.target["environment_ref"]=environment.ref().model_dump(mode="json");world.target["lab"]=False
     value,_=setup(world,environment)
     assert value.report()["data_origin"]=="EXAMPLE"
-    environment.engine.version="0.32.0";environment=environment.seal()
+    environment.engine.version="0.99.0";environment=environment.seal()
     world.target["environment_ref"]=environment.ref().model_dump(mode="json")
     with pytest.raises(kube.KubernetesBindingError):
         kube.KubernetesHTTP(world.target,environment,duration=60,runner=world.runner,profile=kube.ONLINE_INPUT_PROFILE)

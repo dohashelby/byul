@@ -1,8 +1,32 @@
 {
   "files": {
+    "vllm/compilation/backends.py.txt": {
+      "sha256": "5b860bbb94374d83bdc9a4a050d33faaf44384b9c44193741b0e75009c1145c1",
+      "source": "vllm/compilation/backends.py"
+    },
+    "vllm/compilation/decorators.py.txt": {
+      "sha256": "cec7c84bb2d4c36349a25048ee546fb6f8104215ad8c72f263ff28537e19247e",
+      "source": "vllm/compilation/decorators.py"
+    },
+    "vllm/compilation/monitor.py.txt": {
+      "sha256": "c0afa328d44b4a0afff4195c94c613675b174c06d97a47325d30f27718bb445b",
+      "source": "vllm/compilation/monitor.py"
+    },
     "vllm/entrypoints/serve/profile/api_router.py.txt": {
       "sha256": "162858008923e9612300693586e81f466308840d3dc8a3954283aa10a773cec8",
       "source": "vllm/entrypoints/serve/profile/api_router.py"
+    },
+    "vllm/entrypoints/serve/utils/request_logger.py.txt": {
+      "sha256": "9be6a0c0351839ca8cbe61e758cb9f966ab57440e47eed3660996c41ed977fdc",
+      "source": "vllm/entrypoints/serve/utils/request_logger.py"
+    },
+    "vllm/logger.py.txt": {
+      "sha256": "316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
+      "source": "vllm/logger.py"
+    },
+    "vllm/logging_utils/formatter.py.txt": {
+      "sha256": "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6",
+      "source": "vllm/logging_utils/formatter.py"
     },
     "vllm/model_executor/model_loader/default_loader.py.txt": {
       "sha256": "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
@@ -32,9 +56,21 @@
       "sha256": "39ae1c1564a034fd59736a92d962bfab5a0af03529e01349b765422dbd5a355d",
       "source": "vllm/v1/core/kv_cache_manager.py"
     },
+    "vllm/v1/core/sched/scheduler.py.txt": {
+      "sha256": "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a",
+      "source": "vllm/v1/core/sched/scheduler.py"
+    },
+    "vllm/v1/engine/input_processor.py.txt": {
+      "sha256": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+      "source": "vllm/v1/engine/input_processor.py"
+    },
     "vllm/v1/executor/multiproc_executor.py.txt": {
       "sha256": "d1de4acfa99d63325c7449e61aef24dbe96c16291ef7347836695faee8faa3fc",
       "source": "vllm/v1/executor/multiproc_executor.py"
+    },
+    "vllm/v1/worker/gpu/async_utils.py.txt": {
+      "sha256": "af54328bad11b63b09ea8fff7756354c59c58a6713499e7e94b566309331896c",
+      "source": "vllm/v1/worker/gpu/async_utils.py"
     },
     "vllm/v1/worker/gpu/cudagraph_utils.py.txt": {
       "sha256": "1ff1655db4ca85ad2efcd8de9b3de37f053eb68d1d22202d45301c11866b0d40",

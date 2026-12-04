@@ -127,8 +127,6 @@ SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot ide
   - initialization·request_termination 실행기가 받는다.
   - 준비 파일 검증은 카탈로그 판본·이미지·커밋만 받는다.
   - 지원표 `vllm-lifecycle-release-rows/2`에 initialization을 더했다. "0.32.0"을 initialization 미지원 예시로 쓰던 시험 3개는 예시를 `0.99.0`으로 옮겼다.
-- **남은 것과 이유**:
-  - **termination(LIF-10·12)**: 읽는 지역 변수·필드(`scheduler_output.num_scheduled_tokens`·`finished_req_ids`, `execute_model_state.input_batch.req_ids`, `req_id_to_index`)는 그대로다. 하지만 `execute_model`·`sample_tokens` 변경이 KV connector 호출, DP 동기화, 0.33.0의 KV 전송 마무리 지연(speculator 사용 시)처럼 자원 해제 시점에 닿는다. 대상 함수 없이 고정한 모듈(kv/ec connector·offloader·qwen2·chat api_router)도 바뀌었다. fence 기록까지 포함한 의미 검토 뒤 판본 행을 더한다.
 
 ## profiler 판본 행 (LIF-14)
 
@@ -147,3 +145,42 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 판정 의미와 별개로, 업데이트 차이 보고에 남길 보안 변화가 있다.
 - 0.32.0부터 `/start_profile` 요청이 profiling 지연·최대 반복을 정한다.
 - 0.33.0부터 Torch profiler 생성 인자(`profiler_kwargs`)를 요청이 덮어쓴다. 기록 항목과 형식이 요청에 따라 바뀔 수 있다.
+
+## termination 판본 행 (LIF-10·12)
+
+`/23`은 PEP 669의 함수 시작·반환·예외 이벤트만 쓴다. 줄·바이트코드 위치에는 묶여 있지 않다. 읽는 것은 다음과 같다.
+- 지역 변수: `scheduler_output`·`request_ids`·`request`
+- 객체: `execute_model_state.input_batch.req_ids`, `req_id_to_index`, `AsyncOutput.model_runner_output`
+- CUDA 완료 표시(fence): 좁게 검토된 구성에서만 자격을 얻는다. 구성은 eager, TP·PP·DP=1, 투기 디코딩·KV 전송·LoRA 없음, no-op KV connector, `ECConnector`, `NoopOffloader`, Qwen2다.
+
+| 모듈 | 0.32.0 | 0.33.0 | 검토 |
+|---|---|---|---|
+| ec_connector·offloader/base·qwen2·request | 파일 동일 | 파일 동일 | |
+| chat_completion/api_router | 파일 동일 | 바뀜 | OpenAPI 응답 메타데이터만 |
+| kv_connector | 바뀜 | 바뀜 | no-op `KVConnector`의 `pre_forward`·`post_forward`는 인자만 늘고 여전히 아무것도 하지 않는다 |
+| gpu/model_runner `execute_model`·`sample_tokens` | 바뀜 | 바뀜 | 바뀐 줄은 투기 디코딩·DP 동기화 이름·PCP·Mamba dummy run·KV connector 호출 방식이다. 검토 구성에서는 실행되지 않거나 no-op이다. 읽는 지역 변수·필드는 같다 |
+| async_utils `AsyncOutput.get_output` | 바뀜 | 바뀜 | sampling mask(반환 요청 시에만)에 인자 하나 추가 |
+| scheduler `finish_requests` | 같음 | 바뀜 | 원격 KV 대기 상태의 지연 해제 조건만 바뀜 |
+
+센서가 확인하는 runner 속성(`speculator`·`pp_handler`·`pcp_manager`·`aux_output_connector`·`ubatch_runner`·`kv_connector`·`ec_connector`·`output_copy_stream`)과 `NO_OP_KV_CONNECTOR`·`ExecuteModelState.input_batch`는 세 판본에 모두 있다. 파일 크기는 원본 읽기 상한(262,144 bytes) 안이다.
+
+카탈로그에 `termination_rows`(10개 모듈)를 두었다. 합성 `/41`·`/42`는 `/38`과 같은 순서로 `/14`·`/15`·`/23`을 그 판본 행으로 설정한다. 표본 검증·기록 파서·투영·request_termination 최신 경로가 카탈로그 행을 쓴다.
+
+같은 검토로 `/40`(0.33.0 `/8` 행)에 scheduler·block_pool·single_type_kv_cache_manager·output_processor를 더했다. 근거는 카탈로그 `reviews`에 있다.
+- `free_blocks`: null 블록을 먼저 건너뛴다.
+- `pop_blocks_for_free`: 앞쪽 null 블록을 뺀다. 전체 attention에서는 목록이 같다.
+- `_finish_request`: n>1 부모의 자식 집합을 정리한다.
+
+## HTTP·로그 판본 데이터
+
+- **외부 관측 실행기 10개**: 경계 egress, 전달 신원, 로그 무결성·분석, 기록 접근, 필수 이벤트, 응답 내용, 경로 기록, 저장 응답, template, Unix IPC. 엔진 안 고정값 없이 Pod·Kubernetes API·로그만 쓰므로, 0.7.0·0.30.0처럼 지원표 `vllm-external-observation/1`에 0.32.0·0.33.0을 넣었다.
+- **REQ-13 검증 오류**(`vllm-validation-error-http/1`): 요청 검증 처리기(`api_server.py`·`serve/exception_handling/utils.py`)와 `ErrorResponse`(`serve/engine/protocol.py`)는 설치 bytes가 같다. chat `max_tokens: int`와 `/tokenize` 응답 모델도 같다. 어댑터의 판본 상수는 판본 목록(`SUPPORTED_ENGINE_VERSIONS`)으로 바꿨다.
+- **native INFO 로그 계약**(OBS-09·11): logger 형식 문자열, configure 시점에 환경 변수로 다시 정하는 handler·logger 수준, NewLineFormatter 본문, 요청 로그 INFO 호출은 같고 줄 위치만 옮겨졌다.
+  - 요청 로그 줄은 0.32.0이 65(0.31.0과 같음), 0.33.0이 66이다. 계약이 이 줄을 담고 로그 무결성 판정이 분석·투영·재판정에 넘긴다.
+  - 0.32.0부터 `--logging-config.formatter json`으로 JSON 로그가 가능하다. 기본은 text다. 점 표기 하위 인자를 금지 인자로 막지 않는 것은 0.31.0에도 있던 공백이다.
+- **닫힌 엔진 결합 실행기의 원인 기록**: 0.7.0·0.30.0과 같이 판본 profile `executor_gaps`에 원인을 적었다. 대상은 engine_sensor·input_validation·model_authorization·observation_identity·rank_failure·resource_recovery·sampling_validation·stream_buffer다.
+- **이미지 추가 추출**: profiler·termination 관측기는 CPython 패치 판본별 자기 코드 지문(`RUNTIME_CODE_CONTRACTS`)이 있어야 설정된다. 두 이미지의 Python 패치 판본을 확인하려고 추출 도구에 패키지 밖 확인용 파일(`--extra`)을 더했다. 대상은 dpkg 상태·헤더·실행 파일, transformers 설정 파서, uvicorn HTTP 원본이다.
+
+## 시험 예시 판본
+
+"0.32.0"을 미지원 판본 예시로 쓰던 시험(예시 이미지 `example.invalid`와 함께 판본 문자열만 바꾸는 경우)은 예시를 `0.99.0`으로 옮겼다. 예전 0.32.0과 같이 어디서도 지원하지 않는 판본이라 기대 동작은 같다. 실제 0.32.0 데이터(GPU·CPU 이미지, 안전 프로브, semver 규칙, git 태그)를 쓰는 시험은 그대로 두었다.

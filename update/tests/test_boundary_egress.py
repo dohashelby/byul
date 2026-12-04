@@ -250,7 +250,7 @@ def run(tmp_path, monkeypatch, world=None, policy_values=None, extra=None, *, or
     monkeypatch.setitem(registry.EXECUTORS, "boundary_egress:sim", lambda _: BoundaryEgressExecutor(cfg, docker=world))
     monkeypatch.setattr(module, "capture_resource_sample", world.source_sample)
     store, pack = Store(tmp_path / "store"), baseline_pack()
-    env = environment(id=new_id("ENV"), origin=origin, engine={"name": "vllm", "version": "0.32.0", "image_digest": SOURCE_PIN},
+    env = environment(id=new_id("ENV"), origin=origin, engine={"name": "vllm", "version": "0.99.0", "image_digest": SOURCE_PIN},
                       model={"id": "EXAMPLE-model"})
     pol = policy(pack.ref(), id=new_id("POL"), scope={"include": ["PLT-07"], "exclude": []},
                  values={"PLT-07": deepcopy(values() if policy_values is None else policy_values)})

@@ -220,7 +220,7 @@ def test_other_namespaces_and_invalid_sample_ids_cannot_send(sample_id):
 def test_constructor_gates_remain_closed_before_API(change):
     environment,world,_=inputs();kwargs={}
     if change=='lab':world.target['lab']=False
-    elif change=='version032':environment=environment.model_copy(update={'engine':environment.engine.model_copy(update={'version':'0.32.0'})}).seal()
+    elif change=='version032':environment=environment.model_copy(update={'engine':environment.engine.model_copy(update={'version':'0.99.0'})}).seal()
     elif change=='inventory':environment=environment.model_copy(update={'model':environment.model.model_copy(update={'inventory_sha256':None})}).seal()
     elif change=='legacy-mapping':world.target['model_mapping']={'repository_id':environment.model.id,'revision':environment.model.revision,'api_model':'fixture-model'}
     elif change=='alias':world.target['model_mapping']['served_model_name']='bad\nmodel'

@@ -208,8 +208,16 @@
         "vllm.v1.engine.input_processor": {
           "path": "vllm/v1/engine/input_processor.py",
           "points": {
+            "InputProcessor._validate_model_input": "60e0ab8fe048ce9e1800fcd5ff6f3d1a0cd4edf8b714ece2100dd43ace129bd6",
+            "InputProcessor._validate_params": "c6ea1dff6dfe9895c4e7fc8a2a417be99b2aebee1fa18b06ec2bb2a9c222c8f0",
             "InputProcessor._validate_prompt_len": "e7cd9c69065505024da33b7c26c0e4cb022f279c7d38ace40281b933bf13c2f0",
-            "InputProcessor.assign_request_id": "ef4acf6868f5f6d60e02e4ae0af3f1e5c75c6d20586d39cd07c44bd680e3d9b3"
+            "InputProcessor.assign_request_id": "ef4acf6868f5f6d60e02e4ae0af3f1e5c75c6d20586d39cd07c44bd680e3d9b3",
+            "InputProcessor.process_inputs": "4654805a4c7790ff40dc752ad13db7e1681447802865946c0f5028c004ab00c6"
+          },
+          "reviewed_changes": {
+            "InputProcessor._validate_model_input": "관측기는 진입 인자(prompt_token_ids)만 읽는다. 범위 밖 token ID 검증이 renderer.validate_token_ids로 옮겨졌고 이 함수 안에서 같은 예외로 끝난다.",
+            "InputProcessor._validate_params": "관측기는 진입 인자(params)만 읽는다. 반환값으로 watermark 설정을 돌려주게 됐지만 관측기는 반환을 읽지 않는다.",
+            "InputProcessor.process_inputs": "관측기는 진입 인자(request_id)만 읽는다. watermark 해석과 prompt_logprob_token_ids 행 수 검증이 더해졌을 뿐 인자 형태는 같다."
           },
           "sha256": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
           "size": 28644
@@ -556,8 +564,16 @@
         "vllm.v1.engine.input_processor": {
           "path": "vllm/v1/engine/input_processor.py",
           "points": {
+            "InputProcessor._validate_model_input": "60e0ab8fe048ce9e1800fcd5ff6f3d1a0cd4edf8b714ece2100dd43ace129bd6",
+            "InputProcessor._validate_params": "c6ea1dff6dfe9895c4e7fc8a2a417be99b2aebee1fa18b06ec2bb2a9c222c8f0",
             "InputProcessor._validate_prompt_len": "e7cd9c69065505024da33b7c26c0e4cb022f279c7d38ace40281b933bf13c2f0",
-            "InputProcessor.assign_request_id": "ef4acf6868f5f6d60e02e4ae0af3f1e5c75c6d20586d39cd07c44bd680e3d9b3"
+            "InputProcessor.assign_request_id": "ef4acf6868f5f6d60e02e4ae0af3f1e5c75c6d20586d39cd07c44bd680e3d9b3",
+            "InputProcessor.process_inputs": "4654805a4c7790ff40dc752ad13db7e1681447802865946c0f5028c004ab00c6"
+          },
+          "reviewed_changes": {
+            "InputProcessor._validate_model_input": "관측기는 진입 인자(prompt_token_ids)만 읽는다. 범위 밖 token ID 검증이 renderer.validate_token_ids로 옮겨졌고 이 함수 안에서 같은 예외로 끝난다.",
+            "InputProcessor._validate_params": "관측기는 진입 인자(params)만 읽는다. 반환값으로 watermark 설정을 돌려주게 됐지만 관측기는 반환을 읽지 않는다.",
+            "InputProcessor.process_inputs": "관측기는 진입 인자(request_id)만 읽는다. watermark 해석과 prompt_logprob_token_ids 행 수 검증이 더해졌을 뿐 인자 형태는 같다."
           },
           "sha256": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
           "size": 28644

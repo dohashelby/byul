@@ -392,6 +392,77 @@
         "REQ-17": [
           "--enable-prefix-caching"
         ]
+      },
+      "executor_gaps": {
+        "input_validation": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_native_input_rejection"
+          ],
+          "checks": [
+            "REQ-08",
+            "REQ-09",
+            "SUP-08"
+          ],
+          "basis": "vllm-032-033-pin-compare.md: 판본별 입력 거부 원본 행·HTTP 행 없음",
+          "next": "설치 serving·input_processor 원본으로 거부 프로필 행"
+        },
+        "model_authorization": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor"
+          ],
+          "checks": [
+            "REQ-05"
+          ],
+          "basis": "vllm-032-033-pin-compare.md: models 경로 실행기는 /39·/40 지원표에 아직 넣지 않음",
+          "next": "models 경로 관측 지점 검토 후 지원표"
+        },
+        "observation_identity": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor",
+            "vllm_weight_iteration_sensor",
+            "vllm_file_read_sensor",
+            "vllm_safe_open_mapping_sensor",
+            "vllm_worker_startup_sensor"
+          ],
+          "checks": [],
+          "basis": "vllm-032-033-pin-compare.md: 모델 로더(base·default_loader·weight_utils) 대상 함수가 바뀜",
+          "next": "로더 함수 의미 검토 후 판본 행"
+        },
+        "rank_failure": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_rank_failure_sensor",
+            "vllm_fault_sensor"
+          ],
+          "checks": [],
+          "basis": "vllm-032-033-pin-compare.md: rank failure 판본 행 없음",
+          "next": "multiproc·core 함수 의미 검토 후 판본 행"
+        },
+        "resource_recovery": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor"
+          ],
+          "checks": [],
+          "basis": "vllm-032-033-pin-compare.md: 자원 회수 관측 판본 행 없음",
+          "next": "판본 행"
+        },
+        "stream_buffer": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor",
+            "vllm_stream_buffer_sensor"
+          ],
+          "checks": [
+            "LIF-03",
+            "LIF-04"
+          ],
+          "basis": "vllm-032-033-pin-compare.md: stream 판본 행(uvicorn 원본 포함) 없음",
+          "next": "stream 원본 대조 후 판본 행"
+        }
       }
     },
     {
@@ -419,6 +490,77 @@
         "REQ-17": [
           "--enable-prefix-caching"
         ]
+      },
+      "executor_gaps": {
+        "input_validation": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_native_input_rejection"
+          ],
+          "checks": [
+            "REQ-08",
+            "REQ-09",
+            "SUP-08"
+          ],
+          "basis": "vllm-032-033-pin-compare.md: 판본별 입력 거부 원본 행·HTTP 행 없음",
+          "next": "설치 serving·input_processor 원본으로 거부 프로필 행"
+        },
+        "model_authorization": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor"
+          ],
+          "checks": [
+            "REQ-05"
+          ],
+          "basis": "vllm-032-033-pin-compare.md: models 경로 실행기는 /39·/40 지원표에 아직 넣지 않음",
+          "next": "models 경로 관측 지점 검토 후 지원표"
+        },
+        "observation_identity": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor",
+            "vllm_weight_iteration_sensor",
+            "vllm_file_read_sensor",
+            "vllm_safe_open_mapping_sensor",
+            "vllm_worker_startup_sensor"
+          ],
+          "checks": [],
+          "basis": "vllm-032-033-pin-compare.md: 모델 로더(base·default_loader·weight_utils) 대상 함수가 바뀜",
+          "next": "로더 함수 의미 검토 후 판본 행"
+        },
+        "rank_failure": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_rank_failure_sensor",
+            "vllm_fault_sensor"
+          ],
+          "checks": [],
+          "basis": "vllm-032-033-pin-compare.md: rank failure 판본 행 없음",
+          "next": "multiproc·core 함수 의미 검토 후 판본 행"
+        },
+        "resource_recovery": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor"
+          ],
+          "checks": [],
+          "basis": "vllm-032-033-pin-compare.md: 자원 회수 관측 판본 행 없음",
+          "next": "판본 행"
+        },
+        "stream_buffer": {
+          "cause": "OBSERVER_PIN_ROWS_ABSENT",
+          "observers": [
+            "vllm_lifecycle_sensor",
+            "vllm_stream_buffer_sensor"
+          ],
+          "checks": [
+            "LIF-03",
+            "LIF-04"
+          ],
+          "basis": "vllm-032-033-pin-compare.md: stream 판본 행(uvicorn 원본 포함) 없음",
+          "next": "stream 원본 대조 후 판본 행"
+        }
       }
     }
   ]

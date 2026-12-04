@@ -88,3 +88,19 @@ def test_registry_token_is_not_forwarded_to_another_host():
     assert not other.has_header("Authorization")
     same = handler.redirect_request(request, None, 307, "redirect", {}, "https://registry-1.docker.io/v2/r/blobs/y")
     assert same.get_header("Authorization") == "Bearer EXAMPLE"
+
+
+def test_extra_files_follow_layers_and_links_are_recorded(tmp_path):
+    overlay = tool.Overlay(tmp_path / "out", "vllm", extras=(r"var/lib/dpkg/status", r"usr/bin/python3\.12"))
+    layers = [[(f"{ROOT}/vllm/__init__.py", b"v"), ("var/lib/dpkg/status", b"old"), ("usr/bin/python3.12", b"bin"),
+               ("etc/other", b"x")],
+              [("var/lib/dpkg/status", b"new"), ("usr/bin/.wh.python3.12", b"")]]
+    for index, entries in enumerate(layers):
+        overlay.apply_layer(tool._members(_layer(entries)), index)
+    overlay.finish()
+    assert {k: v[0] for k, v in overlay.extras.items()} == {"var/lib/dpkg/status": b"new"}
+    assert (tmp_path / "out/extra/var/lib/dpkg/status").read_bytes() == b"new"
+    assert not (tmp_path / "out/extra/etc").exists()
+    linked = tool.Overlay(tmp_path / "linked", "vllm", extras=(r"usr/bin/python3",))
+    linked.apply_layer(tool._members(_layer([(f"{ROOT}/vllm/__init__.py", b"v"), ("usr/bin/python3", None)])), 0)
+    assert linked.extras["usr/bin/python3"][0] == b"link:elsewhere.py"

@@ -32,6 +32,7 @@ MANIFEST_TYPES = ("application/vnd.oci.image.manifest.v1+json",
 GZIP_LAYERS = ("application/vnd.oci.image.layer.v1.tar+gzip",
                "application/vnd.docker.image.rootfs.diff.tar.gzip")
 CHUNK = 1 << 20
+EXTRA_LIMIT = 16 << 20
 
 
 def install_root(name, package):
@@ -55,10 +56,13 @@ def safe_name(name):
 class Overlay:
     """선택 경로의 레이어 합성. 파일 내용은 out 아래, 상태는 메모리에 둔다."""
 
-    def __init__(self, out, package):
+    def __init__(self, out, package, extras=()):
         self.out, self.package = Path(out), package
         self.files = {}   # 이미지 경로 → {sha256, size, layer}
         self.gaps = {}
+        # 패키지 밖의 작은 확인용 파일(예: dpkg 상태, Python 판본). 경로 정규식 전체 일치만 받는다.
+        self.extra_patterns = tuple(re.compile(p) for p in extras)
+        self.extras = {}  # 이미지 경로 → (bytes, layer)
 
     def _target(self, path):
         return self.out / "layers" / path
@@ -69,6 +73,8 @@ class Overlay:
             self.files.pop(key)
             self._target(key).unlink(missing_ok=True)
         self.gaps = {k: v for k, v in self.gaps.items() if not (k == path or k.startswith(path + "/"))}
+        for key in [k for k in self.extras if k == path or k.startswith(path + "/")]:
+            self.extras.pop(key)
 
     def apply_layer(self, members, index):
         """한 레이어의 tar 멤버를 스트림 순서로 적용한다. whiteout·opaque는 아래 레이어 파일만 가린다."""
@@ -83,9 +89,20 @@ class Overlay:
             if base == ".wh..wh..opq":
                 for key in [k for k in self.files if k.startswith(parent + "/") and self.files[k]["layer"] < index]:
                     self.remove(key)
+                for key in [k for k in self.extras if k.startswith(parent + "/") and self.extras[k][1] < index]:
+                    self.extras.pop(key)
                 continue
             if base.startswith(".wh."):
                 self.remove(posixpath.join(parent, base[4:]))
+                continue
+            if any(p.fullmatch(name) for p in self.extra_patterns):
+                self.extras.pop(name, None)
+                if member.isreg() and member.size <= EXTRA_LIMIT:
+                    self.extras[name] = (read(EXTRA_LIMIT + 1), index)
+                elif member.issym() or member.islnk():
+                    self.extras[name] = (("link:" + member.linkname).encode(), index)
+                elif not member.isdir():
+                    self.gaps[name] = "EXTRA_NOT_REGULAR_OR_TOO_LARGE"
                 continue
             found = install_root(name, self.package)
             if found is None:
@@ -121,6 +138,10 @@ class Overlay:
             target.parent.mkdir(parents=True, exist_ok=True)
             self._target(key).replace(target)
         shutil.rmtree(self.out / "layers", ignore_errors=True)
+        for key, (raw, _) in sorted(self.extras.items()):
+            target = self.out / "extra" / key
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
         return roots[0], {k.removeprefix(prefix): {"sha256": v["sha256"], "size": v["size"]}
                           for k, v in sorted(self.files.items())}
 
@@ -178,7 +199,7 @@ def _get(repo, path, token, accept=None):
     return _OPENER.open(request, timeout=300)
 
 
-def extract(image, out, package="vllm"):
+def extract(image, out, package="vllm", extras=()):
     match = IMAGE.fullmatch(image)
     if match is None:
         raise ValueError("IMAGE_TREE_REFERENCE_INVALID: docker.io/<repo>@sha256:<manifest>")
@@ -193,7 +214,7 @@ def extract(image, out, package="vllm"):
     manifest = json.loads(raw)
     if manifest.get("mediaType") not in MANIFEST_TYPES:
         raise ValueError(f"IMAGE_TREE_NOT_SINGLE_PLATFORM_MANIFEST: {manifest.get('mediaType')}")
-    overlay = Overlay(out, package)
+    overlay = Overlay(out, package, extras)
     layers = []
     for index, layer in enumerate(manifest["layers"]):
         if layer["mediaType"] not in GZIP_LAYERS:
@@ -214,6 +235,8 @@ def extract(image, out, package="vllm"):
               "manifest_sha256": manifest_sha, "config_digest": manifest["config"]["digest"],
               "layers": layers, "package": package, "install_root": root,
               "file_count": len(files), "files": files, "gaps": dict(sorted(overlay.gaps.items())),
+              "extras": {k: {"sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)}
+                         for k, (raw, _) in sorted(overlay.extras.items())},
               "engine_executed": False}
     (out / "image-tree.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return record
@@ -224,8 +247,9 @@ def main(argv=None):
     parser.add_argument("--image", required=True, help="docker.io/<repo>@sha256:<단일 플랫폼 manifest>")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--package", default="vllm")
+    parser.add_argument("--extra", action="append", default=[], help="패키지 밖 확인용 파일 경로 정규식(전체 일치)")
     args = parser.parse_args(argv)
-    record = extract(args.image, args.out, args.package)
+    record = extract(args.image, args.out, args.package, tuple(args.extra))
     print(json.dumps({k: record[k] for k in ("image", "install_root", "file_count", "gaps")}, ensure_ascii=False))
     return 0
 

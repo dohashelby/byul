@@ -49,7 +49,7 @@ def test_new_profile_preserves_exact_target_model_and_native032_rejection_before
     prepared=load_prepared(tmp_path/'assets/manifest.json');other=env.model_copy(deep=True);selected=deepcopy(target)
     if change=='env':other.id='ENV-OTHER'
     elif change=='target':selected['kubernetes']['engine']['pod_uid']='EXAMPLE-other'
-    elif change=='version':other.engine.version='0.32.0'
+    elif change=='version':other.engine.version='0.99.0'
     else:setattr(other.model,{'model':'id','revision':'revision','inventory':'inventory_sha256'}[change],'f'*64)
     other=other.seal()
     with pytest.raises(KubernetesCaptureError if change=='version' else ValueError):

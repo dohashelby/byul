@@ -26,14 +26,12 @@ RELEASES = {P032: '0.32.0', P033: '0.33.0'}
 CHANGED = {P032: {'vllm.v1.worker.gpu_model_runner', 'vllm.model_executor.model_loader.base_loader',
                   'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils'},
            P033: {'vllm.v1.worker.gpu_model_runner', 'vllm.model_executor.model_loader.base_loader',
-                  'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils',
-                  'vllm.v1.core.block_pool', 'vllm.v1.core.sched.scheduler',
-                  'vllm.v1.core.single_type_kv_cache_manager', 'vllm.v1.engine.output_processor'}}
+                  'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils'}}
 
 
-def _rendered(profile):
+def _rendered(profile, path='/guard-lifecycle/guard_lifecycle_sensor.py'):
     module = types.ModuleType('_release_rows_fixture')
-    module.__file__ = '/guard-lifecycle/guard_lifecycle_sensor.py'
+    module.__file__ = str(path)
     exec(compile(catalog.render_source(profile), module.__file__, 'exec', dont_inherit=True, optimize=0),
          module.__dict__)
     return module
@@ -85,7 +83,8 @@ def world(request, external, monkeypatch):  # noqa: F811
     base._context = lambda: dict(CONTEXT)
     base._open_directory = lambda p: 10
     base.threading = SimpleNamespace(RLock=threading.RLock, Thread=SilentThread, Event=threading.Event)
-    _rendered(profile).configure(base)
+    # The base records the installed sensor bytes; use the prepared asset file.
+    _rendered(profile, external / 'assets/guard_lifecycle_sensor.py').configure(base)
     settings = json.loads((external / 'assets/settings.json').read_text())
     writer = base.Writer(settings, prepared['assets']['settings.json']['sha256'], dict(CONTEXT))
     return SimpleNamespace(profile=profile, prepared=prepared, base=base, writer=writer, fake=fake, root=external)
@@ -139,10 +138,12 @@ def test_executors_accept_catalog_profiles_like_release25():
 def test_catalog_releases_open_only_base_row_features():
     for version in ('0.32.0', '0.33.0'):
         assert engine_profiles.resolve('vllm', version, 'lifecycle_release_rows').profile == 'vllm-lifecycle-release-rows/2'
-        for executor in ('request_termination', 'observation_state', 'native_route', 'initialization', 'profiler_control'):
+        for executor in ('request_termination', 'observation_state', 'native_route', 'initialization', 'profiler_observation'):
             assert resolve_executor(executor, 'kubernetes', engine='vllm', version=version) is not None
-        for feature in ('stream_buffer', 'native_lifecycle', 'unix_ipc'):
+        for feature in ('stream_buffer', 'native_input', 'scoped_consumption', 'rank_failure'):
             assert not engine_profiles.supports('vllm', version, feature)
+        for feature in ('native_lifecycle', 'unix_ipc', 'response_error', 'runner_capture', 'sampling'):
+            assert engine_profiles.supports('vllm', version, feature)
     for version in ('0.31.0', 'EXAMPLE-future'):
         assert not engine_profiles.supports('vllm', version, 'lifecycle_release_rows')
 
@@ -188,7 +189,8 @@ def test_campaign_variant_combines_release_rows_and_initialization_row(campaign)
     assert set(row['initialization_rows']) == set(init14.SOURCE_ADDITIONS)
     assert row['initialization_rows'][init14.MP] != init14.SOURCE_ADDITIONS[init14.MP]
     merged = profiles.source_hashes(campaign)
-    assert merged == {**profiles.source_hashes(release), **row['initialization_rows'], **row['profiler_rows']}
+    assert merged == {**profiles.source_hashes(release), **row['initialization_rows'], **row['profiler_rows'],
+                      **row['termination_rows']}
     assert profiles.SCHEMAS[campaign] == row['campaign']['schema'] and profiles.public_commit(campaign) == row['commit']
     assert profiles.point_sources(campaign) == profiles.point_sources(release25.PROFILE)
     assert profiles.asset_supported(campaign, catalog.render_campaign(campaign))
@@ -252,3 +254,27 @@ def test_release_source_bytes_qualify_every_profiler_and_initialization_point(re
     monkeypatch.setattr(init14, 'SOURCE_ADDITIONS', {init14.MP: legacy.SOURCE_SHA.get(init14.MP, '0' * 64)})
     with pytest.raises(ValueError):
         init14.checked_codes(module(init14.MP), legacy)
+
+
+@pytest.mark.parametrize('release', sorted(RELEASES))
+def test_release_source_bytes_qualify_every_termination_point(release, monkeypatch):
+    from guard.adapters import vllm_termination_sensor as termination23
+    row = catalog.row(release)
+    root = REPO / 'update/tests/fixtures' / ('vllm-' + row['version'])
+    assert set(row['termination_rows']) == set(termination23.SOURCE_ADDITIONS)
+    monkeypatch.setattr(termination23, 'SOURCE_ADDITIONS', dict(row['termination_rows']))
+    for name, classes in termination23.TARGETS.items():
+        module = types.ModuleType(name)
+        module.__file__ = str(root / (name.replace('.', '/') + '.py.txt'))
+        codes = termination23.checked_codes(module, legacy)
+        assert {f'{cls}.{method}' for cls, methods in classes.items() for method in methods} <= set(codes)
+    # /8 기반 행과 겹치는 모듈은 같은 설치 bytes다(판본 혼합 없음).
+    assert all(row['rows'][m] == sha for m, sha in row['termination_rows'].items() if m in row['rows'])
+
+
+def test_reviewed_changed_base_functions_are_recorded():
+    reviews = catalog.row(P033)['reviews']
+    assert set(reviews) == {'vllm.v1.core.sched.scheduler', 'vllm.v1.core.block_pool',
+                            'vllm.v1.core.single_type_kv_cache_manager', 'vllm.v1.engine.output_processor'}
+    assert set(reviews) <= set(catalog.row(P033)['rows'])
+    assert catalog.row(P032)['reviews'] == {}

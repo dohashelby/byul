@@ -197,7 +197,7 @@ def test_invalid_policy_source_configuration_rejected_before_io(tmp_path,damage)
     elif damage=='retention':values['stored_retention']='delete-anything'
     elif damage=='roles':roles['C']='KEY'
     elif damage=='same-key':keys['REQ06_B']=KEY_A
-    elif damage=='native032':env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':'0.32.0'})}).seal();values['stored_environment_sha256']=env.ref().sha256
+    elif damage=='native032':env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':'0.99.0'})}).seal();values['stored_environment_sha256']=env.ref().sha256
     elif damage=='production':world.t['lab']=False;values['stored_target_sha256']=sha256_hex(canonical_json(world.t))
     elif damage=='model':env=env.model_copy(update={'model':env.model.model_copy(update={'revision':None})})
     else:world.t['direct_targets']=[];values['stored_target_sha256']=sha256_hex(canonical_json(world.t))

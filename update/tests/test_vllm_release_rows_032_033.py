@@ -78,8 +78,8 @@ def test_release_row_opens_only_when_every_target_point_is_equal(observer, name,
     (shards.WorkerShardObserver, shards.MP, {'0.32.0', '0.33.0'}),
     # 0.33.0 요청 필드가 cache_config에서 cache_key로 바뀌었다.
     (weights.WeightsLifetimeObserver, weights.DAEMON_MODULE, {'0.32.0'}),
-    # 입력 검증 세 함수가 두 판본에서 바뀌었다(검토 전).
-    (scoped.ScopedConsumptionObserver, 'vllm.v1.engine.input_processor', set()),
+    # 입력 검증 세 함수 변경은 검토로 열었다(진입 인자만 읽음).
+    (scoped.ScopedConsumptionObserver, 'vllm.v1.engine.input_processor', {'0.32.0', '0.33.0'}),
 ])
 def test_reviewed_release_decisions(observer, name, opened):
     pins = _pins(observer.sources[name])
@@ -151,9 +151,43 @@ def test_startup_rows_leave_unreviewed_sources_closed(version):
     env = _env(version)
     with pytest.raises(ValueError, match='SUP05_CONFIG_PARSER_SOURCE_UNQUALIFIED'):
         startup.config_parser_profile(env)
-    with pytest.raises(ValueError, match='SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED'):
-        startup.compile_cache_profile(env)
     with pytest.raises(ValueError, match='LIF01_BOOT_SOURCE_UNQUALIFIED'):
         startup.source_profile(_env(version, image=_env('0.31.0').engine.image_digest))
     with pytest.raises(ValueError, match='LIF01_BOOT_SOURCE_UNQUALIFIED'):
         startup.source_profile(_env(version, commit='0' * 40))
+
+
+@pytest.mark.parametrize('version', VERSIONS)
+def test_compile_rows_read_the_tagged_release_logs(version):
+    import hashlib
+    import re as regex
+    from guard.executors import kubernetes_normal_compile_cache as compile_cache
+    env = _env(version)
+    source = compile_cache._compile_profile(SimpleNamespace(compile_cache_source=startup.compile_cache_profile), env)
+    assert source['log_prefix'] == '[backbone] '
+    for path, sha in {**source['file_sha256'], **source['aot']['file_sha256']}.items():
+        raw = (FIXTURES / f'vllm-{version}' / 'vllm' / (path + '.txt')).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == sha
+    call, message = _line(version, 'vllm/compilation/backends.py', source['directory_call_linenumber'])
+    assert call == 'logger.info(' and message == '"%sUsing cache directory: %s for vLLM\'s torch.compile",'
+    monitor = (FIXTURES / f'vllm-{version}' / 'vllm/compilation/monitor.py.txt').read_text().splitlines()
+    assert monitor[source['completion_call_linenumber'] - 1].strip() == 'logger.info(message, log_prefix, total_compile_time)'
+    for key, text in (('save_call_linenumber', '"%ssaved AOT compiled function to %s",'),
+                      ('load_call_linenumber', '"%sDirectly load AOT compilation from path %s", aot_compilation_path')):
+        call, message = _line(version, 'vllm/compilation/decorators.py', source['aot'][key])
+        assert call == 'logger.info(' and message.startswith(text.split(',')[0])
+    window = {'container_started_at': '2026-12-04T00:00:00Z', 'ready_at': '2026-12-04T00:10:00Z'}
+    lines = [b"2026-12-04T00:00:01.000000Z (EngineCore pid=7) INFO 12-04 00:00:01 [backends.py:%d] "
+             b"[backbone] Using cache directory: /cache/vllm/torch_compile_cache/0123456789/rank_0_0/backbone "
+             b"for vLLM's torch.compile" % source['directory_call_linenumber'],
+             b"2026-12-04T00:00:02.000000Z (EngineCore pid=7) INFO 12-04 00:00:02 [monitor.py:%d] "
+             b"[backbone] torch.compile took 12.34 s in total" % source['completion_call_linenumber'], b""]
+    folder, facts = compile_cache._compile_observation(b"\n".join(lines), window, source)
+    assert str(folder).endswith('/rank_0_0/backbone') and facts['reported_compile_elapsed_ms'] == 12340
+    unprefixed = b"\n".join(line.replace(b"[backbone] ", b"") for line in lines)
+    with pytest.raises(ValueError):
+        compile_cache._compile_observation(unprefixed, window, source)
+    assert regex.compile(startup.compile_cache_profile(env)['aot']['log_pattern'].encode()).fullmatch(
+        b"2026-12-04T00:00:03.000000Z (EngineCore pid=7) INFO 12-04 00:00:03 [decorators.py:%d] [backbone] saved AOT "
+        b"compiled function to /cache/vllm/torch_compile_cache/torch_aot_compile/%s/rank_0_0/model"
+        % (source['aot']['save_call_linenumber'], b'a' * 64))

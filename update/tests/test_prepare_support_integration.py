@@ -51,7 +51,7 @@ def _managed_update_inputs(tmp_path):
     cfg["update"] = {"mode": "managed"}
     env = env.model_copy(update={"engine": env.engine.model_copy(update={"image_digest": CHAT_REVIEWED_IMAGE})}).seal()
     candidate = env.model_copy(update={"id": "ENV-CANDIDATE",
-        "engine": env.engine.model_copy(update={"version": "0.32.0",
+        "engine": env.engine.model_copy(update={"version": "0.99.0",
             "image_digest": "cpu@sha256:"+"b"*64})}).seal()
     pol = policy(pack.ref(), scope={"include": ["REQ-09", "REQ-11"]}, values={
         "REQ-09": {"max_input_tokens": 127, "rejection_codes": ["400", "422"],

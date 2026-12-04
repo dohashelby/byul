@@ -21,6 +21,7 @@
         "vllm.v1.worker.gpu_worker": "e970aa29a738aa15cd963d9f9202ca6d3d504e98fd344959fd998e940472a5a0"
       },
       "review": "docs/dev-1/vllm-032-033-pin-compare.md",
+      "reviews": {},
       "rows": {
         "vllm.entrypoints.generate.base.serving": "74948d88c9e5edfed6993f749644f3da41719b8a670bb675fd837753b40b89fe",
         "vllm.entrypoints.serve.engine.serving": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
@@ -36,6 +37,18 @@
         "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388"
       },
       "schema": "guard-native-lifecycle-events/39",
+      "termination_rows": {
+        "vllm.entrypoints.openai.chat_completion.api_router": "77f858fe0079b9dd131c26d22641c79d4ac0f2b22688d033863954a8a669d7d3",
+        "vllm.model_executor.models.qwen2": "6684104ba6dc40325bb1f6e632ec90633fa83a7b95883bb2181e9dc0008c3e21",
+        "vllm.model_executor.offloader.base": "982e295299e2a282703ef6bec91897883f187f1ca31c21b6b46bda9566e09303",
+        "vllm.v1.core.sched.scheduler": "d9a39870286c424cef2fc0730e24092ee3df67e848608e2278944846bab804ae",
+        "vllm.v1.request": "dd7c30bf8b0894dc123a739c299c0133566f8cc075b081e45905f1c29506e69d",
+        "vllm.v1.worker.gpu.async_utils": "1797a8abdb46bba9d30d0507d725796ec72ad836f6778a1ece4590fd74b911c9",
+        "vllm.v1.worker.gpu.ec_connector": "ea65e79446ce84fa0573ed4dc52129a80d80be66a08380189c25e3811a793cc7",
+        "vllm.v1.worker.gpu.kv_connector": "7d9fec7b8b81c09c0bd87e5b9b4e2b829b0231b5805e86111df6a1eef2b4fe97",
+        "vllm.v1.worker.gpu.model_runner": "5240fe8d62d403e466a4aa07a28fb7af5c0f1e9b9c3bb08c4003185bde461f87",
+        "vllm.v1.worker.gpu.states": "5ca84b57d4f4233ba4013ed42f44b7917cdd7a14b6ea4dabf4ba8de5c9d5f4d6"
+      },
       "version": "0.32.0"
     },
     {
@@ -59,19 +72,49 @@
         "vllm.v1.worker.gpu_worker": "e46a2659842b5b0238ca5d13ecb4a2dcff91f028493a7117d666edb0785a742c"
       },
       "review": "docs/dev-1/vllm-032-033-pin-compare.md",
+      "reviews": {
+        "vllm.v1.core.block_pool": {
+          "BlockPool.free_blocks": "null 블록을 참조 수 감소 전에 건너뛴다. null 블록은 해제 대상이 아니던 것과 같고, 받는 블록 목록 인자는 같다."
+        },
+        "vllm.v1.core.sched.scheduler": {
+          "Scheduler.finish_requests": "WAITING_FOR_REMOTE_KVS(원격 KV 전송) 상태의 지연 해제 조건만 바뀌었다. KV 전송이 없는 구성에서는 실행되지 않고, 읽는 request_ids·request·requests는 같다."
+        },
+        "vllm.v1.core.single_type_kv_cache_manager": {
+          "SingleTypeKVCacheManager.pop_blocks_for_free": "반환 목록에서 앞쪽 null 블록(sliding window 건너뜀)을 뺀다. 전체 attention 모델에서는 같은 목록이다."
+        },
+        "vllm.v1.engine.output_processor": {
+          "OutputProcessor._finish_request": "n>1 부모 요청의 자식 집합에서 끝난 요청을 지운다. 종료 요청 ID와 상태 제거는 같다."
+        }
+      },
       "rows": {
         "vllm.entrypoints.generate.base.serving": "779bca23fdde29e926deffdc335a88cab960c29b9368b73fd6bf1b9da5c4d14d",
         "vllm.entrypoints.openai.completion.api_router": "1a165944d49b0255bae3fff1da204b83afefe0bfd4063932a2fe0f0b11310605",
         "vllm.entrypoints.openai.models.serving": "12cb693f1bb11da87de829fc8a096ca905f45e97325c0f695ef2fc9e7a6e88df",
         "vllm.entrypoints.serve.engine.serving": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+        "vllm.v1.core.block_pool": "64d304d2b431a6ce9a0a0425610122354e1ac11b6aff1ca7d467d4218183774c",
         "vllm.v1.core.kv_cache_manager": "39ae1c1564a034fd59736a92d962bfab5a0af03529e01349b765422dbd5a355d",
+        "vllm.v1.core.sched.scheduler": "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a",
+        "vllm.v1.core.single_type_kv_cache_manager": "4b8c34ff759855b94a5a3a4a3a1b4784077f27077539e01509c1b3f72e75455f",
         "vllm.v1.engine.async_llm": "73ef3bfe5352efa4104fd36a6053e5044f5347b36b197a745361dfe195d5800e",
         "vllm.v1.engine.core": "d02d32df5d15f0a8b8ffc731ed4bc6f7fcb68b8a9273ec5e4c5d1ab4bd7d7e01",
         "vllm.v1.engine.input_processor": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+        "vllm.v1.engine.output_processor": "f855e23e61ad572dd463b2f97e0cb5c6786f7530b15eb05cdf5bf27c3b0c35a1",
         "vllm.v1.worker.cpu_model_runner": "d2810a0bae39552342cb447d4e864763e76c5802422d830a9022d084263fc50c",
         "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388"
       },
       "schema": "guard-native-lifecycle-events/40",
+      "termination_rows": {
+        "vllm.entrypoints.openai.chat_completion.api_router": "dba087f61dd7accc90999bd303123a0c407e5c617cf5a3a7a7974c1314d2392a",
+        "vllm.model_executor.models.qwen2": "6684104ba6dc40325bb1f6e632ec90633fa83a7b95883bb2181e9dc0008c3e21",
+        "vllm.model_executor.offloader.base": "982e295299e2a282703ef6bec91897883f187f1ca31c21b6b46bda9566e09303",
+        "vllm.v1.core.sched.scheduler": "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a",
+        "vllm.v1.request": "dd7c30bf8b0894dc123a739c299c0133566f8cc075b081e45905f1c29506e69d",
+        "vllm.v1.worker.gpu.async_utils": "af54328bad11b63b09ea8fff7756354c59c58a6713499e7e94b566309331896c",
+        "vllm.v1.worker.gpu.ec_connector": "ea65e79446ce84fa0573ed4dc52129a80d80be66a08380189c25e3811a793cc7",
+        "vllm.v1.worker.gpu.kv_connector": "bb70716b5ed291af5e54e2ffa9ca4b549d51e92355fa65f3f88253c9500daeb4",
+        "vllm.v1.worker.gpu.model_runner": "9145e2601f9e93db5e6c7e648c6741cff55f2a49f046800f79311e4977550121",
+        "vllm.v1.worker.gpu.states": "ae5d600c17fbad3a529a27b234ca48ffd3ffe21a99e6866c9570906a76f3115f"
+      },
       "version": "0.33.0"
     }
   ],

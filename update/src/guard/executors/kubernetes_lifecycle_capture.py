@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from guard.models import canonical_json, sha256_hex
 from guard.adapters import vllm_safe_open_mapping_sensor as mapping_sensor
+from guard.adapters import vllm_lifecycle_release_catalog as release_catalog
 from guard.adapters import vllm_ready_endpoint_sensor as endpoint_sensor,vllm_ready_endpoint_contract as endpoint_contract
 from guard.adapters import vllm_worker_generation_sensor as generation_sensor
 from guard.adapters import vllm_worker_initialization_sensor as joint_sensor
@@ -106,7 +107,7 @@ class KubernetesLifecycleReader:
         if prepared.get('profile')==release_observation.RANK_PROFILE and not supports(env.engine.name,env.engine.version,'rank_release_rows'):
             raise KubernetesCaptureError()
         if prepared.get("profile")==sglang_sensor.PROFILE and not supports(env.engine.name,env.engine.version,sglang_sensor.PROFILE):raise KubernetesCaptureError()
-        if prepared.get("profile") in {fault_sensor.PROFILE,termination_sensor.PROFILE,*campaign_sensor.PROFILES,rank_sensor.PROFILE,init_sensor.PROFILE,init_release.PROFILE,profiler_sensor.PROFILE,release_observation.STREAM_PROFILE,release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE,weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} and not supports(env.engine.name,env.engine.version):
+        if prepared.get("profile") in {fault_sensor.PROFILE,termination_sensor.PROFILE,*campaign_sensor.PROFILES,*release_catalog.CAMPAIGN_PROFILES,rank_sensor.PROFILE,init_sensor.PROFILE,init_release.PROFILE,profiler_sensor.PROFILE,release_observation.STREAM_PROFILE,release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE,weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} and not supports(env.engine.name,env.engine.version):
             raise KubernetesCaptureError()
         if prepared.get("profile") in {online.PROFILE,attempt.PROFILE,output_sensor.PROFILE} and not supports(env.engine.name, env.engine.version):
             raise KubernetesCaptureError()

@@ -15,8 +15,12 @@ from . import vllm_lifecycle_release_rows_sensor as template
 from . import vllm_lifecycle_release_sensor as release25
 from . import vllm_lifecycle_sensor as base
 
-_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review', 'initialization_rows', 'profiler_rows', 'campaign'}
+_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review', 'initialization_rows', 'profiler_rows', 'termination_rows', 'reviews', 'campaign'}
 PROFILER_MODULES = {'vllm.profiler.wrapper', 'vllm.v1.worker.gpu_worker', 'vllm.entrypoints.serve.profile.api_router'}
+TERMINATION_MODULES = {'vllm.v1.core.sched.scheduler', 'vllm.v1.request', 'vllm.v1.worker.gpu.model_runner', 'vllm.v1.worker.gpu.states',
+                       'vllm.v1.worker.gpu.async_utils', 'vllm.entrypoints.openai.chat_completion.api_router',
+                       'vllm.v1.worker.gpu.kv_connector', 'vllm.v1.worker.gpu.ec_connector', 'vllm.model_executor.models.qwen2',
+                       'vllm.model_executor.offloader.base'}
 MP = 'vllm.v1.executor.multiproc_executor'
 
 
@@ -37,6 +41,12 @@ def _catalog():
                 or re.fullmatch(r'[0-9a-f]{64}', row['initialization_rows'][MP]) is None
                 or set(row['profiler_rows']) != PROFILER_MODULES
                 or any(re.fullmatch(r'[0-9a-f]{64}', sha) is None for sha in row['profiler_rows'].values())
+                or set(row['termination_rows']) != TERMINATION_MODULES
+                or any(re.fullmatch(r'[0-9a-f]{64}', sha) is None for sha in row['termination_rows'].values())
+                or type(row['reviews']) is not dict or not set(row['reviews']) <= set(row['rows'])
+                or any(type(points) is not dict or not points or any(type(text) is not str or not text for text in points.values())
+                       for points in row['reviews'].values())
+                or any(name in row['rows'] and row['rows'][name] != sha for name, sha in row['termination_rows'].items())
                 or set(row['campaign']) != {'profile', 'schema'}
                 or re.fullmatch(r'vllm-native-lifecycle-metadata/[0-9]+', row['campaign']['profile']) is None
                 or row['campaign']['schema'] != row['campaign']['profile'].replace('vllm-native-lifecycle-metadata', 'guard-native-lifecycle-events')):
@@ -140,7 +150,8 @@ def campaign_spec(profile):
     return {'profile': profile, 'schema': release['campaign']['schema'], 'commit': release['commit'],
             'files': dict(sorted(campaign_files(profile).items())),
             'initialization_rows': dict(release['initialization_rows']),
-            'profiler_rows': dict(sorted(release['profiler_rows'].items()))}
+            'profiler_rows': dict(sorted(release['profiler_rows'].items())),
+            'termination_rows': dict(sorted(release['termination_rows'].items()))}
 
 
 def render_campaign(profile):
@@ -150,6 +161,7 @@ def render_campaign(profile):
 
 
 def campaign_source_rows(profile, base_sources):
-    """Module pins of the variant: /8 with the release rows, plus the release initialization and profiler rows."""
+    """Module pins of the variant: /8 with the release rows, plus the release initialization, profiler and termination rows (configure order)."""
     release = row(campaign_release(profile))
-    return {**source_rows(release['profile'], base_sources), **release['initialization_rows'], **release['profiler_rows']}
+    return {**source_rows(release['profile'], base_sources), **release['initialization_rows'], **release['profiler_rows'],
+            **release['termination_rows']}

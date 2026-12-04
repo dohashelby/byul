@@ -183,11 +183,12 @@ def parse_recording(raw, prepared):
             *profiles.source_hashes(prepared['profile']), *profiles.point_sources(prepared['profile'])}
     if release_rows.contains(prepared['profile']) or release_rows.is_campaign(prepared['profile']):
         words = words | {profiles.public_commit(prepared['profile'])}
-    if release_rows.is_campaign(prepared['profile']):
-        selected_release = release_rows.row(release_rows.campaign_release(prepared['profile']))
-        words = words | {*selected_release['profiler_rows'].values(), *selected_release['initialization_rows'].values()}
     elif base_profile in {release_sensor.PROFILE, init_release.PROFILE}:
         words = words | {release_sensor.COMMIT}
+    if release_rows.is_campaign(prepared['profile']):
+        selected_release = release_rows.row(release_rows.campaign_release(prepared['profile']))
+        words = words | {*selected_release['profiler_rows'].values(), *selected_release['initialization_rows'].values(),
+                         *selected_release['termination_rows'].values()}
     if is_termination:
         keys=keys|termination_metadata.FIELDS|termination_metadata.STATE_FIELDS|termination_metadata.SCHEDULER_FIELDS
         words=words|{'TERMINATION',termination_sensor.EVENT_SCHEMA,*termination_metadata.PHASES,*termination_metadata.POINT_MODULES,*termination_metadata.POINT_MODULES.values(),*termination_sensor.SOURCE_ADDITIONS,*termination_sensor.RUNTIME_CODE_CONTRACTS,'main','copy','native-exception','observer-bound','stream-unavailable'}
@@ -380,7 +381,9 @@ def parse_recording(raw, prepared):
                     or payload['finished_ns'] is not None and payload['finished_ns'] > row['monotonic_ns']):
                 raise ValueError('BASELINE_STARTUP_CLOCK_INVALID')
         if row['event']=='TERMINATION':
-            termination_metadata.validate_sample(payload)
+            termination_metadata.validate_sample(payload, sources=(
+                release_rows.row(release_rows.campaign_release(prepared['profile']))['termination_rows']
+                if release_rows.is_campaign(prepared['profile']) else None))
             if termination_runtime is not None and termination_runtime!=payload['observer_runtime']:raise ValueError('TERMINATION_OBSERVER_RUNTIME_MISMATCH')
             termination_runtime=payload['observer_runtime'];termination_events+=1
             if not is_termination:raise ValueError('TERMINATION_PROFILE_INVALID')

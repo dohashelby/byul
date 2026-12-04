@@ -9,7 +9,7 @@ from typing import Mapping
 from urllib.parse import urlsplit
 
 from . import vllm_engine_callback_sensor as sensor
-from .vllm import REQUEST_BINDING_GPU_IMAGE
+from .vllm import GPU_033_IMAGE, REQUEST_BINDING_GPU_032_IMAGE, REQUEST_BINDING_GPU_IMAGE
 
 SOURCE_COMMIT = "db9527a46873454610df6dbedf79a36d6bf1a7f6"
 SOURCES = {
@@ -122,6 +122,60 @@ PROFILES = MappingProxyType({
         }),
         response_id_pattern=r"(?:chatcmpl|cmpl)-[0-9a-f]{16}",
         private_response_identity=True,
+    ),
+    # 0.32.0·0.33.0: the request-ID path is the same as 0.31.0 (random_uuid 64-bit 016x,
+    # _base_request_id, "cmpl-" + "-{i}" child, "chatcmpl-", assign_request_id and
+    # VLLM_DISABLE_REQUEST_ID_RANDOMIZATION). Input validation moved into the renderer but
+    # the observed entry arguments are the same (docs/dev-1/vllm-032-033-pin-compare.md).
+    "0.32.0": CaptureProfile(
+        source_commit="5df63a7203cdb9328d824a27b682e77c7b9928be",
+        sources=MappingProxyType({
+            "entrypoints/serve/engine/serving.py": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+            "entrypoints/openai/completion/serving.py": "bf3a2167da91e1e70d55b86345e9debdb5bd936837a583c318302457a27a9d88",
+            "v1/engine/input_processor.py": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+            "v1/engine/async_llm.py": "3491dde64ef226b9f65e4341c944615cf6ebd23de3210293dc66767c4c18365c",
+            "entrypoints/openai/completion/protocol.py": "b52f1211a6b9e3fef69653949d3cee2cfabd387a6601d7c81f73569fa81c2987",
+            "entrypoints/openai/chat_completion/serving.py": "5e619c0a6866758a247c76e7b8c472f6e008ddbc720f7efe47cc6776cb986d4f",
+            "entrypoints/openai/chat_completion/protocol.py": "8744d5e2004b2d376e34cf17de51c919bca6d81b0cc8392da138db1ef05a7c61",
+        }),
+        image=REQUEST_BINDING_GPU_032_IMAGE,
+        callback_root=sensor.ROOT,
+        source_root_key="vllm_source_root",
+        required_environment=MappingProxyType({
+            "VLLM_DISABLE_REQUEST_ID_RANDOMIZATION": "1",
+            "VLLM_USE_V2_MODEL_RUNNER": "0",
+        }),
+        response_rules=MappingProxyType({
+            "REQ-08": ("/v1/chat/completions", "chatcmpl-", ""),
+            "REQ-09": ("/v1/completions", "cmpl-", "-0"),
+            "REQ-10": ("/v1/completions", "cmpl-", "-0"),
+        }),
+        response_id_pattern=r"(?:chatcmpl|cmpl)-[0-9a-f]{16}",
+    ),
+    "0.33.0": CaptureProfile(
+        source_commit="4ba787ec9959e566d3b587a796dff07673324da5",
+        sources=MappingProxyType({
+            "entrypoints/serve/engine/serving.py": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+            "entrypoints/openai/completion/serving.py": "b2556daa8eb0573bb9d05e8456da1dc7e30c76979705bb3f293230b09be41417",
+            "v1/engine/input_processor.py": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+            "v1/engine/async_llm.py": "73ef3bfe5352efa4104fd36a6053e5044f5347b36b197a745361dfe195d5800e",
+            "entrypoints/openai/completion/protocol.py": "4df392bd500ecef0a642f33b60c4a442301db5d5c34e68abf264ae4cdd36d41b",
+            "entrypoints/openai/chat_completion/serving.py": "fbe6d3360b3a407ff4b3e3539e73d4565dc0370112a382689bc268520b86c245",
+            "entrypoints/openai/chat_completion/protocol.py": "e112a3c4c23e7a2e82a1964b39102d7209621f81f37810e741cf963cd50e1ec1",
+        }),
+        image=GPU_033_IMAGE,
+        callback_root=sensor.ROOT,
+        source_root_key="vllm_source_root",
+        required_environment=MappingProxyType({
+            "VLLM_DISABLE_REQUEST_ID_RANDOMIZATION": "1",
+            "VLLM_USE_V2_MODEL_RUNNER": "0",
+        }),
+        response_rules=MappingProxyType({
+            "REQ-08": ("/v1/chat/completions", "chatcmpl-", ""),
+            "REQ-09": ("/v1/completions", "cmpl-", "-0"),
+            "REQ-10": ("/v1/completions", "cmpl-", "-0"),
+        }),
+        response_id_pattern=r"(?:chatcmpl|cmpl)-[0-9a-f]{16}",
     ),
 })
 

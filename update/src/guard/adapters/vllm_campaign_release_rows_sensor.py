@@ -1,11 +1,11 @@
 """One native lifecycle install per campaign engine release, from catalog release rows (SPEC).
 
-Same composition as the 0.30.0 campaign variant /37 (2026-11-30 user decision A):
+Same composition as the 0.31.0 campaign variant /38 over release rows (2026-11-30 user decision A):
 the /8 base, the release rows of one catalog release (rendered release-rows
 template), the /14 initialization observer with that release's multiproc row, the /15
 profiler observer with that release's wrapper/worker/router rows, and the /23
-checkpoint writer only (no termination observation: its runner rows are 0.31.0
-sources). Each member file is installed unchanged and loaded from its
+termination observer with that release's scheduler/runner/connector rows (the
+0.31.0 /38 stacking order). Each member file is installed unchanged and loaded from its
 exact pinned bytes listed in SPEC['files']. The shipped /37·/38 composite bytes are
 not touched. No engine imports or installation occur on module import.
 """
@@ -58,17 +58,14 @@ def _private_base():
     termination = _load('guard_lifecycle_termination.py', 'termination')
     release.configure(base)
     for member, rows, error in ((initialization, SPEC['initialization_rows'], 'INITIALIZATION'),
-                                (profiler, SPEC['profiler_rows'], 'PROFILER')):
+                                (profiler, SPEC['profiler_rows'], 'PROFILER'),
+                                (termination, SPEC['termination_rows'], 'TERMINATION')):
         if set(member.SOURCE_ADDITIONS) != set(rows):
             raise ValueError(error + '_RELEASE_ROWS_UNAVAILABLE')
         member.SOURCE_ADDITIONS = dict(rows)
     initialization.configure(base)
     profiler.configure(base)
-    writer = base.Writer
-
-    class CheckpointWriter(termination.CheckpointWriterMixin, writer):
-        _checkpoint_directory = staticmethod(base._open_directory)
-    base.Writer = CheckpointWriter
+    termination.configure(base)
     base.PROFILE, base.SCHEMA, base.COMMIT = SPEC['profile'], SPEC['schema'], SPEC['commit']
     base.__file__ = ROOT + '/guard_lifecycle_sensor.py'
     return base

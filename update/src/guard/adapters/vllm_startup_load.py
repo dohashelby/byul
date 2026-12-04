@@ -1,5 +1,7 @@
 """Source pins for stock CUDA V1 startup observations."""
 
+import re
+
 from .vllm import REQUEST_BINDING_GPU_IMAGE
 
 
@@ -70,12 +72,16 @@ _SOURCE_PROFILES = {
     },
     # 0.32.0·0.33.0: 이미지 설치 bytes(태그 원본과 같음). 로그 호출 줄은 0.31.0 행과 문구·인자 블록이 같은
     # 호출로 옮겼고 weight_utils 판단 구간은 세 판본이 같다(docs/dev-1/vllm-032-033-pin-compare.md).
-    # compile 완료 로그(0.32.0부터 info·tag 접두)와 config parser(transformers bytes 미확인) 항목은 없다.
+    # compile 로그는 0.32.0부터 모델 tag 접두("[backbone] ")가 붙는다(디렉터리·완료·AOT 저장·적재 모두).
+    # config parser 항목은 transformers 설치 bytes 확인 전이라 없다.
     "0.32.0": {
         "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
         "commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
         "line": 5149,
         "graph_capture_line": 6581,
+        "compile_backend": ("938d729926fe0681a2f9c0fff72428520e1099eeb38a0d62756dccb47596a065", 1104),
+        "compile_monitor": ("c0afa328d44b4a0afff4195c94c613675b174c06d97a47325d30f27718bb445b", 62, "[backbone] "),
+        "compile_aot": ("605fb8b1df7503dc17743e336d1a398a79c698fd05513d4bb2e462b3a1aa9fd7", 743, 319),
         "safetensors_reader": {
             "file_sha256": {
                 "model_executor/model_loader/weight_utils.py":
@@ -100,6 +106,9 @@ _SOURCE_PROFILES = {
         "commit": "4ba787ec9959e566d3b587a796dff07673324da5",
         "line": 5088,
         "graph_capture_line": 6516,
+        "compile_backend": ("5b860bbb94374d83bdc9a4a050d33faaf44384b9c44193741b0e75009c1145c1", 1125),
+        "compile_monitor": ("c0afa328d44b4a0afff4195c94c613675b174c06d97a47325d30f27718bb445b", 62, "[backbone] "),
+        "compile_aot": ("cec7c84bb2d4c36349a25048ee546fb6f8104215ad8c72f263ff28537e19247e", 752, 326),
         "safetensors_reader": {
             "file_sha256": {
                 "model_executor/model_loader/weight_utils.py":
@@ -186,25 +195,29 @@ def compile_cache_profile(env):
     if profile is None or "compile_backend" not in profile:
         raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
     backend_sha256, directory_line = profile["compile_backend"]
+    monitor_sha256, completion_line, log_prefix = profile.get(
+        "compile_monitor", ("43b24c5cb1bc4d32dc979f3222596905c7b3acc58415328a234402e6edc76abf", 53, ""))
     source = {
         "file_sha256": {
             "compilation/backends.py": backend_sha256,
-            "compilation/monitor.py": "43b24c5cb1bc4d32dc979f3222596905c7b3acc58415328a234402e6edc76abf",
+            "compilation/monitor.py": monitor_sha256,
         },
         "directory_call_linenumber": directory_line,
-        "completion_call_linenumber": 53,
+        "completion_call_linenumber": completion_line,
         "cache_env": "VLLM_CACHE_ROOT",
         "cache_root": "/cache/vllm",
         "relative_directory_pattern": "torch_compile_cache/[0-9a-f]{10}/rank_0_0/backbone",
         "artifact_name": "vllm_compile_cache.py",
     }
+    if log_prefix:
+        source["log_prefix"] = log_prefix
     if aot := profile.get("compile_aot"):
         source_sha256, save_line, load_line = aot
         source["aot"] = {
             "file_sha256": {"compilation/decorators.py": source_sha256},
             "save_call_linenumber": save_line,
             "load_call_linenumber": load_line,
-            "log_pattern": _AOT_LOG_PATTERN,
+            "log_pattern": _AOT_LOG_PATTERN.replace(r"(?:saved AOT", re.escape(log_prefix) + r"(?:saved AOT", 1),
         }
     return source
 

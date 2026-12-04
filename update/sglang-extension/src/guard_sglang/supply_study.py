@@ -5,15 +5,67 @@ from pathlib import Path
 from guard.collectors.file import load_bounded_json, load_environment, load_policy
 from guard.core.select import select
 from guard.executors.running_image_approval import validate_image_approval_policy
-from guard.models import DataOrigin, Mode, Policy, canonical_json, load_pack, new_id, sha256_hex
+from guard.models import DataOrigin, Kind, Mode, Policy, canonical_json, load_pack, new_id, sha256_hex
+from guard.runtime.bounded import strict_json
 from guard.store import Store
-from guard.store.packs import put_pack
+from guard.store.packs import get_pack, put_pack
 
 from .catalog import RELEASES, validate_pack_scope
-from .field_preparation import read_pinned_observer_document
 from .native_c.trial_scope import _scope
-from .supply_installation import validate_approval_inventory
-from .supply_pack import stage_supply_pack
+from .supply_installation import review_supply_installation, validate_approval_inventory
+from .supply_pack import _PACK_ID, stage_supply_pack
+
+
+def supply_study_scope(store, plan_ref, side):
+    if plan_ref.kind != Kind.PLAN or side not in RELEASES:
+        raise ValueError("SGLANG_SUP04_PLAN_SELECTION_INVALID")
+    plan = store.resolve(plan_ref)
+    if (plan.mode != Mode.update or len(plan.inputs.environments) != len(RELEASES)
+            or {item.check_id for item in plan.items if item.selected} != {"SUP-04"}):
+        raise ValueError("SGLANG_SUP04_PLAN_SELECTION_INVALID")
+    pack = get_pack(store, plan.inputs.pack)
+    policy = store.resolve(plan.inputs.policy)
+    if (pack.manifest.pack_id != _PACK_ID or pack.manifest.engines != ["sglang"]
+            or policy.pack != plan.inputs.pack or policy.data_origin != DataOrigin.EXAMPLE
+            or policy.source_document_sha256 is None):
+        raise ValueError("SGLANG_SUP04_EXAMPLE_POLICY_REQUIRED")
+    env = store.resolve(plan.inputs.environments[list(RELEASES).index(side)])
+    _scope(env)
+    if env.engine.version != RELEASES[side] or env.engine.image_digest not in policy.values["SUP-04"]["approved_image_digests"]:
+        raise ValueError("SGLANG_SUP04_APPROVED_IMAGE_REQUIRED")
+    return plan, policy, env
+
+
+def review_study_installation(store, plan_ref, side, study, collection, approved_raw):
+    """Compare only against the approval sealed in this study's policy."""
+    plan, policy, env = supply_study_scope(store, plan_ref, side)
+    if (type(study) is not dict or study.get("schema") != "guard-sglang-sup04-study-preparation/1"
+            or study.get("plan") != plan.ref().model_dump(mode="json")
+            or study.get("policy") != policy.ref().model_dump(mode="json")
+            or type(collection) is not dict
+            or collection.get("schema") != "guard-sglang-selected-installation-collection/1"
+            or collection.get("plan") != study["plan"] or collection.get("policy") != study["policy"]
+            or collection.get("environment") != env.ref().model_dump(mode="json")):
+        raise ValueError("SGLANG_SUP04_STUDY_COLLECTION_SCOPE_INVALID")
+    approvals = study.get("input_approval_refs")
+    if (type(approvals) is not dict or sha256_hex(canonical_json(approvals)) != policy.source_document_sha256
+            or approvals["approved"][side]["environment"] != collection["environment"]):
+        raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
+    candidate = collection.get("candidate")
+    if collection.get("status") != "COLLECTED" or candidate is None:
+        return {"comparison_performed": False, "reason": "BOUND_INSTALLATION_COLLECTION_INCOMPLETE",
+                "whole_scope_complete": False}
+    raw = collection["raw_stdout"]
+    if (type(candidate) is not dict or type(raw) is not bytes or sha256_hex(raw) != collection.get("raw_stdout_sha256")
+            or strict_json(raw, limit=2 * 1024 * 1024) != candidate.get("packet")
+            or candidate.get("collection_usable") is not True):
+        raise ValueError("SGLANG_SUP04_ORIGINAL_COLLECTION_CHANGED")
+    comparison = review_supply_installation(
+        approved_raw, canonical_json(candidate["comparison"]), version=env.engine.version,
+        approval_sha256=approvals["approved"][side]["approval_sha256"],
+        observation_sha256=candidate["comparison_sha256"],
+    )
+    return {**comparison, "comparison_performed": True, "raw_stdout_sha256": sha256_hex(raw)}
 
 
 def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
@@ -32,7 +84,7 @@ def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
         raise ValueError("SGLANG_SUP04_EXAMPLE_POLICY_REQUIRED")
     values = policy.values["SUP-04"]
     validate_image_approval_policy(values)
-    environments, approved = [], {}
+    environments, approved, approval_originals = [], {}, {}
     for side, version in RELEASES.items():
         row = inputs["sides"][side]
         if (type(row) is not dict or set(row) != {"environment", "approval", "approval_sha256"}
@@ -42,9 +94,13 @@ def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
         _scope(env)
         if env.engine.version != version or env.engine.image_digest not in values["approved_image_digests"]:
             raise ValueError("SGLANG_SUP04_APPROVED_IMAGE_REQUIRED")
-        path = root / row["approval"]
-        doc = read_pinned_observer_document(path, row["approval_sha256"], 2 * 1024 * 1024)
-        validate_approval_inventory(doc, version)
+        limit = 2 * 1024 * 1024
+        with (root / row["approval"]).open("rb") as stream:
+            original = stream.read(limit + 1)
+        if len(original) > limit or sha256_hex(original) != row["approval_sha256"]:
+            raise ValueError("SGLANG_SUP04_APPROVAL_PIN_MISMATCH")
+        validate_approval_inventory(strict_json(original, limit=limit), version)
+        approval_originals[side] = original
         environments.append(env)
         approved[side] = {"environment": env.ref().model_dump(mode="json"),
                           "approval_sha256": row["approval_sha256"]}
@@ -61,6 +117,9 @@ def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
         raise ValueError("SGLANG_SUP04_PLAN_SELECTION_INVALID")
     store = Store(store_path)
     put_pack(store, derived.path, expected_ref=derived.ref())
+    for original in approval_originals.values():
+        store.put_artifact(original)
+    store.put_artifact(canonical_json(source))
     store.put_many([scoped, *environments, plan])
     return {"schema": "guard-sglang-sup04-study-preparation/1", "plan": plan.ref().model_dump(mode="json"),
             "pack": derived.ref().model_dump(mode="json"), "policy": scoped.ref().model_dump(mode="json"),

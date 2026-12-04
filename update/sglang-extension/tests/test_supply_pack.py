@@ -86,7 +86,7 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
     args = ["prepare-sup04-study", "--baseline-pack", str(baseline), "--inputs", str(inputs),
             "--directory", str(staged), "--store", str(store_path), "--out", str(out)]
     if digest_changed:
-        with pytest.raises(ValueError, match="OBSERVER_ARCHIVE_PIN_MISMATCH"):
+        with pytest.raises(ValueError, match="SUP04_APPROVAL_PIN_MISMATCH"):
             main(args)
         assert not staged.exists() and not store_path.exists()
         return
@@ -100,3 +100,46 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
     assert scoped.values == base.values and scoped.data_origin.value == "EXAMPLE"
     assert scoped.source_document_sha256 == sha256_hex(canonical_json(receipt["input_approval_refs"]))
     assert not list(store.iter_kind("EVD")) and not receipt["field_execution"]
+    approved = (tmp_path / "candidate-approval.json").read_bytes()
+    assert (store.root / "artifacts" / sha256_hex(approved)).read_bytes() == approved
+    observed = {**json.loads(approved), "kind": "observed"}
+    packet = {"schema": "guard-sglang-installation-observation/1"}
+    raw = canonical_json(packet)
+    collection = {
+        "schema": "guard-sglang-selected-installation-collection/1",
+        "plan": receipt["plan"], "policy": receipt["policy"], "status": "COLLECTED",
+        "environment": plan.inputs.environments[1].model_dump(mode="json"),
+        "raw_stdout": raw, "raw_stdout_sha256": sha256_hex(raw),
+        "candidate": {"comparison": observed, "comparison_sha256": sha256_hex(canonical_json(observed)),
+                      "packet": packet, "collection_usable": True},
+    }
+    provider = get_provider("sglang")
+    def assess(target, original=approved):
+        return provider.evidence_contract("sglang_owned_study_installation_review", store, plan.ref(),
+                                          "candidate", receipt, target, original)
+
+    assert assess(collection)["inventory_matches"]
+    assert not assess({**collection, "status": "INCOMPLETE"})["comparison_performed"]
+    with pytest.raises(ValueError, match="ORIGINAL_CHANGED"):
+        assess(collection, approved + b" ")
+    with pytest.raises(ValueError, match="ORIGINAL_COLLECTION_CHANGED"):
+        assess({**collection, "raw_stdout": raw + b" "})
+
+    baseline_approval = json.loads((tmp_path / "baseline-approval.json").read_bytes())
+    baseline_observed = {**baseline_approval, "kind": "observed"}
+    baseline_collection = {**collection, "environment": plan.inputs.environments[0].model_dump(mode="json"),
+        "candidate": {**collection["candidate"], "comparison": baseline_observed,
+                      "comparison_sha256": sha256_hex(canonical_json(baseline_observed))}}
+    writer = Store(store_path)
+    pair = {"baseline": baseline_collection, "candidate": collection}
+    run = lambda selected: provider.evidence_contract(
+        "sglang_owned_publish_supply_archive", writer, plan.ref(), "ATTEMPT-EXAMPLE-SUPPLY", receipt, selected)
+    report = run(pair)
+    assert run(pair) == report
+    outcome = writer.resolve(Ref.model_validate(report["report"]))
+    assert not outcome.official and not report["whole_scope_complete"] and not report["new_live_execution"]
+    evidence_objects = [writer.resolve(Ref.model_validate(value)) for value in report["evidence"]]
+    assert {item.side.value for item in evidence_objects} == {"baseline", "candidate"}
+    assert all(item.execution.status.value == "ABORTED" and item.check_id == "SUP-04" for item in evidence_objects)
+    assert all(any(asset.sha256 == sha256_hex(raw) for asset in item.artifacts) for item in evidence_objects)
+    assert len(report["results"]) == 2

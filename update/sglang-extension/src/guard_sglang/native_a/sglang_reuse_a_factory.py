@@ -80,7 +80,11 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_strict_gateway_preflight':
+    if name=='sglang_owned_normal_code_candidates':
+        from .sglang_reuse_a_normal_code import normal_code_candidates as selected
+    elif name=='sglang_owned_approved_normal_code':
+        from .sglang_reuse_a_normal_code import approved_normal_code_receipt as selected
+    elif name=='sglang_owned_strict_gateway_preflight':
         from .sglang_reuse_a_field_review import gateway_source_preflight as selected
     elif name=='sglang_owned_field_trials':
         from .sglang_reuse_a_field_review import review_field_trials as selected

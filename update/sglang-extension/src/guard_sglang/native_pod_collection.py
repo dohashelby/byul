@@ -99,6 +99,8 @@ def collect_selected_model_inputs(store, plan_ref, side, check, target, *, limit
 
 
 class _PodReaders:
+    exec_script = _EXEC
+
     def __init__(self, transport, recipe):
         self.transport = transport
         self.recipe = recipe
@@ -136,7 +138,7 @@ class _PodReaders:
         payload = canonical_json({"source": b64encode(source).decode(), "stdin": b64encode(stdin).decode()})
         cmd = [transport.binary, f"--context={transport.binding['context']}", f"--request-timeout={budget:.3f}s",
                f"--namespace={engine['namespace']}", "exec", "-i", engine["pod"],
-               f"--container={engine['container']}", "--", "python3", "-I", "-S", "-c", _EXEC,
+               f"--container={engine['container']}", "--", "python3", "-I", "-S", "-c", self.exec_script,
                f"{budget:.3f}", source_sha, stdin_sha]
         capture = transport.runner(cmd, timeout=budget, input_bytes=payload, env_extra={},
                                    max_stdout_bytes=stdout_limit, max_stderr_bytes=4096)

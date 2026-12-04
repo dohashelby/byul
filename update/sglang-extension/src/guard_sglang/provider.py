@@ -26,6 +26,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_strict_gateway_preflight", "sglang_owned_field_trials", "sglang_owned_strict_code_executor",
     "sglang_owned_input_exact_selection_bind",
     "sglang_owned_input_native_membership", "sglang_owned_input_membership_capture",
+    "sglang_owned_normal_code_candidates", "sglang_owned_approved_normal_code",
 })
 
 _OBSERVATION_CONTRACTS = {
@@ -42,6 +43,10 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_renderer_consumption": (".native_b.renderer_consumption", "analyze_renderer_consumption"),
     "sglang_owned_reader_parent_results": (".native_b.reader_parent_results", "analyze_parent_results"),
     "sglang_owned_supply_installation_review": (".supply_installation", "review_supply_installation"),
+    "sglang_owned_installation_inventory": (".native_b.installation", "installation_contract"),
+    "sglang_owned_selected_installation_inventory": (".supply_pod", "collect_supply_inventory"),
+    "sglang_owned_study_installation_review": (".supply_study", "review_study_installation"),
+    "sglang_owned_publish_supply_archive": (".supply_archive", "publish_supply_archive"),
     "sglang_owned_egress_policy_capture": (".native_c.egress_policy", "capture_policy_inventory"),
     "sglang_owned_egress_policy_review": (".native_c.egress_policy", "review_policy_inventory"),
     "sglang_owned_platform_preparation": (".native_c.platform_preparation", "prepare_platform_probe"),
@@ -53,6 +58,9 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_copy_review": (".native_c.copy_inputs", "review_copy_action_inputs"),
     "sglang_owned_field_original_review": (".native_c.field_scope", "review_field_original"),
     "sglang_owned_recorded_gateway_role_review": (".native_c.gateway_role_review", "review_recorded_gateway_roles"),
+    "sglang_owned_native_auth_support": (".native_c.native_auth", "probe_native_auth_source"),
+    "sglang_owned_native_auth_session": (".native_c.native_auth", "prepare_native_auth"),
+    "sglang_owned_native_auth_recording": (".native_c.native_auth", "parse_native_auth"),
     "sglang_owned_usage_exporter_selection": (".native_c.usage_selection", "prepare_exporter_selection"),
     "sglang_owned_usage_exporter_selection_recording": (".native_c.usage_selection", "parse_exporter_selection"),
     "sglang_owned_permission_effects_preparation": (".native_c.permission_effects", "prepare_permission_effects"),

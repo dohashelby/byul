@@ -1,5 +1,9 @@
 {
   "files": {
+    "vllm/model_executor/model_loader/default_loader.py.txt": {
+      "sha256": "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+      "source": "vllm/model_executor/model_loader/default_loader.py"
+    },
     "vllm/model_executor/model_loader/weight_cache/daemon.py.txt": {
       "sha256": "ba10b44d3e0b77128a38d15d8bcec2431aa0ffa296ca4e94fc2acb7baef8c85b",
       "source": "vllm/model_executor/model_loader/weight_cache/daemon.py"
@@ -7,6 +11,10 @@
     "vllm/model_executor/model_loader/weight_cache/ipc_loader.py.txt": {
       "sha256": "31fc16230d5dcc43b4d4d223a096bfe4e77fbb1965a20a547d9a6ef10524c3f1",
       "source": "vllm/model_executor/model_loader/weight_cache/ipc_loader.py"
+    },
+    "vllm/model_executor/model_loader/weight_utils.py.txt": {
+      "sha256": "d601523002f2f40a5467a7e68ad3c25625cda82bf5bdd888d6ef0ffcee5b1ec7",
+      "source": "vllm/model_executor/model_loader/weight_utils.py"
     },
     "vllm/v1/core/block_pool.py.txt": {
       "sha256": "64d304d2b431a6ce9a0a0425610122354e1ac11b6aff1ca7d467d4218183774c",

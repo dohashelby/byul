@@ -68,6 +68,57 @@ _SOURCE_PROFILES = {
             "logging_utils/formatter.py": "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5",
         },
     },
+    # 0.32.0·0.33.0: 이미지 설치 bytes(태그 원본과 같음). 로그 호출 줄은 0.31.0 행과 문구·인자 블록이 같은
+    # 호출로 옮겼고 weight_utils 판단 구간은 세 판본이 같다(docs/dev-1/vllm-032-033-pin-compare.md).
+    # compile 완료 로그(0.32.0부터 info·tag 접두)와 config parser(transformers bytes 미확인) 항목은 없다.
+    "0.32.0": {
+        "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+        "commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+        "line": 5149,
+        "graph_capture_line": 6581,
+        "safetensors_reader": {
+            "file_sha256": {
+                "model_executor/model_loader/weight_utils.py":
+                    "a8fd6c258774406b4611474a351c1e64ac320cda21d9e8f10d648ebaf621f7b8",
+                "model_executor/model_loader/default_loader.py":
+                    "3101d49e14d78321ad9aa2aa5fb1a8d478d1c8a57511d12433afa5a174a53615",
+            },
+            "filesystem_call_linenumber": 1108,
+            "default_strategy_call_linenumber": 1131,
+            "loader_completion_call_linenumber": 501,
+        },
+        "files": {
+            "v1/worker/gpu_model_runner.py": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81",
+            "utils/mem_utils.py": "8b21755c8cae378b64d2d5c72c901135820072764218808191f266a65cf3aad5",
+            "platforms/cuda.py": "18ae1dfc34848afcade72821892db50fd3a2e3a57b48829521cc263e3f877caa",
+            "logger.py": "316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
+            "logging_utils/formatter.py": "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6",
+        },
+    },
+    "0.33.0": {
+        "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+        "commit": "4ba787ec9959e566d3b587a796dff07673324da5",
+        "line": 5088,
+        "graph_capture_line": 6516,
+        "safetensors_reader": {
+            "file_sha256": {
+                "model_executor/model_loader/weight_utils.py":
+                    "d601523002f2f40a5467a7e68ad3c25625cda82bf5bdd888d6ef0ffcee5b1ec7",
+                "model_executor/model_loader/default_loader.py":
+                    "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+            },
+            "filesystem_call_linenumber": 1144,
+            "default_strategy_call_linenumber": 1167,
+            "loader_completion_call_linenumber": 506,
+        },
+        "files": {
+            "v1/worker/gpu_model_runner.py": "3ba41733f7062b9b70801025ee263979a0b11b8c0cea418d5d18caa26de6524d",
+            "utils/mem_utils.py": "8b21755c8cae378b64d2d5c72c901135820072764218808191f266a65cf3aad5",
+            "platforms/cuda.py": "0cfa80cce99aae194689d822edef808e5c78454eec696fb1c2ded7d17dfe71bb",
+            "logger.py": "316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
+            "logging_utils/formatter.py": "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6",
+        },
+    },
 }
 
 
@@ -110,7 +161,7 @@ def source_profile(env):
 def config_parser_profile(env):
     """Select the installed config parser and the stock process journal contract."""
     profile = _reviewed_profile(env)
-    if profile is None:
+    if profile is None or "config_parser_sha256" not in profile:
         raise ValueError("SUP05_CONFIG_PARSER_SOURCE_UNQUALIFIED")
     engine_parser = _SOURCE_ROOT + "/transformers_utils/config.py"
     filesystem_parser = _SOURCE_ROOT.rsplit("/", 1)[0] + "/transformers/configuration_utils.py"
@@ -132,7 +183,7 @@ def config_parser_profile(env):
 def compile_cache_profile(env):
     """Select the compile log call sites and known cache layout for the same GPU image."""
     profile = _reviewed_profile(env)
-    if profile is None:
+    if profile is None or "compile_backend" not in profile:
         raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
     backend_sha256, directory_line = profile["compile_backend"]
     source = {

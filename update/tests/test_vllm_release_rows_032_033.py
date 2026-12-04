@@ -105,3 +105,55 @@ def test_module_names_without_points_never_take_release_rows():
     assert release_pins(name, set()) == ()
     assert release_pins(name, {'prepare_prefill_inputs', 'not_reviewed'}) == ()
     assert len(release_pins(name, {'prepare_prefill_inputs'})) == 2
+
+
+from types import SimpleNamespace
+
+from guard.adapters import vllm_startup_load as startup
+from guard.adapters.vllm_release_profiles import release_profile
+
+
+def _env(version, image=None, commit=None):
+    row = release_profile(version)
+    return SimpleNamespace(engine=SimpleNamespace(name='vllm', version=version, image_digest=image or row['images'][0],
+                                                  source_commit=commit))
+
+
+def _line(version, path, number):
+    lines = (FIXTURES / f'vllm-{version}' / (path + '.txt')).read_text(encoding='utf-8').splitlines()
+    return lines[number - 1].strip(), lines[number].strip()
+
+
+@pytest.mark.parametrize('version', VERSIONS)
+def test_startup_rows_point_at_the_same_log_calls(version):
+    env = _env(version)
+    files = startup.source_profile(env)['file_sha256']
+    assert files['v1/worker/gpu_model_runner.py'] == RELEASE_ROWS[version]['modules']['vllm.v1.worker.gpu_model_runner']['sha256']
+    reader = startup.safetensors_reader_profile(env)
+    for path, sha in reader['file_sha256'].items():
+        raw = (FIXTURES / f'vllm-{version}' / 'vllm' / (path + '.txt')).read_bytes()
+        assert __import__('hashlib').sha256(raw).hexdigest() == sha
+    call, message = _line(version, 'vllm/model_executor/model_loader/weight_utils.py', reader['filesystem_call_linenumber'])
+    assert call == 'logger.info_once(' and message.startswith('"Filesystem type for checkpoints')
+    call, message = _line(version, 'vllm/model_executor/model_loader/weight_utils.py', reader['default_strategy_call_linenumber'])
+    assert call == 'logger.info_once(' and message.startswith('"Auto-prefetch is disabled because the filesystem')
+    call, message = _line(version, 'vllm/model_executor/model_loader/default_loader.py', reader['loader_completion_call_linenumber'])
+    assert call == 'logger.info_once(' and message.startswith('"Loading weights took')
+    call, message = _line(version, 'vllm/v1/worker/gpu_model_runner.py', startup.source_profile(env)['logger_call_linenumber'])
+    assert call == 'logger.info_once(' and message.startswith('"Model loading took')
+    line = startup.graph_capture_profile(env)['capture_completion_call_linenumber']
+    call, message = _line(version, 'vllm/v1/worker/gpu_model_runner.py', line)
+    assert call == 'logger.info_once(' and message.startswith('"Graph capturing finished in')
+
+
+@pytest.mark.parametrize('version', VERSIONS)
+def test_startup_rows_leave_unreviewed_sources_closed(version):
+    env = _env(version)
+    with pytest.raises(ValueError, match='SUP05_CONFIG_PARSER_SOURCE_UNQUALIFIED'):
+        startup.config_parser_profile(env)
+    with pytest.raises(ValueError, match='SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED'):
+        startup.compile_cache_profile(env)
+    with pytest.raises(ValueError, match='LIF01_BOOT_SOURCE_UNQUALIFIED'):
+        startup.source_profile(_env(version, image=_env('0.31.0').engine.image_digest))
+    with pytest.raises(ValueError, match='LIF01_BOOT_SOURCE_UNQUALIFIED'):
+        startup.source_profile(_env(version, commit='0' * 40))

@@ -57,7 +57,7 @@ callback 관측기에서 이번 행으로 열리는 모듈:
 ## 남은 것
 
 - **바뀐 함수 검토**: 0.32.0은 36개, 0.33.0은 55개이고 그중 인자까지 바뀐 것이 22개다. 관측 의미가 유지되는지 diff로 함수마다 검토한 뒤 판본 행을 더한다. 의미가 다르면 관측기 대상표를 판본 profile로 고른다. 고정값 검사는 넓히지 않는다.
-- **자기 표를 쓰는 관측기**: lifecycle·profiler·termination·rank failure 센서, 기동 load(`vllm_startup_load.py`), boot identity(`kubernetes_normal_boot_identity.py`), runner capture, 일괄 합성 lifecycle 프로필(/37·/38 대응)은 이번 행을 읽지 않는다. 같은 대조 결과로 각 표에 판본 행을 더해야 한다.
+- **자기 표를 쓰는 관측기**: lifecycle·profiler·termination·rank failure 센서, boot identity, runner capture(요청 ID 생성 의미가 걸린 `input_processor` 세 함수가 두 판본에서 바뀜)(`kubernetes_normal_boot_identity.py`), runner capture, 일괄 합성 lifecycle 프로필(/37·/38 대응)은 이번 행을 읽지 않는다. 같은 대조 결과로 각 표에 판본 행을 더해야 한다.
 - **HTTP·로그 데이터**: 오류 형식, 길이 오류, 안전 프로브, native log, usage report 원본(`usage_lib.py`가 0.32.0에서 바뀜)은 판본 행이 없다.
 - **실행기 지원표**: `engine_profiles.json`에 0.32.0·0.33.0을 아직 넣지 않았다. 지금은 두 판본의 엔진 결합 실행기가 `PROFILE_UNREVIEWED`로 닫힌다. 여러 시험이 "0.32.0"을 미지원 판본 예시로 쓰므로, 지원표를 열 때 그 예시를 다른 판본 표기로 옮긴다.
 - 실제 GPU 기동·생산자 등록·비교 쌍 실행은 이 문서의 범위가 아니다.
@@ -74,3 +74,17 @@ callback 관측기에서 이번 행으로 열리는 모듈:
 | `WorkerProc.monitor_death_pipe` | 0.33 | 부모 종료 때 watchdog 종료 처리 | READY 직전 호출 위치 같음 |
 
 검토하지 않은 바뀐 함수는 판본 행에 넣지 않았다. 그 모듈은 해당 판본에서 감싸지 않고 공백으로 남는다.
+
+## 기동 load 표 (`vllm_startup_load.py`)
+
+0.32.0·0.33.0 행을 더했다. 파일 SHA는 이미지 설치 bytes이고 태그 원본과 같다. 로그 호출 줄은 0.31.0 행이 가리키는 `logger.info_once(` 호출과 문구·인자 블록이 같은 호출로 옮겼다. safetensors 판단의 weight_utils 분기 구간 70줄은 세 판본이 같다. 판본 전환 환경 변수 `VLLM_USE_V2_MODEL_RUNNER`도 세 판본에 있다.
+
+| 항목 | 0.31.0 | 0.32.0 | 0.33.0 | 상태 |
+|---|---:|---:|---:|---|
+| LIF-01 모델 적재 로그(gpu_model_runner) | 5354 | 5149 | 5088 | 열림 |
+| REQ-20 graph capture 완료 | 6854 | 6581 | 6516 | 열림 |
+| SUP-12 filesystem·기본 전략·적재 완료 | 1063·1086·484 | 1108·1131·501 | 1144·1167·506 | 열림 |
+| SUP-07 compile cache | 행 있음 | 없음 | 없음 | 0.32.0부터 완료 로그가 `info`(여러 번)와 `[tag] ` 접두로 바뀌고 `monitor.py` 고정값이 판본 공통 상수다 |
+| SUP-05 config parser | 행 있음 | 없음 | 없음 | transformers `configuration_utils.py` 고정값이 판본 공통 상수이고 두 이미지의 transformers bytes를 꺼내지 않았다 |
+
+SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot identity(`kubernetes_normal_boot_identity.py`)도 두 판본에서 닫혀 있다. `logger.py`는 0.32.0부터 JSON 형식(`--logging-config.formatter json`)을 지원한다. 기본은 같은 text 형식이다. 금지 인자 비교는 정확 일치라 `--logging-config.<필드>` 점 표기를 막지 않는데, 이것은 0.31.0에도 있던 공백이다.

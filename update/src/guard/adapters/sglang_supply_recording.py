@@ -41,10 +41,42 @@ WORKER_CONFIG_FIELDS = {'point','source_module','source_verified','source_sha256
     'gpu_completion_verified','config_values_collected','actual_worker_body_execution_verified'}
 
 
+def sglang_reuse_b_reader_accounting(accounting, monitor):
+    keys={'schema','methods','total_calls','total_returns','total_raises','unfinished_calls',
+        'counter_saturated','counts_complete','details_complete','detail_limits'}
+    if (type(accounting) is not dict or set(accounting)!=keys
+            or accounting['schema']!='guard-sglang-reader-call-accounting/1'
+            or type(accounting['methods']) is not dict or set(accounting['methods'])!={'get_tensor','__exit__'}
+            or accounting['detail_limits']!={'get_tensor':128,'__exit__':16}
+            or any(type(v) is not int for v in accounting['detail_limits'].values())
+            or any(type(accounting[k]) is not bool for k in ('counter_saturated','counts_complete','details_complete'))
+            or any(not _integer(accounting[k]) for k in ('total_calls','total_returns','total_raises','unfinished_calls'))):
+        return False
+    values=list(accounting['methods'].values())
+    for name,v in accounting['methods'].items():
+        if (type(v) is not dict or set(v)!={'calls','returns','raises','detail_calls','detail_omitted_calls'}
+                or any(not _integer(n) for n in v.values()) or v['returns']+v['raises']>v['calls']
+                or v['detail_calls']>accounting['detail_limits'][name]
+                or v['calls']!=v['detail_calls']+v['detail_omitted_calls']):return False
+    if (any(accounting[k]!=sum(v[m] for v in values) for k,m in
+                (('total_calls','calls'),('total_returns','returns'),('total_raises','raises')))
+            or accounting['unfinished_calls']!=accounting['total_calls']-accounting['total_returns']-accounting['total_raises']
+            or sum(v['detail_calls'] for v in values)!=monitor['call_count']
+            or monitor['bound_reached']!=any(v['detail_omitted_calls'] for v in values)):
+        return False
+    complete=bool(monitor['installed'] and monitor['released'] and monitor['profile_callback_preserved']
+        and monitor['code_count'] and not monitor['gaps'] and not accounting['counter_saturated']
+        and not accounting['unfinished_calls'] and not monitor['unfinished_calls'])
+    return (accounting['counts_complete']==complete
+        and accounting['details_complete']==(complete and not monitor['bound_reached']))
+
+
 def sglang_reuse_b_reader_monitor(value):
-    return value is None or (type(value) is dict and set(value)=={'tool_id','installed','released','runtime',
+    return value is None or (type(value) is dict and set(value) in ({'tool_id','installed','released','runtime',
         'profile_callback_preserved','code_count','call_count','unfinished_calls','bound_reached','gaps',
-        'native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified'}
+        'native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified'},
+        {'tool_id','installed','released','runtime','profile_callback_preserved','code_count','call_count','unfinished_calls',
+         'bound_reached','gaps','native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified','accounting'})
         and type(value['tool_id']) is int and value['tool_id']==3
         and all(type(value[k]) is bool for k in ('installed','released','profile_callback_preserved','bound_reached'))
         and (not value['released'] or value['installed'])
@@ -57,7 +89,8 @@ def sglang_reuse_b_reader_monitor(value):
         and all(type(k) is str and k in {'callback_unavailable','monitor_owner_changed','source_codes_unavailable',
             'setup_unavailable','unsupported_runtime','monitor_unavailable','tool_occupied','release_unavailable'} for k in value['gaps'])
         and value['gaps']==sorted(set(value['gaps']))
-        and all(value[k] is False for k in ('native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified')))
+        and all(value[k] is False for k in ('native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified'))
+        and ('accounting' not in value or sglang_reuse_b_reader_accounting(value['accounting'],value)))
 
 
 def sglang_reuse_b_derivation(value):
@@ -440,6 +473,9 @@ def parse_recording(raw, prepared):
                     gaps.add('supply_worker_config_reference_not_stable')
             if not qualified: gaps.add('supply_worker_config_source_unverified')
         elif event=='SG_SUPPLY_READER_SCOPE':
+            monitor=p.get('native_reader_monitor')
+            if type(monitor) is dict and 'accounting' in monitor and not sglang_reuse_b_reader_monitor(monitor):
+                raise ValueError('SGLANG_SUPPLY_READER_MONITOR_ACCOUNTING_INVALID')
             scope_fields={'point','source_module','source_verified','operation','owner_hmac_sha256',
                     'body_code_sha256','phase','dispatch','gpu_completion_verified','reader_values_collected'}
             if (slot!='sup12' or set(p) not in [scope_fields|r|n for r in (set(),READER_PROFILE_FIELDS)
@@ -487,7 +523,19 @@ def parse_recording(raw, prepared):
                         raise ValueError('SGLANG_SUPPLY_READER_MONITOR_ACCOUNTING_INVALID')
                     if not monitor['installed'] or not monitor['released'] or not monitor['profile_callback_preserved'] or monitor['gaps']:
                         gaps.add('supply_reader_native_monitor_incomplete')
-                    if monitor['bound_reached']:gaps.add('supply_reader_native_monitor_bound_reached')
+                    accounting=monitor.get('accounting')
+                    if accounting is not None:
+                        for method,counts in accounting['methods'].items():
+                            details=[n for n in observed if n['method']==method]
+                            open_details=[n for n in pending if n[0]['method']==method]
+                            if (counts['detail_calls']!=len(details)+len(open_details)
+                                    or counts['returns']<sum(n['phase']=='RETURN' for n in details)
+                                    or counts['raises']<sum(n['phase']=='RAISE' for n in details)):
+                                raise ValueError('SGLANG_SUPPLY_READER_MONITOR_ACCOUNTING_INVALID')
+                        if not accounting['counts_complete']:gaps.add('supply_reader_native_counts_incomplete')
+                        if accounting['total_raises']:gaps.add('supply_reader_native_call_raised')
+                        if monitor['bound_reached']:gaps.add('supply_reader_native_detail_omitted')
+                    elif monitor['bound_reached']:gaps.add('supply_reader_native_monitor_bound_reached')
             if not qualified:gaps.add('supply_reader_scope_source_unverified')
         elif event == 'END':
             if set(p) != {'reason'} or p['reason'] not in {'SEALED','PROCESS_EXIT','BOUND_REACHED','CONTROL_UNAVAILABLE'}:

@@ -45,7 +45,7 @@ def stage(inputs, *, output_dir, read_original=None):
     refs={'environment','values','target','prepared','trial_policy','capture','post_cleanup','post_cleanup_source'}
     required={'schema','side','gpu_state',*refs}
     source_shapes=(required|{'installed_source_before_get'},required|{'installed_source_before_get','capture_incomplete'})
-    if (type(inputs) is not dict or set(inputs) not in
+    if (type(inputs) is not dict or set(inputs)-{'native_observer'} not in
             (required,*source_shapes,*(s|{'pre_cleanup_process'} for s in source_shapes))
             or inputs['schema']!='guard-owned-stored-product-stage-input/1'
             or inputs['side'] not in {'baseline','candidate'}):
@@ -152,6 +152,9 @@ def stage(inputs, *, output_dir, read_original=None):
         bundle.update(installed_source_before_get=inputs['installed_source_before_get'],source_target=inputs['target'])
     if pre_process is not None:
         bundle['pre_cleanup_process']=inputs['pre_cleanup_process']
+    if 'native_observer' in inputs:
+        original(inputs['native_observer'],65536)
+        bundle['native_observer']=inputs['native_observer']
     ref=write('normal-originals.json',bundle)
     review=read_product_normal(ref['path'],ref['sha256'],env=env,values=values,target_sha256=target_sha,
         read_original=original if read_original is not None else None)
@@ -181,6 +184,7 @@ def stage(inputs, *, output_dir, read_original=None):
         **({'pre_cleanup_process_original_bytes_reverified':True} if pre_process is not None else {}),
         **({'capture_incomplete':True,'expected_execution_status':'ABORTED'} if incomplete else {}),
         'HTTP_principal_authenticated':False,'store_worker_verified':False,
+        **({'native_observer_originals_reverified':True} if 'native_store_observer_review' in review else {}),
         'actual_cleanup_verified':False,'whole_scope_complete':False}
     write('stage-receipt.json',result)
     return result

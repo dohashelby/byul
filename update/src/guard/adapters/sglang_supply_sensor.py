@@ -376,6 +376,9 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
             self.installed=False; self.released=False; self.gaps=set()
             self.pending={}; self.count=0; self.bound=False
             self.method_counts={name:0 for name in methods}
+            self.totals={name:{'CALL':0,'RETURN':0,'RAISE':0} for name in methods}
+            self.suppressed={};self.counter_saturated=False
+            self.accounting_lock=threading.RLock()
             self.code_count=0
             self.monitor=getattr(sys,'monitoring',None)
             self.token=observer.digest('reader-monitor',f'{self.pid}:{operation}'.encode())
@@ -383,6 +386,13 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
             self.profile_preserved=False
 
         def callback(self, phase, code, offset, function, arg0):
+            # A forked child must not acquire a lock inherited from a thread
+            # in the parent. Its source window belongs to a different PID.
+            if os.getpid()!=self.pid:return
+            with self.accounting_lock:
+                return self.observe_callback(phase,code,offset,function,arg0)
+
+        def observe_callback(self, phase, code, offset, function, arg0):
             try:
                 if (not self.installed or os.getpid()!=self.pid or not observer.active()
                         or not any(code is c for c in self.codes)
@@ -398,11 +408,21 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
                 if method not in methods:return
                 thread=threading.get_ident()
                 key=(thread,id(code),offset,id(function),id(owner))
+                if self.totals[method][phase] < 2**62-1:self.totals[method][phase]+=1
+                else:self.counter_saturated=True
                 if phase=='CALL':
                     # A long ordinary shard must not exhaust the separate
                     # budget for original context-exit observations.
                     limit=16 if method=='__exit__' else 128
-                    if self.method_counts[method]>=limit:self.bound=True;return
+                    if self.method_counts[method]>=limit:
+                        self.bound=True
+                        # Only tracked keys need depth for a nested omitted
+                        # call. Other omitted calls retain no identity/frame.
+                        if key in self.pending:
+                            depth=self.suppressed.get(key,0)
+                            if depth<2**63-1:self.suppressed[key]=depth+1
+                            else:self.counter_saturated=True
+                        return
                     self.method_counts[method]+=1
                     self.count+=1
                     payload={'scope_operation':operation,'operation':observer.serial(),
@@ -415,6 +435,11 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
                         'gpu_completion_verified':False}
                     self.pending.setdefault(key,[]).append(payload)
                 else:
+                    depth=self.suppressed.get(key,0)
+                    if depth:
+                        if depth==1:self.suppressed.pop(key)
+                        else:self.suppressed[key]=depth-1
+                        return
                     stack=self.pending.get(key,[]);payload=stack.pop() if stack else None
                     if not stack:self.pending.pop(key,None)
                     if payload is None:return
@@ -472,11 +497,28 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
                 self.codes=();self.reader_type=None;self.fingerprints={}
 
         def summary(self):
+            totals={name:{'calls':v['CALL'],'returns':v['RETURN'],'raises':v['RAISE'],
+                'detail_calls':self.method_counts[name],
+                'detail_omitted_calls':v['CALL']-self.method_counts[name]}
+                for name,v in self.totals.items()}
+            total_calls=sum(v['calls'] for v in totals.values())
+            total_returns=sum(v['returns'] for v in totals.values())
+            total_raises=sum(v['raises'] for v in totals.values())
+            unfinished=sum(max(0,v['calls']-v['returns']-v['raises']) for v in totals.values())
+            counts_complete=bool(self.installed and self.released and self.profile_preserved
+                and self.code_count and not self.gaps and not self.counter_saturated and not unfinished
+                and not self.pending and not self.suppressed
+                and all(v['calls']==v['returns']+v['raises'] for v in totals.values()))
             return {'tool_id':3,'installed':self.installed,'released':self.released,
                 'runtime':sys.implementation.name+'-'+'.'.join(map(str,sys.version_info[:3])),
                 'profile_callback_preserved':self.profile_preserved,
                 'code_count':self.code_count,'call_count':self.count,'unfinished_calls':sum(map(len,self.pending.values())),
                 'bound_reached':self.bound,'gaps':sorted(self.gaps),
+                'accounting':{'schema':'guard-sglang-reader-call-accounting/1','methods':totals,
+                    'total_calls':total_calls,'total_returns':total_returns,'total_raises':total_raises,
+                    'unfinished_calls':unfinished,'counter_saturated':self.counter_saturated,
+                    'counts_complete':counts_complete,'details_complete':counts_complete and not self.bound,
+                    'detail_limits':{name:16 if name=='__exit__' else 128 for name in methods}},
                 'native_dependency_source_verified':False,'file_content_consumed_verified':False,
                 'gpu_completion_verified':False}
     return Probe()

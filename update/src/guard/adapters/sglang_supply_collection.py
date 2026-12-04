@@ -65,12 +65,24 @@ def parse_packet(packet, prepared, *, slot, action):
         'supply_call_metadata_collected': bool(verified), 'sealed_observer_files_collected': True,
         'consumption_call_metadata_collected': bool(consumption),
         'normal_file_correspondence': sglang_reuse_b_supply_file_correspondence(records,slot),
+        'reader_native_accounting':sglang_reuse_b_native_accounting(records),
         'normal_call_inventory':(sglang_reuse_b_normal_call_inventory(records,startup_records,slot)
             if slot in {'sup07','sup12'} else None),
         'all_current_process_contexts_verified': all(r['summary']['physical_process_binding_verified'] for r in records),
         'gaps': sorted({g for r in records for g in r['summary']['gaps']} | set(role_gaps) | {'native_producer_unregistered',
             'cache_integrity_writer_or_reader_effect_scope_unverified'}),
         'producer_authenticated': False, 'whole_scope_complete': False, 'gpu_completion_verified': False}
+
+
+def sglang_reuse_b_native_accounting(records):
+    """Scope totals only: omitted details have no file/receiver attribution."""
+    return [{'context':r['summary']['context'],'recording_sha256':r['sha256'],
+        'scope_operation':s['operation'],'source_pair_verified':s['source_pair_verified'],
+        'accounting':s['native_reader_monitor']['accounting'],
+        'aggregate_file_or_object_attribution_verified':False,'whole_scope_complete':False}
+        for r in records if r['summary'].get('physical_process_binding_verified') is True
+        for s in r['summary'].get('reader_scopes',[]) if s.get('native_reader_monitor') is not None
+        and 'accounting' in s['native_reader_monitor']]
 
 
 def sglang_reuse_b_normal_call_inventory(records, role_records, slot):
@@ -82,12 +94,22 @@ def sglang_reuse_b_normal_call_inventory(records, role_records, slot):
     if slot not in {'sup07','sup12'}:raise ValueError('SGLANG_NORMAL_CALL_SLOT_UNSUPPORTED')
     expected = {'supply_call_pair_unobserved','supply_source_binding_unobserved','supply_source_bound_without_calls'}
     facts, integrity, coverage, empty = [], set(), set(), []
+    detail_gaps=set()
     contexts = set()
     for record in records:
         summary = record['summary']; gaps = set(summary['gaps'])
         valid = (summary.get('physical_process_binding_verified') is True
             and summary.get('recording_closed') is True and not summary.get('source_modules_rejected')
             and not any(v is False for v in summary.get('observer_installations',{}).values()))
+        # New, validated aggregate coverage is distinct from a bounded detail
+        # prefix. Legacy monitor bounds still mean lost, uncounted calls.
+        if 'supply_reader_native_detail_omitted' in gaps:
+            scopes=summary.get('reader_scopes',[])
+            if scopes and all(s.get('source_pair_verified') is True
+                    and (s.get('native_reader_monitor') or {}).get('accounting',{}).get('counts_complete') is True
+                    for s in scopes):
+                detail_gaps.add('supply_reader_native_detail_omitted')
+                gaps.remove('supply_reader_native_detail_omitted')
         empty_only = (valid and 'supply_call_pair_unobserved' in gaps and gaps <= expected
             and not summary['calls'] and not summary.get('reader_scopes') and not summary.get('consumption_calls'))
         if empty_only:
@@ -109,9 +131,16 @@ def sglang_reuse_b_normal_call_inventory(records, role_records, slot):
     if coverage and (len(contexts) != 1 or not contexts <= worker_contexts):
         integrity.add('normal_supply_worker_context_unverified')
     if not facts:integrity.add('source_bound_supply_calls')
+    native_scopes=[s for r in records for s in r['summary'].get('reader_scopes',[])]
+    accounted=[s['native_reader_monitor']['accounting'] for s in native_scopes
+        if type(s.get('native_reader_monitor')) is dict and 'accounting' in s['native_reader_monitor']]
     return {'schema':'guard-sglang-normal-supply-call-inventory/1','slot':slot,
         'normal_call_collection_complete':bool(facts) and not integrity,
         'normal_call_count':len(facts),'integrity_gaps':sorted(integrity),
+        'normal_call_scope':'source_bound_supply_wrapper_calls_only',
+        'supplemental_detail_gaps':sorted(detail_gaps),
+        'native_reader_detail_complete':(all(a['details_complete'] for a in accounted)
+            if accounted and len(accounted)==len(native_scopes) else None),
         'process_coverage_gaps':sorted(coverage),'unresolved_empty_processes':empty,
         'normal_calls':facts,'native_effects_verified':False,'whole_scope_complete':False}
 

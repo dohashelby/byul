@@ -1,6 +1,8 @@
 """REQ-06 installed observer evidence for an owned strict environment."""
 
 from pathlib import Path
+import os
+import re
 
 from guard.adapters.engine_provider import get_provider
 from guard.collectors.file import load_bounded_json
@@ -13,6 +15,41 @@ from .base import DraftArtifact, EvidenceDraft, record_origin_ceiling
 from .lifecycle_common_input_consumption import _read
 from .observation_contract import fingerprint
 from .stored_response_contract import POLICY_TYPES, PROFILE, reviewed_sources, stamp
+
+
+def retain_source_originals(refs,workdir):
+    """Retain provider-validated bounded originals in the attempt's EVD dir.
+
+    File retention is not source admission or authentication. Preserve the
+    shared dependency reader's original hash/stability/byte bounds unchanged.
+    """
+    from guard.adapters.vllm_file_read_sensor import dependency,MAX_SCOPE_BYTES
+    if type(refs) is not list or len(refs)>24:raise ValueError('STORED_SOURCE_ARTIFACT_REFS_INVALID')
+    if not refs:return []
+    names=set();total=0;originals=[]
+    for ref in refs:
+        if (type(ref) is not dict or set(ref)!={'name','path','sha256','bytes'}
+                or type(ref['name']) is not str or re.fullmatch('[A-Za-z0-9_.-]{1,128}',ref['name']) is None
+                or ref['name'] in names or type(ref['path']) is not str or not ref['path']
+                or type(ref['sha256']) is not str or re.fullmatch('[0-9a-f]{64}',ref['sha256']) is None
+                or type(ref['bytes']) is not int or not 0<ref['bytes']<=MAX_SCOPE_BYTES):
+            raise ValueError('STORED_SOURCE_ARTIFACT_REFS_INVALID')
+        names.add(ref['name']);total+=ref['bytes']
+        if total>8*1024**2:raise ValueError('STORED_SOURCE_ARTIFACT_BYTES_INVALID')
+        raw=dependency(ref['path'],ref['sha256'])
+        if len(raw)!=ref['bytes']:raise ValueError('STORED_SOURCE_ARTIFACT_BYTES_INVALID')
+        originals.append((ref['name'],raw))
+    directory=Path(workdir)/'source-originals'
+    if any(p.is_symlink() for p in (directory,*directory.parents)):
+        raise ValueError('STORED_SOURCE_ARTIFACT_DIRECTORY_INVALID')
+    Path(workdir).mkdir(parents=True,exist_ok=True);directory.mkdir(mode=0o700)
+    result=[]
+    for name,raw in originals:
+        p=directory/name
+        fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY|getattr(os,'O_NOFOLLOW',0),0o600)
+        with os.fdopen(fd,'wb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
+        result.append(DraftArtifact(name=name,path=p,collector='stored-source-originals/1'))
+    return result
 
 _DECLARED_POLICY = {"stored_origins", "stored_operations", "stored_retention"}
 _SCOPE = "STORED_RESPONSE_SOURCE_SCOPE_INVALID"
@@ -97,6 +134,7 @@ class KubernetesStoredResponseSourceExecutor:
             observed = None
             diagnostic = "STORED_RESPONSE_INSTALLED_SOURCE_UNVERIFIED"
         normal = None
+        source_artifacts = []
         normal_error = False
         if _NORMAL in self.cfg:
             try:
@@ -113,10 +151,11 @@ class KubernetesStoredResponseSourceExecutor:
                     raise ValueError('STORED_NORMAL_INCOMPLETE_CONFIGURATION_MISMATCH')
                 if normal.get('capture_incomplete') is True:
                     diagnostic='STORED_NORMAL_CAPTURE_INCOMPLETE'
+                source_artifacts=retain_source_originals(normal.get('source_original_artifacts',[]),workdir)
             except (KeyError, OSError, ValueError, TypeError):
                 normal_error = True
                 diagnostic = 'STORED_NORMAL_ORIGINALS_UNVERIFIED'
-        artifacts = []
+        artifacts = source_artifacts
         path = Path(workdir) / "stored_response_sources.json"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)

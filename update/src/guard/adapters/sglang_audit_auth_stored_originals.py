@@ -219,7 +219,8 @@ def read_product_normal(path, pin, *, env, values, target_sha256, read_original=
     shapes=(fields, fields|{'post_cleanup'}, fields|{'post_cleanup','post_cleanup_source'})
     source_shapes=tuple(s|source_fields for s in shapes)
     allowed=(*shapes,*source_shapes,*(s|{'pre_cleanup_process'} for s in source_shapes))
-    if (type(bundle) is not dict or set(bundle) not in (*allowed,*(s|{'http_capture_receipt'} for s in allowed))
+    allowed=(*allowed,*(s|{'http_capture_receipt'} for s in allowed))
+    if (type(bundle) is not dict or set(bundle) not in (*allowed,*(s|{'native_observer'} for s in allowed))
             or bundle['schema'] != 'guard-owned-stored-normal-originals/1'
             or bundle['side'] not in {'baseline','candidate'}):
         raise ValueError('STORED_NORMAL_BUNDLE_INVALID')
@@ -297,6 +298,13 @@ def read_product_normal(path, pin, *, env, values, target_sha256, read_original=
             raise ValueError('STORED_HTTP_RECEIPT_BODY_ORIGINALS_REQUIRED')
         http_receipt=review_http_capture_receipt(original(bundle['http_capture_receipt'],65536),proof_raw,
             original_refs={k:bundle[k] for k in ('create_body','get_body')},post_raw=post_raw)
+    native=None
+    if 'native_observer' in bundle:
+        if not body_reviewed:raise ValueError('STORED_NATIVE_HTTP_ORIGINALS_REQUIRED')
+        from .sglang_audit_auth_stored_native import review_saved_native
+        native_raw=original(bundle['native_observer'],65536)
+        native=review_saved_native(native_raw,proof_raw,
+            env=env,target_sha256=target_sha256,read_original=original)
     missing = ['effective_HTTP_principal_unverified','native_worker_store_effect_unverified',
                'whole_stored_scope_not_exercised','post_cleanup_provenance_unverified']
     if not body_reviewed:
@@ -316,6 +324,7 @@ def read_product_normal(path, pin, *, env, values, target_sha256, read_original=
         missing.extend(pre_process['gaps'])
     if http_receipt is not None:
         missing.extend(http_receipt['gaps'])
+    if native is not None:missing.extend(native['gaps'])
     observed = {
         'stored_trials': [{'origin':'direct','operation':op,'normal_owner_only':True,
             'original_sha256':digest,'HTTP_body_reverified':body_reviewed}
@@ -326,7 +335,8 @@ def read_product_normal(path, pin, *, env, values, target_sha256, read_original=
         'stored_effects': [{'same_create_get_shape_correlated':True,
             'original_HTTP_bytes_reverified':body_reviewed,'worker_effect_verified':False,
             **({'saved_installed_source_assessment':saved_source} if saved_source is not None else {}),
-            **({'HTTP_capture_receipt':http_receipt} if http_receipt is not None else {})}],
+            **({'HTTP_capture_receipt':http_receipt} if http_receipt is not None else {}),
+            **({'native_store_observer':native} if native is not None else {})}],
         'stored_cleanup': [{'summary_pod_absent_after':saved['source_reported_pod_absent_after'],
             'summary_gpu_idle_after':saved['source_reported_gpu_idle_after'],
             'saved_state':state,'separate_post_cleanup_originals':post_cleanup,'actual_cleanup_verified':False,
@@ -340,6 +350,10 @@ def read_product_normal(path, pin, *, env, values, target_sha256, read_original=
         **({'saved_installed_source_assessment':saved_source} if saved_source is not None else {}),
         **({'capture_incomplete':True} if incomplete else {}),
         **({'HTTP_capture_receipt_review':http_receipt} if http_receipt is not None else {}),
+        **({'native_store_observer_review':native} if native is not None else {}),
+        **({'source_original_artifacts':[*native['original_artifact_refs'],
+            {'name':'stored-native-originals.json',**bundle['native_observer'],'bytes':len(native_raw)}]}
+           if native is not None else {}),
         'whole_scope_complete':False}
 
 

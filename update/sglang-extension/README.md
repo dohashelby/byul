@@ -12,5 +12,7 @@ REQ-01, REQ-03 and REQ-13 can store completed replay evidence. OBS-01 still requ
 
 - `guard-sglang review-obs09 --store STORE --evidence-ref EVD.json --out REVIEW.json` reads the projection and display cited by a sealed OBS-09 evidence record.
 - `guard-sglang review-obs11 --store STORE --report-ref RPT.json --out REVIEW.json` replays the dependency assessment from the exact references in a sealed report.
+- `guard-sglang review-obs11-notices --inputs INPUT.json --directory NEW_DIR --out REVIEW.json` checks existing notice, acknowledgement and receiver-context files using POSIX owner, mode, stability and byte hashes. It uses the existing scope, selections, record bindings, original file references, reference clocks, base clock error and owner UID. The review reports file or correlation gaps and keeps the original receiver clock distinct from the reader clock.
+- `guard-sglang review-lif07 --receipt RECEIPT.json --receipt-sha256 HASH --lines LOG.bin --lines-sha256 HASH --out REVIEW.json` checks the selected readiness log bytes and confirms the recorded ordinary HTTP 503 → 200 transition where present.
 
-The two review commands require a standalone serialized Guard Ref. Their outputs document the saved scope. Live collectors for the remaining checks and GPU qualification require further integration.
+The OBS-09 and OBS-11 report review commands require a standalone serialized Guard Ref. Review outputs document the saved scope. Live collectors for the remaining checks and GPU qualification require further integration.

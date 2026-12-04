@@ -22,6 +22,16 @@ def main(argv=None):
     log_review.add_argument("--store", required=True, type=Path)
     log_review.add_argument("--evidence-ref", required=True, type=Path)
     log_review.add_argument("--out", required=True, type=Path)
+    notices = commands.add_parser("review-obs11-notices", help="Collect saved notice and acknowledgement metadata")
+    notices.add_argument("--inputs", required=True, type=Path)
+    notices.add_argument("--directory", required=True, type=Path)
+    notices.add_argument("--out", required=True, type=Path)
+    readiness = commands.add_parser("review-lif07", help="Verify a saved ordinary readiness transition")
+    readiness.add_argument("--receipt", required=True, type=Path)
+    readiness.add_argument("--receipt-sha256", required=True)
+    readiness.add_argument("--lines", required=True, type=Path)
+    readiness.add_argument("--lines-sha256", required=True)
+    readiness.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
 
     from guard.models import canonical_json, load_pack
@@ -40,6 +50,18 @@ def main(argv=None):
         from .catalog import RELEASES, inspect
         payload = {"schema": "guard-sglang-extension-inventory/1",
                    "releases": RELEASES, "rows": inspect(load_pack(args.pack))}
+    elif args.command == "review-obs11-notices":
+        from guard.collectors.file import load_bounded_json
+        from .obs11_notices import collect_existing_notices
+        document = load_bounded_json(args.inputs)
+        expected = {"scope", "selections", "record_bindings", "notice_refs",
+                    "reference_clocks", "base_error_ms", "owner_uid"}
+        if type(document) is not dict or set(document) != expected:
+            raise ValueError("SGLANG_OBS11_NOTICE_COMMAND_INVALID")
+        payload, _ = collect_existing_notices(**document, output=args.directory)
+    elif args.command == "review-lif07":
+        from .readiness_review import review_readiness
+        payload = review_readiness(args.receipt, args.receipt_sha256, args.lines, args.lines_sha256)
     else:
         from .campaign import run_saved_gateway
         payload = run_saved_gateway(load_pack(args.pack), args.inputs, args.store)

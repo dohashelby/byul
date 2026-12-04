@@ -139,9 +139,9 @@ def test_executors_accept_catalog_profiles_like_release25():
 def test_catalog_releases_open_only_base_row_features():
     for version in ('0.32.0', '0.33.0'):
         assert engine_profiles.resolve('vllm', version, 'lifecycle_release_rows').profile == 'vllm-lifecycle-release-rows/2'
-        for executor in ('request_termination', 'observation_state', 'native_route', 'initialization'):
+        for executor in ('request_termination', 'observation_state', 'native_route', 'initialization', 'profiler_control'):
             assert resolve_executor(executor, 'kubernetes', engine='vllm', version=version) is not None
-        for feature in ('profiler_control', 'stream_buffer', 'native_lifecycle', 'unix_ipc'):
+        for feature in ('stream_buffer', 'native_lifecycle', 'unix_ipc'):
             assert not engine_profiles.supports('vllm', version, feature)
     for version in ('0.31.0', 'EXAMPLE-future'):
         assert not engine_profiles.supports('vllm', version, 'lifecycle_release_rows')
@@ -171,6 +171,7 @@ CAMPAIGNS = {'vllm-native-lifecycle-metadata/41': P032, 'vllm-native-lifecycle-m
 def test_campaign_variant_combines_release_rows_and_initialization_row(campaign):
     from guard.adapters import vllm_campaign_lifecycle_sensor as campaign31
     from guard.adapters import vllm_initialization_sensor as init14
+    from guard.adapters import vllm_profiler_sensor as profiler15
     release = CAMPAIGNS[campaign]
     row = catalog.row(release)
     assert catalog.CAMPAIGN_PROFILES == frozenset(CAMPAIGNS) and catalog.campaign_release(campaign) == release
@@ -180,11 +181,14 @@ def test_campaign_variant_combines_release_rows_and_initialization_row(campaign)
     assert files['guard_lifecycle_release.py'] == hashlib.sha256(catalog.render_source(release)).hexdigest()
     assert files['guard_lifecycle_initialization.py'] == campaign31.INITIALIZATION14_SHA256 == hashlib.sha256(
         Path(init14.__file__).read_bytes()).hexdigest()
-    assert 'guard_lifecycle_profiler.py' not in files
+    assert files['guard_lifecycle_profiler.py'] == campaign31.PROFILER15_SHA256 == hashlib.sha256(
+        Path(profiler15.__file__).read_bytes()).hexdigest()
+    assert set(row['profiler_rows']) == set(profiler15.SOURCE_ADDITIONS)
+    assert all(row['profiler_rows'][m] != profiler15.SOURCE_ADDITIONS[m] for m in profiler15.SOURCE_ADDITIONS)
     assert set(row['initialization_rows']) == set(init14.SOURCE_ADDITIONS)
     assert row['initialization_rows'][init14.MP] != init14.SOURCE_ADDITIONS[init14.MP]
     merged = profiles.source_hashes(campaign)
-    assert merged == {**profiles.source_hashes(release), **row['initialization_rows']}
+    assert merged == {**profiles.source_hashes(release), **row['initialization_rows'], **row['profiler_rows']}
     assert profiles.SCHEMAS[campaign] == row['campaign']['schema'] and profiles.public_commit(campaign) == row['commit']
     assert profiles.point_sources(campaign) == profiles.point_sources(release25.PROFILE)
     assert profiles.asset_supported(campaign, catalog.render_campaign(campaign))
@@ -208,8 +212,43 @@ def test_campaign_variant_prepares_exact_member_files(campaign, external):  # no
 def test_campaign_variants_are_accepted_where_release_composite_037_is():
     from guard.executors.kubernetes_request_termination import KubernetesRequestTerminationExecutor as T
     from guard.executors import kubernetes_profiler_control as profiler_control
+    from guard.executors import kubernetes_initialization as initialization
     assert set(CAMPAIGNS) <= T.supported_native_profiles
-    # No profiler member: LIF-14 profiler control does not accept the catalog variants.
-    assert not set(CAMPAIGNS) & {'vllm-native-lifecycle-metadata/37', 'vllm-native-lifecycle-metadata/38'}
-    source = Path(profiler_control.__file__).read_text()
-    assert 'RELEASE_CAMPAIGN' not in source and 'release_catalog' not in source
+    assert profiler_control.RELEASE_CAMPAIGN_PROFILES == initialization.RELEASE_CAMPAIGN_PROFILES == frozenset(CAMPAIGNS)
+
+
+@pytest.mark.parametrize('campaign', sorted(CAMPAIGNS))
+def test_profiler_samples_validate_against_the_release_rows(campaign):
+    from guard.adapters import vllm_profiler_metadata as metadata
+    from guard.adapters import vllm_profiler_sensor as profiler15
+    rows = catalog.row(CAMPAIGNS[campaign])['profiler_rows']
+    assert set(rows) == set(profiler15.SOURCE_ADDITIONS)
+    source = Path(metadata.__file__).read_text()
+    assert 'release_catalog.is_campaign(recorded)' in source
+
+
+@pytest.mark.parametrize('release', sorted(RELEASES))
+def test_release_source_bytes_qualify_every_profiler_and_initialization_point(release, monkeypatch):
+    """태그 원본(이미지 bytes와 같음)으로 /15·/14 관측기의 정확 bytes 자격을 판본 행으로 통과한다."""
+    from guard.adapters import vllm_initialization_sensor as init14
+    from guard.adapters import vllm_profiler_sensor as profiler15
+    row = catalog.row(release)
+    root = REPO / 'update/tests/fixtures' / ('vllm-' + row['version'])
+
+    def module(name):
+        value = types.ModuleType(name)
+        value.__file__ = str(root / (name.replace('.', '/') + '.py.txt'))
+        return value
+
+    monkeypatch.setattr(profiler15, 'SOURCE_ADDITIONS', dict(row['profiler_rows']))
+    for name, classes in profiler15.TARGETS.items():
+        codes = profiler15.checked_codes(module(name), legacy)
+        assert {f'{cls}.{method}' for cls, methods in classes.items() for method in methods} <= set(codes)
+    router = profiler15.checked_codes(module(profiler15.ROUTER), legacy)
+    assert set(profiler15.API_POINTS.values()) <= set(router)
+    monkeypatch.setattr(init14, 'SOURCE_ADDITIONS', dict(row['initialization_rows']))
+    assert init14.POINTS <= set(init14.checked_codes(module(init14.MP), legacy))
+    # 이전 판본 고정값으로는 같은 bytes가 자격을 얻지 못한다.
+    monkeypatch.setattr(init14, 'SOURCE_ADDITIONS', {init14.MP: legacy.SOURCE_SHA.get(init14.MP, '0' * 64)})
+    with pytest.raises(ValueError):
+        init14.checked_codes(module(init14.MP), legacy)

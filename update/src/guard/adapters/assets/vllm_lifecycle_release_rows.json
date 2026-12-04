@@ -15,6 +15,11 @@
         "vllm.v1.executor.multiproc_executor": "948c15e09617b02e2d0746d9ee20b43168b083da71313d05f06b29a753f8570b"
       },
       "profile": "vllm-native-lifecycle-metadata/39",
+      "profiler_rows": {
+        "vllm.entrypoints.serve.profile.api_router": "acaacf07cf881eee9a1fe289f9e3cd9c16f42cfd5755aa8304e9ced25711753c",
+        "vllm.profiler.wrapper": "ffc5424d87fdcd8ff8bc5da9eaabfb2c8eb9ac70f106b74442b7df6e6e921013",
+        "vllm.v1.worker.gpu_worker": "e970aa29a738aa15cd963d9f9202ca6d3d504e98fd344959fd998e940472a5a0"
+      },
       "review": "docs/dev-1/vllm-032-033-pin-compare.md",
       "rows": {
         "vllm.entrypoints.generate.base.serving": "74948d88c9e5edfed6993f749644f3da41719b8a670bb675fd837753b40b89fe",
@@ -48,6 +53,11 @@
         "vllm.v1.executor.multiproc_executor": "d1de4acfa99d63325c7449e61aef24dbe96c16291ef7347836695faee8faa3fc"
       },
       "profile": "vllm-native-lifecycle-metadata/40",
+      "profiler_rows": {
+        "vllm.entrypoints.serve.profile.api_router": "162858008923e9612300693586e81f466308840d3dc8a3954283aa10a773cec8",
+        "vllm.profiler.wrapper": "ab1c4ce061a32e97b8226d093d5810595ac49802c64a3d64c294bb970d416f8a",
+        "vllm.v1.worker.gpu_worker": "e46a2659842b5b0238ca5d13ecb4a2dcff91f028493a7117d666edb0785a742c"
+      },
       "review": "docs/dev-1/vllm-032-033-pin-compare.md",
       "rows": {
         "vllm.entrypoints.generate.base.serving": "779bca23fdde29e926deffdc335a88cab960c29b9368b73fd6bf1b9da5c4d14d",

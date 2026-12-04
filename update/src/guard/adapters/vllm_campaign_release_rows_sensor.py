@@ -2,10 +2,10 @@
 
 Same composition as the 0.30.0 campaign variant /37 (2026-11-30 user decision A):
 the /8 base, the release rows of one catalog release (rendered release-rows
-template), the /14 initialization observer with that release's multiproc row, and
-the /23 checkpoint writer only (no termination observation: its runner rows are
-0.31.0 sources). No profiler member: the release's profiler functions changed and
-have no reviewed rows. Each member file is installed unchanged and loaded from its
+template), the /14 initialization observer with that release's multiproc row, the /15
+profiler observer with that release's wrapper/worker/router rows, and the /23
+checkpoint writer only (no termination observation: its runner rows are 0.31.0
+sources). Each member file is installed unchanged and loaded from its
 exact pinned bytes listed in SPEC['files']. The shipped /37·/38 composite bytes are
 not touched. No engine imports or installation occur on module import.
 """
@@ -54,13 +54,16 @@ def _private_base():
     base = _load('guard_lifecycle_base.py', 'base')
     release = _load('guard_lifecycle_release.py', 'release')
     initialization = _load('guard_lifecycle_initialization.py', 'initialization')
+    profiler = _load('guard_lifecycle_profiler.py', 'profiler')
     termination = _load('guard_lifecycle_termination.py', 'termination')
     release.configure(base)
-    rows = SPEC['initialization_rows']
-    if set(initialization.SOURCE_ADDITIONS) != set(rows):
-        raise ValueError('INITIALIZATION_RELEASE_ROWS_UNAVAILABLE')
-    initialization.SOURCE_ADDITIONS = dict(rows)
+    for member, rows, error in ((initialization, SPEC['initialization_rows'], 'INITIALIZATION'),
+                                (profiler, SPEC['profiler_rows'], 'PROFILER')):
+        if set(member.SOURCE_ADDITIONS) != set(rows):
+            raise ValueError(error + '_RELEASE_ROWS_UNAVAILABLE')
+        member.SOURCE_ADDITIONS = dict(rows)
     initialization.configure(base)
+    profiler.configure(base)
     writer = base.Writer
 
     class CheckpointWriter(termination.CheckpointWriterMixin, writer):

@@ -37,7 +37,7 @@ from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 
 # The composite lifecycle profile of each release in the MVP pair (operator data).
 CAMPAIGN_PROFILES = {"0.30.0": CAMPAIGN_030_PROFILE, "0.31.0": CAMPAIGN_031_PROFILE,
-                     # Catalog releases (/41, /42): /8 rows + initialization, no profiler member.
+                     # Catalog releases (/41, /42): /8 rows + initialization + profiler rows.
                      **{row["version"]: row["campaign"]["profile"] for row in release_catalog.ROWS.values()}}
 PROFILER_MIDDLEWARE = "guard_lifecycle_sensor.Middleware"
 LIFECYCLE_SETTINGS = "/guard-lifecycle/settings.json"

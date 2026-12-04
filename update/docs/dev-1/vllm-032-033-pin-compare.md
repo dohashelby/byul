@@ -119,7 +119,7 @@ SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot ide
   - 카탈로그 행의 `initialization_rows`에 두 판본의 multiproc_executor 설치 bytes를 넣었다.
 - **일괄 합성**: `vllm_campaign_release_rows_sensor.py`를 카탈로그 행(SPEC)으로 렌더링한다. 0.32.0은 `/41`, 0.33.0은 `/42`다.
   - 구성은 `/37`과 같다: `/8` 기반 + 그 판본 행(렌더링된 `/39`·`/40`) + `/14` initialization(판본 MP 행) + `/23` checkpoint 기록기.
-  - profiler는 넣지 않았다. `WorkerProfiler.start`·`stop`, `Worker.profile`, `TorchProfilerWrapper._stop`이 두 판본에서 바뀌었고 행이 없다. 따라서 LIF-14 profiler 실행기는 `/41`·`/42`를 받지 않는다.
+  - profiler(`/15`)도 판본 wrapper·worker·router 행으로 넣었다(아래 profiler 절). LIF-14 profiler 실행기도 받는다.
   - termination 관측도 넣지 않았다. V2 runner의 `execute_model`·`sample_tokens`와 `AsyncOutput.get_output`이 바뀌었다.
   - 기존 `/37`·`/38` 합성 모듈 bytes는 바꾸지 않았다.
 - **연결**:
@@ -128,5 +128,22 @@ SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot ide
   - 준비 파일 검증은 카탈로그 판본·이미지·커밋만 받는다.
   - 지원표 `vllm-lifecycle-release-rows/2`에 initialization을 더했다. "0.32.0"을 initialization 미지원 예시로 쓰던 시험 3개는 예시를 `0.99.0`으로 옮겼다.
 - **남은 것과 이유**:
-  - **profiler(LIF-14)**: 0.32.0부터 `WorkerProfiler.start`·`Worker.profile`이 요청마다 `delay_iterations`·`max_iterations`를 받는다. 운영자 기본값을 요청이 덮어쓸 수 있어 profiling 한도의 의미가 바뀌었다. 판본 행만 더하면 안 되고, 관측기가 이 인자를 읽어 한도 출처를 구분하도록 고쳐야 한다. `_lifecycle_lock`이 생겼고 `set_output_name`이 모든 profiler에 불리는 것도 함께 반영해야 한다.
   - **termination(LIF-10·12)**: 읽는 지역 변수·필드(`scheduler_output.num_scheduled_tokens`·`finished_req_ids`, `execute_model_state.input_batch.req_ids`, `req_id_to_index`)는 그대로다. 하지만 `execute_model`·`sample_tokens` 변경이 KV connector 호출, DP 동기화, 0.33.0의 KV 전송 마무리 지연(speculator 사용 시)처럼 자원 해제 시점에 닿는다. 대상 함수 없이 고정한 모듈(kv/ec connector·offloader·qwen2·chat api_router)도 바뀌었다. fence 기록까지 포함한 의미 검토 뒤 판본 행을 더한다.
+
+## profiler 판본 행 (LIF-14)
+
+LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료가 일치하는가"를 본다. 관측기(`/15`)는 감싼 함수의 호출·반환·예외, wrapper 상태(`_active`·`_running`·반복 카운터), Torch 백엔드 실제 상태(C builtin 탐침), trace 출력 목록을 앞뒤로 기록한다. 세 판본의 바뀐 함수를 이 관측 기준으로 검토했다.
+
+| 함수 | 변경 | 관측 의미 |
+|---|---|---|
+| `WorkerProfiler.start` | 요청별 `delay_iterations`·`max_iterations` 인자, `_lifecycle_lock`, 범위 검사 | 같음. 시작·자동 종료는 `_call_start`·`step`·`_call_stop`과 백엔드 탐침으로 관측된다 |
+| `WorkerProfiler.stop` | `_lifecycle_lock`만 추가 | 같음 |
+| `TorchProfilerWrapper._stop` | 표 기록 함수 인자에서 rank 제거 | 같음 |
+| `Worker.profile` | 위 인자 전달, `set_output_name` 항상 호출, prefix 검사, 0.33.0 `profiler_kwargs` | 같음. `is_start`는 여전히 두 번째 위치 인자다 |
+| API `start_profile` | 요청 본문으로 위 값 수신(0.33.0은 `profiler_kwargs` 사전까지) | 등록 경로·POST·endpoint 동일성 검사는 그대로 성립한다 |
+
+관측기가 읽는 속성과 감싸는 함수 9개는 세 판본에 모두 있다. 태그 원본(이미지 bytes와 같음)으로 `/15`·`/14`의 정확 bytes 자격 함수를 판본 행으로 통과하는 시험을 넣었다.
+
+판정 의미와 별개로, 업데이트 차이 보고에 남길 보안 변화가 있다.
+- 0.32.0부터 `/start_profile` 요청이 profiling 지연·최대 반복을 정한다.
+- 0.33.0부터 Torch profiler 생성 인자(`profiler_kwargs`)를 요청이 덮어쓴다. 기록 항목과 형식이 요청에 따라 바뀔 수 있다.

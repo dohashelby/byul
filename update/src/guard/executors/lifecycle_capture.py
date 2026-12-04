@@ -183,6 +183,9 @@ def parse_recording(raw, prepared):
             *profiles.source_hashes(prepared['profile']), *profiles.point_sources(prepared['profile'])}
     if release_rows.contains(prepared['profile']) or release_rows.is_campaign(prepared['profile']):
         words = words | {profiles.public_commit(prepared['profile'])}
+    if release_rows.is_campaign(prepared['profile']):
+        selected_release = release_rows.row(release_rows.campaign_release(prepared['profile']))
+        words = words | {*selected_release['profiler_rows'].values(), *selected_release['initialization_rows'].values()}
     elif base_profile in {release_sensor.PROFILE, init_release.PROFILE}:
         words = words | {release_sensor.COMMIT}
     if is_termination:
@@ -534,7 +537,9 @@ def parse_recording(raw, prepared):
             weight_events.append(row)
         if row['event']=='PROFILER':
             profiler_metadata.validate_sample(payload,sources=(release_observation.PROFILER_ROWS
-                if prepared['profile']==release_observation.PROFILER_PROFILE else None))
+                if prepared['profile']==release_observation.PROFILER_PROFILE
+                else release_rows.row(release_rows.campaign_release(prepared['profile']))['profiler_rows']
+                if release_rows.is_campaign(prepared['profile']) else None))
             if payload['source_module'] not in ready:raise ValueError('PROFILER_SOURCE_MODULE_UNAVAILABLE')
             if profiler_runtime is not None and payload['observer_runtime']!=profiler_runtime:raise ValueError('PROFILER_OBSERVER_RUNTIME_MISMATCH')
             profiler_runtime=payload['observer_runtime'];profiler_events+=1

@@ -1,5 +1,9 @@
 {
   "files": {
+    "vllm/entrypoints/serve/profile/api_router.py.txt": {
+      "sha256": "acaacf07cf881eee9a1fe289f9e3cd9c16f42cfd5755aa8304e9ced25711753c",
+      "source": "vllm/entrypoints/serve/profile/api_router.py"
+    },
     "vllm/model_executor/model_loader/default_loader.py.txt": {
       "sha256": "3101d49e14d78321ad9aa2aa5fb1a8d478d1c8a57511d12433afa5a174a53615",
       "source": "vllm/model_executor/model_loader/default_loader.py"
@@ -15,6 +19,10 @@
     "vllm/model_executor/model_loader/weight_utils.py.txt": {
       "sha256": "a8fd6c258774406b4611474a351c1e64ac320cda21d9e8f10d648ebaf621f7b8",
       "source": "vllm/model_executor/model_loader/weight_utils.py"
+    },
+    "vllm/profiler/wrapper.py.txt": {
+      "sha256": "ffc5424d87fdcd8ff8bc5da9eaabfb2c8eb9ac70f106b74442b7df6e6e921013",
+      "source": "vllm/profiler/wrapper.py"
     },
     "vllm/v1/core/block_pool.py.txt": {
       "sha256": "6d1e0d89b43e3b2ae396906b9c2f0551dbe192b60d05f8c1ca2d93a91bbbeea3",
@@ -55,6 +63,10 @@
     "vllm/v1/worker/gpu_model_runner.py.txt": {
       "sha256": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81",
       "source": "vllm/v1/worker/gpu_model_runner.py"
+    },
+    "vllm/v1/worker/gpu_worker.py.txt": {
+      "sha256": "e970aa29a738aa15cd963d9f9202ca6d3d504e98fd344959fd998e940472a5a0",
+      "source": "vllm/v1/worker/gpu_worker.py"
     }
   },
   "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",

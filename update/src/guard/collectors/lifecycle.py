@@ -115,6 +115,7 @@ def _campaign_dependencies(profile):
         readers = {'guard_lifecycle_base.py': lambda: Path(sensor.__file__).read_bytes(),
                    'guard_lifecycle_release.py': lambda: release_rows.render_source(release_rows.campaign_release(profile)),
                    'guard_lifecycle_initialization.py': lambda: Path(init_member.__file__).read_bytes(),
+                   'guard_lifecycle_profiler.py': lambda: Path(profiler_member.__file__).read_bytes(),
                    'guard_lifecycle_termination.py': lambda: Path(termination_sensor.__file__).read_bytes()}
         return {name: (readers[name], digest) for name, digest in release_rows.campaign_files(profile).items()}
     return {name: (lambda module=modules[name]: Path(module.__file__).read_bytes(), digest)

@@ -15,7 +15,8 @@ from . import vllm_lifecycle_release_rows_sensor as template
 from . import vllm_lifecycle_release_sensor as release25
 from . import vllm_lifecycle_sensor as base
 
-_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review', 'initialization_rows', 'campaign'}
+_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review', 'initialization_rows', 'profiler_rows', 'campaign'}
+PROFILER_MODULES = {'vllm.profiler.wrapper', 'vllm.v1.worker.gpu_worker', 'vllm.entrypoints.serve.profile.api_router'}
 MP = 'vllm.v1.executor.multiproc_executor'
 
 
@@ -34,6 +35,8 @@ def _catalog():
                 or any(row['rows'][name] == base.SOURCE_SHA[name] for name in row['rows'])
                 or set(row['initialization_rows']) != {MP}
                 or re.fullmatch(r'[0-9a-f]{64}', row['initialization_rows'][MP]) is None
+                or set(row['profiler_rows']) != PROFILER_MODULES
+                or any(re.fullmatch(r'[0-9a-f]{64}', sha) is None for sha in row['profiler_rows'].values())
                 or set(row['campaign']) != {'profile', 'schema'}
                 or re.fullmatch(r'vllm-native-lifecycle-metadata/[0-9]+', row['campaign']['profile']) is None
                 or row['campaign']['schema'] != row['campaign']['profile'].replace('vllm-native-lifecycle-metadata', 'guard-native-lifecycle-events')):
@@ -128,6 +131,7 @@ def campaign_files(profile):
     return {'guard_lifecycle_base.py': BASE_SHA256,
             'guard_lifecycle_release.py': hashlib.sha256(render_source(campaign_release(profile))).hexdigest(),
             'guard_lifecycle_initialization.py': campaign31.INITIALIZATION14_SHA256,
+            'guard_lifecycle_profiler.py': campaign31.PROFILER15_SHA256,
             'guard_lifecycle_termination.py': campaign31.TERMINATION23_SHA256}
 
 
@@ -135,7 +139,8 @@ def campaign_spec(profile):
     release = row(campaign_release(profile))
     return {'profile': profile, 'schema': release['campaign']['schema'], 'commit': release['commit'],
             'files': dict(sorted(campaign_files(profile).items())),
-            'initialization_rows': dict(release['initialization_rows'])}
+            'initialization_rows': dict(release['initialization_rows']),
+            'profiler_rows': dict(sorted(release['profiler_rows'].items()))}
 
 
 def render_campaign(profile):
@@ -145,6 +150,6 @@ def render_campaign(profile):
 
 
 def campaign_source_rows(profile, base_sources):
-    """Module pins of the variant: /8 with the release rows, plus the release multiproc row."""
+    """Module pins of the variant: /8 with the release rows, plus the release initialization and profiler rows."""
     release = row(campaign_release(profile))
-    return {**source_rows(release['profile'], base_sources), **release['initialization_rows']}
+    return {**source_rows(release['profile'], base_sources), **release['initialization_rows'], **release['profiler_rows']}

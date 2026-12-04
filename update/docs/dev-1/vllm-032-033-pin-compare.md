@@ -234,3 +234,20 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 - 요청 식별은 `/12`와 같다(`x-request-id` 원문 SHA-256, LIF-04 요청 ID 형식만). `/29`의 HMAC 결합은 0.30.0 기준 판본 비교용이라 쓰지 않는다.
 - 일괄 합성에는 0.30·0.31과 같이 stream을 넣지 않는다. 한 번 기동 일괄에서 LIF-03·04는 정상 경로(normal-only)로 실행한다.
 - Kubernetes 기록 읽기는 stream 변형에 `/12`와 같은 확장 읽기·크기 한도를 쓴다. 이 작업 중 `/41`·`/42`가 `/37`·`/38`과 달리 확장 읽기·termination 한도 목록에 빠져 있던 것을 함께 고쳤다.
+
+## GPU 기동 확인 (2026-12-04, 단일 L4, 비교·등록 아님)
+
+사용자 요청("GPU에서 0.32.0 기동해서 확인해봐", "0.31.0도 돌려서 비교해봐")으로 `campaign_local_run.sh --release`와 `release_boot_check.py`(커밋 `bcaca747`, 0.31.0은 `616c050d`)를 실행했다. 판본마다 일괄 센서 체인(합성 수명주기와 기본 옵션 callback)으로 한 번 기동했다. 이어서 엔진 컨테이너 안에서 요청 2건(일반·stream, `max_tokens` 4)을 보내고 워크로드를 지운 뒤 센서 원본 기록을 내보냈다. `guard update`·비교 쌍·생산자 등록은 하지 않았다. 원본 기록은 운영자 Mac `~/.byul/runs/release-check-20261204*`에 있다.
+
+| 판본 | 프로필 | 기동·요청 | MODULE verified=true | verified=false |
+|---|---|---|---|---|
+| 0.31.0 (같은 도구 기준) | `/38` | 정상, 200·200 | 21 | 없음 |
+| 0.32.0 | `/41` | 정상, 200·200 | 18 | `completion.serving`·`kv_cache_coordinator`·`sched.output` |
+| 0.33.0 | `/42` | 정상, 200·200 | 17 | 위 3개 + `serve.utils.api_utils` |
+
+- 0.32부터 이미지에 들어 있는 `.pyc`는 막지 않았다. CheckedLoader의 소스 SHA·code 객체 대조가 실제 기동에서 통과했다.
+- `verified=false` 모듈은 판본 행이 없어 0.31.0 SHA가 남은 모듈이다. 설계대로 감싸지 않았고 엔진은 정상 동작했다. 행을 더하려면 함수 의미를 검토해야 한다.
+- 세 판본의 관측 지점 기록(NATIVE·ASGI·TERMINATION 지점별 건수)이 같다.
+- 판본 행이 있는데도 MODULE 기록이 없는 모듈이 있다: `async_llm`·`engine.core`·`scheduler`·`kv_cache_manager`·`gpu_model_runner`·`gpu_input_batch`·`default_loader`·`input_processor` 등. 0.31.0에서도 똑같이 나오지 않았으므로 판본 문제가 아니라 기존 구성의 성질이다. 이 기동 경로에서 센서가 이 모듈들을 감싸는지는 별도로 확인할 일이다.
+- stream 변형 `/43`·`/44`는 이번 기동에 쓰지 않았다.
+- 비용: 0.32·0.33 약 24분, 0.31 약 13분. 시간당 $1.27 기준 합계 약 $0.78이다. 0.31 첫 시작 두 번은 시드니 재고 부족으로 시작되지 않았다(과금 없음).

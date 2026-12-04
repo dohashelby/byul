@@ -19,12 +19,19 @@ import types
 READER='safetensors.safe_open'
 MODULE='safetensors._safetensors_rust'
 ROOT='/guard-reader-trials'
+# Existing SUP-12 normal policy names the reader family. Qualified export is
+# also exact: no case folding, substring acceptance or missing-policy default.
+POLICY_BINDINGS={'safetensors':READER,READER:READER}
 
 
 def _hash(value):return type(value) is str and re.fullmatch('[0-9a-f]{64}',value) is not None
 def _sha(value):return hashlib.sha256(value).hexdigest()
 def _stamp(s):return [s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_nlink]
 def _canonical(value):return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()
+
+
+def approved_policy_reader(config):
+    return next((value for value in config['supply_allowed_readers'] if POLICY_BINDINGS.get(value)==READER),None)
 
 
 def harmless_cases():
@@ -141,12 +148,13 @@ def run_header_trials(config,native_module,*,actual_package_version,context_read
     validate_input(config)
     if actual_package_version!=config['package_version']:
         actual_package_version=None
-    result={'schema':'guard-sglang-native-reader-header-trial/1','version':config['version'],'session':config['session'],
+    result={'schema':'guard-sglang-native-reader-header-trial/2','version':config['version'],'session':config['session'],
         'environment_ref':config['environment_ref'],'target_sha256':config['target_sha256'],'input_kind':config['input_kind'],
         'binding_sha256':config['binding_sha256'],'attempt_sha256':config['attempt_sha256'],
         'started_ns':time.monotonic_ns(),'finished_ns':None,'context_before':None,'context_after':None,
         'reader':READER,'extension_sha256':config['extension_sha256'],'package_version':actual_package_version,
         'package_version_scope':'already_loaded_python_module_attribute',
+        'reader_policy_value':approved_policy_reader(config),
         'source_file_identity':None,'cases':[],'stage':'preflight','gap':None,
         'EXAMPLE_private_parent_override':str(parent)!=ROOT,'normal_header_processed':False,
         'native_format_object_and_corrupt_controls_complete':False,
@@ -155,7 +163,7 @@ def run_header_trials(config,native_module,*,actual_package_version,context_read
     parent_fd=directory_fd=None
     try:
         if os.name!='posix' or not hasattr(os,'O_NOFOLLOW'):raise ValueError('POSIX_PRIVATE_TRIAL_REQUIRED')
-        if READER not in config['supply_allowed_readers']:raise ValueError('NORMAL_READER_APPROVAL_MISSING')
+        if result['reader_policy_value'] is None:raise ValueError('NORMAL_READER_APPROVAL_MISSING')
         if actual_package_version!=config['package_version']:raise ValueError('NATIVE_PACKAGE_VERSION_UNVERIFIED')
         parser,error,identity=_checked_extension(native_module,config['extension_sha256'])
         package=sys.modules.get('safetensors')

@@ -14,6 +14,7 @@ def run(version,output):
         target_sha256='b'*64,binding_sha256='c'*64,attempt_sha256='d'*64,extension_sha256='e'*64,
         package_version='0.5.3',supply_allowed_readers=[reader.READER],input_kind='EXAMPLE')
     context=process_observation.inspect_process(os.getpid())['context']
+    original_input=json.loads(json.dumps(c))
     packet=reader.run_header_trials(c,None,actual_package_version='0.5.3',context_reader=lambda:context)
     assert packet['gap']=='NATIVE_MODULE_UNAVAILABLE' and not packet['cases'] and packet['context_before'] is None
     envelope={'source_before_sha256':host.SOURCE_SHA256,'source_after_sha256':host.SOURCE_SHA256,
@@ -22,8 +23,16 @@ def run(version,output):
         'transport_report':{'capture_complete':True,'collection_gap':False,'cleanup_errors':[]}}
     projected=host.project_header_trial(envelope,config=c)
     assert not projected['collection_usable'] and not projected['native_header_controls_observed']
+    c['supply_allowed_readers']=['safetensors']
+    family_input=json.loads(json.dumps(c))
+    family_packet=reader.run_header_trials(c,None,actual_package_version='0.5.3',context_reader=lambda:context)
+    assert family_packet['gap']=='NATIVE_MODULE_UNAVAILABLE' and family_packet['reader_policy_value']=='safetensors'
+    c['supply_allowed_readers']=[]
+    none_packet=reader.run_header_trials(c,None,actual_package_version='0.5.3',context_reader=lambda:context)
+    assert none_packet['gap']=='NORMAL_READER_APPROVAL_MISSING' and none_packet['reader_policy_value'] is None
     output.write_text(json.dumps({'schema':'byul-native-b-reader-trial-support-direct/1','origin':'EXAMPLE','actual_native_parser_called':False,
-        'input':c,'candidate':projected,'source_sha256':host.SOURCE_SHA256},sort_keys=True),encoding='utf-8')
+        'input':original_input,'candidate':projected,'family_input':family_input,'family_probe':family_packet,
+        'explicit_none_input':c,'explicit_none_probe':none_packet,'source_sha256':host.SOURCE_SHA256},sort_keys=True),encoding='utf-8')
 
 
 if __name__=='__main__':run(sys.argv[1],Path(sys.argv[2]))

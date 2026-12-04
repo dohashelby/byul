@@ -11,7 +11,7 @@ import stat
 from . import reader_trials as trial
 from .process_observation import _context
 
-SOURCE_SHA256='0a41dd199f21f6cb55e0de3e294822391d06ad52d22df13063728a13ff4f529c'
+SOURCE_SHA256='36572218870ea26a718cd5211a1e2552a34b187f1da04b2a0990980523c18f0d'
 GAPS={'NATIVE_MODULE_UNAVAILABLE','NATIVE_MODULE_FILE_UNVERIFIED','NATIVE_MODULE_EXPORT_UNVERIFIED',
     'NATIVE_MODULE_BYTES_UNVERIFIED','NATIVE_MODULE_MAPPING_UNVERIFIED','POSIX_PRIVATE_TRIAL_REQUIRED',
     'NORMAL_READER_APPROVAL_MISSING','NATIVE_PACKAGE_VERSION_UNVERIFIED','CURRENT_PROCESS_CONTEXT_UNVERIFIED',
@@ -40,13 +40,14 @@ def validate_packet(packet,config):
     trial.validate_input(config)
     keys={'schema','version','session','environment_ref','target_sha256','binding_sha256','attempt_sha256','input_kind',
         'started_ns','finished_ns','context_before','context_after','reader','extension_sha256','package_version',
-        'source_file_identity','cases','stage','gap','EXAMPLE_private_parent_override','normal_header_processed','package_version_scope',
+        'source_file_identity','cases','stage','gap','EXAMPLE_private_parent_override','normal_header_processed','package_version_scope','reader_policy_value',
         'native_format_object_and_corrupt_controls_complete','actual_model_consumption_verified',
         'fallback_selection_verified','independent_file_network_code_side_effects_verified','producer_authenticated','whole_scope_complete'}
-    if (type(packet) is not dict or set(packet)!=keys or packet['schema']!='guard-sglang-native-reader-header-trial/1'
+    if (type(packet) is not dict or set(packet)!=keys or packet['schema']!='guard-sglang-native-reader-header-trial/2'
             or any(packet[k]!=config[k] for k in ('version','session','environment_ref','target_sha256','binding_sha256','attempt_sha256','reader','extension_sha256','input_kind'))
             or packet['package_version'] not in (None,config['package_version'])
             or packet['package_version_scope']!='already_loaded_python_module_attribute'
+            or packet['reader_policy_value']!=trial.approved_policy_reader(config)
             or any(not integer(packet[k]) for k in ('started_ns','finished_ns')) or packet['started_ns']>packet['finished_ns']
             or type(packet['stage']) is not str or packet['stage'] not in ('preflight','native_header_controls','complete')
             or packet['gap'] is not None and (type(packet['gap']) is not str or packet['gap'] not in GAPS)
@@ -76,6 +77,7 @@ def validate_packet(packet,config):
             raise ValueError('SGLANG_READER_TRIAL_CASES_UNVERIFIED')
     complete=packet['stage']=='complete'
     if complete and (packet['gap'] is not None or len(rows)!=4 or identity is None
+            or packet['reader_policy_value'] is None
             or not _context(packet['context_before']) or packet['context_before']!=packet['context_after']
             or packet['package_version']!=config['package_version']):raise ValueError('SGLANG_READER_TRIAL_COMPLETION_UNVERIFIED')
     normal=bool(complete and rows[0]['constructor_entered'] and rows[0]['keys_call_returned']

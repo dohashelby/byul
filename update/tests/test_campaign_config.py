@@ -287,7 +287,7 @@ def test_supply_window_is_off_unless_asked_and_then_drops_only_its_normal_entry(
     assert supply_window_settings(on)["checks"] == {"SUP-05"}
     for side in ("baseline", "candidate"):
         assert supply_window_roles(for_side(on, side), "SUP-05") == sides[side]["check_config"]["SUP-05"]
-    for window in ({"checks": ["SUP-07"]}, {"checks": ["LIF-02"]}, {"checks": []}, {"checks": ["SUP-05"], "x": 1},
+    for window in ({"checks": ["SUP-08"]}, {"checks": ["LIF-02"]}, {"checks": []}, {"checks": ["SUP-05"], "x": 1},
                    {"checks": ["SUP-05", "SUP-05"]}):
         with pytest.raises(ValueError, match="^CAMPAIGN_SUPPLY_WINDOW_INVALID$"):
             campaign.build(PACK, envs, checks, targets, supply_window=window)

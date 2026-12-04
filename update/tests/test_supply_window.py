@@ -70,7 +70,7 @@ def test_window_option_is_explicit_closed_and_campaign_only(tmp_path):
     assert supply_window_settings(_config(tmp_path / "off", window=False)) is None
     assert supply_window_checks(_config(tmp_path / "off2", window=False)) == frozenset()
     damaged = []
-    for change in ({"mode": "before_main"}, {"checks": []}, {"checks": ["SUP-07"]}, {"checks": ["SUP-05", "SUP-05"]},
+    for change in ({"mode": "before_main"}, {"checks": []}, {"checks": ["SUP-08"]}, {"checks": ["SUP-05", "SUP-05"]},
                    {"wait_seconds": 0}, {"wait_seconds": 99999}, {"wait_seconds": "60"}, {"extra": True}):
         broken = deepcopy(config)
         broken["update"]["supply_window"].update(change)
@@ -186,6 +186,10 @@ def _front_step(tmp_path, run_dir, config, mode):
         if mode == "unavailable":
             document = {"schema": "byul-supply-window/1", "side": side, "attempt_id": attempt,
                         "diagnostics": {"unavailable": "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"}}
+        elif mode == "partial":
+            # The front step names this window check unavailable on its own (window GPU checks).
+            document = {"schema": "byul-supply-window/1", "side": side, "attempt_id": attempt, "checks": {},
+                        "diagnostics": {"unavailable_checks": {"SUP-05": "SUPPLY_WINDOW_GPU_TIME_BUDGET"}}}
         else:
             checks = {}
             for role, files in roles.items():
@@ -204,7 +208,7 @@ def _front_step(tmp_path, run_dir, config, mode):
     return act, published
 
 
-@pytest.mark.parametrize("mode", ["published", "silent", "changed", "other-attempt", "unavailable"])
+@pytest.mark.parametrize("mode", ["published", "silent", "changed", "other-attempt", "unavailable", "partial"])
 def test_coordinator_dispatches_the_window_after_main_and_pins_announced_bytes(tmp_path, monkeypatch, mode):
     config = _config(tmp_path)
     run_dir = tmp_path / "run"
@@ -266,7 +270,8 @@ def test_coordinator_dispatches_the_window_after_main_and_pins_announced_bytes(t
         assert published == list(SIDES)
         assert not errors and any("Supply window baseline" in ref and "pinned=True" in ref for ref in refs)
         return
-    expected = {"silent": "SUPPLY_WINDOW_UNAVAILABLE", "unavailable": "SUPPLY_WINDOW_UNAVAILABLE"}.get(
+    expected = {"silent": "SUPPLY_WINDOW_UNAVAILABLE", "unavailable": "SUPPLY_WINDOW_UNAVAILABLE",
+                "partial": "SUPPLY_WINDOW_UNAVAILABLE"}.get(
         mode, "SUPPLY_WINDOW_INPUT_CHANGED")
     assert reasons[("baseline", "SUP-05")] == expected
     assert [call[2] for call in baseline_calls] == [{}, {}]
@@ -276,8 +281,10 @@ def test_coordinator_dispatches_the_window_after_main_and_pins_announced_bytes(t
     assert not (run_dir / "candidate-main-dispatched.txt").exists()
     if mode == "silent":
         assert clock.now >= 5
-    if mode == "unavailable":
+    if mode in ("unavailable", "partial"):
         assert clock.now <= 2  # Stopped at the notice, not at the bound.
+    if mode == "partial":
+        assert any("Supply window baseline" in ref and "pinned=False" in ref for ref in refs)
 
 
 def test_without_the_window_each_side_is_dispatched_once_as_before(tmp_path, monkeypatch):
@@ -334,12 +341,17 @@ def _window_pair(external, check_id="SUP-05"):  # noqa: F811
         pins[side] = {**{role: sha256_hex(Path(settings[role]["prepared"]).read_bytes()) for role in ROLES},
                       **{role + "_target": sha256_hex(Path(settings[role]["target"]).read_bytes()) for role in ROLES},
                       "record_producer": sha256_hex(producer.read_bytes())}
-    # SUP-12 is the one window check with an enterprise policy parameter (VE-NURI value, EXAMPLE policy).
-    values = {"SUP-12": {"supply_allowed_readers": ["safetensors"]}} if check_id == "SUP-12" else {}
+    # SUP-12 and LIF-01 are the window checks with enterprise policy parameters (VE-NURI values, EXAMPLE policy).
+    values = {"SUP-12": {"SUP-12": {"supply_allowed_readers": ["safetensors"]}},
+              "LIF-01": {"LIF-01": {"supply_stage_budget_ms": {"resolve": 60000, "fetch": 600000, "verify": 120000,
+                                                               "load": 600000},
+                                    "supply_stage_budget_bytes": {"resolve": 1048576, "fetch": 17179869184,
+                                                                  "verify": 17179869184, "load": 17179869184},
+                                    "supply_total_budget_ms": 1800000}}}.get(check_id, {})
     return envs, policy(PACK.ref(), scope={"include": [check_id]}, values=values), cfg, pins
 
 
-@pytest.mark.parametrize("check_id", ["SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"])
+@pytest.mark.parametrize("check_id", ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"])
 def test_run_binding_reads_only_the_announced_role_bytes(external, check_id):  # noqa: F811
     envs, _, cfg, pins = _window_pair(external, check_id)
     check = PACK.checks[check_id]
@@ -365,7 +377,7 @@ def test_run_binding_reads_only_the_announced_role_bytes(external, check_id):  #
                             run_cfg=run_cfg, expected_supply_record_digests=pins["baseline"])
 
 
-@pytest.mark.parametrize("check_id", ["SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"])
+@pytest.mark.parametrize("check_id", ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"])
 @pytest.mark.parametrize("pinned", ["absent", "announced", "other-bytes"])
 def test_window_check_dispatches_only_with_pins_and_without_the_main_target(external, tmp_path, monkeypatch,
                                                                            pinned, check_id):  # noqa: F811
@@ -408,7 +420,7 @@ def test_window_check_dispatches_only_with_pins_and_without_the_main_target(exte
         normal = cfg["sides"]["baseline"]["check_config"][check_id]["normal"]
         assert files["supply_normal_prepared_sha256"] == sha256_hex(
             canonical_json(json.loads(Path(normal["prepared"]).read_bytes())))
-        if check_id in {"SUP-09", "SUP-10", "SUP-11", "SUP-12"}:
+        if check_id in {"LIF-01", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}:
             # No record could be read, so no change is claimed and the challenge is not marked attempted.
             assert evd.observations["supply_boot_change_applied"].value in (False, None)
             assert not any(step.attempted for step in evd.challenges)
@@ -418,8 +430,8 @@ def test_window_prepared_pins_are_accepted_only_for_window_and_recipe_pinned_che
     pins = {"normal": "a" * 64, "challenge": "b" * 64}
     executor = KubernetesSupplyBootExecutor({}, expected_prepared_sha256_by_role=pins)
     with pytest.raises(ValueError, match="^SUPPLY_BOOT_PREPARED_PINS_INVALID$"):
-        executor.validate_policy(PACK.checks["SUP-07"], {})
+        executor.validate_policy(PACK.checks["LIF-02"], {})
     # The window checks pass the pin scope and reach their own policy check (empty values are refused there).
-    for check_id in ("SUP-09", "SUP-10", "SUP-11", "SUP-12"):
+    for check_id in ("LIF-01", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"):
         with pytest.raises(ValueError, match="^SUPPLY_BOOT_POLICY_INVALID$"):
             executor.validate_policy(PACK.checks[check_id], {})

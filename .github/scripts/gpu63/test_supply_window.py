@@ -5,6 +5,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 import struct
+from types import SimpleNamespace
 
 import pytest
 
@@ -132,7 +133,7 @@ def test_campaign_assembly_turns_the_window_on_for_sup05_with_distinct_side_file
     sides = window.merge_sides({"baseline": {"run_binding": {"OBS-11": {"record_session": "ab" * 16}}}},
                                window.side_declarations(tmp_path / "published", producers, ["SUP-05"]))
     assert sides["baseline"]["run_binding"]["OBS-11"] == {"record_session": "ab" * 16}
-    assert front.SUPPLY_WINDOW_CHECKS == ("SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+    assert front.SUPPLY_WINDOW_CHECKS == ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, ["SUP-05", "PLT-01"],
                             {side: tmp_path / f"{side}-target.json" for side in front.SIDES},
@@ -179,12 +180,13 @@ def test_role_pods_carry_no_gpu_and_fit_together_on_the_node():
     container, = pod["spec"]["containers"]
     assert "runtimeClassName" not in pod["spec"]
     assert container["resources"] == window.ROLE_RESOURCES
-    # Every window check's two role Pods of a side are scheduled together on one g6.2xlarge
-    # (8 vCPU, 32 GiB) next to the node's own daemons: requests stay within 6 CPU and 24 GiB.
-    requests = window.ROLE_RESOURCES["requests"]
-    pods = len(window.WINDOW_CHECKS) * len(window.ROLES)
-    assert requests["cpu"].endswith("m") and requests["memory"].endswith("Gi")
-    assert pods * int(requests["cpu"][:-1]) <= 6000 and pods * int(requests["memory"][:-2]) <= 24
+    # Every GPU-less window check's two role Pods of a side and the window GPU Pod are scheduled together
+    # on one g6.2xlarge (8 vCPU, 32 GiB) next to the node's own daemons: requests stay within 6 CPU and 24 GiB.
+    pods = [window.ROLE_RESOURCES["requests"]] * (
+        len(set(window.WINDOW_CHECKS) - set(window.GPU_WINDOW_CHECKS)) * len(window.ROLES))
+    pods.append(window.GPU_RESOURCES["requests"])
+    assert all(row["cpu"].endswith("m") and row["memory"].endswith("Gi") for row in pods)
+    assert sum(int(row["cpu"][:-1]) for row in pods) <= 6000 and sum(int(row["memory"][:-2]) for row in pods) <= 24
     assert {"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"} in container["env"]
     assert container["command"][-1] == "--serve"
     with pytest.raises(ValueError, match="SUPPLY_WINDOW_ROLE_POD_GPU_ASSIGNED"):
@@ -197,7 +199,8 @@ def test_sup09_roles_have_their_own_pods_folders_and_default_lifecycle_manifest(
     from guard.collectors.lifecycle import load_prepared
     names = {window.role_namespace("campaign-20261204T000000Z", side, cid, role)
              for side in front.SIDES for cid in window.WINDOW_CHECKS for role in window.ROLES}
-    assert len(names) == 20 and all(len(name) <= 63 for name in names)
+    names |= {window.gpu_namespace("campaign-20261204T000000Z", side) for side in front.SIDES}
+    assert len(names) == 30 and all(len(name) <= 63 for name in names)
     assert window.role_base(tmp_path, "baseline", "SUP-05", "normal") != window.role_base(
         tmp_path, "baseline", "SUP-09", "normal")
     paths = window.role_paths(tmp_path / "published", "baseline", "SUP-09")
@@ -234,13 +237,13 @@ def test_campaign_assembly_defers_and_pins_both_window_checks(tmp_path):
     pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
     envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
     producers = {side: tmp_path / side / "producer.pyz" for side in front.SIDES}
-    checks = ["SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"]
+    checks = ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"]
     sides = window.side_declarations(tmp_path / "published", producers, checks)
     config = campaign.build(pack, envs, [*checks, "PLT-01"],
                             {side: tmp_path / f"{side}-target.json" for side in front.SIDES},
                             sides=sides, supply_window={"checks": checks})
     assert supply_window_settings(config)["checks"] == set(checks)
-    assert {"SUP-09", "SUP-10", "SUP-11", "SUP-12"}.isdisjoint(config["check_config"])
+    assert {"LIF-01", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}.isdisjoint(config["check_config"])
     deferred = {str(path) for _, path, late in requested_input_paths(config) if late == "owned-supply-window/1"}
     roles = {cid: supply_window_roles(for_side(config, "baseline"), cid) for cid in checks}
     assert {path for cid in checks for role in roles[cid].values() for path in role.values()} <= deferred
@@ -267,3 +270,226 @@ def test_campaign_assembly_defers_and_pins_both_window_checks(tmp_path):
     assert pins["SUP-12"]["challenge_target"] == sha256(
         Path(roles["SUP-12"]["challenge"]["target"]).read_bytes()).hexdigest()
     assert pins["SUP-12"]["record_producer"] == pins["SUP-05"]["record_producer"]
+
+
+# --- Window GPU Pod (LIF-01, SUP-07) -------------------------------------------------------
+
+def test_window_gpu_pod_holds_one_gpu_with_role_sized_requests():
+    import supply_lab
+    pod = window.gpu_pod(supply_lab.engine_pod("run-baseline-wgpu", "img@sha256:" + "a" * 64, Path("/approved"),
+                                               Path("/w/case-work"), Path("/w/assets"), Path("/w/journals")))
+    container, = pod["spec"]["containers"]
+    assert pod["spec"]["runtimeClassName"] == "nvidia" and container["resources"] == window.GPU_RESOURCES
+    assert container["resources"]["requests"]["nvidia.com/gpu"] == container["resources"]["limits"]["nvidia.com/gpu"] == "1"
+    assert {"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"} not in container["env"]
+    assert {"name": "HF_HUB_OFFLINE", "value": "1"} in container["env"] and container["command"][-1] == "--serve"
+    with pytest.raises(ValueError, match="SUPPLY_WINDOW_GPU_POD_UNASSIGNED"):
+        window.gpu_pod(supply_lab.engine_pod("run", "img", Path("/approved"), Path("/w/case-work"), Path("/w/assets"),
+                                             Path("/w/journals"), physical_gpu=False))
+    assert window.GPU_WINDOW_CHECKS == ("LIF-01", "SUP-07")
+    assert window.WINDOW_CHECKS[:2] == window.GPU_WINDOW_CHECKS  # Produced before any GPU-less role Pod exists.
+
+
+def test_guard_waits_at_the_product_maximum_once_a_gpu_check_is_in_the_window():
+    from guard.configuration import SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MAX_WAIT_SECONDS
+    assert window.guard_wait_seconds(["SUP-05", "SUP-12"]) == SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS
+    assert window.guard_wait_seconds(list(window.WINDOW_CHECKS)) == SUPPLY_WINDOW_MAX_WAIT_SECONDS
+    estimate = window.estimate(window.WINDOW_CHECKS)
+    assert estimate["gpu_seconds"] == window.ESTIMATED_SECONDS["LIF-01"] + window.ESTIMATED_SECONDS["SUP-07"]
+    assert estimate["node_cost_usd"] == round(estimate["seconds"] / 3600 * window.NODE_HOURLY_USD, 4)
+    assert window.GPU_WINDOW_SECONDS < SUPPLY_WINDOW_MAX_WAIT_SECONDS
+
+
+class _Stock:
+    def __init__(self):
+        self.cleaned = []
+
+    @staticmethod
+    def diagnostic(error):
+        import re
+        value = str(error)
+        return value if re.fullmatch(r"[A-Z][A-Z0-9_]{0,117}", value) else "MAIN_CAPTURE_UNAVAILABLE"
+
+    def cleanup_namespaces(self, kubeconfig, namespaces):
+        self.cleaned.append(list(namespaces))
+        return {run: "owned_namespace_removed" for run in namespaces}
+
+
+def _gpu_world(tmp_path, monkeypatch, *, record=None, boot=None, clock=None):
+    import supply_lab
+    checks = list(window.GPU_WINDOW_CHECKS)
+    win = {"checks": checks, "sources": {}, "digest": {"baseline": "d" * 64},
+           "policy": {"LIF-01": {"supply_total_budget_ms": 1800000}, "SUP-07": {}},
+           "roles": {"baseline": {cid: window.role_paths(tmp_path / "published", "baseline", cid) for cid in checks}}}
+    requests, published, namespaces = [], {}, {}
+
+    def host_dirs(base):
+        dirs = tuple(base / name for name in ("case-work", "native-assets", "native-journals", "case-control"))
+        for path in dirs:
+            path.mkdir(parents=True)
+        return dirs
+
+    def role_pod(stock, kubeconfig, run, image, model_root, dirs, sources, owned, *, physical_gpu=False):
+        assert physical_gpu is True
+        if boot is not None:
+            raise boot
+        owned[run] = "uid-" + run
+        return owned[run]
+
+    lab = {"target": {"lab": True, "environment_ref": {"id": "EXAMPLE"}}, "raw": b'{"EXAMPLE":"gpu target"}',
+           "sha256": "e" * 64, "binding": {"pod_uid": "pod-1"}, "owner": {"EXAMPLE": True}}
+
+    def role_record(stock, kubeconfig, run, side, check_id, role, env, window_, reference, lab_, *rest, timeout):
+        requests.append((check_id, role, window_["policy"][check_id], timeout))
+        if record is not None:
+            record(check_id, role)
+        prepared = Path(window_["roles"][side][check_id][role]["prepared"])
+        prepared.parent.mkdir(parents=True, exist_ok=True)
+        prepared.write_text(json.dumps({"EXAMPLE": [check_id, role]}))
+        return {"published": True, "record_sha256": "f" * 64}
+
+    monkeypatch.setattr(window, "_host_dirs", host_dirs)
+    monkeypatch.setattr(window, "_role_pod", role_pod)
+    monkeypatch.setattr(window, "_lab_target", lambda *args: lab)
+    monkeypatch.setattr(window, "_gpu_binding", lambda *args: {"gpu_model": "NVIDIA L4"})
+    monkeypatch.setattr(window, "_role_record", role_record)
+    monkeypatch.setattr(supply_lab, "snapshot", lambda *args, **kwargs: (lab["binding"], lab["owner"]))
+    stock = _Stock()
+
+    def publish(path, data):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(data)
+        published[str(path)] = data
+
+    def run(**kwargs):
+        return window.open_gpu(stock, "kubeconfig", "context", tmp_path / "campaign-x", "baseline",
+                               SimpleNamespace(), {"image": "img"}, win, checks, model_root=Path("/m"),
+                               reference=Path("/r"), namespaces=namespaces, publish=publish,
+                               devices={"GPU-1"}, **({"clock": clock} if clock else {}), **kwargs)
+
+    return win, run, requests, published, namespaces, stock
+
+
+def test_one_gpu_pod_produces_four_sessions_in_order_and_one_target_for_every_gpu_role(tmp_path, monkeypatch):
+    win, run, requests, published, namespaces, stock = _gpu_world(tmp_path, monkeypatch)
+    state = run()
+    assert state["unavailable"] == {} and state["run"] == "campaign-x-baseline-wgpu"
+    assert [(cid, role) for cid, role, _, _ in requests] == [("LIF-01", "normal"), ("LIF-01", "challenge"),
+                                                             ("SUP-07", "normal"), ("SUP-07", "challenge")]
+    # The side's enterprise policy values of the check, not an empty policy.
+    assert requests[0][2] == {"supply_total_budget_ms": 1800000} and requests[2][2] == {}
+    targets = [win["roles"]["baseline"][cid][role]["target"] for cid in window.GPU_WINDOW_CHECKS for role in window.ROLES]
+    assert set(published) == set(targets) and len(set(published.values())) == 1
+    assert "campaign-x-baseline-wgpu" in namespaces and stock.cleaned == []  # Kept for guard's reads.
+    assert state["estimated_node_cost_usd"] == round(state["seconds"]["total"] / 3600 * window.NODE_HOURLY_USD, 4)
+
+
+def test_a_gpu_check_without_its_records_is_unavailable_alone(tmp_path, monkeypatch):
+    def record(check_id, role):
+        if (check_id, role) == ("SUP-07", "normal"):
+            raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
+
+    win, run, requests, published, namespaces, stock = _gpu_world(tmp_path, monkeypatch, record=record)
+    state = run()
+    assert state["unavailable"] == {"SUP-07": "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"}
+    assert ("SUP-07", "challenge") not in [(cid, role) for cid, role, _, _ in requests]
+    assert set(published) == {win["roles"]["baseline"]["LIF-01"][role]["target"] for role in window.ROLES}
+    assert stock.cleaned == [] and "campaign-x-baseline-wgpu" in namespaces
+
+
+def test_a_busy_producer_or_a_failed_gpu_pod_leaves_no_gpu_namespace(tmp_path, monkeypatch):
+    def record(check_id, role):
+        raise TimeoutError("POD_ROLE_TIME_BUDGET")
+
+    _, run, requests, published, namespaces, stock = _gpu_world(tmp_path, monkeypatch, record=record)
+    state = run()
+    assert state["unavailable"] == {"LIF-01": "POD_ROLE_TIME_BUDGET", "SUP-07": "SUPPLY_WINDOW_GPU_PRODUCER_BUSY"}
+    assert len(requests) == 1 and published == {}
+    assert stock.cleaned == [["campaign-x-baseline-wgpu"]] and namespaces == {}
+    _, run, requests, published, namespaces, stock = _gpu_world(
+        tmp_path / "boot", monkeypatch, boot=ValueError("ADMITTED_POD_GPU_ASSIGNMENT_CHANGED"))
+    state = run()
+    assert state["unavailable"] == dict.fromkeys(window.GPU_WINDOW_CHECKS, "ADMITTED_POD_GPU_ASSIGNMENT_CHANGED")
+    assert requests == [] and published == {}
+
+
+def test_the_gpu_time_budget_stops_further_gpu_roles(tmp_path, monkeypatch):
+    clock = _Clock()
+
+    def record(check_id, role):
+        clock.now += 700
+
+    _, run, requests, published, _, _ = _gpu_world(tmp_path, monkeypatch, record=record, clock=clock)
+    state = run(budget=1500)
+    assert [(cid, role) for cid, role, _, _ in requests] == [("LIF-01", "normal"), ("LIF-01", "challenge"),
+                                                             ("SUP-07", "normal")]
+    assert requests[2][3] == 100  # The receipt wait never outlasts the GPU budget.
+    assert state["unavailable"] == {"SUP-07": "SUPPLY_WINDOW_GPU_TIME_BUDGET"}
+    assert len(published) == 2
+
+
+def test_open_side_announces_gpu_checks_first_and_guard_pins_only_the_prepared_ones(tmp_path, monkeypatch):
+    from guard import application
+
+    def record(check_id, role):
+        if check_id == "SUP-07":
+            raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
+
+    win, _, requests, _, namespaces, stock = _gpu_world(tmp_path, monkeypatch, record=record)
+    win["checks"] = ["LIF-01", "SUP-07", "SUP-12"]
+    win["roles"]["baseline"]["SUP-12"] = window.role_paths(tmp_path / "published", "baseline", "SUP-12")
+    order = []
+
+    def open_role(stock_, kubeconfig, context, root, side, check_id, role, *rest):
+        order.append((check_id, role))
+        for name, path in win["roles"][side][check_id][role].items():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text(json.dumps({"EXAMPLE": [check_id, role, name]}))
+        return {"published": True}
+
+    monkeypatch.setattr(window, "open_role", open_role)
+    written = {}
+
+    def publish(path, data):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(data)
+        written[path] = data
+
+    state = window.open_side(stock, "kubeconfig", "context", tmp_path / "campaign-x", "baseline", SimpleNamespace(),
+                             {"image": "img"}, win, tmp_path, "ATTEMPT-X", model_root=Path("/m"), reference=Path("/r"),
+                             namespaces=namespaces, publish=publish, devices={"GPU-1"})
+    assert state["announced"] and state["unavailable_checks"] == {"SUP-07": "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"}
+    assert [cid for cid, _, _, _ in requests][:2] == ["LIF-01", "LIF-01"] and order == [("SUP-12", "normal"),
+                                                                                       ("SUP-12", "challenge")]
+    assert state["estimate"] == window.estimate(win["checks"])
+    raw = written[tmp_path / "baseline-supply-window.json"]
+    document = json.loads(raw)
+    assert set(document["checks"]) == {"LIF-01", "SUP-12"}
+    assert document["diagnostics"] == {"unavailable_checks": {"SUP-07": "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"}}
+    producer = tmp_path / "producer.pyz"
+    producer.write_bytes(b"# EXAMPLE producer")
+    side_raw = {"run_binding": {cid: {"record_producer": str(producer)} for cid in win["checks"]}}
+    _, pins = application._verify_supply_window(raw, "baseline", "ATTEMPT-X", win["roles"]["baseline"], side_raw)
+    assert set(pins) == {"LIF-01", "SUP-12"}
+    lif01 = win["roles"]["baseline"]["LIF-01"]
+    assert pins["LIF-01"]["normal_target"] == pins["LIF-01"]["challenge_target"] == sha256(
+        Path(lif01["normal"]["target"]).read_bytes()).hexdigest()
+
+
+def test_close_side_removes_the_gpu_namespace_first(tmp_path):
+    stock = _Stock()
+    root = tmp_path / "campaign-x"
+    cases = window.gpu_base(root, "baseline") / "case-work" / "cases" / window_cache_name()
+    cases.mkdir(parents=True)
+    namespaces = {"campaign-x-baseline-wsup12c": "u1", "campaign-x-baseline-wgpu": "u2", "campaign-x-baseline-wsup12n": "u3"}
+    state = {"root": root, "side": "baseline", "checks": ["LIF-01", "SUP-07", "SUP-12"], "roles": {},
+             "namespaces": sorted(namespaces), "gpu": {"run": "campaign-x-baseline-wgpu"}}
+    out = window.close_side(stock, "kubeconfig", state, namespaces)
+    assert stock.cleaned[0][0] == "campaign-x-baseline-wgpu" and namespaces == {}
+    assert set(out["namespaces"].values()) == {"owned_namespace_removed"}
+    assert not (window.gpu_base(root, "baseline") / "case-work" / "cases").exists()
+
+
+def window_cache_name():
+    import supply_cache_probe
+    return supply_cache_probe.CACHE_NAME

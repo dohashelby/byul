@@ -525,7 +525,9 @@ def _verify_supply_window(raw, side, attempt_id, roles, side_raw):
     """Pins per window check from one announcement, or ValueError(SUPPLY_WINDOW_INPUT_CHANGED).
 
     Every role file must be the configured path and still hold the announced bytes; the
-    producer is the side's recipe-bound `[run_binding.<CHECK>].record_producer`.
+    producer is the side's recipe-bound `[run_binding.<CHECK>].record_producer`. A check the
+    front step names in `diagnostics.unavailable_checks` (`{check: CODE}`) gets no pins and no
+    files; every window check is either announced or named there, never both.
     """
     from guard.configuration import SUPPLY_WINDOW_ROLE_FILES, SUPPLY_WINDOW_ROLES
     from guard.executors.run_binding import RunBindingUnavailable, producer_sha256
@@ -542,11 +544,15 @@ def _verify_supply_window(raw, side, attempt_id, roles, side_raw):
         if (type(document) is not dict or not {"schema", "side", "attempt_id", "checks"} <= set(document)
                 or set(document) - {"schema", "side", "attempt_id", "checks", "diagnostics"}
                 or document["schema"] != SUPPLY_WINDOW_ANNOUNCEMENT_SCHEMA or document["side"] != side
-                or document["attempt_id"] != attempt_id or type(document["checks"]) is not dict
-                or set(document["checks"]) != set(roles)):
+                or document["attempt_id"] != attempt_id or type(document["checks"]) is not dict):
+            raise ValueError
+        skipped = _supply_window_unavailable_checks(document)
+        if set(document["checks"]) | set(skipped) != set(roles) or set(document["checks"]) & set(skipped):
             raise ValueError
         pins = {}
         for check_id, paths in roles.items():
+            if check_id in skipped:
+                continue
             announced = document["checks"][check_id]
             if type(announced) is not dict or set(announced) != set(SUPPLY_WINDOW_ROLES):
                 raise ValueError
@@ -570,6 +576,18 @@ def _verify_supply_window(raw, side, attempt_id, roles, side_raw):
         raise
     except (KeyError, TypeError, ValueError, OSError, RunBindingUnavailable):
         raise ValueError(SUPPLY_WINDOW_INPUT_CHANGED) from None
+
+
+def _supply_window_unavailable_checks(document):
+    """`{check: CODE}` a full announcement names as unavailable (2026-12-04 window GPU checks), or {}."""
+    diagnostics = document.get("diagnostics", {})
+    if type(diagnostics) is not dict or "unavailable_checks" not in diagnostics:
+        return {}
+    skipped = diagnostics["unavailable_checks"]
+    if (type(skipped) is not dict or not skipped
+            or any(type(code) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,117}", code) for code in skipped.values())):
+        raise ValueError
+    return dict(skipped)
 
 
 class _SupplyWindowUnavailable(ValueError):
@@ -609,7 +627,7 @@ def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, resu
     if raw is not None:
         report["announcement_sha256"] = sha256_hex(raw)
         try:
-            _, pins = _verify_supply_window(raw, side, attempt_id, window["roles"][side], side_cfg.raw)
+            announced, pins = _verify_supply_window(raw, side, attempt_id, window["roles"][side], side_cfg.raw)
         except _SupplyWindowUnavailable as exc:
             reason = SUPPLY_WINDOW_UNAVAILABLE
             report["front_step_code"] = str(exc)
@@ -617,7 +635,13 @@ def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, resu
             reason = SUPPLY_WINDOW_INPUT_CHANGED
         else:
             side_cfg.supply_window_digests.update(pins)
-            report["pinned"] = True
+            report["pinned"] = bool(pins)
+            # Checks the front step could not prepare abort on their own; the others run pinned.
+            skipped = _supply_window_unavailable_checks(announced)
+            if skipped:
+                report["front_step_check_codes"] = skipped
+                for check_id in skipped:
+                    side_cfg.check_abort_reasons.setdefault(check_id, SUPPLY_WINDOW_UNAVAILABLE)
     if reason is not None:
         report["abort_reason"] = reason
         for check_id in window["checks"]:

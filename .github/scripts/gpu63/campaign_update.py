@@ -30,7 +30,9 @@ Supply window (2026-12-04 user decision "공급 대조 추가 기동 허용", SU
 dispatch of a version (`<side>-main-dispatched.txt`) the front step removes that version's main Pod,
 boots its owned changed-supply role Pods (`supply_window`), publishes their role files and announces
 them; guard dispatches SUP-05 for that side in the same attempt, and the role namespaces go after
-`<side>-dispatched.txt`. Seconds and an estimated cost per side are in `result.json`.
+`<side>-dispatched.txt`. Seconds and an estimated cost per side are in `result.json`. LIF-01 and SUP-07
+run first in the window on one GPU Pod per side (real engine boots; `supply_window.open_gpu`), with
+guard's announcement wait at the product maximum while a GPU check is in the window.
 
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
 per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
@@ -1236,7 +1238,8 @@ def execute(args):
         # Supply window (2026-12-04 decision): the role producer exists before guard starts so the
         # recipe binds it; the role files are only named here and published inside the window.
         window_checks = [cid for cid in SUPPLY_WINDOW_CHECKS if cid in checks]
-        window = (supply_window.prepare(published, root / "supply-window-producer", args.reference, window_checks)
+        window = (supply_window.prepare(published, root / "supply-window-producer", args.reference, window_checks,
+                                        policy_values=policy.values)
                   if window_checks else None)
         sides = supply_window.merge_sides(
             {side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},
@@ -1247,9 +1250,12 @@ def execute(args):
             sides=sides,
             roles=role_settings(policy.values),
             functional_roles=functional_role_settings(policy.values),
-            supply_window={"checks": window_checks} if window else None)
+            supply_window={"checks": window_checks, "wait_seconds": supply_window.guard_wait_seconds(window_checks)}
+            if window else None)
         if window:
-            result["supply_window"] = {"checks": window_checks, "producer_sha256": window["digest"]}
+            # Diagnostic estimate per side (not evidence); measured seconds and cost follow per side.
+            result["supply_window"] = {"checks": window_checks, "producer_sha256": window["digest"],
+                                       "estimate_per_side": supply_window.estimate(window_checks)}
         campaign.write(config, export / "campaign.toml")
         stock.save(export, "campaign-assembly.json", assembly)
         result.update(selected=checks, environments={"baseline": str(observed["environment_path"]),
@@ -1287,7 +1293,8 @@ def execute(args):
                     return {"unavailable": code, "roles": {}}
                 return supply_window.open_side(stock, kubeconfig, context, root, side, env, state["release"], window,
                                                run_dir, attempt_id, model_root=args.model_root,
-                                               reference=args.reference, namespaces=namespaces, publish=publish)
+                                               reference=args.reference, namespaces=namespaces, publish=publish,
+                                               devices=devices)
 
             report = supply_window.window_step(
                 run_dir, side, guard_alive=guard.alive, open_window=open_window,

@@ -9,8 +9,19 @@ in `<side>-supply-window.json` (`byul-supply-window/1`). guard pins those bytes,
 the window checks of that side in the same attempt and writes `<side>-dispatched.txt`; only
 then are the role namespaces removed.
 
-- Only checks with an implemented window path run here (SUP-05, SUP-09, SUP-10, SUP-11, SUP-12).
-  The role Pods carry no GPU: the SUP-05 producer consumes the copy through the installed vLLM
+- Only checks with an implemented window path run here (LIF-01, SUP-07, SUP-05, SUP-09, SUP-10,
+  SUP-11, SUP-12).
+- LIF-01 and SUP-07 need a real engine GPU boot (a `load` stage cost; a compile cache the engine
+  writes and reads), so they run first, on one window GPU Pod per side (`<root>-<side>-wgpu`,
+  `supply_lab.engine_pod(physical_gpu=True)`, deny-all, offline) after the main Pod is gone and
+  the GPU released. That Pod holds one GPU, so one owned `lab: true` target is written to every
+  GPU role path (neither executor rule needs distinct role targets; SUP-05 does and stays
+  GPU-less) and the four role sessions run one after another (LIF-01 normal, challenge; SUP-07
+  normal, challenge). The Pod stays up until guard's window dispatch has read the records. A GPU
+  check whose role record cannot be produced is announced unavailable on its own
+  (`diagnostics.unavailable_checks`); the other window checks still run. The GPU Pod requests
+  as little as a role Pod, so it stays schedulable beside the GPU-less role Pods.
+- The GPU-less role Pods: the SUP-05 producer consumes the copy through the installed vLLM
   weight iterator in a fresh CPU process under the unmodified native lifecycle sensor (no engine
   GPU boot). The SUP-09 producer runs the installed transformers and vLLM config loaders with trust allowed and denied
   over the owned harmless marker module in fresh CPU children (no model copy, no engine GPU
@@ -22,9 +33,10 @@ then are the role namespaces removed.
   tensor-only safetensors file; challenge: a tensor-only torch.save file, a safetensors header with an
   OBJECT dtype and a truncated safetensors file) to the installed vLLM default loader with
   `load_format=auto` in fresh network-denied CPU children (no model copy is read, no engine GPU boot).
-  SUP-09, SUP-10, SUP-11 and SUP-12 take the product's default lifecycle manifest of the role session
-  as their prepared input.
-- Each check has its own two role Pods (namespace `<root>-<side>-w<check><role initial>`).
+  LIF-01, SUP-07, SUP-09, SUP-10, SUP-11 and SUP-12 take the product's default lifecycle manifest
+  of the role session as their prepared input.
+- Each GPU-less check has its own two role Pods (namespace `<root>-<side>-w<check><role initial>`).
+- Every role request carries the side's confirmed enterprise (VE-NURI) policy values of its check.
 - Role targets are `lab: true` owned producer targets (the supply-boot executor accepts only
   those); the main campaign target stays `lab: false`.
 - Nothing here signs a record or raises an origin: the supply-boot executor keeps its
@@ -45,8 +57,11 @@ import time
 
 ANNOUNCEMENT_SCHEMA = "byul-supply-window/1"
 REPORT_SCHEMA = "byul-supply-window-front/1"
-# Checks this front step can produce role inputs for (guard SUPPLY_WINDOW_SUPPORTED_CHECKS).
-WINDOW_CHECKS = ("SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+# Checks this front step can produce role inputs for (guard SUPPLY_WINDOW_SUPPORTED_CHECKS), in
+# production order: the GPU checks first, while no GPU-less role Pod is up yet.
+WINDOW_CHECKS = ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+# Window checks produced on the one window GPU Pod of a side (real engine GPU boots), in order.
+GPU_WINDOW_CHECKS = ("LIF-01", "SUP-07")
 # Window checks whose role session is the unmodified native lifecycle sensor over a model copy.
 NATIVE_WINDOW_CHECKS = frozenset({"SUP-05"})
 ROLES = ("normal", "challenge")
@@ -54,8 +69,30 @@ ROLE_FILES = ("target", "prepared")
 POLL_SECONDS = 1.0
 ROLE_RECEIPT_SECONDS = 1500
 POD_READY_SECONDS = 135
+# The GPU roles stop being requested after this many seconds of a side's GPU part; the rest of
+# the GPU checks are announced unavailable (SUPPLY_WINDOW_GPU_TIME_BUDGET) so the GPU-less checks
+# still fit in guard's bounded wait.
+GPU_WINDOW_SECONDS = 2100
+# Diagnostic estimate only (not evidence, not measured): rough seconds one side's window takes per
+# check. LIF-01: copy, hash, parse and one engine GPU load per role; SUP-07: three engine GPU boots
+# (cold, warm, tampered); SUP-05: two model copies and weight iterations; the rest: CPU children.
+ESTIMATED_SECONDS = {"LIF-01": 720, "SUP-07": 900, "SUP-05": 900, "SUP-09": 240, "SUP-10": 240,
+                     "SUP-11": 300, "SUP-12": 180}
 # On-demand g6.2xlarge (single L4) in the owned account, used only for the diagnostic estimate.
 NODE_HOURLY_USD = 1.27
+
+
+def estimate(checks):
+    """Expected seconds and node cost of one side's window over `checks` (diagnostic, not evidence)."""
+    seconds = sum(ESTIMATED_SECONDS[cid] for cid in checks)
+    return {"seconds": seconds, "node_cost_usd": round(seconds / 3600 * NODE_HOURLY_USD, 4),
+            "gpu_seconds": sum(ESTIMATED_SECONDS[cid] for cid in checks if cid in GPU_WINDOW_CHECKS)}
+
+
+def guard_wait_seconds(checks):
+    """guard's bound for one side's announcement: the product maximum once a GPU check is in the window."""
+    from guard.configuration import SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MAX_WAIT_SECONDS
+    return SUPPLY_WINDOW_MAX_WAIT_SECONDS if set(checks) & set(GPU_WINDOW_CHECKS) else SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS
 
 
 def role_paths(published, side, check_id):
@@ -107,12 +144,19 @@ def file_sha256(path):
     return sha256(Path(path).read_bytes()).hexdigest()
 
 
-def announcement(side, attempt_id, roles_by_check):
-    """The published role files and their bytes, for guard to pin before its window dispatch."""
-    return {"schema": ANNOUNCEMENT_SCHEMA, "side": side, "attempt_id": attempt_id,
-            "checks": {cid: {role: {name: {"path": paths[role][name], "sha256": file_sha256(paths[role][name])}
-                                    for name in ROLE_FILES} for role in ROLES}
-                       for cid, paths in roles_by_check.items()}}
+def announcement(side, attempt_id, roles_by_check, unavailable_checks=None):
+    """The published role files and their bytes, for guard to pin before its window dispatch.
+
+    `unavailable_checks` (`{check: CODE}`) names window checks the front step could not prepare;
+    guard aborts only those with SUPPLY_WINDOW_UNAVAILABLE and pins the others.
+    """
+    document = {"schema": ANNOUNCEMENT_SCHEMA, "side": side, "attempt_id": attempt_id,
+                "checks": {cid: {role: {name: {"path": paths[role][name], "sha256": file_sha256(paths[role][name])}
+                                        for name in ROLE_FILES} for role in ROLES}
+                           for cid, paths in roles_by_check.items() if cid not in (unavailable_checks or {})}}
+    if unavailable_checks:
+        document["diagnostics"] = {"unavailable_checks": dict(sorted(unavailable_checks.items()))}
+    return document
 
 
 def unavailable(side, attempt_id, code):
@@ -185,14 +229,25 @@ def window_step(run_dir, side, *, guard_alive, open_window, close_window, deadli
                 report["roles"] = state.get("roles", {})
                 if state.get("unavailable"):
                     report["unavailable"] = state["unavailable"]
+                if state.get("unavailable_checks"):
+                    report["unavailable_checks"] = state["unavailable_checks"]
+                if state.get("gpu"):
+                    report["gpu"] = state["gpu"]
+                if state.get("estimate"):
+                    report["estimate"] = state["estimate"]
     return report
 
 
 # ---------------------------------------------------------------------------
 # On the owned L4: the role Pods of one side.
 
-def prepare(published, folder, reference, checks):
-    """Before guard starts: the role producer bundle and its path per side (bound by the recipe)."""
+def prepare(published, folder, reference, checks, policy_values=None):
+    """Before guard starts: the role producer bundle and its path per side (bound by the recipe).
+
+    `policy_values` are the confirmed enterprise policy values guard judges with (the VE-NURI
+    decision chain, the same for both versions); each role request carries its check's values
+    (LIF-01: the stage budgets its producer sizes the bounded metadata change from).
+    """
     import supply_lab
     producers, sources = {}, None
     for side in ("baseline", "candidate"):
@@ -200,8 +255,10 @@ def prepare(published, folder, reference, checks):
         directory.mkdir(mode=0o755, parents=True)
         archive, sources = supply_lab.bundle(directory, Path(reference))
         producers[side] = archive
+    values = policy_values or {}
     return {"checks": list(checks), "producers": producers, "sources": sources,
             "digest": {side: file_sha256(path) for side, path in producers.items()},
+            "policy": {cid: json.loads(json.dumps(values.get(cid, {}))) for cid in checks},
             "roles": {side: {cid: role_paths(published, side, cid) for cid in checks}
                       for side in ("baseline", "candidate")}}
 
@@ -222,11 +279,16 @@ def _host_dirs(base):
     return scratch, assets, journals, control
 
 
-# All role Pods of a side (two per window check) stay up together while guard reads them, on one
-# 8-vCPU / 32-GiB node: `open_side` runs one producer at a time and an idle role Pod only keeps its
-# serve loop, so the requests stay small enough for every window check's Pods to be scheduled
-# together (5 checks x 2 roles = 5 CPU, 20Gi requested); the limits leave the running producer room.
+# All role Pods of a side (two per GPU-less window check, plus the one window GPU Pod) stay up
+# together while guard reads them, on one 8-vCPU / 32-GiB node: `open_side` runs one producer at a
+# time and an idle role Pod only keeps its serve loop, so the requests stay small enough for every
+# window Pod to be scheduled together (5 checks x 2 roles + 1 GPU Pod = 5.5 CPU, 22Gi requested);
+# the limits leave the running producer room.
 ROLE_RESOURCES = {"requests": {"cpu": "500m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
+# The window GPU Pod: one GPU, the same small request as a role Pod (it boots the engine before any
+# GPU-less role Pod exists and idles afterwards), and the lab reference limits for an engine boot.
+GPU_RESOURCES = {"requests": {"nvidia.com/gpu": "1", "cpu": "500m", "memory": "2Gi"},
+                 "limits": {"nvidia.com/gpu": "1", "cpu": "8", "memory": "24Gi"}}
 
 
 def role_pod(pod):
@@ -238,7 +300,28 @@ def role_pod(pod):
     return pod
 
 
-def _role_pod(stock, kubeconfig, run, image, model_root, dirs, sources, namespaces):
+def gpu_pod(pod):
+    """The supply-lab producer Pod with its one physical GPU and window GPU resources."""
+    container, = pod["spec"]["containers"]
+    if (pod["spec"].get("runtimeClassName") != "nvidia"
+            or any(part.get("nvidia.com/gpu") != "1" for part in container["resources"].values())
+            or {"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"} in container["env"]):
+        raise ValueError("SUPPLY_WINDOW_GPU_POD_UNASSIGNED")
+    container["resources"] = json.loads(json.dumps(GPU_RESOURCES))
+    return pod
+
+
+def gpu_namespace(root_name, side):
+    """The one window GPU namespace of a side."""
+    return f"{root_name}-{side}-wgpu"
+
+
+def gpu_base(root, side):
+    """Host folders of a side's window GPU Pod."""
+    return Path(root) / "window" / side / "gpu"
+
+
+def _role_pod(stock, kubeconfig, run, image, model_root, dirs, sources, namespaces, *, physical_gpu=False):
     from base64 import b64encode
     import supply_lab
     from guard.models import canonical_json
@@ -253,9 +336,11 @@ def _role_pod(stock, kubeconfig, run, image, model_root, dirs, sources, namespac
     cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run},
           "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in sources.items()}}
     stock.kube(kubeconfig, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
-    # No GPU: the producer reads the model copy on CPU; the main engine Pod is already gone.
-    stock.create(kubeconfig, role_pod(supply_lab.engine_pod(run, image, model_root, scratch, assets, journals,
-                                                            physical_gpu=False)))
+    # A role Pod has no GPU (the producer reads on CPU); the window GPU Pod has the released GPU.
+    # The main engine Pod is already gone either way.
+    shape = gpu_pod if physical_gpu else role_pod
+    stock.create(kubeconfig, shape(supply_lab.engine_pod(run, image, model_root, scratch, assets, journals,
+                                                         physical_gpu=physical_gpu)))
     stock.kube(kubeconfig, "-n", run, "wait", "pod/engine", "--for=condition=Ready",
                f"--timeout={POD_READY_SECONDS}s", timeout=POD_READY_SECONDS + 7)
     return uid
@@ -304,12 +389,77 @@ def role_base(root, side, check_id, role):
     return Path(root) / "window" / side / check_id / role
 
 
-def open_role(stock, kubeconfig, context, root, side, check_id, role, env, release, window, model_root, reference,
-              namespaces, publish):
-    """Boot one role Pod, run its producer, check the record and publish the role files."""
-    from guard.executors.supply_boot_contract import validate_record
+def _lab_target(stock, kubeconfig, context, run, uid, env, release):
+    """The owned `lab: true` producer target of one window Pod, checked against the release."""
     from guard.models import canonical_json
     from guard.runtime.kubernetes_binding import validate_capture_target
+    import supply_lab
+    binding, owner = supply_lab.snapshot(kubeconfig, run, uid)
+    version = stock.kube(kubeconfig, "-n", run, "exec", "engine", "-c", "engine", "--",
+                         "python3", "-I", "-S", "-B", "-c", stock.VERSION_PROGRAM).decode().strip()
+    if version != env.engine.version or version != release["version"]:
+        raise ValueError("SUPPLY_WINDOW_ENGINE_VERSION_CHANGED")
+    target = {"schema": "guard-kubernetes-lifecycle-target/1", "run_id": run, "lab": True,
+              "environment_ref": env.ref().model_dump(mode="json"),
+              "kubernetes": {"context": context, "engine": binding}}
+    validate_capture_target(target, env)
+    raw = canonical_json(target)
+    return {"target": target, "raw": raw, "sha256": sha256(raw).hexdigest(), "binding": binding, "owner": owner}
+
+
+def _role_record(stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch, control,
+                 assets, journals, retained, *, timeout=ROLE_RECEIPT_SECONDS):
+    """Prepare one role session in a window Pod, run its producer and check the record it published.
+
+    Raises with a code when the record is not published or its custody changed; the caller
+    decides what an unpublished role means for its check.
+    """
+    from guard.executors.supply_boot_contract import validate_record
+    import supply_lab
+    out = {"published": False}
+    paths = window["roles"][side][check_id][role]
+    if check_id in NATIVE_WINDOW_CHECKS:
+        native = _native_assets(stock, Path(paths["prepared"]).parent.parent, check_id, role, env, lab["target"],
+                                reference, assets, journals)
+    else:
+        native = _lifecycle_assets(stock, paths["prepared"])
+    if Path(native["manifest_path"]) != Path(paths["prepared"]):
+        raise ValueError("SUPPLY_WINDOW_PREPARED_PATH_CHANGED")
+    out["session"] = native["session"]
+    request = {"session": native["session"], "role": role, "check_id": check_id,
+               "environment_ref": lab["target"]["environment_ref"], "target_sha256": lab["sha256"],
+               "producer_sha256": window["digest"][side],
+               "policy": json.loads(json.dumps(window.get("policy", {}).get(check_id, {})))}
+    if check_id in NATIVE_WINDOW_CHECKS:
+        request.update(native_session=native["session"], native_manifest_sha256=native["manifest_sha256"])
+    started = time.monotonic()
+    try:
+        receipt = supply_lab.wait_receipt(control, scratch, request, timeout=timeout)
+    finally:
+        out["seconds_producer"] = round(time.monotonic() - started, 3)
+        try:
+            supply_lab.retain_case_files(scratch, native["session"], f"{check_id}-{role}", retained)
+        except (OSError, ValueError) as error:
+            out["retain_error"] = stock.diagnostic(error)
+    out.update(probe_exit=receipt.get("probe_exit"), receipt_published=bool(receipt.get("published")))
+    if (receipt.get("pod_uid") != lab["binding"]["pod_uid"] or receipt.get("session") != native["session"]
+            or receipt.get("producer_sha256") != window["digest"][side] or receipt.get("role") != role
+            or receipt.get("check_id") != check_id):
+        raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
+    if not receipt.get("published"):
+        raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
+    raw = (retained / "boot-record.json").read_bytes()
+    validate_record(json.loads(raw), check_id=check_id, role=role, environment_ref=lab["target"]["environment_ref"],
+                    target_sha256=lab["sha256"], source_sha256=window["digest"][side])
+    if sha256(raw).hexdigest() != receipt["record_sha256"]:
+        raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
+    out.update(published=True, record_sha256=receipt["record_sha256"])
+    return out
+
+
+def open_role(stock, kubeconfig, context, root, side, check_id, role, env, release, window, model_root, reference,
+              namespaces, publish):
+    """Boot one GPU-less role Pod, run its producer, check the record and publish the role files."""
     import supply_lab
     out = {"published": False}
     clock = time.monotonic()
@@ -321,68 +471,126 @@ def open_role(stock, kubeconfig, context, root, side, check_id, role, env, relea
     folder.mkdir(mode=0o700)
     uid = _role_pod(stock, kubeconfig, run, release["image"], model_root, dirs, window["sources"], namespaces)
     out["seconds_boot"] = round(time.monotonic() - clock, 3)
-    binding, owner = supply_lab.snapshot(kubeconfig, run, uid)
-    version = stock.kube(kubeconfig, "-n", run, "exec", "engine", "-c", "engine", "--",
-                         "python3", "-I", "-S", "-B", "-c", stock.VERSION_PROGRAM).decode().strip()
-    if version != env.engine.version or version != release["version"]:
-        raise ValueError("SUPPLY_WINDOW_ENGINE_VERSION_CHANGED")
-    target = {"schema": "guard-kubernetes-lifecycle-target/1", "run_id": run, "lab": True,
-              "environment_ref": env.ref().model_dump(mode="json"),
-              "kubernetes": {"context": context, "engine": binding}}
-    validate_capture_target(target, env)
-    target_raw = canonical_json(target)
-    target_sha256 = sha256(target_raw).hexdigest()
-    out.update(run=run, pod_uid=binding["pod_uid"], owner=owner, target_sha256=target_sha256)
-    paths = window["roles"][side][check_id][role]
-    if check_id in NATIVE_WINDOW_CHECKS:
-        native = _native_assets(stock, Path(paths["prepared"]).parent.parent, check_id, role, env, target, reference,
-                                assets, journals)
-    else:
-        native = _lifecycle_assets(stock, paths["prepared"])
-    if Path(native["manifest_path"]) != Path(paths["prepared"]):
-        raise ValueError("SUPPLY_WINDOW_PREPARED_PATH_CHANGED")
-    request = {"session": native["session"], "role": role, "check_id": check_id,
-               "environment_ref": target["environment_ref"], "target_sha256": target_sha256,
-               "producer_sha256": window["digest"][side], "policy": {}}
-    if check_id in NATIVE_WINDOW_CHECKS:
-        request.update(native_session=native["session"], native_manifest_sha256=native["manifest_sha256"])
-    started = time.monotonic()
-    try:
-        receipt = supply_lab.wait_receipt(control, scratch, request, timeout=ROLE_RECEIPT_SECONDS)
-    finally:
-        out["seconds_producer"] = round(time.monotonic() - started, 3)
-        try:
-            supply_lab.retain_case_files(scratch, native["session"], f"{check_id}-{role}", folder / "role")
-        except (OSError, ValueError) as error:
-            out["retain_error"] = stock.diagnostic(error)
-    out.update(probe_exit=receipt.get("probe_exit"), receipt_published=bool(receipt.get("published")))
-    if (receipt.get("pod_uid") != binding["pod_uid"] or receipt.get("session") != native["session"]
-            or receipt.get("producer_sha256") != window["digest"][side] or receipt.get("role") != role
-            or receipt.get("check_id") != check_id):
-        raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
-    if not receipt.get("published"):
-        raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
-    raw = (folder / "role" / "boot-record.json").read_bytes()
-    validate_record(json.loads(raw), check_id=check_id, role=role, environment_ref=target["environment_ref"],
-                    target_sha256=target_sha256, source_sha256=window["digest"][side])
-    if sha256(raw).hexdigest() != receipt["record_sha256"]:
-        raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
-    if supply_lab.snapshot(kubeconfig, run, uid) != (binding, owner):
+    lab = _lab_target(stock, kubeconfig, context, run, uid, env, release)
+    out.update(run=run, pod_uid=lab["binding"]["pod_uid"], owner=lab["owner"], target_sha256=lab["sha256"])
+    out.update(_role_record(stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch,
+                            control, assets, journals, folder / "role"))
+    if supply_lab.snapshot(kubeconfig, run, uid) != (lab["binding"], lab["owner"]):
         raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
     # The prepared manifest and its assets were generated in place; only the target is published here.
-    publish(paths["target"], target_raw)
-    out.update(published=True, record_sha256=receipt["record_sha256"], session=native["session"])
+    publish(window["roles"][side][check_id][role]["target"], lab["raw"])
     return out
 
 
+def _gpu_binding(stock, kubeconfig, run, lab, env, devices):
+    """The window GPU Pod holds exactly the host's one GPU and the GPU the version's environment names."""
+    live = stock.read(kubeconfig, "-n", run, "get", "pod", "engine")
+    container, = live["spec"]["containers"]
+    if (live["metadata"]["uid"] != lab["binding"]["pod_uid"] or live["spec"].get("runtimeClassName") != "nvidia"
+            or container["resources"].get("limits", {}).get("nvidia.com/gpu") != "1"):
+        raise ValueError("ADMITTED_POD_GPU_ASSIGNMENT_CHANGED")
+    (device, gpu_model, driver), = stock.gpu_rows(stock.kube(kubeconfig, "-n", run, "exec", "engine", "-c", "engine",
+                                                             "--", *stock.GPU_QUERY))
+    runtime = env.runtime
+    if ((devices is not None and {device} != set(devices))
+            or (runtime.gpu_model is not None and gpu_model != runtime.gpu_model)
+            or (runtime.driver is not None and driver != runtime.driver)):
+        raise ValueError("INSTALLED_ENGINE_GPU_BINDING_CHANGED")
+    return {"gpu_uuid_sha256": sha256(device.encode()).hexdigest(), "gpu_model": gpu_model, "driver": driver}
+
+
+def open_gpu(stock, kubeconfig, context, root, side, env, release, window, checks, *, model_root, reference,
+             namespaces, publish, devices=None, budget=GPU_WINDOW_SECONDS, clock=time.monotonic):
+    """The window GPU Pod of one side: one target for every GPU role, the role sessions in order.
+
+    Returns `{"unavailable": {check: CODE}, ...}`; a check is announced only when both of its role
+    records were published. The Pod stays up for guard unless no GPU check is left, in which case
+    its namespace goes at once (the GPU and memory are free for the GPU-less role Pods).
+    """
+    import supply_lab
+    started = clock()
+    run = gpu_namespace(root.name, side)
+    state = {"run": run, "checks": list(checks), "roles": {}, "unavailable": {}, "seconds": {}}
+    try:
+        base = gpu_base(root, side)
+        dirs = _host_dirs(base)
+        scratch, assets, journals, control = dirs
+        folder = base / "export"
+        folder.mkdir(mode=0o700)
+        uid = _role_pod(stock, kubeconfig, run, release["image"], model_root, dirs, window["sources"], namespaces,
+                        physical_gpu=True)
+        state["seconds"]["boot"] = round(clock() - started, 3)
+        lab = _lab_target(stock, kubeconfig, context, run, uid, env, release)
+        state.update(pod_uid=lab["binding"]["pod_uid"], owner=lab["owner"], target_sha256=lab["sha256"],
+                     gpu=_gpu_binding(stock, kubeconfig, run, lab, env, devices))
+        stopped = None
+        for check_id in checks:
+            for role in ROLES:
+                if stopped is None and clock() - started >= budget:
+                    stopped = "SUPPLY_WINDOW_GPU_TIME_BUDGET"
+                if stopped is not None:
+                    state["unavailable"].setdefault(check_id, stopped)
+                    break
+                key = f"{check_id}-{role}"
+                try:
+                    state["roles"][key] = _role_record(
+                        stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch, control,
+                        assets, journals, folder / key,
+                        timeout=max(1, min(ROLE_RECEIPT_SECONDS, int(budget - (clock() - started)))))
+                except Exception as error:  # noqa: BLE001 - this GPU check is announced unavailable with the code
+                    state["roles"][key] = {"published": False, "diagnostic": stock.diagnostic(error)}
+                    state["unavailable"][check_id] = stock.diagnostic(error)
+                    if isinstance(error, TimeoutError):
+                        # The producer still runs that role: no further GPU role is requested.
+                        stopped = "SUPPLY_WINDOW_GPU_PRODUCER_BUSY"
+                    break
+        if supply_lab.snapshot(kubeconfig, run, uid) != (lab["binding"], lab["owner"]):
+            raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
+        for check_id in checks:
+            if check_id not in state["unavailable"]:
+                for role in ROLES:
+                    # The same owned target bytes at every GPU role path of the check.
+                    publish(window["roles"][side][check_id][role]["target"], lab["raw"])
+    except Exception as error:  # noqa: BLE001 - every GPU check is announced unavailable with the code
+        state["error"] = stock.diagnostic(error)
+        for check_id in checks:
+            state["unavailable"].setdefault(check_id, state["error"])
+    if set(state["unavailable"]) >= set(checks) and run in namespaces:
+        state["namespace"] = stock.cleanup_namespaces(kubeconfig, {run: namespaces[run]})
+        if state["namespace"].get(run) == "owned_namespace_removed":
+            namespaces.pop(run, None)
+    state["seconds"]["total"] = round(clock() - started, 3)
+    state["estimated_node_cost_usd"] = round(state["seconds"]["total"] / 3600 * NODE_HOURLY_USD, 4)
+    return state
+
+
 def open_side(stock, kubeconfig, context, root, side, env, release, window, run_dir, attempt_id, *,
-              model_root, reference, namespaces, publish):
-    """All role Pods of one side, then the announcement (or an unavailable notice with its code)."""
-    state = {"side": side, "namespaces": [], "roles": {}, "announced": False, "root": root,
-             "checks": list(window["checks"])}
+              model_root, reference, namespaces, publish, devices=None):
+    """All window Pods of one side, then the announcement (or an unavailable notice with its code).
+
+    The GPU checks go first on the window GPU Pod; a GPU check that cannot be prepared is
+    announced unavailable on its own. A GPU-less role that fails makes the whole side unavailable,
+    as before.
+    """
+    checks = list(window["checks"])
+    gpu_checks = [cid for cid in GPU_WINDOW_CHECKS if cid in checks]
+    state = {"side": side, "namespaces": [], "roles": {}, "announced": False, "root": root, "checks": checks,
+             "estimate": estimate(checks)}
     before = set(namespaces)
     try:
-        for check_id in window["checks"]:
+        skipped = {}
+        if gpu_checks:
+            try:
+                state["gpu"] = open_gpu(stock, kubeconfig, context, root, side, env, release, window, gpu_checks,
+                                        model_root=model_root, reference=reference, namespaces=namespaces,
+                                        publish=publish, devices=devices)
+            finally:
+                state["namespaces"] = sorted(set(namespaces) - before)
+            skipped.update(state["gpu"]["unavailable"])
+            state["roles"].update(state["gpu"]["roles"])
+        for check_id in checks:
+            if check_id in GPU_WINDOW_CHECKS:
+                continue
             for role in ROLES:
                 key = f"{check_id}-{role}"
                 try:
@@ -390,7 +598,9 @@ def open_side(stock, kubeconfig, context, root, side, env, release, window, run_
                                                     release, window, model_root, reference, namespaces, publish)
                 finally:
                     state["namespaces"] = sorted(set(namespaces) - before)
-        write_announcement(run_dir, side, announcement(side, attempt_id, window["roles"][side]), publish)
+        if skipped:
+            state["unavailable_checks"] = skipped
+        write_announcement(run_dir, side, announcement(side, attempt_id, window["roles"][side], skipped), publish)
         state["announced"] = True
     except Exception as error:  # noqa: BLE001 - the window stays a diagnostic; guard records the abort
         state["unavailable"] = stock.diagnostic(error)
@@ -399,27 +609,37 @@ def open_side(stock, kubeconfig, context, root, side, env, release, window, run_
 
 
 def close_side(stock, kubeconfig, state, namespaces):
-    """Retain the role journals as diagnostics, remove the role namespaces and the model copies."""
+    """Retain the role journals as diagnostics, remove the window namespaces and the model copies."""
     import shutil
     import supply_lab
     if not state or "root" not in state:
         return {}
     out = {}
+    gpu = state.get("gpu") or {}
     for key in state.get("roles", {}):
         check_id, role = key.rsplit("-", 1)
+        if check_id in GPU_WINDOW_CHECKS:
+            continue
         base = role_base(state["root"], state["side"], check_id, role)
         try:
             supply_lab.retain_journals(base / "native-journals", base / "export" / "native-journals")
         except (OSError, ValueError) as error:
             out.setdefault("journal_errors", {})[key] = stock.diagnostic(error)
-    owned = {run: namespaces[run] for run in state.get("namespaces", []) if run in namespaces}
+    # The GPU namespace goes first: the next version's engine waits for the released GPU.
+    runs = sorted(state.get("namespaces", []), key=lambda run: run != gpu.get("run"))
+    owned = {run: namespaces[run] for run in runs if run in namespaces}
     out["namespaces"] = stock.cleanup_namespaces(kubeconfig, owned)
     for run, status in out["namespaces"].items():
         if status == "owned_namespace_removed":
             namespaces.pop(run, None)
-    for check_id in state.get("checks", []):
-        for role in ROLES:
-            cases = role_base(state["root"], state["side"], check_id, role) / "case-work" / "cases"
-            if cases.is_dir() and set(out["namespaces"].values()) <= {"owned_namespace_removed"}:
-                shutil.rmtree(cases, ignore_errors=True)  # SUP-05 model copies (about 12 GB each), probe fixtures.
+    removed = set(out["namespaces"].values()) <= {"owned_namespace_removed"}
+    folders = [role_base(state["root"], state["side"], check_id, role)
+               for check_id in state.get("checks", []) if check_id not in GPU_WINDOW_CHECKS for role in ROLES]
+    if gpu:
+        folders.append(gpu_base(state["root"], state["side"]))
+    for base in folders:
+        cases = base / "case-work" / "cases"
+        if cases.is_dir() and removed:
+            # SUP-05 model copies (about 12 GB each), the SUP-07 compile cache, probe fixtures.
+            shutil.rmtree(cases, ignore_errors=True)
     return out

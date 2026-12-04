@@ -27,11 +27,14 @@ CASES = {
     "SUP-10": ("plugin", "supply-boot-plugin-v1"),
     # Campaign supply window only (2026-12-04): the SUP-09 loader matrix compared across Python modes, no GPU.
     "SUP-11": ("mode", "supply-boot-python-mode-v1"),
+    # Campaign supply window only (2026-12-04): real engine GPU boots over an owned compile cache on the
+    # window GPU Pod (normal: cold then warm boot; challenge: same-uid harmless comment, then reboot).
+    "SUP-07": ("cache", "supply-boot-cache-tamper-v1"),
 }
 # Cases whose role session is the unmodified native lifecycle sensor (`supply_native`).
 NATIVE_CASES = frozenset({"SUP-16", "SUP-05"})
 # Cases that only the campaign supply window runs; the twelve-decision lab keeps its own set.
-WINDOW_ONLY = frozenset({"SUP-05", "SUP-09", "SUP-10", "SUP-11"})
+WINDOW_ONLY = frozenset({"SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11"})
 TOOLS = Path("/guard-tools")
 WORK = Path("/case-work")
 RECORDS = Path("/guard-supply-boot/data")

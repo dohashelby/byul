@@ -112,8 +112,10 @@ class ProducerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "NATIVE_SESSION_REQUIRED"):
                 producer.probe_command({"check_id": "SUP-05", "role": "normal", "session": "b" * 32,
                                         "target_sha256": "2" * 64}, root / "case")
-            self.assertEqual(producer.WINDOW_ONLY, {"SUP-05", "SUP-09", "SUP-10", "SUP-11"})
+            self.assertEqual(producer.WINDOW_ONLY, {"SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11"})
             self.assertIn("supply_substitution_probe.py", sources)
+            # SUP-07: the window GPU Pod runs its cache probe from the same bundle.
+            self.assertIn("supply_cache_probe.py", sources)
             # SUP-09: the probe, the pinned harmless fixture and the product's cases travel in the bundle.
             self.assertIn("supply_model_code_probe.py", sources)
             for name in ("model-code-cases.json", *supply_lab.MODEL_CODE_ASSETS.values()):

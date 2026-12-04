@@ -233,7 +233,10 @@ SUPPLY_WINDOW_ERROR = "SUPPLY_WINDOW_CONFIGURATION_INVALID"
 # GPU-less role Pods run the installed plugin loaders over harmless entry points in an isolated site.
 # SUP-11 (2026-12-04): GPU-less role Pods run the SUP-09 loader matrix per Python mode (normal/-O/-OO).
 # SUP-12 (2026-12-04): GPU-less role Pods feed inert fixtures to the installed default weight loader.
-SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"})
+# LIF-01 and SUP-07 (2026-12-04): one window GPU Pod per version (after the main Pod released the GPU)
+# runs real engine boots: LIF-01 stage costs including the GPU load; SUP-07 an owned compile cache
+# (cold, warm, same-uid harmless comment, reboot). Both role targets are the same owned Pod.
+SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"})
 SUPPLY_WINDOW_ROLES = ("normal", "challenge")
 SUPPLY_WINDOW_ROLE_FILES = ("target", "prepared")
 # Raw-byte pins one window check receives: each role's prepared and target file, and the

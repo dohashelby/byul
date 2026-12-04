@@ -7,6 +7,10 @@ own bootstrap file once, in a fixed order, under a distinct module name, after
 checking that file's SHA-256. Sensor files, their hashes and their manifests are
 unchanged. A bootstrap that looks for the next `sitecustomize` on sys.path (the
 native-input one does) finds the chain again; the chain then does nothing.
+
+When the lifecycle and callback sensors both start, the chain lets them share each engine
+module they both claim (lifecycle check and wrap first, callback wrap after it) instead of
+the last-installed finder taking it alone (2026-12-04 GPU boot check finding).
 """
 from __future__ import annotations
 
@@ -34,7 +38,9 @@ def _guard_sensor_chain():
     if '_guard_sensor_chain_started' in sys.modules:
         return
     sys.modules['_guard_sensor_chain_started'] = types.ModuleType('_guard_sensor_chain_started')
+    added = {}
     for name, root, digest in PARTS:
+        before = list(sys.meta_path)
         try:
             path = root + '/sitecustomize.py'
             with open(path, 'rb') as stream:
@@ -59,6 +65,48 @@ def _guard_sensor_chain():
                     sys.modules['sitecustomize'] = previous
         except Exception:
             sys.stderr.write('GUARD_SENSOR_CHAIN_' + name.upper() + '_UNAVAILABLE\\n')
+        added[name] = [finder for finder in sys.meta_path if not any(finder is old for old in before)]
+    _guard_sensor_chain_share(added)
+
+
+def _guard_sensor_chain_share(added):
+    # The lifecycle and callback sensors each claim some of the same engine modules, and
+    # one import can take only one finder: the later-installed callback finder used to take
+    # them all, so the lifecycle sensor never checked or recorded them. Share one import
+    # instead: the lifecycle loader checks, runs and wraps the original module first, then the
+    # callback loader wraps it. A point both sensors wrap stays the lifecycle one; the
+    # callback sensor then leaves its own gap for that module, as for any changed entry.
+    import sys
+    lifecycle, callbacks = added.get('lifecycle', ()), added.get('engine_callbacks', ())
+    if not lifecycle or not callbacks:
+        return
+    if len(lifecycle) != 1 or len(callbacks) != 1:
+        sys.stderr.write('GUARD_SENSOR_CHAIN_SHARED_IMPORT_UNAVAILABLE\\n')
+        return
+    lifecycle, callbacks = lifecycle[0], callbacks[0]
+
+    class SharedFinder:
+        def find_spec(self, fullname, path=None, target=None):
+            spec = callbacks.find_spec(fullname, path, target)
+            if spec is None:
+                return None  # the lifecycle finder, later on sys.meta_path, still sees it
+            try:
+                checked = lifecycle.find_spec(fullname, path, target)
+            except Exception:
+                checked = None
+            if (checked is not None and checked.loader is not None and checked.origin == spec.origin
+                    and getattr(spec.loader, 'loader', None) is not None):
+                spec.loader.loader = checked.loader
+            return spec
+
+        def invalidate_caches(self):
+            callbacks.invalidate_caches()
+
+    for index, finder in enumerate(sys.meta_path):
+        if finder is callbacks:
+            sys.meta_path[index] = SharedFinder()
+            return
+    sys.stderr.write('GUARD_SENSOR_CHAIN_SHARED_IMPORT_UNAVAILABLE\\n')
 _guard_sensor_chain()
 '''
 

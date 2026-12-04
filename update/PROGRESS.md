@@ -1,3 +1,10 @@
+## 2026-12-04 — 센서 체인 import 공유(수명주기·callback 충돌 고침)
+
+- 한 일: 일괄 실측 체인에서 callback `Finder`가 맨 앞에서 대상 모듈 전체를 가져가 수명주기 센서가 scheduler·engine core·input processor 등을 대조·기록하지 못하던 문제를 고쳤다. 체인 bootstrap이 두 센서의 Finder를 공유 Finder로 묶어 수명주기 대조·감싸기 뒤에 callback 감싸기를 한다. 센서 파일·생산자 신원 bytes는 바꾸지 않았다. 실제 두 센서 Finder로 공유 모듈·한쪽 모듈 import 순서를 보는 시험을 더했다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI와 GPU 기동 확인으로 SELECTION·MODULE 기록을 본다.
+- 다음 단계: GPU 기동 확인(0.31.0)에서 빠졌던 모듈의 MODULE 기록과 SELECTION 사건 확인.
+- 막힌 것: 없음.
+
 ## 2026-12-04 — vLLM 0.31·0.32·0.33 GPU 기동 확인(비교·등록 아님)
 
 - 한 일: 한 판본 기동 확인 앞단(`.github/scripts/gpu63/release_boot_check.py`, `campaign_local_run.sh --release`)을 만들어 단일 L4에서 0.32.0·0.33.0과 기준 0.31.0을 띄웠다. 세 판본 모두 기동하고 요청 2건이 200이었으며, 관측 지점 기록이 같았다. 0.32부터 들어 있는 `.pyc`가 소스 대조를 막지 않았다. 판본 행이 없는 3·4개 모듈은 설계대로 감싸지 않았다. 결과는 [대조 문서](docs/dev-1/vllm-032-033-pin-compare.md) "GPU 기동 확인"에 있다.

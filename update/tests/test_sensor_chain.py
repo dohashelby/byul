@@ -98,3 +98,81 @@ def test_prepare_pins_each_prepared_bootstrap(tmp_path):
     assert json.loads((tmp_path / 'out' / 'manifest.json').read_text()) == manifest
     with pytest.raises(FileExistsError):
         sensor_chain.prepare(tmp_path / 'out', {'lifecycle': roots['lifecycle']})
+
+
+LIFECYCLE_STAND_IN = '''import os
+from guard.adapters import vllm_lifecycle_sensor as sensor
+class Observer:
+    modules = {}
+    def active(self):
+        return True
+    def emit(self, event, payload):
+        open(os.environ["CHAIN_OUT"], "a").write("lifecycle %s %s\\n" % (payload["module"], payload["verified"]))
+    def instrument(self, module):
+        pass
+import sys
+sys.meta_path.insert(0, sensor.Finder(Observer()))
+'''
+CALLBACK_STAND_IN = '''import os, sys
+from guard.adapters import vllm_engine_callback_sensor as sensor
+class Callbacks:
+    def instrument(self, module):
+        open(os.environ["CHAIN_OUT"], "a").write("callback %s\\n" % module.__name__)
+sys.meta_path.insert(0, sensor.Finder(Callbacks()))
+'''
+SHARED = 'vllm.v1.core.kv_cache_manager'  # both sensors claim it
+LIFECYCLE_ONLY = 'vllm.v1.request'
+CALLBACK_ONLY = 'vllm.v1.worker.gpu.states'
+
+
+def _engine_tree(root):
+    for name in (SHARED, LIFECYCLE_ONLY, CALLBACK_ONLY):
+        parts = name.split('.')
+        for depth in range(1, len(parts)):
+            package = root.joinpath(*parts[:depth])
+            package.mkdir(parents=True, exist_ok=True)
+            (package / '__init__.py').touch()
+        root.joinpath(*parts[:-1], parts[-1] + '.py').write_text('VALUE = 1\n')
+
+
+def test_lifecycle_and_callback_sensors_share_a_module_both_claim(tmp_path):
+    # 2026-12-04 GPU boot check: the later callback finder took every module it lists, so the
+    # lifecycle sensor never checked or recorded scheduler, engine core, input processor, ...
+    from guard.adapters import vllm_engine_callback_sensor, vllm_lifecycle_sensor
+    assert SHARED in vllm_engine_callback_sensor.MODULES and SHARED in vllm_lifecycle_sensor.SOURCE_SHA
+    assert LIFECYCLE_ONLY not in vllm_engine_callback_sensor.MODULES and LIFECYCLE_ONLY in vllm_lifecycle_sensor.SOURCE_SHA
+    assert CALLBACK_ONLY in vllm_engine_callback_sensor.MODULES and CALLBACK_ONLY not in vllm_lifecycle_sensor.SOURCE_SHA
+    roots = _roots(tmp_path)
+    parts = {'lifecycle': _sensor(roots['lifecycle'], LIFECYCLE_STAND_IN),
+             'engine_callbacks': _sensor(roots['engine_callbacks'], CALLBACK_STAND_IN)}
+    engine = tmp_path / 'engine'
+    _engine_tree(engine)
+    chain = tmp_path / 'chain'
+    chain.mkdir()
+    (chain / 'sitecustomize.py').write_bytes(sensor_chain.render(parts, roots=roots))
+    out = tmp_path / 'events.txt'
+    path = sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain))
+    program = (f'import {SHARED}, {LIFECYCLE_ONLY}, {CALLBACK_ONLY}, sys\n'
+               f'print(type(sys.modules[{SHARED!r}].__spec__.loader).__name__, '
+               f'type(sys.modules[{SHARED!r}].__spec__.loader.loader).__name__)')
+    result = subprocess.run([sys.executable, '-B', '-c', program], env={'PYTHONPATH': path + ':' + str(engine), 'CHAIN_OUT': str(out)},
+                            capture_output=True, text=True, timeout=120, check=True)
+    assert 'GUARD_SENSOR_CHAIN' not in result.stderr
+    # The stand-in files do not match the reviewed source, so the lifecycle check records verified=False
+    # and runs the original module; what matters is that it saw the module, before the callback wrap.
+    assert out.read_text().splitlines() == [f'lifecycle {SHARED} False', f'callback {SHARED}',
+                                            f'lifecycle {LIFECYCLE_ONLY} False', f'callback {CALLBACK_ONLY}']
+    assert result.stdout.split() == ['_Loader', 'CheckedLoader']
+
+
+def test_chain_alone_or_with_one_sensor_finder_leaves_import_finders_as_installed(tmp_path):
+    roots = _roots(tmp_path)
+    parts = {'engine_callbacks': _sensor(roots['engine_callbacks'], CALLBACK_STAND_IN)}
+    chain = tmp_path / 'chain'
+    chain.mkdir()
+    (chain / 'sitecustomize.py').write_bytes(sensor_chain.render(parts, roots=roots))
+    path = sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain))
+    result = subprocess.run([sys.executable, '-B', '-c', 'import sys; print(type(sys.meta_path[0]).__name__)'],
+                            env={'PYTHONPATH': path, 'CHAIN_OUT': str(tmp_path / 'x')},
+                            capture_output=True, text=True, timeout=120, check=True)
+    assert result.stdout.split() == ['Finder'] and 'GUARD_SENSOR_CHAIN' not in result.stderr

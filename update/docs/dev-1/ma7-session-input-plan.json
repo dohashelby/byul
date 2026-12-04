@@ -3367,8 +3367,8 @@
   "planned_pack_ref": {
     "id": "PACK-BASELINE",
     "kind": "PACK",
-    "revision": 39,
-    "sha256": "f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd"
+    "revision": 40,
+    "sha256": "b7d4aa14315506a2cdf3f2a74d871b8c968b3082a8e5abe7d1678af7e47a3197"
   },
   "planned_pack_source": {
     "available_on_main": false,

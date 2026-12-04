@@ -9,6 +9,16 @@ manifest. The original canonical pack Ref hash is
 - checks/REQ-08.yaml bytes SHA256: `066c20539781dfd7c4ff5f94ef87baf91e58f8088f9fbcab974dda5bf62c7cfa`
 - checks/REQ-09.yaml bytes SHA256: `e64afccd3484b495a607eb603f3acdf340d6cb53c7a3b15de4bbd1553e95cfc3`
 
-The same two unchanged check blobs also complete the older pack37 overlay.
+PACK-BASELINE@40 (2026-12-04) changed six more definitions. Their pack38 bytes,
+which pack39 also kept unchanged, are restored here from the same commit:
+
+- checks/LIF-01.yaml bytes SHA256: `f029852c18a5f575f96bd8128b71ba660818265cf8a8f576ecad153f54172334`
+- checks/SUP-07.yaml bytes SHA256: `d1f7a4ec1c30c5a21a905edf09283847fea25e9aee78c9fbdc0a881f9b0d164f`
+- checks/SUP-09.yaml bytes SHA256: `6826bdbf8f36ea7407f2317b81bddecf9277929ba9fcda1db3e6bf68ee5d996b`
+- checks/SUP-10.yaml bytes SHA256: `51e767b223b1465cd877087c33ce98862edbe40cab92bb9603ef222fb28bd67c`
+- checks/SUP-11.yaml bytes SHA256: `819245fffe832c909abd2de9a2ba4f84fbf735f83236fd2890faa9cc2a8b85e3`
+- checks/SUP-12.yaml bytes SHA256: `b96ea8b489d4cee9d9840c5133ddd0bea3238adc392685fad5fab4ac8357740f`
+
+The same unchanged check blobs also complete the older pack37 overlay.
 Their hashes match its existing manifest. No historical definition or manifest
 is regenerated for the newer input profiles.

@@ -2,7 +2,7 @@
 
 이 폴더의 문서는 byul update 업그레이드 비교(vLLM 0.30.0 → 0.31.0)를 시험하려고 만든 **가공 회사**의 환경·정책 입력이다. 실존 회사, 실제 고객, 실제 결정이 아니다. 모든 문서는 `data_origin: EXAMPLE`이고 공식 판정 근거로 쓰지 않는다. 승인은 `VE-NURI 정보보호책임자(가공 역할명·시험용)`라는 가공 역할명으로 적은 자기 신고 기록이며 서명이 아니다. 비밀·계정 ID·공인 IP는 적지 않았다.
 
-결정 근거: 사용자 지시(2026-12-02) "기업 환경이나 기업 정책은 플렛폼 웹 참고해서, 우리가 가상기업을 만들자 … 테스트용이니까 만들어도 돼". 가상기업 VE-NURI 시험 입력이며 실제 고객 결정이 아니다. 사용자가 값 설계를 위임했고 값은 Claude가 설계했다(개정 기록 `authority.decided_by` "user", `delegation`에 위임과 가공 표시, `designed_by` "Claude"). 결정 연쇄 개정 기록은 `update/docs/dev-1/mvp-enterprise-policy-20261202.json`(POLICY-MVP-VE-NURI-20261202-V4)이다. 이 개정 기록은 캠페인 결정 연쇄(`update/tools/campaign_config.py`의 `ENTERPRISE_DECISIONS`) 4번째로 연결했다(2026-12-03). 다음 실측부터 캠페인 정책값에 반영된다.
+결정 근거: 사용자 지시(2026-12-02) "기업 환경이나 기업 정책은 플렛폼 웹 참고해서, 우리가 가상기업을 만들자 … 테스트용이니까 만들어도 돼". 가상기업 VE-NURI 시험 입력이며 실제 고객 결정이 아니다. 사용자가 값 설계를 위임했고 값은 Claude가 설계했다(개정 기록 `authority.decided_by` "user", `delegation`에 위임과 가공 표시, `designed_by` "Claude"). 결정 연쇄 개정 기록은 `update/docs/dev-1/mvp-enterprise-policy-20261202.json`(POLICY-MVP-VE-NURI-20261202-V4)이다. 이 개정 기록은 캠페인 결정 연쇄(`update/tools/campaign_config.py`의 `ENTERPRISE_DECISIONS`) 4번째로 연결했다(2026-12-03). 다음 실측부터 캠페인 정책값에 반영된다. 2026-12-04 Pack@40 이행(공급 점검 기록 인증 조건을 PASS 규칙에서 뺀 사용자 결정)은 값을 바꾸지 않는 5번째 개정 `mvp-enterprise-policy-20261204.json`(`previous_pack_ref` @39 → `pack_ref` @40)으로 연쇄를 이었고, 예시 정책의 `verification.pack.revision`도 40으로 맞췄다.
 
 ## 원칙: 판정 결과에 맞춘 값이 아님
 
@@ -46,7 +46,7 @@
 | `policy-vllm0300.json` | 정책(byul-policy/0.1, CONFIRMED). `environment_ref`가 기준 환경의 정규 sha256을 가리킨다 |
 | `policy-vllm0310.json` | 같은 정책 값. `policy_id`와 `environment_ref`(후보 환경)만 다르다. update 모드는 기준 정책 하나만 쓰므로, 이 문서는 후보를 validate 모드로 따로 돌릴 때 쓴다 |
 | `enforcement-intent.json` | 회사 집행 의도(runtime-enforcement-intent/1.1), 기준 판본용. 자리값·낡은 모델 판본 없음. `metrics_collectors`는 빈 목록이라 8001 observer ingress가 만들어지지 않는다(`engine.management_port` 8001은 계약 식별자로 유지). 후보용은 `assets.cache_generation.image_id`만 `a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b`로 바꾼다. 정책 `runtime.enforcement`는 null이라 서버 intent 원본으로 쓰인다 |
-| `values-provenance.json` | Pack@39 policy_params 186개 키 전부의 값·출처(KEPT_CONFIRMED·CHANGED·RUNTIME_COMPUTED·OMITTED_OPERATOR_DECLARED·RETIRED_NOT_ENTERED)·이전값·근거 |
+| `values-provenance.json` | Pack@40 policy_params 186개 키 전부(Pack@39와 같은 키·형식)의 값·출처(KEPT_CONFIRMED·CHANGED·RUNTIME_COMPUTED·OMITTED_OPERATOR_DECLARED·RETIRED_NOT_ENTERED)·이전값·근거 |
 
 정규 sha256은 `json.dumps(sort_keys=True, ensure_ascii=False, separators=(",",":"))`의 SHA-256이다(문서에 실수 값이 없어 `jq -cS . FILE | tr -d '\n' | shasum -a 256`과 같다). 회귀 시험은 `platform/api/tests/test_virtual_enterprise_inputs.py`(CI에서 실행).
 

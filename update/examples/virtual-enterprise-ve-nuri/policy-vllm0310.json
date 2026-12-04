@@ -23,7 +23,7 @@
   "verification": {
     "pack": {
       "id": "PACK-BASELINE",
-      "revision": 39
+      "revision": 40
     },
     "values": {
       "LIF-01": {

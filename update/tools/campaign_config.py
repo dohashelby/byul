@@ -90,26 +90,49 @@ ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261130.json",
                         # Fictional test enterprise VE-NURI (user instruction 2026-12-02; not a real
                         # customer decision). Inputs: examples/virtual-enterprise-ve-nuri/.
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261202.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261202.json",
+                        # PACK-BASELINE@40 (2026-12-04 user decision: supply record authentication is
+                        # not a PASS condition). No value changes; carries the chain onto the new pack.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204.json")
+
+
+def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):
+    """True when the confirmed decision chain is intact and ends on `pack_ref` (a JSON Ref).
+
+    Each amendment names the exact bytes of the document before it and the pack its
+    decisions were made against. An amendment keeps the previous amendment's pack, or
+    moves the chain to a newer pack by naming the previous amendment's pack as
+    `previous_pack_ref`; earlier documents are never rewritten. The last amendment must
+    name the current pack.
+    """
+    from hashlib import sha256
+    documents = [json.loads(Path(path).read_bytes()) for path in paths]
+    if len(documents) < 2 or any(document.get("status") != "CONFIRMED" for document in documents):
+        return False
+    for previous, amendment in zip(paths, documents[1:]):
+        if amendment["base_document"]["file_sha256"] != sha256(Path(previous).read_bytes()).hexdigest():
+            return False
+    amendments = documents[1:]
+    for earlier, later in zip(amendments, amendments[1:]):
+        if later["pack_ref"] != earlier["pack_ref"] and later.get("previous_pack_ref") != earlier["pack_ref"]:
+            return False
+    return amendments[-1]["pack_ref"] == pack_ref
 
 
 def enterprise_policy_values(pack, checks):
     """Policy values from the confirmed enterprise decision chain (base + amendments, in order).
 
-    Each amendment must name the exact bytes of the document before it and the
-    current pack. Later decisions replace earlier ones for the same key.
+    Each amendment must name the exact bytes of the document before it, and the chain
+    must reach the current pack (`decision_chain_reaches`). Later decisions replace
+    earlier ones for the same key.
     Runtime materialization rules are not scalar policy values, so they stay
     absent and are reported by the product. Returns (values, source_document_sha256).
     """
     from hashlib import sha256
     from guard.models import canonical_json
     documents = [json.loads(path.read_bytes()) for path in ENTERPRISE_DECISIONS]
-    if any(document.get("status") != "CONFIRMED" for document in documents):
+    if not decision_chain_reaches(pack.ref().model_dump(mode="json")):
         raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
-    for previous, amendment in zip(ENTERPRISE_DECISIONS, documents[1:]):
-        if (amendment["base_document"]["file_sha256"] != sha256(previous.read_bytes()).hexdigest()
-                or amendment["pack_ref"] != pack.ref().model_dump(mode="json")):
-            raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
     selected = set(checks)
     runtime_keys = {(item["check_id"], item["key"]) for item in documents[0]["runtime_materialization_required"]}
     values = {}

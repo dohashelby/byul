@@ -84,7 +84,7 @@ def test_stage4_migration_reproduces_exact_pack38_checkdefs_and_old_pack_replays
     for path in published.rglob('*.yaml'):
         shutil.copyfile(path,expected_path/path.relative_to(published))
     expected=load_pack(expected_path)
-    assert PACK.manifest.revision==39 and expected.ref().sha256=='22dee30a0df2e9e79defd6d28010f3d16e202512d67269e831d3c5fa95113d80'
+    assert PACK.manifest.revision==40 and expected.ref().sha256=='22dee30a0df2e9e79defd6d28010f3d16e202512d67269e831d3c5fa95113d80'
     historical = tmp_path / 'pack37'
     shutil.copytree(expected.path, historical)
     fixture = ROOT / 'tests/fixtures/run-binding-pack37'

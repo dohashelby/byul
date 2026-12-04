@@ -1,0 +1,45 @@
+{
+  "schema": "byul-owned-mvp-policy-amendment/1",
+  "id": "POLICY-MVP-VE-NURI-20261204-V5",
+  "status": "CONFIRMED",
+  "authority": {
+    "decided_by": "user",
+    "instruction": "빼고 DECLARED PASS",
+    "decision_record": "update/DECISIONS.md 2026-12-04 \"공급 점검의 기록 인증 조건을 PASS 규칙에서 뺀다\"",
+    "recorded_by": "Claude",
+    "decided_at": "2026-12-04T00:00:00Z",
+    "decided_at_precision": "date"
+  },
+  "scope": "팩 판본 이행 기록이다. 사용자 결정(2026-12-04)에 따라 PACK-BASELINE@40에서 SUP-07·SUP-09·SUP-10·SUP-11·SUP-12·LIF-01의 pass_when_all에서 supply_boot_record_authenticated == true만 뺐다. 관측 수집·다른 PASS 조건·FAIL 규칙·policy_params는 바뀌지 않았다. 이 개정은 정책 값을 하나도 바꾸지 않고, 20261116→20261118→20261130→20261202 결정 연쇄를 새 팩으로 그대로 잇는다. 가공 시험 기업 VE-NURI의 값(20261202)도 그대로이며 새 기업 값을 만들지 않는다.",
+  "base_document": {
+    "path": "docs/dev-1/mvp-enterprise-policy-20261202.json",
+    "id": "POLICY-MVP-VE-NURI-20261202-V4",
+    "file_sha256": "d6382b4ad5b0e80bb3b32101dddcb842bac9f953a282d7e4165356e4c765f6bd"
+  },
+  "previous_pack_ref": {
+    "kind": "PACK",
+    "id": "PACK-BASELINE",
+    "revision": 39,
+    "sha256": "f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd"
+  },
+  "pack_ref": {
+    "kind": "PACK",
+    "id": "PACK-BASELINE",
+    "revision": 40,
+    "sha256": "b7d4aa14315506a2cdf3f2a74d871b8c968b3082a8e5abe7d1678af7e47a3197"
+  },
+  "pack_changes": [
+    {"check_id": "LIF-01", "revision_before": 7, "revision_after": 8, "policy_params_changed": false},
+    {"check_id": "SUP-07", "revision_before": 8, "revision_after": 9, "policy_params_changed": false},
+    {"check_id": "SUP-09", "revision_before": 7, "revision_after": 8, "policy_params_changed": false},
+    {"check_id": "SUP-10", "revision_before": 6, "revision_after": 7, "policy_params_changed": false},
+    {"check_id": "SUP-11", "revision_before": 7, "revision_after": 8, "policy_params_changed": false},
+    {"check_id": "SUP-12", "revision_before": 7, "revision_after": 8, "policy_params_changed": false}
+  ],
+  "inheritance": "앞선 연쇄의 확정값·runtime 결합 규칙·VE-NURI 결정을 모두 유지한다. 바뀐 점검의 policy_params(LIF-01 supply_stage_budget_ms, SUP-12 supply_allowed_readers 등)는 이름·형식·값이 그대로라 다시 결정할 값이 없다. 그래서 decisions는 비어 있다. 이 점검들의 PASS는 검사 대상 Pod 안 미인증 생산자 기록 위의 판정이므로 증거 출처는 DECLARED를 넘지 않고, 보고서에는 팩 limitations의 '기록 생산자 미인증' 한계가 붙는다. decided_at은 결정 날짜만 기록한 값이다(시각 미기록).",
+  "runtime_identity_fabricated": false,
+  "observed_values_used_to_relax_policy": false,
+  "source_projection_registered": false,
+  "engine_executed": false,
+  "decisions": []
+}

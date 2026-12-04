@@ -1,5 +1,9 @@
 # 런타임 작업 상태
 
+- **2026-12-04 Gateway 이미지 CI 판정:** Trivy 원본은 HIGH/CRITICAL 전체를 보존한다. 수정판이 있는 검출, 원장에 없는 미수정 검출과 심각도 상승은 실패 처리한다. Debian 13 원장에 등록한 미수정 HIGH는 통과시킨다. `mount`만 제거해 동일 DB에서 HIGH 47→43, 고유 CVE 11 유지, 신규 0이다. 제거 전후 amd64 이미지에서 Gateway 51건씩 통과했고 후보 판정의 차단 건수는 0이다. [원장](known_vulnerabilities.md)
+
+- **2026-12-04 블록 B 실행표 보완:** 09 원본과 변경된 07을 재복사했다. [실행표](block_b_execution.md)에 5번 LIF-004, 7번 vLLM F027·SGLang F076과 예상 시간·비용 상한을 추가했다. 의존성 승인값은 첫 실엔진 기동의 등록 기록과 대조한 뒤 확정한다. 현장 실행은 대기다.
+
 - **2026-12-04 블록 B 준비:** [환경 A·M 실행표](block_b_execution.md)에 직전 원본 선행 재생, 한 가동 창 내 수정·재시도, 사례별 판정, 겹치는 정상 요청, 플러그인 켬·끔 비용, 17-3·17-2 한정 LAB wheel 및 실엔진 첫 등록 목록 채취 절차를 기록했다. 현장 실행과 목록 승인은 대기다.
 
 - **2026-12-04 Gateway 베이스 보안 갱신:** 09의 `191083cdf6c7…`에서 공식 `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`으로 빌드·CI 기본값을 맞췄다. linux/amd64 매니페스트는 동일한 `sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217`이다. Debian 보안 저장소에서 `libssl3t64`·`openssl`·`openssl-provider-legacy`를 `3.5.10-1~deb13u1`, `libzstd1`을 `1.5.7+dfsg-1+deb13u1` 이상으로 적용한다. 재빌드한 amd64 Gateway 매니페스트는 `sha256:8a29b53eaf6454fff635323c6604699213cc161ce3310dbb8e2116c6691808e5`이다. 같은 Trivy DB에서 HIGH 54→47, 고유 CVE 14→11, 신규·CRITICAL 0을 확인했다. 취약점별 출처·수정판·Gateway 사용 경로는 [취약점 원장](known_vulnerabilities.md)에 있다. 09의 편집은 민기가 맡는다.

@@ -449,11 +449,41 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     # entry and get per-side paired role files instead (published inside the window).
     assert {"SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"} <= set(front.SUPPLY_WINDOW_CHECKS)
     assert cfg["update"]["supply_window"]["checks"] == sorted(front.SUPPLY_WINDOW_CHECKS)
+    # SUP-03·04 (2026-12-04 "남은 PASS 경로 세 갈래를 연다") run before the main checks and keep one
+    # closed setting beside their role files: SUP-03 its version's callback manifest, SUP-04 the node proof.
+    assert front.SUPPLY_WINDOW_CHECKS[:2] == ("SUP-03", "SUP-04")
+    assert cfg["update"]["supply_window"]["mode"] == "phased"
+    extras = {"SUP-03": {"callback_prepared"}, "SUP-04": {"node_image_verification"}}
     for check in front.SUPPLY_WINDOW_CHECKS:
         assert check not in cfg["check_config"]
         for side in front.SIDES:
-            assert set(cfg["sides"][side]["check_config"][check]) == {"normal", "challenge"}
+            assert set(cfg["sides"][side]["check_config"][check]) == {"normal", "challenge", *extras.get(check, ())}
             assert cfg["sides"][side]["run_binding"][check]["record_producer"].endswith("producer.pyz")
+        if check == "SUP-03":
+            for side in front.SIDES:
+                assert cfg["sides"][side]["check_config"][check]["callback_prepared"].endswith(
+                    f"/{side}/engine-callbacks/manifest.json")
+                assert cfg["sides"][side]["check_config"][check]["normal"]["prepared"].endswith("/normal/role-record.json")
+        if check == "SUP-04":
+            assert all(cfg["sides"][side]["check_config"][check]["node_image_verification"] == "local-containerd-v1"
+                       for side in front.SIDES)
+    # The SUP-03 role copies exist before any engine boots (empty here: no model files in the test).
+    for side in front.SIDES:
+        assert (root / "window-copies" / side / "SUP-03" / "normal").is_dir()
+    # The callback sensor of each version records supply reads under the model, template and HF roots.
+    from guard.adapters import vllm as vllm_adapter
+    for side in front.SIDES:
+        callback = json.loads((root / side / "engine-callbacks" / "manifest.json").read_bytes())
+        assert callback["supply_watch"] is True
+        assert callback["supply_roots"] == ["/models", vllm_adapter.CHAT_TEMPLATE_CONTAINER_PATH,
+                                            "/cache/home/.cache/huggingface"]
+    # Each version's target declares guard's overlay code by container path and SHA-256 (SUP-04).
+    overlay = candidate["guard_overlay_code"]
+    assert overlay["schema"] == "guard-overlay-code/1" and overlay["args"] == middleware
+    paths = {row["path"] for row in overlay["files"]}
+    assert "/guard-sensor-chain/sitecustomize.py" in paths or any(path.endswith("/sitecustomize.py") for path in paths)
+    assert {"/cache/home/.local/lib/python3.12/site-packages/" + name for name in front.TRACE_FILES} <= paths
+    assert not any("/data/" in path for path in paths if path.startswith("/guard-lifecycle/"))
     for doc in created:
         if doc["kind"] == "Deployment":
             env = doc["spec"]["template"]["spec"]["containers"][0]["env"]

@@ -231,6 +231,9 @@ def test_real_gpu_summaries_keep_exact_refs_and_separate_declared_components():
 # DECISIONS.md 2026-12-04 "공급 점검의 기록 인증 조건을 PASS 규칙에서 뺀다" → PACK-BASELINE@40에서
 # 다시 정의한 6개 점검. M15(@39) CheckDef 바이트와 달라 M15 실행은 현행 정의 기록으로 승격하지 않는다.
 PACK40_REDEFINED = {"LIF-01", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}
+# DECISIONS.md 2026-12-04 "남은 PASS 경로 세 갈래를 연다" → PACK-BASELINE@41에서 SUP-03·SUP-04의 PASS·FAIL 규칙과
+# 정책 키를 더했다. M15(@39) 실행은 현행 정의 기록이 아니다.
+PACK41_REDEFINED = {"SUP-03", "SUP-04"}
 
 
 def test_m15_csv_preserves_126_exact_result_and_evidence_refs_and_unselected_rows():
@@ -251,7 +254,7 @@ def test_m15_csv_preserves_126_exact_result_and_evidence_refs_and_unselected_row
             status = row[f"m15_{side}_status"]
             counts[side][status] += 1
             assert row[f"m15_{side}_version"] == run["version"] == source["releases"][side]["version"]
-            assert run["current_definition"] is (cid not in PACK40_REDEFINED) and run["execution_status"] == status
+            assert run["current_definition"] is (cid not in PACK40_REDEFINED | PACK41_REDEFINED) and run["execution_status"] == status
             for axis in ("security", "functional", "performance"):
                 assert row[f"m15_{side}_{axis}"] == (run["verdicts"] or {}).get(axis, "")
             assert row[f"m15_{side}_verification_level"] == (run["verification_level"] or "")
@@ -282,8 +285,8 @@ def test_m15_csv_preserves_126_exact_result_and_evidence_refs_and_unselected_row
     assert all(not rows[cid]["m15_baseline_status"] for cid in rows.keys() - source["checks"].keys())
     assert rows["SUP-08"]["m15_baseline_status"] == rows["SUP-08"]["m15_candidate_status"] == "NOT_RUN"
     assert rows["SUP-08"]["current_pack_actual_status"] == "GPU_PARTIAL_MEASURED"
-    assert sum(row["current_pack_actual_status"] == "GPU_PARTIAL_MEASURED" for row in rows.values()) == 20
-    assert all(rows[cid]["current_pack_actual_status"] == "DEFERRED_NOT_MEASURED" for cid in PACK40_REDEFINED)
+    assert sum(row["current_pack_actual_status"] == "GPU_PARTIAL_MEASURED" for row in rows.values()) == 18
+    assert all(rows[cid]["current_pack_actual_status"] == "DEFERRED_NOT_MEASURED" for cid in PACK40_REDEFINED | PACK41_REDEFINED)
 
 
 def test_m15_matches_check_bytes_even_when_the_revision_label_stays_the_same(tmp_path):

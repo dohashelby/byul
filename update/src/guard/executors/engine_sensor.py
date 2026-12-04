@@ -461,7 +461,16 @@ class EngineSensorExecutor:
         if nonce is None:
             nonce = uuid.uuid4().hex
         # REQ-19 대조는 엔진 안에서 GPU 동기화와 복사를 한다. 소유 lab 엔진과 명시한 준비 자산에서만 돈다.
-        if check.id in ('REQ-19', 'REQ-20') and (target.get('lab') is not True or prepared.get('lab_kernel_checks') is not True):
+        if check.id in ('REQ-19', 'REQ-20') and target.get('lab') is not True:
+            # Stock target (2026-12-04, third branch): only the V1 runner observer of a registered
+            # producer. Its token-prompt send path and V1 projection are not connected to this
+            # executor yet, so even a registered stock target stops here with its own code.
+            from .stock_producer_registration import registration_gap
+            engine = target.get('engine') if type(target.get('engine')) is dict else {}
+            if prepared.get('v1_kernel_graph') is not True or registration_gap(check.id, engine.get('image_digest')):
+                raise ValueError('ENGINE_SENSOR_STOCK_V1_PRODUCER_UNREGISTERED')
+            raise ValueError('ENGINE_SENSOR_STOCK_V1_PATH_UNCONNECTED')
+        if check.id in ('REQ-19', 'REQ-20') and prepared.get('lab_kernel_checks') is not True:
             raise ValueError('ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB')
         references = projection.validate_reference_outputs(cases, manifest.get('reference_outputs')) if check.id == 'REQ-20' else None
         lab = manifest.get('lab_contexts')

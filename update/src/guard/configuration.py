@@ -110,6 +110,9 @@ REVIEWED_NORMAL_OPTION = "reviewed_normal_campaign"
 REVIEW_ALL_SELECTED = "review_all_selected_checks"
 REVIEWED_NORMAL_PATH_UNAVAILABLE = "REVIEWED_NORMAL_PATH_UNAVAILABLE"
 REVIEWED_PREPARED_CASES = {"LIF-10": "request_termination"}
+# Exact optional settings a reviewed entry may also carry. LIF-10 may ask its lifecycle reader for the
+# read-only node image proof (`executors.node_image_proof.PROFILE`), which only adds a verification.
+REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1"}}
 REVIEWED_RECORD_CASES = {
     "OBS-01": ("required_event_record", RECORD_SNAPSHOT_OPTIONS["OBS-01"]),
     "OBS-11": ("log_integrity", COLLECTION_STATUS_SNAPSHOT_OPTION),
@@ -228,7 +231,7 @@ SUPPLY_WINDOW_MODE = "after_main"
 SUPPLY_WINDOW_BINDING = "owned-supply-window/1"
 SUPPLY_WINDOW_ERROR = "SUPPLY_WINDOW_CONFIGURATION_INVALID"
 # Checks with an implemented window path. Other decided supply checks wait for their own
-# producers or decisions (SUP-03/04 pass rules, SUP-08 model). SUP-09 (2026-12-04): GPU-less
+# producers or decisions (SUP-08 model). SUP-09 (2026-12-04): GPU-less
 # role Pods run the installed config loaders over the harmless marker module. SUP-10 (2026-12-04):
 # GPU-less role Pods run the installed plugin loaders over harmless entry points in an isolated site.
 # SUP-11 (2026-12-04): GPU-less role Pods run the SUP-09 loader matrix per Python mode (normal/-O/-OO).
@@ -236,7 +239,22 @@ SUPPLY_WINDOW_ERROR = "SUPPLY_WINDOW_CONFIGURATION_INVALID"
 # LIF-01 and SUP-07 (2026-12-04): one window GPU Pod per version (after the main Pod released the GPU)
 # runs real engine boots: LIF-01 stage costs including the GPU load; SUP-07 an owned compile cache
 # (cold, warm, same-uid harmless comment, reboot). Both role targets are the same owned Pod.
-SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"})
+# SUP-03 and SUP-04 (2026-12-04 decision "남은 PASS 경로 세 갈래를 연다"): GPU-less role Pods
+# replace the original new boot and test copy, but their verdict also needs the running main
+# engine, so they run in a before-main phase: after the side's engine is ready and before any
+# main check, the front step boots their role Pods (never mounting the main /models), guard
+# pins the announced files, dispatches these checks with the main target and only then the
+# main checks. Their role Pods are gone before the main dispatch starts.
+SUPPLY_WINDOW_BEFORE_MAIN_CHECKS = frozenset({"SUP-03", "SUP-04"})
+SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}
+                                           | SUPPLY_WINDOW_BEFORE_MAIN_CHECKS)
+# `mode`: "after_main" names after-main checks only (unchanged); "phased" is required as soon as a
+# before-main check is named, so an older request never changes its order silently.
+SUPPLY_WINDOW_PHASED_MODE = "phased"
+# Settings a before-main check keeps next to its role files in `[check_config.<CHECK>]`:
+# exact values, or None for one path string (SUP-03's engine-callback manifest).
+SUPPLY_WINDOW_EXTRA_SETTINGS = {"SUP-03": {"callback_prepared": None},
+                                "SUP-04": {"node_image_verification": "local-containerd-v1"}}
 SUPPLY_WINDOW_ROLES = ("normal", "challenge")
 SUPPLY_WINDOW_ROLE_FILES = ("target", "prepared")
 # Raw-byte pins one window check receives: each role's prepared and target file, and the
@@ -258,9 +276,11 @@ def supply_window_settings(raw):
     value = options[SUPPLY_WINDOW_OPTION]
     allowed = options.get("allowed_checks")
     if (type(value) is not dict or not {"mode", "checks"} <= set(value) <= {"mode", "checks", "wait_seconds"}
-            or value["mode"] != SUPPLY_WINDOW_MODE or type(value["checks"]) is not list or not value["checks"]
+            or value["mode"] not in {SUPPLY_WINDOW_MODE, SUPPLY_WINDOW_PHASED_MODE}
+            or type(value["checks"]) is not list or not value["checks"]
             or any(type(cid) is not str or cid not in SUPPLY_WINDOW_SUPPORTED_CHECKS for cid in value["checks"])
             or len(set(value["checks"])) != len(value["checks"])
+            or (value["mode"] == SUPPLY_WINDOW_PHASED_MODE) != bool(set(value["checks"]) & SUPPLY_WINDOW_BEFORE_MAIN_CHECKS)
             or type(allowed) is not list or not set(value["checks"]) <= set(allowed)
             or options.get(REVIEWED_NORMAL_OPTION) is not True or options.get("mode", "external") != "external"):
         raise ValueError(SUPPLY_WINDOW_ERROR)
@@ -283,7 +303,11 @@ def supply_window_roles(side_raw, check_id):
     """
     overlays = side_raw.get(CHECK_CONFIG) if type(side_raw) is dict else None
     entry = overlays.get(check_id) if type(overlays) is dict else None
-    if type(entry) is not dict or set(entry) != set(SUPPLY_WINDOW_ROLES):
+    extra = SUPPLY_WINDOW_EXTRA_SETTINGS.get(check_id, {})
+    if (type(entry) is not dict or not set(SUPPLY_WINDOW_ROLES) <= set(entry)
+            or set(entry) - set(SUPPLY_WINDOW_ROLES) - set(extra)
+            or any(entry[key] != value if value is not None else type(entry[key]) is not str or not entry[key]
+                   for key, value in extra.items() if key in entry)):
         raise ValueError(SUPPLY_WINDOW_ERROR)
     roles, paths = {}, []
     for role in SUPPLY_WINDOW_ROLES:
@@ -358,10 +382,12 @@ def _allowed_check_ids(check_ids, pack, error):
 _INPUT_FILES = frozenset({
     "target", "gateway_target", "route_target", "receiver_target", "sink_target", "identity_target",
     "profiler_target", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared", "manifest",
-    "copy_inventory", "retry_scope", "subjects", "selection", "scenario", "phase_generation",
+    "copy_inventory", "retry_scope", "retry_subjects", "subjects", "selection", "scenario", "phase_generation",
     "api_binding", "egress_binding", "issuer_event", "record_producer", "engine_producer", "gateway_producer",
+    "callback_prepared",
 })
-_MANIFEST_FILES = frozenset({"manifest", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared"})
+_MANIFEST_FILES = frozenset({"manifest", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared",
+                             "callback_prepared"})
 _RECORD_INPUTS = frozenset({
     "b_common_input", "common_inputs", "cpu_support_input", "worker_shard_input", "supply_reads_input",
     "record_attestation", "runner_consumption", "runner_input",
@@ -469,7 +495,10 @@ def requested_input_paths(config, *, base_dir=None):
                 if isinstance(item, (str, Path)):
                     normal_reference = (normal_file_reads and key == "reference_manifest"
                                         and location[-2:] in {("supply_boot", "normal"), ("SUP-05", "normal")})
-                    if (key in _INPUT_FILES or normal_reference or key == "path" and records
+                    # `callback_prepared` (SUP-03 window, 2026-12-04) is bound as an executor input only:
+                    # the SUP-06 worker-shard record input keeps its existing recipe.
+                    if ((key in _INPUT_FILES and not (key == "callback_prepared" and records))
+                            or normal_reference or key == "path" and records
                             or key == "environment" and "generations" in location):
                         path = Path(item)
                         deferred = (key == "target" and location[:2] == ("sides", "candidate")

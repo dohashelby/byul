@@ -1,5 +1,5 @@
 pack_id: PACK-BASELINE
-revision: 40
+revision: 41
 engines:
 - vllm
 - sglang
@@ -212,9 +212,9 @@ files_sha256:
 - path: checks/SUP-02.yaml
   sha256: 3ecf14ff78b55999f5c8d6e150e213fad5120022ce71a6ae2f2370173e619323
 - path: checks/SUP-03.yaml
-  sha256: 60cad3f16c362a3cc9d4e8fd7276ba29464a8dfcf4b83fe001d413320ee3503b
+  sha256: b966a8c0a73a2449845994425a030e7f0dacf77aa826a405cb4f8de53410fc06
 - path: checks/SUP-04.yaml
-  sha256: 77f13a6947e6fc15be28eb19e87afc16803127b8ff2036588cca7d8cc8ebf454
+  sha256: a999103cdb08a9848646d9b57b6e6dec234ec8adcb3a2555003acd7def069472
 - path: checks/SUP-05.yaml
   sha256: b4a9dcd12e4d59dbd46410d3614c428c7b1bc6f03b829aec9a9498823abf7898
 - path: checks/SUP-06.yaml

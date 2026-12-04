@@ -22,3 +22,9 @@ which pack39 also kept unchanged, are restored here from the same commit:
 The same unchanged check blobs also complete the older pack37 overlay.
 Their hashes match its existing manifest. No historical definition or manifest
 is regenerated for the newer input profiles.
+
+PACK-BASELINE@41 (2026-12-04) changed SUP-03 and SUP-04. Their pack38 bytes,
+which pack39 and pack40 also kept unchanged, are restored here from the same commit:
+
+- checks/SUP-03.yaml bytes SHA256: `60cad3f16c362a3cc9d4e8fd7276ba29464a8dfcf4b83fe001d413320ee3503b`
+- checks/SUP-04.yaml bytes SHA256: `77f13a6947e6fc15be28eb19e87afc16803127b8ff2036588cca7d8cc8ebf454`

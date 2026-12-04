@@ -60,6 +60,10 @@ REPORT_SCHEMA = "byul-supply-window-front/1"
 # Checks this front step can produce role inputs for (guard SUPPLY_WINDOW_SUPPORTED_CHECKS), in
 # production order: the GPU checks first, while no GPU-less role Pod is up yet.
 WINDOW_CHECKS = ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+# Before-main checks (2026-12-04 decision "남은 PASS 경로 세 갈래를 연다"): GPU-less role Pods booted after
+# the version's engine is ready and removed before any main check (guard `<side>-main-ready.txt` ->
+# `<side>-supply-window-before.json` -> `<side>-before-dispatched.txt`). They never mount the main /models.
+BEFORE_MAIN_CHECKS = ("SUP-03", "SUP-04")
 # Window checks produced on the one window GPU Pod of a side (real engine GPU boots), in order.
 GPU_WINDOW_CHECKS = ("LIF-01", "SUP-07")
 # Window checks whose role session is the unmodified native lifecycle sensor over a model copy.
@@ -77,7 +81,7 @@ GPU_WINDOW_SECONDS = 2100
 # check. LIF-01: copy, hash, parse and one engine GPU load per role; SUP-07: three engine GPU boots
 # (cold, warm, tampered); SUP-05: two model copies and weight iterations; the rest: CPU children.
 ESTIMATED_SECONDS = {"LIF-01": 720, "SUP-07": 900, "SUP-05": 900, "SUP-09": 240, "SUP-10": 240,
-                     "SUP-11": 300, "SUP-12": 180}
+                     "SUP-11": 300, "SUP-12": 180, "SUP-03": 420, "SUP-04": 300}
 # On-demand g6.2xlarge (single L4) in the owned account, used only for the diagnostic estimate.
 NODE_HOURLY_USD = 1.27
 
@@ -104,6 +108,11 @@ def role_paths(published, side, check_id):
     lifecycle manifest of the other window checks).
     """
     folder = Path(published) / f"{side}-supply-window" / check_id
+    if check_id in BEFORE_MAIN_CHECKS:
+        # SUP-03: the role record; SUP-04: the role declaration (marker files). One file per role.
+        name = "role-record.json" if check_id == "SUP-03" else "role-declaration.json"
+        return {role: {"target": str(folder / f"{role}-target.json"), "prepared": str(folder / role / name)}
+                for role in ROLES}
     kind = "native17" if check_id in NATIVE_WINDOW_CHECKS else "lifecycle"
     return {role: {"target": str(folder / f"{role}-target.json"),
                    "prepared": str(folder / role / kind / "manifest.json")} for role in ROLES}
@@ -114,11 +123,30 @@ def role_namespace(root_name, side, check_id, role):
     return f"{root_name}-{side}-w{check_id.lower().replace('-', '')}{role[0]}"
 
 
-def side_declarations(published, producers, checks):
-    """Per-side `[check_config.<CHECK>]` role files and `[run_binding.<CHECK>].record_producer`."""
-    return {side: {"check_config": {cid: role_paths(published, side, cid) for cid in checks},
+def side_declarations(published, producers, checks, extras=None):
+    """Per-side `[check_config.<CHECK>]` role files and `[run_binding.<CHECK>].record_producer`.
+
+    `extras` (`{side: {check: {key: value}}}`) adds the closed settings a before-main check keeps
+    beside its role files (`guard.configuration.SUPPLY_WINDOW_EXTRA_SETTINGS`).
+    """
+    return {side: {"check_config": {cid: {**role_paths(published, side, cid), **((extras or {}).get(side, {}).get(cid, {}))}
+                                    for cid in checks},
                    "run_binding": {cid: {"record_producer": str(producers[side])} for cid in checks}}
             for side in ("baseline", "candidate")}
+
+
+def before_extras(states, checks):
+    """The before-main settings per side: SUP-03's engine-callback manifest, SUP-04's node image proof."""
+    from guard.configuration import SUPPLY_WINDOW_EXTRA_SETTINGS
+    out = {}
+    for side, state in states.items():
+        row = {}
+        if "SUP-03" in checks:
+            row["SUP-03"] = {"callback_prepared": str(state["callback_prepared"])}
+        if "SUP-04" in checks:
+            row["SUP-04"] = dict(SUPPLY_WINDOW_EXTRA_SETTINGS["SUP-04"])
+        out[side] = row
+    return out
 
 
 def merge_sides(*declarations):
@@ -165,9 +193,9 @@ def unavailable(side, attempt_id, code):
             "diagnostics": {"unavailable": code}}
 
 
-def write_announcement(run_dir, side, document, publish):
-    publish(Path(run_dir) / f"{side}-supply-window.json",
-            json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
+def write_announcement(run_dir, side, document, publish, *, phase="after"):
+    name = f"{side}-supply-window.json" if phase == "after" else f"{side}-supply-window-before.json"
+    publish(Path(run_dir) / name, json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
 
 
 def _attempt(marker):
@@ -572,7 +600,8 @@ def open_side(stock, kubeconfig, context, root, side, env, release, window, run_
     announced unavailable on its own. A GPU-less role that fails makes the whole side unavailable,
     as before.
     """
-    checks = list(window["checks"])
+    # The before-main checks (SUP-03, SUP-04) have their own phase and announcement.
+    checks = [cid for cid in window["checks"] if cid not in BEFORE_MAIN_CHECKS]
     gpu_checks = [cid for cid in GPU_WINDOW_CHECKS if cid in checks]
     state = {"side": side, "namespaces": [], "roles": {}, "announced": False, "root": root, "checks": checks,
              "estimate": estimate(checks)}
@@ -600,7 +629,8 @@ def open_side(stock, kubeconfig, context, root, side, env, release, window, run_
                     state["namespaces"] = sorted(set(namespaces) - before)
         if skipped:
             state["unavailable_checks"] = skipped
-        write_announcement(run_dir, side, announcement(side, attempt_id, window["roles"][side], skipped), publish)
+        write_announcement(run_dir, side, announcement(side, attempt_id, {cid: window["roles"][side][cid] for cid in checks},
+                                                       skipped), publish)
         state["announced"] = True
     except Exception as error:  # noqa: BLE001 - the window stays a diagnostic; guard records the abort
         state["unavailable"] = stock.diagnostic(error)
@@ -642,4 +672,290 @@ def close_side(stock, kubeconfig, state, namespaces):
         if cases.is_dir() and removed:
             # SUP-05 model copies (about 12 GB each), the SUP-07 compile cache, probe fixtures.
             shutil.rmtree(cases, ignore_errors=True)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Before-main phase (SUP-03, SUP-04; 2026-12-04 decision "남은 PASS 경로 세 갈래를 연다").
+# GPU-less role Pods on the release image, never mounting the main /models: SUP-03 roles read
+# their own copy of the non-weight model files (made before the main engine booted, so no copy
+# read touches the main model files while the engine's supply record is open); SUP-04 roles
+# only import vLLM, the challenge role with one harmless marker package in its user site.
+# guard dispatches SUP-03 and SUP-04 while these Pods and the main engine are up, then writes
+# `<side>-before-dispatched.txt`; the Pods are removed before the main dispatch.
+
+COPY_LIMIT = 64 * 1024 * 1024
+SUP04_MARKER_SITE = ("home", ".local", "lib", "python3.12", "site-packages")
+SUP04_MARKERS = {"byul_sup04_marker.pth": b"import byul_sup04_marker\n",
+                 "byul_sup04_marker.py": b"MARKER = 'byul-sup04-harmless-marker'\n"}
+SUP04_ROLE_PROGRAM = ("import os,time,vllm\n"
+                      "open('/case-work/ready.tmp','w').close();os.replace('/case-work/ready.tmp','/case-work/ready')\n"
+                      "time.sleep(86400)\n")
+SUP03_PREFERRED_REMOVAL = "model/generation_config.json"
+
+
+def copy_base(root, side, check_id, role):
+    return Path(root) / "window-copies" / side / check_id / role
+
+
+def prepare_copies(root, model_root, checks):
+    """Before the main engines boot: per side and role, SUP-03's copy of the non-weight model files
+    (each at most 64 MiB, read-only) and SUP-04's empty model folder. Returns {side: {check: {role: dir}}}."""
+    import shutil
+    out = {}
+    for side in ("baseline", "candidate"):
+        for check_id in (cid for cid in BEFORE_MAIN_CHECKS if cid in checks):
+            for role in ROLES:
+                folder = copy_base(root, side, check_id, role)
+                folder.mkdir(mode=0o755, parents=True)
+                if check_id == "SUP-03":
+                    source = Path(model_root)
+                    for path in sorted(source.rglob("*") if source.is_dir() else ()):
+                        if path.is_symlink() or not path.is_file() or path.stat().st_size > COPY_LIMIT:
+                            continue
+                        destination = folder / path.relative_to(source)
+                        destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                        shutil.copyfile(path, destination)
+                        destination.chmod(0o444)
+                out.setdefault(side, {}).setdefault(check_id, {})[role] = str(folder)
+    return out
+
+
+def before_step(run_dir, side, *, guard_alive, open_window, close_window, deadline,
+                clock=time.monotonic, sleep=time.sleep, poll=POLL_SECONDS):
+    """One side's before-main phase: `<side>-main-ready.txt` → open → `<side>-before-dispatched.txt` → close.
+
+    If guard writes `<side>-main-dispatched.txt` or `<side>-dispatched.txt` first, the phase was
+    skipped (the side or its before-main checks already stopped) and no role Pod is booted.
+    """
+    run_dir = Path(run_dir)
+    ready, done = run_dir / f"{side}-main-ready.txt", run_dir / f"{side}-before-dispatched.txt"
+    skipped = (run_dir / f"{side}-main-dispatched.txt", run_dir / f"{side}-dispatched.txt")
+    report = {"schema": REPORT_SCHEMA, "side": side, "phase": "before", "evidence": False, "opened": False,
+              "announced": False, "guard_window_dispatched": False, "closed": False, "seconds": {}}
+    start = clock()
+    while not ready.exists():
+        if any(path.exists() for path in skipped):
+            report["skipped"] = "SIDE_DISPATCHED_WITHOUT_BEFORE_WINDOW"
+            return report
+        if not guard_alive() or clock() >= deadline:
+            report["stopped_before_marker"] = True
+            return report
+        sleep(poll)
+    report["seconds"]["wait_main_ready"] = round(clock() - start, 3)
+    opened = clock()
+    state = None
+    try:
+        state = open_window(_attempt(ready))
+        report["opened"] = True
+        report["announced"] = bool(state and state.get("announced"))
+        report["seconds"]["open"] = round(clock() - opened, 3)
+        waited = clock()
+        while not done.exists():
+            if not guard_alive() or clock() >= deadline:
+                report["stopped_before_window_dispatch"] = True
+                break
+            sleep(poll)
+        report["guard_window_dispatched"] = done.exists()
+        report["seconds"]["guard_window_dispatch"] = round(clock() - waited, 3)
+    finally:
+        closing = clock()
+        try:
+            report["close"] = close_window(state)
+            report["closed"] = True
+        finally:
+            report["seconds"]["close"] = round(clock() - closing, 3)
+            total = clock() - opened
+            report["seconds"]["window_total"] = round(total, 3)
+            report["estimated_node_cost_usd"] = round(total / 3600 * NODE_HOURLY_USD, 4)
+            if state:
+                report["roles"] = state.get("roles", {})
+                if state.get("unavailable"):
+                    report["unavailable"] = state["unavailable"]
+    return report
+
+
+def probe_sources():
+    """The SUP-03 role probe and the unmodified supply-read observer it installs (ConfigMap files)."""
+    from guard.adapters import vllm_supply_read_callback
+    here = Path(__file__).resolve().parent
+    return {"supply_template_probe.py": (here / "supply_template_probe.py").read_bytes(),
+            "vllm_supply_read_callback.py": Path(vllm_supply_read_callback.__file__).read_bytes()}
+
+
+def before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id):
+    """The GPU-less role Pod: the role copy at /models (read-only), the probe tools and its own command."""
+    import supply_lab
+    pod = role_pod(supply_lab.engine_pod(run, image, copy_dir, scratch, assets, journals, physical_gpu=False))
+    container, = pod["spec"]["containers"]
+    if check_id == "SUP-03":
+        container["command"] = ["python3", "-B", "/guard-tools/supply_template_probe.py"]
+    else:
+        container["command"] = ["python3", "-B", "-c", SUP04_ROLE_PROGRAM]
+    return pod
+
+
+def _before_pod(stock, kubeconfig, run, image, copy_dir, dirs, check_id, namespaces):
+    from base64 import b64encode
+    from guard.models import canonical_json
+    scratch, assets, journals, _ = dirs
+    namespace = stock.create(kubeconfig, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
+        "name": run, "labels": {"byul.lab/owned": "true", stock.LABEL: run, "guard.run": run}}})
+    uid = namespace["metadata"]["uid"]
+    namespaces[run] = uid
+    stock.default_service_account(kubeconfig, run, uid, wait=True)
+    stock.add_network_policy(kubeconfig, run, "deny-all", stock.DENY_ALL)
+    stock.verify_network(kubeconfig, run, serving=False)
+    cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run},
+          "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in probe_sources().items()}}
+    stock.kube(kubeconfig, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
+    stock.create(kubeconfig, before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id))
+    stock.kube(kubeconfig, "-n", run, "wait", "pod/engine", "--for=condition=Ready",
+               f"--timeout={POD_READY_SECONDS}s", timeout=POD_READY_SECONDS + 7)
+    return uid
+
+
+def _wait_file(path, timeout, *, sleep=time.sleep, clock=time.monotonic):
+    deadline = clock() + timeout
+    while not Path(path).exists():
+        if clock() >= deadline:
+            raise TimeoutError("SUPPLY_WINDOW_ROLE_RECORD_TIMEOUT")
+        sleep(POLL_SECONDS)
+    return Path(path).read_bytes()
+
+
+def choose_removed(normal_record, approved):
+    """The challenge removes one approved file the normal role read through an attributed OPEN row."""
+    read = sorted("model/" + row["relative"] for row in normal_record["rows"]
+                  if row.get("phase") == "OPEN" and row.get("root") == 0 and row.get("regular") is True
+                  and not row.get("write") and type(row.get("relative")) is str)
+    candidates = [key for key in read if key in approved]
+    if not candidates:
+        raise ValueError("SUP03_ROLE_NO_ATTRIBUTED_READ")
+    return SUP03_PREFERRED_REMOVAL if SUP03_PREFERRED_REMOVAL in candidates else candidates[0]
+
+
+def open_before_role(stock, kubeconfig, context, root, side, check_id, role, env, release, window, copies,
+                     namespaces, publish, *, request_extra):
+    """One before-main role Pod: boot, lab target, the role file, publish target and prepared."""
+    import secrets
+    import supply_lab
+    out = {"published": False}
+    clock = time.monotonic()
+    run = role_namespace(root.name, side, check_id, role)
+    base = role_base(root, side, check_id, role)
+    dirs = _host_dirs(base)
+    scratch = dirs[0]
+    if check_id == "SUP-04" and role == "challenge":
+        site = scratch
+        for part in SUP04_MARKER_SITE:
+            site = site / part
+            site.mkdir(mode=0o755, exist_ok=True)
+            os.chown(site, supply_lab.POD_UID, 0)
+        for name, data in SUP04_MARKERS.items():
+            (site / name).write_bytes(data)
+            (site / name).chmod(0o444)
+    uid = _before_pod(stock, kubeconfig, run, release["image"], copies[side][check_id][role], dirs, check_id, namespaces)
+    out["seconds_boot"] = round(time.monotonic() - clock, 3)
+    lab = _lab_target(stock, kubeconfig, context, run, uid, env, release)
+    out.update(run=run, pod_uid=lab["binding"]["pod_uid"], owner=lab["owner"], target_sha256=lab["sha256"])
+    paths = window["roles"][side][check_id][role]
+    Path(paths["prepared"]).parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    if check_id == "SUP-03":
+        request = {"session": secrets.token_hex(16), "role": role, "target_sha256": lab["sha256"],
+                   "producer_sha256": window["digest"][side], **request_extra}
+        (scratch / "role-request.json").write_bytes(json.dumps(request, sort_keys=True).encode())
+        raw = _wait_file(scratch / "role-record.json", ROLE_RECEIPT_SECONDS)
+        record = json.loads(raw)
+        if (record.get("role") != role or record.get("target_sha256") != lab["sha256"]
+                or record.get("producer_sha256") != window["digest"][side]):
+            raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
+        prepared = raw
+        out["record"] = record
+    else:
+        _wait_file(scratch / "ready", ROLE_RECEIPT_SECONDS)
+        markers = []
+        if role == "challenge":
+            prefix = "/case-work/" + "/".join(SUP04_MARKER_SITE)
+            markers = [{"path": prefix + "/" + name, "sha256": sha256(data).hexdigest()}
+                       for name, data in sorted(SUP04_MARKERS.items())]
+        prepared = json.dumps({"schema": "byul-sup04-role/1", "check_id": "SUP-04", "role": role,
+                               "target_sha256": lab["sha256"], "producer_sha256": window["digest"][side],
+                               "markers": markers}, sort_keys=True, separators=(",", ":")).encode()
+    if supply_lab.snapshot(kubeconfig, run, uid) != (lab["binding"], lab["owner"]):
+        raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
+    publish(paths["prepared"], prepared)
+    publish(paths["target"], lab["raw"])
+    out["published"] = True
+    out["prepared_sha256"] = sha256(prepared).hexdigest()
+    return out
+
+
+def open_before_side(stock, kubeconfig, context, root, side, env, release, window, run_dir, attempt_id, *,
+                     copies, namespaces, publish):
+    """All before-main role Pods of one side, then `<side>-supply-window-before.json`.
+
+    SUP-03 runs its normal role first: the challenge removes one approved file that role read.
+    A check whose roles cannot be prepared is announced unavailable on its own.
+    """
+    checks = [cid for cid in BEFORE_MAIN_CHECKS if cid in window["checks"]]
+    state = {"side": side, "phase": "before", "namespaces": [], "roles": {}, "announced": False, "root": root,
+             "checks": checks, "estimate": estimate(checks)}
+    before = set(namespaces)
+    skipped = {}
+    try:
+        for check_id in checks:
+            try:
+                approved = window["policy"].get(check_id, {}).get("approved_supply_files")
+                extra = {"approved": None, "removed": None}
+                for role in ROLES:
+                    if check_id == "SUP-03":
+                        if type(approved) is not dict:
+                            raise ValueError("SUP03_ROLE_POLICY_UNAVAILABLE")
+                        copy = Path(copies[side][check_id][role])
+                        listed = {path.relative_to(copy).as_posix() for path in copy.rglob("*") if path.is_file()}
+                        normal = {key: value for key, value in approved.items()
+                                  if key.startswith("model/") and key[len("model/"):] in listed}
+                        if role == "normal":
+                            extra = {"approved": normal, "removed": None}
+                        else:
+                            removed = choose_removed(state["roles"][f"{check_id}-normal"]["record"], normal)
+                            extra = {"approved": {k: v for k, v in normal.items() if k != removed}, "removed": removed}
+                    try:
+                        state["roles"][f"{check_id}-{role}"] = open_before_role(
+                            stock, kubeconfig, context, root, side, check_id, role, env, release, window, copies,
+                            namespaces, publish, request_extra=extra)
+                    finally:
+                        state["namespaces"] = sorted(set(namespaces) - before)
+            except Exception as error:  # noqa: BLE001 - this check is announced unavailable with its code
+                skipped[check_id] = stock.diagnostic(error)
+        for row in state["roles"].values():
+            row.pop("record", None)  # the published file is the record; keep the report small
+        if skipped:
+            state["unavailable_checks"] = skipped
+        if set(skipped) >= set(checks):
+            raise ValueError(next(iter(skipped.values())))
+        write_announcement(run_dir, side, announcement(side, attempt_id, {cid: window["roles"][side][cid] for cid in checks},
+                                                       skipped), publish, phase="before")
+        state["announced"] = True
+    except Exception as error:  # noqa: BLE001 - guard records the abort
+        state["unavailable"] = stock.diagnostic(error)
+        write_announcement(run_dir, side, unavailable(side, attempt_id, state["unavailable"]), publish, phase="before")
+    return state
+
+
+def close_before_side(stock, kubeconfig, state, namespaces):
+    """Remove the before-main role namespaces (before the main dispatch) and the role copies."""
+    import shutil
+    if not state or "root" not in state:
+        return {}
+    out = {"namespaces": stock.cleanup_namespaces(
+        kubeconfig, {run: namespaces[run] for run in state.get("namespaces", []) if run in namespaces})}
+    for run, status in out["namespaces"].items():
+        if status == "owned_namespace_removed":
+            namespaces.pop(run, None)
+    if set(out["namespaces"].values()) <= {"owned_namespace_removed"}:
+        for check_id in state.get("checks", []):
+            for role in ROLES:
+                shutil.rmtree(copy_base(state["root"], state["side"], check_id, role), ignore_errors=True)
     return out

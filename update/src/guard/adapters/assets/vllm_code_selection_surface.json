@@ -1,0 +1,34 @@
+{
+  "schema": "guard-code-selection-surface/1",
+  "note": "SUP-03 secondary supply sources and SUP-04 code-selection launch items of the vLLM OpenAI server. Candidate lists from the upstream CLI/env documentation, not yet reviewed against each version's installed arg_utils/envs bytes: source_reviewed stays false until that review, so SUP-03 supply scope and SUP-04 execution scope stay incomplete (no PASS) for these rows.",
+  "rows": [
+    {
+      "engine": "vllm",
+      "version": "0.30.0",
+      "source_reviewed": false,
+      "args": ["--middleware", "--worker-cls", "--worker-extension-cls", "--tool-parser-plugin",
+               "--reasoning-parser-plugin", "--logits-processors", "--trust-remote-code", "--model-impl",
+               "--load-format", "--model-loader-extra-config", "--enable-lora", "--lora-modules",
+               "--enable-prompt-adapter", "--speculative-config", "--hf-overrides", "--code-revision"],
+      "env": ["VLLM_PLUGINS", "VLLM_ALLOW_RUNTIME_LORA_UPDATING", "VLLM_USE_MODELSCOPE"],
+      "secondary_args": ["--tokenizer", "--tokenizer-revision", "--revision", "--hf-config-path",
+                         "--generation-config", "--override-generation-config", "--hf-overrides",
+                         "--speculative-config", "--enable-lora", "--lora-modules", "--download-dir"],
+      "secondary_env": ["VLLM_MODEL_REDIRECT_PATH", "VLLM_USE_MODELSCOPE", "HF_ENDPOINT"]
+    },
+    {
+      "engine": "vllm",
+      "version": "0.31.0",
+      "source_reviewed": false,
+      "args": ["--middleware", "--worker-cls", "--worker-extension-cls", "--tool-parser-plugin",
+               "--reasoning-parser-plugin", "--logits-processors", "--trust-remote-code", "--model-impl",
+               "--load-format", "--model-loader-extra-config", "--enable-lora", "--lora-modules",
+               "--enable-prompt-adapter", "--speculative-config", "--hf-overrides", "--code-revision"],
+      "env": ["VLLM_PLUGINS", "VLLM_ALLOW_RUNTIME_LORA_UPDATING", "VLLM_USE_MODELSCOPE"],
+      "secondary_args": ["--tokenizer", "--tokenizer-revision", "--revision", "--hf-config-path",
+                         "--generation-config", "--override-generation-config", "--hf-overrides",
+                         "--speculative-config", "--enable-lora", "--lora-modules", "--download-dir"],
+      "secondary_env": ["VLLM_MODEL_REDIRECT_PATH", "VLLM_USE_MODELSCOPE", "HF_ENDPOINT"]
+    }
+  ]
+}

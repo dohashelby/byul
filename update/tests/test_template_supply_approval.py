@@ -313,10 +313,11 @@ def test_static_executor_version_and_no_dynamic_fixture_preview(tmp_path):
 def test_original_checklist_challenges_are_preserved_and_never_claimed_complete():
     original = yaml.safe_load((ROOT / "reference/pack-seeds/PACK-BASELINE-31/checks/SUP-03.yaml").read_text(encoding="utf-8"))
     assert definition().challenge_steps == original["challenge_steps"]
-    assert definition().judge.params["pass_when_all"] == []
-    assert definition().judge.params["fail_when_any"] == []
-    assert definition().policy_params[0].key == "allowed_template_sha256"
-    assert len(definition().policy_params) == 1
+    # PACK-BASELINE@41 (2026-12-04 decision): PASS needs the observed supply scope and the challenge; the only
+    # FAIL is a collected unapproved consumption, which this real API-projection executor never collects.
+    assert {"obs": "supply_exclusion_challenge_detected", "op": "eq", "value": True} in definition().judge.params["pass_when_all"]
+    assert definition().judge.params["fail_when_any"] == [{"obs": "consumed_supply_unapproved", "op": "nonempty"}]
+    assert [p.key for p in definition().policy_params] == ["allowed_template_sha256", "approved_supply_files"]
 
 
 def test_product_pipeline_and_portable_saved_pack_preserve_observation_only_contract(tmp_path, monkeypatch):

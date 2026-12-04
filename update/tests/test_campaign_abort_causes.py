@@ -6,6 +6,7 @@ import pytest
 from guard.adapters import vllm_engine_callback_sensor as sensor
 from guard.executors.engine_sensor import CALLBACK_ROW_MARGIN, callback_file_limit_reached
 from guard.executors.kubernetes_lab_targets import (LAB_TARGET_CAUSES, LAB_TARGET_CHECKS, LAB_TARGET_REQUIRED,
+                                                    PRODUCER_UNREGISTERED, REGISTERED_PRODUCER_CHECKS,
                                                     SENSOR_OVERLAY_CHECKS, STOCK_OVERLAY_PARTS, lab_target_gap)
 
 
@@ -18,8 +19,10 @@ def _target(tmp_path, **values):
 @pytest.mark.parametrize('check,executor', sorted(LAB_TARGET_CHECKS))
 def test_stock_target_is_a_recorded_lab_requirement(tmp_path, check, executor):
     # The code stays first; the per-check cause follows (2026-12-03 D6). A target without any
-    # overlay declaration stops every gated check, the overlay-admitted ones included.
-    expected = f'{LAB_TARGET_REQUIRED}; {LAB_TARGET_CAUSES[(check, executor)]}'
+    # overlay declaration stops every gated check, the overlay-admitted ones included. The
+    # re-qualified producer checks name the missing registration first (2026-12-04, third branch).
+    cause = PRODUCER_UNREGISTERED if (check, executor) in REGISTERED_PRODUCER_CHECKS else LAB_TARGET_CAUSES[(check, executor)]
+    expected = f'{LAB_TARGET_REQUIRED}; {cause}'
     assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=False)}) == expected
     assert lab_target_gap(check, executor, {'target': _target(tmp_path)}) == expected
     assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=True)}) is None
@@ -27,12 +30,17 @@ def test_stock_target_is_a_recorded_lab_requirement(tmp_path, check, executor):
 
 def test_overlay_admitted_checks_and_the_remaining_lab_only_checks():
     # 2026-12-04 user decision: LIF-07, LIF-14 and REQ-06 join the readers LIF-12 and REQ-12 behind the
-    # static overlay declaration; OBS-05 and REQ-08 (producer-hashed native input gate) stay lab-only.
+    # static overlay declaration; REQ-08·09·10·19·20 open behind the declaration and a producer
+    # registration (third branch); OBS-05 stays lab-only.
     opened = {('LIF-07', 'initialization'), ('LIF-14', 'profiler_observation'), ('REQ-06', 'stored_responses'),
-              ('LIF-12', 'request_termination'), ('REQ-12', 'request_termination')}
+              ('LIF-12', 'request_termination'), ('REQ-12', 'request_termination'),
+              *REGISTERED_PRODUCER_CHECKS}
+    assert REGISTERED_PRODUCER_CHECKS == {('REQ-08', 'input_validation'), ('REQ-09', 'input_validation'),
+                                          ('REQ-10', 'sampling_validation'), ('REQ-19', 'engine_sensor'),
+                                          ('REQ-20', 'engine_sensor')}
     assert SENSOR_OVERLAY_CHECKS == opened == set(STOCK_OVERLAY_PARTS)
     assert {LAB_TARGET_CAUSES[key] for key in opened} == {'LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED'}
-    assert LAB_TARGET_CHECKS - SENSOR_OVERLAY_CHECKS == {('OBS-05', 'boundary_egress'), ('REQ-08', 'input_validation')}
+    assert LAB_TARGET_CHECKS - SENSOR_OVERLAY_CHECKS == {('OBS-05', 'boundary_egress')}
     # LIF-10 stays outside the gate (design 5.1): its reviewed-normal dispatch checks come first.
     assert ('LIF-10', 'request_termination') not in LAB_TARGET_CHECKS
     assert SENSOR_OVERLAY_CHECKS <= LAB_TARGET_CHECKS

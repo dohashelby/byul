@@ -42,7 +42,8 @@ def observations(**changes):
 
 
 def test_pack_40_drops_only_the_record_authentication_pass_rule():
-    assert PACK.manifest.revision == 40
+    # @41 (SUP-03, SUP-04 rules) keeps these six definitions unchanged.
+    assert PACK.manifest.revision >= 40
     for cid, revision in CHANGED.items():
         check = PACK.checks[cid]
         assert check.revision == revision and check.executor == "supply_boot"
@@ -84,12 +85,16 @@ def test_other_pass_conditions_and_the_fail_rule_are_unchanged(cid):
 def test_decision_chain_carries_every_amendment_onto_pack_40_without_new_values():
     current = PACK.ref().model_dump(mode="json")
     assert campaign.decision_chain_reaches(current)
-    last, before = (json.loads(path.read_bytes()) for path in campaign.ENTERPRISE_DECISIONS[:-3:-1])
-    assert campaign.ENTERPRISE_DECISIONS[-1].name == "mvp-enterprise-policy-20261204.json"
+    names = [path.name for path in campaign.ENTERPRISE_DECISIONS]
+    index = names.index("mvp-enterprise-policy-20261204.json")
+    last, before = (json.loads(campaign.ENTERPRISE_DECISIONS[i].read_bytes()) for i in (index, index - 1))
     assert last["status"] == "CONFIRMED" and last["authority"]["decided_by"] == "user"
     assert last["decisions"] == [] and last["engine_executed"] is False
-    assert last["pack_ref"] == current and last["previous_pack_ref"] == before["pack_ref"]
-    assert last["base_document"]["file_sha256"] == sha256(campaign.ENTERPRISE_DECISIONS[-2].read_bytes()).hexdigest()
+    # @40 amendment; the later @41 amendment (SUP-03, SUP-04) carries the chain onto the current pack.
+    assert last["pack_ref"] == {"kind": "PACK", "id": "PACK-BASELINE", "revision": 40,
+                                "sha256": "b7d4aa14315506a2cdf3f2a74d871b8c968b3082a8e5abe7d1678af7e47a3197"}
+    assert last["previous_pack_ref"] == before["pack_ref"]
+    assert last["base_document"]["file_sha256"] == sha256(campaign.ENTERPRISE_DECISIONS[index - 1].read_bytes()).hexdigest()
     assert {row["check_id"] for row in last["pack_changes"]} == set(CHANGED)
     assert not campaign.decision_chain_reaches(before["pack_ref"])
 

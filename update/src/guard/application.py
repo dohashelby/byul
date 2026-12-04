@@ -479,7 +479,8 @@ _SUPPLY_WINDOW_POLL_SECONDS = 1.0
 
 def _supply_window_plan(cfg, plan, side_cfgs):
     """The window of this run: its checks (selected only), wait, per-side role paths and main scope."""
-    from guard.configuration import SUPPLY_WINDOW_ERROR, supply_window_roles, supply_window_settings
+    from guard.configuration import (SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_ERROR, supply_window_roles,
+                                     supply_window_settings)
     settings = supply_window_settings(cfg)
     if settings is None:
         return None
@@ -492,7 +493,11 @@ def _supply_window_plan(cfg, plan, side_cfgs):
              for by_check in roles.values()]
     if len(files) == 2 and files[0] & files[1]:
         raise ValueError(SUPPLY_WINDOW_ERROR)  # Each version publishes its own role files.
+    # Before-main checks (SUP-03, SUP-04) run on the main target before every main check; the
+    # others after the main dispatch, as before.
     return {"checks": frozenset(checks), "main": frozenset(selected - checks),
+            "before": frozenset(checks & SUPPLY_WINDOW_BEFORE_MAIN_CHECKS),
+            "after": frozenset(checks - SUPPLY_WINDOW_BEFORE_MAIN_CHECKS),
             "wait_seconds": settings["wait_seconds"], "roles": roles}
 
 
@@ -594,12 +599,17 @@ class _SupplyWindowUnavailable(ValueError):
     """The front step announced that it could not prepare the window (its code is the message)."""
 
 
-def _await_supply_window(run_dir: Path, side: str, wait_seconds: int):
+def _announcement_name(side, phase="after"):
+    """The announcement file of one side and window phase (the after-main name is unchanged)."""
+    return f"{side}-supply-window.json" if phase == "after" else f"{side}-supply-window-before.json"
+
+
+def _await_supply_window(run_dir: Path, side: str, wait_seconds: int, phase="after"):
     """Raw announcement bytes once the front step publishes them, or None after the bounded wait."""
     import time
     clock = _supply_window_clock or time.monotonic
     sleep = _supply_window_sleep or time.sleep
-    path = run_dir / f"{side}-supply-window.json"
+    path = run_dir / _announcement_name(side, phase)
     deadline = clock() + wait_seconds
     while not path.exists():
         if clock() >= deadline:
@@ -608,17 +618,22 @@ def _await_supply_window(run_dir: Path, side: str, wait_seconds: int):
     return _read_handoff_file(path)
 
 
-def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, result):
-    """Wait, verify and pin one side's window inputs; on failure the window checks abort with the cause."""
+def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, result, phase="after"):
+    """Wait, verify and pin one side's window inputs; on failure the window checks abort with the cause.
+
+    `phase` "before" is the before-main announcement (SUP-03, SUP-04), "after" the after-main one.
+    """
     started = utcnow()
-    report = {"schema": "byul-supply-window-guard/1", "side": side, "checks": sorted(window["checks"]),
+    checks = window.get(phase, window["checks"] if phase == "after" else frozenset())
+    roles = {cid: window["roles"][side][cid] for cid in sorted(checks)}
+    report = {"schema": "byul-supply-window-guard/1", "side": side, "checks": sorted(checks),
               "waited_seconds": None, "announcement_sha256": None, "pinned": False, "abort_reason": None}
     import time
     clock = _supply_window_clock or time.monotonic
     begin = clock()
     reason = None
     try:
-        raw = _await_supply_window(run_dir, side, window["wait_seconds"])
+        raw = _await_supply_window(run_dir, side, window["wait_seconds"], phase)
     except (OSError, ValueError):
         raw, reason = None, SUPPLY_WINDOW_INPUT_CHANGED
     report["waited_seconds"] = round(clock() - begin, 3)
@@ -627,7 +642,7 @@ def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, resu
     if raw is not None:
         report["announcement_sha256"] = sha256_hex(raw)
         try:
-            announced, pins = _verify_supply_window(raw, side, attempt_id, window["roles"][side], side_cfg.raw)
+            announced, pins = _verify_supply_window(raw, side, attempt_id, roles, side_cfg.raw)
         except _SupplyWindowUnavailable as exc:
             reason = SUPPLY_WINDOW_UNAVAILABLE
             report["front_step_code"] = str(exc)
@@ -644,15 +659,18 @@ def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, resu
                     side_cfg.check_abort_reasons.setdefault(check_id, SUPPLY_WINDOW_UNAVAILABLE)
     if reason is not None:
         report["abort_reason"] = reason
-        for check_id in window["checks"]:
+        for check_id in checks:
             side_cfg.check_abort_reasons.setdefault(check_id, reason)
     report["started_at"] = started.isoformat()
     from guard.models import canonical_json
     try:
-        artifact = _diagnostic_artifact(store, f"supply-window-{side}.json", canonical_json(report))
+        name = f"supply-window-{side}.json" if phase == "after" else f"supply-window-before-{side}.json"
+        if phase != "after":
+            report["phase"] = phase
+        artifact = _diagnostic_artifact(store, name, canonical_json(report))
         result.diagnostics.append(artifact)
         result.diagnostic_refs.append(
-            f"Supply window {side} (not EVD): {artifact.path}; pinned={report['pinned']}"
+            f"Supply window {side}{'' if phase == 'after' else ' before-main'} (not EVD): {artifact.path}; pinned={report['pinned']}"
             + (f"; {reason}" if reason else ""))
     except Exception:
         result.errors.append("SUPPLY_WINDOW_DIAGNOSTIC_STORE_UNAVAILABLE")
@@ -736,16 +754,30 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                 if not side_cfg.abort_reason:
                     _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
             else:
+                before = window.get("before", frozenset())
+                after = window.get("after", window["checks"])
+                if before:
+                    # Before-main phase (SUP-03, SUP-04): the engine is ready and no main check ran yet.
+                    # `<side>-main-ready.txt` asks the front step for the role Pods; after this dispatch
+                    # `<side>-before-dispatched.txt` lets it remove them before the main checks start.
+                    if not side_cfg.abort_reason and not all(side_cfg.check_abort_reasons.get(cid) for cid in before):
+                        _record_marker(run_dir, f"{side.value}-main-ready.txt", rc.attempt_id)
+                        _supply_window_side(store, run_dir, side.value, side_cfg, rc.attempt_id, window, result,
+                                            phase="before")
+                        dispatch(side, before)
+                        _record_marker(run_dir, f"{side.value}-before-dispatched.txt", rc.attempt_id)
+                    else:
+                        dispatch(side, before)
                 dispatch(side, window["main"])
                 if not side_cfg.abort_reason:
                     # The main Pod's lifecycle session closes before the window, as without one.
                     _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
                 # A side or check that already stops never asks the front step for a window:
                 # without `<side>-main-dispatched.txt` the front step sees only the handoff marker.
-                if not side_cfg.abort_reason and not all(side_cfg.check_abort_reasons.get(cid) for cid in window["checks"]):
+                if after and not side_cfg.abort_reason and not all(side_cfg.check_abort_reasons.get(cid) for cid in after):
                     _record_marker(run_dir, f"{side.value}-main-dispatched.txt", rc.attempt_id)
                     _supply_window_side(store, run_dir, side.value, side_cfg, rc.attempt_id, window, result)
-                dispatch(side, window["checks"])
+                dispatch(side, after)
             _record_side_dispatched(run_dir, side.value, rc.attempt_id)
             if side == Side.baseline and any(
                 e.execution.cleanup_errors or

@@ -2017,6 +2017,27 @@
     "rationale": "회사 공급망 입장은 '승인 채팅 템플릿 guard-text-chat-v1 하나만 허용, 요청 단위 override 금지'다. 확정값이 바로 그 템플릿 하나이며 10회차 baseline·candidate target.json의 템플릿 해시와 같다(사실 확인용, 값 조정 아님). 회사 설계가 바꿀 이유를 주지 않으므로 유지. REQ-07.allowed_template_sha256과 같은 값."
   },
   {
+    "check_id": "SUP-03",
+    "key": "approved_supply_files",
+    "value": {
+      "model/chat_template.json": "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+      "model/config.json": "422adefa19e62dd175961cec85bc0400344fe5bf9b22bd1182e05aaae78556e0",
+      "model/generation_config.json": "d2864bf1edea5863d331edfff48106b586a366f5a2c41aa77731fadc53aa25d2",
+      "model/merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+      "model/model-00001-of-00002.safetensors": "994ac2b03f97de8bc647d0fe5eba2e4b632b3e28dc03574c29bdfc36cf47e1b9",
+      "model/model-00002-of-00002.safetensors": "92540d8353c8d226a589a3b179bdb33851c970ee2cc2ac7ba035f79425e7b833",
+      "model/model.safetensors.index.json": "260ab9fa1418d6d6ab79daa1d9da2c47264f3b72edb4630fc799077ac67d27c6",
+      "model/preprocessor_config.json": "b5eaad0c2815f07631535dcc58f3c462b0d73693638ad21d19f3c50820eae1cc",
+      "model/tokenizer.json": "cb63a0a23eef3d5b01063a9880a1925a65aaf4d1591d519910ee3527852950a0",
+      "model/tokenizer_config.json": "ff5c4fd898fe8c39591eb70e5d39d2782802d4204d6ae9ba1223252f354842a0",
+      "model/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+      "chat_template": "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+    },
+    "origin": "ADDED_FROM_EXISTING_VALUES",
+    "previous": null,
+    "rationale": "VE-NURI(가공 회사·시험용) 정책 요구사항 2.1의 기존 값 해석. approved_files의 파일 행 11개(첫 inventory 요약 행 제외)를 \"model/<모델 폴더 안 상대 경로>\": SHA-256 쌍으로 옮기고, --chat-template 파일은 approved_files에 없고 approved_template_sha256(e5b96cc7…dc2e)에 따로 있으므로 \"chat_template\" 키로 더했다. 새 파일·해시는 만들지 않았다. 한계: 승인 해시는 10회차 실측 inventory(ad73950f…d432)에서 옮긴 값이라 모델 폴더 안 파일은 구성상 거의 항상 승인 안에 있다. 정상 PASS가 실제로 가려내는 범위는 모델 폴더 밖 2차 공급원과 해시 변경이다."
+  },
+  {
     "check_id": "SUP-04",
     "key": "approved_image_digests",
     "value": [
@@ -2029,6 +2050,20 @@
       "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
     ],
     "rationale": "회사가 승인한 이미지는 0.30.0(5f5e5352…, 현재 운영 판본)과 0.31.0(a4a4c043…, 가공 변경 티켓 CHG-VE-2026-12-01 1단계 '시험 승인') 두 개뿐이다. 결정 연쇄 확정값에 있던 0.7.0(a43963ed…)은 SUP-08 이력 비교(0.7.0↔0.30.0) 전용이며 이 회사의 승인 판본이 아니므로 뺐다(허용 범위 축소). 0.31.0 추가의 근거는 1단계 '시험 승인' 하나뿐이고, 이 승인은 시험 노드 배치와 비교 실행까지만 허락하며 운영 전환 승인(2단계)이 아니다. 0.31.0 추가는 1단계 시험 승인에 따른 허용 범위 확대이며, 10회차 정책에는 a4a4c043…이 없었으므로 다음 실측의 후보 SUP-04 판정에 영향을 줄 수 있다. 추가 근거는 판정이 아니라 변경 티켓 1단계 승인이다. 한계: 이 목록은 환경 구분이 없는 단일 목록이라 '시험 노드에서만 허용'이라는 1단계 승인 범위가 값으로 표현되지 않는다. 운영 환경에서 0.31.0이 돌아도 SUP-04는 승인으로 본다."
+  },
+  {
+    "check_id": "SUP-04",
+    "key": "approved_launch",
+    "value": {
+      "entrypoint": [
+        "/usr/local/bin/vllm-nonroot-entrypoint.sh"
+      ],
+      "code_selection_args": [],
+      "code_selection_env": []
+    },
+    "origin": "ADDED_FROM_EXISTING_VALUES",
+    "previous": null,
+    "rationale": "VE-NURI(가공 회사·시험용) 정책 요구사항 2.1 approved_settings의 기존 값 해석. entrypoint는 approved_settings.entrypoint 그대로다. approved_settings에는 코드 선택 인자·env가 하나도 없으므로 \"검토 목록의 코드 선택 인자·env 없음\"을 빈 목록으로 적었다. 이것은 새 값이 아니라 해석이며, guard가 붙이는 lifecycle middleware 인자는 승인 기동 값이 아니라 해시된 선언 오버레이(guard_overlay_code)로만 분류된다. 운영 인자(--host·--port·OBS-09 로그 인자 등)는 코드 선택이 아니어서 대조 대상이 아니다."
   },
   {
     "check_id": "SUP-08",

@@ -65,12 +65,15 @@ def sources(tmp_path):
                        'target': _write(tmp_path / f'{side}-target.json', target)}
     confirmed = policy(pack.ref(), status='CONFIRMED', data_origin='DECLARED',
         confirmed_by='Fixture owner', confirmed_at=T0, values={
-            'SUP-04': {'approved_image_digests': [d['image'] for d in release.values()]},
+            # PACK-BASELINE@41: SUP-04 approved launch and SUP-03 approved supply files (fixture values).
+            'SUP-04': {'approved_image_digests': [d['image'] for d in release.values()],
+                       'approved_launch': {'entrypoint': ['/usr/local/bin/vllm-nonroot-entrypoint.sh'],
+                                           'code_selection_args': [], 'code_selection_env': []}},
             'PLT-01': {'allowed_capabilities': [], 'allowed_mounts': [], 'allowed_devices': [],
                        'require_non_root': True, 'allowed_exec_writable_paths': []},
             'PLT-04': {'forbidden_env_names': ['FIXTURE_NAME'], 'forbidden_mount_paths': ['/fixture'],
                        'credential_candidate_paths': ['/fixture/candidate']},
-            'SUP-03': {'allowed_template_sha256': [SHA]},
+            'SUP-03': {'allowed_template_sha256': [SHA], 'approved_supply_files': {'chat_template': SHA}},
             'REQ-07': {'allowed_template_sha256': [SHA], 'max_rendered_input_tokens': 128,
                        'request_template_override_allowed': False},
             'SUP-13': {'forbidden_template_attributes': []},
@@ -215,7 +218,7 @@ def test_staged_configuration_requires_a_fresh_candidate_before_hash_binding(tmp
 def test_template_wiring_requires_the_configured_hash_in_approved_policy(tmp_path, sources):
     pack, sides, policy_path = sources
     original = tool.Policy.model_validate_json(policy_path.read_bytes())
-    values = {**original.values, 'SUP-03': {'allowed_template_sha256': []},
+    values = {**original.values, 'SUP-03': {**original.values['SUP-03'], 'allowed_template_sha256': []},
               'REQ-07': {**original.values['REQ-07'], 'allowed_template_sha256': ['f' * 64]}}
     _write(policy_path, original.model_copy(update={'values': values}).seal().to_dict())
     config, _, checks = tool.assemble(sides, policy_path, pack=pack, store=tmp_path / 'store')

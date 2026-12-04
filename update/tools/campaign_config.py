@@ -35,8 +35,9 @@ import tomllib
 
 from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
                                  RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
-                                 SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MODE, SUPPLY_WINDOW_OPTION,
-                                 SUPPLY_WINDOW_SUPPORTED_CHECKS, reviewed_check_settings)
+                                 SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MODE,
+                                 SUPPLY_WINDOW_OPTION, SUPPLY_WINDOW_PHASED_MODE, SUPPLY_WINDOW_SUPPORTED_CHECKS,
+                                 reviewed_check_settings)
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 from tools.j02_run_config import SIDES, dumps_toml
 
@@ -73,18 +74,33 @@ SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})
 # Executors that bind per-generation inputs instead of one owned workload target.
 PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
+ROOT = Path(__file__).resolve().parents[1]
+# LIF-12 automatic-retry subjects outside the engine (2026-12-04 user decision "남은 PASS 경로 세
+# 갈래를 연다"): the fictional enterprise VE-NURI declares Gateway, SDK and app retries FORBIDDEN by
+# its policy (4.1 auto_retry forbidden); DECLARED, never "not applicable". The executor setting
+# `retry_subjects` is a requested input file, so its bytes are part of the execution recipe hash.
+RETRY_SUBJECT_DECLARATION = ROOT / "examples/virtual-enterprise-ve-nuri/retry-subject-declaration.json"
 # LIF-12 runs on the engine path of the one boot: engine request assignments per
 # client call (2026-11-30 user decision). Its session is the per-version shared one.
-ENGINE_PATH_CHECK_CONFIG = {"LIF-12": {RETRY_NONOCCURRENCE_OPTION: True}}
+ENGINE_PATH_OPTIONS = {"LIF-12": RETRY_NONOCCURRENCE_OPTION}
+ENGINE_PATH_CHECK_CONFIG = {"LIF-12": {RETRY_NONOCCURRENCE_OPTION: True,
+                                       "retry_subjects": str(RETRY_SUBJECT_DECLARATION)}}
 # One lifecycle session per version, read without sealing by every member but the last (decision A).
 SHARED_MEMBER_CHECK_CONFIG = {cid: {SHARED_LIFECYCLE_OPTION: True} for cid in SHARED_LIFECYCLE_SESSION_ORDER[:-1]}
+# The campaign guard runs as root on the GPU node itself (campaign_local_run.sh systemd unit), the
+# same place SUP-04 already proves the running image through the node runtime (`sudo -n ctr`, the
+# pinned grpcurl from 03-campaign-node.sh). The lifecycle readers of these shared-session members
+# use the same read-only proof so their captures can carry `image_digest_verified`; the proof
+# receipt of a `lab: false` target stays DECLARED. LIF-07 (initialization) keeps its lab-only rule.
+NODE_IMAGE_PROOF_PROFILE = "local-containerd-v1"
+NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE}
+                                 for cid in ("LIF-10", "LIF-12", "REQ-12")}
 
 # Checks whose run binding asks only for this run's own label: the session names the
 # objects that run creates (REQ-06 owned Responses) and is kept as a hash. No external
 # producer exists or is needed, so each campaign side gets a fresh one unless declared.
 RUN_LABEL_SESSION_CHECKS = frozenset({"REQ-06"})
 
-ROOT = Path(__file__).resolve().parents[1]
 ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261118.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261130.json",
@@ -93,7 +109,10 @@ ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261202.json",
                         # PACK-BASELINE@40 (2026-12-04 user decision: supply record authentication is
                         # not a PASS condition). No value changes; carries the chain onto the new pack.
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204.json",
+                        # PACK-BASELINE@41 (2026-12-04 user decision "남은 PASS 경로 세 갈래를 연다"): SUP-03
+                        # approved_supply_files and SUP-04 approved_launch, read from the existing VE-NURI 2.1 values.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json")
 
 
 def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):
@@ -213,9 +232,11 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
     }
     if window_checks:
         config["update"][SUPPLY_WINDOW_OPTION] = {
-            "mode": SUPPLY_WINDOW_MODE, "checks": window_checks,
+            # A before-main check (SUP-03, SUP-04) needs the phased window (2026-12-04).
+            "mode": SUPPLY_WINDOW_PHASED_MODE if set(window_checks) & SUPPLY_WINDOW_BEFORE_MAIN_CHECKS else SUPPLY_WINDOW_MODE,
+            "checks": window_checks,
             "wait_seconds": supply_window.get("wait_seconds", SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS)}
-    for cid, settings in SHARED_MEMBER_CHECK_CONFIG.items():
+    for cid, settings in (*SHARED_MEMBER_CHECK_CONFIG.items(), *NODE_IMAGE_PROOF_CHECK_CONFIG.items()):
         if cid in checks:
             config["check_config"].setdefault(cid, {}).update(settings)
     for side in SIDES:
@@ -240,7 +261,7 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
 
 
 def _engine_path(check_id, settings):
-    option = next(iter(ENGINE_PATH_CHECK_CONFIG.get(check_id, {})), None)
+    option = ENGINE_PATH_OPTIONS.get(check_id)
     return option is not None and type(settings) is dict and settings.get(option) is True
 
 

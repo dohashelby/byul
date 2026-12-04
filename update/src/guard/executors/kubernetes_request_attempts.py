@@ -98,7 +98,7 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             overlay=sensor_overlay_target.for_reader(ctx.target,ctx.cprobe,summary)
             reader=KubernetesLifecycleReader(target,ctx.env,ctx._termination_prepared,runner=self.runner,
                 binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120),
-                overlay_qualification=overlay)
+                node_image_verification=self.cfg.get("node_image_verification"),overlay_qualification=overlay)
             reader.snapshot()
             for case in CASES:
                 if case in {"disconnect","replacement"} and not all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]):continue

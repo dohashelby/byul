@@ -54,7 +54,8 @@ from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 import supply_window
 
 # Checks the per-version supply window runs (2026-12-04 decision; the front step has their producer).
-SUPPLY_WINDOW_CHECKS = supply_window.WINDOW_CHECKS
+# The before-main checks (SUP-03, SUP-04) first: their role Pods come and go before the main dispatch.
+SUPPLY_WINDOW_CHECKS = (*supply_window.BEFORE_MAIN_CHECKS, *supply_window.WINDOW_CHECKS)
 
 # The composite lifecycle profile of each release in the MVP pair (operator data).
 CAMPAIGN_PROFILES = {"0.30.0": CAMPAIGN_030_PROFILE, "0.31.0": CAMPAIGN_031_PROFILE}
@@ -307,15 +308,18 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     # PART_MOUNTS["lifecycle"] needs this mount even without profiler arguments (SUP-04 / overlay qualification).
     traces = _owned_directory(folder / "profiler-traces", 0o755)
     _owned_directory(traces / prepared["session"], 0o700, engine=True)
-    callbacks, callback = prepare_callbacks(folder / "engine-callbacks")
-    # The callback sensor writes its rows under the lifecycle data root, in its own session directory.
-    _owned_directory(journal / callback["session"], 0o700, engine=True)
-    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets, "engine_callbacks": callbacks})
-    parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
                                                          collection_probe=collection_probe, approved_template=True,
                                                          request_logging=True)
+    # SUP-03 (2026-12-04 decision): the callback sensor records the supply files the engine opens
+    # under the model root, the approved chat template and the Hugging Face home (settings only;
+    # the callback sources and the chain bytes do not change).
+    callbacks, callback = prepare_callbacks(folder / "engine-callbacks", supply_roots=supply_roots(metadata))
+    # The callback sensor writes its rows under the lifecycle data root, in its own session directory.
+    _owned_directory(journal / callback["session"], 0o700, engine=True)
+    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets, "engine_callbacks": callbacks})
+    parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     install_approved_template(metadata["chat_template"])
     record_dirs = record_transport_assets(stock, folder)
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
@@ -328,7 +332,7 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
             "probe": probe, "cache": cache, "folder": folder, "overlay": overlay,
             "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
-            "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs}
+            "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs, "overlay_hosts": hosts}
 
 
 # SUP-05·09·11 (normal-only, one `normal-parser` boot per version): the owned startup trace is
@@ -382,7 +386,8 @@ IMAGE_SOURCE_PATHS = (
     "vllm/v1/worker/worker_base.py", "vllm/v1/worker/gpu_model_runner.py", "vllm/v1/worker/gpu_input_batch.py",
     "vllm/v1/engine/input_processor.py", "vllm/v1/engine/core.py", "vllm/v1/engine/core_client.py",
     "vllm/v1/engine/async_llm.py", "vllm/v1/executor/abstract.py", "vllm/v1/executor/multiproc_executor.py",
-    "vllm/v1/core/scheduler.py", "vllm/renderers/online_renderer.py", "vllm/renderers/params.py",
+    # The V1 scheduler lives under sched/ (the earlier "vllm/v1/core/scheduler.py" read null).
+    "vllm/v1/core/sched/scheduler.py", "vllm/renderers/online_renderer.py", "vllm/renderers/params.py",
     "vllm/exceptions.py", "vllm/distributed/device_communicators/shm_broadcast.py",
     "vllm/entrypoints/serve/exception_handling/error_response.py", "vllm/entrypoints/serve/engine/serving.py",
     "vllm/entrypoints/openai/serving_engine.py", "vllm/entrypoints/openai/chat_completion/serving.py",
@@ -396,6 +401,15 @@ IMAGE_SOURCE_PATHS = (
     # vllm_native_input_profiles.json); collected now for the stage-2 rows (2026-12-03 D7). Read
     # relative to the same site root as vllm; a file absent there comes back as null.
     "uvicorn/protocols/http/h11_impl.py", "uvicorn/protocols/http/httptools_impl.py",
+    # Stage 0 of the REQ-08·09·10·19·20 producer re-qualification (2026-12-04 decision): the sources
+    # whose pins the sampling-limits and V1 kernel/graph observers still lack
+    # (`adapters/assets/vllm_requal_observer_pins.json` "pending"), plus the request protocol and
+    # V1 request/sampler files their consumers cite. Collection only; no producer bytes change.
+    "vllm/sampling_params.py", "vllm/entrypoints/openai/completion/protocol.py", "vllm/v1/core/sched/utils.py",
+    "vllm/v1/request.py", "vllm/v1/sample/logits_processor/builtin.py",
+    "vllm/v1/sample/logits_processor/__init__.py", "vllm/v1/sample/sampler.py", "vllm/v1/worker/block_table.py",
+    "vllm/compilation/cuda_graph.py", "vllm/compilation/piecewise_backend.py", "vllm/v1/cudagraph_dispatcher.py",
+    "vllm/forward_context.py",
 )
 IMAGE_SOURCE_FILE_LIMIT = 1024 * 1024
 # The whole JSON reply. `stock.kube` asks the bounded pipe reader for one byte more than this, and
@@ -477,10 +491,29 @@ def install_approved_template(declared):
     return path
 
 
-def prepare_callbacks(output):
-    """One engine callback session per version (default options: no lab faults, no kernel checks)."""
+def supply_roots(metadata):
+    """SUP-03 supply roots of one rendered version, in `supply_scope_rules.ROOT_NAMES` order.
+
+    The model mount, the approved chat template file and the Hugging Face home the stock
+    environment resolves (HF_HOME, else HOME/.cache/huggingface).
+    """
+    env = {row["name"]: row.get("value") for row in metadata["stock_environment"]}
+    home = env.get("HOME")
+    hf = env.get("HF_HOME") or (home.rstrip("/") + "/.cache/huggingface" if type(home) is str and home.startswith("/") else None)
+    template = (metadata.get("chat_template") or {}).get("container_path")
+    if type(hf) is not str or not hf.startswith("/") or type(template) is not str or not template.startswith("/"):
+        raise ValueError("CAMPAIGN_SUPPLY_ROOTS_UNAVAILABLE")
+    return ["/models", template, hf]
+
+
+def prepare_callbacks(output, *, supply_roots=None):
+    """One engine callback session per version (default options: no lab faults, no kernel checks).
+
+    `supply_roots` turns on the SUP-03 supply-read observer with inotify (settings only).
+    """
     from guard.collectors import engine_callbacks
-    manifest = engine_callbacks.prepare_assets(output)
+    manifest = (engine_callbacks.prepare_assets(output, supply_roots=supply_roots, supply_watch=True)
+                if supply_roots else engine_callbacks.prepare_assets(output))
     if engine_callbacks.load_prepared(output) != manifest:
         raise ValueError("CAMPAIGN_CALLBACK_PREPARED_CHANGED")
     for path in sorted(output.rglob("*")):
@@ -992,12 +1025,55 @@ def cilium_agent_pin(stock, kubeconfig, side, result):
     return augment
 
 
+# Read-only overlay mounts that carry guard code (SUP-04 declared overlay, 2026-12-04 decision).
+OVERLAY_CODE_MOUNTS = ("sensor-chain", "lifecycle-assets", "engine-callbacks")
+TRACE_FILES = ("owned_startup_trace.py", "byul_owned_trace.pth", "byul_owned_trace_profile.json")
+
+
+def overlay_code_declaration(state):
+    """`guard-overlay-code/1`: every file guard put on the engine's code paths, by container path and SHA-256.
+
+    The read-only sensor mounts (a nested overlay mount shadows its parent there), the owned
+    startup trace in the engine user's site when this version carries it, and the middleware
+    arguments. SUP-04 classifies a scanned file as declared overlay only on an exact match.
+    """
+    from hashlib import sha256 as digest
+    from guard.executors import node_execution_scope
+    hosts = state["overlay_hosts"]
+    points = {name: SENSOR_MOUNTS[name][0] for name in hosts}
+    files = {}
+    for name in OVERLAY_CODE_MOUNTS:
+        root, base = Path(hosts[name]), points[name].rstrip("/")
+        for path in sorted(root.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            container = base + "/" + path.relative_to(root).as_posix()
+            if any(other != name and len(point) > len(base) and (container + "/").startswith(point.rstrip("/") + "/")
+                   for other, point in points.items()):
+                continue
+            files[container] = digest(path.read_bytes()).hexdigest()
+    if state.get("startup_trace") is not None:
+        site = Path(state["cache"]).joinpath(*TRACE_SITE)
+        for name in TRACE_FILES:
+            files["/cache/" + "/".join(TRACE_SITE) + "/" + name] = digest((site / name).read_bytes()).hexdigest()
+    if not files or len(files) > node_execution_scope.MAX_OVERLAY_FILES:
+        raise ValueError("CAMPAIGN_OVERLAY_CODE_UNAVAILABLE")
+    return {"schema": node_execution_scope.OVERLAY_CODE_SCHEMA,
+            "files": [{"path": path, "sha256": value} for path, value in sorted(files.items())],
+            "args": list(state["overlay"]["args"])[:2]}
+
+
 def target_additions(stock, kubeconfig, state, side, result):
-    """Read-only target additions of one version: PLT-07 Cilium pin, PLT-09 senders, REQ-01·03·06 Gateway."""
+    """Read-only target additions of one version: PLT-07 Cilium pin, PLT-09 senders, REQ-01·03·06 Gateway,
+    and the SUP-04 overlay code declaration."""
     cilium = cilium_agent_pin(stock, kubeconfig, side, result)
 
     def augment(target, env):
         target = cilium(target, env)
+        try:
+            target = {**target, "guard_overlay_code": overlay_code_declaration(state)}
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            result.setdefault("overlay_code_errors", {})[side] = stock.diagnostic(error)
         try:
             target = {**target, "record_transport": record_transport_declaration(
                 stock, kubeconfig, state["run"], state["uid"])}
@@ -1216,6 +1292,10 @@ def execute(args):
         for state in states.values():
             state["gateway_tokens"] = tokens
         cases = callback_cases(root / "callback-cases")
+        # SUP-03 role copies of the non-weight model files are made before any main engine boots, so no
+        # copy read happens while an engine supply record is open (2026-12-04 decision, before-main phase).
+        before_checks = [cid for cid in supply_window.BEFORE_MAIN_CHECKS if cid in checks]
+        copies = supply_window.prepare_copies(root, args.model_root, before_checks) if before_checks else {}
         baseline, candidate = states["baseline"], states["candidate"]
         result["phase"] = "start-" + baseline["release"]["version"]
         print(result["phase"], flush=True)
@@ -1243,7 +1323,9 @@ def execute(args):
                   if window_checks else None)
         sides = supply_window.merge_sides(
             {side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},
-            supply_window.side_declarations(published, window["producers"], window_checks) if window else None)
+            supply_window.side_declarations(published, window["producers"], window_checks,
+                                            extras=supply_window.before_extras(states, window_checks))
+            if window else None)
         config, assembly = campaign_configuration(
             pack, envs, checks, {"baseline": observed["target_path"], "candidate": candidate_target},
             states, root / "store", root / "scenarios",
@@ -1303,6 +1385,21 @@ def execute(args):
             result["supply_window"][side] = report
             stock.save(export, f"supply-window-{side}.json", report)
 
+        def run_before(side, state, env):
+            def open_before(attempt_id):
+                result["phase"] = f"supply-window-before-{side}"
+                print(result["phase"], flush=True)
+                return supply_window.open_before_side(stock, kubeconfig, context, root, side, env, state["release"],
+                                                      window, run_dir, attempt_id, copies=copies,
+                                                      namespaces=namespaces, publish=publish)
+
+            report = supply_window.before_step(
+                run_dir, side, guard_alive=guard.alive, open_window=open_before,
+                close_window=lambda opened: supply_window.close_before_side(stock, kubeconfig, opened, namespaces),
+                deadline=time.monotonic() + remaining_seconds())
+            result["supply_window"]["before-" + side] = report
+            stock.save(export, f"supply-window-before-{side}.json", report)
+
         def start_candidate():
             result["phase"] = "start-" + candidate["release"]["version"]
             print(result["phase"], flush=True)
@@ -1319,7 +1416,11 @@ def execute(args):
                                candidate["callback_manifests"], write=publish)
             publish(candidate_target, captured["target"])
 
-        if window:
+        after_checks = [cid for cid in window_checks if cid not in supply_window.BEFORE_MAIN_CHECKS]
+        if before_checks and window:
+            # Before-main role Pods: up after the engine is ready, gone before the main dispatch.
+            run_before("baseline", baseline, observed["environment"])
+        if window and after_checks:
             # The baseline window ends with guard's `baseline-dispatched.txt`, which the handoff waits for.
             run_window("baseline", baseline, observed["environment"])
         report = handoff(run_dir, guard_alive=guard.alive, remove_baseline=remove_baseline,
@@ -1328,7 +1429,10 @@ def execute(args):
                          deadline=time.monotonic() + remaining_seconds())
         stock.save(export, "handoff.json", report)
         if window and report.get("candidate_published"):
-            run_window("candidate", candidate, declared)
+            if before_checks:
+                run_before("candidate", candidate, declared)
+            if after_checks:
+                run_window("candidate", candidate, declared)
         result["phase"] = "guard-update-finish"
         guard.thread.join(max(0.0, (deadline - datetime.now(deadline.tzinfo)).total_seconds()))
         stock.save(export, "executor-failures.json", {"schema": "byul-campaign-executor-failures/1",

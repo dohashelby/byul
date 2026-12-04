@@ -66,6 +66,16 @@ class Capture:
         self.calls = []
         self.profile = _profile(ctx.env)
         spec = cfg["runner_capture"]
+        if ctx.target.get("lab") is not True and ctx.check.id in {"REQ-08", "REQ-09", "REQ-10"}:
+            # Stock target (2026-12-04, third branch): this lab path needs an engine env change
+            # (`VLLM_DISABLE_REQUEST_ID_RANDOMIZATION`), which is not a sensor overlay. The stock path
+            # joins by prompt digest (`sampling_limits_join`) behind a registered producer; it is
+            # not connected to this executor yet, so a stock target stops with its own code.
+            from .stock_producer_registration import registration_gap
+            engine = ctx.target.get("engine") if type(ctx.target.get("engine")) is dict else {}
+            if registration_gap(ctx.check.id, engine.get("image_digest")) is not None:
+                raise ValueError("B_REQ_STOCK_PRODUCER_UNREGISTERED")
+            raise ValueError("B_REQ_STOCK_RUNNER_JOIN_UNCONNECTED")
         if (type(spec) is not dict or set(spec) != {"environment", "prepared_dir", "prepared_sha256", self.profile.source_root_key}
                 or "runner_input" in cfg or ctx.check.id not in self.profile.response_rules or ctx.target.get("lab") is not True):
             raise ValueError("B_REQ_CAPTURE_SCOPE_INVALID")

@@ -133,7 +133,8 @@ def test_campaign_assembly_turns_the_window_on_for_sup05_with_distinct_side_file
     sides = window.merge_sides({"baseline": {"run_binding": {"OBS-11": {"record_session": "ab" * 16}}}},
                                window.side_declarations(tmp_path / "published", producers, ["SUP-05"]))
     assert sides["baseline"]["run_binding"]["OBS-11"] == {"record_session": "ab" * 16}
-    assert front.SUPPLY_WINDOW_CHECKS == ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+    assert front.SUPPLY_WINDOW_CHECKS == ("SUP-03", "SUP-04", "LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11",
+                                          "SUP-12")
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, ["SUP-05", "PLT-01"],
                             {side: tmp_path / f"{side}-target.json" for side in front.SIDES},

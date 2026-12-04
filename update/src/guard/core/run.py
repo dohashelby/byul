@@ -34,7 +34,7 @@ from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks
                                  NORMAL_SERVING_READINESS_SCOPE_ERROR, normal_request_latency_requested,
                                  NORMAL_STARTUP_LOAD_SCOPE_ERROR, normal_startup_load_requested,
                                  RETRY_RECORD_SNAPSHOT_SCOPE_ERROR, UPDATE_CHECK_OUTSIDE_SCOPE,
-                                 SUPPLY_WINDOW_DIGEST_KEYS, supply_window_checks,
+                                 SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_DIGEST_KEYS, supply_window_checks,
                                  bounded_metadata_scopes, collection_status_snapshot_requested, merge_config,
                                  normal_serving_readiness_requested,
                                  normal_token_input_requested, retry_record_snapshot_requested, staged_observer_executors,
@@ -452,9 +452,14 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         if (impl_name != "kubernetes" or type(section) is not dict or type(window_pins) is not dict
                 or set(window_pins) != SUPPLY_WINDOW_DIGEST_KEYS):
             return stopped(ExecStatus.NOT_RUN, "SUPPLY_WINDOW_INPUTS_UNPINNED")
-        section = {key: value for key, value in section.items() if key != "target"}
-        raw = {**raw, item.executor: section,
-               "_supply_prepared_sha256_by_role": {role: window_pins[role] for role in ("normal", "challenge")}}
+        if check.id in SUPPLY_WINDOW_BEFORE_MAIN_CHECKS:
+            # Before-main window (SUP-03, SUP-04): the main workload target stays this check's
+            # input; the role files are read only through the announced pins.
+            raw = {**raw, "_supply_window_role_digests": dict(window_pins)}
+        else:
+            section = {key: value for key, value in section.items() if key != "target"}
+            raw = {**raw, item.executor: section,
+                   "_supply_prepared_sha256_by_role": {role: window_pins[role] for role in ("normal", "challenge")}}
     option = kubernetes_bound_option(check.id, section)
     from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
     reviewed_record = (check.id in {"OBS-01", "PLT-12"} and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
@@ -687,7 +692,9 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         info_stub = ExecutorInfo(name=executor.name, version=executor.version, config_sha256=sha256_hex(b""))
         workdir = Path(store.root) / "work" / plan.id / cfg.attempt_id / check.id / str(common["side"])
         from guard.core import reviewed_normal_dispatch
-        if (raw.get("update", {}).get(REVIEWED_NORMAL_OPTION) is True
+        # A supply-window check runs its paired roles on its ordinary path (SUP-03 has no option of
+        # its own, so its reviewed entry would otherwise match every section).
+        if (raw.get("update", {}).get(REVIEWED_NORMAL_OPTION) is True and check.id not in window_checks
                 and reviewed_normal_dispatch.uses_reviewed_entry(check.id, raw.get(item.executor))):
             # Checks with a reviewed normal entry keep its pinned call receipt.
             # Every other selected check uses its ordinary executor path.

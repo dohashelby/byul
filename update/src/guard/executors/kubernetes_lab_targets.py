@@ -1,10 +1,16 @@
 """Kubernetes checks whose readers or owned objects accept only an owned lab target (2026-12-02).
 
-Their Kubernetes executors read usage reports through engine env and a sink Pod (OBS-05)
-or capture engine native input (REQ-08); each refuses a target without `lab: true`. On a
-stock target the run stops before any access as NOT_RUN with this cause instead of an
-executor failure. REQ-08 stays here: its lab gate sits in the producer-hashed
-`native_input_link.py` (reported, not changed, 2026-12-04).
+Its Kubernetes executor reads usage reports through engine env and a sink Pod (OBS-05)
+and refuses a target without `lab: true`. On a stock target the run stops
+before any access as NOT_RUN with this cause instead of an executor failure.
+
+REQ-08·09·10·19·20 (2026-12-04 user decision "남은 PASS 경로 세 갈래를 연다", third
+branch): their stock overlay path reads re-qualified producers. It opens only when the
+live stock-producer registry (`stock_producer_registration`) names each producer's
+current source SHA-256 for the target's engine image, and the hashed target declares
+the sensor part the check reads. Until a reviewed GPU qualification run adds those rows
+the path stops as NOT_RUN with `LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`. The normal-only
+campaign entries of REQ-09·10·20 (`*_only` options) are a different path and not gated.
 
 The lifecycle sensor record readers gated here (LIF-12, REQ-12) also accept a stock target
 whose hashed declaration names the exact guard sensor overlay (2026-12-03 user decision
@@ -29,18 +35,25 @@ from guard.collectors.file import load_bounded_json
 
 LAB_TARGET_REQUIRED = "KUBERNETES_LAB_TARGET_REQUIRED"
 OVERLAY_UNDECLARED = "LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED"
+# Stock overlay path whose producers are not registered for this image (2026-12-04 decision, third branch).
+PRODUCER_UNREGISTERED = "LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED"
 # (check, pack executor) -> the cause a stock target cannot remove.
 LAB_TARGET_CAUSES = {
     # Usage report: engine env and a sink Pod; inactive when the policy forbids usage reporting.
     ("OBS-05", "boundary_egress"): "LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV",
-    # Native input capture accepts only an owned lab target (producer-hashed gate, separate decision).
-    ("REQ-08", "input_validation"): "LAB_CAUSE_NATIVE_INPUT_CAPTURE_OWNED_LAB_ONLY",
+    # Native input capture: a stock target needs its registered producer and the native-input overlay part.
+    ("REQ-08", "input_validation"): OVERLAY_UNDECLARED,
     # A stock target qualifies only with its exact declared overlay (D1; 2026-12-04 for the rest).
     ("LIF-12", "request_termination"): OVERLAY_UNDECLARED,
     ("REQ-12", "request_termination"): OVERLAY_UNDECLARED,
     ("LIF-07", "initialization"): OVERLAY_UNDECLARED,
     ("LIF-14", "profiler_observation"): OVERLAY_UNDECLARED,
     ("REQ-06", "stored_responses"): OVERLAY_UNDECLARED,
+    # Full-scope paths of the re-qualified producers; their normal-only campaign entries are not gated.
+    ("REQ-09", "input_validation"): OVERLAY_UNDECLARED,
+    ("REQ-10", "sampling_validation"): OVERLAY_UNDECLARED,
+    ("REQ-19", "engine_sensor"): OVERLAY_UNDECLARED,
+    ("REQ-20", "engine_sensor"): OVERLAY_UNDECLARED,
 }
 LAB_TARGET_CHECKS = frozenset(LAB_TARGET_CAUSES)
 # Checks a stock target with a valid static overlay declaration passes -> the sensor parts it reads.
@@ -50,16 +63,37 @@ STOCK_OVERLAY_PARTS = {
     ("LIF-07", "initialization"): frozenset({"lifecycle"}),
     ("LIF-14", "profiler_observation"): frozenset({"lifecycle"}),
     ("REQ-06", "stored_responses"): frozenset(),
+    ("REQ-08", "input_validation"): frozenset({"native_input"}),
+    ("REQ-09", "input_validation"): frozenset({"native_input"}),
+    ("REQ-10", "sampling_validation"): frozenset({"engine_callbacks"}),
+    ("REQ-19", "engine_sensor"): frozenset({"engine_callbacks"}),
+    ("REQ-20", "engine_sensor"): frozenset({"engine_callbacks"}),
 }
 SENSOR_OVERLAY_CHECKS = frozenset(STOCK_OVERLAY_PARTS)
+# Checks whose stock overlay path also needs a registered re-qualified producer for the target image.
+REGISTERED_PRODUCER_CHECKS = frozenset({("REQ-08", "input_validation"), ("REQ-09", "input_validation"),
+                                        ("REQ-10", "sampling_validation"), ("REQ-19", "engine_sensor"),
+                                        ("REQ-20", "engine_sensor")})
+
+
+def _normal_only(check_id, section):
+    """The reviewed normal-only entry of REQ-09·10·20 (`configuration._NORMAL_ONLY_CASES`) is not this path."""
+    from guard.configuration import KUBERNETES_BOUND_CHECK_OPTIONS
+    option = KUBERNETES_BOUND_CHECK_OPTIONS.get(check_id)
+    return check_id != "REQ-08" and option is not None and section.get(option) is True
 
 
 def lab_target_gap(check_id, executor, section):
     """`LAB_TARGET_REQUIRED; <cause>` when the configured target is readable and not admitted.
 
     An absent or unreadable target is left to the executor's own configuration check.
+    For the re-qualified producers the registration comes first: without a registry row
+    of the current producer SHA-256 for the target's engine image the cause is
+    `LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`, whatever the overlay declaration says.
     """
     if (check_id, executor) not in LAB_TARGET_CHECKS or type(section) is not dict:
+        return None
+    if (check_id, executor) in REGISTERED_PRODUCER_CHECKS and _normal_only(check_id, section):
         return None
     path = section.get("target")
     if type(path) is not str or not path:
@@ -72,6 +106,11 @@ def lab_target_gap(check_id, executor, section):
         return None
     if target.get("lab") is True:
         return None
+    if (check_id, executor) in REGISTERED_PRODUCER_CHECKS:
+        from .stock_producer_registration import registration_gap
+        engine = target.get("engine") if type(target.get("engine")) is dict else {}
+        if registration_gap(check_id, engine.get("image_digest")) is not None:
+            return f"{LAB_TARGET_REQUIRED}; {PRODUCER_UNREGISTERED}"
     if (check_id, executor) in STOCK_OVERLAY_PARTS:
         from .sensor_overlay_target import statically_declared
         if statically_declared(target, STOCK_OVERLAY_PARTS[(check_id, executor)]):

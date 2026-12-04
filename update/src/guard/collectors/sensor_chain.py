@@ -74,7 +74,9 @@ CALLBACK_OPTIONS = {'link': ('execution_links',), 'attempt': ('request_attempts'
                     'consumption_v2': ('runner_consumption', 'scoped_runner_consumption'),
                     'shard': ('worker_shards',), 'dispatch': ('transition_dispatches',),
                     'slot_sampling': ('baseline_slot_sampling',), 'baseline_graph': ('baseline_piecewise_graph',),
-                    'attention_metadata': ('baseline_attention_metadata',)}
+                    'attention_metadata': ('baseline_attention_metadata',),
+                    # 2026-12-04 re-qualification candidates (REQ-10, REQ-19·REQ-20 V1 runner).
+                    'sampling_limits': ('sampling_limits',), 'v1_kernel_graph': ('v1_kernel_graph',)}
 
 _TEMPLATE = '''"""guard sensor chain: start each listed sensor bootstrap once."""
 def _guard_sensor_chain():

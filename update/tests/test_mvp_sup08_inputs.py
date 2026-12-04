@@ -162,7 +162,7 @@ def test_same_revision_with_changed_definition_cannot_borrow_the_supported_pack_
     for row in manifest['files_sha256']:
         if row['path']=='checks/SUP-08.yaml':row['sha256']=sha256_hex(file.read_bytes())
     (changed/'pack.yaml').write_text(yaml.safe_dump(manifest,allow_unicode=True,sort_keys=False))
-    assert load_pack(changed).manifest.revision==40
+    assert load_pack(changed).manifest.revision==41
     out=tmp_path/'refused'
     with pytest.raises(ValueError,match='정본 팩과 SUP-08'):
         tool.prepare(fixture,envs,targets,out,control_image=IMAGE,pack=changed)

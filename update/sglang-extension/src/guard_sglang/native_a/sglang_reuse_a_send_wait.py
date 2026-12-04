@@ -6,12 +6,22 @@ changes a message, waits on a device, or computes body/token digests.
 """
 from dataclasses import dataclass
 import os
+import json
+import hashlib
 import re
 import threading
 import time
 
-from guard.models import canonical_json, sha256_hex
 from .sglang_reuse_a_recording_context import _context, _integer
+
+
+def canonical_json(value):
+    # Same canonical byte rule as the upstream host contract, kept stdlib-only
+    # for source installation where the guard host package is not installed.
+    return json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode('utf-8')
+
+
+def sha256_hex(value):return hashlib.sha256(value).hexdigest()
 
 
 def _hash(value):

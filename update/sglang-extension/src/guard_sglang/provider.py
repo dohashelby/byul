@@ -54,6 +54,10 @@ class SGLangProvider(EngineProvider):
             from .native_a.sglang_reuse_a_factory import evidence_contract
 
             return evidence_contract(name, *args, **kwargs)
+        if name == "sglang_owned_identity_source_bundle":
+            from .native_a.sglang_reuse_a_source_bundle import identity_source_bundle
+
+            return identity_source_bundle(*args, **kwargs)
         if name == "supply_observer_session":
             from .native_b.supply import prepare_supply_session
 

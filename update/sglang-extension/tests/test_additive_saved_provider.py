@@ -52,3 +52,12 @@ def test_sglang_recording_capture_provider_uses_packaged_reader():
     assert callable(contract["project"])
     assert not contract["current_target_and_assets_verified"]
     assert not contract["producer_authenticated"]
+
+
+def test_sglang_identity_source_provider_prepares_without_installing():
+    provider = get_provider("sglang")
+    bundle = provider.evidence_contract("sglang_owned_identity_source_bundle", include_sealed=True)
+    assert "guard_sealed_session.py" in bundle["assets"]
+    assert "owned_a/sglang_reuse_a_exact_asgi.py" in bundle["assets"]
+    assert not bundle["engine_imported"] and not bundle["key_read"]
+    assert not bundle["installed"] and not bundle["producer_authenticated"]

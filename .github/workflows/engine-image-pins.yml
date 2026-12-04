@@ -1,0 +1,79 @@
+name: Engine image pin comparison
+
+# 판본 고정값 갱신 입력: 고정 digest 이미지의 설치 vLLM 파일을 레지스트리에서 꺼내
+# 관측기 대상 함수를 현재 고정값 판본(reference)과 함수 단위로 대조한다.
+# 엔진·컨테이너·GPU를 실행하지 않는다. 결과는 산출물로만 남기고 고정값은 바꾸지 않는다.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/engine-image-pins.yml"
+      - "update/tools/image_engine_tree.py"
+      - "update/tools/engine_pin_compare.py"
+      - "update/src/guard/adapters/vllm_*.py"
+
+permissions:
+  contents: read
+
+env:
+  # 단일 플랫폼(linux/amd64) manifest digest. reference는 현재 관측기 고정값 판본이다.
+  REFERENCE_IMAGE: docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b  # 0.31.0
+  V0320_IMAGE: docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9  # 0.32.0
+  V0330_IMAGE: docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3  # 0.33.0
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: update
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12.3"
+      - run: python -m pip install uv==0.12.11
+      - run: uv sync --frozen
+      - name: Extract installed vLLM files (stream, no pull)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pins"
+          uv run python -m tools.image_engine_tree --image "$REFERENCE_IMAGE" --out "$out/v0310"
+          uv run python -m tools.image_engine_tree --image "$V0320_IMAGE" --out "$out/v0320"
+          uv run python -m tools.image_engine_tree --image "$V0330_IMAGE" --out "$out/v0330"
+          for v in v0310 v0320 v0330; do
+            grep -h "__version__\|^version" "$out/$v/tree/vllm/_version.py" 2>/dev/null | head -3 || true
+          done
+      - name: Compare observer pins function by function
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pins"
+          uv run python -m tools.engine_pin_compare compare --reference "$out/v0310/tree" \
+            --side v0320="$out/v0320/tree:image" --side v0330="$out/v0330/tree:image" \
+            --out "$out/pin-compare-031-032-033.json" --diff-dir "$out/diffs"
+          uv run python -m tools.engine_pin_compare compare --reference "$out/v0320/tree" \
+            --side v0330="$out/v0330/tree:image" --out "$out/pin-compare-032-033.json" --diff-dir "$out/diffs-032-033"
+          python - "$out" <<'PY'
+          import json, sys
+          from pathlib import Path
+          out = Path(sys.argv[1])
+          report = json.loads((out / "pin-compare-031-032-033.json").read_text())
+          rows = report["modules"]
+          print("reference file matches current pin:", sum(r["reference_matches_pin"] for r in rows), "/", len(rows))
+          print("point summary:", json.dumps(report["point_summary"], indent=1))
+          print("module summary:", json.dumps(report["module_summary"], indent=1))
+          PY
+          mkdir -p "$out/trees"
+          for v in v0310 v0320 v0330; do cp "$out/$v/image-tree.json" "$out/trees/$v-image-tree.json"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-image-pin-compare
+          path: |
+            ${{ runner.temp }}/pins/*.json
+            ${{ runner.temp }}/pins/diffs
+            ${{ runner.temp }}/pins/diffs-032-033
+            ${{ runner.temp }}/pins/trees
+          retention-days: 30

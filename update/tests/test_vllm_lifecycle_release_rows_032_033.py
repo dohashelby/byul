@@ -141,7 +141,7 @@ def test_catalog_releases_open_only_base_row_features():
         assert engine_profiles.resolve('vllm', version, 'lifecycle_release_rows').profile == 'vllm-lifecycle-release-rows/2'
         for executor in ('request_termination', 'observation_state', 'native_route', 'initialization', 'profiler_observation'):
             assert resolve_executor(executor, 'kubernetes', engine='vllm', version=version) is not None
-        for feature in ('stream_buffer', 'scoped_consumption', 'rank_failure'):
+        for feature in ('scoped_consumption', 'rank_failure'):
             assert not engine_profiles.supports('vllm', version, feature)
         for feature in ('native_lifecycle', 'unix_ipc', 'response_error', 'runner_capture', 'sampling', 'native_input',
                         'request_input_checks'):
@@ -279,3 +279,79 @@ def test_reviewed_changed_base_functions_are_recorded():
         reviews = catalog.row(profile)['reviews']
         assert set(reviews) == REVIEWED[profile] and set(reviews) <= set(catalog.row(profile)['rows'])
         assert all(text for module in reviews.values() for text in module.values())
+
+
+STREAMS = {'vllm-native-lifecycle-metadata/43': P032, 'vllm-native-lifecycle-metadata/44': P033}
+
+
+@pytest.mark.parametrize('variant', sorted(STREAMS))
+def test_stream_variant_puts_the_unchanged_12_observer_over_the_release_rows(variant):
+    """0.31.0이 /8 위에 /12를 쓰듯 /39·/40 위에 /12를 얹는다. uvicorn 원본 3개는 0.31.0 고정값과 같은 bytes다."""
+    from guard.adapters import vllm_release_observation_sensor as release_observation
+    from guard.adapters import vllm_stream_buffer_sensor as stream12
+    release = STREAMS[variant]
+    row = catalog.row(release)
+    assert catalog.STREAM_PROFILES == frozenset(STREAMS) and catalog.stream_release(variant) == release
+    assert catalog.stream_for_version(row['version']) == variant and not catalog.is_campaign(variant)
+    assert catalog.COMPOSITE_PROFILES == frozenset(STREAMS) | frozenset(CAMPAIGNS)
+    assert catalog.composite_members(variant) == ('stream',)
+    upstream = json.loads((REPO / 'update/tests/fixtures/uvicorn-054/UPSTREAM.json').read_bytes())['files']
+    assert row['stream_rows'] == stream12.SOURCE_ADDITIONS == {
+        path.removesuffix('.py').replace('/', '.'): value['sha256'] for path, value in upstream.items()}
+    files = catalog.campaign_files(variant)
+    assert files == {'guard_lifecycle_base.py': catalog.BASE_SHA256,
+                     'guard_lifecycle_release.py': hashlib.sha256(catalog.render_source(release)).hexdigest(),
+                     'guard_lifecycle_stream.py': release_observation.STREAM_SHA256}
+    assert release_observation.STREAM_SHA256 == hashlib.sha256(Path(stream12.__file__).read_bytes()).hexdigest()
+    assert profiles.source_hashes(variant) == {**profiles.source_hashes(release), **row['stream_rows']}
+    assert profiles.SCHEMAS[variant] == row['stream']['schema'] and profiles.public_commit(variant) == row['commit']
+    assert profiles.point_sources(variant) == profiles.point_sources(release25.PROFILE)
+    assert profiles.asset_supported(variant, catalog.render_campaign(variant))
+    assert not profiles.asset_supported(variant, catalog.render_campaign(sorted(set(STREAMS) - {variant})[0]))
+    assert not profiles.asset_supported(variant, catalog.render_campaign(row['campaign']['profile']))
+
+
+@pytest.mark.parametrize('version', ('0.32.0', '0.33.0'))
+def test_stream_buffer_opens_for_the_release_without_a_gap(version):
+    from guard.adapters.engine_provider import get_provider
+    assert engine_profiles.resolve('vllm', version, 'stream_buffer').profile == 'vllm-lifecycle-release-rows/2'
+    assert resolve_executor('stream_buffer', 'kubernetes', engine='vllm', version=version) is not None
+    assert get_provider('vllm').executor_gap(version, 'stream_buffer') is None
+
+
+@pytest.mark.parametrize('variant', sorted(STREAMS) + sorted(CAMPAIGNS))
+def test_composite_variant_composes_from_its_exact_prepared_members(variant, tmp_path):
+    """준비 자산 그대로 합성 템플릿을 실행한다: 구성원 파일 bytes 대조, 판본 행 설정, profile·schema·commit."""
+    from guard.adapters import vllm_stream_buffer_sensor as stream12
+    prepared = lifecycle.prepare_assets(tmp_path / 'assets', REPO, profile=variant)
+    assert lifecycle.load_prepared(tmp_path / 'assets/manifest.json') == prepared
+    assert set(prepared['assets']) == {'guard_lifecycle_sensor.py', 'sitecustomize.py', 'settings.json',
+                                       *catalog.campaign_files(variant)}
+    source = tmp_path / 'assets/guard_lifecycle_sensor.py'
+    module = types.ModuleType('_catalog_composite_fixture')
+    module.__file__ = str(source)
+    exec(compile(source.read_bytes(), str(source), 'exec', dont_inherit=True, optimize=0), module.__dict__)
+    assert module.SPEC['members'] == list(catalog.composite_members(variant))
+    assert module.SPEC['open_sink'] is catalog.is_campaign(variant)
+    module.ROOT = str(tmp_path / 'assets')
+    composed = module._private_base()
+    assert (composed.PROFILE, composed.SCHEMA, composed.COMMIT) == (
+        variant, profiles.SCHEMAS[variant], profiles.public_commit(variant))
+    assert composed.SOURCE_SHA == prepared['source_sha256'] == profiles.source_hashes(variant)
+    if catalog.is_stream(variant):
+        assert (composed.MAX_ROWS, composed.MAX_BYTES) == (stream12.MAX_ROWS, stream12.MAX_BYTES)
+        assert any(cls.__name__ == 'StreamObservation' for cls in composed.Observer.__mro__)
+    # 바뀐 구성원 bytes는 합성하지 않는다.
+    member = tmp_path / 'assets' / sorted(set(catalog.campaign_files(variant)) - {'guard_lifecycle_base.py'})[-1]
+    member.write_bytes(member.read_bytes() + b'# changed')
+    with pytest.raises(ValueError, match='CAMPAIGN_LIFECYCLE_DEPENDENCY_UNAVAILABLE'):
+        module._private_base()
+
+
+def test_stream_variants_are_accepted_by_the_stream_and_capture_readers():
+    from guard.executors import kubernetes_lifecycle_capture, kubernetes_stream_buffer
+    for module in (kubernetes_stream_buffer, kubernetes_lifecycle_capture):
+        assert 'release_catalog.STREAM_PROFILES' in Path(module.__file__).read_text()
+    source = Path(kubernetes_lifecycle_capture.__file__).read_text()
+    # 판본 합성(/41·/42)도 /37·/38처럼 확장 읽기·termination 한도를 쓴다.
+    assert source.count('*campaign_sensor.PROFILES,*release_catalog.CAMPAIGN_PROFILES') == 2

@@ -110,20 +110,20 @@ def _campaign_dependencies(profile):
     modules = {'guard_lifecycle_base.py': sensor, 'guard_lifecycle_release.py': release_sensor,
                'guard_lifecycle_initialization.py': init_member, 'guard_lifecycle_profiler.py': profiler_member,
                'guard_lifecycle_termination.py': termination_sensor}
-    if release_rows.is_campaign(profile):
-        # Catalog release variant: the release member is the rendered release-rows source.
+    if release_rows.is_composite(profile):
+        # Catalog release variant: the release member is the rendered release-rows source,
+        # every other member is the unchanged adapter file.
         readers = {'guard_lifecycle_base.py': lambda: Path(sensor.__file__).read_bytes(),
-                   'guard_lifecycle_release.py': lambda: release_rows.render_source(release_rows.campaign_release(profile)),
-                   'guard_lifecycle_initialization.py': lambda: Path(init_member.__file__).read_bytes(),
-                   'guard_lifecycle_profiler.py': lambda: Path(profiler_member.__file__).read_bytes(),
-                   'guard_lifecycle_termination.py': lambda: Path(termination_sensor.__file__).read_bytes()}
+                   'guard_lifecycle_release.py': lambda: release_rows.render_source(release_rows.composite_release(profile))}
+        for member, module in release_rows.member_modules().items():
+            readers[release_rows.campaign_template.MEMBER_FILES[member]] = lambda module=module: Path(module.__file__).read_bytes()
         return {name: (readers[name], digest) for name, digest in release_rows.campaign_files(profile).items()}
     return {name: (lambda module=modules[name]: Path(module.__file__).read_bytes(), digest)
             for name, digest in campaign_sensor.FILES[profile].items()}
 
 
 def _is_campaign(profile):
-    return profile in campaign_sensor.PROFILES or release_rows.is_campaign(profile)
+    return profile in campaign_sensor.PROFILES or release_rows.is_composite(profile)
 
 
 def _is_release_variant(profile):
@@ -180,7 +180,7 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         if selected is configured else
         release_observation.render_source(release_observation.variant_for(profile),
             request_key_sha256=hashlib.sha256(key_raw).hexdigest())
-        if selected is release_observation else (release_rows.render_campaign(profile) if release_rows.is_campaign(profile)
+        if selected is release_observation else (release_rows.render_campaign(profile) if release_rows.is_composite(profile)
         else campaign_sensor.render_source(profile))
         if selected is campaign_sensor else release_rows.render_source(profile)
         if selected is release_rows else Path(selected.__file__).read_bytes())
@@ -557,7 +557,7 @@ def validate_session_binding(env,target,source,prepared):
             code = ('RANK' if prepared['profile'] in {fault_sensor.PROFILE, rank_sensor.PROFILE} else 'ONLINE' if prepared['profile'] == online.PROFILE else 'ATTEMPT')
             raise ValueError('LIFECYCLE_' + code + '_ENGINE_UNSUPPORTED') from None
     catalog_release = (prepared['profile'] if release_rows.contains(prepared['profile'])
-                       else release_rows.campaign_release(prepared['profile']) if release_rows.is_campaign(prepared['profile'])
+                       else release_rows.composite_release(prepared['profile']) if release_rows.is_composite(prepared['profile'])
                        else None)
     if prepared['profile'] in {release_sensor.PROFILE, init_release.PROFILE} or catalog_release is not None:
         # Release rows are admitted per engine release by the profile catalog only.

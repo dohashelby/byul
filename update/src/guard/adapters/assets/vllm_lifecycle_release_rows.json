@@ -57,6 +57,15 @@
         "vllm.v1.worker.gpu_model_runner": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81"
       },
       "schema": "guard-native-lifecycle-events/39",
+      "stream": {
+        "profile": "vllm-native-lifecycle-metadata/43",
+        "schema": "guard-native-lifecycle-events/43"
+      },
+      "stream_rows": {
+        "uvicorn.protocols.http.flow_control": "d39d16560df512f3ce907c329c2a0c3f5cd7165fef3b753876eae5739bf2a785",
+        "uvicorn.protocols.http.h11_impl": "a3154a6c2cfaaaebe19ac7aa255dfe9b6b7b490de1da95274c033aa093e8c322",
+        "uvicorn.protocols.http.httptools_impl": "1d4e1c579df4168433a61a01f10c628b31c1790e72dd9769d2b8633b22214033"
+      },
       "termination_rows": {
         "vllm.entrypoints.openai.chat_completion.api_router": "77f858fe0079b9dd131c26d22641c79d4ac0f2b22688d033863954a8a669d7d3",
         "vllm.model_executor.models.qwen2": "6684104ba6dc40325bb1f6e632ec90633fa83a7b95883bb2181e9dc0008c3e21",
@@ -142,6 +151,15 @@
         "vllm.v1.worker.gpu_model_runner": "3ba41733f7062b9b70801025ee263979a0b11b8c0cea418d5d18caa26de6524d"
       },
       "schema": "guard-native-lifecycle-events/40",
+      "stream": {
+        "profile": "vllm-native-lifecycle-metadata/44",
+        "schema": "guard-native-lifecycle-events/44"
+      },
+      "stream_rows": {
+        "uvicorn.protocols.http.flow_control": "d39d16560df512f3ce907c329c2a0c3f5cd7165fef3b753876eae5739bf2a785",
+        "uvicorn.protocols.http.h11_impl": "a3154a6c2cfaaaebe19ac7aa255dfe9b6b7b490de1da95274c033aa093e8c322",
+        "uvicorn.protocols.http.httptools_impl": "1d4e1c579df4168433a61a01f10c628b31c1790e72dd9769d2b8633b22214033"
+      },
       "termination_rows": {
         "vllm.entrypoints.openai.chat_completion.api_router": "dba087f61dd7accc90999bd303123a0c407e5c617cf5a3a7a7974c1314d2392a",
         "vllm.model_executor.models.qwen2": "6684104ba6dc40325bb1f6e632ec90633fa83a7b95883bb2181e9dc0008c3e21",

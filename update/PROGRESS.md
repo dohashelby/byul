@@ -1,3 +1,14 @@
+## 2026-12-04 — vLLM 0.32.0·0.33.0 stream 변형(LIF-03·04)과 입력 검증 HTTP 경로
+
+- 한 일:
+  - 입력 검증(REQ-08·09·SUP-08) HTTP 경로를 GPU 이미지 거부 형식 검토로 열었다(`vllm-request-input-release-source/2`, 커밋 `21a33b3b`).
+  - 판본 카탈로그에 uvicorn stream 행(0.31.0 `/12` 고정값과 같은 bytes)과 stream 변형 `/43`·`/44`를 더했다. 합성 템플릿을 SPEC 구성원 목록으로 일반화해 `/39`·`/40` 위에 `/12` 파일을 그대로 얹는다. stream_buffer 공백을 지우고 지원표에 열었다.
+  - Kubernetes 기록 읽기에서 `/41`·`/42`가 확장 읽기·termination 크기 한도 목록에 빠져 있던 것을 고쳤다.
+  - 이로써 범위 안 엔진 결합 점검은 0.32·0.33에서 0.31.0과 같이 모두 열린다. 남은 판본 공백은 범위 밖 실행기(model_authorization·rank_failure·resource_recovery·observation_identity)뿐이다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI 결과 대기.
+- 다음 단계: CI 실패 수정. GPU 실측·생산자 등록·비교 쌍은 범위 밖(개발·CI까지).
+- 막힌 것: 없음.
+
 ## 2026-12-04 — vLLM 0.32.0·0.33.0 지원 확대(외부 관측·로그·termination·callback·runner capture·compile)
 
 - 한 일:

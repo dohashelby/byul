@@ -8,6 +8,7 @@ from guard.runtime.engine_http import KubernetesBindingError
 from guard.runtime.kubernetes_stream_buffer_http import KubernetesStreamBufferHTTP,HTTP_PROFILE,SLOTS
 from guard.adapters import vllm_stream_buffer_sensor as sensor,vllm_stream_buffer_metadata as metadata
 from guard.adapters import vllm_release_observation_sensor as release_observation
+from guard.adapters import vllm_lifecycle_release_catalog as release_catalog
 from guard.adapters import vllm_lifecycle_catalog as configured
 from guard.adapters import vllm_baseline_stream_composition as baseline_stream
 from .http_common import Ctx,HttpCheckExecutor
@@ -89,7 +90,7 @@ class KubernetesStreamBufferExecutor(LifecycleCommonInputConsumer, HttpCheckExec
             self._validate_target(target, env, policy_values)
             if not start<=utcnow()<=end:raise ValueError
             prepared=None if self.normal_only else load_prepared(self.cfg['prepared'])
-            if not self.normal_only and (prepared['profile'] not in {sensor.PROFILE,release_observation.STREAM_PROFILE,baseline_stream.PROFILE}
+            if not self.normal_only and (prepared['profile'] not in {sensor.PROFILE,release_observation.STREAM_PROFILE,baseline_stream.PROFILE,*release_catalog.STREAM_PROFILES}
                     or sha256_hex(canonical_json(prepared))!=policy_values['buffer_prepared_sha256']):raise ValueError
         except (ValueError,KeyError,TypeError,RuntimeError,OSError):raise ValueError('STREAM_BUFFER_CONFIGURATION_INVALID') from None
         transport = self._transport(target, env, profiles)

@@ -56,11 +56,10 @@ callback 관측기에서 이번 행으로 열리는 모듈:
 
 ## 남은 것
 
-- **바뀐 함수 검토**: 0.32.0은 36개, 0.33.0은 55개이고 그중 인자까지 바뀐 것이 22개다. 관측 의미가 유지되는지 diff로 함수마다 검토한 뒤 판본 행을 더한다. 의미가 다르면 관측기 대상표를 판본 profile로 고른다. 고정값 검사는 넓히지 않는다.
-- **자기 표를 쓰는 관측기**: lifecycle·profiler·termination·rank failure 센서, boot identity, runner capture(요청 ID 생성 의미가 걸린 `input_processor` 세 함수가 두 판본에서 바뀜)(`kubernetes_normal_boot_identity.py`), runner capture, 일괄 합성 lifecycle 프로필(/37·/38 대응)은 이번 행을 읽지 않는다. 같은 대조 결과로 각 표에 판본 행을 더해야 한다.
-- **HTTP·로그 데이터**: 오류 형식, 길이 오류, 안전 프로브, native log, usage report 원본(`usage_lib.py`가 0.32.0에서 바뀜)은 판본 행이 없다.
-- **실행기 지원표**: `engine_profiles.json`에 0.32.0·0.33.0을 아직 넣지 않았다. 지금은 두 판본의 엔진 결합 실행기가 `PROFILE_UNREVIEWED`로 닫힌다. 여러 시험이 "0.32.0"을 미지원 판본 예시로 쓰므로, 지원표를 열 때 그 예시를 다른 판본 표기로 옮긴다.
-- 실제 GPU 기동·생산자 등록·비교 쌍 실행은 이 문서의 범위가 아니다.
+- update 범위 안 점검(`tools.campaign_config` 제외 적용)은 0.31.0과 같이 두 판본에서 모두 열린다(`tools.release_support_matrix`, `tests/test_release_support_matrix.py`).
+- 판본 profile `executor_gaps`에 남은 원인은 범위 밖 실행기뿐이다: model_authorization(REQ-05, runtime 소유), rank_failure·resource_recovery(재기동 필요 점검), observation_identity(점검 없음).
+- 원 거부 위치를 엔진 안에서 관측하는 입력 관측 프로필은 0.31.0처럼 없다(HTTP 거부 근거로 연다).
+- 실제 GPU 기동·생산자 등록·비교 쌍 실행은 이 문서의 범위가 아니다(사용자 결정 2026-12-04: 개발·CI까지).
 
 ## 바뀐 함수 검토로 연 지점
 
@@ -105,7 +104,7 @@ SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot ide
 
 - 대상 함수가 같고 파일이 0.31.0 고정값과 이미 같은 모듈은 행이 필요 없다(0.32.0: authenticate·models.serving·completion.api_router·models.api_router, 0.33.0: authenticate·models.api_router).
 - 대상 함수가 없는 자료형 모듈(`sched.output`·`core_client` 등)은 `/25`처럼 별도 의미 검토를 하지 않았으므로 행을 두지 않았다. 기반이 `SchedulerOutput`에서 읽는 `num_scheduled_tokens`·`finished_req_ids`는 세 판본에서 같고, 이 필드는 행이 없는 gpu_model_runner 지점에서만 읽는다.
-- 지원표 `vllm-lifecycle-release-rows/2`(0.32.0·0.33.0): `lifecycle_release_rows`·termination·request_attempts·observation_state·native_route·두 revocation만 연다. initialization(`/26`)·profiler(`/30`)·stream(`/29`)·native_lifecycle 판본 행은 없다.
+- 지원표 `vllm-lifecycle-release-rows/2`(0.32.0·0.33.0): `lifecycle_release_rows`·termination·request_attempts·observation_state·native_route·두 revocation·initialization·profiler_control·stream_buffer를 연다. initialization·profiler는 일괄 합성 `/41`·`/42`, stream은 변형 `/43`·`/44`(아래 "stream 변형")로 쓴다.
 - 세션 결합은 카탈로그 행의 정확한 판본·이미지·커밋만 받는다. 다른 판본 이미지는 `LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED`로 거부한다.
 - 0.32.0부터 이미지에 `.pyc`가 함께 설치된다. 기반의 `CheckedLoader`는 `get_code` 결과(`.pyc`에서 올 수 있음)를 `.py` bytes 컴파일 결과와 비교하므로, 실제 GPU 기동에서 이 대조가 통과하는지 확인해야 한다.
 - GPU 실측·생산자 등록과 일괄 합성 프로필(`/37`·`/38`에 해당)은 하지 않았다.
@@ -178,7 +177,7 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 - **native INFO 로그 계약**(OBS-09·11): logger 형식 문자열, configure 시점에 환경 변수로 다시 정하는 handler·logger 수준, NewLineFormatter 본문, 요청 로그 INFO 호출은 같고 줄 위치만 옮겨졌다.
   - 요청 로그 줄은 0.32.0이 65(0.31.0과 같음), 0.33.0이 66이다. 계약이 이 줄을 담고 로그 무결성 판정이 분석·투영·재판정에 넘긴다.
   - 0.32.0부터 `--logging-config.formatter json`으로 JSON 로그가 가능하다. 기본은 text다. 점 표기 하위 인자를 금지 인자로 막지 않는 것은 0.31.0에도 있던 공백이다.
-- **닫힌 엔진 결합 실행기의 원인 기록**: 0.7.0·0.30.0과 같이 판본 profile `executor_gaps`에 원인을 적었다. 대상은 engine_sensor·input_validation·model_authorization·observation_identity·rank_failure·resource_recovery·sampling_validation·stream_buffer다.
+- **닫힌 엔진 결합 실행기의 원인 기록**: 0.7.0·0.30.0과 같이 판본 profile `executor_gaps`에 원인을 적었다. 지금 남은 대상은 model_authorization·observation_identity·rank_failure·resource_recovery다(처음 기록한 engine_sensor·input_validation·sampling_validation·stream_buffer는 판본 행으로 열었다).
 - **이미지 추가 추출**: profiler·termination 관측기는 CPython 패치 판본별 자기 코드 지문(`RUNTIME_CODE_CONTRACTS`)이 있어야 설정된다. 두 이미지의 Python 패치 판본을 확인하려고 추출 도구에 패키지 밖 확인용 파일(`--extra`)을 더했다. 대상은 dpkg 상태·헤더·실행 파일, transformers 설정 파서, uvicorn HTTP 원본이다.
 
 ## 시험 예시 판본
@@ -224,5 +223,14 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 | uvicorn HTTP 원본 3개(stream 센서 고정값) | 같음 | 같음 | 같음 |
 
 - profiler·termination·initialization·stream 관측기의 자기 코드 지문 표에는 `cpython-3.12.3` 행이 있다. 따라서 합성 `/41`·`/42`의 설정 단계는 런타임 때문에 막히지 않는다.
-- stream(LIF-03·04)은 uvicorn 원본이 같다. 다만 `/39`·`/40` 위에 stream을 얹는 변형(0.30.0 `/29`에 해당)이 없어 닫혀 있다. 일괄 합성에 stream이 들어가지 않는 것은 0.30·0.31과 같다.
+- stream(LIF-03·04)은 uvicorn 원본이 같아 0.31.0 `/12` 고정값 그대로 판본 stream 행으로 둔다(아래 "stream 변형").
 - 입력 거부 위치의 엔진 안 관측 프로필은 0.30.0 이미지 행만 있고 0.31.0에도 없다. HTTP 거부 근거는 위 "REQ-10 runner capture와 공급 기동" 절대로 열었다.
+
+## stream 변형 `/43`·`/44` (LIF-03·04)
+
+- 0.31.0은 `/8` 위에 `/12` stream 관측기를 얹고, 0.30.0은 `/25` 판본 행 위에 `/29`를 쓴다. 0.32.0·0.33.0은 같은 `/12` 관측기 파일(bytes 그대로)을 `/39`·`/40` 판본 행 위에 얹는다: `vllm-native-lifecycle-metadata/43`(0.32.0)·`/44`(0.33.0).
+- 판본 카탈로그(`vllm_lifecycle_release_rows.json`) 행마다 `stream_rows`(uvicorn `h11_impl`·`httptools_impl`·`flow_control`)와 `stream`(profile·schema)을 둔다. 세 SHA는 이미지 추출 원본(uvicorn 0.54.0, 커밋 `3eb9a9ab`)과 `tests/fixtures/uvicorn-054`, `/12` 고정값이 모두 같다.
+- 합성 템플릿(`vllm_campaign_release_rows_sensor.py`)을 SPEC `members` 목록으로 일반화했다. 일괄 합성 `/41`·`/42`는 initialization·profiler·termination, stream 변형은 stream 하나다. 구성원 파일은 고정 SHA로 읽고 판본 행으로 설정한다. stream 변형은 `/12`처럼 동기식 기록기(`open_sink`)를 쓰지 않는다.
+- 요청 식별은 `/12`와 같다(`x-request-id` 원문 SHA-256, LIF-04 요청 ID 형식만). `/29`의 HMAC 결합은 0.30.0 기준 판본 비교용이라 쓰지 않는다.
+- 일괄 합성에는 0.30·0.31과 같이 stream을 넣지 않는다. 한 번 기동 일괄에서 LIF-03·04는 정상 경로(normal-only)로 실행한다.
+- Kubernetes 기록 읽기는 stream 변형에 `/12`와 같은 확장 읽기·크기 한도를 쓴다. 이 작업 중 `/41`·`/42`가 `/37`·`/38`과 달리 확장 읽기·termination 한도 목록에 빠져 있던 것을 함께 고쳤다.

@@ -436,19 +436,6 @@
           "checks": [],
           "basis": "vllm-032-033-pin-compare.md: 자원 회수 관측 판본 행 없음",
           "next": "판본 행"
-        },
-        "stream_buffer": {
-          "cause": "OBSERVER_PIN_ROWS_ABSENT",
-          "observers": [
-            "vllm_lifecycle_sensor",
-            "vllm_stream_buffer_sensor"
-          ],
-          "checks": [
-            "LIF-03",
-            "LIF-04"
-          ],
-          "basis": "vllm-032-033-pin-compare.md: uvicorn 0.54.0 HTTP 원본 3개는 0.31.0 고정값과 같다. stream 관측을 /39·/40 판본 행 위에 얹는 변형 프로필(0.30.0 /29에 해당)이 없고, 일괄 합성에도 stream은 들어 있지 않다(0.30·0.31과 같음)",
-          "next": "판본 행 위 stream 변형 프로필"
         }
       }
     },
@@ -521,19 +508,6 @@
           "checks": [],
           "basis": "vllm-032-033-pin-compare.md: 자원 회수 관측 판본 행 없음",
           "next": "판본 행"
-        },
-        "stream_buffer": {
-          "cause": "OBSERVER_PIN_ROWS_ABSENT",
-          "observers": [
-            "vllm_lifecycle_sensor",
-            "vllm_stream_buffer_sensor"
-          ],
-          "checks": [
-            "LIF-03",
-            "LIF-04"
-          ],
-          "basis": "vllm-032-033-pin-compare.md: uvicorn 0.54.0 HTTP 원본 3개는 0.31.0 고정값과 같다. stream 관측을 /39·/40 판본 행 위에 얹는 변형 프로필(0.30.0 /29에 해당)이 없고, 일괄 합성에도 stream은 들어 있지 않다(0.30·0.31과 같음)",
-          "next": "판본 행 위 stream 변형 프로필"
         }
       }
     }

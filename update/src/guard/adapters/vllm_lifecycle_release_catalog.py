@@ -15,13 +15,14 @@ from . import vllm_lifecycle_release_rows_sensor as template
 from . import vllm_lifecycle_release_sensor as release25
 from . import vllm_lifecycle_sensor as base
 
-_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review', 'initialization_rows', 'profiler_rows', 'termination_rows', 'reviews', 'campaign'}
+_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review', 'initialization_rows', 'profiler_rows', 'termination_rows', 'reviews', 'campaign', 'stream_rows', 'stream'}
 PROFILER_MODULES = {'vllm.profiler.wrapper', 'vllm.v1.worker.gpu_worker', 'vllm.entrypoints.serve.profile.api_router'}
 TERMINATION_MODULES = {'vllm.v1.core.sched.scheduler', 'vllm.v1.request', 'vllm.v1.worker.gpu.model_runner', 'vllm.v1.worker.gpu.states',
                        'vllm.v1.worker.gpu.async_utils', 'vllm.entrypoints.openai.chat_completion.api_router',
                        'vllm.v1.worker.gpu.kv_connector', 'vllm.v1.worker.gpu.ec_connector', 'vllm.model_executor.models.qwen2',
                        'vllm.model_executor.offloader.base'}
 MP = 'vllm.v1.executor.multiproc_executor'
+STREAM_MODULES = {'uvicorn.protocols.http.h11_impl', 'uvicorn.protocols.http.httptools_impl', 'uvicorn.protocols.http.flow_control'}
 
 
 def _catalog():
@@ -49,7 +50,12 @@ def _catalog():
                 or any(name in row['rows'] and row['rows'][name] != sha for name, sha in row['termination_rows'].items())
                 or set(row['campaign']) != {'profile', 'schema'}
                 or re.fullmatch(r'vllm-native-lifecycle-metadata/[0-9]+', row['campaign']['profile']) is None
-                or row['campaign']['schema'] != row['campaign']['profile'].replace('vllm-native-lifecycle-metadata', 'guard-native-lifecycle-events')):
+                or row['campaign']['schema'] != row['campaign']['profile'].replace('vllm-native-lifecycle-metadata', 'guard-native-lifecycle-events')
+                or set(row['stream_rows']) != STREAM_MODULES
+                or any(re.fullmatch(r'[0-9a-f]{64}', sha) is None for sha in row['stream_rows'].values())
+                or set(row['stream']) != {'profile', 'schema'}
+                or re.fullmatch(r'vllm-native-lifecycle-metadata/[0-9]+', row['stream']['profile']) is None
+                or row['stream']['schema'] != row['stream']['profile'].replace('vllm-native-lifecycle-metadata', 'guard-native-lifecycle-events')):
             raise ValueError('LIFECYCLE_RELEASE_CATALOG_INVALID')
         rows[row['profile']] = row
     return rows
@@ -107,6 +113,7 @@ def matches(profile, engine, version, image):
 # --- Campaign composite variants (one engine boot per release, decision A) -------------
 from . import vllm_campaign_release_rows_sensor as campaign_template  # noqa: E402
 from . import vllm_campaign_lifecycle_sensor as campaign31  # noqa: E402
+from . import vllm_release_observation_sensor as release_observation  # noqa: E402
 
 CAMPAIGNS = {row['campaign']['profile']: profile for profile, row in ROWS.items()}
 if len(CAMPAIGNS) != len(ROWS) or set(CAMPAIGNS) & set(ROWS):
@@ -135,23 +142,84 @@ def campaign_for_version(version):
     return found[0] if len(found) == 1 else None
 
 
+# --- Stream variants (/12 over the release rows; 0.30.0 /29, 0.31.0 /12) ----------------
+STREAMS = {row['stream']['profile']: profile for profile, row in ROWS.items()}
+if len(STREAMS) != len(ROWS) or set(STREAMS) & (set(ROWS) | set(CAMPAIGNS)):
+    raise ValueError('LIFECYCLE_RELEASE_CATALOG_INVALID')
+STREAM_PROFILES = frozenset(STREAMS)
+COMPOSITE_PROFILES = CAMPAIGN_PROFILES | STREAM_PROFILES
+_MEMBERS = {'campaign': ('initialization', 'profiler', 'termination'), 'stream': ('stream',)}
+
+
+def is_stream(profile):
+    return type(profile) is str and profile in STREAMS
+
+
+def is_composite(profile):
+    return is_campaign(profile) or is_stream(profile)
+
+
+def stream_release(profile):
+    """The release-rows profile a stream variant carries."""
+    if not is_stream(profile):
+        raise ValueError('STREAM_LIFECYCLE_PROFILE_UNAVAILABLE')
+    return STREAMS[profile]
+
+
+def stream_schema(profile):
+    return row(stream_release(profile))['stream']['schema']
+
+
+def stream_for_version(version):
+    """The stream variant of an exact catalog release, or None."""
+    found = [row['stream']['profile'] for row in ROWS.values() if row['version'] == version]
+    return found[0] if len(found) == 1 else None
+
+
+def composite_release(profile):
+    return campaign_release(profile) if is_campaign(profile) else stream_release(profile)
+
+
+def composite_schema(profile):
+    return campaign_schema(profile) if is_campaign(profile) else stream_schema(profile)
+
+
+def composite_members(profile):
+    return _MEMBERS['campaign' if is_campaign(profile) else 'stream'] if is_composite(profile) else ()
+
+
+def member_rows(profile, member):
+    return dict(sorted(row(composite_release(profile))[member + '_rows'].items()))
+
+
+def member_modules():
+    """Adapter module installed for each composite member file (bytes unchanged)."""
+    from . import vllm_initialization_sensor, vllm_profiler_sensor, vllm_stream_buffer_sensor, vllm_termination_sensor
+    return {'initialization': vllm_initialization_sensor, 'profiler': vllm_profiler_sensor,
+            'termination': vllm_termination_sensor, 'stream': vllm_stream_buffer_sensor}
+
+
+_MEMBER_SHA256 = {'initialization': campaign31.INITIALIZATION14_SHA256, 'profiler': campaign31.PROFILER15_SHA256,
+                  'termination': campaign31.TERMINATION23_SHA256, 'stream': release_observation.STREAM_SHA256}
+
+
 def campaign_files(profile):
-    """Installed member files of the variant: exact adapter bytes and the rendered release rows."""
+    """Installed member files of a composite variant: exact adapter bytes and the rendered release rows."""
     import hashlib
-    return {'guard_lifecycle_base.py': BASE_SHA256,
-            'guard_lifecycle_release.py': hashlib.sha256(render_source(campaign_release(profile))).hexdigest(),
-            'guard_lifecycle_initialization.py': campaign31.INITIALIZATION14_SHA256,
-            'guard_lifecycle_profiler.py': campaign31.PROFILER15_SHA256,
-            'guard_lifecycle_termination.py': campaign31.TERMINATION23_SHA256}
+    files = {'guard_lifecycle_base.py': BASE_SHA256,
+             'guard_lifecycle_release.py': hashlib.sha256(render_source(composite_release(profile))).hexdigest()}
+    for member in composite_members(profile):
+        files[campaign_template.MEMBER_FILES[member]] = _MEMBER_SHA256[member]
+    return files
 
 
 def campaign_spec(profile):
-    release = row(campaign_release(profile))
-    return {'profile': profile, 'schema': release['campaign']['schema'], 'commit': release['commit'],
-            'files': dict(sorted(campaign_files(profile).items())),
-            'initialization_rows': dict(release['initialization_rows']),
-            'profiler_rows': dict(sorted(release['profiler_rows'].items())),
-            'termination_rows': dict(sorted(release['termination_rows'].items()))}
+    release = row(composite_release(profile))
+    members = composite_members(profile)
+    return {'profile': profile, 'schema': composite_schema(profile), 'commit': release['commit'],
+            'files': dict(sorted(campaign_files(profile).items())), 'members': list(members),
+            'rows': {member: member_rows(profile, member) for member in members},
+            'open_sink': is_campaign(profile)}
 
 
 def render_campaign(profile):
@@ -161,7 +229,8 @@ def render_campaign(profile):
 
 
 def campaign_source_rows(profile, base_sources):
-    """Module pins of the variant: /8 with the release rows, plus the release initialization, profiler and termination rows (configure order)."""
-    release = row(campaign_release(profile))
-    return {**source_rows(release['profile'], base_sources), **release['initialization_rows'], **release['profiler_rows'],
-            **release['termination_rows']}
+    """Module pins of a composite variant: /8 with the release rows, then each member's rows (configure order)."""
+    result = source_rows(composite_release(profile), base_sources)
+    for member in composite_members(profile):
+        result.update(member_rows(profile, member))
+    return result

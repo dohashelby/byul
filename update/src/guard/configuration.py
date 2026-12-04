@@ -136,7 +136,10 @@ REVIEWED_NORMAL_CASES.update({
     "PLT-06": ("unix_ipc", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-06"]),
     "PLT-08": ("api_transport", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-08"]),
     "REQ-07": ("template_validation", "req07_normal_only"),
-    "REQ-11": ("request_binding", "normal_request_binding_only"),
+    # REQ-11 runs its full JSON/SSE case set (12th campaign triage): the two generated pairs alone
+    # can never complete the collection. The executor needs no role key (requires_roles=False) and
+    # keeps its own 120-second request timeout, so the reviewed entry carries the target only.
+    "REQ-11": ("request_binding", None),
     "SUP-03": ("template_validation", None),
     "SUP-04": ("container_config", "node_image_verification"),
 })

@@ -1106,3 +1106,20 @@ def test_lifecycle_diagnostics_keep_only_sensor_log_lines_and_path_modes(tmp_pat
     assert by_path["baseline/lifecycle-data/s1"]["kind"] == "dir"
     assert by_path["baseline/sensor-chain"]["kind"] == "absent"
     assert all(set(row) <= {"path", "kind", "mode", "uid", "gid"} for row in out["paths"])
+
+
+def test_target_launch_names_the_stock_kubernetes_reference_launch_only_when_it_is_that_launch():
+    from guard.adapters import vllm
+    metadata = {"launch": {"argv": list(ARGV), "command": list(stock.ENGINE_ENTRYPOINT), "runner": "v1"},
+                "max_model_len": 4096,
+                "chat_template": {"sha256": vllm.CHAT_TEMPLATE_SHA256, "container_path": vllm.CHAT_TEMPLATE_CONTAINER_PATH}}
+    launch = stock.comparison_launch(metadata)
+    assert launch["profile"] == vllm.KUBERNETES_REFERENCE_LAUNCH_PROFILE == "k8s-reference-v1"
+    assert launch["argv"] == ARGV and launch["max_model_len"] == 4096 and launch["offline_env"] == stock.OFFLINE_ENV
+    assert launch["chat_template"]["container_path"] == vllm.CHAT_TEMPLATE_CONTAINER_PATH
+    # Never the managed launch's name, and no name for any other entrypoint or runner.
+    assert launch["profile"] != "gpu-bounded-v1"
+    for change in ({"runner": "v2"}, {"command": ["vllm", "serve"]}, {"runner": None}):
+        other = {**metadata, "launch": {**metadata["launch"], **change}}
+        assert "profile" not in stock.comparison_launch(other)
+    assert "chat_template" not in stock.comparison_launch({**metadata, "chat_template": None})

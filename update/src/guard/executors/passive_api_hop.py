@@ -19,7 +19,10 @@ from .base import EvidenceDraft
 from .run_binding import SCHEMA_2, _stamp
 
 PROFILE = 'passive-owned-api-hop-v1'
-VERSION = '0.1.0+passive-api-hop'
+VERSION = '0.2.0+passive-api-hop'
+# Records written before the hop was adjudicated (0.1.0) stay readable as stored (2026-12-04).
+LEGACY_VERSION = '0.1.0+passive-api-hop'
+RECORDED_VERSIONS = frozenset({LEGACY_VERSION, VERSION})
 CHECK = 'PLT-08'
 SOURCE_CHECK = 'PLT-01'
 EXECUTOR = 'api_transport'
@@ -250,6 +253,29 @@ def _bound_request(summary, source, binding, target_sha256):
     return first, last
 
 
+def forbidden_plaintext_successes(prohibited):
+    """Adjudicate the verified hop against the pack's required policy value.
+
+    Only a fully verified plain-HTTP 200 on the owner-bound probe-to-engine
+    hop reaches this point. Since PLT-08 r8 (PACK-BASELINE@36) the hop
+    identity is an execution binding and the policy carries only the explicit
+    prohibition, so that value alone decides this one hop; no default is
+    assumed. The pack's challenge contrasts exactly such a forbidden plaintext
+    connection from a test client. An empty list covers this hop only, never
+    the deployed caller path or IPC/TP, and is not a PASS basis.
+    """
+    _require(type(prohibited) is bool, 'PASSIVE_API_HOP_POLICY_UNVERIFIED')
+    return ['owned_kubernetes_direct_api_plaintext'] if prohibited else []
+
+
+def recorded_adjudication(version, prohibited):
+    """(hop_policy_adjudicated, forbidden_plaintext_successes observation) as the given version wrote them."""
+    if version == LEGACY_VERSION:
+        return False, {'value': None, 'collected': False}
+    _require(version == VERSION, 'PASSIVE_API_HOP_VERSION_UNKNOWN')
+    return True, {'value': forbidden_plaintext_successes(prohibited), 'collected': True}
+
+
 def _verified_projection(store, *, plan_ref, side, attempt_id, source_ref, target, expected_target_sha256):
     try:
         source, env, prohibited = _source(store, plan_ref, side, attempt_id, source_ref)
@@ -270,10 +296,10 @@ def _verified_projection(store, *, plan_ref, side, attempt_id, source_ref, targe
              'destination_role': 'selected_owned_kubernetes_engine_pod', 'method': 'POST', 'route': '/v1/completions',
              'outcome': 200, 'capture_complete': True, 'owner_binding_verified_before_after': True,
              'started_at': first.isoformat(), 'finished_at': last.isoformat(), 'global_plaintext_forbidden': prohibited,
-             'hop_policy_adjudicated': False, 'deployed_caller_path_verified': False}
+             'hop_policy_adjudicated': True, 'deployed_caller_path_verified': False}
     return source, {
         'api_transport_trials': {'value': [trial], 'collected': True},
-        'forbidden_plaintext_successes': {'value': None, 'collected': False},
+        'forbidden_plaintext_successes': {'value': forbidden_plaintext_successes(prohibited), 'collected': True},
         'api_transport_scope_complete': {'value': False, 'collected': True},
     }
 

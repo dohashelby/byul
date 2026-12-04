@@ -396,7 +396,7 @@ def test_passive_hop_requires_original_same_report_source_and_attachment(tmp_pat
                 values['source_artifact_sha256'] = '0' * 64
                 trial['source_artifact_sha256'] = values['source_artifact_sha256']
             elif damage == 'changed-trial':
-                trial['hop_policy_adjudicated'] = True
+                trial['hop_policy_adjudicated'] = False
             elif damage == 'malformed-ref':
                 values['source_evidence'] = {'kind': 'EVD', 'id': source.id, 'revision': []}
         files = {key: values[key] for key in ('target_sha256', 'source_artifact_sha256')}
@@ -433,19 +433,26 @@ def test_passive_hop_requires_original_same_report_source_and_attachment(tmp_pat
     assert result['reports'][0]['verified']
     row = result['rows']['PLT-08']
     assert row['candidate']['verdicts']['security'] == 'FAIL'
-    assert row['candidate']['security_failure_tags'] and 'CONFIRMED_VIOLATION' not in row['candidate']['security_failure_tags']
+    # The replayed plain-HTTP 200 under plaintext_forbidden=true is a confirmed violation.
+    assert 'CONFIRMED_VIOLATION' in row['candidate']['security_failure_tags']
     assert (row['baseline']['verdicts'] or {}).get('security') == ('FAIL' if damage is None else None)
     assert ('PASSIVE_API_HOP_PROVENANCE_INVALID' in row['baseline']['blocking_codes']) is (damage is not None)
     if damage == 'foreign-executor-version':
         assert 'PLT-08' in result['execution_coverage']['baseline']['unverified']
         assert 'PLT-08' in result['execution_coverage']['candidate']['verified_measured']
     if damage is None:
-        assert row['status'] == 'ORIGINAL_ROW_UNRESOLVED'
-        # binary-v2: unproven FAILs on both sides make the comparison NOT_COMPARABLE, never UNKNOWN.
-        assert row['comparison'] == 'NOT_COMPARABLE' and row['functional_comparison'] is None
-        assert row['blocking_codes'] == ['SECURITY_PASS_NOT_ESTABLISHED', 'COMPARISON_UNRESOLVED']
-        assert row['unconfirmed_security_failure_sides'] == list(tool.SIDES)
+        # binary-v2: confirmed violations on both sides are a conclusive result, never an unproven FAIL.
+        assert 'CONFIRMED_VIOLATION' in row['baseline']['security_failure_tags']
+        assert row['unconfirmed_security_failure_sides'] == []
+        assert 'SECURITY_PASS_NOT_ESTABLISHED' not in row['blocking_codes'] and row['functional_comparison'] is None
+        assert not {'BASELINE_SECURITY_UNVERIFIED', 'CANDIDATE_SECURITY_UNVERIFIED'} & set(row['comparison_reasons'])
         assert all(not row[side]['blocking_codes'] for side in tool.SIDES)
+        if row['comparison_reasons']:
+            # Only differing run conditions can still leave the pair unresolved.
+            assert row['comparison'] == 'NOT_COMPARABLE' and row['blocking_codes'] == ['COMPARISON_UNRESOLVED']
+        else:
+            assert row['comparison'] == 'STILL_FAILING'
+            assert row['status'] == 'MEASURED_ROWS_VERIFIED' and row['blocking_codes'] == []
     assert not assess_update(*runs[0][:3], profile='plan-scope/2')['evidence_contract_valid']
 
 

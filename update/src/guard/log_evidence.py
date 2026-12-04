@@ -134,7 +134,7 @@ def _passive_hop_source_ref(evd, plan, evidence_refs, resolve):
     binding = execution.run_binding
     if (evd.check_id != passive_api_hop.CHECK or execution.status.value != "COMPLETED"
             or execution.executor is None or execution.executor.name != passive_api_hop.EXECUTOR
-            or execution.executor.version != passive_api_hop.VERSION or evd.artifacts or not isinstance(binding, dict)):
+            or execution.executor.version not in passive_api_hop.RECORDED_VERSIONS or evd.artifacts or not isinstance(binding, dict)):
         raise ValueError("saved evidence refs differ from exact PLAN/environment")
     values = binding.get("values")
     if (type(values) is not dict or set(values) != {"profile", "source_evidence", "source_artifact_sha256", "target_sha256"}
@@ -482,7 +482,7 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
         expected_refs = [plan.ref(), evd.environment]
         executor = evd.execution.executor
         if len(evd.refs) == 3 or (evd.check_id == passive_api_hop.CHECK and executor is not None
-                                  and executor.version == passive_api_hop.VERSION):
+                                  and executor.version in passive_api_hop.RECORDED_VERSIONS):
             expected_refs.append(_passive_hop_source_ref(evd, plan, evidence_refs, resolve))
         if (evd.plan != plan.ref() or evd.environment not in plan.inputs.environments
                 or len(evd.refs) != len(expected_refs) or {_key(ref) for ref in evd.refs} != {_key(ref) for ref in expected_refs}):

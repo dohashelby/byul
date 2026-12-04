@@ -589,6 +589,28 @@ def same_environment(declared, observed):
             == observed.model_dump(mode="json", exclude=ENVIRONMENT_IDENTITY_FIELDS))
 
 
+def comparison_launch(metadata):
+    """The target's `comparison_config.launch` for one rendered stock engine.
+
+    `profile` names the stock Kubernetes reference launch only when the rendered launch is that
+    launch (the non-root wrapper entrypoint and the V1 runner); `_check_pod_spec` has already
+    compared the running Pod with it. Anything else carries no launch profile.
+    """
+    from guard.adapters import vllm
+    launch = {"argv": metadata["launch"]["argv"].copy(), "max_model_len": metadata["max_model_len"],
+              "offline_env": OFFLINE_ENV.copy()}
+    if metadata["launch"].get("command") == ENGINE_ENTRYPOINT and metadata["launch"].get("runner") == "v1":
+        launch["profile"] = vllm.KUBERNETES_REFERENCE_LAUNCH_PROFILE
+    if metadata.get("chat_template") is not None:
+        # REQ-07·SUP-03 bind the approved template the launch selects (path and bytes hash).
+        # The full declared identity the vLLM adapter supports (profile contract), read back by the executors.
+        launch["chat_template"] = {
+            "profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": metadata["chat_template"]["sha256"],
+            "container_path": metadata["chat_template"]["container_path"], "content_format": "string",
+            "request_overrides": False}
+    return launch
+
+
 def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
     _, _, _, bindings, before = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     args = ("-n", run, "exec", bindings["engine"]["pod"], "-c", "engine", "--")
@@ -616,17 +638,7 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
     if target["lab"] is not False:
         raise ValueError("MAIN_STOCK_TARGET_UNVERIFIED")
     target["engine"]["command"] = metadata["launch"]["command"].copy()
-    target["comparison_config"]["launch"] = {
-        "argv": metadata["launch"]["argv"].copy(), "max_model_len": metadata["max_model_len"],
-        "offline_env": OFFLINE_ENV.copy()}
-    if metadata.get("chat_template") is not None:
-        # REQ-07·SUP-03 bind the approved template the launch selects (path and bytes hash).
-        # The full declared identity the vLLM adapter supports (profile contract), read back by the executors.
-        from guard.adapters import vllm
-        target["comparison_config"]["launch"]["chat_template"] = {
-            "profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": metadata["chat_template"]["sha256"],
-            "container_path": metadata["chat_template"]["container_path"], "content_format": "string",
-            "request_overrides": False}
+    target["comparison_config"]["launch"] = comparison_launch(metadata)
     if metadata.get("sensor_overlay") is not None:
         target["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
         target["guard_sensor_mounts"] = sensor_mounts_declaration(metadata["sensor_overlay"])

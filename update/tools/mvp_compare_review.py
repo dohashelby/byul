@@ -65,7 +65,7 @@ def _verify_passive_hop(evd, source, env, policy, plan, artifact_store, values):
     """Recheck the verified same-report source artifact without a live target."""
     if (artifact_store is None or source is None or evd.artifacts
             or evd.execution.executor is None or evd.execution.executor.name != passive_api_hop.EXECUTOR
-            or evd.execution.executor.version != passive_api_hop.VERSION
+            or evd.execution.executor.version not in passive_api_hop.RECORDED_VERSIONS
             or set(values) != {'profile', 'source_evidence', 'source_artifact_sha256', 'target_sha256'}
             or evd.execution.run_binding.get('schema') != run_binding.SCHEMA_2
             or evd.execution.run_binding.get('files') != {
@@ -101,14 +101,15 @@ def _verify_passive_hop(evd, source, env, policy, plan, artifact_store, values):
         prohibited = policy.values.get('PLT-08', {}).get('plaintext_forbidden')
         if type(prohibited) is not bool:
             return False
+        adjudicated, forbidden = passive_api_hop.recorded_adjudication(evd.execution.executor.version, prohibited)
         trial = {**values, 'original_source_data_origin': source.data_origin.value, 'transport': 'plain_http',
                  'source_role': 'selected_owned_kubernetes_probe', 'destination_role': 'selected_owned_kubernetes_engine_pod',
                  'method': 'POST', 'route': '/v1/completions', 'outcome': 200, 'capture_complete': True,
                  'owner_binding_verified_before_after': True, 'started_at': first.isoformat(), 'finished_at': last.isoformat(),
-                 'global_plaintext_forbidden': prohibited, 'hop_policy_adjudicated': False, 'deployed_caller_path_verified': False}
+                 'global_plaintext_forbidden': prohibited, 'hop_policy_adjudicated': adjudicated, 'deployed_caller_path_verified': False}
         return {key: value.model_dump(mode='json') for key, value in evd.observations.items()} == {
             'api_transport_trials': {'value': [trial], 'collected': True},
-            'forbidden_plaintext_successes': {'value': None, 'collected': False},
+            'forbidden_plaintext_successes': forbidden,
             'api_transport_scope_complete': {'value': False, 'collected': True},
         }
     except (KeyError, OSError, TypeError, ValueError, AttributeError):

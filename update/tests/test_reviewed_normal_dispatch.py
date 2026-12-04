@@ -222,3 +222,13 @@ def test_reviewed_termination_requires_the_pinned_target_and_native_recording(
         assert entered["prepared_sha256"] == captures[side.value, str(manifest)]
         assert entered["side"] == side.value and entered["dispatch_kind"] == "executor"
         assert json.loads((receipt / "terminal.json").read_bytes())["outcome"] == "returned"
+
+
+def test_req11_reviewed_entry_is_the_full_case_set_with_the_target_only():
+    # The generated-pair-only mode can never complete REQ-11's collection (12th campaign triage).
+    from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
+    from guard.executors.kubernetes_request_binding import NORMAL_ONLY
+    assert REVIEWED_NORMAL_CASES["REQ-11"] == ("request_binding", None)
+    assert reviewed_check_settings("REQ-11") == {}
+    assert uses_reviewed_entry("REQ-11", {"target": "target.json"})
+    assert NORMAL_ONLY not in reviewed_check_settings("REQ-11")

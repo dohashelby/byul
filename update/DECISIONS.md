@@ -1,3 +1,12 @@
+## 2026-12-04 — 12회차 FAIL 원인별 결정 3건
+
+사용자 결정(2026-12-04, 12회차 FAIL 분류 뒤 선택지 응답).
+
+- **lifecycle middleware 허용:** 두 판본 모두 엔진 기동에 `--middleware guard_lifecycle_sensor.Middleware`만 더한다. profiler 인자(`--profiler-config`)는 D4대로 붙이지 않는다. 대상: LIF-10·LIF-12·REQ-12(요청 대조 SELECTION 행과 `asgi_request_sha256`은 middleware만 만든다)와 같은 원인의 REQ-05 기록. 오버레이 선언·`sensor_overlay_target`·LIF-01 오버레이 허용 목록을 middleware 단독 형태까지 넓힌다. middleware가 모든 요청을 감싸므로 시간 관련 점검 해석에 이 조건을 기록한다. 이 항목은 2026-12-03 D4의 "lifecycle 부품만, middleware 없음" 결과를 대체한다.
+- **공급 대조 추가 기동 허용:** SUP-03·04·05·07·08·09·10·11·12와 LIF-01(공급 변경·변조·fixture 기동 대조에 PASS가 달린 범위 안 점검)에 한해 판본마다 추가 기동을 허용한다. 다른 점검은 판본당 한 번 기동(2026-11-30)을 유지한다. 출처는 실제 기동이면 MEASURED다. 이미 범위에서 뺀 `SUPPLY_REBOOT_CHECKS`(LIF-02·PLT-03·PLT-05·SUP-13·15·16)와 `RESTART_REQUIRED_CHECKS`는 그대로 둔다. 이 항목은 2026-11-30 "판본마다 엔진은 한 번만 기동"의 예외다.
+- **lab 전용 점검을 기본 대상에서 연다:** REQ-06·08·09·10·12·19·20과 LIF-07·LIF-14를 기본 이미지 + 선언 오버레이(D1~D7 방식, `lab: false`, 오버레이 증거 출처 상한 DECLARED)로 실행할 수 있게 한다. 상태 변경은 소유 표식이 있을 때만 보낸다(2026-11-02 유지). lab 대상 전환 기각(2026-12-01)은 유지한다. 이 항목은 D6의 해당 점검 NOT_RUN 관문(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`)을 대체한다.
+- OBS-09(요청 로그와 VE-NURI 본문 로그 금지 충돌)와 LIF-04(연결별 스트림 관측의 판정 연결, 2026-10-26 결정 변경 여부)는 열린 결정이다.
+
 ## 2026-12-04 — 판정은 보안 PASS/FAIL만, FAIL마다 사유
 
 사용자 결정(2026-12-04, "저것도 성능이 아니라 보안 항목인데"). 설계는 [verdict-pass-fail-only.md](docs/dev-1/verdict-pass-fail-only.md), 공용 계약 제안은 [verdict-binary-v2-contract-proposal.md](docs/dev-1/verdict-binary-v2-contract-proposal.md).

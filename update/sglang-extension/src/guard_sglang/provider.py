@@ -32,6 +32,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_case_pipe_publisher", "sglang_owned_case_pipe_relay",
     "sglang_owned_normal_code_candidates", "sglang_owned_approved_normal_code",
     "sglang_owned_strict_reused_executor", "sglang_owned_reused_trials", "sglang_owned_normal_input_receipt",
+    "sglang_owned_reused_trial_collector", "sglang_owned_reused_normal_originals",
 })
 
 _OBSERVATION_CONTRACTS = {

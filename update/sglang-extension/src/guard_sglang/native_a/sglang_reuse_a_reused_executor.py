@@ -306,6 +306,9 @@ class SglangReuseAStrictReusedInputExecutor:
         except Exception:
             return self._aborted(check,env,workdir,started,violations,'SGLANG_REUSED_ORIGINAL_OR_SCOPE_INVALID')
         result['confirmed_violations']=violations
+        from .sglang_reuse_a_reused_collection import SglangReuseAReusedTrialCollector
+        if type(self.collector) is SglangReuseAReusedTrialCollector:
+            result['collection']=self.collector.snapshot()
         full=result['matrix_complete'];planned=list(result['normal_results'])
         matrix=[{'field':field,'endpoint':values['reused_field_endpoints'][field],
             'state':'consumed' if any(v['field']==field for v in violations) else

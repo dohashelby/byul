@@ -86,6 +86,10 @@ def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
     if name=='sglang_owned_strict_reused_executor':
         from .sglang_reuse_a_reused_executor import SglangReuseAStrictReusedInputExecutor as selected
+    elif name=='sglang_owned_reused_trial_collector':
+        from .sglang_reuse_a_reused_collection import SglangReuseAReusedTrialCollector as selected
+    elif name=='sglang_owned_reused_normal_originals':
+        from .sglang_reuse_a_reused_collection import normal_receipts_from_originals as selected
     elif name=='sglang_owned_reused_trials':
         from .sglang_reuse_a_reused_executor import review_reused_trials as selected
     elif name=='sglang_owned_normal_input_receipt':

@@ -13,6 +13,20 @@ from tools.k8s_observation_feed import _FeedGroup, _Child, _Supervisor
 
 
 class StreamTests(unittest.TestCase):
+    def test_custom_engine_subscription_keeps_the_named_policy_subscription(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stream = TetragonStream("context", "serving-lab", ["rule"], directory,
+                                    engine_process_events=True, engine_process_namespace="preview-lab",
+                                    engine_process_label="byul.io/component=preview")
+            stream.guard.agents = lambda: {"w1": {"name": "agent"}}
+            policy = stream.command("w1")
+            lifecycle = stream.command("w1", engine_process=True)
+            self.assertIn("--policy-names", policy)
+            self.assertNotIn("--policy-names", lifecycle)
+            self.assertEqual(lifecycle[lifecycle.index("--namespace") + 1], "preview-lab")
+            expression = lifecycle[lifecycle.index("--cel-expression") + 1]
+            self.assertIn("pod_labels['byul.io/component'] == 'preview'", expression)
+
     def test_duplicate_termination_signals_do_not_acquire_event_locks_in_handler(self):
         handlers = {}
         event_calls = []

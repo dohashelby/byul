@@ -17,8 +17,8 @@ def node_readiness(run, context):
     return nodes
 
 
-def engine_nodes(run, context, namespace):
-    response = run(["kubectl", "--context", context, "-n", namespace, "get", "pods", "-l", "app=serving-engine", "-o", "json"])
+def engine_nodes(run, context, namespace, label="app=serving-engine"):
+    response = run(["kubectl", "--context", context, "-n", namespace, "get", "pods", "-l", label, "-o", "json"])
     if response.returncode:
         raise ValueError("engine pods could not be queried")
     return {

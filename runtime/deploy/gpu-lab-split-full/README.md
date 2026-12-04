@@ -18,6 +18,8 @@
 3. `hubble.jsonl`·`hubble.heartbeat.json`, `tetragon.jsonl`·`tetragon.heartbeat.json` 각각의 소유자·GID 10010·mode 0640과 Gateway 컨테이너의 읽기를 확인한다. heartbeat의 `feed_path`는 위 Gateway 경로, `kube_context`는 승인 묶음의 context, `updated_at`은 15초 이내여야 한다. 두 수집기가 인증된 `/api/collectors`에서 `ok`이고 새 관측 행이 Gateway 기록에 들어오는지 확인한다.
 4. 식별 서비스는 Gateway가 뜬 후 현재 Gateway Pod 이름·`observation_session_id`를 `--clock-gateway-pod`·`--clock-gateway-session-id`로 반영해 재시작한다. 재기동 시 다시 맞춘다. 대상 엔진 노드의 `clock_sample: true`와 대상 Pod UID의 식별 자료를 확인한다. [식별 수집 절차](../gpu-lab/README.md)
 
+scoped 수집 설치기 `host/collector_install.py`의 `install`, `check-host`, `check`는 엔진 실행·종료 스트림에 `--engine-process-namespace`(기본 `serving-lab`)와 `--engine-process-label`(기본 `app=serving-engine`)을 받는다. 사용자 지정 시 두 점검에도 같은 값을 넘기고 대상 스냅숏·신원 수집 범위와 이미 승인된 RBAC를 맞춘다. 설치기는 유닛을 다시 읽은 뒤 실행 중인 스트림을 재시작한다. root로 실행하는 설치 후 점검은 스트림의 실제 시작 인자를 확인한다. 현장 게이트는 17-4에서 같은 엔진 Pod 실행 사건이 원본 피드와 Gateway 조회에 들어온 경우 통과한다.
+
 `409cdaf8` 보충 회차에서 `target_pods`는 `ok`였으나 두 센서 수집기는 `observation writer heartbeat is missing`이었다. 당시 사용한 snapshot 전용 작성기는 센서 JSONL과 heartbeat를 만들지 않는다. 별도 원본 수집 결과는 보존하되 위 서비스와 Gateway 수집 상태를 재시험에서 직접 확인한다.
 
 ## 기록 볼륨

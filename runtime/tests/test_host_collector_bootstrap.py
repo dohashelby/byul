@@ -216,6 +216,30 @@ class CollectorBootstrapTests(unittest.TestCase):
         self.assertIn(f"--clock-gateway-pod gateway-a --clock-gateway-session-id {session}", identity)
         self.assertNotIn("--hubble-only", stream)
 
+    def test_stream_filter_is_rendered_and_install_restarts_the_running_stream(self):
+        stream = collector.render_unit(
+            "byul-tetragon-stream.service", None, None,
+            engine_process_namespace="preview-lab", engine_process_label="byul.io/component=preview",
+        )
+        self.assertIn("--engine-process-namespace preview-lab --engine-process-label byul.io/component=preview", stream)
+        self.assertIn("--namespace serving-lab --policy", stream)
+        with patch.object(collector, "userctl") as userctl:
+            collector.restart_user_collectors()
+        self.assertTrue(any(
+            call.args[0] == "restart" and "byul-tetragon-stream.service" in call.args
+            for call in userctl.call_args_list
+        ))
+
+    def test_loaded_execstart_does_not_prove_running_stream_filter(self):
+        with patch.object(collector, "userctl", return_value="123"), patch.object(
+            Path, "read_bytes", return_value=b"python\0-m\0tools.tetragon_stream\0--policy\0rule\0",
+        ) as read:
+            self.assertFalse(collector.active_engine_stream("preview-lab", "app=preview"))
+            read.return_value += (b"--engine-process-events\0--engine-process-namespace\0preview-lab\0"
+                                  b"--engine-process-label\0app=preview\0")
+            self.assertTrue(collector.active_engine_stream("preview-lab", "app=preview"))
+            self.assertFalse(collector.active_engine_stream("preview-lab", "app=other"))
+
 
 if __name__ == "__main__":
     unittest.main()

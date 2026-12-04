@@ -30,12 +30,21 @@ from tools.k8s_observation_feed import (
 )
 from tools.tetragon_trial import run, atomic_json
 from tools.tetragon_node_scope import node_readiness, engine_nodes
+from serving_runtime.target.target import parse_label_selector, validate_kubernetes_name
 
-ENGINE_PROCESS_FILTER = " || ".join(
-    f"(has({kind}.process.pod) && 'app' in {kind}.process.pod.pod_labels "
-    f"&& {kind}.process.pod.pod_labels['app'] == 'serving-engine')"
-    for kind in ("process_exec", "process_exit")
-)
+DEFAULT_ENGINE_LABEL = "app=serving-engine"
+
+
+def engine_process_filter(label: str) -> str:
+    pairs = parse_label_selector(label)
+    if len(pairs) != 1:
+        raise ValueError("the engine process filter requires one KEY=VALUE label")
+    key, value = pairs[0]
+    return " || ".join(
+        f"(has({kind}.process.pod) && '{key}' in {kind}.process.pod.pod_labels "
+        f"&& {kind}.process.pod.pod_labels['{key}'] == '{value}')"
+        for kind in ("process_exec", "process_exit")
+    )
 
 
 class StreamScopeError(ValueError):
@@ -78,13 +87,16 @@ def discovery_pending(output, context, opened_at, gap_id, *, first, heartbeat_fe
 
 
 class AgentEpochGuard:
-    def __init__(self, context, *, namespace, runner=run):
+    def __init__(self, context, *, namespace, engine_scope=None, runner=run):
         self.context, self.namespace, self.run, self.epochs = context, namespace, runner, None
+        self.engine_scope = engine_scope
         self.unavailable_nodes = []
 
     def agents(self):
         ready_nodes = node_readiness(self.run, self.context)
         targets = engine_nodes(self.run, self.context, self.namespace)
+        if self.engine_scope and self.engine_scope != (self.namespace, DEFAULT_ENGINE_LABEL):
+            targets |= engine_nodes(self.run, self.context, *self.engine_scope)
         result = self.run(
             [
                 "kubectl",
@@ -150,15 +162,20 @@ class AgentEpochGuard:
 
 class TetragonStream:
     def __init__(self, context, namespace, policies, output, *, heartbeat_feed_path: Path | None = None,
-                 engine_process_events: bool = False, runner=run):
+                 engine_process_events: bool = False, engine_process_namespace: str | None = None,
+                 engine_process_label: str = DEFAULT_ENGINE_LABEL, runner=run):
         if not policies or any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", p) for p in policies):
             raise ValueError("explicit policy names are required")
         self.context, self.namespace, self.policies = context, namespace, sorted(set(policies))
         self.output = Path(output).absolute()
         self.heartbeat_feed_path = heartbeat_feed_path
         self.engine_process_events = engine_process_events
+        self.engine_process_namespace = validate_kubernetes_name(engine_process_namespace or namespace, "engine process namespace")
+        self.engine_filter = engine_process_filter(engine_process_label)
         self.run = (lambda command: run(command, timeout=5)) if runner is run else runner
-        self.guard = AgentEpochGuard(context, namespace=namespace, runner=self.run)
+        self.guard = AgentEpochGuard(context, namespace=namespace, runner=self.run,
+                                     engine_scope=(self.engine_process_namespace, engine_process_label)
+                                     if engine_process_events else None)
         self.tag = "byul-tetragon-stream-" + uuid4().hex
         self.stack, self.group, self.supervisor = ExitStack(), None, None
         self.stop_requested = threading.Event()
@@ -176,8 +193,8 @@ class TetragonStream:
         # tetra combines flags within a single request with AND, so the
         # policy and engine lifecycle filters need separate subscriptions.
         filters = (
-            ["--namespace", self.namespace, "--event-types", "PROCESS_EXEC,PROCESS_EXIT",
-             "--cel-expression", ENGINE_PROCESS_FILTER]
+            ["--namespace", self.engine_process_namespace, "--event-types", "PROCESS_EXEC,PROCESS_EXIT",
+             "--cel-expression", self.engine_filter]
             if engine_process else ["--policy-names", ",".join(self.policies)]
         )
         return [
@@ -336,7 +353,9 @@ def main():
     )
     parser.add_argument("--reader-group", type=int)
     parser.add_argument("--engine-process-events", action="store_true",
-                        help="also collect exec and exit from serving-engine Pods in the selected namespace")
+                        help="also collect exec and exit from the selected engine Pods")
+    parser.add_argument("--engine-process-namespace", help="namespace for engine exec and exit, defaults to --namespace")
+    parser.add_argument("--engine-process-label", default=DEFAULT_ENGINE_LABEL, help="engine KEY=VALUE Pod label")
     args = parser.parse_args()
     feed.check_reader_group(args.reader_group)
     feed._reader_gid = args.reader_group
@@ -357,6 +376,7 @@ def main():
             stream = TetragonStream(
                 args.context, args.namespace, args.policy, args.output, heartbeat_feed_path=args.heartbeat_feed_path,
                 engine_process_events=args.engine_process_events,
+                engine_process_namespace=args.engine_process_namespace, engine_process_label=args.engine_process_label,
             )
             stream.stop_requested = stop_requested
             try:

@@ -31,6 +31,8 @@ RUNTIME = HERE.parents[2]
 SA = "byul-host-collector"
 CONTEXT = "byul-runtime-e1"
 NAMESPACE = "serving-lab"
+ENGINE_LABEL = "app=serving-engine"
+STREAM_UNIT = "byul-tetragon-stream.service"
 OBS = Path("/srv/serving/observation")
 ETC = Path("/etc/byul")
 OBS_CONFIG = ETC / "observation.kubeconfig"
@@ -305,7 +307,8 @@ def issue(args: argparse.Namespace) -> None:
     print(f"collector kubeconfig created; expires {expiry.isoformat()}; token not printed")
 
 
-def render_unit(name: str, gateway_pod: str | None, session: str | None) -> str:
+def render_unit(name: str, gateway_pod: str | None, session: str | None, *,
+                engine_process_namespace: str = NAMESPACE, engine_process_label: str = ENGINE_LABEL) -> str:
     if (gateway_pod is None) != (session is None):
         raise ValueError("Gateway Pod and observation session must be supplied together")
     if gateway_pod is not None and (not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", gateway_pod) or len(gateway_pod) > 63):
@@ -320,10 +323,18 @@ def render_unit(name: str, gateway_pod: str | None, session: str | None) -> str:
             text = text.replace(" --phase-timeline\n", " --phase-timeline --hubble-only --include-forwarded\n")
         elif name == "byul-tetragon-identities.service" and gateway_pod is not None:
             text = text.replace(" --watch\n", f" --watch --clock-gateway-pod {gateway_pod} --clock-gateway-session-id {session}\n")
-        elif name == "byul-tetragon-stream.service":
+        elif name == STREAM_UNIT:
+            if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", engine_process_namespace):
+                raise ValueError("invalid engine process namespace")
+            label_name = r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?"
+            prefix = r"(?:[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?/)?"
+            if not re.fullmatch(f"{prefix}{label_name}=(?:{label_name})?", engine_process_label):
+                raise ValueError("invalid engine process KEY=VALUE Pod label")
             text = text.replace(
                 "--policy runtime-tg-health-01 --output",
-                "--policy runtime-tg-health-01-sentinel-v2 --engine-process-events --output",
+                "--policy runtime-tg-health-01-sentinel-v2 --engine-process-events "
+                f"--engine-process-namespace {engine_process_namespace} "
+                f"--engine-process-label {engine_process_label} --output",
             )
     return MARK + text
 
@@ -404,6 +415,29 @@ def userctl(*args: str) -> str:
     return run("runuser", "-u", "ubuntu", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "systemctl", "--user", *args)
 
 
+def active_engine_stream(namespace: str, label: str) -> bool:
+    """Inspect the live process, since daemon-reload only updates configuration."""
+    try:
+        pid = int(userctl("show", STREAM_UNIT, "--property=MainPID", "--value").strip())
+        if pid <= 0:
+            return False
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
+        return (
+            "tools.tetragon_stream" in argv
+            and "--engine-process-events" in argv
+            and argv[argv.index("--engine-process-namespace") + 1] == namespace
+            and argv[argv.index("--engine-process-label") + 1] == label
+        )
+    except (RuntimeError, OSError, ValueError, IndexError):
+        return False
+
+
+def restart_user_collectors() -> None:
+    userctl("daemon-reload")
+    userctl("enable", "--now", "byul-split-full-observation.target", STREAM_UNIT)
+    userctl("restart", "byul-observation-feed.service", "byul-tetragon-identities.service", STREAM_UNIT)
+
+
 def install(args: argparse.Namespace) -> None:
     if args.setup_only and (args.gateway_pod is not None or args.gateway_session is not None):
         raise ValueError("setup-only installation does not bind a Gateway session")
@@ -411,10 +445,14 @@ def install(args: argparse.Namespace) -> None:
         raise ValueError("field installation needs the current Gateway Pod and session")
     if not args.setup_only and any(getattr(args, name) is None for name in ("gateway_url", "token_file", "environment", "run_id", "started_at")):
         raise ValueError("field installation needs Gateway URL, operator token file and scope")
-    render_unit("byul-tetragon-identities.service", args.gateway_pod, args.gateway_session)
+    units = {
+        name: render_unit(name, args.gateway_pod, args.gateway_session,
+                          engine_process_namespace=args.engine_process_namespace,
+                          engine_process_label=args.engine_process_label)
+        for name in USER_UNITS
+    }
     if args.dry_run:
-        for name in USER_UNITS:
-            rendered = render_unit(name, args.gateway_pod, args.gateway_session)
+        for name, rendered in units.items():
             command = next((line for line in rendered.splitlines() if line.startswith("ExecStart=")), "target only")
             print(f"would install {name}: {command}")
         print("would verify pinned CLIs, clean legacy units if needed, and install status unit plus two 0600 collector-owned kubeconfigs")
@@ -463,7 +501,7 @@ def install(args: argparse.Namespace) -> None:
             copy = backup / name
             if not copy.exists():
                 shutil.copy2(destination, copy)
-        save_unit(destination, render_unit(name, args.gateway_pod, args.gateway_session), ubuntu.pw_uid, ubuntu.pw_gid)
+        save_unit(destination, units[name], ubuntu.pw_uid, ubuntu.pw_gid)
     destination = Path("/etc/systemd/system/serving-runtime-tetragon-status.service")
     if destination.exists() and not destination.read_text().startswith(MARK):
         copy = backup / destination.name
@@ -473,9 +511,7 @@ def install(args: argparse.Namespace) -> None:
     run("loginctl", "enable-linger", "ubuntu")
     run("systemctl", "start", f"user@{ubuntu.pw_uid}.service")
     run("systemctl", "daemon-reload")
-    userctl("daemon-reload")
-    userctl("enable", "--now", "byul-split-full-observation.target", "byul-tetragon-stream.service")
-    userctl("restart", "byul-observation-feed.service", "byul-tetragon-identities.service")
+    restart_user_collectors()
     run("systemctl", "enable", "--now", "serving-runtime-tetragon-status.service")
     run("systemctl", "restart", "serving-runtime-tetragon-status.service")
     check(args, host_only=args.setup_only)
@@ -510,11 +546,13 @@ def fresh(path: Path) -> tuple[bool, str]:
         return False, "missing-or-invalid"
 
 
-def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes: set, session: str) -> tuple[int, int]:
+def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes: set, session: str, *,
+                          namespace: str = NAMESPACE, label: str = ENGINE_LABEL) -> tuple[int, int]:
     """Find the same 17-4 executable in the raw feed and the scoped Gateway window."""
     start = datetime.fromisoformat(operator["started_at"].replace("Z", "+00:00"))
     end = datetime.fromisoformat(operator["ended_at"].replace("Z", "+00:00"))
     pod_uid = operator["pod_uid"]
+    key, _, value = label.partition("=")
     if not start.tzinfo or not end.tzinfo or end < start or not pod_uid or operator["exit_code"] != 0:
         raise ValueError("invalid or failed 17-4 operator exec")
     # Allow for the offset between the control host and the engine node.
@@ -534,7 +572,7 @@ def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes
             pod = process["pod"]
             pid = process["pid"]
             if (process["binary"] not in {"/usr/bin/id", "/bin/id"} or pod["uid"] != pod_uid
-                    or pod["namespace"] != NAMESPACE or pod["pod_labels"]["app"] != "serving-engine"
+                    or pod["namespace"] != namespace or pod["pod_labels"].get(key) != value
                     or type(pid) is not int or pid < 1):
                 continue
             observed = datetime.fromisoformat(row["time"].replace("Z", "+00:00"))
@@ -563,6 +601,9 @@ def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes
 
 def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
     rows: list[tuple[str, bool, str]] = []
+    namespace = getattr(args, "engine_process_namespace", NAMESPACE)
+    label = getattr(args, "engine_process_label", ENGINE_LABEL)
+    label_key, _, label_value = label.partition("=")
     if not host_only:
         started = datetime.fromisoformat(args.started_at.replace("Z", "+00:00"))
         if started.tzinfo is None:
@@ -582,13 +623,8 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
         rows.append(("tetragon status service", state == "active", state))
     else:
         rows.append(("systemd service check", False, "run check as root on control worker"))
-    if host_only and os.geteuid() == 0:
-        try:
-            command = userctl("show", "byul-tetragon-stream.service", "--property=ExecStart", "--value")
-            enabled = "--engine-process-events" in command.split()
-        except RuntimeError:
-            enabled = False
-        rows.append(("engine process stream configured", enabled, "installed ExecStart"))
+    if os.geteuid() == 0:
+        rows.append(("engine process stream running", active_engine_stream(namespace, label), f"{namespace}/{label}"))
     heartbeat_deadline = time.monotonic() + 30
     for name in ("hubble", "tetragon"):
         heartbeat = OBS / f"{name}.heartbeat.json"
@@ -657,7 +693,8 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
         identity = json.loads((OBS / "tetragon-identities.json").read_text())
         engine_nodes = {
             pod.get("spec", {}).get("nodeName") for pod in current_targets
-            if pod.get("metadata", {}).get("labels", {}).get("app") == "serving-engine"
+            if pod.get("metadata", {}).get("namespace", NAMESPACE) == namespace
+            and pod.get("metadata", {}).get("labels", {}).get(label_key) == label_value
             and pod.get("status", {}).get("phase") == "Running"
         }
         engine_nodes.discard(None)
@@ -697,6 +734,7 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
                 operator = json.loads(args.operator_exec_evidence.read_text())["operator"]
                 feed_count, confirmed = operator_exec_samples(
                     OBS / "tetragon.jsonl", operator, matches, matched_nodes, args.gateway_session,
+                    namespace=namespace, label=label,
                 )
                 rows.append(("17-4 engine process_exec", (feed_count, confirmed) == (1, 1),
                              f"raw feed={feed_count}, Gateway current identity and clock={confirmed}"))
@@ -728,8 +766,12 @@ def main() -> None:
     token.add_argument("--output", type=Path, required=True)
     token.add_argument("--allow-control-node-admin", action="store_true", help="only for the explicitly approved control-node administrator session; never transfer that kubeconfig")
     token.add_argument("--minimum-lifetime-seconds", type=int, default=10800)
-    for name in ("install", "check"):
+    for name in ("install", "check", "check-host"):
         item = sub.add_parser(name)
+        item.add_argument("--engine-process-namespace", default=NAMESPACE)
+        item.add_argument("--engine-process-label", default=ENGINE_LABEL)
+        if name == "check-host":
+            continue
         required = name == "check"
         item.add_argument("--gateway-pod", required=required)
         item.add_argument("--gateway-session", required=required)
@@ -743,7 +785,6 @@ def main() -> None:
             item.add_argument("--source-kubeconfig", type=Path, required=True)
             item.add_argument("--setup-only", action="store_true", help="start host collectors without a GPU/Gateway session")
             item.add_argument("--dry-run", action="store_true")
-    sub.add_parser("check-host")
     args = parser.parse_args()
     if args.action == "install-tools":
         install_tools(args.dry_run)

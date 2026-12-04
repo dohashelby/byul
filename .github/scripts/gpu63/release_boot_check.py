@@ -1,8 +1,8 @@
 """One supported-release boot check on the owned single-L4 node (2026-12-04 user request).
 
-Boots one catalog release (vLLM 0.32.0 / 0.33.0, `vllm_lifecycle_release_rows.json`)
-with the campaign sensor chain (composite lifecycle /41·/42 and the default-option
-engine callback session), observes the running Pod like the campaign front step,
+Boots one release with a campaign sensor chain (catalog releases 0.32.0 / 0.33.0 with
+composite lifecycle /41·/42, or an MVP release as a same-tool reference) and the
+default-option engine callback session, observes the running Pod like the campaign front step,
 sends two small completions (plain and stream) from inside the engine container,
 removes the workload and exports the sensors' own journals with a summary of their
 MODULE records (`verified` true/false per wrapped engine module).
@@ -45,8 +45,11 @@ print(json.dumps(out, sort_keys=True))
 
 
 def catalog_release(version):
-    """The exact release of one catalog version: its first (fully qualified) image."""
-    versions = {row["version"] for row in release_catalog.ROWS.values()}
+    """The exact release of one version with a campaign sensor chain: its first (fully qualified) image.
+
+    Catalog releases (0.32.0, 0.33.0) and the MVP pair (0.30.0, 0.31.0, for a same-tool reference).
+    """
+    versions = set(front.CAMPAIGN_PROFILES)
     profile = release_profile(version)
     if version not in versions or profile is None or not profile.get("images"):
         raise ValueError("RELEASE_BOOT_CHECK_VERSION_UNSUPPORTED")

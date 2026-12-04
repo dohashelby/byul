@@ -21,8 +21,8 @@ def test_catalog_release_is_the_exact_pinned_image_with_its_composite_profile(ve
     assert release_catalog.ROWS[release_catalog.campaign_release(profile)]["version"] == version
 
 
-@pytest.mark.parametrize("version", ["0.30.0", "0.31.0", "0.34.0", ""])
-def test_versions_outside_the_release_catalog_are_refused(version):
+@pytest.mark.parametrize("version", ["0.7.0", "0.34.0", ""])
+def test_versions_without_a_campaign_chain_are_refused(version):
     with pytest.raises(ValueError, match="RELEASE_BOOT_CHECK_VERSION_UNSUPPORTED"):
         check.catalog_release(version)
 
@@ -79,3 +79,10 @@ def test_host_check_waits_only_for_a_releasing_gpu(monkeypatch):
     monkeypatch.setattr(stock, "verify_host", other)
     with pytest.raises(ValueError, match="NOT_RESIDENT"):
         check.idle_host(stock, "kubeconfig", release, pause=0)
+
+
+@pytest.mark.parametrize("version", ["0.30.0", "0.31.0"])
+def test_mvp_releases_are_accepted_as_same_tool_references(version):
+    release = check.catalog_release(version)
+    assert release["version"] == version and release["image"].startswith("docker.io/vllm/vllm-openai@sha256:")
+    assert front.campaign_profile(version) == front.CAMPAIGN_PROFILES[version]

@@ -6,12 +6,15 @@ from pathlib import Path
 from guard.executors.base import DraftArtifact, EvidenceDraft
 from guard.executors.kubernetes_container_config import KubernetesContainerConfigExecutor
 from guard.models import DataOrigin, ExecStatus, Ref, canonical_json, sha256_hex
+from guard.models.objects import Challenge
 from guard.runtime.bounded import strict_json
 from guard.store import Store
 from guard.store.integrity import is_content_digest
 from guard.store.packs import get_pack
 
 from .field_preparation import read_pinned_observer_document
+from .supply_admission import review_deployment_admission
+from .supply_native import bind_native_selection, collect_native_scope
 from .supply_pod import collect_supply_artifacts, collect_supply_inventory
 from .supply_study import read_study_approval, review_study_installation, supply_study_scope
 
@@ -21,11 +24,12 @@ _SETTINGS = {"store", "side", "target", "target_sha256", "study", "study_sha256"
 _TRIAL = {"target", "target_sha256", "inventory", "inventory_sha256", "expected_changed"}
 _CONSUMPTION = {"capture", "capture_sha256", "capture_attempt_sha256", "approved_sources", "approved_sources_sha256"}
 _FILES = {"config", "config_sha256"}
+_ADMISSION = {"normal", "normal_sha256", "changed", "changed_sha256"}
 
 
 def supply_execution_factory(config):
     local = config.get("container_config") if type(config) is dict else None
-    if (type(local) is not dict or set(local) - {"changed_copy", "consumption", "selected_artifacts"} != _SETTINGS
+    if (type(local) is not dict or set(local) - {"changed_copy", "consumption", "selected_artifacts", "admission", "native_scope_budget"} != _SETTINGS
             or any(type(local[key]) is not str or not local[key] for key in _SETTINGS)
             or local["node_image_verification"] not in {"local-containerd-v1", "local-k3s-containerd-v1"}
             or config.get("lab_activation") or config.get("record_attestation")):
@@ -48,6 +52,16 @@ def supply_execution_factory(config):
         if (type(files) is not dict or set(files) != _FILES or type(files["config"]) is not str
                 or not files["config"] or not is_content_digest(files["config_sha256"])):
             raise ValueError("SGLANG_SUP04_SELECTED_ARTIFACT_CONFIG_INVALID")
+    if "native_scope_budget" in local:
+        budget = local["native_scope_budget"]
+        if type(budget) is not int or not 1 <= budget <= 2**31 or "selected_artifacts" not in local:
+            raise ValueError("SGLANG_SUP04_NATIVE_SCOPE_CONFIG_INVALID")
+    if "admission" in local:
+        audits = local["admission"]
+        if (type(audits) is not dict or set(audits) != _ADMISSION
+                or any(type(value) is not str or not value for value in audits.values())
+                or any(not is_content_digest(audits[case + "_sha256"]) for case in ("normal", "changed"))):
+            raise ValueError("SGLANG_SUP04_ADMISSION_CONFIG_INVALID")
     return SupplyExecution(local)
 
 
@@ -80,6 +94,12 @@ class SupplyExecution:
         output = [("installation-stdout.json", collection["raw_stdout"]),
                   ("installation-approval-review.json", canonical_json(review))]
         changed = None
+        native_approval = (read_study_approval(store, policy, study, cfg["side"], native=True)
+                           if "native_scope_budget" in cfg else None)
+        admission = None
+        if "admission" in cfg:
+            admission = self._review_admission(store, policy, study, target, inventory, approval, env.engine.image_digest)
+            output.append(("deployment-admission-review.json", canonical_json(admission)))
         if review.get("inventory_matches") is True and "changed_copy" in cfg:
             changed, raw = self._changed_copy(store, plan_ref, study, target, inventory, approval)
             output.extend([("changed-copy-stdout.json", raw), ("changed-copy-review.json", canonical_json(changed))])
@@ -96,18 +116,34 @@ class SupplyExecution:
                 capture_attempt_sha256=consumption["capture_attempt_sha256"],
             )
             output.append(("installed-source-consumption.json", canonical_json(body)))
-        if review.get("inventory_matches") is True and (changed is None or changed["expected_change_detected"]):
+        if (review.get("inventory_matches") is True and (changed is None or changed["expected_change_detected"])
+                and (admission is None or admission["approved_rule_denial_recorded"])):
             stock = KubernetesContainerConfigExecutor(
                 {key: cfg[key] for key in ("target", "node_image_verification")},
                 expected_target_sha256=collection["target_sha256"],
             )
             draft = stock.run(check, env, values, adapter, workdir)
         else:
+            reason = "SGLANG_SUP04_EXECUTOR_INVENTORY_UNQUALIFIED"
+            if review.get("inventory_matches") is True:
+                reason = ("SGLANG_SUP04_CHANGED_COPY_UNQUALIFIED"
+                          if changed is not None and not changed["expected_change_detected"]
+                          else "SGLANG_SUP04_ADMISSION_UNQUALIFIED")
             draft = EvidenceDraft(status=ExecStatus.ABORTED, data_origin=DataOrigin.EXAMPLE,
-                                  normal_control={"attempted": False},
-                                  abort_reason="SGLANG_SUP04_EXECUTOR_INVENTORY_UNQUALIFIED")
+                                  normal_control={"attempted": False}, abort_reason=reason)
         if "selected_artifacts" in cfg and draft.normal_control.succeeded is True:
-            self._append_selected_artifacts(draft, output, store, plan_ref, target, inventory)
+            self._append_selected_artifacts(draft, output, store, plan_ref, target, inventory,
+                                            native_approval, env.engine.image_digest)
+        if admission is not None:
+            step = check.challenge_steps[2]
+            evidence = Challenge(step=step, attempted=True, observations={
+                "source": "operator-supplied-kubernetes-dry-run-audit",
+                "approved_rule_denial_recorded": admission["approved_rule_denial_recorded"],
+                "audit_export_source_authenticated": False,
+                "normal_audit_sha256": admission["normal_audit_sha256"],
+                "changed_audit_sha256": admission["changed_audit_sha256"],
+            })
+            draft.challenges = [entry for entry in draft.challenges if entry.step != step] + [evidence]
         draft.data_origin = DataOrigin.EXAMPLE
         workdir.mkdir(parents=True, exist_ok=True)
         for name, raw in output:
@@ -119,10 +155,38 @@ class SupplyExecution:
                             installation_stdout_sha256=collection["raw_stdout_sha256"],
                             inventory_matches=review.get("inventory_matches"),
                             expected_change_detected=changed["expected_change_detected"] if changed else None,
+                            deployment_admission_dry_run_recorded=(
+                                admission["approved_rule_denial_recorded"] if admission else None),
                             deployment_change_control_verified=False)
         return draft
 
-    def _append_selected_artifacts(self, draft, output, store, plan_ref, target, inventory):
+    def _review_admission(self, store, policy, study, target, inventory, approval, image_digest):
+        if target.get("lab") is not True:
+            raise ValueError("SGLANG_SUP04_ADMISSION_TARGET_INVALID")
+        scope = strict_json(read_study_approval(store, policy, study, self.settings["side"], admission=True), limit=65536)
+        workload = target["kubernetes"]["engine"]
+        if scope["namespace"] != workload["namespace"] or scope["container"] != workload["container"]:
+            raise ValueError("SGLANG_SUP04_ADMISSION_TARGET_INVALID")
+        originals = self.settings["admission"]
+        raws = []
+        for case in ("normal", "changed"):
+            with Path(originals[case]).open("rb") as stream:
+                raw = stream.read(262145)
+            if len(raw) > 262144 or sha256_hex(raw) != originals[case + "_sha256"]:
+                raise ValueError("SGLANG_SUP04_ADMISSION_ORIGINAL_CHANGED")
+            raws.append(raw)
+        audited = review_deployment_admission(
+            scope, *raws, attempt_sha256=inventory["attempt_sha256"],
+            approved_launch_sha256=strict_json(approval, limit=2 * 1024 * 1024)["launch_argv_sha256"],
+            approved_image=image_digest,
+        )
+        return {**audited, "admission_approval_sha256": study["input_approval_refs"]["approved"][
+                    self.settings["side"]]["admission_approval_sha256"],
+                "external_audit_source_authentication": "operator-supplied",
+                "persistent_deployment_denial_verified": False}
+
+    def _append_selected_artifacts(self, draft, output, store, plan_ref, target, inventory,
+                                   native_approval, image_digest):
         observed = next((artifact for artifact in draft.artifacts if artifact.name == "probe_log.jsonl"), None)
         if observed is None:
             draft.config["selected_artifact_status"] = "NORMAL_IMAGE_PROOF_MISSING"
@@ -140,12 +204,37 @@ class SupplyExecution:
         if (type(config) is not dict or "image_proof_sha256" in config
                 or any(key not in config or config[key] != inventory[key] for key in identity)):
             raise ValueError("SGLANG_SUP04_SELECTED_ARTIFACT_SCOPE_INVALID")
-        result = collect_supply_artifacts(store, plan_ref, self.settings["side"], target,
-                                          {**config, "image_proof_sha256": sha256_hex(canonical_json(proof))})
-        details = {key: value for key, value in result.items() if key != "raw_stdout"}
+        if "sha256:" + image_digest.partition("@sha256:")[2] != proof.get("root_digest"):
+            draft.config["selected_artifact_status"] = "NORMAL_IMAGE_PROOF_DIGEST_MISMATCH"
+            return
+        probe_config = {**config, "image_proof_sha256": sha256_hex(canonical_json(proof))}
+
+        def collect(planned, *, duration=120):
+            return collect_supply_artifacts(store, plan_ref, self.settings["side"], target, planned, duration=duration)
+
+        result = collect(probe_config)
+        details = {key: value for key, value in result.items() if key not in {"raw_stdout", "artifact_envelope"}}
         output.extend([("selected-artifact-stdout.json", result["raw_stdout"]),
                        ("selected-artifact-review.json", canonical_json(details))])
         draft.config["selected_artifact_status"] = result["status"]
+        if native_approval is None:
+            return
+        if result["status"] != "COLLECTED":
+            draft.config["native_scope_status"] = "NATIVE_SCOPE_PROBE_UNVERIFIED"
+            return
+        selection = bind_native_selection(native_approval, version=inventory["version"],
+                                          image_digest=image_digest, proof=proof)
+        review, originals = collect_native_scope(
+            result["artifact_envelope"], probe_config, selection,
+            approval_sha256=sha256_hex(native_approval), budget=self.settings["native_scope_budget"], collect=collect,
+        )
+        output.extend(originals)
+        output.append(("native-scope-review.json", canonical_json(review)))
+        draft.config["native_scope_status"] = (
+            "BYTE_DEVIATION_RECORDED" if review["byte_mismatches"] else
+            "SAMPLED_COMPARISON_COMPLETE" if review["sampled_scope_comparison_complete"]
+            else "NATIVE_SCOPE_COVERAGE_INCOMPLETE"
+        )
 
     def _changed_copy(self, store, plan_ref, study, normal_target, normal_inventory, approval):
         cfg = self.settings["changed_copy"]

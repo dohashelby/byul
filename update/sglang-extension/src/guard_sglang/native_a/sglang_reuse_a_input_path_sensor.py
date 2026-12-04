@@ -247,6 +247,45 @@ class SglangReuseANativeMembership:
         return {key:capture[key] for key in ('scope_sha256','record_sha256','producer_authenticated')}
 
 
+class SglangReuseANativeMembershipCohort:
+    """Finite exact per-case witnesses sharing one private observer install."""
+    def __init__(self,directory,scopes,session):
+        if (type(scopes) is not dict or not 1<=len(scopes)<=16
+                or type(session) is not str or re.fullmatch('[0-9a-f]{32}',session) is None
+                or any(type(name) is not str or re.fullmatch(r'[0-7]-(?:before|after)',name) is None for name in scopes)
+                or not Path(directory).is_absolute()):
+            raise ValueError('SGLANG_INPUT_NATIVE_COHORT_INVALID')
+        self.members={name:SglangReuseANativeMembership(
+            Path(directory)/hashlib.sha256(SglangReuseANativeMembership.canonical(scope)).hexdigest()/session,scope)
+            for name,scope in scopes.items()}
+        self.by_scope={member.scope_sha256:member for member in self.members.values()}
+        if len(self.by_scope)!=len(self.members):raise ValueError('SGLANG_INPUT_NATIVE_COHORT_INVALID')
+        self.session=session
+
+    def bind(self,session,key,key_sha256):
+        if session!=self.session:raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_SESSION_INVALID')
+        for member in self.members.values():member.bind(session,key,key_sha256)
+
+    def publish(self,rid,context,asgi):
+        scope=asgi.get('selection_scope_sha256') if type(asgi) is dict else None
+        member=self.by_scope.get(scope)
+        return member.publish(rid,context,asgi) if member is not None else False
+
+    def witness(self,rid,context):
+        matches=[found for member in self.members.values()
+                 if type(found:=member.witness(rid,context)) is dict]
+        return matches[0] if len(matches)==1 else None
+
+    def allows(self,rid,context):return self.witness(rid,context) is not None
+
+    def capture(self,context):
+        rows={name:member.capture(context) for name,member in self.members.items()}
+        return {'schema':'guard-sglang-native-membership-cohort-capture/1','session':self.session,
+            'cases':{name:value for name,value in rows.items() if type(value) is dict},
+            'missing_cases':[name for name,value in rows.items() if type(value) is not dict],
+            'producer_authenticated':False,'whole_scope_complete':False}
+
+
 def _model_forward_descriptor(model):
     """Resolve plain function metadata without calling decorators or descriptors.
 
@@ -390,7 +429,7 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
     settings, _ = session_paths(slot)
     session, key, key_sha = helper.decode_key(private)
     if native_membership is not None:
-        if type(native_membership) is not SglangReuseANativeMembership or request_context is None:
+        if type(native_membership) not in (SglangReuseANativeMembership,SglangReuseANativeMembershipCohort) or request_context is None:
             raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_DEPENDENCY_INVALID')
         native_membership.bind(session,key,key_sha)
     base.PROFILE, base.SCHEMA, base.COMMIT = PROFILE, SCHEMA, release['source_commit']

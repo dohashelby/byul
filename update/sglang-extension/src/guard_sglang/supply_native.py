@@ -1,0 +1,97 @@
+"""Bind independent SUP-04 file approvals to the verified current image and worker."""
+
+from math import ceil
+from time import monotonic
+
+from guard.models import canonical_json, sha256_hex
+from guard.runtime.bounded import strict_json
+from guard.runtime.kubernetes_http import KubernetesBindingError
+
+from .native_b.artifact_observation import validate_input
+from .native_b.native_scope import prepare_native_scope, review_native_scope
+
+
+_VERSIONED_KEYS = {"schema", "version", "image_digest", "roots", "artifacts"}
+_LIMIT = 2 * 1024 * 1024
+
+
+def validate_native_approval(original, *, version, image_digest):
+    document = strict_json(original, limit=_LIMIT)
+    if (type(document) is not dict or document.keys() != _VERSIONED_KEYS
+            or document["schema"] != "guard-sglang-sup04-native-approval/1"
+            or document["version"] != version or document["image_digest"] != image_digest
+            or type(document["artifacts"]) is not list or not 1 <= len(document["artifacts"]) <= 8192):
+        raise ValueError("SGLANG_SUP04_NATIVE_APPROVAL_SCOPE_INVALID")
+    # The reader's format validator also defines concrete-path and per-file limits.
+    # No live context or proof is involved in these source-only checks.
+    schema_context = dict.fromkeys(("environment_sha256", "target_sha256", "binding_sha256",
+                                    "attempt_sha256", "image_proof_sha256"), "0" * 64)
+    paths = set()
+    files = document["artifacts"]
+    for offset in range(0, len(files), 64):
+        chunk = files[offset:offset + 64]
+        validate_input({**schema_context, "schema": "guard-sglang-selected-artifact-input/1",
+                        "version": version, "input_kind": "EXAMPLE", "expected_context": {},
+                        "expected_mount_namespace": 1, "total_file_bytes": 2**31,
+                        "roots": document["roots"], "artifacts": chunk})
+        for item in chunk:
+            path = document["roots"][item["root"]] + "/" + item["relative"]
+            if path in paths:
+                raise ValueError("SGLANG_SUP04_NATIVE_APPROVAL_DUPLICATE_PATH")
+            paths.add(path)
+    return document
+
+
+def bind_native_selection(original, *, version, image_digest, proof):
+    approval = validate_native_approval(original, version=version, image_digest=image_digest)
+    if (type(proof) is not dict or proof.get("schema") != "guard-node-image-proof/1"
+            or proof.get("root_digest") != image_digest.partition("@")[2]
+            or not all(proof.get(key) is True for key in (
+                "image_chain_verified", "snapshot_chain_verified", "live_root_mount_verified"))):
+        raise ValueError("SGLANG_SUP04_NATIVE_IMAGE_PROOF_INVALID")
+    return canonical_json({
+        "schema": "guard-sglang-approved-artifact-selection/1", "version": version,
+        "image_proof_sha256": sha256_hex(canonical_json(proof)), "roots": approval["roots"],
+        "artifacts": approval["artifacts"],
+    })
+
+
+def collect_native_scope(probe, probe_config, selection, *, approval_sha256, budget, collect, deadline_seconds=300):
+    """Follow only the batches B27 derived from the explicitly approved selection."""
+    common = {"probe_config": probe_config, "approved_raw": selection,
+              "approved_sha256": sha256_hex(selection), "batch_total_file_bytes": budget}
+    planned = prepare_native_scope(probe, **common)
+    deadline = monotonic() + deadline_seconds
+    batches, collections, raw_artifacts = [], [], []
+    for number, config in enumerate(planned["planned_configs"], start=1):
+        duration = min(120, ceil(deadline - monotonic()))
+        if duration <= 0:
+            batches.append({"batch": number, "status": "COLLECTION_DEADLINE_REACHED"})
+            break
+        try:
+            collected = collect(config, duration=duration)
+        except (OSError, ValueError, KubernetesBindingError):
+            batches.append({"batch": number, "status": "BATCH_COLLECTION_UNVERIFIED"})
+            continue
+        raw = collected["raw_stdout"]
+        name = f"native-scope-batch-{number:04d}.json"
+        raw_artifacts.append((name, raw))
+        batches.append({"batch": number, "status": collected["status"], "stdout_sha256": sha256_hex(raw),
+                        "artifact": name})
+        if collected["artifact_envelope"] is not None:
+            collections.append({"config": config, "envelope": collected["artifact_envelope"]})
+    result = review_native_scope(probe, **common, collections=collections)
+    return {
+        "schema": "guard-sglang-sup04-native-scope/1",
+        "scope": planned["scope"], "independent_approval_sha256": approval_sha256,
+        "bound_selection_sha256": sha256_hex(selection), "probe_packet_sha256": planned["probe_packet_sha256"],
+        "sampled_executable_files": len(planned["sampled_executable_file_identities"]),
+        "reused_probe_files": planned["reused_probe_files"], "unresolved": planned["unresolved"],
+        "sampled_executable_file_details_omitted": planned["sampled_executable_file_details_omitted"],
+        "planned_batches": len(planned["planned_configs"]), "batches": batches,
+        "missing": result["missing"], "byte_mismatches": result["byte_mismatches"],
+        "sampled_scope_comparison_complete": result["sampled_scope_comparison_complete"],
+        "sampled_active_native_file_bytes_match_independent_selection":
+            result["sampled_active_native_file_bytes_match_independent_selection"],
+        "approval_origin_authenticated": False, "whole_scope_complete": False,
+    }, raw_artifacts

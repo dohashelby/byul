@@ -48,6 +48,10 @@ def prepare_supply_run(store_path, study_path, inputs_path):
                 or inventory.get("version") != env.engine.version):
             raise ValueError("SGLANG_SUP04_RUN_TARGET_SCOPE_INVALID")
         supply_execution_factory({"container_config": config})
+        if "admission" in config:
+            read_study_approval(read_store, policy, study, side, admission=True)
+        if "native_scope_budget" in config:
+            read_study_approval(read_store, policy, study, side, native=True)
         bound[side] = {"container_config": config}
         envs.append(env)
     raw = {"adapter": {"name": "sglang"}, "executors": {"container_config": IMPLEMENTATION}, "sides": bound}
@@ -101,12 +105,21 @@ def execute_prepared_supply_run(store_path, receipt):
     return {"schema": "guard-sglang-sup04-run-report/1", "plan": plan.ref().model_dump(mode="json"),
             "report": report.model_dump(mode="json"), "attempt_id": config.attempt_id,
             "evidence": [item.ref().model_dump(mode="json") for item in evidence],
-            "results": [item.ref().model_dump(mode="json") for item in results]}
+            "results": [item.ref().model_dump(mode="json") for item in results],
+            "coverage_originals": [
+                {"side": item.side.value, "evidence": item.ref().model_dump(mode="json"),
+                 "artifacts": {artifact.name: artifact.sha256 for artifact in item.artifacts if artifact.name in {
+                     "installation-approval-review.json", "native-scope-review.json",
+                     "deployment-admission-review.json", "changed-copy-review.json",
+                     "installed-source-consumption.json", "probe_log.jsonl",
+                 }}}
+                for item in evidence
+            ]}
 
 
 def _config(root, data, study, study_sha256, store_path, side):
     allowed = {"target", "target_sha256", "inventory", "inventory_sha256", "node_image_verification",
-               "changed_copy", "consumption", "selected_artifacts"}
+               "changed_copy", "consumption", "selected_artifacts", "admission", "native_scope_budget"}
     if type(data) is not dict or not data.keys() <= allowed:
         raise ValueError("SGLANG_SUP04_RUN_CONFIG_INVALID")
     config = dict(data)
@@ -115,7 +128,7 @@ def _config(root, data, study, study_sha256, store_path, side):
             raise ValueError("SGLANG_SUP04_RUN_CONFIG_INVALID")
         config[path] = str(root / config[path])
     paths = {"changed_copy": ("target", "inventory"), "consumption": ("capture", "approved_sources"),
-             "selected_artifacts": ("config",)}
+             "selected_artifacts": ("config",), "admission": ("normal", "changed")}
     for section, keys in paths.items():
         if section not in config:
             continue

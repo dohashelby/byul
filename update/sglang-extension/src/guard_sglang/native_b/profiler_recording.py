@@ -2,7 +2,8 @@
 import hashlib
 import json
 from guard.runtime.bounded import strict_json
-from .profiler import validate_profiler_receipt as validate_session,sensor_namespace
+from .profiler import validate_profiler_receipt as validate_session,sensor_namespace,active_sensor_asset,SESSION_SCHEMA
+from .profiler_session import valid_identity
 from .initialization import source_profile
 from .backend_records import _hash,_integer,sglang_reuse_b_backend
 from .graph_analysis import sglang_reuse_b_dispatch_correspondence
@@ -34,6 +35,8 @@ def sglang_reuse_b_subjects(value):
 
 def parse_recording(raw, prepared):
     validate_session(prepared)
+    sensor=sensor_namespace(prepared)
+    session_metadata=prepared['schema']==SESSION_SCHEMA
     release = source_profile(prepared['version'])
     sources = {path.removesuffix('.py').replace('/', '.'): release['sources'][path]['sha256']
                for path in release['groups']['profiler_control']}
@@ -63,7 +66,7 @@ def parse_recording(raw, prepared):
                     or p['profile'] != sensor.PROFILE or p['commit'] != release['source_commit']
                     or p['session'] != prepared['session'] or p['producer_authenticated'] is not False
                     or p['settings_sha256'] != prepared['assets']['profiler-settings.json']['sha256']
-                    or p['sensor_sha256'] != prepared['assets']['guard_lifecycle_sensor.py']['sha256']):
+                    or p['sensor_sha256'] != prepared['assets'][active_sensor_asset(prepared)]['sha256']):
                 raise ValueError('SGLANG_PROFILER_RECORDING_PREPARED_MISMATCH')
             context = p['context']
             if (type(context) is not dict or set(context) != {'pid', 'start_ticks', 'uid', 'boot_sha256',
@@ -89,7 +92,9 @@ def parse_recording(raw, prepared):
         elif event == 'SG_PROFILER':
             module, point, state = p.get('source_module'), p.get('point'), p.get('state')
             points = {cls + '.' + method for cls, methods in sensor.POINTS.get(module, {}).items() for method in methods} if type(module) is str else set()
-            if (not _FIELDS<=set(p) or set(p)-_FIELDS-{'owner_hmac_sha256','backend_dispatch','backend_subjects'}
+            optional={'owner_hmac_sha256','backend_dispatch','backend_subjects'}|({'session_identity'} if session_metadata else set())
+            if (not _FIELDS<=set(p) or set(p)-_FIELDS-optional
+                    or session_metadata and ('session_identity' not in p or not valid_identity(p['session_identity']))
                     or 'owner_hmac_sha256' in p and p['owner_hmac_sha256'] is not None and not _hash(p['owner_hmac_sha256'])
                     or not sglang_reuse_b_profiler_backend(p.get('backend_dispatch'))
                     or not sglang_reuse_b_subjects(p.get('backend_subjects'))
@@ -105,6 +110,14 @@ def parse_recording(raw, prepared):
                     or state['actual_collection_ended_verified'] is not False or state['gpu_resource_release_verified'] is not False
                     or p['source_verified'] and module not in ready):
                 raise ValueError('SGLANG_PROFILER_RECORDING_SAMPLE_INVALID')
+            identity=p.get('session_identity')
+            if identity is not None and (
+                    point!='SchedulerProfilerManager._init_profile' and any(identity[k] is not None for k in
+                        ('argument_profile_id_sha256','argument_output_dir_sha256','argument_profile_by_stage'))
+                    or identity['stage_argument_present'] and point not in ('SchedulerProfilerManager._start_profile','SchedulerProfilerManager._stop_profile')
+                    or point not in ('TokenizerControlMixin.start_profile','TokenizerControlMixin._execute_profile','SchedulerProfilerManager._profile')
+                        and any(identity[k] is not None for k in ('request_type','request_profile_id_sha256','request_output_dir_sha256'))):
+                raise ValueError('SGLANG_PROFILER_SESSION_ARGUMENT_SCOPE_INVALID')
             if p['phase'] == 'CALL':
                 if p['operation'] in seen or state['result_success'] is not None:
                     raise ValueError('SGLANG_PROFILER_RECORDING_CALL_INVALID')
@@ -117,13 +130,21 @@ def parse_recording(raw, prepared):
                         or before['payload'].get('owner_hmac_sha256') != p.get('owner_hmac_sha256')
                         or p['phase'] == 'RAISE' and state['result_success'] is not None):
                     raise ValueError('SGLANG_PROFILER_RECORDING_CALL_INVALID')
+                identity_before=before['payload'].get('session_identity')
+                if identity is not None and identity_before is not None and any(identity[k]!=identity_before[k] for k in
+                        ('argument_profile_id_sha256','argument_output_dir_sha256','argument_profile_by_stage','stage_argument_present')):
+                    raise ValueError('SGLANG_PROFILER_SESSION_ARGUMENT_PAIR_INVALID')
                 pairs.append({'point': point, 'source_module': module, 'source_verified': p['source_verified'],
                     'operation': p['operation'], 'parent_operation': p['parent_operation'], 'phase': p['phase'],
                     'owner_hmac_sha256': p.get('owner_hmac_sha256'),
                     'backend_dispatch': p.get('backend_dispatch'),
                     'backend_subjects': p.get('backend_subjects'),
                     'started_ns': before['monotonic_ns'], 'finished_ns': stamp,
-                    'state_before': before['payload']['state'], 'state_after': state})
+                    'state_before': before['payload']['state'], 'state_after': state,
+                    **({'session_identity_before':before['payload'].get('session_identity'),
+                        'session_identity_after':p.get('session_identity')} if session_metadata else {})})
+                if session_metadata and (before['payload'].get('session_identity') is None or p.get('session_identity') is None):
+                    gaps.add('profiler_session_identity_unavailable')
                 backend=p.get('backend_dispatch')
                 if backend is not None and 'dispatch_order' in backend:
                     if not backend['profile_hook_installed']:gaps.add('profiler_backend_hook_unavailable')

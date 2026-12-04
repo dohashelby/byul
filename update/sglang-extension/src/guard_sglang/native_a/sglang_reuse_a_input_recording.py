@@ -98,6 +98,10 @@ def _state(s):
 
 def parse_recording(raw, prepared):
     validate_session(prepared)
+    selections={sha256_hex(canonical_json(value)):value
+                for value in prepared.get('cohort_selection_scopes',{}).values()}
+    if prepared.get('exact_selection_scope') is not None:
+        selected=prepared['exact_selection_scope'];selections[sha256_hex(canonical_json(selected))]=selected
     release_row = release(prepared['version'])
     sources = {p.removesuffix('.py').replace('/', '.'): v['sha256'] for p, v in release_row['sources'].items()}
     if type(raw) is not bytes or not 0 < len(raw) <= 2 * 1024**2 or not raw.endswith(b'\n'):
@@ -140,10 +144,14 @@ def parse_recording(raw, prepared):
             status_event = p.get('phase') == 'RESPONSE_START_SEND_RETURN'
             keys = {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256', 'more_body', 'output_delivery_verified'}
             attempt_key = 'asgi_attempt_hmac_sha256'
+            scope_key = 'selection_scope_sha256'
             if attempt_key in p:
                 keys = keys | {attempt_key}
+            if scope_key in p:
+                keys = keys | {scope_key}
             if (set(p) != keys | ({'http_status'} if status_event else set())
                     or attempt_key in p and (p.get('phase') != 'APP_ENTER' or not _hash(p[attempt_key]))
+                    or scope_key in p and (p.get('phase') != 'APP_ENTER' or not _hash(p[scope_key]))
                     or type(p['phase']) is not str or p['phase'] not in {'APP_ENTER', 'APP_RETURN', 'APP_RAISE', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN', 'RESPONSE_START_SEND_RETURN'}
                     or status_event and (type(p['http_status']) is not int or not 100 <= p['http_status'] <= 599)
                     or not _optional_hash(p['asgi_request_hmac_sha256']) or not _hash(p['asgi_invocation_hmac_sha256'])
@@ -152,12 +160,18 @@ def parse_recording(raw, prepared):
             i, phase = p['asgi_invocation_hmac_sha256'], p['phase']
             if phase == 'APP_ENTER':
                 selected = prepared.get('exact_selection_scope')
+                if prepared.get('cohort_selection_scopes') is not None:
+                    selected=selections.get(p.get(scope_key))
+                    if selected is None:raise ValueError('SGLANG_INPUT_COHORT_SCOPE_UNMATCHED')
+                elif scope_key in p:
+                    raise ValueError('SGLANG_INPUT_COHORT_SCOPE_UNMATCHED')
                 if selected is not None and sha256_hex(canonical_json(context)) != selected['context_sha256']:
                     raise ValueError('SGLANG_INPUT_EXACT_CONTEXT_UNMATCHED')
                 if selected is not None and not selected['window_ns']['start_ns'] <= stamp <= selected['window_ns']['end_ns']:
                     raise ValueError('SGLANG_INPUT_EXACT_WINDOW_UNMATCHED')
                 if i in invocations: raise ValueError('SGLANG_INPUT_ASGI_REUSED')
-                invocations[i] = {'rid': p['asgi_request_hmac_sha256'], 'closed': False}
+                invocations[i] = {'rid': p['asgi_request_hmac_sha256'], 'closed': False,
+                                  'selection_scope_sha256':p.get(scope_key)}
             else:
                 state = invocations.get(i)
                 if not state or state['closed'] or state['rid'] != p['asgi_request_hmac_sha256']: raise ValueError('SGLANG_INPUT_ASGI_UNPAIRED')
@@ -176,9 +190,10 @@ def parse_recording(raw, prepared):
             phase, invocation = p['phase'], p['asgi_invocation_hmac_sha256']
             membership = p['state'].get('native_membership_binding')
             if membership is not None:
-                selection = prepared.get('exact_selection_scope')
-                if (p['point'] not in sensor.TRANSFER_POINTS or selection is None
-                        or membership['scope_sha256'] != sha256_hex(canonical_json(selection))):
+                if (p['point'] not in sensor.TRANSFER_POINTS or membership['scope_sha256'] not in selections):
+                    raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_SCOPE_UNMATCHED')
+                if (invocation is not None and prepared.get('cohort_selection_scopes') is not None
+                        and invocations.get(invocation,{}).get('selection_scope_sha256')!=membership['scope_sha256']):
                     raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_SCOPE_UNMATCHED')
             if (invocation is None and (p['asgi_request_hmac_sha256'] is not None or p['asgi_context_active'])
                     or p['scope_identity_matched'] and (p['source_module'] not in {sensor.CHAT, sensor.COMPLETION} or invocation is None)

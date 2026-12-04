@@ -42,21 +42,22 @@ def collect_supply_artifacts(store, plan_ref, side, target, config, *, duration=
         raise ValueError("SGLANG_SUP04_ARTIFACT_HELPERS_CHANGED")
     capture = readers._read_exact(recipe["source"], recipe["stdin"], 30000, recipe["stdout_byte_limit"])
     raw = _complete_stdout(capture, recipe["source"], recipe["stdin"])
-    candidate = None
+    candidate, envelope = None, None
     try:
         after = {key: readers.helper_source(source) for key, (source, _) in helpers.items()}
         if after != expected:
             raise ValueError("SGLANG_SUP04_ARTIFACT_HELPERS_CHANGED")
-        envelope = {
+        checked_envelope = {
             "source_before_sha256": capture["source_sha256"], "source_after_sha256": capture["source_sha256"],
             "stdin_sha256": capture["stdin_sha256"], "binding_before_sha256": capture["binding_before_sha256"],
             "binding_after_sha256": readers.binding("artifact_final"),
             "packet": strict_json(raw, limit=recipe["stdout_byte_limit"]), "transport_report": readers.finish(),
         }
         for key in helpers:
-            envelope[f"{key}_source_before_sha256"] = before[key]
-            envelope[f"{key}_source_after_sha256"] = after[key]
-        candidate = recipe["project"](envelope)
+            checked_envelope[f"{key}_source_before_sha256"] = before[key]
+            checked_envelope[f"{key}_source_after_sha256"] = after[key]
+        candidate = recipe["project"](checked_envelope)
+        envelope = checked_envelope
         status = "COLLECTED" if candidate["collection_usable"] else "INCOMPLETE"
     except (KeyError, TypeError, ValueError, KubernetesBindingError):
         status = "FINAL_BINDING_OR_ORIGINAL_UNVERIFIED"
@@ -66,7 +67,7 @@ def collect_supply_artifacts(store, plan_ref, side, target, config, *, duration=
         "environment": env.ref().model_dump(mode="json"), "target_sha256": transport.target_sha256,
         "binding_sha256": binding, "attempt_sha256": config["attempt_sha256"], "version": env.engine.version,
         "image_proof_sha256": config["image_proof_sha256"], "source_sha256": recipe["source_sha256"],
-        "raw_stdout": raw, "raw_stdout_sha256": sha256_hex(raw), "candidate": candidate,
+        "raw_stdout": raw, "raw_stdout_sha256": sha256_hex(raw), "candidate": candidate, "artifact_envelope": envelope,
         "whole_scope_complete": False,
     }
 

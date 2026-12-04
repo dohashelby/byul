@@ -136,6 +136,7 @@ def main(argv=None):
     observer.add_argument("--version", required=True)
     observer.add_argument("--directory", required=True, type=Path)
     observer.add_argument("--out", required=True, type=Path)
+    observer.add_argument("--profiler-session-identity", action="store_true")
     startup_review = commands.add_parser("review-startup", help="Review a pinned saved SGLang startup recording")
     startup_review.add_argument("--receipt", required=True, type=Path)
     startup_review.add_argument("--recording", required=True, type=Path)
@@ -285,8 +286,12 @@ def main(argv=None):
         from .native_b.graph import write_graph_bundle
         from .native_b.profiler import write_profiler_bundle
 
-        writer = write_graph_bundle if args.observer == "graph" else write_profiler_bundle
-        payload = writer(args.version, args.directory)
+        if args.observer == "graph":
+            if args.profiler_session_identity:
+                parser.error("--profiler-session-identity requires --observer profiler")
+            payload = write_graph_bundle(args.version, args.directory)
+        else:
+            payload = write_profiler_bundle(args.version, args.directory, session_identity=args.profiler_session_identity)
     elif args.command == "prepare-field-observers":
         from guard.collectors.file import load_bounded_json
         from guard.models import Ref

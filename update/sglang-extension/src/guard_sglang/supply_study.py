@@ -13,6 +13,8 @@ from guard.store.packs import get_pack, put_pack
 
 from .catalog import RELEASES, validate_pack_scope
 from .native_c.trial_scope import _scope
+from .supply_admission import validate_admission_approval
+from .supply_native import validate_native_approval
 from .supply_installation import review_supply_installation, validate_approval_inventory
 from .supply_pack import _PACK_ID, stage_supply_pack
 
@@ -69,11 +71,14 @@ def review_study_installation(store, plan_ref, side, study, collection, approved
     return {**comparison, "comparison_performed": True, "raw_stdout_sha256": sha256_hex(raw)}
 
 
-def read_study_approval(store, policy, study, side):
+def read_study_approval(store, policy, study, side, *, admission=False, native=False):
     approvals = study.get("input_approval_refs") if type(study) is dict else None
     if type(approvals) is not dict or sha256_hex(canonical_json(approvals)) != policy.source_document_sha256:
         raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
-    approval = approvals["approved"][side]["approval_sha256"]
+    if admission and native:
+        raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
+    key = "admission_approval_sha256" if admission else "native_approval_sha256" if native else "approval_sha256"
+    approval = approvals["approved"][side].get(key)
     if not is_content_digest(approval):
         raise ValueError("SGLANG_SUP04_STUDY_APPROVAL_SCOPE_INVALID")
     path = store.root / "artifacts" / approval
@@ -105,7 +110,11 @@ def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
     environments, approved, approval_originals = [], {}, {}
     for side, version in RELEASES.items():
         row = inputs["sides"][side]
-        if (type(row) is not dict or set(row) != {"environment", "approval", "approval_sha256"}
+        required = {"environment", "approval", "approval_sha256"}
+        admission_keys = {"admission_approval", "admission_approval_sha256"}
+        native_keys = {"native_approval", "native_approval_sha256"}
+        permitted = (required, required | admission_keys, required | native_keys, required | admission_keys | native_keys)
+        if (type(row) is not dict or set(row) not in permitted
                 or any(type(value) is not str or not value for value in row.values())):
             raise ValueError("SGLANG_SUP04_SIDE_INPUT_INVALID")
         env = load_environment(root / row["environment"])
@@ -122,6 +131,22 @@ def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
         environments.append(env)
         approved[side] = {"environment": env.ref().model_dump(mode="json"),
                           "approval_sha256": row["approval_sha256"]}
+        if "admission_approval" in row:
+            with (root / row["admission_approval"]).open("rb") as stream:
+                gate = stream.read(65537)
+            if len(gate) > 65536 or sha256_hex(gate) != row["admission_approval_sha256"]:
+                raise ValueError("SGLANG_SUP04_ADMISSION_APPROVAL_PIN_MISMATCH")
+            validate_admission_approval(strict_json(gate, limit=65536), version)
+            approval_originals[side + "_admission"] = gate
+            approved[side]["admission_approval_sha256"] = row["admission_approval_sha256"]
+        if "native_approval" in row:
+            with (root / row["native_approval"]).open("rb") as stream:
+                original = stream.read(limit + 1)
+            if len(original) > limit or sha256_hex(original) != row["native_approval_sha256"]:
+                raise ValueError("SGLANG_SUP04_NATIVE_APPROVAL_PIN_MISMATCH")
+            validate_native_approval(original, version=version, image_digest=env.engine.image_digest)
+            approval_originals[side + "_native"] = original
+            approved[side]["native_approval_sha256"] = row["native_approval_sha256"]
     if not select(baseline, environments, policy, mode=Mode.update).item("SUP-04").selected:
         raise ValueError("SGLANG_SUP04_SOURCE_POLICY_NOT_SELECTED")
     source = {"policy": policy.ref().model_dump(mode="json"), "approved": approved}

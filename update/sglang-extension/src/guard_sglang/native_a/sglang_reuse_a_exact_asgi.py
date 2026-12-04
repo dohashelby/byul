@@ -129,7 +129,8 @@ class OwnedInvocationMiddleware:
     during their private configure step; no module global is replaced here.
     """
     def __init__(self,app,*,registry,emit,observe_send_wait=False):
-        if (type(registry) is not ExactInvocationRegistry or not callable(app) or not callable(emit)
+        from .sglang_reuse_a_case_cohort import CaseInvocationRegistry
+        if (type(registry) not in (ExactInvocationRegistry,CaseInvocationRegistry) or not callable(app) or not callable(emit)
                 or type(observe_send_wait) is not bool):
             raise ValueError('SGLANG_EXACT_ASGI_MIDDLEWARE_INVALID')
         self.app=app;self.registry=registry;self.emit=emit;self.observe_send_wait=observe_send_wait
@@ -145,16 +146,20 @@ class OwnedInvocationMiddleware:
                     'asgi_invocation_hmac_sha256':context['invocation'],
                     'more_body':more_body,'output_delivery_verified':False,
                     **({'asgi_attempt_hmac_sha256':context['attempt']} if phase=='APP_ENTER' and 'attempt' in context else {}),
+                    **({'selection_scope_sha256':context['selection_scope_sha256']}
+                       if phase=='APP_ENTER' and 'selection_scope_sha256' in context else {}),
                     **({'http_status':http_status} if phase=='RESPONSE_START_SEND_RETURN' else {})})
             except Exception:pass
         observed_send=send
         try:
             if self.observe_send_wait:
-                binding=SglangReuseASendBinding(self.registry.scope_sha256,context['request'],
-                    context['invocation'],context.get('attempt'),self.registry.scope['context_sha256'])
+                selected_scope=(self.registry.selected_scope(context)
+                                if 'selection_scope_sha256' in context else self.registry.scope)
+                binding=SglangReuseASendBinding(context.get('selection_scope_sha256',self.registry.scope_sha256),context['request'],
+                    context['invocation'],context.get('attempt'),selected_scope['context_sha256'])
                 observed_send=wrap_send(send,binding=binding,fingerprint=self.registry.fingerprint,
                     emit=self.emit,context_provider=self.registry.context_provider,
-                    app_closed=lambda:context['closed'],window_ns=self.registry.scope['window_ns'])
+                    app_closed=lambda:context['closed'],window_ns=selected_scope['window_ns'])
         except Exception:
             try:self.emit('SG_ASGI_SEND_WAIT_GAP',{'schema':'guard-sglang-asgi-send-wait-gap/1',
                 'scope_sha256':self.registry.scope_sha256,

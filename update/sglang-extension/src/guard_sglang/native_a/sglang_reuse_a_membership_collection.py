@@ -8,12 +8,25 @@ from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from .sglang_reuse_a_recording_context import _context, _integer
 from .sglang_reuse_a_send_wait import _hash
-from .sglang_reuse_a_input_preparation import native_membership_bootstrap
+from .sglang_reuse_a_input_preparation import native_membership_bootstrap,cohort_bootstrap
 from .sglang_reuse_a_input_path_sensor import SglangReuseANativeMembership
 
 
-def project_membership_capture(raw, *, prepared):
-    recipe = native_membership_bootstrap(prepared)
+def _recipe(prepared,case_id):
+    if prepared.get('cohort_selection_scopes') is None:
+        if case_id is not None:raise ValueError('SGLANG_INPUT_MEMBERSHIP_CASE_INVALID')
+        return native_membership_bootstrap(prepared)
+    cohort=cohort_bootstrap(prepared)
+    if case_id not in cohort['scopes']:raise ValueError('SGLANG_INPUT_MEMBERSHIP_CASE_INVALID')
+    scope=cohort['scopes'][case_id]
+    return {'scope':scope,'scope_sha256':sha256_hex(canonical_json(scope)),
+        'directory':cohort['membership_case_directories'][case_id],
+        'private_key_file':cohort['private_key_file'],'private_key_sha256':cohort['private_key_sha256'],
+        'source_sha256':prepared['assets']['owned_a/sglang_reuse_a_input_path_sensor.py']['sha256']}
+
+
+def project_membership_capture(raw, *, prepared,case_id=None):
+    recipe = _recipe(prepared,case_id)
     data = strict_json(raw, limit=16384)
     if (type(data) is not dict or set(data) != {'schema','reader_context','capture','producer_authenticated'}
             or data['schema'] != 'guard-sglang-input-native-membership-reader/1'
@@ -48,8 +61,8 @@ def project_membership_capture(raw, *, prepared):
             'whole_scope_complete':False}
 
 
-def membership_capture_contract(prepared):
-    recipe = native_membership_bootstrap(prepared)
+def membership_capture_contract(prepared,*,case_id=None):
+    recipe = _recipe(prepared,case_id)
     assets = prepared['assets']
     # Only constants from the already validated source recipe enter this code.
     source = '''import hashlib,json,os,stat,types
@@ -77,7 +90,7 @@ try:
     sensor=load('_a_membership_source','owned_a/sglang_reuse_a_input_path_sensor.py',SENSOR_SHA)
     session,key,key_sha=helper.decode_key(helper._read_key(base,KEY_FILE))
     if session!=SESSION or key_sha!=KEY_SHA:raise ValueError()
-    member=sensor.SglangReuseANativeMembership(ROOT/'owned_a_membership'/SESSION,SCOPE)
+    member=sensor.SglangReuseANativeMembership(ROOT/DIRECTORY_REL,SCOPE)
     member.bind(session,key,key_sha)
     context=base._context();capture=member.capture(context)
     if type(capture) is not dict:raise ValueError()
@@ -90,11 +103,12 @@ except Exception:
     constants = {'BASE_SHA':assets['guard_lifecycle_base.py']['sha256'],
         'HELPER_SHA':assets['owned_a/sglang_reuse_a_identity_sensor.py']['sha256'],
         'SENSOR_SHA':recipe['source_sha256'],'KEY_FILE':recipe['private_key_file'],
-        'SESSION':prepared['session'],'KEY_SHA':recipe['private_key_sha256'],'SCOPE':recipe['scope']}
+        'SESSION':prepared['session'],'KEY_SHA':recipe['private_key_sha256'],'SCOPE':recipe['scope'],
+        'DIRECTORY_REL':str(Path(recipe['directory']).relative_to('/guard-lifecycle'))}
     source = 'import json\n' + '\n'.join(k+'=json.loads('+repr(canonical_json(v).decode())+')'
                                          for k,v in constants.items()) + '\n' + source
     return {'reader_source':source,'reader_source_sha256':sha256_hex(source.encode()),
         'required_assets':deepcopy(prepared['assets']),'required_private_files':deepcopy(prepared['private_files']),
         'membership_directory':recipe['directory'],
-        'project':partial(project_membership_capture,prepared=deepcopy(prepared)),
+        'project':partial(project_membership_capture,prepared=deepcopy(prepared),case_id=case_id),
         'current_target_and_assets_verified':False,'producer_authenticated':False}

@@ -73,6 +73,15 @@
         "PolicyState"
       ],
       "sha256": "8cc6bc08047380c3a7ed0302ff8a4a8c89ad753bc02bf3d0029340872a8211fe"
+    },
+    {
+      "bytes": 44306,
+      "path": "serving_runtime/gateway/app.py",
+      "reviewed_functions": [
+        "GatewayApp._init_request_flow_and_retention",
+        "GatewayApp._init_records"
+      ],
+      "sha256": "a62e91442f15e0a577a12f7bbe55dbf9f998ef2f1a6931f1cad59809f5f33555"
     }
   ]
 }

@@ -36,7 +36,7 @@ def _identity(value,mode,regular):
 
 def _selection(receipt):
     if type(receipt) is not dict:raise ValueError('SGLANG_NATIVE_CAPTURE_RECEIPT_INVALID')
-    if receipt.get('schema')=='guard-sglang-passive-profiler-session/1':
+    if receipt.get('schema') in ('guard-sglang-passive-profiler-session/1','guard-sglang-passive-profiler-session/2'):
         from .profiler import validate_profiler_receipt
         from .profiler_recording import parse_recording as parse_profiler
         validate_profiler_receipt(receipt)

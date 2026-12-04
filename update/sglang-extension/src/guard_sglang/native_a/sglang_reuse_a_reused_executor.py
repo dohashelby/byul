@@ -14,6 +14,32 @@ from .sglang_reuse_a_field_review import case_binding,review_field_case,_expecte
 from .sglang_reuse_a_send_wait import _hash
 
 
+def owned_token_fixture_preparer(scope,*,model_alias,expected_engine_window,send_control):
+    """Prepare the own tokenizer input at field time, exactly once, via Main.
+
+    send_control(request_spec) -> (private_response_bytes, protected_receipt).
+    No transport is created here; no known/fake IDs or automatic retry exist.
+    Actual source/target qualification remains required by the path capture.
+    """
+    from .sglang_reuse_a_field_inputs import tokenizer_control_request,token_fixture_from_original
+    from .sglang_reuse_a_options_preparation import _scope
+    selected,_=_scope(scope)
+    if not callable(send_control) or type(expected_engine_window) is not int or not 1<expected_engine_window<2**31:
+        raise ValueError('SGLANG_REUSED_TOKEN_PREPARER_INVALID')
+    request=tokenizer_control_request(selected,model_alias=model_alias)
+    attempted=False
+    def prepare():
+        nonlocal attempted
+        if attempted:raise ValueError('SGLANG_REUSED_TOKEN_CONTROL_ALREADY_ATTEMPTED')
+        attempted=True
+        returned=send_control(request)
+        if type(returned) is not tuple or len(returned)!=2:
+            raise ValueError('SGLANG_REUSED_TOKEN_CONTROL_RESULT_INVALID')
+        return token_fixture_from_original(returned[0],selected,model_alias=model_alias,receipt=returned[1],
+                                           expected_engine_window=expected_engine_window)
+    return prepare
+
+
 @dataclass(frozen=True)
 class SglangReuseAReusedPathCapture:
     """Current selected Gateway route/fields/policy + own tokenizer source proof.
@@ -223,15 +249,19 @@ class SglangReuseAStrictReusedInputExecutor:
     version='0.1.0+sglang-owned-strict-reused-input'
 
     def __init__(self,scope,*,policy_values_sha256,model_alias,expected,collector,
-                 token_fixture=None,verify_capture=None,path_capture=None,violation_captures=(),local_example=False):
+                 token_fixture=None,token_fixture_preparer=None,verify_capture=None,path_capture=None,
+                 violation_captures=(),local_example=False):
         from .sglang_reuse_a_options_preparation import _scope
         self.scope,self.scope_sha=_scope(scope)
         if (not _hash(policy_values_sha256) or not callable(collector)
-                or verify_capture is not None and not callable(verify_capture) or type(local_example) is not bool):
+                or verify_capture is not None and not callable(verify_capture)
+                or token_fixture_preparer is not None and not callable(token_fixture_preparer)
+                or type(local_example) is not bool):
             raise ValueError('SGLANG_REUSED_EXECUTOR_DEPENDENCY_INVALID')
         self.policy_sha=policy_values_sha256;self.model=model_alias;self.expected=_expected(expected)
         self.collector=collector;self.fixture=token_fixture;self.verify_capture=verify_capture
         self.path_capture=path_capture;self.local_example=local_example
+        self.token_fixture_preparer=token_fixture_preparer;self.fixture_preparation_attempted=False
         if type(violation_captures) is not tuple or len(violation_captures)>8:
             raise ValueError('SGLANG_REUSED_VIOLATION_CAPTURE_INVALID')
         self.violation_captures=violation_captures
@@ -242,7 +272,9 @@ class SglangReuseAStrictReusedInputExecutor:
                 or env.ref().model_dump(mode='json')!=self.scope['environment_ref']
                 or sha256_hex(canonical_json(values))!=self.policy_sha):
             raise ValueError('SGLANG_REUSED_EXECUTOR_SCOPE_INVALID')
-        return prepare_field_inputs(check,values,self.scope,model_alias=self.model,token_fixture=self.fixture)
+        plan=prepare_field_inputs(check,values,self.scope,model_alias=self.model,token_fixture=self.fixture)
+        plan.deferred_token_fixture_preparer_ready=self.token_fixture_preparer is not None
+        return plan
 
     def run(self,check,env,values,adapter,workdir):
         started=utcnow();plan=self.prepare(check,env,values)
@@ -254,12 +286,23 @@ class SglangReuseAStrictReusedInputExecutor:
                 return self._aborted(check,env,workdir,started,violations,'SGLANG_REUSED_VIOLATION_CAPTURE_INVALID')
             violations.append({'field':cap.field,'kind':'forbidden_reused_input_bypassed_required_validation',
                 'verification_receipt_sha256':cap.verification_receipt_sha256})
+        if self.fixture is None and self.token_fixture_preparer is not None:
+            if self.fixture_preparation_attempted:
+                return self._aborted(check,env,workdir,started,violations,'SGLANG_REUSED_TOKEN_CONTROL_ALREADY_ATTEMPTED')
+            self.fixture_preparation_attempted=True
+            try:
+                self.fixture=self.token_fixture_preparer()
+                if self.fixture is None:raise ValueError('SGLANG_REUSED_TOKEN_CONTROL_RESULT_INVALID')
+                plan=self.prepare(check,env,values)
+            except Exception:
+                return self._aborted(check,env,workdir,started,violations,'SGLANG_REUSED_TOKEN_CONTROL_UNAVAILABLE')
         try:originals=self.collector(plan)
         except Exception:
             return self._aborted(check,env,workdir,started,violations,'SGLANG_REUSED_ORIGINAL_COLLECTION_UNAVAILABLE')
         try:
+            path_capture=self.path_capture(plan) if callable(self.path_capture) else self.path_capture
             result=review_reused_trials(plan,originals,expected=self.expected,
-                verify_capture=self.verify_capture,path_capture=self.path_capture)
+                verify_capture=self.verify_capture,path_capture=path_capture)
         except Exception:
             return self._aborted(check,env,workdir,started,violations,'SGLANG_REUSED_ORIGINAL_OR_SCOPE_INVALID')
         result['confirmed_violations']=violations

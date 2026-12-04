@@ -4,6 +4,7 @@ from guard.models import sha256_hex
 RECIPES={
     'graph':('guard_graph_sensor.py','056baba70fc64be6a33896cc301be95fd376014cdd46b48affdb0479813ea6bd'),
     'profiler':('guard_lifecycle_sensor.py','3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'),
+    'profiler_session':('guard_profiler_session_sensor.py','ff9388f4512175f4ea51e99605f720015436e19bfb0728f83940345e1556cdd9'),
 }
 
 

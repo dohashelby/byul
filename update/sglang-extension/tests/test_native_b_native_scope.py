@@ -1,0 +1,110 @@
+"""Explicit independent approval selection; all typed wire fixtures EXAMPLE."""
+from copy import deepcopy
+import pytest
+from guard_sglang.native_b import native_scope as scope,artifacts,artifact_observation as reader
+from test_native_b_artifacts import world
+
+
+def setup(version='0.5.23'):
+    config,recipe,packet,envelope=world(version)
+    packet['unselected_executable_files'][0]['path_sha256']=reader.sha(b'/EXAMPLE/approved/other.so')
+    approval={'schema':'guard-sglang-approved-artifact-selection/1','version':version,'image_proof_sha256':'e'*64,
+        'roots':deepcopy(config['roots']),'artifacts':[deepcopy(config['artifacts'][0]),
+            {**deepcopy(config['artifacts'][0]),'relative':'other.so','sha256':'a'*64}]}
+    raw=artifacts.canonical(approval)
+    return config,packet,envelope,approval,raw
+
+
+def prepare(config,envelope,raw,budget=100):
+    return scope.prepare_native_scope(envelope,probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),batch_total_file_bytes=budget)
+
+
+def batch_collection(planned):
+    _,_,packet,envelope=world(planned['version'])
+    selected=planned['artifacts'][0];record=packet['artifacts'][0]
+    record['relative_sha256']=reader.sha(selected['relative'].encode());record['file']['sha256']=selected['sha256'];record['file']['identity'][0]=257;record['file']['identity'][1]=3
+    packet['unselected_executable_files']=[{'device_major':0,'device_minor':1,'inode':2,'segments':1,
+        'path_sha256':reader.sha(b'/EXAMPLE/approved/native.so'),'deleted_path_observed':False}]
+    envelope['stdin_sha256']=reader.sha(artifacts.canonical(planned))
+    return {'config':deepcopy(planned),'envelope':envelope}
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_reuse_actual_probe_hash_and_prepare_only_remaining_approved_native_file(version):
+    config,packet,envelope,approval,raw=setup(version);plan=prepare(config,envelope,raw)
+    assert plan['selection_ready'] and len(plan['reused_probe_files'])==1 and len(plan['planned_configs'])==1
+    assert plan['planned_configs'][0]['artifacts'][0]['relative']=='other.so'
+    assert not plan['all_selected_file_bytes_verified'] and not plan['whole_scope_complete']
+    item=batch_collection(plan['planned_configs'][0])
+    result=scope.review_native_scope(envelope,probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),batch_total_file_bytes=100,collections=[item])
+    assert result['sampled_active_native_file_bytes_match_independent_selection']
+    assert not result['all_runtime_dependency_loads_verified'] and not result['policy_enforcement_verified'] and not result['whole_scope_complete']
+
+
+@pytest.mark.parametrize('damage',['unapproved','deleted','omitted','budget','duplicate-path','hash','origin-proof'])
+def test_unknown_mapping_missing_detail_or_wrong_approval_never_becomes_selection(damage):
+    config,packet,envelope,approval,raw=setup()
+    if damage=='unapproved':approval['artifacts'].pop()
+    elif damage=='deleted':packet['unselected_executable_files'][0]['deleted_path_observed']=True
+    elif damage=='omitted':packet['unselected_executable_file_count']=2;packet['unselected_executable_details_omitted']=1
+    elif damage=='budget':approval['artifacts'][1]['max_bytes']=101
+    elif damage=='duplicate-path':approval['artifacts'].append(deepcopy(approval['artifacts'][0]))
+    elif damage=='origin-proof':approval['image_proof_sha256']='0'*64
+    else:
+        with pytest.raises(ValueError,match='APPROVAL_BYTES_UNVERIFIED'):
+            scope.prepare_native_scope(envelope,probe_config=config,approved_raw=raw,approved_sha256='0'*64,batch_total_file_bytes=100)
+        return
+    raw=artifacts.canonical(approval)
+    if damage in ('duplicate-path','origin-proof'):
+        with pytest.raises(ValueError):prepare(config,envelope,raw)
+    else:
+        result=prepare(config,envelope,raw);assert not result['selection_ready'] and (result['unresolved'] or result['sampled_executable_file_details_omitted'])
+
+
+@pytest.mark.parametrize('damage',['missing','duplicate','changed-map','mismatch','wrong-attempt'])
+def test_cohort_missing_changed_native_generation_or_wrong_attempt_blocks_coverage(damage):
+    config,packet,envelope,approval,raw=setup();plan=prepare(config,envelope,raw);item=batch_collection(plan['planned_configs'][0]);items=[item]
+    if damage=='missing':items=[]
+    elif damage=='duplicate':items*=2
+    elif damage=='changed-map':item['envelope']['packet']['unselected_executable_files'][0]['inode']=88
+    elif damage=='mismatch':
+        p=item['envelope']['packet'];p['artifacts'][0]['file']['sha256']='0'*64;p['artifacts'][0]['declared_digest_matches']=False;p['all_selected_declared_digests_match']=False
+    else:item['config']['attempt_sha256']='0'*64
+    if damage in ('duplicate','wrong-attempt'):
+        with pytest.raises(ValueError):scope.review_native_scope(envelope,probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),batch_total_file_bytes=100,collections=items)
+    else:
+        result=scope.review_native_scope(envelope,probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),batch_total_file_bytes=100,collections=items)
+        assert not result['sampled_active_native_file_bytes_match_independent_selection']
+        if damage=='mismatch':
+            assert result['sampled_scope_comparison_complete'] and result['byte_mismatches'] and not result['missing']
+            assert not result['byte_mismatches'][0]['actual_unauthorized_use_verified']
+        else:assert result['missing'] and not result['sampled_scope_comparison_complete']
+
+
+def test_deleted_or_replaced_physical_generations_with_same_path_are_not_combined():
+    config,packet,envelope,approval,raw=setup();other=deepcopy(packet['unselected_executable_files'][0]);other['inode']+=1
+    packet['unselected_executable_files'].append(other);packet['unselected_executable_file_count']=2
+    plan=prepare(config,envelope,raw)
+    assert not plan['selection_ready'] and all(row['reason']=='multiple_native_file_generations_for_path' for row in plan['unresolved'])
+
+
+def test_large_explicit_selection_is_batched_without_losing_files_or_expanding_budgets():
+    config,packet,envelope,approval,raw=setup();packet['unselected_executable_files']=[];approval['artifacts']=approval['artifacts'][:1]
+    for index in range(70):
+        relative='dep-'+str(index)+'.so';packet['unselected_executable_files'].append({'device_major':1,'device_minor':1,
+            'inode':100+index,'segments':1,'path_sha256':reader.sha(('/EXAMPLE/approved/'+relative).encode()),'deleted_path_observed':False})
+        approval['artifacts'].append({**deepcopy(config['artifacts'][0]),'relative':relative,'sha256':'a'*64})
+    packet['unselected_executable_file_count']=70;raw=artifacts.canonical(approval)
+    small=prepare(config,envelope,raw,budget=100)
+    assert small['selection_ready'] and len(small['planned_configs'])==7
+    assert sum(len(c['artifacts']) for c in small['planned_configs'])==70
+    assert all(sum(a['max_bytes'] for a in c['artifacts'])<=100 for c in small['planned_configs'])
+    larger=prepare(config,envelope,raw,budget=10000)
+    assert [len(c['artifacts']) for c in larger['planned_configs']]==[64,6]
+    assert not larger['all_selected_file_bytes_verified']
+
+
+def test_duplicate_selected_and_unselected_physical_identity_is_not_overwritten():
+    config,packet,envelope,approval,raw=setup()
+    packet['unselected_executable_files'][0].update(device_major=0,device_minor=1,inode=2)
+    with pytest.raises(ValueError,match='PHYSICAL_IDENTITY_AMBIGUOUS'):prepare(config,envelope,raw)

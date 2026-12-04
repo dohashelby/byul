@@ -26,6 +26,10 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_strict_gateway_preflight", "sglang_owned_field_trials", "sglang_owned_strict_code_executor",
     "sglang_owned_input_exact_selection_bind",
     "sglang_owned_input_native_membership", "sglang_owned_input_membership_capture",
+    "sglang_owned_input_cohort_selection_bind", "sglang_owned_input_cohort_bootstrap",
+    "sglang_owned_reused_input_cohort_prepare", "sglang_owned_token_fixture_preparer",
+    "sglang_owned_gateway_permit_records", "sglang_owned_gateway_app_class",
+    "sglang_owned_case_pipe_publisher", "sglang_owned_case_pipe_relay",
     "sglang_owned_normal_code_candidates", "sglang_owned_approved_normal_code",
     "sglang_owned_strict_reused_executor", "sglang_owned_reused_trials", "sglang_owned_normal_input_receipt",
 })
@@ -38,6 +42,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_profiler_trace_input": (".native_b.profiler_trace", "prepare_trace_input"),
     "sglang_owned_profiler_trace_recipe": (".native_b.profiler_trace", "trace_metadata_contract"),
     "sglang_owned_profiler_trace_correspondence": (".native_b.profiler_trace", "correlate_profiler_trace"),
+    "sglang_owned_profiler_session": (".native_b.profiler_session", "profiler_session_evidence_inputs"),
+    "sglang_owned_profiler_session_trace": (".native_b.profiler_session", "correlate_session_trace"),
     "sglang_owned_native_collection": (".native_b.collector", "collect_native_session"),
     "sglang_owned_model_input_collection": (".native_b.collector", "collect_model_inputs"),
     "sglang_owned_cache_lineage": (".native_b.cache_lineage", "analyze_cache_publication"),
@@ -52,7 +58,10 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_selected_installation_inventory": (".supply_pod", "collect_supply_inventory"),
     "sglang_owned_selected_artifact_inventory": (".native_b.artifacts", "artifact_contract"),
     "sglang_owned_bound_artifact_inventory": (".supply_pod", "collect_supply_artifacts"),
+    "sglang_owned_native_scope_preparation": (".native_b.native_scope", "prepare_native_scope"),
+    "sglang_owned_native_scope_review": (".native_b.native_scope", "review_native_scope"),
     "sglang_owned_study_installation_review": (".supply_study", "review_study_installation"),
+    "sglang_owned_deployment_trial_preparation": (".supply_admission", "prepare_admission_trial"),
     "sglang_owned_publish_supply_archive": (".supply_archive", "publish_supply_archive"),
     "sglang_owned_execute_prepared_supply": (".supply_run", "execute_prepared_supply_run"),
     "sglang_owned_egress_policy_capture": (".native_c.egress_policy", "capture_policy_inventory"),
@@ -69,6 +78,14 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_native_auth_support": (".native_c.native_auth", "probe_native_auth_source"),
     "sglang_owned_native_auth_session": (".native_c.native_auth", "prepare_native_auth"),
     "sglang_owned_native_auth_recording": (".native_c.native_auth", "parse_native_auth"),
+    "sglang_owned_auth_http_preparation": (".native_c.auth_http", "prepare_auth_http"),
+    "sglang_owned_auth_http_assets": (".native_c.auth_http", "auth_http_assets"),
+    "sglang_owned_auth_http_recording": (".native_c.auth_http", "read_auth_http"),
+    "sglang_owned_native_auth_http_join": (".native_c.auth_http", "join_native_auth_http"),
+    "sglang_owned_metadata_handler_support": (".native_c.metadata_handler", "probe_metadata_handler_source"),
+    "sglang_owned_metadata_handler_session": (".native_c.metadata_handler", "prepare_metadata_handler"),
+    "sglang_owned_metadata_handler_recording": (".native_c.metadata_handler", "parse_metadata_handler"),
+    "sglang_owned_metadata_auth_http_join": (".native_c.metadata_handler", "join_metadata_auth_http"),
     "sglang_owned_usage_exporter_selection": (".native_c.usage_selection", "prepare_exporter_selection"),
     "sglang_owned_usage_exporter_selection_recording": (".native_c.usage_selection", "parse_exporter_selection"),
     "sglang_owned_permission_effects_preparation": (".native_c.permission_effects", "prepare_permission_effects"),
@@ -83,6 +100,11 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-upstream-role-route-v1" and executor == "role_route"
+                and version in RELEASES.values()):
+            from .native_c.role_route_execution import role_route_factory
+
+            return role_route_factory
         if (implementation == "sglang-owned-supply-execution-v1" and executor == "container_config"
                 and version in RELEASES.values()):
             from .supply_execution import supply_execution_factory
@@ -129,6 +151,10 @@ class SGLangProvider(EngineProvider):
             from .native_c.permission_effects import permission_recipe_files
 
             files |= permission_recipe_files()
+        if getattr(factory, "__module__", None) == __package__ + ".native_c.role_route_execution":
+            from .native_c.role_route_execution import role_route_recipe_files
+
+            files |= role_route_recipe_files()
         return files
 
     def evidence_contract(self, name, *args, **kwargs):

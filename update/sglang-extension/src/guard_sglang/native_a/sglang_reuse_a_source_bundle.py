@@ -7,7 +7,7 @@ from pathlib import Path
 from guard.models import sha256_hex
 
 
-_SOURCE_FILES=('__init__.py','sglang_reuse_a_recording_context.py','sglang_reuse_a_send_wait.py',
+_SOURCE_FILES=('__init__.py','sglang_reuse_a_recording_context.py','sglang_reuse_a_send_wait.py','sglang_reuse_a_case_cohort.py',
     'sglang_reuse_a_exact_asgi.py','sglang_reuse_a_identity_sensor.py',
     'sglang_reuse_a_request_flow_sensor.py','sglang_reuse_a_scheduler_sensor.py',
     'sglang_reuse_a_request_options_sensor.py')

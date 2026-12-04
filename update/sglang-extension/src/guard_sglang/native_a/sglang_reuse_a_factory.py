@@ -90,6 +90,16 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_reused_executor import review_reused_trials as selected
     elif name=='sglang_owned_normal_input_receipt':
         from .sglang_reuse_a_reused_executor import normal_input_receipt as selected
+    elif name=='sglang_owned_token_fixture_preparer':
+        from .sglang_reuse_a_reused_executor import owned_token_fixture_preparer as selected
+    elif name=='sglang_owned_gateway_permit_records':
+        from .sglang_reuse_a_gateway_permits import SglangOwnedPermitRecords as selected
+    elif name=='sglang_owned_gateway_app_class':
+        from .sglang_reuse_a_gateway_permits import make_gateway_app_class as selected
+    elif name=='sglang_owned_case_pipe_publisher':
+        from .sglang_reuse_a_permit_pipe import SglangPermitPipePublisher as selected
+    elif name=='sglang_owned_case_pipe_relay':
+        from .sglang_reuse_a_permit_pipe import SglangPermitPipeRelay as selected
     elif name=='sglang_owned_normal_code_candidates':
         from .sglang_reuse_a_normal_code import normal_code_candidates as selected
     elif name=='sglang_owned_approved_normal_code':
@@ -118,6 +128,12 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_input_preparation import candidate_session as selected
     elif name=='sglang_owned_input_exact_selection_bind':
         from .sglang_reuse_a_input_preparation import bind_exact_selection as selected
+    elif name=='sglang_owned_input_cohort_selection_bind':
+        from .sglang_reuse_a_input_preparation import bind_cohort_selection as selected
+    elif name=='sglang_owned_input_cohort_bootstrap':
+        from .sglang_reuse_a_input_preparation import cohort_bootstrap as selected
+    elif name=='sglang_owned_reused_input_cohort_prepare':
+        from .sglang_reuse_a_input_preparation import prepare_reused_cohort as selected
     elif name=='sglang_owned_input_native_membership':
         from .sglang_reuse_a_input_preparation import native_membership_bootstrap as selected
     elif name=='sglang_owned_input_membership_capture':

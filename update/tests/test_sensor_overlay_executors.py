@@ -218,13 +218,14 @@ def test_recheck_failure_is_a_gap_code_and_changes_nothing_else(monkeypatch, gro
     assert getattr(changed.ctx, gap) is True
     # The same probes and the same observed values: the recheck adds a collection gap only, never a verdict.
     assert changed.transport.sent == same.transport.sent
-    if check == "LIF-12":
-        # LIF-12 turns any collection gap into one ENGINE_OBSERVATION_INCOMPLETE row, which blocks
-        # PASS (activation_scope_complete false); every other observed value stays the same.
-        incomplete = {"kind": "ENGINE_OBSERVATION_INCOMPLETE", "cases": []}
+    if check in ("LIF-12", "REQ-12"):
+        # LIF-12 and REQ-12 turn any collection gap into one engine-observation-incomplete row, which
+        # blocks PASS (activation_scope_complete false); every other observed value stays the same.
+        incomplete = ({"kind": "ENGINE_OBSERVATION_INCOMPLETE", "cases": []} if check == "LIF-12"
+                      else "REQ12_ENGINE_OBSERVATION_INCOMPLETE")
         before_obs, after_obs = _stable(same.observations), _stable(changed.observations)
         assert incomplete not in before_obs["activation_missing"]["value"]
-        assert after_obs["activation_missing"]["value"] == [*before_obs["activation_missing"]["value"], incomplete]
+        assert after_obs["activation_missing"]["value"] == _stable([*before_obs["activation_missing"]["value"], incomplete])
         assert after_obs["activation_scope_complete"]["value"] is False
         for key in set(before_obs) - {"activation_missing", "activation_scope_complete"}:
             assert after_obs[key] == before_obs[key], key

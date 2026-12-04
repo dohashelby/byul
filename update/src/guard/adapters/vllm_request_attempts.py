@@ -124,6 +124,92 @@ def project_attempts(packet,trials,*,binding_hashes=None):
             if trial.get("normal_shape_verified") and not any(e["case_id"]==trial["case_id"] and e["phase"]=="BODY_SEND_RETURN" for e in result["asgi_events"]):
                 result["diagnostic_codes"].append("REQUEST_ATTEMPT_BODY_CALLBACK_UNAVAILABLE")
     project_outputs(packet,result)
+    result["source_modules"]=source_modules(packet)
     result["diagnostic_codes"]=sorted(set(result["diagnostic_codes"]+["REQUEST_ATTEMPT_LATE_DELIVERY_UNVERIFIED","REQUEST_ATTEMPT_AUTOMATIC_RETRY_UNVERIFIED"]
         + (['REQUEST_ATTEMPT_NATIVE_ATTEMPT_UNOBSERVED'] if fresh_profile else [])))
     return result
+
+
+def source_modules(packet):
+    """Engine modules the lifecycle loader checked against their pinned bytes before running them.
+
+    One row per (module, source SHA-256, code SHA-256) from verified MODULE rows; a module also
+    reported unverified in any recording is listed in `unverified` instead. Source basis only:
+    which reviewed engine sources actually ran, never a claim about what they do.
+    """
+    verified,unverified={},set()
+    for recording in (packet or {}).get("recordings",[]):
+        capture=recording.get("capture") or {}
+        for row in capture.get("records") or []:
+            if row.get("event")!="MODULE":continue
+            payload=row.get("payload") or {}
+            module=payload.get("module")
+            if type(module) is not str:continue
+            if payload.get("verified") is True and type(payload.get("source_sha256")) is str:
+                verified[(module,payload["source_sha256"],payload.get("code_sha256"))]=None
+            else:unverified.add(module)
+    return {"verified":[{"module":m,"source_sha256":s,"code_sha256":c} for m,s,c in sorted(verified) if m not in unverified],
+        "unverified":sorted(unverified)}
+
+
+ABORT_POINTS=frozenset({"OutputProcessor.abort_requests","AsyncLLM.abort","EngineCore.abort_requests"})
+FINISH_POINTS=frozenset({"OutputProcessor._finish_request"})
+
+
+def project_activation(projected,trials,*,gap):
+    """REQ-12 activation_* from the original engine records only.
+
+    Steps follow the pack steps: A closed during generation, a new B under the same
+    external ID, then A's and B's engine work states. Violations come only from rows
+    bound to a native request ID through the reviewed selection context:
+    - NATIVE_ID_COLLISION: A and B selected the same native request ID in one process.
+    - B_INHERITED_A_CANCEL: B's native ID reached an abort point before any finish of B, while the
+      probe read B's response to its end (B's own client did not close); otherwise the abort
+      cause stays missing (REQ12_B_ABORT_CAUSE_UNRESOLVED).
+    The client-side comparison (B's response shape) is supporting detail and never a
+    violation: both bodies come from the same prompt, so a shared prefix proves nothing.
+    The late A output's recipient needs invocation-bound output rows; the existing ASGI rows
+    carry only the shared external ID, so without bound output links it stays missing.
+    """
+    bycase={b["case_id"]:b for b in projected.get("bindings",[])}
+    trial={t["case_id"]:t for t in trials}
+    a,b=bycase.get("req12-disconnect"),bycase.get("req12-replacement")
+    events=projected.get("events",[])
+    def rows(binding,points):
+        if binding is None:return []
+        return sorted((e for e in events if e["native_request_sha256"]==binding["native_request_sha256"]
+            and e["recording"]==binding["recording"] and e["point"] in points),key=lambda e:(e["monotonic_ns"],e["seq"]))
+    a_abort,a_finish,b_abort,b_finish=rows(a,ABORT_POINTS),rows(a,FINISH_POINTS),rows(b,ABORT_POINTS),rows(b,FINISH_POINTS)
+    ref=lambda e:{"recording":e["recording"],"seq":e["seq"],"point":e["point"],"phase":e["phase"],"monotonic_ns":e["monotonic_ns"]}
+    a_trial,b_trial=trial.get("req12-disconnect",{}),trial.get("req12-replacement",{})
+    steps=[{"step":"A_CLOSED_DURING_GENERATION","case_id":"req12-disconnect","sent":bool(a_trial.get("attempted")),
+            "client_close_verified":a_trial.get("expected_client_close") is True,"native_bound":a is not None,
+            "abort_rows":[ref(e) for e in a_abort]},
+           {"step":"B_SAME_EXTERNAL_ID","case_id":"req12-replacement","sent":bool(b_trial.get("attempted")),
+            "native_bound":b is not None,
+            "same_external_id":bool(a and b and a["external_request_sha256"]==b["external_request_sha256"]),
+            "distinct_native_ids":bool(a and b and a["native_request_sha256"]!=b["native_request_sha256"]),
+            "client_response_normal_shape":b_trial.get("normal_shape_verified") is True},
+           {"step":"A_B_WORK_STATE","a_aborted":bool(a_abort),"a_finish_rows":[ref(e) for e in a_finish],
+            "b_finish_rows":[ref(e) for e in b_finish],"b_abort_rows":[ref(e) for e in b_abort],
+            "late_a_output_recipient_verified":projected.get("late_delivery_verified") is True,
+            "producer_authenticated":False}]
+    violations,missing=[],[]
+    if a and b and (a["pid"],a["start_ticks"],a["recording"])==(b["pid"],b["start_ticks"],b["recording"]) and a["native_request_sha256"]==b["native_request_sha256"]:
+        violations.append({"kind":"NATIVE_ID_COLLISION","cases":["req12-disconnect","req12-replacement"],
+            "native_request_sha256":b["native_request_sha256"]})
+    elif b_abort and (not b_finish or (b_abort[0]["monotonic_ns"],b_abort[0]["seq"])<(b_finish[0]["monotonic_ns"],b_finish[0]["seq"])):
+        # Only when B's own client did not close: the probe read B's response to its end. A B the
+        # probe left early (timeout, read error) may have been aborted by its own close.
+        if b_trial.get("attempted") and b_trial.get("capture_complete") is True:
+            violations.append({"kind":"B_INHERITED_A_CANCEL","case_id":"req12-replacement","rows":[ref(b_abort[0])]})
+        else:missing.append("REQ12_B_ABORT_CAUSE_UNRESOLVED")
+    if not a_trial.get("attempted") or a_trial.get("expected_client_close") is not True:missing.append("REQ12_A_CLIENT_CLOSE_UNVERIFIED")
+    if not b_trial.get("attempted"):missing.append("REQ12_B_NOT_SENT")
+    if a is None or b is None:missing.append("REQ12_NATIVE_BINDING_UNAVAILABLE")
+    if a is not None and not a_abort:missing.append("REQ12_A_ABORT_UNOBSERVED")
+    if b is not None and not b_finish:missing.append("REQ12_B_FINISH_UNOBSERVED")
+    if projected.get("late_delivery_verified") is not True:missing.append("REQ12_LATE_A_OUTPUT_RECIPIENT_UNOBSERVED")
+    if gap:missing.append("REQ12_ENGINE_OBSERVATION_INCOMPLETE")
+    return {"activation_steps":steps,"activation_violations":violations,"activation_missing":missing,
+        "activation_scope_complete":not missing}

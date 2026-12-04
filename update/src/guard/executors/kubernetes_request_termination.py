@@ -24,6 +24,70 @@ OBSERVATIONS={"termination_attempts":"list","termination_native_events":"list",
     "termination_binding_observed":"bool","termination_scope_complete":"bool","worker_gpu_release_verified":"bool"}
 
 
+# activation_missing row of the cancel case the transport does not send (see `termination_challenges`).
+CANCEL_MISSING="termination_cancel_case_not_sent"
+
+
+def termination_challenges(steps,replies,*,captured):
+    """LIF-10 challenge records in the pack's own step wording.
+
+    1. "cancel and connection close, each": the connection close is the streaming client close
+       after the first byte. The cancel stand-in decided on 2026-12-04 (a non-streaming client
+       close during generation; vLLM has no cancel API and both take the http.disconnect path)
+       is not admitted by the pinned Kubernetes termination transport, so it is not sent and
+       the step is not attempted.
+    2. Termination measurement: the close was applied and the engine records were read
+       (incomplete records stay in activation_missing).
+    3. Next request: the after request was sent and answered.
+    """
+    steps=tuple(steps or ())
+    if len(steps)!=3:return []
+    close=replies.get("disconnect",{});after=replies.get("after",{})
+    closed=bool(close.get("attempted") and close.get("expected_client_close") is True)
+    return [
+        {"step":steps[0],"attempted":False,"observations":{"connection_close_applied":closed,"cancel_sent":False,
+            "cancel_substitute":"non-streaming client close during generation (no engine cancel API; same disconnect path)",
+            "diagnostic_code":"TERMINATION_CANCEL_TRANSPORT_UNAVAILABLE"}},
+        {"step":steps[1],"attempted":bool(closed and captured),"observations":{"engine_records_read":bool(captured)}},
+        {"step":steps[2],"attempted":bool(after.get("attempted") and after.get("outcome") is not None),
+            "observations":{"case_id":"lif10-after"}},
+    ]
+
+
+def exit_own_rows(packet,anchor,request_sha256=None):
+    """(earliest engine monotonic ns, recording indexes) of every original row of the disconnect request.
+
+    The exit path (`lifecycle_checkpoint.exit_closed`) needs the END before the check's
+    earliest own row: the disconnect row is late in the request, so the anchor is the
+    earliest ASGI, selection, assignment or native-state row of this request (external,
+    ASGI or native fingerprint), and every recording holding one is owned. Anything
+    unreadable gives (None, set()) and no recording takes the exit path.
+    """
+    from guard.adapters.vllm_lifecycle_links import assignment
+    try:
+        native=anchor["native_request_sha256"];asgi=anchor["asgi_request_sha256"];source=anchor["recording"]
+        external={v for v in (asgi,request_sha256) if type(v) is str}
+        if type(native) is not str or not external or type(source) is not int or type(anchor["monotonic_ns"]) is not int:
+            return None,set()
+        stamps=[anchor["monotonic_ns"]];owned={source}
+        for index,item in enumerate(packet["recordings"]):
+            for row in (item.get("capture") or {}).get("records") or []:
+                event=row.get("event");payload=row.get("payload") or {}
+                selection=(payload.get("metadata") or {}).get("request_selection") or {} if event=="SELECTION" else {}
+                pair=assignment(row) if event in ("NATIVE","SG_NATIVE") else None
+                if ((event=="ASGI" and payload.get("request_sha256") in external)
+                        or (event=="SELECTION" and (selection.get("asgi_request_sha256") in external
+                                                    or selection.get("selected_request_id_sha256")==native))
+                        or (pair is not None and pair[1]==native)
+                        or (event=="NATIVE" and any(type(s) is dict and s.get("request_sha256")==native
+                                                    for s in payload.get("requests") or []))):
+                    stamps.append(row.get("monotonic_ns"));owned.add(index)
+    except Exception:
+        return None,set()
+    if not all(type(s) is int for s in stamps):return None,set()
+    return min(stamps),owned
+
+
 def validate_declared_policy(values):
     """Validate the two operator-supplied values before per-run bindings exist."""
     if type(values) is dict:
@@ -249,7 +313,13 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             # Legacy rows (/37 carries /25): same projection, closed by the generic checkpoint coverage.
             from . import shared_session
             projected=project_native(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"],request_hmac=request_hmac)
-            projected["checkpoint_coverage_verified"]=shared_session.covered(packet)
+            # A recording closed by its process exit before this request's earliest own row (not
+            # the later disconnect row), and holding none of its rows, counts only under
+            # `exit_closed` (2026-12-04).
+            anchor=projected.get("anchor") if type(projected.get("anchor")) is dict else {}
+            stamp,owned=exit_own_rows(packet,anchor,request_sha)
+            owned=owned|{r.get("recording") for r in projected.get("events",[]) if type(r) is dict and "recording" in r}
+            projected["checkpoint_coverage_verified"]=shared_session.covered(packet,exit_anchor=stamp,owned=owned)
             if not projected["checkpoint_coverage_verified"]:summary["diagnostic_codes"].append("TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED")
         else:
             projected=project_native(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"],request_hmac=request_hmac)
@@ -278,12 +348,18 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             activation_steps=projected.get("activation_steps",projected["scope_status"]),
             activation_violations=projected.get("activation_violations",[])if case_complete else[],
             activation_missing=projected.get("activation_missing",["legacy_native_full_resource_evidence"])+([]if case_complete else["termination_procedure_incomplete"]),activation_scope_complete=bool(modern and case_complete and projected.get('activation_scope_complete',False)))
+        # The cancel case (2026-12-04 decision: a non-streaming client close during generation stands
+        # for "cancel", the engine having no cancel API) is not admitted by the pinned Kubernetes
+        # termination transport (before/disconnect/after only), so it is not sent and stays missing.
+        values["activation_missing"]=values["activation_missing"]+[CANCEL_MISSING]
+        values["activation_scope_complete"]=False
         summary["whole_scope_complete"]=full;summary["worker_gpu_release_verified"]=values["worker_gpu_release_verified"]
         observations={k:{"value":v,"collected":True} for k,v in values.items()}
         normal={"attempted":bool(replies.get("before",{}).get("attempted")),
             "succeeded":bool(replies.get("before",{}).get("normal_shape_verified")) if "before" in replies else None,
             "detail":"Selected alias normal JSON shape only; native termination and reclaim remain separate."}
-        return observations,normal,[],summary
+        challenges=termination_challenges(getattr(getattr(ctx,"check",None),"challenge_steps",()),replies,captured=packet is not None)
+        return observations,normal,challenges,summary
 
     def _finish(self,ctx):
         draft=super()._finish(ctx)

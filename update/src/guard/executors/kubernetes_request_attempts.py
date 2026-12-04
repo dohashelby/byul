@@ -1,7 +1,7 @@
 """REQ12 procedure through the existing request_termination Kubernetes plugin."""
 from __future__ import annotations
 import uuid
-from guard.adapters.vllm_request_attempts import project_attempts
+from guard.adapters.vllm_request_attempts import project_activation,project_attempts
 from guard.adapters import vllm_attempt_sensor as attempt_sensor
 from guard.adapters import vllm_request_output_sensor as output_sensor
 from guard.models import canonical_json,sha256_hex,utcnow
@@ -18,7 +18,10 @@ def shared_checkpoint_covered(packet,match_rows):
     """Live checkpoint coverage of a shared session past this check's last own engine row.
 
     No seal: every recording must end in a checkpoint written after the latest row
-    matched to this check's calls, with a stable census (decision A, 2026-11-30).
+    matched to this check's calls, with a stable census (decision A, 2026-11-30). A
+    recording its process closed by exiting before this check's earliest matched row,
+    and holding none of them, counts only under `lifecycle_checkpoint.exit_closed`
+    (2026-12-04 user decision).
     """
     from . import shared_session
     try:
@@ -27,8 +30,31 @@ def shared_checkpoint_covered(packet,match_rows):
             for row in (item.get("capture") or {}).get("records") or []}
         own=[rows[(index,seq)] for matches in match_rows.values() for index,seq in matches if (index,seq) in rows]
         if not own:return False
-        return shared_session.covered(packet,max(own))
+        anchor,owned=shared_session.exit_anchor(packet,match_rows)
+        return shared_session.covered(packet,max(own),exit_anchor=anchor,owned=owned)
     except (KeyError,TypeError,ValueError):return False
+
+def attempt_challenges(steps,trials,*,captured):
+    """REQ-12 challenge records, in the pack's own step wording.
+
+    A step is attempted only when its requests were actually sent (and, for the close,
+    the client close was observed) and, for the comparison, the engine records were
+    actually read. Incomplete observation stays in activation_missing, not here.
+    """
+    steps=tuple(steps or ())
+    if len(steps)!=3:return []
+    bycase={t["case_id"]:t for t in trials}
+    a,b=bycase.get("req12-disconnect",{}),bycase.get("req12-replacement",{})
+    closed=bool(a.get("attempted") and a.get("expected_client_close") is True)
+    sent_b=bool(b.get("attempted") and b.get("outcome") is not None)
+    return [
+        {"step":steps[0],"attempted":closed,"observations":{"case_id":"req12-disconnect","applied":"connection_close",
+            "note":"the engine has no cancel API; a client close during streaming generation takes the disconnect path"}},
+        {"step":steps[1],"attempted":bool(closed and sent_b),"observations":{"case_id":"req12-replacement"}},
+        {"step":steps[2],"attempted":bool(closed and sent_b and captured),
+            "observations":{"engine_records_read":bool(captured),"basis":"original engine records; client receipt is supporting only"}},
+    ]
+
 
 PROFILE="kubernetes-request-attempt-observation-v1"
 POLICY_TYPES={"attempt_environment_sha256":"str","attempt_target_sha256":"str","attempt_validity_start":"str","attempt_validity_end":"str"}
@@ -36,7 +62,8 @@ OBSERVATIONS={"request_attempt_trials":"list","request_attempt_native_bindings":
     "request_attempt_conflict_candidates":"list","request_attempt_unbound_asgi_events":"list","native_attempt_binding_observed":"bool",
     "late_delivery_verified":"bool","automatic_retry_verified":"bool","request_attempt_scope_complete":"bool",
     "request_attempt_asgi_events":"list","asgi_invocation_binding_observed":"bool",
-    "request_attempt_output_events":"list","request_attempt_output_links":"list","native_output_collector_binding_observed":"bool"}
+    "request_attempt_output_events":"list","request_attempt_output_links":"list","native_output_collector_binding_observed":"bool",
+    "activation_steps":"list","activation_violations":"list","activation_missing":"list","activation_scope_complete":"bool"}
 CASES=("normal-first","normal-repeat","disconnect","replacement","after")
 
 def normalize_policy(values):
@@ -165,7 +192,11 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "request_attempt_output_events":projected["output_events"],"request_attempt_output_links":projected["output_links"],
             "native_output_collector_binding_observed":projected["native_output_collector_binding_observed"],
             "late_delivery_verified":False,"automatic_retry_verified":False,"request_attempt_scope_complete":False}
+        # REQ-12 activation_* from the original engine records (2026-12-04 user decision).
+        values.update(project_activation(projected,summary["trials"],gap=bool(ctx._termination_gap)))
+        summary["captured"]=packet is not None
         normal={"attempted":bool(bycase.get("normal-first",{}).get("attempted")),
             "succeeded":all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]) if bycase else None,
             "detail":"Two explicit noncancelled requests share an external ID; no late delivery or worker reclaim proof."}
-        return {k:{"value":v,"collected":True} for k,v in values.items()},normal,[],summary
+        challenges=attempt_challenges(getattr(getattr(ctx,"check",None),"challenge_steps",()),summary["trials"],captured=packet is not None)
+        return {k:{"value":v,"collected":True} for k,v in values.items()},normal,challenges,summary

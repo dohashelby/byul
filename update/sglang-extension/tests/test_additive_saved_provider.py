@@ -76,3 +76,13 @@ def test_sglang_target_capture_provider_pins_both_packaged_readers():
     assert contract["execution_order"][0] == "inspect_target_before"
     assert callable(contract["preflight"]) and callable(contract["project"])
     assert not contract["producer_authenticated"]
+
+
+def test_sglang_readiness_projection_requires_a_bound_startup_capture():
+    provider = get_provider("sglang")
+    with pytest.raises(ValueError, match="COLLECTION_BINDING_UNVERIFIED"):
+        provider.evidence_contract(
+            "sglang_owned_readiness_phases", {}, [],
+            environment_ref={"id": "ENV-EXAMPLE", "kind": "ENV", "revision": 1, "sha256": "3" * 64},
+            target_sha256="1" * 64, attempt_sha256="2" * 64,
+        )

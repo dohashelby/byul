@@ -85,6 +85,10 @@ class SGLangProvider(EngineProvider):
             projector = (startup_budget.startup_evidence_inputs if name == "sglang_owned_startup_budget_evidence"
                          else startup_budget.startup_state_evidence_inputs)
             return projector(*args, **kwargs)
+        if name == "sglang_owned_readiness_phases":
+            from .native_b.readiness import analyze_normal_phases
+
+            return analyze_normal_phases(*args, **kwargs)
         if name == "sglang_owned_usage_network_capture":
             from .native_c.sglang_usage_network_collection import contract
 

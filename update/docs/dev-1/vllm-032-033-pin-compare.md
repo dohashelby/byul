@@ -127,4 +127,6 @@ SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot ide
   - initialization·request_termination 실행기가 받는다.
   - 준비 파일 검증은 카탈로그 판본·이미지·커밋만 받는다.
   - 지원표 `vllm-lifecycle-release-rows/2`에 initialization을 더했다. "0.32.0"을 initialization 미지원 예시로 쓰던 시험 3개는 예시를 `0.99.0`으로 옮겼다.
-- **남은 것**: profiler(`/15`·`/30`에 해당)와 termination(`/23`) 판본 행. 바뀐 함수의 의미 검토가 필요하다.
+- **남은 것과 이유**:
+  - **profiler(LIF-14)**: 0.32.0부터 `WorkerProfiler.start`·`Worker.profile`이 요청마다 `delay_iterations`·`max_iterations`를 받는다. 운영자 기본값을 요청이 덮어쓸 수 있어 profiling 한도의 의미가 바뀌었다. 판본 행만 더하면 안 되고, 관측기가 이 인자를 읽어 한도 출처를 구분하도록 고쳐야 한다. `_lifecycle_lock`이 생겼고 `set_output_name`이 모든 profiler에 불리는 것도 함께 반영해야 한다.
+  - **termination(LIF-10·12)**: 읽는 지역 변수·필드(`scheduler_output.num_scheduled_tokens`·`finished_req_ids`, `execute_model_state.input_batch.req_ids`, `req_id_to_index`)는 그대로다. 하지만 `execute_model`·`sample_tokens` 변경이 KV connector 호출, DP 동기화, 0.33.0의 KV 전송 마무리 지연(speculator 사용 시)처럼 자원 해제 시점에 닿는다. 대상 함수 없이 고정한 모듈(kv/ec connector·offloader·qwen2·chat api_router)도 바뀌었다. fence 기록까지 포함한 의미 검토 뒤 판본 행을 더한다.

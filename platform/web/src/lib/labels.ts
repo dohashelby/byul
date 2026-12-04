@@ -84,6 +84,7 @@ export const PHASE: Record<string, string> = {
 
 export const COLLECTOR_STATE: Record<string, Entry> = {
   ok: { label: "정상", tone: "accent" },
+  degraded: { label: "관측 저하", tone: "warn" },
   stale: { label: "지연", tone: "warn" },
   error: { label: "오류", tone: "error" },
   disconnected: { label: "미연결", tone: "error" },
@@ -431,7 +432,7 @@ export function stateTone(value: string | null | undefined): Tone {
   if (value == null) return "muted";
   if (["match", "ok", "passed", "verified", "registered"].includes(value)) return "accent";
   if (["drift", "error", "mismatch", "multiple_targets", "container_missing", "failed", "inconsistent", "rejected"].includes(value)) return "error";
-  if (["missing", "stale", "partial"].includes(value)) return "warn";
+  if (["missing", "stale", "partial", "degraded"].includes(value)) return "warn";
   return "muted";
 }
 

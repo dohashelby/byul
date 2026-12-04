@@ -9250,6 +9250,12 @@
                               "null"
                             ]
                           },
+                          "byul_audit_resource_usage": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
                           "byul_audit_lab_inject": {
                             "type": [
                               "boolean",
@@ -13325,6 +13331,7 @@
                     "never",
                     "ok",
                     "partial",
+                    "degraded",
                     "stale",
                     "error"
                   ]
@@ -13374,6 +13381,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/RuntimeStatus_native_receipt_detail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RuntimeStatus_engine_audit_health_detail"
                     },
                     {
                       "$ref": "#/components/schemas/RuntimeStatus_feed_detail"
@@ -13619,6 +13629,31 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "RuntimeStatus_engine_audit_health_detail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "dropped_spans",
+          "active_writers"
+        ],
+        "properties": {
+          "kind": {
+            "const": "engine_audit_health"
+          },
+          "dropped_spans": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "active_writers": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

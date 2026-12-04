@@ -33,6 +33,12 @@ function CollectorSummary({ c }: { c: Collector }) {
   const d = c.detail;
   if (!d) return null;
   const lines: [ReactNode, boolean][] = [];
+  if (d.kind === "engine_audit_health") {
+    lines.push([
+      <>누락된 감사 span <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
+      c.state === "degraded",
+    ]);
+  }
   if (d.kind === "native_receipt") {
     const state: Record<string, string> = { active: "미봉인 관측", closed: "봉인 자료(과거)", bound_reached: "기록 한도 도달", stopped: "기록 종료", unavailable: "수집 미확인" };
     lines.push([

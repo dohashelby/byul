@@ -82,6 +82,31 @@ def collector(base, source, state):
     return wait_for(observe)
 
 
+def test_gateway_exposes_audit_writer_drops_without_blocking_inference(lab):
+    from serving_runtime.audit_plugin.health import AUDIT_HEARTBEAT_SCHEMA
+
+    _, data, start, _ = lab
+    audit = data / "audit"
+    audit.mkdir(parents=True)
+    (audit / "worker.audit-heartbeat.json").write_text(json.dumps({
+        "schema_version": AUDIT_HEARTBEAT_SCHEMA,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "pid": 1,
+        "pod_uid": "test-engine-pod",
+        "healthy": True,
+        "dropped_spans": 3,
+        "written_spans": 5,
+    }))
+    base = start(engine_audit_dir=str(audit))
+    row = collector(base, "engine_audit_health", "degraded")
+    assert row["last_value"]["dropped_spans"] == 3
+    code, _, status = http(base, "/api/status")
+    assert code == 200
+    assert status["status"] == "degraded"
+    assert status["engine_audit_health"]["dropped_spans"] == 3
+    assert infer(base)[0] == 200
+
+
 def test_gateway_listener_stop_returns_connection_refused_then_recovers(lab):
     engine, _, start, apps = lab
     base = start()

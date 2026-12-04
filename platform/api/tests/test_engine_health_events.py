@@ -60,3 +60,12 @@ def test_native_scope_and_pending_loss_metadata_survive_platform_normalization()
     detail=_collector_detail(dict(source='native_receipt_observer',last_value=value))
     assert all(detail[k]==v for k,v in value.items())
     assert 'lost_at' not in detail
+
+
+def test_engine_audit_dropped_spans_retains_unknown_and_positive_counts():
+    value = {"dropped_spans": 3, "writers": [{"pid": 1}]}
+    collector = {"source": "engine_audit_health", "state": "degraded", "last_value": value}
+    assert _collector_detail(collector) == {
+        "kind": "engine_audit_health", "dropped_spans": 3, "active_writers": 1,
+    }
+    assert _collector_detail({**collector, "state": "stale"})["dropped_spans"] is None

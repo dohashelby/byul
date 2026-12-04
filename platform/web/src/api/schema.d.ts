@@ -2909,6 +2909,7 @@ export interface components {
                     allowed_media_domains_configured?: boolean | null;
                     vllm_allow_runtime_lora_updating?: boolean | null;
                     vllm_media_url_allow_redirects?: boolean | null;
+                    byul_audit_resource_usage?: boolean | null;
                     byul_audit_lab_inject?: boolean | null;
                     byul_audit_plugin_sha256?: string | null;
                     /** @enum {unknown} */
@@ -3771,7 +3772,7 @@ export interface components {
             collectors: {
                 source: string;
                 /** @enum {unknown} */
-                state: "disconnected" | "never" | "ok" | "partial" | "stale" | "error";
+                state: "disconnected" | "never" | "ok" | "partial" | "degraded" | "stale" | "error";
                 last_success_at: components["schemas"]["Common_nullable_timestamp"];
                 last_attempt_at: components["schemas"]["Common_nullable_timestamp"];
                 last_error: string | null;
@@ -3780,7 +3781,7 @@ export interface components {
                 data_origin: components["schemas"]["Common_data_origin"] | null;
                 origin_detail: components["schemas"]["Common_origin_detail"];
                 /** @description 수집원별 요약. 해당 없는 수집원은 null. */
-                detail: null | components["schemas"]["RuntimeStatus_native_receipt_detail"] | components["schemas"]["RuntimeStatus_feed_detail"] | components["schemas"]["RuntimeStatus_retention_detail"] | components["schemas"]["RuntimeStatus_metrics_detail"] | components["schemas"]["RuntimeStatus_asset_detail"] | components["schemas"]["RuntimeStatus_cilium_detail"];
+                detail: null | components["schemas"]["RuntimeStatus_native_receipt_detail"] | components["schemas"]["RuntimeStatus_engine_audit_health_detail"] | components["schemas"]["RuntimeStatus_feed_detail"] | components["schemas"]["RuntimeStatus_retention_detail"] | components["schemas"]["RuntimeStatus_metrics_detail"] | components["schemas"]["RuntimeStatus_asset_detail"] | components["schemas"]["RuntimeStatus_cilium_detail"];
             }[];
             store: {
                 /** @enum {unknown} */
@@ -3838,6 +3839,12 @@ export interface components {
             source: string;
             line: number | null;
             reason: string;
+        };
+        RuntimeStatus_engine_audit_health_detail: {
+            /** @constant */
+            kind: "engine_audit_health";
+            dropped_spans: number | null;
+            active_writers: number;
         };
         /** @description Native observer의 reader liveness와 source recorder 상태를 분리한다. 봉인 자료는 과거 요청 근거이며 향후 감시 가능성을 뜻하지 않는다. */
         RuntimeStatus_native_receipt_detail: {

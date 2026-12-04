@@ -651,6 +651,7 @@
               "never",
               "ok",
               "partial",
+              "degraded",
               "stale",
               "error"
             ]
@@ -700,6 +701,9 @@
               },
               {
                 "$ref": "#/$defs/native_receipt_detail"
+              },
+              {
+                "$ref": "#/$defs/engine_audit_health_detail"
               },
               {
                 "$ref": "#/$defs/feed_detail"
@@ -940,6 +944,16 @@
         "reason": {
           "type": "string"
         }
+      }
+    },
+    "engine_audit_health_detail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "dropped_spans", "active_writers"],
+      "properties": {
+        "kind": { "const": "engine_audit_health" },
+        "dropped_spans": { "type": ["integer", "null"], "minimum": 0 },
+        "active_writers": { "type": "integer", "minimum": 0 }
       }
     },
     "native_receipt_detail": {

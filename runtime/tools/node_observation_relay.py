@@ -41,6 +41,7 @@ import time
 from typing import Any, Callable
 
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
+from serving_runtime.audit_plugin.health import AUDIT_HEARTBEAT_MAX_BYTES, AUDIT_HEARTBEAT_SUFFIX, parse_audit_heartbeat
 from tools import node_agent_reader as reader
 from tools.node_relay_gaplog import GapLogMixin, new_gap
 
@@ -198,6 +199,7 @@ class Relay(GapLogMixin):
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.state = self._load_state()
         self._slot_names: list[str] = []
+        self._audit_heartbeat_names: list[str] = []
         self._listing_cut = False  # the engine node's audit listing left files out (reader limit)
 
     # --- state ---------------------------------------------------------------------------
@@ -453,7 +455,7 @@ class Relay(GapLogMixin):
     def _audit_keys(self) -> list[str]:
         """Stream keys to append (only `.jsonl`); the slot file names seen in the same listing are kept for `_pull_slots`."""
         keys = {k for k in self.state["streams"] if k.startswith("engine_audit/") and k.endswith(AUDIT_SUFFIX)}
-        self._slot_names, self._listing_cut = [], False
+        self._slot_names, self._audit_heartbeat_names, self._listing_cut = [], [], False
         answer = self.fetch(["list", "engine_audit"])
         if answer["ok"]:
             _need(answer, entries=list)
@@ -462,6 +464,10 @@ class Relay(GapLogMixin):
                      if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])]
             keys |= {f"engine_audit/{n}" for n in names if n.endswith(AUDIT_SUFFIX)}
             self._slot_names = sorted(n for n in names if n.endswith(SLOT_SUFFIX))
+            self._audit_heartbeat_names = sorted(
+                n for n in names if n.endswith(AUDIT_HEARTBEAT_SUFFIX)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", n)
+            )
         elif answer.get("code") != "ABSENT":
             raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))
         return sorted(keys)
@@ -514,6 +520,32 @@ class Relay(GapLogMixin):
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
         }
         self._atomic(self.audit_dir / f"{name}.relay.json", (json.dumps(note, sort_keys=True) + "\n").encode(), 0o640)  # type: ignore[operator]
+
+    def _pull_audit_heartbeats(self) -> list[str]:
+        failures = set()
+        for name in self._audit_heartbeat_names:
+            try:
+                answer = self.fetch(["read", "engine_audit", name, "0", str(AUDIT_HEARTBEAT_MAX_BYTES)])
+                if not answer["ok"]:
+                    if answer.get("code") != "ABSENT":
+                        failures.add("AUDIT_HEARTBEAT_READ_FAILED")
+                    continue
+                _need(answer, data_b64=str, eof=bool)
+                if not answer["eof"]:
+                    raise ValueError("audit heartbeat exceeds size limit")
+                data = base64.b64decode(answer["data_b64"], validate=True)
+                if len(data) > AUDIT_HEARTBEAT_MAX_BYTES:
+                    raise ValueError("audit heartbeat exceeds size limit")
+                parse_audit_heartbeat(data)
+                self._atomic(self.audit_dir / name, data, 0o640)
+            except PullFailure:
+                failures.add("AUDIT_HEARTBEAT_READ_FAILED")
+                break
+            except (KeyError, TypeError, ValueError):
+                failures.add("BAD_AUDIT_HEARTBEAT")
+            except OSError:
+                failures.add("OUTPUT_UNSAFE")
+        return sorted(failures)
 
     # --- heartbeat -----------------------------------------------------------------------
 
@@ -585,6 +617,7 @@ class Relay(GapLogMixin):
         if self.audit_dir is not None and not transport_failed:
             slots_copied, slot_failures = self._pull_slots(now)
             failures.extend(slot_failures)
+            failures.extend(self._pull_audit_heartbeats())
         if self._listing_cut:  # files known from earlier cycles are still followed; unseen ones wait for a larger limit
             failures.append("AUDIT_LIST_TRUNCATED")
         if not self._flush_gap_lines():

@@ -39,6 +39,10 @@ from serving_runtime.audit_plugin.context import (
 )
 from serving_runtime.audit_plugin.lab_inject import (is_lab_inject_enabled,
                                                      maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection)
+from serving_runtime.audit_plugin.health import (
+    AUDIT_HEARTBEAT_INTERVAL_S, AUDIT_HEARTBEAT_SCHEMA, AUDIT_HEARTBEAT_SUFFIX,
+)
+from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 
 
 def compute_file_sha256(path: str | Path) -> str:
@@ -127,6 +131,8 @@ class AuditSpanWriter:
         self.memory_sampler: Any = None
         self._unhealthy_error: str | None = None
         self._closed = False
+        self._heartbeat_stop = threading.Event()
+        self._heartbeat_worker: threading.Thread | None = None
         # Fail-closed at startup: verify output directory and file can be opened.
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh: TextIO = open(self.path, "a", encoding="utf-8")
@@ -192,6 +198,37 @@ class AuditSpanWriter:
                 "runtime_fail_closed": self.runtime_fail_closed,
             }
 
+    def start_heartbeat(self, interval_s: float = AUDIT_HEARTBEAT_INTERVAL_S) -> None:
+        if interval_s <= 0:
+            raise ValueError("audit heartbeat interval must be positive")
+        with self._lock:
+            if self._closed or self._heartbeat_worker is not None:
+                return
+            self._heartbeat_worker = threading.Thread(
+                target=self._heartbeat_loop, args=(interval_s,), name="byul-audit-heartbeat", daemon=True,
+            )
+            self._heartbeat_worker.start()
+
+    def _heartbeat_loop(self, interval_s: float) -> None:
+        pod_key = hashlib.sha256(self.pod_uid.encode()).hexdigest()[:16] if self.pod_uid else "local"
+        path = self.path.with_name(f"{self.path.stem[:80]}.{pod_key}{AUDIT_HEARTBEAT_SUFFIX}")
+        while not self._heartbeat_stop.wait(interval_s):
+            status = self.health_status()
+            document = {
+                "schema_version": AUDIT_HEARTBEAT_SCHEMA, "updated_at": _utc_iso_now(),
+                "pid": os.getpid(), "pod_uid": self.pod_uid, "healthy": status["healthy"],
+                "dropped_spans": status["dropped_spans"], "written_spans": status["written_spans"],
+            }
+            try:
+                write_atomic(
+                    path, json.dumps(document, separators=(",", ":")).encode() + b"\n",
+                    options=AtomicWriteOptions(mkstemp=True, final_mode=0o640, cleanup_after_close_error=True),
+                )
+            except OSError:
+                # Keep the last successful timestamp. The reader exposes an
+                # absent or stale heartbeat as unavailable, never as zero.
+                pass
+
     def ensure_healthy(self) -> None:
         with self._lock:
             err = self._unhealthy_error
@@ -249,6 +286,9 @@ class AuditSpanWriter:
             if self._closed:
                 return
             self._closed = True
+        self._heartbeat_stop.set()
+        if self._heartbeat_worker is not None:
+            self._heartbeat_worker.join(timeout=1.0)
         if self._queue is not None and self._worker is not None:
             try:
                 self._queue.put(None, timeout=1.0)
@@ -781,6 +821,7 @@ def register(
             fail_closed_startup=fail_closed_startup,
             slot_table=slot_table,
         )
+        writer.start_heartbeat()
     except Exception:
         reset_registered_plugin()
         raise

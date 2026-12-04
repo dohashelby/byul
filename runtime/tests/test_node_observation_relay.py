@@ -12,14 +12,18 @@ import hashlib
 import io
 import json
 import os
+import queue
 import stat
 import subprocess
+import time
 from pathlib import Path
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 import pytest
 
 from serving_runtime.gateway.management_listener import AccessRecorder
+from serving_runtime.audit_plugin.plugin import AuditSpanWriter
 from serving_runtime.observation.observation_feed import ObservationFeed
 from serving_runtime.target import assets as asset_lib
 from tools import node_agent_assets as asset_tool
@@ -113,6 +117,36 @@ def make(origin, dirs, clock=None, audit=False, expect_uid=None):
 
 def lines(path):
     return open(path, "rb").read().splitlines(keepends=True)
+
+
+def test_audit_writer_drops_survive_the_split_relay(origin, dirs):
+    from serving_runtime.audit_plugin.health import collect_audit_writer_health
+
+    origin_dir = Path(origin.roots["engine_audit"])
+    with AuditSpanWriter(origin_dir / "engine_audit.api.pid1.jsonl") as writer:
+        writer.start_heartbeat(interval_s=0.01)
+        deadline = time.monotonic() + 2
+
+        def wait_for_drops(count):
+            while collect_audit_writer_health(origin_dir)["dropped_spans"] != count:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+
+        wait_for_drops(0)
+        with patch.object(writer._queue, "put_nowait", side_effect=queue.Full):
+            assert not writer.write_event({"type": "test_span"})
+        wait_for_drops(1)
+        assert make(origin, dirs, audit=True).run_once()["ok"]
+        heartbeat, = dirs["audit"].glob("*.audit-heartbeat.json")
+        assert stat.S_IMODE(heartbeat.stat().st_mode) == 0o640
+        status = collect_audit_writer_health(dirs["audit"])
+        assert status["state"] == "degraded"
+        assert status["dropped_spans"] == 1
+        assert status["writers"][0]["updated_at"] == json.loads(heartbeat.read_bytes())["updated_at"]
+        old = collect_audit_writer_health(dirs["audit"], now=datetime.now(timezone.utc) + timedelta(seconds=60))
+        assert old["state"] == "unavailable"
+        assert old["dropped_spans"] is None
+        assert old["stale_writers"] == 1
 
 
 def out(dirs, name="access.jsonl"):

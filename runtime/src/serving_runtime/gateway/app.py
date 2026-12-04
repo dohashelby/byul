@@ -78,6 +78,7 @@ from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.route_rejections import RouteRejections
 from serving_runtime.observation.store import JsonlStore
+from serving_runtime.audit_plugin.health import collect_audit_writer_health
 
 
 class GatewayApp:
@@ -387,6 +388,15 @@ class GatewayApp:
                 on_collected=self._evaluate_asset_revalidation,
             ),
         ]
+        if config.engine_audit_dir is not None:
+            collectors.append(
+                Collector(
+                    "engine_audit_health",
+                    lambda: collect_audit_writer_health(config.engine_audit_dir),
+                    config.collector_interval_s,
+                    config.collector_stale_after_s,
+                )
+            )
         if self._native_receipts is not None:
             collectors.append(
                 Collector(
@@ -1008,6 +1018,10 @@ class GatewayApp:
         revalidation = self.revalidation_status()
         target = self.target_status()
         cache_isolation = policy_runtime["current"]["cache_isolation"]
+        audit_health = next(
+            (item for item in collectors["collectors"] if item["source"] == "engine_audit_health"),
+            None,
+        )
         return {
             "status": (
                 "ok"
@@ -1018,6 +1032,7 @@ class GatewayApp:
                 and revalidation["evaluation_status"]["ok"]
                 and revalidation["storage"]["ok"]
                 and auth_state.state != "error"
+                and (audit_health is None or audit_health["state"] != "degraded")
                 and target["gateway_hold"] is None
                 and target["verification"]["state"] == "ok"
                 and cache_isolation["ready"]
@@ -1118,6 +1133,11 @@ class GatewayApp:
                 "model_id_limit": MODEL_ID_LIMIT_NOTE,
             },
             "collectors": {item["source"]: item["state"] for item in collectors["collectors"]},
+            **({"engine_audit_health": {
+                "state": audit_health["state"],
+                "dropped_spans": (audit_health["last_value"] or {}).get("dropped_spans")
+                if audit_health["state"] in {"ok", "degraded"} else None,
+            }} if audit_health is not None else {}),
             "revalidation": {
                 "open_count": revalidation["open_count"],
                 "current_condition_count": revalidation["current_condition_count"],

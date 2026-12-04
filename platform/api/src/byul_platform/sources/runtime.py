@@ -411,7 +411,7 @@ def request_row(event: dict[str, Any]) -> dict[str, Any]:
 # --- 상태 → runtime-status -------------------------------------------------------
 
 _APPROVAL_STATES = {"not_configured", "verified", "last_verified", "unverified", "rejected", "error"}
-_COLLECTOR_STATES = {"disconnected", "never", "ok", "partial", "stale", "error"}
+_COLLECTOR_STATES = {"disconnected", "never", "ok", "partial", "stale", "error", "degraded"}
 
 
 def _d(value: Any) -> dict[str, Any]:
@@ -459,6 +459,14 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
     value = item.get("last_value")
     if not isinstance(value, dict):
         return None
+    if source == "engine_audit_health":
+        dropped = value.get("dropped_spans")
+        return {
+            "kind": "engine_audit_health",
+            "dropped_spans": dropped if item.get("state") in {"ok", "degraded"}
+            and type(dropped) is int and dropped >= 0 else None,
+            "active_writers": len(_l(value.get("writers"))),
+        }
     if source == "native_receipt_observer":
         return {"kind":"native_receipt", "capture_state":_str_or_none(value.get("capture_state")),
             "producer_updated_at":_str_or_none(value.get("producer_updated_at")),

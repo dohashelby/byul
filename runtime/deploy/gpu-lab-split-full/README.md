@@ -44,4 +44,4 @@ CSI `ReadWriteOncePod`를 선택할 때는 EBS CSI 노드 DaemonSet의 선택자
 
 기준 배치에서 엔진 등록 직후 엔진 감사 JSONL의 `dependency_inventory` 행을 확인한다. 검토자는 설치·로드 패키지의 이름과 판본, 그리고 로드된 최상위 모듈 목록을 검토한다. 승인한 API 프로세스 행의 `inventory`와 `sha256`을 환경 A의 `deployment.launch_settings.byul_engine_dependency_inventory`와 `byul_engine_dependency_sha256`에 함께 넣고 기존 정책 묶음 승인·내보내기·검증을 실행한다. 묶음을 적용할 때 목록과 SHA-256을 다시 대조한다.
 
-필요하면 같은 승인 목록의 `loaded_modules` 배열을 엔진 배치의 `BYUL_AUDIT_APPROVED_MODULES`에 JSON으로 전달해 감사 행도 같은 기준을 적용한다. 이 값이 비어 있는 배치에서는 감사 훅이 등록 후 성공적으로 적재된 새 최상위 모듈을 기록한다. Gateway는 서명된 정책 묶음의 목록으로 승인 밖 개수를 판정한다. 현재 Pod의 API 작성기 heartbeat에서 목록을 확인하므로 이미지 digest가 같아도 패키지 추가·제거·판본 변경을 표시한다. 관측 상태의 개수는 프로세스별 반복을 합친 고유 모듈 수다. 요청 처리는 계속한다.
+필요하면 같은 승인 목록의 `loaded_modules` 배열을 엔진 배치의 `BYUL_AUDIT_APPROVED_MODULES`에 JSON으로 전달해 감사 행도 같은 기준을 적용한다. 이 값이 비어 있는 배치에서는 감사 훅이 등록 후 성공적으로 적재된 새 최상위 모듈을 기록한다. Gateway는 검증한 정책 묶음의 승인 목록으로 승인 밖 개수를 판정한다. 현재 Pod의 API 작성기 heartbeat에서 목록을 확인하므로 이미지 digest가 같아도 패키지 추가·제거·판본 변경을 표시한다. 관측 상태의 개수는 프로세스별 반복을 합친 고유 모듈 수다. 요청 처리는 계속한다.

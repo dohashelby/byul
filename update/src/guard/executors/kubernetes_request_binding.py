@@ -57,6 +57,13 @@ class KubernetesRequestBindingExecutor(RequestBindingExecutor):
         return ctx.api_model
 
     def _template_snapshot(self,ctx,identity,argv,deadline):
+        # The declared guard sensor arguments follow the launch argv exactly (LIF-01 closed values,
+        # 2026-12-04 lifecycle middleware); an invalid declaration fails the identity.
+        from .kubernetes_normal_startup_load import sensor_overlay
+        try:
+            argv=[*argv,*sensor_overlay(ctx.target)[1]]
+        except (TypeError,ValueError):
+            return None
         return ctx.cprobe.template_snapshot(identity,argv,ctx.target["engine"].get("command"),_READ_TEMPLATE)
 
     def run(self,check,env,policy_values,adapter,workdir):

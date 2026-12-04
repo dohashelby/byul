@@ -314,3 +314,37 @@ def test_image_identity_lookup_uses_remaining_deadline_and_does_not_overrun(monk
     ctx = SimpleNamespace(target=data, env=environment(engine={"name": "vllm", "version": "0.31.0", "image_digest": IMAGE}))
     assert executor._snapshot(ctx, data["comparison_config"]["launch"], 4) is None
     assert calls == ([("inspect", 4)] if expires_after == "inspect" else [("inspect", 4), ("image-info", 3)])
+
+
+REQUEST_LOGGING = {"schema": "guard-request-logging/1", "profile": "request-info-v1",
+                   "args": ["--enable-log-requests", "--max-log-len", "512"], "environment": dict(_ENV)}
+
+
+def _request_logging_target(data):
+    launch = data["comparison_config"]["launch"]
+    del launch["log_profile"]
+    launch["request_logging"] = deepcopy(REQUEST_LOGGING)
+
+
+def test_the_campaign_request_logging_declaration_admits_the_reviewed_profile(tmp_path):
+    draft, world = run(tmp_path, mutate_target=_request_logging_target)
+    assert len(world.requests) == 7 and judge(draft).verdicts["security"] == Verdict.PASS
+
+
+def test_declared_profile_matches_only_the_exact_contract_launch_fields():
+    from guard.executors.log_integrity import _declared_profile, _manifest
+    contract = VllmAdapter().native_log_contract(IMAGE, "0.31.0")
+    assert _declared_profile({"log_profile": contract}, contract)
+    assert _declared_profile({"request_logging": deepcopy(REQUEST_LOGGING)}, contract)
+    for change in ({"args": ["--enable-log-requests", "--max-log-len", "1024"]}, {"args": ["--enable-log-requests"]},
+                   {"environment": {**_ENV, "VLLM_LOGGING_COLOR": "1"}}, {"environment": {}},
+                   {"schema": "guard-request-logging/2"}, {"profile": "request-info-v2"}, {"extra": None}):
+        assert not _declared_profile({"request_logging": {**REQUEST_LOGGING, **change}}, contract)
+    assert not _declared_profile({}, contract) and not _declared_profile(None, contract)
+    assert not _declared_profile({"request_logging": deepcopy(REQUEST_LOGGING)}, {**contract, "max_log_len": 1024})
+    # The same manifest in its docker.io spelling; other registries and digests stay themselves.
+    gpu = "vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b"
+    assert _manifest("docker.io/" + gpu) == gpu and _manifest(gpu) == gpu
+    assert _manifest("ghcr.io/" + gpu) == "ghcr.io/" + gpu and _manifest(None) is None
+    assert VllmAdapter().native_log_contract(_manifest("docker.io/" + gpu), "0.31.0") == contract
+    assert VllmAdapter().native_log_contract(_manifest("docker.io/" + gpu), "0.30.0") is None

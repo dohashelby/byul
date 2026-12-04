@@ -36,6 +36,34 @@ _ENV = {"VLLM_CONFIGURE_LOGGING": "1", "VLLM_LOGGING_LEVEL": "INFO", "VLLM_LOGGI
 _LOGGER_SHA = "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010"
 _FORMATTER_SHA = "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+REQUEST_LOGGING_SCHEMA = "guard-request-logging/1"
+
+
+def _manifest(image):
+    """The contract lookup key: the same manifest in its `docker.io/` spelling (as the Kubernetes
+    target, ENV and Pod name it) is that manifest. Any other registry or digest stays itself."""
+    return image.removeprefix("docker.io/") if type(image) is str else image
+
+
+def _declared_profile(launch, contract):
+    """The target declares exactly the reviewed native INFO launch of `contract`.
+
+    Either the managed launch's full contract copy (`log_profile`) or the campaign's release-neutral
+    request logging declaration (2026-12-04), whose arguments and environment must equal the
+    contract's launch fields. The running Pod is compared separately (`_snapshot`).
+    """
+    if type(launch) is not dict:
+        return False
+    if launch.get("log_profile") == contract:
+        return True
+    declared = launch.get("request_logging")
+    return bool(type(declared) is dict
+                and set(declared) == {"schema", "profile", "args", "environment"}
+                and declared["schema"] == REQUEST_LOGGING_SCHEMA
+                and declared["profile"] == contract.get("profile")
+                and declared["args"] == ["--enable-log-requests", "--max-log-len", str(contract.get("max_log_len"))]
+                and declared["environment"] == contract.get("environment")
+                and declared["environment"] == _ENV)
 
 
 class LogIntegrityExecutor(HttpCheckExecutor):
@@ -182,15 +210,20 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         attempted = dict.fromkeys(STEPS, False)
         method = getattr(ctx.adapter, "native_log_contract", None)
         try:
-            contract = method(ctx.env.engine.image_digest, ctx.env.engine.version) if callable(method) else None
+            contract = method(_manifest(ctx.env.engine.image_digest), ctx.env.engine.version) if callable(method) else None
         except Exception:
             contract = None
-        supported = bool(type(contract) is dict and contract.get("profile") == "request-info-v1"
-                         and contract.get("logger_sha256") == _LOGGER_SHA
-                         and contract.get("formatter_sha256") == _FORMATTER_SHA
-                         and launch.get("log_profile") == contract)
+        reviewed = bool(type(contract) is dict and contract.get("profile") == "request-info-v1"
+                        and contract.get("logger_sha256") == _LOGGER_SHA
+                        and contract.get("formatter_sha256") == _FORMATTER_SHA)
+        supported = reviewed and _declared_profile(launch, contract)
         before_identity = self._snapshot(ctx, launch, deadline) if supported else None
         verified = bool(before_identity)
+        # The gap text stays the one the predicate projection admits (its closed initial-gap set);
+        # the cause is a separate code in the summary.
+        profile_status = ("NATIVE_LOG_CONTRACT_UNAVAILABLE" if not reviewed
+                          else "NATIVE_LOG_LAUNCH_PROFILE_UNDECLARED" if not supported
+                          else "NATIVE_LOG_IDENTITY_UNVERIFIED" if not verified else None)
         if not verified:
             gaps.append("owned native INFO engine identity, actual logging controls or reviewed profile unavailable")
         if values["collector_profile"] != PROFILE or values["client_request_id_trust"] != "untrusted_correlation":
@@ -319,6 +352,7 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         return ({key: {"value": value, "collected": True} for key, value in obs.items()}, normal,
                 [{"step": step, "attempted": attempted[group]} for step, group in zip(ctx.check.challenge_steps, STEPS)],
                 {"coverage_gaps": sorted(set(gaps)), "violations": sorted(set(violations)),
+                 "log_profile_status": profile_status,
                  "fixture": {"profile": PROFILE, "endpoint": "/v1/completions", "max_tokens": 1,
                              "groups": list(STEPS), "policy": values, "bounded_requests": 7},
                  "reference_display": "separate EVD artifact; not RPT main content or an enterprise collector"})

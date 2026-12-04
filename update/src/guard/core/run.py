@@ -155,9 +155,23 @@ def run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *, only_side:
         return run_plan_locked(store, pack, plan, cfg, only_side=only_side)
 
 
+DISPATCH_SUBSET_INVALID = "DISPATCH_CHECK_SUBSET_INVALID"
+
+
 def run_plan_locked(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *,
-                    only_side: Side | None = None) -> list[Evidence]:
-    """Dispatch under the PLAN lock held by the caller across lifecycle transitions."""
+                    only_side: Side | None = None, check_ids: frozenset[str] | None = None) -> list[Evidence]:
+    """Dispatch under the PLAN lock held by the caller across lifecycle transitions.
+
+    `check_ids` lets an update coordinator dispatch one side in more than one pass
+    within the same attempt (e.g. checks that need a later owned supply window). It
+    only narrows which selected PLAN items are dispatched in this call; selection,
+    dispatch order, the recipe check and existing-evidence handling are unchanged.
+    """
+    if check_ids is not None:
+        selected = {item.check_id for item in plan.items if item.selected}
+        if (plan.mode != Mode.update or type(check_ids) is not frozenset or not check_ids
+                or any(type(cid) is not str for cid in check_ids) or not check_ids <= selected):
+            raise ValueError(DISPATCH_SUBSET_INVALID)
     from .execution_recipe import configuration_sha256, validate_policy_time
     requested = cfg.requested if cfg.requested is not None else cfg.raw
     if plan.mode != Mode.update:
@@ -208,7 +222,8 @@ def run_plan_locked(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *,
 
     verify_recipe()
     cfg.attempt_id = cfg.attempt_id or new_id('ATTEMPT')
-    return _run_plan(store, pack, plan, cfg, environments, policy, verify_recipe=verify_recipe, only_side=only_side)
+    return _run_plan(store, pack, plan, cfg, environments, policy, verify_recipe=verify_recipe, only_side=only_side,
+                     check_ids=check_ids)
 
 
 def recover_pending_locked(store: Store, plan: Plan, attempt_id: str) -> list[Evidence]:
@@ -230,7 +245,8 @@ def recover_pending_locked(store: Store, plan: Plan, attempt_id: str) -> list[Ev
 
 
 def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[Environment], policy: Policy, *,
-              verify_recipe: Callable[..., None], only_side: Side | None = None) -> list[Evidence]:
+              verify_recipe: Callable[..., None], only_side: Side | None = None,
+              check_ids: frozenset[str] | None = None) -> list[Evidence]:
     if plan.inputs.pack != pack.ref():
         raise ValueError("plan was made with a different pack revision")
     requested = cfg.requested if cfg.requested is not None else cfg.raw
@@ -298,6 +314,8 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
     for item in sorted(plan.items, key=dispatch_order):
         if not item.selected:
             continue  # INV-10
+        if check_ids is not None and item.check_id not in check_ids:
+            continue  # dispatched in another pass of the same attempt
         check = pack.checks[item.check_id]
         for side, env in _sides(plan, envs):
             if only_side is not None and side != only_side:

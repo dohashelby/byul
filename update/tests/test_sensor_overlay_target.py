@@ -88,6 +88,33 @@ def test_exact_overlay_on_the_recorded_stock_container_qualifies():
         "HF_HUB_OFFLINE", "VLLM_USE_V2_MODEL_RUNNER", "HOME"]
 
 
+MIDDLEWARE = ["--middleware", "guard_lifecycle_sensor.Middleware"]
+
+
+def test_the_lifecycle_middleware_alone_qualifies_when_declared_and_running():
+    # 2026-12-04 user decision: the campaign overlay carries the lifecycle ASGI middleware, no profiler config.
+    target, pod = stock_target(), overlay_pod()
+    target["guard_sensor_overlay"]["args"] = list(MIDDLEWARE)
+    pod["spec"]["containers"][0]["args"] = ARGV + MIDDLEWARE
+    value = subject.qualify(target, pod, "engine")
+    assert value["pod_uid"] == UID and value["excluded_mounts"] == sorted(OVERLAY_NAMES)
+    assert subject.statically_declared(target) is True
+
+
+@pytest.mark.parametrize("change", ["declared-not-running", "running-not-declared", "other-class"])
+def test_the_lifecycle_middleware_must_match_the_declaration_exactly(change):
+    target, pod = stock_target(), overlay_pod()
+    container = pod["spec"]["containers"][0]
+    if change == "declared-not-running":
+        target["guard_sensor_overlay"]["args"] = list(MIDDLEWARE)
+    elif change == "running-not-declared":
+        container["args"] = ARGV + MIDDLEWARE
+    else:
+        target["guard_sensor_overlay"]["args"] = list(MIDDLEWARE)
+        container["args"] = ARGV + [MIDDLEWARE[0], "other.Middleware"]
+    assert "SUP04_ARGS_CHANGED" in codes(target, pod)
+
+
 def _mutate(change):
     target, pod = stock_target(), overlay_pod()
     container, spec = pod["spec"]["containers"][0], pod["spec"]
@@ -316,19 +343,36 @@ def test_reader_checks_pass_the_gate_only_with_a_static_overlay_declaration(tmp_
         LAB_TARGET_REQUIRED + "; LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED")
 
 
+@pytest.mark.parametrize("check,executor", [("LIF-07", "initialization"), ("LIF-14", "profiler_observation"),
+                                            ("REQ-06", "stored_responses")])
+def test_opened_lab_checks_pass_the_gate_with_the_static_overlay_declaration(tmp_path, check, executor):
+    # 2026-12-04 user decision: the D6 lab-only stop is replaced by the static declaration here and
+    # the stock overlay admission (Pod qualification, owned namespaces) inside the executor.
+    assert lab_target_gap(check, executor, _write(tmp_path, stock_target())) is None
+    assert lab_target_gap(check, executor, _write(tmp_path, {"lab": False})) == (
+        LAB_TARGET_REQUIRED + "; LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED")
+    assert lab_target_gap(check, executor, _write(tmp_path, {"lab": True})) is None
+
+
+def test_req06_declaration_needs_no_sensor_part():
+    # REQ-06 reads no sensor record: its gate asks the declaration for no part; the readers ask for lifecycle.
+    from guard.executors.kubernetes_lab_targets import STOCK_OVERLAY_PARTS
+    assert STOCK_OVERLAY_PARTS[("REQ-06", "stored_responses")] == frozenset()
+    assert {STOCK_OVERLAY_PARTS[key] for key in STOCK_OVERLAY_PARTS if key[0] != "REQ-06"} == {subject.READER_PARTS}
+    assert subject.statically_declared(stock_target(), frozenset())
+
+
 @pytest.mark.parametrize("check,executor,cause", [
-    ("LIF-07", "initialization", "LAB_CAUSE_INITIALIZATION_OWNED_LAB_ONLY"),
-    ("LIF-14", "profiler_observation", "LAB_CAUSE_PROFILER_CONTROL_STATE_CHANGE"),
-    ("REQ-06", "stored_responses", "LAB_CAUSE_STORED_OBJECT_STATE_CHANGE"),
     ("OBS-05", "boundary_egress", "LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV"),
+    ("REQ-08", "input_validation", "LAB_CAUSE_NATIVE_INPUT_CAPTURE_OWNED_LAB_ONLY"),
 ])
-def test_state_changing_checks_stop_before_access_even_with_the_overlay(tmp_path, check, executor, cause):
+def test_remaining_lab_checks_stop_before_access_even_with_the_overlay(tmp_path, check, executor, cause):
     assert lab_target_gap(check, executor, _write(tmp_path, stock_target())) == f"{LAB_TARGET_REQUIRED}; {cause}"
     assert lab_target_gap(check, executor, _write(tmp_path, {"lab": True})) is None
 
 
 def test_not_run_stops_carry_no_example_origin():
-    # LIF-07 and LIF-14 stop before access: their NOT_RUN record is at most DECLARED, so official holds.
+    # A stop before access (OBS-05, REQ-08, an undeclared overlay): its NOT_RUN record is at most DECLARED, so official holds.
     from guard.core.run import _not_run_origin
     assert _not_run_origin(SimpleNamespace(data_origin="MEASURED")) == DataOrigin.DECLARED
 

@@ -1,3 +1,62 @@
+## 2026-12-04 — 공급 대조 추가 기동(공급 창): 기반 두 가지만 구현, 창 자체는 미연결
+
+- 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 둘째 항목)과 설계를 코드와 대조했다. 이번에는 아래 기반 두 가지만 넣었다. 일괄 동작은 바뀌지 않는다.
+  - `tools/campaign_config.SUPPLY_WINDOW_CHECKS`: 결정 범위 10개(LIF-01, SUP-03·04·05·07·08·09·10·11·12)를 상수로 두었다. 제외 집합(`UPDATE_SCOPE_EXCLUDED`)과 겹치면 import 때 멈춘다. 아직 아무 경로도 이 상수를 쓰지 않는다.
+  - `core/run.run_plan_locked(..., check_ids=...)`: 같은 attempt에서 한 판본을 여러 번에 나눠 dispatch할 수 있게 했다. update PLAN의 선택된 항목만 받고, 그 밖이면 `DISPATCH_CHECK_SUBSET_INVALID`로 멈춘다. 선택·순서·recipe 확인·기존 증거 처리는 그대로다.
+- 하지 않은 것: guard 창 handshake(application), 창 입력 지연(requested_input_paths·recipe binding), front step 공급 Pod, SUP-05·07·09·10·11 probe. 공급 Pod를 띄우지 않았고 일괄 설정도 바꾸지 않았다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_run.py`(두 번 나눈 dispatch, 잘못된 부분집합 6가지, update가 아닌 PLAN 거부), `tests/test_campaign_config.py`(범위 상수).
+- 막힌 것: 서명 기록 출처(SUP-07·09·10·11·12·LIF-01 PASS 조건 `supply_boot_record_authenticated`), 출처 MEASURED 문구와 supply_boot 실행기 DECLARED의 충돌, 생산 Pod `lab: true`, SUP-03·04 PASS 규칙 부재, SUP-08 fixture 모델 신원·새 자원. 사용자 결정이 필요하다.
+
+## 2026-12-04 — lab 전용 점검을 기본 대상에서 연다(12회차 FAIL 결정, LIF-07·LIF-14·REQ-06)
+
+- 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 셋째 항목)을 코드와 대조했다. 그중 바로 열 수 있는 LIF-07·LIF-14·REQ-06의 D6 NOT_RUN 관문을 "정적 오버레이 선언 + 실행기 안의 기본 대상 오버레이 입장"으로 바꿨다(설계 [10절](docs/dev-1/stock-overlay-observation-target.md#10-2026-12-04-확장-lab-전용-점검을-기본-대상에서-연다-cigpu-확인-전)).
+  - `sensor_overlay_target.admit`는 Pod 자격을 확인하고, 상태를 바꾸는 점검이면 binding 역할 namespace 전부에 `byul.lab/owned=true` 표식과 UID가 맞는지도 확인한다. 같은 모듈에 `valid_admission`과 `recheck_admission`을 더했다.
+  - `kubernetes_lab_targets.STOCK_OVERLAY_PARTS`: LIF-07·LIF-14는 lifecycle part를, REQ-06은 빈 part 집합을 쓴다. OBS-05와 REQ-08은 lab 관문에 그대로 둔다.
+  - 세 transport 생성자는 `lab: false` 대상을 유효한 입장 문서가 있을 때만 받는다. LIF-14 trace fault는 lab 전용으로 남긴다.
+  - 기본 대상에서 실행기 출처는 DECLARED다. LIF-14는 봉인하지 않고 checkpoint로 닫으며 `PROFILER_CONTROL_PROFILER_NOT_DECLARED`(D4)를 남긴다. LIF-07 사전 확인은 Pod를 읽지 않는다. A 소유 `engine_startup_binding`은 고치지 않았다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험:
+  - 새 시험: `tests/test_stock_overlay_admission.py`(입장 단위 시험, transport 생성자, LIF-14·REQ-06 실행기)
+  - 바꾼 시험: `test_sensor_overlay_target.py`·`test_campaign_abort_causes.py`·`test_sensor_overlay_executors.py`(D6 NOT_RUN 단언을 새 결정으로 바꿈)
+  - 더한 시험: `test_initialization_preparation.py`(LIF-07 기본 대상 사전 확인)
+- 다음 단계: 13회차에서 확인할 것:
+  - LIF-07·LIF-14·REQ-06이 NOT_RUN 대신 실행되는지
+  - 요약 `stock_overlay_admission.admitted`와 `recheck_verified`
+  - REQ-06·LIF-14 소유 namespace 확인
+  - LIF-14 제어 응답 404
+- 막힌 것(보고, 결정·재자격 필요):
+  - REQ-08·09 전체 matrix: lab 관문이 생산자 해시 파일 `native_input_link.py`에 있다.
+  - REQ-10: 정책 옵션, runner schema, 엔진 env, callback 자산 문제가 남아 있다.
+  - REQ-19·20: fence 간섭, V2 runner, 0.30.0 고정값 문제가 남아 있다.
+  - REQ-12: activation_*을 만들려면 lab_activation 배선이 필요하다.
+  - LIF-07 실행기 run 경로(입장 → reader → recheck → DECLARED)의 실행기 수준 시험은 아직 없다. transport·사전 확인 시험만 있다.
+
+## 2026-12-04 — OBS-09 요청 로그 켜고 측정(12회차 FAIL 결정, 시험 한정)
+
+- 한 일: 사용자 결정("로그 켜고 측정", `DECISIONS.md` 2026-12-04)대로 일괄 두 판본에 같은 요청 로그 기동을 넣고 OBS-09가 그 기동을 받게 했다.
+  - 앞단: `stock_capture.render_side(..., request_logging=True)`가 `--enable-log-requests --max-log-len 512`를 원래 기동 인자 끝에, `VLLM_LOGGING_*` env 5개를 원본 환경에 넣는다(값은 `fixed_native_log_profile`에서 읽음, `VLLM_LOGGING_CONFIG_PATH` 없음). 판본 profile이 다른 켜기 인자를 기록하면(0.7.0 `[]`) `MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED`. 대상 `comparison_config.launch.request_logging`은 두 판본에 같다. `prepare_side`(일괄·preboot)가 켠다. 다른 호출자는 기본값 False로 그대로다.
+  - 앞단 Pod 대조(`_check_pod_spec`)와 LIF-01 계열 `_verify_launch`가 API의 빈 값 생략 행을 `""`로 읽는다(valueFrom은 거부).
+  - `image_sources` 수집 상한 64 MiB → 16 MiB − 1. 11·12회차 `MAIN_CAPTURE_UNAVAILABLE`의 원인(파이프 상한 위반)이다.
+  - OBS-09: 계약을 `docker.io/` 접두를 뗀 같은 manifest로 찾는다. 선언(`request_logging`)은 계약의 `max_log_len`·environment와 정확히 같아야 한다(기존 `log_profile` 경로 유지). Kubernetes 신원 확인은 인자 끝을 `[*launch.argv, *선언 오버레이 args]`로 대조한다. 원인 코드는 요약 `log_profile_status`. 판정 규칙·정책·시험 7건은 그대로다.
+  - 문서: `docs/dev-1/campaign-aws-run-causes.md` OBS-09 절.
+- 테스트 결과: 로컬 실행 없음. `test_campaign_update.py`(render 추가분·두 판본 동일·0.7.0 거부·API 빈 값·image-sources 상한 회귀·e2e 인자/env), `test_kubernetes_log_integrity.py`(docker.io 후보 7건 실행, 0.30.0 요청 0건, 선언 불일치, 오버레이 args 끝), `test_log_integrity.py`(선언 경로·`_declared_profile`·`_manifest`), `test_lif01_sensor_overlay.py`(빈 값 행·로그 인자 + 오버레이)를 PR CI로 확인한다.
+- 다음 단계: preboot로 두 판본이 `--max-log-len`을 받는지 확인 → 13회차. 판본별 `image-sources.json`이 나오면 CI·원격에서 `tools/obs09_release_row.py`.
+- 막힌 것: 0.30.0 로그 계약 행(생산자 해시 `adapters/vllm.py`, 실제 이미지 바이트 대조 전)이 없어 기준 OBS-09는 원인이 기록된 FAIL이다. "본문·비밀이 로그에 남으면 위반"은 OBS-03 정책이고 OBS-03 Kubernetes 실행기는 평문 INFO 줄을 보지 못한다(팩 gap, 결정 필요). middleware 오버레이 args가 붙으면 고정 신원 파일 `kubernetes_http.template_snapshot`(args == launch argv)이 REQ-07·SUP-03에서 어긋난다(middleware 작업 쪽 확인 필요). `release/reviewed-source.json`은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-04 — 두 판본에 lifecycle middleware만 붙이기(12회차 FAIL 결정 1)
+
+- 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 "12회차 FAIL 원인별 결정 3건" 첫 항목)대로 일괄 두 판본의 엔진 기동에 `--middleware guard_lifecycle_sensor.Middleware` 두 인자만 붙인다. `--profiler-config`는 붙이지 않는다(D4 유지).
+  - 제품: `kubernetes_normal_startup_load.sensor_overlay`가 args로 `[]`, middleware 두 인자, middleware + LIF-14 profiler config 네 인자만 받는다. 그 밖의 길이·순서·다른 클래스·중복·`--profiler-config` 단독은 `LIF01_BOOT_LAUNCH_UNQUALIFIED`다. LIF-01 실행 확인, SUP-04 `classify_code_surface`, `sensor_overlay_target.declaration/qualify`가 이 함수를 함께 써서 middleware 단독 형태를 받는다. 센서·생산자 파일은 고치지 않았다.
+  - 앞단: `attach_sensors(..., middleware=True)`(bool만, lifecycle part 필수, profiler와 함께면 네 인자에 middleware 한 번). `prepare_side`가 execute·preboot 모두 이 형태로 붙인다. preboot는 선언 args가 정확히 두 인자인지 본다(`PREBOOT_PROFILER_ARGUMENTS_PRESENT`, 새 `PREBOOT_OVERLAY_ARGUMENTS_CHANGED`). SUP-04 제외 args도 두 인자여야 한다.
+  - 시간 해석 조건: 일괄·preboot 결과에 `sensor_overlay_conditions`(판본별 args, 감싼 middleware, 영향 범위 LIF-03·REQ-17·REQ-18)를 진단으로 남긴다. 증거가 아니다.
+  - 문서: `docs/dev-1/stock-overlay-observation-target.md` LIF-14 행과 D4 절.
+- 테스트 결과: 로컬 실행 없음. `test_lif01_sensor_overlay.py`·`test_sensor_overlay_target.py`·`test_execution_scope.py`·`.github/scripts/gpu63/test_campaign_update.py`(D4 "middleware 없음" 단언을 새 결정으로 바꿈, preboot 다른 args 두 사례, strip 사례)를 PR CI로 확인한다.
+- 다음 단계: preboot로 두 판본 READY(센서 load, middleware import)를 확인한 뒤 일괄 재실측. LIF-10(0.31.0)·LIF-12·REQ-12에서 SELECTION 행 `asgi_request_sha256`과 binding이 생기는지, journal 크기·EVENT_BOUND를 본다.
+- 막힌 것(이번 범위 밖, 결정 필요): middleware만으로는 세 점검이 PASS가 되지 않는다.
+  - 세 실행기 모두 `challenges`를 남기지 않아 PASS 관문의 "챌린지 전부 시도"가 성립하지 않는다. 팩 단계(LIF-10 취소·연결 종료 각각, LIF-12 retry 주체·상한·비용 연결, REQ-12 늦은 결과 대조)를 실제로 하지 않으므로 attempted로 표시할 수 없다.
+  - REQ-12 실행기는 activation_* 판정 입력을 만들지 않는다. "lab 전용 점검을 기본 대상에서 연다" 결정은 관문 해제만 정해 이 부족분을 덮지 않는다.
+  - LIF-10 기준 판본(0.30.0) /37 합성에는 termination 소스 행이 없어 activation_scope_complete가 항상 False다. 검토된 0.30.0 소스 행 추가는 생산자 해시 변경이라 GPU 재자격이 필요하다.
+  - 기본 대상에서도 sensor_overlay_target이 네 인자 profiler 형태를 받는다. 막으려면 별도 결정이 필요하다.
+
 ## 2026-12-04 — 판정은 보안 PASS/FAIL만(binary-v2), FAIL마다 사유
 
 - 한 일: 사용자 결정(2026-12-04)대로 새 판정 binary-v2를 넣었다. 보안 판정 하나이고 값은 PASS 또는 FAIL뿐이다. 기능·성능은 판정하지 않는다(v2 RES·보고서에서 빠짐).

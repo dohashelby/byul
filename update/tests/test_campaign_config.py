@@ -252,3 +252,13 @@ def test_shared_lifecycle_session_members_share_one_prepared_per_side():
         campaign.merge_fragments(other, PACK, [
             ("baseline", {PACK.checks["LIF-10"].executor: {"prepared": "/a/manifest.json"}}, "LIF-10"),
             ("baseline", {PACK.checks["LIF-14"].executor: {"prepared": "/b/manifest.json"}}, "LIF-14")])
+
+
+def test_supply_window_scope_is_the_decided_set_and_stays_outside_every_exclusion():
+    # 2026-12-04 user decision: an extra boot per version only for these in-scope supply checks.
+    assert campaign.SUPPLY_WINDOW_CHECKS == {"LIF-01", "SUP-03", "SUP-04", "SUP-05", "SUP-07", "SUP-08",
+                                             "SUP-09", "SUP-10", "SUP-11", "SUP-12"}
+    assert not campaign.SUPPLY_WINDOW_CHECKS & campaign.UPDATE_SCOPE_EXCLUDED
+    # The earlier exclusions stay as decided.
+    assert campaign.SUPPLY_REBOOT_CHECKS == {"LIF-02", "PLT-03", "PLT-05", "SUP-13", "SUP-15", "SUP-16"}
+    assert all(cid in PACK.checks and not PACK.checks[cid].retired for cid in campaign.SUPPLY_WINDOW_CHECKS)

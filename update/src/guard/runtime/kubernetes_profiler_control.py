@@ -2,6 +2,12 @@
 
 Reuses bounded HTTP and target verification, plus the opt-in owned trace fixture.
 No engine lifecycle, dynamic routes, credentials, body previews or backend-state claim.
+
+A stock (`lab: false`) target is accepted only with a state-changing stock overlay
+admission (`executors.sensor_overlay_target.admit`, 2026-12-04 user decision): the Pod
+qualified against its declared overlay and every bound role namespace owned
+(`byul.lab/owned=true`). The owned trace fault writes into the engine container and stays
+lab-only.
 """
 
 from guard.adapters.engine_profiles import supports
@@ -22,10 +28,19 @@ CONTROL_PATHS = {'start': '/start_profile', 'stop': '/stop_profile',
 
 
 class KubernetesProfilerControlHTTP(KubernetesHTTP):
-    def __init__(self, target, env, **kwargs):
-        if target.get('lab') is not True or not supports(env.engine.name, env.engine.version):
+    def __init__(self, target, env, *, stock_admission=None, **kwargs):
+        if not supports(env.engine.name, env.engine.version):
+            raise KubernetesBindingError()
+        if target.get('lab') is not True and (target.get('lab') is not False or not callable(stock_admission)):
             raise KubernetesBindingError()
         super().__init__(target, env, profile=REQUEST_BINDING_PROFILE, **kwargs)
+        self.stock_admission = None
+        if target.get('lab') is False:
+            from guard.executors.sensor_overlay_target import valid_admission
+            document = stock_admission(self)
+            if not valid_admission(document, self.binding['engine']['pod_uid'], state_change=True):
+                raise KubernetesBindingError()
+            self.stock_admission = deepcopy(document)
         self._last_slot = -1; self._control_token = None
         self._trace_receipt = None; self._trace_recovery = None; self._trace_session = None
         self._trace_attempts = []
@@ -35,6 +50,8 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
 
     def trace_fault(self, session, action):
         """Existing dedicated lab only; one arm and one exact-marker recovery."""
+        if self.lab is not True or self.stock_admission is not None:
+            raise KubernetesBindingError()
         if type(session) is not str or re.fullmatch('[0-9a-f]{32}', session) is None:
             raise KubernetesBindingError()
         with self.lock:
@@ -132,4 +149,7 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
             fault_injection_implemented=True, actual_backend_state_verified=False,
             trace_fault_receipt=deepcopy(self._trace_receipt), trace_recovery_receipt=deepcopy(self._trace_recovery),
             trace_fault_attempts=list(self._trace_attempts))
+        if self.stock_admission is not None:
+            result.update(target_class='stock_sensor_overlay',
+                stock_admission_sha256=sha256_hex(canonical_json(self.stock_admission)))
         return result

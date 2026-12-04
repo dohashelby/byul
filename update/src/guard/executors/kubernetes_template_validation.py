@@ -92,6 +92,10 @@ class KubernetesTemplateValidationExecutor(TemplateValidationExecutor):
 
     def _identity_snapshot(self, ctx, identity, argv, deadline):
         try:
+            # The declared guard sensor arguments follow the launch argv exactly (LIF-01 closed values,
+            # 2026-12-04 lifecycle middleware); an invalid declaration fails the identity.
+            from .kubernetes_normal_startup_load import sensor_overlay
+            argv = [*argv, *sensor_overlay(ctx.target)[1]]
             snap = ctx.cprobe.template_snapshot(identity, argv, ctx.target["engine"].get("command"), _READ_TEMPLATE)
         except Exception:  # noqa: BLE001 - an unreadable identity is an unverified identity
             return None

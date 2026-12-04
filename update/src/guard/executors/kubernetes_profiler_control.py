@@ -1,4 +1,14 @@
-"""LIF14 control sequence over exact prepared profiler variants; backend truth stays distinct."""
+"""LIF14 control sequence over exact prepared profiler variants; backend truth stays distinct.
+
+Stock (`lab: false`) target, 2026-12-04 user decision: the control transport opens only
+under the state-changing stock overlay admission (`sensor_overlay_target.admit`: Pod
+qualified, every bound namespace owned) and the lifecycle reader reads under the same
+qualification. Sealing is a state change refused there (2026-12-03 D3), so the captures
+are live checkpoints closed by `shared_session.covered`; the owned trace fault stays
+lab-only; evidence is DECLARED at most (D2). The overlay carries no profiler config (D4):
+the engine registers no profiler control route, so only the normal requests and the real
+control replies are recorded and `PROFILER_CONTROL_PROFILER_NOT_DECLARED` is kept.
+"""
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -14,6 +24,7 @@ from .base import DraftArtifact, EvidenceDraft
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader, validate_target
 from .kubernetes_request_termination import _time
 from .lifecycle_session import capture_session
+from . import sensor_overlay_target, shared_session
 
 PROFILE = 'kubernetes-profiler-control-v1'
 POLICY_TYPES = {'profiler_environment_sha256': 'str', 'profiler_target_sha256': 'str',
@@ -58,6 +69,8 @@ def normalize_policy(values):
 
 # Gaps a pre-seal capture shows only because its recording was still open.
 CLOSURE_ONLY = frozenset({'profiler_source_process_call_binding_unavailable', 'required_profiler_worker_rank_unavailable'})
+PROFILER_NOT_DECLARED = 'PROFILER_CONTROL_PROFILER_NOT_DECLARED'
+CHECKPOINT_COVERAGE_UNAVAILABLE = 'PROFILER_CONTROL_CHECKPOINT_COVERAGE_UNAVAILABLE'
 
 
 def project_captures(captures, trials, *, sealed=False):
@@ -149,10 +162,11 @@ class KubernetesProfilerControlExecutor:
             raise ValueError('PROFILER_CONTROL_PROFILE_UNSUPPORTED')
         normalize_policy(values)
 
-    def _capture(self, reader, target, prepared):
+    def _capture(self, reader, target, prepared, checkpoint=False):
         engine = reader.binding['engine']
         return capture_session(reader, target, container=engine['container'], image=engine['image'], prepared=prepared,
-            owner_identity=reader.owner_identity, read_file=reader.read_file, image_check=reader.image_check)
+            owner_identity=reader.owner_identity, read_file=reader.read_file, image_check=reader.image_check,
+            checkpoint=checkpoint)
 
     def run(self, check, env, policy_values, adapter, workdir):
         from guard.collectors.lifecycle import load_prepared
@@ -173,12 +187,30 @@ class KubernetesProfilerControlExecutor:
             native_target = {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': target['lab'],
                 'run_id': target['kubernetes']['run_id'], 'environment_ref': env.ref().model_dump(mode='json'),
                 'kubernetes': {k: target['kubernetes'][k] for k in ('context', 'engine')}}
-            validate_target(native_target, env)
+            stock = target['lab'] is False
+            if stock and (owned_fault or not sensor_overlay_target.statically_declared(target, sensor_overlay_target.READER_PARTS)):
+                raise ValueError
+            validate_target(native_target, env, overlay_qualified=stock)
         except (KeyError, ValueError, TypeError, OSError, RuntimeError):
             raise ValueError('PROFILER_CONTROL_CONFIGURATION_INVALID') from None
-        transport = KubernetesProfilerControlHTTP(target, env, runner=self.runner,
-            duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+        stock_summary = {'diagnostic_codes': []}
+        # Profiler control requests are a state change: every bound namespace must be owned (2026-11-02 kept).
+        admission = ((lambda bound: sensor_overlay_target.admit(target, bound, stock_summary,
+                                                                parts=sensor_overlay_target.READER_PARTS, state_change=True))
+                     if stock else None)
+        try:
+            transport = KubernetesProfilerControlHTTP(target, env, runner=self.runner, stock_admission=admission,
+                duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+        except Exception:
+            detail = stock_summary.get('stock_overlay_admission')
+            if stock and detail is not None and not detail.get('admitted'):
+                raise ValueError('; '.join([sensor_overlay_target.UNQUALIFIED, *detail['diagnostic_codes']])) from None
+            raise
+        stock_admission = getattr(transport, "stock_admission", None)
         started = utcnow(); reader = None; captures = []; trials = []; diagnostics = []; cleanup = []; sealed = False
+        if stock and '--profiler-config' not in target['guard_sensor_overlay']['args']:
+            # D4: no profiler config on the stock overlay, so no profiler backend cycle can be observed.
+            diagnostics.append(PROFILER_NOT_DECLARED)
         token = uuid.uuid4().hex
         private = prepared['profile'] == release_observation.PROFILER_PROFILE
         if private:
@@ -186,7 +218,8 @@ class KubernetesProfilerControlExecutor:
         fault_ready = not owned_fault
         try:
             reader = KubernetesLifecycleReader(native_target, env, prepared, runner=self.runner,
-                duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+                duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'),
+                **({'overlay_qualification': stock_admission['qualification']} if stock else {}))
             reader.snapshot()
         except Exception: diagnostics.append('PROFILER_CONTROL_PREFLIGHT_NATIVE_UNAVAILABLE')
 
@@ -194,10 +227,12 @@ class KubernetesProfilerControlExecutor:
             row = {'phase': phase, 'session': prepared['session'], 'native': None, 'projection': None}
             try:
                 if reader is None: raise ValueError
-                row['native'] = self._capture(reader, native_target, prepared)
+                row['native'] = self._capture(reader, native_target, prepared, *((True,) if stock else ()))
                 row['projection'] = metadata.project(row['native'], policy_values['profiler_required_ranks'])
                 if not row['native'].get('recorded_files_covered'): diagnostics.append('PROFILER_CONTROL_NATIVE_COVERAGE_UNAVAILABLE')
             except Exception: diagnostics.append('PROFILER_CONTROL_CAPTURE_UNAVAILABLE:' + phase)
+            if stock and phase == 'final' and not shared_session.covered(row['native']):
+                diagnostics.append(CHECKPOINT_COVERAGE_UNAVAILABLE)
             captures.append(row)
 
         for slot in SLOTS:
@@ -255,11 +290,15 @@ class KubernetesProfilerControlExecutor:
                 and 'recover' not in transport.report().get('trace_fault_attempts', [])):
             try: transport.trace_fault(prepared['session'], 'recover')
             except Exception: cleanup.append('PROFILER_CONTROL_OWNED_RECOVERY_UNAVAILABLE')
-        if reader is not None:
+        if reader is not None and not stock:
             try: sealed = reader.seal_session().get('sealed') is True
             except Exception: pass
             if not sealed: cleanup.append('PROFILER_CONTROL_SESSION_SEAL_UNAVAILABLE')
         capture('final')
+        if stock:
+            # The same Pod still qualifies after the requests and reads (TOCTOU bound); a gap only.
+            sensor_overlay_target.recheck_admission(stock_admission, target, transport, stock_summary)
+            diagnostics.extend(code for code in stock_summary['diagnostic_codes'] if code not in diagnostics)
         http = transport.report(); cleanup.extend(http['cleanup_errors'])
         if private:
             identities = {row['case_id']: row['request_id_sha256'] for row in trials}
@@ -319,6 +358,9 @@ class KubernetesProfilerControlExecutor:
             'profiler_ownership_acquired_by_start_verified': False,
             'selected_session_sealed': sealed, 'faults_injected': bool(fault_receipt), 'fault_activation_verified': fault_verified,
             'owned_recovery_verified': recovery_verified, 'engine_started': False, 'whole_scope_complete': False}
+        if stock:
+            summary.update(target_class=sensor_overlay_target.TARGET_CLASS, closure_basis='live_checkpoint',
+                           stock_target_not_sealed=True, stock_overlay_admission=stock_summary['stock_overlay_admission'])
         artifacts = []
         try:
             path = Path(workdir) / 'profiler-control.json'; path.parent.mkdir(parents=True, exist_ok=True)
@@ -327,10 +369,17 @@ class KubernetesProfilerControlExecutor:
         except OSError: cleanup.append('PROFILER_CONTROL_ARTIFACT_UNAVAILABLE')
         gap = bool(diagnostics or cleanup or http['collection_gap']
             or any(v.startswith('profiler_control_api_unique_binding_unavailable') for v in projection['missing']))
-        draft = EvidenceDraft(status=ExecStatus.ABORTED if gap else ExecStatus.COMPLETED, data_origin=DataOrigin.EXAMPLE,
+        # A stock target under its admitted overlay is DECLARED at most (2026-12-03 D2); a lab target,
+        # an injected runner or an EXAMPLE environment stays EXAMPLE as before.
+        origin = (DataOrigin.DECLARED if stock and self.runner is None and env.data_origin != DataOrigin.EXAMPLE
+                  else DataOrigin.EXAMPLE)
+        draft = EvidenceDraft(status=ExecStatus.ABORTED if gap else ExecStatus.COMPLETED, data_origin=origin,
             normal_control={'attempted': trials[0]['attempted'], 'succeeded': all(t['normal_shape_verified'] for t in normal_slots),
                 'detail': 'Closed API normal controls only; backend collection/output/next-start remain independently unverified.'},
-            challenges=[{'step': 'observe prepared profiler stop failure and next start', 'attempted': any(t['attempted'] for t in stop_attempts),
+            # A stop request on a stock overlay without profiler config (D4) reaches no profiler: the
+            # prepared stop failure is not attempted there, only the HTTP reply is recorded.
+            challenges=[{'step': 'observe prepared profiler stop failure and next start',
+                'attempted': any(t['attempted'] for t in stop_attempts) and PROFILER_NOT_DECLARED not in diagnostics,
                 'observations': {'fault_activation_verified': fault_verified, 'owned_recovery_verified': recovery_verified}}],
             observations={k: {'value': v, 'collected': True} for k, v in values.items()}, artifacts=artifacts,
             cleanup_errors=cleanup, config={'profile': PROFILE, 'target_sha256': digest, 'prepared_sha256': sha256_hex(canonical_json(prepared)),

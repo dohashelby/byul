@@ -137,14 +137,18 @@ def _validate_source_profile(source):
 SENSOR_OVERLAY_SCHEMA = "guard-sensor-overlay/1"
 _LIFECYCLE_SETTINGS = "/guard-lifecycle/settings.json"
 _PROFILER_MIDDLEWARE = "guard_lifecycle_sensor.Middleware"
+# The lifecycle ASGI middleware alone (2026-12-04 user decision): it opens the request
+# selection context (SELECTION rows, `asgi_request_sha256`); no profiler arguments (D4).
+_LIFECYCLE_MIDDLEWARE_ARGS = ("--middleware", _PROFILER_MIDDLEWARE)
 
 
 def sensor_overlay(target):
     """What guard itself added to the launch for its sensors (2026-11-30 user decision, LIF-01 option 1).
 
     The declaration sits in the hashed target, so the evidence records it. Only closed
-    values are accepted: the sensor-chain PYTHONPATH, the lifecycle settings path and the
-    LIF-14 profiler middleware/config appended after the original argv. Anything else that
+    values are accepted: the sensor-chain PYTHONPATH, the lifecycle settings path and,
+    appended after the original argv, either nothing, the lifecycle ASGI middleware alone
+    (2026-12-04) or that middleware with the LIF-14 profiler config. Anything else that
     differs from the original launch still disqualifies the normal startup.
     """
     from guard.collectors import sensor_chain
@@ -161,8 +165,12 @@ def sensor_overlay(target):
                 or env.get("PYTHONPATH") not in paths
                 or "GUARD_LIFECYCLE_CONFIG" in env and env["GUARD_LIFECYCLE_CONFIG"] != _LIFECYCLE_SETTINGS):
             raise ValueError
-        if args:
-            if type(args) is not list or len(args) != 4 or args[:3] != ["--middleware", _PROFILER_MIDDLEWARE, "--profiler-config"]:
+        if type(args) is not list:
+            raise ValueError
+        if args == list(_LIFECYCLE_MIDDLEWARE_ARGS):
+            pass  # The lifecycle middleware alone (2026-12-04).
+        elif args:
+            if len(args) != 4 or args[:3] != [*_LIFECYCLE_MIDDLEWARE_ARGS, "--profiler-config"]:
                 raise ValueError
             config = strict_json(args[3].encode(), limit=4096) if type(args[3]) is str else None
             if (type(config) is not dict or set(config) != {"profiler", "torch_profiler_dir", "torch_profiler_with_stack", "ignore_frontend"}
@@ -192,9 +200,11 @@ def _verify_launch(target, container, source):
         if name in {"PYTHONHOME", "PYTHONPATH", "PATH", "LD_PRELOAD", "LD_LIBRARY_PATH"}:
             raise ValueError("LIF01_BOOT_LAUNCH_UNQUALIFIED")
         if name in settings:
-            if name in selected_env or row.get("value") != settings[name] or "valueFrom" in row:
+            # The API server stores an empty literal value without `value` (e.g. VLLM_LOGGING_PREFIX="").
+            value = row.get("value", "") if "valueFrom" not in row else None
+            if name in selected_env or value != settings[name]:
                 raise ValueError("LIF01_BOOT_LAUNCH_UNQUALIFIED")
-            selected_env[name] = row["value"]
+            selected_env[name] = value
     protected = [PurePosixPath(path) for path in [source["source_root"], *source["entrypoint"]]]
     args = container.get("args")
     mounts = [PurePosixPath(row["mountPath"]) for row in container.get("volumeMounts", [])]

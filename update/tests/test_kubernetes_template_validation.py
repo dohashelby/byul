@@ -50,6 +50,25 @@ def test_identity_comes_from_the_owned_pod_read_only_mount_and_bytes():
     assert executor._identity_snapshot(Ctx(Transport(None)), IDENTITY, argv, 0) is None
 
 
+def test_identity_expects_the_declared_sensor_overlay_arguments_after_the_launch_argv():
+    # 2026-12-04: the campaign Pod runs `argv + --middleware guard_lifecycle_sensor.Middleware`.
+    from tests.test_lif01_sensor_overlay import MIDDLEWARE, OVERLAY
+    executor = KubernetesTemplateValidationExecutor({"target": "/t"})
+    good = {"sha256": IDENTITY["sha256"], "selected_path": IDENTITY["container_path"], "readonly": True}
+    argv = ["/models", "--chat-template", IDENTITY["container_path"]]
+    transport = Transport(good)
+    ctx = Ctx(transport)
+    ctx.target["guard_sensor_overlay"] = {**OVERLAY, "args": list(MIDDLEWARE)}
+    assert executor._identity_snapshot(ctx, IDENTITY, argv, 0) == good
+    assert transport.calls == [(IDENTITY["container_path"], tuple(argv + MIDDLEWARE),
+                                ("/usr/local/bin/vllm-nonroot-entrypoint.sh",))]
+    # An invalid declaration is an unverified identity; nothing is read.
+    transport = Transport(good)
+    ctx = Ctx(transport)
+    ctx.target["guard_sensor_overlay"] = {**OVERLAY, "args": ["--middleware"]}
+    assert executor._identity_snapshot(ctx, IDENTITY, argv, 0) is None and transport.calls == []
+
+
 def test_other_checks_and_unknown_settings_are_refused():
     executor = KubernetesTemplateValidationExecutor({"target": "/t"})
     with pytest.raises(ValueError, match="^KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED$"):

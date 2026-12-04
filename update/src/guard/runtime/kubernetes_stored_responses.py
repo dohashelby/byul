@@ -1,4 +1,11 @@
-"""Closed REQ06 Responses operations; no generic mutating route relaxation."""
+"""Closed REQ06 Responses operations; no generic mutating route relaxation.
+
+A stock (`lab: false`) target is accepted only with a state-changing stock overlay
+admission (`executors.sensor_overlay_target.admit`, 2026-12-04 user decision) over the
+routed binding: the engine Pod qualified against its declared overlay and the engine,
+probe, external probe and Gateway namespaces owned (`byul.lab/owned=true`). It is taken
+before any Response is created.
+"""
 
 from guard.adapters.engine_profiles import supports
 from copy import deepcopy
@@ -20,14 +27,21 @@ STAGES=frozenset({'create','owner-before','cross-read','owner-after','cleanup-af
 class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
     profile=HTTP_PROFILE
 
-    def __init__(self,target,env,*,scope,credentials,duration=300,binary='kubectl',runner=None):
-        if (target.get('lab') is not True or not supports(env.engine.name, env.engine.version, 'stored_responses')
+    def __init__(self,target,env,*,scope,credentials,duration=300,binary='kubectl',runner=None,stock_admission=None):
+        if (target.get('lab') is not True and (target.get('lab') is not False or not callable(stock_admission))
+                or not supports(env.engine.name, env.engine.version, 'stored_responses')
                 or any(type(v) is not str or not v for v in (env.model.id,env.model.revision))
                 or type(credentials) is not dict or set(credentials)!={'A','B'}
                 or not all(header_value(v) for v in credentials.values()) or credentials['A']==credentials['B']):raise KubernetesBindingError()
         self.scope=OwnedResponseScope(scope)
         super().__init__(target,env,duration=duration,binary=binary,runner=runner)
         if 'direct' in scope['origins'] and target['direct_targets']!=[{'origin':'external','url':self.engine.geturl()}]:raise KubernetesBindingError()
+        self.stock_admission=None
+        if target.get('lab') is False:
+            from guard.executors.sensor_overlay_target import valid_admission
+            document=stock_admission(self)
+            if not valid_admission(document,self.binding['engine']['pod_uid'],state_change=True):raise KubernetesBindingError()
+            self.stock_admission=deepcopy(document)
         self.source,self.source_sha256=self.base.source,self.base.source_sha256
         self._credentials=dict(credentials);self._scope=deepcopy(scope);self._cases=set();self._created=set();self._controls={}
         self._normal_cancel=set();self._cancel_claim=set();self._normal_previous=set();self._normal_overwrite=set();self._overwrite_claim={}
@@ -129,4 +143,6 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
         return {'profile':HTTP_PROFILE,'target_sha256':self.target_sha256,'binding':deepcopy(self.binding),
             'environment_ref':deepcopy(self.base.environment_ref),'probe_source_sha256':self.source_sha256,'reviewed_source_claims':dict(REVIEWED_SOURCES),
             'requests':deepcopy(self.rows),'scope':self.scope.report(),'collection_gap':self.failed or bool(self.base.cleanup_errors),
-            'cleanup_errors':list(self.base.cleanup_errors),'producer_authenticated':False,'object_owner_verified':False,'worker_effect_verified':False}
+            'cleanup_errors':list(self.base.cleanup_errors),'producer_authenticated':False,'object_owner_verified':False,'worker_effect_verified':False,
+            **({'target_class':'stock_sensor_overlay','stock_admission_sha256':sha256_hex(canonical_json(self.stock_admission))}
+               if getattr(self,'stock_admission',None) is not None else {})}

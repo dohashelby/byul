@@ -4,8 +4,9 @@ Executor level: LIF-10, REQ-12, LIF-12 (engine path) and REQ-05 call `for_reader
 lifecycle reader, hand the qualification to the real reader and `recheck` after the reads.
 kubectl, the Pod and the serving replies are EXAMPLE fakes; nothing here is a measurement.
 
-Run level: `run._run_one` stops LIF-07 and LIF-14 on a stock target as NOT_RUN before any
-executor access, and lets LIF-12 and REQ-12 past the gate only with the static declaration.
+Run level: `run._run_one` lets LIF-12, REQ-12 and (2026-12-04 user decision) LIF-07, LIF-14 and
+REQ-06 past the lab target gate only with the static declaration; without it they stop as NOT_RUN
+before any executor access.
 """
 from __future__ import annotations
 
@@ -288,7 +289,7 @@ def _gate_run(tmp_path, monkeypatch, pack, check_id, executor, value, name="targ
 
     def factory(*args, **kwargs):
         built.append(check_id)
-        pytest.fail("the executor was constructed")
+        raise _PastGate(check_id)
 
     def past_gate(check):
         bound.append(check.id)
@@ -322,14 +323,20 @@ def _assert_stopped_before_access(evd, reason, built, bound):
     assert built == [] and bound == []
 
 
-@pytest.mark.parametrize("declared", [False, True])
-@pytest.mark.parametrize("check_id,executor", [("LIF-07", "initialization"), ("LIF-14", "profiler_observation")])
-def test_state_changing_checks_stop_as_not_run_before_any_executor(tmp_path, monkeypatch, pack, check_id, executor,
-                                                                   declared):
-    # Even the exact declared overlay admits record reads only; initialization and profiler control stay lab-only.
-    value = stock_target() if declared else {"lab": False}
-    call, built, bound = _gate_run(tmp_path, monkeypatch, pack, check_id, executor, value)
+@pytest.mark.parametrize("check_id,executor", [("LIF-07", "initialization"), ("LIF-14", "profiler_observation"),
+                                              ("REQ-06", "stored_responses")])
+def test_opened_lab_checks_pass_the_gate_only_with_the_static_declaration(tmp_path, monkeypatch, pack, check_id,
+                                                                         executor):
+    # 2026-12-04 user decision: the D6 lab-only stop is replaced by the static declaration here and the
+    # stock overlay admission inside the executor; without a declaration the stop stays NOT_RUN.
+    call, built, bound = _gate_run(tmp_path, monkeypatch, pack, check_id, executor, stock_target())
+    with pytest.raises(_PastGate):
+        call()
+    assert len(bound + built) == 1
     expected = f"{LAB_TARGET_REQUIRED}; {LAB_TARGET_CAUSES[(check_id, executor)]}"
+    assert expected.endswith("; LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED")
+    call, built, bound = _gate_run(tmp_path, monkeypatch, pack, check_id, executor, {"lab": False},
+                                   name="undeclared.json")
     _assert_stopped_before_access(call(), expected, built, bound)
 
 

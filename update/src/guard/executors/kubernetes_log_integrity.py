@@ -22,7 +22,7 @@ import time
 from guard.configuration import COLLECTION_STATUS_SNAPSHOT_OPTION
 from guard.models import DataOrigin, ExecStatus, ORIGIN_STRENGTH, canonical_json, sha256_hex, utcnow
 from guard.runtime.kubernetes_http import LOG_INTEGRITY_PROFILE, KubernetesBindingError, KubernetesHTTP
-from . import log_collection_gap
+from . import kubernetes_normal_startup_load, log_collection_gap
 from .http_common import Ctx, request_model
 from .kubernetes_lifecycle_capture import KubernetesCaptureError, KubernetesLifecycleReader
 from .log_integrity import _ENV, LogIntegrityExecutor, _pinned_image
@@ -243,10 +243,14 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
             digest = expected.rsplit("@", 1)[-1] if _pinned_image(expected) else None
             image_id = actual["image_id"]
             launch_argv = launch.get("argv")
+            # Declared guard sensor arguments follow the launch argv exactly (LIF-01 closed values);
+            # an invalid declaration or any undeclared trailing argument fails the identity.
+            overlay_args = kubernetes_normal_startup_load.sensor_overlay(ctx.target)[1]
+            tail = [*launch_argv, *overlay_args] if type(launch_argv) is list else None
             if (digest is None or ctx.target["engine"].get("image_digest") != expected or actual["image"] != expected
                     or type(image_id) is not str or not image_id.endswith("@" + digest)
                     or not actual["container_id"] or not actual["started_at"]
-                    or type(launch_argv) is not list or argv[-len(launch_argv):] != launch_argv
+                    or tail is None or not launch_argv or argv[-len(tail):] != tail
                     or argv.count("--enable-log-requests") != 1 or argv.count("--max-log-len") != 1
                     or argv.index("--max-log-len") + 1 >= len(argv) or argv[argv.index("--max-log-len") + 1] != "512"
                     or "--log-config-file" in argv or "--disable-log-requests" in argv or "--logging-config" in argv

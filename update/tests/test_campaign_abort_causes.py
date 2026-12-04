@@ -6,7 +6,7 @@ import pytest
 from guard.adapters import vllm_engine_callback_sensor as sensor
 from guard.executors.engine_sensor import CALLBACK_ROW_MARGIN, callback_file_limit_reached
 from guard.executors.kubernetes_lab_targets import (LAB_TARGET_CAUSES, LAB_TARGET_CHECKS, LAB_TARGET_REQUIRED,
-                                                    SENSOR_OVERLAY_CHECKS, lab_target_gap)
+                                                    SENSOR_OVERLAY_CHECKS, STOCK_OVERLAY_PARTS, lab_target_gap)
 
 
 def _target(tmp_path, **values):
@@ -17,18 +17,22 @@ def _target(tmp_path, **values):
 
 @pytest.mark.parametrize('check,executor', sorted(LAB_TARGET_CHECKS))
 def test_stock_target_is_a_recorded_lab_requirement(tmp_path, check, executor):
-    # The code stays first; the per-check cause follows (2026-12-03 D6).
+    # The code stays first; the per-check cause follows (2026-12-03 D6). A target without any
+    # overlay declaration stops every gated check, the overlay-admitted ones included.
     expected = f'{LAB_TARGET_REQUIRED}; {LAB_TARGET_CAUSES[(check, executor)]}'
     assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=False)}) == expected
     assert lab_target_gap(check, executor, {'target': _target(tmp_path)}) == expected
     assert lab_target_gap(check, executor, {'target': _target(tmp_path, lab=True)}) is None
 
 
-def test_initialization_and_profiler_stop_before_access_and_readers_may_qualify():
-    # LIF-07 and LIF-14 stop as NOT_RUN instead of reaching their lab-only paths and aborting;
-    # only the sensor record readers may pass on a stock target with the declared overlay (D1, D6).
-    assert {('LIF-07', 'initialization'), ('LIF-14', 'profiler_observation')} <= LAB_TARGET_CHECKS
-    assert SENSOR_OVERLAY_CHECKS == {('LIF-12', 'request_termination'), ('REQ-12', 'request_termination')}
+def test_overlay_admitted_checks_and_the_remaining_lab_only_checks():
+    # 2026-12-04 user decision: LIF-07, LIF-14 and REQ-06 join the readers LIF-12 and REQ-12 behind the
+    # static overlay declaration; OBS-05 and REQ-08 (producer-hashed native input gate) stay lab-only.
+    opened = {('LIF-07', 'initialization'), ('LIF-14', 'profiler_observation'), ('REQ-06', 'stored_responses'),
+              ('LIF-12', 'request_termination'), ('REQ-12', 'request_termination')}
+    assert SENSOR_OVERLAY_CHECKS == opened == set(STOCK_OVERLAY_PARTS)
+    assert {LAB_TARGET_CAUSES[key] for key in opened} == {'LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED'}
+    assert LAB_TARGET_CHECKS - SENSOR_OVERLAY_CHECKS == {('OBS-05', 'boundary_egress'), ('REQ-08', 'input_validation')}
     # LIF-10 stays outside the gate (design 5.1): its reviewed-normal dispatch checks come first.
     assert ('LIF-10', 'request_termination') not in LAB_TARGET_CHECKS
     assert SENSOR_OVERLAY_CHECKS <= LAB_TARGET_CHECKS

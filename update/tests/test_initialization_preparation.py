@@ -348,3 +348,32 @@ def test_executor_rejects_manifest_rewrite_after_run_binding(external, tmp_path,
     assert evidence.execution.status == ExecStatus.ABORTED
     assert evidence.execution.abort_reason == 'EXECUTOR_FAILURE'
     assert evidence.execution.run_binding['files']['init_prepared_sha256'] == sha256_hex(canonical_json(declared))
+
+
+@pytest.mark.parametrize('declared', [True, False])
+def test_lif07_stock_overlay_preparation_reads_no_pod(external, tmp_path, monkeypatch, declared):  # noqa: F811
+    # 2026-12-04 user decision: LIF-07 opens on a stock target with its declared overlay. The offline
+    # preparation checks only the static declaration and the stock reader target; the Pod qualification
+    # (stock overlay admission) happens in `run`. LIF-09 stays lab-only ('not-owned-lab' above).
+    from tests.test_sensor_overlay_target import stock_target
+    monkeypatch.setattr(subprocess, 'Popen', _forbidden)
+    pack, envs, pol, cfg = _paired_inputs(external, 'LIF-07', None)
+    check = pack.checks['LIF-07']
+    env = envs[1]
+    settings = cfg['sides']['candidate']['initialization']
+    target_path = Path(settings['target'])
+    target = json.loads(target_path.read_bytes())
+    target['lab'] = False
+    if declared:
+        stock = stock_target()
+        target.update({key: stock[key] for key in ('guard_sensor_overlay', 'guard_sensor_mounts', 'guard_stock_container')})
+    target_path.write_bytes(canonical_json(target))
+    _, values = run_binding.effective_values(check, settings, env, dict(pol.values['LIF-07']), side='candidate',
+        attempt_id=None, issued_at=utcnow(), run_cfg=cfg['run_binding']['LIF-07'])
+    executor = KubernetesInitializationExecutor(settings, runner=_forbidden)
+    if declared:
+        bound_target, _, transport = executor.prepared_inputs(check, env, values)
+        assert bound_target == target and transport is None
+    else:
+        with pytest.raises(ValueError, match='^KUBERNETES_HTTP_BINDING_UNAVAILABLE$'):
+            executor.prepared_inputs(check, env, values)

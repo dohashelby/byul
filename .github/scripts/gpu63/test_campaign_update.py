@@ -166,6 +166,31 @@ def test_anything_beyond_the_declared_overlay_still_fails_the_stock_checks(chang
         stock.strip_sensor_overlay(template, metadata["sensor_overlay"])
 
 
+@pytest.mark.parametrize("change", [None, "other-class", "dropped-middleware", "repeated", "moved-before-argv"])
+def test_the_stock_checks_remove_exactly_the_two_middleware_arguments(change):
+    # 2026-12-04: the campaign overlay appends `--middleware guard_lifecycle_sensor.Middleware` only.
+    deployment, metadata = _stock()
+    original = deepcopy(deployment["spec"]["template"])
+    front.attach_sensors(deployment, metadata, HOSTS, PARTS, SESSION, middleware=True)
+    template = deployment["spec"]["template"]
+    container = template["spec"]["containers"][0]
+    assert container["args"] == ARGV + front.middleware_args() and metadata["sensor_overlay"]["args"] == front.middleware_args()
+    if change is None:
+        assert stock.strip_sensor_overlay(template, metadata["sensor_overlay"]) == original
+        return
+    if change == "other-class":
+        container["args"][-1] = "other.Middleware"
+    elif change == "dropped-middleware":
+        del container["args"][-2:]
+    elif change == "repeated":
+        container["args"] += front.middleware_args()
+        container["args"][-1] = "other.Middleware"
+    else:
+        container["args"] = front.middleware_args() + list(ARGV)
+    with pytest.raises(ValueError, match="^MAIN_SENSOR_OVERLAY_CHANGED$"):
+        stock.strip_sensor_overlay(template, metadata["sensor_overlay"])
+
+
 def test_a_declared_environment_matches_only_the_same_recorded_facts():
     declared = environment(id="ENV-DECLARED", engine={"name": "vllm", "version": "0.31.0"})
     observed = environment(id="ENV-OBSERVED", engine={"name": "vllm", "version": "0.31.0"})
@@ -358,6 +383,24 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     result = json.loads((root / "export" / "result.json").read_bytes())
     assert ok, result
     assert result["report_id"] == "RPT-TEST" and result["phase"] == "report"
+    # 2026-12-04: both versions boot with the lifecycle middleware alone; the timing reading condition is recorded.
+    middleware = ["--middleware", "guard_lifecycle_sensor.Middleware"]
+    conditions = result["sensor_overlay_conditions"]
+    assert set(conditions) == set(front.SIDES)
+    assert [conditions[side]["version"] for side in front.SIDES] == [releases[side]["version"] for side in front.SIDES]
+    for row in conditions.values():
+        assert row["args"] == middleware and row["request_path_wrapped_by"] == "guard_lifecycle_sensor.Middleware"
+    engines = [doc for doc in created if doc["kind"] == "Deployment"]
+    assert len(engines) == 2
+    for doc in engines:
+        engine_args = doc["spec"]["template"]["spec"]["containers"][0]["args"]
+        assert engine_args[-2:] == middleware and "--profiler-config" not in engine_args
+        # OBS-09 (2026-12-04): the same request logging launch ends the stock argv, before the overlay.
+        assert engine_args[-5:-2] == ["--enable-log-requests", "--max-log-len", "512"]
+        engine_env = doc["spec"]["template"]["spec"]["containers"][0]["env"]
+        assert [row for row in engine_env if row["name"].startswith("VLLM_") and "LOGGING" in row["name"]] == [
+            {"name": name, "value": value} for name, value in stock.request_logging_declaration()["environment"].items()]
+        assert not any(row["name"] == "VLLM_LOGGING_CONFIG_PATH" for row in engine_env)
     cfg = seen["cfg"]
     assert cfg["update"]["transition_timeout"] == front.TRANSITION_WAIT_SECONDS == 600
     assert cfg["update"]["kubernetes_candidate_binding"] == "after_baseline"
@@ -577,6 +620,9 @@ def _source_stock(tmp_path, reply):
     calls = []
 
     def kube(kubeconfig, *args, limit, timeout):
+        # `stock.kube` asks the bounded pipe reader for limit + 1 bytes; that reader allows at most
+        # 16 MiB (the 64 MiB bound failed every read in the 11th and 12th campaigns).
+        assert limit + 1 <= 16 * 1024 * 1024
         calls.append(args)
         if isinstance(reply, Exception):
             raise reply
@@ -646,8 +692,12 @@ def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_ov
     assert result["reasons"] == [] and result["diagnostic_codes"] == []
 
 
-def test_campaign_overlay_carries_lifecycle_without_profiler_arguments_and_qualifies_for_reads():
-    # 2026-12-03 D4: the lifecycle part and the profiler-traces mount, no LIF-14 profiler arguments.
+MIDDLEWARE = ["--middleware", "guard_lifecycle_sensor.Middleware"]
+
+
+def test_campaign_overlay_carries_the_lifecycle_middleware_only_and_qualifies_for_reads():
+    # 2026-12-04 user decision (replacing the D4 "no middleware" result): the lifecycle part, the
+    # profiler-traces mount and `--middleware guard_lifecycle_sensor.Middleware`, no `--profiler-config`.
     # D1/D5: the stock target records the original container; the readers admit exactly this Pod.
     from guard.executors import sensor_overlay_target
     deployment, metadata = _stock()
@@ -656,14 +706,28 @@ def test_campaign_overlay_carries_lifecycle_without_profiler_arguments_and_quali
     original = deepcopy(template)
     hosts = {name: path for name, path in HOSTS.items() if not name.startswith("native-input")}
     parts = {"lifecycle": "a" * 64, "engine_callbacks": "b" * 64}
-    overlay = front.attach_sensors(deployment, metadata, hosts, parts, SESSION)
+    overlay = front.attach_sensors(deployment, metadata, hosts, parts, SESSION, middleware=True)
     container = template["spec"]["containers"][0]
     env, args = sensor_overlay({"guard_sensor_overlay": overlay})
-    assert args == [] and container["args"] == ARGV and set(env) == {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"}
+    assert args == MIDDLEWARE == overlay["args"] == metadata["sensor_overlay"]["args"]
+    assert container["args"] == ARGV + MIDDLEWARE and "--profiler-config" not in container["args"]
+    assert set(env) == {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"}
     assert "/guard-profiler-traces" in {row["mountPath"] for row in container["volumeMounts"]}
-    with pytest.raises(ValueError, match="^CAMPAIGN_SENSOR_MOUNTS_INVALID$"):
-        front.attach_sensors(*_stock(), {"sensor-chain": "/run/chain", "lifecycle-data": "/run/data",
-                                          "engine-callbacks": "/run/c"}, {"engine_callbacks": "b" * 64}, profiler=True)
+    for flags in ({"profiler": True}, {"middleware": True}):
+        with pytest.raises(ValueError, match="^CAMPAIGN_SENSOR_MOUNTS_INVALID$"):
+            front.attach_sensors(*_stock(), {"sensor-chain": "/run/chain", "lifecycle-data": "/run/data",
+                                              "engine-callbacks": "/run/c"}, {"engine_callbacks": "b" * 64}, **flags)
+    for value in ("yes", 1, None):
+        refused = _stock()
+        with pytest.raises(ValueError, match="^CAMPAIGN_SENSOR_MOUNTS_INVALID$"):
+            front.attach_sensors(*refused, hosts, parts, SESSION, middleware=value)
+        assert refused == _stock()
+    # The default call still adds no argument; the profiler form carries the middleware exactly once.
+    plain = _stock()
+    assert front.attach_sensors(*plain, hosts, parts, SESSION)["args"] == []
+    assert plain[0]["spec"]["template"]["spec"]["containers"][0]["args"] == ARGV
+    both = front.attach_sensors(*_stock(), hosts, parts, SESSION, profiler=True, middleware=True)["args"]
+    assert len(both) == 4 and both[:2] == MIDDLEWARE and both.count("--middleware") == 1
     stock_pod = stock.strip_sensor_overlay(template, metadata["sensor_overlay"])
     assert stock_pod == original
     target = {"lab": False, "guard_sensor_overlay": overlay,
@@ -678,7 +742,7 @@ def test_campaign_overlay_carries_lifecycle_without_profiler_arguments_and_quali
         {"name", "value_sha256", "value_from_sha256"}]
 
 
-@pytest.mark.parametrize("live", ["stock", "extra-env", "gpu-mismatch", "interrupted"])
+@pytest.mark.parametrize("live", ["stock", "extra-env", "gpu-mismatch", "interrupted", "profiler-args", "no-middleware"])
 def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeypatch, live):
     """The pre-boot readiness check: campaign render and overlay, product qualification, teardown.
 
@@ -687,6 +751,8 @@ def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeyp
     the created Deployment's template; "extra-env" adds one variable the stock record does not have.
     "gpu-mismatch" binds the engine to another GPU than the host check found (the campaign stops there).
     "interrupted" stands for a SIGTERM (timeout or operator) while the first version is being observed.
+    "profiler-args" / "no-middleware" attach another (still LIF-01-closed) argument form than the
+    campaign's lifecycle middleware alone (2026-12-04): the pre-boot must not say READY.
     """
     import os
     import uuid
@@ -780,6 +846,13 @@ def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeyp
                 "callback_files": 0, "codes": []}
 
     monkeypatch.setattr(front, "lifecycle_loaded", lifecycle_loaded)
+    if live in ("profiler-args", "no-middleware"):
+        attach = front.attach_sensors
+
+        def other_arguments(*args, profiler=False, middleware=False):
+            return attach(*args, profiler=live == "profiler-args", middleware=live == "profiler-args")
+
+        monkeypatch.setattr(front, "attach_sensors", other_arguments)
     args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
                            model_root=tmp_path / "model", preboot=True)
     if live == "interrupted":
@@ -800,11 +873,19 @@ def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeyp
         assert document["evidence"] is False and document["measurement"] is False
         assert document["counts_as_run"] is False and document["stored_as_evidence"] is False
         assert document["kind"] == "readiness_check" and document["schema"] == front.PREBOOT_SCHEMA
-    # The same Pod as the campaign: lifecycle part and profiler-traces mount, no profiler arguments, no Gateway.
+    # The same Pod as the campaign: lifecycle part, profiler-traces mount and the lifecycle middleware
+    # alone (2026-12-04), no profiler config, no Gateway.
     deployments = [doc for doc in created if doc["kind"] == "Deployment"]
+    middleware = ["--middleware", "guard_lifecycle_sensor.Middleware"]
     for doc in deployments:
         container = doc["spec"]["template"]["spec"]["containers"][0]
-        assert "--profiler-config" not in container["args"] and "--middleware" not in container["args"]
+        if live == "profiler-args":
+            assert container["args"][-4:-2] == middleware and container["args"][-2] == "--profiler-config"
+        elif live == "no-middleware":
+            assert "--middleware" not in container["args"]
+        else:
+            assert "--profiler-config" not in container["args"] and container["args"][-2:] == middleware
+            assert container["args"].count("--middleware") == 1
         assert "/guard-profiler-traces" in {row["mountPath"] for row in container["volumeMounts"]}
         assert {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"} <= {row["name"] for row in container["env"]}
     assert not [doc for doc in created if doc["kind"] == "Pod" and doc["metadata"]["labels"]["app"] == "serving-gateway"]
@@ -821,13 +902,20 @@ def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeyp
             assert report["overlay_qualification"]["qualified"] and report["lif01_overlay"] == {"qualified": True, "codes": []}
             sup04 = report["sup04"]
             assert sup04["reasons"] == [] and sup04["diagnostic_codes"] == [] and sup04["declared_not_observed"] == []
-            assert sup04["excluded_env"] == ["GUARD_LIFECYCLE_CONFIG", "PYTHONPATH"] and sup04["excluded_args"] == []
+            assert sup04["excluded_env"] == ["GUARD_LIFECYCLE_CONFIG", "PYTHONPATH"] and sup04["excluded_args"] == middleware
             assert sup04["code_env"] == [] and sup04["mounts_on_code_path"] == []
             assert "profiler-traces" in sup04["excluded_mounts"] and {"model", "cache"} <= set(sup04["candidate_mounts"])
             assert not set(sup04["excluded_mounts"]) & set(sup04["candidate_mounts"])
             assert report["teardown"] == {"workloads_removed": True, "namespace_cleanup": "owned_namespace_removed",
                                           "gpu_idle": True}
             assert (root / "preboot" / report["side"] / "target.json").is_file()
+        # Front-step diagnostic (not evidence): both versions' requests run through the middleware.
+        conditions = result["sensor_overlay_conditions"]
+        assert set(conditions) == set(front.SIDES)
+        assert {row["version"] for row in conditions.values()} == {baseline, candidate}
+        for row in conditions.values():
+            assert row["args"] == middleware and row["request_path_wrapped_by"] == middleware[1]
+            assert "LIF-03" in row["applies_to"] and "REQ-17" in row["applies_to"]
     else:
         # The first failed version stops the pre-boot; the other one never boots.
         assert not ok and result["verdict"] == "PREBOOT_FAILED"
@@ -837,6 +925,14 @@ def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeyp
             assert not report["overlay_qualification"]["qualified"]
             assert report["overlay_qualification"]["codes"] == ["SENSOR_OVERLAY_STOCK_ENV_CHANGED"]
             assert {"PREBOOT_OVERLAY_UNQUALIFIED", "SENSOR_OVERLAY_STOCK_ENV_CHANGED"} <= set(report["reason_codes"])
+        elif live in ("profiler-args", "no-middleware"):
+            # The declaration matches the Pod (the readers would admit it), but it is not the campaign's form.
+            assert report["overlay_qualification"]["qualified"]
+            code = "PREBOOT_PROFILER_ARGUMENTS_PRESENT" if live == "profiler-args" else "PREBOOT_OVERLAY_ARGUMENTS_CHANGED"
+            assert report["lif01_overlay"] == {"qualified": False, "codes": [code]}
+            assert report["reason_codes"] == [code, "SUP04_EXCLUSION_CHANGED"]
+            assert report["sup04"]["excluded_args"] == ([] if live == "no-middleware" else
+                                                         result["sensor_overlay_conditions"]["baseline"]["args"])
         else:
             # Only the GPU binding differs from the campaign: the overlay itself still qualifies.
             assert report["reason_codes"] == ["PREBOOT_GPU_BINDING_MISMATCH"]
@@ -1123,3 +1219,84 @@ def test_target_launch_names_the_stock_kubernetes_reference_launch_only_when_it_
         other = {**metadata, "launch": {**metadata["launch"], **change}}
         assert "profile" not in stock.comparison_launch(other)
     assert "chat_template" not in stock.comparison_launch({**metadata, "chat_template": None})
+    assert "request_logging" not in launch and "log_profile" not in launch
+
+
+LOG_ARGS = ["--enable-log-requests", "--max-log-len", "512"]
+
+
+def _rendered(tmp_path, release, **options):
+    metadata, deployment, _, _ = stock.render_side(tmp_path / "root", "run-logging", release, tmp_path / "model",
+                                                   approved_template=True, **options)
+    return metadata, deployment
+
+
+def test_campaign_render_appends_the_same_request_logging_launch_on_both_versions(tmp_path):
+    from tools.mvp_versions import versions
+    from guard.adapters.vllm import fixed_native_log_profile
+    contract = fixed_native_log_profile("request-info-v1")
+    declaration = stock.request_logging_declaration()
+    assert declaration == {"schema": "guard-request-logging/1", "profile": "request-info-v1", "args": LOG_ARGS,
+                           "environment": contract["environment"]}
+    added = {}
+    for side, release in versions().items():
+        plain, plain_deployment = _rendered(tmp_path, release)
+        logged, deployment = _rendered(tmp_path, release, request_logging=True)
+        assert logged["launch"]["argv"] == plain["launch"]["argv"] + LOG_ARGS
+        engine = deployment["spec"]["template"]["spec"]["containers"][0]
+        assert engine["args"] == logged["launch"]["argv"] and engine["env"] == logged["stock_environment"]
+        assert logged["stock_environment"][:len(plain["stock_environment"])] == plain["stock_environment"]
+        rows = logged["stock_environment"][len(plain["stock_environment"]):]
+        assert rows == [{"name": name, "value": value} for name, value in contract["environment"].items()]
+        assert logged["request_logging"] == declaration and logged["launch"]["env"] == plain["launch"]["env"]
+        # The default render is unchanged: no logging arguments, environment or declaration.
+        assert "request_logging" not in plain and not set(LOG_ARGS) & set(plain["launch"]["argv"])
+        assert not any("LOGGING" in row["name"] for row in plain["stock_environment"])
+        assert not any(row["name"] == "VLLM_LOGGING_CONFIG_PATH" for row in logged["stock_environment"])
+        assert stock.comparison_launch(logged)["request_logging"] == declaration
+        assert "request_logging" not in stock.comparison_launch(plain)
+        added[side] = (logged["launch"]["argv"][len(plain["launch"]["argv"]):], rows,
+                       stock.comparison_launch(logged)["request_logging"])
+    assert added["baseline"] == added["candidate"]
+
+
+def test_request_logging_needs_a_release_that_spells_it_enable_log_requests(tmp_path):
+    from guard.adapters.vllm_release_profiles import release_profile
+    old = release_profile("0.7.0")
+    assert old["launch"]["request_logging_enable_args"] == []
+    with pytest.raises(ValueError, match="^MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED$"):
+        _rendered(tmp_path, {"engine": "vllm", "version": "0.7.0", "image": old["images"][0]}, request_logging=True)
+    with pytest.raises(ValueError, match="^MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED$"):
+        _rendered(tmp_path, {"engine": "vllm", "version": "0.31.0", "image": "vllm/vllm-openai@sha256:" + "0" * 64},
+                  request_logging=True)
+    with pytest.raises(ValueError, match="^MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED$"):
+        from tools.mvp_versions import versions
+        _rendered(tmp_path, versions()["candidate"], request_logging="yes")
+
+
+@pytest.mark.parametrize("change", [None, "value-from", "other-value", "extra-row", "missing-row"])
+def test_the_api_servers_omitted_empty_value_is_the_rendered_empty_value(tmp_path, change):
+    from tools.mvp_versions import versions
+    metadata, deployment = _rendered(tmp_path, versions()["candidate"], request_logging=True)
+    pod = deepcopy(deployment["spec"]["template"])
+    env = pod["spec"]["containers"][0]["env"]
+    index, = [i for i, row in enumerate(env) if row["name"] == "VLLM_LOGGING_PREFIX"]
+    env[index] = {"name": "VLLM_LOGGING_PREFIX"}  # As the API server returns `value: ""`.
+    if change == "value-from":
+        env[index]["valueFrom"] = {"configMapKeyRef": {"name": "x", "key": "y"}}
+    elif change == "other-value":
+        env[index]["value"] = "guard"
+    elif change == "extra-row":
+        env.append({"name": "VLLM_LOGGING_EXTRA"})
+    elif change == "missing-row":
+        del env[index]
+
+    def check():
+        stock._check_pod_spec(pod, "engine", "run-logging", tmp_path / "model", metadata["launch"],
+                              cache=metadata["cache_path"], expected_environment=metadata["stock_environment"],
+                              chat_template=metadata["chat_template"])
+    if change is None:
+        check()
+    else:
+        with pytest.raises(ValueError, match="^MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED$"):
+            check()

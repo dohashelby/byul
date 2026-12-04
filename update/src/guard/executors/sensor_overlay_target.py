@@ -4,9 +4,18 @@ A `lab: false` target is not an owned lab target. When its hashed declaration na
 the guard sensor overlay (env, args, mounts) and the running engine Pod shows exactly
 that overlay on top of the recorded original container (mounts, volumes, environment
 names and value hashes, command and argv), guard may read its own sensor records
-there, including the exec of the fixed stdlib reader programs. Nothing else: state
-changes (seal, profiler control, owned objects, engine env) still need `lab: true`
-(DECISIONS 2026-11-25 kept).
+there, including the exec of the fixed stdlib reader programs. The args part is the
+closed LIF-01 set (`kubernetes_normal_startup_load.sensor_overlay`): none, the lifecycle
+ASGI middleware alone (2026-12-04 user decision) or that middleware with the LIF-14
+profiler config. Readers use `for_reader`; nothing else is admitted that way.
+
+`admit` (2026-12-04 user decision "lab 전용 점검을 기본 대상에서 연다") opens the
+initialization (LIF-07), profiler control (LIF-14) and owned stored Responses (REQ-06)
+transports on the same qualified stock target. A state-changing caller (profiler
+control requests, owned Response creation and cancellation) is admitted only when
+every bound role namespace still carries the ownership marker `byul.lab/owned=true`
+with the bound UID (2026-11-02 decision kept). Sealing a session, engine env changes
+and engine file writes (the owned trace fault) stay lab-only.
 
 This is an API declaration check, not producer authentication: evidence read under it
 stays DECLARED at most (decision D2) and the reader keeps `producer_authenticated: False`.
@@ -243,4 +252,115 @@ def recheck(qualification, target, transport, summary):
     summary['sensor_overlay_target']['recheck_verified'] = ok
     if not ok:
         summary['diagnostic_codes'].append(RECHECK_UNVERIFIED)
+    return ok
+
+
+ADMISSION_SCHEMA = 'guard-stock-overlay-admission/1'
+NAMESPACE_NOT_OWNED = 'STOCK_OVERLAY_NAMESPACE_NOT_OWNED'
+OWNED_LABEL = 'byul.lab/owned'
+# Binding roles whose namespaces a state-changing admission requires to be owned.
+OWNED_ROLES = ('engine', 'probe', 'external_probe', 'gateway')
+_ADMISSION_KEYS = {'schema', 'qualification', 'qualification_sha256', 'parts', 'state_change', 'owned_namespaces'}
+
+
+def _owned_namespaces(transport, binding):
+    """[{name, uid}] of every bound role namespace, or `SensorOverlayTargetError(NAMESPACE_NOT_OWNED)`.
+
+    One existing bound API read (`get namespaces`, as `engine_startup_binding` reads them).
+    Each namespace keeps its bound UID, is not terminating and carries `byul.lab/owned=true`.
+    """
+    expected = {}
+    for role in OWNED_ROLES:
+        if role in binding:
+            row = binding[role]
+            if expected.setdefault(row['namespace'], row['namespace_uid']) != row['namespace_uid']:
+                raise SensorOverlayTargetError([NAMESPACE_NOT_OWNED])
+    names = sorted(expected)
+    try:
+        result = transport._call(['get', 'namespaces', *names, '-o', 'json'])
+        items = result['items'] if type(result) is dict and result.get('kind') == 'List' else [result]
+        if type(items) is not list or any(type(row) is not dict or row.get('kind') != 'Namespace'
+                                          or type(row.get('metadata')) is not dict for row in items):
+            raise ValueError
+        actual = {row['metadata'].get('name'): row['metadata'] for row in items}
+    except Exception:
+        raise SensorOverlayTargetError(['STOCK_OVERLAY_NAMESPACE_UNAVAILABLE']) from None
+    if len(actual) != len(items) or set(actual) != set(names):
+        raise SensorOverlayTargetError(['STOCK_OVERLAY_NAMESPACE_UNAVAILABLE'])
+    for name in names:
+        metadata = actual[name]
+        labels = metadata.get('labels') if type(metadata.get('labels')) is dict else {}
+        if (metadata.get('uid') != expected[name] or metadata.get('deletionTimestamp')
+                or labels.get(OWNED_LABEL) != 'true'):
+            raise SensorOverlayTargetError([NAMESPACE_NOT_OWNED])
+    return [{'name': name, 'uid': expected[name]} for name in names]
+
+
+def admit(target, transport, summary, *, parts=READER_PARTS, state_change=False, binding=None):
+    """None for a lab target; the stock admission document, or None with codes (2026-12-04 decision).
+
+    In order: the static declaration (no Kubernetes read), the running engine Pod qualified
+    against it (`qualify`, bound Pod UID) and, for a state-changing caller only, the owned
+    namespaces of every bound role. `parts=frozenset()` is a caller that reads no sensor record.
+    `binding` defaults to `transport.binding` (the routes transport adds Gateway and the
+    external probe). The outcome goes into `summary['stock_overlay_admission']`.
+    """
+    if type(target) is dict and target.get('lab') is True:
+        return None
+    if type(state_change) is not bool:
+        raise TypeError('state_change')
+    detail = {'schema': ADMISSION_SCHEMA, 'admitted': False, 'state_change': state_change,
+              'parts': sorted(parts), 'diagnostic_codes': []}
+    summary['stock_overlay_admission'] = detail
+    try:
+        declaration(target, parts)
+        binding = transport.binding if binding is None else binding
+        engine = binding['engine']
+        value = qualify(target, _raw_engine_pod(transport), engine['container'], parts=parts)
+        if value['pod_uid'] != engine['pod_uid']:
+            raise SensorOverlayTargetError(['SENSOR_OVERLAY_TARGET_POD_CHANGED'])
+        owned = _owned_namespaces(transport, binding) if state_change else []
+    except SensorOverlayTargetError as error:
+        detail['diagnostic_codes'] = error.codes
+        return None
+    except Exception:
+        detail['diagnostic_codes'] = ['SENSOR_OVERLAY_TARGET_POD_UNAVAILABLE']
+        return None
+    document = {'schema': ADMISSION_SCHEMA, 'qualification': value,
+                'qualification_sha256': sha256_hex(canonical_json(value)), 'parts': sorted(parts),
+                'state_change': state_change, 'owned_namespaces': owned}
+    detail.update(admitted=True, qualification_sha256=document['qualification_sha256'],
+                  admission_sha256=sha256_hex(canonical_json(document)), owned_namespaces=deepcopy(owned))
+    return document
+
+
+def valid_admission(value, pod_uid, *, state_change):
+    """Shape of an `admit` result bound to the transport's engine Pod UID and its state-change class."""
+    return (type(value) is dict and set(value) == _ADMISSION_KEYS and value['schema'] == ADMISSION_SCHEMA
+            and valid_qualification(value['qualification'], pod_uid)
+            and value['qualification_sha256'] == sha256_hex(canonical_json(value['qualification']))
+            and type(value['parts']) is list and all(type(part) is str for part in value['parts'])
+            and type(state_change) is bool and value['state_change'] is state_change
+            and type(value['owned_namespaces']) is list
+            and (not state_change or bool(value['owned_namespaces']))
+            and all(type(row) is dict and set(row) == {'name', 'uid'} for row in value['owned_namespaces']))
+
+
+def recheck_admission(document, target, transport, summary, *, binding=None):
+    """After the requests: the same engine Pod still qualifies with the same document.
+
+    Returns True for a lab target (no document). A failed recheck is the gap code
+    `RECHECK_UNVERIFIED` in `summary['diagnostic_codes']`, never a verdict change.
+    """
+    if document is None:
+        return True
+    binding = transport.binding if binding is None else binding
+    try:
+        ok = qualify(target, _raw_engine_pod(transport), binding['engine']['container'],
+                     parts=frozenset(document['parts'])) == document['qualification']
+    except Exception:
+        ok = False
+    summary['stock_overlay_admission']['recheck_verified'] = ok
+    if not ok:
+        summary.setdefault('diagnostic_codes', []).append(RECHECK_UNVERIFIED)
     return ok

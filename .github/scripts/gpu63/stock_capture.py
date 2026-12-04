@@ -358,7 +358,7 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
             or [value for key, value in zip(args, args[1:]) if key == "--tensor-parallel-size"] != ["1"]
             or args[0] != "/models"
             or any(resources.get(kind, {}).get("nvidia.com/gpu") != "1" for kind in ("limits", "requests"))
-            or environment != expected_environment
+            or _env_rows(environment) != expected_environment
             or any([entry for entry in environment if entry.get("name") == key] != [{"name": key, "value": value}]
                    for key, value in (OFFLINE_ENV | {"VLLM_USE_V2_MODEL_RUNNER": "0"}).items())
             or any(entry.get("name") in {"PYTHONPATH", "VLLM_SERVER_DEV_MODE", "BYUL_CODE_MARKER_ROOT"}
@@ -374,15 +374,60 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
         raise ValueError("MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED")
 
 
-def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False):
+REQUEST_LOGGING_SCHEMA = "guard-request-logging/1"
+REQUEST_LOGGING_PROFILE = "request-info-v1"
+REQUEST_LOGGING_ENABLE_ARGS = ["--enable-log-requests"]
+
+
+def request_logging_declaration():
+    """The campaign-only request logging launch (2026-12-04 user decision, OBS-09 "로그 켜고 측정").
+
+    The same arguments and environment on both versions, taken from the reviewed native INFO
+    fixture (`fixed_native_log_profile`), not written here. It declares only what the launch
+    adds; it claims no log contract for any release (OBS-09 still looks that up per image).
+    """
+    from guard.adapters.vllm import fixed_native_log_profile
+    profile = fixed_native_log_profile(REQUEST_LOGGING_PROFILE)
+    return {"schema": REQUEST_LOGGING_SCHEMA, "profile": REQUEST_LOGGING_PROFILE,
+            "args": [*REQUEST_LOGGING_ENABLE_ARGS, "--max-log-len", str(profile["max_log_len"])],
+            "environment": dict(profile["environment"])}
+
+
+def _request_logging_release(release):
+    """The release spells request logging on as `--enable-log-requests` (or records no other spelling)."""
+    from guard.adapters.vllm_release_profiles import release_profile
+    row = release_profile(release["version"])
+    if row is None or release["image"] not in row["images"]:
+        raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    recorded = row["launch"].get("request_logging_enable_args", REQUEST_LOGGING_ENABLE_ARGS)
+    if recorded != REQUEST_LOGGING_ENABLE_ARGS:
+        raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+
+
+def _env_rows(rows):
+    """Environment rows as rendered: the API server stores an empty literal value without `value`."""
+    return [{**row, "value": ""} if type(row) is dict and "value" not in row and "valueFrom" not in row else row
+            for row in rows]
+
+
+def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
+                request_logging=False):
     # `approved_template`: launch with the enterprise-approved guard chat template (render generation
     # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
+    # `request_logging`: the campaign-only request logging launch (2026-12-04), appended to the rendered
+    # argv and the stock environment, so it is part of the recorded stock launch on both versions.
+    if type(request_logging) is not bool:
+        raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    logging = None
+    if request_logging:
+        _request_logging_release(release)
+        logging = request_logging_declaration()
     raw, probe_raw, metadata = lab.render(
         UPDATE / "tests/fixtures/aws-handoff-20261026", generation="v2-template" if approved_template else "v2-default",
         profile="reference",
         run_id=run, engine_image=release["image"], engine_version=release["version"],
         model_revision=REVISION, model_id=MODEL, model_host_snapshot=str(model), host_root=str(host_root),
-        release_launch=True, max_model_len=4096,
+        release_launch=True, max_model_len=4096, extra_engine_args=logging["args"] if logging else (),
     )
     deployment, service = yaml.safe_load_all(raw)
     probe = yaml.safe_load(probe_raw)
@@ -405,6 +450,14 @@ def render_side(host_root, run, release, model, *, collection_probe=False, appro
     # LIF-01 source contract selects its ordinary V1 CUDA log on both releases.
     engine["command"] = list(ENGINE_ENTRYPOINT)
     engine["env"].append({"name": "VLLM_USE_V2_MODEL_RUNNER", "value": "0"})
+    if logging is not None:
+        if (metadata["launch"]["argv"][-len(logging["args"]):] != logging["args"]
+                or engine["args"] != metadata["launch"]["argv"]):
+            raise ValueError("MAIN_REQUEST_LOGGING_LAUNCH_CHANGED")
+        if {row["name"] for row in engine["env"]} & set(logging["environment"]):
+            raise ValueError("MAIN_REQUEST_LOGGING_ENV_CONFLICT")
+        engine["env"] += [{"name": name, "value": value} for name, value in logging["environment"].items()]
+        metadata["request_logging"] = deepcopy(logging)
     metadata["launch"].update(command=list(ENGINE_ENTRYPOINT), runner="v1")
     metadata["generation"] = STARTUP_GENERATION
     cache_volume, = [volume for volume in template["spec"]["volumes"] if volume["name"] == "cache"]
@@ -608,6 +661,10 @@ def comparison_launch(metadata):
             "profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": metadata["chat_template"]["sha256"],
             "container_path": metadata["chat_template"]["container_path"], "content_format": "string",
             "request_overrides": False}
+    if metadata.get("request_logging") is not None:
+        # The same release-neutral declaration on both versions (the comparison hash includes the
+        # launch); OBS-09 admits it only when it equals the reviewed contract of the exact image.
+        launch["request_logging"] = deepcopy(metadata["request_logging"])
     return launch
 
 

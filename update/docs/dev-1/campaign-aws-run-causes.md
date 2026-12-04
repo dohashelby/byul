@@ -74,6 +74,15 @@
 3. (B2) 실측 분석이 request_logger INFO 줄을 65로 고정한다(`log_integrity_contract.DEFAULT_REQUEST_LOGGER_LINE`). 저장 재생 프로필의 0.30.0 줄은 63이다.
 4. (B3) 앞단(`stock_capture.py` `observe`·`render_side`)이 두 판본 모두 `comparison_config.launch.log_profile`, `--enable-log-requests --max-log-len 512`, `VLLM_LOGGING_*` 5개를 선언하지 않는다. 그래서 0.31.0도 `supported=False`다.
 
+2026-12-04 사용자 결정("로그 켜고 측정") 반영(코드만, 실측 전):
+
+- B3: 일괄 앞단(`campaign_update.prepare_side` → `stock_capture.render_side(..., request_logging=True)`)이 두 판본에 같은 `--enable-log-requests --max-log-len 512`를 원래 기동 인자 끝(오버레이 인자 앞)에, 같은 `VLLM_LOGGING_*` env 5개(`VLLM_LOGGING_CONFIG_PATH` 없음)를 원본 환경에 넣는다. 값은 `fixed_native_log_profile("request-info-v1")`에서 읽는다. 대상 `comparison_config.launch.request_logging`(`guard-request-logging/1`)은 두 판본에 똑같고 계약 사본(`log_profile`)이 아니다. 후보에만 넣으면 비교 해시가 갈린다. 시험 한정 예외다(VE-NURI 요청 본문 로그 금지 정책). 시험 요청은 합성 문장 `guard log control`과 합성 ID만 쓰고 정책 값은 바꾸지 않는다.
+- OBS-09 실행기: 계약을 `docker.io/` 접두를 뗀 같은 manifest로 찾는다(12회차 env 이미지 표기 때문에 후보도 계약 None이었다). 선언은 계약의 `max_log_len`·environment와 정확히 같아야 한다. Kubernetes 신원 확인은 Pod 인자 끝을 `[*launch.argv, *선언된 오버레이 args]`로 대조한다(middleware 결정과 함께 맞음). 원인은 요약 `log_profile_status`(`NATIVE_LOG_CONTRACT_UNAVAILABLE`·`NATIVE_LOG_LAUNCH_PROFILE_UNDECLARED`·`NATIVE_LOG_IDENTITY_UNVERIFIED`)에 남긴다. gap 문구는 투영의 닫힌 목록 때문에 그대로다.
+- 기준 0.30.0은 계약 행이 없어 요청 0건, 원인이 기록된 FAIL(증거 부족)이다. 행은 손으로 쓰지 않는다. 비교는 NOT_COMPARABLE(`BASELINE_SECURITY_UNVERIFIED`)로 예상한다.
+- `image-sources.json` 수집 실패 원인: 앞단이 `limit=64 MiB`로 읽어 `capture_pipes`의 16 MiB 상한 검사가 kubectl 실행 전에 실패했다(11·12회차 모두 `MAIN_CAPTURE_UNAVAILABLE`). 상한을 16 MiB − 1로 고쳤다. 13회차 export에 두 판본 파일이 생기면 아래 절차를 실행한다.
+- LIF-01 계열(`_verify_launch`)과 앞단 Pod 대조는 API가 빈 값 `value`를 생략하는 행(`VLLM_LOGGING_PREFIX`)을 `""`로 읽는다. valueFrom은 그대로 거부한다.
+- "본문·비밀이 로그에 남으면 위반"은 OBS-09가 아니라 OBS-03 정책(forbidden_log_fields·marker)이다. OBS-03 Kubernetes 실행기는 JSON 줄만 읽어 평문 INFO 줄 본문을 지금 보지 못한다(기존 팩 gap). OBS-09에 본문 탐지를 더하지 않았다(팩 의미 변경, 결정 필요).
+
 11회차 직후 절차:
 
 1. 판본별 출력 폴더의 `image-sources.json`(0.30.0 = baseline, 0.31.0 = candidate)을 CI나 원격에 둔다. 로컬 Mac에서는 실행하지 않는다.
@@ -120,6 +129,8 @@
 | REQ-06 | NOT_RUN | 원인 코드만 세분 | NOT_RUN | `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_STORED_OBJECT_STATE_CHANGE` |
 | REQ-08 | NOT_RUN | 이미지 소스 수집에 uvicorn 2개 추가(D7) | NOT_RUN | `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_NATIVE_INPUT_CAPTURE_OWNED_LAB_ONLY` |
 | REQ-19 | NOT_RUN | 없음(GPU 동기화·복사는 상태 변경, 기본 엔진은 V1 runner) | NOT_RUN | `ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB`(그대로) |
+
+2026-12-04 사용자 결정 "lab 전용 점검을 기본 대상에서 연다"로 위 표의 LIF-07·LIF-14·REQ-06 행은 대체됐다. 세 점검은 선언이 없을 때만 `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED`로 멈춘다. 선언이 있으면 실행기 안의 기본 대상 오버레이 입장(Pod 자격, LIF-14·REQ-06은 소유 namespace)을 거쳐 실행된다(설계 [10절](stock-overlay-observation-target.md#10-2026-12-04-확장-lab-전용-점검을-기본-대상에서-연다-cigpu-확인-전)). 결과는 실측 전이라 예상하지 않는다.
 
 - 오버레이 자격이 실제 Pod에서 맞지 않으면 실행기가 `SENSOR_OVERLAY_TARGET_UNQUALIFIED`와 세부 코드를 `summary.sensor_overlay_target`에 남기고 reader 생성이 거부돼 ABORTED다. 읽은 뒤 재확인이 실패하면 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED`(gap)다.
 - 공유 세션 정리는 기본 대상에서 봉인하지 않고 `SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED` 진단을 남긴다(D3, EVD 아님).

@@ -247,6 +247,29 @@ def test_the_lifecycle_overlay_args_and_settings_env_are_excluded_on_an_exact_ma
     assert result["reasons"] == [] and result["diagnostic_codes"] == []
 
 
+MIDDLEWARE_ARGS = PROFILER_ARGS[:2]
+
+
+def test_the_lifecycle_middleware_alone_is_excluded_on_an_exact_match():
+    # 2026-12-04 user decision: the campaign overlay is the lifecycle middleware without profiler config.
+    target, pod, env = lifecycle_fixture()
+    target["guard_sensor_overlay"]["args"] = list(MIDDLEWARE_ARGS)
+    pod["spec"]["containers"][0]["args"] = [*ARGV, *MIDDLEWARE_ARGS]
+    result = analyze(target, pod)
+    assert result["guard_sensor_overlay"]["excluded"]["args"] == MIDDLEWARE_ARGS
+    assert result["reasons"] == [] and result["diagnostic_codes"] == []
+
+
+@pytest.mark.parametrize("change", ["declared-not-running", "running-not-declared"])
+def test_the_lifecycle_middleware_must_be_both_declared_and_running(change):
+    target, pod, _ = lifecycle_fixture()
+    target["guard_sensor_overlay"]["args"] = list(MIDDLEWARE_ARGS) if change == "declared-not-running" else []
+    pod["spec"]["containers"][0]["args"] = list(ARGV) if change == "declared-not-running" else [*ARGV, *MIDDLEWARE_ARGS]
+    result = analyze(target, pod)
+    assert result["guard_sensor_overlay"]["excluded"]["args"] == []
+    assert result["reasons"] == ["SUP04_ARGS_CHANGED"]
+
+
 @pytest.mark.parametrize("change", ["extra-arg", "dropped-profiler-args"])
 def test_overlay_args_the_pod_does_not_end_with_are_not_excluded(change):
     target, pod, _ = lifecycle_fixture()

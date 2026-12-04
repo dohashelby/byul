@@ -5,8 +5,8 @@ one `guard update` (all selected checks, `after_baseline` candidate binding) run
 both versions. guard never deploys: this front step does, outside the product.
 
 Parts that need no cluster:
-- `attach_sensors`: mounts and environment (and, only on request, the LIF-14 profiler
-  arguments) added to the stock engine Pod, returned as the `guard_sensor_overlay`
+- `attach_sensors`: mounts and environment (the lifecycle middleware arguments and, only on
+  request, the LIF-14 profiler arguments) added to the stock engine Pod, returned as the `guard_sensor_overlay`
   declaration that LIF-01 accepts (only closed values; anything else still disqualifies it).
 - `handoff`: after guard marks the baseline as dispatched, remove the baseline
   workload, start the candidate, verify it and only then publish the candidate
@@ -18,9 +18,13 @@ preflight → per version: lifecycle and callback assets, sensor chain, render +
 and the candidate release → assemble the one campaign TOML → `guard update` in a
 thread → `handoff` → report → namespace cleanup. Attached: the lifecycle sensor (its records
 read by LIF-10, LIF-12 and REQ-12 on the stock target under the exact declared overlay,
-2026-12-03 D1; no profiler arguments, D4) and the engine callback sensor (REQ-17 timing
+2026-12-03 D1; lifecycle ASGI middleware only, 2026-12-04; no profiler arguments, D4) and the engine callback sensor (REQ-17 timing
 group, REQ-18 slot cases; REQ-19/20 need an owned lab target).
 The owned startup trace (SUP-05·09·11) goes into each version's cache before its boot.
+Request logging (OBS-09, 2026-12-04 user decision, campaign only): both versions launch with the same
+`--enable-log-requests --max-log-len 512` and native INFO log environment as part of the stock launch.
+This is a test-only exception to the enterprise policy against request bodies in logs; the trial
+requests carry only synthetic text and synthetic secrets, and the policy values stay unchanged.
 Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
 
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
@@ -73,22 +77,55 @@ def profiler_args(session):
     return ["--middleware", PROFILER_MIDDLEWARE, "--profiler-config", json.dumps(config, separators=(",", ":"))]
 
 
-def attach_sensors(deployment, metadata, hosts, parts, session=None, *, profiler=False):
+# The lifecycle ASGI middleware alone (2026-12-04 user decision): no `--profiler-config` (D4 kept).
+# It opens the request selection context (SELECTION rows, `asgi_request_sha256`) on every HTTP request.
+LIFECYCLE_MIDDLEWARE_ARGS = ("--middleware", PROFILER_MIDDLEWARE)
+
+
+def middleware_args():
+    return list(LIFECYCLE_MIDDLEWARE_ARGS)
+
+
+def sensor_overlay_conditions(states):
+    """Front-step diagnostic of the overlay arguments per version (2026-12-04 user decision).
+
+    Not evidence: the hashed target already records `guard_sensor_overlay.args`. It states the
+    reading condition of the timing checks: the lifecycle middleware wraps every HTTP request
+    on a version that carries it, so their timings include that wrapper.
+    """
+    conditions = {}
+    for side, state in states.items():
+        args = list(state["overlay"]["args"])
+        wrapped = args[:2] == list(LIFECYCLE_MIDDLEWARE_ARGS)
+        conditions[side] = {
+            "version": state["release"]["version"], "args": args,
+            "request_path_wrapped_by": PROFILER_MIDDLEWARE if wrapped else None,
+            "applies_to": ("every HTTP request of this version; timing checks (LIF-03, REQ-17, REQ-18) include "
+                           "this wrapper" if wrapped else "no guard ASGI wrapper on this version")}
+    return conditions
+
+
+def attach_sensors(deployment, metadata, hosts, parts, session=None, *, profiler=False, middleware=False):
     """Add the sensors to a rendered stock engine Deployment in place.
 
     `hosts`: {mount name: host directory}; `parts`: the chain parts {sensor: sha256}.
     The original argv in `metadata["launch"]` stays unchanged: LIF-01 compares the
     running argv with it plus the declared overlay. Returns that overlay.
-    `profiler`: also append the LIF-14 profiler arguments (lifecycle part only). The
-    one-boot campaign leaves them out (2026-12-03 D4): LIF-14 profiler control is a
-    state change a stock target never runs, and the middleware would wrap every request.
+    `middleware`: append only `--middleware guard_lifecycle_sensor.Middleware` (lifecycle
+    part only). The campaign does this on both versions (2026-12-04 user decision, replacing
+    the D4 "no middleware" result): the middleware opens the request selection context that
+    LIF-10, LIF-12 and REQ-12 bind to, and it wraps every HTTP request.
+    `profiler`: append the LIF-14 profiler arguments instead (they already carry the
+    middleware). The campaign leaves them out (2026-12-03 D4): without them the engine registers
+    no profiler control route, so LIF-14 on the stock target (opened 2026-12-04) records the
+    normal requests and the real control replies only.
     """
     if (type(hosts) is not dict or set(hosts) - set(SENSOR_MOUNTS) or not REQUIRED_MOUNTS <= set(hosts)
             or any(type(v) is not str or not v.startswith("/") for v in hosts.values())
             or type(parts) is not dict or not parts
             or set().union(*(PART_MOUNTS[name] for name in parts if name in PART_MOUNTS)) - set(hosts)
-            or set(parts) - set(PART_MOUNTS) or type(profiler) is not bool
-            or profiler and "lifecycle" not in parts):
+            or set(parts) - set(PART_MOUNTS) or type(profiler) is not bool or type(middleware) is not bool
+            or (profiler or middleware) and "lifecycle" not in parts):
         raise ValueError("CAMPAIGN_SENSOR_MOUNTS_INVALID")
     spec = deployment["spec"]["template"]["spec"]
     container, = spec["containers"]
@@ -101,7 +138,7 @@ def attach_sensors(deployment, metadata, hosts, parts, session=None, *, profiler
     if any(path in used or any(volume["name"] == name for volume in spec.get("volumes", []))
            for name, (path, _) in SENSOR_MOUNTS.items() if name in hosts):
         raise ValueError("CAMPAIGN_SENSOR_MOUNT_CONFLICT")
-    # The lifecycle settings come only with the lifecycle sensor; its profiler arguments only on request.
+    # The lifecycle settings come only with the lifecycle sensor; its middleware/profiler arguments only on request.
     overlay_env = {"PYTHONPATH": sensor_chain.pythonpath(parts),
                    **({"GUARD_LIFECYCLE_CONFIG": LIFECYCLE_SETTINGS} if "lifecycle" in parts else {})}
     env_rows = [{"name": name, "value": value} for name, value in overlay_env.items()]
@@ -111,7 +148,7 @@ def attach_sensors(deployment, metadata, hosts, parts, session=None, *, profiler
             path, read_only = SENSOR_MOUNTS[name]
             volumes.append({"name": name, "hostPath": {"path": hosts[name], "type": "Directory"}})
             mounts.append({"name": name, "mountPath": path, "readOnly": read_only})
-    overlay_args = profiler_args(session) if profiler else []
+    overlay_args = profiler_args(session) if profiler else middleware_args() if middleware else []
     environment.extend(deepcopy(env_rows))
     spec.setdefault("volumes", []).extend(deepcopy(volumes))
     container.setdefault("volumeMounts", []).extend(deepcopy(mounts))
@@ -232,8 +269,11 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
 
     The one-boot campaign keeps the stock `lab: false` target. Its lifecycle sensor records are
     read only under the exact declared overlay (2026-12-03 D1, replacing the 2026-12-01 removal):
-    the lifecycle part and the profiler-traces mount are attached on both versions, the LIF-14
-    profiler arguments are not (D4). LIF-07 and LIF-14 stop before access on a stock target.
+    the lifecycle part, the profiler-traces mount and the lifecycle ASGI middleware argument
+    (2026-12-04 user decision) are attached on both versions, the LIF-14 profiler config is
+    not (D4). Execute and preboot share this function, so both boot the same Pod. LIF-07, LIF-14
+    and REQ-06 run on the stock target under the stock overlay admission (2026-12-04 user
+    decision; state changes only in the owned namespace).
     """
     import shutil
     from guard.collectors import lifecycle
@@ -263,13 +303,14 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
-                                                         collection_probe=collection_probe, approved_template=True)
+                                                         collection_probe=collection_probe, approved_template=True,
+                                                         request_logging=True)
     install_approved_template(metadata["chat_template"])
     record_dirs = record_transport_assets(stock, folder)
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
              "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks),
              "record-transport": str(record_dirs["engine"])}
-    overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"], profiler=False)
+    overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"], profiler=False, middleware=True)
     # The PLT-09 lab receivers share the namespace; the stock Pod checks leave them out.
     metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})
     return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
@@ -346,6 +387,10 @@ IMAGE_SOURCE_PATHS = (
     "uvicorn/protocols/http/h11_impl.py", "uvicorn/protocols/http/httptools_impl.py",
 )
 IMAGE_SOURCE_FILE_LIMIT = 1024 * 1024
+# The whole JSON reply. `stock.kube` asks the bounded pipe reader for one byte more than this, and
+# that reader allows at most 16 MiB per pipe: the earlier 64 MiB bound made every read fail before
+# kubectl ran (11th and 12th campaigns: no image-sources.json, `MAIN_CAPTURE_UNAVAILABLE`).
+IMAGE_SOURCE_OUTPUT_LIMIT = 16 * 1024 * 1024 - 1
 # No `vllm` import (no engine code runs): locate the installed package directory and read files.
 IMAGE_SOURCE_PROGRAM = r"""
 import base64,hashlib,json,os,site,sys
@@ -372,8 +417,8 @@ def image_sources(stock, kubeconfig, target, output):
         probe = target["kubernetes"]["probe"]
         raw = stock.kube(kubeconfig, "-n", probe["namespace"], "exec", probe["pod"], "-c", probe["container"], "--",
                          "python3", "-I", "-B", "-c", IMAGE_SOURCE_PROGRAM, json.dumps(list(IMAGE_SOURCE_PATHS)),
-                         str(IMAGE_SOURCE_FILE_LIMIT), limit=64 * 1024 * 1024, timeout=60)
-        value = stock.strict_json(raw, limit=64 * 1024 * 1024)
+                         str(IMAGE_SOURCE_FILE_LIMIT), limit=IMAGE_SOURCE_OUTPUT_LIMIT, timeout=60)
+        value = stock.strict_json(raw, limit=IMAGE_SOURCE_OUTPUT_LIMIT)
         if type(value) is not dict or value.get("schema") != "byul-image-sources/1":
             raise ValueError("CAMPAIGN_IMAGE_SOURCES_INVALID")
         value["image"] = target["kubernetes"]["probe"]["image"]
@@ -984,8 +1029,8 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store))
     selected = config["update"]["allowed_checks"]
     # Every shared-session member gets the version's lifecycle prepared (2026-12-03 D1). On the stock
-    # target the readers (LIF-10, LIF-12, REQ-12) qualify by the declared overlay; LIF-07 and LIF-14
-    # stop before access as NOT_RUN (kubernetes_lab_targets), the member order stays unchanged.
+    # target the readers (LIF-10, LIF-12, REQ-12) qualify by the declared overlay and LIF-07 and LIF-14
+    # by the stock overlay admission (2026-12-04, kubernetes_lab_targets); the member order stays unchanged.
     fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
                  for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in selected]
     # One callback session per version; the candidate manifests appear with its target.
@@ -1138,6 +1183,7 @@ def execute(args):
         result["phase"] = "prepare-sensors"
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                      collection_probe="OBS-11" in checks) for side in SIDES}
+        result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
         stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
         if set(STARTUP_TRACE_CHECKS) & set(checks):
             # One trace session per version, bound to the confirmed policy (SUP-05·09·11 approval).
@@ -1256,8 +1302,10 @@ PREBOOT_LOAD_SECONDS = 60
 PREBOOT_NOTE = "readiness check, not a measurement: no guard update, no checks, no evidence store, not a run"
 PREBOOT_LABELS = {"kind": "readiness_check", "evidence": False, "measurement": False, "stored_as_evidence": False,
                   "counts_as_run": False}
-# The overlay the one-boot campaign attaches (2026-12-03 D4): lifecycle settings, no profiler arguments.
+# The overlay the one-boot campaign attaches: lifecycle settings (2026-12-03 D4) and the lifecycle
+# ASGI middleware alone (2026-12-04 user decision), no profiler config (D4).
 PREBOOT_OVERLAY_ENV = frozenset({"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"})
+PREBOOT_OVERLAY_ARGS = list(LIFECYCLE_MIDDLEWARE_ARGS)
 
 
 def lifecycle_loaded(state, version, *, deadline_seconds=PREBOOT_LOAD_SECONDS, sleep=time.sleep,
@@ -1342,8 +1390,8 @@ def overlay_readiness(stock, kubeconfig, state, captured, container_name="engine
     """Qualify the live engine Pod the way the readers will, with the product functions only.
 
     (2) `sensor_overlay_target.qualify` on the raw API Pod and the captured stock target,
-    bound to the target's engine Pod UID. (3a) the LIF-01 overlay: the declaration has no
-    profiler arguments and exactly the lifecycle env, and the running container passes the
+    bound to the target's engine Pod UID. (3a) the LIF-01 overlay: the declaration has exactly
+    the lifecycle middleware arguments (no profiler config) and exactly the lifecycle env, and the running container passes the
     LIF-01 launch check against the release's startup source profile. (3b) SUP-04 excludes
     exactly the declared overlay: no reason, no diagnostic, no code env, nothing on the code
     path, every declared mount observed, and the candidates are exactly the stock mounts.
@@ -1387,8 +1435,10 @@ def overlay_readiness(stock, kubeconfig, state, captured, container_name="engine
     except ValueError:
         lif01.append("LIF01_SENSOR_OVERLAY_INVALID")
     else:
-        if args != []:
+        if "--profiler-config" in args:
             lif01.append("PREBOOT_PROFILER_ARGUMENTS_PRESENT")
+        elif args != PREBOOT_OVERLAY_ARGS:
+            lif01.append("PREBOOT_OVERLAY_ARGUMENTS_CHANGED")
         if set(env) != PREBOOT_OVERLAY_ENV:
             lif01.append("PREBOOT_OVERLAY_ENV_CHANGED")
         try:
@@ -1426,7 +1476,7 @@ def overlay_readiness(stock, kubeconfig, state, captured, container_name="engine
     unchanged = (sup04["collected"] and sup04["reasons"] == [] and sup04["diagnostic_codes"] == []
                  and sup04["declared_not_observed"] == [] and declared_mounts is not None
                  and sup04["excluded_mounts"] == declared_mounts and sup04["excluded_env"] == sorted(PREBOOT_OVERLAY_ENV)
-                 and sup04["excluded_args"] == [] and sup04["code_env"] == [] and sup04["mounts_on_code_path"] == []
+                 and sup04["excluded_args"] == PREBOOT_OVERLAY_ARGS and sup04["code_env"] == [] and sup04["mounts_on_code_path"] == []
                  and sup04["candidate_mounts"] == stock_mounts)
     report["sup04"] = sup04
     if not unchanged:
@@ -1569,6 +1619,7 @@ def preboot(args):
         result["phase"] = "prepare-sensors"
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                      collection_probe="OBS-11" in checks) for side in SIDES}
+        result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
         if set(STARTUP_TRACE_CHECKS) & set(checks):
             # The same owned startup trace as the campaign goes into each version's cache (the Pod spec is unchanged).
             policy = campaign_policy(pack, checks, deadline)

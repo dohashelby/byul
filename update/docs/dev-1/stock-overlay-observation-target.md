@@ -100,7 +100,7 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
 | REQ-12 | 넣음(같은 세션) | COMPLETED·UNKNOWN 또는 ABORTED | DECLARED | 실행기는 `activation_*`를 내지 않음(`kubernetes_request_attempts.py:155-161`). 이 관측값은 lab activation wrapper만 만듦(`lab_activation.py:2482-2484`). 확인 결과: 빠진 관측값은 `rule_table`에서 판단 불가(None)라 FAIL도 PASS도 아닌 UNKNOWN이고(`judges/rule_table.py` `observed`·`check_rule`), `core/judge.py` `_pass_gate`가 "required observations not collected"로 PASS를 막습니다 |
 | REQ-05 (9개 밖, 회귀) | prepared가 함께 돌아옴 | reader에 자격을 넘기면 실행됨 | DECLARED | 넘기지 않으면 `kubernetes_model_authorization.py:147-154` reader가 lab:false를 거부하고, `MODEL_NATIVE_PREFLIGHT_UNAVAILABLE`로 요청 없이 끝남 |
 | LIF-07 | 뺌 | NOT_RUN 유지(원인 코드 구체화) | — | 초기화 HTTP lab 관문(`runtime/kubernetes_initialization.py:19`), 출처 EXAMPLE 고정(:251), `activation_scope_complete` False 고정(:60). TP=1 multiproc 여부는 저장소에 0.31.0 실행기 선택 원본이 없어 코드로 확정하지 못했습니다. 이번 결정으로 실행 전 NOT_RUN이므로 판정에 영향은 없습니다 |
-| LIF-14 | 뺌 | NOT_RUN 유지 | — | profiler start/stop은 상태 변경. 출처 EXAMPLE 고정(:330), scope False 고정(:313). profiler 인자의 `--middleware`가 모든 ASGI 요청을 감쌈(`vllm_campaign_lifecycle_sensor.py:158-166`). D4로 profiler 인자를 붙이지 않으므로 middleware가 없고 시간 측정 영향도 없습니다 |
+| LIF-14 | 뺌 | NOT_RUN 유지 | — | profiler start/stop은 상태 변경. 출처 EXAMPLE 고정(:330), scope False 고정(:313). profiler 인자의 `--middleware`가 모든 ASGI 요청을 감쌈(`vllm_campaign_lifecycle_sensor.py:158-166`). D4로 profiler 인자를 붙이지 않으므로 middleware가 없고 시간 측정 영향도 없습니다(2026-12-04 결정으로 대체됨: 두 판본 모두 lifecycle middleware만 붙이므로 모든 요청이 감싸이고, 시간 점검은 두 판본 모두 이 wrapper를 포함한 값으로 읽습니다. 아래 D4 참고) |
 | REQ-06 | 범위 밖 | NOT_RUN 유지 | — | 저장 Responses 생성·보존이라는 상태 변경(`stored_response_contract.py:28`). lab이어도 EXAMPLE(:158), PASS 관측값 False 고정(:152-153) |
 | OBS-05 | 범위 밖 | NOT_RUN 유지. 원인에 "정책 분기 비활성" 추가 | — | VE-NURI `usage_allowed=false`. 엔진 env와 sink Pod가 필요하고, native target `lab: True`가 하드코딩됨(`kubernetes_usage_report.py:396-397`) |
 | REQ-08 | 2단계로 분리 | 이번에는 NOT_RUN | — | 아래 5.4. capture 관문 `native_input_link.py:44`, reused 자격 0건(`kubernetes_reused_input_matrix.py:119`), 0.31.0 프로필 없음 |
@@ -260,6 +260,12 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
     - (나) profiler 인자까지 되살립니다.
     - (다) 붙이지 않습니다.
   - **권장: (가).** 두 판본에 같게 적용합니다.
+  - **2026-12-04 변경(사용자 결정, `DECISIONS.md` 2026-12-04 "12회차 FAIL 원인별 결정 3건"):** 두 판본 모두 `--middleware guard_lifecycle_sensor.Middleware` 두 인자를 원래 argv 뒤에 붙입니다. `--profiler-config`는 여전히 붙이지 않습니다(LIF-14 profiler 제어는 상태 변경).
+    - 이유: 요청 대조 SELECTION 행과 `asgi_request_sha256`, termination의 ASGI disconnect 행은 middleware가 연 요청 문맥에서만 생깁니다. 12회차 LIF-10·LIF-12·REQ-12 실패의 공통 원인입니다.
+    - 허용 형태: LIF-01 `sensor_overlay`의 args는 `[]`, middleware 두 인자, middleware + LIF-14 profiler config 네 인자 중 하나만 받습니다. SUP-04 `classify_code_surface`와 `sensor_overlay_target`은 이 함수 결과를 그대로 씁니다.
+    - 앞단: `attach_sensors(..., middleware=True)`. preboot는 선언 args가 정확히 두 인자인지(`PREBOOT_OVERLAY_ARGUMENTS_CHANGED`·`PREBOOT_PROFILER_ARGUMENTS_PRESENT`)와 SUP-04 제외 args를 확인합니다.
+    - 시간 해석 조건: middleware가 그 판본의 모든 HTTP 요청을 감쌉니다. LIF-03·REQ-17·REQ-18 같은 시간 점검은 두 판본 모두 이 wrapper를 포함한 값입니다. 앞단 결과의 `sensor_overlay_conditions`에 판본별로 남깁니다(증거가 아닌 진단이고, 증거에는 해시된 대상의 `guard_sensor_overlay.args`가 남습니다).
+    - 출처 상한 DECLARED(D2)와 `producer_authenticated: False`는 그대로입니다. middleware만으로 세 점검이 PASS가 되지는 않습니다(챌린지 기록 없음 등, `PROGRESS.md` 참고).
 - **D5 대상 계약**
   - 3.2의 6번(원본 마운트 집합)과 7번(env 전체 비교)에 필요한 원본 정보를 대상에 기록할지 정합니다. 확인 결과 대상에 없었으므로 (가)로 기록 항목을 더했습니다.
   - 선택지
@@ -320,3 +326,47 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
   - `_run_one` 수준: `REVIEW_ALL_SELECTED`·`lab: false`에서 LIF-07·14는 선언 오버레이가 있어도 실행기 생성 전에 NOT_RUN(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`, 출처 DECLARED)이 됩니다. LIF-12·REQ-12는 정적 선언이 있을 때만 관문을 지나고, LIF-10은 관문 밖입니다.
   - kubectl·Pod·응답은 EXAMPLE 대역입니다. 실제 경로는 GPU 사전 기동에서 봅니다.
 - GPU 사전 기동(6장 4단계): /37·/38 적재, 실제 API Pod에서 `guard_stock_container` 비교가 통과하는지(볼륨 기본값 정규화 포함), LIF-01·SUP-04 제외 회귀. 실행기는 `campaign_update.py --preboot`입니다(2026-12-03 추가, CI·GPU 확인 전). 대역 클러스터 시험은 `.github/scripts/gpu63/test_campaign_update.py`에 있고, 실제 /37·/38 journal을 읽는 경로는 GPU에서만 확인합니다.
+
+## 10. 2026-12-04 확장: lab 전용 점검을 기본 대상에서 연다 (CI·GPU 확인 전)
+
+사용자 결정(`DECISIONS.md` 2026-12-04 "12회차 FAIL 원인별 결정 3건" 셋째 항목)을 코드와 대조한 결과다. 이 결정은 REQ-06·08·09·10·12·19·20, LIF-07·14를 대상으로 한다. 이번에 바꾼 것은 LIF-07·LIF-14·REQ-06의 D6 실행 전 NOT_RUN 관문(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`)이다. 이 관문을 "정적 오버레이 선언 + 실행기 안의 기본 대상 오버레이 입장(admission)"으로 바꿨다. 출처 상한은 DECLARED다(D2). 9.3의 "LIF-07·14는 선언이 있어도 NOT_RUN"은 이 절로 대체된다.
+
+### 10.1 입장 (`sensor_overlay_target.admit`, 스키마 `guard-stock-overlay-admission/1`)
+
+순서는 다음과 같다.
+1. 정적 선언: Kubernetes를 읽지 않는다. `parts`는 센서를 읽지 않는 REQ-06에서 빈 집합이다.
+2. 실제 엔진 Pod 자격: `qualify`로 확인하고, Pod UID가 binding과 같아야 한다.
+3. 상태를 바꾸는 호출자만 소유 namespace를 확인한다. binding의 engine·probe·external_probe·gateway namespace를 한 번에 읽는다(`get namespaces`). 각 namespace의 UID가 binding과 같고, 지우는 중이 아니며, `byul.lab/owned=true` 표식이 있어야 한다. 하나라도 어긋나면 `STOCK_OVERLAY_NAMESPACE_NOT_OWNED`이고 요청은 0건이다.
+
+그 밖의 동작:
+- 문서와 SHA-256은 실행기 요약 `stock_overlay_admission`과 transport 보고 `stock_admission_sha256`에 남는다. 보고에는 `target_class: stock_sensor_overlay`도 남는다.
+- 요청을 보낸 뒤 `recheck_admission`으로 같은 Pod의 자격을 다시 확인한다. 실패하면 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED` gap만 남고 관측값은 바뀌지 않는다.
+- transport 생성자(LIF-07 `KubernetesInitializationHTTP`, LIF-14 `KubernetesProfilerControlHTTP`, REQ-06 `KubernetesStoredResponsesHTTP`)는 `lab: false` 대상을 입장 callable이 있을 때만 받는다. 그 문서가 binding Pod UID와 상태 변경 구분(`valid_admission`)에 맞아야 한다. 맞지 않으면 실행기는 `SENSOR_OVERLAY_TARGET_UNQUALIFIED; <원인>`으로 멈춘다.
+
+### 10.2 점검별 lab 요구 경로와 대체
+
+| 점검 | lab을 요구하던 경로 | 대체 | 남는 lab 전용 |
+|---|---|---|---|
+| LIF-07 | 실행 전 관문, `runtime/kubernetes_initialization` 생성자, A 소유 `engine_startup_binding.read_startup_binding`(`base.lab`), reader(qualification 없음), 출처 EXAMPLE 고정 | 정적 선언 관문 → 생성자 입장(Pod 자격, 상태 변경 아님: 정상 `/v1/completions` 두 번) → reader에 qualification 전달 → 공유 세션 checkpoint로 닫고 recheck → DECLARED. 사전 확인(`prepared_inputs`)은 기본 대상에서 Pod를 읽지 않는다 | `engine_startup_binding`(A 소유)은 고치지 않았다. 기본 대상 경로는 일반 소유 Pod 관문 `KubernetesHTTP._verify`(Ready 필요)로 같은 readiness 투영을 만든다. Running/Unready 엔진은 받지 않아 더 보수적이다. LIF-09와 node image 확인은 lab 전용 그대로다 |
+| LIF-14 | 실행 전 관문, `runtime/kubernetes_profiler_control` 생성자, `validate_target` require_lab, reader, 무조건 봉인, 출처 EXAMPLE, owned trace fault | 정적 선언 → 생성자 입장(상태 변경, 소유 namespace) → `validate_target(overlay_qualified=True)` → reader qualification → 봉인하지 않고 모든 capture를 checkpoint로 한다. final capture가 `shared_session.covered`가 아니면 `PROFILER_CONTROL_CHECKPOINT_COVERAGE_UNAVAILABLE`. 요약에는 `closure_basis: live_checkpoint`와 `stock_target_not_sealed`를 남기고, recheck 후 DECLARED | `trace_fault`(엔진 컨테이너 파일 쓰기)는 lab 전용이다. 기본 대상에서 `owned_trace_fault`는 `PROFILER_CONTROL_CONFIGURATION_INVALID` |
+| REQ-06 | 실행 전 관문, `runtime/kubernetes_stored_responses` 생성자, 출처 EXAMPLE 고정 | 정적 선언(part 없음) → 생성자 입장(상태 변경, Gateway·external probe 포함 소유 namespace). 입장에 실패하면 Response를 하나도 만들지 않는다. recheck 실패는 gap이고, DECLARED | 없음 |
+| REQ-12 | (D1로 이미 관문 통과) | 바꾸지 않음 | PASS에 필요한 activation_*은 `lab_activation._late_result`만 만든다. 일괄 설정이 lab_activation을 함께 받지 않아 별도 배선 결정이 필요하다 |
+| REQ-08·REQ-09(전체 matrix) | 관문 + `executors/native_input_link.py`의 Capture lab 확인 | 바꾸지 않음 | `native_input_link.py`는 native_input 생산자 해시 대상이다. 고치면 두 판본 GPU 재자격이 필요해 멈췄다. REQ-08 관문 원인은 그대로다 |
+| REQ-10 | `req_runner_capture.py` lab 관문 | 바꾸지 않음 | 정책 옵션(max_tokens) 미지원, runner 기록 schema, 엔진 env `VLLM_DISABLE_REQUEST_ID_RANDOMIZATION=1`(LIF-01 계약), runner_consumption callback 자산이 공유 세션과 다름. 결정 없이는 PASS 경로가 없다 |
+| REQ-19·REQ-20 | `engine_sensor.py` kernel·graph lab 관문, REQ-20 normal_graph_capture_only | 바꾸지 않음 | lab_kernel_checks fence가 공유 callback 세션 전체(REQ-17 시간)에 간섭한다. 관측기가 V2 runner 전용인데 일괄은 V1이다. 0.30.0 고정값이 없다 |
+
+### 10.3 LIF-14가 D4(profiler 인자 없음) 아래에서 할 수 있는 것
+
+- 할 수 있는 것:
+  - 정상 요청 4회와 `/start_profile`·`/stop_profile` 제어 요청을 실제로 보낸다. 상태 변경 구분이므로 소유 namespace를 확인한 뒤에만 보낸다.
+  - 실제 응답 상태를 기록한다. profiler config가 없으면 route를 등록하지 않으므로 404가 예상된다.
+  - checkpoint로 lifecycle 기록을 읽는다.
+- 할 수 없는 것: backend 시작·수집·종료 cycle, 종료 계약, 오류 주입·복구, next-start backend 관측.
+- 그래서 챌린지 "prepared profiler stop failure and next start"는 stop 요청을 보냈어도 `attempted: false`로 남긴다. profiler가 없으면 그 요청은 profiler에 닿지 않기 때문이다. HTTP 응답은 trials에 그대로 기록한다.
+- 결과: 실행기가 정적 원인 `PROFILER_CONTROL_PROFILER_NOT_DECLARED`를 `profiler_control_missing`·`activation_missing`에 넣어 ABORTED(FAIL, 원인 기록)가 된다. 위반 확인과 PASS는 나오지 않는다(`activation_scope_complete` False).
+
+### 10.4 기대할 수 있는 결과의 한계
+
+- LIF-07·LIF-14·REQ-06은 열려도 실행기의 PASS 조건 관측값이 False로 고정되어 있다(`activation_scope_complete`, `stored_*_verified`). 그래서 결과는 COMPLETED 또는 ABORTED이고, 판정은 미입증 FAIL이다. 바뀌는 것은 NOT_RUN 원인이 실제 관측 원인으로 바뀌는 것뿐이다.
+- REQ-06은 기본 기동에 `VLLM_ENABLE_RESPONSES_API_STORE`가 없어 저장 효과가 관측되지 않을 가능성이 크다. env를 붙이는 것은 별도 결정이다.
+- `release/reviewed-source.json`은 머지하는 쪽이 다시 만든다.

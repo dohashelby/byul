@@ -55,6 +55,14 @@ SUPPLY_REBOOT_CHECKS = frozenset({"LIF-02", "PLT-03", "PLT-05", "SUP-13", "SUP-1
 # live credential-copy inventory (2026-12-01 user decision).
 RUNTIME_OWNED_CHECKS = frozenset({"OBS-01", "OBS-06", "PLT-10", "PLT-11", "PLT-12", "REQ-04", "REQ-05", "REQ-15"})
 UPDATE_SCOPE_EXCLUDED = RESTART_REQUIRED_CHECKS | SUPPLY_REBOOT_CHECKS | RUNTIME_OWNED_CHECKS
+# In-scope supply-comparison checks allowed an extra boot per version (2026-12-04 user
+# decision, an exception to the one-boot rule above). Only these may use a later owned
+# supply window; every other check keeps the single boot. The window itself (front step,
+# guard dispatch pass, role producers) is not wired yet, so the campaign does not use it.
+SUPPLY_WINDOW_CHECKS = frozenset({"LIF-01", "SUP-03", "SUP-04", "SUP-05", "SUP-07", "SUP-08", "SUP-09",
+                                  "SUP-10", "SUP-11", "SUP-12"})
+if SUPPLY_WINDOW_CHECKS & UPDATE_SCOPE_EXCLUDED:
+    raise RuntimeError("SUPPLY_WINDOW_SCOPE_OVERLAPS_EXCLUDED_CHECKS")
 # Need two GPUs (TP2). They stay in scope and run when the one-boot campaign
 # itself starts on a multi-GPU engine; a single L4 campaign leaves them out.
 SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})

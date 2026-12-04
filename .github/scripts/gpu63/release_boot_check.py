@@ -110,6 +110,18 @@ def approved_model(stock, root, reference, model_root):
     return stock.require_model(root, model_root, approved)
 
 
+def idle_host(stock, kubeconfig, release, *, attempts=31, pause=2.0):
+    """Host check; a previous release in the same start may still be releasing the GPU."""
+    import time
+    for attempt in range(attempts):
+        try:
+            return stock.verify_host(kubeconfig, {SIDE: release})
+        except ValueError as error:
+            if str(error) != "MAIN_RETAINED_GPU_ALLOCATION_NOT_IDLE" or attempt == attempts - 1:
+                raise
+            time.sleep(pause)
+
+
 def send_requests(stock, kubeconfig, state):
     pods = stock.read(kubeconfig, "-n", state["run"], "get", "pods", "-l", "app=" + stock.ROLE_LABELS["engine"])
     pod, = [item["metadata"]["name"] for item in pods["items"]]
@@ -141,7 +153,7 @@ def execute(args):
         result["release"] = release
         result["campaign_profile"] = front.campaign_profile(args.version)
         stock.save(export, "model-inventory.json", approved_model(stock, root, args.reference, args.model_root))
-        context, devices = stock.verify_host(kubeconfig, {SIDE: release})
+        context, devices = idle_host(stock, kubeconfig, release)
         result["phase"] = "prepare-sensors"
         state = front.prepare_side(stock, root, SIDE, release, args.model_root)
         stock.save(export, "sensor-chain.json", state["chain"])

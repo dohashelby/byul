@@ -57,3 +57,25 @@ def test_request_program_never_keeps_response_content():
     # Only status and body length leave the engine container.
     assert '"bytes": len(response.read())' in check.REQUEST_PROGRAM
     assert "print(json.dumps(out, sort_keys=True))" in check.REQUEST_PROGRAM
+
+
+def test_host_check_waits_only_for_a_releasing_gpu(monkeypatch):
+    calls = []
+
+    def verify(kubeconfig, releases):
+        calls.append(releases)
+        if len(calls) < 3:
+            raise ValueError("MAIN_RETAINED_GPU_ALLOCATION_NOT_IDLE")
+        return "context", {"GPU-1"}
+
+    monkeypatch.setattr(stock, "verify_host", verify)
+    release = check.catalog_release("0.33.0")
+    assert check.idle_host(stock, "kubeconfig", release, pause=0) == ("context", {"GPU-1"})
+    assert calls == [{check.SIDE: release}] * 3
+
+    def other(kubeconfig, releases):
+        raise ValueError("MAIN_APPROVED_ENGINE_IMAGES_NOT_RESIDENT")
+
+    monkeypatch.setattr(stock, "verify_host", other)
+    with pytest.raises(ValueError, match="NOT_RESIDENT"):
+        check.idle_host(stock, "kubeconfig", release, pause=0)

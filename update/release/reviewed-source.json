@@ -434,7 +434,7 @@
   "update/src/guard/executors/kubernetes_observed_input.py": "c51d4164ac29e499b4443932870b334cb2690acd8be3e6949b5c4dbf101025ed",
   "update/src/guard/executors/kubernetes_passive_egress_policy.py": "123997c8a018534ffb6448b90c7864fba8d4b6c14ed1871967d7f36fd8cf799f",
   "update/src/guard/executors/kubernetes_process_rss.py": "c86f6fb8bc7720e3694d0ec41c95b4edcb620bd2384f2cf0e8e839bfdf69a58b",
-  "update/src/guard/executors/kubernetes_profiler_control.py": "30037ff7ee00e212401a8c87d0daf67ac7517adf9f1b42b30ba2ba7043561c2f",
+  "update/src/guard/executors/kubernetes_profiler_control.py": "2c2fd49854b17545fb39f7301d2d6bfd98f086a814039668efabd3a9a03a5421",
   "update/src/guard/executors/kubernetes_profiler_observation.py": "5d85247275d7a28ca8d40a0c70254643f8c9e120065a6db4925a2931c683234c",
   "update/src/guard/executors/kubernetes_rank_failure.py": "01f647139d08cc344b9b0a4fa2fc10d7cf1b2c4f53f45f1db6c3ab89ab5ed2a0",
   "update/src/guard/executors/kubernetes_record_access.py": "cfa39dc1082c3028452fab06e5254caf60b0c8634f799d6abcbb259558f35347",

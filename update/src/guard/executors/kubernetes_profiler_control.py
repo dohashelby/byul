@@ -250,6 +250,11 @@ class KubernetesProfilerControlExecutor:
             if identity is None:
                 trial['diagnostic'] = 'PROFILER_CONTROL_REQUEST_KEY_UNAVAILABLE'
                 continue
+            if slot in CONTROL_PATHS and PROFILER_NOT_DECLARED in diagnostics:
+                # No profiler config on the stock overlay (D4): the control routes do not exist, so no
+                # start/stop is sent and nothing is left to stop (13th campaign recorded a stop "cleanup
+                # error" for a 404 here, which blocked the whole candidate side, 2026-12-04).
+                trial['diagnostic'] = PROFILER_NOT_DECLARED; continue
             if owned_fault and not fault_ready and slot not in {'normal-before', 'normal-after'}:
                 trial['diagnostic'] = 'PROFILER_CONTROL_OWNED_FAULT_UNAVAILABLE'; continue
             if slot != 'normal-before' and slot != 'normal-after' and not trials[0].get('normal_shape_verified'):

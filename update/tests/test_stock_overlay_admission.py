@@ -336,6 +336,12 @@ def test_lif14_stock_target_runs_under_the_admission_without_seal(tmp_path, exte
     assert draft.observations["activation_scope_complete"].value is False
     # No profiler behind the control route: the prepared stop-failure challenge is not attempted.
     assert [row.attempted for row in draft.challenges] == [False]
+    # No control route exists: start/stop are not sent, so no stop cleanup error can block the
+    # candidate side (13th campaign, 2026-12-04).
+    assert not any(code.startswith("PROFILER_CONTROL_STOP") for code in (draft.cleanup_errors or []))
+    trials = {row["case_id"]: row for row in draft.observations["profiler_control_trials"].value} \
+        if "profiler_control_trials" in draft.observations else {}
+    assert all(not trials[slot]["attempted"] for slot in product.CONTROL_PATHS if slot in trials)
     assert draft.status.value == "ABORTED"
     assert draft.data_origin == DataOrigin.DECLARED
     import json

@@ -13,13 +13,15 @@
 #   BYUL_CONTEXT_SHA256 BYUL_RESIDENT_MODEL BYUL_MODEL_REFERENCE
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--release VERSION]
+#        --release VERSION: instead of the campaign, one supported-release boot check
+#        (release_boot_check.py; the exact catalog image is pulled on the node first).
 #        campaign_local_run.sh --estimate [--config FILE]
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false
+commit="" confirmed="" out="" estimate_only=false release=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -27,6 +29,7 @@ while [ $# -gt 0 ]; do
         --confirm-estimate) confirmed=$2; shift 2;;
         --out) out=$2; shift 2;;
         --estimate) estimate_only=true; shift;;
+        --release) release=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
@@ -65,6 +68,13 @@ fi
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "CAMPAIGN_COMMIT_REQUIRED (40 hex)" >&2; exit 2; }
 repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
+image="-"
+if [ -n "$release" ]; then
+    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "CAMPAIGN_RELEASE_INVALID: $release" >&2; exit 2; }
+    image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/vllm_release_profiles.json" \
+        | jq -er --arg v "$release" '[.profiles[] | select(.version == $v)] | if length == 1 then .[0].images[0] else error("ambiguous") end')
+    [[ "$image" =~ ^docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}$ ]] || { echo "CAMPAIGN_RELEASE_IMAGE_UNPINNED" >&2; exit 2; }
+fi
 
 id=$(openssl rand -hex 6)
 campaign="campaign-$id"
@@ -152,15 +162,24 @@ test "$("${remote[@]}" "sha256sum $stage/source.tar.gz" </dev/null | cut -d ' ' 
 receipt SOURCE_UPLOADED
 
 runner_status=0
-"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
+"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "${release:--}" "$image" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2 context=$3 model=$4
+stage=$1 campaign=$2 context=$3 model=$4 release=$5 image=$6
 cd "$stage"
 mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree
 uv=$(command -v uv || echo "$HOME/.local/bin/uv")
 env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
+front=(campaign_update.py)
+if [ "$release" != - ]; then
+    # The exact catalog image (linux/amd64 manifest digest); needs room for its unpacked layers.
+    avail=$(df --output=avail -B1G /var/lib/containerd | tail -n 1 | tr -d " ")
+    [ "$avail" -ge 40 ] || { echo "RELEASE_IMAGE_DISK_INSUFFICIENT: ${avail}G" >&2; exit 5; }
+    sudo -n ctr -n k8s.io images pull --platform linux/amd64 "$image" >/dev/null
+    sudo -n ctr -n k8s.io images ls "name==$image" | grep -q "${image#*@}" || { echo "RELEASE_IMAGE_NOT_RESIDENT" >&2; exit 5; }
+    front=(release_boot_check.py --version "$release")
+fi
 sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
 cd tree/update
 sudo -n env PYTHONDONTWRITEBYTECODE=1 KUBECONFIG=/etc/kubernetes/admin.conf \
@@ -168,7 +187,7 @@ sudo -n env PYTHONDONTWRITEBYTECODE=1 KUBECONFIG=/etc/kubernetes/admin.conf \
     BYUL_EXPECTED_CONTEXT_SHA256="$context" BYUL_VERIFIED_RESIDENT_MODEL="$model" \
     PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
     timeout --signal=TERM --kill-after=210s 190m "$stage/tree/update/.venv/bin/python" -B \
-    "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign" \
+    "$stage/tree/.github/scripts/gpu63/${front[0]}" "${front[@]:1}" --root "/srv/byul-a/$campaign" \
     --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model"
 REMOTE
 printf '%s\n' "$runner_status" >"$out/workload.exit"

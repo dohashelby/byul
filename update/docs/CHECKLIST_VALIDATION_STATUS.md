@@ -29,8 +29,8 @@
 
 | 현행 팩 GPU 실행 상태 | 점검 수 |
 |---|---:|
-| GPU_PARTIAL_MEASURED | 26 |
-| DEFERRED_NOT_MEASURED | 51 |
+| GPU_PARTIAL_MEASURED | 20 |
+| DEFERRED_NOT_MEASURED | 57 |
 
 | 1단계 담당 | 1단계 상태 | 점검 수 |
 |---|---|---:|

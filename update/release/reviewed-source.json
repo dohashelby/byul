@@ -504,7 +504,7 @@
   "update/src/guard/executors/profiler_lifecycle_cpu.py": "ff3d4e1d80c779e709a2acfff5a97b19d34c53ce93c052f63649db4842394c3a",
   "update/src/guard/executors/rank_common_input.py": "b886ad1f9c0a73f1235940c903e30dd42d135a2e66cb4ca168597cacaab4835b",
   "update/src/guard/executors/rank_failure_contract.py": "34d2dd4718c8648271859c6f0ff23bfe901615ea13320fb8dd682ab1f97a2e76",
-  "update/src/guard/executors/record_attestation.py": "1144567dcda382c4156ab69e988c02cf1868f83eea4fba245cd62cf5f5778a9d",
+  "update/src/guard/executors/record_attestation.py": "b6320571147c64cd26c27fc466c6abb632454eafa1c83ad9c21317a1100dd04c",
   "update/src/guard/executors/record_time.py": "13f72b20acd413e04e4724c7e01c991155686cd160f96d3bb3f3c07e2c728bee",
   "update/src/guard/executors/record_transport.py": "f8e22b18e38d01e21b390f1f198c3108ac3155e5310cb8ea1bf75fb902edbcaa",
   "update/src/guard/executors/registry.py": "58870541d8ad59453b85452742e30caf4bbc643fb6932ab4ea089198aaecf539",

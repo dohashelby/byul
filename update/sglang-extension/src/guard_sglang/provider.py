@@ -176,6 +176,10 @@ class SGLangProvider(EngineProvider):
             from .native_c.owned_inputs import prepare_owned_inputs
 
             return prepare_owned_inputs(*args, **kwargs)
+        if name == "sglang_owned_store_normal_trial":
+            from .stored_trial import run_owned_normal_trial
+
+            return run_owned_normal_trial(*args, **kwargs)
         if name == "sglang_owned_egress_trial_inputs":
             from .native_c.egress_inputs import prepare_egress_inputs
 

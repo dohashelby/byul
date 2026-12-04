@@ -8,6 +8,7 @@ on:
       - 'platform/**'
       - 'contracts/**'
       - '.github/workflows/runtime-platform.yml'
+      - '.github/scripts/*gateway_image_scan.py'
   push:
     branches: [main, 'codex/**', runtime-v3]
     paths:
@@ -16,6 +17,7 @@ on:
       - 'platform/**'
       - 'contracts/**'
       - '.github/workflows/runtime-platform.yml'
+      - '.github/scripts/*gateway_image_scan.py'
 
 permissions:
   contents: read
@@ -51,7 +53,7 @@ jobs:
           format: cyclonedx
           output: gateway-image-evidence/sbom.cyclonedx.json
           cache: false
-      - name: Fail on high or critical Gateway image vulnerabilities
+      - name: Scan all high and critical Gateway image vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           skip-setup-trivy: true
@@ -62,8 +64,15 @@ jobs:
           ignore-unfixed: false
           format: json
           output: gateway-image-evidence/high-critical.json
-          exit-code: 1
+          exit-code: 0
           cache: false
+      - name: Enforce the Gateway vulnerability ledger
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s .github/scripts -p test_gateway_image_scan.py
+          python3 .github/scripts/check_gateway_image_scan.py \
+            gateway-image-evidence/high-critical.json runtime/project-context/known_vulnerabilities.md \
+            | tee gateway-image-evidence/vulnerability-policy.txt
       - name: Preserve Gateway image evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

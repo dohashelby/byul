@@ -211,7 +211,7 @@
   "update/src/guard/adapters/sglang_log_integrity_sensor.py": "09bc7351c1618001e3796fb94e0cb601deb95e36a21cdddd26f94ebc57c2395e",
   "update/src/guard/adapters/sglang_log_projection.py": "8c8c6167b61dbb28af34649aec1582cf3944ecf44e09578e916bc7f154b8face",
   "update/src/guard/adapters/sglang_model_selection_collection.py": "5631d0d8e39db0b0ccc2d2cbe4e1942121f3e4ff4a2445d0f2c9a00e2e9a4e6b",
-  "update/src/guard/adapters/sglang_model_selection_control.py": "8acc123b72fbf0b7afe89a008761b5797bda1dc3208362f167cd25d489b771c2",
+  "update/src/guard/adapters/sglang_model_selection_control.py": "1e759ab9ecf228ddbd74c933dbe1c23dedfc9a1d9535b1b2b3a1d158d16af2f3",
   "update/src/guard/adapters/sglang_model_selection_preparation.py": "1e7af4c7c029214d66499445421f2a8437e120ca84082dc50750bea3b13269f1",
   "update/src/guard/adapters/sglang_model_selection_recording.py": "53eb030bd2bb373fe254404e6b6301a9749f048c1a7659ad1b22063f7b15a7fc",
   "update/src/guard/adapters/sglang_model_selection_sensor.py": "01ecce7d6a8c20f210272746aae1735ced1d71f8f43c96332dc535d794a92a0b",

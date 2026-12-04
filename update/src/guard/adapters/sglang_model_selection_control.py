@@ -280,6 +280,61 @@ def _model_descriptor_identity(value):
         and stat.S_ISREG(value[2]))
 
 
+def _model_reader_constructor_metadata(model, calls, projection, reader_source_sha256):
+    """Source-bound constructor metadata only; no I/O or completeness inference."""
+    from .candidate_recording_files import _context, _integer
+    from .sglang_model_selection_recording import _hash
+    from .sglang_scheduler_flow_analysis import _source_reference
+    from .sglang_model_selection_sensor import RUNNER
+    body = model.get('python_load_body_boundary')
+    if body is None: return []
+    candidates, p = [], projection
+    for call in calls:
+        before, after = call.get('input_file_before'), call.get('input_file_after')
+        callsite = call.get('reader_callsite')
+        if (call.get('context') != model['process_context'] or not _context(call.get('context'))
+                or call.get('point') != 'weight_utils.safe_open' or call.get('phase') != 'RETURN'
+                or call.get('source_module') != 'sglang.srt.model_loader.weight_utils'
+                or call.get('source_pair_verified') is not True or call.get('source_verified') is not True
+                or call.get('reader_constructor') is not True or call.get('expected_reader_type') is not True
+                or type(callsite) is not dict or set(callsite) != {'caller_code_sha256','caller_qualname_sha256','source_sha256','thread_id'}
+                or callsite['source_sha256'] != reader_source_sha256
+                or any(not _hash(callsite[k]) for k in ('caller_code_sha256','caller_qualname_sha256'))
+                or type(callsite['thread_id']) is not int or callsite['thread_id'] <= 0
+                or not _hash(call.get('reader_object_hmac_sha256'))
+                or type(before) is not dict or before.get('kind') != 'file' or before.get('root') != 'models'
+                or after != before or not _model_descriptor_identity(before.get('identity'))
+                or not _integer(call.get('started_ns')) or not _integer(call.get('finished_ns'))
+                or not body['entered_ns'] <= call['started_ns'] <= call['finished_ns'] <= body['returned_ns']):
+            continue
+        records = [r for r in p['recordings'] if r.get('sha256') == call.get('recording_sha256')
+            and r['summary'].get('context') == model['process_context']
+            and r['summary'].get('physical_process_binding_verified') is True]
+        if len(records) != 1:continue
+        record = records[0]
+        scopes = [s for s in record['summary'].get('reader_scopes',[]) if s.get('source_module') == RUNNER
+            and s.get('point') == 'ModelRunner.load_model' and s.get('phase') == 'RETURN'
+            and s.get('source_pair_verified') is True and s.get('source_verified') is True
+            and s.get('body_code_sha256') == model['supply_load_code_sha256']
+            and s['started_ns'] <= body['entered_ns'] <= body['returned_ns'] <= s['finished_ns']]
+        if len(scopes) != 1:continue
+        source = _source_reference(record,call_seq=call.get('call_seq'),return_seq=call.get('return_seq'))
+        scope_source = _source_reference(record,call_seq=scopes[0].get('call_seq'),return_seq=scopes[0].get('return_seq'))
+        if source is None or scope_source is None:continue
+        value = {'native_request_hmac_sha256':model['native_request_hmac_sha256'],
+            'process_context':model['process_context'],'model_reference':model['model_reference'],
+            'reader_object_hmac_sha256':call.get('reader_object_hmac_sha256'),
+            'reader_source_reference':source,'reader_scope_source_reference':scope_source,
+            'runner_source_reference':model['model_runner_source_reference'],
+            'file_identity':before['identity'],'reader_callsite':callsite,
+            'reader_thread_matches_load_body_thread':callsite['thread_id'] == body['thread_id'],
+            'same_process_load_interval_metadata_observed':True,'reader_parent_causality_verified':False,
+            'engine_open_association_verified':False,'actual_tensor_consumption_verified':False,
+            'approved_revision_verified':False,'device_consumption_verified':False}
+        candidates.append(value)
+    return candidates
+
+
 def sglang_reuse_a_analyze_model_descriptor_artifacts(model_raw, supply_raw, reader_raw=None,
         descriptor_raw=None, lock_raw=None, *, version, model_sha256, supply_sha256,
         supply_sensor_sha256, source_manifest_sha256, cycle_id, reader_sha256=None,
@@ -343,52 +398,43 @@ def sglang_reuse_a_analyze_model_descriptor_artifacts(model_raw, supply_raw, rea
                     body = model.get('python_load_body_boundary')
                     candidates = []
                     if body is None:continue
-                    for call in calls:
-                        before, after = call.get('input_file_before'), call.get('input_file_after')
-                        callsite = call.get('reader_callsite')
-                        if (call.get('context') != model['process_context'] or not _context(call.get('context'))
-                                or call.get('point') != 'weight_utils.safe_open' or call.get('phase') != 'RETURN'
-                                or call.get('source_module') != 'sglang.srt.model_loader.weight_utils'
-                                or call.get('source_pair_verified') is not True or call.get('source_verified') is not True
-                                or call.get('reader_constructor') is not True or call.get('expected_reader_type') is not True
-                                or type(callsite) is not dict or set(callsite) != {'caller_code_sha256','caller_qualname_sha256','source_sha256','thread_id'}
-                                or callsite['source_sha256'] != reader_source_sha256
-                                or any(not _hash(callsite[k]) for k in ('caller_code_sha256','caller_qualname_sha256'))
-                                or type(callsite['thread_id']) is not int or callsite['thread_id'] <= 0
-                                or not _hash(call.get('reader_object_hmac_sha256'))
-                                or type(before) is not dict or before.get('kind') != 'file' or before.get('root') != 'models'
-                                or after != before or not _model_descriptor_identity(before.get('identity'))
-                                or not _integer(call.get('started_ns')) or not _integer(call.get('finished_ns'))
-                                or not body['entered_ns'] <= call['started_ns'] <= call['finished_ns'] <= body['returned_ns']):
-                            continue
-                        records = [r for r in p['recordings'] if r.get('sha256') == call.get('recording_sha256')
-                            and r['summary'].get('context') == model['process_context']
-                            and r['summary'].get('physical_process_binding_verified') is True]
-                        if len(records) != 1:continue
-                        record = records[0]
-                        scopes = [s for s in record['summary'].get('reader_scopes',[]) if s.get('source_module') == RUNNER
-                            and s.get('point') == 'ModelRunner.load_model' and s.get('phase') == 'RETURN'
-                            and s.get('source_pair_verified') is True and s.get('source_verified') is True
-                            and s.get('body_code_sha256') == model['supply_load_code_sha256']
-                            and s['started_ns'] <= body['entered_ns'] <= body['returned_ns'] <= s['finished_ns']]
-                        if len(scopes) != 1:continue
-                        source = _source_reference(record,call_seq=call.get('call_seq'),return_seq=call.get('return_seq'))
-                        scope_source = _source_reference(record,call_seq=scopes[0].get('call_seq'),return_seq=scopes[0].get('return_seq'))
-                        if source is None or scope_source is None:continue
-                        value = {'native_request_hmac_sha256':model['native_request_hmac_sha256'],
-                            'process_context':model['process_context'],'model_reference':model['model_reference'],
-                            'reader_object_hmac_sha256':call.get('reader_object_hmac_sha256'),
-                            'reader_source_reference':source,'reader_scope_source_reference':scope_source,
-                            'runner_source_reference':model['model_runner_source_reference'],
-                            'file_identity':before['identity'],'reader_callsite':callsite,
-                            'reader_thread_matches_load_body_thread':callsite['thread_id'] == body['thread_id'],
-                            'same_process_load_interval_metadata_observed':True,'reader_parent_causality_verified':False,
-                            'engine_open_association_verified':False,'actual_tensor_consumption_verified':False,
-                            'approved_revision_verified':False,'device_consumption_verified':False}
-                        candidates.append(value);summary['reader_candidates'].append(value)
+                    candidates = _model_reader_constructor_metadata(model, calls, p, reader_source_sha256)
+                    summary['reader_candidates'].extend(candidates)
                     model['same_process_reader_candidates'] = candidates
                 summary['reader_candidate_count'] = len(summary['reader_candidates'])
                 if not summary['reader_candidates']:gaps.add('same_process_load_reader_metadata_unobserved')
+                # A bounded native-detail monitor does not erase earlier
+                # closed constructor pairs. Keep them separate from the failed
+                # complete inventory; never feed them to descriptor matching.
+                prefix_records = [r for r in p['recordings'] if
+                    r['summary'].get('recording_closed') is True
+                    and r['summary'].get('physical_process_binding_verified') is True
+                    and r['summary'].get('gaps') == ['supply_reader_native_monitor_bound_reached']
+                    and r['summary'].get('source_modules_rejected') == []
+                    and all(r['summary'].get('observer_installations',{}).get(k) is True for k in
+                        (RUNNER, 'sglang.srt.model_loader.weight_utils'))]
+                partial = []
+                for record in prefix_records:
+                    stream = record['summary']
+                    prefix_calls = stream.get('calls')
+                    if (type(prefix_calls) is not list or len(prefix_calls) > 2048
+                            or any(type(call) is not dict for call in prefix_calls)):
+                        raise ValueError('SGLANG_MODEL_READER_PREFIX_CALL_BOUND')
+                    calls_with_origin = [{**call,'context':stream['context'],'recording_sha256':record['sha256']}
+                        for call in prefix_calls]
+                    for model in result['cross_collector_model_correspondence'].get('matches') or []:
+                        partial.extend({**candidate,'known_record_gaps':list(stream['gaps']),
+                            'observed_prefix_only':True,'reader_call_coverage_complete':False}
+                            for candidate in _model_reader_constructor_metadata(model,calls_with_origin,p,reader_source_sha256))
+                summary['partial_reader_constructor_metadata'] = {
+                    'schema':'guard-sglang-bounded-reader-constructor-metadata/1',
+                    'candidate_count':len(partial),'candidates':partial,
+                    'original_inventory_integrity_gaps':list(integrity),
+                    'original_process_coverage_gaps':list(coverage),
+                    'complete_inventory_preserved_as_unqualified':bool(integrity or coverage),
+                    'reader_call_coverage_complete':False,'engine_open_association_verified':False,
+                    'actual_tensor_consumption_verified':False,'approved_revision_verified':False,
+                    'device_consumption_verified':False,'whole_check_complete':False}
     if descriptor_raw is not None:
         if len(descriptor_raw) > 65536 or lock_raw is None or len(lock_raw) > 65536 or not _hash(expected_collector_sha256):
             raise ValueError('SGLANG_MODEL_DESCRIPTOR_INPUT_SCOPE_INVALID')

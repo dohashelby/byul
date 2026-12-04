@@ -427,16 +427,32 @@ def _event_audit_coverage(audit_coverage, engine_audit_path, clock, *, per_event
     }
 
 
+def _read_projected_audit(engine_audit_path, observed_times):
+    if engine_audit_path is None or not observed_times or Path(engine_audit_path).suffix == ".slots":
+        return load_engine_audit_bundle(engine_audit_path)
+    # Bound reads to the events that have possible requests. Older unrelated
+    # JSONL bytes are outside this scope and do not degrade current attribution.
+    start, end = min(observed_times), max(observed_times)
+    records, coverage = read_engine_audit_window(
+        engine_audit_path, start_dt=start, end_dt=end, margin_s=60.0, gap_window=(start, end),
+    )
+    slots, corrupt_slots = read_slots_from_dir(engine_audit_path)
+    records.extend(slots)
+    coverage["corrupt_lines"] += corrupt_slots
+    coverage["record_count"] = len(records)
+    return records, coverage
+
+
 def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None, audit_bundle=None):
     """Expose concurrent candidates without asserting a causal request link."""
     if not any(item.get("source") == "tetragon" for item in events):
         return events
     intervals, counts, window, coverage = _request_intervals(gateway_store)
     per_event_gaps = audit_bundle is None and engine_audit_path is not None
-    if audit_bundle is None:
-        audit_bundle = load_engine_audit_bundle(engine_audit_path)
     summary = _coverage_summary(coverage)
     projected = []
+    audit_inputs = []
+    observed_times = []
     for item in events:
         if item.get("source") != "tetragon":
             projected.append(item)
@@ -445,10 +461,17 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
         req = attribution["request"]
         all_candidates = req.pop("_all_candidates", req.get("candidates", []))
         req["gateway_coverage"] = summary
-        if audit_bundle is not None:
-            audit_records, audit_coverage = audit_bundle
-            clock = req.get("clock") or {}
-            obs_dt = timestamp(item.get("observed_at")) if clock.get("state") == "bounded" else None
+        clock = req.get("clock") or {}
+        obs_dt = timestamp(item.get("observed_at")) if clock.get("state") == "bounded" else None
+        audit_inputs.append((item, req, all_candidates, clock, obs_dt))
+        if obs_dt is not None and all_candidates:
+            observed_times.append(obs_dt)
+        projected.append({**item, "request_attribution": attribution})
+    if audit_bundle is None:
+        audit_bundle = _read_projected_audit(engine_audit_path, observed_times)
+    if audit_bundle is not None:
+        audit_records, audit_coverage = audit_bundle
+        for item, req, all_candidates, clock, obs_dt in audit_inputs:
             ev_cov = _event_audit_coverage(audit_coverage, engine_audit_path, clock, per_event_gaps=per_event_gaps)
             req["attribution_evidence"] = build_plugin_attribution_evidence(
                 item,
@@ -458,7 +481,6 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
                 obs_dt,
                 coverage=ev_cov,
             )
-        projected.append({**item, "request_attribution": attribution})
     return projected
 
 
@@ -506,7 +528,12 @@ def project_request_observations(
 
     seen = set()
     unqualified = set()
-    audit_bundle = load_engine_audit_bundle(engine_audit_path)
+    observed_times = [
+        at for event in events if event.get("source") == "tetragon" and _event_scope(event) == scope
+        and (at := timestamp(event.get("observed_at"))) is not None
+        and start - timedelta(seconds=60) <= at <= end + timedelta(seconds=60)
+    ]
+    audit_bundle = _read_projected_audit(engine_audit_path, observed_times)
     for event in sorted(events, key=lambda item: str(item.get("observed_at", "")), reverse=True):
         event_key = event.get("event_key")
         if (

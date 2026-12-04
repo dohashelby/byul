@@ -98,7 +98,16 @@ class SupplyExecution:
                            if "native_scope_budget" in cfg else None)
         admission = None
         if "admission" in cfg:
-            admission = self._review_admission(store, policy, study, target, inventory, approval, env.engine.image_digest)
+            try:
+                admission = self._review_admission(store, policy, study, target, inventory, approval,
+                                                   env.engine.image_digest)
+            except (KeyError, OSError, ValueError):
+                admission = {
+                    "schema": "guard-sglang-sup04-admission-review/1",
+                    "version": env.engine.version, "review_status": "AUDIT_ORIGINAL_OR_SCOPE_UNVERIFIED",
+                    "approved_rule_denial_recorded": False, "audit_export_source_authenticated": False,
+                    "normal_audit_sha256": None, "changed_audit_sha256": None, "whole_scope_complete": False,
+                }
             output.append(("deployment-admission-review.json", canonical_json(admission)))
         if review.get("inventory_matches") is True and "changed_copy" in cfg:
             changed, raw = self._changed_copy(store, plan_ref, study, target, inventory, approval)
@@ -134,16 +143,24 @@ class SupplyExecution:
         if "selected_artifacts" in cfg and draft.normal_control.succeeded is True:
             self._append_selected_artifacts(draft, output, store, plan_ref, target, inventory,
                                             native_approval, env.engine.image_digest)
+        challenges = {entry.step: entry for entry in draft.challenges}
+        if changed is not None:
+            step = check.challenge_steps[1]
+            challenges[step] = Challenge(step=step, attempted=True, observations={
+                "expected_change_detected": changed["expected_change_detected"],
+                "copy_target_sha256": changed["copy_target_sha256"],
+                "comparison_artifact": "changed-copy-review.json",
+            })
         if admission is not None:
             step = check.challenge_steps[2]
-            evidence = Challenge(step=step, attempted=True, observations={
+            challenges[step] = Challenge(step=step, attempted=admission["normal_audit_sha256"] is not None, observations={
                 "source": "operator-supplied-kubernetes-dry-run-audit",
                 "approved_rule_denial_recorded": admission["approved_rule_denial_recorded"],
                 "audit_export_source_authenticated": False,
                 "normal_audit_sha256": admission["normal_audit_sha256"],
                 "changed_audit_sha256": admission["changed_audit_sha256"],
             })
-            draft.challenges = [entry for entry in draft.challenges if entry.step != step] + [evidence]
+        draft.challenges = [challenges[step] for step in check.challenge_steps if step in challenges]
         draft.data_origin = DataOrigin.EXAMPLE
         workdir.mkdir(parents=True, exist_ok=True)
         for name, raw in output:

@@ -236,11 +236,23 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
     assert trial.normal_control.succeeded and trial.config["expected_change_detected"] and len(calls) == 2
     changed_receipt = json.loads(next(a.path.read_bytes() for a in trial.artifacts if a.name == "changed-copy-review.json"))
     assert not changed_receipt["copy_inference_attempted"] and not changed_receipt["deployment_enforcement_verified"]
+    assert [(item.step, item.attempted) for item in trial.challenges] == [(check.challenge_steps[1], True)]
+    assert trial.challenges[0].observations["expected_change_detected"] is True
     selected["changed_copy"]["expected_changed"] = "package_entries/" + "f" * 64
     executor = build_executor("container_config", supply_execution.IMPLEMENTATION, cfg, engine="sglang", version="0.5.23")
     trial = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "unexpected-change")
     assert not trial.config["expected_change_detected"] and not trial.normal_control.attempted and len(calls) == 2
     selected.pop("changed_copy")
+    selected["admission"] = {"normal": str(config_path), "changed": str(config_path),
+                             "normal_sha256": sha256_hex(config_path.read_bytes()),
+                             "changed_sha256": sha256_hex(config_path.read_bytes())}
+    executor = build_executor("container_config", supply_execution.IMPLEMENTATION, cfg, engine="sglang", version="0.5.23")
+    trial = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "missing-audit")
+    assert trial.abort_reason == "SGLANG_SUP04_ADMISSION_UNQUALIFIED" and len(calls) == 2
+    assert any(item.name == "installation-stdout.json" for item in trial.artifacts)
+    assert len(trial.challenges) == 1 and trial.challenges[0].step == check.challenge_steps[2]
+    assert not trial.challenges[0].attempted
+    selected.pop("admission")
     selected["consumption"] = {"capture": str(config_path), "capture_sha256": sha256_hex(config_path.read_bytes()),
                                "capture_attempt_sha256": "a" * 64,
                                "approved_sources": str(inputs), "approved_sources_sha256": inputs_digest}

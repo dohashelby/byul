@@ -36,6 +36,12 @@ guard's announcement wait at the product maximum while a GPU check is in the win
 
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
 per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
+
+`requalify` (`--requalify`, 2026-12-04 user decision, REQ-08·09·10·19·20 producers) is the GPU producer
+re-qualification run: the pre-boot path with the re-qualification callback settings and the
+native-input part in the chain, the chain ownership checked against the approved table before any
+boot, fixed cases sent from the probe, records copied from the hostPath, then the negative controls
+and one bundle per producer key on the host (`requal_run`). No guard update, no RES, no store.
 """
 from __future__ import annotations
 
@@ -51,6 +57,7 @@ from guard.collectors import sensor_chain
 from guard.executors import execution_scope
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
+import requal_run
 import supply_window
 
 # Checks the per-version supply window runs (2026-12-04 decision; the front step has their producer).
@@ -276,7 +283,7 @@ def _owned_directory(path, mode, *, engine=False):
     return path
 
 
-def prepare_side(stock, root, side, release, model_root, *, collection_probe=False):
+def prepare_side(stock, root, side, release, model_root, *, collection_probe=False, requalify=False):
     """Lifecycle and callback sensors, the sensor chain and the sensor-carrying engine Pod of one version.
 
     The one-boot campaign keeps the stock `lab: false` target. Its lifecycle sensor records are
@@ -286,6 +293,11 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     not (D4). Execute and preboot share this function, so both boot the same Pod. LIF-07, LIF-14
     and REQ-06 run on the stock target under the stock overlay admission (2026-12-04 user
     decision; state changes only in the owned namespace).
+
+    `requalify` (producer re-qualification run) changes three things only: the callback session
+    carries the re-qualification settings (`requal_run.CALLBACK_FLAGS` and the fixed graph case
+    prompts), the native-input part joins the chain with its two mounts, and the chain is built
+    with the resulting ownership table. Target, `lab: false` and the middleware stay the same.
     """
     import shutil
     from guard.collectors import lifecycle
@@ -315,16 +327,23 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     # SUP-03 (2026-12-04 decision): the callback sensor records the supply files the engine opens
     # under the model root, the approved chat template and the Hugging Face home (settings only;
     # the callback sources and the chain bytes do not change).
-    callbacks, callback = prepare_callbacks(folder / "engine-callbacks", supply_roots=supply_roots(metadata))
+    callbacks, callback = prepare_callbacks(folder / "engine-callbacks", supply_roots=supply_roots(metadata),
+                                            requalify=requalify)
     # The callback sensor writes its rows under the lifecycle data root, in its own session directory.
     _owned_directory(journal / callback["session"], 0o700, engine=True)
-    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets, "engine_callbacks": callbacks})
+    parts_dirs = {"lifecycle": pod_assets, "engine_callbacks": callbacks}
+    native = prepare_native_input(stock, folder, release) if requalify else None
+    if native is not None:
+        parts_dirs["native_input"] = native["assets"]
+    chain = sensor_chain.prepare(folder / "sensor-chain", parts_dirs)
     parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     install_approved_template(metadata["chat_template"])
     record_dirs = record_transport_assets(stock, folder)
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
              "lifecycle-data": str(journal), "profiler-traces": str(traces), "engine-callbacks": str(callbacks),
              "record-transport": str(record_dirs["engine"])}
+    if native is not None:
+        hosts.update({"native-input": str(native["assets"]), "native-input-data": str(native["data"])})
     overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"], profiler=False, middleware=True)
     # The PLT-09 lab receivers share the namespace; the stock Pod checks leave them out.
     metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})
@@ -332,7 +351,32 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
             "probe": probe, "cache": cache, "folder": folder, "overlay": overlay,
             "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
-            "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs, "overlay_hosts": hosts}
+            "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs, "overlay_hosts": hosts,
+            "native_input": native, "requalify": requalify}
+
+
+def prepare_native_input(stock, folder, release):
+    """The native-input part of one version for the re-qualification boot (REQ-08·09 producer).
+
+    `native_input.prepare` freezes the current reviewed bytes for the release image (it refuses an
+    image without a native-input profile row, before any boot). The engine user owns the files it
+    loads; its journal goes to a separate writable mount (`native-input-data/<session>`).
+    """
+    from guard.collectors import native_input
+    assets = folder / "native-input"
+    manifest = native_input.prepare(assets, image=release["image"], repository=stock.UPDATE.parent)
+    for path in sorted(assets.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("CAMPAIGN_NATIVE_INPUT_ASSET_LINK")
+        if path.is_dir():
+            path.chmod(0o755)
+        else:
+            os.chown(path, ENGINE_UID, 0)
+            path.chmod(0o600 if path.name == "settings.json" else 0o444)
+    assets.chmod(0o755)
+    data = _owned_directory(folder / "native-input-data", 0o755)
+    _owned_directory(data / manifest["session"], 0o700, engine=True)
+    return {"assets": assets, "data": data, "session": manifest["session"], "manifest": manifest}
 
 
 # SUP-05·09·11 (normal-only, one `normal-parser` boot per version): the owned startup trace is
@@ -506,14 +550,18 @@ def supply_roots(metadata):
     return ["/models", template, hf]
 
 
-def prepare_callbacks(output, *, supply_roots=None):
+def prepare_callbacks(output, *, supply_roots=None, requalify=False):
     """One engine callback session per version (default options: no lab faults, no kernel checks).
 
     `supply_roots` turns on the SUP-03 supply-read observer with inotify (settings only).
+    `requalify` adds the re-qualification observers (runner consumption, sampling limits, V1
+    kernel/graph tagged by the fixed graph case prompts); the callback sources do not change.
     """
     from guard.collectors import engine_callbacks
-    manifest = (engine_callbacks.prepare_assets(output, supply_roots=supply_roots, supply_watch=True)
-                if supply_roots else engine_callbacks.prepare_assets(output))
+    options = {"supply_roots": supply_roots, "supply_watch": True} if supply_roots else {}
+    if requalify:
+        options.update(requal_run.CALLBACK_FLAGS, v1_kernel_graph_prompts=requal_run.graph_prompts())
+    manifest = engine_callbacks.prepare_assets(output, **options)
     if engine_callbacks.load_prepared(output) != manifest:
         raise ValueError("CAMPAIGN_CALLBACK_PREPARED_CHANGED")
     for path in sorted(output.rglob("*")):
@@ -1027,6 +1075,8 @@ def cilium_agent_pin(stock, kubeconfig, side, result):
 
 # Read-only overlay mounts that carry guard code (SUP-04 declared overlay, 2026-12-04 decision).
 OVERLAY_CODE_MOUNTS = ("sensor-chain", "lifecycle-assets", "engine-callbacks")
+# Read-only code mounts only some versions carry (the re-qualification native-input part).
+OPTIONAL_OVERLAY_CODE_MOUNTS = ("native-input",)
 TRACE_FILES = ("owned_startup_trace.py", "byul_owned_trace.pth", "byul_owned_trace_profile.json")
 
 
@@ -1042,7 +1092,7 @@ def overlay_code_declaration(state):
     hosts = state["overlay_hosts"]
     points = {name: SENSOR_MOUNTS[name][0] for name in hosts}
     files = {}
-    for name in OVERLAY_CODE_MOUNTS:
+    for name in (*OVERLAY_CODE_MOUNTS, *(name for name in OPTIONAL_OVERLAY_CODE_MOUNTS if name in hosts)):
         root, base = Path(hosts[name]), points[name].rstrip("/")
         for path in sorted(root.rglob("*")):
             if path.is_symlink() or not path.is_file():
@@ -1842,6 +1892,272 @@ def preboot(args):
     return result["verdict"] == "PREBOOT_READY"
 
 
+# ---------------------------------------------------------------------------------------------------
+# Producer re-qualification (2026-12-04 user decision, REQ-08·09·10·19·20): per version the pre-boot
+# path with the re-qualification overlay, then fixed cases, record copies and host-side controls. It
+# is not a measurement and never a campaign run: no guard update, no RES/EVD/RPT, no evidence store.
+
+REQUALIFY_LOG_LIMIT = 16 * 1024 * 1024 - 1
+
+
+def requalify_ownership(states):
+    """The chain ownership of every prepared version against the approved table (host, before any boot)."""
+    rows = {state["release"]["version"]: requal_run.ownership_check(state["release"]["version"], state["chain"])
+            for state in states.values()}
+    return rows, [f"{version}:{code}" for version, row in rows.items() for code in row["codes"]]
+
+
+def engine_log_text(stock, kubeconfig, state):
+    """The engine container log (startup config line and chain codes are read from it; it is not saved)."""
+    raw = stock.kube(kubeconfig, "-n", state["run"], "logs", "deployment/serving-engine", "-c", "engine",
+                     limit=REQUALIFY_LOG_LIMIT, timeout=60)
+    return raw.decode("utf-8", "replace")
+
+
+def copy_records(state, destination):
+    """Copy this version's journals from the hostPath after the engine is gone. Links are refused."""
+    import shutil
+    folder = Path(state["folder"])
+    sources = {"lifecycle": folder / "lifecycle-data" / state["session"],
+               "callbacks": folder / "lifecycle-data" / state["callback"]["session"]}
+    native = state.get("native_input")
+    if native is not None:
+        sources["native-input"] = Path(native["data"]) / native["session"]
+    copies = {}
+    for name, source in sources.items():
+        target = destination / name
+        shutil.copytree(source, target, symlinks=True)
+        if any(path.is_symlink() for path in target.rglob("*")):
+            raise ValueError("REQUALIFY_RECORD_LINK")
+        copies[name] = target
+    return copies
+
+
+def requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces, output, tag):
+    """Boot one version with the re-qualification overlay, send the fixed cases, tear down, then qualify."""
+    version = state["release"]["version"]
+    report = {"schema": requal_run.VERSION_SCHEMA, **requal_run.LABELS, "note": requal_run.NOTE, "version": version,
+              "side": state["side"], "run": state["run"], "phase": "boot", "boot_ready": False, "lifecycle": None,
+              "overlay_qualification": None, "lif01_overlay": None, "sup04": None, "overlay_code": None,
+              "cases_sent": False, "records": None, "chain_checks": None, "cudagraph_mode": None, "producers": {},
+              "teardown": {"workloads_removed": False, "namespace_cleanup": None, "gpu_idle": False},
+              "reason_codes": [], "verdict": "FAILED"}
+    codes = report["reason_codes"]
+    fixed = requal_run.cases()
+    captured, outcomes, log = None, None, None
+    started = time.monotonic()
+    try:
+        print("requalify-start-" + version, flush=True)
+        boot(stock, kubeconfig, state, namespaces)
+        report["boot_ready"] = True
+        report["phase"] = "observe"
+        captured, _, _ = stock.observe(kubeconfig, context, state["run"], state["uid"], state["metadata"],
+                                       state["probe"]["metadata"]["name"], output)
+        if set(captured["gpu_devices"]) != devices:
+            codes.append("REQUALIFY_GPU_BINDING_MISMATCH")
+        report["phase"] = "lifecycle"
+        report["lifecycle"] = lifecycle_loaded(state, version)
+        codes += report["lifecycle"]["codes"]
+        report["phase"] = "overlay"
+        overlay = overlay_readiness(stock, kubeconfig, state, captured)
+        report.update({key: overlay[key] for key in ("overlay_qualification", "lif01_overlay", "sup04")})
+        codes += overlay["reason_codes"]
+        try:
+            report["overlay_code"] = overlay_code_declaration(state)
+        except (KeyError, OSError, ValueError) as error:
+            codes += ["REQUALIFY_OVERLAY_CODE_UNAVAILABLE", stock.diagnostic(error)]
+        stock.save(output, "image-sources-status.json",
+                   {"error": image_sources(stock, kubeconfig, captured["target"], output)})
+        if codes:
+            raise ValueError("REQUALIFY_NOT_READY_FOR_CASES")
+        report["phase"] = "cases"
+        # The same probe-to-engine allowance as the campaign's ordinary checks (port 8000 only).
+        for name, spec in stock.fixed_network_policies(state["run"], serving=True).items():
+            if name != "deny-all":
+                stock.add_network_policy(kubeconfig, state["run"], name, spec)
+        stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
+        target = captured["target"]
+        plan = requal_run.send_plan(fixed, target["model_mapping"]["served_model_name"], tag)
+        outcomes = requal_run.send(stock, kubeconfig, target, plan)
+        report["cases_sent"] = True
+        stock.save(output, "outcomes.json", outcomes)
+        report["phase"] = "engine-log"
+        log = engine_log_text(stock, kubeconfig, state)
+    except Exception as error:  # noqa: BLE001 - the report records where it stopped
+        if str(error) != "REQUALIFY_NOT_READY_FOR_CASES":
+            codes += ["REQUALIFY_BOOT_NOT_READY" if not report["boot_ready"] else "REQUALIFY_CAPTURE_FAILED",
+                      stock.diagnostic(error)]
+    teardown = report["teardown"]
+    run = state["run"]
+    if run in namespaces:
+        state.setdefault("uid", namespaces[run])
+        try:
+            remove_workloads(stock, kubeconfig, state)
+            teardown["workloads_removed"] = True
+        except Exception as error:  # noqa: BLE001
+            codes += ["REQUALIFY_WORKLOADS_NOT_REMOVED", stock.diagnostic(error)]
+        teardown["namespace_cleanup"] = stock.cleanup_namespaces(kubeconfig, {run: namespaces.pop(run)})[run]
+        if teardown["namespace_cleanup"] != "owned_namespace_removed":
+            codes.append("REQUALIFY_NAMESPACE_CLEANUP_UNVERIFIED")
+    try:
+        release_gpu(stock, kubeconfig, releases)
+        teardown["gpu_idle"] = True
+    except Exception as error:  # noqa: BLE001
+        codes += ["REQUALIFY_GPU_NOT_RELEASED", stock.diagnostic(error)]
+    report["gpu_seconds"] = round(time.monotonic() - started, 1)
+    if report["cases_sent"]:
+        # Host only from here (the GPU is released): records, chain checks, positive cases, controls, bundles.
+        report["phase"] = "qualify"
+        try:
+            from guard.collectors import engine_callbacks, lifecycle
+            copies = copy_records(state, output / "records")
+            files = [path for folder in copies.values() for path in folder.rglob("*") if path.is_file()]
+            report["records"] = {Path(path).relative_to(output).as_posix(): digest
+                                 for path, digest in requal_run.records_manifest(files).items()}
+            prepared = lifecycle.load_prepared(state["lifecycle_prepared"])
+            rows, row_codes = requal_run.lifecycle_rows(copies["lifecycle"], prepared)
+            events = requal_run.callback_events(copies["callbacks"])
+            ownership = state["chain"].get("import_ownership") or {"composed": [], "callback_owned": []}
+            checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes)
+            checks["codes"] = row_codes + checks["codes"]
+            checks["passed"] = not checks["codes"]
+            report["chain_checks"] = checks
+            stock.save(output, f"chain-checks-{version}.json", checks)
+            codes += checks["codes"]
+            mode, mode_codes = requal_run.cudagraph_mode(log, events)
+            report["cudagraph_mode"] = {"declared": mode, "codes": mode_codes}
+            codes += mode_codes
+            native = state.get("native_input")
+            native_input = None if native is None else {
+                "prepared": native["assets"], "capture": copies["native-input"], "uid": ENGINE_UID}
+            sources_path = output / "image-sources.json"
+            sources = json.loads(sources_path.read_bytes()) if sources_path.is_file() else None
+            environment = captured["environment"]
+            image = environment.engine.image_digest
+            if native is not None and native["manifest"]["image"] != image:
+                codes.append("REQUALIFY_NATIVE_INPUT_IMAGE_MISMATCH")
+            report["producers"] = requal_run.qualify_side(
+                output / "producers", engine=environment.engine.name, version=version, image=image, fixed=fixed,
+                outcomes=outcomes, events=events, secret=engine_callbacks.load_secret(state["callback_prepared"]),
+                mode=mode, mode_codes=mode_codes, chain_ok=checks["passed"],
+                callback_prepared=Path(state["callback_prepared"]).parent, tag=tag, records=report["records"],
+                native=native_input, image_sources=sources, review=requal_run.review_codes)
+            for key, row in report["producers"].items():
+                codes += [f"{key}:{code}" for code in row.get("review_codes", row.get("codes", []))]
+        except Exception as error:  # noqa: BLE001
+            codes += ["REQUALIFY_QUALIFY_FAILED", stock.diagnostic(error)]
+    report["phase"] = "done"
+    report["reason_codes"] = list(dict.fromkeys(codes))
+    report["verdict"] = "READY" if not report["reason_codes"] else "FAILED"
+    stock.save(output, f"requalify-{version}.json", report)
+    return report
+
+
+def requalify(args):
+    """Re-qualify the producers on both versions in order; stop at the first version that did not boot."""
+    import signal
+    from datetime import datetime
+    import stock_capture as stock
+    from guard.models import load_pack
+    from guard.update_validation import _plain_path
+    from tools import campaign_config as campaign
+
+    root = _plain_path(args.root).resolve(strict=True)
+    if root.parent != stock.RUN_ROOT.resolve(strict=True) or os.geteuid() != 0:
+        raise ValueError("EXACT_OWNED_NODE_ROOT_REQUIRED")
+    signal.signal(signal.SIGTERM, stock.interrupted)
+    os.environ["KUBECONFIG"] = str(args.kubeconfig)
+    kubeconfig = args.kubeconfig
+    export = _owned_directory(root / "requalify", 0o700)
+    result = {"schema": requal_run.SCHEMA, **requal_run.LABELS, "note": requal_run.NOTE, **stock.source_provenance(),
+              "phase": "preflight", "verdict": "FAILED", "reason_codes": [], "versions": {},
+              "namespace_cleanup": {}, "stale_namespaces_removed": [], "producer_keys": list(requal_run.PRODUCER_KEYS),
+              "reviewable": {}, "estimated_node_hourly_usd": supply_window.NODE_HOURLY_USD}
+    namespaces = {}
+    started = time.monotonic()
+    try:
+        deadline = datetime.fromisoformat(os.environ["BYUL_SESSION_DEADLINE"].replace("Z", "+00:00"))
+        pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
+        checks = campaign.single_gpu_checks(pack)
+        approved, releases = stock.preflight(args.reference)
+        stock.require_model(root, args.model_root, approved)
+        result["phase"] = "stale-namespaces"
+        remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
+        result["phase"] = "host"
+        context, devices = release_gpu(stock, kubeconfig, releases)
+        result["phase"] = "prepare-sensors"
+        states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
+                                     collection_probe="OBS-11" in checks, requalify=True) for side in SIDES}
+        result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
+        result["phase"] = "chain-ownership"
+        ownership, refused = requalify_ownership(states)
+        stock.save(export, "chain-ownership.json", {"schema": requal_run.CHAIN_OWNERSHIP_SCHEMA, "versions": ownership})
+        if refused:
+            # Design 0.2: a table the user has not approved (or a changed one) never boots.
+            result["reason_codes"] += refused
+            raise ValueError("REQUALIFY_CHAIN_OWNERSHIP_REFUSED")
+        if set(STARTUP_TRACE_CHECKS) & set(checks):
+            # The same owned startup trace as the campaign (the Pod spec is unchanged by it).
+            policy = campaign_policy(pack, checks, deadline)
+            for side, state in states.items():
+                try:
+                    state["startup_trace"] = startup_trace_profile(state["release"], policy.source_document_sha256,
+                                                                   trace_session())
+                except (KeyError, TypeError, ValueError) as error:
+                    result.setdefault("startup_trace_errors", {})[side] = stock.diagnostic(error)
+        failed = False
+        for side in SIDES:
+            state = states[side]
+            version = state["release"]["version"]
+            if failed:
+                result["versions"][version] = {"side": side, "verdict": "NOT_ATTEMPTED",
+                                               "reason_codes": ["REQUALIFY_NOT_ATTEMPTED"]}
+                continue
+            result["phase"] = "version-" + side
+            report = requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces,
+                                       _owned_directory(export / side, 0o700), root.name + "-" + side)
+            result["versions"][version] = {"side": side, "verdict": report["verdict"],
+                                           "reason_codes": report["reason_codes"], "report": f"{side}/requalify-{version}.json",
+                                           "gpu_seconds": report["gpu_seconds"]}
+            result["namespace_cleanup"][state["run"]] = report["teardown"]["namespace_cleanup"]
+            # A bundle is offered only when the version itself has no failure outside the producer rows
+            # (engine log, cudagraph mode, records, teardown, image): another key's refusal does not block it.
+            version_codes = [code for code in report["reason_codes"]
+                             if not code.startswith(tuple(key + ":" for key in requal_run.PRODUCER_KEYS))]
+            result["reviewable"][version] = sorted(key for key, row in report["producers"].items()
+                                                   if not version_codes and row.get("bundle")
+                                                   and row.get("review_codes") == [])
+            failed = not report["boot_ready"] or not report["cases_sent"]
+        result["phase"] = "done"
+    except Exception as error:  # noqa: BLE001 - the result records where it stopped
+        result["reason_codes"].append("REQUALIFY_" + result["phase"].upper().replace("-", "_") + "_FAILED")
+        result["diagnostic"] = stock.diagnostic(error)
+    except KeyboardInterrupt:
+        result["reason_codes"].append("REQUALIFY_INTERRUPTED")
+        result["diagnostic"] = "interrupted during " + result["phase"]
+        raise
+    finally:
+        if namespaces:
+            result["namespace_cleanup"].update(stock.cleanup_namespaces(kubeconfig, namespaces))
+        for version, row in result["versions"].items():
+            result["reason_codes"] += [f"{version}:{code}" for code in row["reason_codes"]]
+        leaked = requal_run.owned_files(export)
+        if leaked:
+            result["reason_codes"].append("REQUALIFY_RESULT_OBJECTS_PRESENT")
+        ready = (result["phase"] == "done" and len(result["versions"]) == len(SIDES)
+                 and all(row["verdict"] == "READY" for row in result["versions"].values())
+                 and set(result["namespace_cleanup"].values()) == {"owned_namespace_removed"} and not leaked)
+        if not ready and not result["reason_codes"]:
+            result["reason_codes"].append(
+                "REQUALIFY_CLEANUP_UNVERIFIED" if result["phase"] == "done" else "REQUALIFY_INCOMPLETE")
+        result["elapsed_seconds"] = round(time.monotonic() - started, 1)
+        result["estimated_workload_usd"] = round(result["elapsed_seconds"] / 3600 * supply_window.NODE_HOURLY_USD, 2)
+        result["verdict"] = "READY" if ready else "FAILED"
+        stock.save(export, "requalify.json", result)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+    return result["verdict"] == "READY"
+
+
 if __name__ == "__main__":
     import argparse
     import sys
@@ -1851,6 +2167,10 @@ if __name__ == "__main__":
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--model-root", required=True, type=Path)
     # Readiness check only (section 6 step 4): boot each version, check, tear down; no guard update.
-    parser.add_argument("--preboot", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preboot", action="store_true")
+    # Producer re-qualification run (2026-12-04 decision): separate from measurement, no RES.
+    mode.add_argument("--requalify", action="store_true")
     arguments = parser.parse_args()
-    sys.exit(0 if (preboot if arguments.preboot else execute)(arguments) else 1)
+    step = preboot if arguments.preboot else requalify if arguments.requalify else execute
+    sys.exit(0 if step(arguments) else 1)

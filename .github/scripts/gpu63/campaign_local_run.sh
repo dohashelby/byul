@@ -17,13 +17,20 @@
 #   BYUL_CONTEXT_SHA256 BYUL_RESIDENT_MODEL BYUL_MODEL_REFERENCE
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
 #   optional: BYUL_PREBOOT_EXPECTED_HOURS (estimate hours of a --preboot run; default BYUL_EXPECTED_HOURS)
+#   optional: BYUL_REQUALIFY_EXPECTED_HOURS (estimate hours of a --requalify run; default BYUL_EXPECTED_HOURS)
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot]
-#        campaign_local_run.sh --estimate [--config FILE] [--preboot]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify]
+#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify]
 #
 # --preboot: the GPU pre-boot before a campaign (`campaign_update.py --preboot`). Each version boots
 # with the campaign render and sensor overlay, is checked for readiness and torn down. No guard
 # update runs and nothing is evidence; only the `preboot/` readiness reports are fetched.
+#
+# --requalify: the producer re-qualification run (`campaign_update.py --requalify`, 2026-12-04 decision).
+# Each version boots once with the stock target and the declared re-qualification overlay, receives the
+# fixed cases and is torn down; the node then runs the negative controls and writes one bundle per
+# producer key. No guard update, no RES/EVD/RPT, no store; only `requalify/` is fetched, and the
+# candidate rows are made off the node (`update/tools/producer_requalification.py review`).
 set -euo pipefail
 umask 077
 
@@ -36,7 +43,8 @@ while [ $# -gt 0 ]; do
         --confirm-estimate) confirmed=$2; shift 2;;
         --out) out=$2; shift 2;;
         --estimate) estimate_only=true; shift;;
-        --preboot) mode=preboot; shift;;
+        --preboot) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }; mode=preboot; shift;;
+        --requalify) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }; mode=requalify; shift;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
@@ -54,6 +62,7 @@ done
 number='^[0-9]+(\.[0-9]+)?$'
 hours=$BYUL_EXPECTED_HOURS
 [ "$mode" = preboot ] && hours=${BYUL_PREBOOT_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
+[ "$mode" = requalify ] && hours=${BYUL_REQUALIFY_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
 for value in "$BYUL_HOURLY_USD" "$hours" "$BYUL_BUDGET_USD"; do
     [[ "$value" =~ $number ]] || { echo "CAMPAIGN_PRICE_INVALID: $value" >&2; exit 2; }
 done
@@ -79,7 +88,7 @@ repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
 
 id=$(openssl rand -hex 6)
-campaign="$mode-$id"  # A pre-boot gets its own run root; the campaign never reuses it.
+campaign="$mode-$id"  # A pre-boot or re-qualification gets its own run root; the campaign never reuses it.
 out=${out:-"$HOME/.byul/runs/$campaign"}
 mkdir -p "$out"
 receipt() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" | tee -a "$out/milestones.log"; }
@@ -210,9 +219,14 @@ upload "$BYUL_MODEL_REFERENCE" "$stage/model-reference.json" || { receipt UPLOAD
 receipt SOURCE_UPLOADED
 
 # Same limits as before: the pre-boot is two short boots and teardowns (60m), the campaign the full
-# one-boot run (190m). The unit itself ends at most 15 minutes after that (systemd RuntimeMaxSec), and
+# one-boot run (190m). The re-qualification is two boots with the fixed cases plus the host-side
+# controls (100m). The unit itself ends at most 15 minutes after that (systemd RuntimeMaxSec), and
 # this Mac stops waiting 10 minutes after the unit's own end.
-if [ "$mode" = preboot ]; then limit_minutes=60 session_minutes=70; else limit_minutes=190 session_minutes=200; fi
+case "$mode" in
+    preboot) limit_minutes=60 session_minutes=70;;
+    requalify) limit_minutes=100 session_minutes=110;;
+    *) limit_minutes=190 session_minutes=200;;
+esac
 runtime_max=$(( (limit_minutes + 15) * 60 ))
 unit="byul-$campaign"
 
@@ -262,6 +276,7 @@ if [ -e "$stage/workload.once" ] || [ -e "$stage/workload.started" ] || [ -e "$s
 fi
 extra=()
 [ "$mode" = preboot ] && extra=(--preboot)
+[ "$mode" = requalify ] && extra=(--requalify)
 cat >"$stage/unit.sh" <<'UNIT'
 # Main process of the transient unit (root): run the workload, forward one SIGTERM, record its exit status.
 stage=$1
@@ -395,6 +410,18 @@ if [ "$mode" = preboot ]; then
             receipt PREBOOT_REPORT_RECEIVED
         else
             receipt PREBOOT_REPORT_FETCH_FAILED
+        fi
+    fi
+    exit "$runner_status"
+fi
+if [ "$mode" = requalify ]; then
+    # Qualification bundles only (no RES/EVD/RPT, no store, not a run): requalify.json and per version bundles.
+    receipt "REQUALIFY_EXIT_$runner_status"
+    if remote_status "sudo -n test -d /srv/byul-a/$campaign/requalify"; then
+        if fetch "$out/requalify.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$campaign requalify"; then
+            receipt REQUALIFY_REPORT_RECEIVED
+        else
+            receipt REQUALIFY_REPORT_FETCH_FAILED
         fi
     fi
     exit "$runner_status"

@@ -120,16 +120,19 @@ def secondary_sources(container, overlay_args, surface_value):
 
 
 def evaluate(processes, projection, hashes, node_hashes, approved, *, template_sha256, readonly, secondary,
-             secondary_gaps, producer):
+             secondary_gaps, producer, requalified=None):
     """The SUP-03 scope document and its observations; pure.
 
     `projection` is `common_consumption.supply_reads(record, scope)`; `hashes` the in-Pod
     hash rows; `node_hashes` {(root, relative): sha256} of bound node-side hashes;
     `readonly` {root index: bool} from the Pod spec; `secondary` the active secondary
     sources (None when unobserved); `producer` the record's producer identity.
+    `requalified` replaces the live `REQUALIFIED_SUPPLY_READ_PRODUCERS` for this call only: a
+    re-qualification review checks a candidate row against real records and never writes the table.
     """
     gaps = set(secondary_gaps)
-    requalified = REQUALIFIED_SUPPLY_READ_PRODUCERS.get((producer.get('name'), producer.get('version'))) \
+    table = REQUALIFIED_SUPPLY_READ_PRODUCERS if requalified is None else requalified
+    requalified = table.get((producer.get('name'), producer.get('version'))) \
         == producer.get('source_sha256') and projection.get('supported') is True
     if not requalified:
         gaps.add('SUP03_SUPPLY_READ_PRODUCER_NOT_REQUALIFIED')
@@ -359,5 +362,7 @@ def evaluate_roles(normal, challenge, approved):
             'normal_unapproved': normal_found, 'challenge_unapproved': challenge_found, 'gaps': sorted(gaps)}
 
 
-def role_producer_registered(*records):
-    return all(record is not None and record['probe_source_sha256'] in REGISTERED_ROLE_PRODUCERS for record in records)
+def role_producer_registered(*records, registered=None):
+    """`registered` replaces the live `REGISTERED_ROLE_PRODUCERS` for this call only (candidate review)."""
+    table = REGISTERED_ROLE_PRODUCERS if registered is None else registered
+    return all(record is not None and record['probe_source_sha256'] in table for record in records)

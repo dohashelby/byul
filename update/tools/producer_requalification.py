@@ -155,15 +155,192 @@ def review(bundle, *, producers=None):
     return row, summary
 
 
-def write_candidates(rows, output):
-    """Write the review file. The live registry (and its asset directory) is never a target."""
+# ---------------------------------------------------------------- native_input qualification candidate
+# The REQ-08·09 lookup (`collectors/native_input_qualification`) reads its own registry file and an
+# evidence document beside it. A reviewed native_input bundle yields both as candidates; they are
+# checked with the unchanged `status()` reading the candidate copies (never the live asset folder).
+NATIVE_EVIDENCE_SCHEMA = 'byul-native-input-actual-source-qualification/1'
+NATIVE_PREPARED_FILE = 'native-input-prepared-manifest.json'
+NATIVE_EVIDENCE_LIMIT = 32768
+
+
+def native_input_candidate(bundle, row):
+    """(qualification row, evidence bytes) from a native_input bundle that `review` already accepted."""
+    from guard.collectors import native_input_qualification as qualification
+    root = Path(bundle).resolve()
+    if row.get('producer_key') != 'native_input':
+        raise QualificationRefused(['QUALIFICATION_NATIVE_INPUT_ROW_REQUIRED'])
+    document = json.loads((root / BUNDLE_FILE).read_bytes())
+    if NATIVE_PREPARED_FILE not in document['files']:
+        raise QualificationRefused(['QUALIFICATION_NATIVE_INPUT_PREPARED_MISSING'])
+    try:
+        prepared = json.loads((root / NATIVE_PREPARED_FILE).read_bytes())
+        source_manifest = prepared['source_manifest_sha256']
+        if prepared.get('image') != row['image'] or type(source_manifest) is not str or not re.fullmatch('[0-9a-f]{64}', source_manifest):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise QualificationRefused(['QUALIFICATION_NATIVE_INPUT_PREPARED_INVALID']) from None
+    # Every flag is a fact the accepted bundle carries: all positive cases, both negative controls,
+    # the producer equal to this checkout. The full REQ-08/09 scope and the 69-check set stay incomplete.
+    evidence = {'schema': NATIVE_EVIDENCE_SCHEMA, **{flag: True for flag in qualification.REQUIRED},
+                'producer': row['producer'], 'image': row['image'], 'scope': row['scope'],
+                'source_manifest_sha256': source_manifest, 'qualification_export_sha256': row['qualification_export_sha256'],
+                'whole69_complete': False, 'full_req08_or_req09_scope_complete': False,
+                'producer_authenticated': False, 'data_origin': 'DECLARED'}
+    raw = canonical_json(evidence)
+    if len(raw) > NATIVE_EVIDENCE_LIMIT:
+        raise QualificationRefused(['QUALIFICATION_NATIVE_INPUT_EVIDENCE_TOO_LARGE'])
+    digest = sha256_hex(raw)
+    name = 'native-input-qualification-' + row['version'].replace('.', '_') + '-' + digest[:12] + '.json'
+    candidate = {'engine': row['engine'], 'version': row['version'], 'image': row['image'], 'producer': row['producer'],
+                 'scope': row['scope'], 'evidence_file': name, 'evidence_bytes': len(raw), 'evidence_sha256': digest,
+                 'verified_export_sha256': row['qualification_export_sha256']}
+    if set(candidate) != qualification.FIELDS:
+        raise QualificationRefused(['QUALIFICATION_NATIVE_INPUT_ROW_INVALID'])
+    return candidate, raw
+
+
+def validate_native_input_candidate(candidate, raw, scratch):
+    """Run the unchanged lookup on a scratch copy of the candidate file; registered or refused."""
+    from guard.collectors import native_input_qualification as qualification
+    scratch = Path(scratch)
+    scratch.mkdir(parents=True, exist_ok=False)
+    (scratch / candidate['evidence_file']).write_bytes(raw)
+    path = scratch / 'native_input_qualifications.json'
+    path.write_bytes(canonical_json({'schema': 'guard-native-input-qualifications/1', 'qualifications': [candidate]}))
+    try:
+        result = qualification.status(candidate['engine'], candidate['version'], candidate['image'], path=path, assets=scratch)
+    except ValueError:
+        raise QualificationRefused(['QUALIFICATION_NATIVE_INPUT_CANDIDATE_INVALID']) from None
+    if result['registered'] is not True:
+        raise QualificationRefused(['QUALIFICATION_NATIVE_INPUT_CANDIDATE_NOT_ADMITTED'])
+    return result
+
+
+# ---------------------------------------------------------------- SUP-03 consumer-side candidates
+# The supply-read producer (`gpu_input_producers.supply_producer`) and the role producer
+# (`supply_template_probe.py`) are admitted by two code tables in `executors/supply_scope_rules.py`
+# (`REQUALIFIED_SUPPLY_READ_PRODUCERS`, `REGISTERED_ROLE_PRODUCERS`). A supply bundle yields a
+# candidate value for one of them; a reviewed commit edits the table.
+SUPPLY_BUNDLE_SCHEMA = 'byul-supply-producer-qualification-run/1'
+SUPPLY_CANDIDATE_SCHEMA = 'byul-supply-producer-candidate/1'
+_SUPPLY_BUNDLE_KEYS = {'schema', 'mode', 'measurement', 'kind', 'engine', 'version', 'image', 'producer',
+                       'positive_cases', 'negative_controls', 'independent_basis', 'files'}
+SUPPLY_EVIDENCE = {
+    'supply_read': {'positive': ('approved_open_rows_attributed', 'readonly_mount_hash_matched'),
+                    'independent_basis': ('node_side_hash',), 'table': 'REQUALIFIED_SUPPLY_READ_PRODUCERS'},
+    'role': {'positive': ('normal_role_clean', 'challenge_removed_file_detected_exactly'),
+             'independent_basis': ('bundle_bytes_compared',), 'table': 'REGISTERED_ROLE_PRODUCERS'},
+}
+ROLE_PRODUCER_SOURCE = Path(__file__).resolve().parents[2] / '.github' / 'scripts' / 'gpu63' / 'supply_template_probe.py'
+
+
+def current_supply_producers():
+    """{'supply_read': {name, version, source_sha256}, 'role': {name, version, source_sha256}} of this checkout."""
+    from guard.collectors import gpu_input_producers
+    return {'supply_read': gpu_input_producers.supply_producer(),
+            'role': {'name': ROLE_PRODUCER_SOURCE.name, 'version': '1', 'source_sha256': _sha_file(ROLE_PRODUCER_SOURCE)}}
+
+
+def _bundle_files(root, files, codes):
+    if type(files) is not dict or not 1 <= len(files) <= MAX_FILES:
+        raise QualificationRefused(['QUALIFICATION_FILES_INVALID', *codes])
+    for name, digest in files.items():
+        if type(name) is not str or not name or name.startswith('/'):
+            codes.append('QUALIFICATION_FILE_CHANGED'); continue
+        listed = root / name
+        path = listed.resolve()
+        if (listed.is_symlink() or root not in path.parents or not path.is_file()
+                or type(digest) is not str or _sha_file(path) != digest):
+            codes.append('QUALIFICATION_FILE_CHANGED')
+
+
+def review_supply(bundle, *, producers=None):
+    """The candidate table value of one SUP-03 producer bundle, or `QualificationRefused`."""
+    root = Path(bundle).resolve()
+    try:
+        raw = (root / BUNDLE_FILE).read_bytes()
+        document = json.loads(raw)
+    except (OSError, ValueError):
+        raise QualificationRefused(['QUALIFICATION_BUNDLE_INVALID']) from None
+    if (type(document) is not dict or set(document) != _SUPPLY_BUNDLE_KEYS or document['schema'] != SUPPLY_BUNDLE_SCHEMA
+            or document['kind'] not in SUPPLY_EVIDENCE):
+        raise QualificationRefused(['QUALIFICATION_BUNDLE_INVALID'])
+    codes = []
+    if document['mode'] != 'qualification' or document['measurement'] is not False:
+        codes.append('QUALIFICATION_MODE_REQUIRED')
+    if _result_objects(root):
+        codes.append('QUALIFICATION_RESULT_OBJECTS_PRESENT')
+    files = document['files']
+    _bundle_files(root, files, codes)
+    kind = document['kind']
+    current = (producers or current_supply_producers())[kind]
+    if document['producer'] != current:
+        codes.append('QUALIFICATION_PRODUCER_NOT_CURRENT')
+    required = SUPPLY_EVIDENCE[kind]
+    positive, problems = _cases(document['positive_cases'], required['positive'], files)
+    codes.extend(problems)
+    negative, problems = _cases(document['negative_controls'], registry.NEGATIVE_CONTROLS, files)
+    codes.extend('QUALIFICATION_NEGATIVE_CONTROL_' + code.removeprefix('QUALIFICATION_') for code in problems)
+    if document['independent_basis'] != sorted(required['independent_basis']):
+        codes.append('QUALIFICATION_INDEPENDENT_BASIS_MISSING')
+    if (registry.normalize_image(document['image']) is None or type(document['version']) is not str
+            or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', document['version'])
+            or type(document['engine']) is not str or not re.fullmatch(r'[a-z][a-z0-9_.-]{0,63}', document['engine'])):
+        codes.append('QUALIFICATION_TARGET_INVALID')
+    if codes:
+        raise QualificationRefused(codes)
+    candidate = {'schema': SUPPLY_CANDIDATE_SCHEMA, 'kind': kind, 'table': required['table'], 'producer': current,
+                 'engine': document['engine'], 'version': document['version'], 'image': document['image'],
+                 'qualification_export_sha256': sha256_hex(raw), 'positive_cases': positive,
+                 'negative_controls': negative, 'independent_basis': sorted(required['independent_basis']),
+                 'data_origin': 'DECLARED', 'producer_authenticated': False}
+    validate_supply_candidate(candidate, producers=producers)
+    return candidate
+
+
+def validate_supply_candidate(candidate, *, producers=None):
+    """The candidate admits exactly the current producer through the consumer's own lookup."""
+    from guard.executors import supply_scope_rules as rules
+    current = (producers or current_supply_producers())[candidate['kind']]
+    if candidate['producer'] != current:
+        raise QualificationRefused(['QUALIFICATION_PRODUCER_NOT_CURRENT'])
+    sha = candidate['producer']['source_sha256']
+    if candidate['kind'] == 'role':
+        admitted = rules.role_producer_registered({'probe_source_sha256': sha}, registered=frozenset({sha}))
+        stale = rules.role_producer_registered({'probe_source_sha256': '0' * 64}, registered=frozenset({sha}))
+    else:
+        table = {(current['name'], current['version']): sha}
+        out = rules.evaluate([], {'supported': True, 'gaps': []}, [], {}, {'chat_template': '0' * 64}, template_sha256=None,
+                             readonly={}, secondary=[], secondary_gaps=[], producer=current, requalified=table)
+        admitted = out['requalified_producer'] is True
+        other = {**current, 'source_sha256': '0' * 64}
+        stale = rules.evaluate([], {'supported': True, 'gaps': []}, [], {}, {'chat_template': '0' * 64}, template_sha256=None,
+                               readonly={}, secondary=[], secondary_gaps=[], producer=other,
+                               requalified=table)['requalified_producer'] is True
+    if not admitted or stale:
+        raise QualificationRefused(['QUALIFICATION_SUPPLY_CANDIDATE_NOT_ADMITTED'])
+    return candidate
+
+
+def write_candidates(rows, output, *, native_input=None, supply=None):
+    """Write the review file. No live registry, asset folder or product source is ever a target.
+
+    `native_input`: [{'row': qualification row, 'evidence_file': name, 'evidence': text}] candidates for
+    `native_input_qualifications.json`; `supply`: SUP-03 table candidates. Old rows stay where they are.
+    """
     output = Path(output).resolve()
     live = registry.REGISTRY.resolve()
-    if output == live or output.parent == live.parent:
+    product = live.parents[2]  # src/guard
+    if output == live or output.parent == live.parent or product in output.parents:
         raise QualificationRefused(['QUALIFICATION_OUTPUT_IS_LIVE_REGISTRY'])
     if output.exists():
         raise QualificationRefused(['QUALIFICATION_OUTPUT_EXISTS'])
     document = {'schema': registry.CANDIDATE_SCHEMA, 'reviewed': False, 'rows': rows}
+    if native_input:
+        document['native_input_qualifications'] = native_input
+    if supply:
+        document['supply_producers'] = supply
     output.write_bytes(canonical_json(document))
     return output
 
@@ -173,15 +350,28 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('plan')
     command = commands.add_parser('review')
-    command.add_argument('--bundle', action='append', required=True)
+    command.add_argument('--bundle', action='append', default=[])
+    command.add_argument('--supply-bundle', action='append', default=[])
     command.add_argument('--output', required=True)
     args = parser.parse_args(argv)
     if args.command == 'plan':
         sys.stdout.write(json.dumps(plan(), indent=1, sort_keys=True) + '\n')
         return 0
+    if not args.bundle and not args.supply_bundle:
+        parser.error('review needs --bundle or --supply-bundle')
+    import tempfile
     try:
-        rows = [review(bundle)[0] for bundle in args.bundle]
-        write_candidates(rows, args.output)
+        rows, native = [], []
+        for bundle in args.bundle:
+            row, _ = review(bundle)
+            rows.append(row)
+            if row['producer_key'] == 'native_input':
+                candidate, raw = native_input_candidate(bundle, row)
+                with tempfile.TemporaryDirectory() as scratch:
+                    validate_native_input_candidate(candidate, raw, Path(scratch) / 'candidate')
+                native.append({'row': candidate, 'evidence_file': candidate['evidence_file'], 'evidence': raw.decode()})
+        supply = [review_supply(bundle) for bundle in args.supply_bundle]
+        write_candidates(rows, args.output, native_input=native, supply=supply)
     except QualificationRefused as error:
         sys.stderr.write('REFUSED ' + ' '.join(error.codes) + '\n')
         return 1

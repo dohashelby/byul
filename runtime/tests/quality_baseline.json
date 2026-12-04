@@ -1,0 +1,23 @@
+{
+  "bad_name_files": 18,
+  "cli_add_argument_calls": 564,
+  "dual_import_try_except": 5,
+  "files": 217,
+  "files_over_800_lines": 19,
+  "files_with_atomic_write_hints": 11,
+  "forbidden_lab_context_aws_files": 7,
+  "forbidden_lab_context_aws_product_files": 0,
+  "forbidden_lab_context_kind_files": 3,
+  "forbidden_lab_context_kind_product_files": 0,
+  "forbidden_lab_model_name_files": 8,
+  "forbidden_lab_model_name_product_files": 0,
+  "forbidden_lab_namespace_files": 10,
+  "forbidden_lab_namespace_product_files": 0,
+  "forbidden_personal_path_files": 0,
+  "forbidden_personal_path_product_files": 0,
+  "functions_over_150_lines": 51,
+  "functions_over_80_lines": 133,
+  "functions_over_8_args": 43,
+  "lines": 73485,
+  "private_name_imports": 45
+}

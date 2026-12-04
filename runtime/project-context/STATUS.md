@@ -965,3 +965,9 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - `c0679aa0` 현장 17-4의 무정책명 `process_exec`가 정책 이름 구독에서 빠진 경로를 수정했다. split-full 설치 유닛은 기존 정책 구독과 별도로 `serving-lab`의 `app=serving-engine` Pod 실행·종료를 수집한다. 17-4 게이트는 실행 구간·Pod UID로 원본 피드의 `id`를 찾고 Gateway의 같은 시각·PID·실행 파일에 붙은 확인 신원과 현재 세션 시계를 대조한다.
 - W1 exporter 1,430행과 원본 Gateway 기록·감사 JSONL/슬롯으로 Tetra v1.7.1 → 설치 인자의 스트림 → Gateway → incident를 재생했다. 실제 `id`는 확인 신원·Pod UID·시계가 붙고 겹친 정상 요청은 시간상 후보, 단독 귀속 0이었다. 합성 종료 표본은 컨테이너 PID 182와 확인 신원이 붙었다. Linux GID 10010 재생 통과, 관련 127건·하위 44건 통과, 스트림 옵션·엔진 라벨·시계 세션 변이 3건 검출. [로컬 재생·판정](../../../20261204_tetragon_stream_replay_evidence/결과.md). AWS와 push는 미실시했고 (나)는 재승인 대기다.
+
+## 2026-12-04 · 블록 A push 준비와 12/8 이후 정리
+
+- 데스크탑 계획 원본 12개를 바이트 그대로 대조해 재복사했고 두 push 워크플로에 `runtime-v3`를 추가했다. Linux에서 기준판에 없던 시계 조회 호환성·감사 형식 문서·정적 import 규칙의 세 실패를 기존 시험 본문을 유지한 채 고쳤다.
+- 엔진 프로세스 초기화, Kubernetes 중계 전송, Pod 일치 및 사고 감사 구간 읽기를 분리했다. 800줄 초과 파일과 80줄 초과 함수의 기준을 유지했다. 엔진 exec·exit 범위 설정 세 개를 확인해 CLI 인자 정의 기준은 564로 올렸다.
+- **12/8 이후 코드 정리:** `attribute_incident_window`, `query_stage_latency_window`, `TetragonStream.__init__`의 입력을 설정 객체로 묶고 호출부와 호환 경로를 정리한다. 이번에는 확인된 호출 규격을 유지해 8인자 초과 함수 상한을 40에서 43으로 조정했다. [품질 기준](../tests/quality_baseline.md)

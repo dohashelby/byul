@@ -10,6 +10,7 @@ from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.enforcement.process_events import tetragon_event_category
+from serving_runtime.observation.identity_scope import pod_matches_filter as pod_matches_filter
 from serving_runtime.observation.incident_clock import IncidentClockWindow, clock_gap_window
 from serving_runtime.observation.relay_gaps import (
     RELAY_GAPS_FILENAME,
@@ -484,17 +485,6 @@ def _span_duration_ms(rec: dict[str, Any], start_dt: datetime, end_dt: datetime)
     ):
         return (e_mono - s_mono) / 1_000_000.0
     return max(0.0, (end_dt - start_dt).total_seconds() * 1000.0)
-
-
-def pod_matches_filter(pod_filter: str | None, pod_info: dict[str, Any] | None, rec_pod_uid: object = None) -> bool:
-    if not pod_filter:
-        return True
-    if isinstance(rec_pod_uid, str) and rec_pod_uid == pod_filter:
-        return True
-    if isinstance(pod_info, dict):
-        if pod_info.get("pod_name") == pod_filter or pod_info.get("pod_uid") == pod_filter:
-            return True
-    return False
 
 
 _CLOCK_SAMPLE_SCHEMA = "runtime-node-clock-sample/1.0"

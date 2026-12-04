@@ -1,7 +1,7 @@
 """Project request candidates from a bounded Gateway journal and Tetragon identity."""
 
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 import re
 
@@ -673,6 +673,26 @@ def _filter_obs_by_pod(obs_rows: list[dict], pod: str | None) -> list[dict]:
     ]
 
 
+def _read_incident_audit(
+    path: str | Path | None,
+    *,
+    engine_bounds: tuple[datetime, datetime],
+    gap_bounds: tuple[datetime, datetime],
+    max_read_bytes: int,
+) -> tuple[list[dict], dict] | None:
+    if path is None:
+        return None
+    start, end = engine_bounds
+    records, coverage = read_engine_audit_window(
+        path, start_dt=start, end_dt=end, margin_s=60.0, max_read_bytes=max_read_bytes, gap_window=gap_bounds,
+    )
+    slot_rows, slot_corrupt = read_slots_from_dir(path)
+    records.extend(slot_rows)
+    coverage["corrupt_lines"] += slot_corrupt
+    coverage["record_count"] = len(records)
+    return records, coverage
+
+
 def attribute_incident_window(
     *,
     gateway_records_path: str | Path,
@@ -720,22 +740,13 @@ def attribute_incident_window(
     keep_scoped_event_clocks(obs_rows, session)
     gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
 
-    audit_bundle = None
-    audit_cov = None
-    if engine_audit_path is not None:
-        audit_records, audit_cov = read_engine_audit_window(
-            engine_audit_path,
-            start_dt=eng_start,
-            end_dt=eng_end,
-            margin_s=60.0,
-            max_read_bytes=opts.max_read_bytes,
-            gap_window=clock_window.gap_bounds(gw_start, gw_end) if clock_window else (gw_start, gw_end),
-        )
-        slot_rows, slot_corrupt = read_slots_from_dir(engine_audit_path)
-        audit_records.extend(slot_rows)
-        audit_cov["corrupt_lines"] += slot_corrupt
-        audit_cov["record_count"] = len(audit_records)
-        audit_bundle = (audit_records, audit_cov)
+    audit_bundle = _read_incident_audit(
+        engine_audit_path,
+        engine_bounds=(eng_start, eng_end),
+        gap_bounds=clock_window.gap_bounds(gw_start, gw_end) if clock_window else (gw_start, gw_end),
+        max_read_bytes=opts.max_read_bytes,
+    )
+    audit_cov = audit_bundle[1] if audit_bundle is not None else None
 
     projected = project_request_attribution(
         obs_rows,

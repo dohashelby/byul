@@ -18,11 +18,9 @@ import hashlib
 import importlib
 import inspect
 import json
-import multiprocessing
 import os
 from pathlib import Path
 import queue
-import re
 import threading
 import time
 from typing import Any, Callable, Iterator, Mapping, TextIO
@@ -39,6 +37,11 @@ from serving_runtime.audit_plugin.context import (
 )
 from serving_runtime.audit_plugin.lab_inject import (is_lab_inject_enabled,
                                                      maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection)
+from serving_runtime.audit_plugin.process_setup import (
+    env_bool as _env_bool,
+    install_aux_collectors as _install_aux_collectors,
+    resolve_process_log_path as resolve_process_log_path,
+)
 from serving_runtime.common.audit_health import (
     AUDIT_HEARTBEAT_INTERVAL_S, AUDIT_HEARTBEAT_SCHEMA, AUDIT_HEARTBEAT_SUFFIX,
     AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA,
@@ -689,13 +692,6 @@ def verify_plugin_baseline(
 _REGISTERED_LOCK = threading.Lock()
 _REGISTERED_WRITER: AuditSpanWriter | None = None
 
-def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
-    raw = env.get(name)
-    if raw is None or not raw.strip():
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
-
-
 def _resolve_vllm_hook_specs(fail_closed_startup: bool) -> list[HookSpec]:
     from serving_runtime.audit_plugin.vllm_hooks import resolve_vllm_stage_hook_specs
 
@@ -713,93 +709,6 @@ def reset_registered_plugin() -> None:
         _REGISTERED_WRITER = None
     if writer is not None:
         writer.close()
-
-
-def _infer_process_role(role: str | None = None) -> str:
-    raw = (role or "").strip()
-    if not raw:
-        proc_name = multiprocessing.current_process().name.lower()
-        if "core" in proc_name:
-            raw = "core"
-        elif "worker" in proc_name:
-            raw = "worker"
-        elif proc_name == "mainprocess":
-            raw = "api"
-        else:
-            raw = proc_name
-    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", raw).strip("_-").lower()
-    return (cleaned[:24] or "proc")
-
-
-def resolve_process_log_path(
-    base_path: str | Path,
-    *,
-    role: str | None = None,
-    pid: int | None = None,
-) -> Path:
-    """Return a flat per-process JSONL path compatible with G6 node_agent_reader allowlist."""
-    path = Path(base_path)
-    proc_role = _infer_process_role(role)
-    proc_pid = os.getpid() if pid is None else pid
-    if path.suffix == ".jsonl":
-        parent = path.parent
-        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", path.stem).strip("._-") or "engine_audit"
-    else:
-        parent = path
-        stem = "engine_audit"
-    stem = stem[:64]
-    filename = f"{stem}.{proc_role}.pid{proc_pid}.jsonl"
-    return parent / filename
-
-
-def _install_aux_collectors(
-    env: Mapping[str, str],
-    writer: AuditSpanWriter,
-    log_path_raw: str,
-    engine: str,
-) -> Any:
-    from serving_runtime.audit_plugin.resource_usage import (
-        ProcessMemorySampler,
-        install_resource_usage_hooks,
-    )
-    from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable, resolve_process_slot_path
-    from serving_runtime.audit_plugin.vllm_hooks import (
-        install_make_async_context_propagation,
-        install_request_context_bindings,
-        install_uniproc_batch_attribution,
-    )
-
-    pod_uid = env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID")
-    slot_path = resolve_process_slot_path(log_path_raw, role=env.get("BYUL_AUDIT_PROCESS_ROLE"))
-    slot_table = SyncStageSlotTable(
-        slot_path,
-        engine=engine,
-        plugin_sha256=writer.plugin_sha256,
-        pod_uid=pod_uid,
-        writer=writer,
-        container_name=env.get("BYUL_AUDIT_CONTAINER_NAME"),
-    )
-    install_request_context_bindings()
-    install_make_async_context_propagation()
-    if _env_bool(env, "BYUL_AUDIT_RESOURCE_USAGE", True):
-        install_resource_usage_hooks(writer, pod_uid=pod_uid)
-    mem_interval_raw = (env.get("BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S") or "5.0").strip()
-    try:
-        mem_interval = float(mem_interval_raw)
-    except ValueError:
-        mem_interval = 5.0
-    if mem_interval > 0:
-        sampler = ProcessMemorySampler(writer, interval_s=mem_interval, pod_uid=pod_uid)
-        writer.memory_sampler = sampler
-        sampler.start()
-    if _env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
-        from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
-
-        collector = SysAuditCollector(writer, pod_uid=pod_uid)
-        install_sys_audit_hook(collector)
-        if engine == "vllm":
-            install_uniproc_batch_attribution()
-    return slot_table
 
 
 def register(

@@ -1,3 +1,15 @@
+## 2026-12-04 — 생산자 재자격 실행 경로(`--requalify`): 앞단·실행기·후보 종류(GPU 실행 전 준비 상태)
+
+- 한 일: 결정 "재자격 실행은 측정과 분리, RES 없음, 음성 대조 필수, 후보 행은 검토 파일에만"의 실행 경로를 만들었다.
+  - 실행기 `.github/scripts/gpu63/campaign_local_run.sh --requalify`(`--estimate --requalify` 포함): 예상 시간 `BYUL_REQUALIFY_EXPECTED_HOURS`(없으면 `BYUL_EXPECTED_HOURS`), 상한 100분(세션 110분), 실행 루트 `requalify-<id>`, `requalify/`만 가져온다(`REQUALIFY_EXIT_*`, `REQUALIFY_REPORT_RECEIVED`).
+  - 앞단 `campaign_update.py --requalify`: preboot 경로에 `prepare_side(requalify=True)`(재자격 callback 설정 + 고정 graph 사례 prompt, native_input 부품·마운트, 그 설정의 체인 소유표). 기동 전에 판본별 소유표를 승인 표와 대조해 다르면 기동하지 않는다(`chain-ownership.json`, `REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED`·`_CHANGED`). 판본마다 기동 → 관측 → lifecycle·오버레이 점검 → probe Pod에서 고정 사례 송신 → 정리·GPU 반납 → hostPath 기록 복사 → 체인 점검(MODULE·assign_request_id SELECTION·새 callback gap·체인 stderr) → 생산자별 양성 사례·음성 대조 2종·묶음(`requalify/<side>/producers/<key>/qualification.json`). guard update·RES·store 없음.
+  - 새 `.github/scripts/gpu63/requal_run.py`: 고정 사례, 송신 프로그램(상태·개수만), 체인 점검, cudagraph 모드(기동 설정 줄 + forward 행 일치), 양성 사례(`sampling_limits_join.join`, V1 projection, `native_input.verify_capture`), 음성 대조(준비 사본 변조 거부·생산자 SHA 변경·등록 거부·vLLM 모듈 핀 거부 / 기록 삭제 시 미완결), 묶음 작성(검토 도구 키와 같음).
+  - `tools/producer_requalification.py`: native_input 후보(자격 행 + 증거 문서, 바뀌지 않은 `status()`로 후보 사본 확인), SUP-03 후보(`byul-supply-producer-qualification-run/1`, 공급 읽기·역할 producer, 소비자 조회의 1회 대체 인자로 확인). 검토 파일은 `src/guard` 아래에 쓰지 않는다.
+  - 적대 검토 수정: 엔진 로그를 못 읽으면 체인 점검 실패(`REQUALIFY_ENGINE_LOG_UNAVAILABLE`), 기록 삭제 대조는 온전한 창에 없던 미완결 항목이 새로 생겨야 통과, `outer_http_response` 근거는 200 응답 본문(토큰 수·종료 사유)이 있어야 인정, 재계산 근거는 실제 비교된 사례가 있어야 인정, 선언 cudagraph 모드의 graph 모드(FULL 계열은 FULL)가 실제 forward에 없으면 `graph_replay_observed` 불통과, 판본 자체 실패 코드가 있으면 `reviewable`에 올리지 않음.
+  - 1회 대체 인자: `native_input_qualification.status(path=, assets=)`, `supply_scope_rules.evaluate(requalified=)`, `role_producer_registered(registered=)`. 정본 표·파일은 그대로다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `.github/scripts/gpu63/test_requal_run.py`(신규), `tests/test_producer_requalification_candidates.py`(신규).
+- 막힌 것·남은 것: (1) 체인 소유표 승인(사용자 결정, `requal_run.APPROVED_CHAIN_OWNERSHIP` 빈 값이라 기동 거부). (2) 단계 0 핀·송신 경로 연결 뒤 생산자 bytes 고정. (3) native_input 0.31.0 프로필 행(없으면 준비 단계에서 멈춤)과 거부·재사용 행렬 사례 연결(지금은 `REQUALIFY_CASE_NOT_WIRED`). (4) SUP-03 공급 읽기·역할 producer 묶음은 실행에 아직 연결하지 않음(검토 도구 쪽만). (5) callback gap 기준선(`CALLBACK_GAP_BASELINE`) 채우기. (6) `release/reviewed-source.json`·수령 기록 재생성(이 작업에서 건드리지 않음; 없으면 `source_provenance`·`native_input.prepare`가 거부).
+
 ## 2026-12-04 — REQ-08·09·10·19·20 생산자 재자격 갈래: 등록 관문·새 V1 관측기·재자격 검토 도구(GPU 재자격 전 준비 상태)
 
 - 한 일: 사용자 결정 "남은 PASS 경로 세 갈래를 연다"의 셋째 갈래를 설계안과 비판 검토의 필수 수정(eager lab 기동 없음, REQ-10은 기존 consumption callback을 고치지 않고 같은 요청 지문으로 잇는 새 callback, REQ-19·20 범위는 V1 runner와 실제 cudagraph 모드, native_input 재등록)대로 구현했다.

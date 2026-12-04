@@ -9,6 +9,7 @@ import contextvars
 import functools
 import inspect
 import os
+import re
 import sys
 import threading
 import time
@@ -47,7 +48,13 @@ REQUIRED = {**{'Scheduler.' + p: {SCHED, BATCH, IO} for p in POINTS[SCHED]['Sche
     KV_FREE_POINT: {PREFIX_CACHE, RADIX_CACHE, CACHE, BATCH}}
 
 
-def configure(base, release, *, fields, fingerprint):
+def configure(base, release, *, fields, fingerprint, copy_dispatch_probe=None, copy_dispatch_source_sha256=None):
+    # Main supplies the already reviewed immutable dispatch helper, if installed.
+    # No device/event method is invoked by this optional observer.
+    if copy_dispatch_probe is not None and (not callable(copy_dispatch_probe)
+            or type(copy_dispatch_source_sha256) is not str
+            or re.fullmatch('[0-9a-f]{64}', copy_dispatch_source_sha256) is None):
+        raise ValueError('SGLANG_COPY_DISPATCH_HELPER_UNVERIFIED')
     if base.PROFILE != 'sglang-native-request-identity/2' or base.SCHEMA != 'guard-sglang-request-identity-events/2':
         raise ValueError('SGLANG_SCHEDULER_FLOW_BASE_UNVERIFIED')
     extra = {name: release['sources'][name.replace('.', '/') + '.py']['sha256']
@@ -416,7 +423,7 @@ def configure(base, release, *, fields, fingerprint):
                     'matches_abort_target': matched,
                     'waiting_queue_present': any(item is req for item in queue) if type(queue) is list and len(queue) <= 4096 else None}
 
-            def emit(frame, phase, result=None):
+            def emit(frame, phase, result=None, copy_dispatch=None):
                 if frame is None: return
                 try:
                     marker, caller = frame['marker'], frame['parent']
@@ -457,6 +464,7 @@ def configure(base, release, *, fields, fingerprint):
                             'result_hmac_sha256': obj_hash('native-state', frame['result'], 'copy-result:')}}
                            if module == PROCESSOR and phase == 'RETURN'
                            and getattr(base, 'request_header_prefix', None) == b'byul-lif10-' else {}),
+                        **({'copy_dispatch':copy_dispatch} if copy_dispatch is not None else {}),
                         **({'allocator_observation': allocation} if allocation is not None else {}),
                         **({'request_free_ranges':frame['free_ranges']} if frame['free_ranges'] is not None else {}),
                         'abort_prefix_hmac_sha256': frame['abort_prefix_hmac_sha256'], 'abort_all': marker['abort_all'],
@@ -468,6 +476,43 @@ def configure(base, release, *, fields, fingerprint):
                 except Exception:
                     pass
 
+            def begin_copy_dispatch(frame):
+                if (copy_dispatch_probe is None or frame is None or module != PROCESSOR
+                        or getattr(base, 'request_header_prefix', None) != b'byul-lif10-'
+                        or not {PROCESSOR, RESULTS} <= observer.modules.keys()):
+                    return None
+                event = frame['copy_event']
+                if event is None: return None
+                if HOST_COPY in observer.modules and type(event) is exported(HOST_COPY, 'HostCopyDone'):
+                    kind = 'existing_host_copy_done'
+                else:
+                    cuda = sys.modules.get('torch.cuda')
+                    cls = vars(cuda).get('Event') if type(cuda) is types.ModuleType else None
+                    if cls is None or type(event) is not cls: return None
+                    kind = 'existing_cuda_event'
+                # Observe only calls the pinned original chooses to make on this
+                # exact preexisting owner. No monkeypatch, query, wait or sync.
+                probe = copy_dispatch_probe([event], ('synchronize',),
+                    identity=lambda value:obj_hash('native-state',value,'copy-event:'), record_order=True)
+                probe.__enter__()
+                return probe, kind
+
+            def finish_copy_dispatch(frame, scope):
+                if scope is None: return None
+                probe, kind = scope
+                try:
+                    probe.__exit__()
+                    return {'schema':'guard-sglang-existing-copy-dispatch/1', 'kind':kind,
+                        'event_hmac_sha256':obj_hash('native-state',frame['copy_event'],'copy-event:'),
+                        'result_hmac_sha256':obj_hash('native-state',frame['result'],'copy-result:'),
+                        'helper_source_sha256':copy_dispatch_source_sha256,
+                        'same_result_event':result_event(frame['result']) is frame['copy_event'],
+                        'native_dispatch':probe.summary(), 'device_completion_verified':False,
+                        'allocator_return_verified':False, 'added_device_query':False,
+                        'added_synchronization':False}
+                except BaseException:
+                    return None
+
             @functools.wraps(original)
             def wrapped(*args, **kwargs):
                 try:
@@ -477,12 +522,16 @@ def configure(base, release, *, fields, fingerprint):
                 except Exception:
                     frame, token = None, None
                 try:
+                    dispatch = begin_copy_dispatch(frame)
+                except BaseException:
+                    dispatch = None
+                try:
                     result = original(*args, **kwargs)
                 except BaseException:
-                    emit(frame, 'RAISE')
+                    emit(frame, 'RAISE', copy_dispatch=finish_copy_dispatch(frame, dispatch))
                     raise
                 else:
-                    emit(frame, 'RETURN', result)
+                    emit(frame, 'RETURN', result, finish_copy_dispatch(frame, dispatch))
                     return result
                 finally:
                     if token is not None:

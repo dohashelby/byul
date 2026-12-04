@@ -19,7 +19,7 @@ import types
 PROFILE = 'sglang-native-input-path-candidate/1'
 SCHEMA = 'guard-sglang-native-input-path-events/1'
 BASE_SHA256 = 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
-HELPER_SHA256 = 'fb327e8fae0b56d27872a5f43afc6b6d23ac61812af4c37b0651c9f7da9a8eaf'
+HELPER_SHA256 = '095d6a6857ea51431f6cef1da5a5089e7d8dfe810387d44a4f329c3aa0c5cd5c'
 SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1'
 CATALOG_SHA256 = 'f6ad215ec3a641212d0e3383ddf6f500218ba62676d639c852ac96094d49a3c6'
 TOKENIZER = 'sglang.srt.managers.tokenizer_manager'

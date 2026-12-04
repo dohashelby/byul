@@ -104,7 +104,11 @@ def fixture(monkeypatch, version, *, closed=(), include_log_integrity=False, inc
         monkeypatch.setattr(sglang_profiler_sensor, '_artifact', dependency)
         result = sglang_profiler_sensor.configure(result, release)
         attach(result, receipt['profiler']['session'], 'profiler')
-        monkeypatch.setitem(sys.modules, core._OBSERVER_NAME, types.SimpleNamespace(_BASE=result))
+        observer = types.SimpleNamespace(
+            _BASE=result,
+            sglang_reuse_b_dispatch_probe=sglang_profiler_sensor.sglang_reuse_b_dispatch_probe,
+        )
+        monkeypatch.setitem(sys.modules, core._OBSERVER_NAME, observer)
         core._INSTALLED = True
 
     def private_module(name, filename, raw):
@@ -242,7 +246,8 @@ def fixture(monkeypatch, version, *, closed=(), include_log_integrity=False, inc
             sensor.install = install_log
             return sensor
 
-        def install(path, *, slot, expected_key_sha256, allow_sealed=False, flow_module=None, scheduler_module=None):
+        def install(path, *, slot, expected_key_sha256, allow_sealed=False, flow_module=None, scheduler_module=None,
+                    scheduler_copy_dispatch_probe=None, scheduler_copy_dispatch_source_sha256=None):
             assert allow_sealed is True
             allowed_slots = set(SLOTS) | ({'lif07'} if include_initialization else set())
             assert slot in allowed_slots and path == sensor.session_paths(slot)[0]
@@ -250,7 +255,9 @@ def fixture(monkeypatch, version, *, closed=(), include_log_integrity=False, inc
             assert hashlib.sha256(key).hexdigest() == expected_key_sha256
             from guard.adapters.sglang_scheduler_flow_sources import release as scheduler_release
             result = sensor.configure(base(), release, key, slot=slot, flow_module=flow_module,
-                scheduler_module=scheduler_module, scheduler_release=scheduler_release(version) if scheduler_module else None)
+                scheduler_module=scheduler_module, scheduler_release=scheduler_release(version) if scheduler_module else None,
+                scheduler_copy_dispatch_probe=scheduler_copy_dispatch_probe,
+                scheduler_copy_dispatch_source_sha256=scheduler_copy_dispatch_source_sha256)
             selected = receipt['initialization']['admission'] if slot == 'lif07' else receipt['request_identity'][slot]
             attach(result, selected['session'], slot)
             sensor._BASE = result

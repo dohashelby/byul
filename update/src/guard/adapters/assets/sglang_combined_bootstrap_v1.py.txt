@@ -238,6 +238,10 @@ def install():
         if settings.get('native_scheduler_flow_enabled') is True:
             flow_options['scheduler_module'] = profiler._private_module('_guard_sglang_scheduler_flow_' + slot,
                 'guard_scheduler_flow_sensor.py', raw['guard_scheduler_flow_sensor.py'])
+            if slot == 'lif10':
+                flow_options['scheduler_copy_dispatch_probe'] = profiler_sensor.sglang_reuse_b_dispatch_probe
+                flow_options['scheduler_copy_dispatch_source_sha256'] = hashlib.sha256(
+                    raw['guard_lifecycle_sensor.py']).hexdigest()
         if sensor.install(settings['settings_path'], slot=slot, expected_key_sha256=settings['key_sha256'], allow_sealed=True, **flow_options) is not True:
             raise RuntimeError('SGLANG_COMBINED_REQUEST_OBSERVER_UNAVAILABLE')
         _OBSERVERS[slot] = sensor

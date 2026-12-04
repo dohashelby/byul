@@ -999,6 +999,8 @@ def passive_resource_boundaries(rows):
                 'native_request_hmac_sha256': row['native_request_hmac_sha256'],
                 'copy_record_generation_candidate': row.get('copy_record_generation_candidate'),
                 'copy_record_generation_gap': row.get('copy_record_generation_gap'),
+                **({'original_copy_dispatch':dict(row['copy_dispatch'])}
+                   if row.get('copy_dispatch') is not None else {}),
                 'query': dict(completion), 'event_record_generation_verified': False,
                 'all_request_streams_covered': False, 'device_completion_verified': False})
         allocation = row.get('allocator_observation')

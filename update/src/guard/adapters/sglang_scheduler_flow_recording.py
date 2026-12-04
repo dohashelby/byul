@@ -132,7 +132,7 @@ class Parser:
             if p['phase'] == 'RAISE': self.gaps.add('copy_record_call_raised')
 
     def consume(self, p, stamp, seq, other_operations):
-        if (type(p) is not dict or set(p) - {_STEP_KEY, 'native_completion', 'allocator_observation', 'request_free_ranges'} != _BINDING | _FLAGS | {'source_verified', 'phase', 'selection_basis',
+        if (type(p) is not dict or set(p) - {_STEP_KEY, 'native_completion', 'allocator_observation', 'request_free_ranges', 'copy_dispatch'} != _BINDING | _FLAGS | {'source_verified', 'phase', 'selection_basis',
                 'selection_complete', 'requests', 'ranks'} or type(p['point']) is not str or p['point'] not in POINT_MODULES
                 or p['source_module'] != POINT_MODULES[p['point']] or not _integer(p['operation'])
                 or _STEP_KEY in p and (p['point'] not in _STEP_POINTS or not _hash(p[_STEP_KEY])
@@ -148,6 +148,33 @@ class Parser:
                 or type(p['ranks']) is not dict or set(p['ranks']) != {'tp_rank', 'pp_rank', 'dp_rank', 'gpu_id'}
                 or any(v is not None and (type(v) is not int or not 0 <= v < 1024) for v in p['ranks'].values())):
             raise ValueError('SGLANG_SCHEDULER_FLOW_ROW_INVALID')
+        if 'copy_dispatch' in p:
+            # Reuse the immutable shared dispatch parser; do not duplicate its
+            # owner/order/counter validation or admit its dependency as trusted.
+            try:
+                from .sglang_profiler_recording import sglang_reuse_b_backend
+            except ImportError:
+                raise ValueError('SGLANG_COPY_DISPATCH_SHARED_PARSER_UNAVAILABLE') from None
+            d = p['copy_dispatch']
+            if (p['source_module'] != PROCESSOR or p['phase'] not in {'RETURN','RAISE'}
+                    or type(d) is not dict or set(d) != {'schema','kind','event_hmac_sha256','result_hmac_sha256',
+                        'helper_source_sha256','same_result_event','native_dispatch','device_completion_verified',
+                        'allocator_return_verified','added_device_query','added_synchronization'}
+                    or d['schema'] != 'guard-sglang-existing-copy-dispatch/1'
+                    or type(d['kind']) is not str or d['kind'] not in {'existing_host_copy_done','existing_cuda_event'}
+                    or any(not _hash(d[k]) for k in ('event_hmac_sha256','result_hmac_sha256','helper_source_sha256'))
+                    or type(d['same_result_event']) is not bool
+                    or type(d['native_dispatch']) is not dict
+                    or not {'dispatch_order','dispatch_order_bound_reached'} <= d['native_dispatch'].keys()
+                    or not sglang_reuse_b_backend(d['native_dispatch'],methods=('synchronize',))
+                    or any(row['owner_hmac_sha256'] != d['event_hmac_sha256']
+                        for row in d['native_dispatch']['dispatch_order'])
+                    or any(d[k] is not False for k in ('device_completion_verified','allocator_return_verified',
+                        'added_device_query','added_synchronization'))):
+                raise ValueError('SGLANG_COPY_DISPATCH_INVALID')
+            if 'native_completion' in p and any(d[k] != p['native_completion'].get(k)
+                    for k in ('event_hmac_sha256','result_hmac_sha256')):
+                raise ValueError('SGLANG_COPY_DISPATCH_QUERY_EVENT_UNBOUND')
         if 'native_completion' in p:
             c = p['native_completion']
             if (p['source_module'] != PROCESSOR or p['phase'] != 'RETURN' or type(c) is not dict
@@ -228,6 +255,9 @@ class Parser:
             required = required | {RESULTS}
         if p.get('native_completion', {}).get('kind') == 'existing_host_copy_done_query':
             required = required | {HOST_COPY}
+        if 'copy_dispatch' in p:
+            required = required | {RESULTS} | ({HOST_COPY}
+                if p['copy_dispatch']['kind'] == 'existing_host_copy_done' else set())
         if 'allocator_observation' in p:
             required = required | {ALLOC_BASE} | {m for m, (_, kind) in ALLOCATOR_CLASSES.items()
                 if kind == p['allocator_observation']['allocator_kind']}

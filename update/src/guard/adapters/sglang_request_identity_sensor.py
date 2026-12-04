@@ -37,7 +37,7 @@ SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43f
 FLOW_HELPER_SHA256 = '8de715efe27a803ee46731c89466d67b918a27ceddc6ddbf7d5b2c87b619cd57'
 FLOW_PROFILE = 'sglang-native-request-identity/2'
 FLOW_SCHEMA = 'guard-sglang-request-identity-events/2'
-SCHEDULER_HELPER_SHA256 = 'dfb5f72ad0eac5e30ed282ee34a5c708a0cdcde9ed2a5a5c9a7eb5cdcf4bb319'
+SCHEDULER_HELPER_SHA256 = 'a4a68632fffb8cf3b23de369561ce5a9fb48f07471caa0845668f99a93e02676'
 SCHEDULER_CATALOG_SHA256 = '7be297f5bfad1502d52781bfd3689d81a346eebbb2b5bb8df63b97cb8b03c14b'
 SCHEDULER_PROFILE = 'sglang-native-request-identity/3'
 SCHEDULER_SCHEMA = 'guard-sglang-request-identity-events/3'
@@ -216,7 +216,8 @@ def _presence(owner, selected):
     return [rid in states for rid in selected]
 
 
-def configure(base, release, private_key, *, slot=None, flow_module=None, scheduler_module=None, scheduler_release=None):
+def configure(base, release, private_key, *, slot=None, flow_module=None, scheduler_module=None, scheduler_release=None,
+              scheduler_copy_dispatch_probe=None, scheduler_copy_dispatch_source_sha256=None):
     if (base.PROFILE != 'vllm-native-lifecycle-metadata/8' or base.SCHEMA != 'guard-native-lifecycle-events/8'
             or release.get('source_status') != 'TAG_SOURCE_CANDIDATE'):
         raise ValueError('SGLANG_REQUEST_IDENTITY_BASE_UNVERIFIED')
@@ -320,14 +321,22 @@ def configure(base, release, private_key, *, slot=None, flow_module=None, schedu
         _dependency(flow_module.__file__, FLOW_HELPER_SHA256)
         flow_module.configure(base, fields=_fields,
             fingerprint=lambda domain, raw: fingerprint(key, domain, raw), request_context=_REQUEST)
+    if (scheduler_copy_dispatch_probe is not None or scheduler_copy_dispatch_source_sha256 is not None) and (
+            scheduler_module is None or slot != 'lif10' or not callable(scheduler_copy_dispatch_probe)
+            or type(scheduler_copy_dispatch_source_sha256) is not str
+            or re.fullmatch('[0-9a-f]{64}', scheduler_copy_dispatch_source_sha256) is None):
+        raise ValueError('SGLANG_COPY_DISPATCH_SCOPE_INVALID')
     if scheduler_module is not None:
         if (flow_module is None or type(scheduler_module) is not types.ModuleType
                 or type(scheduler_release) is not dict or scheduler_release['source_commit'] != release['source_commit']
                 or scheduler_release['version'] != release['version'] or scheduler_release.get('source_status') != 'TAG_SOURCE_CANDIDATE'):
             raise ValueError('SGLANG_SCHEDULER_FLOW_SCOPE_INVALID')
         _dependency(scheduler_module.__file__, SCHEDULER_HELPER_SHA256)
+        copy_options = ({'copy_dispatch_probe':scheduler_copy_dispatch_probe,
+            'copy_dispatch_source_sha256':scheduler_copy_dispatch_source_sha256}
+            if scheduler_copy_dispatch_probe is not None else {})
         scheduler_module.configure(base, scheduler_release, fields=_fields,
-            fingerprint=lambda domain, raw: fingerprint(key, domain, raw))
+            fingerprint=lambda domain, raw: fingerprint(key, domain, raw), **copy_options)
     return base
 
 
@@ -421,7 +430,8 @@ def _sealed_helper():
     return helper
 
 
-def install(path=None, *, slot=None, expected_key_sha256=None, allow_sealed=False, flow_module=None, scheduler_module=None):
+def install(path=None, *, slot=None, expected_key_sha256=None, allow_sealed=False, flow_module=None, scheduler_module=None,
+            scheduler_copy_dispatch_probe=None, scheduler_copy_dispatch_source_sha256=None):
     """Requires private settings/key and separate explicit ASGI installation."""
     global _BASE
     if _BASE is not None:
@@ -450,7 +460,9 @@ def install(path=None, *, slot=None, expected_key_sha256=None, allow_sealed=Fals
             if data.get('schema') != 'guard-sglang-scheduler-flow-source-candidates/1': return False
             scheduler_release, = [r for r in data['releases'] if r['version'] == version]
         base = configure(base, releases[0], private_raw, slot=slot, flow_module=flow_module,
-            scheduler_module=scheduler_module, scheduler_release=scheduler_release)
+            scheduler_module=scheduler_module, scheduler_release=scheduler_release,
+            scheduler_copy_dispatch_probe=scheduler_copy_dispatch_probe,
+            scheduler_copy_dispatch_source_sha256=scheduler_copy_dispatch_source_sha256)
         if allow_sealed:
             helper = _sealed_helper()
             installed = helper.install_observer(base, settings)

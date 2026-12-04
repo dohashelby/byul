@@ -22,7 +22,7 @@ import types
 PROFILE = 'sglang-native-usage-network-candidate/1'
 SCHEMA = 'guard-sglang-native-usage-network-events/1'
 BASE_SHA256 = 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
-HELPER_SHA256 = 'fb327e8fae0b56d27872a5f43afc6b6d23ac61812af4c37b0651c9f7da9a8eaf'
+HELPER_SHA256 = '095d6a6857ea51431f6cef1da5a5089e7d8dfe810387d44a4f329c3aa0c5cd5c'
 CATALOG_SHA256 = 'ca5d46adf431daa3caaf7c1056c937aba908b50a314b919b8ddbd699a92e3bd4'
 SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1'
 TRACE = 'sglang.srt.observability.trace'

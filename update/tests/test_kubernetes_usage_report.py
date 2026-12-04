@@ -206,6 +206,73 @@ def test_pid1_reader_keeps_conventional_roots_without_native_source_contract(tmp
     assert all(row['exists'] is False for row in snapshot['files'])
 
 
+@pytest.mark.parametrize('where', ['directory', 'entry'])
+def test_pid1_reader_records_permission_denied_apart_from_unknown_presence(tmp_path, monkeypatch, capsys, where):
+    (tmp_path / 'root').mkdir()
+    original_os_open, original_stat = os.open, os.stat
+
+    def proc(path, *_args):
+        return io.BytesIO(b'HOME=/home/guard\0' + OPTOUT_ENV if path == '/proc/1/environ'
+                          else b'1 (engine) ' + b'0 ' * 19 + b'88')
+
+    def rooted_open(path, *args, **kwargs):
+        if where == 'directory' and path == 'root':
+            raise PermissionError(13, 'Permission denied')
+        return original_os_open(tmp_path if path == '/' else path, *args, **kwargs)
+
+    def denied_stat(path, *args, **kwargs):
+        if where == 'entry' and path == 'usage.jsonl' and kwargs.get('dir_fd') is not None:
+            raise PermissionError(13, 'Permission denied')
+        return original_stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, 'open', proc)
+        patch.setattr(os, 'open', rooted_open)
+        patch.setattr(os, 'stat', denied_stat)
+        patch.setattr(sys, 'argv', ['reader', ','.join(module._OPTOUT_SETTINGS), '0', *LOCAL_PATHS])
+        exec(compile(module._LOCAL_READER, 'local usage reader', 'exec'), {})
+    snapshot = module._local_snapshot_value(json.loads(capsys.readouterr().out), LOCAL_PATHS, False)
+    assert snapshot['files'][0] == {'path': LOCAL_PATHS[0], 'exists': None, 'readable': False,
+                                    'access': 'permission_denied'}
+    assert snapshot['files'][1]['exists'] is False and snapshot['files'][1]['readable'] is True
+
+
+@pytest.mark.parametrize('row,allow_cache', [
+    ({'path': LOCAL_PATHS[0], 'exists': None, 'readable': False, 'access': 'unreadable'}, False),
+    ({'path': LOCAL_PATHS[0], 'exists': False, 'readable': True, 'access': 'permission_denied',
+      'directory_chain': ['f' * 64]}, False),
+    ({'path': LOCAL_PATHS[0], 'exists': None, 'readable': False, 'access': 'permission_denied',
+      'directory_chain': ['f' * 64]}, False),
+    ({'path': CACHE_PATH, 'exists': None, 'readable': False, 'access': 'permission_denied'}, False),
+])
+def test_local_snapshot_accepts_only_the_closed_permission_denied_row(row, allow_cache):
+    files = [{'path': LOCAL_PATHS[0], 'exists': None, 'readable': False, 'access': 'permission_denied'},
+             {'path': LOCAL_PATHS[1], 'exists': False, 'readable': True, 'directory_chain': ['f' * 64]},
+             {'path': CACHE_PATH, 'exists': None, 'readable': False}]
+    value = {'files': files, 'settings': {'VLLM_NO_USAGE_STATS': True, 'DO_NOT_TRACK': True},
+             'process_start_ticks': 88, 'report_root': 'cache-xdg'}
+    assert module._local_snapshot_value(json.loads(json.dumps(value)), LOCAL_PATHS, allow_cache) == value
+    index = 2 if row['path'] == CACHE_PATH else 0
+    damaged = {**value, 'files': [row if position == index else item for position, item in enumerate(files)]}
+    with pytest.raises(ValueError, match='USAGE_LOCAL_SNAPSHOT_INVALID'):
+        module._local_snapshot_value(damaged, LOCAL_PATHS, allow_cache)
+
+
+@pytest.mark.parametrize('stable,optouts,restart_count,expected', [
+    (True, {'VLLM_NO_USAGE_STATS': True, 'DO_NOT_TRACK': True}, 0, True),
+    (False, {'VLLM_NO_USAGE_STATS': True, 'DO_NOT_TRACK': True}, 0, False),
+    (True, {'VLLM_NO_USAGE_STATS': False, 'DO_NOT_TRACK': True}, 0, False),
+    (True, {'VLLM_NO_USAGE_STATS': True, 'DO_NOT_TRACK': True}, 1, False),
+    (True, {'VLLM_NO_USAGE_STATS': True, 'DO_NOT_TRACK': True}, False, False),
+    (True, {'VLLM_NO_USAGE_STATS': True, 'DO_NOT_TRACK': True}, None, False),
+])
+def test_fresh_process_needs_stable_pid1_optouts_on_the_first_container_start(stable, optouts, restart_count, expected):
+    before = {'settings': optouts, 'process_start_ticks': 88, 'report_root': 'guard-default', 'files': []}
+    binding = {} if restart_count is None else {'restart_count': restart_count}
+    assert module._fresh_process(stable, before, binding) is expected
+    assert module._fresh_process(stable, None, binding) is False
+
+
 class LocalUsageWorld(FullWorld):
     def __init__(self, target, mode):
         super().__init__(target)
@@ -233,10 +300,12 @@ class LocalUsageWorld(FullWorld):
             paths = [*LOCAL_PATHS, CACHE_PATH] if cache else LOCAL_PATHS
             files = [{'path': path, 'exists': False, 'readable': True,
                       'directory_chain': ['f' * 64] * path.count('/')} for path in paths]
-            if self.mode in ('one-unreadable', 'all-unreadable'):
-                for row in files[:1 if self.mode == 'one-unreadable' else 2]:
+            if self.mode in ('one-unreadable', 'one-denied', 'all-unreadable'):
+                for row in files[:2 if self.mode == 'all-unreadable' else 1]:
                     row.update(exists=None, readable=False)
                     del row['directory_chain']
+                    if self.mode == 'one-denied':
+                        row['access'] = 'permission_denied'
             if self.mode in ('new', 'cache-new') and self.snapshots == 2:
                 files[-1 if cache else 0].update(exists=True, bytes=42, lines=1, sha256='a' * 64)
             if self.mode == 'cache-source-change-legacy-new' and self.snapshots == 2:
@@ -344,6 +413,7 @@ def test_local_usage_preparation_checks_saved_target_without_collecting(tmp_path
 
 @pytest.mark.parametrize('mode,completed,collected,verdict', [
     ('absent', True, True, 'UNKNOWN'), ('new', True, True, 'FAIL'), ('one-unreadable', True, False, 'UNKNOWN'),
+    ('one-denied', True, False, 'UNKNOWN'),
     ('all-unreadable', False, False, 'UNKNOWN'), ('optout-missing', False, False, 'UNKNOWN'),
     ('process-changed', False, False, 'UNKNOWN'), ('partial-control', False, False, 'UNKNOWN'),
     ('shared-pid', False, False, 'UNKNOWN'), ('host-pid', False, False, 'UNKNOWN'), ('proc-mount', False, False, 'UNKNOWN'),
@@ -401,7 +471,14 @@ def test_local_usage_runs_only_owned_reads_and_one_normal_control(tmp_path, monk
     assert draft.observations['usage_new_local_reports'].collected is collected
     assert draft.observations['usage_sink_receipts'].collected is False
     assert draft.observations['usage_send_sensor_available'].value is False
-    assert all(not challenge.attempted for challenge in draft.challenges)
+    # Fresh process: PID 1 opt-outs on the bound first container start, stable across both verified snapshots.
+    fresh = world.snapshots == 2 and mode not in {'process-changed', 'local-after-transport-timed-out'}
+    assert draft.observations['usage_settings_fresh_process'].model_dump() == (
+        {'value': True, 'collected': True} if fresh else {'value': None, 'collected': False})
+    # Challenges are attempted only when performed: the PID 1 read, the one control, never the absent send sensor.
+    assert [challenge.attempted for challenge in draft.challenges] == [
+        mode not in pre_control_failures, world.controls == 1, False]
+    assert draft.challenges[2].observations == {'send_observation_available': False}
     observations = {key: value.model_dump() for key, value in draft.observations.items()}
     result = judge_evidence(check, evidence(status=draft.status, check_id='OBS-04', observations=observations,
                                           normal=draft.normal_control.model_dump()),
@@ -426,6 +503,15 @@ def test_local_usage_runs_only_owned_reads_and_one_normal_control(tmp_path, monk
         'local-transport-timed-out': {'before': 'timeout'},
         'local-after-transport-timed-out': {'after': 'timeout'},
     }
+    assert summary['fresh_process_verified'] is fresh
+    if mode == 'one-denied':
+        denied = [sha256_hex(LOCAL_PATHS[0].encode())]
+        assert summary['local_snapshot_permission_denied'] == {'before': denied, 'after': denied}
+        assert summary['unverified_paths'] == denied and summary['local_paths_complete'] is False
+        assert {'USAGE_LOCAL_PATH_PERMISSION_DENIED', 'USAGE_LOCAL_PATHS_UNAVAILABLE'} <= set(summary['diagnostic_codes'])
+    else:
+        assert not any(summary['local_snapshot_permission_denied'].values())
+        assert 'USAGE_LOCAL_PATH_PERMISSION_DENIED' not in summary['diagnostic_codes']
     if mode in failure_kinds:
         assert summary['local_snapshot_failure_kind'] == failure_kinds[mode]
     else:

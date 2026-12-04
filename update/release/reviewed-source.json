@@ -460,7 +460,7 @@
   "update/src/guard/executors/kubernetes_template_supply.py": "dd2c89d2237d112e1804bad9ab21521dd25df8fcb9c49c3872cb9eace064cc55",
   "update/src/guard/executors/kubernetes_template_validation.py": "9cf851c42720513961bf3abe81e657ae4024e31713cbb7318e29383e31b74028",
   "update/src/guard/executors/kubernetes_unix_ipc.py": "9e0839b8166402093d3abc16b35d442bbb07ec59cef96ed43d44f813e59df37e",
-  "update/src/guard/executors/kubernetes_usage_report.py": "299e24ea7ef8d1f6aef3bc56fde050cd9213c2e7a0e5cb9d87fe2637456a5e71",
+  "update/src/guard/executors/kubernetes_usage_report.py": "971ca8921d59fcf9951ebdb80c6dfb9343d50d80d92b7b19ab28cbbb72f4da22",
   "update/src/guard/executors/kubernetes_worker_trust.py": "0137015aa41c4cc4685aac6b7d073853764e28c63af32a8788dc9f9b9e03ee7b",
   "update/src/guard/executors/lab_activation.py": "05a711db775e19b30f551b05a17e90bd6169621fbf339e84946f9a2d256dfa9f",
   "update/src/guard/executors/lif05_stages.py": "8d32e11897bde0004e08cdaf859e9b95e6f039b8a99d82079258fe1f649d6fdc",

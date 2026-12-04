@@ -627,10 +627,10 @@ class Relay:
                 ),
                 headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
             )
+            if pod_dispatch is not None:
+                pod_dispatch.note_request_sent()
             engine_response = self._read_upstream_headers(downstream, connection, watchdog)
             watchdog.watch_response(engine_response)
-            if pod_dispatch is not None:
-                pod_dispatch.note_response()
             if watchdog.expired():
                 raise _RelayDeadline()
             response_socket = connection.sock or getattr(
@@ -925,13 +925,13 @@ class Relay:
             ),
             headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
         )
+        if pod_dispatch is not None:
+            pod_dispatch.note_request_sent()
         engine_response = (
             self._read_upstream_headers(getattr(call.response, "connection", None), connection, watchdog)
             if route == CHAT_ROUTE else connection.getresponse()
         )
         watchdog.watch_response(engine_response)
-        if pod_dispatch is not None:
-            pod_dispatch.note_response()
         if watchdog.expired():
             return (
                 engine_error(504, "ENGINE_TIMEOUT", f"{self._backend_label()} request timed out", allowed),

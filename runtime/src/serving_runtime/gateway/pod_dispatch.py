@@ -24,7 +24,7 @@ class PodDispatch:
     backend: BackendConfig
     pod: PodRoute
     is_current: Callable[[PodRoute], bool]
-    record_response_peer: Callable[[PodRoute], None]
+    record_request_peer: Callable[[PodRoute], None]
 
     def verify_peer(self, connection: HTTPConnection) -> None:
         if connection.sock is None:
@@ -39,6 +39,6 @@ class PodDispatch:
         if not self.is_current(self.pod):
             raise OSError("selected Pod is no longer an approved route")
 
-    def note_response(self) -> None:
-        if self.is_current(self.pod):
-            self.record_response_peer(self.pod)
+    def note_request_sent(self) -> None:
+        """Record the verified destination after the request bytes were sent."""
+        self.record_request_peer(self.pod)

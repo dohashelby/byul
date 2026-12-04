@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from http.client import RemoteDisconnected
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ from serving_runtime.gateway.cache_isolation import (
 )
 from serving_runtime.gateway.backend import load_backend_config
 from serving_runtime.gateway.engine_client import EngineClient
+from serving_runtime.gateway.relay import Relay
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.policy.policy import load_policy
@@ -367,6 +369,19 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
             "mode": "per_principal", "ready": True, "unavailable_reason_code": None,
         }
 
+        relay_fault_streams = (False, True)
+        for stream in relay_fault_streams:
+            with patch.object(Relay, "_read_upstream_headers", side_effect=RemoteDisconnected):
+                status, failed_id, result = post(gateway, stream, tokens[0])
+            assert (status, json.loads(result)["error"]["code"]) == (502, "ENGINE_UNREACHABLE")
+            failed = final_record(store, failed_id)
+            assert failed["delivery"]["attempted"] is True
+            assert failed["delivery"]["response"] == "failed"
+            assert failed["delivery"]["backend_pod"]["pod_uid"] == str(UUID(int=1))
+            assert failed["delivery"]["backend_generation_sha256"] == pod_generation_sha256(
+                str(UUID(int=1)), f"containerd://{1:064x}", digest, 0,
+            )
+
         for stream, failure, expected_error, endpoint, http_status in (
             (False, "tokenize_failure", "TokenizeHTTPError", "/tokenize", 503),
             (True, "tokenize_response_body", "ValueError", None, None),
@@ -485,4 +500,4 @@ def test_e1_uses_the_same_direct_peer_for_tokenization_and_inference(tmp_path, r
         status, _, body = post(gateway, False, tokens[0])
         assert (status, json.loads(body)["error"]["code"]) == (503, "TARGET_UNAVAILABLE")
         assert service.request_count == 0
-        assert direct.request_count == len(salts) + 1 + int(split_full)
+        assert direct.request_count == len(salts) + len(relay_fault_streams) + 1 + int(split_full)

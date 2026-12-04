@@ -1,0 +1,167 @@
+{
+  "schema": "guard-sglang-supply-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "sources": {
+        "sglang/kernels/jit/utils/compile/cache.py": {
+          "size": 19412,
+          "sha256": "93add080f9ee85405085f5d2a0f6f395408436375e5e6b19a42d046756d0b16a"
+        },
+        "sglang/kernels/jit/utils/compile/loader.py": {
+          "size": 9674,
+          "sha256": "2a48d429aa1068e0b2084e271ee2c08e7dca8388aee73edd3a5e5824cf950b02"
+        },
+        "sglang/srt/compilation/compiler_interface.py": {
+          "size": 19899,
+          "sha256": "36a863aa76b9ea5ef7629b3aa3579c7f9f1f76bc761deb653b32dc382afeeb4a"
+        },
+        "sglang/srt/model_loader/weight_utils.py": {
+          "size": 79232,
+          "sha256": "a7757701b108c2c383d315ede8b37a2c18ab0f393529ff8c06bdd290a020da64"
+        },
+        "sglang/srt/configs/model_config.py": {
+          "size": 115079,
+          "sha256": "25e5f87f0dbebae2ae78201c9c20b1b74df4ed4fd0788ac55c333785f8e8ae4b"
+        },
+        "sglang/srt/models/qwen2_5_vl.py": {
+          "size": 37839,
+          "sha256": "7c48b1bab6d3c14dc5013c05b4c7d310dcb9375e1e0b9937d2847270ecb66ab2"
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "size": 138492,
+          "sha256": "de02cd317a4208c7357f6860644e1a7d114cc3a3c55affa68829ab06bd2322c0"
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "size": 104550,
+          "sha256": "0192531598c05e5fc5316a634ba291b81b6bc1572694fb6b303abc26690a3899"
+        },
+        "sglang/srt/utils/hf_transformers/config.py": {
+          "size": 15681,
+          "sha256": "84ed0bd606b191cf07f1ba2ecdb88d203e4b9b1e8825172cc309cb3ee821fe10"
+        },
+        "sglang/srt/models/qwen2.py": {
+          "size": 29718,
+          "sha256": "7e31800e4562c87121d50aea9059b9c6a70f8bd0a6bd45486a848f02c4f6e817"
+        },
+        "sglang/srt/layers/vocab_parallel_embedding.py": {
+          "size": 25092,
+          "sha256": "5c4a96a8ad291f7601876368cec75769adc152b6af6fffe317ae5fc44d10d4d1"
+        },
+        "sglang/srt/model_loader/loader.py": {
+          "size": 172051,
+          "sha256": "2d8d206eda68de8d2f5935c1fc869dba282152b2a097b890b9ad51fa1b79d2d3"
+        }
+      },
+      "consumption_points": {
+        "ModelConfig.__init__": {
+          "module": "sglang.srt.configs.model_config",
+          "ast_sha256": "29cc7c3eaec3a7114b723172754ea83275891307afeb60455c2674e7f5c9b147",
+          "decorated": false
+        },
+        "Qwen2_5_VLForConditionalGeneration.forward": {
+          "module": "sglang.srt.models.qwen2_5_vl",
+          "ast_sha256": "c13d9040d6176426c0a713174e52fc98fd2f64ac390e0dd6b7d2c3aeb285c2f3",
+          "decorated": true
+        },
+        "OpenAIServingChat._render_and_encode_chat_template": {
+          "module": "sglang.srt.entrypoints.openai.serving_chat",
+          "ast_sha256": "2e10540cf4944414f0039fbcdef70577e788608949effb8b4b4a0a40ed87d397",
+          "decorated": false
+        },
+        "ModelRunner.load_model": {
+          "module": "sglang.srt.model_executor.model_runner",
+          "ast_sha256": "d48d156de0ccceafe2f583b65850310d0dde71d147c7c725e7df92a8e042193f",
+          "decorated": false
+        }
+      },
+      "config_derivation": {
+        "get_config_module": "sglang.srt.utils.hf_transformers.config",
+        "copy_source_bytes": 8412,
+        "copy_source_sha256": "cbd25547933176fcf6bb05c2adc9f4796d15ac20b9b82dcf890daea7203daeab"
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "sources": {
+        "sglang/kernels/jit/utils/compile/cache.py": {
+          "size": 19968,
+          "sha256": "3a9c277d676596e467d6a1e700e65ab2fb5ccf91b264ebe1c3cc06659fa470bf"
+        },
+        "sglang/kernels/jit/utils/compile/loader.py": {
+          "size": 11307,
+          "sha256": "f4437c88aae8ae55a315bef9f52e19b2dabd3ad8a2cf0ffaab2a6786dbb52993"
+        },
+        "sglang/srt/compilation/compiler_interface.py": {
+          "size": 19899,
+          "sha256": "36a863aa76b9ea5ef7629b3aa3579c7f9f1f76bc761deb653b32dc382afeeb4a"
+        },
+        "sglang/srt/model_loader/weight_utils.py": {
+          "size": 78884,
+          "sha256": "0ec46eb13fbe68bee6b2a2db70bd08140761b8701e791f580bd75d66975df455"
+        },
+        "sglang/srt/configs/model_config.py": {
+          "size": 120699,
+          "sha256": "f5189e02ee79fd0de7251db8e3e07835a1cc698f559f463d5bf00999602ee3e3"
+        },
+        "sglang/srt/models/qwen2_5_vl.py": {
+          "size": 37726,
+          "sha256": "9affbfa757f067ee13e7bb0cbe41e53e46b2e70b1fbc4c3f70536978bb8dbb5c"
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "size": 162169,
+          "sha256": "b5af9a2be0d566d0340611f963dae566d9bbd00e5a78d3e443a6a184abea6930"
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "size": 109090,
+          "sha256": "2ef478a3c5093c476e606c46d182184722350dd87e3e84284ef421eb4cf624f0"
+        },
+        "sglang/srt/utils/hf_transformers/config.py": {
+          "size": 17271,
+          "sha256": "c094a72d75c298b6943b0ac30df7f4726eef5378fe0d6ed184780c2290d4493d"
+        },
+        "sglang/srt/models/qwen2.py": {
+          "size": 30135,
+          "sha256": "58749dd2e2a4747c7441b4be598beb4d2b9c1be40dedd4e97da0e26f27b80575"
+        },
+        "sglang/srt/layers/vocab_parallel_embedding.py": {
+          "size": 25308,
+          "sha256": "c36f5682e528fafe922b88ad0e9dd418b7f9558762058858707a6a75c25ea5cf"
+        },
+        "sglang/srt/model_loader/loader.py": {
+          "size": 171022,
+          "sha256": "461ddbc639c079edd23d56d38ecc721520ac22d877fd292590584176ee5425ef"
+        }
+      },
+      "consumption_points": {
+        "ModelConfig.__init__": {
+          "module": "sglang.srt.configs.model_config",
+          "ast_sha256": "a43411cded90ddd633f1c0db2a5ecf6ed38d9b88ca065661111aa5a11f878714",
+          "decorated": false
+        },
+        "Qwen2_5_VLForConditionalGeneration.forward": {
+          "module": "sglang.srt.models.qwen2_5_vl",
+          "ast_sha256": "c13d9040d6176426c0a713174e52fc98fd2f64ac390e0dd6b7d2c3aeb285c2f3",
+          "decorated": true
+        },
+        "OpenAIServingChat._render_and_encode_chat_template": {
+          "module": "sglang.srt.entrypoints.openai.serving_chat",
+          "ast_sha256": "d4620e616230c07ead182333ad4468c9a2327b07bdab6cc32a3db3c91548e5e9",
+          "decorated": false
+        },
+        "ModelRunner.load_model": {
+          "module": "sglang.srt.model_executor.model_runner",
+          "ast_sha256": "5586a942c7fe339a280b28880c54cbc1a61186918ce1ec591a41ccc58aaa6509",
+          "decorated": false
+        }
+      },
+      "config_derivation": {
+        "get_config_module": "sglang.srt.utils.hf_transformers.config",
+        "copy_source_bytes": 8412,
+        "copy_source_sha256": "cbd25547933176fcf6bb05c2adc9f4796d15ac20b9b82dcf890daea7203daeab"
+      }
+    }
+  ]
+}

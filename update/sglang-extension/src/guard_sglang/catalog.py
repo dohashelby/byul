@@ -18,6 +18,7 @@ SAVED_GATEWAY = {
 }
 SAVED_GATEWAY_IMPL = "sglang-saved-gateway"
 OWNED_COHORT_BUDGET_IMPL = "sglang-owned-cohort-budget"
+OWNED_STORED_ORIGINALS_IMPL = "sglang-owned-stored-originals-v1"
 
 
 def validate_pack_scope(pack):
@@ -41,6 +42,11 @@ def inspect(pack):
         "saved_cohort_budget_executor_available": (
             check == "LIF-03" and resolve_executor(
                 pack.checks[check].executor, OWNED_COHORT_BUDGET_IMPL, engine="sglang", version=version,
+            ) is not None
+        ),
+        "saved_stored_response_executor_available": (
+            check == "REQ-06" and resolve_executor(
+                pack.checks[check].executor, OWNED_STORED_ORIGINALS_IMPL, engine="sglang", version=version,
             ) is not None
         ),
         "live_execution_qualified": False,

@@ -6,7 +6,7 @@ from pathlib import Path
 from guard.adapters.engine_provider import EngineProvider
 from guard.adapters.openai_engine import SGLangAdapter
 
-from .catalog import OWNED_COHORT_BUDGET_IMPL, RELEASES, SAVED_GATEWAY, SAVED_GATEWAY_IMPL
+from .catalog import OWNED_COHORT_BUDGET_IMPL, OWNED_STORED_ORIGINALS_IMPL, RELEASES, SAVED_GATEWAY, SAVED_GATEWAY_IMPL
 
 _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_asgi_send_wait", "sglang_owned_input_boundaries",
@@ -26,13 +26,20 @@ class SGLangProvider(EngineProvider):
             from .native_a.sglang_reuse_a_factory import executor_factory
 
             return executor_factory(executor, implementation, version)
+        if implementation == OWNED_STORED_ORIGINALS_IMPL and executor == "stored_responses" and version in RELEASES.values():
+            from .native_c import stored_factory
+
+            return stored_factory
         return super().executor(executor, implementation, version)
 
     def execution_recipe_files(self, factory):
+        from .native_c import recipe_files as stored_recipe_files
+
         root = Path(__file__).parent
         return (super().execution_recipe_files(factory) | set(root.glob("*.py"))
                 | {path for package in ("native_a", "native_b") for path in (root / package).rglob("*")
-                   if path.is_file() and path.suffix in {".py", ".txt", ".json"}})
+                   if path.is_file() and path.suffix in {".py", ".txt", ".json"}}
+                | stored_recipe_files(factory))
 
     def evidence_contract(self, name, *args):
         if name in _OWNED_EVIDENCE_CONTRACTS:

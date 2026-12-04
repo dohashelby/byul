@@ -41,6 +41,12 @@ def main(argv=None):
     cohort.add_argument("--inputs", required=True, type=Path)
     cohort.add_argument("--directory", required=True, type=Path)
     cohort.add_argument("--out", required=True, type=Path)
+    stored = commands.add_parser("review-stored-responses", help="Reassess the saved REQ-06 response-store scope")
+    stored.add_argument("--store", required=True, type=Path)
+    stored.add_argument("--plan-ref", required=True, type=Path)
+    stored.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    stored.add_argument("--inputs", required=True, type=Path)
+    stored.add_argument("--out", required=True, type=Path)
     supply = commands.add_parser("prepare-supply", help="Prepare pinned SGLang observer assets, without engine execution")
     supply.add_argument("--version", required=True)
     supply.add_argument("--slot", required=True, choices=("sup07", "sup12", "supconsumption"))
@@ -89,6 +95,14 @@ def main(argv=None):
         from guard.store import Store
         from .cohort_budget_review import review_cohort_budget
         payload = review_cohort_budget(Store.read_only(args.store), load_bounded_json(args.inputs), args.directory)
+    elif args.command == "review-stored-responses":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .stored_response_review import review_stored_responses
+        payload = review_stored_responses(Store.read_only(args.store),
+                                          Ref.model_validate(load_bounded_json(args.plan_ref)),
+                                          args.side, load_bounded_json(args.inputs))
     elif args.command == "prepare-supply":
         from .native_b.supply import write_supply_bundle
         payload = write_supply_bundle(args.version, args.slot, args.directory)

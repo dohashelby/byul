@@ -99,11 +99,15 @@ def parse_recording(raw, prepared):
                 gaps.add('source_module_unverified')
         elif event == 'SG_IDENTITY_ASGI':
             attempt_key = 'asgi_attempt_hmac_sha256'
-            if (set(p) - {attempt_key} != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
+            status_phase = p.get('phase') == 'RESPONSE_START_SEND_RETURN'
+            if (set(p) - {attempt_key, 'http_status'} != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
                     'more_body', 'output_delivery_verified'} or type(p['phase']) is not str
+                    or status_phase and (prepared['slot'] not in {'lif10', 'lif12', 'req12'}
+                        or type(p.get('http_status')) is not int or not 100 <= p['http_status'] <= 599)
+                    or not status_phase and 'http_status' in p
                     or attempt_key in p and (prepared['slot'] not in {'lif12', 'req12'} or p['phase'] != 'APP_ENTER'
                                              or not _hash(p[attempt_key]) or p['asgi_request_hmac_sha256'] is None)
-                    or p['phase'] not in {'APP_ENTER', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN', 'APP_RETURN', 'APP_RAISE'}
+                    or p['phase'] not in {'APP_ENTER', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN', 'APP_RETURN', 'APP_RAISE', 'RESPONSE_START_SEND_RETURN'}
                     or not _hash(p['asgi_invocation_hmac_sha256'])
                     or p['asgi_request_hmac_sha256'] is not None and not _hash(p['asgi_request_hmac_sha256'])
                     or p['more_body'] is not None and type(p['more_body']) is not bool

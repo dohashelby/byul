@@ -3,14 +3,21 @@
 from datetime import datetime, timezone
 import re
 
-from guard.executors.log_collection_gap import DEPENDENCY_ARTIFACT, DEPENDENCY_SCHEMA, validate_dependencies, validate_policy_shape
-from guard.models import DataOrigin, ExecStatus, SecurityFailureTag, Verdict, sha256_hex, weakest_origin
+from guard.executors.log_collection_gap import (
+    DEPENDENCY_ARTIFACT, DEPENDENCY_SCHEMA, STATUS_ORIGINAL_ARTIFACT, dependency_projection, validate_dependencies,
+    validate_policy_shape, validate_record,
+)
+from guard.executors.obs11_verified_scope import (
+    ARTIFACT as WITNESS_ARTIFACT, CAPTURE_RECEIPT_LIMIT, CAPTURE_ROLES, dependent_event_matches, receipt_artifact,
+)
+from guard.models import DataOrigin, ExecStatus, SecurityFailureTag, Verdict, canonical_json, sha256_hex, weakest_origin
 from guard.runtime.bounded import strict_json
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _OUTAGE_FIELDS = {"record", "event_at_ms", "absence_confirmed_through_ms", "clock_uncertainty_ms"}
 _CAP = 64 * 1024
+_STATUS_CAP = 512 * 1024
 
 
 def _projection(store, artifact, *, checks, allowed, values):
@@ -42,6 +49,65 @@ def _projection(store, artifact, *, checks, allowed, values):
 def _millis(value):
     span = value - _EPOCH
     return span.days * 86400000 + span.seconds * 1000 + span.microseconds // 1000
+
+
+def _verified_original(store, evidence, projection, required_records):
+    originals = [artifact for artifact in evidence.artifacts if artifact.name == STATUS_ORIGINAL_ARTIFACT]
+    if not originals:
+        return False
+    artifact, = originals
+    with (store.root / artifact.path).open("rb") as stream:
+        raw = stream.read(_STATUS_CAP + 1)
+    if len(raw) != artifact.bytes or sha256_hex(raw) != artifact.sha256:
+        raise ValueError("COLLECTION_STATUS_ORIGINAL_CHANGED")
+    packet = strict_json(raw, limit=_STATUS_CAP)
+    session = packet["session"]
+    if type(session) is not str or re.fullmatch(r"[0-9a-f]{32}", session) is None:
+        raise ValueError("COLLECTION_STATUS_ORIGINAL_INVALID")
+    validate_record(packet, environment_ref=evidence.environment.model_dump(mode="json"), session=session)
+    if (any(row["record"] not in required_records for row in packet["events"])
+            or dependency_projection(packet, projection["declarations"]) != projection):
+        raise ValueError("COLLECTION_STATUS_ORIGINAL_INVALID")
+    return True
+
+
+def _verified_witness(store, evidence):
+    matches = [artifact for artifact in evidence.artifacts if artifact.name == WITNESS_ARTIFACT]
+    if not matches:
+        return None
+    artifact, = matches
+    with (store.root / artifact.path).open("rb") as stream:
+        raw = stream.read(_STATUS_CAP + 1)
+    if len(raw) != artifact.bytes or sha256_hex(raw) != artifact.sha256:
+        raise ValueError("COLLECTION_WITNESS_REVIEW_CHANGED")
+    review = strict_json(raw, limit=_STATUS_CAP)
+    witness = review["witness"]
+    original, = [item for item in evidence.artifacts if item.name == STATUS_ORIGINAL_ARTIFACT]
+    if (review["review_sha256"] != sha256_hex(canonical_json(witness))
+            or review["attempt_id"] != evidence.execution.attempt_id or witness["data_origin"] != "EXAMPLE"
+            or witness["status_original_sha256"] != original.sha256):
+        raise ValueError("COLLECTION_WITNESS_REVIEW_INVALID")
+    roles = set()
+    for capture in witness["verified_producer_captures"]:
+        role = capture["role"]
+        name = receipt_artifact(role)
+        original, = [item for item in evidence.artifacts if item.name == name]
+        with (store.root / original.path).open("rb") as stream:
+            receipt = stream.read(CAPTURE_RECEIPT_LIMIT + 1)
+        if (role in roles or not 0 < len(receipt) <= CAPTURE_RECEIPT_LIMIT or len(receipt) != original.bytes
+                or sha256_hex(receipt) != original.sha256 or original.sha256 != capture["verification_receipt_sha256"]):
+            raise ValueError("COLLECTION_WITNESS_RECEIPT_CHANGED")
+        roles.add(role)
+    if witness["access_producer_authenticated"] is not True or witness["access_independent_event_verified"] is not True:
+        return None
+    for name in ("collection_producer_authenticated", "collection_independent_event_verified"):
+        observation = evidence.observations.get(name)
+        if observation is None or not observation.collected or observation.value is not witness[name]:
+            raise ValueError("COLLECTION_WITNESS_OBSERVATION_CHANGED")
+    if (roles != set(CAPTURE_ROLES) or witness["supported_records"] != ["access"]
+            or type(witness["clock_uncertainty_ms"]) is not int or witness["clock_uncertainty_ms"] < 0):
+        raise ValueError("COLLECTION_WITNESS_CAPTURE_SCOPE_INVALID")
+    return review
 
 
 def _status(record, rows, values, evidence, result, observation):
@@ -84,9 +150,15 @@ def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of)
             values = policy.values.get("OBS-11")
             declared = _projection(store, artifact, checks=pack.checks,
                                    allowed={item.check_id for item in plan.items if item.selected}, values=values)
+            verified_original = _verified_original(store, source, declared, values["required_records"])
         except (OSError, TypeError, ValueError, KeyError):
             notes.append(f"{prefix} COLLECTION_DEPENDENCY_ARTIFACT_UNVERIFIED")
             continue
+        try:
+            witness = _verified_witness(store, source) if verified_original else None
+        except (OSError, TypeError, ValueError, KeyError):
+            notes.append(f"{prefix} COLLECTION_WITNESS_RECEIPTS_UNVERIFIED")
+            witness = None
         for record, binding in sorted(declared["declarations"].items()):
             check_id, observation = binding["check_id"], binding["observation"]
             evidence = evds.get((check_id, side))
@@ -100,12 +172,30 @@ def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of)
             executor = source.execution.executor
             collected = source.execution.status == ExecStatus.COMPLETED and executor is not None and executor.name == "log_integrity"
             rows = declared["outages"] if collected else []
+            if witness is not None:
+                error = witness["witness"]["clock_uncertainty_ms"]
+                rows = [{**row, "clock_uncertainty_ms": max(row["clock_uncertainty_ms"], error)} for row in rows]
             status = _status(record, rows, values, evidence, result, observation)
             origins = [DataOrigin.DECLARED, source.data_origin]
             if result is not None:
                 origins.append(result.data_origin)
             verified_origin = weakest_origin(origins)
             details = f" result={result.id}@{result.revision} security={result.verdicts.security.value}" if result else ""
+            if verified_original:
+                details += " collection_status_original=VERIFIED"
+            if witness is not None and evidence is not None and result is not None:
+                try:
+                    matches = (witness["dependent_evidence"] == evidence.ref().model_dump(mode="json")
+                               and witness["dependent_result"] == result.ref().model_dump(mode="json")
+                               and witness["dependent_result_as_of"] == as_of.isoformat()
+                               and witness["dependencies"].get(record) == status
+                               and dependent_event_matches(store, evidence, review=witness["witness"], record=record))
+                except (OSError, TypeError, ValueError, KeyError):
+                    matches = False
+                if matches:
+                    details += " collection_live_witness_receipts=VERIFIED collection_live_witness_scope=access"
+                else:
+                    details += " collection_live_witness_dependency=UNVERIFIED"
             notes.append(f"{prefix} record={record} dependent={check_id}.{observation} {status}"
                          f" origin={verified_origin.value}{details}")
     return notes

@@ -3,7 +3,7 @@ from copy import deepcopy
 from functools import partial
 from pathlib import Path
 
-from guard.models import sha256_hex
+from guard.models import canonical_json, sha256_hex
 from .candidate_recording_files import parse_files
 from .sglang_combined_preparation import validate_session, asset_inventory_profile, SLOTS
 from .sglang_graph_capture import verify_launch
@@ -66,6 +66,18 @@ def parse_packet(packet, prepared, *, slot, action):
             'native_producer_unregistered', 'actual_retry_output_and_gpu_release_unverified',
             'per_check_policy_and_trial_binding_unverified'}),
         'producer_authenticated': False, 'runtime_qualified': False, 'whole_scope_complete': False, 'gpu_execution': False}
+
+
+def sglang_reuse_a_capture_original_packet(packet, prepared, *, slot, action):
+    """Opt-in validated original for a separate owned artifact sink.
+
+    Keep the default projection summary-only. The returned canonical packet
+    retains exact closed wire bytes and has the collector's packet_sha256;
+    it is not the original transport JSON serialization or authentication.
+    The caller owns durable storage and its same-PLAN/attempt/target binding.
+    """
+    projection = parse_packet(packet, prepared, slot=slot, action=action)
+    return projection, canonical_json(packet)
 
 
 def contract(env, prepared, slot, action='read'):

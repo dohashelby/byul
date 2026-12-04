@@ -122,7 +122,9 @@ def run(tmp_path, monkeypatch, *, changes=None, identity=None, definition=None, 
         assert ctx.cprobe is fake
         if status is None:
             raise KubernetesBindingError()
-        return status, _status_capture(canonical_json(status))
+        raw = json.dumps(status, indent=2).encode()
+        ctx._collection_status_original = raw
+        return status, _status_capture(raw)
     monkeypatch.setattr(module, '_read_collection_status', read_status)
     executor = module.KubernetesLogIntegrityExecutor({'target': str(path), 'request_timeout': 1, **extra},
                                                       expected_target_sha256=pin)
@@ -417,6 +419,7 @@ def test_obs11_record_from_the_probe_pod_reuses_the_original_evaluation(tmp_path
     summary=json.loads(draft.artifacts[0].path.read_text(encoding='utf-8').splitlines()[-1])
     assert summary['selected_record_timeline']==[late] and summary['producer_authenticated'] is False
     assert 'private-unselected-record-name' not in json.dumps(summary)
+    assert all(item.name != 'collection-status-original.json' for item in draft.artifacts)
 
 
 def test_obs11_outage_timeline_keeps_unobserved_alert_and_verdict_unknown(tmp_path, monkeypatch):
@@ -455,6 +458,9 @@ def test_obs11_notice_timing_is_reported_without_claiming_dependent_verdict(tmp_
     projection = json.loads(evidence.read_bytes())
     assert projection['declarations'] == dependencies
     assert projection['status_sha256'] == sha256_hex(canonical_json(document))
+    source, = [item.path for item in draft.artifacts if item.name == 'collection-status-original.json']
+    assert source.read_bytes() == json.dumps(document, indent=2).encode()
+    assert sha256_hex(source.read_bytes()) == summary['capture_receipt']['file_sha256']
 
 
 def test_obs11_unreadable_record_stays_uncollected(tmp_path, monkeypatch):
@@ -491,6 +497,7 @@ def test_obs11_bound_reader_retains_only_stable_scope_validated_receipts(tmp_pat
     receipt.write_bytes(raw)
     topology = {'lab': False}
     probe = {'namespace': 'fixture', 'pod': 'fixture-probe', 'container': 'probe', 'image': IMAGE, 'image_id': IMAGE}
+    engine = {**probe, 'pod': 'fixture-engine', 'container': 'engine'}
     ownership, calls = [], []
 
     def runner(argv, **_kwargs):
@@ -531,7 +538,7 @@ def test_obs11_bound_reader_retains_only_stable_scope_validated_receipts(tmp_pat
                 raise KubernetesBindingError()
 
     transport = BoundTransport(profile=module.LOG_INTEGRITY_PROFILE, target_sha256=sha256_hex(canonical_json(topology)),
-        binding={'context': 'fixture', 'run_id': 'fixture-run', 'probe': probe}, binary='kubectl',
+        binding={'context': 'fixture', 'run_id': 'fixture-run', 'probe': probe, 'engine': engine}, binary='kubectl',
         runner=runner, clock=monotonic, deadline=monotonic() + 30)
     ctx = SimpleNamespace(cprobe=transport, _collection_target=topology, _collection_status_cleanup=[],
                           env=env, check=gap_check(), policy_values=GAP_VALUES)
@@ -545,7 +552,12 @@ def test_obs11_bound_reader_retains_only_stable_scope_validated_receipts(tmp_pat
         assert not observations['collection_normal_arrivals']['collected']
     else:
         assert not summary['diagnostic_codes']
-        assert summary['capture_receipt'] == _status_capture(raw)
+        assert summary['capture_receipt'] == {**_status_capture(raw), 'scope': {
+            'target_sha256': transport.target_sha256, 'run_id': 'fixture-run', 'collection_session': session,
+            'engine_generation_sha256': sha256_hex(canonical_json(engine)),
+            'probe_generation_sha256': sha256_hex(canonical_json(probe)),
+        }}
+        assert ctx._collection_status_original == raw
         assert summary['file_sha256'] == sha256_hex(raw)
         assert summary['record_sha256'] == sha256_hex(canonical_json(document))
         assert summary['selected_record_timeline'] == [normal]

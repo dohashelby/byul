@@ -231,6 +231,8 @@ def configure(base, release, private_key, *, slot=None, flow_module=None, schedu
     base.request_fingerprint = lambda domain, raw: fingerprint(key, domain, raw)
     base.request_header_prefix = ('byul-' + slot + '-').encode() if slot is not None else None
     base.request_attempt_header_enabled = slot in {'lif12', 'req12'}
+    # Other users of this middleware have their own closed wire parsers.
+    base.request_response_status_enabled = slot in {'lif10', 'lif12', 'req12'}
     writer_parent = base.Writer
 
     class Writer(writer_parent):
@@ -366,13 +368,14 @@ class Middleware:
                 context = None
         token = _REQUEST.set(context)
 
-        def emit(phase, more_body=None):
+        def emit(phase, more_body=None, http_status=None):
             if context is not None:
                 try:
                     observer.emit('SG_IDENTITY_ASGI', {'phase': phase,
                         'asgi_request_hmac_sha256': context['request'],
                         'asgi_invocation_hmac_sha256': context['invocation'], 'more_body': more_body,
                         'output_delivery_verified': False,
+                        **({'http_status': http_status} if phase == 'RESPONSE_START_SEND_RETURN' else {}),
                         **({'asgi_attempt_hmac_sha256': context['attempt']}
                            if phase == 'APP_ENTER' and context.get('attempt') else {})})
                 except Exception:
@@ -386,6 +389,11 @@ class Middleware:
 
         async def sent(message):
             result = await send(message)
+            if (getattr(_BASE, 'request_response_status_enabled', False)
+                    and type(message) is dict and message.get('type') == 'http.response.start'):
+                status = message.get('status')
+                if type(status) is int and 100 <= status <= 599:
+                    emit('RESPONSE_START_SEND_RETURN', http_status=status)
             if type(message) is dict and message.get('type') == 'http.response.body':
                 more = message.get('more_body', False)
                 emit('BODY_SEND_RETURN', more if type(more) is bool else None)

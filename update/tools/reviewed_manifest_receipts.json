@@ -2020,6 +2020,11 @@
       "manifest_sha256": "25b0d213dbb18b90c6e4d3661422757fdd4022d58419bf71aa4220ae7382bcb9",
       "reviewed_by": "Codex / SGLang R47 integrated source review · B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-04T03:57:05.401286+00:00"
+    },
+    {
+      "manifest_sha256": "72b7ab719a645db2bd62304d2bea19a81ec313a6c295553b62188b6204c66a4f",
+      "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T04:47:52.292126+00:00"
     }
   ]
 }

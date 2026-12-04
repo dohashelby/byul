@@ -23,6 +23,7 @@ from guard.configuration import COLLECTION_DEPENDENCIES_OPTION, COLLECTION_STATU
 from guard.models import DataOrigin, ExecStatus, ORIGIN_STRENGTH, canonical_json, sha256_hex, utcnow
 from guard.runtime.kubernetes_http import LOG_INTEGRITY_PROFILE, KubernetesBindingError, KubernetesHTTP
 from . import log_collection_gap
+from . import obs11_verified_scope
 from .base import DraftArtifact
 from .http_common import Ctx, request_model
 from .kubernetes_lifecycle_capture import KubernetesCaptureError, KubernetesLifecycleReader
@@ -68,7 +69,7 @@ class _CollectionStatusReader(KubernetesLifecycleReader):
         return "file"
 
 
-def read_collection_file(transport, target, session, name, cleanup):
+def read_collection_file(transport, target, session, name, cleanup, *, retain_original=False):
     reader = _CollectionStatusReader(transport, target, session, name)
     role = reader.binding["engine"]
     try:
@@ -76,16 +77,31 @@ def read_collection_file(transport, target, session, name, cleanup):
                                      path=reader.path, max_bytes=_STATUS_CAP)
         if proof.get("owner_binding_verified") is not True or reader.gap:
             raise KubernetesCaptureError()
-        return strict_json(raw, limit=_STATUS_CAP), {"file_sha256": proof["capture_sha256"],
-            "file_bytes": proof["bytes"], "owner_binding_verified": True}
+        document = strict_json(raw, limit=_STATUS_CAP)
+        receipt = {"file_sha256": proof["capture_sha256"], "file_bytes": proof["bytes"],
+                   "owner_binding_verified": True}
+        if retain_original:
+            if len(raw) != receipt["file_bytes"] or sha256_hex(raw) != receipt["file_sha256"]:
+                raise KubernetesCaptureError()
+            receipt["scope"] = {
+                "target_sha256": transport.target_sha256, "run_id": transport.binding["run_id"],
+                "collection_session": session,
+                "engine_generation_sha256": sha256_hex(canonical_json(transport.binding["engine"])),
+                "probe_generation_sha256": sha256_hex(canonical_json(role)),
+            }
+            return document, receipt, raw
+        return document, receipt
     finally:
         if reader.report().get("parent_cleanup_unverified"):
             cleanup.append("COLLECTION_STATUS_PARENT_CLEANUP_UNVERIFIED")
 
 
 def _read_collection_status(ctx, session):
-    return read_collection_file(ctx.cprobe, ctx._collection_target, session, "collection-status.json",
-                                ctx._collection_status_cleanup)
+    document, receipt, original = read_collection_file(
+        ctx.cprobe, ctx._collection_target, session, "collection-status.json",
+        ctx._collection_status_cleanup, retain_original=True)
+    ctx._collection_status_original = original
+    return document, receipt
 
 
 def _snapshot_target(raw, env):
@@ -232,12 +248,37 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
         if status_profile:
             ctx._collection_target = target
             ctx._collection_status_cleanup = []
+            ctx._collection_status_original = None
+            ctx._collection_witness_review = None
         draft = self._finish(ctx)
         draft.cleanup_errors.extend(transport.report()["cleanup_errors"])
         if transport.injected:
             draft.data_origin = DataOrigin.EXAMPLE
         if status_profile:
             draft.cleanup_errors.extend(ctx._collection_status_cleanup)
+            if ctx._collection_witness_review is not None:
+                review, receipts = ctx._collection_witness_review
+                originals = {obs11_verified_scope.ARTIFACT: canonical_json(review), **receipts}
+                for name, raw in originals.items():
+                    path = workdir / name
+                    try:
+                        with path.open("xb") as stream:
+                            stream.write(raw)
+                    except OSError:
+                        draft.cleanup_errors.append("COLLECTION_WITNESS_ORIGINAL_UNAVAILABLE")
+                    else:
+                        draft.artifacts.append(DraftArtifact(name=name, path=path, collector=f"{self.name}/{self.version}"))
+                draft.data_origin = DataOrigin.EXAMPLE
+            if ctx._collection_status_available and ctx._collection_status_original is not None:
+                name = log_collection_gap.STATUS_ORIGINAL_ARTIFACT
+                path = workdir / name
+                try:
+                    with path.open("xb") as stream:
+                        stream.write(ctx._collection_status_original)
+                except OSError:
+                    draft.cleanup_errors.append("COLLECTION_STATUS_ORIGINAL_UNAVAILABLE")
+                else:
+                    draft.artifacts.append(DraftArtifact(name=name, path=path, collector=f"{self.name}/{self.version}"))
             if COLLECTION_DEPENDENCIES_OPTION in self.cfg:
                 name = log_collection_gap.DEPENDENCY_ARTIFACT
                 path = workdir / name
@@ -372,6 +413,10 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
             document, capture_receipt = _read_collection_status(ctx, values["collection_session"])
             packet = log_collection_gap.validate_record(document, environment_ref=ctx.env.ref().model_dump(mode="json"),
                                                         session=values["collection_session"])
+            if (getattr(ctx, "_collection_status_original", None) is not None
+                    and any(row["record"] not in values["required_records"] for row in packet["events"])):
+                ctx._collection_status_original = None
+                diagnostics.append("COLLECTION_STATUS_OUTSIDE_REQUIRED_RECORDS")
             result = log_collection_gap.evaluate(packet, values)
         except Exception:
             diagnostics.append("COLLECTION_STATUS_UNAVAILABLE")
@@ -399,4 +444,44 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
                    "fixture": {"profile": log_collection_gap.PROFILE,
                                "schema": packet["schema"] if collected else log_collection_gap.SCHEMA}}
         normal = {"attempted": collected, "succeeded": None, "detail": "상태 기록의 정상 도착은 생산자 미인증 주장이다."}
-        return obs, normal, [{"step": step, "attempted": False} for step in ctx.check.challenge_steps], summary
+        attempted = [False] * len(ctx.check.challenge_steps)
+        original = getattr(ctx, "_collection_status_original", None)
+        if collected and original is not None and len(attempted) == 3 and obs11_verified_scope.witness_bound():
+            try:
+                closed = obs11_verified_scope.verified_review(
+                    environment=ctx.env.ref(), target_sha256=ctx.cprobe.target_sha256,
+                    session=values["collection_session"], packet=packet, raw=original, values=values,
+                    dependencies=self.cfg.get(COLLECTION_DEPENDENCIES_OPTION), workdir=ctx.workdir)
+            except (KeyError, TypeError, ValueError, OSError):
+                diagnostics.append("COLLECTION_AUTHENTICATED_WITNESS_UNVERIFIED")
+            else:
+                if closed is not None:
+                    ctx._collection_witness_review = closed
+                    review, _ = closed
+                    witnessed = review["witness"]
+                    outcomes = review["dependencies"]
+                    authentic = witnessed["collection_producer_authenticated"]
+                    independent = witnessed["collection_independent_event_verified"]
+                    for key in ("collection_producer_authenticated", "collection_independent_event_verified"):
+                        obs[key] = {"value": witnessed["observations"][key], "collected": True}
+                    summary.update(producer_authenticated=authentic, independent_event_verified=independent,
+                                   verified_witness_review_sha256=review["review_sha256"])
+                    if witnessed["access_producer_authenticated"] and witnessed["access_independent_event_verified"]:
+                        required = set(values["required_records"])
+                        settled = {"PASS_WITHHELD", "CONFIRMED_FAILURE_RETAINED", "PASS_WITH_REQUIRED_OBSERVATION_MISSING"}
+                        unknown = set(witnessed["observations"]["collection_records_unverified"])
+                        unknown.update(record for record in required if outcomes.get(record) not in settled)
+                        violations = [*result["violations"], *witnessed["observations"]["collection_gap_violations"]]
+                        violations.extend({"record": record, "reason": "dependent_test_passed_without_record"}
+                                          for record, outcome in outcomes.items() if outcome == "PASS_WITH_REQUIRED_OBSERVATION_MISSING")
+                        obs.update(collection_gap_violations={"value": violations, "collected": True},
+                                   collection_records_unverified={"value": sorted(unknown), "collected": True},
+                                   collection_normal_arrivals={"value": witnessed["observations"]["collection_normal_arrivals"],
+                                                               "collected": True})
+                        normal = {"attempted": True, "succeeded": True if witnessed["normal_control_verified"] else None,
+                                  "detail": "독립 관리 요청과 같은 실행의 기록 도착을 대조했다."}
+                        if authentic and independent:
+                            attempted = (True, True, witnessed["notice_receiver_correlated"] and required <= outcomes.keys()
+                                         and all(outcomes[record] in settled for record in required))
+        return obs, normal, [{"step": step, "attempted": done}
+                             for step, done in zip(ctx.check.challenge_steps, attempted, strict=True)], summary

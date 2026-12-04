@@ -19,6 +19,7 @@ OUTAGE_FIELDS = ("absence_confirmed_through_ms", "collector_storage_error_at_ms"
 NOTICE_FIELDS = ("notice_marker_sha256", "notice_ack_sha256")
 DEPENDENCY_ARTIFACT = "collection-dependencies.json"
 DEPENDENCY_SCHEMA = "guard-obs11-dependency-input/1"
+STATUS_ORIGINAL_ARTIFACT = "collection-status-original.json"
 _FIELDS = {"record", "event_at_ms", "arrived_at_ms", "gap_marked_at_ms", "alert_at_ms",
            "dependent_result", "clock_uncertainty_ms"}
 _DICTS = ("collection_deadline_ms", "max_clock_uncertainty_ms", "detection_deadline_ms", "alert_deadline_ms")

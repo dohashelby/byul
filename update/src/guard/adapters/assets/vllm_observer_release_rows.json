@@ -298,7 +298,11 @@
           "points": {
             "GPUModelRunner._remove_request": "7b7441e1dbebf32d4ff99a2db892938e19894e91fffac5d2ac259b6a70bec097",
             "GPUModelRunner.add_requests": "bb2f83aaef7e3b830fba3e8233d19a7a3f46bd18564c7d4b9faf1a6190c0b1e2",
-            "GPUModelRunner.finish_requests": "8332ecd1962d8fa71ff7984ed1b617b170c4b0cdb55520b747d3bfc404f8f1b2"
+            "GPUModelRunner.finish_requests": "8332ecd1962d8fa71ff7984ed1b617b170c4b0cdb55520b747d3bfc404f8f1b2",
+            "GPUModelRunner.sample": "7148c8dbf38494858d36cb7c4977b798d673c708a1196b170f0e486422a42a3c"
+          },
+          "reviewed_changes": {
+            "GPUModelRunner.sample": "투기적 디코딩용 grammar invalid_drafts를 sampler에 넘기는 줄만 더해졌다. 관측기가 읽는 진입 인자(hidden_states·input_batch)와 sampler·req_states 상태는 같다."
           },
           "sha256": "5240fe8d62d403e466a4aa07a28fb7af5c0f1e9b9c3bb08c4003185bde461f87",
           "size": 108371
@@ -306,7 +310,11 @@
         "vllm.v1.worker.gpu.sample.sampler": {
           "path": "vllm/v1/worker/gpu/sample/sampler.py",
           "points": {
+            "Sampler.__call__": "e59b1f04eab0cd566166bdcf1cb30590660a33bbf920cb6664ef9a4aacfdac41",
             "Sampler.add_request": "cd6d6b97f2b244a931a3f85500a75b51d0d5bed42936293e8406e3f1ead0df48"
+          },
+          "reviewed_changes": {
+            "Sampler.__call__": "sampling mask 생성에 input_batch.cu_num_logits 인자가 더해졌다. 진입 시점에 읽는 idx_mapping_np·logit bias 상태·needs_logits_processing은 같다."
           },
           "sha256": "620b0ff1bea504ebe61794b91ab07cdc243d3d05f8dea4c4044c374add76270b",
           "size": 14140
@@ -571,7 +579,11 @@
             "FutureWrapper.result": "683464aaefd0008dcccd2a56bf998f7dd539569dc77e709f9a46d99dc037e54f",
             "MultiprocExecutor.execute_model": "ead04f2263295fd8af02f91bd4a9f40888c36e518000d177310a8a241f6ee195",
             "MultiprocExecutor.shutdown": "89ee8564297875c64aedc3929cbd1afb9dae36119be631508c5472a3e3abb0f5",
-            "WorkerProc.handle_output": "9be39dd0779406a9cf6f5378f88f0d06b0cf2bb6f9206a7d211921cb4ee53e81"
+            "WorkerProc.handle_output": "9be39dd0779406a9cf6f5378f88f0d06b0cf2bb6f9206a7d211921cb4ee53e81",
+            "WorkerProc.monitor_death_pipe": "1801b211e18238707eb9d5c1e9d1e4b4fdd9d0f7a5e3b3d2f1a347e0be034a94"
+          },
+          "reviewed_changes": {
+            "WorkerProc.monitor_death_pipe": "부모 종료(EOFError) 때 watchdog 종료 처리만 더해졌다. worker_main에서 READY 전송 바로 앞에 호출되는 위치와 인자는 같다."
           },
           "sha256": "d1de4acfa99d63325c7449e61aef24dbe96c16291ef7347836695faee8faa3fc",
           "size": 51084
@@ -624,7 +636,11 @@
           "points": {
             "GPUModelRunner._remove_request": "b6adca32a156d824b4e9d8050789dad71e022bb800f70a833f1b09a0d8ae75c7",
             "GPUModelRunner.add_requests": "458abfc4d851a457001468122c25740c6776248da39688b40ca64d202bb1950f",
-            "GPUModelRunner.finish_requests": "1a446a67bd878b0c065d1ba3a7f7df27135928d4ed34368dc80973affaff1383"
+            "GPUModelRunner.finish_requests": "1a446a67bd878b0c065d1ba3a7f7df27135928d4ed34368dc80973affaff1383",
+            "GPUModelRunner.sample": "bb9ffad3852f5fc49fa17a9a06d98a4a895eeba4d6619b16ca2caee43b66df3a"
+          },
+          "reviewed_changes": {
+            "GPUModelRunner.sample": "투기적 디코딩용 grammar invalid_drafts를 sampler에 넘기는 줄만 더해졌다. 관측기가 읽는 진입 인자(hidden_states·input_batch)와 sampler·req_states 상태는 같다."
           },
           "sha256": "9145e2601f9e93db5e6c7e648c6741cff55f2a49f046800f79311e4977550121",
           "size": 111987
@@ -632,7 +648,11 @@
         "vllm.v1.worker.gpu.sample.sampler": {
           "path": "vllm/v1/worker/gpu/sample/sampler.py",
           "points": {
+            "Sampler.__call__": "e59b1f04eab0cd566166bdcf1cb30590660a33bbf920cb6664ef9a4aacfdac41",
             "Sampler.add_request": "cd6d6b97f2b244a931a3f85500a75b51d0d5bed42936293e8406e3f1ead0df48"
+          },
+          "reviewed_changes": {
+            "Sampler.__call__": "sampling mask 생성에 input_batch.cu_num_logits 인자가 더해졌다. 진입 시점에 읽는 idx_mapping_np·logit bias 상태·needs_logits_processing은 같다."
           },
           "sha256": "7f9941f9d7d04a7481ec393925ed5d000d4d77ee6db2ca6a8d9547c211d00a09",
           "size": 14313
@@ -640,7 +660,11 @@
         "vllm.v1.worker.gpu.states": {
           "path": "vllm/v1/worker/gpu/states.py",
           "points": {
+            "RequestState.add_request": "87cf74587399f4eb160ae6aa56a0a61a3070cda96a4dd5d6087f31876087681f",
             "RequestState.remove_request": "a16420c4c75a12be732a4a1fc626c7a6430e4fb40c72dee6259f0f4a531e7024"
+          },
+          "reviewed_changes": {
+            "RequestState.add_request": "num_speculative_steps > 0일 때만 draft_tokens 자리를 비운다. req_id_to_index 배정과 반환 뒤 상태는 같다."
           },
           "sha256": "ae5d600c17fbad3a529a27b234ca48ffd3ffe21a99e6866c9570906a76f3115f",
           "size": 5474

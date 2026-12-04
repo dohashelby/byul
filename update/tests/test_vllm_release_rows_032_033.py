@@ -64,15 +64,22 @@ def test_release_row_opens_only_when_every_target_point_is_equal(observer, name,
     # 두 판본 모두 대상 함수가 같다.
     (kernel.KernelBoundsObserver, kernel.MODULE, {'0.32.0', '0.33.0'}),
     (graph.GraphReplayObserver, graph.GRAPH_MODULE, {'0.32.0', '0.33.0'}),
-    # GPUModelRunner.sample이 0.32.0부터 바뀌었다.
-    (graph.GraphReplayObserver, graph.RUNNER_MODULE, set()),
-    # KVCacheManager.get_computed_blocks가 0.33.0에서 바뀌었다.
+    # GPUModelRunner.sample·Sampler.__call__ 변경은 검토로 열었다(reviewed_changes).
+    (graph.GraphReplayObserver, graph.RUNNER_MODULE, {'0.32.0', '0.33.0'}),
+    (scoped.ScopedConsumptionV2Observer, graph.RUNNER_MODULE, {'0.32.0', '0.33.0'}),
+    (sensor.SlotV2Observer, sensor.SLOT_V2_SAMPLER, {'0.32.0', '0.33.0'}),
+    (sensor.SlotV2Observer, sensor.SLOT_V2_STATES, {'0.32.0', '0.33.0'}),
+    # KVCacheManager.get_computed_blocks가 0.33.0에서 인자까지 바뀌었다.
     (cache.CacheCallbackObserver, 'vllm.v1.core.kv_cache_manager', {'0.32.0'}),
     (cache.CacheCallbackObserver, 'vllm.v1.core.block_pool', {'0.32.0', '0.33.0'}),
-    # WorkerProc._execute_worker_rpc·enqueue_output이 0.33.0에서 바뀌었다.
+    # 0.33.0 enqueue_output에 FAILURE_WITH_KV_OUTPUT 응답 상태가 생겼다.
     (distributed.DistributedCallbackObserver, distributed.MP, {'0.32.0'}),
-    (shards.WorkerShardObserver, shards.MP, {'0.32.0'}),
+    # monitor_death_pipe 0.33.0 변경은 watchdog 처리뿐이라 검토로 열었다.
+    (shards.WorkerShardObserver, shards.MP, {'0.32.0', '0.33.0'}),
+    # 0.33.0 요청 필드가 cache_config에서 cache_key로 바뀌었다.
     (weights.WeightsLifetimeObserver, weights.DAEMON_MODULE, {'0.32.0'}),
+    # 입력 검증 세 함수가 두 판본에서 바뀌었다(검토 전).
+    (scoped.ScopedConsumptionObserver, 'vllm.v1.engine.input_processor', set()),
 ])
 def test_reviewed_release_decisions(observer, name, opened):
     pins = _pins(observer.sources[name])
@@ -87,7 +94,9 @@ def test_release_rows_are_exact_image_rows():
         for name, row in release['modules'].items():
             assert row['path'] == name.replace('.', '/') + '.py' or row['path'].endswith('/__init__.py')
             assert SOURCE_BYTES[row['sha256']] == row['size']
-            assert row['points']
+            assert row["points"]
+            assert set(row.get("reviewed_changes", {})) <= set(row["points"])
+            assert all(type(text) is str and text for text in row.get("reviewed_changes", {}).values())
 
 
 def test_module_names_without_points_never_take_release_rows():

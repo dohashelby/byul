@@ -37,22 +37,22 @@ linux/amd64 단일 플랫폼 manifest로 고정했다. 레지스트리 config의
 
 callback 관측기에서 이번 행으로 열리는 모듈:
 
-| 관측기 | 모듈 | 0.32.0 | 0.33.0 | 막힌 이유 |
+| 관측기 | 모듈 | 0.32.0 | 0.33.0 | 근거 |
 |---|---|---|---|---|
 | cache | `v1.core.block_pool` | 열림 | 열림 | |
-| cache | `v1.core.kv_cache_manager` | 열림 | 공백 | 0.33 `get_computed_blocks` 바뀜 |
-| distributed | `v1.executor.multiproc_executor` | 열림 | 공백 | 0.33 `_execute_worker_rpc`·`enqueue_output` 바뀜 |
+| cache | `v1.core.kv_cache_manager` | 열림 | 공백 | 0.33 `get_computed_blocks`에 적중 길이 상한 인자 추가 |
+| distributed | `v1.executor.multiproc_executor` | 열림 | 공백 | 0.33 `enqueue_output`에 `FAILURE_WITH_KV_OUTPUT` 상태 추가(실패 분류 의미 변경) |
 | kernel bounds | `v1.worker.gpu.input_batch` | 열림 | 열림 | |
 | graph replay | `v1.worker.gpu.cudagraph_utils` | 열림 | 열림 | |
-| graph replay·consumption V2 | `v1.worker.gpu.model_runner` | 공백 | 공백 | `GPUModelRunner.sample` 바뀜 |
-| weights lifetime | `weight_cache.daemon`·`ipc_loader` | 열림 | 공백 | 0.33 `_handle_get_state`·`_request_state` 바뀜 |
-| worker shard | `v1.executor.multiproc_executor` | 열림 | 공백 | 0.33 `monitor_death_pipe` 바뀜 |
+| graph replay·consumption V2 | `v1.worker.gpu.model_runner` | 열림(검토) | 열림(검토) | `GPUModelRunner.sample` 변경 검토 |
+| weights lifetime | `weight_cache.daemon`·`ipc_loader` | 열림 | 공백 | 0.33 요청 필드 `cache_config`→`cache_key`, `_request_state` 인자 추가 |
+| worker shard | `v1.executor.multiproc_executor` | 열림 | 열림(검토) | 0.33 `monitor_death_pipe` 변경 검토 |
 | worker shard | `model_loader.default_loader` | 공백 | 공백 | `_prepare_weights`·`track_weights_loading` 바뀜 |
 | consumption(V1) | `v1.engine.input_processor` | 공백 | 공백 | 입력 검증 3개 함수 바뀜 |
 | consumption(V1) | `v1.worker.gpu_model_runner` | 열림 | 열림 | |
 | slot(V1) | `v1.worker.gpu_input_batch` | 열림 | 열림 | |
-| slot(V2) | `v1.worker.gpu.states` | 열림 | 공백 | 0.33 `RequestState.add_request` 바뀜 |
-| slot(V2) | `v1.worker.gpu.sample.sampler` | 공백 | 공백 | `Sampler.__call__` 바뀜 |
+| slot(V2) | `v1.worker.gpu.states` | 열림 | 열림(검토) | 0.33 `RequestState.add_request` 변경 검토 |
+| slot(V2) | `v1.worker.gpu.sample.sampler` | 열림(검토) | 열림(검토) | `Sampler.__call__` 변경 검토 |
 
 ## 남은 것
 
@@ -61,3 +61,16 @@ callback 관측기에서 이번 행으로 열리는 모듈:
 - **HTTP·로그 데이터**: 오류 형식, 길이 오류, 안전 프로브, native log, usage report 원본(`usage_lib.py`가 0.32.0에서 바뀜)은 판본 행이 없다.
 - **실행기 지원표**: `engine_profiles.json`에 0.32.0·0.33.0을 아직 넣지 않았다. 지금은 두 판본의 엔진 결합 실행기가 `PROFILE_UNREVIEWED`로 닫힌다. 여러 시험이 "0.32.0"을 미지원 판본 예시로 쓰므로, 지원표를 열 때 그 예시를 다른 판본 표기로 옮긴다.
 - 실제 GPU 기동·생산자 등록·비교 쌍 실행은 이 문서의 범위가 아니다.
+
+## 바뀐 함수 검토로 연 지점
+
+관측기는 감싼 함수의 진입 인자와 반환 뒤 엔진 상태를 읽는다. 아래 변경은 그 인자·상태·호출 위치를 바꾸지 않아 판본 행 `reviewed_changes`에 근거를 적고 열었다. 함께 읽는 객체도 세 판본에서 같은지 확인했다: `SamplingStates`(sample/states.py 동일), `logit_bias.py`(동일), `RequestState.index_to_req_id`·`req_id_to_index`, `InputBatch.req_ids`·`idx_mapping_np`.
+
+| 함수 | 판본 | 변경 | 판단 |
+|---|---|---|---|
+| `GPUModelRunner.sample` | 0.32·0.33 | 투기적 디코딩 grammar `invalid_drafts`를 sampler에 넘김 | 진입 인자·상태 같음 |
+| `Sampler.__call__` | 0.32·0.33 | sampling mask에 `cu_num_logits` 인자 추가 | 진입 때 읽는 자리·logit bias 상태 같음 |
+| `RequestState.add_request` | 0.33 | `num_speculative_steps > 0`일 때만 draft 자리 비움 | 자리 배정 같음 |
+| `WorkerProc.monitor_death_pipe` | 0.33 | 부모 종료 때 watchdog 종료 처리 | READY 직전 호출 위치 같음 |
+
+검토하지 않은 바뀐 함수는 판본 행에 넣지 않았다. 그 모듈은 해당 판본에서 감싸지 않고 공백으로 남는다.

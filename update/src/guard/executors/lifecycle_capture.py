@@ -123,7 +123,7 @@ def parse_recording(raw, prepared):
     is_baseline_startup = profiles.configured.startup_observation(prepared['profile'])
     is_direct_profiler = profiles.configured.profiler_observation(prepared['profile'])
     is_fault=prepared["profile"]==fault_sensor.PROFILE
-    is_campaign=prepared["profile"] in campaign_sensor.PROFILES
+    is_campaign=prepared["profile"] in campaign_sensor.PROFILES or release_rows.is_campaign(prepared["profile"])
     is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE} or is_campaign
     is_endpoint = prepared["profile"] == endpoint_sensor.PROFILE
     is_generation = prepared["profile"] in {generation_sensor.PROFILE,endpoint_sensor.PROFILE}
@@ -139,7 +139,7 @@ def parse_recording(raw, prepared):
     is_profiler = prepared["profile"] in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE} or is_campaign
     # A catalog release-rows profile (/39, /40) records exactly as /25: the same /8 base with exact rows.
     base_profile = (release_sensor.PROFILE if prepared['profile'] == campaign_sensor.CAMPAIGN_030_PROFILE
-        or release_rows.contains(prepared['profile'])
+        or release_rows.contains(prepared['profile']) or release_rows.is_campaign(prepared['profile'])
         else termination_sensor.PROFILE if prepared['profile'] == campaign_sensor.CAMPAIGN_031_PROFILE
         else release_sensor.PROFILE if prepared['profile'] in {release_observation.STREAM_PROFILE,
         release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE} else baseline_stream.BASE_PROFILE
@@ -181,8 +181,8 @@ def parse_recording(raw, prepared):
     if profiles.configured.contains(prepared['profile']):
         words = words | {profiles.public_commit(prepared['profile']),
             *profiles.source_hashes(prepared['profile']), *profiles.point_sources(prepared['profile'])}
-    if release_rows.contains(prepared['profile']):
-        words = words | {release_rows.commit(prepared['profile'])}
+    if release_rows.contains(prepared['profile']) or release_rows.is_campaign(prepared['profile']):
+        words = words | {profiles.public_commit(prepared['profile'])}
     elif base_profile in {release_sensor.PROFILE, init_release.PROFILE}:
         words = words | {release_sensor.COMMIT}
     if is_termination:
@@ -683,7 +683,7 @@ def capture(docker, target, *, source, prepared, read_file=None, image_check=Non
     read = _read_owned_file if read_file is None else read_file
     is_sglang=prepared["profile"]==sglang_sensor.PROFILE
     is_fault=prepared["profile"]==fault_sensor.PROFILE
-    is_campaign=prepared["profile"] in campaign_sensor.PROFILES
+    is_campaign=prepared["profile"] in campaign_sensor.PROFILES or release_rows.is_campaign(prepared["profile"])
     is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE} or is_campaign
     is_online = prepared["profile"] == online.PROFILE
     is_attempt=prepared["profile"] in {attempt.PROFILE,output_sensor.PROFILE}

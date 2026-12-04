@@ -139,9 +139,9 @@ def test_executors_accept_catalog_profiles_like_release25():
 def test_catalog_releases_open_only_base_row_features():
     for version in ('0.32.0', '0.33.0'):
         assert engine_profiles.resolve('vllm', version, 'lifecycle_release_rows').profile == 'vllm-lifecycle-release-rows/2'
-        for executor in ('request_termination', 'observation_state', 'native_route'):
+        for executor in ('request_termination', 'observation_state', 'native_route', 'initialization'):
             assert resolve_executor(executor, 'kubernetes', engine='vllm', version=version) is not None
-        for feature in ('initialization', 'profiler_control', 'stream_buffer', 'native_lifecycle', 'unix_ipc'):
+        for feature in ('profiler_control', 'stream_buffer', 'native_lifecycle', 'unix_ipc'):
             assert not engine_profiles.supports('vllm', version, feature)
     for version in ('0.31.0', 'EXAMPLE-future'):
         assert not engine_profiles.supports('vllm', version, 'lifecycle_release_rows')
@@ -162,3 +162,54 @@ def test_session_binding_admits_only_the_catalogued_image(profile):
                                            {'profile': profile})
     with pytest.raises(ValueError, match='LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED'):
         lifecycle.validate_session_binding(env('0.31.0', row['images'][0]), None, None, {'profile': profile})
+
+
+CAMPAIGNS = {'vllm-native-lifecycle-metadata/41': P032, 'vllm-native-lifecycle-metadata/42': P033}
+
+
+@pytest.mark.parametrize('campaign', sorted(CAMPAIGNS))
+def test_campaign_variant_combines_release_rows_and_initialization_row(campaign):
+    from guard.adapters import vllm_campaign_lifecycle_sensor as campaign31
+    from guard.adapters import vllm_initialization_sensor as init14
+    release = CAMPAIGNS[campaign]
+    row = catalog.row(release)
+    assert catalog.CAMPAIGN_PROFILES == frozenset(CAMPAIGNS) and catalog.campaign_release(campaign) == release
+    assert catalog.campaign_for_version(row['version']) == campaign
+    files = catalog.campaign_files(campaign)
+    assert files['guard_lifecycle_base.py'] == catalog.BASE_SHA256
+    assert files['guard_lifecycle_release.py'] == hashlib.sha256(catalog.render_source(release)).hexdigest()
+    assert files['guard_lifecycle_initialization.py'] == campaign31.INITIALIZATION14_SHA256 == hashlib.sha256(
+        Path(init14.__file__).read_bytes()).hexdigest()
+    assert 'guard_lifecycle_profiler.py' not in files
+    assert set(row['initialization_rows']) == set(init14.SOURCE_ADDITIONS)
+    assert row['initialization_rows'][init14.MP] != init14.SOURCE_ADDITIONS[init14.MP]
+    merged = profiles.source_hashes(campaign)
+    assert merged == {**profiles.source_hashes(release), **row['initialization_rows']}
+    assert profiles.SCHEMAS[campaign] == row['campaign']['schema'] and profiles.public_commit(campaign) == row['commit']
+    assert profiles.point_sources(campaign) == profiles.point_sources(release25.PROFILE)
+    assert profiles.asset_supported(campaign, catalog.render_campaign(campaign))
+    assert not profiles.asset_supported(campaign, catalog.render_campaign(sorted(set(CAMPAIGNS) - {campaign})[0]))
+    # The shipped /37·/38 composite bytes stay untouched.
+    assert set(campaign31.PROFILES) == {'vllm-native-lifecycle-metadata/37', 'vllm-native-lifecycle-metadata/38'}
+
+
+@pytest.mark.parametrize('campaign', sorted(CAMPAIGNS))
+def test_campaign_variant_prepares_exact_member_files(campaign, external):  # noqa: F811
+    prepared = lifecycle.prepare_assets(external / 'assets', REPO, profile=campaign)
+    assert lifecycle.load_prepared(external / 'assets/manifest.json') == prepared
+    files = catalog.campaign_files(campaign)
+    assert set(prepared['assets']) == {'guard_lifecycle_sensor.py', 'sitecustomize.py', 'settings.json', *files}
+    for name, digest in files.items():
+        assert prepared['assets'][name]['sha256'] == digest
+    assert prepared['assets']['guard_lifecycle_sensor.py']['sha256'] == hashlib.sha256(catalog.render_campaign(campaign)).hexdigest()
+    assert prepared['source_sha256'] == profiles.source_hashes(campaign)
+
+
+def test_campaign_variants_are_accepted_where_release_composite_037_is():
+    from guard.executors.kubernetes_request_termination import KubernetesRequestTerminationExecutor as T
+    from guard.executors import kubernetes_profiler_control as profiler_control
+    assert set(CAMPAIGNS) <= T.supported_native_profiles
+    # No profiler member: LIF-14 profiler control does not accept the catalog variants.
+    assert not set(CAMPAIGNS) & {'vllm-native-lifecycle-metadata/37', 'vllm-native-lifecycle-metadata/38'}
+    source = Path(profiler_control.__file__).read_text()
+    assert 'RELEASE_CAMPAIGN' not in source and 'release_catalog' not in source

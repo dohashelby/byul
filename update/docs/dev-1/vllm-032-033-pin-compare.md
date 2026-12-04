@@ -109,3 +109,22 @@ SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot ide
 - 세션 결합은 카탈로그 행의 정확한 판본·이미지·커밋만 받는다. 다른 판본 이미지는 `LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED`로 거부한다.
 - 0.32.0부터 이미지에 `.pyc`가 함께 설치된다. 기반의 `CheckedLoader`는 `get_code` 결과(`.pyc`에서 올 수 있음)를 `.py` bytes 컴파일 결과와 비교하므로, 실제 GPU 기동에서 이 대조가 통과하는지 확인해야 한다.
 - GPU 실측·생산자 등록과 일괄 합성 프로필(`/37`·`/38`에 해당)은 하지 않았다.
+
+## initialization 판본 행과 일괄 합성 /41·/42
+
+- **initialization(`/14`)**: 감싸는 세 함수를 0.31.0과 대조했다.
+  - `WorkerProc.wait_for_ready`·`wait_for_response_handle_ready`는 두 판본에서 같다.
+  - `MultiprocExecutor._init_executor`는 0.32.0에서 인자 한 줄(`enable_shm_tensor_arena`)이 더해졌다.
+  - 0.33.0은 worker를 스레드로 동시에 띄우는 경로가 생겼다. 하지만 worker 목록은 rank 순서로 모이고 `wait_for_ready`는 같은 스레드에서 호출되므로, 관측(호출·반환·`workers`)의 의미는 같다.
+  - 카탈로그 행의 `initialization_rows`에 두 판본의 multiproc_executor 설치 bytes를 넣었다.
+- **일괄 합성**: `vllm_campaign_release_rows_sensor.py`를 카탈로그 행(SPEC)으로 렌더링한다. 0.32.0은 `/41`, 0.33.0은 `/42`다.
+  - 구성은 `/37`과 같다: `/8` 기반 + 그 판본 행(렌더링된 `/39`·`/40`) + `/14` initialization(판본 MP 행) + `/23` checkpoint 기록기.
+  - profiler는 넣지 않았다. `WorkerProfiler.start`·`stop`, `Worker.profile`, `TorchProfilerWrapper._stop`이 두 판본에서 바뀌었고 행이 없다. 따라서 LIF-14 profiler 실행기는 `/41`·`/42`를 받지 않는다.
+  - termination 관측도 넣지 않았다. V2 runner의 `execute_model`·`sample_tokens`와 `AsyncOutput.get_output`이 바뀌었다.
+  - 기존 `/37`·`/38` 합성 모듈 bytes는 바꾸지 않았다.
+- **연결**:
+  - 일괄 실측 스크립트(`campaign_update.py`)가 0.32.0→`/41`, 0.33.0→`/42`를 고른다.
+  - initialization·request_termination 실행기가 받는다.
+  - 준비 파일 검증은 카탈로그 판본·이미지·커밋만 받는다.
+  - 지원표 `vllm-lifecycle-release-rows/2`에 initialization을 더했다. "0.32.0"을 initialization 미지원 예시로 쓰던 시험 3개는 예시를 `0.99.0`으로 옮겼다.
+- **남은 것**: profiler(`/15`·`/30`에 해당)와 termination(`/23`) 판본 행. 바뀐 함수의 의미 검토가 필요하다.

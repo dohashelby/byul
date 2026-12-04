@@ -3,7 +3,7 @@ from __future__ import annotations
 from guard.collectors.file import load_bounded_json
 from guard.configuration import RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION
 from guard.executors.record_time import parse_record_time as _time
-from guard.adapters.vllm_lifecycle_release_catalog import PROFILES as _RELEASE_ROW_PROFILES
+from guard.adapters.vllm_lifecycle_release_catalog import PROFILES as _RELEASE_ROW_PROFILES, CAMPAIGN_PROFILES as _RELEASE_CAMPAIGN_PROFILES
 import re
 import time
 import uuid
@@ -55,7 +55,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     requires_roles=False;requires_route_scope=False;functional_via="engine"
     check_id="LIF-10";collection_profile=PROFILE;policy_prefix="termination"
     policy_normalizer=staticmethod(normalize_policy);transport_profile=TERMINATION_PROFILE
-    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})|_RELEASE_ROW_PROFILES
+    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})|_RELEASE_ROW_PROFILES|_RELEASE_CAMPAIGN_PROFILES
     configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):

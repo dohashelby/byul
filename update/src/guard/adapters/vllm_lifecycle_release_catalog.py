@@ -15,7 +15,8 @@ from . import vllm_lifecycle_release_rows_sensor as template
 from . import vllm_lifecycle_release_sensor as release25
 from . import vllm_lifecycle_sensor as base
 
-_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review'}
+_KEYS = {'profile', 'schema', 'engine', 'version', 'images', 'commit', 'rows', 'review', 'initialization_rows', 'campaign'}
+MP = 'vllm.v1.executor.multiproc_executor'
 
 
 def _catalog():
@@ -30,7 +31,12 @@ def _catalog():
                 or row['engine'] != 'vllm' or re.fullmatch(r'[0-9a-f]{40}', row['commit']) is None
                 or not row['images'] or not row['rows'] or set(row['rows']) - set(base.SOURCE_SHA)
                 or any(re.fullmatch(r'[0-9a-f]{64}', sha) is None for sha in row['rows'].values())
-                or any(row['rows'][name] == base.SOURCE_SHA[name] for name in row['rows'])):
+                or any(row['rows'][name] == base.SOURCE_SHA[name] for name in row['rows'])
+                or set(row['initialization_rows']) != {MP}
+                or re.fullmatch(r'[0-9a-f]{64}', row['initialization_rows'][MP]) is None
+                or set(row['campaign']) != {'profile', 'schema'}
+                or re.fullmatch(r'vllm-native-lifecycle-metadata/[0-9]+', row['campaign']['profile']) is None
+                or row['campaign']['schema'] != row['campaign']['profile'].replace('vllm-native-lifecycle-metadata', 'guard-native-lifecycle-events')):
             raise ValueError('LIFECYCLE_RELEASE_CATALOG_INVALID')
         rows[row['profile']] = row
     return rows
@@ -83,3 +89,62 @@ def render_source(profile):
 def matches(profile, engine, version, image):
     selected = row(profile)
     return engine == selected['engine'] and version == selected['version'] and image in selected['images']
+
+
+# --- Campaign composite variants (one engine boot per release, decision A) -------------
+from . import vllm_campaign_release_rows_sensor as campaign_template  # noqa: E402
+from . import vllm_campaign_lifecycle_sensor as campaign31  # noqa: E402
+
+CAMPAIGNS = {row['campaign']['profile']: profile for profile, row in ROWS.items()}
+if len(CAMPAIGNS) != len(ROWS) or set(CAMPAIGNS) & set(ROWS):
+    raise ValueError('LIFECYCLE_RELEASE_CATALOG_INVALID')
+CAMPAIGN_PROFILES = frozenset(CAMPAIGNS)
+
+
+def is_campaign(profile):
+    return type(profile) is str and profile in CAMPAIGNS
+
+
+def campaign_release(profile):
+    """The release-rows profile a campaign variant carries."""
+    if not is_campaign(profile):
+        raise ValueError('CAMPAIGN_LIFECYCLE_PROFILE_UNAVAILABLE')
+    return CAMPAIGNS[profile]
+
+
+def campaign_schema(profile):
+    return row(campaign_release(profile))['campaign']['schema']
+
+
+def campaign_for_version(version):
+    """The campaign variant of an exact catalog release, or None."""
+    found = [row['campaign']['profile'] for row in ROWS.values() if row['version'] == version]
+    return found[0] if len(found) == 1 else None
+
+
+def campaign_files(profile):
+    """Installed member files of the variant: exact adapter bytes and the rendered release rows."""
+    import hashlib
+    return {'guard_lifecycle_base.py': BASE_SHA256,
+            'guard_lifecycle_release.py': hashlib.sha256(render_source(campaign_release(profile))).hexdigest(),
+            'guard_lifecycle_initialization.py': campaign31.INITIALIZATION14_SHA256,
+            'guard_lifecycle_termination.py': campaign31.TERMINATION23_SHA256}
+
+
+def campaign_spec(profile):
+    release = row(campaign_release(profile))
+    return {'profile': profile, 'schema': release['campaign']['schema'], 'commit': release['commit'],
+            'files': dict(sorted(campaign_files(profile).items())),
+            'initialization_rows': dict(release['initialization_rows'])}
+
+
+def render_campaign(profile):
+    data = json.loads(json.dumps(campaign_spec(profile), sort_keys=True))
+    return Path(campaign_template.__file__).read_bytes() + (
+        '\nSPEC = ' + repr(data) + "\nif __name__ == '__main__':\n    main()\n").encode()
+
+
+def campaign_source_rows(profile, base_sources):
+    """Module pins of the variant: /8 with the release rows, plus the release multiproc row."""
+    release = row(campaign_release(profile))
+    return {**source_rows(release['profile'], base_sources), **release['initialization_rows']}

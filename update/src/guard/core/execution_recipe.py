@@ -90,6 +90,9 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
                          or location[-2:] in {('runner_input', 'path'), ('supply_reads_input', 'path')})
         if path.is_file():
             inputs[str(path)] = digest_file(path, common_record=common_record)
+            if (reviewed_record_file_hashes is not None and location[-1] == 'prepared'
+                    and location[-3:-1] in {('check_config', 'OBS-01'), ('check_config', 'PLT-12')}):
+                reviewed_record_file_hashes[str(path)] = inputs[str(path)]
         else:
             inputs[str(path)] = None
             if target_snapshots is not None and path in target_snapshots:

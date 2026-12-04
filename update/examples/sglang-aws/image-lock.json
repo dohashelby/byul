@@ -1,0 +1,44 @@
+{
+  "schema": "guard-sglang-public-image-lock/1",
+  "registry": "https://registry-1.docker.io/v2/lmsysorg/sglang",
+  "observed_at": "2026-12-01T12:12:51.761326+00:00",
+  "reader_source_sha256": "3c6a0271b7ea4fbc6c8dbf7525a191af53db9877dac08da98596434b54f6ab21",
+  "spec_sha256": "8ac414c2bbfab9953bf7d6cb1490fcb2c2c1525e7cf5c1fc713ac44e15ff1807",
+  "releases": {
+    "baseline": {
+      "status": "RESOLVED",
+      "version": "0.5.22",
+      "tag": "lmsysorg/sglang:v0.5.22",
+      "index_digest": "sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+      "manifest_digest": "sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e",
+      "pinned_image": "lmsysorg/sglang@sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e",
+      "config_digest": "sha256:81726dc9e63a9c6778396c8176a7203716a527f28b2bbb6b0eac661a0b050afb",
+      "platform": "linux/amd64",
+      "compressed_layer_bytes": 15617393790,
+      "layer_count": 69,
+      "source_commit_label_claim": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "installed_source_verified": false,
+      "runtime_qualified": false,
+      "gpu_execution": false
+    },
+    "candidate": {
+      "status": "RESOLVED",
+      "version": "0.5.23",
+      "tag": "lmsysorg/sglang:v0.5.23",
+      "index_digest": "sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+      "manifest_digest": "sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5",
+      "pinned_image": "lmsysorg/sglang@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5",
+      "config_digest": "sha256:f3a303d4028dc4597e312c96ada28fa19509f46559601a94e89dc630ac1ef152",
+      "platform": "linux/amd64",
+      "compressed_layer_bytes": 16111480510,
+      "layer_count": 70,
+      "source_commit_label_claim": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "installed_source_verified": false,
+      "runtime_qualified": false,
+      "gpu_execution": false
+    }
+  },
+  "image_layers_downloaded": false,
+  "engine_started": false,
+  "gpu_execution": false
+}

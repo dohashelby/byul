@@ -13,9 +13,13 @@ from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_observation import RequiredEventReader, _read_snapshot_target
 from .owned_capture import MAX_BYTES
 from . import credential_copy_contract as contract
+from . import sglang_copy_mount
 
 SNAPSHOT_OPTION='copy_record_snapshot_only'
 SNAPSHOT_VERSION='0.2.1+copy-record-snapshot'
+_PUBLIC='copy_public_originals'
+_PUBLIC_PIN='copy_public_originals_sha256'
+_PUBLIC_SOURCE='copy_public_marker_source_sha256'
 
 
 def load_inventory(path,expected_hash,expected_policy):
@@ -46,12 +50,20 @@ class KubernetesCredentialCopyRecordExecutor(HttpCheckExecutor):
         contract.normalize_policy(values)
         if SNAPSHOT_OPTION in self.cfg:
             if (self.cfg[SNAPSHOT_OPTION] is not True
-                    or set(self.cfg)-{'target','copy_inventory','kubectl_binary','max_duration_seconds',SNAPSHOT_OPTION}):
+                    or set(self.cfg)-{'target','copy_inventory','kubectl_binary','max_duration_seconds',SNAPSHOT_OPTION,
+                                     _PUBLIC,_PUBLIC_PIN,_PUBLIC_SOURCE}):
                 raise ValueError('COPY_RECORD_SNAPSHOT_CONFIGURATION_INVALID')
+            present={key for key in (_PUBLIC,_PUBLIC_PIN,_PUBLIC_SOURCE) if key in self.cfg}
+            if present and (len(present)!=3 or type(self.cfg[_PUBLIC]) is not str or not self.cfg[_PUBLIC]
+                    or not contract.fingerprint(self.cfg[_PUBLIC_PIN]) or not contract.fingerprint(self.cfg[_PUBLIC_SOURCE])):
+                raise ValueError('COPY_PUBLIC_ORIGINAL_CONFIGURATION_INVALID')
             business={key:values[key] for key in ('copy_max_record_delay_ms',contract.DECISION_KEY) if key in values}
             if not business.get(contract.DECISION_KEY) or sha256_hex(canonical_json(business))!=values['copy_policy_sha256']:
                 raise ValueError('COPY_RECORD_SNAPSHOT_POLICY_UNVERIFIED')
-            return self._bound_inventory(values)
+            inventory = self._bound_inventory(values)
+            if values['copy_record_source_sha256'] == sglang_copy_mount.SOURCE_SHA256:
+                sglang_copy_mount.declaration(inventory)
+            return inventory
 
     def _bound_inventory(self, values):
         try:
@@ -99,7 +111,9 @@ class KubernetesCredentialCopyRecordExecutor(HttpCheckExecutor):
         inventory = self.validate_policy(check,policy_values)
         snapshot_only=self.cfg.get(SNAPSHOT_OPTION) is True
         try:
-            if set(self.cfg)-{'target','copy_inventory','kubectl_binary','max_duration_seconds',SNAPSHOT_OPTION} or adapter is None:raise ValueError
+            if set(self.cfg)-{'target','copy_inventory','kubectl_binary','max_duration_seconds',SNAPSHOT_OPTION,
+                    _PUBLIC,_PUBLIC_PIN,_PUBLIC_SOURCE} or adapter is None:raise ValueError
+            if _PUBLIC in self.cfg and not snapshot_only:raise ValueError
             start,end=contract.normalize_policy(policy_values)
             if env.ref().sha256!=policy_values['copy_environment_sha256'] or not start<=utcnow()<=end:raise ValueError
             if snapshot_only:
@@ -121,6 +135,7 @@ class KubernetesCredentialCopyRecordExecutor(HttpCheckExecutor):
     def collect(self,ctx):
         values=ctx.policy_values;start,end=contract.normalize_policy(values);reader=None;snapshots=[];collection=[];diagnostics=[]
         snapshot_only=getattr(ctx,'_copy_snapshot_only',False)
+        native_mount = snapshot_only and values['copy_record_source_sha256'] == sglang_copy_mount.SOURCE_SHA256
         def collect_stage(stage):
             row={'stage':stage,'collected':False,'file_bytes_sha256':None,'file_bytes':None,'owner_binding_verified':False,'collected_at':utcnow().isoformat()}
             try:
@@ -138,15 +153,24 @@ class KubernetesCredentialCopyRecordExecutor(HttpCheckExecutor):
                 snapshots.append(snapshot)
             except Exception:diagnostics.append('COPY_RECORD_UNAVAILABLE')
             collection.append(row)
-        try:
-            reader=RequiredEventReader(ctx.cprobe,ctx.target,values['copy_record_session'],
-                binary=self.cfg.get('kubectl_binary','kubectl'),duration=self.cfg.get('max_duration_seconds',120),
-                runner=self.runner or capture_pipes,snapshot_only=snapshot_only)
-            if snapshot_only:
-                collect_stage('snapshot')
-            else:
-                reader.snapshot();collect_stage('before');reader.snapshot();collect_stage('after');reader.snapshot()
-        except Exception:diagnostics.append('COPY_PREFLIGHT_OR_GENERATION_UNAVAILABLE')
+        if native_mount:
+            try:
+                snapshot, observation = sglang_copy_mount.collect(ctx.cprobe, ctx.env, values, ctx._copy_inventory)
+                snapshots.append(snapshot)
+                collection.append(observation)
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+                diagnostics.append('SGLANG_COPY_MOUNT_METADATA_UNAVAILABLE')
+                collection.append({'stage': sglang_copy_mount.STAGE, 'collected': False})
+        else:
+            try:
+                reader=RequiredEventReader(ctx.cprobe,ctx.target,values['copy_record_session'],
+                    binary=self.cfg.get('kubectl_binary','kubectl'),duration=self.cfg.get('max_duration_seconds',120),
+                    runner=self.runner or capture_pipes,snapshot_only=snapshot_only)
+                if snapshot_only:
+                    collect_stage('snapshot')
+                else:
+                    reader.snapshot();collect_stage('before');reader.snapshot();collect_stage('after');reader.snapshot()
+            except Exception:diagnostics.append('COPY_PREFLIGHT_OR_GENERATION_UNAVAILABLE')
         projected=contract.project(ctx._copy_inventory,snapshots,values,inventory_only=snapshot_only)
         if snapshot_only:
             # Continuity describes the original file. Retain only the selected
@@ -184,16 +208,33 @@ class KubernetesCredentialCopyRecordExecutor(HttpCheckExecutor):
         output={key:{'value':value,'collected':True} for key,value in observations.items()}
         if snapshot_only:
             summary[SNAPSHOT_OPTION]=True
-            summary['fixture']['scope']='one-owned-copy-inventory-record-snapshot'
+            summary['fixture']['scope'] = (sglang_copy_mount.STAGE if native_mount else 'one-owned-copy-inventory-record-snapshot')
             for key in ('copy_treatment_candidates','copy_reuse_candidates','copy_issuer_declarations'):
                 output[key]={'value':None,'collected':False}
             if not snapshots:
                 for key in ('copy_record_snapshots','copy_event_declarations'):
                     output[key]={'value':None,'collected':False}
+        if _PUBLIC in self.cfg:
+            try:
+                from guard.adapters.engine_provider import get_provider
+                reader=get_provider(ctx.env.engine.name).evidence_contract('copy_public_marker_originals',ctx.env)
+                if not callable(reader):raise ValueError('COPY_PUBLIC_ORIGINAL_READER_UNAVAILABLE')
+                public=reader(self.cfg[_PUBLIC],self.cfg[_PUBLIC_PIN],env=ctx.env,values=values,
+                    inventory=ctx._copy_inventory,target_sha256=values['copy_target_sha256'],
+                    marker_source_sha256=self.cfg[_PUBLIC_SOURCE])
+                summary['public_marker_originals']=public
+                output['copy_collection']={'value':[*collection,public['collection_row']],'collected':True}
+                output['copy_missing']={'value':sorted(set(projected['missing'])|set(public['gaps'])),'collected':True}
+            except (KeyError,TypeError,ValueError,OSError):
+                summary['public_marker_originals']=None
+                summary['diagnostic_codes']=sorted(set(summary['diagnostic_codes'])|{'COPY_PUBLIC_ORIGINALS_UNVERIFIED'})
+                ctx._copy_gap=True
         return output,normal,challenges,summary
 
     def _finish(self, ctx):
         draft = super()._finish(ctx)
+        if _PUBLIC in self.cfg:
+            draft.config.update({_PUBLIC_PIN:self.cfg[_PUBLIC_PIN],_PUBLIC_SOURCE:self.cfg[_PUBLIC_SOURCE]})
         ceiling = record_origin_ceiling(ctx.env.data_origin, local_example=self.runner is not None or ctx.target['lab'])
         incomplete = bool(ctx._copy_gap or ctx._copy_cleanup)
         if incomplete and getattr(ctx, '_copy_snapshot_only', False):

@@ -17,6 +17,13 @@ CAPTURE_SCHEMA = __GUARD_CAPTURE_SCHEMA__
 ROOT = Path('/guard-lifecycle')
 MAX_FILE = 2 * 1024**2
 MAX_TOTAL = 8 * 1024**2
+DELAY_CONTROLS = {'HOLD.json', 'RELEASE.json'} if CAPTURE_SCHEMA == 'guard-sglang-initialization-delay-capture/1' else set()
+RECORD_FAILURES = {
+    'PROFILER_RECORD_FILE_CHANGED',
+    'PROFILER_RECORD_INVENTORY_CHANGED',
+    'PROFILER_RECORD_INVENTORY_UNVERIFIED',
+    'PROFILER_RECORD_NOT_CLOSED',
+}
 
 
 def stamp(value):
@@ -116,15 +123,22 @@ def run():
             try:
                 before = os.fstat(directory)
                 names = sorted(os.listdir(directory))
-                if (not 2 <= len(names) <= 17 or any(name != 'SEALED' and
-                        re.fullmatch(r'pid-[1-9][0-9]{0,9}-[1-9][0-9]{0,19}\.jsonl', name) is None for name in names)):
+                control_names = DELAY_CONTROLS.intersection(names)
+                journal_names = [name for name in names if name != 'SEALED' and name not in control_names]
+                if ('SEALED' not in names or not 1 <= len(journal_names) <= 16
+                        or any(re.fullmatch(r'pid-[1-9][0-9]{0,9}-[1-9][0-9]{0,19}\.jsonl', name) is None for name in journal_names)
+                        or control_names == {'RELEASE.json'}):
                     raise ValueError('PROFILER_RECORD_INVENTORY_UNVERIFIED')
+                controls = {}
+                for name in sorted(control_names):
+                    _, info = file_at(directory, name, 4096, mode=0o600)
+                    if info.st_uid != owner.st_uid:
+                        raise ValueError('PROFILER_RECORD_INVENTORY_UNVERIFIED')
+                    controls[name] = stamp(info)
                 files, total = [], 0
                 clock = context(os.getpid())
                 started = time.monotonic_ns()
-                for name in names:
-                    if name == 'SEALED':
-                        continue
+                for name in journal_names:
                     pid = int(name.split('-')[1])
                     before_context, before_exe = context(pid), executable(pid)
                     raw, info = file_at(directory, name, MAX_FILE, mode=0o600)
@@ -146,7 +160,9 @@ def run():
                         or root_identity != stamp(os.fstat(root)) or root_identity != stamp(ROOT.stat())
                         or data_identity != stamp(os.fstat(data))
                         or data_identity != stamp(os.stat('data', dir_fd=root, follow_symlinks=False))
-                        or names != sorted(os.listdir(directory)) or context(os.getpid()) != clock):
+                        or names != sorted(os.listdir(directory)) or context(os.getpid()) != clock
+                        or any(identity != stamp(os.stat(name, dir_fd=directory, follow_symlinks=False))
+                               for name, identity in controls.items())):
                     raise ValueError('PROFILER_RECORD_INVENTORY_CHANGED')
                 return {'schema': CAPTURE_SCHEMA, 'session': SESSION,
                     'settings_sha256': SETTINGS_SHA256, 'action': ACTION, 'sealed_marker_verified': True,
@@ -165,5 +181,8 @@ def run():
 if __name__ == '__main__':
     try:
         print(json.dumps(run(), sort_keys=True))
-    except Exception:
-        print(json.dumps({'schema': CAPTURE_SCHEMA, 'error': 'PROFILER_RECORD_CAPTURE_UNVERIFIED'}))
+    except Exception as error:
+        result = {'schema': CAPTURE_SCHEMA, 'error': 'PROFILER_RECORD_CAPTURE_UNVERIFIED'}
+        if type(error) is ValueError and str(error) in RECORD_FAILURES:
+            result['reason'] = str(error)
+        print(json.dumps(result))

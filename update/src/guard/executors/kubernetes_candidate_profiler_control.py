@@ -1,5 +1,7 @@
 """Bound normal profiler controls and candidate metadata; no backend verdict."""
+import os
 from pathlib import Path
+import re
 import uuid
 
 from guard.adapters.engine_provider import get_provider
@@ -9,7 +11,7 @@ from guard.collectors.owned_profiler import collect, verify_sources
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.runtime.kubernetes_profiler_control import KubernetesProfilerControlHTTP, SLOTS, CONTROL_PATHS
 from .base import DraftArtifact, EvidenceDraft
-from .kubernetes_profiler_control import normalize_policy, PROFILE
+from .kubernetes_profiler_control import normalize_policy, PROFILE, PROFILER_DECLARED_KEYS, validate_profiler_declaration
 from .kubernetes_request_termination import _time
 
 OPTION = 'normal_profiler_control_only'
@@ -19,38 +21,64 @@ class KubernetesCandidateProfilerControlExecutor:
     name = 'profiler_observation'
     version = '0.1.0+k8s-candidate-profiler-control'
 
-    def __init__(self, cfg, *, runner=None, expected_target_sha256=None):
+    def __init__(self, cfg, *, runner=None, expected_target_sha256=None, environ=None):
         self.cfg, self.runner, self.expected_target_sha256 = cfg, runner, expected_target_sha256
+        self.environ = os.environ if environ is None else environ
 
-    def validate_policy(self, check, values):
+    def validate_declared_policy(self, check, values):
         if check.id != 'LIF-14' or getattr(check, 'collection_profile', None) != PROFILE:
             raise ValueError('CANDIDATE_PROFILER_CONTROL_PROFILE_UNSUPPORTED')
-        normalize_policy(values)
+        validate_profiler_declaration(values)
         if values['profiler_case'] != 'normal' or values['profiler_required_ranks'] != ['0']:
             raise ValueError('CANDIDATE_PROFILER_CONTROL_POLICY_UNSUPPORTED')
+
+    def validate_policy(self, check, values):
+        normalize_policy(values)
+        self.validate_declared_policy(check, {key: values[key] for key in PROFILER_DECLARED_KEYS})
+
+    def _input_paths(self):
+        if (type(self.cfg) is not dict
+                or set(self.cfg) - {OPTION, 'target', 'prepared', 'kubectl_binary', 'max_duration_seconds', 'admin_key_env'}
+                or self.cfg.get(OPTION) is not True
+                or any(type(self.cfg.get(key)) is not str or not self.cfg[key] for key in ('target', 'prepared'))):
+            raise ValueError('CANDIDATE_PROFILER_CONTROL_CONFIGURATION_INVALID')
+        if 'admin_key_env' in self.cfg and (type(self.cfg['admin_key_env']) is not str
+                or re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,127}', self.cfg['admin_key_env']) is None):
+            raise ValueError('CANDIDATE_PROFILER_CONTROL_ADMIN_REF_INVALID')
+        return Path(self.cfg['target']), Path(self.cfg['prepared'])
+
+    def _strategy(self, env, prepared):
+        strategy = get_provider(env.engine.name).evidence_contract('candidate_profiler_control', env, prepared)
+        if type(strategy) is not dict or set(strategy) != {'http', 'preflight_profile', 'validate_preflight', 'collection'}:
+            raise ValueError('CANDIDATE_PROFILER_CONTROL_CONFIGURATION_INVALID')
+        return strategy
+
+    def prepared_declaration(self, check, env, values):
+        self.validate_declared_policy(check, values)
+        target_path, prepared_path = self._input_paths()
+        self._strategy(env, load_bounded_json(prepared_path))
+        return target_path
 
     def run(self, check, env, values, adapter, workdir):
         self.validate_policy(check, values)
         start, end = normalize_policy(values)
         try:
-            if (set(self.cfg) - {OPTION, 'target', 'prepared', 'kubectl_binary', 'max_duration_seconds'}
-                    or self.cfg.get(OPTION) is not True):
-                raise ValueError
-            target, prepared = (load_bounded_json(self.cfg[key]) for key in ('target', 'prepared'))
+            target, prepared = (load_bounded_json(path) for path in self._input_paths())
             target_sha, prepared_sha = (sha256_hex(canonical_json(value)) for value in (target, prepared))
             if (env.ref().sha256 != values['profiler_environment_sha256'] or target_sha != values['profiler_target_sha256']
                     or prepared_sha != values['profiler_prepared_sha256']
                     or self.expected_target_sha256 is not None and self.expected_target_sha256 != target_sha
                     or not start <= utcnow() <= end):
                 raise ValueError
-            strategy = get_provider(env.engine.name).evidence_contract('candidate_profiler_control', env, prepared)
-            if type(strategy) is not dict or set(strategy) != {'http', 'preflight_profile', 'validate_preflight', 'collection'}:
-                raise ValueError
+            strategy = self._strategy(env, prepared)
             scope = {'environment_sha256': env.ref().sha256, 'target_sha256': target_sha,
                      'prepared_sha256': prepared_sha, 'owner_ref': values['profiler_control_owner_ref']}
+            admin_key = self.environ.get(self.cfg['admin_key_env']) if 'admin_key_env' in self.cfg else None
+            if 'admin_key_env' in self.cfg and not admin_key:
+                raise ValueError
             transport = KubernetesProfilerControlHTTP(target, env, runner=self.runner,
                 duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'),
-                control_strategy=strategy['http'], owned_scope=scope)
+                control_strategy=strategy['http'], owned_scope=scope, control_bearer=admin_key)
         except (AttributeError, KeyError, TypeError, ValueError, OSError, RuntimeError):
             raise ValueError('CANDIDATE_PROFILER_CONTROL_CONFIGURATION_INVALID') from None
         started, trials, diagnostics, cleanup = utcnow(), [], [], []
@@ -116,7 +144,23 @@ class KubernetesCandidateProfilerControlExecutor:
             diagnostics.append('CANDIDATE_PROFILER_HTTP_SEQUENCE_INCOMPLETE')
         missing = sorted(set(diagnostics) | {'native_producer_unregistered', 'api_to_worker_causality_unverified',
             'actual_backend_collection_trace_and_gpu_release_unverified', 'stop_failure_injection_and_recovery_unverified'})
-        observations = {'activation_steps': {'value': trials, 'collected': True},
+        steps = list(trials)
+        if native is not None:
+            projection = native['projection']
+            steps.append({'step': 'source-bound-backend-observations',
+                'session': projection['session'], 'target_sha256': target_sha,
+                'prepared_sha256': prepared_sha, 'binding_sha256': native['binding_sha256'],
+                'recording_calls': [{'recording_sha256': row['sha256'],
+                    'context': row['summary']['context'], 'calls': row['summary']['calls'],
+                    'physical_process_binding_verified': row['summary']['physical_process_binding_verified'],
+                    'gaps': row['summary']['gaps']} for row in projection['recordings']],
+                'observed_manager_sequences': projection.get('observed_manager_sequences', []),
+                'final_transport_and_cleanup_verified': not bool(http['collection_gap'] or cleanup),
+                'api_to_worker_causality_verified': False,
+                'actual_backend_collection_stopped_verified': False,
+                'actual_trace_output_completed_verified': False,
+                'gpu_resource_release_verified': False, 'whole_scope_complete': False})
+        observations = {'activation_steps': {'value': steps, 'collected': True},
             'activation_violations': {'value': None, 'collected': False},
             'activation_missing': {'value': missing, 'collected': True},
             'activation_scope_complete': {'value': False, 'collected': True}}

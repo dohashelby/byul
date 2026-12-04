@@ -44,6 +44,7 @@ from guard.store import Store
 from guard.report.change import summarize_change
 
 from .aggregate import aggregate
+from .collection_dependencies import report_notes as collection_dependency_notes
 from .compare import compare_results, comparison_differences, security_comparison_verdict
 from .judge import _policy_exception_statuses, plan_evidence, result_for_policy
 
@@ -251,7 +252,7 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
     carried_results: list[Result] = []
     carried_evidence: list[Evidence] = []
     carried_times: list[dict] = []
-    limitations: list[str] = []
+    limitations = collection_dependency_notes(store, pack, plan, policy, evds, results, attempt_id=attempt_id, as_of=as_of)
     rows: list[CheckRow] = []
     not_selected: list[NotSelected] = []
     manual: list[str] = []

@@ -18,7 +18,7 @@ def _selected(prepared):
     validate_session(prepared)
     if (prepared.get('schema') not in {'guard-sglang-combined-candidate-session/2', 'guard-sglang-combined-candidate-session/3',
             'guard-sglang-combined-candidate-session/4', 'guard-sglang-combined-candidate-session/5', 'guard-sglang-combined-candidate-session/6', 'guard-sglang-combined-candidate-session/7',
-            'guard-sglang-combined-candidate-session/8','guard-sglang-combined-candidate-session/9','guard-sglang-combined-candidate-session/10','guard-sglang-combined-candidate-session/11','guard-sglang-combined-candidate-session/12'}
+            'guard-sglang-combined-candidate-session/8','guard-sglang-combined-candidate-session/9','guard-sglang-combined-candidate-session/10','guard-sglang-combined-candidate-session/11','guard-sglang-combined-candidate-session/12','guard-sglang-combined-candidate-session/13'}
             or 'log_integrity' not in prepared):
         raise ValueError('SGLANG_LOG_INTEGRITY_COMBINED_SESSION_REQUIRED')
     return prepared['log_integrity']

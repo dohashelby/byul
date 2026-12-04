@@ -9,6 +9,8 @@ import sysconfig
 import pytest
 
 from guard.adapters.vllm import VllmAdapter
+from guard.adapters.engine_provider import get_provider
+from guard.application import _scoped_target_sha256
 from guard.core.run import _normalize
 from guard.executors import kubernetes_installed_plugin_inventory as inventory
 from guard.executors.kubernetes_installed_plugin_inventory import KubernetesInstalledPluginInventoryExecutor
@@ -19,13 +21,17 @@ from guard.runtime.bounded import capture_pipes
 from tests.builders import evidence
 from tests.test_gpu_a_run_inputs import UPDATE
 from tests.test_kubernetes_sampling import World, normal_sampling_inputs
+from tests.test_sglang_snapshot_consumers import rebind
+
+
+SGLANG_GROUPS = ("sglang.srt.platforms", "sglang.srt.plugins")
 
 
 def _venv_path(prefix, key):
     return Path(sysconfig.get_path(key, scheme="venv", vars={"base": str(prefix), "platbase": str(prefix)}))
 
 
-def _installed_fixture(prefix, version, fault):
+def _installed_fixture(prefix, version, fault, *, engine="vllm", groups=GROUPS):
     bin_dir = prefix / "bin"
     bin_dir.mkdir(parents=True)
     interpreter = bin_dir / "python3"
@@ -48,11 +54,13 @@ def _installed_fixture(prefix, version, fault):
         return metadata
 
     if fault != "missing-engine":
-        dist("vllm", "0.0.0" if fault == "wrong-version" else version)
+        dist(engine, "0.0.0" if fault == "wrong-version" else version)
     if fault == "duplicate-version":
-        dist("vllm", "0.0.0")
+        dist(engine, "0.0.0")
     if fault != "empty-groups":
-        entries = f"[{GROUPS[0]}]\nprivate-entry = private_fixture:activate\n[console_scripts]\nprivate-cli = private_fixture:cli\n"
+        entries = f"[{groups[0]}]\nprivate-entry = private_fixture:activate\n[console_scripts]\nprivate-cli = private_fixture:cli\n"
+        if engine == "sglang":
+            entries += f"[{GROUPS[0]}]\nforeign = private_fixture:activate\n"
         first = dist("private-distribution-one", "1.0", entries)
         dist("private-distribution-two", "2.0", entries)
         if fault == "symlink":
@@ -61,11 +69,11 @@ def _installed_fixture(prefix, version, fault):
             points.rename(original)
             points.symlink_to(original.name)
         elif fault == "ambiguous":
-            (first / "entry_points.txt").write_text(f"[{GROUPS[0]}]\nentry = one:fn\nentry = two:fn\n")
+            (first / "entry_points.txt").write_text(f"[{groups[0]}]\nentry = one:fn\nentry = two:fn\n")
         elif fault in {"at-list-limit", "many-entries"}:
             count = 15 if fault == "at-list-limit" else 16
             entries = [f"private-member-{n} = private_fixture:activate" for n in range(count)]
-            (first / "entry_points.txt").write_text(f"[{GROUPS[0]}]\n" + "\n".join(entries) + "\n")
+            (first / "entry_points.txt").write_text(f"[{groups[0]}]\n" + "\n".join(entries) + "\n")
     (lib / "private_fixture.py").write_text("raise AssertionError('the metadata reader must not import entry points')\n")
     (lib / "fixture.pth").write_text("import private_fixture\n")
     return interpreter
@@ -76,11 +84,17 @@ def _installed_fixture(prefix, version, fault):
     ("0.31.0", "duplicate-version"), ("0.30.0", "symlink"), ("0.31.0", "ambiguous"),
     ("0.31.0", "owner-changed"), ("0.31.0", "missing-root"), ("0.30.0", "missing-engine"),
     ("0.31.0", "at-list-limit"), ("0.31.0", "many-entries"), ("0.30.0", "inconsistent-entry"),
+    ("0.5.22", None), ("0.5.23", None),
 ])
 def test_sup10_exact_isolated_reader_reports_only_bound_installation_metadata(tmp_path, version, fault):
-    interpreter = _installed_fixture(tmp_path / "private-venv", version, fault)
+    engine, groups = ("sglang", SGLANG_GROUPS) if version in ("0.5.22", "0.5.23") else ("vllm", GROUPS)
+    interpreter = _installed_fixture(tmp_path / "private-venv", version, fault, engine=engine, groups=groups)
     env, target, _, path = normal_sampling_inputs(tmp_path, version)
+    if engine == "sglang":
+        env, _ = rebind(env, target, version)
     path.write_bytes(canonical_json(target))
+    expected_target = sha256_hex(path.read_bytes())
+    assert _scoped_target_sha256(path.read_bytes(), env, scoped_check="SUP-10") == expected_target
     dispatches = []
     child_stderr = []
 
@@ -91,7 +105,7 @@ def test_sup10_exact_isolated_reader_reports_only_bound_installation_metadata(tm
             assert "-i" not in argv and "--container=engine" in argv and "input_bytes" not in kwargs
             command = argv[argv.index("--") + 1:]
             assert command[:5] == ["python3", "-I", "-S", "-B", "-c"]
-            assert command[-2:] == [sha256_hex(canonical_json("vllm")), sha256_hex(canonical_json(["vllm", version]))]
+            assert command[-2:] == [sha256_hex(canonical_json(engine)), sha256_hex(canonical_json([engine, version]))]
             dispatches.append(command)
             self.after_exec = True
             capture = capture_pipes([str(interpreter), *command[1:]], **kwargs)
@@ -115,8 +129,8 @@ def test_sup10_exact_isolated_reader_reports_only_bound_installation_metadata(tm
     world.mutate = owned_api
     check = load_pack(UPDATE / "packs/PACK-BASELINE").checks["SUP-10"]
     executor = KubernetesInstalledPluginInventoryExecutor({"installed_plugin_inventory_only": True, "target": str(path)},
-        runner=world.runner, expected_target_sha256=sha256_hex(path.read_bytes()))
-    draft = executor.run(check, env, {}, VllmAdapter(), tmp_path / "work")
+        runner=world.runner, expected_target_sha256=expected_target)
+    draft = executor.run(check, env, {}, get_provider(engine).adapter(), tmp_path / "work")
 
     collected = fault in {None, "empty-groups", "at-list-limit", "many-entries"}
     assert len(dispatches) == 1 and not world.execs
@@ -126,7 +140,8 @@ def test_sup10_exact_isolated_reader_reports_only_bound_installation_metadata(tm
     assert draft.normal_control.attempted is False
     assert [step.attempted for step in draft.challenges] == [collected, False, False]
     raw = draft.artifacts[0].path.read_text()
-    assert all(text not in raw for text in ("private-entry", "private-member", "private_fixture", "private-venv", "private-distribution", *GROUPS))
+    assert all(text not in raw for text in ("private-entry", "private-member", "private_fixture", "private-venv",
+                                            "private-distribution", *GROUPS, *SGLANG_GROUPS))
     assert not list((tmp_path / "private-venv").rglob("*.pyc"))
     doc = json.loads(raw)
     assert doc["collection_progress"]["stage"] == (
@@ -134,8 +149,8 @@ def test_sup10_exact_isolated_reader_reports_only_bound_installation_metadata(tm
     assert type(doc["collection_progress"]["transport_gap"]) is bool
     if collected:
         sample = doc["observed_session"]["inventory"]
-        assert sample["engine_distribution_sha256"] == sha256_hex(canonical_json(["vllm", version]))
-        assert [row["group_sha256"] for row in sample["groups"]] == [sha256_hex(canonical_json(group)) for group in GROUPS]
+        assert sample["engine_distribution_sha256"] == sha256_hex(canonical_json([engine, version]))
+        assert [row["group_sha256"] for row in sample["groups"]] == [sha256_hex(canonical_json(group)) for group in groups]
         entries = []
         if fault != "empty-groups":
             for name, revision in (("private-distribution-one", "1.0"), ("private-distribution-two", "2.0")):
@@ -144,12 +159,13 @@ def test_sup10_exact_isolated_reader_reports_only_bound_installation_metadata(tm
                 if fault in {"at-list-limit", "many-entries"} and revision == "1.0":
                     count = 15 if fault == "at-list-limit" else 16
                     names = [f"private-member-{n}" for n in range(count)]
-                entries.extend(sha256_hex(canonical_json([provider, GROUPS[0], item, "private_fixture:activate"])) for item in names)
-        assert [row["entry_count"] for row in sample["groups"]] == [len(entries), 0, 0, 0]
+                entries.extend(sha256_hex(canonical_json([provider, groups[0], item, "private_fixture:activate"])) for item in names)
+        other_groups = len(groups) - 1
+        assert [row["entry_count"] for row in sample["groups"]] == [len(entries), *([0] * other_groups)]
         assert [row["entries_sha256"] for row in sample["groups"]] == [sha256_hex(canonical_json(sorted(entries))),
-            *([sha256_hex(canonical_json([]))] * 3)]
+            *([sha256_hex(canonical_json([]))] * other_groups)]
         assert [row["entry_fingerprints"] for row in sample["groups"]] == [
-            None if fault == "many-entries" else sorted(entries), [], [], []]
+            None if fault == "many-entries" else sorted(entries), *([[]] * other_groups)]
     else:
         assert doc["observed_session"] is None and "installed_metadata_inventory" in doc["missing"]
     observations = _normalize(check, draft)["observations"]
@@ -231,7 +247,7 @@ def test_sup10_rejects_metadata_changed_after_individual_read(tmp_path, monkeypa
     scope = {}
     with monkeypatch.context() as patch:
         patch.setattr(sys, "argv", ["installed-metadata-standalone-reader"])
-        exec(compile(inventory._READER, "installed metadata reader", "exec"), scope)
+        exec(compile(inventory._reader_source(GROUPS), "installed metadata reader", "exec"), scope)
     assert json.loads(capsys.readouterr().out)["unavailable"] is True
     original_read = scope["bounded_text"]
     changed = []

@@ -309,8 +309,9 @@ def _callback_content(content):
 
 
 class KubernetesBindingError(RuntimeError):
-    def __init__(self):
+    def __init__(self, command_diagnostic=None):
         super().__init__("KUBERNETES_HTTP_BINDING_UNAVAILABLE")
+        self.command_diagnostic = command_diagnostic
 
 
 def _validate(target, env):
@@ -531,29 +532,55 @@ class KubernetesHTTP:
         self._gateway_netloc = None
 
     def _call(self, args, *, payload=None, cap=262144, budget=None, allow_empty=False, on_document=None):
-        remaining = self.deadline - self.clock()
-        if budget is not None:remaining=min(remaining,budget)
-        if remaining <= 0:
-            raise KubernetesBindingError()
-        argv = [self.binary, f"--context={self.binding['context']}", f"--request-timeout={remaining:.3f}s", *args]
+        ownership_read = (payload is None and on_document is None and args[-2:] == ["-o", "json"]
+            and (args[:2] == ["get", "namespaces"]
+                 or len(args) == 6 and args[0].startswith("--namespace=") and args[1:3] == ["get", "pod"]))
+        deadline = self.deadline if budget is None else min(self.deadline, self.clock() + budget)
         try:
-            result = self.runner(argv, timeout=remaining, env_extra={}, max_stdout_bytes=cap,
-                                 max_stderr_bytes=4096, **({"input_bytes": payload} if payload is not None else {}))
-            if self.profile in _BINDING_PROFILES and (result.get("capture",{}).get("pipes_closed") is False
-                    or "child_reap" in result.get("capture",{}).get("read_errors",[])):
-                with self.lock:
-                    if "KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED" not in self.cleanup_errors:
-                        self.cleanup_errors.append("KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED")
+            for attempt in range(2 if ownership_read else 1):
+                remaining = deadline - self.clock()
+                if remaining <= 0:
+                    raise KubernetesBindingError("KUBERNETES_COMMAND_DEADLINE_EXHAUSTED")
+                if ownership_read and attempt == 0:
+                    remaining = min(remaining, 8)
+                argv = [self.binary, f"--context={self.binding['context']}", f"--request-timeout={remaining:.3f}s", *args]
+                result = self.runner(argv, timeout=remaining, env_extra={}, max_stdout_bytes=cap,
+                                     max_stderr_bytes=4096, **({"input_bytes": payload} if payload is not None else {}))
+                capture = result["capture"]
+                cleanup_unverified = capture.get("pipes_closed") is False or "child_reap" in capture.get("read_errors", [])
+                if self.profile in _BINDING_PROFILES and cleanup_unverified:
+                    with self.lock:
+                        if "KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED" not in self.cleanup_errors:
+                            self.cleanup_errors.append("KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED")
+                if result["returncode"] == 0 and capture["complete"] is True:
+                    break
+                stderr = result.get("stderr_bytes", b"").lower()
+                transient = result["returncode"] != 0 and any(message in stderr for message in (
+                    b"i/o timeout", b"tls handshake timeout", b"connection reset by peer",
+                    b"client.timeout exceeded while awaiting headers", b"unexpected eof",
+                ))
+                can_retry = (ownership_read and attempt == 0 and capture.get("pipes_closed") is True
+                             and not capture.get("truncated") and not capture.get("read_errors")
+                             and (capture.get("timed_out") is True or transient))
+                if not can_retry:
+                    break
             if on_document is not None:
                 # Retain a separately validated typed document even if later
                 # pipe/reap/deadline checks fail. Every existing success gate
                 # still runs below; this callback never makes capture succeed.
                 on_document(strict_json(result['stdout_bytes'],limit=cap))
-            if (result["returncode"] != 0 or result["capture"]["complete"] is not True
-                    or self.deadline - self.clock() <= 0):
-                raise KubernetesBindingError()
+            if deadline - self.clock() <= 0:
+                raise KubernetesBindingError("KUBERNETES_COMMAND_DEADLINE_EXHAUSTED")
+            if capture.get("timed_out") is True:
+                raise KubernetesBindingError("KUBERNETES_COMMAND_TIMED_OUT")
+            if capture["complete"] is not True:
+                raise KubernetesBindingError("KUBERNETES_COMMAND_CAPTURE_INCOMPLETE")
+            if result["returncode"] != 0:
+                raise KubernetesBindingError("KUBERNETES_COMMAND_FAILED")
             if allow_empty and result["stdout_bytes"]==b"":return None
             return strict_json(result["stdout_bytes"],limit=cap) if self.profile in _BINDING_PROFILES else json.loads(result["stdout_bytes"])
+        except KubernetesBindingError:
+            raise
         except Exception:
             raise KubernetesBindingError() from None
 
@@ -784,8 +811,11 @@ class KubernetesHTTP:
             payload=json.dumps({"requests":prepared,"timeout":remaining},ensure_ascii=False,allow_nan=False).encode()
             if len(payload)>128*1024:raise KubernetesBindingError()
             probe=self.binding["probe"]
+            # The fixed close protocol keeps its remote budget. Allow the
+            # local exec transport time to return its final packet.
+            command_budget = remaining + 5 if self.profile == CANDIDATE_REQUEST_PROFILE and ids == ["lif10-disconnect"] else remaining
             raw=self._call([f"--namespace={probe['namespace']}","exec","-i",probe["pod"],
-                f"--container={probe['container']}","--","python3","-c",self.source,str(remaining)],payload=payload,cap=2*1024**2,budget=remaining)
+                f"--container={probe['container']}","--","python3","-c",self.source,str(remaining)],payload=payload,cap=2*1024**2,budget=command_budget)
             self._verify()
             if (type(raw) is not list or len(raw)!=len(ids) or any(type(row) is not dict for row in raw)
                     or len({row.get("id") for row in raw})!=len(ids) or {row.get("id") for row in raw}!=set(ids)):
@@ -818,11 +848,11 @@ class KubernetesHTTP:
                         "req12-disconnect" if self.profile==REQUEST_ATTEMPTS_PROFILE else "obs02-disconnect" if self.profile==OBSERVATION_STATE_PROFILE else "lif10-disconnect")}
                         if self.profile in _CLOSE_PROFILES else {})} for row in results)
             return results
-        except Exception:
+        except Exception as error:
             with self.lock:
                 self.failed=True
                 self.rows.extend({"id":rid,"binding_verified_before_after":False,"diagnostic":"KUBERNETES_HTTP_BINDING_UNAVAILABLE"} for rid in ids or [None])
-            raise KubernetesBindingError() from None
+            raise KubernetesBindingError(getattr(error, "command_diagnostic", None)) from None
 
 
     def _engine_callback_request(self,request):

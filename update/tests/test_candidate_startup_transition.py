@@ -88,6 +88,30 @@ def test_running_startup_trial_does_not_disable_the_ordinary_ready_gate(tmp_path
     assert all('get' in call and not any(v in call for v in ('exec','apply','patch','delete')) for call in pair.calls)
 
 
+@pytest.mark.parametrize('release', [False, True])
+def test_ordinary_dispatch_waits_for_ready_after_candidate_startup(tmp_path, release):
+    pair, clock, cfg, trials, runner, publish, released = setup(tmp_path)
+
+    def sleep(delay):
+        clock.sleep(delay)
+        released['value'] = release
+
+    gate = CandidateStartupTransition(pair.envs, cfg, startup_trials=trials, candidate_binding='after_baseline',
+        runner=runner, clock=clock, sleep=sleep, timeout=.05, poll_interval=.01)
+    gate.prepare_baseline()
+    publish()
+    gate.candidate_ready()
+    assert gate.events[-1] == 'CANDIDATE_STARTUP_RUNNING_OBSERVED'
+
+    if release:
+        gate.wait_for_ordinary_ready('candidate')
+        assert gate.events[-2:] == ['CANDIDATE_WAITING_ORDINARY_READY', 'CANDIDATE_ORDINARY_READY_OBSERVED']
+    else:
+        with pytest.raises(ValueError, match='KUBERNETES_ORDINARY_READY_TIMEOUT'):
+            gate.wait_for_ordinary_ready('candidate')
+        assert 'CANDIDATE_ORDINARY_READY_OBSERVED' not in gate.events
+
+
 @pytest.mark.parametrize('fault',['model','owner','nonlab','stale-candidate','probe-unready'])
 def test_other_target_or_unready_probe_is_never_admitted_as_startup(tmp_path,fault):
     pair,clock,cfg,trials,runner,publish,released = setup(tmp_path,fault=fault)
@@ -153,15 +177,18 @@ def test_application_selects_the_owned_startup_gate_and_keeps_its_pin_per_check(
         def prepare_baseline(self):events.append('baseline-running')
         def candidate_ready(self):events.append('candidate-running')
         def startup_target_pins(self,side):return {'LIF-07':'2'*64}
+        def wait_for_ordinary_ready(self,side):events.append(side+'-ordinary-ready')
         def report(self):return {'gpu_release_verified':False}
-    def factory(envs_,configs,options_,*,startup_trials):
+    def factory(envs_,configs,options_,*,startup_trials,candidate_target_paths):
         assert envs_==envs and options_==options
+        assert candidate_target_paths == ()
         assert all(t['check_id']=='LIF-07' and t['settings']['target'].endswith('-startup.json') for t in startup_trials.values())
         return Gate()
     def dispatch(store,pack,plan,rc,*,only_side):
         assert rc.side_configs[only_side.value].raw['_kubernetes_target_sha256_by_check']=={'LIF-07':'2'*64}
         assert rc.side_configs[only_side.value].kubernetes_target_pins=={'request_binding':'1'*64}
         events.append(only_side.value+'-dispatch')
+        rc.side_configs[only_side.value].before_ordinary_checks()
         return [SimpleNamespace(side=only_side,execution=SimpleNamespace(status=ExecStatus.COMPLETED,
             cleanup_errors=[],attempt_id=rc.attempt_id),data_origin=DataOrigin.EXAMPLE)]
     monkeypatch.setattr(application,'_kubernetes_transition',factory)
@@ -169,5 +196,6 @@ def test_application_selects_the_owned_startup_gate_and_keeps_its_pin_per_check(
     run_dir=tmp_path/'run';run_dir.mkdir()
     result=application._run_update_sides(Store(tmp_path/'store'),pack,plan,envs,{'update':options},run_dir,
         ('external',sides,{}),{},False,{}, {}, None)
-    assert events==['baseline-running','baseline-dispatch','candidate-running','candidate-dispatch']
+    assert events==['baseline-running','baseline-dispatch','baseline-ordinary-ready',
+                    'candidate-running','candidate-dispatch','candidate-ordinary-ready']
     assert not result[2] and all(e.data_origin==DataOrigin.EXAMPLE for e in result[0])

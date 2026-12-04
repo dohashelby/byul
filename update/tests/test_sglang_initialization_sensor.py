@@ -128,7 +128,10 @@ def test_source_code_or_method_mismatch_does_not_install_partial_wrappers(tmp_pa
             candidate.CheckedLoader(name, loader, observer).exec_module(module)
     else:
         candidate.CheckedLoader(name, loader, observer).exec_module(module)
-    assert events == [('MODULE', {'module': name, 'verified': False})]
+    rejected = [('MODULE', {'module': name, 'verified': False})]
+    if mode == 'missing-point':
+        rejected.insert(0, ('SG_INIT_INSTALL', {'module': name, 'installed': False}))
+    assert events == rejected
     assert not hasattr(module.Scheduler.init_model_worker, '__wrapped__')
     assert not hasattr(module.run_scheduler_process, '__wrapped__')
 

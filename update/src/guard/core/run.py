@@ -75,6 +75,7 @@ class RunConfig:
     check_abort_reasons: dict[str, str] = field(default_factory=dict)  # Runtime preflight failures for this side.
     normal_file_read_sha256: dict[str, str | None] = field(default_factory=dict)  # Private PLAN input snapshots.
     lif05_stage: Any = field(default=None, repr=False)  # Internal live coordinator handoff.
+    before_ordinary_checks: Callable[[], None] | None = field(default=None, repr=False)
 
 
 def _not_run_origin(plan: Plan) -> DataOrigin:
@@ -297,6 +298,7 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
             return 0
         return 1
 
+    readiness_checked: set[Side] = set()
     for item in sorted(plan.items, key=dispatch_phase):
         if not item.selected:
             continue  # INV-10
@@ -326,6 +328,13 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
                           record_access_digests=record_access_digests, retry_snapshot_digests=retry_snapshot_digests,
                           reviewed_record_file_hashes=reviewed_record_files, reviewed_termination_file_hashes=termination_files)
             side_cfg = cfg.side_configs.get(side.value, cfg)
+            if (side_cfg.before_ordinary_checks is not None and side not in readiness_checked
+                    and not cfg.abort_reason and not side_cfg.abort_reason and dispatch_phase(item) != 0):
+                readiness_checked.add(side)
+                try:
+                    side_cfg.before_ordinary_checks()
+                except ValueError as error:
+                    side_cfg.abort_reason = str(error)
             adapter_factory = registry.adapter_factory(side_cfg.adapter)
             adapter = adapter_factory() if adapter_factory else None
             adapter_info = PluginInfo(name=adapter.name, version=adapter.version) if adapter else None
@@ -412,7 +421,7 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
     if abort_reason:
         return stopped(ExecStatus.ABORTED, abort_reason)
     impl_name = cfg.executors[item.executor]
-    from guard.configuration import for_check
+    from guard.configuration import SAVED_GATEWAY_OPTION, for_check
     try:
         raw = for_check(cfg.raw, item.executor, check.id)  # [check_config.<CHECK>] (RB2-S)
     except ValueError:
@@ -434,7 +443,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
             if expected is None or 'route_target' not in section:
                 return stopped(ExecStatus.NOT_RUN, ROUTE_TARGET_CHANGED)
             raw = {**raw, '_response_route_target_sha256': expected}
-        elif (type(policy_values.get('required_targets')) is list
+        elif (SAVED_GATEWAY_OPTION not in section
+                and type(policy_values.get('required_targets')) is list
                 and 'gateway' in policy_values['required_targets']):
             return stopped(ExecStatus.NOT_RUN, GATEWAY_TARGET_REQUIRED)
     retry_target = None
@@ -655,6 +665,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
             prepared_pin = None
             if check.id == "LIF-10" and plan.inputs.execution_recipe_sha256 and reviewed_termination_files is not None:
                 prepared_pin = reviewed_termination_files.get((common["side"].value, str(Path(section["prepared"]))))
+            if check.id in {"OBS-01", "PLT-12"} and "prepared" in section and reviewed_record_files is not None:
+                prepared_pin = reviewed_record_files.get(str(Path(section["prepared"])))
             input_gap = reviewed_normal_dispatch.required_input_gap(
                 check, env, policy_values, executor, target_pin, prepared_sha256=prepared_pin)
             if input_gap:

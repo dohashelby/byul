@@ -6,7 +6,7 @@ from pathlib import Path
 from guard.models import sha256_hex
 from .sglang_usage_network_sources import source_profile_for_session as previous_profile
 
-CATALOG_SHA256 = '0478259e81c5d242218bf0f5a8ca5389bdaeef43fc9f30258e1aaf4df4bce173'
+CATALOG_SHA256 = '89a8d22810d09476be22e4443714eedf89c14ee2ccc3ae7317dc561e74cc3e01'
 
 
 def release(version):

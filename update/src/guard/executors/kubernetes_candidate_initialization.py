@@ -56,22 +56,31 @@ class KubernetesCandidateInitializationExecutor:
             raise ValueError('CANDIDATE_INITIALIZATION_DECLARED_POLICY_INVALID')
         self.validate_policy(check, {**values, **technical})
 
+    def prepared_declaration(self, check, env, values):
+        self.validate_declared_policy(check, values)
+        self._prepared_scenario(env, values)
+
+    def _prepared_scenario(self, env, values):
+        document, prepared_file = _read_file(self.cfg['prepared'], self.expected_prepared_file)
+        scenario, scenario_file = _read_file(self.scenario_path)
+        provider = get_provider(env.engine.name)
+        prepared = provider.evidence_contract('candidate_initialization_prepared', env, self.cfg['prepared'], prepared_file)
+        if prepared != document or provider.evidence_contract('candidate_initialization_scenario', prepared, scenario, values) is not True:
+            raise ValueError('CANDIDATE_INITIALIZATION_SCENARIO_INVALID')
+        return prepared, scenario, prepared_file, scenario_file
+
     def run(self, check, env, values, adapter, workdir):
         self.validate_policy(check, values)
         start, end = normalize_check_policy(check, values)
         target = load_bounded_json(self.cfg['target'])
         target_sha = sha256_hex(canonical_json(target))
-        document, prepared_file = _read_file(self.cfg['prepared'], self.expected_prepared_file)
-        scenario, scenario_file = _read_file(self.scenario_path)
-        prepared_sha, scenario_sha = sha256_hex(canonical_json(document)), sha256_hex(canonical_json(scenario))
+        prepared, scenario, prepared_file, scenario_file = self._prepared_scenario(env, values)
+        prepared_sha, scenario_sha = sha256_hex(canonical_json(prepared)), sha256_hex(canonical_json(scenario))
         if (target_sha != values['init_target_sha256'] or env.ref().sha256 != values['init_environment_sha256']
                 or prepared_sha != values['init_prepared_sha256'] or scenario_sha != values['init_scenario_sha256']
                 or self.expected_target is not None and self.expected_target != target_sha or not start <= utcnow() <= end):
             raise ValueError('CANDIDATE_INITIALIZATION_BINDING_INVALID')
         provider = get_provider(env.engine.name)
-        prepared = provider.evidence_contract('candidate_initialization_prepared', env, self.cfg['prepared'], prepared_file)
-        if prepared != document or provider.evidence_contract('candidate_initialization_scenario', prepared, scenario, values) is not True:
-            raise ValueError('CANDIDATE_INITIALIZATION_SCENARIO_INVALID')
         strategy = provider.evidence_contract('candidate_initialization_control', env, prepared, self.cfg['prepared'])
         duration = min(self.cfg.get('max_duration_seconds', 300), (end - utcnow()).total_seconds())
         transport = KubernetesCandidateInitializationHTTP(target, env, strategy=strategy['http'], runner=self.runner,

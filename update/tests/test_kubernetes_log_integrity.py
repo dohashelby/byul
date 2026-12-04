@@ -103,9 +103,18 @@ class Transport:
         return {'cleanup_errors': []}
 
 
-def run(tmp_path, monkeypatch, *, changes=None, identity=None, definition=None, values=None, status=None, attach='exact'):
+def run(tmp_path, monkeypatch, *, changes=None, identity=None, definition=None, values=None, status=None, attach='exact',
+        dependencies=None):
+    from guard.configuration import COLLECTION_DEPENDENCIES_OPTION, COLLECTION_STATUS_SNAPSHOT_OPTION
+
     world = World(**(changes or {}))
     data = target(); data['kubernetes'] = {'run_id': 'EXAMPLE-log-run'}
+    env = environment(engine={'name': 'vllm', 'version': '0.31.0', 'image_digest': IMAGE}, model={'id': 'fixture-model'})
+    extra, pin = {}, None
+    if dependencies is not None:
+        data.update(lab=False, environment_ref=env.ref().model_dump(mode='json'))
+        extra = {COLLECTION_STATUS_SNAPSHOT_OPTION: True, COLLECTION_DEPENDENCIES_OPTION: dependencies}
+        pin = sha256_hex(canonical_json(data))
     path = tmp_path / 'target.json'; path.write_text(json.dumps(data), encoding='utf-8')
     fake = Transport(world, identity=identity, status=status, attach=attach)
     monkeypatch.setattr(module, 'KubernetesHTTP', lambda *a, **k: fake)
@@ -115,8 +124,8 @@ def run(tmp_path, monkeypatch, *, changes=None, identity=None, definition=None, 
             raise KubernetesBindingError()
         return status, _status_capture(canonical_json(status))
     monkeypatch.setattr(module, '_read_collection_status', read_status)
-    executor = module.KubernetesLogIntegrityExecutor({'target': str(path), 'request_timeout': 1})
-    env = environment(engine={'name': 'vllm', 'version': '0.31.0', 'image_digest': IMAGE}, model={'id': 'fixture-model'})
+    executor = module.KubernetesLogIntegrityExecutor({'target': str(path), 'request_timeout': 1, **extra},
+                                                      expected_target_sha256=pin)
     draft = executor.run(definition or check(), env, deepcopy(VALUES if values is None else values), VllmAdapter(), tmp_path / 'work')
     return draft, fake, env
 
@@ -408,6 +417,44 @@ def test_obs11_record_from_the_probe_pod_reuses_the_original_evaluation(tmp_path
     summary=json.loads(draft.artifacts[0].path.read_text(encoding='utf-8').splitlines()[-1])
     assert summary['selected_record_timeline']==[late] and summary['producer_authenticated'] is False
     assert 'private-unselected-record-name' not in json.dumps(summary)
+
+
+def test_obs11_outage_timeline_keeps_unobserved_alert_and_verdict_unknown(tmp_path, monkeypatch):
+    env = environment(engine={'name': 'vllm', 'version': '0.31.0', 'image_digest': IMAGE}, model={'id': 'fixture-model'})
+    row = {'record': 'request', 'event_at_ms': 0, 'arrived_at_ms': 5000, 'gap_marked_at_ms': None,
+           'alert_at_ms': None, 'dependent_result': None, 'clock_uncertainty_ms': 10,
+           'absence_confirmed_through_ms': 3100, 'collector_storage_error_at_ms': 100, 'collector_recovered_at_ms': 5000}
+    document = {**status(env, [row]), 'schema': 'guard-collection-status/2'}
+    draft, _, _ = run(tmp_path, monkeypatch, definition=gap_check(), values=GAP_VALUES, status=document)
+    assert draft.status.value == 'COMPLETED' and draft.data_origin.value == 'EXAMPLE'
+    assert draft.observations['collection_gap_violations'].value == []
+    assert draft.observations['collection_records_unverified'].value == ['request']
+    summary = json.loads(draft.artifacts[0].path.read_text(encoding='utf-8').splitlines()[-1])
+    assert summary['fixture']['schema'] == document['schema']
+    assert summary['selected_record_timeline'] == [row]
+    assert summary['independent_event_verified'] is False
+
+
+def test_obs11_notice_timing_is_reported_without_claiming_dependent_verdict(tmp_path, monkeypatch):
+    env = environment(engine={'name': 'vllm', 'version': '0.31.0', 'image_digest': IMAGE}, model={'id': 'fixture-model'})
+    row = {'record': 'request', 'event_at_ms': 0, 'arrived_at_ms': 7000, 'gap_marked_at_ms': 3150,
+           'alert_at_ms': 7000, 'dependent_result': None, 'clock_uncertainty_ms': 10,
+           'absence_confirmed_through_ms': 3100, 'collector_storage_error_at_ms': 100, 'collector_recovered_at_ms': 7000,
+           'notice_marker_sha256': 'a' * 64, 'notice_ack_sha256': 'b' * 64}
+    document = {**status(env, [row]), 'schema': 'guard-collection-status/3'}
+    values = {**GAP_VALUES, 'detection_deadline_ms': {'request': 2300}}
+    dependencies = {'request': {'check_id': 'OBS-01', 'observation': 'required_event_records'}}
+    draft, _, _ = run(tmp_path, monkeypatch, definition=gap_check(), values=values, status=document, dependencies=dependencies)
+    assert draft.status.value == 'COMPLETED' and draft.data_origin.value == 'EXAMPLE'
+    assert draft.observations['collection_records_unverified'].value == ['request']
+    summary = json.loads(draft.artifacts[0].path.read_text(encoding='utf-8').splitlines()[-1])
+    assert summary['notice_timing'] == [{'record': 'request', 'marker_sha256': 'a' * 64, 'ack_sha256': 'b' * 64,
+                                         'gap': 'within_deadline', 'alert': 'late'}]
+    assert summary['selected_record_timeline'][0]['dependent_result'] is None
+    evidence, = [item.path for item in draft.artifacts if item.name == 'collection-dependencies.json']
+    projection = json.loads(evidence.read_bytes())
+    assert projection['declarations'] == dependencies
+    assert projection['status_sha256'] == sha256_hex(canonical_json(document))
 
 
 def test_obs11_unreadable_record_stays_uncollected(tmp_path, monkeypatch):

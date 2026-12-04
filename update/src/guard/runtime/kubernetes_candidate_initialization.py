@@ -59,7 +59,11 @@ class KubernetesCandidateInitializationHTTP:
 
     def perform(self, phase, token, *, timeout=2):
         with self._lock:
-            if (type(phase) is not str or phase not in PHASES or PHASES.index(phase) != self._index + 1
+            expired_hold = phase == 'after' and self._index == 0 and any(
+                row['projection']['action'] == 'inspect'
+                and row['projection'].get('configured_hold_deadline_elapsed') is True for row in self.controls)
+            if (type(phase) is not str or phase not in PHASES
+                    or PHASES.index(phase) != self._index + 1 and not expired_hold
                     or type(token) is not str or re.fullmatch('[0-9a-f]{32}', token) is None
                     or self._token is not None and self._token != token
                     or type(timeout) not in (int, float) or not 0 < timeout <= 10):

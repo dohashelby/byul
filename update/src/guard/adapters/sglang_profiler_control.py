@@ -13,7 +13,7 @@ def contract(env, prepared):
             'guard-sglang-combined-candidate-session/1', 'guard-sglang-combined-candidate-session/2',
             'guard-sglang-combined-candidate-session/3', 'guard-sglang-combined-candidate-session/4',
             'guard-sglang-combined-candidate-session/5', 'guard-sglang-combined-candidate-session/6', 'guard-sglang-combined-candidate-session/7',
-            'guard-sglang-combined-candidate-session/8','guard-sglang-combined-candidate-session/9','guard-sglang-combined-candidate-session/10','guard-sglang-combined-candidate-session/11','guard-sglang-combined-candidate-session/12'}:
+            'guard-sglang-combined-candidate-session/8','guard-sglang-combined-candidate-session/9','guard-sglang-combined-candidate-session/10','guard-sglang-combined-candidate-session/11','guard-sglang-combined-candidate-session/12','guard-sglang-combined-candidate-session/13'}:
         from .sglang_combined_preparation import validate_session as validate_combined
         validate_combined(prepared)
         prepared = prepared['profiler']

@@ -12,6 +12,10 @@ _FIELDS = {'point', 'source_module', 'source_verified', 'operation', 'parent_ope
     'tp_rank', 'pp_rank', 'dp_rank', 'owner_hmac_sha256'}
 _BOOL_STATE = {'tp_worker_present', 'model_worker_present', 'model_present', 'startup_weight_load_pending',
     'readiness_result', 'scheduler_declares_ready', 'actual_gpu_ready_verified', 'actual_service_admission_verified'}
+_INPUT_HASHES = {'model_class_module_sha256', 'model_class_qualname_sha256',
+                 'config_architectures_sha256', 'tokenizer_template_sha256'}
+_FLAG_LIMITS = {'optimize': (0, 1, 2), 'isolated': (0, 1), 'ignore_environment': (0, 1),
+                'no_site': (0, 1), 'no_user_site': (0, 1)}
 
 
 def _integer(value, low=0):
@@ -24,6 +28,16 @@ def _hash(value):
 
 def _rank(value):
     return value is None or type(value) is int and 0 <= value <= 63
+
+
+def sglang_reuse_b_resources(value):
+    return value is None or (type(value) is dict and set(value) == {
+        'rss_bytes','process_peak_rss_bytes','process_user_cpu_ns',
+        'process_system_cpu_ns','peak_scope','gpu_memory_verified','cleanup_verified'}
+        and all(value[k] is None or _integer(value[k]) for k in
+            ('rss_bytes','process_peak_rss_bytes','process_user_cpu_ns','process_system_cpu_ns'))
+        and value['peak_scope'] == 'process_lifetime' and value['gpu_memory_verified'] is False
+        and value['cleanup_verified'] is False)
 
 
 def canonical(row):
@@ -41,6 +55,8 @@ def parse_recording(raw, prepared):
     if not 2 <= len(lines) <= 2048: raise ValueError('SGLANG_INITIALIZATION_RECORDING_BOUND')
     previous, stamp, ended, context = '0' * 64, -1, False, None
     ready, gaps, processes, calls, pairs, rows = set(), set(), {}, {}, [], []
+    installations, rejected = {}, set()
+    inputs = []
     for seq, line in enumerate(lines):
         row = strict_json(line, limit=16384)
         if (type(row) is not dict or set(row) != {'seq', 'event', 'monotonic_ns', 'previous_sha256', 'payload'}
@@ -77,7 +93,14 @@ def parse_recording(raw, prepared):
             if verified: ready.add(module)
             else:
                 ready.discard(module)
+                rejected.add(module)
                 gaps.add('source_module_unverified')
+        elif event == 'SG_INIT_INSTALL':
+            if (set(p) != {'module', 'installed'} or type(p['module']) is not str
+                    or p['module'] not in sources or type(p['installed']) is not bool):
+                raise ValueError('SGLANG_INITIALIZATION_INSTALL_INVALID')
+            installations[p['module']] = p['installed']
+            if not p['installed']: gaps.add('initialization_observer_installation_failed')
         elif event == 'SG_INIT_PROCESS':
             if (set(p) != {'point', 'source_module', 'source_verified', 'operation', 'gpu_id', 'tp_rank', 'pp_rank', 'dp_rank'}
                     or p['point'] != 'scheduler.run_scheduler_process' or p['source_module'] != sensor.SCHEDULER
@@ -92,7 +115,9 @@ def parse_recording(raw, prepared):
             module, point, state = p.get('source_module'), p.get('point'), p.get('state')
             supported = {cls + '.' + method for cls, methods in sensor.POINTS.get(module, {}).items() for method in methods} if type(module) is str else set()
             if module == sensor.ENGINE: supported.add('engine._wait_for_scheduler_ready')
-            if (set(p) != _FIELDS | {'phase', 'state'} or type(point) is not str or point not in supported
+            if (set(p) not in (_FIELDS | {'phase', 'state'}, _FIELDS | {'phase', 'state','host_resources'})
+                    or not sglang_reuse_b_resources(p.get('host_resources'))
+                    or type(point) is not str or point not in supported
                     or type(p['source_verified']) is not bool or not _integer(p['operation'], 1)
                     or p['parent_operation'] is not None and not _integer(p['parent_operation'], 1)
                     or p['process_operation'] is not None and not _integer(p['process_operation'], 1)
@@ -129,6 +154,7 @@ def parse_recording(raw, prepared):
                         or any(state[k] is not None for k in ('readiness_result', 'scheduler_ready_count', 'scheduler_declares_ready'))):
                     raise ValueError('SGLANG_INITIALIZATION_CALL_ENTRY_INVALID')
                 calls[operation] = {'identity': identity, 'state': state, 'seq': seq, 'started_ns': stamp,
+                                    'host_resources':p.get('host_resources'),
                                     'closed': False, 'qualified': qualified}
             else:
                 call = calls.get(operation)
@@ -139,8 +165,31 @@ def parse_recording(raw, prepared):
                 call['closed'] = True
                 pairs.append({**identity, 'phase': p['phase'], 'call_seq': call['seq'], 'return_seq': seq,
                     'started_ns': call['started_ns'], 'finished_ns': stamp, 'state_before': call['state'],
-                    'state_after': state, 'source_pair_verified': call['qualified'] and qualified})
+                    'state_after': state, 'source_pair_verified': call['qualified'] and qualified,
+                    'host_resources_before':call['host_resources'], 'host_resources_after':p.get('host_resources')})
                 if p['phase'] != 'RETURN': gaps.add('initialization_call_raised')
+        elif event == 'SG_INIT_INPUTS':
+            expected = {'point', 'source_module', 'source_verified', 'operation', 'python_flags',
+                        'config_trust_remote_code', *_INPUT_HASHES}
+            flags = p.get('python_flags')
+            call = calls.get(p.get('operation')) if _integer(p.get('operation'), 1) else None
+            if (set(p) != expected or call is None or not call['closed']
+                    or not pairs or pairs[-1]['operation'] != p['operation'] or pairs[-1]['phase'] != 'RETURN'
+                    or type(p['point']) is not str or type(p['source_module']) is not str
+                    or type(p['source_verified']) is not bool
+                    or p['point'] not in {'ModelRunner.load_model', 'TokenizerManager.is_ready'}
+                    or any(call['identity'][key] != p[key] for key in ('point', 'source_module', 'source_verified'))
+                    or type(flags) is not dict or set(flags) != {*_FLAG_LIMITS, 'safe_path'}
+                    or type(flags['safe_path']) is not bool
+                    or any(type(flags[k]) is not int or flags[k] not in allowed for k, allowed in _FLAG_LIMITS.items())
+                    or any(p[key] is not None and not _hash(p[key]) for key in _INPUT_HASHES)
+                    or p['config_trust_remote_code'] is not None and type(p['config_trust_remote_code']) is not bool
+                    or any(row['operation'] == p['operation'] for row in inputs)):
+                raise ValueError('SGLANG_INITIALIZATION_INPUTS_INVALID')
+            inputs.append({**p, 'source_pair_verified': pairs[-1]['source_pair_verified'],
+                'event_ns': stamp, 'call_return_seq': pairs[-1]['return_seq'],
+                'config_file_consumption_verified': False, 'template_rendering_verified': False,
+                'dynamic_import_enforcement_verified': False})
         elif event == 'END':
             if (set(p) != {'reason'} or type(p['reason']) is not str
                     or p['reason'] not in {'SEALED', 'PROCESS_EXIT', 'BOUND_REACHED', 'CONTROL_UNAVAILABLE'}):
@@ -156,5 +205,8 @@ def parse_recording(raw, prepared):
     return rows, {'schema': 'guard-sglang-initialization-candidate-summary/1', 'context': context,
         'recording_closed': ended, 'process_contexts': list(processes.values()), 'calls': pairs,
         'source_modules_observed': sorted(ready), 'gaps': sorted(gaps),
+        'observer_installations': dict(sorted(installations.items())),
+        'source_modules_rejected': sorted(rejected),
+        'live_input_metadata': inputs,
         'physical_process_binding_verified': False, 'producer_authenticated': False, 'runtime_qualified': False,
         'actual_gpu_ready_verified': False, 'actual_service_admission_verified': False, 'whole_check_complete': False}

@@ -107,7 +107,8 @@ def world(tmp_path, monkeypatch, version='0.5.23', damage=None, stage='model-loa
         holder = control_packet(prepared)['hold']
         holder['entered_ns'] = times['enter']
         values[3][1]['hold_sha256'] = sha256_hex(actor.canonical(holder))
-        if damage == 'expired': values[3][1]['reason'] = 'budget_expired'
+        if damage in {'expired', 'expired-inspection'}:
+            values[3][1]['reason'] = 'budget_expired'
         return [(CONTEXT, wire(values, [0, 1, times['enter'], times['release'] + 1, 399]))]
 
     def capture(component):
@@ -158,11 +159,17 @@ def world(tmp_path, monkeypatch, version='0.5.23', damage=None, stage='model-loa
                     value['hold_sha256'] = sha256_hex(actor.canonical(value['hold']))
                     value.update(started_ns=times['enter'] + 1 if action == 'inspect' else times['release'] - 1,
                                  finished_ns=times['enter'] + 2 if action == 'inspect' else times['release'] + 2)
+                    if damage == 'expired-inspection':
+                        deadline = value['hold']['entered_ns'] + value['hold']['max_hold_ms'] * 1_000_000
+                        value.update(started_ns=deadline + 1, finished_ns=deadline + 2)
                     if action == 'release': calls['released'] = True
                     return reply(value)
             for component in COMPONENTS:
                 if argv[-1] == strategy['collection'][component]['reader_source']:
                     calls['captures'].append(component)
+                    if component == 'delay' and damage == 'reader-inventory':
+                        return reply({'schema': COMPONENTS['delay'][1], 'error': 'PROFILER_RECORD_CAPTURE_UNVERIFIED',
+                                      'reason': 'PROFILER_RECORD_INVENTORY_UNVERIFIED'})
                     if component == 'delay' and damage == 'prepared-after':
                         changed = {**prepared, 'unexpected': 'EXAMPLE-private'}
                         paths['prepared'].write_bytes(canonical_json(changed))
@@ -188,7 +195,7 @@ def test_owned_one_boot_trial_reaches_rule_input_with_real_clock_joins_but_no_se
     draft = executor.run(PACK.checks['LIF-07'], env, values, get_provider('sglang').adapter(), tmp_path / 'work')
     assert draft.status == ExecStatus.COMPLETED and draft.data_origin == DataOrigin.EXAMPLE
     assert calls['http'] == ['before', 'during', 'after'] and calls['controls'] == ['inspect', 'release']
-    assert calls['captures'] == ['stages', 'admission', 'delay']
+    assert calls['captures'] == ['delay', 'stages', 'admission']
     summary = json.loads(draft.artifacts[0].path.read_bytes())
     assert summary['analysis']['limited_correspondence_complete'] is True
     assert all(summary['analysis']['facts'].values()) and not summary['analysis']['operational_gaps']
@@ -212,6 +219,26 @@ def test_missing_stage_foreign_clock_expiry_or_owner_change_never_closes_scope(t
     assert draft.observations['activation_violations'].collected is False
     assert calls['controls'].count('release') == 1
     assert json.loads(draft.artifacts[0].path.read_bytes())['analysis']['operational_gaps']
+
+
+@pytest.mark.parametrize('damage', ['expired-inspection', 'reader-inventory'])
+def test_expired_control_preserves_ready_probe_and_failed_delay_keeps_diagnostics(tmp_path, monkeypatch, damage):
+    env, _, _, cfg, values, runner, calls, *_ = world(tmp_path, monkeypatch, damage=damage)
+    executor = build_executor('initialization', 'kubernetes', cfg, engine='sglang', version=env.engine.version)
+    executor.runner = runner
+    draft = executor.run(PACK.checks['LIF-07'], env, values, get_provider('sglang').adapter(), tmp_path / 'work')
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    campaign = summary['campaign']
+    assert draft.status == ExecStatus.ABORTED and draft.normal_control.succeeded is True
+    assert calls['controls'] == ['inspect', 'release']
+    if damage == 'expired-inspection':
+        assert calls['http'] == ['before', 'after']
+        assert {'startup_hold_budget_elapsed_at_inspect', 'startup_hold_budget_elapsed_at_release'} <= set(campaign['gaps'])
+        assert summary['analysis']['facts']['during_probe_within_delay'] is False
+    else:
+        assert calls['http'] == ['before', 'during', 'after']
+        assert calls['captures'][0] == 'delay'
+        assert 'startup_delay_capture_profiler_record_inventory_unverified' in campaign['gaps']
 
 
 def test_early_state_assignment_is_an_unqualified_candidate_not_a_confirmed_violation(tmp_path, monkeypatch):

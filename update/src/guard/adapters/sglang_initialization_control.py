@@ -51,11 +51,16 @@ def validate_scenario(prepared, value, policy):
     return True
 
 
-def contract(env, prepared, prepared_path):
+def sglang_reuse_b_normal_contract(env, prepared, prepared_path):
+    """Existing normal probes and two passive journals; no delay controller.
+
+    Main must bind an approved normal startup transport. This factory neither
+    sends requests nor changes Ready/lab/Gateway/permission requirements.
+    """
     validate_session(prepared)
     if (env.engine.name != 'sglang' or env.engine.version != prepared['version']
             or env.runtime.gpu_count < 1 or (env.runtime.tp_size, env.runtime.pp_size, env.runtime.dp_size) != (1, 1, 1)
-            or 'delay' not in prepared.get('initialization', {})):
+            or 'initialization' not in prepared):
         raise ValueError('SGLANG_INITIALIZATION_CONTROL_SCOPE_INVALID')
     identity = prepared['initialization']['admission']
     filename = 'request-identity-lif07-key.json'
@@ -132,7 +137,23 @@ def contract(env, prepared, prepared_path):
             'native_request_hmac_sha256': fingerprint(key(), 'native-request', rid.encode()),
             'actual_service_admission_verified': False}
 
-    return {'http': {'requests': requests, 'responses': responses},
+    from functools import partial
+    from .sglang_initialization_analysis import sglang_reuse_b_normal_startup_phases
+    return {'profile':'sglang-normal-startup-observation/1','trial_order':list(PHASES),
+        'http':{'requests':requests,'responses':responses},
+        'collection':{component:collection_contract(env,prepared,component,'seal') for component in ('stages','admission')},
+        'analyze':partial(sglang_reuse_b_normal_startup_phases,prepared,environment_ref=env.ref().model_dump(mode='json'))}
+
+
+def contract(env, prepared, prepared_path):
+    # The existing controlled campaign retains its exact delay prerequisite.
+    validate_session(prepared)
+    if (env.engine.name != 'sglang' or env.engine.version != prepared['version']
+            or env.runtime.gpu_count < 1 or (env.runtime.tp_size, env.runtime.pp_size, env.runtime.dp_size) != (1, 1, 1)
+            or 'delay' not in prepared.get('initialization', {})):
+        raise ValueError('SGLANG_INITIALIZATION_CONTROL_SCOPE_INVALID')
+    normal=sglang_reuse_b_normal_contract(env,prepared,prepared_path)
+    return {'http':normal['http'],
         'delay': {action: delay_contract(env, prepared, action) for action in ('inspect', 'release')},
         'collection': {component: collection_contract(env, prepared, component, 'seal')
                        for component in ('stages', 'admission', 'delay')}}

@@ -96,7 +96,8 @@ def configure(base,release,key_raw):
     base.CONFIG_PATH=SETTINGS
     base.SOURCE_SHA,base.POINTS,base.FUNCTION_POINTS,base.HANDLER_POINTS=sources,POINTS,{},{}
     base.MAX_ROWS,base.MAX_BYTES,base.__file__=2048,2*1024**2,__file__
-    parent=base.Observer;active=contextvars.ContextVar('guard_sglang_response_call',default=None)
+    parent=base.Observer;writer_parent=base.Writer
+    active=contextvars.ContextVar('guard_sglang_response_call',default=None)
 
     def valid_id(value):return type(value) is str and 0<len(value.encode('utf-8','surrogatepass'))<=512
     def owned(value):return valid_id(value) and value.startswith(PREFIX)
@@ -122,15 +123,17 @@ def configure(base,release,key_raw):
             except (AttributeError,TypeError):return None
         return None
 
+    class Writer(writer_parent):
+        def write(self,event,payload):
+            # Writer.__init__ emits START directly, before Observer.emit runs.
+            if event=='START':payload={**payload,'response_key_sha256':key_sha}
+            return super().write(event,payload)
+
     class Observer(parent):
         def __init__(self,config,config_sha):
             if config.get('session')!=session:raise ValueError('SGLANG_RESPONSE_SESSION_KEY_MISMATCH')
             super().__init__(config,config_sha)
             self._response_pid,self._response_serial,self._response_lock,self._response_salt=os.getpid(),0,threading.Lock(),os.urandom(32)
-
-        def emit(self,event,payload):
-            if event=='START':payload={**payload,'response_key_sha256':key_sha}
-            return super().emit(event,payload)
 
         def wrap(self,module,point,original):
             expected={c+'.'+m for c,methods in POINTS.get(module,{}).items() for m in methods}
@@ -242,7 +245,7 @@ def configure(base,release,key_raw):
                     if scope is not None:scope[0]['closed']=True;active.reset(scope[1])
             return synchronous
 
-    base.Observer=Observer
+    base.Writer,base.Observer=Writer,Observer
     return base
 
 

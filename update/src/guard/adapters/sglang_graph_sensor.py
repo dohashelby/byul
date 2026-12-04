@@ -12,16 +12,19 @@ import stat
 import sys
 import threading
 import types
+import weakref
 
 PROFILE = 'sglang-native-cuda-graph/1'
 SCHEMA = 'guard-sglang-cuda-graph-events/1'
 BASE_SHA256 = 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
-CATALOG_SHA256 = '323120a36a5d1a703ecd8af9925aed686913d31efdef9c4b0cc206229416bf99'
+CATALOG_SHA256 = '567b795391cd49b4601808d008b45e9192f27ae53dc7d7f4c9f76c3babc0398c'
 SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1'
 BACKEND = 'sglang.srt.model_executor.runner_backend.full_cuda_graph_backend'
 SHAPE = 'sglang.srt.model_executor.runner.shape_key'
 BATCH = 'sglang.srt.model_executor.forward_batch_info'
 POINTS = {BACKEND:{'FullCudaGraphBackend':('capture_one','can_run','replay')}}
+LIFETIME_POINTS = {'FullCudaGraphBackend.cleanup'}
+DISPATCH_HELPER_SHA256 = '3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'
 SETTINGS = '/guard-lifecycle/graph-settings.json'
 _BASE = None
 
@@ -64,7 +67,7 @@ def _exported(module,name):
     return vars(value).get(name) if type(value) is types.ModuleType else None
 
 
-def configure(base,release):
+def configure(base,release,*,dispatch_probe=None):
     if (base.PROFILE!='vllm-native-lifecycle-metadata/8' or base.SCHEMA!='guard-native-lifecycle-events/8'
             or release.get('source_status')!='TAG_SOURCE_CANDIDATE'):
         raise ValueError('SGLANG_GRAPH_BASE_UNVERIFIED')
@@ -82,9 +85,20 @@ def configure(base,release):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,**kwargs)
             self._graph_pid,self._graph_serial,self._graph_lock,self._graph_salt=os.getpid(),0,threading.Lock(),os.urandom(32)
+            self._graph_lifetimes={}
+
+        def instrument(self,module):
+            result=super().instrument(module)
+            if module.__name__==BACKEND:
+                cls=vars(module).get('FullCudaGraphBackend')
+                original=vars(cls).get('cleanup') if type(cls) is type else None
+                if (type(original) is types.FunctionType and not inspect.iscoroutinefunction(original)
+                        and not inspect.isgeneratorfunction(original)):
+                    cls.cleanup=self.wrap(BACKEND,'FullCudaGraphBackend.cleanup',original)
+            return result
 
         def wrap(self,module,point,original):
-            if module!=BACKEND or point not in {'FullCudaGraphBackend.'+p for p in POINTS[BACKEND]['FullCudaGraphBackend']} or not inspect.isfunction(original) or inspect.iscoroutinefunction(original) or inspect.isgeneratorfunction(original):
+            if module!=BACKEND or point not in ({'FullCudaGraphBackend.'+p for p in POINTS[BACKEND]['FullCudaGraphBackend']}|LIFETIME_POINTS) or not inspect.isfunction(original) or inspect.iscoroutinefunction(original) or inspect.isgeneratorfunction(original):
                 raise ValueError('SGLANG_GRAPH_POINT_INVALID')
             observer=self
 
@@ -130,13 +144,14 @@ def configure(base,release):
                     'output_buffer_hmac_sha256':opaque(d.get('_output_buffer'),'output'),
                     'reuse_output_buffer':reuse if type(reuse) is bool else None}
 
-            def emit(frame,phase,result=None):
+            def emit(frame,phase,result=None,dispatch=None):
                 try:
                     observer.emit('SG_CUDA_GRAPH',{'point':point,'source_module':module,
                         'source_verified':set(sources)<=set(observer.modules),'operation':frame['operation'],
                         'parent_operation':frame['parent_operation'],'phase':phase,
                         'owner_hmac_sha256':opaque(frame['owner'],'backend'),'shape':frame['shape'],
                         'batch_size_literal':frame['batch_size_literal'],'state':state(frame['owner'],frame['shape']),
+                        'native_dispatch':dispatch,
                         'returned_bool':result if phase=='RETURN' and point.endswith('.can_run') and type(result) is bool else None,
                         'returned_object_hmac_sha256':opaque(result,'output') if phase=='RETURN' and point.endswith('.replay') else None,
                         'actual_gpu_capture_verified':False,'actual_gpu_replay_verified':False,'buffer_lifetime_verified':False,
@@ -147,6 +162,7 @@ def configure(base,release):
                 try:
                     if observer._graph_pid!=os.getpid():
                         observer._graph_pid,observer._graph_serial,observer._graph_lock,observer._graph_salt=os.getpid(),0,threading.Lock(),os.urandom(32)
+                        observer._graph_lifetimes={}
                     with observer._graph_lock:
                         observer._graph_serial+=1;operation=observer._graph_serial
                     parent=active.get()
@@ -165,13 +181,46 @@ def configure(base,release):
             @functools.wraps(original)
             def wrapped(*args,**kwargs):
                 scope=enter(args,kwargs)
+                probe=None
+                if scope is not None and point.endswith('.replay') and dispatch_probe is not None:
+                    try:
+                        graph,_,complete=selected_map(_fields(scope[0]['owner']).get('_graphs'),scope[0]['shape'])
+                        if complete and graph is not None:
+                            probe=dispatch_probe([graph],('replay','reset'),
+                                identity=lambda value:opaque(value,'graph'),record_order=True);probe.__enter__()
+                    except Exception:probe=None
                 try:
                     result=original(*args,**kwargs)
                 except BaseException:
-                    if scope is not None:emit(scope[0],'RAISE')
+                    if probe is not None:probe.__exit__()
+                    if scope is not None:emit(scope[0],'RAISE',dispatch=probe.summary() if probe is not None else None)
                     raise
                 else:
-                    if scope is not None:emit(scope[0],'RETURN',result)
+                    if probe is not None:probe.__exit__()
+                    if scope is not None:
+                        emit(scope[0],'RETURN',result,probe.summary() if probe is not None else None)
+                        if point.endswith('.capture_one'):
+                            try:
+                                fields=_fields(scope[0]['owner'])
+                                graph,_,_=selected_map(fields.get('_graphs'),scope[0]['shape'])
+                                output,_,_=selected_map(fields.get('_outputs'),scope[0]['shape'])
+                                for kind,value in (('graph',graph),('output',output),('buffer',fields.get('_output_buffer'))):
+                                    if value is None:continue
+                                    identity=opaque(value,'output' if kind=='buffer' else kind)
+                                    key=(kind,identity)
+                                    if key in observer._graph_lifetimes or len(observer._graph_lifetimes)>=128:continue
+                                    metadata={'kind':kind,'object_hmac_sha256':identity,
+                                        'owner_hmac_sha256':opaque(scope[0]['owner'],'backend'),
+                                        'capture_operation':scope[0]['operation'],
+                                        'source_module':BACKEND,'source_verified':set(sources)<=set(observer.modules),
+                                        'gpu_completion_verified':False,'device_allocator_release_verified':False}
+                                    def unreachable(reference,metadata=metadata):
+                                        try:observer.emit('SG_CUDA_GRAPH_LIFETIME',{**metadata,'phase':'UNREACHABLE'})
+                                        except Exception:pass
+                                    reference=weakref.ref(value,unreachable)
+                                    observer._graph_lifetimes[key]=reference
+                                    observer.emit('SG_CUDA_GRAPH_LIFETIME',{**metadata,'phase':'TRACK'})
+                            except Exception:pass
                     return result
                 finally:
                     if scope is not None:
@@ -195,7 +244,10 @@ def install(path=None,*,allow_sealed=False):
         base=types.ModuleType('_guard_sglang_graph_base8');base.__file__='/guard-lifecycle/guard_lifecycle_base.py'
         raw=_artifact(base.__file__,BASE_SHA256)
         exec(compile(raw,base.__file__,'exec',dont_inherit=True,optimize=0),vars(base))
-        configure(base,release)
+        helper=types.ModuleType('_guard_sglang_reuse_b_dispatch')
+        helper_path='/guard-lifecycle/guard_reuse_b_dispatch.py'
+        exec(compile(_artifact(helper_path,DISPATCH_HELPER_SHA256),helper_path,'exec',dont_inherit=True,optimize=0),vars(helper))
+        configure(base,release,dispatch_probe=helper.sglang_reuse_b_dispatch_probe)
         if allow_sealed:
             filename='/guard-lifecycle/guard_sealed_session.py'
             helper=types.ModuleType('_guard_sglang_graph_sealed')

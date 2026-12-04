@@ -19,17 +19,18 @@ from pathlib import Path
 import re
 import time
 
-from guard.configuration import COLLECTION_STATUS_SNAPSHOT_OPTION
+from guard.configuration import COLLECTION_DEPENDENCIES_OPTION, COLLECTION_STATUS_SNAPSHOT_OPTION
 from guard.models import DataOrigin, ExecStatus, ORIGIN_STRENGTH, canonical_json, sha256_hex, utcnow
 from guard.runtime.kubernetes_http import LOG_INTEGRITY_PROFILE, KubernetesBindingError, KubernetesHTTP
 from . import log_collection_gap
+from .base import DraftArtifact
 from .http_common import Ctx, request_model
 from .kubernetes_lifecycle_capture import KubernetesCaptureError, KubernetesLifecycleReader
 from .log_integrity import _ENV, LogIntegrityExecutor, _pinned_image
 from .log_integrity_parser import MAX_CAPTURE_BYTES
 from .owned_capture import EXTENDED_RECORDING_PROFILE, _FILE_READER, strict_json
 
-_SETTINGS = {"target", "kubectl_binary", "request_timeout", "max_duration_seconds", "max_total_requests",
+_SETTINGS = {"target", "kubectl_binary", "request_timeout", "max_duration_seconds", "max_total_requests", COLLECTION_DEPENDENCIES_OPTION,
              "max_id_bytes", "max_events", "endpoint", COLLECTION_STATUS_SNAPSHOT_OPTION}
 _STAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) ")
 ATTACH_SETTLE_SECONDS = 1.0
@@ -38,8 +39,9 @@ _STATUS_CAP = 512 * 1024
 
 
 class _CollectionStatusReader(KubernetesLifecycleReader):
-    def __init__(self, transport, target, session):
-        if (transport.profile != LOG_INTEGRITY_PROFILE or transport.target_sha256 != sha256_hex(canonical_json(target))):
+    def __init__(self, transport, target, session, name):
+        if (transport.profile != LOG_INTEGRITY_PROFILE or transport.target_sha256 != sha256_hex(canonical_json(target))
+                or name not in {"collection-status.json", "record-delivery.json"}):
             raise KubernetesCaptureError()
         binding = {"context": transport.binding["context"], "run_id": transport.binding["run_id"],
                    "engine": transport.binding["probe"]}
@@ -49,7 +51,7 @@ class _CollectionStatusReader(KubernetesLifecycleReader):
         self.deadline = min(self.deadline, transport.deadline)
         self.file_read_limit = _STATUS_CAP
         self.file_read_profile = EXTENDED_RECORDING_PROFILE
-        self.path = f"/guard-collection/data/{self.session}/collection-status.json"
+        self.path = f"/guard-collection/data/{self.session}/{name}"
 
     def _owner(self, timeout):
         # Reuse the original engine/probe binding checks under this read's budget.
@@ -66,11 +68,11 @@ class _CollectionStatusReader(KubernetesLifecycleReader):
         return "file"
 
 
-def _read_collection_status(ctx, session):
-    reader = _CollectionStatusReader(ctx.cprobe, ctx._collection_target, session)
+def read_collection_file(transport, target, session, name, cleanup):
+    reader = _CollectionStatusReader(transport, target, session, name)
     role = reader.binding["engine"]
     try:
-        raw, proof = reader.read_file(reader, ctx._collection_target, container=role["container"], image=role["image"],
+        raw, proof = reader.read_file(reader, target, container=role["container"], image=role["image"],
                                      path=reader.path, max_bytes=_STATUS_CAP)
         if proof.get("owner_binding_verified") is not True or reader.gap:
             raise KubernetesCaptureError()
@@ -78,7 +80,12 @@ def _read_collection_status(ctx, session):
             "file_bytes": proof["bytes"], "owner_binding_verified": True}
     finally:
         if reader.report().get("parent_cleanup_unverified"):
-            ctx._collection_status_cleanup.append("COLLECTION_STATUS_PARENT_CLEANUP_UNVERIFIED")
+            cleanup.append("COLLECTION_STATUS_PARENT_CLEANUP_UNVERIFIED")
+
+
+def _read_collection_status(ctx, session):
+    return read_collection_file(ctx.cprobe, ctx._collection_target, session, "collection-status.json",
+                                ctx._collection_status_cleanup)
 
 
 def _snapshot_target(raw, env):
@@ -156,8 +163,12 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
                     or check.id != "OBS-11" or check.executor != self.name
                     or check.collection_profile != log_collection_gap.PROFILE or stages_for(check) != (2,)):
                 raise ValueError("KUBERNETES_LOG_INTEGRITY_CONFIGURATION_INVALID")
+        if COLLECTION_DEPENDENCIES_OPTION in self.cfg and self.cfg.get(COLLECTION_STATUS_SNAPSHOT_OPTION) is not True:
+            raise ValueError("COLLECTION_DEPENDENCY_SCOPE_INVALID")
         if getattr(check, "collection_profile", None) == log_collection_gap.PROFILE:
             log_collection_gap.validate_policy(values)  # 상태 기록 위치는 probe Pod 고정 경로라 컨테이너 설정이 없다
+            if COLLECTION_DEPENDENCIES_OPTION in self.cfg:
+                log_collection_gap.validate_dependencies(self.cfg[COLLECTION_DEPENDENCIES_OPTION], records=values["required_records"])
             return
         super().validate_policy(check, values)
 
@@ -227,6 +238,16 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
             draft.data_origin = DataOrigin.EXAMPLE
         if status_profile:
             draft.cleanup_errors.extend(ctx._collection_status_cleanup)
+            if COLLECTION_DEPENDENCIES_OPTION in self.cfg:
+                name = log_collection_gap.DEPENDENCY_ARTIFACT
+                path = workdir / name
+                try:
+                    with path.open("xb") as stream:
+                        stream.write(canonical_json(ctx._collection_dependency_projection))
+                except OSError:
+                    draft.cleanup_errors.append("COLLECTION_DEPENDENCY_ARTIFACT_UNAVAILABLE")
+                else:
+                    draft.artifacts.append(DraftArtifact(name=name, path=path, collector=f"{self.name}/{self.version}"))
             if not ctx._collection_status_available or draft.cleanup_errors:
                 draft.status = ExecStatus.ABORTED
                 draft.abort_reason = draft.abort_reason or "COLLECTION_STATUS_UNAVAILABLE"
@@ -261,7 +282,7 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
         except (KubernetesBindingError, KeyError, TypeError, ValueError):
             return None
 
-    def _read(self, ctx, since, until, deadline):
+    def _read(self, ctx, since, until, deadline, *, cri_only=False):
         """kubectl 출력의 줄 시각으로 [since, until] 밖을 버린다. 시각 없는 줄이 있으면 불완전으로 둔다."""
         if deadline <= time.monotonic():
             return {"text": "", "returncode": None, "truncated": False, "error": "capture deadline exhausted"}
@@ -289,6 +310,11 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
                              and (attached.get("capture") or {}).get("complete") is True)
             if merged is not None and not attach_ok:
                 merged, diag = None, {**diag, "aligned": False, "reason": "attach stream incomplete"}
+            cri_stderr = bool((result.get("stderr_bytes") or b"").strip())
+            attach_stderr = (attached or {}).get("stderr_bytes", b"").strip()
+            if cri_only and attached is not None and not attach_ok:
+                normalized = attach_stderr.lower()
+                source["attach_permission_denied"] = b"forbidden" in normalized and b"pods/attach" in normalized
             source.update(alignment=diag)
             self._source = source
             text = merged if merged is not None else "".join(kept)
@@ -298,9 +324,11 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
                     "truncated": len(raw) >= MAX_CAPTURE_BYTES or bool(pipe.get("truncated")),
                     "timed_out": bool(pipe.get("timed_out")),
                     "source_complete": pipe.get("complete") is True and not unstamped and merged is not None,
+                    **({"cri_window_complete": pipe.get("complete") is True and not unstamped,
+                        "cri_stderr_present": cri_stderr} if cri_only else {}),
                     "pipe_capture": pipe, "decoded_stdout_bytes": len(data), "decoded_stdout_sha256": hashlib.sha256(data).hexdigest(),
                     "raw_retained_bytes": len(retained), "raw_retained_sha256": hashlib.sha256(retained).hexdigest(),
-                    "stderr_present": bool((result.get("stderr_bytes") or b"").strip()) or bool((attached or {}).get("stderr_bytes", b"").strip()),
+                    "stderr_present": cri_stderr or bool(attach_stderr),
                     "window": {"since": since, "until": until},
                     "error": "kubectl logs read failed" if result["returncode"] else None,
                     "encoding": ("kubectl logs --timestamps line times joined to kubectl attach stdout bytes by exact"
@@ -349,6 +377,9 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
             diagnostics.append("COLLECTION_STATUS_UNAVAILABLE")
         collected = result is not None
         ctx._collection_status_available = collected
+        if COLLECTION_DEPENDENCIES_OPTION in self.cfg:
+            ctx._collection_dependency_projection = log_collection_gap.dependency_projection(
+                packet if collected else None, self.cfg[COLLECTION_DEPENDENCIES_OPTION])
         obs = {"collection_gap_violations": {"value": result and result["violations"], "collected": collected},
                "collection_records_unverified": {"value": result and result["unverified"], "collected": collected},
                "collection_records_missing": {"value": result and result["missing"], "collected": collected},
@@ -363,7 +394,9 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
                    "source": "owned probe Pod /guard-collection/data/<session>/collection-status.json",
                    "selected_record_timeline": log_collection_gap.selected_record_timeline(
                        packet, values["required_records"]) if collected else None,
+                   "notice_timing": log_collection_gap.notice_timing(packet, values) if collected else [],
                    "producer_authenticated": False, "independent_event_verified": False,
-                   "fixture": {"profile": log_collection_gap.PROFILE, "schema": log_collection_gap.SCHEMA}}
+                   "fixture": {"profile": log_collection_gap.PROFILE,
+                               "schema": packet["schema"] if collected else log_collection_gap.SCHEMA}}
         normal = {"attempted": collected, "succeeded": None, "detail": "상태 기록의 정상 도착은 생산자 미인증 주장이다."}
         return obs, normal, [{"step": step, "attempted": False} for step in ctx.check.challenge_steps], summary

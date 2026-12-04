@@ -9,7 +9,7 @@ import pytest
 
 from guard.adapters.engine_provider import get_provider
 from guard.adapters.sglang_combined_preparation import candidate_session
-from guard.adapters.sglang_input_path_sensor import session_paths, SLOTS, TOKENIZER
+from guard.adapters.sglang_input_path_sensor import session_paths, SLOTS, TOKENIZER, SCHEDULER_POINTS
 from guard.adapters.sglang_input_path_collection import SCHEMA, parse_packet
 from guard.collectors.owned_profiler import collect
 from guard.models import canonical_json, sha256_hex
@@ -53,10 +53,19 @@ def setup(tmp_path, monkeypatch, version='0.5.23', slot='req08', damage=None, *,
         if 'exec' in argv and script == strategy['reader_source']:
             calls['input_records'] += 1
             if native_state is not None:
-                current = recording(selected, writer.events, writer.context)
+                transfer = [p for p in writer.events if p[0] == 'SG_INPUT_CALL' and p[1]['point'] in SCHEDULER_POINTS]
+                current = recording(selected, [p for p in writer.events if p not in transfer], writer.context)
                 row = packet['files'][0];row.update(wire_b64=base64.b64encode(current).decode(), sha256=sha256_hex(current), bytes=len(current))
                 row['identity'][4] = len(current)
                 (tmp_path / 'original-input-recording.jsonl').write_bytes(current)
+                if transfer:
+                    child = {**context, 'pid': context['pid'] + 1, 'start_ticks': context['start_ticks'] + 1}
+                    worker_wire = recording(selected, [p for p in writer.events if p[0] == 'MODULE'] + transfer,
+                                            child, start_ns=1000)
+                    packet['files'].append({**row, 'name': f"pid-{child['pid']}-{child['start_ticks']}.jsonl",
+                        'identity': [1, 4, child['uid'], 0o100600, len(worker_wire), 2, 2], 'context_before': child,
+                        'context_after': child, 'bytes': len(worker_wire), 'wire_b64': base64.b64encode(worker_wire).decode(),
+                        'sha256': sha256_hex(worker_wire)})
             return {'returncode': 0, 'stdout_bytes': canonical_json(packet), 'stderr_bytes': b'EXAMPLE-private', 'capture': {'complete': True}}
         result = fallback(argv, **kwargs)
         if 'exec' in argv and script == strategy['asset_profile']['inventory_script']:

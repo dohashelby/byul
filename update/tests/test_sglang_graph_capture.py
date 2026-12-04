@@ -205,8 +205,11 @@ def test_same_boot_profiler_launcher_requires_current_exact_readonly_assets(tmp_
         if fault == 'writable-mount':
             assert calls['assets'] == calls['source'] == 0
     else:
+        from guard.adapters.sglang_profiler_preparation import candidate_assets
+
         assert calls['source'] == calls['assets'] == 2
         assert len(summary['bootstrap_asset_comparisons']) == 2
-        assert all(row['asset_count'] == 7 and row['mount_readonly'] is True
+        assert all(row['asset_count'] == len(candidate_assets(version)[0]) and row['asset_bytes_match'] is True
+                   and row['mount_readonly'] is True
                    and row['runtime_qualified'] is False for row in summary['bootstrap_asset_comparisons'])
         assert summary['observation']['actual_gpu_capture_verified'] is False

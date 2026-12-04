@@ -32,6 +32,9 @@ def _assets(version,session):
         if sha256_hex(raw)!=digest:raise ValueError('SGLANG_GRAPH_ASSET_CHANGED')
         assets[name]=raw
     assets['guard_graph_sensor.py']=(ROOT/'sglang_graph_sensor.py').read_bytes()
+    helper=(ROOT/'sglang_profiler_sensor.py').read_bytes()
+    if sha256_hex(helper)!=sensor.DISPATCH_HELPER_SHA256:raise ValueError('SGLANG_GRAPH_DISPATCH_HELPER_CHANGED')
+    assets['guard_reuse_b_dispatch.py']=helper
     assets['graph-settings.json']=canonical_json({'schema':'guard-native-lifecycle-settings/1','session':session,
         'output_dir':'/guard-lifecycle/data/'+session,'control_path':'/guard-lifecycle/data/'+session+'/SEALED'})
     return assets,row

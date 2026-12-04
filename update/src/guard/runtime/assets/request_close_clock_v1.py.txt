@@ -1,0 +1,21 @@
+def _close_clock_context():
+    import hashlib
+
+    def read(path):
+        with open(path, 'rb') as file:
+            raw = file.read(4097)
+        if not 0 < len(raw) <= 4096:
+            raise ValueError('process context outside capture bounds')
+        return raw
+
+    try:
+        stat = read('/proc/self/stat').rsplit(b')', 1)[1].split()
+        return {
+            'pid': os.getpid(), 'start_ticks': int(stat[19]), 'uid': os.geteuid(),
+            'boot_sha256': hashlib.sha256(read('/proc/sys/kernel/random/boot_id')).hexdigest(),
+            'pid_namespace': os.stat('/proc/self/ns/pid').st_ino,
+            'time_namespace': os.stat('/proc/self/ns/time').st_ino,
+            'time_offsets_sha256': hashlib.sha256(read('/proc/self/timens_offsets')).hexdigest(),
+        }
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None

@@ -13,6 +13,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import types
 
@@ -20,7 +21,7 @@ PROFILE = 'sglang-native-initialization-candidate/1'
 SCHEMA = 'guard-sglang-native-initialization-events/1'
 BASE_SHA256 = 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
 CATALOG_SHA256 = 'b17f411ce4a822c3610f9074b5394685cc36aaa03da7e7497f694e5e9a462465'
-HELPER_SHA256 = 'c50ec36dcab4a368de818ea0db8a2f6ed83818d1523dbc446aadca07ef316ac8'
+HELPER_SHA256 = '59e361d3300be0dcdb56c8102303e34a6be947caec9bcd8f3af3d7635d76e822'
 SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1'
 ROOT = Path('/guard-lifecycle')
 SETTINGS = '/guard-lifecycle/initialization-settings.json'
@@ -36,6 +37,63 @@ FUNCTION_POINTS = {SCHEDULER: ('run_scheduler_process',), ENGINE: ('_wait_for_sc
 _RANK = contextvars.ContextVar('guard_sglang_startup_rank', default=None)
 _CALL = contextvars.ContextVar('guard_sglang_startup_call', default=None)
 _BASE = None
+
+
+def sglang_reuse_b_host_resources():
+    """Process counters only: lifetime high-water RSS is not a stage peak."""
+    rss = peak = user = system = None
+    try:
+        fd = os.open(f'/proc/{os.getpid()}/status', os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as stream:
+            raw = stream.read(65537)
+        if len(raw) <= 65536:
+            for line in raw.splitlines():
+                words = line.split()
+                if len(words) == 3 and words[2] == b'kB' and words[1].isdigit():
+                    if words[0] == b'VmRSS:': rss = int(words[1])*1024
+                    elif words[0] == b'VmHWM:': peak = int(words[1])*1024
+    except (OSError, AttributeError, ValueError):
+        pass
+    try:
+        import resource
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        user, system = int(usage.ru_utime*10**9), int(usage.ru_stime*10**9)
+    except (ImportError, OSError, ValueError, OverflowError):
+        pass
+    return {'rss_bytes': rss,
+        'process_peak_rss_bytes': peak, 'process_user_cpu_ns': user, 'process_system_cpu_ns': system,
+        'peak_scope': 'process_lifetime', 'gpu_memory_verified': False, 'cleanup_verified': False}
+
+
+def sglang_reuse_b_input_metadata(helper, owner):
+    """Literal live-object metadata; never execute a parser, renderer or property."""
+    fields = helper._fields(owner)
+    model = fields.get('model')
+    model_type = type(model) if model is not None else None
+    identity = {key: type.__dict__[key].__get__(model_type, type(model_type))
+                for key in ('__module__', '__qualname__')} if model_type else {}
+    def digest_text(value, limit=512):
+        if type(value) is not str or not 0 < len(value) <= limit:
+            return None
+        raw = value.encode('utf-8', 'surrogatepass')
+        return hashlib.sha256(raw).hexdigest() if len(raw) <= limit else None
+    config = helper._fields(fields.get('model_config'))
+    hf_config = helper._fields(config.get('hf_config'))
+    architectures = hf_config.get('architectures')
+    architecture_sha = None
+    if (type(architectures) is list and 0 < len(architectures) <= 64
+            and all(digest_text(value) is not None for value in architectures)):
+        architecture_sha = hashlib.sha256(json.dumps(architectures, ensure_ascii=True,
+            separators=(',', ':')).encode()).hexdigest()
+    tokenizer = helper._fields(fields.get('tokenizer'))
+    trust = config.get('trust_remote_code')
+    return {'python_flags': {name: getattr(sys.flags, name) for name in
+                ('optimize', 'isolated', 'ignore_environment', 'no_site', 'no_user_site', 'safe_path')},
+        'model_class_module_sha256': digest_text(identity.get('__module__')),
+        'model_class_qualname_sha256': digest_text(identity.get('__qualname__')),
+        'config_architectures_sha256': architecture_sha,
+        'config_trust_remote_code': trust if type(trust) is bool else None,
+        'tokenizer_template_sha256': digest_text(tokenizer.get('chat_template'), 65536)}
 
 
 def _literal(value, minimum=0, maximum=63):
@@ -110,6 +168,17 @@ def configure(base, release, helper):
             try: self.emit(event, payload)
             except Exception: pass
 
+        def instrument(self, module):
+            # CheckedLoader has verified source and cached code before calling
+            # this method. Keep installation failure separate from that gate.
+            try:
+                result = super().instrument(module)
+            except Exception:
+                self.record('SG_INIT_INSTALL', {'module': module.__name__, 'installed': False})
+                raise
+            self.record('SG_INIT_INSTALL', {'module': module.__name__, 'installed': True})
+            return result
+
         def wrap(self, module, point, original):
             expected = {cls + '.' + method for cls, methods in POINTS.get(module, {}).items() for method in methods}
             expected |= {module.rsplit('.', 1)[-1] + '.' + name for name in FUNCTION_POINTS.get(module, ())}
@@ -155,7 +224,12 @@ def configure(base, release, helper):
                 token, owner, metadata = frame
                 try:
                     observer.record('SG_INIT_CALL', {**metadata, 'phase': phase,
+                        'host_resources': sglang_reuse_b_host_resources(),
                         'state': state(helper, owner, point, result, returned=phase == 'RETURN')})
+                    if phase == 'RETURN' and point in {'ModelRunner.load_model', 'TokenizerManager.is_ready'}:
+                        observer.record('SG_INIT_INPUTS', {k: metadata[k] for k in
+                            ('point', 'source_module', 'source_verified', 'operation')} |
+                            sglang_reuse_b_input_metadata(helper, owner))
                 except Exception:
                     pass
 

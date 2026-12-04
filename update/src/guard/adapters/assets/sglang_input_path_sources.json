@@ -26,6 +26,42 @@
         "sglang/srt/entrypoints/openai/protocol.py": {
           "sha256": "765061a9ed7190b6318592721aa44a4b1d4258feaa321b4ed1c0bb239362e87e",
           "size": 83613
+        },
+        "sglang/srt/managers/scheduler.py": {
+          "sha256": "ab23556739fc4a1a089da5d33f8cb925c14b7c68ae564294b5ed13d96b427c36",
+          "size": 271239
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "sha256": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96",
+          "size": 169255
+        },
+        "sglang/srt/managers/tp_worker.py": {
+          "sha256": "150b99df0fc8fac7f37d4ad6459374caa8efeb1866eee49cecd91f6d0a45607b",
+          "size": 30699
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "sha256": "0192531598c05e5fc5316a634ba291b81b6bc1572694fb6b303abc26690a3899",
+          "size": 104550
+        },
+        "sglang/srt/model_executor/forward_batch_info.py": {
+          "sha256": "167b747b28ee6030bc30e612c6da5c0a3dc0a5611a7324799427606655b6efcc",
+          "size": 99885
+        },
+        "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py": {
+          "sha256": "fc3816702ccb5b3dc94bfcf2c597ee6e88351cd646d55ddf8033c936ab19974e",
+          "size": 76355
+        },
+        "sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py": {
+          "sha256": "79dfe054614988172acb88a616824ecb437ea0848337840d170e1a57f3979bab",
+          "size": 103477
+        },
+        "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py": {
+          "sha256": "4cdf861b6dbf61d2875598602c77855df06910784fcec43c89fc132cc99bf217",
+          "size": 9317
+        },
+        "sglang/srt/model_executor/runner/eager_runner.py": {
+          "sha256": "76c5df2a68505b80d286a7c99ed9ba28955eb6396ead2942d752d7ec35eae56b",
+          "size": 19195
         }
       },
       "points": [
@@ -84,6 +120,54 @@
           "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='request', annotation=Name(id='CompletionRequest', ctx=Load())), arg(arg='raw_request', annotation=Name(id='Request', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
           "decorators": [],
           "function_ast_sha256": "4dc8b0b51865d615cab3aca0d811b774fc6746b548f101fd23720d71c361175c"
+        },
+        {
+          "module": "sglang.srt.managers.tokenizer_manager",
+          "point": "TokenizerManager._send_one_request",
+          "async": true,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='tokenized_obj', annotation=Subscript(value=Name(id='Union', ctx=Load()), slice=Tuple(elts=[Name(id='TokenizedGenerateReqInput', ctx=Load()), Name(id='TokenizedEmbeddingReqInput', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+          "decorators": [],
+          "function_ast_sha256": "29c499e653b0efe9897e2b9bf59e07b18836e567a94e0342a820d7598a0025cf"
+        },
+        {
+          "module": "sglang.srt.managers.scheduler",
+          "point": "Scheduler.handle_generate_request",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='recv_req', annotation=Name(id='TokenizedGenerateReqInput', ctx=Load()))], kwonlyargs=[arg(arg='mm_input_error', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kw_defaults=[Constant(value=None)], defaults=[])",
+          "decorators": [],
+          "function_ast_sha256": "c4fa9715eef31801949a453c5d8a5ee19a57ba8d8fdc6b89592593dabfbf47df"
+        },
+        {
+          "module": "sglang.srt.managers.schedule_batch",
+          "point": "Req.__init__",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='rid', annotation=Name(id='str', ctx=Load())), arg(arg='origin_input_text', annotation=Name(id='str', ctx=Load())), arg(arg='origin_input_ids', annotation=Subscript(value=Name(id='array', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='sampling_params', annotation=Name(id='SamplingParams', ctx=Load())), arg(arg='return_logprob', annotation=Name(id='bool', ctx=Load())), arg(arg='top_logprobs_num', annotation=Name(id='int', ctx=Load())), arg(arg='dllm_config', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='DllmConfig', ctx=Load()), ctx=Load())), arg(arg='token_ids_logprob', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='return_sampling_mask', annotation=Name(id='bool', ctx=Load())), arg(arg='sampling_logprobs_mode', annotation=Name(id='SamplingLogprobsMode', ctx=Load())), arg(arg='return_flat_raw_top_logprobs', annotation=Name(id='bool', ctx=Load())), arg(arg='stream', annotation=Name(id='bool', ctx=Load())), arg(arg='origin_input_ids_unpadded', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='array', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='lora_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='input_embeds', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='float', ctx=Load()), ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='positional_embed_overrides', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PositionalEmbeds', ctx=Load()), ctx=Load())), arg(arg='token_type_ids', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='session', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='Session', ctx=Load()), ctx=Load())), arg(arg='custom_logit_processor', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='require_reasoning', annotation=Name(id='bool', ctx=Load())), arg(arg='return_hidden_states', annotation=Name(id='ReturnHiddenStatesMode', ctx=Load())), arg(arg='return_routed_experts', annotation=Name(id='bool', ctx=Load())), arg(arg='routed_experts_start_len', annotation=Name(id='int', ctx=Load())), arg(arg='return_indexer_topk', annotation=Name(id='bool', ctx=Load())), arg(arg='eos_token_ids', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='Set', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='bootstrap_host', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='bootstrap_port', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='bootstrap_room', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='disagg_mode', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='DisaggregationMode', ctx=Load()), ctx=Load())), arg(arg='routed_dp_rank', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='disagg_prefill_dp_rank', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='kv_hints', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='KvHintsEnvelope', ctx=Load()), ctx=Load())), arg(arg='vocab_size', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='priority', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='metrics_collector', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='SchedulerMetricsCollector', ctx=Load()), ctx=Load())), arg(arg='extra_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='routing_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='dimensions', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='http_worker_ipc', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='time_stats', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='Union', ctx=Load()), slice=Tuple(elts=[Name(id='APIServerReqTimeStats', ctx=Load()), Name(id='DPControllerReqTimeStats', ctx=Load())], ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='return_pooled_hidden_states', annotation=Name(id='bool', ctx=Load())), arg(arg='multi_item_delimiter_indices', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='token_indices_to_pool', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='decision_layout', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='session_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='cache_salt', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=False), Constant(value=0), Constant(value=None), Constant(value=None), Constant(value=False), Constant(value='selected'), Constant(value=False), Constant(value=False), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=False), Constant(value=False), Constant(value=0), Constant(value=False), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None)])",
+          "decorators": [],
+          "function_ast_sha256": "2b1cbfc2bbbb3dad00659fe16dfaddeeef433ca6fa65f1a40f159b67ba9f6c6e"
+        },
+        {
+          "module": "sglang.srt.managers.tp_worker",
+          "point": "TpModelWorker.forward_batch_generation",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='batch', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='ScheduleBatch', ctx=Load()), ctx=Load())), arg(arg='forward_batch', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='ForwardBatch', ctx=Load()), ctx=Load())), arg(arg='pp_proxy_tensors', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PPProxyTensors', ctx=Load()), ctx=Load())), arg(arg='is_verify', annotation=Name(id='bool', ctx=Load())), arg(arg='skip_attn_backend_init', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='bool', ctx=Load()), ctx=Load()))], kwonlyargs=[arg(arg='capture_hidden_mode', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='CaptureHiddenMode', ctx=Load()), ctx=Load())), arg(arg='return_kv_loc_plan', annotation=Name(id='bool', ctx=Load()))], kw_defaults=[Constant(value=None), Constant(value=False)], defaults=[Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=None)])",
+          "decorators": [],
+          "function_ast_sha256": "25c583a79d971571061d1d80f09bd72e396cc0112e5024fd9aca1c1143b0203d"
+        },
+        {
+          "module": "sglang.srt.model_executor.model_runner",
+          "point": "ModelRunner.forward",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='forward_batch', annotation=Name(id='ForwardBatch', ctx=Load())), arg(arg='skip_attn_backend_init', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='bool', ctx=Load()), ctx=Load())), arg(arg='pp_proxy_tensors', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PPProxyTensors', ctx=Load()), ctx=Load())), arg(arg='reinit_attn_backend', annotation=Name(id='bool', ctx=Load())), arg(arg='split_forward_count', annotation=Name(id='int', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=1)])",
+          "decorators": [],
+          "function_ast_sha256": "cec0afbd00f9f8747da1acca03de2e80cfb62d833e0b80d2ff34e3381bf5f120"
+        },
+        {
+          "module": "sglang.srt.model_executor.runner.eager_runner",
+          "point": "EagerRunner.load_batch",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='forward_batch', annotation=Name(id='ForwardBatch', ctx=Load())), arg(arg='pp_proxy_tensors')], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[Constant(value=None)])",
+          "decorators": [],
+          "function_ast_sha256": "8eaaec1e649d1ad7c5ead083feed0dd6842497b4ed6c3d71eb274f6b1afa4084"
         }
       ]
     },
@@ -112,6 +196,42 @@
         "sglang/srt/entrypoints/openai/protocol.py": {
           "sha256": "7e21d4825126d3bc93b7eaba82507263d001761fac226ccb1d1617b5f72b8235",
           "size": 89549
+        },
+        "sglang/srt/managers/scheduler.py": {
+          "sha256": "cb8f6de62ad1e200df34114cbcffec747e16d667eddbc719ccb9052723e8b4e5",
+          "size": 282156
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "sha256": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7",
+          "size": 178701
+        },
+        "sglang/srt/managers/tp_worker.py": {
+          "sha256": "1e4b9d76c83e640a5d9a774a13e7a546df4537f89511f2ab74410a0ec86c43dd",
+          "size": 33081
+        },
+        "sglang/srt/model_executor/model_runner.py": {
+          "sha256": "2ef478a3c5093c476e606c46d182184722350dd87e3e84284ef421eb4cf624f0",
+          "size": 109090
+        },
+        "sglang/srt/model_executor/forward_batch_info.py": {
+          "sha256": "9a7df5e3994b50ad519efc09c532bba4f8a6f26c36f764de64811d32b05f9744",
+          "size": 106749
+        },
+        "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py": {
+          "sha256": "3cd9da4d67263b2cbb1541a80768988b82428768a9e91cec942f14e3e2880e4a",
+          "size": 93405
+        },
+        "sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py": {
+          "sha256": "532f87c4d096e4f41c98bc4ce67011fdba53d661f5142fad12dfb0f9f8e4f8f4",
+          "size": 108896
+        },
+        "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py": {
+          "sha256": "4cdf861b6dbf61d2875598602c77855df06910784fcec43c89fc132cc99bf217",
+          "size": 9317
+        },
+        "sglang/srt/model_executor/runner/eager_runner.py": {
+          "sha256": "6ac59ed3d5758e52298054b822852e877a17c75de47c3e83709a00b92967d591",
+          "size": 19721
         }
       },
       "points": [
@@ -170,6 +290,54 @@
           "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='request', annotation=Name(id='CompletionRequest', ctx=Load())), arg(arg='raw_request', annotation=Name(id='Request', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
           "decorators": [],
           "function_ast_sha256": "6c190c03ee388122d3c057dd3e4eec4411a043f78864cabc9e978d2687d35b0d"
+        },
+        {
+          "module": "sglang.srt.managers.tokenizer_manager",
+          "point": "TokenizerManager._send_one_request",
+          "async": true,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='tokenized_obj', annotation=Subscript(value=Name(id='Union', ctx=Load()), slice=Tuple(elts=[Name(id='TokenizedGenerateReqInput', ctx=Load()), Name(id='TokenizedEmbeddingReqInput', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+          "decorators": [],
+          "function_ast_sha256": "29c499e653b0efe9897e2b9bf59e07b18836e567a94e0342a820d7598a0025cf"
+        },
+        {
+          "module": "sglang.srt.managers.scheduler",
+          "point": "Scheduler.handle_generate_request",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='recv_req', annotation=Name(id='TokenizedGenerateReqInput', ctx=Load()))], kwonlyargs=[arg(arg='mm_input_error', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kw_defaults=[Constant(value=None)], defaults=[])",
+          "decorators": [],
+          "function_ast_sha256": "c4fa9715eef31801949a453c5d8a5ee19a57ba8d8fdc6b89592593dabfbf47df"
+        },
+        {
+          "module": "sglang.srt.managers.schedule_batch",
+          "point": "Req.__init__",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='rid', annotation=Name(id='str', ctx=Load())), arg(arg='origin_input_text', annotation=Name(id='str', ctx=Load())), arg(arg='origin_input_ids', annotation=Subscript(value=Name(id='array', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='sampling_params', annotation=Name(id='SamplingParams', ctx=Load())), arg(arg='return_logprob', annotation=Name(id='bool', ctx=Load())), arg(arg='top_logprobs_num', annotation=Name(id='int', ctx=Load())), arg(arg='dllm_config', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='DllmConfig', ctx=Load()), ctx=Load())), arg(arg='token_ids_logprob', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='return_sampling_mask', annotation=Name(id='bool', ctx=Load())), arg(arg='sampling_logprobs_mode', annotation=Name(id='SamplingLogprobsMode', ctx=Load())), arg(arg='return_flat_raw_top_logprobs', annotation=Name(id='bool', ctx=Load())), arg(arg='stream', annotation=Name(id='bool', ctx=Load())), arg(arg='origin_input_ids_unpadded', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='array', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='lora_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='input_embeds', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='float', ctx=Load()), ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='positional_embed_overrides', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PositionalEmbeds', ctx=Load()), ctx=Load())), arg(arg='token_type_ids', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='session', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='Session', ctx=Load()), ctx=Load())), arg(arg='custom_logit_processor', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='require_reasoning', annotation=Name(id='bool', ctx=Load())), arg(arg='return_hidden_states', annotation=Name(id='ReturnHiddenStatesMode', ctx=Load())), arg(arg='return_routed_experts', annotation=Name(id='bool', ctx=Load())), arg(arg='routed_experts_start_len', annotation=Name(id='int', ctx=Load())), arg(arg='return_indexer_topk', annotation=Name(id='bool', ctx=Load())), arg(arg='eos_token_ids', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='Set', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='bootstrap_host', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='bootstrap_port', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='bootstrap_room', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='disagg_mode', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='DisaggregationMode', ctx=Load()), ctx=Load())), arg(arg='routed_dp_rank', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='disagg_prefill_dp_rank', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='kv_hints', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='KvHintsEnvelope', ctx=Load()), ctx=Load())), arg(arg='vocab_size', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='priority', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='metrics_collector', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='SchedulerMetricsCollector', ctx=Load()), ctx=Load())), arg(arg='extra_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='routing_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='dimensions', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='http_worker_ipc', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='time_stats', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='Union', ctx=Load()), slice=Tuple(elts=[Name(id='APIServerReqTimeStats', ctx=Load()), Name(id='DPControllerReqTimeStats', ctx=Load())], ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='return_pooled_hidden_states', annotation=Name(id='bool', ctx=Load())), arg(arg='multi_item_delimiter_indices', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='token_indices_to_pool', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='decision_layout', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='session_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='cache_salt', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=False), Constant(value=0), Constant(value=None), Constant(value=None), Constant(value=False), Constant(value='selected'), Constant(value=False), Constant(value=False), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=False), Constant(value=False), Constant(value=0), Constant(value=False), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None), Constant(value=None)])",
+          "decorators": [],
+          "function_ast_sha256": "7e006eecb9c8b6da94dc6574a697c3502cec5f193c80fa47d039fd7800c2b96d"
+        },
+        {
+          "module": "sglang.srt.managers.tp_worker",
+          "point": "TpModelWorker.forward_batch_generation",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='batch', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='ScheduleBatch', ctx=Load()), ctx=Load())), arg(arg='forward_batch', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='ForwardBatch', ctx=Load()), ctx=Load())), arg(arg='pp_proxy_tensors', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PPProxyTensors', ctx=Load()), ctx=Load())), arg(arg='is_verify', annotation=Name(id='bool', ctx=Load())), arg(arg='skip_attn_backend_init', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='bool', ctx=Load()), ctx=Load()))], kwonlyargs=[arg(arg='capture_hidden_mode', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='CaptureHiddenMode', ctx=Load()), ctx=Load())), arg(arg='return_kv_loc_plan', annotation=Name(id='bool', ctx=Load()))], kw_defaults=[Constant(value=None), Constant(value=False)], defaults=[Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=None)])",
+          "decorators": [],
+          "function_ast_sha256": "9fdf2ef0bdde929d886b6e5de6c8ab7e784c02818c390292691c239646080968"
+        },
+        {
+          "module": "sglang.srt.model_executor.model_runner",
+          "point": "ModelRunner.forward",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='forward_batch', annotation=Name(id='ForwardBatch', ctx=Load())), arg(arg='skip_attn_backend_init', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='bool', ctx=Load()), ctx=Load())), arg(arg='pp_proxy_tensors', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PPProxyTensors', ctx=Load()), ctx=Load())), arg(arg='reinit_attn_backend', annotation=Name(id='bool', ctx=Load())), arg(arg='split_forward_count', annotation=Name(id='int', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=1)])",
+          "decorators": [],
+          "function_ast_sha256": "70a486b2ab543986429880935e8260c5ce5e2a1e1b2ba05e96a97f78765a9b2b"
+        },
+        {
+          "module": "sglang.srt.model_executor.runner.eager_runner",
+          "point": "EagerRunner.load_batch",
+          "async": false,
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='forward_batch', annotation=Name(id='ForwardBatch', ctx=Load())), arg(arg='pp_proxy_tensors')], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[Constant(value=None)])",
+          "decorators": [],
+          "function_ast_sha256": "8eaaec1e649d1ad7c5ead083feed0dd6842497b4ed6c3d71eb274f6b1afa4084"
         }
       ]
     }

@@ -41,7 +41,7 @@ from .kubernetes_container_config import KubernetesContainerConfigExecutor
 from .direct_route import DirectRouteExecutor
 from .fake import FakeExecutor
 from .role_route import RoleRouteExecutor
-from .kubernetes_routes import KubernetesDirectRouteExecutor, KubernetesRoleRouteExecutor
+from .kubernetes_routes import kubernetes_routes
 from .credential_exposure import CredentialExposureExecutor
 from .kubernetes_credential_exposure import KubernetesCredentialExposureExecutor
 from .kubernetes_observed_input import KubernetesObservedInputValidationExecutor
@@ -67,7 +67,7 @@ from .kubernetes_log_integrity import KubernetesLogIntegrityExecutor
 from .unix_ipc import UnixIPCExecutor
 from .usage_report import BoundaryEgressDispatch
 from .api_transport import APITransportExecutor
-from .kubernetes_api_transport import KubernetesAPITransportExecutor
+from .kubernetes_api_transport import kubernetes_api_transport
 from .kubernetes_route_record import KubernetesRouteRecordExecutor
 from .kubernetes_observation import KubernetesRequiredEventExecutor
 from .kubernetes_observation_state import KubernetesObservationStateExecutor
@@ -148,8 +148,10 @@ EXECUTORS: dict[str, Callable[[dict[str, Any]], Executor]] = {
     "fake": lambda cfg: FakeExecutor(cfg.get("fake", {}).get("scenario", "pass"), cfg.get("fake", {}).get("scenarios", {})),
     "direct_route:real": lambda cfg: DirectRouteExecutor(cfg.get("direct_route", {}), environ=cfg.get("_runtime_environ")),
     "role_route:real": lambda cfg: RoleRouteExecutor(cfg.get("role_route", {}), environ=cfg.get("_runtime_environ")),
-    "direct_route:kubernetes": lambda cfg: _with_kubernetes_config(cfg, "direct_route", KubernetesDirectRouteExecutor),
-    "role_route:kubernetes": lambda cfg: _with_kubernetes_config(cfg, "role_route", KubernetesRoleRouteExecutor),
+    "direct_route:kubernetes": lambda cfg: _with_kubernetes_config(cfg, "direct_route",
+        lambda settings, **pins: kubernetes_routes("direct_route", settings, **pins)),
+    "role_route:kubernetes": lambda cfg: _with_kubernetes_config(cfg, "role_route",
+        lambda settings, **pins: kubernetes_routes("role_route", settings, **pins)),
     "container_config:real": lambda cfg: ContainerConfigExecutor(cfg.get("container_config", {})),
     "container_config:kubernetes": lambda cfg: _with_kubernetes_config(cfg, "container_config", KubernetesContainerConfigExecutor),
     "credential_exposure:real": lambda cfg: CredentialExposureExecutor(cfg.get("credential_exposure", {})),
@@ -174,7 +176,7 @@ EXECUTORS: dict[str, Callable[[dict[str, Any]], Executor]] = {
     "unix_ipc:real": lambda cfg: UnixIPCExecutor(cfg.get("unix_ipc", {}), environ=cfg.get("_runtime_environ")),
     "boundary_egress:real": lambda cfg: BoundaryEgressDispatch(cfg.get("boundary_egress", {})),
     "api_transport:real": lambda cfg: APITransportExecutor(cfg.get("api_transport", {})),
-    "api_transport:kubernetes": lambda cfg: _with_kubernetes_config(cfg, "api_transport", KubernetesAPITransportExecutor),
+    "api_transport:kubernetes": lambda cfg: _with_kubernetes_config(cfg, "api_transport", kubernetes_api_transport),
     "structured_tools_cpu:reference-cpu": lambda cfg: StructuredToolsCPUExecutor(cfg.get("structured_tools_cpu", {})),
     "structured_tools_target031_cpu:source031": lambda cfg: StructuredToolsTarget031CPUExecutor(cfg.get("structured_tools_target031_cpu", {})),
 }
@@ -237,6 +239,23 @@ def build_executor(
     approval_sha256: str | None = None,
 ) -> Executor:
     """실행 설정에 lab_activation·record_attestation이 있으면 해당 계층을 덧씌운다."""
+    from guard.configuration import SAVED_GATEWAY_CHECKS, SAVED_GATEWAY_OPTION, SAVED_GATEWAY_PIN
+
+    settings = cfg.get(executor)
+    if type(settings) is dict and {SAVED_GATEWAY_OPTION, SAVED_GATEWAY_PIN}.intersection(settings):
+        from guard.adapters.engine_provider import get_provider
+
+        if (impl != "kubernetes" or executor not in SAVED_GATEWAY_CHECKS.values()
+                or cfg.get("lab_activation") or cfg.get("record_attestation")
+                or set(settings) != {"target", SAVED_GATEWAY_OPTION, SAVED_GATEWAY_PIN}):
+            raise ValueError("GATEWAY_SAVED_CONFIGURATION_INVALID")
+        provider = get_provider(engine or _ENVIRONMENT.get()[0])
+        saved_factory = provider.evidence_contract("gateway_saved_normal_factory")
+        if saved_factory is None:
+            raise ValueError("GATEWAY_SAVED_CONFIGURATION_INVALID")
+        hashes = cfg.get("_kubernetes_target_sha256_by_executor")
+        target_hash = hashes.get(executor) if type(hashes) is dict else cfg.get("_kubernetes_target_sha256")
+        return saved_factory(executor, settings, expected_target_sha256=target_hash)
     if factory is None:
         bound_engine, bound_version = _ENVIRONMENT.get()
         factory = resolve_executor(executor, impl, engine=engine or bound_engine, version=version or bound_version)
@@ -289,8 +308,16 @@ def build_executor(
             return KubernetesNormalGraphCaptureExecutor(
                 settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
     if executor == "supply_boot":
+        from guard.configuration import SUPPLY_INPUT_SNAPSHOT_OPTION
+
         settings = cfg.get(executor)
         if type(settings) is dict:
+            if SUPPLY_INPUT_SNAPSHOT_OPTION in settings:
+                from .kubernetes_supply_input_snapshot import KubernetesSupplyInputSnapshotExecutor
+
+                if impl != "kubernetes" or cfg.get("lab_activation") or cfg.get("record_attestation"):
+                    raise ValueError("SUPPLY_INPUT_SNAPSHOT_SCOPE_INVALID")
+                return _with_kubernetes_config(cfg, executor, KubernetesSupplyInputSnapshotExecutor)
             modes = {
                 **dict.fromkeys(BOOT_IDENTITY_OPTIONS.values(), (KubernetesNormalBootIdentityExecutor, BOOT_IDENTITY_SCOPE_ERROR)),
                 NORMAL_FILE_READS_OPTION: (KubernetesSupplyBootExecutor, NORMAL_FILE_READS_SCOPE_ERROR),
@@ -309,6 +336,20 @@ def build_executor(
                         or cfg.get("record_attestation")):
                     raise ValueError(scope_error)
                 pins = {"expected_target_sha256": cfg.get("_kubernetes_target_sha256")}
+                if executor_type is KubernetesNormalStartupLoadExecutor:
+                    from guard.adapters.engine_provider import PROVIDERS
+                    provider = PROVIDERS.get(engine or _ENVIRONMENT.get()[0])
+                    selected_factory = (provider.evidence_contract('normal_startup_load_factory',
+                        version or _ENVIRONMENT.get()[1]) if provider is not None else None)
+                    if selected_factory is not None:
+                        return selected_factory(settings, **pins)
+                if executor_type in {KubernetesNormalCompileCacheExecutor, KubernetesNormalSafetensorsReaderExecutor}:
+                    from guard.adapters.engine_provider import PROVIDERS
+                    provider = PROVIDERS.get(engine or _ENVIRONMENT.get()[0])
+                    selected_factory = (provider.evidence_contract('normal_supply_metadata_factory',
+                        version or _ENVIRONMENT.get()[1]) if provider is not None else None)
+                    if selected_factory is not None:
+                        return selected_factory(settings, **pins)
                 if issubclass(executor_type, KubernetesNormalConfigParserExecutor):
                     pins["expected_approval_sha256"] = approval_sha256
                 return executor_type(settings, **pins)

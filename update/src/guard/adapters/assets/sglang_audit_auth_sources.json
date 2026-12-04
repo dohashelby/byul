@@ -20,6 +20,11 @@
           "ast_sha256": "89a006c6402ee79267fd99939ec40b77f8fe074a2991b91f47b058fe8b4e5779",
           "line": 74,
           "end_line": 151
+        },
+        "auth.add_api_key_middleware": {
+          "ast_sha256": "fc8e09a6d8ee3106419f7745e28d61e294e1057597e298dc363e7178545ae768",
+          "line": 154,
+          "end_line": 213
         }
       }
     },
@@ -42,6 +47,11 @@
           "ast_sha256": "89a006c6402ee79267fd99939ec40b77f8fe074a2991b91f47b058fe8b4e5779",
           "line": 74,
           "end_line": 151
+        },
+        "auth.add_api_key_middleware": {
+          "ast_sha256": "fc8e09a6d8ee3106419f7745e28d61e294e1057597e298dc363e7178545ae768",
+          "line": 154,
+          "end_line": 213
         }
       }
     }

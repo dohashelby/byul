@@ -59,18 +59,39 @@ def world(tmp_path, monkeypatch, version='0.5.23', cid='REQ-08', damage=None):
                 assert request['body'][values['reused_token_fields'][index]] == [7, 8]
             rejected = phase == 'challenge' and damage == 'challenge-rejected'
             modules = state['modules']
+            tokenized = None
             async def app(scope, receive, send):
+                nonlocal tokenized
                 if not rejected and damage != 'native-missing':
                     obj = input_obj(modules)
                     # Only the fixture/native code sees these values. Observer keeps references/lengths.
                     obj.mm_processor_kwargs = {'code_revision': Secret()} if phase == 'challenge' and cid == 'SUP-08' else None
-                    adapted, _ = modules[sensor.CHAT].OpenAIServingChat()._convert_to_internal_request(obj, types.SimpleNamespace(scope=scope))
-                    await modules[sensor.TOKENIZER].TokenizerManager()._tokenize_one_request(adapted)
+                    convert = modules[sensor.CHAT].OpenAIServingChat()._convert_to_internal_request
+                    adapted, _ = await asyncio.get_running_loop().run_in_executor(
+                        None, convert, obj, types.SimpleNamespace(scope=scope))
+                    manager = modules[sensor.TOKENIZER].TokenizerManager()
+                    if cid == 'REQ-08' and phase != 'challenge':
+                        assert request['body']['rid'] == request['headers']['X-Request-Id']
+                        adapted.rid = request['body']['rid']
+                    tokenized = await manager._tokenize_one_request(adapted)
+                    if cid == 'REQ-08' and phase != 'challenge':
+                        await manager._send_one_request(tokenized)
                 await send({'type': 'http.response.body', 'body': b'opaque', 'more_body': False})
             async def receive(): return {'type': 'http.request', 'body': b'opaque'}
             async def send(message): pass
-            asyncio.run(state['helper'].Middleware(app)({'type': 'http', 'method': 'POST', 'path': '/v1/chat/completions',
+            asyncio.run(state['helper']._BASE.INPUT_PATH_MIDDLEWARE(app)({'type': 'http', 'method': 'POST', 'path': '/v1/chat/completions',
                 'headers': [(b'x-request-id', request['headers']['X-Request-Id'].encode())]}, receive, send))
+            if tokenized is not None and cid == 'REQ-08' and phase != 'challenge':
+                receiver = modules[sensor.SCHEDULER].Scheduler()
+                req = receiver.handle_generate_request(tokenized)
+                batch_types = modules[sensor.SCHEDULE_BATCH]
+                if damage == 'other-worker-object':
+                    req = batch_types.Req(req.rid, None, req.origin_input_ids)
+                batch = batch_types.ScheduleBatch([req])
+                worker = modules[sensor.TP_WORKER].TpModelWorker()
+                assert worker.forward_batch_generation(batch) is batch
+                if damage == 'repeated-receipt':
+                    receiver.handle_generate_request(tokenized)
             document = {'model': 'fixture-model', 'choices': [{'message': {'role': 'assistant', 'content': PRIVATE}, 'finish_reason': 'length'}],
                 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
             return response(request, document, 400 if rejected else 500 if damage == 'normal' and phase == 'before' else 200)
@@ -105,6 +126,21 @@ def test_source_bound_controls_and_native_structure_reach_judge_without_consumpt
     assert all(t['qualified_frontend_response_identity'] is False for t in analysis['trials'])
     if cid == 'REQ-08':
         assert summary['owned_token_fixture_count'] == 2
+        normal = [t for t in analysis['trials'] if t['phase'] != 'challenge']
+        for trial in normal:
+            transfer = trial['normal_input_transfer']
+            assert trial['normal_input_transfer_gap'] is None
+            assert transfer['tokenizer_input_length'] == transfer['scheduler_input_length'] == 2
+            assert transfer['known_input_lengths_match'] is True
+            assert transfer['tokenizer_process_context'] != transfer['scheduler_process_context']
+            assert transfer['token_values_equal_verified'] is transfer['actual_worker_consumption_verified'] is False
+            assert transfer['constructor_received_same_input_object'] is True
+            assert transfer['scheduler_request_original_input_length'] == 2
+            assert transfer['model_worker_gap'] is None
+            worker, = transfer['model_worker_calls']
+            assert worker['same_original_input_object'] is True
+            assert worker['original_input_length'] == 2
+        assert all('normal_input_transfer' not in t for t in analysis['trials'] if t['phase'] == 'challenge')
         assert draft.observations['reused_input_violations'].value is None and draft.observations['reused_input_violations'].collected is False
         assert draft.observations['reused_input_state'].collected is draft.observations['reused_matrix_complete'].value is False
     else:
@@ -150,12 +186,37 @@ def test_policy_static_support_and_mixed_family_dispatch_do_not_touch_runtime(tm
     with pytest.raises(ValueError, match='POLICY_SCOPE_UNSUPPORTED'): e.validate_policy(PACK.checks['REQ-08'], changed)
 
 
+def test_repeated_scheduler_receipt_of_normal_rid_is_ambiguous(tmp_path, monkeypatch):
+    env, _, _, cfg, values, runner, _, _ = world(tmp_path, monkeypatch, damage='repeated-receipt')
+    executor = build_executor('input_validation', 'kubernetes', {'input_validation': cfg}, engine='sglang', version='0.5.23')
+    executor.runner = runner
+    draft = executor.run(PACK.checks['REQ-08'], env, values, None, tmp_path / 'work')
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    trials = [t for t in summary['analysis']['trials'] if t['phase'] in {'before', 'after'}]
+    assert all(t['normal_input_transfer'] is None and t['normal_input_transfer_gap'] == 'scheduler_receive_ambiguous'
+               for t in trials)
+
+
+def test_different_worker_object_with_same_normal_rid_does_not_attach_to_scheduler_request(tmp_path, monkeypatch):
+    env, _, _, cfg, values, runner, _, _ = world(tmp_path, monkeypatch, damage='other-worker-object')
+    executor = build_executor('input_validation', 'kubernetes', {'input_validation': cfg}, engine='sglang', version='0.5.23')
+    executor.runner = runner
+    draft = executor.run(PACK.checks['REQ-08'], env, values, None, tmp_path / 'work')
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    for trial in summary['analysis']['trials']:
+        if trial['phase'] in {'before', 'after'}:
+            transfer = trial['normal_input_transfer']
+            assert transfer['constructor_received_same_input_object'] is True
+            assert transfer['model_worker_calls'] == []
+            assert transfer['model_worker_gap'] == 'model_worker_forward_unobserved'
+
+
 def test_equal_operation_and_owner_hashes_in_different_processes_do_not_join(tmp_path, monkeypatch):
     env, _, _, cfg, values, runner, _, _ = world(tmp_path, monkeypatch)
     executor = build_executor('input_validation', 'kubernetes', {'input_validation': cfg}, engine='sglang', version='0.5.23')
     executor.runner = runner;draft = executor.run(PACK.checks['REQ-08'], env, values, None, tmp_path / 'work')
     summary = json.loads(draft.artifacts[0].path.read_bytes());native = deepcopy(summary['native'])
-    first, = native['projection']['recordings'];second = deepcopy(first)
+    first = native['projection']['recordings'][0];second = deepcopy(first)
     first['summary']['calls'] = [c for c in first['summary']['calls'] if not c['point'].endswith('_create_tokenized_object')]
     second['summary']['calls'] = [c for c in second['summary']['calls'] if not c['point'].endswith('_validate_one_request')]
     second['summary']['context']['pid'] += 1

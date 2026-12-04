@@ -19,9 +19,10 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_ST
                                  reviewed_dispatch_scope, reviewed_normal_executors,
                                  GATEWAY_RECORD_SNAPSHOT_OPTION,
                                  INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR,
-                                 KUBERNETES_BOUND_CHECK_OPTIONS,
+                                 KUBERNETES_BOUND_CHECK_OPTIONS, SAVED_GATEWAY_OPTION, saved_gateway_requested,
                                  NORMAL_COMPILE_CACHE_SCOPE_ERROR, NORMAL_FILE_READS_SCOPE_ERROR,
                                  NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
+                                 OWNED_GRAPH_BOOT_LOG_OPTION,
                                  NORMAL_REQUEST_LATENCY_SCOPE_ERROR, NORMAL_SERVING_READINESS_SCOPE_ERROR,
                                  NORMAL_SAFETENSORS_READER_SCOPE_ERROR,
                                  NORMAL_STARTUP_LOAD_SCOPE_ERROR,
@@ -50,6 +51,7 @@ from guard.core.change_selection import build_context
 from guard.input_matrix_policy import PROFILE as INPUT_MATRIX_PROFILE
 from guard.models import DataOrigin, Evidence, ExecStatus, Mode, Side, new_id, sha256_hex, utcnow
 from guard.models.objects import Artifact
+from guard.store.baseline_checkpoint import publish_baseline_absence, publish_baseline_checkpoint
 from guard.store.packs import put_pack
 from guard.runtime.docker import Docker
 from guard.runtime import generation_readiness, sandbox
@@ -91,6 +93,15 @@ def _baseline_ran_without_abort(evidence) -> bool:
     return ExecStatus.COMPLETED in states and ExecStatus.ABORTED not in states
 
 
+def _baseline_transition_eligible(evidence, *, reviewed):
+    if any(item.execution.cleanup_errors for item in evidence):
+        return False
+    if reviewed:
+        return any(item.execution.status == ExecStatus.COMPLETED and item.data_origin == DataOrigin.MEASURED
+                   for item in evidence)
+    return _baseline_ran_without_abort(evidence)
+
+
 def _credentials(cfg, gateway_profile):
     cfg = deepcopy(cfg)
     cfg.setdefault("direct_route", {}).setdefault("roles", {"allowed": "GUARD_UPDATE_GENERAL"})
@@ -114,11 +125,14 @@ def _sandbox_profile_supported(options):
             and options.get("engine_profile", "default") in sandbox.ENGINE_PROFILES)
 
 
-def _kubernetes_transition(envs, side_configs, options, *, startup_trials=None):
+def _kubernetes_transition(envs, side_configs, options, *, startup_trials=None, candidate_target_paths=()):
     constructor, extra = KubernetesTransition, {}
     if startup_trials is not None:
         from guard.runtime.candidate_startup_transition import CandidateStartupTransition
         constructor, extra = CandidateStartupTransition, {'startup_trials':startup_trials}
+    if options.get("baseline_evidence_checkpoint") is True:
+        extra["require_baseline_absence"] = True
+        extra["candidate_target_paths"] = candidate_target_paths
     return constructor(
         envs, side_configs, timeout=options.get("transition_timeout", 300),
         poll_interval=options.get("transition_poll_interval", 0.25),
@@ -189,8 +203,17 @@ def update_inputs(envs, cfg: dict):
                     raise ValueError(f"{side}: target identity differs from ENV; regenerate/verify target metadata")
 
     transition_cfgs, transition_executors = _kubernetes_transition_configurations(side_cfgs)
+    options = cfg.get("update", {})
+    checkpoint = options.get("baseline_evidence_checkpoint", False)
+    if (type(checkpoint) is not bool
+            or any(c.get("update", {}).get("baseline_evidence_checkpoint", False) is not checkpoint
+                   for c in side_cfgs.values())
+            or checkpoint and (mode != "external" or not transition_executors
+                               or options.get("kubernetes_candidate_binding") != "after_baseline"
+                               or any(c.get("update", {}).get("kubernetes_candidate_binding") != "after_baseline"
+                                      for c in side_cfgs.values()))):
+        raise ValueError("BASELINE_CHECKPOINT_CONFIGURATION_INVALID")
     if transition_executors:
-        options = cfg.get("update", {})
         if mode != "external" or options.get("kubernetes_transition", True) is not True:
             raise ValueError("KUBERNETES_TRANSITION_REQUIRED")
         paths = [c.get(transition_executors[0], {}).get("target") for c in side_cfgs.values()]
@@ -231,6 +254,7 @@ def _validate_requested_normal_scopes(cfg, pack, allowed_checks):
             or normal_startup_load_requested(cfg)
             or normal_token_input_requested(cfg)
             or retry_record_snapshot_requested(cfg)
+            or saved_gateway_requested(cfg)
             or any(normal_token_input_requested(raw) for raw in sides.values())):
         bounded_metadata_scopes((merge_config(cfg, sides.get(side, {})) for side in ("baseline", "candidate")),
                                 pack, allowed_checks)
@@ -247,7 +271,10 @@ def _bounded_kubernetes_targets(raw, selected):
         except ValueError:
             continue  # Per-check execution reports the malformed configuration.
         option = kubernetes_bound_option(check_id, effective)
-        if type(effective) is not dict or effective.get(option) is not True:
+        if type(effective) is not dict:
+            continue
+        selected_mode = option in effective if option == SAVED_GATEWAY_OPTION else effective.get(option) is True
+        if not selected_mode:
             continue
         section = effective.get("normal") if check_id == "SUP-05" and option != SUP05_CONFIG_PARSER_OPTION else effective
         target = section.get("target") if type(section) is dict else None
@@ -266,13 +293,15 @@ def _pin_prebound_kubernetes_targets(raw, env, paths, target_snapshots):
             gateway_snapshot = (check_id == "OBS-01"
                 and for_check(raw, "required_event_record", check_id).get("required_event_record", {}).get(
                     GATEWAY_RECORD_SNAPSHOT_OPTION) is True)
+            ready_graph = (check_id == "REQ-20" and for_check(raw, "engine_sensor", check_id)["engine_sensor"].get(
+                OWNED_GRAPH_BOOT_LOG_OPTION) is True)
             hashes[check_id] = _scoped_target_sha256(
-                content, env, scoped_check=check_id, gateway_snapshot=gateway_snapshot)
+                content, env, scoped_check=check_id, gateway_snapshot=gateway_snapshot, ready_graph=ready_graph)
         except ValueError:
             continue  # The scoped executor will withhold dispatch without a verified hash.
 
 
-def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=None, config_parser=False):
+def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=None, config_parser=False, ready_graph=False):
     from guard.models import canonical_json, sha256_hex
     from guard.runtime.bounded import strict_json
     from guard.runtime.kubernetes_http import KubernetesBindingError, _validate as validate_target_binding
@@ -289,10 +318,15 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
                 from guard.executors.kubernetes_gateway_observation import snapshot_owner
                 snapshot_owner(target, binding)
             if scoped_check == "LIF-01":
-                from guard.executors.kubernetes_normal_startup_load import normal_startup_load_transport
-                if get_provider(env.engine.name).evidence_contract("startup_load_source", env) is None:
-                    raise ValueError("LIF01_BOOT_SOURCE_UNQUALIFIED")
-                normal_startup_load_transport(target, env, duration=1)
+                provider = get_provider(env.engine.name)
+                selected_validator = provider.evidence_contract('normal_startup_target_validator')
+                if selected_validator is not None:
+                    selected_validator(target, env)
+                else:
+                    from guard.executors.kubernetes_normal_startup_load import normal_startup_load_transport
+                    if provider.evidence_contract("startup_load_source", env) is None:
+                        raise ValueError("LIF01_BOOT_SOURCE_UNQUALIFIED")
+                    normal_startup_load_transport(target, env, duration=1)
             elif scoped_check == "LIF-03":
                 from guard.executors.kubernetes_normal_request_latency import normal_request_latency_transport
                 normal_request_latency_transport(target, env, duration=1)
@@ -305,16 +339,24 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
             elif scoped_check == "REQ-09":
                 from guard.executors.kubernetes_normal_token_input import normal_input_transports
                 normal_input_transports(target, env, duration=1)
+            elif scoped_check == "REQ-20" and ready_graph:
+                from guard.executors.kubernetes_source_bound_graph_capture import ready_graph_log_transport
+                ready_graph_log_transport(target, env, duration=1)
             elif scoped_check == "REQ-20":
                 from guard.executors.kubernetes_normal_graph_capture import normal_graph_capture_transport
                 if get_provider(env.engine.name).evidence_contract("graph_capture_source", env) is None:
                     raise ValueError("REQ20_CAPTURE_SOURCE_UNQUALIFIED")
                 normal_graph_capture_transport(target, env, duration=1)
             elif scoped_check == "SUP-07":
-                from guard.executors.kubernetes_normal_compile_cache import normal_compile_cache_transport
-                if get_provider(env.engine.name).evidence_contract("compile_cache_source", env) is None:
-                    raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
-                normal_compile_cache_transport(target, env, duration=1)
+                provider = get_provider(env.engine.name)
+                selected_validator = provider.evidence_contract('normal_compile_cache_target_validator')
+                if selected_validator is not None:
+                    selected_validator(target, env)
+                else:
+                    from guard.executors.kubernetes_normal_compile_cache import normal_compile_cache_transport
+                    if provider.evidence_contract("compile_cache_source", env) is None:
+                        raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
+                    normal_compile_cache_transport(target, env, duration=1)
             elif scoped_check == "SUP-05" and config_parser:
                 from guard.executors.kubernetes_normal_config_parser import parser_transport
                 parser_transport(target, env, duration=1)
@@ -325,10 +367,15 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
                 from guard.executors.kubernetes_installed_plugin_inventory import installed_plugin_inventory_transport
                 installed_plugin_inventory_transport(target, env, duration=1)
             elif scoped_check == "SUP-12":
-                from guard.executors.kubernetes_normal_safetensors_reader import normal_safetensors_reader_transport
-                if get_provider(env.engine.name).evidence_contract("safetensors_reader_source", env) is None:
-                    raise ValueError("SUP12_SAFETENSORS_READER_SOURCE_UNQUALIFIED")
-                normal_safetensors_reader_transport(target, env, duration=1)
+                provider = get_provider(env.engine.name)
+                selected_validator = provider.evidence_contract('normal_safetensors_reader_target_validator')
+                if selected_validator is not None:
+                    selected_validator(target, env)
+                else:
+                    from guard.executors.kubernetes_normal_safetensors_reader import normal_safetensors_reader_transport
+                    if provider.evidence_contract("safetensors_reader_source", env) is None:
+                        raise ValueError("SUP12_SAFETENSORS_READER_SOURCE_UNQUALIFIED")
+                    normal_safetensors_reader_transport(target, env, duration=1)
             return sha256_hex(canonical_json(target))
     except (KeyError, TypeError, ValueError, KubernetesBindingError):
         pass
@@ -422,10 +469,7 @@ def _run_update_trial(store, pack, plan, envs, cfg, run_dir, prepared, *, replac
     if mode == "external" and allowed_checks is not None:
         selected = {item.check_id: item.executor for item in plan.items if item.selected and item.check_id in allowed_checks}
         target_paths = {side: _bounded_kubernetes_targets(raw, selected) for side, raw in side_cfgs.items()}
-        if all(reviewed_normal_executors(raw) for raw in side_cfgs.values()):
-            from guard.runtime.campaign_target_bindings import CampaignTargetBindings
-            campaign_targets=CampaignTargetBindings(envs,side_cfgs,selected,
-                candidate_binding=cfg.get('update',{}).get('kubernetes_candidate_binding','prebound'))
+        campaign_targets = _campaign_target_bindings(envs, side_cfgs, selected, cfg.get("update", {}))
         if cfg.get("update", {}).get("kubernetes_candidate_binding", "prebound") == "prebound":
             target_snapshots = {path: None for paths in target_paths.values() for path in paths.values() if path is not None}
             if campaign_targets is not None:
@@ -438,6 +482,15 @@ def _run_update_trial(store, pack, plan, envs, cfg, run_dir, prepared, *, replac
     with provider_leases(envs, options) as leases:
         return _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, replace_manual,
                                  target_paths, target_snapshots, normal_file_hashes, campaign_targets=campaign_targets)
+
+
+def _campaign_target_bindings(envs, side_cfgs, selected, options):
+    if not all(reviewed_normal_executors(raw) for raw in side_cfgs.values()):
+        return None
+    from guard.runtime.campaign_target_bindings import CampaignTargetBindings
+
+    return CampaignTargetBindings(envs, side_cfgs, selected,
+        candidate_binding=options.get("kubernetes_candidate_binding", "prebound"))
 
 
 def _record_plan(run_dir: Path, plan_id: str):
@@ -473,9 +526,21 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
         set(c.executors.values()) == {"common-input"} for c in rc.side_configs.values()
     )
     result = _TrialResult()
+    checkpoint_required = cfg.get("update", {}).get("baseline_evidence_checkpoint") is True
+    checkpoint_raw = None
 
     def dispatch(side):
         result.evidence.extend(run_plan_locked(store, pack, plan, rc, only_side=side))
+
+    def baseline_evidence():
+        return [e for e in result.evidence if e.side == Side.baseline and e.execution.attempt_id == rc.attempt_id]
+
+    def record_baseline_absence():
+        raw = publish_baseline_absence(run_dir, checkpoint_raw)
+        try:
+            result.diagnostics.append(_diagnostic_artifact(store, "baseline-absence.json", raw))
+        except Exception:
+            result.errors.append("baseline: BASELINE_ABSENCE_DIAGNOSTIC_STORE_UNAVAILABLE")
     kube_transition = None
     transition_cfgs, transition_executors = _kubernetes_transition_configurations(side_cfgs)
     reviewed = bool(side_cfgs) and all(reviewed_normal_executors(c) for c in side_cfgs.values())
@@ -490,8 +555,9 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
             if len(trials) > 1:
                 raise ValueError('STARTUP_TRANSITION_MULTIPLE_TRIALS')
             startup_trials[side] = trials[0] if trials else None
-        extra = {'startup_trials':startup_trials} if any(startup_trials.values()) else {}
-        kube_transition = _kubernetes_transition(envs, transition_cfgs, cfg.get("update", {}), **extra)
+        kube_transition = _kubernetes_transition(envs, transition_cfgs, cfg.get("update", {}),
+            startup_trials=startup_trials if any(startup_trials.values()) else None,
+            candidate_target_paths=sorted(campaign_targets.paths("candidate")) if campaign_targets else ())
     candidate_blocked = None
     for side, env in zip((Side.baseline, Side.candidate), envs):
         side_cfg = rc.side_configs[side.value]
@@ -505,27 +571,27 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                     if side==Side.baseline:
                         kube_transition.prepare_baseline()
                     else:
-                        previous_evidence = [e for e in result.evidence if e.side == Side.baseline
-                                             and e.execution.attempt_id == rc.attempt_id]
+                        previous_evidence = baseline_evidence()
+                        if not _baseline_transition_eligible(previous_evidence, reviewed=reviewed):
+                            raise ValueError("BASELINE_EXECUTION_FAILED")
                         if reviewed:
-                            if (not any(e.execution.status == ExecStatus.COMPLETED and e.data_origin == DataOrigin.MEASURED
-                                        for e in previous_evidence)
-                                    or any(e.execution.cleanup_errors for e in previous_evidence)):
-                                raise ValueError("BASELINE_EXECUTION_FAILED")
                             for earlier in previous_evidence:
                                 if earlier.execution.status == ExecStatus.ABORTED:
                                     collection_abort = _REVIEWED_COLLECTION_ABORTS.get(earlier.check_id)
                                     # These readers collect separately bound inputs on each side.
                                     if collection_abort is None or earlier.execution.abort_reason != collection_abort:
                                         side_cfg.check_abort_reasons[earlier.check_id] = "REVIEWED_NORMAL_BASELINE_CHECK_ABORTED"
-                        elif not _baseline_ran_without_abort(previous_evidence):
-                            raise ValueError("BASELINE_EXECUTION_FAILED")
-                        kube_transition.candidate_ready()
+                        if checkpoint_required:
+                            kube_transition.candidate_ready(on_baseline_absent=record_baseline_absence)
+                        else:
+                            kube_transition.candidate_ready()
                     side_cfg.kubernetes_target_pins = {
                         name:kube_transition.transports[side.value].target_sha256
                         for name in kube_transition.executors}
                     if hasattr(kube_transition, 'startup_target_pins'):
                         pins = kube_transition.startup_target_pins(side.value)
+                        if pins:
+                            side_cfg.before_ordinary_checks = partial(kube_transition.wait_for_ordinary_ready, side.value)
                         prior = side_cfg.raw.get('_kubernetes_target_sha256_by_check', {})
                         side_cfg.raw['_kubernetes_target_sha256_by_check'] = {**prior, **pins}
                 except Exception:
@@ -549,6 +615,24 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                 (e.execution.status == ExecStatus.ABORTED and not offline_comparison and not reviewed) for e in result.evidence
             ):
                 candidate_blocked = 'BASELINE_EXECUTION_FAILED'
+            if side == Side.baseline and checkpoint_required:
+                try:
+                    receipt, checkpoint_raw = publish_baseline_checkpoint(store, plan, run_dir, rc.attempt_id, result.evidence,
+                        transition_eligible=(candidate_blocked is None and side_cfg.abort_reason is None
+                                             and _baseline_transition_eligible(baseline_evidence(), reviewed=reviewed)),
+                        baseline_transport=kube_transition.transports["baseline"])
+                except Exception:
+                    candidate_blocked = "BASELINE_CHECKPOINT_UNAVAILABLE"
+                    result.errors.append("baseline: BASELINE_CHECKPOINT_UNAVAILABLE")
+                else:
+                    if not receipt["candidate_transition_eligible"]:
+                        candidate_blocked = "BASELINE_CHECKPOINT_TRANSITION_BLOCKED"
+                    try:
+                        artifact = _diagnostic_artifact(store, "baseline-checkpoint.json", checkpoint_raw)
+                        result.diagnostics.append(artifact)
+                        result.diagnostic_refs.append(f"Baseline evidence checkpoint: {artifact.path}")
+                    except Exception:
+                        result.errors.append("baseline: BASELINE_CHECKPOINT_DIAGNOSTIC_STORE_UNAVAILABLE")
             continue
         options = side_cfg.raw.get("update", {})
         effective, keys = _credentials(side_cfg.raw, options.get("gateway_profile", "single"))
@@ -809,6 +893,7 @@ def _run_validation_trial(store, pack, plan, env, cfg, run_dir, effective, manag
 
 
 def _validate_deferred_inputs(check, settings, config, policy):
+    from guard.configuration import SGLANG_GATEWAY_PRODUCER_SHA256
     from guard.executors import run_binding
     from guard.executors.kubernetes_credential_copy import KubernetesCredentialCopyRecordExecutor
     from guard.readiness_support import validate_reviewed_declared_policy
@@ -827,13 +912,20 @@ def _validate_deferred_inputs(check, settings, config, policy):
         raise run_binding.RunBindingUnavailable("RUN_BINDING_CONFIG_INVALID")
     # These two stages validate the real record session, producer and actor declarations without opening a target.
     run_binding._stage_2(check, settings, recorded, issued_at)
-    run_binding._stage_3(check, settings, recorded, issued_at)
+    files, _, _ = run_binding._stage_3(check, settings, recorded, issued_at)
+    if (check.id == "OBS-01" and SGLANG_GATEWAY_PRODUCER_SHA256 in settings
+            and files["record_producer_sha256"] != settings[SGLANG_GATEWAY_PRODUCER_SHA256]):
+        raise ValueError("SGLANG_GATEWAY_RECORD_PRODUCER_CHANGED")
     if check.id == "PLT-12":
+        from guard.executors import sglang_copy_mount
+
         inventory_key = run_binding.RUN_FILE_KEYS[check.id]
         policy_key = run_binding.POLICY_DOCUMENT_KEYS[check.id]
-        KubernetesCredentialCopyRecordExecutor(settings)._bound_inventory({
+        inventory = KubernetesCredentialCopyRecordExecutor(settings)._bound_inventory({
             **values, inventory_key: run_binding.file_hash(check.id, inventory_key, settings),
             policy_key: run_binding.policy_document_sha256(check.id, policy_key, values)})
+        if files["record_producer_sha256"] == sglang_copy_mount.SOURCE_SHA256:
+            sglang_copy_mount.declaration(inventory)
 
 
 def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
@@ -841,17 +933,28 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
     """Read-only preparation check of the full plan and explicit static Kubernetes scope."""
     from guard.core import reviewed_normal_dispatch
     from guard.executors import registry, run_binding
+    from guard.executors.kubernetes_candidate_initialization import KubernetesCandidateInitializationExecutor
+    from guard.executors.kubernetes_candidate_model_selection import KubernetesCandidateModelSelectionExecutor
+    from guard.executors.kubernetes_candidate_profiler_control import KubernetesCandidateProfilerControlExecutor
+    from guard.executors.kubernetes_candidate_request_control import KubernetesCandidateRequestControlExecutor
+    from guard.executors.kubernetes_candidate_supply_load import KubernetesCandidateSupplyLoadExecutor
+    from guard.executors.kubernetes_candidate_supply_metadata import KubernetesCandidateSupplyMetadataExecutor
     from guard.executors.kubernetes_initialization import KubernetesInitializationExecutor
-    from guard.executors.kubernetes_installed_plugin_inventory import KubernetesInstalledPluginInventoryExecutor
+    from guard.executors.kubernetes_installed_plugin_inventory import (
+        KubernetesInstalledPluginInventoryExecutor, installed_plugin_groups,
+    )
     from guard.executors.kubernetes_ipc_product import KubernetesIPCProductExecutor
     from guard.executors.kubernetes_log_integrity import KubernetesLogIntegrityExecutor
+    from guard.executors.kubernetes_model_template_snapshot import KubernetesModelTemplateSnapshotExecutor
     from guard.executors.kubernetes_normal_compile_cache import KubernetesNormalCompileCacheExecutor
     from guard.executors.kubernetes_normal_graph_capture import KubernetesNormalGraphCaptureExecutor
+    from guard.executors.kubernetes_source_bound_graph_capture import KubernetesSourceBoundGraphCaptureExecutor
     from guard.executors.kubernetes_normal_request_latency import KubernetesNormalRequestLatencyExecutor
     from guard.executors.kubernetes_normal_safetensors_reader import KubernetesNormalSafetensorsReaderExecutor
     from guard.executors.kubernetes_normal_serving_readiness import KubernetesNormalServingReadinessExecutor
     from guard.executors.kubernetes_normal_startup_load import KubernetesNormalStartupLoadExecutor
     from guard.executors.kubernetes_normal_token_input import KubernetesNormalTokenInputExecutor
+    from guard.executors.kubernetes_stored_response_source import KubernetesStoredResponseSourceExecutor
     from guard.executors.kubernetes_observation import KubernetesRequiredEventExecutor
     from guard.executors.kubernetes_passive_egress_policy import KubernetesPassiveEgressPolicyExecutor
     from guard.executors.kubernetes_record_access_product import KubernetesRecordAccessExecutor
@@ -860,6 +963,8 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
     from guard.executors.kubernetes_sampling import KubernetesSamplingExecutor
     from guard.executors.kubernetes_stream_buffer import KubernetesStreamBufferExecutor
     from guard.executors.kubernetes_supply_boot import KubernetesSupplyBootExecutor
+    from guard.executors.kubernetes_supply_input_snapshot import KubernetesSupplyInputSnapshotExecutor
+    from guard.configuration import SUPPLY_INPUT_SNAPSHOT_OPTION
     from guard.executors.lifecycle_transition import (LifecycleTransitionExecutor, REDEPLOY_CHECKS, REDEPLOY_SIDE_REUSE,
                                                       generation_identity, redeployment_side_reuse)
     from guard.core.preflight import validate_pack
@@ -951,6 +1056,15 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                    "excluded_check_ids": excluded_ids}
         managed = prepared[0] == "managed"
         selected_ids = [item.check_id for item in selected]
+        if not single and not managed and cfg.get("update", {}).get("baseline_evidence_checkpoint") is True:
+            try:
+                targets = _campaign_target_bindings(envs, prepared[1],
+                    {item.check_id: item.executor for item in executable}, cfg["update"])
+            except ValueError as exc:
+                record("candidate-target-freshness", False, error_detail(exc))
+            else:
+                if targets is not None:
+                    record("candidate-target-freshness", True, "Selected candidate overlay paths are absent")
         config_for_check = {} if managed else {side: cache(partial(for_check, c)) for side, c in prepared[1].items()}
         input_errors = []
         failed_support_sides = set()
@@ -1035,27 +1149,140 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                          and option in settings)
                     config_parser = explicit_observer and option == SUP05_CONFIG_PARSER_OPTION
                     normal_file_read = explicit_observer and item.check_id == "SUP-05" and not config_parser
+                    ready_graph = (explicit_observer and item.check_id == "REQ-20"
+                                   and settings.get(OWNED_GRAPH_BOOT_LOG_OPTION) is True)
+                    sglang_supply = (explicit_observer and selected_env.engine.name == "sglang"
+                                     and item.check_id in {"LIF-01", "SUP-07", "SUP-12"})
+                    sglang_normal = (kube and selected_env.engine.name == "sglang" and type(settings) is dict
+                                     and settings.get(option) is True and item.check_id in {
+                                         "LIF-03", "LIF-04", "OBS-02", "PLT-02", "PLT-06", "REQ-09", "REQ-10", "REQ-11"})
                     reviewed_campaign = kube and c.get("update", {}).get(REVIEW_ALL_SELECTED) is True
+                    staged_checkpoint = (reviewed_campaign and not prebound
+                                         and cfg.get("update", {}).get("baseline_evidence_checkpoint") is True)
                     reviewed_record = (reviewed_campaign and item.check_id in REVIEWED_RECORD_CASES
                                        and reviewed_normal_dispatch.uses_reviewed_entry(item.check_id, settings))
                     reviewed_prepared = reviewed_campaign and item.check_id in REVIEWED_PREPARED_CASES
                     deferred_record_target = (reviewed_record or reviewed_prepared) and side == "candidate" and not prebound
                     deferred_input = deferred_record_target and item.check_id in REVIEWED_DEFERRED_CASES
                     expected_target = None
+                    deferred_scoped_target = False
                     if kube and not deferred_record_target and option and type(settings) is dict and settings.get(option) is True:
                         path = Path(settings["normal"]["target"] if normal_file_read else settings["target"])
-                        if not path.is_file() or path.is_symlink():
+                        deferred_scoped_target = (
+                            (item.check_id in {"SUP-10", "PLT-07"} or ready_graph or sglang_supply or sglang_normal)
+                            and side == "candidate" and staged_checkpoint
+                            and settings["target"] == side_cfg.get(item.executor, {}).get("target")
+                            and not (path.exists() or path.is_symlink())
+                        )
+                        if not deferred_scoped_target and (not path.is_file() or path.is_symlink()):
                             raise ValueError("KUBERNETES_SCOPED_TARGET_INVALID")
-                        with path.open("rb") as stream:
-                            expected_target = _scoped_target_sha256(stream.read(65537), selected_env,
-                                gateway_snapshot=settings.get(GATEWAY_RECORD_SNAPSHOT_OPTION) is True,
-                                scoped_check=item.check_id, config_parser=config_parser)
+                        if not deferred_scoped_target:
+                            with path.open("rb") as stream:
+                                expected_target = _scoped_target_sha256(stream.read(65537), selected_env,
+                                    gateway_snapshot=settings.get(GATEWAY_RECORD_SNAPSHOT_OPTION) is True,
+                                    scoped_check=item.check_id, config_parser=config_parser, ready_graph=ready_graph)
                     executor = (registry.build_executor(item.executor, implementation, c,
                                     engine=selected_env.engine.name, version=selected_env.engine.version, factory=factory)
-                                if explicit_observer else factory(c))
+                                if explicit_observer or sglang_normal or settings.get(SUPPLY_INPUT_SNAPSHOT_OPTION) is True
+                                else factory(c))
+                    if isinstance(executor, KubernetesSupplyInputSnapshotExecutor):
+                        values = policy.values.get(item.check_id, {})
+                        strategy = executor.prepared_declaration(check_def, selected_env, values)
+                        path = Path(settings["target"])
+                        if path.is_symlink():
+                            raise ValueError("SUPPLY_INPUT_SNAPSHOT_TARGET_UNVERIFIED")
+                        if (side == "candidate" and staged_checkpoint and not path.exists()
+                                and settings["target"] == side_cfg.get(item.executor, {}).get("target")):
+                            deferred_input = True
+                            raise ValueError("SUPPLY_INPUT_CANDIDATE_TARGET_DEFERRED")
+                        executor.target_inputs(selected_env, strategy)
+                    if staged_checkpoint and (
+                            isinstance(executor, (KubernetesCandidateInitializationExecutor, KubernetesCandidateModelSelectionExecutor))
+                            or isinstance(executor, KubernetesCandidateRequestControlExecutor)
+                            and item.check_id in {"REQ-12", "LIF-12"}):
+                        path = Path(settings["target"])
+                        common = Path(side_cfg.get(item.executor, {}).get("target", ""))
+                        startup = isinstance(executor, KubernetesCandidateInitializationExecutor)
+                        separate_target = path.resolve() != common.resolve()
+                        if (not common.name or separate_target != startup or path.is_symlink()
+                                or path.exists() and not path.is_file()):
+                            raise ValueError("CANDIDATE_CONTROL_TARGET_PATH_INVALID")
+                        declared = run_binding.run_config(c, item.check_id)
+                        if (startup and (type(declared) is not dict or declared.keys() != {"scenario"})
+                                or not startup and declared is not None):
+                            raise ValueError("RUN_BINDING_CONFIG_INVALID")
+                        executor.prepared_declaration(check_def, selected_env, policy.values.get(item.check_id, {}))
+                        if side == "candidate" and not path.exists():
+                            run_binding.window(check_def.executor, utcnow(), policy.valid_from, policy.valid_until)
+                            deferred_input = True
+                            reasons = {"LIF-07": "STARTUP_ADMISSION_CANDIDATE_TARGET_DEFERRED",
+                                       "REQ-05": "MODEL_SELECTION_CANDIDATE_TARGET_DEFERRED"}
+                            raise ValueError(reasons.get(item.check_id, "REQUEST_CONTROL_CANDIDATE_TARGET_DEFERRED"))
+                    if deferred_scoped_target:
+                        values = policy.values.get(item.check_id, {})
+                        if sglang_normal:
+                            if not reviewed_normal_dispatch.eligible(check_def, settings, executor, env=selected_env):
+                                raise ValueError("REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
+                            if item.check_id == "LIF-04":
+                                executor.prepared_declaration(check_def, values)
+                                run_binding.window(check_def.executor, utcnow(), policy.valid_from, policy.valid_until)
+                            else:
+                                executor.validate_policy(check_def, values)
+                            reason = "SGLANG_NORMAL_CANDIDATE_TARGET_DEFERRED"
+                        elif ready_graph:
+                            if not isinstance(executor, KubernetesSourceBoundGraphCaptureExecutor):
+                                raise ValueError("REQ20_CAPTURE_TARGET_OR_SOURCE_UNVERIFIED")
+                            executor.prepared_declaration(check_def, selected_env, values)
+                            reason = "GRAPH_BOOT_LOG_CANDIDATE_TARGET_DEFERRED"
+                        elif sglang_supply:
+                            if not isinstance(executor, (KubernetesCandidateSupplyLoadExecutor,
+                                                         KubernetesCandidateSupplyMetadataExecutor)):
+                                raise ValueError("SGLANG_SUPPLY_CANDIDATE_EXECUTOR_UNVERIFIED")
+                            executor.prepared_declaration(check_def, selected_env, values)
+                            reason = "SGLANG_SUPPLY_CANDIDATE_TARGET_DEFERRED"
+                        elif item.check_id == "SUP-10":
+                            installed_plugin_groups(selected_env)
+                            executor.validate_policy(check_def, values)
+                            reason = "PLUGIN_INVENTORY_CANDIDATE_TARGET_DEFERRED"
+                        else:
+                            from guard.adapters.engine_profiles import supports
+
+                            if not supports(selected_env.engine.name, selected_env.engine.version, "boundary_egress"):
+                                raise ValueError("PLT07_CILIUM_TARGET_UNVERIFIED")
+                            executor.validate_policy(check_def, values)
+                            reason = "CILIUM_CANDIDATE_TARGET_DEFERRED"
+                        if run_binding.run_config(c, item.check_id) is not None:
+                            raise ValueError(f"RUN_BINDING_{item.check_id.replace('-', '')}_NORMAL_SCOPE_INVALID")
+                        deferred_input = True
+                        raise ValueError(reason)
+                    if kube and isinstance(executor, KubernetesStoredResponseSourceExecutor):
+                        executor.prepared_sources(check_def, selected_env, policy.values.get(item.check_id, {}),
+                                                  run_binding.run_config(c, item.check_id))
+                        path = Path(settings["target"])
+                        if (side == "candidate" and staged_checkpoint
+                                and settings["target"] == side_cfg.get(item.executor, {}).get("target")
+                                and not (path.exists() or path.is_symlink())):
+                            run_binding.window(check_def.executor, utcnow(), policy.valid_from, policy.valid_until)
+                            deferred_input = True
+                            raise ValueError("STORED_RESPONSE_CANDIDATE_TARGET_DEFERRED")
+                    if kube and isinstance(executor, KubernetesCandidateProfilerControlExecutor):
+                        target_path = executor.prepared_declaration(check_def, selected_env,
+                            policy.values.get(item.check_id, {}))
+                        if side == "candidate" and not prebound and not (target_path.exists() or target_path.is_symlink()):
+                            run_binding.window(check_def.executor, utcnow(), policy.valid_from, policy.valid_until)
+                            deferred_input = True
+                            raise ValueError("PROFILER_CANDIDATE_TARGET_DEFERRED")
+                    if kube and isinstance(executor, KubernetesModelTemplateSnapshotExecutor):
+                        ready = executor.prepared_inputs(check_def, selected_env, policy.values.get(item.check_id, {}),
+                                                         defer_target=side == "candidate" and not prebound)
+                        if not ready:
+                            deferred_input = True
+                            raise ValueError("MODEL_TEMPLATE_CANDIDATE_TARGET_DEFERRED")
                     if reviewed_record or reviewed_prepared:
                         if not reviewed_normal_dispatch.eligible(check_def, settings, executor, env=selected_env):
                             raise ValueError("REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
+                    if reviewed_record and item.check_id in {"OBS-01", "PLT-12"} and "prepared" in settings:
+                        executor.prepared_auth_witness(check_def, selected_env)
                     if reviewed_prepared:
                         executor.prepared_recording()
                     if deferred_input:
@@ -1089,34 +1316,35 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                         if normal_file_read:
                             executor.normal_file_read_inputs(selected_env, values)
                         if kube and expected_target is not None:
-                            if (prebound and item.check_id == "REQ-09"
+                            normal_target_preparation = prebound or (staged_checkpoint and sglang_normal)
+                            if (normal_target_preparation and item.check_id == "REQ-09"
                                     and isinstance(executor, KubernetesNormalTokenInputExecutor)):
                                 executor.prepared_normal_token_input(check_def, selected_env, values,
                                                                      expected_target_sha256=expected_target)
-                            if (prebound and item.check_id == "REQ-10"
+                            if (normal_target_preparation and item.check_id == "REQ-10"
                                     and getattr(check_def, "collection_profile", None) is None
                                     and isinstance(executor, KubernetesSamplingExecutor)):
                                 executor.prepared_normal_sampling(check_def, selected_env, values,
                                                                   expected_target_sha256=expected_target)
                                 continue
-                            if (prebound and item.check_id == "LIF-04" and run_binding.stages_for(check_def) == (1,)
+                            if (normal_target_preparation and item.check_id == "LIF-04" and run_binding.stages_for(check_def) == (1,)
                                     and isinstance(executor, KubernetesStreamBufferExecutor)):
                                 executor.prepared_normal_stream(check_def, selected_env, values,
                                                                  expected_target_sha256=expected_target)
                                 continue  # The validated normal stream uses no role keys.
-                            if (prebound and item.check_id == "OBS-02"
+                            if (normal_target_preparation and item.check_id == "OBS-02"
                                     and isinstance(executor, KubernetesNormalServingReadinessExecutor)):
                                 executor.prepared_normal_serving_readiness(check_def, selected_env, values,
                                                                            expected_target_sha256=expected_target)
-                            if (prebound and item.check_id == "LIF-03"
+                            if (normal_target_preparation and item.check_id == "LIF-03"
                                     and isinstance(executor, KubernetesNormalRequestLatencyExecutor)):
                                 executor.prepared_normal_request_latency(check_def, selected_env, values,
                                                                          expected_target_sha256=expected_target)
-                            if (prebound and item.check_id == "LIF-01"
+                            if ((prebound or sglang_supply) and item.check_id == "LIF-01"
                                     and isinstance(executor, KubernetesNormalStartupLoadExecutor)):
                                 executor.prepared_normal_startup_load(check_def, selected_env, values,
                                                                       expected_target_sha256=expected_target)
-                            if (prebound and item.check_id == "SUP-07"
+                            if ((prebound or sglang_supply) and item.check_id == "SUP-07"
                                     and isinstance(executor, KubernetesNormalCompileCacheExecutor)):
                                 executor.prepared_normal_compile_cache(check_def, selected_env, values,
                                                                        expected_target_sha256=expected_target)
@@ -1128,15 +1356,16 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     and isinstance(executor, KubernetesInstalledPluginInventoryExecutor)):
                                 executor.prepared_installed_plugin_inventory(check_def, selected_env, values,
                                                                              expected_target_sha256=expected_target)
-                            if (prebound and item.check_id == "SUP-12"
+                            if ((prebound or sglang_supply) and item.check_id == "SUP-12"
                                     and isinstance(executor, KubernetesNormalSafetensorsReaderExecutor)):
                                 executor.prepared_normal_reader(check_def, selected_env, values,
                                                                 expected_target_sha256=expected_target)
-                            if (prebound and item.check_id == "REQ-20"
+                            if ((prebound or ready_graph) and item.check_id == "REQ-20"
                                     and isinstance(executor, KubernetesNormalGraphCaptureExecutor)):
                                 executor.prepared_normal_graph_capture(check_def, selected_env, values,
                                                                        expected_target_sha256=expected_target)
-                            if (prebound and item.check_id == "PLT-02" and isinstance(executor, KubernetesIPCProductExecutor)
+                            if (normal_target_preparation and item.check_id == "PLT-02"
+                                    and isinstance(executor, KubernetesIPCProductExecutor)
                                     and not c.get("record_attestation") and not c.get("lab_activation")):
                                 executor.prepared_protected_paths(check_def, selected_env, values,
                                                                   expected_target_sha256=expected_target)
@@ -1191,7 +1420,11 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                             and "gateway" in policy.values.get(item.check_id, {}).get("required_targets", ())):
                         executor.prepared_gateway(selected_env)
                         continue  # The declared caller key is resolved only at runtime.
-                    executor.keys()
+                    # The executor protocol requires run(); only adapters that
+                    # expose a separate credential lookup preflight use keys().
+                    read_keys = getattr(executor, 'keys', None)
+                    if read_keys is not None:
+                        read_keys()
                 except Exception as exc:
                     detail = error_detail(exc)
                     if deferred_input and side not in failed_support_sides:

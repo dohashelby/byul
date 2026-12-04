@@ -42,11 +42,11 @@ def events(prepared):
     return result
 
 
-def wire(values):
+def wire(values, *, start_ns=100):
     previous, lines = '0' * 64, []
     for seq, (event, payload) in enumerate(values):
         line = canonical({'seq': seq, 'event': event, 'payload': payload,
-                          'previous_sha256': previous, 'monotonic_ns': 100 + seq})
+                          'previous_sha256': previous, 'monotonic_ns': start_ns + seq})
         lines.append(line)
         previous = hashlib.sha256(line).hexdigest()
     return b''.join(lines)

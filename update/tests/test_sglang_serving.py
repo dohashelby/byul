@@ -148,9 +148,13 @@ def test_sglang_tokenizer_window_and_control_reach_the_shipped_collector(tmp_pat
     assert "EXAMPLE-private-output" not in raw and "[23,41]" not in raw
 
 
-@pytest.mark.parametrize("version,cid", [(v, c) for v in ("0.5.22", "0.5.23")
-                                       for c in ("LIF-03", "REQ-10", "OBS-02")])
-def test_normal_consumers_collect_owned_example_responses_without_claiming_native_scope(tmp_path, version, cid):
+@pytest.mark.parametrize("version,cid,readiness_path", [
+    (version, check, path) for version in ("0.5.22", "0.5.23")
+    for check, path in (("LIF-03", "/ready"), ("REQ-10", "/ready"),
+                        ("OBS-02", "/ready"), ("OBS-02", "/health"), ("OBS-02", "/unsupported"))
+])
+def test_normal_consumers_collect_owned_example_responses_without_claiming_native_scope(tmp_path, version, cid,
+                                                                                      readiness_path):
     seen = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -198,7 +202,7 @@ def test_normal_consumers_collect_owned_example_responses_without_claiming_nativ
             document["kind"] = "Pod"
             if role == "engine":
                 document["spec"]["containers"][0]["readinessProbe"] = {
-                    "httpGet": {"path": "/health", "port": server.server_port}, "periodSeconds": 5}
+                    "httpGet": {"path": readiness_path, "port": server.server_port}, "periodSeconds": 5}
                 document["status"]["conditions"][0]["lastTransitionTime"] = "2026-10-26T00:00:11Z"
 
         world.mutate = ready
@@ -219,6 +223,11 @@ def test_normal_consumers_collect_owned_example_responses_without_claiming_nativ
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+    if readiness_path == "/unsupported":
+        assert seen == []
+        assert draft.status == ExecStatus.ABORTED
+        assert draft.abort_reason == "OBS02_NORMAL_BEFORE_READY_UNVERIFIED"
+        return
     assert len(seen) == 1, (draft.abort_reason, len(world.execs), [a.path.read_text(encoding="utf-8") for a in draft.artifacts])
     assert seen[0][0] == "/v1/completions" and seen[0][1] is None
     assert draft.status == ExecStatus.COMPLETED
@@ -230,6 +239,55 @@ def test_normal_consumers_collect_owned_example_responses_without_claiming_nativ
         assert draft.observations["runner_consumption_verified"].value is False
     else:
         assert draft.observations["activation_scope_complete"].value is False
+    if cid == "OBS-02":
+        summary = json.loads(draft.artifacts[0].path.read_bytes())
+        assert summary["observed_scope"]["readiness_before"]["readiness_probe"]["path"] == readiness_path
+
+
+@pytest.mark.parametrize('version,complete', [('0.5.22', True), ('0.5.23', True), ('0.5.23', False)])
+def test_owned_request_binding_keeps_ordinary_chat_pairs_without_attribution_claims(tmp_path, version, complete):
+    from guard.configuration import NORMAL_REQUEST_BINDING_OPTION
+    from guard.core.reviewed_normal_dispatch import eligible
+
+    env, target, path = bound_inputs(tmp_path, version)
+    world = World(target)
+    batches = []
+
+    def runner(argv, **kwargs):
+        if 'exec' not in argv:
+            return world.runner(argv, **kwargs)
+        requests = json.loads(kwargs['input_bytes'])['requests']
+        batches.append(requests)
+        rows = []
+        for req in requests:
+            assert req['url'].endswith('/v1/chat/completions') and req['headers'] == {}
+            assert set(req['body']) == {'model', 'messages', 'max_tokens', 'stream'} and req['body']['max_tokens'] == 1
+            mode = req['mode']
+            value = {'id': 'chatcmpl-example-' + req['id'], 'model': 'fixture-model',
+                     'object': 'chat.completion.chunk' if mode == 'sse' else 'chat.completion',
+                     'choices': [{'index': 0, 'finish_reason': 'length'}]}
+            rows.append({'id': req['id'], 'outcome': 200, 'capture_complete': True, 'eof': True,
+                         'content_type': 'text/event-stream' if mode == 'sse' else 'application/json',
+                         'terminal_seen': mode == 'sse' and complete, 'body': canonical_json(value).decode(),
+                         'events': [{'seq': 0, 'data': canonical_json(value).decode()},
+                                    {'seq': 1, 'data': '[DONE]'}] if mode == 'sse' else []})
+        return {'returncode': 0, 'stdout_bytes': canonical_json(rows), 'stderr_bytes': b'',
+                'capture': {'complete': True}}
+
+    settings = {'target': str(path), NORMAL_REQUEST_BINDING_OPTION: True}
+    check = PACK.checks['REQ-11']
+    executor = build_executor('request_binding', 'kubernetes', {'request_binding': settings,
+        '_kubernetes_target_sha256': sha256_hex(path.read_bytes())}, engine='sglang', version=version)
+    executor._kubectl_runner = runner
+    values = {'result_binding': 'originating_connection', 'client_request_id_trust': 'untrusted_correlation'}
+    assert eligible(check, settings, executor, env=env)
+    draft = executor.run(check, env, values, get_provider('sglang').adapter(), tmp_path / 'work')
+    assert [len(batch) for batch in batches] == [2, 2]
+    assert draft.status == (ExecStatus.COMPLETED if complete else ExecStatus.ABORTED)
+    assert draft.data_origin is DataOrigin.EXAMPLE
+    assert draft.observations['output_binding_verified'].collected is False
+    assert draft.observations['input_projection_verified'].collected is False
+    assert draft.observations['collection_complete'].value is False
 
 
 @pytest.mark.parametrize("executor", ["stream_buffer", "sampling_validation", "observation_state"])

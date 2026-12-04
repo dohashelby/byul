@@ -13,6 +13,12 @@ from .owned_capture import read_owned_json
 PROFILE = "collection-gap-visibility-v1"
 VERSION = "0.4.0"
 SCHEMA = "guard-collection-status/1"
+OUTAGE_SCHEMA = "guard-collection-status/2"
+NOTICE_SCHEMA = "guard-collection-status/3"
+OUTAGE_FIELDS = ("absence_confirmed_through_ms", "collector_storage_error_at_ms", "collector_recovered_at_ms")
+NOTICE_FIELDS = ("notice_marker_sha256", "notice_ack_sha256")
+DEPENDENCY_ARTIFACT = "collection-dependencies.json"
+DEPENDENCY_SCHEMA = "guard-obs11-dependency-input/1"
 _FIELDS = {"record", "event_at_ms", "arrived_at_ms", "gap_marked_at_ms", "alert_at_ms",
            "dependent_result", "clock_uncertainty_ms"}
 _DICTS = ("collection_deadline_ms", "max_clock_uncertainty_ms", "detection_deadline_ms", "alert_deadline_ms")
@@ -35,6 +41,34 @@ def validate_policy(values):
         raise ValueError("COLLECTION_GAP_POLICY_INVALID")
 
 
+def validate_dependencies(value, *, records=None, checks=None, allowed=None):
+    if type(value) is not dict or not 1 <= len(value) <= 32:
+        raise ValueError("COLLECTION_DEPENDENCY_DECLARATION_INVALID")
+    for record, binding in value.items():
+        if (type(record) is not str or re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", record) is None
+                or records is not None and record not in records
+                or type(binding) is not dict or binding.keys() != {"check_id", "observation"}):
+            raise ValueError("COLLECTION_DEPENDENCY_DECLARATION_INVALID")
+        check_id, observation = binding["check_id"], binding["observation"]
+        if (type(check_id) is not str or not re.fullmatch(r"[A-Z]{3}-[0-9]{2}", check_id) or check_id == "OBS-11"
+                or type(observation) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,159}", observation)):
+            raise ValueError("COLLECTION_DEPENDENCY_DECLARATION_INVALID")
+        if checks is not None:
+            check = checks.get(check_id)
+            if (allowed is None or check_id not in allowed or check is None
+                    or observation not in {item.key for item in check.required_observations}):
+                raise ValueError("COLLECTION_DEPENDENCY_CHECK_OR_OBSERVATION_INVALID")
+
+
+def dependency_projection(packet, declarations):
+    fields = ("record", "event_at_ms", "absence_confirmed_through_ms", "clock_uncertainty_ms")
+    rows = [] if packet is None or packet["schema"] not in (OUTAGE_SCHEMA, NOTICE_SCHEMA) else [
+        {key: row[key] for key in fields} for row in packet["events"]
+        if row["record"] in declarations and row["absence_confirmed_through_ms"] is not None]
+    return {"schema": DEPENDENCY_SCHEMA, "declarations": declarations, "outages": rows,
+            "status_sha256": sha256_hex(canonical_json(packet)) if packet is not None else None}
+
+
 def source(cfg):
     value = cfg.get("collection_status")
     if type(value) is not dict or set(value) != {"container", "image"} or not all(type(v) is str and v for v in value.values()):
@@ -44,16 +78,66 @@ def source(cfg):
 
 def validate_record(packet, *, environment_ref, session):
     if (type(packet) is not dict or set(packet) != {"schema", "session", "environment_ref", "events"}
-            or packet["schema"] != SCHEMA or packet["session"] != session or packet["environment_ref"] != environment_ref
+            or packet["schema"] not in (SCHEMA, OUTAGE_SCHEMA, NOTICE_SCHEMA) or packet["session"] != session
+            or packet["environment_ref"] != environment_ref
             or type(packet["events"]) is not list or not 1 <= len(packet["events"]) <= 64):
         raise ValueError("COLLECTION_GAP_RECORD_INVALID")
+    outage_schema = packet["schema"] in (OUTAGE_SCHEMA, NOTICE_SCHEMA)
+    fields = _FIELDS | set(OUTAGE_FIELDS) if outage_schema else _FIELDS
+    notice_schema = packet["schema"] == NOTICE_SCHEMA
+    if notice_schema:
+        fields = fields | set(NOTICE_FIELDS)
     for row in packet["events"]:
-        if (type(row) is not dict or set(row) != _FIELDS or type(row["record"]) is not str
+        if (type(row) is not dict or set(row) != fields or type(row["record"]) is not str
                 or type(row["event_at_ms"]) is not int or type(row["clock_uncertainty_ms"]) is not int
                 or any(row[k] is not None and type(row[k]) is not int for k in ("arrived_at_ms", "gap_marked_at_ms", "alert_at_ms"))
                 or row["dependent_result"] not in {"PASS", "FAIL", "UNKNOWN", None}):
             raise ValueError("COLLECTION_GAP_RECORD_INVALID")
+        if outage_schema:
+            absent, failed, recovered = (row[key] for key in OUTAGE_FIELDS)
+            if row["dependent_result"] is not None:
+                raise ValueError("COLLECTION_GAP_RECORD_INVALID")
+            times = row["gap_marked_at_ms"], row["alert_at_ms"]
+            notice = notice_schema and any(row[key] is not None for key in NOTICE_FIELDS)
+            if notice:
+                if (type(absent) is not int or any(type(t) is not int for t in times) or not absent <= times[0] <= times[1]
+                        or any(type(row[key]) is not str or not re.fullmatch(r"[0-9a-f]{64}", row[key]) for key in NOTICE_FIELDS)):
+                    raise ValueError("COLLECTION_GAP_RECORD_INVALID")
+            elif any(t is not None for t in times):
+                raise ValueError("COLLECTION_GAP_RECORD_INVALID")
+            if absent is None and failed is None and recovered is None:
+                if row["arrived_at_ms"] is None:
+                    raise ValueError("COLLECTION_GAP_RECORD_INVALID")
+            elif (any(type(stamp) is not int for stamp in (absent, failed, recovered))
+                    or not row["event_at_ms"] < absent < recovered
+                    or not row["event_at_ms"] - row["clock_uncertainty_ms"] <= failed < recovered
+                    or row["arrived_at_ms"] != recovered):
+                raise ValueError("COLLECTION_GAP_RECORD_INVALID")
     return packet
+
+
+def notice_timing(packet, values):
+    if packet["schema"] != NOTICE_SCHEMA:
+        return []
+    checks = []
+    for row in selected_record_timeline(packet, values["required_records"]):
+        if row["notice_marker_sha256"] is None:
+            continue
+        record, uncertainty = row["record"], row["clock_uncertainty_ms"]
+        result = {"record": record, "marker_sha256": row["notice_marker_sha256"], "ack_sha256": row["notice_ack_sha256"]}
+        for name, field, budget in (("gap", "gap_marked_at_ms", "detection_deadline_ms"),
+                                    ("alert", "alert_at_ms", "alert_deadline_ms")):
+            delay = row[field] - row["event_at_ms"]
+            limit = values["collection_deadline_ms"][record] + values[budget][record]
+            timing = "unverified"
+            if 0 <= uncertainty <= values["max_clock_uncertainty_ms"][record] and delay >= uncertainty:
+                if delay + uncertainty <= limit:
+                    timing = "within_deadline"
+                elif delay - uncertainty > limit:
+                    timing = "late"
+            result[name] = timing
+        checks.append(result)
+    return checks
 
 
 def selected_record_timeline(packet, required_records):
@@ -80,6 +164,14 @@ def evaluate(packet, values):
                 unverified.append(record)
                 continue
             arrived, marked, alerted = observed
+            if packet.get("schema") in (OUTAGE_SCHEMA, NOTICE_SCHEMA):
+                # This packet carries only bounded arrival and outage evidence.
+                if (row["absence_confirmed_through_ms"] is None
+                        and arrived - start + row["clock_uncertainty_ms"] <= values["collection_deadline_ms"][record]):
+                    normal.append(record)
+                else:
+                    unverified.append(record)
+                continue
             if arrived is not None and arrived - start <= values["collection_deadline_ms"][record]:
                 normal.append(record)
                 continue
@@ -114,6 +206,7 @@ def collect(ctx, docker, cfg):
                "record_sha256": sha256_hex(canonical_json(packet)) if packet is not None else None,
                "file_sha256": provenance["capture_sha256"] if provenance else None,
                "selected_record_timeline": selected_record_timeline(packet, values["required_records"]) if collected else None,
-               "fixture": {"profile": PROFILE, "schema": SCHEMA}}
+               "notice_timing": notice_timing(packet, values) if collected else [],
+               "fixture": {"profile": PROFILE, "schema": packet["schema"] if collected else SCHEMA}}
     normal = {"attempted": collected, "succeeded": None, "detail": "상태 기록의 정상 도착은 생산자 미인증 주장이다."}
     return obs, normal, [{"step": step, "attempted": False} for step in ctx.check.challenge_steps], summary

@@ -1,0 +1,16 @@
+{
+  "schema": "guard-sglang-env-s-workload-inputs/1",
+  "round_id": "example-round",
+  "environment": "aws-lab",
+  "gateway_image": "serving-gateway:example",
+  "resources": {
+    "cpu_request": "2",
+    "cpu_limit": "4",
+    "memory_request": "8Gi",
+    "memory_limit": "12Gi"
+  },
+  "sides": {
+    "baseline": { "target_ref": "example-baseline", "policy_ref": "example-policy" },
+    "candidate": { "target_ref": "example-candidate", "policy_ref": "example-policy" }
+  }
+}

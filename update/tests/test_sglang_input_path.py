@@ -21,8 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 PRIVATE = 'EXAMPLE-private-token-body-code-value'
 IO_SOURCE = b'''class GenerateReqInput: pass
 class EmbeddingReqInput: pass
-class TokenizedGenerateReqInput: pass
-class TokenizedEmbeddingReqInput: pass
+class BaseReq:
+    __slots__ = ('rid',)
+class TokenizedGenerateReqInput(BaseReq):
+    __slots__ = ('input_ids', 'mm_processor_kwargs')
+class TokenizedEmbeddingReqInput(BaseReq):
+    __slots__ = ('input_ids',)
 '''
 TM_SOURCE = b'''from types import SimpleNamespace
 GATE = ENTERED = ERROR = None
@@ -37,6 +41,7 @@ class TokenizerManager:
         if ERROR is not None: raise ERROR
         self._validate_one_request(obj, obj.input_ids)
         return self._create_tokenized_object(obj, None, obj.input_ids)
+    async def _send_one_request(self, tokenized_obj): return None
     def _validate_one_request(self, obj, input_ids):
         if ERROR is not None: raise ERROR
         return None
@@ -71,11 +76,24 @@ def fixture(tmp_path, monkeypatch, version='0.5.23', slot='req08', *, bundle=Non
     modules = {}
     sources = {sensor.IO: IO_SOURCE, sensor.TOKENIZER: TM_SOURCE, sensor.PROTOCOL: b'class ChatCompletionRequest: pass\n',
         sensor.CHAT: b'class OpenAIServingChat:\n    def _convert_to_internal_request(self, request, raw_request=None): return request, request\n',
-        sensor.COMPLETION: b'class OpenAIServingCompletion:\n    def _convert_to_internal_request(self, request, raw_request=None): return request, request\n'}
+        sensor.COMPLETION: b'class OpenAIServingCompletion:\n    def _convert_to_internal_request(self, request, raw_request=None): return request, request\n',
+        sensor.SCHEDULE_BATCH: b'''class Req:
+    def __init__(self, rid, origin_input_text, origin_input_ids, sampling_params=None):
+        self.rid, self.origin_input_ids = rid, origin_input_ids
+class ScheduleBatch:
+    def __init__(self, reqs): self.reqs = reqs
+''',
+        sensor.SCHEDULER: b'''class Scheduler:
+    def handle_generate_request(self, recv_req): return Req(recv_req.rid, None, recv_req.input_ids)
+''',
+        sensor.TP_WORKER: b'''class TpModelWorker:
+    def forward_batch_generation(self, batch): return batch
+'''}
     for name, raw in sources.items():
         path = tmp_path / (name.rsplit('.', 1)[-1] + '.py');path.write_bytes(raw);base.SOURCE_SHA[name] = sha(raw)
         m = types.ModuleType(name)
         if name == sensor.TOKENIZER: m.TokenizedGenerateReqInput = modules[sensor.IO].TokenizedGenerateReqInput
+        if name == sensor.SCHEDULER: m.Req = modules[sensor.SCHEDULE_BATCH].Req
         monkeypatch.setitem(sys.modules, name, m)
         base.CheckedLoader(name, importlib.machinery.SourceFileLoader(name, str(path)), observer).exec_module(m)
         modules[name] = m
@@ -85,7 +103,7 @@ def fixture(tmp_path, monkeypatch, version='0.5.23', slot='req08', *, bundle=Non
 def sha(raw): return hashlib.sha256(raw).hexdigest()
 
 
-def recording(prepared, events, context):
+def recording(prepared, events, context, *, start_ns=100):
     row = release(prepared['version']);settings, filename = sensor.session_paths(prepared['slot'])
     start = {'schema': sensor.SCHEMA, 'profile': sensor.PROFILE, 'commit': row['source_commit'], 'session': prepared['session'],
         'slot': prepared['slot'], 'settings_sha256': prepared['assets'][settings.rsplit('/', 1)[-1]]['sha256'],
@@ -95,13 +113,13 @@ def recording(prepared, events, context):
     values = [('START', start), *deepcopy(events), ('END', {'reason': 'SEALED'})]
     for event, p in values:
         if event == 'MODULE' and p.get('verified'): p['source_sha256'] = row['sources'][p['module'].replace('.', '/') + '.py']['sha256']
-    return wire(values)
+    return wire(values, start_ns=start_ns)
 
 
-def wire(values):
+def wire(values, *, start_ns=100):
     previous, rows = '0' * 64, []
     for seq, (event, p) in enumerate(values):
-        raw = canonical({'seq': seq, 'event': event, 'payload': p, 'previous_sha256': previous, 'monotonic_ns': seq + 100})
+        raw = canonical({'seq': seq, 'event': event, 'payload': p, 'previous_sha256': previous, 'monotonic_ns': seq + start_ns})
         rows.append(raw);previous = sha(raw)
     return b''.join(rows)
 
@@ -121,7 +139,7 @@ def input_obj(modules):
 async def request(helper, slot, app):
     async def receive(): return {'type': 'http.request', 'body': b'opaque'}
     async def send(message): assert message['body'] == b'opaque'
-    return await helper.Middleware(app)({'type': 'http', 'method': 'POST', 'path': '/v1/chat/completions',
+    return await helper._BASE.INPUT_PATH_MIDDLEWARE(app)({'type': 'http', 'method': 'POST', 'path': '/v1/chat/completions',
         'headers': [(b'x-request-id', ('byul-' + slot + '-' + 'a' * 32).encode())]}, receive, send)
 
 
@@ -133,7 +151,10 @@ def test_native_async_validation_and_object_correspondence_do_not_read_tokens(tm
     manager = modules[sensor.TOKENIZER].TokenizerManager();manager.init_tokenizer_and_processor()
     original = input_obj(modules)
     async def app(scope, receive, send):
-        obj, _ = modules[sensor.CHAT].OpenAIServingChat()._convert_to_internal_request(original, types.SimpleNamespace(scope=scope))
+        convert = modules[sensor.CHAT].OpenAIServingChat()._convert_to_internal_request
+        loop = asyncio.get_running_loop()
+        obj, _ = await loop.run_in_executor(None, convert, original, types.SimpleNamespace(scope=scope))
+        await loop.run_in_executor(None, convert, original, types.SimpleNamespace(scope=dict(scope)))
         result = await manager._tokenize_one_request(obj)
         assert result.input_ids is original.input_ids
         await send({'type': 'http.response.body', 'body': b'opaque', 'more_body': False})
@@ -142,6 +163,8 @@ def test_native_async_validation_and_object_correspondence_do_not_read_tokens(tm
     raw = recording(prepared, writer.events, writer.context)
     _, summary = parse_recording(raw, prepared)
     assert not summary['gaps']
+    conversion, = [c for c in summary['calls'] if c['point'].endswith('_convert_to_internal_request')]
+    assert conversion['scope_identity_matched'] and conversion['asgi_active_through_call']
     validation, = [c for c in summary['calls'] if c['point'].endswith('_validate_one_request')]
     create, = [c for c in summary['calls'] if c['point'].endswith('_create_tokenized_object')]
     tokenize, = [c for c in summary['calls'] if c['point'].endswith('_tokenize_one_request')]

@@ -52,6 +52,14 @@
             "static_forward_batch"
           ],
           "decorators": []
+        },
+        "FullCudaGraphBackend.cleanup": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "9e948b4a17992c426261a21bf07efdd51cdfe93bf2ac3947e44c209bd3bddfd3",
+          "args": [
+            "self"
+          ],
+          "decorators": []
         }
       }
     },
@@ -104,6 +112,14 @@
             "self",
             "shape_key",
             "static_forward_batch"
+          ],
+          "decorators": []
+        },
+        "FullCudaGraphBackend.cleanup": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "9e948b4a17992c426261a21bf07efdd51cdfe93bf2ac3947e44c209bd3bddfd3",
+          "args": [
+            "self"
           ],
           "decorators": []
         }

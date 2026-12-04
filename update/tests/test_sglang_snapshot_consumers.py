@@ -1,6 +1,7 @@
 """Owned record/metadata readers on both releases; producers remain EXAMPLE."""
 import base64
 import json
+from pathlib import Path
 import pytest
 
 from guard.adapters.engine_provider import get_provider
@@ -72,6 +73,127 @@ def test_copy_record_snapshot_binds_current_environment_without_reuse_attempts(t
         'copy_producer_authenticated', 'copy_treatment_verified', 'copy_membership_verified',
         'copy_reuse_enforcer_verified', 'copy_scope_complete'))
     assert all(PRIVATE.encode() not in artifact.path.read_bytes() for artifact in draft.artifacts)
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+@pytest.mark.parametrize('check_id,slot', [('OBS-01', 'obs01'), ('PLT-12', 'plt12')])
+@pytest.mark.parametrize('capture', ['collected', 'empty', 'missing', 'changed'])
+def test_record_snapshots_attach_only_their_bound_auth_witness(tmp_path, monkeypatch, version, check_id, slot, capture):
+    from guard.adapters.sglang_combined_preparation import candidate_session
+    from guard.core.reviewed_normal_dispatch import eligible, required_input_gap
+    from guard.executors import kubernetes_audit_auth_witness as witness
+
+    if check_id == 'OBS-01':
+        from guard.executors.observation_contract import FIELDS
+        from tests.test_a1_required_event_product import inputs
+
+        env, world, values, _, _ = inputs(tmp_path, 'normal')
+        env, digest = rebind(env, world.target, version)
+        values.update(observation_environment_sha256=env.ref().sha256, observation_target_sha256=digest)
+        record = dict.fromkeys(FIELDS)
+        record.update(seq=0, event='ACCESS_ALLOWED', event_id_sha256='1' * 64,
+            actor_sha256=values['observation_allowed_actor_sha256'], target_sha256=digest,
+            run_sha256=sha256_hex(world.target['kubernetes']['run_id'].encode()),
+            policy_sha256=values['observation_event_policy_sha256'], request_sha256='2' * 64,
+            source_sha256=values['observation_expected_source_sha256'], result_sha256='3' * 64)
+        world.records = [record]
+        settings = {'record_snapshot_only': True, 'target': str(tmp_path / 'target.json')}
+        check = PACK.checks[check_id]
+        fields = ('required_event_producer_authenticated', 'required_event_independent_trigger_verified')
+    else:
+        from tests.test_a1_credential_copy_product import snapshot_inputs
+
+        env, world, values, pack, settings, _ = snapshot_inputs(tmp_path, 'normal')
+        env, digest = rebind(env, world.target, version)
+        values.update(copy_environment_sha256=env.ref().sha256, copy_target_sha256=digest)
+        world.copy_packet.update(environment_ref=env.ref().model_dump(mode='json'), target_sha256=digest)
+        check = pack.checks[check_id]
+        fields = ('copy_producer_authenticated', 'copy_treatment_verified')
+    world.environment = env
+    target_path = Path(settings['target'])
+    target_path.write_bytes(canonical_json(world.target))
+    _, _, prepared = candidate_session(version, include_audit_auth=True)
+    prepared_path = tmp_path / 'prepared.json'
+    prepared_raw = canonical_json(prepared)
+    prepared_path.write_bytes(prepared_raw)
+    settings['prepared'] = str(prepared_path)
+    executor = build_executor('required_event_record', 'kubernetes', {'required_event_record': settings,
+        '_kubernetes_target_sha256': digest}, engine='sglang', version=version)
+    executor.runner = world.runner
+    pin = sha256_hex(prepared_raw)
+    assert eligible(check, settings, executor, env=env)
+    assert required_input_gap(check, env, values, executor, digest, prepared_sha256='0' * 64) == (
+        'SGLANG_AUDIT_AUTH_WITNESS_PREPARED_UNVERIFIED')
+    assert required_input_gap(check, env, values, executor, digest, prepared_sha256=pin) is None
+    seen = []
+    expected_session = prepared['audit_auth'][slot]['session']
+
+    def collect(transport, strategy, *, target, target_sha256, kind):
+        assert target == world.target and target_sha256 == digest and kind == 'audit-auth'
+        assert expected_session in strategy['reader_source']
+        assert 'seal' in strategy['reader_source']
+        assert prepared['audit_auth'][{'obs01': 'plt12', 'plt12': 'obs01'}[slot]]['session'] not in strategy['reader_source']
+        seen.append(slot)
+        if capture == 'missing':
+            raise ValueError('EXAMPLE-witness-unavailable')
+        if capture == 'changed':
+            prepared_path.write_bytes(prepared_raw + b'\n')
+        return {'projection': {'slot': slot, 'session': expected_session, 'auth_call_metadata_collected': capture != 'empty'},
+            'target_sha256': digest, 'environment_ref': env.ref().model_dump(mode='json'), 'data_origin': 'EXAMPLE'}
+
+    monkeypatch.setattr(witness, 'collect', collect)
+    draft = executor.run(check, env, values, get_provider('sglang').adapter(), tmp_path / 'work', expected_prepared_sha256=pin)
+    assert seen == [slot] and not world.sent
+    assert draft.status is ExecStatus.COMPLETED and not draft.normal_control.attempted
+    assert draft.data_origin is DataOrigin.EXAMPLE and all(draft.observations[key].value is False for key in fields)
+    assert {artifact.name for artifact in draft.artifacts} == {'probe_log.jsonl', 'audit-auth-witness.json'}
+    result = json.loads(next(a.path for a in draft.artifacts if a.name == 'audit-auth-witness.json').read_bytes())
+    assert result['slot'] == slot and result['session'] == expected_session and result['prepared_file_sha256'] == pin
+    assert not result['audit_record_delivery_verified'] and not result['copy_treatment_verified']
+    if capture == 'collected':
+        assert result['diagnostic'] is None and result['native']['data_origin'] == 'EXAMPLE'
+    elif capture == 'empty':
+        assert result['native']['data_origin'] == 'EXAMPLE'
+        assert result['diagnostic'] == 'SGLANG_AUDIT_AUTH_WITNESS_CALL_UNAVAILABLE'
+    else:
+        assert result['native'] is None and result['diagnostic'] == 'SGLANG_AUDIT_AUTH_WITNESS_UNAVAILABLE'
+
+
+def test_reviewed_campaign_pins_each_auth_witness_and_rejects_shared_or_unpaired_placement(tmp_path):
+    from guard.adapters.sglang_combined_preparation import candidate_session
+    from guard.configuration import bounded_metadata_scopes, for_side
+    from guard.core.execution_recipe import configuration_sha256
+    from tests.test_sglang_stage1 import _paired_inputs
+
+    pack, _, environments, _, config = _paired_inputs(tmp_path)
+    wanted = {'OBS-01', 'PLT-12'}
+    pins = {}
+    for index, (side, env) in enumerate(zip(('baseline', 'candidate'), environments, strict=True), 1):
+        _, _, receipt = candidate_session(env.engine.version, include_audit_auth=True)
+        path = tmp_path / f'{side}-prepared.json'
+        raw = canonical_json(receipt)
+        path.write_bytes(raw)
+        pins[str(path)] = sha256_hex(raw)
+        config['sides'][side]['check_config'] = {cid: {'prepared': str(path)} for cid in wanted}
+        config['sides'][side]['run_binding'] = {'OBS-11': {'record_session': f'{index:032x}'}}
+
+    def scopes():
+        selected = set(config['update']['allowed_checks'])
+        return bounded_metadata_scopes([for_side(config, side) for side in config['sides']], pack, selected)
+
+    assert all(wanted <= scope.keys() for scope in scopes())
+    captured = {}
+    recipe = configuration_sha256(config, environments, reviewed_record_file_hashes=captured)
+    assert captured == pins
+    candidate = tmp_path / 'candidate-prepared.json'
+    candidate.write_bytes(candidate.read_bytes() + b'\n')
+    assert configuration_sha256(config, environments) != recipe
+    config['sides']['candidate']['check_config'].pop('PLT-12')
+    with pytest.raises(ValueError, match='SGLANG_AUDIT_AUTH_WITNESS_SCOPE_INVALID'):
+        scopes()
+    config['sides']['candidate']['required_event_record']['prepared'] = str(candidate)
+    with pytest.raises(ValueError, match='SGLANG_AUDIT_AUTH_WITNESS_SCOPE_INVALID'):
+        scopes()
 
 
 @pytest.mark.parametrize('version,missing', [(v, m) for v in ('0.5.22', '0.5.23') for m in (False, True)])

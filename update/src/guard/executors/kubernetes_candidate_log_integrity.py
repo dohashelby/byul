@@ -9,11 +9,14 @@ from guard.collectors.owned_log_window import OwnedLogWindow
 from guard.collectors.owned_profiler import collect, verify_sources
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.report.candidate_log_values import render_values, verify_values
-from guard.runtime.kubernetes_candidate_log import KubernetesCandidateLogHTTP
+from guard.runtime.kubernetes_candidate_log import KubernetesCandidateLogHTTP, NORMAL_CASES
+from guard.runtime.kubernetes_http import KubernetesBindingError
 from .base import DraftArtifact, EvidenceDraft
 from .log_integrity import LogIntegrityExecutor
 
 OPTION = 'candidate_log_integrity_only'
+NORMAL_OPTION = 'candidate_log_normal_only'
+NORMAL_ATTACH_OPTION = 'candidate_log_normal_attach'
 
 
 class KubernetesCandidateLogIntegrityExecutor:
@@ -26,7 +29,11 @@ class KubernetesCandidateLogIntegrityExecutor:
     def validate_policy(self, check, values):
         if (check.id != 'OBS-09' or check.executor != self.name
                 or self.cfg.get(OPTION) is not True
-                or set(self.cfg) - {OPTION, 'target', 'prepared', 'kubectl_binary', 'max_duration_seconds', 'request_timeout'}):
+                or (NORMAL_OPTION in self.cfg and self.cfg[NORMAL_OPTION] is not True)
+                or (NORMAL_ATTACH_OPTION in self.cfg and (self.cfg.get(NORMAL_OPTION) is not True
+                    or self.cfg[NORMAL_ATTACH_OPTION] is not True))
+                or set(self.cfg) - {OPTION, NORMAL_OPTION, NORMAL_ATTACH_OPTION, 'target', 'prepared', 'kubectl_binary',
+                                    'max_duration_seconds', 'request_timeout'}):
             raise ValueError('CANDIDATE_LOG_INTEGRITY_MODE_UNSUPPORTED')
         LogIntegrityExecutor.validate_policy(self, check, values)
         if self.cfg.get('request_timeout', 30) > 30:
@@ -39,8 +46,12 @@ class KubernetesCandidateLogIntegrityExecutor:
         if self.expected_target_sha256 is not None and self.expected_target_sha256 != target_sha:
             raise ValueError('CANDIDATE_LOG_INTEGRITY_BINDING_INVALID')
         provider = get_provider(env.engine.name)
-        strategy = provider.evidence_contract('candidate_log_integrity_control', env, prepared, self.cfg['prepared'])
-        transport = KubernetesCandidateLogHTTP(target, env, strategy=strategy['http'], runner=self.runner,
+        normal_only = self.cfg.get(NORMAL_OPTION) is True
+        normal_attach = self.cfg.get(NORMAL_ATTACH_OPTION) is True
+        strategy = provider.evidence_contract('candidate_log_integrity_control', env, prepared,
+                                              self.cfg['prepared'], normal_only)
+        http = {**strategy['http'], 'cases': NORMAL_CASES} if normal_only else strategy['http']
+        transport = KubernetesCandidateLogHTTP(target, env, strategy=http, runner=self.runner,
             duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'))
         window, started, token = OwnedLogWindow(transport), utcnow(), uuid.uuid4().hex
         trials, diagnostics, cleanup = [], [], []
@@ -51,13 +62,19 @@ class KubernetesCandidateLogIntegrityExecutor:
             packet = capture_sources(transport, strategy['preflight_profile'], target_sha256=target_sha)
             if packet['binding_sha256'] != source_before['binding_sha256']: raise ValueError
             private_before = strategy['validate_preflight'](packet['inventory'])
-            window.start()
+            if not normal_only:
+                window.start()
+            elif normal_attach:
+                try:
+                    window.start()
+                except (KubernetesBindingError, OSError, ValueError):
+                    diagnostics.append('CANDIDATE_LOG_NORMAL_ATTACH_UNAVAILABLE')
             ready = True
         except Exception:
             diagnostics.append('CANDIDATE_LOG_SOURCE_PRIVATE_OR_ATTACH_UNAVAILABLE')
         since = utcnow().isoformat()
         try:
-            for case in strategy['http']['cases']:
+            for case in http['cases']:
                 trial = {'case_id': case, 'attempted': False, 'normal_shape_verified': False,
                          'response_id_matches_body': False, 'rid_hmac_sha256': None}
                 trials.append(trial)
@@ -70,12 +87,21 @@ class KubernetesCandidateLogIntegrityExecutor:
                     diagnostics.append('CANDIDATE_LOG_TRIAL_UNAVAILABLE:' + case)
             until = utcnow().isoformat()
             if ready:
-                capture = window.finish(since, until)
+                capture = window.finish(since, until, cri_only=normal_only)
                 projection = strategy['project_capture'](capture['text'].encode('utf-8'), {'since': since, 'until': until})
                 # Text stays transient. Retain only bounded projection/receipts.
                 capture = {k: value for k, value in capture.items() if k not in {'text', 'stderr_text'}}
-                native = collect(transport, strategy['collection'], target=target, target_sha256=target_sha, kind='log-integrity')
-                if native['binding_sha256'] != source_before['binding_sha256']: raise ValueError
+                native_diagnostics = []
+                try:
+                    native = collect(transport, strategy['collection'], target=target, target_sha256=target_sha,
+                                     kind='log-integrity', diagnostics=native_diagnostics)
+                except Exception:
+                    if not normal_only:
+                        raise
+                    # The CRI read verified container identity before and after the read.
+                    # Preserve its projection as partial evidence when the native record fails.
+                    diagnostics.extend(['CANDIDATE_LOG_NATIVE_COLLECTION_UNAVAILABLE', *native_diagnostics])
+                if native is not None and native['binding_sha256'] != source_before['binding_sha256']: raise ValueError
                 if sha256_hex(canonical_json(load_bounded_json(self.cfg['prepared']))) != prepared_sha: raise ValueError
         except Exception:
             native, projection, capture = None, None, None
@@ -85,11 +111,21 @@ class KubernetesCandidateLogIntegrityExecutor:
             except Exception: cleanup.append('CANDIDATE_LOG_ATTACH_CLEANUP_UNVERIFIED')
         report = transport.report()
         cleanup.extend(report['cleanup_errors'])
-        capture_ok = bool(capture and capture.get('source_complete') is True and capture.get('returncode') == 0
+        bounded_capture = bool(capture and capture.get('returncode') == 0
             and not any(capture.get(k) for k in ('truncated', 'timed_out', 'stderr_present')))
+        capture_ok = bounded_capture and capture.get('source_complete') is True
+        cri_window_ok = bool(normal_only and capture and capture.get('returncode') == 0
+            and capture.get('cri_window_complete') is True
+            and not any(capture.get(key) for key in ('truncated', 'timed_out', 'cri_stderr_present')))
+        raw_source = window.report()
+        if normal_attach and raw_source.get('attach_permission_denied') is True:
+            diagnostics.append('CANDIDATE_LOG_ATTACH_PERMISSION_DENIED')
         analysis = provider.evidence_contract('candidate_log_integrity_analysis', projection or {'events': [], 'gaps': []},
                                                native, trials, capture_ok, values)
-        analysis['gaps'] = sorted(set(analysis['gaps']) | set(diagnostics))
+        gaps = set(analysis['gaps']) | set(diagnostics)
+        if normal_only:
+            gaps.add('normal_log_evidence_scope')
+        analysis['gaps'] = sorted(gaps)
         analysis['observations']['log_coverage_gaps']['value'] = analysis['gaps']
         analysis['observations']['log_required_trusted_fields'] = {
             'value': list(values['required_trusted_fields']), 'collected': True}
@@ -98,9 +134,11 @@ class KubernetesCandidateLogIntegrityExecutor:
         if not saved_display_verified: cleanup.append('CANDIDATE_LOG_DISPLAY_UNVERIFIED')
         summary = {'profile': 'candidate-json-handler-log-integrity/1', 'trials': trials,
             'source_before': source_before, 'private_before': private_before, 'native': native,
-            'capture': capture, 'raw_source': window.report(), 'projection': projection, 'analysis': analysis,
+            'capture': capture, 'raw_source': raw_source, 'projection': projection, 'analysis': analysis,
             'transport': report, 'environment_sha256': env.ref().sha256, 'target_sha256': target_sha,
             'prepared_sha256': prepared_sha, 'saved_display_verified': saved_display_verified,
+            'normal_observations_only': normal_only,
+            **({'normal_raw_attach_requested': True} if normal_attach else {}),
             'native_producer_registered': False, 'whole_check_complete': False}
         artifacts = []
         for filename, raw in (('log-integrity-candidate.json', canonical_json(summary)),
@@ -114,12 +152,20 @@ class KubernetesCandidateLogIntegrityExecutor:
                 cleanup.append('CANDIDATE_LOG_ARTIFACT_UNAVAILABLE:' + filename)
         attempted = any(row['attempted'] for row in trials)
         normal = analysis['observations']['normal_controls']['value']
-        return EvidenceDraft(status=ExecStatus.ABORTED if diagnostics or cleanup or report['collection_gap']
-            or native is None or not capture_ok else ExecStatus.COMPLETED,
+        evidence_complete = capture_ok
+        if normal_only:
+            evidence_complete = cri_window_ok and normal is True and (not normal_attach or capture_ok)
+        incomplete = bool(diagnostics or cleanup or report['collection_gap'] or native is None or not evidence_complete)
+        abort_reason = 'CANDIDATE_LOG_NORMAL_EVIDENCE_INCOMPLETE' if normal_only and incomplete else None
+        return EvidenceDraft(status=ExecStatus.ABORTED if incomplete else ExecStatus.COMPLETED,
+            abort_reason=abort_reason,
             data_origin=DataOrigin.EXAMPLE if transport.process_observation_origin == 'EXAMPLE' else DataOrigin.DECLARED,
             observations=analysis['observations'], normal_control={'attempted': attempted,
                 'succeeded': normal if attempted else None, 'detail': 'Fixed body-ID/log correspondence; native candidate remains unqualified.'},
-            challenges=[{'step': step, 'attempted': all(row['attempted'] for row in trials if row['case_id'] in cases)}
+            challenges=[{'step': step, 'attempted': not normal_only and
+                         all(row['attempted'] for row in trials if row['case_id'] in cases)}
                 for step, cases in zip(check.challenge_steps, [('multiline',), ('cr', 'crlf'), ('reserved', 'html')])],
-            artifacts=artifacts, cleanup_errors=cleanup, config={OPTION: True, 'target_sha256': target_sha,
+            artifacts=artifacts, cleanup_errors=cleanup, config={OPTION: True,
+                **({NORMAL_OPTION: True} if normal_only else {}),
+                **({NORMAL_ATTACH_OPTION: True} if normal_attach else {}), 'target_sha256': target_sha,
                 'prepared_sha256': prepared_sha}, started_at=started, finished_at=utcnow())

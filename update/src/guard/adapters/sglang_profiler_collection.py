@@ -6,7 +6,7 @@ from pathlib import Path
 from guard.models import sha256_hex
 from .sglang_serving_sources import assess_inventory
 from .sglang_profiler_preparation import validate_session, asset_inventory_profile
-from .sglang_profiler_recording import parse_recording
+from .sglang_profiler_recording import parse_recording, sglang_reuse_b_profiler_sequences
 from .sglang_graph_capture import verify_launch
 from .candidate_recording_files import parse_files
 from .sglang_input_path_sources import source_profile_for_session
@@ -19,6 +19,7 @@ def parse_packet(packet, prepared, *, action):
         action=action, capture_schema=SCHEMA, recording_parser=partial(parse_recording, prepared=prepared))
     return {'schema': 'guard-sglang-profiler-candidate-collection/1', 'session': prepared['session'],
         'action': action, 'recordings': records, 'sealed_observer_files_collected': True,
+        'observed_manager_sequences': sglang_reuse_b_profiler_sequences(records),
         'all_current_process_contexts_verified': all(r['summary']['physical_process_binding_verified'] for r in records),
         'gaps': sorted({gap for row in records for gap in row['summary']['gaps']} | {
             'native_producer_unregistered', 'actual_profiler_collection_and_gpu_release_unverified',
@@ -31,7 +32,7 @@ def contract(env, prepared, action='read'):
     combined = type(prepared) is dict and prepared.get('schema') in {
         'guard-sglang-combined-candidate-session/1', 'guard-sglang-combined-candidate-session/2',
         'guard-sglang-combined-candidate-session/3', 'guard-sglang-combined-candidate-session/4', 'guard-sglang-combined-candidate-session/5', 'guard-sglang-combined-candidate-session/6', 'guard-sglang-combined-candidate-session/7',
-        'guard-sglang-combined-candidate-session/8','guard-sglang-combined-candidate-session/9','guard-sglang-combined-candidate-session/10','guard-sglang-combined-candidate-session/11','guard-sglang-combined-candidate-session/12'}
+        'guard-sglang-combined-candidate-session/8','guard-sglang-combined-candidate-session/9','guard-sglang-combined-candidate-session/10','guard-sglang-combined-candidate-session/11','guard-sglang-combined-candidate-session/12','guard-sglang-combined-candidate-session/13'}
     bundle = prepared
     if combined:
         from .sglang_combined_preparation import validate_session as validate_combined, asset_inventory_profile as combined_assets

@@ -3,14 +3,13 @@
 from pathlib import Path
 import re
 
-from guard.adapters.engine_profiles import supports
+from guard.adapters.engine_provider import get_provider
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.comparison import execution_conditions
 from guard.runtime.kubernetes_http import REQUEST_BINDING_PROFILE, KubernetesBindingError, KubernetesHTTP
 from .base import DraftArtifact, EvidenceDraft
 from .kubernetes_lifecycle_capture import supervised_source
-from .plugin_loading import GROUPS
 
 NORMAL_OPTION = "installed_plugin_inventory_only"
 PROFILE = "kubernetes-owned-installed-plugin-inventory/2"
@@ -20,7 +19,7 @@ _CAP = 8192
 _LIMITS = {"root_count": 2, "directory_entries_per_root": 4096, "distribution_count": 1024, "entry_point_count": 16384,
            "listed_entries_per_group": 16,
            "metadata_file_bytes": 1048576, "entry_point_file_bytes": 262144, "total_metadata_bytes": 32 * 1024**2}
-_READER = f"GROUPS = {GROUPS!r}\nSCHEMA = {_SCHEMA!r}\nLIMITS = {_LIMITS!r}\n" + r'''
+_READER_BODY = r'''
 import configparser
 import hashlib
 import importlib.metadata as metadata
@@ -215,21 +214,31 @@ try:
 except (OSError, ValueError, TypeError, configparser.Error):
     print(json.dumps({'schema': SCHEMA, 'unavailable': True}))
 '''
-_PROGRAM = supervised_source(_READER)
-_PROGRAM_SHA256 = sha256_hex(_PROGRAM.encode())
 _SHA = re.compile(r"[0-9a-f]{64}")
-_GROUP_SHA256 = tuple(sha256_hex(canonical_json(group)) for group in GROUPS)
 _EMPTY_GROUP_SHA256 = sha256_hex(canonical_json([]))
 _MISSING = ["live_interpreter_discovery_paths", "approved_plugin_inventory", "effective_group_filter",
             "loader_reachability", "plugin_import", "hook_execution", "normal_approved_plugin_function"]
 
 
+def _reader_source(groups):
+    return f"GROUPS = {groups!r}\nSCHEMA = {_SCHEMA!r}\nLIMITS = {_LIMITS!r}\n" + _READER_BODY
+
+
+def installed_plugin_groups(env):
+    groups = get_provider(env.engine.name).evidence_contract("installed_plugin_groups", env.engine.version)
+    if (type(groups) is not tuple or not 1 <= len(groups) <= 4
+            or any(type(group) is not str or len(group) > 128 or group.partition(".")[0] != env.engine.name
+                   or re.fullmatch(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)+", group) is None for group in groups)
+            or len(set(groups)) != len(groups)):
+        raise ValueError("SUP10_INVENTORY_TARGET_UNVERIFIED")
+    return groups
+
+
 def installed_plugin_inventory_transport(target, env, *, duration, binary="kubectl", runner=None):
     """Admit the exact non-lab target and existing closed group vocabulary without collection."""
-    if (type(target) is not dict or target.get("lab") is not False or target.get("synthetic") is True
-            or {group.partition(".")[0] for group in GROUPS} != {env.engine.name}
-            or not supports(env.engine.name, env.engine.version)):
+    if type(target) is not dict or target.get("lab") is not False or target.get("synthetic") is True:
         raise ValueError("SUP10_INVENTORY_TARGET_UNVERIFIED")
+    installed_plugin_groups(env)
     return KubernetesHTTP(target, env, duration=duration, binary=binary, runner=runner, profile=REQUEST_BINDING_PROFILE)
 
 
@@ -244,7 +253,7 @@ def _valid_entry_fingerprints(row):
             and members == sorted(members) and sha256_hex(canonical_json(members)) == row["entries_sha256"])
 
 
-def _inventory(transport, expected_name, expected, progress=None):
+def _inventory(transport, expected_name, expected, program, group_digests, progress=None):
     if progress is None:
         progress = {}
     progress["stage"] = "owner_before"
@@ -255,7 +264,7 @@ def _inventory(transport, expected_name, expected, progress=None):
         raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
     progress["stage"] = "metadata_capture"
     result = transport._call([f"--namespace={engine['namespace']}", "exec", engine["pod"],
-        f"--container={engine['container']}", "--", "python3", "-I", "-S", "-B", "-c", _PROGRAM,
+        f"--container={engine['container']}", "--", "python3", "-I", "-S", "-B", "-c", program,
         str(remaining), expected_name, expected], cap=_CAP, budget=remaining)
     progress["stage"] = "owner_after"
     progress["isolated_reader_returned_unavailable"] = type(result) is dict and result.get("unavailable") is True
@@ -270,9 +279,9 @@ def _inventory(transport, expected_name, expected, progress=None):
             or type(result["distribution_count"]) is not int or not 1 <= result["distribution_count"] <= _LIMITS["distribution_count"]
             or any(type(result[key]) is not str or _SHA.fullmatch(result[key]) is None
                    for key in ("roots_sha256", "distributions_sha256"))
-            or type(result["groups"]) is not list or len(result["groups"]) != len(_GROUP_SHA256)):
+            or type(result["groups"]) is not list or len(result["groups"]) != len(group_digests)):
         raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
-    for row, group in zip(result["groups"], _GROUP_SHA256, strict=True):
+    for row, group in zip(result["groups"], group_digests, strict=True):
         if (type(row) is not dict or set(row) != {"group_sha256", "entry_count", "entries_sha256", "entry_fingerprints"}
                 or row["group_sha256"] != group or type(row["entry_count"]) is not int
                 or not 0 <= row["entry_count"] <= _LIMITS["entry_point_count"]
@@ -343,9 +352,13 @@ class KubernetesInstalledPluginInventoryExecutor:
 
         expected_name = sha256_hex(canonical_json(env.engine.name))
         expected = sha256_hex(canonical_json([env.engine.name, env.engine.version]))
+        groups = installed_plugin_groups(env)
+        group_digests = tuple(sha256_hex(canonical_json(group)) for group in groups)
+        program = supervised_source(_reader_source(groups))
+        program_sha256 = sha256_hex(program.encode())
         progress = {}
         try:
-            sample = _inventory(transport, expected_name, expected, progress)
+            sample = _inventory(transport, expected_name, expected, program, group_digests, progress)
         except (KubernetesBindingError, KeyError, OSError, TypeError, ValueError) as exc:
             progress["failure_kind"] = type(exc).__name__
             sample = None
@@ -354,7 +367,7 @@ class KubernetesInstalledPluginInventoryExecutor:
         collected = sample is not None and not cleanup and not report["collection_gap"]
         session = {"collection_profile": PROFILE, "scope": "isolated_interpreter_dist_info", "inventory": sample,
                    "inventory_limits": _LIMITS, "freshness": "stable_per_file_during_bounded_reads",
-                   "inventory_source_sha256": _PROGRAM_SHA256, "target_sha256": target_sha,
+                   "inventory_source_sha256": program_sha256, "target_sha256": target_sha,
                    "environment_sha256": env.ref().sha256, "binding_sha256": report["binding_sha256"]}
         missing = list(_MISSING) + ([] if collected else ["installed_metadata_inventory"])
         error = None if collected else "SUP10_INVENTORY_UNAVAILABLE"
@@ -376,13 +389,13 @@ class KubernetesInstalledPluginInventoryExecutor:
         observations.update(supply_boot_sessions={"value": [session] if collected else None, "collected": collected},
                             supply_boot_missing={"value": missing, "collected": True},
                             supply_boot_complete={"value": False, "collected": True})
-        settings = {NORMAL_OPTION: True, "max_duration_seconds": duration, "inventory_source_sha256": _PROGRAM_SHA256}
+        settings = {NORMAL_OPTION: True, "max_duration_seconds": duration, "inventory_source_sha256": program_sha256}
         return EvidenceDraft(status=ExecStatus.ABORTED if error else ExecStatus.COMPLETED, data_origin=origin,
             normal_control={"attempted": False, "succeeded": None,
                             "detail": "Installed distribution metadata only. Loader and approval were not observed."},
             challenges=[{"step": item, "attempted": collected and index == 0} for index, item in enumerate(check.challenge_steps)],
             observations=observations, artifacts=artifacts,
-            comparability={"fixture_sha256": sha256_hex(canonical_json({"profile": PROFILE, "groups": _GROUP_SHA256})),
+            comparability={"fixture_sha256": sha256_hex(canonical_json({"profile": PROFILE, "groups": group_digests})),
                            "config_sha256": sha256_hex(canonical_json(execution_conditions(target, settings, [])))
                                 if target.get("comparison_config") else None,
                            "model_inventory_sha256": env.model.inventory_sha256, "gpu": env.runtime.gpu_model,

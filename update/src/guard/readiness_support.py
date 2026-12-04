@@ -210,6 +210,82 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
             row["reasons"].append("CHECK_CONFIG_INVALID")
             continue
         executor_cfg = check_cfg.get(executor, {})
+        if (kube and check_id in {"SUP-05", "SUP-09", "SUP-11"}
+                and executor_cfg.get("normal_supply_input_snapshot_only") is True):
+            row["scope"] = "owned configuration, installed model code or Python invocation identity"
+            row["limitations"].append("parser consumption, actual loaded class and effective interpreter flags remain unverified")
+            try:
+                selected = registry.build_executor(executor, implementation, check_cfg, factory=selected_factory,
+                    engine=env.engine.name, version=env.engine.version)
+                selected.prepared_declaration(check, env, values)
+            except (TypeError, ValueError):
+                row.update(status="UNSUPPORTED", policy_supported=False)
+                row["reasons"].append("unreviewed supply input snapshot scope")
+            else:
+                row.update(profile_available=True, policy_supported=True)
+                row["reasons"].append("requires the exact owned model mount and engine generation")
+            continue
+        if kube and check_id == "REQ-06":
+            from guard.configuration import STORED_SOURCE_METADATA_OPTION
+
+            if executor_cfg.get(STORED_SOURCE_METADATA_OPTION) is True:
+                row["scope"] = "installed Responses observer sources and bootstrap assets on the exact owned engine"
+                row["limitations"].append("Gateway route, object ownership, stored operations and worker effects remain unverified")
+                try:
+                    selected_factory(check_cfg).validate_policy(check, values)
+                except (TypeError, ValueError):
+                    row.update(status="UNSUPPORTED", policy_supported=False)
+                    row["reasons"].append("invalid stored response source declaration")
+                else:
+                    row.update(profile_available=True, policy_supported=True)
+                    row["reasons"].append("requires the exact installed source, bootstrap assets and owned Pod generation")
+                continue
+        if kube and check_id in {"REQ-01", "REQ-03", "REQ-13"}:
+            from guard.configuration import GATEWAY_ROUTE_CONTROL
+
+            if GATEWAY_ROUTE_CONTROL in executor_cfg:
+                if check_id == "REQ-13":
+                    row["scope"] = "ordinary owned strict Gateway chat response fields"
+                    row["limitations"].append("error responses, option handling and private context remain unverified")
+                else:
+                    row["scope"] = "owned strict Gateway successful chat record and configured route roles"
+                    row["limitations"].append("direct origin, forbidden role behavior and complete handler scope remain unverified")
+                try:
+                    selected_factory(check_cfg).validate_policy(check, values)
+                except (TypeError, ValueError):
+                    row.update(status="UNSUPPORTED", policy_supported=False)
+                    row["reasons"].append("invalid strict Gateway control declaration")
+                else:
+                    row.update(profile_available=True, policy_supported=True)
+                    row["reasons"].append("requires the side's staged OBS-01 normal control and current Gateway generation")
+                continue
+        if kube and check_id == "REQ-11" and executor_cfg.get(KUBERNETES_BOUND_CHECK_OPTIONS[check_id]) is True:
+            row["scope"] = "two ordinary JSON and SSE chat response pairs bound to the owned Pod"
+            row["limitations"].append("source consumer identity, worker output attribution and ID conflict behavior remain unverified")
+            try:
+                selected_factory(check_cfg).validate_policy(check, values)
+            except (TypeError, ValueError):
+                row.update(status="UNSUPPORTED", policy_supported=False)
+                row["reasons"].append("invalid ordinary request-binding policy or declaration")
+            else:
+                row.update(profile_available=True, policy_supported=True)
+                row["reasons"].append("requires the current owned Pod and complete model-bound response pairs")
+            continue
+        if kube and check_id == "PLT-09":
+            from guard.configuration import RECORD_DELIVERY_SESSION_OPTION
+
+            if RECORD_DELIVERY_SESSION_OPTION in executor_cfg:
+                row["scope"] = "same-generation Runtime management record arrival at the observation journal"
+                row["limitations"].append("engine sender, end-to-end hop identity, TLS and peer rejection remain unverified")
+                try:
+                    selected_factory(check_cfg).validate_policy(check, values)
+                except (TypeError, ValueError):
+                    row.update(status="UNSUPPORTED", policy_supported=False)
+                    row["reasons"].append("invalid record delivery session or transport policy")
+                else:
+                    row.update(profile_available=True, policy_supported=True)
+                    row["reasons"].append("requires the side's privately staged OBS-11 status and matching delivery receipt")
+                continue
         if kube and executor_cfg.get('owned_egress_sample_only') is True:
             row['scope'] = 'one explicit owned UID/netns TCP operation and independent receiver correspondence'
             try:
@@ -294,7 +370,9 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
             row["limitations"].append("producer authentication and independent event verification require separate evidence")
             continue
         if kube and check_id == 'OBS-09' and executor_cfg.get('candidate_log_integrity_only') is True:
-            row['scope'] = 'fixed body-ID trials with owned JSON/handler metadata and CRI/attach correspondence'
+            row['scope'] = ('ordinary engine requests with owned JSON/handler metadata and CRI/attach correspondence'
+                            if executor_cfg.get('candidate_log_normal_only') is True else
+                            'fixed body-ID trials with owned JSON/handler metadata and CRI/attach correspondence')
             try:
                 selected_factory(check_cfg).validate_policy(check, values)
             except (TypeError, ValueError):
@@ -331,7 +409,7 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
                     row["scope"] = "reported Cilium egress policy state for the selected owned endpoint"
                     row["limitations"].append("packet verdicts and process-level egress require separate observations")
                 elif check_id == 'SUP-10':
-                    row["scope"] = "installed vLLM plugin entry-point metadata from the selected owned container"
+                    row["scope"] = f"installed {env.engine.name} plugin entry-point metadata from the selected owned container"
                     row["limitations"].append("plugin load, invocation and allowlist enforcement require separate observations")
                 elif check_id == 'SUP-07':
                     row["scope"] = "source-checked startup compile record and cache file metadata in the owned container"

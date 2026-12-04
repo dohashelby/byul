@@ -20,8 +20,9 @@ class CampaignTargetBindings:
                 common=raw.get(executor,{});settings=for_check(raw,executor,cid).get(executor,{})
                 base,target=common.get('target'),settings.get('target')
                 if not all(type(p) is str and p for p in (base,target)) or Path(base)==Path(target):continue
-                self.entries[side][cid]=(Path(base),Path(target))
-                if side=='candidate' and candidate_binding=='after_baseline' and Path(target).exists():
+                base_path, target_path = Path(base), Path(target)
+                self.entries[side][cid]=(base_path,target_path)
+                if side=='candidate' and candidate_binding=='after_baseline' and (target_path.exists() or target_path.is_symlink()):
                     raise ValueError('KUBERNETES_CANDIDATE_BINDING_MUST_BE_FRESH')
 
     def paths(self,side):

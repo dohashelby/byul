@@ -3,6 +3,7 @@ import hashlib
 import importlib.machinery
 import importlib.metadata
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -19,12 +20,14 @@ INPUT_PATH = __GUARD_INPUT_PATH__
 CUDA_GRAPH = __GUARD_GRAPH__
 STORED_RESPONSES = __GUARD_RESPONSES__
 AUDIT_AUTH = __GUARD_AUDIT_AUTH__
+SUPPLY = __GUARD_SUPPLY__
 INITIALIZATION = __GUARD_INITIALIZATION__
 DELAY = __GUARD_DELAY__
 PROFILER_SHA = __GUARD_PROFILER_SHA__
 _INSTALLED = False
 _FINDER = None
 _OBSERVERS = {}
+_SUPPLY_OBSERVERS = {}
 _LOG_SENSOR = None
 _INIT_SENSOR = None
 _DELAY_SENSOR = None
@@ -213,6 +216,9 @@ def install():
         if INPUT_PATH is not None and (set(_INPUT_OBSERVERS) != set(INPUT_PATH)
                 or any(sensor._BASE is None for sensor in _INPUT_OBSERVERS.values())):
             raise RuntimeError('SGLANG_COMBINED_INPUT_OBSERVER_LOST')
+        if SUPPLY is not None and (set(_SUPPLY_OBSERVERS) != set(SUPPLY)
+                or any(sensor._BASE is None for sensor in _SUPPLY_OBSERVERS.values())):
+            raise RuntimeError('SGLANG_COMBINED_SUPPLY_OBSERVER_LOST')
         return
     if profiler._INSTALLED:
         raise RuntimeError('SGLANG_COMBINED_BOOTSTRAP_TOO_LATE')
@@ -279,7 +285,9 @@ def install():
             'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
         sensor = profiler._private_module('_guard_sglang_model_selection_sensor',
             'guard_model_selection_sensor.py', raw['guard_model_selection_sensor.py'])
-        if sensor.install(expected_key_sha256=MODEL_SELECTION['key_sha256'], helper=helper, allow_sealed=True) is not True:
+        code_probe_sha256 = hashlib.sha256(raw['guard_input_path_sensor.py']).hexdigest()
+        if sensor.install(expected_key_sha256=MODEL_SELECTION['key_sha256'], helper=helper,
+                          expected_code_probe_sha256=code_probe_sha256, allow_sealed=True) is not True:
             raise RuntimeError('SGLANG_COMBINED_MODEL_OBSERVER_UNAVAILABLE')
         _MODEL_SENSOR = sensor
         bases.append(sensor._BASE)
@@ -313,6 +321,34 @@ def install():
             if sensor.install(slot=slot,expected_key_sha256=metadata['key_sha256'],expected_model_sensor_sha256=metadata['model_sensor_sha256'],
                     helper=helper,model_sensor=model,allow_sealed=True) is not True:raise RuntimeError('SGLANG_COMBINED_AUDIT_AUTH_UNAVAILABLE')
             _AUDIT_AUTH_OBSERVERS[slot]=sensor;bases.append(sensor._BASE)
+    if SUPPLY is not None:
+        shared_profile_registry = None
+        for slot, metadata in SUPPLY.items():
+            helper = profiler._private_module('_guard_sglang_supply_helper_'+slot,
+                'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+            sensor = profiler._private_module('_guard_sglang_supply_'+slot,
+                'guard_supply_sensor.py', raw['guard_supply_sensor.py'])
+            if shared_profile_registry is None:
+                shared_profile_registry = sensor.sglang_reuse_b_profile_registry()
+            model_load_probe = {}
+            if slot == 'supconsumption' and _MODEL_SENSOR is not None:
+                model_load_probe = {
+                    'model_load_probe_module': _MODEL_SENSOR,
+                    'expected_model_load_probe_sha256': hashlib.sha256(raw['guard_model_selection_sensor.py']).hexdigest(),
+                }
+            if sensor.install(slot=slot, expected_key_sha256=metadata['key_sha256'], helper=helper,
+                    profile_registry=shared_profile_registry,
+                    expected_base_sha256=metadata['base_sha256'], expected_helper_sha256=metadata['helper_sha256'],
+                    expected_sealed_sha256=metadata['sealed_sha256'], allow_sealed=True, **model_load_probe__GUARD_SUP12_NATIVE_MONITOR__) is not True:
+                raise RuntimeError('SGLANG_COMBINED_SUPPLY_UNAVAILABLE')
+            _SUPPLY_OBSERVERS[slot] = sensor; bases.append(sensor._BASE)
+    if _MODEL_SENSOR is not None and 'supconsumption' in _SUPPLY_OBSERVERS:
+        supply_settings = json.loads(raw['supconsumption-supply-settings.json'])
+        supply_sha256 = hashlib.sha256(raw['guard_supply_sensor.py']).hexdigest()
+        if _MODEL_SENSOR._BASE.Observer.sglang_reuse_a_bind_supply_reference_source(
+                _SUPPLY_OBSERVERS['supconsumption'], expected_sha256=supply_sha256,
+                session=supply_settings['session']) is not True:
+            raise RuntimeError('SGLANG_COMBINED_MODEL_SUPPLY_REFERENCE_UNAVAILABLE')
     # Remove only these newly installed private finders, keeping vendor and
     # immutable privacy finders in their original relative order.
     finders = [entry for entry in sys.meta_path if any(type(entry) is base.Finder for base in bases)]

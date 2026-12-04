@@ -105,6 +105,65 @@ def test_expiry_and_missing_observer_remain_unverified(reason):
     assert summary['actual_service_admission_verified'] is False
 
 
+@pytest.mark.parametrize('action', ['inspect', 'release'])
+def test_control_deadline_uses_end_of_inspection_and_start_of_release(tmp_path, action):
+    receipt = prepared()[2]
+    strategy = delay_contract(inputs(tmp_path, '0.5.23')[0], receipt, action)
+    packet = control_packet(receipt, action)
+    deadline = packet['hold']['entered_ns'] + packet['hold']['max_hold_ms'] * 1_000_000
+    packet.update(started_ns=deadline - 1, finished_ns=deadline)
+    projected = strategy['project'](packet)
+    assert projected['configured_hold_deadline_elapsed'] is (action == 'inspect')
+    assert projected['hold_proves_current_wait'] is False
+    packet.update(started_ns=deadline, finished_ns=deadline + 1)
+    assert strategy['project'](packet)['configured_hold_deadline_elapsed'] is True
+
+
+@pytest.mark.parametrize('damage', [None, 'ordinary-reader', 'foreign-name', 'unowned-mode', 'release-without-hold'])
+def test_delay_reader_accepts_only_stable_owned_control_files_without_exporting_them(tmp_path, damage):
+    if not hasattr(os, 'geteuid'):
+        pytest.skip('the owned recording reader runs on Linux')
+    from guard.adapters.sglang_initialization_collection import contract as collection
+    receipt = prepared()[2]
+    component = 'stages' if damage == 'ordinary-reader' else 'delay'
+    strategy = collection(inputs(tmp_path, '0.5.23')[0], receipt, component, 'read')
+    settings_name = 'initialization-settings.json' if component == 'stages' else 'initialization-delay-settings.json'
+    settings = validate_session(receipt)[settings_name]
+    session = json.loads(settings)['session']
+    directory = tmp_path / 'data' / session
+    directory.mkdir(mode=0o700, parents=True)
+    (tmp_path / settings_name).write_bytes(settings)
+    (directory / 'SEALED').touch(mode=0o600)
+    owner = {**CONTEXT, 'pid': os.getpid() + 1, 'uid': os.geteuid()}
+    data = events(receipt)
+    data[0][1]['context'] = owner
+    journal = directory / ('pid-' + str(owner['pid']) + '-' + str(owner['start_ticks']) + '.jsonl')
+    journal.write_bytes(wire(data))
+    journal.chmod(0o600)
+    if damage != 'release-without-hold':
+        name = directory / ('foreign.json' if damage == 'foreign-name' else 'HOLD.json')
+        name.write_bytes(b'EXAMPLE-private-hold')
+        name.chmod(0o644 if damage == 'unowned-mode' else 0o600)
+    release = directory / 'RELEASE.json'
+    release.write_bytes(b'EXAMPLE-private-release')
+    release.chmod(0o600)
+    source = strategy['reader_source'].replace("ROOT = Path('/guard-lifecycle')", 'ROOT = Path(' + repr(str(tmp_path)) + ')')
+    namespace = {'__name__': 'EXAMPLE_delay_reader'}
+    exec(compile(source, 'EXAMPLE-delay-reader', 'exec'), namespace)
+    namespace['context'] = lambda pid: {**owner, 'pid': pid}
+    namespace['executable'] = lambda pid: True
+    if damage is not None:
+        with pytest.raises(ValueError):
+            namespace['run']()
+    else:
+        packet = namespace['run']()
+        assert [row['name'] for row in packet['files']] == [journal.name]
+        projected = strategy['project'](json.loads(json.dumps(packet)))
+        assert projected['all_current_process_contexts_verified'] is True
+        assert 'EXAMPLE-private' not in repr(projected)
+        assert projected['recordings'][0]['summary']['release']['reason'] == 'controller_release'
+
+
 @pytest.mark.parametrize('damage', ['plan', 'hash', 'same-pid', 'clock', 'uid', 'no-bound', 'bool-rank', 'foreign-key', 'both-releases'])
 def test_delay_control_cannot_release_an_unbound_hold(tmp_path, damage):
     receipt = prepared()[2]

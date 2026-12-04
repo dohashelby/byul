@@ -621,7 +621,12 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
             raise RunBindingUnavailable('RUN_BINDING_RECORD_ACCESS_FILE_SCOPE_INVALID')
         for digest in record_digests.values():
             _hex(digest)
+    from guard.configuration import SUPPLY_INPUT_SNAPSHOT_CHECKS, SUPPLY_INPUT_SNAPSHOT_OPTION
+
     normal = _TARGET_ONLY_NORMAL_MODES.get(check.id)
+    if (check.id in SUPPLY_INPUT_SNAPSHOT_CHECKS and type(executor_cfg) is dict
+            and SUPPLY_INPUT_SNAPSHOT_OPTION in executor_cfg):
+        normal = ('supply_boot', SUPPLY_INPUT_SNAPSHOT_OPTION, 'supply_target_sha256')
     if normal is not None and type(executor_cfg) is dict and normal[1] in executor_cfg:
         executor, marker, key = normal
         error_prefix = f"RUN_BINDING_{check.id.replace('-', '')}_NORMAL"

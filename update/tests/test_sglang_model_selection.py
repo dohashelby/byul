@@ -25,6 +25,7 @@ SOURCES = {
 def decide_request_auth(**kwargs):
     if RAISE is not None: raise RAISE
     return SimpleNamespace(allowed=ALLOWED)
+def add_api_key_middleware(app,**kwargs):return None
 ''',
     sensor.IO: b'class GenerateReqInput: pass\nclass EmbeddingReqInput: pass\n',
     sensor.TOKENIZER: b'''class TokenizerManager:
@@ -187,7 +188,7 @@ def test_all_observers_share_single_source_execution_and_independent_model_seal(
         include_model_selection=True, include_usage_network=True, include_log_integrity=True, include_initialization=True,
         initialization_delay={'stage': 'model-load', 'tp_rank': 0, 'pp_rank': 0, 'max_hold_ms': 100})
     module.install();module.install()
-    assert len(bases) == 12 and len(assets) == 31 and len(private) == 9
+    assert len(bases) == 12 and len(assets) == 32 and len(private) == 9
     loaded(monkeypatch, module, tmp_path, IO, IO_SOURCE, bases)
     loaded(monkeypatch, module, tmp_path, TM, TM_SOURCE, bases)
     http = loaded(monkeypatch, module, tmp_path, module.HTTP_MODULE, HTTP_SOURCE, bases)

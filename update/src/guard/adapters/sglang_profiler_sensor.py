@@ -9,12 +9,14 @@ from __future__ import annotations
 import contextvars
 import functools
 import hashlib
+import hmac
 import importlib.metadata
 import inspect
 import json
 import os
 from pathlib import Path
 import stat
+import sys
 import threading
 import types
 
@@ -33,6 +35,127 @@ POINTS = {
 _CALL = contextvars.ContextVar("guard_sglang_profiler_call", default=None)
 _BASE = None
 SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1'
+
+
+def sglang_reuse_b_dispatch_probe(owners, methods, native_functions=(), *, owner_types=(), caller_codes=(), identity=None,
+                                record_order=False):
+    """Observe original dispatches on this thread; never invoke a backend API.
+
+    Python exit events can also represent an exception and are labelled as
+    exits. Only C-return events count as a returned C dispatch. Neither proves
+    GPU completion, trace finalization or allocation release.
+    """
+    class Probe:
+        def __init__(self):
+            self.previous = None
+            self.callback = self.observe
+            self.installed = False
+            self.restored = True
+            self.counts = {name: {'python_entries':0,'python_exits':0,
+                'native_c_entries':0,'native_c_returns':0,'native_c_errors':0} for name in methods}
+            self.frames = {}
+            self.native = {}
+            self.include_owner_counts=bool(owner_types)
+            self.per_owner={}
+            self.owner_bound_reached=False
+            self.dispatch_serial=0
+            self.order=[]
+            self.order_bound_reached=False
+        def entry(self,name,event,owner):
+            self.dispatch_serial+=1
+            subject=identity(owner) if record_order and identity is not None and owner is not None else None
+            value=(name,self.dispatch_serial,subject)
+            self.record(value,event)
+            return value
+        def record(self,value,event):
+            if not record_order:return
+            if len(self.order)>=32:
+                self.order_bound_reached=True;return
+            name,serial,subject=value
+            self.order.append({'dispatch_id':serial,'method':name,'event':event,'owner_hmac_sha256':subject})
+        def accepted(self, owner, frame):
+            return (any(owner is expected for expected in owners) or bool(owner_types
+                and any(type(owner) is expected for expected in owner_types)
+                and any(frame.f_code is code for code in caller_codes)))
+        def count_owner(self,owner,name,key):
+            if not self.include_owner_counts or identity is None:return
+            digest=identity(owner)
+            if digest not in self.per_owner and len(self.per_owner)>=16:
+                self.owner_bound_reached=True;return
+            counts=self.per_owner.setdefault(digest,{n:{k:0 for k in self.counts[n]} for n in methods})
+            counts[name][key]+=1
+        def observe(self, frame, event, value):
+            try:
+                if event in {'call','return'}:
+                    name = frame.f_code.co_name
+                    if name not in self.counts: return
+                    owner = frame.f_locals.get('self')
+                    if not self.accepted(owner,frame): return
+                    if event == 'call':
+                        self.counts[name]['python_entries'] += 1
+                        self.frames[id(frame)] = self.entry(name,'python_entry',owner)
+                    else:
+                        started=self.frames.pop(id(frame),None)
+                        if started is not None and started[0]==name:
+                            self.counts[name]['python_exits'] += 1
+                            self.record(started,'python_exit')
+                elif event in {'c_call','c_return','c_exception'} and type(value) in (types.BuiltinFunctionType,types.BuiltinMethodType):
+                    name = value.__name__
+                    if name not in self.counts: return
+                    owner = value.__self__
+                    direct=any(value is expected for expected in native_functions)
+                    if not (self.accepted(owner,frame) or direct): return
+                    if event == 'c_call':
+                        self.native.setdefault(id(value),[]).append(self.entry(name,'native_c_entry',value if direct else owner))
+                        self.counts[name]['native_c_entries'] += 1
+                        self.count_owner(owner,name,'native_c_entries')
+                    else:
+                        stack=self.native.get(id(value),[])
+                        started=stack.pop() if stack else None
+                        if not stack:self.native.pop(id(value),None)
+                        if started is not None and started[0]==name:
+                            key='native_c_returns' if event=='c_return' else 'native_c_errors'
+                            self.counts[name][key] += 1
+                            self.count_owner(owner,name,key)
+                            self.record(started,'native_c_return' if event=='c_return' else 'native_c_error')
+            except Exception:
+                pass
+        def __enter__(self):
+            try:
+                self.previous = sys.getprofile()
+                if self.previous is None:
+                    sys.setprofile(self.callback)
+                    self.installed = sys.getprofile() is self.callback
+            except Exception:
+                pass
+            return self
+        def __exit__(self, *exception):
+            nonlocal owners, native_functions, owner_types, caller_codes, identity
+            try:
+                if self.installed:
+                    self.restored = sys.getprofile() is self.callback
+                    if self.restored: sys.setprofile(self.previous)
+            except Exception:
+                self.restored = False
+            finally:
+                # The callback's class/closure may participate in a Python
+                # cycle. Never retain a backend, graph or tensor past scope.
+                owners=();native_functions=();owner_types=();caller_codes=();identity=None
+            return False
+        def summary(self):
+            result={'profile_hook_installed':self.installed,'profile_hook_restored':self.restored,
+                'dispatches':self.counts,'unfinished_python_entries':len(self.frames),
+                'unfinished_native_entries':sum(len(stack) for stack in self.native.values()),'dependency_source_verified':False,
+                'gpu_completion_verified':False,'trace_finalization_verified':False,
+                'device_allocator_release_verified':False}
+            if self.include_owner_counts:
+                result['per_owner_dispatches']=self.per_owner
+                result['owner_observation_bound_reached']=self.owner_bound_reached
+            if record_order:
+                result['dispatch_order']=self.order
+                result['dispatch_order_bound_reached']=self.order_bound_reached
+            return result
+    return Probe()
 
 
 def _artifact(path, expected):
@@ -56,11 +179,23 @@ def _artifact(path, expected):
 
 
 def _fields(value):
+    # Reuse the graph observer's builtin-descriptor walk. An overridden
+    # __dict__ property must not run merely to inspect profiler flags.
     try:
-        result = object.__getattribute__(value, "__dict__")
+        cls = type(value)
+        mro = type.__dict__['__mro__'].__get__(cls, type(cls))
+        for parent in mro:
+            members = type.__dict__['__dict__'].__get__(parent, type(parent))
+            if '__dict__' not in members:
+                continue
+            descriptor = members['__dict__']
+            if type(descriptor) not in (types.GetSetDescriptorType, types.MemberDescriptorType):
+                return {}
+            result = descriptor.__get__(value, cls)
+            return result if type(result) is dict else {}
     except (AttributeError, TypeError):
-        return {}
-    return result if type(result) is dict else {}
+        pass
+    return {}
 
 
 def state(owner, result=None, *, returned=False):
@@ -95,6 +230,7 @@ def configure(base, release):
         def __init__(self, config, config_sha):
             super().__init__(config, config_sha)
             self._operation_pid, self._operation, self._operation_lock = os.getpid(), 0, threading.Lock()
+            self._owner_key = os.urandom(32)
 
         def wrap(self, module_name, point, original):
             if not inspect.isfunction(original) or inspect.isasyncgenfunction(original) or inspect.isgeneratorfunction(original):
@@ -104,6 +240,7 @@ def configure(base, release):
             def begin(args):
                 if observer._operation_pid != os.getpid():
                     observer._operation_pid, observer._operation, observer._operation_lock = os.getpid(), 0, threading.Lock()
+                    observer._owner_key = os.urandom(32)
                 with observer._operation_lock:
                     observer._operation += 1
                     operation = observer._operation
@@ -113,20 +250,24 @@ def configure(base, release):
                 emit(args, operation, parent_operation, "CALL")
                 return token, operation, parent_operation
 
-            def emit(args, operation, parent_operation, phase, result=None):
+            def emit(args, operation, parent_operation, phase, result=None, backend=None, subjects=None):
                 try:
                     observer.emit("SG_PROFILER", {"point": point, "source_module": module_name,
                         "source_verified": module_name in observer.modules,
                         "operation": operation, "parent_operation": parent_operation, "phase": phase,
+                        "owner_hmac_sha256": hmac.new(observer._owner_key, str(id(args[0])).encode(),
+                            hashlib.sha256).hexdigest() if args else None,
+                        "backend_dispatch": backend,
+                        "backend_subjects": subjects,
                         "state": state(args[0] if args else None, result, returned=phase == "RETURN")})
                 except Exception:
                     pass  # Observation failure must not replace the native result/exception.
 
-            def finish(args, frame, phase, result=None):
+            def finish(args, frame, phase, result=None, backend=None, subjects=None):
                 if frame is not None:
                     token, operation, parent_operation = frame
                     try:
-                        emit(args, operation, parent_operation, phase, result)
+                        emit(args, operation, parent_operation, phase, result, backend,subjects)
                     finally:
                         _CALL.reset(token)
 
@@ -152,12 +293,41 @@ def configure(base, release):
             @functools.wraps(original)
             def synchronous(*args, **kwargs):
                 frame = enter(args)
+                probe = None
+                subjects=None
+                if point == 'SchedulerProfilerManager._stop_profile':
+                    try:
+                        owner = args[0] if args else kwargs.get('self')
+                        profiler = _fields(owner).get('torch_profiler')
+                        owners = [profiler] if profiler is not None else []
+                        nested = _fields(profiler).get('profiler')
+                        if nested is not None: owners.append(nested)
+                        delegated=_fields(owner).get('_profile_manager')
+                        if delegated is not None:owners.append(delegated)
+                        module = sys.modules.get('torch._C._autograd')
+                        native = [vars(module).get('_disable_profiler')] if type(module) is types.ModuleType else []
+                        native=[value for value in native if type(value) in (types.BuiltinFunctionType,types.BuiltinMethodType)]
+                        def identity(value):
+                            return hmac.new(observer._owner_key,b'backend\0'+str(id(value)).encode(),hashlib.sha256).hexdigest()
+                        subjects=[{'role':role,'owner_hmac_sha256':identity(value)} for role,value in
+                            (('torch_profiler',profiler),('nested_profiler',nested),('delegated_manager',delegated)) if value is not None]
+                        subjects.extend({'role':'native_disable_function','owner_hmac_sha256':identity(value)} for value in native)
+                        probe = sglang_reuse_b_dispatch_probe(owners,
+                            ('stop','__exit__','export_chrome_trace','_disable_profiler','manual_stop'), native,
+                            identity=identity,record_order=True)
+                        probe.__enter__()
+                    except Exception:
+                        probe = None
                 try:
                     result = original(*args, **kwargs)
                 except BaseException:
-                    finish(args, frame, "RAISE")
+                    if probe is not None: probe.__exit__()
+                    finish(args, frame, "RAISE", backend=probe.summary() if probe is not None else None,
+                           subjects=subjects if probe is not None else None)
                     raise
-                finish(args, frame, "RETURN", result)
+                if probe is not None: probe.__exit__()
+                finish(args, frame, "RETURN", result, probe.summary() if probe is not None else None,
+                       subjects if probe is not None else None)
                 return result
             return synchronous
 

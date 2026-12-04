@@ -1,0 +1,13 @@
+{
+  "schema": "guard-sglang-env-s-gateway-expectations/1",
+  "environment": "aws-lab",
+  "gateway_image": "serving-gateway@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "gateway_config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "bundle_id": "example-bundle-id",
+  "bundle_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "target_id": "example-side-target-id",
+  "role_key_env": {
+    "viewer": "SGLANG_ENV_S_GATEWAY_VIEWER_TOKEN",
+    "inference": "SGLANG_ENV_S_GATEWAY_INFERENCE_TOKEN"
+  }
+}

@@ -5,6 +5,7 @@ import json
 import pytest
 
 from guard.adapters.vllm import VllmAdapter
+from guard.adapters.engine_provider import get_provider
 from guard.core.run import _normalize
 from guard.executors.kubernetes_passive_egress_policy import (
     CILIUM_AGENT_IMAGE, CILIUM_AGENT_IMAGE_ID, KubernetesPassiveEgressPolicyExecutor, capture_cilium_agent_binding,
@@ -136,6 +137,10 @@ class Cluster(World):
 
 def _inputs(tmp_path, version):
     env, target, _, path = normal_sampling_inputs(tmp_path, version)
+    if version in ("0.5.22", "0.5.23"):
+        from tests.test_sglang_snapshot_consumers import rebind
+
+        env, _ = rebind(env, target, version)
     target["comparison_config"] = {"engine_args": ["stock-launch-settings"]}
     target["cilium_agent"] = {"namespace_uid": NS_UID, "daemonset_uid": DS_UID, "pod": AGENT_POD,
         "pod_uid": POD_UID, "container_id": "containerd://" + "3" * 64, "image": CILIUM_AGENT_IMAGE,
@@ -160,7 +165,7 @@ def _run(tmp_path, version, fault=None, mode="egress"):
             executor.run(check, env, values, VllmAdapter(), tmp_path / "work")
         assert not cluster.calls and not cluster.agent_reads and not cluster.cep_calls and not cluster.policy_reads
         return None, None, None, None
-    draft = executor.run(check, env, values, VllmAdapter(), tmp_path / "work")
+    draft = executor.run(check, env, values, get_provider(env.engine.name).adapter(), tmp_path / "work")
     blocked_before_cep = fault in {"owner-before", "wrong-ds-owner"}
     blocked_before_debugger = blocked_before_cep or fault in {
         "wrong-cep-owner", "wrong-cep-namespace", "wrong-cep-ip", "unsupported-api", "missing-attachment", "cep-unavailable"}
@@ -174,7 +179,10 @@ def _run(tmp_path, version, fault=None, mode="egress"):
     return draft, json.loads(raw), check, env
 
 
-@pytest.mark.parametrize(("version", "mode"), [("0.30.0", "egress"), ("0.31.0", "audit-both"), ("0.31.0", "none")])
+@pytest.mark.parametrize(("version", "mode"), [
+    ("0.30.0", "egress"), ("0.31.0", "audit-both"), ("0.31.0", "none"),
+    ("0.5.22", "egress"), ("0.5.23", "audit-both"),
+])
 def test_reports_only_agent_policy_state_with_unknown_egress_result(tmp_path, version, mode):
     draft, artifact, check, env = _run(tmp_path, version, mode=mode)
     assert draft.status == ExecStatus.COMPLETED and draft.data_origin == DataOrigin.EXAMPLE

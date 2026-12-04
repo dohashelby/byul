@@ -181,9 +181,10 @@ def fixture(monkeypatch, version, *, closed=(), include_log_integrity=False, inc
             sensor.install = install_input
             return sensor
         if filename == 'guard_model_selection_sensor.py':
-            def install_model(*, expected_key_sha256, helper, allow_sealed=False):
+            def install_model(*, expected_key_sha256, helper, allow_sealed=False, expected_code_probe_sha256=None):
                 from guard.adapters.sglang_model_selection_sources import release as model_release
                 assert allow_sealed is True
+                assert expected_code_probe_sha256 == hashlib.sha256(assets['guard_input_path_sensor.py']).hexdigest()
                 key = private['model-selection-key.json']
                 assert hashlib.sha256(key).hexdigest() == expected_key_sha256
                 result = sensor.configure(base(), model_release(version), key, helper)

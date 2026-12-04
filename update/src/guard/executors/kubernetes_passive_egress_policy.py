@@ -95,6 +95,11 @@ def _agent_readback(transport, pod_name):
     namespace_flag = f"--namespace={_NAMESPACE}"
     daemonset = transport._call([namespace_flag, "get", "daemonset", _DAEMONSET, "-o", "json"], budget=_STATUS_TIMEOUT)
     pod = transport._call([namespace_flag, "get", "pod", pod_name, "-o", "json"], budget=_STATUS_TIMEOUT)
+    return cilium_agent_binding(namespace, daemonset, pod, transport.binding["engine"], pod_name)
+
+
+def cilium_agent_binding(namespace, daemonset, pod, engine, pod_name):
+    """Validate saved Kubernetes API objects with the same checks as live readback."""
     ns_meta, ds_meta, metadata = namespace["metadata"], daemonset["metadata"], pod["metadata"]
     spec, status = pod["spec"], pod["status"]
     owner, = metadata["ownerReferences"]
@@ -121,7 +126,7 @@ def _agent_readback(transport, pod_name):
               "pod_uid": metadata["uid"], "container_id": agent_status["containerID"], "image": agent_container["image"],
               "image_id": agent_status["imageID"], "node": spec["nodeName"], "restart_count": agent_status["restartCount"],
               "started_at": agent_status["state"]["running"]["startedAt"]}
-    _agent_pin(result, transport.binding["engine"])
+    _agent_pin(result, engine)
     return result
 
 

@@ -27,6 +27,19 @@ def _approved_copy_rule(policy, pack):
     return rule
 
 
+def declared_inventory(selection, deadline, retention_exception, *, policy_sha256):
+    """Construct just the declared inventory, leaving policy admission to the caller."""
+    copies = selection['copies']
+    if (type(copies) is not list or not 1 <= len(copies) <= copy_contract.MAX_COPIES
+            or any(type(row) is not dict or set(row) != COPY_IDENTITY_FIELDS for row in copies)):
+        raise ValueError('COPY_SELECTION_INVENTORY_INVALID')
+    rows = [{**row, 'required_action': 'delete', 'deadline_at': deadline.isoformat(),
+             'retention_exception': retention_exception} for row in copies]
+    inventory = {'schema': copy_contract.INVENTORY_SCHEMA, 'credential_family_id': selection['credential_family_id'],
+                 'copies': rows, 'policy_sha256': policy_sha256}
+    return copy_contract.validate_inventory(inventory, expected_policy_sha256=policy_sha256)
+
+
 def materialize(policy, pack, environments, selection):
     """Return an exact policy revision and inventory for explicitly declared owned copies."""
     rule = _approved_copy_rule(policy, pack)
@@ -52,17 +65,8 @@ def materialize(policy, pack, environments, selection):
     if ((policy.valid_from is not None and start < policy.valid_from)
             or (policy.valid_until is not None and deadline > policy.valid_until)):
         raise ValueError('COPY_SELECTION_OUTSIDE_POLICY_VALIDITY')
-    copies = selection['copies']
-    if (type(copies) is not list or not 1 <= len(copies) <= copy_contract.MAX_COPIES
-            or any(type(row) is not dict or set(row) != COPY_IDENTITY_FIELDS for row in copies)):
-        raise ValueError('COPY_SELECTION_INVENTORY_INVALID')
-    rows = [{**row, 'required_action': 'delete', 'deadline_at': deadline.isoformat(),
-             'retention_exception': rule['retention_exception']} for row in copies]
-    inventory = {'schema': copy_contract.INVENTORY_SCHEMA, 'credential_family_id': selection['credential_family_id'],
-                 'copies': rows}
     # Validate membership shape before using copy IDs as dict keys in the policy.
-    copy_contract.validate_inventory({**inventory, 'policy_sha256': policy.ref().sha256},
-                                     expected_policy_sha256=policy.ref().sha256)
+    inventory = declared_inventory(selection, deadline, rule['retention_exception'], policy_sha256=policy.ref().sha256)
     treatments = copy_contract.treatments(inventory)
     policy = fill_runtime_values(policy, CHECK, {copy_contract.DECISION_KEY: treatments})
     inventory['policy_sha256'] = run_binding.policy_document_sha256(CHECK, 'copy_policy_sha256', policy.values[CHECK])

@@ -49,7 +49,7 @@ def parse_recording(raw, prepared):
     if not 2 <= len(lines) <= 2048:
         raise ValueError('SGLANG_REQUEST_IDENTITY_RECORDING_BOUND')
     previous, timestamp, ended = '0' * 64, -1, False
-    ready, gaps, operations, invocations, assignments, rows = set(), set(), {}, {}, [], []
+    ready, gaps, operations, invocations, assignments, rows, asgi = set(), set(), {}, {}, [], [], []
     flow_calls, flows = {}, []
     scheduler_parser, used_sources = None, set()
     if scheduler_enabled:
@@ -98,8 +98,11 @@ def parse_recording(raw, prepared):
                 ready.discard(module)
                 gaps.add('source_module_unverified')
         elif event == 'SG_IDENTITY_ASGI':
-            if (set(p) != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
+            attempt_key = 'asgi_attempt_hmac_sha256'
+            if (set(p) - {attempt_key} != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
                     'more_body', 'output_delivery_verified'} or type(p['phase']) is not str
+                    or attempt_key in p and (prepared['slot'] not in {'lif12', 'req12'} or p['phase'] != 'APP_ENTER'
+                                             or not _hash(p[attempt_key]) or p['asgi_request_hmac_sha256'] is None)
                     or p['phase'] not in {'APP_ENTER', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN', 'APP_RETURN', 'APP_RAISE'}
                     or not _hash(p['asgi_invocation_hmac_sha256'])
                     or p['asgi_request_hmac_sha256'] is not None and not _hash(p['asgi_request_hmac_sha256'])
@@ -118,6 +121,7 @@ def parse_recording(raw, prepared):
                     raise ValueError('SGLANG_REQUEST_IDENTITY_ASGI_SEQUENCE_INVALID')
                 if p['phase'] in {'APP_RETURN', 'APP_RAISE'}:
                     entry['closed'] = True
+            asgi.append({**p, 'seq': seq, 'monotonic_ns': timestamp})
         elif event == 'SG_ASSIGNMENT':
             if (set(p) != _BINDING | {'phase', 'requests'} or p['point'] != sensor.POINT
                     or p['source_module'] != sensor.SOURCE_MODULE or type(p['source_verified']) is not bool
@@ -147,7 +151,8 @@ def parse_recording(raw, prepared):
                 gaps.add('assignment_source_or_scope_unverified')
             operation = p['operation']
             if p['phase'] == 'CALL':
-                if operation in operations or operation in flow_calls or scheduler_parser and operation in scheduler_parser.calls:
+                if (operation in operations or operation in flow_calls or scheduler_parser
+                        and (operation in scheduler_parser.calls or operation in scheduler_parser.copy_calls)):
                     raise ValueError('SGLANG_REQUEST_IDENTITY_OPERATION_REUSED')
                 operations[operation] = {'binding': binding, 'requests': p['requests'], 'closed': False,
                                          'qualified': qualified, 'seq': seq, 'started_ns': timestamp}
@@ -204,7 +209,8 @@ def parse_recording(raw, prepared):
             op = p['operation']
             if p['phase'] == 'CALL':
                 parent = flow_calls.get(p['parent_operation'])
-                if (op in operations or op in flow_calls or scheduler_parser and op in scheduler_parser.calls
+                if (op in operations or op in flow_calls or scheduler_parser
+                        and (op in scheduler_parser.calls or op in scheduler_parser.copy_calls)
                         or p['parent_operation'] is not None and (not parent or parent['closed'])):
                     raise ValueError('SGLANG_REQUEST_FLOW_OPERATION_INVALID')
                 flow_calls[op] = {'binding': binding, 'closed': False, 'requests': p['requests'],
@@ -219,6 +225,9 @@ def parse_recording(raw, prepared):
                     'finished_ns': timestamp, 'call_seq': call['seq'], 'return_seq': seq,
                     'source_pair_verified': qualified and call['qualified']})
                 if p['phase'] == 'RAISE': gaps.add('request_flow_call_raised')
+        elif event == 'SG_COPY_RECORD':
+            if scheduler_parser is None: raise ValueError('SGLANG_COPY_RECORD_NOT_SELECTED')
+            scheduler_parser.consume_copy_record(p, timestamp, seq, set(operations) | set(flow_calls))
         elif event == 'SG_SCHEDULER_FLOW':
             if scheduler_parser is None: raise ValueError('SGLANG_SCHEDULER_FLOW_NOT_SELECTED')
             scheduler_parser.consume(p, timestamp, seq, operations.keys() | flow_calls.keys())
@@ -249,7 +258,7 @@ def parse_recording(raw, prepared):
     if (not scheduler_enabled and ready != set(sources)) or scheduler_enabled and not used_sources <= ready:
         gaps.add('source_modules_incomplete')
     summary = {'schema': 'guard-sglang-request-identity-candidate-summary/2',
-        'context': context, 'recording_closed': ended, 'assignments': assignments,
+        'context': context, 'recording_closed': ended, 'assignments': assignments, 'asgi': asgi,
         'observed_assignment_count': len(assignments), 'gaps': sorted(gaps),
         'producer_authenticated': False, 'physical_process_binding_verified': False,
         'runtime_qualified': False, 'automatic_retry_verified': False, 'output_delivery_verified': False,
@@ -265,6 +274,7 @@ def parse_recording(raw, prepared):
             observed_native_flow_count=len(flows), gaps=sorted(gaps))
     if scheduler_enabled:
         summary.update(schema='guard-sglang-request-identity-candidate-summary/4',
+            scheduler_copy_records=scheduler_parser.copy_records,
             scheduler_flow=scheduler_pairs, observed_scheduler_flow_count=len(scheduler_pairs),
             actual_worker_consumption_verified=False, gpu_completion_verified=False)
     return rows, summary

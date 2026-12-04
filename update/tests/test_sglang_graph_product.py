@@ -145,3 +145,65 @@ def test_unbound_or_missing_capture_keeps_partial_artifact_and_aborts(tmp_path,m
         assert summary['native_graph_collection'] is not None
         assert summary['native_graph_collection']['projection']['capture_call_metadata_collected'] is False
     if damage=='source':assert calls['graph_records']==0
+
+
+@pytest.mark.parametrize(('version', 'fault'), [
+    ('0.5.22', None), ('0.5.23', None), ('0.5.23', 'boot-prefix-drift'), ('0.5.23', 'no-boot-log'),
+])
+def test_staged_graph_uses_same_ready_window_on_the_unmodified_target(tmp_path, monkeypatch, version, fault):
+    from guard.configuration import OWNED_GRAPH_BOOT_LOG_OPTION
+    from guard.core.reviewed_normal_dispatch import eligible
+    from guard.executors.registry import build_executor
+    from tests.test_sglang_graph_capture import READY
+    from tests.test_sglang_record_consumers import PACK
+
+    env, target, prepared, original, _ = world(tmp_path, monkeypatch, version)
+    sealed = target.pop('startup_log_prefix')
+    target_path, prepared_path = tmp_path / 'target.json', tmp_path / 'prepared.json'
+    original_target = canonical_json(target)
+    target_path.write_bytes(original_target)
+    prepared_path.write_bytes(canonical_json(prepared))
+    settings = {'target': str(target_path), 'prepared': str(prepared_path),
+                'normal_graph_capture_only': True, OWNED_GRAPH_BOOT_LOG_OPTION: True}
+    executor = build_executor('engine_sensor', 'kubernetes', {'engine_sensor': settings,
+        '_kubernetes_target_sha256': sha256_hex(original_target)}, engine='sglang', version=version)
+    reads = 0
+    after_ready = READY.removesuffix('Z').encode() + b'.000000001Z later output\n'
+
+    def runner(argv, **kwargs):
+        nonlocal reads
+        result = original(argv, **kwargs)
+        if 'logs' in argv:
+            reads += 1
+            assert 30 < kwargs['timeout'] <= 150
+            raw = result['stdout_bytes']
+            if fault == 'boot-prefix-drift' and reads == 2:
+                raw = raw.replace(b'elapsed=1.25', b'elapsed=1.26')
+            if fault == 'no-boot-log':
+                raw = b''
+            result['stdout_bytes'] = raw + after_ready * reads
+        return result
+
+    executor.runner = runner
+    check = PACK.checks['REQ-20']
+    assert eligible(check, settings, executor, env=env)
+    executor.prepared_declaration(check, env, {})
+    executor.prepared_normal_graph_capture(check, env, {})
+    assert reads == 0
+    draft = executor.run(check, env, {}, None, tmp_path / 'work')
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    assert summary['boot_prefix_basis'] == 'same_owned_pod_through_ready'
+    assert target_path.read_bytes() == original_target
+    assert draft.data_origin.value == 'EXAMPLE'
+    assert draft.observations['engine_sensor_violation'].collected is False
+    assert draft.observations['engine_sensor_full_scope'].value is False
+    if fault is None:
+        assert draft.status.value == 'COMPLETED' and reads == 2
+        assert summary['fixed_boot_prefix'] == sealed
+        assert summary['observation']['reported_capture_batch_sizes'] == [1, 2, 4]
+        assert summary['observation']['actual_gpu_capture_verified'] is False
+        assert summary['native_graph_collection']['projection']['capture_call_metadata_collected'] is True
+    else:
+        assert draft.status.value == 'ABORTED'
+        assert summary['gap'] == 'GRAPH_REPORT_PREFIX_UNVERIFIED'
+        assert summary['observation'] is None

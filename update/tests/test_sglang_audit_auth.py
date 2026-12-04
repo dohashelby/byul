@@ -67,9 +67,10 @@ def test_exact_auth_and_http_bytes_and_native_auth_ast(version):
         raw=(ROOT/'tests/fixtures'/('sglang-'+version)/Path(path).name).read_bytes()
         assert len(raw)==metadata['size'] and hashlib.sha256(raw).hexdigest()==metadata['sha256']
         if path.endswith('/auth.py'):
-            node,=[n for n in ast.parse(raw).body if isinstance(n,ast.FunctionDef) and n.name=='decide_request_auth']
-            assert not node.decorator_list
-            assert hashlib.sha256(ast.dump(node,include_attributes=False).encode()).hexdigest()==row['points']['auth.decide_request_auth']['ast_sha256']
+            for name in ('decide_request_auth','add_api_key_middleware'):
+                node,=[n for n in ast.parse(raw).body if isinstance(n,ast.FunctionDef) and n.name==name]
+                assert not node.decorator_list
+                assert hashlib.sha256(ast.dump(node,include_attributes=False).encode()).hexdigest()==row['points']['auth.'+name]['ast_sha256']
 
 
 @pytest.mark.parametrize('version,slot',[(v,s) for v in ('0.5.22','0.5.23') for s in sensor.SLOTS])
@@ -162,3 +163,68 @@ def test_shared_bootstrap_keeps_audit_seals_and_middleware_separate(monkeypatch,
     assert ('obs01' in writers) is (not closed) and 'plt12' in writers
     assert module._AUDIT_AUTH_OBSERVERS['obs01']._BASE.SESSION_SEALED is closed
     assert module._AUDIT_AUTH_OBSERVERS['plt12']._BASE.SESSION_SEALED is False
+
+
+def late_auth_app(monkeypatch,helper):
+    """Small explicit ASGI framework fixture; native auth module is unmodified."""
+    class Request:
+        def __init__(self,scope,receive=None):
+            self.url=types.SimpleNamespace(path=scope['path']);self.method=scope['method']
+            self.headers={k.decode().lower():v.decode() for k,v in scope['headers']}
+            self.headers['Authorization']=self.headers.get('authorization')
+    class Response:
+        def __init__(self,content,status_code):self.status=status_code
+        async def __call__(self,scope,receive,send):
+            await send({'type':'http.response.start','status':self.status})
+            await send({'type':'http.response.body','body':b'{}','more_body':False})
+    for name in ('fastapi','starlette','fastapi.responses','starlette.requests','starlette.routing'):
+        module=types.ModuleType(name);module.__path__=[];monkeypatch.setitem(sys.modules,name,module)
+    sys.modules['fastapi.responses'].ORJSONResponse=Response
+    sys.modules['starlette.requests'].Request=Request
+    sys.modules['starlette.routing'].Match=types.SimpleNamespace(FULL=object())
+    class App:
+        def __init__(self):self.middleware_stack=None;self.user_middleware=[];self.routes=[]
+        def add_middleware(self,cls,**kwargs):self.user_middleware.insert(0,types.SimpleNamespace(cls=cls,kwargs=kwargs))
+        def stack(self,leaf):
+            for entry in reversed(self.user_middleware):leaf=entry.cls(leaf,**entry.kwargs)
+            return leaf
+    app=App();app.add_middleware(helper.Middleware)
+    http=types.ModuleType(sensor.HTTP);http.app=app;monkeypatch.setitem(sys.modules,sensor.HTTP,http)
+    return app
+
+
+@pytest.mark.parametrize('version,slot',[(v,s) for v in ('0.5.22','0.5.23') for s in sensor.SLOTS])
+def test_late_native_auth_keeps_one_outer_observer_for_allowed_and_denied_requests(tmp_path,monkeypatch,version,slot):
+    assets,private,prepared,base,helper,observer,writer,auth,context=fixture(tmp_path,monkeypatch,version,slot)
+    app=late_auth_app(monkeypatch,helper);auth.add_api_key_middleware(app,api_key=PRIVATE,admin_api_key=None)
+    assert len(app.user_middleware)==2 and app.user_middleware[0].cls is helper.Middleware
+    native=app.user_middleware[1];assert native.cls.__name__=='_ApiKeyASGIMiddleware'
+    assert native.kwargs=={'api_key':PRIVATE,'admin_api_key':None,'fastapi_app':app}
+    reached=[];statuses=[]
+    async def leaf(scope,receive,send):
+        reached.append(True);await send({'type':'http.response.start','status':200})
+        await send({'type':'http.response.body','body':b'{}','more_body':False})
+    async def receive():return {'type':'http.request','body':b''}
+    async def send(message):
+        if message['type']=='http.response.start':statuses.append(message['status'])
+    for phase,key in (('before',PRIVATE),('challenge','EXAMPLE-wrong'),('after',PRIVATE)):
+        rid=sensor.paths(slot)[2]+'a'*32+'-'+phase
+        asyncio.run(app.stack(leaf)({'type':'http','method':'POST','path':'/v1/chat/completions',
+            'headers':[(b'x-request-id',rid.encode()),(b'authorization',('Bearer '+key).encode())]},receive,send))
+    assert statuses==[200,401,200] and len(reached)==2
+    raw=recording(prepared,writer.events,context);_,summary=parse_recording(raw,prepared)
+    assert not summary['gaps'] and [c['auth_allowed'] for c in summary['auth_calls']]==[True,False,True]
+    assert len([r for r in summary['asgi'] if r['phase']=='APP_ENTER'])==3
+    assert PRIVATE.encode() not in raw and b'EXAMPLE-wrong' not in raw
+
+
+def test_observer_move_restores_native_order_on_failure_and_does_not_target_foreign_app(tmp_path,monkeypatch):
+    assets,private,prepared,base,helper,observer,writer,auth,context=fixture(tmp_path,monkeypatch,'0.5.23','obs01')
+    app=late_auth_app(monkeypatch,helper);original=app.user_middleware[:]
+    def fail(*args,**kwargs):raise ValueError('EXAMPLE-observer-install-failure')
+    app.add_middleware=fail
+    model_sensor._move_owned_auth_observer(app,helper,base,observer)
+    assert app.user_middleware==original
+    foreign=types.SimpleNamespace(user_middleware=[],middleware_stack=None)
+    model_sensor._move_owned_auth_observer(foreign,helper,base,observer)
+    assert foreign.user_middleware==[]

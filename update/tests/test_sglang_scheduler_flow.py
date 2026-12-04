@@ -91,9 +91,12 @@ def test_native_abort_worker_chain_and_kv_slots_are_separate_observations(monkey
     scheduler.abort_request(request)
     assert not scheduler.waiting_queue and queued.finished_reason is not None and running.to_finish is not None
     logical=batch.ScheduleBatch([running]);opaque=Secret();tp=worker.TpModelWorker(runner.ModelRunner(opaque))
+    logical.forward_iter, logical.launch_ts = 17, 1.5
     assert tp.forward_batch_generation(logical,opaque) is opaque
     processor=proc.SchedulerBatchResultProcessor(scheduler.abort_request)
-    assert processor.process_batch_result_decode(logical,opaque) is opaque
+    copied = batch.ScheduleBatch([running])
+    copied.forward_iter, copied.launch_ts = logical.forward_iter, logical.launch_ts
+    assert processor.process_batch_result_decode(copied,opaque) is opaque
     assert running.kv.req_pool_idx is None and running.kv.kv_allocated_len==0
     captured=[(e,p) for e,p in writers['lif10'].events if e=='SG_SCHEDULER_FLOW']
     returned={p['point']:p for e,p in captured if p['phase']=='RETURN'}
@@ -102,6 +105,11 @@ def test_native_abort_worker_chain_and_kv_slots_are_separate_observations(monkey
         'common.release_kv_cache'} <= returned.keys()
     assert returned['ModelRunner.forward']['parent_operation']==returned['TpModelWorker.forward_batch_generation']['operation']
     assert returned['ModelRunner.forward']['batch_hmac_sha256']==returned['TpModelWorker.forward_batch_generation']['batch_hmac_sha256']
+    forward = returned['TpModelWorker.forward_batch_generation']
+    processed = returned['SchedulerBatchResultProcessor.process_batch_result_decode']
+    assert forward['batch_hmac_sha256'] != processed['batch_hmac_sha256']
+    assert forward['forward_step_hmac_sha256'] == processed['forward_step_hmac_sha256']
+    assert forward['forward_step_hmac_sha256'] == returned['ModelRunner.forward']['forward_step_hmac_sha256']
     cache=returned['common.release_kv_cache']['requests'][0]
     assert cache['kv_row_present'] is False and cache['kv_allocated_len']==0 and cache['mamba_slot_present'] is True
     assert all(p['gpu_completion_verified'] is p['actual_worker_consumption_verified'] is False for _,p in captured)
@@ -142,7 +150,7 @@ def test_source_layer_is_explicit_and_all_private_keys_stay_separate():
     with pytest.raises(ValueError):validate_session(forged)
 
 
-def scheduler_events(native_id='a'*64):
+def scheduler_events(native_id='a'*64, *, disconnect=False):
     row={'native_request_hmac_sha256':native_id,'request_object_hmac_sha256':'8'*64,'kv_object_hmac_sha256':'7'*64,
         'to_finish_present':True,'finished_reason_present':False,'kv_row_present':True,'mamba_slot_present':False,
         'kv_allocated_len':8,'matches_abort_target':None,'waiting_queue_present':None}
@@ -154,12 +162,43 @@ def scheduler_events(native_id='a'*64):
             'phase':phase,'parent_operation':parent,'native_owner_hmac_sha256':'9'*64,
             'batch_hmac_sha256':batch,'selection_basis':'worker_parent_batch' if module==sensor.RUNNER else
                 'single_request_argument' if module==sensor.CACHE else 'schedule_batch_argument','requests':[state or dict(row)]})
-    return [event('TpModelWorker.forward_batch_generation',sensor.WORKER,10,'CALL',batch='6'*64),
+    forward = [event('TpModelWorker.forward_batch_generation',sensor.WORKER,10,'CALL',batch='6'*64),
         event('ModelRunner.forward',sensor.RUNNER,11,'CALL',10,'6'*64),
         event('ModelRunner.forward',sensor.RUNNER,11,'RETURN',10,'6'*64),
-        event('TpModelWorker.forward_batch_generation',sensor.WORKER,10,'RETURN',batch='6'*64),
-        event('common.release_kv_cache',sensor.CACHE,12,'CALL'),
+        event('TpModelWorker.forward_batch_generation',sensor.WORKER,10,'RETURN',batch='6'*64)]
+    release = [event('common.release_kv_cache',sensor.CACHE,12,'CALL'),
         event('common.release_kv_cache',sensor.CACHE,12,'RETURN',state={**row,'kv_row_present':False,'kv_allocated_len':0})]
+    if not disconnect:
+        return forward + release
+
+    cancel_before = {**row, 'matches_abort_target': True, 'to_finish_present': False}
+    cancel_after = {**row, 'matches_abort_target': True}
+    abort = [event('Scheduler.abort_request', sensor.SCHED, 8, 'CALL'),
+             event('Scheduler.collect_inflight_reqs', sensor.SCHED, 9, 'CALL', parent=8),
+             event('Scheduler.collect_inflight_reqs', sensor.SCHED, 9, 'RETURN', parent=8, state=cancel_before),
+             event('Scheduler.abort_request', sensor.SCHED, 8, 'RETURN', state=cancel_after)]
+    for _, payload in abort:
+        payload['scheduler_owner_hmac_sha256'] = '5'*64
+        if payload['point'] == 'Scheduler.abort_request':
+            payload.update(abort_all=False, abort_prefix_hmac_sha256=native_id)
+            payload['selection_basis'] = 'waiting_queue' if payload['phase'] == 'CALL' else 'waiting_and_native_inflight'
+            if payload['phase'] == 'CALL':
+                payload['requests'] = []
+        elif payload['phase'] == 'CALL':
+            payload.update(requests=None, selection_complete=False, selection_basis='return_unobserved')
+        else:
+            payload['selection_basis'] = 'native_inflight_return'
+
+    processor_point = 'SchedulerBatchResultProcessor.process_batch_result_decode'
+    finished = {**row, 'finished_reason_present': True}
+    result_open = event(processor_point, sensor.PROCESSOR, 13, 'CALL', batch='6'*64)
+    result_close = event(processor_point, sensor.PROCESSOR, 13, 'RETURN', batch='6'*64, state=finished)
+    for _, payload in (result_open, *release, result_close):
+        payload['scheduler_owner_hmac_sha256'] = '5'*64
+    for _, payload in release:
+        payload['parent_operation'] = 13
+        payload['requests'][0]['finished_reason_present'] = True
+    return abort + forward + [result_open, *release, result_close]
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
@@ -203,7 +242,8 @@ def test_strict_scheduler_parser_rejects_forged_native_claims(fault):
         with pytest.raises(ValueError):parse()
 
 
-@pytest.mark.parametrize('fault',[None,'boot','time-namespace','uid','pid-unbound','session','rid'])
+@pytest.mark.parametrize('fault', [None, 'boot', 'time-namespace', 'uid', 'pid-unbound', 'session', 'rid',
+                                   'before-assignment', 'overlapping-assignment', 'duplicate-trial', 'later-assignment'])
 def test_cross_process_links_require_owned_shared_clock_and_exact_native_id(fault):
     from guard.adapters.sglang_scheduler_flow_analysis import analyze
     _,_,prepared=candidate_session('0.5.23',include_request_flow=True,include_scheduler_flow=True)
@@ -211,20 +251,159 @@ def test_cross_process_links_require_owned_shared_clock_and_exact_native_id(faul
     parser=Parser(set().union(*sensor.REQUIRED.values()))
     for i,(_,payload) in enumerate(scheduler_events()):parser.consume(payload,100+i,i,set())
     pairs,_=parser.finish()
-    assignment={'asgi_request_hmac_sha256':'e'*64,'asgi_invocation_hmac_sha256':'f'*64,'native_request_hmac_sha256':'a'*64}
+    assignment={'asgi_request_hmac_sha256':'e'*64,'asgi_invocation_hmac_sha256':'f'*64,'native_request_hmac_sha256':'a'*64,
+                'started_ns':90,'finished_ns':99}
     child={**header,'pid':2234,'start_ticks':421}
     if fault=='boot':child['boot_sha256']='0'*64
     if fault=='time-namespace':child['time_namespace']+=1
     if fault=='uid':child['uid']+=1
     if fault=='rid':assignment['native_request_hmac_sha256']='0'*64
+    if fault=='before-assignment':
+        assignment.update(started_ns=110, finished_ns=120)
+    assignments=[assignment]
+    if fault in ('overlapping-assignment', 'later-assignment'):
+        started=99 if fault=='overlapping-assignment' else 110
+        assignments.append({**assignment, 'asgi_invocation_hmac_sha256':'1'*64,
+                            'asgi_request_hmac_sha256':'2'*64, 'started_ns':started, 'finished_ns':started+1})
     projection={'session':identity['session'],'recordings':[
-        {'summary':{'context':header,'physical_process_binding_verified':True,'assignments':[assignment]}},
+        {'summary':{'context':header,'physical_process_binding_verified':True,'assignments':assignments}},
         {'summary':{'context':child,'physical_process_binding_verified':fault!='pid-unbound','assignments':[],'scheduler_flow':pairs}}]}
     if fault=='session':projection['session']='0'*32
-    result=analyze(prepared,{'projection':projection},[{'case_id':'normal','attempted':True,'external_request_hmac_sha256':'e'*64}],'lif10')
-    assert bool(result['trials']['normal']) is (fault is None)
+    trial={'case_id':'normal','attempted':True,'external_request_hmac_sha256':'e'*64}
+    trials=[trial]
+    if fault=='duplicate-trial':
+        trials.append({**trial,'case_id':'second'})
+    if fault=='later-assignment':
+        trials.append({**trial,'case_id':'later','external_request_hmac_sha256':'2'*64})
+    result=analyze(prepared,{'projection':projection},trials,'lif10')
+    assert bool(result['trials']['normal']) is (fault in (None,'later-assignment'))
     assert bool(result['gaps']) is (fault is not None)
+    if fault=='duplicate-trial':
+        assert result['trials']['second']==[]
+        assert 'CANDIDATE_SCHEDULER_FLOW_TRIAL_AMBIGUOUS:normal' in result['gaps']
+    if fault=='overlapping-assignment':
+        assert 'CANDIDATE_SCHEDULER_FLOW_ASSIGNMENT_AMBIGUOUS:normal' in result['gaps']
+    if fault=='later-assignment':
+        assert result['trials']['later']==[]
+        assert all(row['assignment_finished_ns']==[99] for row in result['trials']['normal'])
     assert result['actual_worker_consumption_verified'] is result['gpu_completion_verified'] is False
+
+
+@pytest.mark.parametrize('fault', [None, 'another-object', 'another-scheduler', 'another-batch',
+                                   'copied-batch', 'step-mismatch', 'step-missing',
+                                   'unqualified-result', 'prefix-only', 'retained-kv-row', 'client-close-unverified'])
+def test_disconnect_chain_keeps_scheduler_and_worker_facts_separate_from_gpu_completion(fault):
+    from guard.adapters.sglang_scheduler_flow_analysis import analyze
+    _, _, prepared = candidate_session('0.5.23', include_request_flow=True, include_scheduler_flow=True)
+    identity = prepared['request_identity']['lif10']
+    frontend = events(identity)[0][1]['context']
+    scheduler = {**frontend, 'pid': frontend['pid'] + 100}
+    values = scheduler_events(disconnect=True)
+    for _, payload in values:
+        point = payload['point']
+        if fault == 'another-object' and point == 'common.release_kv_cache':
+            payload['requests'][0]['request_object_hmac_sha256'] = '0'*64
+        if fault == 'another-scheduler' and point.endswith('.process_batch_result_decode'):
+            payload['scheduler_owner_hmac_sha256'] = '0'*64
+        if fault in {'another-batch', 'copied-batch', 'step-mismatch', 'step-missing'} and point.endswith('.process_batch_result_decode'):
+            payload['batch_hmac_sha256'] = '0'*64
+        if fault in {'copied-batch', 'step-mismatch', 'step-missing'} and point.endswith('.process_batch_result_decode'):
+            payload['forward_step_hmac_sha256'] = 'a'*64
+        if fault in {'copied-batch', 'step-mismatch'} and point in {'TpModelWorker.forward_batch_generation', 'ModelRunner.forward'}:
+            payload['forward_step_hmac_sha256'] = ('a' if fault == 'copied-batch' else 'b')*64
+        if fault == 'unqualified-result' and point.endswith('.process_batch_result_decode'):
+            payload['source_verified'] = False
+        if fault == 'prefix-only' and point == 'Scheduler.abort_request':
+            payload['abort_prefix_hmac_sha256'] = '0'*64
+        if fault == 'retained-kv-row' and point == 'common.release_kv_cache':
+            payload['requests'][0]['kv_row_present'] = True
+    parser = Parser(set().union(*sensor.REQUIRED.values()))
+    for i, (_, payload) in enumerate(values):
+        parser.consume(payload, 100 + i, i, set())
+    pairs, _ = parser.finish()
+    assignment = {'asgi_request_hmac_sha256': 'e'*64, 'asgi_invocation_hmac_sha256': 'f'*64,
+                  'native_request_hmac_sha256': 'a'*64, 'started_ns': 90, 'finished_ns': 99}
+    projection = {'session': identity['session'], 'recordings': [
+        {'summary': {'context': frontend, 'physical_process_binding_verified': True, 'assignments': [assignment]}},
+        {'summary': {'context': scheduler, 'physical_process_binding_verified': True, 'assignments': [],
+                     'scheduler_flow': pairs}}]}
+    trial = {'case_id': 'disconnect', 'attempted': True, 'expected_client_close': fault != 'client-close-unverified',
+             'external_request_hmac_sha256': 'e'*64}
+    result = analyze(prepared, {'projection': projection}, [trial], 'lif10')
+    candidates = result['disconnect_candidates'].get('disconnect', [])
+    assert bool(candidates) is (fault in (None, 'another-batch', 'copied-batch', 'step-mismatch', 'step-missing'))
+    if candidates:
+        linked, = candidates
+        assert (linked['abort_operation'], linked['inflight_operation'], linked['batch_result_operation'],
+                linked['kv_release_operation']) == (8, 9, 13, 12)
+        assert linked['request_kv_row_absent_after_return']
+        assert linked['scheduler_abort_return_to_kv_release_return_ns'] == 7
+        assert linked['gpu_completion_verified'] is linked['worker_gpu_resource_release_verified'] is False
+        assert linked['client_disconnect_cause_verified'] is False
+        forwards = linked['same_batch_forward_candidates']
+        assert bool(forwards) is (fault in (None, 'copied-batch'))
+        if forwards:
+            assert forwards[0]['batch_association_basis'] == (
+                'native_forward_step' if fault == 'copied-batch' else 'same_batch_object')
+
+
+@pytest.mark.parametrize('fault', [None, 'background', 'overlap', 'too-late', 'another-owner',
+                                   'duplicate', 'state-reused', 'unclosed-parent', 'unobserved'])
+def test_tokenizer_dispatch_links_only_unique_ordered_abort_for_the_same_request(fault):
+    from guard.adapters.sglang_scheduler_flow_analysis import analyze
+    _, _, prepared = candidate_session('0.5.23', include_request_flow=True, include_scheduler_flow=True)
+    identity = prepared['request_identity']['lif10']
+    frontend = events(identity)[0][1]['context']
+    scheduler = {**frontend, 'pid': frontend['pid'] + 100}
+    parser = Parser(set().union(*sensor.REQUIRED.values()))
+    for i, (_, payload) in enumerate(scheduler_events(disconnect=True)):
+        parser.consume(payload, 120 + i, i, set())
+    pairs, _ = parser.finish()
+    assignment = {'asgi_request_hmac_sha256': 'e'*64, 'asgi_invocation_hmac_sha256': 'f'*64,
+                  'native_request_hmac_sha256': 'a'*64, 'native_owner_hmac_sha256': '9'*64,
+                  'started_ns': 90, 'finished_ns': 99}
+    state = {'native_request_hmac_sha256': 'a'*64, 'native_state_hmac_sha256': '7'*64, 'abort_sent': True}
+    parent = {'point': 'TokenizerManager.abort_request', 'operation': 1, 'phase': 'RETURN',
+              'source_pair_verified': True, 'selection_complete': True, 'abort_all': False,
+              'asgi_invocation_hmac_sha256': 'f'*64, 'native_owner_hmac_sha256': '9'*64,
+              'requests_before': [{**state, 'abort_sent': False}], 'requests': [state]}
+    sender = {**parent, 'point': 'TokenizerManager._dispatch_to_scheduler', 'operation': 2, 'parent_operation': 1,
+              'parent_encloses_call': True, 'started_ns': 110, 'finished_ns': 111, 'requests_before': [state]}
+    if fault == 'background':
+        parent['asgi_invocation_hmac_sha256'] = sender['asgi_invocation_hmac_sha256'] = None
+    if fault == 'overlap':
+        sender['finished_ns'] = 121
+    if fault == 'too-late':
+        sender.update(started_ns=121, finished_ns=122)
+    if fault == 'another-owner':
+        assignment['native_owner_hmac_sha256'] = '0'*64
+    if fault == 'state-reused':
+        sender['requests'] = [{**state, 'native_state_hmac_sha256': '0'*64}]
+    if fault == 'unclosed-parent':
+        sender['parent_encloses_call'] = False
+    frontend_flows = [] if fault == 'unobserved' else [parent, sender]
+    if fault == 'duplicate':
+        frontend_flows.extend([{**parent, 'operation': 3}, {**sender, 'operation': 4, 'parent_operation': 3}])
+    projection = {'session': identity['session'], 'recordings': [
+        {'summary': {'context': frontend, 'physical_process_binding_verified': True, 'assignments': [assignment],
+                     'native_flow': frontend_flows}},
+        {'summary': {'context': scheduler, 'physical_process_binding_verified': True, 'assignments': [],
+                     'scheduler_flow': pairs}}]}
+    trial = {'case_id': 'disconnect', 'attempted': True, 'expected_client_close': True,
+             'external_request_hmac_sha256': 'e'*64}
+
+    result = analyze(prepared, {'projection': projection}, [trial], 'lif10')
+    linked = result['abort_dispatches']['disconnect']
+    assert bool(linked['links']) is (fault in (None, 'background', 'overlap'))
+    assert linked['ambiguous'] is (fault == 'duplicate')
+    assert result['disconnect_candidates']['disconnect']
+    if linked['links']:
+        row, = linked['links']
+        assert (row['tokenizer_abort_operation'], row['tokenizer_dispatch_operation'], row['scheduler_abort_operation']) == (1, 2, 8)
+        assert row['dispatch_start_to_scheduler_abort_start_ns'] == 10
+        assert row['dispatch_return_precedes_scheduler_abort'] is (fault != 'overlap')
+        assert row['tokenizer_asgi_invocation_observed'] is (fault != 'background')
+        assert row['ipc_message_identity_verified'] is row['client_disconnect_cause_verified'] is False
 
 
 def test_large_native_batch_stays_within_the_fixed_writer_row_bound(monkeypatch,tmp_path):
@@ -247,13 +426,31 @@ def test_product_cli_collects_separate_worker_file_and_replays_partial_observati
     original=existing.world
     def selected(*args,**kwargs):return original(*args,**kwargs,include_request_flow=True,include_scheduler_flow=True)
     monkeypatch.setattr(existing,'world',selected)
-    existing.test_cli_roundtrip_keeps_candidate_gaps_and_private_keys_out_of_bundle(tmp_path,monkeypatch,version,cid)
+    expected_status='COMPLETED' if cid=='LIF-10' else 'ABORTED'
+    existing.test_cli_roundtrip_keeps_candidate_gaps_and_private_keys_out_of_bundle(
+        tmp_path,monkeypatch,version,cid,expected_status=expected_status)
     evd,=Store(tmp_path/'store').find_latest('EVD',lambda o:True)
     trials=evd.observations['activation_steps'].value
-    assert all(t['scheduler_flow_candidates'] for t in trials)
+    distinct_cases={'before','disconnect','after'} if cid=='LIF-10' else {'after'}
+    assert {t['case_id'] for t in trials if t['scheduler_flow_candidates']}==distinct_cases
     for trial in trials:
-        assert {r['point'] for r in trial['scheduler_flow_candidates']}=={
-            'TpModelWorker.forward_batch_generation','ModelRunner.forward','common.release_kv_cache'}
+        if trial['case_id'] not in distinct_cases:
+            assert ('CANDIDATE_SCHEDULER_FLOW_TRIAL_AMBIGUOUS:' + trial['case_id']
+                    in evd.observations['activation_missing'].value)
+            continue
+        expected_points = {'TpModelWorker.forward_batch_generation','ModelRunner.forward','common.release_kv_cache'}
+        if cid == 'LIF-10' and trial['case_id'] == 'disconnect':
+            expected_points.update({'Scheduler.abort_request', 'Scheduler.collect_inflight_reqs',
+                                    'SchedulerBatchResultProcessor.process_batch_result_decode'})
+            linked, = trial['scheduler_disconnect_candidates']
+            dispatch, = trial['tokenizer_scheduler_abort_candidates']
+            assert dispatch['scheduler_abort_operation'] == linked['abort_operation']
+            assert dispatch['scheduler_process_context'] == linked['process_context']
+            assert dispatch['tokenizer_process_context'] != linked['process_context']
+            assert dispatch['ipc_message_identity_verified'] is dispatch['client_disconnect_cause_verified'] is False
+            assert linked['same_batch_forward_candidates'] and linked['request_kv_row_absent_after_return']
+            assert linked['gpu_completion_verified'] is linked['worker_gpu_resource_release_verified'] is False
+        assert {r['point'] for r in trial['scheduler_flow_candidates']} == expected_points
         assert all(r['process_context']['pid']!=r['assignment_process_contexts'][0]['pid'] for r in trial['scheduler_flow_candidates'])
         assert all(not r['actual_worker_consumption_verified'] and not r['gpu_completion_verified'] for r in trial['scheduler_flow_candidates'])
     assert evd.observations['activation_violations'].value is None and not evd.observations['activation_scope_complete'].value

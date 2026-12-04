@@ -10,7 +10,7 @@ from pathlib import Path
 from guard.collectors.file import load_bounded_json
 from guard.configuration import STARTUP_ADMISSION_CONTROL_OPTION
 from .engine_startup_binding import read_startup_source_snapshot
-from .kubernetes_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
+from .kubernetes_http import KubernetesBindingError, KubernetesHTTP, REQUEST_BINDING_PROFILE
 from .kubernetes_transition import KubernetesTransition
 
 
@@ -29,8 +29,6 @@ class CandidateStartupTransition(KubernetesTransition):
                     or type(trial['settings'].get('target')) is not str or not trial['settings']['target']
                     or side_configs[side].get('executors', {}).get(trial['executor']) != 'kubernetes'):
                 raise ValueError('STARTUP_TRANSITION_SCOPE_INVALID')
-            if side == 'candidate' and Path(trial['settings']['target']).exists():
-                raise ValueError('KUBERNETES_CANDIDATE_BINDING_MUST_BE_FRESH')
         if not any(self.startup_trials.values()):
             raise ValueError('STARTUP_TRANSITION_SCOPE_INVALID')
         super().__init__(envs, side_configs, **kwargs)
@@ -66,6 +64,27 @@ class CandidateStartupTransition(KubernetesTransition):
         read_startup_source_snapshot(transport)
         self.events.append('CANDIDATE_STARTUP_RUNNING_OBSERVED')
         return True
+
+    def wait_for_ordinary_ready(self, side):
+        transport = self.transports[side]
+        deadline = transport.deadline = self.clock() + self.duration
+        self.events.append(side.upper() + '_WAITING_ORDINARY_READY')
+        while self.clock() < deadline:
+            try:
+                pods = transport._verify(require_ready=False)
+                if self._pods_ready(transport, pods):
+                    transport._verify()
+                    self.events.append(side.upper() + '_ORDINARY_READY_OBSERVED')
+                    return
+            except KubernetesBindingError as error:
+                raise ValueError('KUBERNETES_ORDINARY_READY_UNVERIFIED') from error
+            self.sleep(min(self.interval, max(0, deadline - self.clock())))
+        raise ValueError('KUBERNETES_ORDINARY_READY_TIMEOUT')
+
+    def _candidate_target_paths(self):
+        paths = super()._candidate_target_paths()
+        trial = self.startup_trials['candidate']
+        return paths if trial is None else (*paths, Path(trial['settings']['target']))
 
     def startup_target_pins(self, side):
         transport = self.startup_transports.get(side)

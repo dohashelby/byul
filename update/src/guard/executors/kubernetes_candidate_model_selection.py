@@ -20,6 +20,7 @@ from .kubernetes_model_authorization import normalize_policy, PROFILE
 from .lifecycle_common_input_consumption import _read
 
 OPTION = 'model_selection_candidate_only'
+NORMAL_OPTION = 'normal_model_selection_only'
 
 
 class KubernetesCandidateModelSelectionExecutor:
@@ -30,13 +31,17 @@ class KubernetesCandidateModelSelectionExecutor:
         self.cfg, self.runner, self.environ, self.expected_target = cfg, runner, os.environ if environ is None else environ, expected_target_sha256
 
     def validate_policy(self, check, values):
+        normal_only = self.cfg.get(NORMAL_OPTION, False)
+        roles = self.cfg.get('roles')
         if (check.id != 'REQ-05' or check.executor != self.name or check.collection_profile != PROFILE
-                or self.cfg.get(OPTION) is not True or set(self.cfg) - {OPTION, 'target', 'prepared', 'roles',
+                or type(normal_only) is not bool
+                or self.cfg.get(OPTION) is not True or set(self.cfg) - {OPTION, NORMAL_OPTION, 'target', 'prepared', 'roles',
                     'kubectl_binary', 'max_duration_seconds'}
                 or any(type(self.cfg.get(k)) is not str or not self.cfg[k] for k in ('target', 'prepared'))
-                or type(self.cfg.get('roles')) is not dict or set(self.cfg['roles']) != {'allowed', 'denied'}
-                or any(type(v) is not str or re.fullmatch('[A-Za-z_][A-Za-z0-9_]{0,127}', v) is None for v in self.cfg['roles'].values())
-                or len(set(self.cfg['roles'].values())) != 2):
+                or type(roles) is not dict or set(roles) not in (
+                    ({'allowed'}, {'allowed', 'denied'}) if normal_only else ({'allowed', 'denied'},))
+                or any(type(v) is not str or re.fullmatch('[A-Za-z_][A-Za-z0-9_]{0,127}', v) is None for v in roles.values())
+                or len(set(roles.values())) != len(roles)):
             raise ValueError('CANDIDATE_MODEL_MODE_UNSUPPORTED')
         duration = self.cfg.get('max_duration_seconds', 120)
         if type(duration) not in (int, float) or not math.isfinite(duration) or not 0 < duration <= 300:
@@ -51,23 +56,40 @@ class KubernetesCandidateModelSelectionExecutor:
         if set(binding) != owned_keys(check) or set(values) & set(binding): raise ValueError('CANDIDATE_MODEL_DECLARED_POLICY_INVALID')
         self.validate_policy(check, {**values, **binding})
 
+    def _validate_model_grants(self, env, values):
+        if any(type(value) is not str or not value for value in (env.model.id, env.model.revision)):
+            raise ValueError('CANDIDATE_MODEL_IDENTITY_UNAVAILABLE')
+        model = ':'.join(sha256_hex(value.encode()) for value in (env.model.id, env.model.revision))
+        grants = values['selected_model_grants']
+        allowed = values['allowed_principal_sha256']
+        denied = values['denied_principal_sha256']
+        if f'{allowed}:{model}' not in grants or f'{denied}:{model}' in grants:
+            raise ValueError('CANDIDATE_MODEL_BINDING_INVALID')
+
+    def prepared_declaration(self, check, env, values):
+        self.validate_declared_policy(check, values)
+        self._validate_model_grants(env, values)
+        prepared, _ = _read(self.cfg['prepared'])
+        strategy = get_provider(env.engine.name).evidence_contract(
+            'candidate_model_selection_control', env, prepared, self.cfg['prepared'])
+        if strategy is None:
+            raise ValueError('CANDIDATE_MODEL_PREPARED_UNVERIFIED')
+
     def run(self, check, env, values, adapter, workdir):
         self.validate_policy(check, values)
-        start, end, grants, _ = normalize_policy(values)
+        self._validate_model_grants(env, values)
+        start, end, _, _ = normalize_policy(values)
         target, target_file = _read(self.cfg['target'])
         prepared, prepared_file = _read(self.cfg['prepared'])
         target_sha, prepared_sha = (sha256_hex(canonical_json(v)) for v in (target, prepared))
-        if any(type(v) is not str or not v for v in (env.model.id, env.model.revision)):
-            raise ValueError('CANDIDATE_MODEL_IDENTITY_UNAVAILABLE')
-        pair = (sha256_hex(env.model.id.encode()), sha256_hex(env.model.revision.encode()))
         if (target_sha != values['model_target_sha256'] or values['model_environment_sha256'] != env.ref().sha256
-                or self.expected_target is not None and self.expected_target != target_sha or not start <= utcnow() <= end
-                or (values['allowed_principal_sha256'], *pair) not in grants
-                or (values['denied_principal_sha256'], *pair) in grants):
+                or self.expected_target is not None and self.expected_target != target_sha or not start <= utcnow() <= end):
             raise ValueError('CANDIDATE_MODEL_BINDING_INVALID')
-        keys = {k: self.environ.get(v) for k, v in self.cfg['roles'].items()}
+        normal_only = self.cfg.get(NORMAL_OPTION, False)
+        roles = ('allowed',) if normal_only else ('allowed', 'denied')
+        keys = {role: self.environ.get(self.cfg['roles'][role]) for role in roles}
         if (any(type(v) is not str or re.fullmatch('[A-Za-z0-9._~+/-]{1,4096}={0,2}', v) is None for v in keys.values())
-                or len(set(keys.values())) != 2): raise ValueError('CANDIDATE_MODEL_CREDENTIALS_INVALID')
+                or len(set(keys.values())) != len(roles)): raise ValueError('CANDIDATE_MODEL_CREDENTIALS_INVALID')
         provider = get_provider(env.engine.name)
         strategy = provider.evidence_contract('candidate_model_selection_control', env, prepared, self.cfg['prepared'])
         transport = KubernetesHTTP(target, env, duration=min(self.cfg.get('max_duration_seconds', 120), (end-utcnow()).total_seconds()),
@@ -81,7 +103,9 @@ class KubernetesCandidateModelSelectionExecutor:
             if packet['binding_sha256'] != before['binding_sha256']: raise ValueError
             private = strategy['validate_preflight'](packet['inventory'])
         except Exception: diagnostics.append('CANDIDATE_MODEL_SOURCE_OR_PRIVATE_PREFLIGHT_UNAVAILABLE')
-        for phase, role in (('before', 'allowed'), ('challenge', 'denied'), ('after', 'allowed')):
+        phases = (('before', 'allowed'), ('after', 'allowed')) if normal_only else (
+            ('before', 'allowed'), ('challenge', 'denied'), ('after', 'allowed'))
+        for phase, role in phases:
             row = {'phase': phase, 'credential_role': role, 'attempted': False, 'outcome': None,
                 'normal_shape_verified': False, 'capture_complete': False, 'rid_hmac_sha256': None}
             trials.append(row)
@@ -113,9 +137,21 @@ class KubernetesCandidateModelSelectionExecutor:
                 native = None;diagnostics.append('CANDIDATE_MODEL_SEALED_COLLECTION_OR_LOCAL_INPUT_UNAVAILABLE')
         analysis = provider.evidence_contract('candidate_model_selection_analysis', native, trials)
         normal = trials[0]['normal_shape_verified'] and trials[-1]['normal_shape_verified']
-        challenge = trials[1]['attempted'] and trials[1]['capture_complete'] and (trials[1]['outcome'] in (401, 403) or trials[1]['normal_shape_verified'])
+        challenge = normal_only or (trials[1]['attempted'] and trials[1]['capture_complete']
+            and (trials[1]['outcome'] in (401, 403) or trials[1]['normal_shape_verified']))
         report = transport.report();cleanup.extend(report['cleanup_errors'])
         summary = {'profile': 'candidate-model-selection/1', 'analysis': analysis, 'source_before': before,
+            'normal_observation_only': normal_only, 'challenge_scope_planned': not normal_only,
+            'challenge_request_attempted': any(r['phase'] == 'challenge' and r['attempted'] for r in trials),
+            'declared_model_policy_binding': {
+                'model_id_sha256': sha256_hex(env.model.id.encode()),
+                'model_revision_sha256': sha256_hex(env.model.revision.encode()),
+                'selected_model_grants_sha256': sha256_hex(canonical_json(values['selected_model_grants'])),
+                'declared_allowed_principal_sha256': values['allowed_principal_sha256'],
+                'declared_denied_principal_sha256': values['denied_principal_sha256'],
+                'credential_role_is_verified_gateway_principal': False,
+                'gateway_principal_mapping_verified': False,
+                'worker_model_revision_verified': False, 'operational_policy_approval_observed': False},
             'private_before': private, 'native': native, 'transport': report, 'diagnostics': sorted(set(diagnostics)),
             'environment_sha256': env.ref().sha256, 'target_sha256': target_sha, 'prepared_sha256': prepared_sha,
             'policy_sha256': sha256_hex(canonical_json(values)), 'native_producer_registered': False,
@@ -134,5 +170,6 @@ class KubernetesCandidateModelSelectionExecutor:
             observations=analysis['observations'], normal_control={'attempted': trials[0]['attempted'],
                 'succeeded': normal if trials[0]['attempted'] else None, 'detail': 'Credential-labelled normal alias controls; final model lineage unverified.'},
             challenges=[{'step': step, 'attempted': False} for step in check.challenge_steps], artifacts=artifacts,
-            cleanup_errors=cleanup, config={OPTION: True, 'target_sha256': target_sha, 'prepared_sha256': prepared_sha},
+            cleanup_errors=cleanup, config={OPTION: True, NORMAL_OPTION: normal_only,
+                'target_sha256': target_sha, 'prepared_sha256': prepared_sha},
             started_at=started, finished_at=utcnow())

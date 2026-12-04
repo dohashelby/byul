@@ -19,6 +19,8 @@ POLICY_TYPES = {'profiler_environment_sha256': 'str', 'profiler_target_sha256': 
     'profiler_prepared_sha256': 'str', 'profiler_validity_start': 'str', 'profiler_validity_end': 'str',
     'profiler_backend_kind': 'str', 'profiler_required_ranks': 'list[str]', 'profiler_case': 'str',
     'profiler_control_scope': 'str', 'profiler_control_owner_ref': 'str'}
+PROFILER_DECLARED_KEYS = frozenset({'profiler_backend_kind', 'profiler_required_ranks', 'profiler_case',
+                                   'profiler_control_scope', 'profiler_control_owner_ref'})
 OBSERVATIONS = {'profiler_control_trials': 'list', 'profiler_control_projections': 'list',
     'profiler_control_api_links': 'list', 'profiler_control_flag_adapter_conflicts': 'list',
     'profiler_control_missing': 'list', 'profiler_next_start_api_linked': 'bool',
@@ -29,13 +31,10 @@ OBSERVATIONS.update(profiler_backend_cycles='list', profiler_backend_restarts='l
     activation_steps='list', activation_violations='list', activation_missing='list', activation_scope_complete='bool')
 
 
-def normalize_policy(values):
+def validate_profiler_declaration(values):
     try:
-        if type(values) is not dict or set(values) != set(POLICY_TYPES): raise ValueError
-        for key in ('profiler_environment_sha256', 'profiler_target_sha256', 'profiler_prepared_sha256'):
-            if type(values[key]) is not str or re.fullmatch('[0-9a-f]{64}', values[key]) is None: raise ValueError
-        start, end = (_time(values[k]) for k in ('profiler_validity_start', 'profiler_validity_end'))
-        if not 0 < (end - start).total_seconds() <= 600: raise ValueError
+        if type(values) is not dict or values.keys() != PROFILER_DECLARED_KEYS:
+            raise ValueError
         if values['profiler_backend_kind'] != 'torch' or values['profiler_case'] not in {'normal', 'prepared-stop-failure'}: raise ValueError
         # /15 cannot establish backend inactivity or ownership. Only an explicit
         # dedicated-fixture declaration authorizes stopping/restarting even an
@@ -51,6 +50,17 @@ def normalize_policy(values):
         if (type(ranks) is not list or not 1 <= len(ranks) <= 64 or len(set(ranks)) != len(ranks)
                 or any(type(v) is not str or re.fullmatch('0|[1-9][0-9]?', v) is None or int(v) > 63 for v in ranks)):
             raise ValueError
+    except (KeyError, TypeError, ValueError): raise ValueError('PROFILER_CONTROL_POLICY_INVALID') from None
+
+
+def normalize_policy(values):
+    try:
+        if type(values) is not dict or set(values) != set(POLICY_TYPES): raise ValueError
+        for key in ('profiler_environment_sha256', 'profiler_target_sha256', 'profiler_prepared_sha256'):
+            if type(values[key]) is not str or re.fullmatch('[0-9a-f]{64}', values[key]) is None: raise ValueError
+        start, end = (_time(values[k]) for k in ('profiler_validity_start', 'profiler_validity_end'))
+        if not 0 < (end - start).total_seconds() <= 600: raise ValueError
+        validate_profiler_declaration({key: values[key] for key in PROFILER_DECLARED_KEYS})
         return start, end
     except (KeyError, TypeError, ValueError): raise ValueError('PROFILER_CONTROL_POLICY_INVALID') from None
 

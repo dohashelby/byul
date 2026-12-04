@@ -1,6 +1,8 @@
 """REQ-11 Kubernetes transport; existing request cases/analyzer/judge remain shared."""
 from pathlib import Path
+import re
 
+from guard.configuration import NORMAL_REQUEST_BINDING_OPTION as NORMAL_ONLY
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.comparison import model_request_conditions
@@ -11,10 +13,7 @@ from .http_common import Ctx
 from .request_binding import RequestBindingExecutor, DEFAULTS
 
 
-NORMAL_ONLY = "normal_request_binding_only"
-
-
-def _ordinary_response(row, mode, model):
+def _ordinary_response(row, mode, model, engine):
     if row.get("outcome") != 200 or row.get("capture_complete") is not True or row.get("eof") is not True:
         return None
     if mode == "json":
@@ -38,7 +37,11 @@ def _ordinary_response(row, mode, model):
             or sum(frame["choices"][0].get("finish_reason") in {"stop", "length"} for frame in frames) != 1):
         return None
     identifier, = ids
-    return identifier if type(identifier) is str and 9 <= len(identifier) <= 128 and identifier.startswith("chatcmpl-") else None
+    if type(identifier) is not str:
+        return None
+    if engine == "sglang":
+        return identifier if re.fullmatch(r"[0-9a-f]{32}", identifier) else None
+    return identifier if 9 <= len(identifier) <= 128 and identifier.startswith("chatcmpl-") else None
 
 
 class KubernetesRequestBindingExecutor(RequestBindingExecutor):
@@ -59,6 +62,15 @@ class KubernetesRequestBindingExecutor(RequestBindingExecutor):
     def _template_snapshot(self,ctx,identity,argv,deadline):
         return ctx.cprobe.template_snapshot(identity,argv,ctx.target["engine"].get("command"),_READ_TEMPLATE)
 
+    def validate_policy(self, check, values):
+        super().validate_policy(check, values)
+        if NORMAL_ONLY in self.cfg and (check.id != "REQ-11" or self.cfg[NORMAL_ONLY] is not True
+                or set(self.cfg) - {NORMAL_ONLY, "target", "request_timeout"}
+                or type(self.cfg.get("target")) is not str or not self.cfg["target"]
+                or self.cfg.get("request_timeout", 120.0) != 120.0
+                or values != {"result_binding": "originating_connection", "client_request_id_trust": "untrusted_correlation"}):
+            raise ValueError("KUBERNETES_REQUEST_BINDING_ORDINARY_POLICY_UNVERIFIED")
+
     def run(self,check,env,policy_values,adapter,workdir):
         generated_only = NORMAL_ONLY in self.cfg
         try:
@@ -70,11 +82,7 @@ class KubernetesRequestBindingExecutor(RequestBindingExecutor):
             target=strict_json(Path(self.cfg["target"]).read_bytes())
             if self._expected_target_sha256 is not None and sha256_hex(canonical_json(target))!=self._expected_target_sha256:
                 raise ValueError
-            if generated_only and (check.id != "REQ-11" or self.cfg[NORMAL_ONLY] is not True
-                    or self._expected_target_sha256 is None or target["lab"] is not False
-                    or set(self.cfg) != {NORMAL_ONLY, "target", "request_timeout"}
-                    or self.cfg["request_timeout"] != 120.0
-                    or policy_values != {"result_binding": "originating_connection", "client_request_id_trust": "untrusted_correlation"}):
+            if generated_only and (self._expected_target_sha256 is None or target["lab"] is not False):
                 raise ValueError
         except (KeyError,TypeError,ValueError,OSError):
             raise ValueError("KUBERNETES_REQUEST_BINDING_CONFIGURATION_INVALID") from None
@@ -87,11 +95,13 @@ class KubernetesRequestBindingExecutor(RequestBindingExecutor):
         if generated_only:
             self.version += "+normal-generated"
         draft=self._finish(ctx)
-        draft.cleanup_errors.extend(transport.report()["cleanup_errors"])
+        cleanup = transport.report()["cleanup_errors"]
         if transport.injected:draft.data_origin=DataOrigin.EXAMPLE
         if generated_only and not draft.normal_control.succeeded:
-            draft.status = ExecStatus.ABORTED
+            draft.finish_collection(DataOrigin.DECLARED, True, cleanup)
             draft.abort_reason = "REQUEST_BINDING_ORDINARY_GENERATED_SCOPE_INCOMPLETE"
+        else:
+            draft.cleanup_errors.extend(cleanup)
         return draft
 
     def collect(self,ctx):
@@ -135,7 +145,7 @@ class KubernetesRequestBindingExecutor(RequestBindingExecutor):
                 by_id = {row["id"]: row for row in results}
                 if len(results) != 2 or set(by_id) != set(labels):
                     raise ValueError
-                ids = [_ordinary_response(by_id[label], mode, model) for label in labels]
+                ids = [_ordinary_response(by_id[label], mode, model, ctx.env.engine.name) for label in labels]
             except (KubernetesBindingError, OSError, ValueError, KeyError, IndexError, AttributeError, TypeError):
                 cases.append({"mode": mode, "received": None, "complete_pair": False,
                               "diagnostic": "ORDINARY_GENERATED_RESPONSE_UNAVAILABLE"})

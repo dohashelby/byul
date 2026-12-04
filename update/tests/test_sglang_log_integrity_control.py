@@ -104,3 +104,31 @@ def test_response_id_and_shape_must_both_match_without_retaining_output(tmp_path
         'normal_shape_verified': True, 'response_id_matches_body': False}
     raw['body'] = json.dumps({'id': request['body']['rid'], 'model': 'wrong-model', 'choices': [{'text': 'private'}]})
     assert strategy['http']['response'](raw, 'fixture-model', 'before', 'a' * 32)['normal_shape_verified'] is False
+
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_normal_log_scope_accepts_only_the_named_request_id_header(tmp_path, monkeypatch, version):
+    env, target, _, _, _ = inputs(tmp_path, version, bootstrap_mode=True)
+    _, _, prepared = candidate_session(version, include_log_integrity=True)
+    real_collection = control.collection_contract
+
+    def collection(*args):
+        return {**real_collection(*args), 'verify_launch': lambda *_: None}
+
+    monkeypatch.setattr(control, 'collection_contract', collection)
+    provider = get_provider('sglang')
+    paths = ['candidate_log_integrity_control', env, prepared, str(tmp_path / 'candidate-session.json')]
+    normal = provider.evidence_contract(*paths, True)['collection']['verify_launch']
+    default = provider.evidence_contract(*paths)['collection']['verify_launch']
+    args = ['--log-requests', '--log-requests-format', 'json', '--log-requests-level', '0']
+    header = {'name': 'SGLANG_LOG_REQUEST_HEADERS', 'value': 'x-request-id'}
+    normal(target, {'args': args, 'env': [header]})
+    normal(target, {'args': args, 'env': []})
+    default(target, {'args': args, 'env': []})
+    for rows in ([dict(header, value='x-unapproved')], [header, header], [
+            {'name': header['name'], 'valueFrom': {'fieldRef': {'fieldPath': 'metadata.name'}}}]):
+        with pytest.raises(ValueError, match='SGLANG_LOG_SETTINGS_UNVERIFIED'):
+            normal(target, {'args': args, 'env': rows})
+    with pytest.raises(ValueError, match='SGLANG_LOG_SETTINGS_UNVERIFIED'):
+        default(target, {'args': args, 'env': [header]})

@@ -104,9 +104,54 @@ def test_current_source_keys_assets_and_process_bind_each_selected_session(tmp_p
 def test_changed_key_source_or_owner_discards_projection(tmp_path, damage):
     env, target, _, strategy, _, runner, calls = setup(tmp_path, '0.5.23', 'req12', damage=damage)
     transport = KubernetesHTTP(target, env, duration=60, profile=REQUEST_BINDING_PROFILE, runner=runner)
+    diagnostics = []
     with pytest.raises((ValueError, KubernetesBindingError)):
-        collect(transport, strategy, target=target, target_sha256=sha256_hex(canonical_json(target)), kind='request-identity')
+        collect(transport, strategy, target=target, target_sha256=sha256_hex(canonical_json(target)),
+                kind='request-identity', diagnostics=diagnostics)
     assert calls['records'] == (0 if damage.endswith('before') else 1)
+    assert diagnostics == ['OWNED_OBSERVER_SOURCE_BEFORE_UNVERIFIED' if damage.endswith('before')
+                           else 'OWNED_OBSERVER_SOURCE_AFTER_UNVERIFIED']
+
+
+@pytest.mark.parametrize(('failure', 'expected'), [
+    ('PROFILER_RECORD_NOT_CLOSED', ['OWNED_OBSERVER_READER_UNAVAILABLE', 'PROFILER_RECORD_NOT_CLOSED']),
+    ('EXAMPLE-private', ['OWNED_OBSERVER_READER_UNAVAILABLE']),
+    (None, ['OWNED_OBSERVER_RECORD_INVALID']),
+])
+def test_failed_capture_reports_only_closed_diagnostics(tmp_path, failure, expected):
+    env, target, _, strategy, document, runner, calls = setup(tmp_path, '0.5.23', 'lif10', 'read')
+    if failure is None:
+        document['sealed_marker_verified'] = False
+    else:
+        document.clear()
+        document.update(schema=SCHEMA, error='PROFILER_RECORD_CAPTURE_UNVERIFIED', reason=failure)
+    transport = KubernetesHTTP(target, env, duration=60, profile=REQUEST_BINDING_PROFILE, runner=runner)
+    diagnostics = []
+    with pytest.raises(ValueError):
+        collect(transport, strategy, target=target, target_sha256=sha256_hex(canonical_json(target)),
+                kind='request-identity', diagnostics=diagnostics)
+    assert calls['records'] == 1 and diagnostics == expected
+
+
+def test_reader_distinguishes_absent_recordings_from_an_ordinary_failure(tmp_path, capsys):
+    _, _, receipt, strategy, _, _, _ = setup(tmp_path, '0.5.23', 'lif10', 'read')
+    session = receipt['request_identity']['lif10']['session']
+    directory = tmp_path / 'data' / session
+    directory.mkdir(mode=0o700, parents=True)
+    marker = directory / 'SEALED'
+    marker.touch(mode=0o600)
+    settings_name = session_paths('lif10')[0].rsplit('/', 1)[-1]
+    settings = tmp_path / settings_name
+    settings.write_bytes(canonical_json({'schema': 'guard-native-lifecycle-settings/1', 'session': session,
+        'output_dir': '/guard-lifecycle/data/' + session, 'control_path': '/guard-lifecycle/data/' + session + '/SEALED'}))
+    source = strategy['reader_source'].replace("ROOT = Path('/guard-lifecycle')", 'ROOT = Path(' + repr(str(tmp_path)) + ')')
+    launch = compile(source, 'EXAMPLE-reader.py', 'exec')
+    exec(launch, {'__name__': '__main__'})
+    assert json.loads(capsys.readouterr().out) == {'schema': SCHEMA, 'error': 'PROFILER_RECORD_CAPTURE_UNVERIFIED',
+                                                  'reason': 'PROFILER_RECORD_INVENTORY_UNVERIFIED'}
+    settings.write_text('EXAMPLE-private', encoding='utf-8')
+    exec(launch, {'__name__': '__main__'})
+    assert json.loads(capsys.readouterr().out) == {'schema': SCHEMA, 'error': 'PROFILER_RECORD_CAPTURE_UNVERIFIED'}
 
 
 @pytest.mark.parametrize('damage', ['other-slot', 'wrong-key-binding', 'foreign-file', 'world-readable', 'unsealed', 'wire-hash'])

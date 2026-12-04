@@ -5,15 +5,15 @@ import threading
 from guard.models import canonical_json
 from .kubernetes_http import KubernetesHTTP, KubernetesBindingError, LOG_INTEGRITY_PROFILE
 
+NORMAL_CASES = ('before', 'after')
 CASES = ('before', 'multiline', 'cr', 'crlf', 'reserved', 'html', 'after')
 
 
 class KubernetesCandidateLogHTTP(KubernetesHTTP):
     def __init__(self, target, env, *, strategy, **kwargs):
         if (type(strategy) is not dict or set(strategy) != {'cases', 'request', 'response'}
-                or type(strategy['cases']) is not tuple or len(strategy['cases']) != 7
-                or any(type(case) is not str for case in strategy['cases'])
-                or strategy['cases'] != CASES
+                or type(strategy['cases']) is not tuple
+                or strategy['cases'] not in (NORMAL_CASES, CASES)
                 or any(not callable(strategy[k]) for k in ('request', 'response'))):
             raise KubernetesBindingError()
         super().__init__(target, env, profile=LOG_INTEGRITY_PROFILE, **kwargs)

@@ -26,6 +26,26 @@
         "sglang/srt/managers/io_struct.py": {
           "sha256": "3d01e239ffb7918d7ab6959544007d8ec785932f548430b8dac8243a0afbbec0",
           "size": 110227
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "sha256": "a89d20bb2fa8a86c511ab4d9d054f74d707423ab220f733ff25e62fcc0e49979",
+          "size": 110718
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "sha256": "de02cd317a4208c7357f6860644e1a7d114cc3a3c55affa68829ab06bd2322c0",
+          "size": 138492
+        },
+        "sglang/srt/entrypoints/openai/serving_completions.py": {
+          "sha256": "642466ebe647f405daf2ac01877b75d9bbd833b6303a32911d2274dd2a08836d",
+          "size": 28494
+        },
+        "sglang/srt/managers/tp_worker.py": {
+          "sha256": "150b99df0fc8fac7f37d4ad6459374caa8efeb1866eee49cecd91f6d0a45607b",
+          "size": 30699
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "sha256": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96",
+          "size": 169255
         }
       },
       "points": [
@@ -63,6 +83,27 @@
           "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='forward_batch', annotation=Name(id='ForwardBatch', ctx=Load())), arg(arg='skip_attn_backend_init', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='bool', ctx=Load()), ctx=Load())), arg(arg='pp_proxy_tensors', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PPProxyTensors', ctx=Load()), ctx=Load())), arg(arg='reinit_attn_backend', annotation=Name(id='bool', ctx=Load())), arg(arg='split_forward_count', annotation=Name(id='int', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=1)])",
           "function_ast_sha256": "cec0afbd00f9f8747da1acca03de2e80cfb62d833e0b80d2ff34e3381bf5f120",
           "source_sha256": "62abf438e0f699258dcb79bfa65a20b14fb1c99d18951fb48070a5c7a781edf0"
+        },
+        {
+          "module": "sglang.srt.utils.auth",
+          "point": "auth.add_api_key_middleware",
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='app')], kwonlyargs=[arg(arg='api_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='admin_api_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kw_defaults=[None, None], defaults=[])",
+          "function_ast_sha256": "fc8e09a6d8ee3106419f7745e28d61e294e1057597e298dc363e7178545ae768",
+          "source_sha256": "78a7d21d178fed876487f9ffaf8d52584743ccad25e2d6bcbcf21463290e6a37"
+        },
+        {
+          "module": "sglang.srt.entrypoints.openai.serving_chat",
+          "point": "OpenAIServingChat._convert_to_internal_request",
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='request', annotation=Name(id='ChatCompletionRequest', ctx=Load())), arg(arg='raw_request', annotation=Name(id='Request', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
+          "function_ast_sha256": "d1aa39083882152f9793669519512ca0badf9f76056b7cbf1c757ae47e425bf6",
+          "source_sha256": "1374382484834c81cc24bfc1b974b5b6ad99554d9e1869e18265426e9639994f"
+        },
+        {
+          "module": "sglang.srt.entrypoints.openai.serving_completions",
+          "point": "OpenAIServingCompletion._convert_to_internal_request",
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='request', annotation=Name(id='CompletionRequest', ctx=Load())), arg(arg='raw_request', annotation=Name(id='Request', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
+          "function_ast_sha256": "4dc8b0b51865d615cab3aca0d811b774fc6746b548f101fd23720d71c361175c",
+          "source_sha256": "510c82cc3e17cda10833676321af82ff67a744a3c1cb92dce9dbd68bc40d77bc"
         }
       ]
     },
@@ -91,6 +132,26 @@
         "sglang/srt/managers/io_struct.py": {
           "sha256": "0518aa62b3d864be6f4d76a7fcf14720a2f5854b557df19ddd8ea717de62cb57",
           "size": 111191
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "sha256": "d5d7ae6c5e8f403f9a46617377ab96977d9d4f1f263c0b90fc9fd2769eef061e",
+          "size": 119569
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "sha256": "b5af9a2be0d566d0340611f963dae566d9bbd00e5a78d3e443a6a184abea6930",
+          "size": 162169
+        },
+        "sglang/srt/entrypoints/openai/serving_completions.py": {
+          "sha256": "3cbac5afe3aef96e66e583a899cdc8f875696558a942919426d5068937b782aa",
+          "size": 28555
+        },
+        "sglang/srt/managers/tp_worker.py": {
+          "sha256": "1e4b9d76c83e640a5d9a774a13e7a546df4537f89511f2ab74410a0ec86c43dd",
+          "size": 33081
+        },
+        "sglang/srt/managers/schedule_batch.py": {
+          "sha256": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7",
+          "size": 178701
         }
       },
       "points": [
@@ -128,6 +189,27 @@
           "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='forward_batch', annotation=Name(id='ForwardBatch', ctx=Load())), arg(arg='skip_attn_backend_init', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='bool', ctx=Load()), ctx=Load())), arg(arg='pp_proxy_tensors', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='PPProxyTensors', ctx=Load()), ctx=Load())), arg(arg='reinit_attn_backend', annotation=Name(id='bool', ctx=Load())), arg(arg='split_forward_count', annotation=Name(id='int', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value=None), Constant(value=False), Constant(value=1)])",
           "function_ast_sha256": "70a486b2ab543986429880935e8260c5ce5e2a1e1b2ba05e96a97f78765a9b2b",
           "source_sha256": "898d012b98f393392b1d690d9115e9fa9b856efd7c46f65e18be120c83918846"
+        },
+        {
+          "module": "sglang.srt.utils.auth",
+          "point": "auth.add_api_key_middleware",
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='app')], kwonlyargs=[arg(arg='api_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='admin_api_key', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kw_defaults=[None, None], defaults=[])",
+          "function_ast_sha256": "fc8e09a6d8ee3106419f7745e28d61e294e1057597e298dc363e7178545ae768",
+          "source_sha256": "78a7d21d178fed876487f9ffaf8d52584743ccad25e2d6bcbcf21463290e6a37"
+        },
+        {
+          "module": "sglang.srt.entrypoints.openai.serving_chat",
+          "point": "OpenAIServingChat._convert_to_internal_request",
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='request', annotation=Name(id='ChatCompletionRequest', ctx=Load())), arg(arg='raw_request', annotation=Name(id='Request', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
+          "function_ast_sha256": "8072edfd69ae390f972377070b22616bc1b5dfe989f7f387f3aa905a880e955a",
+          "source_sha256": "ec9c8aec4463716281e9396f9da04b7c953346848946d87e86d329fca238d5c0"
+        },
+        {
+          "module": "sglang.srt.entrypoints.openai.serving_completions",
+          "point": "OpenAIServingCompletion._convert_to_internal_request",
+          "signature_ast": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='request', annotation=Name(id='CompletionRequest', ctx=Load())), arg(arg='raw_request', annotation=Name(id='Request', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
+          "function_ast_sha256": "6c190c03ee388122d3c057dd3e4eec4411a043f78864cabc9e978d2687d35b0d",
+          "source_sha256": "ed3a781e660ac0f0bc72475edcd68b60e09fc91835df1da61f509235172a20a6"
         }
       ]
     }

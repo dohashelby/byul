@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import importlib.machinery
 import json
+import os
 from pathlib import Path
 import sys
 import types
@@ -46,6 +47,30 @@ def base(version):
     observer.emit = lambda event, payload: events.append((event, payload))
     result._OBSERVER = observer
     return result, observer, events
+
+
+def test_combined_observers_read_only_their_owned_key_filenames(tmp_path, monkeypatch):
+    from guard.adapters import sglang_audit_auth_sensor, sglang_input_path_sensor
+    from guard.adapters import sglang_model_selection_sensor, sglang_supply_sensor
+
+    expected = {
+        sglang_model_selection_sensor.KEY_FILE,
+        *(sglang_input_path_sensor.session_paths(slot)[1] for slot in sglang_input_path_sensor.SLOTS),
+        *(sglang_audit_auth_sensor.paths(slot)[1] for slot in sglang_audit_auth_sensor.SLOTS),
+        *(sglang_supply_sensor.paths(slot)[1] for slot in sglang_supply_sensor.SLOTS),
+    }
+    monkeypatch.setattr(sensor, 'ROOT', tmp_path)
+    secure_dir = types.SimpleNamespace(_open_directory=lambda path: os.open(path, os.O_RDONLY | os.O_DIRECTORY))
+    for filename in expected | {'unrelated-key.json'}:
+        path = tmp_path / filename
+        path.write_bytes(PRIVATE)
+        path.chmod(0o600)
+
+    for filename in expected:
+        assert sensor._read_key(secure_dir, filename) == PRIVATE
+    for filename in ('unrelated-key.json', '../' + sglang_model_selection_sensor.KEY_FILE):
+        with pytest.raises(ValueError, match='SGLANG_REQUEST_IDENTITY_KEY_INVALID'):
+            sensor._read_key(secure_dir, filename)
 
 
 def io_module():

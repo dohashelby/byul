@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 
 
 def validate_requested_config(config):
@@ -39,6 +40,17 @@ STARTUP_ADMISSION_CONTROL_OPTION = "startup_admission_control_only"
 AUDIT_CHECK_OUTSIDE_SCOPE = "AUDIT_CHECK_OUTSIDE_EXECUTION_SCOPE"
 UPDATE_CHECK_OUTSIDE_SCOPE = "UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE"
 GATEWAY_RECORD_SNAPSHOT_OPTION = "gateway_record_snapshot_only"
+# Commit the late publication path in the requested configuration. Its bytes
+# are acquired into evidence only after the matching workload is admitted.
+SGLANG_GATEWAY_RECORD_PATH = "sglang_gateway_record_path"
+SGLANG_GATEWAY_PRODUCER_SHA256 = "sglang_gateway_producer_sha256"
+GATEWAY_ROUTE_CONTROL = "gateway_route_control"
+NORMAL_REQUEST_BINDING_OPTION = "normal_request_binding_only"
+STORED_SOURCE_METADATA_OPTION = "stored_source_metadata_only"
+SUPPLY_INPUT_SNAPSHOT_OPTION = "normal_supply_input_snapshot_only"
+SUPPLY_INPUT_SNAPSHOT_CHECKS = frozenset({"SUP-05", "SUP-09", "SUP-11"})
+SUPPLY_SOURCE_CONSUMPTION_OPTION = "observe_source_consumption"
+SUPPLY_SOURCE_CONSUMPTION_CHECKS = SUPPLY_INPUT_SNAPSHOT_CHECKS | {"SUP-13"}
 CILIUM_EGRESS_STATUS_OPTION = "cilium_egress_status_only"
 CILIUM_EGRESS_STATUS_SCOPE_ERROR = "CILIUM_EGRESS_STATUS_EXECUTION_SCOPE_INVALID"
 INSTALLED_PLUGIN_INVENTORY_OPTION = "installed_plugin_inventory_only"
@@ -57,6 +69,7 @@ BOOT_IDENTITY_OPTIONS = {"SUP-11": "normal_python_runtime_only", "SUP-09": "norm
 BOOT_IDENTITY_SCOPE_ERROR = "NORMAL_BOOT_IDENTITY_EXECUTION_SCOPE_INVALID"
 SUP05_PREPARATION_RECEIPT = "preparation_receipt"
 NORMAL_GRAPH_CAPTURE_OPTION = "normal_graph_capture_only"
+OWNED_GRAPH_BOOT_LOG_OPTION = "owned_boot_log_at_ready_only"
 NORMAL_GRAPH_CAPTURE_SCOPE_ERROR = "NORMAL_GRAPH_CAPTURE_EXECUTION_SCOPE_INVALID"
 NORMAL_SAFETENSORS_READER_OPTION = "normal_safetensors_reader_only"
 NORMAL_SAFETENSORS_READER_SCOPE_ERROR = "NORMAL_SAFETENSORS_READER_EXECUTION_SCOPE_INVALID"
@@ -86,12 +99,21 @@ RETRY_NONOCCURRENCE_OPTION = "retry_nonoccurrence_only"
 RETRY_NONOCCURRENCE_SCOPE_ERROR = "RETRY_NONOCCURRENCE_SCOPE_INVALID"
 RETRY_RECORD_SNAPSHOT_SCOPE_ERROR = "RETRY_RECORD_SNAPSHOT_SCOPE_INVALID"
 COLLECTION_STATUS_SNAPSHOT_OPTION = "collection_status_snapshot_only"
+RECORD_DELIVERY_SESSION_OPTION = "record_delivery_session"
+COLLECTION_DEPENDENCIES_OPTION = "collection_dependencies"
 COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR = "COLLECTION_STATUS_SNAPSHOT_SCOPE_INVALID"
 RECORD_SNAPSHOT_OPTIONS = {
     "OBS-01": "record_snapshot_only",
     "PLT-12": "copy_record_snapshot_only",
 }
+SAVED_GATEWAY_OPTION = "gateway_saved_originals"
+SAVED_GATEWAY_PIN = "gateway_saved_originals_sha256"
+SAVED_GATEWAY_CHECKS = {
+    "REQ-01": "direct_route", "REQ-03": "role_route",
+    "REQ-13": "response_content", "OBS-01": "required_event_record",
+}
 KUBERNETES_BOUND_CHECK_OPTIONS = {
+    **dict.fromkeys(SAVED_GATEWAY_CHECKS, SAVED_GATEWAY_OPTION),
     'LIF-10':'request_identity_control_only',
     **RECORD_SNAPSHOT_OPTIONS,
     "LIF-12": RETRY_RECORD_SNAPSHOT_OPTION,
@@ -101,6 +123,7 @@ KUBERNETES_BOUND_CHECK_OPTIONS = {
     "PLT-02": "protected_path_metadata_only",
     "PLT-06": "worker_trust_metadata_only",
     "PLT-08": "passive_from_plt01",
+    "REQ-11": NORMAL_REQUEST_BINDING_OPTION,
 }
 REVIEWED_NORMAL_OPTION = "reviewed_normal_campaign"
 REVIEW_ALL_SELECTED = "review_all_selected_checks"
@@ -132,7 +155,7 @@ REVIEWED_NORMAL_CASES.update({
     "PLT-06": ("unix_ipc", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-06"]),
     "PLT-08": ("api_transport", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-08"]),
     "REQ-07": ("template_validation", "req07_normal_only"),
-    "REQ-11": ("request_binding", "normal_request_binding_only"),
+    "REQ-11": ("request_binding", NORMAL_REQUEST_BINDING_OPTION),
     "SUP-03": ("template_validation", None),
     "SUP-04": ("container_config", "node_image_verification"),
 })
@@ -267,6 +290,8 @@ _INPUT_FILES = frozenset({
     "target", "gateway_target", "route_target", "receiver_target", "sink_target", "identity_target",
     "profiler_target", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared", "manifest",
     "copy_inventory", "retry_scope", "subjects", "selection", "scenario", "phase_generation",
+    "runtime_path_evidence", SAVED_GATEWAY_OPTION,
+    "owned_normal_originals", "usage_originals", "runtime_hop_originals", "copy_public_originals",
     "api_binding", "egress_binding", "issuer_event", "record_producer", "engine_producer", "gateway_producer",
 })
 _MANIFEST_FILES = frozenset({"manifest", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared"})
@@ -526,6 +551,10 @@ def boot_identity_requested(raw):
 def kubernetes_bound_option(check_id, settings):
     if check_id == "SUP-05" and type(settings) is dict and SUP05_CONFIG_PARSER_OPTION in settings:
         return SUP05_CONFIG_PARSER_OPTION
+    if check_id in SAVED_GATEWAY_CHECKS:
+        if type(settings) is dict and SAVED_GATEWAY_OPTION in settings:
+            return SAVED_GATEWAY_OPTION
+        return RECORD_SNAPSHOT_OPTIONS.get(check_id)
     return KUBERNETES_BOUND_CHECK_OPTIONS.get(check_id)
 
 
@@ -554,8 +583,15 @@ def normal_serving_readiness_requested(raw):
     return next(_option_occurrences(raw, NORMAL_SERVING_READINESS_OPTION), None) is not None
 
 
+def saved_gateway_requested(config):
+    return any(next(_option_occurrences(config, key), None) is not None
+               for key in (SAVED_GATEWAY_OPTION, SAVED_GATEWAY_PIN))
+
+
 def bounded_metadata_scopes(configurations, pack, allowed_checks):
     """Bind the explicitly configured metadata cases without enabling sibling collectors."""
+    from guard.executors.kubernetes_record_delivery import RUNTIME_PATH_OPTION, RUNTIME_PATH_PIN
+
     name = "required_event_record"
     error = "OBSERVATION_RECORD_SNAPSHOT_SCOPE_INVALID"
     scopes = []
@@ -564,8 +600,29 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
     declared_checks = allowed_checks
     for raw in configurations:
         scoped = {}
+        saved_gateway = {}
         overlays = raw.get(CHECK_CONFIG)
         bindings = raw.get("run_binding")
+        for option in (SAVED_GATEWAY_OPTION, SAVED_GATEWAY_PIN):
+            for path, _ in _option_occurrences(raw, option):
+                if path[:2] in {("sides", "baseline"), ("sides", "candidate")}:
+                    path = path[2:]
+                if len(path) != 3 or path[0] != CHECK_CONFIG or path[1] not in SAVED_GATEWAY_CHECKS:
+                    raise ValueError("GATEWAY_SAVED_CONFIGURATION_INVALID")
+        for check, executor in SAVED_GATEWAY_CHECKS.items():
+            overlay = overlays.get(check) if type(overlays) is dict else None
+            if type(overlay) is not dict or not {SAVED_GATEWAY_OPTION, SAVED_GATEWAY_PIN}.intersection(overlay):
+                continue
+            settings = for_check(raw, executor, check)[executor]
+            if (check not in (declared_checks or set())
+                    or raw.get("executors", {}).get(executor) != "kubernetes"
+                    or raw.get("lab_activation") or raw.get("record_attestation")
+                    or type(bindings) is dict and check in bindings
+                    or set(settings) != {"target", SAVED_GATEWAY_OPTION, SAVED_GATEWAY_PIN}
+                    or any(type(value) is not str or not value for value in settings.values())
+                    or re.fullmatch(r"[0-9a-f]{64}", settings[SAVED_GATEWAY_PIN]) is None):
+                raise ValueError("GATEWAY_SAVED_CONFIGURATION_INVALID")
+            saved_gateway[check] = (settings, None)
         parser_mode = approved_config_parser_requested(raw)
         parser_modes.append(parser_mode)
         campaign = reviewed_normal_executors(raw)
@@ -610,6 +667,16 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
         _validate_normal_option_placement(raw, NORMAL_GRAPH_CAPTURE_OPTION, {
             (CHECK_CONFIG, "REQ-20", NORMAL_GRAPH_CAPTURE_OPTION),
         }, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+        _validate_normal_option_placement(raw, OWNED_GRAPH_BOOT_LOG_OPTION, {
+            (CHECK_CONFIG, "REQ-20", OWNED_GRAPH_BOOT_LOG_OPTION),
+        }, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+        if next(_option_occurrences(raw, OWNED_GRAPH_BOOT_LOG_OPTION), None) is not None:
+            graph = for_check(raw, "engine_sensor", "REQ-20").get("engine_sensor", {})
+            if (not campaign or "REQ-20" not in (allowed_checks or ())
+                    or options.get("baseline_evidence_checkpoint") is not True
+                    or raw.get("adapter", {}).get("name") != "sglang"
+                    or graph.get(NORMAL_GRAPH_CAPTURE_OPTION) is not True or not graph.get("prepared")):
+                raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
         _validate_normal_option_placement(raw, NORMAL_SAFETENSORS_READER_OPTION, {
             (CHECK_CONFIG, "SUP-12", NORMAL_SAFETENSORS_READER_OPTION),
         }, NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
@@ -619,10 +686,86 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
         _validate_normal_option_placement(raw, CILIUM_EGRESS_STATUS_OPTION, {
             (CHECK_CONFIG, "PLT-07", CILIUM_EGRESS_STATUS_OPTION),
         }, CILIUM_EGRESS_STATUS_SCOPE_ERROR)
+        _validate_normal_option_placement(raw, STORED_SOURCE_METADATA_OPTION, {
+            (CHECK_CONFIG, "REQ-06", STORED_SOURCE_METADATA_OPTION),
+        }, "STORED_RESPONSE_SOURCE_SCOPE_INVALID")
+        _validate_normal_option_placement(raw, SUPPLY_INPUT_SNAPSHOT_OPTION, {
+            (CHECK_CONFIG, cid, SUPPLY_INPUT_SNAPSHOT_OPTION) for cid in SUPPLY_INPUT_SNAPSHOT_CHECKS
+        }, "SUPPLY_INPUT_SNAPSHOT_SCOPE_INVALID")
+        _validate_normal_option_placement(raw, SUPPLY_SOURCE_CONSUMPTION_OPTION, {
+            (CHECK_CONFIG, cid, SUPPLY_SOURCE_CONSUMPTION_OPTION) for cid in SUPPLY_SOURCE_CONSUMPTION_CHECKS
+        }, "SUPPLY_SOURCE_CONSUMPTION_SCOPE_INVALID")
+        source_consumption_template = None
+        check_overlays = overlays.items() if type(overlays) is dict else ()
+        for cid, overlay in check_overlays:
+            if type(overlay) is not dict or SUPPLY_SOURCE_CONSUMPTION_OPTION not in overlay:
+                continue
+            settings = for_check(raw, "supply_boot", cid)["supply_boot"]
+            mode = "model_template_snapshot_only" if cid == "SUP-13" else SUPPLY_INPUT_SNAPSHOT_OPTION
+            prepared = settings.get("prepared")
+            if (cid not in (declared_checks or set()) or "supply_boot" not in campaign
+                    or raw.get("executors", {}).get("supply_boot") != "kubernetes"
+                    or raw.get("update", {}).get("baseline_evidence_checkpoint") is not True
+                    or raw.get("lab_activation") or raw.get("record_attestation")
+                    or settings.get(mode) is not True
+                    or type(prepared) is not str or not Path(prepared).is_absolute()
+                    or re.fullmatch(r"[0-9a-f]{64}\.json", Path(prepared).name) is None):
+                raise ValueError("SUPPLY_SOURCE_CONSUMPTION_SCOPE_INVALID")
+            if cid == "SUP-13":
+                source_consumption_template = settings
+        stored_source = overlays.get("REQ-06") if type(overlays) is dict else None
+        stored_source_selected = type(stored_source) is dict and STORED_SOURCE_METADATA_OPTION in stored_source
+        if stored_source_selected:
+            if ("REQ-06" not in (declared_checks or set()) or raw.get("executors", {}).get("stored_responses") != "kubernetes"
+                    or raw.get("update", {}).get("baseline_evidence_checkpoint") is not True
+                    or raw.get("lab_activation") or raw.get("record_attestation")):
+                raise ValueError("STORED_RESPONSE_SOURCE_SCOPE_INVALID")
         if type(overlays) is dict and any(
                 check_id != "REQ-09" and type(section) is dict and NORMAL_TOKEN_INPUT_OPTION in section
                 for check_id, section in overlays.items()):
             raise ValueError("NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID")
+        if type(raw.get(name)) is dict and "prepared" in raw[name]:
+            raise ValueError("SGLANG_AUDIT_AUTH_WITNESS_SCOPE_INVALID")
+        gateway_inputs = {key: [(location, value) for location, value in _option_occurrences(raw, key)
+                                if location[0] != "sides"]
+                          for key in (SGLANG_GATEWAY_RECORD_PATH, SGLANG_GATEWAY_PRODUCER_SHA256)}
+        for key, occurrences in gateway_inputs.items():
+            if any(location != (CHECK_CONFIG, "OBS-01", key) for location, _ in occurrences):
+                raise ValueError("SGLANG_GATEWAY_RECORD_SCOPE_INVALID")
+        if any(gateway_inputs.values()):
+            update = raw.get("update", {})
+            obs = overlays.get("OBS-01", {}) if type(overlays) is dict else {}
+            if (not all(gateway_inputs.values())
+                    or type(obs) is not dict
+                    or type(obs[SGLANG_GATEWAY_RECORD_PATH]) is not str or not obs[SGLANG_GATEWAY_RECORD_PATH]
+                    or obs.get(RECORD_SNAPSHOT_OPTIONS["OBS-01"]) is not True
+                    or type(obs.get("prepared")) is not str or not obs["prepared"]
+                    or not allowed_checks or "OBS-01" not in allowed_checks
+                    or update.get(REVIEW_ALL_SELECTED) is not True
+                    or update.get("baseline_evidence_checkpoint") is not True
+                    or update.get("kubernetes_candidate_binding") != "after_baseline"):
+                raise ValueError("SGLANG_GATEWAY_RECORD_SCOPE_INVALID")
+        route_controls = [(path, value) for path, value in _option_occurrences(raw, GATEWAY_ROUTE_CONTROL)
+                          if path[0] != "sides"]
+        if route_controls:
+            from guard.executors.kubernetes_gateway_route_control import CHECKS, CONTROL_FILE, validate_declaration
+
+            obs = overlays.get("OBS-01", {}) if type(overlays) is dict else {}
+            session = bindings.get("OBS-01", {}).get("record_session") if type(bindings) is dict and (
+                type(bindings.get("OBS-01")) is dict) else None
+            controlled = {path[1] for path, _ in route_controls
+                          if len(path) == 3 and path[0] == CHECK_CONFIG and path[2] == GATEWAY_ROUTE_CONTROL}
+            if (not all(gateway_inputs.values()) or not {"REQ-01", "REQ-03"} <= controlled <= CHECKS.keys()
+                    or not controlled <= (declared_checks or set()) or len(route_controls) != len(controlled)
+                    or "REQ-13" in controlled and raw.get("adapter", {}).get("name") != "sglang"
+                    or any(raw.get("executors", {}).get(CHECKS[cid][0]) != "kubernetes" for cid in controlled)):
+                raise ValueError("KUBERNETES_GATEWAY_ROUTE_CONTROL_SCOPE_INVALID")
+            for _, value in route_controls:
+                declaration = validate_declaration(value)
+                if (Path(declaration["path"]) != Path(obs[SGLANG_GATEWAY_RECORD_PATH]).with_name(CONTROL_FILE)
+                        or declaration["producer_sha256"] != obs[SGLANG_GATEWAY_PRODUCER_SHA256]
+                        or declaration["session"] != session):
+                    raise ValueError("KUBERNETES_GATEWAY_ROUTE_CONTROL_SCOPE_INVALID")
         for check_id, option in RECORD_SNAPSHOT_OPTIONS.items():
             overlay = overlays.get(check_id) if type(overlays) is dict else None
             sections = (raw.get(name), overlay)
@@ -635,6 +778,8 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                     (settings.get(GATEWAY_RECORD_SNAPSHOT_OPTION) is not True
                      or raw.get("update", {}).get("kubernetes_candidate_binding", "prebound") != "prebound")):
                 raise ValueError(error)
+            if "prepared" in settings and (gateway or type(settings["prepared"]) is not str or not settings["prepared"]):
+                raise ValueError("SGLANG_AUDIT_AUTH_WITNESS_SCOPE_INVALID")
             scoped[check_id] = (settings, bindings.get(check_id) if type(bindings) is dict else None)
         if scoped:
             if (allowed_checks is None or set(scoped) != {cid for cid in allowed_checks if pack.checks[cid].executor == name}
@@ -670,6 +815,42 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                                              for cid in allowed_checks)):
                 raise ValueError(retry_error)
             scoped["LIF-12"] = (settings, bindings.get("LIF-12") if type(bindings) is dict else None)
+        dependency_paths = [(path, value) for path, value in _option_occurrences(raw, COLLECTION_DEPENDENCIES_OPTION)
+                            if path[0] != "sides"]
+        if dependency_paths:
+            from guard.executors.log_collection_gap import validate_dependencies
+
+            if (len(dependency_paths) != 1
+                    or dependency_paths[0][0] != (CHECK_CONFIG, "OBS-11", COLLECTION_DEPENDENCIES_OPTION)
+                    or not collection_status_snapshot_requested(raw)
+                    or raw.get("update", {}).get("baseline_evidence_checkpoint") is not True):
+                raise ValueError("COLLECTION_DEPENDENCY_SCOPE_INVALID")
+            validate_dependencies(dependency_paths[0][1], checks=pack.checks, allowed=allowed_checks)
+        delivery_paths = [(path, value) for path, value in _option_occurrences(raw, RECORD_DELIVERY_SESSION_OPTION)
+                          if path[0] != "sides"]
+        if delivery_paths:
+            location, session = delivery_paths[0]
+            if (len(delivery_paths) != 1 or location != (CHECK_CONFIG, "PLT-09", RECORD_DELIVERY_SESSION_OPTION)
+                    or not {"PLT-09", "OBS-11"} <= (declared_checks or set())
+                    or not collection_status_snapshot_requested(raw)
+                    or type(bindings) is not dict or type(bindings.get("OBS-11")) is not dict
+                    or session != bindings["OBS-11"].get("record_session")
+                    or raw.get("executors", {}).get("api_transport") != "kubernetes"
+                    or raw.get("update", {}).get("baseline_evidence_checkpoint") is not True):
+                raise ValueError("KUBERNETES_RECORD_DELIVERY_SCOPE_INVALID")
+        delivery_options = (RUNTIME_PATH_OPTION, RUNTIME_PATH_PIN)
+        runtime_paths = {path: value for option in delivery_options
+                         for path, value in _option_occurrences(raw, option) if path[0] != "sides"}
+        if runtime_paths:
+            locations = [(CHECK_CONFIG, "PLT-09", option) for option in delivery_options]
+            if not delivery_paths or set(runtime_paths) != set(locations):
+                raise ValueError("KUBERNETES_RUNTIME_PATH_CONFIGURATION_INVALID")
+            path, digest = (runtime_paths[location] for location in locations)
+            if (type(path) is not str or not path or type(digest) is not str
+                    or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+                raise ValueError("KUBERNETES_RUNTIME_PATH_CONFIGURATION_INVALID")
+            scoped["PLT-09"] = ({RUNTIME_PATH_OPTION: path, RUNTIME_PATH_PIN: digest},
+                                {"record_session": session})
         if collection_status_snapshot_requested(raw):
             status_option = COLLECTION_STATUS_SNAPSHOT_OPTION
             status_error = COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR
@@ -708,7 +889,8 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                         and (type(bindings) is not dict or check_id in bindings))
                     or (check_id in {"LIF-01", "PLT-07", "REQ-20", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and set(settings) - ({option, "target", "kubectl_binary", "max_duration_seconds"}
-                                             | ({"prepared"} if check_id == "REQ-20" else set())))):
+                                             | ({"prepared"} if check_id in {"LIF-01", "REQ-20", "SUP-07", "SUP-12"} else set())
+                                             | ({OWNED_GRAPH_BOOT_LOG_OPTION} if check_id == "REQ-20" else set())))):
                 raise ValueError(scope_error)
             scoped[check_id] = (settings, None)
             if executor == "stream_buffer":
@@ -731,6 +913,28 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                     raise ValueError(stream_error)
         supply_cases = {cid: scoped[cid][0] for cid in ("LIF-01", "SUP-07", "SUP-12", "SUP-10", *BOOT_IDENTITY_OPTIONS)
                         if cid in scoped}
+        snapshots = {}
+        for cid in SUPPLY_INPUT_SNAPSHOT_CHECKS:
+            selected = overlays.get(cid, {}) if type(overlays) is dict else {}
+            if type(selected) is not dict or SUPPLY_INPUT_SNAPSHOT_OPTION not in selected:
+                continue
+            settings = for_check(raw, "supply_boot", cid)["supply_boot"]
+            if (cid not in (declared_checks or set()) or "supply_boot" not in campaign
+                    or raw.get("update", {}).get("baseline_evidence_checkpoint") is not True
+                    or raw.get("lab_activation") or raw.get("record_attestation") or cid in scoped
+                    or (cid == "SUP-05" and parser_mode)
+                    or set(settings) - {SUPPLY_INPUT_SNAPSHOT_OPTION, "target", "kubectl_binary",
+                                        "prepared", "max_duration_seconds", SUPPLY_SOURCE_CONSUMPTION_OPTION}
+                    or type(settings.get("target")) is not str or not settings["target"]
+                    or "prepared" in settings and (
+                        type(settings["prepared"]) is not str
+                        or not Path(settings["prepared"]).is_absolute()
+                        or re.fullmatch(r"[0-9a-f]{64}\.json", Path(settings["prepared"]).name) is None)
+                    or type(bindings) is dict and cid in bindings):
+                raise ValueError("SUPPLY_INPUT_SNAPSHOT_SCOPE_INVALID")
+            snapshots[cid] = settings
+            scoped[cid] = (settings, None)
+        supply_cases.update(snapshots)
         if parser_mode:
             parser_settings = for_check(raw, "supply_boot", "SUP-05")["supply_boot"]
             scoped["SUP-05"] = (parser_settings, None)
@@ -738,7 +942,7 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                 supply_cases["SUP-05"] = parser_settings
         if receipt_present and "SUP-05" not in scoped:
             raise ValueError(NORMAL_FILE_READS_SCOPE_ERROR)
-        if "SUP-05" in scoped and not parser_mode:
+        if "SUP-05" in scoped and not parser_mode and "SUP-05" not in snapshots:
             settings, _ = scoped["SUP-05"]
             supply_checks = {cid for cid in allowed_checks if pack.checks[cid].executor == "supply_boot"}
             normal = settings.get("normal")
@@ -776,12 +980,27 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
             }, CILIUM_EGRESS_STATUS_SCOPE_ERROR)
             if "OBS-04" in egress_checks:
                 local = for_check(raw, executor, "OBS-04").get(executor, {})
-                if (local.get(local_option) is not True or local.get("target") != target
-                        or set(local) - {local_option, "target", "kubectl_binary", "max_duration_seconds",
-                                         "usage_wait_seconds"}
+                from guard.executors.kubernetes_candidate_usage_network import OPTION as usage_option
+
+                allowed_local = {local_option, "target", "kubectl_binary", "max_duration_seconds", "usage_wait_seconds"}
+                legacy_local = local.get(local_option) is True and not set(local) - allowed_local
+                candidate_usage = (
+                    executor in campaign and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
+                    and raw.get("update", {}).get("baseline_evidence_checkpoint") is True
+                    and local.get(usage_option) is True
+                    and type(local.get("prepared")) is str and bool(local["prepared"])
+                    and not set(local) - {usage_option, "target", "prepared", "kubectl_binary",
+                                          "max_duration_seconds", "request_timeout"}
+                )
+                if (not (legacy_local or candidate_usage) or local.get("target") != target
                         or (type(bindings) is dict and "OBS-04" in bindings)):
                     raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
                 scoped["OBS-04"] = (local, None)
+        if stored_source_selected:
+            scoped["REQ-06"] = (stored_source, None)
+        if source_consumption_template is not None:
+            scoped["SUP-13"] = (source_consumption_template, None)
+        scoped.update(saved_gateway)
         if siblings:
             _reject_shared_normal_options(raw, pack, scoped, siblings)
         scopes.append(scoped)
@@ -793,10 +1012,36 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
     status_sides = ["OBS-11" in scoped for scoped in scopes]
     if any(status_sides) and (len(status_sides) != 2 or not all(status_sides)):
         raise ValueError(COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR)
+    dependencies = [scoped.get("OBS-11", ({}, None))[0].get(COLLECTION_DEPENDENCIES_OPTION) for scoped in scopes]
+    if any(value is not None for value in dependencies) and (len(dependencies) != 2 or dependencies[0] != dependencies[1]):
+        raise ValueError("COLLECTION_DEPENDENCY_SCOPE_INVALID")
+    runtime_receipts = [scoped.get("PLT-09", ({}, None))[0].get(RUNTIME_PATH_OPTION) for scoped in scopes]
+    if any(path is not None for path in runtime_receipts) and (
+            len(runtime_receipts) != 2 or any(path is None for path in runtime_receipts)
+            or Path(runtime_receipts[0]).resolve() == Path(runtime_receipts[1]).resolve()):
+        raise ValueError("KUBERNETES_RUNTIME_PATH_CONFIGURATION_INVALID")
+    for cid in SUPPLY_SOURCE_CONSUMPTION_CHECKS:
+        markers = [scoped.get(cid, ({}, None))[0].get(SUPPLY_SOURCE_CONSUMPTION_OPTION) is True
+                   for scoped in scopes]
+        if any(markers) and (len(markers) != 2 or not all(markers)):
+            raise ValueError("SUPPLY_SOURCE_CONSUMPTION_SCOPE_INVALID")
     if any(scopes) and (len(scopes) != 2 or set(scopes[0]) != set(scopes[1])):
         raise ValueError(error)
     if any(gateway_modes) and not all(gateway_modes):
         raise ValueError(error)
+    for check in SAVED_GATEWAY_CHECKS:
+        saved = [scoped.get(check, ({}, None))[0].get(SAVED_GATEWAY_OPTION) for scoped in scopes]
+        if any(saved) and (len(saved) != 2 or not all(saved)
+                           or Path(saved[0]).resolve() == Path(saved[1]).resolve()):
+            raise ValueError("GATEWAY_SAVED_CONFIGURATION_INVALID")
+    for check_id in RECORD_SNAPSHOT_OPTIONS:
+        witness_sides = ["prepared" in scoped.get(check_id, ({}, None))[0] for scoped in scopes]
+        if any(witness_sides) and not all(witness_sides):
+            raise ValueError("SGLANG_AUDIT_AUTH_WITNESS_SCOPE_INVALID")
+    paths = [scoped.get("OBS-01", ({}, None))[0].get(SGLANG_GATEWAY_RECORD_PATH) for scoped in scopes]
+    if any(path is not None for path in paths) and (
+            len(paths) != 2 or any(path is None for path in paths) or Path(paths[0]).resolve() == Path(paths[1]).resolve()):
+        raise ValueError("SGLANG_GATEWAY_RECORD_SCOPE_INVALID")
     if any(parser_modes) and (len(parser_modes) != 2 or not all(parser_modes)):
         raise ValueError(NORMAL_FILE_READS_SCOPE_ERROR)
     return scopes

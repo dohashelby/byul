@@ -10,6 +10,14 @@ from guard.runtime.kubernetes_http import KubernetesBindingError
 from .installed_sources import capture as capture_sources
 
 
+_RECORD_FAILURES = {
+    'PROFILER_RECORD_FILE_CHANGED',
+    'PROFILER_RECORD_INVENTORY_CHANGED',
+    'PROFILER_RECORD_INVENTORY_UNVERIFIED',
+    'PROFILER_RECORD_NOT_CLOSED',
+}
+
+
 def verify_sources(transport, strategy, *, target, target_sha256, expected_binding_sha256=None):
     required = {'source_profile', 'source_group', 'assess_sources', 'asset_profile', 'assess_assets',
                 'verify_launch', 'reader_source', 'reader_source_sha256', 'project'}
@@ -39,22 +47,43 @@ def verify_sources(transport, strategy, *, target, target_sha256, expected_bindi
             'asset_comparison': {**assessment, 'inventory_sha256': asset['inventory_sha256']}}
 
 
-def collect(transport, strategy, *, target, target_sha256, kind='profiler'):
-    if kind not in {'profiler', 'request-identity', 'log-integrity', 'initialization', 'usage-network', 'model-selection', 'input-path', 'cuda-graph', 'stored-response', 'audit-auth'}:
+def collect(transport, strategy, *, target, target_sha256, kind='profiler', diagnostics=None):
+    """Collect closed evidence and optionally record fixed codes on failure."""
+    if kind not in {'profiler', 'request-identity', 'log-integrity', 'initialization', 'usage-network', 'model-selection', 'input-path', 'cuda-graph', 'stored-response', 'audit-auth', 'supply'}:
         raise ValueError('OWNED_OBSERVER_KIND_UNSUPPORTED')
     started = utcnow()
-    before = verify_sources(transport, strategy, target=target, target_sha256=target_sha256)
-    engine = transport.binding['engine']
-    packet = transport._call([f"--namespace={engine['namespace']}", 'exec', engine['pod'],
-        f"--container={engine['container']}", '--', 'python3', '-I', '-S', '-c', strategy['reader_source']],
-        cap=12 * 1024**2, budget=10)
-    # Validate closed metadata before retaining any raw/foreign record contents.
-    projection = strategy['project'](packet)
-    after = verify_sources(transport, strategy, target=target, target_sha256=target_sha256,
-                           expected_binding_sha256=before['binding_sha256'])
-    report = transport.report()
-    if report['collection_gap'] or report['cleanup_errors']:
-        raise KubernetesBindingError()
+    stage = 'OWNED_OBSERVER_SOURCE_BEFORE_UNVERIFIED'
+    reader_failure = None
+    try:
+        before = verify_sources(transport, strategy, target=target, target_sha256=target_sha256)
+        stage = 'OWNED_OBSERVER_READER_UNAVAILABLE'
+        engine = transport.binding['engine']
+        packet = transport._call([f"--namespace={engine['namespace']}", 'exec', engine['pod'],
+            f"--container={engine['container']}", '--', 'python3', '-I', '-S', '-c', strategy['reader_source']],
+            cap=12 * 1024**2, budget=10)
+        if type(packet) is dict and packet.get('error') == 'PROFILER_RECORD_CAPTURE_UNVERIFIED':
+            reason = packet.get('reason')
+            if packet.keys() == {'schema', 'error', 'reason'} and type(reason) is str and reason in _RECORD_FAILURES:
+                reader_failure = reason
+            raise ValueError('PROFILER_RECORD_CAPTURE_UNVERIFIED')
+        stage = 'OWNED_OBSERVER_RECORD_INVALID'
+        # Validate closed metadata before retaining any raw/foreign record contents.
+        projection = strategy['project'](packet)
+        stage = 'OWNED_OBSERVER_SOURCE_AFTER_UNVERIFIED'
+        after = verify_sources(transport, strategy, target=target, target_sha256=target_sha256,
+                               expected_binding_sha256=before['binding_sha256'])
+        stage = 'OWNED_OBSERVER_TRANSPORT_INCOMPLETE'
+        report = transport.report()
+        if report['collection_gap'] or report['cleanup_errors']:
+            raise KubernetesBindingError()
+    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+        if diagnostics is not None:
+            diagnostics.append(stage)
+            if reader_failure is not None:
+                diagnostics.append(reader_failure)
+            if isinstance(error, KubernetesBindingError) and error.command_diagnostic is not None:
+                diagnostics.append(error.command_diagnostic)
+        raise
     return {'schema': 'guard-bound-candidate-' + kind + '-collection/1', 'projection': projection,
         'environment_ref': deepcopy(transport.environment_ref), 'target_sha256': target_sha256,
         'binding_sha256': before['binding_sha256'], 'packet_sha256': sha256_hex(canonical_json(packet)),

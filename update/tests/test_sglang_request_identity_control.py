@@ -64,10 +64,14 @@ def world(tmp_path, monkeypatch, version, check_id, damage=None, *, include_requ
             invocation = fingerprint(key, 'asgi-invocation', str(len(calls['http'])).encode())
             native = fingerprint(key, 'native-request', ('EXAMPLE-native-' + str(len(calls['http']))).encode())
             entry = {**selected[3][1], 'asgi_request_hmac_sha256': external, 'asgi_invocation_hmac_sha256': invocation}
+            enter = dict(entry)
+            attempt = request['headers'].get('X-Byul-Request-Attempt')
+            if attempt is not None:
+                enter['asgi_attempt_hmac_sha256'] = fingerprint(key, 'asgi-attempt', attempt.encode())
             assignment = {**selected[4][1], 'operation': len(calls['http']),
                 'asgi_request_hmac_sha256': external, 'asgi_invocation_hmac_sha256': invocation,
                 'requests': [{'native_request_hmac_sha256': native, 'state_present': False}]}
-            observed.extend([('SG_IDENTITY_ASGI', entry), ('SG_ASSIGNMENT', assignment),
+            observed.extend([('SG_IDENTITY_ASGI', enter), ('SG_ASSIGNMENT', assignment),
                 ('SG_ASSIGNMENT', {**assignment, 'phase': 'RETURN', 'requests': [{'native_request_hmac_sha256': native, 'state_present': True}]}),
                 ('SG_IDENTITY_ASGI', {**entry, 'phase': 'APP_RETURN'})])
             if include_request_flow:
@@ -78,6 +82,11 @@ def world(tmp_path, monkeypatch, version, check_id, damage=None, *, include_requ
                     if damage == 'flow-invocation': flow['asgi_invocation_hmac_sha256'] = '0' * 64
                 observed[-1:-1] = additions
             close = case == 'disconnect'
+            if close and check_id == 'LIF-10':
+                assert request['body']['max_tokens'] == 512 and request['body']['ignore_eos'] is True
+            else:
+                assert request['body']['max_tokens'] == (8 if close else 1)
+                assert 'ignore_eos' not in request['body']
             text = 'd' if close else json.dumps({'model': 'fixture-model', 'choices': [{'text': PRIVATE}]})
             row = {'id': request['id'], 'method': 'POST', 'mode': request['mode'], 'outcome': 200,
                 'body': text, 'body_sha256': sha256_hex(text.encode()), 'body_bytes': len(text.encode()),
@@ -87,6 +96,14 @@ def world(tmp_path, monkeypatch, version, check_id, damage=None, *, include_requ
                     read_count=1, read_pause_count=0, read_observations=[{'seq': 0, 'started_ms': 1, 'finished_ms': 2, 'bytes': 1}],
                     client_close_ms=3, relative_clock='time.monotonic_ns')
                 if damage == 'client-close': row['client_closed'] = False
+
+                if damage == 'close-clock':
+                    context = {'pid': 20, 'start_ticks': 55, 'uid': 2000, 'boot_sha256': 'a' * 64,
+                               'pid_namespace': 103, 'time_namespace': 104, 'time_offsets_sha256': 'b' * 64}
+                    row.update(connection_id='c' * 24, close_clock={
+                        'context_before': context, 'context_after': context,
+                        'close_started_monotonic_ns': 1_000, 'close_finished_monotonic_ns': 2_000,
+                    })
             if damage == 'normal' and case == 'before': row['outcome'] = 500
             return {'returncode': 0, 'stdout_bytes': canonical_json([row]), 'stderr_bytes': PRIVATE.encode(), 'capture': {'complete': True}}
         if 'exec' in argv and script == strategy['preflight_profile']['inventory_script']:
@@ -110,14 +127,22 @@ def world(tmp_path, monkeypatch, version, check_id, damage=None, *, include_requ
                 for name,metadata in scheduler_release(version)['sources'].items():
                     records.append(('MODULE',{'module':name.removesuffix('.py').replace('/','.'),'verified':True,
                         'source_sha256':metadata['sha256'],'code_sha256':'d'*64}))
+                if check_id == 'LIF-10':
+                    from guard.adapters.sglang_scheduler_flow_sensor import IO
+                    from guard.adapters.sglang_serving_sources import source_profile
+                    metadata = source_profile(version)['sources'][IO.replace('.', '/') + '.py']
+                    records.append(('MODULE', {'module': IO, 'verified': True,
+                        'source_sha256': metadata['sha256'], 'code_sha256': 'd'*64}))
                 for assignment in (p for e,p in observed if e=='SG_ASSIGNMENT' and p['phase']=='RETURN'):
-                    additions=scheduler_events(assignment['requests'][0]['native_request_hmac_sha256'])
+                    case = calls['http'][assignment['operation'] - 1]
+                    additions = scheduler_events(assignment['requests'][0]['native_request_hmac_sha256'],
+                                                 disconnect=check_id == 'LIF-10' and case == 'disconnect')
                     offset=assignment['operation']*100
                     for _,p in additions:
                         p['operation']+=offset
                         if p['parent_operation'] is not None:p['parent_operation']+=offset
                     records.extend(additions)
-                child_raw=wire(records+[('END',{'reason':'SEALED'})]);child=deepcopy(document['files'][0])
+                child_raw=wire(records+[('END',{'reason':'SEALED'})], start_ns=1000);child=deepcopy(document['files'][0])
                 context=header['context'];child.update(name='pid-'+str(context['pid'])+'-'+str(context['start_ticks'])+'.jsonl',
                     wire_b64=base64.b64encode(child_raw).decode(),bytes=len(child_raw),sha256=sha256_hex(child_raw),
                     context_before=deepcopy(context),context_after=deepcopy(context))
@@ -175,7 +200,11 @@ def test_fixed_trials_and_owned_assignments_reach_judge_without_full_scope(tmp_p
     assert summary['native']['projection']['slot'] == check_id.lower().replace('-', '')
     assert all(t['observed_assignment_count_for_external_id'] >= 1 for t in summary['trials'])
     assert summary['automatic_retry_verified'] is False and summary['worker_gpu_release_verified'] is False
-    if check_id == 'LIF-10': assert 'termination_deadline_not_measured' in summary['missing']
+    if check_id == 'LIF-10':
+        assert 'termination_deadline_not_measured' in summary['missing']
+        assert summary['trials'][1]['post_disconnect_observation_wait_ns'] >= 2_250_000_000
+    else:
+        assert all('post_disconnect_observation_wait_ns' not in row for row in summary['trials'])
     if check_id == 'LIF-12': assert 'retry_overlap_and_cost_unverified' in summary['missing']
     if check_id == 'REQ-12': assert 'late_output_recipient_unverified' in summary['missing']
     assert PRIVATE not in canonical_json(summary).decode() and b'wire_b64' not in canonical_json(summary)
@@ -213,8 +242,47 @@ def test_stale_binding_rejects_before_transport_and_bare_calls_are_closed(tmp_pa
     with pytest.raises(KubernetesBindingError): transport.perform('disconnect', 'a' * 32)
 
 
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_lif10_close_clock_receipt_is_bound_to_exact_request_and_probe(tmp_path, monkeypatch, version):
+    import ast
+    from guard.runtime.kubernetes_request_control import KubernetesRequestControlHTTP
+    from guard.adapters.sglang_scheduler_flow_recording import parse_client_close_clock_receipt
+
+    from guard.executors import kubernetes_candidate_request_control as product
+
+    env, _, _, cfg, _, values, runner, _, _ = world(tmp_path, monkeypatch, version, 'LIF-10', 'close-clock')
+    transports = []
+
+    def capture_transport(*args, **kwargs):
+        transport = KubernetesRequestControlHTTP(*args, **kwargs)
+        transports.append(transport)
+        return transport
+
+    monkeypatch.setattr(product, 'KubernetesRequestControlHTTP', capture_transport)
+    executor = build_executor('request_termination', 'kubernetes', {'request_termination': cfg}, engine='sglang', version=version)
+    executor.runner = runner
+    draft = executor.run(PACK.checks['LIF-10'], env, values, None, tmp_path / 'work')
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    transport, = transports
+    tree = ast.parse(transport.source)
+    inner, = (node.args[0].value for node in ast.walk(tree)
+              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'compile')
+    assert "output['close_clock']" in inner
+    compile(inner, '<close-probe>', 'exec')
+
+    trial, = (trial for trial in summary['trials'] if trial['case_id'] == 'disconnect')
+    assert trial['expected_client_close']
+    report = transport.report()
+    request_sha = trial['expected_http_request_sha256']
+    receipt = parse_client_close_clock_receipt(report, binding_sha256=report['binding_sha256'], request_sha256=request_sha)
+    assert receipt['close_started_monotonic_ns'] == 1_000 and receipt['close_finished_monotonic_ns'] == 2_000
+    assert receipt['connection_id'] == 'c' * 24 and receipt['probe_source_sha256'] == sha256_hex(transport.source.encode())
+    assert PRIVATE not in canonical_json(report).decode()
+
+
 @pytest.mark.parametrize('version,check_id', [(v, c) for v in ('0.5.22', '0.5.23') for c in ('LIF-10', 'LIF-12', 'REQ-12')])
-def test_cli_roundtrip_keeps_candidate_gaps_and_private_keys_out_of_bundle(tmp_path, monkeypatch, version, check_id):
+def test_cli_roundtrip_keeps_candidate_gaps_and_private_keys_out_of_bundle(tmp_path, monkeypatch, version, check_id, *, expected_status='COMPLETED'):
     from typer.testing import CliRunner
     from guard.cli import app
     from guard.store import Store
@@ -253,9 +321,12 @@ def test_cli_roundtrip_keeps_candidate_gaps_and_private_keys_out_of_bundle(tmp_p
     evd, = store.find_latest('EVD', lambda obj: True)
     res, = store.find_latest('RES', lambda obj: True)
     rpt, = store.find_latest('RPT', lambda obj: True)
-    assert evd.execution.status.value == 'COMPLETED' and evd.data_origin.value == 'EXAMPLE'
+    assert evd.execution.status.value == expected_status and evd.data_origin.value == 'EXAMPLE'
     assert res.verdicts.security.value == 'FAIL' and rpt.official is False
-    assert {t.value for t in res.security_failure_tags} == {'CONDITIONS_UNMET', 'INSUFFICIENT_EVIDENCE'}
+    expected_tags = {'CONDITIONS_UNMET', 'INSUFFICIENT_EVIDENCE'}
+    if expected_status == 'ABORTED':
+        expected_tags.add('ABORTED')
+    assert {t.value for t in res.security_failure_tags} == expected_tags
     assert len(calls['http']) == (3 if check_id == 'LIF-10' else 5)
     assert PRIVATE not in canonical_json(evd.to_dict()).decode()
     bundle, restored_path = tmp_path / 'bundle.zip', tmp_path / 'restored'
@@ -273,3 +344,26 @@ def test_cli_roundtrip_keeps_candidate_gaps_and_private_keys_out_of_bundle(tmp_p
              '--store', str(restored_path), '--config', str(config_path)])
     assert restored.find_latest('RES', lambda obj: True)[0].ref() == res.ref()
     assert len(calls['http']) == (3 if check_id == 'LIF-10' else 5)
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+@pytest.mark.parametrize('check_id', ['LIF-12', 'REQ-12'])
+def test_repeated_manual_requests_bind_each_owned_attempt(tmp_path, monkeypatch, version, check_id):
+    env, _, _, cfg, _, values, runner, _, _ = world(
+        tmp_path, monkeypatch, version, check_id, include_request_flow=True, include_scheduler_flow=True)
+    from guard.executors import kubernetes_candidate_request_control as product
+
+    prefix = product.CHECKS[check_id][1]
+    bound_time = product._time(values[prefix + '_validity_start'])
+    monkeypatch.setattr(product, 'utcnow', lambda: bound_time)
+    executor = build_executor('request_termination', 'kubernetes', {'request_termination': cfg},
+                              engine='sglang', version=version)
+    executor.runner = runner
+    draft = executor.run(PACK.checks[check_id], env, values, None, tmp_path / 'work')
+    evidence = json.loads(draft.artifacts[0].path.read_bytes())
+    trials = evidence['trials']
+    assert trials[0]['external_request_hmac_sha256'] == trials[1]['external_request_hmac_sha256']
+    assert len({row['attempt_invocation_hmac_sha256'] for row in trials if row['attempt_invocation_hmac_sha256']}) == 5
+    assert all(family['trial_to_invocation_verified'] for family in evidence['request_family_candidates'])
+    assert all(not code.startswith('CANDIDATE_SCHEDULER_FLOW_TRIAL_AMBIGUOUS') for code in evidence['missing'])
+    assert evidence['automatic_retry_verified'] is evidence['late_output_delivery_verified'] is False

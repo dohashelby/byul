@@ -69,12 +69,12 @@ def _backup_database(source: Path, destination: Path) -> None:
             src.backup(dst)
 
 
-def _report_graph(snapshot: Store, report_ref: Ref) -> tuple[list[GuardObject], list[Ref]]:
+def _reference_graph(snapshot: Store, refs: tuple[Ref, ...]) -> tuple[list[GuardObject], list[Ref]]:
     """Return transitive dependencies before each dependent, including history."""
     ready = {}
     visiting = set()
     packs = {}
-    pending: list[tuple[Ref, GuardObject | None]] = [(report_ref, None)]
+    pending: list[tuple[Ref, GuardObject | None]] = [(ref, None) for ref in reversed(refs)]
     while pending:
         ref, obj = pending.pop()
         key = ref_key(ref)
@@ -115,13 +115,13 @@ def _copy_artifacts(source: Path, root: Path, names) -> None:
         shutil.copyfile(path, root / name)
 
 
-def _stage_report(source: Path, root: Path, report_ref: Ref) -> None:
+def _stage_references(source: Path, root: Path, refs: tuple[Ref, ...]) -> None:
     snapshot = root.parent / "snapshot"
     snapshot.mkdir()
     _backup_database(source / "store.sqlite", snapshot / "store.sqlite")
     snapshot_store = Store.read_only(snapshot, immutable=True)
     snapshot_store.validate_schema()
-    objects, packs = _report_graph(snapshot_store, report_ref)
+    objects, packs = _reference_graph(snapshot_store, refs)
     artifacts = {artifact.path for obj in objects for artifact in attachments(obj)}
     source_store = Store.read_only(source)
     for ref in packs:
@@ -132,12 +132,18 @@ def _stage_report(source: Path, root: Path, report_ref: Ref) -> None:
     Store(root).put_many(objects)
 
 
-def export_bundle(source: Path, output: Path, *, report_ref: Ref | None = None) -> dict:
-    """Export the full store or the exact dependency closure of a stored report."""
+def export_bundle(source: Path, output: Path, *, report_ref: Ref | None = None,
+                  evidence_refs: tuple[Ref, ...] | None = None) -> dict:
+    """Export the full store or the exact dependency closure of stored objects."""
     source, output = Path(source).resolve(), Path(output)
     output = output.parent.resolve() / output.name
     if report_ref is not None and report_ref.kind != "RPT":
         raise ValueError("report_ref must be an exact RPT reference")
+    if evidence_refs is not None and (not evidence_refs or report_ref is not None
+            or any(ref.kind != "EVD" for ref in evidence_refs)
+            or len({ref_key(ref) for ref in evidence_refs}) != len(evidence_refs)):
+        raise ValueError("evidence_refs must be distinct exact EVD references")
+    refs = (report_ref,) if report_ref is not None else evidence_refs
     if not (source / "store.sqlite").is_file():
         raise ValueError("source store.sqlite does not exist")
     if output.exists() or output.is_symlink() or output.is_relative_to(source):
@@ -147,11 +153,11 @@ def export_bundle(source: Path, output: Path, *, report_ref: Ref | None = None) 
         root = Path(tmp) / "store"
         root.mkdir()
         (root / "artifacts").mkdir()
-        if report_ref is None:
+        if not refs:
             _backup_database(source / "store.sqlite", root / "store.sqlite")
             _copy_artifacts(source, root, (f"artifacts/{path.name}" for path in sorted((source / "artifacts").iterdir())))
         else:
-            _stage_report(source, root, report_ref)
+            _stage_references(source, root, refs)
         verify_complete(Store.read_only(root, immutable=True))
         files = [root / "store.sqlite", *sorted((root / "artifacts").iterdir())]
         manifest = {"format": "guard-store-bundle/1", "files": {

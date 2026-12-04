@@ -1,6 +1,7 @@
 """Normal inference and owned metadata; usage generation/delivery stay uncollected."""
 from pathlib import Path
 import math
+import re
 
 from guard.adapters.engine_provider import get_provider
 from guard.collectors.file import load_bounded_json
@@ -17,6 +18,8 @@ from .usage_report import validate_policy, SILENCE_PROFILE, SCOPE_PROFILE
 OPTION = 'usage_network_metadata_only'
 CHECK_PROFILES = {'OBS-04': SILENCE_PROFILE, 'OBS-05': SCOPE_PROFILE}
 LABEL = 'func|POST_/v1/completions'
+_ORIGINALS = 'usage_originals'
+_ORIGINALS_PIN = 'usage_originals_sha256'
 
 
 class KubernetesCandidateUsageNetworkExecutor:
@@ -30,9 +33,14 @@ class KubernetesCandidateUsageNetworkExecutor:
         if (check.id not in CHECK_PROFILES or check.executor != self.name
                 or check.collection_profile != CHECK_PROFILES[check.id]
                 or self.cfg.get(OPTION) is not True
-                or set(self.cfg) - {OPTION, 'target', 'prepared', 'kubectl_binary', 'request_timeout', 'max_duration_seconds'}
+                or set(self.cfg) - {OPTION, 'target', 'prepared', 'kubectl_binary', 'request_timeout', 'max_duration_seconds',
+                                   _ORIGINALS, _ORIGINALS_PIN}
                 or any(type(self.cfg.get(k)) is not str or not self.cfg[k] for k in ('target', 'prepared'))):
             raise ValueError('CANDIDATE_USAGE_NETWORK_MODE_UNSUPPORTED')
+        if ((_ORIGINALS in self.cfg)!=(_ORIGINALS_PIN in self.cfg)
+                or _ORIGINALS in self.cfg and (type(self.cfg[_ORIGINALS]) is not str or not self.cfg[_ORIGINALS]
+                    or type(self.cfg[_ORIGINALS_PIN]) is not str or not re.fullmatch('[0-9a-f]{64}',self.cfg[_ORIGINALS_PIN]))):
+            raise ValueError('CANDIDATE_USAGE_ORIGINAL_CONFIGURATION_INVALID')
         validate_policy(check, values)
         keys = {'usage_allowed', 'usage_report_paths', 'usage_settings_fresh_process'}
         if check.id == 'OBS-05': keys |= {'allowed_usage_fields', 'allowed_usage_sinks'}
@@ -101,14 +109,35 @@ class KubernetesCandidateUsageNetworkExecutor:
         gaps = sorted(set(errors) | {'native_producer_unregistered', 'actual_usage_generation_and_local_reports_unverified',
             'usage_payload_fields_and_sink_receipts_unverified', 'python_socket_attempt_is_not_send_outcome',
             'native_and_non_python_network_coverage_unverified', 'initial_and_periodic_usage_policy_enforcement_unverified'})
+        allowed_environment = check.id != 'OBS-05' or values['usage_allowed'] is True
+        if not allowed_environment:
+            gaps.append('usage_allowed_environment_required')
+            gaps.sort()
+        saved_usage = None
+        if _ORIGINALS in self.cfg:
+            try:
+                reader = get_provider(env.engine.name).evidence_contract('usage_saved_originals',env)
+                if not callable(reader) or native is None:
+                    raise ValueError('USAGE_SAVED_READER_OR_SESSION_UNAVAILABLE')
+                saved_usage = reader(self.cfg[_ORIGINALS],self.cfg[_ORIGINALS_PIN],env=env,
+                    values=values,target_sha256=target_sha,session=native['projection']['session'],
+                    namespace=target['kubernetes']['engine']['namespace'],check_id=check.id)
+                observations.update(saved_usage['observations'])
+                gaps = sorted(set(gaps)|set(saved_usage['gaps']))
+            except (KeyError,TypeError,ValueError,OSError):
+                errors.append('CANDIDATE_USAGE_SAVED_ORIGINALS_UNVERIFIED')
+                gaps = sorted(set(gaps)|{'saved_usage_originals_unverified'})
         summary = {'profile': 'candidate-usage-network-metadata/1', 'check_id': check.id, 'slot': strategy['slot'],
             'source_before': before, 'private_before': private, 'completion': completion, 'native': native,
             'transport': report, 'gaps': gaps, 'environment_sha256': env.ref().sha256, 'target_sha256': target_sha,
             'prepared_sha256': prepared_sha, 'prepared_file_sha256': prepared_file_sha,
             'declared_usage_settings_fresh_process': values['usage_settings_fresh_process'],
+            'allowed_usage_environment_satisfied': allowed_environment,
             'policy_sha256': sha256_hex(canonical_json(values)), 'usage_report_paths_read': False,
             'tracing_configuration_changed': False, 'native_producer_registered': False,
             'whole_check_complete': False, 'runtime_qualified': False, 'gpu_execution': False}
+        if _ORIGINALS in self.cfg:
+            summary['saved_originals'] = saved_usage
         artifacts = []
         try:
             path = Path(workdir) / 'usage-network-candidate.json'
@@ -120,9 +149,12 @@ class KubernetesCandidateUsageNetworkExecutor:
         limited = bool(native and native['projection']['all_current_process_contexts_verified'])
         return EvidenceDraft(status=ExecStatus.COMPLETED if limited and normal and not errors and not cleanup
             and not report['collection_gap'] else ExecStatus.ABORTED,
-            data_origin=DataOrigin.EXAMPLE if transport.process_observation_origin == 'EXAMPLE' else DataOrigin.DECLARED,
+            data_origin=DataOrigin.EXAMPLE if transport.process_observation_origin == 'EXAMPLE'
+                or saved_usage and saved_usage['data_origin']=='EXAMPLE' else DataOrigin.DECLARED,
             observations=observations, normal_control={'attempted': attempted, 'succeeded': normal if attempted else None,
                 'detail': 'One normal inference with owned trace/socket candidate metadata; actual usage reporting unverified.'},
             challenges=[{'step': step, 'attempted': False} for step in check.challenge_steps],
             artifacts=artifacts, cleanup_errors=cleanup, config={OPTION: True, 'target_sha256': target_sha,
-                'prepared_sha256': prepared_sha}, started_at=started, finished_at=utcnow())
+                'prepared_sha256': prepared_sha,
+                **({_ORIGINALS_PIN:self.cfg[_ORIGINALS_PIN]} if _ORIGINALS in self.cfg else {})},
+            started_at=started, finished_at=utcnow())

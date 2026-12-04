@@ -412,11 +412,12 @@ def declare_scenarios(config, pack, environments, directory):
     return written
 
 
-def write(config, path):
+def write(config, path, *, exclusive=False):
     text = dumps_toml(config)
     if tomllib.loads(text) != config:
         raise ValueError("CAMPAIGN_CONFIG_TOML_ROUNDTRIP_FAILED")
-    Path(path).write_text(text, encoding="utf-8")
+    with Path(path).open('x' if exclusive else 'w', encoding='utf-8') as stream:
+        stream.write(text)
     return text
 
 

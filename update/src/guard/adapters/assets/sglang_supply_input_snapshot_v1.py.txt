@@ -1,0 +1,68 @@
+"""Bounded, read-only model config and process invocation projection."""
+import hashlib
+import json
+import os
+import stat
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def config():
+    root = os.open("/models", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        identity = stamp(os.fstat(root))
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open("config.json", flags, dir_fd=root), "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 65536:
+                raise ValueError
+            raw = stream.read(before.st_size + 1)
+            if (len(raw) != before.st_size or stamp(before) != stamp(os.fstat(stream.fileno()))
+                    or stamp(before) != stamp(os.stat("config.json", dir_fd=root, follow_symlinks=False))
+                    or identity != stamp(os.stat("/models", follow_symlinks=False))):
+                raise ValueError
+        value = json.loads(raw, object_pairs_hook=unique)
+        if type(value) is not dict:
+            raise ValueError
+        return {"bytes": len(raw), "sha256": digest(raw),
+                "expected_architecture": value.get("architectures") == [ARCH],
+                "auto_map_present": "auto_map" in value}
+    finally:
+        os.close(root)
+
+
+def process():
+    def identity():
+        with open("/proc/1/stat", "rb") as handle:
+            ticks = int(handle.read(4097).rsplit(b")", 1)[1].split()[19])
+        return ticks, os.readlink("/proc/1/exe"), os.stat("/proc/1/ns/pid").st_ino
+
+    before = identity()
+    with open("/proc/1/cmdline", "rb") as handle:
+        raw = handle.read(65537)
+    if not 0 < len(raw) <= 65536 or not raw.endswith(b"\0") or before != identity():
+        raise ValueError
+    executable, arguments = raw[:-1].split(b"\0", 1)
+    return {"first_argument_is_python3": executable.rsplit(b"/", 1)[-1] == b"python3",
+            "argument_list_sha256": digest(arguments), "start_ticks": before[0],
+            "executable_sha256": digest(os.fsencode(before[1])), "pid_namespace": before[2]}
+
+
+try:
+    value = process() if CHECK == "SUP-11" else config()
+    print(json.dumps({"schema": "guard-sglang-supply-input-snapshot/1", "value": value}, sort_keys=True))
+except (OSError, ValueError, IndexError):
+    print("{}")

@@ -54,7 +54,7 @@
     {
       "manifest_sha256": "be4bb082c540e693466e254d1dc421c5890b3a1d04bb2723026445775ef906b5",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-13T14:51:32.638170+09:00"
+      "reviewed_at": "2026-11-13T14:51:32.63817+09:00"
     },
     {
       "manifest_sha256": "908c378f01a157e0b062fbe9670c4e7bd3ff1782b06d5d18b656861507b40d3c",
@@ -69,7 +69,7 @@
     {
       "manifest_sha256": "1f7fd91661e36606f3d7852852114619786dc30cd9ab1fae6863d044d6534e84",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-13T13:43:17.838890+09:00"
+      "reviewed_at": "2026-11-13T13:43:17.83889+09:00"
     },
     {
       "manifest_sha256": "7cdbaac55b0f6ed9c116c7e2ec155a5f5ef6cfc4ef51092495096dfbeff38b07",
@@ -134,7 +134,7 @@
     {
       "manifest_sha256": "7c225d4eb755d80f554938159056b5a038e1a0a7b48a1fc6eeac06ca0a1f2232",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-14T18:27:11.755620+09:00"
+      "reviewed_at": "2026-11-14T18:27:11.75562+09:00"
     },
     {
       "manifest_sha256": "bdb24d0225de8f86397bff48d7475e9ec440ae38715fd61c81c126051d22638e",
@@ -149,7 +149,7 @@
     {
       "manifest_sha256": "70f2607a7b02c25fcf5a3c6765c475c4a9385add73e9d9619c48643b2ffb3072",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-14T21:10:29.548190+09:00"
+      "reviewed_at": "2026-11-14T21:10:29.54819+09:00"
     },
     {
       "manifest_sha256": "30f4ea1d308ab9f8baaa396f4fbfaf6b514af29b12c2e5ce2ed9c7eb3aa680e4",
@@ -169,12 +169,12 @@
     {
       "manifest_sha256": "1c5f8b2b2af075ba75ebe8af79e342b9d0c6d4f1b0efcfa23bb413a168414402",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-14T12:46:45.931892+00:00"
+      "reviewed_at": "2026-11-14T21:46:45.931892+09:00"
     },
     {
       "manifest_sha256": "564e73b1be6abe10dad627ae1d7ab090e454ac65fc228a1f049fd4ea22685f34",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-14T12:53:51.580329+00:00"
+      "reviewed_at": "2026-11-14T21:53:51.580329+09:00"
     },
     {
       "manifest_sha256": "01e1e15f6b79219e9f55b7644b443a7ec1a6b3a1aa2bf7cd1ed8c6848556ecfd",
@@ -189,7 +189,7 @@
     {
       "manifest_sha256": "87b6e926b6e9cc667ad8d95bb4c27769824c639a9d320abf98eca1ee972ef6f6",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T04:16:05.482673+00:00"
+      "reviewed_at": "2026-11-15T13:16:05.482673+09:00"
     },
     {
       "manifest_sha256": "07cfcc1c62cdd638d84069631f1385fd1341804a1ad168f91d10a7db656ef04a",
@@ -224,32 +224,32 @@
     {
       "manifest_sha256": "f302eaf2b5d4b2122b0ed9b0d147db5087fa8109f61768c057b2fa3afa1c5d37",
       "reviewed_by": "Codex / baseline V1 snapshots and CPython ABI; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T08:09:31.259813+00:00"
+      "reviewed_at": "2026-11-15T17:09:31.259813+09:00"
     },
     {
       "manifest_sha256": "e0c39ae8c9ee74b9d7de31315bac5aa1f19317e81ae1ab8da045fbb5fa27cc47",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T05:00:14.968998+00:00"
+      "reviewed_at": "2026-11-15T14:00:14.968998+09:00"
     },
     {
       "manifest_sha256": "b430e2e6eed8ebb184707b09e2b1f0658a46a1bcaf05d34ed4924f8cf39fc270",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T05:52:26.348460+00:00"
+      "reviewed_at": "2026-11-15T14:52:26.34846+09:00"
     },
     {
       "manifest_sha256": "352d4f3570ae22aa4c2a325dfb26dd2bccc0122eaeb8c0b762e6df86d849df81",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T05:53:48.050311+00:00"
+      "reviewed_at": "2026-11-15T14:53:48.050311+09:00"
     },
     {
       "manifest_sha256": "928b3674f7624ee8e0a62964e1531ce615d62f4ebd04f90aa48df01b29b35117",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T06:03:11.298341+00:00"
+      "reviewed_at": "2026-11-15T15:03:11.298341+09:00"
     },
     {
       "manifest_sha256": "5b38f3226f99fb37fd4771778bb3188071dfafd43de6e9107021645d955e86e8",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T06:08:07.551568+00:00"
+      "reviewed_at": "2026-11-15T15:08:07.551568+09:00"
     },
     {
       "manifest_sha256": "cbbc57b3e3b05b167509024b357f0abc97b55b2e768f26f71f6ed209d2807d15",
@@ -259,17 +259,17 @@
     {
       "manifest_sha256": "9045c7d959031a6b50bb1876ddb2799561a59f107cba080716b25587ee8b407b",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T07:24:25.114622+00:00"
+      "reviewed_at": "2026-11-15T16:24:25.114622+09:00"
     },
     {
       "manifest_sha256": "44b2efd83ba4131e588e837b01886128c1ef2f87fa841e030e9954c96eead344",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T07:28:36.042272+00:00"
+      "reviewed_at": "2026-11-15T16:28:36.042272+09:00"
     },
     {
       "manifest_sha256": "ea734eb57a98626f599725ac9d11e5f6483a9fc83439e4abcd0b4bfae88a70be",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T07:38:55.385055+00:00"
+      "reviewed_at": "2026-11-15T16:38:55.385055+09:00"
     },
     {
       "manifest_sha256": "e8be89b903031631806fde51cf873d84ccb75779665479cd0ff7526f733ba287",
@@ -304,17 +304,17 @@
     {
       "manifest_sha256": "14e7145a3c6d0626470da8bec91b0a8c11f9363450f8581783d88bbb65fdebe8",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T10:17:21.728861+00:00"
+      "reviewed_at": "2026-11-15T19:17:21.728861+09:00"
     },
     {
       "manifest_sha256": "7f3d5229f83a42906c4c30c79964cb34157a7f6325d09bdad8873697b27b422d",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T10:21:15.557226+00:00"
+      "reviewed_at": "2026-11-15T19:21:15.557226+09:00"
     },
     {
       "manifest_sha256": "6796f881c7ef541d9b54cfe772d6354b1ab95f160fbb2c372e273a72a313d584",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T10:36:40.206293+00:00"
+      "reviewed_at": "2026-11-15T19:36:40.206293+09:00"
     },
     {
       "manifest_sha256": "cb517f9298e09d550cef101452463415df98cf561e5913a29efb480225246f90",
@@ -334,22 +334,22 @@
     {
       "manifest_sha256": "e1e3695cbbd023690ce5031dc9e57f84c2fc7f959e2cd4908b1ccd98d65fb044",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T10:51:11.884237+00:00"
+      "reviewed_at": "2026-11-15T19:51:11.884237+09:00"
     },
     {
       "manifest_sha256": "009d5903d5f2c071aac78193a59827a9056879089516fea91eb7a357d800b62f",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T11:32:48.396694+00:00"
+      "reviewed_at": "2026-11-15T20:32:48.396694+09:00"
     },
     {
       "manifest_sha256": "0b670d00b8c0fe9ff530be18ad8147b4f18a6c44abc9a8455a910775632fc07d",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T11:52:57.412986+00:00"
+      "reviewed_at": "2026-11-15T20:52:57.412986+09:00"
     },
     {
       "manifest_sha256": "8cc795231d5a3eba1e42f3c462f60113e337800b70542bc2b6dead6eebea9123",
       "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-15T12:00:40.387899+00:00"
+      "reviewed_at": "2026-11-15T21:00:40.387899+09:00"
     },
     {
       "manifest_sha256": "f5a29cad0ef0d10752bfe058a2b8ed4f04154d2b5a27a6ecab0ee9a9d63a752e",
@@ -454,312 +454,312 @@
     {
       "manifest_sha256": "93e95b5dde5e95e17a522018dc871b626fd0f20e7233e94c3a94016f0e3b6d0e",
       "reviewed_by": "Codex / SUP04 node and PLT04 mount source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T05:30:58.886961+00:00"
+      "reviewed_at": "2026-11-16T14:30:58.886961+09:00"
     },
     {
       "manifest_sha256": "d9f78d5e034ad15918073582802a2b27799d755eb8c447494d7c9b6c871a9e17",
       "reviewed_by": "Codex / SUP04 node and PLT04 mount source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T05:51:41.059653+00:00"
+      "reviewed_at": "2026-11-16T14:51:41.059653+09:00"
     },
     {
       "manifest_sha256": "cdaadb68add1d5c25944fb83cb81d1c64cd47a4292e735275f44bc9f838e24a1",
       "reviewed_by": "Codex / SUP04 node and PLT04 mount source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T06:16:56.816481+00:00"
+      "reviewed_at": "2026-11-16T15:16:56.816481+09:00"
     },
     {
       "manifest_sha256": "67008619cc35da1e339026f18a32d902262468d2f24f9e5e072a04c0c395efc4",
       "reviewed_by": "Codex / SUP04 node and PLT04 mount source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T06:22:17.331015+00:00"
+      "reviewed_at": "2026-11-16T15:22:17.331015+09:00"
     },
     {
       "manifest_sha256": "bb7111cdd500a49a0715be57a33b97a18f586df9d4c804b49b0893147b0d4930",
       "reviewed_by": "Codex / SUP04 node and PLT04 mount source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T06:51:11.748391+00:00"
+      "reviewed_at": "2026-11-16T15:51:11.748391+09:00"
     },
     {
       "manifest_sha256": "4f25e2417bddf4db6d9c61e8d6ba8743313d4412cad6118e3b3c2dd77bcab00a",
       "reviewed_by": "Codex / SUP04 node and PLT04 mount source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T07:14:54.465138+00:00"
+      "reviewed_at": "2026-11-16T16:14:54.465138+09:00"
     },
     {
       "manifest_sha256": "a15bfb8e111b53e3991f9087c74a1f2563884270d8407893178c61f90fd1c102",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T08:02:38.322640+00:00"
+      "reviewed_at": "2026-11-16T17:02:38.32264+09:00"
     },
     {
       "manifest_sha256": "248bbe680ac3170b83004b4972c7ebe29e94fbc023489623cc4e1134afff1244",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T08:26:45.669708+00:00"
+      "reviewed_at": "2026-11-16T17:26:45.669708+09:00"
     },
     {
       "manifest_sha256": "747831be00039c5855e8c651341a754dba1a7c712a436218896d4879ded81df7",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T09:26:59.024445+00:00"
+      "reviewed_at": "2026-11-16T18:26:59.024445+09:00"
     },
     {
       "manifest_sha256": "bb8f21253c0878c03b113d2c415f2d9c06d48b4be98bc730c3841a421e16e422",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T09:29:33.641451+00:00"
+      "reviewed_at": "2026-11-16T18:29:33.641451+09:00"
     },
     {
       "manifest_sha256": "18fc4c5521c2c765b3af9914a68305e4e41c5428c85d085eb186174622ee266a",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T10:06:48.624005+00:00"
+      "reviewed_at": "2026-11-16T19:06:48.624005+09:00"
     },
     {
       "manifest_sha256": "8aa0aec5981ab53d8b5eb9aab19485c18ae0466388b6d6ed2172303cbb495e56",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T10:36:35.940237+00:00"
+      "reviewed_at": "2026-11-16T19:36:35.940237+09:00"
     },
     {
       "manifest_sha256": "ce78fa6326a4bcf2cd5d384afe6bfd15de18e321f64ba9e017f10bda34582f10",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T11:28:25.782412+00:00"
+      "reviewed_at": "2026-11-16T20:28:25.782412+09:00"
     },
     {
       "manifest_sha256": "f43fcf14dbee66b1a512b10c4647c63e537b1c5e3eababb8590168abed709cd4",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T11:48:40.801348+00:00"
+      "reviewed_at": "2026-11-16T20:48:40.801348+09:00"
     },
     {
       "manifest_sha256": "36b1d7548b7c20a358b67edbc7aa489f08b5116366a76e679cb563fd009d8115",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T12:08:13.574389+00:00"
+      "reviewed_at": "2026-11-16T21:08:13.574389+09:00"
     },
     {
       "manifest_sha256": "b107d1cb18af131ac84ec037d083cd13d2a57fb8d3180677febc93e3937a2774",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T12:52:33.526533+00:00"
+      "reviewed_at": "2026-11-16T21:52:33.526533+09:00"
     },
     {
       "manifest_sha256": "bdf54f088d2d41e0ac22b6d7b80d4f1e8bed9fed3b9acf76b0134b8f36a355c3",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T12:55:52.366049+00:00"
+      "reviewed_at": "2026-11-16T21:55:52.366049+09:00"
     },
     {
       "manifest_sha256": "e1814859fdbf05bb6087a1cdc1cb3b2a6bf55cdd7b8537a0a5f6ab23b2b3565f",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T12:57:30.223602+00:00"
+      "reviewed_at": "2026-11-16T21:57:30.223602+09:00"
     },
     {
       "manifest_sha256": "92e43beb9081f0e42bb22f5f9e142d503534f1142d5ef29cd9df208f4b6e6caf",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T13:08:34.420222+00:00"
+      "reviewed_at": "2026-11-16T22:08:34.420222+09:00"
     },
     {
       "manifest_sha256": "a56172511968630936d429b26deac7a622014a8066f0ec0bd47fa4f6445b9b19",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T13:08:59.105762+00:00"
+      "reviewed_at": "2026-11-16T22:08:59.105762+09:00"
     },
     {
       "manifest_sha256": "5de2037821d7016eae31daa105019fca24136ecbc8fb0a1e3ebd86b4df4988ec",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T13:40:48.715044+00:00"
+      "reviewed_at": "2026-11-16T22:40:48.715044+09:00"
     },
     {
       "manifest_sha256": "590126b33e311f6bb336b2d2f2090b9c2b9dd3dcde0a35acd53bcfc0c964e54e",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-16T14:55:08.054106+00:00"
+      "reviewed_at": "2026-11-16T23:55:08.054106+09:00"
     },
     {
       "manifest_sha256": "2b3f203298f13b83f86f7dfecde26ddf34c4a406c6571592271289ab18648289",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T06:07:16.941345+00:00"
+      "reviewed_at": "2026-11-17T15:07:16.941345+09:00"
     },
     {
       "manifest_sha256": "7a18370a8731bb207711f3d362066540c7846b7c351395f8ffdc68ee247b354b",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T06:14:01.430107+00:00"
+      "reviewed_at": "2026-11-17T15:14:01.430107+09:00"
     },
     {
       "manifest_sha256": "298f217b5c7a54b13a61a60c1fc11b824910690d5d345b960cf159d33358c540",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T06:18:54.604172+00:00"
+      "reviewed_at": "2026-11-17T15:18:54.604172+09:00"
     },
     {
       "manifest_sha256": "f34902445c22ccae7c69cc5de27bf8d26f98b65c70fd6ecbb898b70991a31269",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T06:20:25.148712+00:00"
+      "reviewed_at": "2026-11-17T15:20:25.148712+09:00"
     },
     {
       "manifest_sha256": "d02d5485b8a9884d2903c9f5dab85949538088cd0c2bcc5b628d9c07440cf67b",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T07:08:22.290332+00:00"
+      "reviewed_at": "2026-11-17T16:08:22.290332+09:00"
     },
     {
       "manifest_sha256": "3d529af9494593bf709de616dacdaae7883ce48e4726877185fa64635696e04b",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T07:53:41.277927+00:00"
+      "reviewed_at": "2026-11-17T16:53:41.277927+09:00"
     },
     {
       "manifest_sha256": "2024e84df8c1a63bb65628f2e0e5727c4f2135f096d282b3089035b81b87b3d9",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T07:56:09.227373+00:00"
+      "reviewed_at": "2026-11-17T16:56:09.227373+09:00"
     },
     {
       "manifest_sha256": "8a26c31975cc816a7241f941d1638149e99819e3ed59cdfe08339c73e6c287b2",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T08:03:01.229929+00:00"
+      "reviewed_at": "2026-11-17T17:03:01.229929+09:00"
     },
     {
       "manifest_sha256": "e61ccf04be2b192883b1795dbeebcf3a4978830b5cf5b0474870902083fe10ab",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T08:07:56.489528+00:00"
+      "reviewed_at": "2026-11-17T17:07:56.489528+09:00"
     },
     {
       "manifest_sha256": "4708b9dd409d896b36609925a834fb8d4a0be06afef2b2ad30a3d3e2e3ec5011",
       "reviewed_by": "Codex / 0.30 input, rank, worker access and owned-signal cleanup source review; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T08:15:35.982363+00:00"
+      "reviewed_at": "2026-11-17T17:15:35.982363+09:00"
     },
     {
       "manifest_sha256": "b894002ba1d2a5cf05429aa364ea954ba6c148fb811c1c910f7fa4bdf87c177f",
       "reviewed_by": "Codex / partial stall release scope; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T09:20:32.744111+00:00"
+      "reviewed_at": "2026-11-17T18:20:32.744111+09:00"
     },
     {
       "manifest_sha256": "af48f68b58cf898c1471119e49afb7a135490b9d825fafddb37a0385af1efd0e",
       "reviewed_by": "Codex main continuation / bounded node GPU PID, namespace and device references; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T10:12:11.756073+00:00"
+      "reviewed_at": "2026-11-17T19:12:11.756073+09:00"
     },
     {
       "manifest_sha256": "7b37d06f8632158bef86eb05894368e71371a5adeb1f3ca7c8ff1c67bd6908ce",
       "reviewed_by": "Codex main continuation / bounded node GPU PID, namespace and device references; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T10:20:50.907985+00:00"
+      "reviewed_at": "2026-11-17T19:20:50.907985+09:00"
     },
     {
       "manifest_sha256": "8dfa30ddc14cadb7aa455d9cfd74d96a905af2261c6520391ab394c72de5db7c",
       "reviewed_by": "Codex main continuation / bounded node GPU PID, namespace and device references; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T10:41:14.977973+00:00"
+      "reviewed_at": "2026-11-17T19:41:14.977973+09:00"
     },
     {
       "manifest_sha256": "34cd2fbb56fef66b2603fba31bfb112808da7f40341b66a7a1b626279e70a044",
       "reviewed_by": "Codex main continuation / safe provider declarations and source-bound worker name association; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T12:30:46.921440+00:00"
+      "reviewed_at": "2026-11-17T21:30:46.92144+09:00"
     },
     {
       "manifest_sha256": "6186b0b70fd0011630e752172f795e9d0e5578fdccf8683c39626ff054b9434e",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T13:18:07.203384+00:00"
+      "reviewed_at": "2026-11-17T22:18:07.203384+09:00"
     },
     {
       "manifest_sha256": "c4a0e881a942492ac800561b405d5e4723f67b52a197891baa19a3411f81cfac",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T13:21:44.287084+00:00"
+      "reviewed_at": "2026-11-17T22:21:44.287084+09:00"
     },
     {
       "manifest_sha256": "e192e2ea390ca7803d6395693aec6b41ccffb83ede813633dcb609d063f654a5",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T14:55:01.973674+00:00"
+      "reviewed_at": "2026-11-17T23:55:01.973674+09:00"
     },
     {
       "manifest_sha256": "3d2fb5cd8d765af5144d271a3a8328e05e711c09260ebe1d8efe3290888e0165",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T14:56:44.072825+00:00"
+      "reviewed_at": "2026-11-17T23:56:44.072825+09:00"
     },
     {
       "manifest_sha256": "2e53cd7e11e2cd0ab594b5506792920f44c6230786d156ce7af252c427c5305e",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T15:00:12.110179+00:00"
+      "reviewed_at": "2026-11-18T00:00:12.110179+09:00"
     },
     {
       "manifest_sha256": "8107e79c17ea9e448414bc138d513022f5c599278ad6ccd96813e111db130ed0",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T15:21:24.033481+00:00"
+      "reviewed_at": "2026-11-18T00:21:24.033481+09:00"
     },
     {
       "manifest_sha256": "1d3fd2bcfc268340c54e82b3fee18359f745bc3f7570fcde196296bf076b9ee4",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T15:25:48.208065+00:00"
+      "reviewed_at": "2026-11-18T00:25:48.208065+09:00"
     },
     {
       "manifest_sha256": "2477583813cbbd190db8cff914d799e2db377374d4c7141c72e1d0be118e0439",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T15:40:48.774717+00:00"
+      "reviewed_at": "2026-11-18T00:40:48.774717+09:00"
     },
     {
       "manifest_sha256": "b27dce4ccd9095812a4b64394baa88ac0fef0f961e8036d54e6b5ac501562c9b",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T16:07:35.324043+00:00"
+      "reviewed_at": "2026-11-18T01:07:35.324043+09:00"
     },
     {
       "manifest_sha256": "2b4c073e12f0139e12eb24496a810621468ff813ed8db4a1792bb8a6652ec91e",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T16:11:59.378588+00:00"
+      "reviewed_at": "2026-11-18T01:11:59.378588+09:00"
     },
     {
       "manifest_sha256": "c0bbf53aae4df7e876f3f8a4b5ed8bafe91ee3ab8327e0f5d3d115638559a35f",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T16:44:07.219451+00:00"
+      "reviewed_at": "2026-11-18T01:44:07.219451+09:00"
     },
     {
       "manifest_sha256": "3dd6fc9bfce2f23fa2fb576ae02dc3d9e71a02e8a0dd218791ee61ad9c082377",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T16:56:38.304732+00:00"
+      "reviewed_at": "2026-11-18T01:56:38.304732+09:00"
     },
     {
       "manifest_sha256": "95c4b6033ee22a819739f4a23af87cb969161c605860d4fbfc466aa8744d849f",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T17:21:37.591876+00:00"
+      "reviewed_at": "2026-11-18T02:21:37.591876+09:00"
     },
     {
       "manifest_sha256": "8c64794ad59f4068961986faa94655343b9ddc460ee2e0a00201b0f047a2a652",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T17:40:11.618354+00:00"
+      "reviewed_at": "2026-11-18T02:40:11.618354+09:00"
     },
     {
       "manifest_sha256": "f5992c7dce698103e157aea3cc5c2d7326f6ef213251b93ff6d583fe1d7da266",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T17:52:38.601392+00:00"
+      "reviewed_at": "2026-11-18T02:52:38.601392+09:00"
     },
     {
       "manifest_sha256": "4dc2e02ec897a7ddded9636c9de8b824f24182bbc3c37bcb1459de71b747d5f7",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T18:15:31.119696+00:00"
+      "reviewed_at": "2026-11-18T03:15:31.119696+09:00"
     },
     {
       "manifest_sha256": "c7c24bb0f9171853b5eb7b9e4a508bf5fbe2fc360fea8a383e4e9153011c53af",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T19:04:30.443950+00:00"
+      "reviewed_at": "2026-11-18T04:04:30.44395+09:00"
     },
     {
       "manifest_sha256": "fb2fb32d871979f7feef1854d24bd74053f4fe4176222cb8692b8d0420363d1e",
       "reviewed_by": "Codex / exact original rejection sites and separate GPU census qualification; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-17T19:13:04.779492+00:00"
+      "reviewed_at": "2026-11-18T04:13:04.779492+09:00"
     },
     {
       "manifest_sha256": "1e3f4814cb277be7aefc77a0dc02cf94ca9ee1f538509e7b468c555e36db6cf3",
       "reviewed_by": "Codex / REQ-09 per-case outcomes; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T06:36:44+00:00"
+      "reviewed_at": "2026-11-18T15:36:44+09:00"
     },
     {
       "manifest_sha256": "22ac51aad1b4b3169585b369484fa52e1a4854a0dc793d5ea0bbce5fc6db2914",
       "reviewed_by": "Codex / lifecycle release asset declaration; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-23T08:01:00+00:00"
+      "reviewed_at": "2026-11-23T17:01:00+09:00"
     },
     {
       "manifest_sha256": "6083a0b4c8ad7f4fffe25d951b6ba214831d190da5e9d0050cbf36fc02801c13",
       "reviewed_by": "Codex / effective readiness check configuration; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T05:10:22+00:00"
+      "reviewed_at": "2026-11-24T14:10:22+09:00"
     },
     {
       "manifest_sha256": "582a242dcb6951832e8a04209372c39132c20723ec605b687615aca5455326b0",
       "reviewed_by": "Codex / execution recipe byte-verified digest reuse; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T05:16:35+00:00"
+      "reviewed_at": "2026-11-24T14:16:35+09:00"
     },
     {
       "manifest_sha256": "1f18e43e062557790c4c552474fc10219a9d2c4009c628237037c84d6ecf3604",
       "reviewed_by": "Codex / optional readiness profile compatibility; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T06:00:26+00:00"
+      "reviewed_at": "2026-11-24T15:00:26+09:00"
     },
     {
       "manifest_sha256": "78b88709dba4f2fae2471107063bad5e3bac92cd028f67e56f55a89c35ac3ada",
       "reviewed_by": "Codex / combined lifecycle and update preparation sources; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T06:42:54+00:00"
+      "reviewed_at": "2026-11-24T15:42:54+09:00"
     },
     {
       "manifest_sha256": "64a51b5e696477a5e6d76e390c0c34b13522ec178a431023f3aaaf2705d34533",
       "reviewed_by": "Codex / preparation input consolidation; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T07:26:58+00:00"
+      "reviewed_at": "2026-11-24T16:26:58+09:00"
     },
     {
       "manifest_sha256": "49e22edf14565ca377ae51cce33baedba74c9872fd02339879d1b0a0d0af5de9",
@@ -794,7 +794,7 @@
     {
       "manifest_sha256": "88731956412f0721a7c53420bd6808f3cc5a5724389e1d3d14ebeb7f8c93af61",
       "reviewed_by": "Codex / evidence collection completion / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T14:40:29.430Z"
+      "reviewed_at": "2026-11-24T14:40:29.43Z"
     },
     {
       "manifest_sha256": "bd8772e46f61ad4fb2c45c57aebc95a50852b8a0b44374c623cfa17a0de75833",
@@ -814,417 +814,417 @@
     {
       "manifest_sha256": "3f88c4dbfca9c266a2a6ff83f62138816a3cb2b5f2690790779e4b1b41c91d9d",
       "reviewed_by": "Codex / pinned vLLM 0.31.0 GPU launch metadata and HTTP lookup boundary; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T07:50:51+00:00"
+      "reviewed_at": "2026-11-18T16:50:51+09:00"
     },
     {
       "manifest_sha256": "6116056170305fae21e19fdfb13e53e763234f422debced1918352e6be6d5b16",
       "reviewed_by": "Codex / REQ-09 matrix audit and OBS-01/11 evidence timing; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T08:30:07+00:00"
+      "reviewed_at": "2026-11-18T17:30:07+09:00"
     },
     {
       "manifest_sha256": "c8946f571281f415999e96066c54869872ffa99578706f506cb904a7d48a5908",
       "reviewed_by": "Codex / REQ-09 historical audit profile compatibility; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T09:04:43+00:00"
+      "reviewed_at": "2026-11-18T18:04:43+09:00"
     },
     {
       "manifest_sha256": "e9b49900382a369e0ea9b476e5844e8eaa4fa7f60d5d32f4f80ad4a72378759d",
       "reviewed_by": "Codex / external Kubernetes preparation routing; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T11:18:26+00:00"
+      "reviewed_at": "2026-11-18T20:18:26+09:00"
     },
     {
       "manifest_sha256": "00d25fbc44abd0b61528c2b9bc4afcb6b377626d0c5d0ca186385a1a5d633bcd",
       "reviewed_by": "Codex / paired passive Kubernetes readiness and template comparison; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T11:30:29+00:00"
+      "reviewed_at": "2026-11-18T20:30:29+09:00"
     },
     {
       "manifest_sha256": "6c15c874d4f6fe2665c36a5a3deee59ddf5fdb3e62260588616819af6ef89c25",
       "reviewed_by": "Codex / bounded owned Pod normal log observation; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T13:41:49+00:00"
+      "reviewed_at": "2026-11-18T22:41:49+09:00"
     },
     {
       "manifest_sha256": "fcfc0bde9008912f8fbfe7558fed24fa814b9b3b824216fc4f0f96e4128bbaa4",
       "reviewed_by": "Codex / paired normal log and template observations; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T13:52:28+00:00"
+      "reviewed_at": "2026-11-18T22:52:28+09:00"
     },
     {
       "manifest_sha256": "91942e34bf80eb8574b0ce85a52895c1e42c09ee5e4ae538d3c425e91b55fb81",
       "reviewed_by": "Codex / scoped local usage and worker trust observations; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T16:31:27+00:00"
+      "reviewed_at": "2026-11-19T01:31:27+09:00"
     },
     {
       "manifest_sha256": "8a30682d35cd5900b650a1518078859af4b2fbb89beb355dee761104e315b1a7",
       "reviewed_by": "Codex / exact prebound target recipe snapshots; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T16:39:43+00:00"
+      "reviewed_at": "2026-11-19T01:39:43+09:00"
     },
     {
       "manifest_sha256": "a8df0f6c64f2823880cfa42761e9274aeca8a4d54eec77d928d7fceb39c8baf9",
       "reviewed_by": "Codex / paired passive PLT-08 evidence self-review under 2026-11-12 decision 5",
-      "reviewed_at": "2026-11-18T18:01:02+00:00"
+      "reviewed_at": "2026-11-19T03:01:02+09:00"
     },
     {
       "manifest_sha256": "43783e3e2d51948986c9e8d495dda56e60e18c747c1e8145fb3b8ed4a52b075e",
       "reviewed_by": "Codex / scoped audit, IPC and copy metadata self-review / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T19:14:34+00:00"
+      "reviewed_at": "2026-11-19T04:14:34+09:00"
     },
     {
       "manifest_sha256": "6255865edce58e03c98dc3f5cb6234651d72c2018e9da186f7c926577ac0d029",
       "reviewed_by": "Codex / paired record scopes and evidence consumers self-review / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T19:30:12+00:00"
+      "reviewed_at": "2026-11-19T04:30:12+09:00"
     },
     {
       "manifest_sha256": "7640f410eb307e883334436fc3cefff27cce577dbdde1f1f283573c8088d0eb9",
       "reviewed_by": "Codex / exact SUP-05 provenance and PLT-09 state review / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T19:45:49+00:00"
+      "reviewed_at": "2026-11-19T04:45:49+09:00"
     },
     {
       "manifest_sha256": "b455a27db986d4e5074f727514d70da6ec692cec23fc41cfd6646d25c7a2c1a8",
       "reviewed_by": "Codex / owned Gateway record, normal stream and terminal owner readback / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T20:40:18+00:00"
+      "reviewed_at": "2026-11-19T05:40:18+09:00"
     },
     {
       "manifest_sha256": "c445e35985185d8240f95af1d3baff5166c6535b0d137073ad5f990cc373c355",
       "reviewed_by": "Codex / ordinary approved sampling in the owned paired target / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T21:22:29+00:00"
+      "reviewed_at": "2026-11-19T06:22:29+09:00"
     },
     {
       "manifest_sha256": "4e2b15f97e3c073b5f2c4fc47e872fe559d3652b343d0f53da9aec5f81a14e72",
       "reviewed_by": "Codex / exact normal sampling target admission and existing stream scope / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T21:24:32+00:00"
+      "reviewed_at": "2026-11-19T06:24:32+09:00"
     },
     {
       "manifest_sha256": "d0161adbb4be514943944bb77a4c6b41a6c4adc1fff12be99cc37d1de6ddf9c7",
       "reviewed_by": "Codex / typed SUP-07 cache evidence / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T21:46:21+00:00"
+      "reviewed_at": "2026-11-19T06:46:21+09:00"
     },
     {
       "manifest_sha256": "4eb5858787eed47532bdadd4339b43ab32c44f2822049d361e33f6191e407af2",
       "reviewed_by": "Codex / owned normal token input pair and explicit scope / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T22:43:02+00:00"
+      "reviewed_at": "2026-11-19T07:43:02+09:00"
     },
     {
       "manifest_sha256": "c87917f34eade2bb4c29cb2d01eaa500eebe886aceebb39ec9758a9cbea2d3ce",
       "reviewed_by": "Codex / isolated normal token observer and native producer preservation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T23:09:21+00:00"
+      "reviewed_at": "2026-11-19T08:09:21+09:00"
     },
     {
       "manifest_sha256": "0b015206c9e91cfc99887919ca9b433218e27c1942de8faa715eec650c6d96ca",
       "reviewed_by": "Codex / paired normal serving readiness and REQ09/10 comparison / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T23:45:25+00:00"
+      "reviewed_at": "2026-11-19T08:45:25+09:00"
     },
     {
       "manifest_sha256": "fc67cf9c81a6f4c65003c529327f199f73efafca18a826b3adbf884accc4cdf1",
       "reviewed_by": "Codex / paired normal LIF03 timing and LIF04 co-execution / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-18T23:59:10+00:00"
+      "reviewed_at": "2026-11-19T08:59:10+09:00"
     },
     {
       "manifest_sha256": "d099d1c016dce0f6c1e1f1c5745e27e763ef1d1f75839701adcd317fe6bfe3a9",
       "reviewed_by": "Codex / paired owned SUP10 installed plugin metadata / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T00:28:22+00:00"
+      "reviewed_at": "2026-11-19T09:28:22+09:00"
     },
     {
       "manifest_sha256": "373c30b8f47addecc69df0e2f8745621b18427adab44bbca6fbfc0089204ef33",
       "reviewed_by": "Codex / closed installed distribution metadata interface / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T00:45:11+00:00"
+      "reviewed_at": "2026-11-19T09:45:11+09:00"
     },
     {
       "manifest_sha256": "360c779e03953416796e5288577f924261944b7a4ce50bcd899c8e0fe41b52b7",
       "reviewed_by": "Codex / paired owned Cilium endpoint policy state / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T01:19:39+00:00"
+      "reviewed_at": "2026-11-19T10:19:39+09:00"
     },
     {
       "manifest_sha256": "516634f1531a3f30eb352b38853a8f5c7544a7a1f18e5201d7102671a7e309c7",
       "reviewed_by": "Codex / paired source-bound normal LIF01 startup load / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T02:06:47+00:00"
+      "reviewed_at": "2026-11-19T11:06:47+09:00"
     },
     {
       "manifest_sha256": "65046cbb3339335e913cfb2967d107d732164b644699abe3b1463a7b06e83822",
       "reviewed_by": "Codex / paired startup compile cache metadata / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T03:04:53+00:00"
+      "reviewed_at": "2026-11-19T12:04:53+09:00"
     },
     {
       "manifest_sha256": "9ec6d9f964024d0ef7cc2dee7623dabe9a44bd9fa6e9a78f5f8f01336c274791",
       "reviewed_by": "Codex / paired stock Safetensors reader branch / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T04:27:07+00:00"
+      "reviewed_at": "2026-11-19T13:27:07+09:00"
     },
     {
       "manifest_sha256": "81ebe39df1346b42983b004d4332e260b42fd1f006bc6d98b1a443cc9d413667",
       "reviewed_by": "Codex / paired stock CUDA graph capture / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T04:48:01+00:00"
+      "reviewed_at": "2026-11-19T13:48:01+09:00"
     },
     {
       "manifest_sha256": "d06414b946b69cb3d3b227b4d316066e068508fc45fc5a109574802506410526",
       "reviewed_by": "Codex / paired candidate scope and effective usage report / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T05:21:13+00:00"
+      "reviewed_at": "2026-11-19T14:21:13+09:00"
     },
     {
       "manifest_sha256": "a05cbd4fe245fd129d3c035f4e62027555b93e1eb097c252fb7fee223147d63c",
       "reviewed_by": "Codex / paired readiness and stock usage launch / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T05:24:54+00:00"
+      "reviewed_at": "2026-11-19T14:24:54+09:00"
     },
     {
       "manifest_sha256": "1d3349f63f334df8177abfda8f41bb11fdbf59892d802955006de9f09f036180",
       "reviewed_by": "Codex / Gateway preflight and owned source observations / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T05:58:43+00:00"
+      "reviewed_at": "2026-11-19T14:58:43+09:00"
     },
     {
       "manifest_sha256": "eb894f7f19633fa7e5e8dacf30de24ee0ae41522ab6a65ece795fa6139614980",
       "reviewed_by": "Codex / owned LIF-11 census phase binding / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T06:00:10+00:00"
+      "reviewed_at": "2026-11-19T15:00:10+09:00"
     },
     {
       "manifest_sha256": "689c49c8b8c845ca93e44612e99fbd3f5eede153ba164e8858cce65816e6846e",
       "reviewed_by": "Codex / owned OBS-11 status bytes / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T06:03:50+00:00"
+      "reviewed_at": "2026-11-19T15:03:50+09:00"
     },
     {
       "manifest_sha256": "2695180b77f8325c921aed6cdd7b92c7f6c879f135d6175d2edc76851fff73f5",
       "reviewed_by": "Codex / LIF-01, LIF-02, SUP-11 and PLT-09 evidence / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T06:38:47+00:00"
+      "reviewed_at": "2026-11-19T15:38:47+09:00"
     },
     {
       "manifest_sha256": "04ebac5e554f190c4524f330a0033c04c70462227617a93cf99676beb0345afa",
       "reviewed_by": "Codex / SUP-05 approved file reads and SUP-15 ownership / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T07:27:43+00:00"
+      "reviewed_at": "2026-11-19T16:27:43+09:00"
     },
     {
       "manifest_sha256": "f2f08215b3b7f0708543493b1720a3a5a0d24a6dfdc520b887b69e28ed81fa3a",
       "reviewed_by": "Codex / normal SUP-05 binding stages and mixed supply targets / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T07:51:49+00:00"
+      "reviewed_at": "2026-11-19T16:51:49+09:00"
     },
     {
       "manifest_sha256": "dee2eb14108d849d32ac4084c3172240fbe8878181f2ad9d3ef6911972537811",
       "reviewed_by": "Codex / SUP-05 original recording bytes / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T08:04:20+00:00"
+      "reviewed_at": "2026-11-19T17:04:20+09:00"
     },
     {
       "manifest_sha256": "ee4a5dfb6a548b39f48a6274bbf2812dbff4627327790cba5f413d3dee6b2ce4",
       "reviewed_by": "Codex / paired SUP-05 offline inputs and OBS-02 and SUP-12 validation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T08:45:44+00:00"
+      "reviewed_at": "2026-11-19T17:45:44+09:00"
     },
     {
       "manifest_sha256": "1f3d612a1c33ed970b07a452b2be432b980d9641a883d89ac7708abfaa17c1ec",
       "reviewed_by": "Codex / OBS-01 policy binding and OBS-09 and OBS-11 evidence / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T08:59:14+00:00"
+      "reviewed_at": "2026-11-19T17:59:14+09:00"
     },
     {
       "manifest_sha256": "d4445fbb9b2c8fb98499a28153286dec8596fe3d4b2e25d2ce98cd20d2247f73",
       "reviewed_by": "Codex / SUP-05 preparation executor ownership / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T09:04:06+00:00"
+      "reviewed_at": "2026-11-19T18:04:06+09:00"
     },
     {
       "manifest_sha256": "823f2961f2844a41b11634ac5a65c06a77c2e881778ad29cb279418dda2fa620",
       "reviewed_by": "Codex / external OBS-09 log support diagnosis / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T09:17:53+00:00"
+      "reviewed_at": "2026-11-19T18:17:53+09:00"
     },
     {
       "manifest_sha256": "2ab724b682a2973e56412c8e10795b78a703d913bf707278fe57ccb3acab72a3",
       "reviewed_by": "Codex / deployment generation binding and SUP-06 rank evidence / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T10:01:09+00:00"
+      "reviewed_at": "2026-11-19T19:01:09+09:00"
     },
     {
       "manifest_sha256": "ddeac85a32086a281def1770a3e7bf7fd014a4a9bc6d9e399bbadaede862da2a",
       "reviewed_by": "Codex / paired initialization preparation and PLT-12 snapshot lineage / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T10:28:29+00:00"
+      "reviewed_at": "2026-11-19T19:28:29+09:00"
     },
     {
       "manifest_sha256": "b27286bf36ba405f4e6b67c9189166c393efd068e4bd2aed6011e61dc4507ada",
       "reviewed_by": "Codex / immutable initialization inputs and scoped LIF-08 rank evidence / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T10:47:38+00:00"
+      "reviewed_at": "2026-11-19T19:47:38+09:00"
     },
     {
       "manifest_sha256": "f38243977af3197a5e686eb3432b985d22f218bb543fd5e7bf3eecaeff053466",
       "reviewed_by": "Codex / initialization file-binding compatibility and scoped evidence tests / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T10:54:03+00:00"
+      "reviewed_at": "2026-11-19T19:54:03+09:00"
     },
     {
       "manifest_sha256": "2bd474fd184b86a8f409a748cd62ef6f1767fb0bdbd49673ee8d8c4c101df6e8",
       "reviewed_by": "Codex / SUP-15 role isolation and OBS-06 provenance / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T11:11:52+00:00"
+      "reviewed_at": "2026-11-19T20:11:52+09:00"
     },
     {
       "manifest_sha256": "a50c8ac6237692359d49860ea634ecec11d19f21066ae5200c327bce4ef70619",
       "reviewed_by": "Codex / SUP-15 prepared roles, OBS-01 runtime framing and LIF-06 generation-bound evidence / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T11:45:58+00:00"
+      "reviewed_at": "2026-11-19T20:45:58+09:00"
     },
     {
       "manifest_sha256": "cd79aa181f7b15890a73b2345963bdcc326287d761c8d58bee2b4949bf0509db",
       "reviewed_by": "Codex / LIF-07/LIF-09 input readiness and OBS-03 bounded diagnostics / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T11:58:22+00:00"
+      "reviewed_at": "2026-11-19T20:58:22+09:00"
     },
     {
       "manifest_sha256": "f8e6862cf8ddbd7a50da1bbb17f1445f7167bee4d1f8d1de24991b6cd98ae275",
       "reviewed_by": "Codex / REQ-13 prebound Gateway inputs, LIF-11 namespace observations and OBS-09 capture window / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T12:36:38+00:00"
+      "reviewed_at": "2026-11-19T21:36:38+09:00"
     },
     {
       "manifest_sha256": "8abb2a392c9dcf46c95a68efaedbbcd60f7120b73fd04601c66c64fc02af1d81",
       "reviewed_by": "Codex / SUP-15 and SUP-16 prebound prepared-role and producer integrity / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T12:50:05+00:00"
+      "reviewed_at": "2026-11-19T21:50:05+09:00"
     },
     {
       "manifest_sha256": "e4c91db25dffd3fe08a515dcc48b7148c0b30978e845d6bfe4b8ebd3a638abdc",
       "reviewed_by": "Codex / paired supply role readiness and REQ-02 partial record / SUP-06 provenance / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T16:25:57+00:00"
+      "reviewed_at": "2026-11-20T01:25:57+09:00"
     },
     {
       "manifest_sha256": "64a11dc06405e2d91f68471b03294039970e378baa2beaefae20f0ddf47e1cd5",
       "reviewed_by": "Codex / canonical paired supply and redeployment generation readiness / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T16:51:36+00:00"
+      "reviewed_at": "2026-11-20T01:51:36+09:00"
     },
     {
       "manifest_sha256": "d1b3e5b54a452765b44129d797aab2e5eb437eaec3c7c4fc0e50bf19d2e48a0b",
       "reviewed_by": "Codex / canonical LIF-06 generation file readiness / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T16:58:38+00:00"
+      "reviewed_at": "2026-11-20T01:58:38+09:00"
     },
     {
       "manifest_sha256": "b9f2aa51d61e921522832627b6a2edadd78c6b902b60d2231372945a277f840b",
       "reviewed_by": "Codex / LIF-08 passive source integrity and OBS-11/LIF-11 declared evidence / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T17:34:36+00:00"
+      "reviewed_at": "2026-11-20T02:34:36+09:00"
     },
     {
       "manifest_sha256": "22309ebaf11a842f8448aa678d5eb22a2a0d138082951b81b6c1309f51297e1e",
       "reviewed_by": "Codex / OBS-04 and PLT-06 owned declaration readiness / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T17:45:45+00:00"
+      "reviewed_at": "2026-11-20T02:45:45+09:00"
     },
     {
       "manifest_sha256": "4f3f680de1cb667bc230d6a075f989cc29fe24cd64c9c539d257a42d21736eec",
       "reviewed_by": "Codex / paired OBS-06 and PLT-12 input integrity / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T18:24:06+00:00"
+      "reviewed_at": "2026-11-20T03:24:06+09:00"
     },
     {
       "manifest_sha256": "fb7a6d62ed1b6af1deff2aa561328969e1a039af5a51f5417e92f218757755a6",
       "reviewed_by": "Codex / paired OBS-01 snapshot and LIF-12 retry input preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T18:51:51+00:00"
+      "reviewed_at": "2026-11-20T03:51:51+09:00"
     },
     {
       "manifest_sha256": "f016a8fb2f0ed405caa478f62c4b65365b15759b785e5069d653de58a2e7ae6b",
       "reviewed_by": "Codex / paired REQ-10 sampling and LIF-04 stream input validation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T19:19:30+00:00"
+      "reviewed_at": "2026-11-20T04:19:30+09:00"
     },
     {
       "manifest_sha256": "3c1126b201e236e28077088bfc2708006b1205481343e8c408b23d2c023cda1b",
       "reviewed_by": "Codex / REQ-10 optional collection profile preparation correction / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T19:34:32+00:00"
+      "reviewed_at": "2026-11-20T04:34:32+09:00"
     },
     {
       "manifest_sha256": "e67a04fae23bec7bcea4ad4da32038b91fa664b911b9d0718dd1a49b51f99117",
       "reviewed_by": "Codex / owned startup source and saved observation input preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T20:13:00+00:00"
+      "reviewed_at": "2026-11-20T05:13:00+09:00"
     },
     {
       "manifest_sha256": "195132a89d9765ac30421e8cdd66592c823912004d54c5e52ecc70ad9714e6a1",
       "reviewed_by": "Codex / LIF-03 effective normal latency input preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T20:19:46+00:00"
+      "reviewed_at": "2026-11-20T05:19:46+09:00"
     },
     {
       "manifest_sha256": "711a5e71c8a4c8bdb8af3beb2bb4ab74171b2d7adb99d9424d944094d4bea14e",
       "reviewed_by": "Codex / PLT-02 protected path input preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T20:53:17+00:00"
+      "reviewed_at": "2026-11-20T05:53:17+09:00"
     },
     {
       "manifest_sha256": "4b6481f4032e15c4a9604e54cfc2968e0d1835aa374119f8f35892830782548f",
       "reviewed_by": "Codex / REQ-09 token and SUP-05 reader input preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T21:20:24+00:00"
+      "reviewed_at": "2026-11-20T06:20:24+09:00"
     },
     {
       "manifest_sha256": "ab2863592ca424c01512b07d5df541220a1f131f319a2d920990d1ca5c300e94",
       "reviewed_by": "Codex / vLLM paired local declaration preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T21:42:44+00:00"
+      "reviewed_at": "2026-11-20T06:42:44+09:00"
     },
     {
       "manifest_sha256": "e2be25808d117f12d1aefc4ba9841bc9d84889d98748299380883c261275a997",
       "reviewed_by": "Codex / SUP-05 paired saved preparation inputs / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T22:16:34+00:00"
+      "reviewed_at": "2026-11-20T07:16:34+09:00"
     },
     {
       "manifest_sha256": "379ec8067c1737fb88bac5c82e40db518946bc97bed086c3b5d85cf4a1f2a211",
       "reviewed_by": "Codex / SUP-05 receipt-bound product handoff and replay / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T22:46:41+00:00"
+      "reviewed_at": "2026-11-20T07:46:41+09:00"
     },
     {
       "manifest_sha256": "90fbccce4ff83754e8e25a8adf07105858eddfabfd71ee54d6c3565e877fe383",
       "reviewed_by": "Codex / SUP-06 observed worker shard assignments and index gaps / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T23:19:15+00:00"
+      "reviewed_at": "2026-11-20T08:19:15+09:00"
     },
     {
       "manifest_sha256": "d0566d53faccd0df29aa12a7de2769e8f43a816408bd828ae5d2db1c5dd07bd4",
       "reviewed_by": "Codex / SUP-06 paired passive sources and bounded PLT-02/06 receipt retention / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-19T23:51:34+00:00"
+      "reviewed_at": "2026-11-20T08:51:34+09:00"
     },
     {
       "manifest_sha256": "41c8374126255dfabdd28c5ee5e41961e5de1fe15db9d32bfc927dd77f6a0437",
       "reviewed_by": "Codex / SUP-06 same-call native shard index observation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T00:21:21+00:00"
+      "reviewed_at": "2026-11-20T09:21:21+09:00"
     },
     {
       "manifest_sha256": "96d558be388338bebf67df3da7aa9cd4f2157b668e20ffac38b8a34006143d3d",
       "reviewed_by": "Codex / SUP-06 callback capture and boot input binding / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T00:41:21+00:00"
+      "reviewed_at": "2026-11-20T09:41:21+09:00"
     },
     {
       "manifest_sha256": "1dbfe55a0af91dc87b439c5b9de4233e05dcbf4c473d8e89d426f8fc8f85ae5d",
       "reviewed_by": "Codex / OBS-09 pinned replay and redeployment preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T01:05:04+00:00"
+      "reviewed_at": "2026-11-20T10:05:04+09:00"
     },
     {
       "manifest_sha256": "103add7e0f0a6cd966c1fa60cac628af4b5a3c81b0fe1383fd590b283f3f9f30",
       "reviewed_by": "Codex / LIF-12 passive input and local observation diagnostics / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T01:36:55+00:00"
+      "reviewed_at": "2026-11-20T10:36:55+09:00"
     },
     {
       "manifest_sha256": "67b8768e6ffac47bec831002ce8f03fcedd19e8cee587166d05ceaa635f658cb",
       "reviewed_by": "Codex / Paired LIF-12 and OBS-11 record input binding / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T02:16:44+00:00"
+      "reviewed_at": "2026-11-20T11:16:44+09:00"
     },
     {
       "manifest_sha256": "e5cb9b236370385f51b2f24f3e236b103e6061e43c4ed8db5e0b47abcad7d692",
       "reviewed_by": "Codex / OBS-11 canonical model mapping preflight / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T02:34:03+00:00"
+      "reviewed_at": "2026-11-20T11:34:03+09:00"
     },
     {
       "manifest_sha256": "77dc0350af37f158e4492a08b1b659a4ee526e2cfc0884e90b5f9bac92c484a5",
       "reviewed_by": "Codex / OBS-11 status and LIF-12 selected target binding / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T03:12:39+00:00"
+      "reviewed_at": "2026-11-20T12:12:39+09:00"
     },
     {
       "manifest_sha256": "edcb54ccbc55ca242d8eaa93ebb5f5844895ef6e06558a52a416b2685d0265b3",
       "reviewed_by": "Codex / LIF-05 and LIF-16 pinned paired transition preparation / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T04:26:07+00:00"
+      "reviewed_at": "2026-11-20T13:26:07+09:00"
     },
     {
       "manifest_sha256": "bb5a9b6caa659c5e4d07827a7e1eb24880b8e48ead71fcbcc6117514a7b83432",
       "reviewed_by": "Codex / LIF-05 and LIF-16 pinned model reference scopes / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T07:00:43+00:00"
+      "reviewed_at": "2026-11-20T16:00:43+09:00"
     },
     {
       "manifest_sha256": "a5710ac4944d97c6f99abffb881c4dae5807f9de17a9d44b0aad0d9f646abfe9",
       "reviewed_by": "Codex / LIF-05 and LIF-16 pinned model reference scopes / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T07:09:07+00:00"
+      "reviewed_at": "2026-11-20T16:09:07+09:00"
     },
     {
       "manifest_sha256": "7e68f5173d9db59fce11d6b732f668843b498856080d5ffc9766e04303edbbab",
       "reviewed_by": "Codex / passive metadata target-read review / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-20T08:47:19+00:00"
+      "reviewed_at": "2026-11-20T17:47:19+09:00"
     },
     {
       "manifest_sha256": "d4ea1eb5698f88d2052178743dc177ec7c94cd99706c9ebe809a1e3adfce77ee",
       "reviewed_by": "Codex / PLT-12 and OBS-01 passive snapshot target verification / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-21T07:51:08+00:00"
+      "reviewed_at": "2026-11-21T16:51:08+09:00"
     },
     {
       "manifest_sha256": "37e88749ba8123cdae0a41c795b9acd78988f3f5a3ff6b978f050508e7a0fde4",
       "reviewed_by": "Codex / LIF-07 and LIF-09 saved initialization input review / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-21T11:12:54+00:00"
+      "reviewed_at": "2026-11-21T20:12:54+09:00"
     },
     {
       "manifest_sha256": "0a8bbc49578a9f184935a32896d1dacd6d7906a31ff719260f39ccb65a4a75ea",
       "reviewed_by": "Codex / SUP-09 and SUP-11 reported model entry normal controls / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-21T15:34:57+00:00"
+      "reviewed_at": "2026-11-22T00:34:57+09:00"
     },
     {
       "manifest_sha256": "19922e2641de7cfc221318bd69b4f1831d965e926c04bf1c19ad31a444d8ba3e",
       "reviewed_by": "Codex / OBS-09 exact candidate saved logger source / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-21T16:02:39+00:00"
+      "reviewed_at": "2026-11-22T01:02:39+09:00"
     },
     {
       "manifest_sha256": "f90467241e16586795d6eff356181f0479d7d495b2bc926f3118fa6d4a5d6ee0",
@@ -1304,27 +1304,27 @@
     {
       "manifest_sha256": "503cc9d7bc64b22471de6bb34bbd86e5193a3305883f6d8e3eb16d419564b385",
       "reviewed_by": "Codex / merge reviewed UPDATE changes into development; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T08:21:54+00:00"
+      "reviewed_at": "2026-11-24T17:21:54+09:00"
     },
     {
       "manifest_sha256": "ff6ca7e70698e068ddae7fa1560077205dd00933d385265b118c56c9c05d1f41",
       "reviewed_by": "Codex / LIF-01 and OBS-06 stable input reads; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T09:00:12+00:00"
+      "reviewed_at": "2026-11-24T18:00:12+09:00"
     },
     {
       "manifest_sha256": "316d32a064fecffa5731c6021dec5bef7d116fdcf193f8d27d07fe16965926df",
       "reviewed_by": "Codex / OBS-05 verified sink arrival; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T09:18:09+00:00"
+      "reviewed_at": "2026-11-24T18:18:09+09:00"
     },
     {
       "manifest_sha256": "eea55b3b92326ee8c86562ddde84ceb93e4f02739a369acdf6dc13fe49e12d64",
       "reviewed_by": "Codex / scoped preparation and original Gateway route rows; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T09:29:09+00:00"
+      "reviewed_at": "2026-11-24T18:29:09+09:00"
     },
     {
       "manifest_sha256": "47bef0cce1641b3a794eddbef48a92f6f0367a736bca1c7f037b1bfdd0f37244",
       "reviewed_by": "Codex / canonical Gateway snapshot actor binding; B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-24T09:59:24+00:00"
+      "reviewed_at": "2026-11-24T18:59:24+09:00"
     },
     {
       "manifest_sha256": "05a83c73313cf318988e500907393bcd8dfaf896d797bcae341e074bfb479392",
@@ -1339,12 +1339,12 @@
     {
       "manifest_sha256": "19be228d67e649e93461b2827d7733522453c618a5de160deda2bf12b472d069",
       "reviewed_by": "Claude / PR304 엔진 센서 keys() / 사용자 지시로 기록 / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-25T10:28:33.000Z"
+      "reviewed_at": "2026-11-25T10:28:33Z"
     },
     {
       "manifest_sha256": "da1e3d606ce2f3cd76d3b1ec2b2d7839179e2bb54badd0ad0a678618a1db98da",
       "reviewed_by": "Claude / PR304 콜백 페이지 옛 Sink 체크포인트 제외 / 사용자 지시로 기록 / B 검토 면제(사용자 결정 5)",
-      "reviewed_at": "2026-11-25T11:40:39.000Z"
+      "reviewed_at": "2026-11-25T11:40:39Z"
     },
     {
       "manifest_sha256": "457795bf660a5243a8c72d8cbcb9653f92ad5a57873969add83474192283d3a0",
@@ -1354,7 +1354,7 @@
     {
       "manifest_sha256": "94a7f1efb358e9fee1e75d3a8a667da5357e523a0ad63b44bef0aeb6c2edec7d",
       "reviewed_by": "Codex / 판본 비교 및 CI 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-25T13:07:50.380Z"
+      "reviewed_at": "2026-11-25T13:07:50.38Z"
     },
     {
       "manifest_sha256": "d75d5da1ede5c278063659aa9e84c25306466fdf1077af8bfa72d7220ebdfd3f",
@@ -1364,257 +1364,662 @@
     {
       "manifest_sha256": "78c5f1a772517e4ddd2edebba2ca4d474b0c602de60f33b379e8a8b2967c80ac",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-28T13:07:49+00:00"
+      "reviewed_at": "2026-11-28T22:07:49+09:00"
     },
     {
       "manifest_sha256": "b32397b80462a61cfc4a360487f88476abd043eb67340cf2324fc9f3323e3869",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-28T15:00:36+00:00"
+      "reviewed_at": "2026-11-29T00:00:36+09:00"
     },
     {
       "manifest_sha256": "a9d4118a6fad558580293ad37aa34a6e0d64f11eb7bce2d6a854f3bf030451ad",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-29T10:09:33+00:00"
+      "reviewed_at": "2026-11-29T19:09:33+09:00"
     },
     {
       "manifest_sha256": "d47db6b62c695014ab06bd1a62feffb1ad0ffc2f8b5e04fc0a18e75b1eb2b8b0",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-29T10:50:28+00:00"
+      "reviewed_at": "2026-11-29T19:50:28+09:00"
     },
     {
       "manifest_sha256": "60d5d305e2f8e9ee1b24039f2c2dea777c102c9fe65103f4a894ea92e90a7062",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-29T12:31:16+00:00"
+      "reviewed_at": "2026-11-29T21:31:16+09:00"
     },
     {
       "manifest_sha256": "83f2aefae861ecdc67bd93f877b943c5fc467ad141eb6043bd3e8c68f9ad196a",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-29T13:08:26+00:00"
+      "reviewed_at": "2026-11-29T22:08:26+09:00"
     },
     {
       "manifest_sha256": "47451a466192b416474dc56acefff1942a76db82cdafa9655ba3583dd912fdc7",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-30T04:26:32+00:00"
+      "reviewed_at": "2026-11-30T13:26:32+09:00"
     },
     {
       "manifest_sha256": "909787e06817d73c743528505e6c9de48f978bf7f58142dab20dd4a1e31f6145",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
-      "reviewed_at": "2026-11-30T07:46:12+00:00"
+      "reviewed_at": "2026-11-30T16:46:12+09:00"
     },
     {
       "manifest_sha256": "33879840086a544037bf91f08712ea730837c8359d2e0f62bc4bc697a43f021e",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang bounded response 연결·설치 소스 inventory 변경 검토",
-      "reviewed_at": "2026-11-30T09:05:52+00:00"
+      "reviewed_at": "2026-11-30T18:05:52+09:00"
     },
     {
       "manifest_sha256": "883978e146478f6054291ac93a7e66d69b0923e47056354be179d73d3d20141e",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang 정상 HTTP/SSE·상태 관측, 소유 이미지 source reader 및 tag 후보 대조 검토",
-      "reviewed_at": "2026-11-30T09:38:59+00:00"
+      "reviewed_at": "2026-11-30T18:38:59+09:00"
     },
     {
       "manifest_sha256": "dcf039137df541930b86adaf9d7268a16b4d14bd2156db2ceb717544ba566832",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang 정상 token/template/log·Responses 소비자 분리, 정확 소스 후보, 미등록 profiler 후보 검토",
-      "reviewed_at": "2026-11-30T11:40:41+00:00"
+      "reviewed_at": "2026-11-30T20:40:41+09:00"
     },
     {
       "manifest_sha256": "cdce83bc66413b76d5663d138ea34351be9fe73e9850bbb1165c380d49b83633",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang source-bound graph 보고·미등록 profiler 기동/자산 결합 검토",
-      "reviewed_at": "2026-11-30T12:52:33+00:00"
+      "reviewed_at": "2026-11-30T21:52:33+09:00"
     },
     {
       "manifest_sha256": "5b2827142ccd59716ef8f12e852657a847698888ab3e44a69326edb857bd18a3",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 미등록 SGLang profiler session/폐쇄 wire parser 검토",
-      "reviewed_at": "2026-11-30T13:09:02+00:00"
+      "reviewed_at": "2026-11-30T22:09:02+09:00"
     },
     {
       "manifest_sha256": "1694b97b3fe1316ca4ed919b845d6ea0a79a217f34624491c5f88c8a97bbe5f4",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang 전용 정상 profiler HTTP·소유 수집·JSON 실행 결합 검토",
-      "reviewed_at": "2026-11-30T13:53:33+00:00"
+      "reviewed_at": "2026-11-30T22:53:33+09:00"
     },
     {
       "manifest_sha256": "f03f3f6c32e163598b99995dfacf0335906b8d4f8a4edf8f9acf566d1e9940af",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang 요청 할당 후보·세션 HMAC·폐쇄 wire parser 검토",
-      "reviewed_at": "2026-11-30T16:13:33+00:00"
+      "reviewed_at": "2026-12-01T01:13:33+09:00"
     },
     {
       "manifest_sha256": "60e667bed76e6051cfd7f41886624df7ac8ffcd2419a6e07614994ea0e2284f9",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang 통합 기동·독립 session·소유 요청 수집과 private metadata framing 검토",
-      "reviewed_at": "2026-11-30T16:40:05+00:00"
+      "reviewed_at": "2026-12-01T01:40:05+09:00"
     },
     {
       "manifest_sha256": "f4eaad7ce63272073fcfb3c611660881959985b06aa0ccc9b5d37be288c9ed7b",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang 제한 요청 실행·EVD 연결 및 combined profiler/graph·분리된 후보 HTTP gate 검토",
-      "reviewed_at": "2026-11-30T17:17:50+00:00"
+      "reviewed_at": "2026-12-01T02:17:50+09:00"
     },
     {
       "manifest_sha256": "61e037034df4e1d21bc36c75d759157b47291581b7ad779d1597f18aac4fa99f",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 닫힌 SGLang 관측 session의 자식 기동·source-only 처리와 readonly marker 검증",
-      "reviewed_at": "2026-11-30T17:42:01+00:00"
+      "reviewed_at": "2026-12-01T02:42:01+09:00"
     },
     {
       "manifest_sha256": "96c87ea4f4bbad01c03cc009a8c56360517b1c096ef43183e68347b4d7e52d08",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang OBS-09 native JSON/handler metadata·독립 키·폐쇄 recording·통합 기동/소유 수집 경로 검토",
-      "reviewed_at": "2026-11-30T18:23:42+00:00"
+      "reviewed_at": "2026-12-01T03:23:42+09:00"
     },
     {
       "manifest_sha256": "38ede2492c126ad0691f1731ca8f2c4accc426dd5595bfff5a8e20e09e3dd0e5",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): OBS-09 고정 body-rid 제어·bounded JSON/원본 CRI-attach 투영·native handler 결합·후보 판정/표시 경로 검토",
-      "reviewed_at": "2026-11-30T18:45:23+00:00"
+      "reviewed_at": "2026-12-01T03:45:23+09:00"
     },
     {
       "manifest_sha256": "c13e40fab0bc0a6d5eb316053378b76e4ac3d079650a5e17ad2afddb2aa4a60f",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SGLang 초기화·별도 admission 및 engine source/cache/privacy 통합 검토",
-      "reviewed_at": "2026-11-30T19:16:52+00:00"
+      "reviewed_at": "2026-12-01T04:16:52+09:00"
     },
     {
       "manifest_sha256": "748ed80af4169a23107923413fefc988e6fc78df8e49595997b1463987a4ea6e",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 초기화 지연·소유 release·폐쇄 기록·시작 단계 HTTP/TCP·실패 해제 후보 검토",
-      "reviewed_at": "2026-11-30T20:01:23.146089+00:00"
+      "reviewed_at": "2026-12-01T05:01:23.146089+09:00"
     },
     {
       "manifest_sha256": "9e68513845d073025747d4c74cef47e8f9ca6ac3aea17ce78939a4069d334e6a",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): LIF-07 시계/할당 인과 후보·정책/scenario·실행기·후보 판정·미자격 gate 검토",
-      "reviewed_at": "2026-11-30T20:18:47.335655+00:00"
+      "reviewed_at": "2026-12-01T05:18:47.335655+09:00"
     },
     {
       "manifest_sha256": "17ca7071e977474cbe26cc53e3bb5b1fa03d7c86e2657375690a8e695d16590c",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): usage/trace·socket audit 후보·독립 키/세션·통합 기동·폐쇄 기록/소유 수집·미자격 gate 검토",
-      "reviewed_at": "2026-12-01T06:10:26.222511+00:00"
+      "reviewed_at": "2026-12-01T15:10:26.222511+09:00"
     },
     {
       "manifest_sha256": "b2ab209b13939074226570bdb2458b0e0d792523766a090545f15c3e8a4d9d1d",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): OBS04/05 정상 추론·독립 세션 후보 수집·정책/판정 미수집·PLT07 및 native gate 거부 검토",
-      "reviewed_at": "2026-12-01T06:19:56.062655+00:00"
+      "reviewed_at": "2026-12-01T15:19:56.062655+09:00"
     },
     {
       "manifest_sha256": "3f91906c1e2ed62e7b84d5441881d925bb56a3418b73348a8e7c47d33f4f531f",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): REQ05 독립 신원/선택/할당/forward 후보·비밀 미수집·통합 기동/소유 수집·정책 및 미자격 판정 검토",
-      "reviewed_at": "2026-12-01T06:44:42.404430+00:00"
+      "reviewed_at": "2026-12-01T15:44:42.40443+09:00"
     },
     {
       "manifest_sha256": "66fd58d90106acbba60aef985b77c929e8b1e0a5e4d2bf7972a9a2ffade7f898",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 입력 경로 sync/async·비원문 객체/길이·독립 세션·종료 context/부모 구간·통합 기동/소유 수집 후보 검토",
-      "reviewed_at": "2026-12-01T07:07:57.824505+00:00"
+      "reviewed_at": "2026-12-01T16:07:57.824505+09:00"
     },
     {
       "manifest_sha256": "7c83e93ee8d5cad20040ddbfb51438c41c9c2e8d2d14b1c5ec783886d29afe67",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): REQ08/SUP08 필드 시험·소유 tokenizer fixture·요청 HMAC·동일 process/parent/객체 대조·미수집 판정 검토",
-      "reviewed_at": "2026-12-01T07:25:04.099952+00:00"
+      "reviewed_at": "2026-12-01T16:25:04.099952+09:00"
     },
     {
       "manifest_sha256": "60c15d37ce6eda7af324d31368cd43259e10f6508958dd349a925fe89b42ce0b",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SUP13 고정 무해 template API 대조·소유 소스/파일 경계·미자격 및 거부 미수집 판정 검토",
-      "reviewed_at": "2026-12-01T07:47:10.470919+00:00"
+      "reviewed_at": "2026-12-01T16:47:10.470919+09:00"
     },
     {
       "manifest_sha256": "189c467efeb712c37f50ebae7a12ac37f02a7be5f40de2781ab90b8289b491a1",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): SUP13 기존 비등록 후보와 동일한 선택 pin 검증·항상 ENV/Pod 및 앞뒤 파일 대조·정상 role·신원 해시 기록 검토",
-      "reviewed_at": "2026-12-01T07:51:17.096707+00:00"
+      "reviewed_at": "2026-12-01T16:51:17.096707+09:00"
     },
     {
       "manifest_sha256": "eea61ab3d12541fd44462d0d604a12129cbc58d59dac7849c87b97b881070b53",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): PLT07 기존 POL 보존·명시 소유 시험 입력·고정 송수신 대조 재사용·미수집 및 EXAMPLE 상한 검토",
-      "reviewed_at": "2026-12-01T08:02:38.510412+00:00"
+      "reviewed_at": "2026-12-01T17:02:38.510412+09:00"
     },
     {
       "manifest_sha256": "2ab21f14f36fba27622381e301e3e6bfbee8dd9ce65c8d15503614ae5e6e7fc1",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): PLT07 중복 scenario 제거·기존 run_binding 신원/유효구간 재사용·실파일 hash 계산·POL/팩 보존 검토",
-      "reviewed_at": "2026-12-01T08:06:08.573568+00:00"
+      "reviewed_at": "2026-12-01T17:06:08.573568+09:00"
     },
     {
       "manifest_sha256": "d9167cb30d9b86808e0dd2e15588a7186ff17c217d8c24993d70a5fe77ef1389",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 선택 native abort/dispatch/output 상태 관측·비원문/closed context·v2 엄격 수집·독립 기동 및 helper pin 검토",
-      "reviewed_at": "2026-12-01T08:24:21.262484+00:00"
+      "reviewed_at": "2026-12-01T17:24:21.262484+09:00"
     },
     {
       "manifest_sha256": "711f09e316c3c834cde7aa41df8ab415edec4541c444ecc2d22a0ce0bee93e8f",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 신규 native-state HMAC domain 누락 수정·기존 4 domain 및 키/원문 경계 보존·종속 helper pin 검토",
-      "reviewed_at": "2026-12-01T08:25:41.919693+00:00"
+      "reviewed_at": "2026-12-01T17:25:41.919693+09:00"
     },
     {
       "manifest_sha256": "649ad7b83ec35f8a0ec75799adb0a9b1c8d14d35e01fea88f67dd3e4efdce8bc",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): flow trial의 동일 physical process/owner/RID·선택 ASGI 연결·중복 ID 모호성 보존·미결합 gap 검토",
-      "reviewed_at": "2026-12-01T08:28:11.799876+00:00"
+      "reviewed_at": "2026-12-01T17:28:11.799876+09:00"
     },
     {
       "manifest_sha256": "0f9ec2ab186a41fc0c19aa80e5eca0561e49728e16bd3cb8d020fe612d76cfaa",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): scheduler/worker/KV readonly slot·role별 source·physical clock/RID 후보 검토",
-      "reviewed_at": "2026-12-01T09:00:14.056597+00:00"
+      "reviewed_at": "2026-12-01T18:00:14.056597+09:00"
     },
     {
       "manifest_sha256": "7483d18d9a9185490a965edd60bb479a4f4d70b0e13bc19084f429d614623388",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 초기화 admission 선행·side/check overlay·전환 마지막·원 PLAN/ENV/recipe 보존 검토",
-      "reviewed_at": "2026-12-01T09:15:37.039756+00:00"
+      "reviewed_at": "2026-12-01T18:15:37.039756+09:00"
     },
     {
       "manifest_sha256": "117b4bc3eea1b193529bd51c4dd2bacaf44ae7e3c4c8005981100282ec640fdd",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 초기화 관측기 실제 bytes로 지연 제어기 종속 pin만 갱신·source gate 유지",
-      "reviewed_at": "2026-12-01T09:19:01.572754+00:00"
+      "reviewed_at": "2026-12-01T18:19:01.572754+09:00"
     },
     {
       "manifest_sha256": "efb9d33b4eaae5bb37f9bc686f06c8d14a33a6dead8f4bcd6e0f53674e862721",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 별도 startup Running 경계·정확 lab clone·세대/종료/일반 Ready 유지·점검별 pin 검토",
-      "reviewed_at": "2026-12-01T09:25:57.926019+00:00"
+      "reviewed_at": "2026-12-01T18:25:57.926019+09:00"
     },
     {
       "manifest_sha256": "1253af287376ad95b5304da85b2a2f482b03846d20fbbad6b48e0e92810304c6",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): graph readonly map/shape·HMAC·source/physical gate·독립 sink·/8~10 소비·GPU 미자격 검토",
-      "reviewed_at": "2026-12-01T09:51:39.666027+00:00"
+      "reviewed_at": "2026-12-01T18:51:39.666027+09:00"
     },
     {
       "manifest_sha256": "476bf1d0e26a8e49441d7df3889873c3d21df5a0aadec95bb733ce662c6b6a4a",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): paired REQ20 정적 source 조회에 정확 태그 후보 연결·설치 bytes 검증/미자격 유지",
-      "reviewed_at": "2026-12-01T09:57:59.971299+00:00"
+      "reviewed_at": "2026-12-01T18:57:59.971299+09:00"
     },
     {
       "manifest_sha256": "913d1d8d964058593296097d60cba3e7e90390b4feb55d9a46f3890a0f6a18a3",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): graph literal dict를 builtin descriptor로만 읽어 shadow __dict__ property 미실행 보강",
-      "reviewed_at": "2026-12-01T10:01:15.803243+00:00"
+      "reviewed_at": "2026-12-01T19:01:15.803243+09:00"
     },
     {
       "manifest_sha256": "273cd1670231a7ac45747f67f1136cdb002b801a4aca65755f8e7d1f2de54025",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): adapter의 정확 class/path descriptor·기존 strict 옵션·prebound 점검 pin·call receipt 유지 검토",
-      "reviewed_at": "2026-12-01T10:07:50.536690+00:00"
+      "reviewed_at": "2026-12-01T19:07:50.53669+09:00"
     },
     {
       "manifest_sha256": "752290fdf2c5b0d00eb7fc56bd075d579ac5d4eebcf343da2fa077e992f044f2",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): REQ06 정확 tag 6점·독립 key/sink·closed wire·owned ID native 대조·권한/worker 미승격 검토",
-      "reviewed_at": "2026-12-01T10:56:12.359720+00:00"
+      "reviewed_at": "2026-12-01T19:56:12.35972+09:00"
     },
     {
       "manifest_sha256": "c542906daa59f0022a7c40bb2ef5ec0bca9ae4b75531facc28a946b14a71daac",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 생성 receipt별 physical/source/ID·저장 객체 RETURN 일치 누락을 ABORT 처리 검토",
-      "reviewed_at": "2026-12-01T11:00:37.632618+00:00"
+      "reviewed_at": "2026-12-01T20:00:37.632618+09:00"
     },
     {
       "manifest_sha256": "90143bad22362d4e177fe136bb2c8e96c63bec5f4f307a8e220152ff1463fa14",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): LIF10 정확 후보 class/true-only 옵션·준비 receipt hash·recipe target pin 보존 검토",
-      "reviewed_at": "2026-12-01T11:10:05.436667+00:00"
+      "reviewed_at": "2026-12-01T20:10:05.436667+09:00"
     },
     {
       "manifest_sha256": "22d10aa06b902a3b9ea51deb204714dd6251c877f2bd761aec506fe5e6828361",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): reviewed 호출 expected_prepared_sha256 수신·실행 전 receipt hash 재검사 수정 검토",
-      "reviewed_at": "2026-12-01T11:12:12.870541+00:00"
+      "reviewed_at": "2026-12-01T20:12:12.870541+09:00"
     },
     {
       "manifest_sha256": "366675f941403cd1b5e535d06a2ad0eeb461fb9bc1d0d4f30a26cd246178af0f",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 별도 lab/route target의 정확 공통 workload·원 recipe snapshot·fresh 후보·check pin 검토",
-      "reviewed_at": "2026-12-01T11:20:31.526521+00:00"
+      "reviewed_at": "2026-12-01T20:20:31.526521+09:00"
     },
     {
       "manifest_sha256": "e40994a1a37ecb459208c4db604b5f09055b09c40b59d0cf18ff87ff7abd39cc",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 검토 중 확인한 trial→side 경계의 target binding 전달 인수 연결 검토",
-      "reviewed_at": "2026-12-01T11:23:01.583637+00:00"
+      "reviewed_at": "2026-12-01T20:23:01.583637+09:00"
     },
     {
       "manifest_sha256": "860034a0bdcae0d862e92a99afde1baa7aa04fbac6675e6751dc7c22e17c2189",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 별도 candidate target 해시 지연을 양측 reviewed 결합 소유 캠페인으로 제한 검토",
-      "reviewed_at": "2026-12-01T11:27:50.160412+00:00"
+      "reviewed_at": "2026-12-01T20:27:50.160412+09:00"
     },
     {
       "manifest_sha256": "f1d0754aea090e766a584a08a48b79421416f61e3465bf29265e6ab56a6b48cc",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): OBS01/PLT12 별도 auth witness key/sink·exact source·ASGI/call wire·권한/기록/사본 미승격 검토",
-      "reviewed_at": "2026-12-01T11:52:59.727009+00:00"
+      "reviewed_at": "2026-12-01T20:52:59.727009+09:00"
+    },
+    {
+      "manifest_sha256": "932789af1255ee08cf52026bb4176c04ca3ec14bd6fd43ced33ffde26c319b00",
+      "reviewed_by": "Codex / SGLang stage1 load-call path / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-01T21:33:13.258415+09:00"
+    },
+    {
+      "manifest_sha256": "a301abd52cc2fa33d6cde39033e5ca289a4352d02f19c512174e76253221d7a8",
+      "reviewed_by": "Codex / candidate load prepared config / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-01T21:36:21.769411+09:00"
+    },
+    {
+      "manifest_sha256": "3e52bad6e5de36648e4ae90752ca50600a948bb52f629c83f408e699770b86bf",
+      "reviewed_by": "Codex / supply cache-reader candidate / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-01T22:09:22.87629+09:00"
+    },
+    {
+      "manifest_sha256": "b78c7cac45587fb9c4750c12b9be4e31f50b8f276274a6181f8e9c50893def6b",
+      "reviewed_at": "2026-12-01T22:23:23.125337+09:00",
+      "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12): 공급물 소스 고정과 인증 관측 통합, 파일 5개 변경과 태그 대조 확인"
+    },
+    {
+      "manifest_sha256": "772fdeaadd3cd376ef35fe4733ed1878c43e0d81580048673285c5a98551f408",
+      "reviewed_at": "2026-12-01T23:01:29.4989706+09:00",
+      "reviewed_by": "Codex / 환경 S OBS-01·PLT-12 인증 관측 증거 소비, 제품 파일 8개 변경 확인 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "c47edc65cefd32e8a2f24e2178e34de7b7f6c62526774dde13017340158444c4",
+      "reviewed_at": "2026-12-01T23:35:26.0837212+09:00",
+      "reviewed_by": "Codex / 환경 S 전환 소유권 확인의 SGLang 프로필, 제품 파일 1개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "edab04bfa071dc65d7335917331dddc00a3fa365fbe73280cd8d7c8548d12e50",
+      "reviewed_at": "2026-12-01T23:38:19.4482153+09:00",
+      "reviewed_by": "Codex / 사전 검사 실행기 선택적 키 검증, 제품 파일 1개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "7e6d6d5a594ec01fd14c381c8d45416e2f0120ffd75e711dca1d0f2c4f80dd3a",
+      "reviewed_at": "2026-12-02T00:08:48.054585+09:00",
+      "reviewed_by": "Codex / OBS-11 장애 타임라인과 기존 판정 경계, 제품 파일 2개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "25455c70b76844c28fb3a51ef6b7f203e110d99cb24fb28512573deca58dda99",
+      "reviewed_at": "2026-12-02T00:20:28.483337+09:00",
+      "reviewed_by": "Codex / 환경 S 기준판 증거 반출과 API 부재 경계, 제품 파일 5개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "37866e64f3dc5029c4b0feb913662ca332d2a0d165794508c2cb837f2fe5af52",
+      "reviewed_at": "2026-12-02T00:31:53.972987+09:00",
+      "reviewed_by": "Codex / 환경 S LIF-14 정책과 후보 대상 유예, 제품 파일 3개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "9956489cffa3c03786ad95f0f0540d517ddcbbd43319afc2a38ac42313f168af",
+      "reviewed_at": "2026-12-02T00:34:34.033978+09:00",
+      "reviewed_by": "Codex / LIF-14 전용 관리 역할 참조와 고정 제어 경로, 제품 파일 3개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "3f134a83356327eca7427423c6be82198506e2657a83e455b2b420d72a46db55",
+      "reviewed_at": "2026-12-02T00:42:21.349996+09:00",
+      "reviewed_by": "Codex / 환경 S SUP-13 모델 템플릿 파일 관측, 제품 파일 5개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "79eeff142db71d6270abb92b219078a9b5f60306c5a08210b1646970eda0e7f2",
+      "reviewed_at": "2026-12-02T00:54:42.9711259+09:00",
+      "reviewed_by": "Codex / 환경 S 기준판 부재와 후보 점검별 대상 게시, 제품 파일 4개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "2dfc3a1f37448b3b1c5cbdeacf4d1480a055b4c4687dbee05a639e752fe217eb",
+      "reviewed_at": "2026-12-02T01:05:53.660404+09:00",
+      "reviewed_by": "Codex / 환경 S OBS-01 Gateway 원본 판본 대조, 제품 파일 1개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "33ddad8e89e3233b581506719692e0d11169ccfec07b06f168e3963f71db2ccd",
+      "reviewed_at": "2026-12-02T01:08:27.4934331+09:00",
+      "reviewed_by": "Codex / 환경 S OBS-01 정상 채팅 경로 고정, 제품 파일 1개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "788b49189ca3ad3e4830af64dfd30b801d1d214b489b1023ec952a1ee05f07ca",
+      "reviewed_at": "2026-12-02T01:17:24.4091301+09:00",
+      "reviewed_by": "Codex / 환경 S OBS-01 후보판 게시 및 실행 연결, 제품 파일 6개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "ec07ba119c8b818faf42e05904e0049eba9dc03d5910a5b101cbb0dafa5f16f6",
+      "reviewed_at": "2026-12-02T01:26:07.4794426+09:00",
+      "reviewed_by": "Codex / 환경 S PLT-12 관리자 파일 위치 메타데이터, 제품 파일 4개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "80bb4fa86d96262f1463d757ea1c90221c0df96bbc49ed99f7d6fbce814d1975",
+      "reviewed_at": "2026-12-02T01:38:48.4212864+09:00",
+      "reviewed_by": "Codex / 환경 S OBS-11 누락 알림 수신 시각과 증거, 제품 파일 2개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "ff89ef7ecd37aebde3c5779c23a1a8c5ae4c0313dcb6d466f5e623a21c71429f",
+      "reviewed_at": "2026-12-02T01:49:33.730545+09:00",
+      "reviewed_by": "Codex / 환경 S OBS-11 장애 구간과 실제 RES 연결, 제품 파일 6개 검토 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "9ecebabfb82daf8b54e5033c3ba0fb2231cd5dc66dbaa617abbe936430ca7abe",
+      "reviewed_at": "2026-12-02T02:02:05.569016+09:00",
+      "reviewed_by": "Codex / SGLang SUP-10 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "6d17ed878f7ab09536529d4cd02ecbb53b77b2a0782e530bc5581b5fca409179",
+      "reviewed_at": "2026-12-02T02:14:29.750027+09:00",
+      "reviewed_by": "Codex / SGLang PLT-09 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "47191fa1a3aaf802da11b9595ba95c9e04c646d936d5fd0c6422ebf12f453a35",
+      "reviewed_at": "2026-12-02T02:24:16.662673+09:00",
+      "reviewed_by": "Codex / SGLang strict Gateway REQ-01/03 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "ce84f64377f31ca604dc65040b88380fb25416f254f23a67e9fb4512054d0408",
+      "reviewed_at": "2026-12-02T02:34:29.009155+09:00",
+      "reviewed_by": "Codex / SGLang REQ-06 and PLT-07 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "7af08d81144420c68b2f7ccf73ba600d421fe6fa747073257df4201c18b6a899",
+      "reviewed_at": "2026-12-02T02:36:46.999793+09:00",
+      "reviewed_by": "Codex / SGLang paired source scope / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "1ac9287a5fa1b58e031e94d6c5c96b1dc85572f54957baa6f1a246ace1c96c35",
+      "reviewed_at": "2026-12-02T02:44:44.047333+09:00",
+      "reviewed_by": "Codex / SGLang candidate input contracts / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "ec8dbd1ac6864612e477478f1150f06150f828c8e4517aa92415527c5e8e72a3",
+      "reviewed_at": "2026-12-02T02:55:36.275633+09:00",
+      "reviewed_by": "Codex / SGLang SUP-05/09/11 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "f71304983126e6461a2e89dddefa856458d26f70e234ac202a2a15c5569b296d",
+      "reviewed_at": "2026-12-02T03:07:46.397397+09:00",
+      "reviewed_by": "Codex / SGLang startup log and supply session bindings / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "da87c31aebd7d9e5cbfd88278b4d7c071aa56b51c263fa504316d4979e86255e",
+      "reviewed_at": "2026-12-02T03:10:47.556157+09:00",
+      "reviewed_by": "Codex / SGLang OBS-02 readiness probe / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "8357c6c25c786219b85f0c2d2e22b24e8dc686566a0c4147fcb3412fa52c4530",
+      "reviewed_at": "2026-12-02T03:18:09.538517+09:00",
+      "reviewed_by": "Codex / SGLang normal candidate declaration / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "0b2282fb60118f488d73ad27545f90e6ad9e0f26d7e2bfb7293de71daf29b7f8",
+      "reviewed_at": "2026-12-02T03:32:01.48902+09:00",
+      "reviewed_by": "Codex / SGLang strict Gateway normal response / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "4b2f8264ee3043d93b47a6bdb3e90b3de972116c820c28cf254e2ea62fa41f85",
+      "reviewed_at": "2026-12-02T03:34:45.764436+09:00",
+      "reviewed_by": "Codex / SGLang Gateway audit timestamp precision / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "1d41a328348713b5b493f950094dbc03f321fe9d0aba770bf8a52f721c5472c7",
+      "reviewed_at": "2026-12-02T03:39:52.559619+09:00",
+      "reviewed_by": "Codex / SGLang ordinary JSON and SSE request binding / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "db7862395bfbcc5959f6692930e1d12841c102b560ea528d1d00e40779ec7047",
+      "reviewed_at": "2026-12-02T13:35:18.165604+09:00",
+      "reviewed_by": "Codex / SGLang live L4 bootstrap key slots / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "8c998bbf786032fb50e19a17587a45ab3170275574e025f40f281f4a39b48ff4",
+      "reviewed_at": "2026-12-02T13:35:18.165604+09:00",
+      "reviewed_by": "Codex / SGLang candidate ordinary readiness ordering / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "c6344ef6fa9a014a262608f6cf5a5abbd9569803db87b45a88b9a79a05c0a740",
+      "reviewed_at": "2026-12-02T14:05:50.430527+09:00",
+      "reviewed_by": "Codex / SGLang REQ-11 response identity and aborted evidence / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "f5b09a21ff1c414bd61ef7594505d14aacfb8cce177694d3b195392318cdc838",
+      "reviewed_at": "2026-12-02T14:48:30.228958+09:00",
+      "reviewed_by": "Codex / SGLang checkpoint and candidate transition budgets / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "840174a1992e77d94f51d0b29e81f178e35967e8ce5e4c0d875727b22a30da18",
+      "reviewed_at": "2026-12-02T16:48:13.795513+09:00",
+      "reviewed_by": "Codex / SGLang REQ-20 Ready-bound capture duration / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "8da2179981e00aef1afa2a68975d3c50937ae8bfd6b3ba180e2556b4c2d7ee20",
+      "reviewed_at": "2026-12-02T16:50:26.272097+09:00",
+      "reviewed_by": "Codex / SGLang SUP-12 module-qualified safetensors call / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "038c710ecd88c4ca3e538bdb58a14f04a1a0f93233f6266a7e935a17fb37154b",
+      "reviewed_at": "2026-12-02T18:25:12.428162+09:00",
+      "reviewed_by": "Codex / SGLang owned observer capture diagnostics / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "185eb10eba60aa2936bdb16a6ef2bd26d1dbb436b2bbe3f8df715aa633466436",
+      "reviewed_at": "2026-12-02T18:39:12.187308+09:00",
+      "reviewed_by": "Codex / SGLang scheduler correlation across clocked invocations / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "717c54d9d81fc63f418fe6fe0b03dbe6d745bd87ccab825465d91995bdd2c7df",
+      "reviewed_at": "2026-12-02T18:45:42.139007+09:00",
+      "reviewed_by": "Codex / SGLang 기동·공급물 기록의 모듈 관측과 수집 실패 진단 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "83ef2b1af274dc379e99e8c2c3ea1be6c792337ac67131b6b5bf1fc142c28780",
+      "reviewed_at": "2026-12-02T18:51:05.148813+09:00",
+      "reviewed_by": "Codex / SGLang LIF-10 동일 요청 취소와 KV 행 관측 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "d56adf3f682c4dd2ced2a1fd5f5cc4cf34542e77f09724c537f9a6c097b3bf39",
+      "reviewed_at": "2026-12-02T18:56:50.508426+09:00",
+      "reviewed_by": "Codex / SGLang LIF-10 토크나이저 취소 발송과 수신 결합 및 관측 시간 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "0c4b9a0b9bbd3d50e843139acaaa9978db8cb6dc283a44618f0bd1423e553ab6",
+      "reviewed_at": "2026-12-02T19:12:13.225747+09:00",
+      "reviewed_by": "Codex / SGLang 입력 변환 별도 스레드의 활성 요청 관측 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "dab9c4b68eb17da94a2dc8b7068cad8af41ce53972afbfcb4302f71de3333749",
+      "reviewed_at": "2026-12-02T19:19:42.836752+09:00",
+      "reviewed_by": "Codex / SGLang REQ-08 정상 토큰화 요청과 스케줄러 수신 연결 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "8152d933fdcb838eee0c6b4ba5107636faf855961424418ff924ede6d183b99f",
+      "reviewed_at": "2026-12-02T19:27:19.289076+09:00",
+      "reviewed_by": "Codex / SGLang REQ-08 스케줄러 요청 객체와 모델 워커 호출 연결 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "df87ddd91e04447936c25bb412b898530276b56a92547498a24ee0050cc03cac",
+      "reviewed_at": "2026-12-02T19:38:46.153264+09:00",
+      "reviewed_by": "Codex / SGLang LIF-07 제어 파일과 지연 마감 진단 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "7564afbac43457c46b9790c7df94289ffb49092be33a57dd26d7f1df21d2b5dc",
+      "reviewed_at": "2026-12-02T20:35:44.894279+09:00",
+      "reviewed_by": "Codex / SGLang A1·B1 메인 통합 소스 대조 및 공통 관측 자산 pin 검토"
+    },
+    {
+      "manifest_sha256": "7bd31c2590646cafa95edbbb94d8f04e365a275497037d8615d0c25aa3ced2d3",
+      "reviewed_at": "2026-12-02T23:42:26.530838+09:00",
+      "reviewed_by": "Codex / SGLang ABC 통합과 R11 복제 배치 관측의 소스 대조"
+    },
+    {
+      "manifest_sha256": "943a79a70d74467c1741ef9c56bd28f1be117b62970e505e68c4402fb809bf53",
+      "reviewed_at": "2026-12-03T00:23:33.462202+09:00",
+      "reviewed_by": "Codex / SGLang 개별 요청 시도와 ASGI 귀속의 소스 대조"
+    },
+    {
+      "manifest_sha256": "f8fc1602473d6b6f3d9de6b4679a615ca04b56b53370ec596fdfd525b35a96e4",
+      "reviewed_at": "2026-12-03T01:34:18.81959+09:00",
+      "reviewed_by": "Codex / SGLang ABC 메인 소스 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "86f10f03905c70da6fcdbd5a253bf66ae2333b35edf7d32f9a6bc54908b6736d",
+      "reviewed_at": "2026-12-03T01:46:31.627868+09:00",
+      "reviewed_by": "Codex / SGLang ABC 메인 소스 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "7eefb1b8f9bc052321035cc493966ad4b597e82c4a86b27015a6557e2e74343c",
+      "reviewed_at": "2026-12-03T01:50:03.668048+09:00",
+      "reviewed_by": "Codex / SGLang ABC 메인 소스 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "36bc4fc6cf6ef762fff424b6b7657bf5f4a66ff984efdefe533740f58d7e36ce",
+      "reviewed_at": "2026-12-03T02:05:58.885794+09:00",
+      "reviewed_by": "Codex / SGLang OBS-09 정상 로그 실행 범위 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "782104bcb2befc4f202f06a8bab6e0b7429f27b0624b2f9bddc4f7d416de1de4",
+      "reviewed_at": "2026-12-03T02:49:27.415812+09:00",
+      "reviewed_by": "Codex / SGLang OBS-09 정상 CRI 수집 수정 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "3af9f22bd0398601283b2d49e9c3cebe2c82d32c385d8af610281eb396565a5b",
+      "reviewed_at": "2026-12-03T02:53:57.956403+09:00",
+      "reviewed_by": "Codex / SGLang A·B·C 후속 기능 통합 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "26334325006588eca3a8e402bedfd81a111927eedf7504538b4a6a3cce5c0800",
+      "reviewed_at": "2026-12-03T03:01:53.657998+09:00",
+      "reviewed_by": "Codex / SGLang LIF-10 소유 프로브 종료 시계 연결 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)"
+    },
+    {
+      "manifest_sha256": "39bb1dad8bc921ddc133d0982cff9ddbfd64c5ab9a373e4ed1d6d69bcf23ad79",
+      "reviewed_by": "Codex / SGLang graph cleanup 분석 통합 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T12:44:27+09:00"
+    },
+    {
+      "manifest_sha256": "f386e57cdfe478d8af48053e4086d03d9c3bb74f439ff43345f848584e7316b2",
+      "reviewed_by": "Codex / SGLang A KV 경로와 공통 source pin 통합 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T12:52:52+09:00"
+    },
+    {
+      "manifest_sha256": "a56f93dd1b632da5c737d32713cf9443e30e9d9ea2f15922c9e1055defb50eae",
+      "reviewed_by": "Codex / SGLang 초기화 actuator 간접 source pin 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T12:56:52+09:00"
+    },
+    {
+      "manifest_sha256": "30c88b2e6a8248cfdc42c6076ec2e32fdf7a9a463ec07c9661e1990f099e415b",
+      "reviewed_by": "Codex / SGLang 독립 공급물 입력 보존 통합 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T13:45:19+09:00"
+    },
+    {
+      "manifest_sha256": "0948c0479f867caf56165f882c279daee2d1b463dced6cae8873937c5fc34fde",
+      "reviewed_by": "Codex / SGLang 소유 조회 재시도와 취소 회수 구간 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T14:40:58+09:00"
+    },
+    {
+      "manifest_sha256": "379e246fac42fa6c0ae1c5ef984725279f90f63ac1bc1eb290cc99dd572e22e0",
+      "reviewed_by": "Codex / SGLang A·B·C 통합 소스 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T17:24:52+09:00"
+    },
+    {
+      "manifest_sha256": "5612ee18d5ed4095e2fbb9f5e9d8d44f87edf2920c24f86c82d77ad5066ec61b",
+      "reviewed_by": "Codex / SGLang GPU 실패 관측 통합 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T18:41:13+09:00"
+    },
+    {
+      "manifest_sha256": "7cd68657e9007be648b4d5912a880c328d8bbfb90459a3cf89e2b9b3bf9f464f",
+      "reviewed_by": "Codex / SGLang 원본 관측과 판정 공백 통합 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T19:23:53+09:00"
+    },
+    {
+      "manifest_sha256": "650d5afa6f9be3e1244f4dce6a253818cd3216b96a5ae78e4576fe11f6fb3692",
+      "reviewed_by": "Codex / SGLang 잔여 정상 경로와 정리 원본 대조 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-03T19:25:23+09:00"
+    },
+    {
+      "manifest_sha256": "9ee954e4b66e2695b98fd085623609ffda4411fa6e9bdebe16aebc1bc14821cb",
+      "reviewed_by": "Codex / SGLang A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T00:29:38+09:00"
+    },
+    {
+      "manifest_sha256": "658ec17e5f06042f9d99f84a59e857c8f6aaba972d7374ddccbee257b6b32414",
+      "reviewed_by": "Codex / SGLang A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T00:31:45+09:00"
+    },
+    {
+      "manifest_sha256": "cad5d70776ecfed0e2084223c9e9a1f7c9d49c6be454116df6c2b40ecbc4f4d9",
+      "reviewed_by": "Codex / SGLang A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T00:32:37+09:00"
+    },
+    {
+      "manifest_sha256": "5cfac182d95a03ec3fb33ac1c525efba60ed8abeefaa08b5b33a0d874795ac67",
+      "reviewed_by": "Codex / SGLang OBS-09 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T02:48:38+09:00"
+    },
+    {
+      "manifest_sha256": "3983fdc21dee66edfad8e1be6841f88d15d77b19c1af89b2a5e4a703c03ad341",
+      "reviewed_by": "Codex / SGLang A, B, C and OBS-09 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T03:04:37+09:00"
+    },
+    {
+      "manifest_sha256": "bbdd2bdfdd238509bee161ba84477f7e8d8f6c64049394c6ec2d633b46b7be39",
+      "reviewed_by": "Codex / SGLang OBS-09 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T03:46:51+09:00"
+    },
+    {
+      "manifest_sha256": "d77f8c64c5112cb8f569008b83fbee7cd1ba3bd89845e560f7885e3320249302",
+      "reviewed_by": "Codex / SGLang R38 A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T04:14:34+09:00"
+    },
+    {
+      "manifest_sha256": "1f9becded9a154d0420c4ce0325bbfc5e7445605367af15ae046ef93bea514d1",
+      "reviewed_by": "Codex / SGLang R39 A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T05:17:34+09:00"
+    },
+    {
+      "manifest_sha256": "822a944f7330f4016b5018be9fe7a38f167517ccf0f870f3918d4da069a34543",
+      "reviewed_by": "Codex / SGLang R40 A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T06:36:43+09:00"
+    },
+    {
+      "manifest_sha256": "4c56ced11b1545ee253e4fda488b3756ce3a9a405733c1bb6952ea489b9b66d6",
+      "reviewed_by": "Codex / SGLang R41 A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T07:42:29+09:00"
+    },
+    {
+      "manifest_sha256": "c4795ee842625792832c1a229253d17b170024dbfcff8955b6d5b5d4918858cd",
+      "reviewed_by": "Codex / SGLang R42 A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T08:44:03+09:00"
+    },
+    {
+      "manifest_sha256": "bb80110ff4e818208d24185f2685b0c1288081cce28d14980237c166081c85db",
+      "reviewed_by": "Codex / SGLang R43 A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T09:22:06+09:00"
+    },
+    {
+      "manifest_sha256": "6656c4e082e126b4c90596e443c98e21d1277df329546d1f7e5ec25066afcf2a",
+      "reviewed_by": "Codex / SGLang R44 A, B, C / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T10:20:24+09:00"
+    },
+    {
+      "manifest_sha256": "c904749daafe43021083735c8b7c057cc134ddd04d23d0ac74462cab5c3e8afa",
+      "reviewed_by": "Codex / SGLang R46 integrated source review",
+      "reviewed_at": "2026-12-04T02:32:27.928276+00:00"
+    },
+    {
+      "manifest_sha256": "25b0d213dbb18b90c6e4d3661422757fdd4022d58419bf71aa4220ae7382bcb9",
+      "reviewed_by": "Codex / SGLang R47 integrated source review · B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T03:57:05.401286+00:00"
     }
   ]
 }

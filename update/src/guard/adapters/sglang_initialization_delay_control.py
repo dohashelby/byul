@@ -55,10 +55,17 @@ def contract(env, prepared, action):
                     or action == 'inspect' and (created or existing)
                     or action == 'release' and created == existing):
                 raise ValueError('SGLANG_INITIALIZATION_DELAY_PROCESS_UNVERIFIED')
+        # The configured deadline is an upper bound, even if the actuator resumed earlier.
+        deadline = hold['entered_ns'] + hold['max_hold_ms'] * 1000000 if hold is not None else None
+        # For release, distinguish an already expired window from a timely write
+        # followed by ownership rechecks that finish after the deadline.
+        stamp_key = 'finished_ns' if action == 'inspect' else 'started_ns'
+        elapsed = packet[stamp_key] >= deadline if deadline is not None else None
         # An extant HOLD is historical metadata. Only paired actuator records can
         # establish whether a request trial fell inside its actual wait interval.
         return {**packet, 'runtime_qualified': False, 'producer_authenticated': False,
-                'actual_service_admission_verified': False, 'hold_proves_current_wait': False}
+                'actual_service_admission_verified': False, 'hold_proves_current_wait': False,
+                'configured_hold_deadline_elapsed': elapsed}
 
     strategy = collection_contract(env, prepared, 'delay', 'read')
     strategy.update(reader_source=script, reader_source_sha256=sha256_hex(script.encode()), project=assess)

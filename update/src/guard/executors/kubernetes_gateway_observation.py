@@ -21,6 +21,7 @@ import re
 import time
 
 from guard.collectors.file import load_bounded_json
+from guard.adapters.engine_provider import get_provider
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import capture_pipes, strict_json
 from guard.runtime.kubernetes_binding import validate_container_binding
@@ -43,6 +44,66 @@ _RECORD_PROFILE = FixedRecordProfile(RECORD_PATH)
 SNAPSHOT_OPTION = "gateway_record_snapshot_only"
 SNAPSHOT_SOURCE = "gateway_record_source"
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+
+
+class KubernetesSavedGatewayOriginalsExecutor:
+    """Read one pinned normal attempt; never execute legacy control challenges.
+
+    A separate factory selection is required. This does not replace the active
+    route or event executors and confers no producer or clock authentication.
+    """
+    version = '0.1.0+saved-normal-gateway-originals'
+    names = {'REQ-01':'direct_route','REQ-03':'role_route',
+             'REQ-13':'response_content','OBS-01':'required_event_record'}
+
+    def __init__(self, name, cfg, *, expected_target_sha256=None):
+        self.name, self.cfg, self.target_sha = name, cfg, expected_target_sha256
+
+    def validate_policy(self, check, values):
+        if (self.names.get(check.id) != self.name or check.executor != self.name
+                or type(values) is not dict or type(self.cfg) is not dict
+                or set(self.cfg) != {'target','gateway_saved_originals','gateway_saved_originals_sha256'}
+                or any(type(self.cfg[k]) is not str or not self.cfg[k] for k in self.cfg)
+                or not base.fingerprint(self.target_sha)
+                or not base.fingerprint(self.cfg['gateway_saved_originals_sha256'])):
+            raise ValueError('GATEWAY_SAVED_CONFIGURATION_INVALID')
+
+    def run(self, check, env, values, adapter, workdir):
+        self.validate_policy(check, values)
+        started = utcnow()
+        try:
+            target = load_bounded_json(self.cfg['target'])
+            if (type(target) is not dict or target.get('lab') is not False
+                    or sha256_hex(canonical_json(target)) != self.target_sha):
+                raise ValueError
+            # Constructor validates the existing binding/model mapping only.
+            # No method that reads a Pod or sends an HTTP request is called.
+            binding = KubernetesHTTP(target, env, duration=30, profile=REQUEST_BINDING_PROFILE)
+            contract = get_provider(env.engine.name).evidence_contract('gateway_saved_normal', env)
+            if (type(contract) is not dict or set(contract) != {'read','project'}
+                    or not all(callable(v) for v in contract.values())):
+                raise ValueError
+            report = contract['read'](self.cfg['gateway_saved_originals'],
+                self.cfg['gateway_saved_originals_sha256'], env=env, target=target,
+                target_sha256=self.target_sha, api_model=binding.api_model)
+            observations = contract['project'](report, check=check, values=values)
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError):
+            raise ValueError('GATEWAY_SAVED_ORIGINALS_UNVERIFIED') from None
+        path = Path(workdir)/'saved_gateway_normal.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('xb') as stream:
+            stream.write(canonical_json(report))
+        return EvidenceDraft(status=ExecStatus.COMPLETED,
+            data_origin=DataOrigin.EXAMPLE if env.data_origin == DataOrigin.EXAMPLE
+                or report['data_origin'] == 'EXAMPLE' else DataOrigin.DECLARED,
+            normal_control={'attempted':False,'succeeded':None},
+            challenges=[{'step':step,'attempted':False} for step in check.challenge_steps],
+            observations=observations, artifacts=[DraftArtifact(name=path.name,path=path,
+                collector=f'{self.name}/{self.version}')],
+            config={'target_sha256':self.target_sha,
+                'gateway_saved_originals_sha256':self.cfg['gateway_saved_originals_sha256'],
+                'shared_normal_reference_sha256':report['shared_normal_reference_sha256']},
+            started_at=started, finished_at=utcnow())
 
 
 def normalize_policy(values):
@@ -128,8 +189,10 @@ def GatewayRecordReader(source_binding, target, session, *, binary, duration, ru
                              binary=binary, duration=duration, runner=runner)
 
 
-def snapshot_record(raw, *, source, values, run_id):
+def snapshot_record(raw, *, source, values, run_id, backend_kind="vllm", required_role=None):
     """Select one preidentified, successful original final row from an owned file."""
+    if backend_kind not in {"vllm", "sglang"}:
+        raise ValueError("GATEWAY_AUDIT_BACKEND_UNSUPPORTED")
     if not 0 < len(raw) <= MAX_BYTES or not raw.endswith(b"\n"):
         raise ValueError("GATEWAY_AUDIT_FILE_INCOMPLETE")
     # The runtime store frames UTF-8 JSONL with LF. Unicode line separators can occur inside a JSON string.
@@ -140,14 +203,18 @@ def snapshot_record(raw, *, source, values, run_id):
         raise ValueError("GATEWAY_AUDIT_FINAL_NOT_UNIQUE")
     row, = matches
     decision, auth, delivery, policy, target = (row.get(key) for key in ("decision", "auth", "delivery", "policy", "target"))
+    routes = ("POST /v1/chat/completions",) if backend_kind == "sglang" else (
+        "POST /v1/completions", "POST /v1/chat/completions")
     if (row.get("environment") != source["environment"] or row.get("target_id") != source["target_id"]
-            or row.get("backend_kind") != "vllm" or row.get("data_origin") != "external_backend"
-            or row.get("route") not in ("POST /v1/completions", "POST /v1/chat/completions")
+            or row.get("backend_kind") != backend_kind or row.get("data_origin") != "external_backend"
+            or row.get("route") not in routes
             or row.get("final_outcome") != "completed"
             or not all(type(item) is dict for item in (decision, auth, delivery, policy, target))
             or target.get("target_id") != source["target_id"] or target.get("registration") != "ok"
             or decision.get("result") != "ALLOWED" or type(decision.get("http_status")) is not int or decision["http_status"] != 200
-            or auth.get("state") != "authenticated" or delivery.get("attempted") is not True
+            or auth.get("state") != "authenticated"
+            or required_role is not None and (type(auth.get("roles")) is not list or required_role not in auth["roles"])
+            or delivery.get("attempted") is not True
             or delivery.get("response") != "completed" or policy.get("sha256") != source["runtime_policy_sha256"]):
         raise ValueError("GATEWAY_AUDIT_FINAL_SCOPE_MISMATCH")
     record = record_events([canonical_json(row).decode()], run_id=run_id)
@@ -205,7 +272,7 @@ class KubernetesGatewayRecordSnapshotExecutor:
         try:
             target = load_bounded_json(self.cfg["target"])
             target_sha = sha256_hex(canonical_json(target))
-            if (target["lab"] is not False or not env.hash_ok() or adapter is None or env.engine.name != "vllm"
+            if (target["lab"] is not False or not env.hash_ok() or adapter is None or env.engine.name not in {"vllm", "sglang"}
                     or self.expected_target != target_sha or values["observation_target_sha256"] != target_sha
                     or env.ref().sha256 != values["observation_environment_sha256"] or not start <= started <= end):
                 raise ValueError
@@ -231,7 +298,8 @@ class KubernetesGatewayRecordSnapshotExecutor:
             if (provenance.get("owner_binding_verified") is not True or provenance.get("capture_sha256") != file_sha
                     or provenance.get("bytes") != len(raw) or not start <= utcnow() <= end):
                 raise ValueError
-            record, record_sha, recorded_at = snapshot_record(raw, source=source, values=values, run_id=binding["run_id"])
+            record, record_sha, recorded_at = snapshot_record(raw, source=source, values=values, run_id=binding["run_id"],
+                                                               backend_kind=env.engine.name)
             capture = {"stage": "gateway-record-snapshot", "environment_sha256": env.ref().sha256,
                        "target_sha256": target_sha, "gateway_owner_sha256": sha256_hex(canonical_json(gateway)),
                        "gateway_image_ref_sha256": sha256_hex(gateway["image"].encode()),

@@ -48,8 +48,9 @@ def _window_stamp(value):
     return parsed, remainder_ns
 
 
-def _transport(target, env, *, duration, binary, runner):
-    if (type(target) is not dict or target.get("lab") is not False or target.get("synthetic") is True
+def owned_boot_log_transport(target, env, *, duration, binary="kubectl", runner=None, allow_example=False):
+    if (type(target) is not dict or target.get("lab") is not False
+            or target.get("synthetic") is True and not (allow_example and env.data_origin == DataOrigin.EXAMPLE)
             or not supports(env.engine.name, env.engine.version, "log_integrity")
             or (env.runtime.tp_size, env.runtime.pp_size, env.runtime.dp_size) != (1, 1, 1)):
         raise ValueError("LIF01_BOOT_TARGET_UNVERIFIED")
@@ -58,7 +59,7 @@ def _transport(target, env, *, duration, binary, runner):
 
 def normal_startup_load_transport(target, env, *, duration, binary="kubectl", runner=None):
     """Validate a sealed selection and the bounded prefix selector without I/O."""
-    transport = _transport(target, env, duration=duration, binary=binary, runner=runner)
+    transport = owned_boot_log_transport(target, env, duration=duration, binary=binary, runner=runner)
     prefix = target.get("startup_log_prefix")
     if (type(prefix) is not dict or set(prefix) != {"byte_count", "sha256", "container_started_at", "ready_at"}
             or type(prefix["byte_count"]) is not int or not 0 < prefix["byte_count"] < _LIMIT
@@ -98,7 +99,7 @@ def capture_startup_log_prefix(target, env, *, duration=15, binary="kubectl", ru
     same-owner source and fixed producer files must still verify in the EVD run.
     """
     try:
-        transport = _transport(target, env, duration=duration, binary=binary, runner=runner)
+        transport = owned_boot_log_transport(target, env, duration=duration, binary=binary, runner=runner)
         window, _ = _ready_window(transport)
         raw = _read_logs(transport, window, _LIMIT)
         after, _ = _ready_window(transport)

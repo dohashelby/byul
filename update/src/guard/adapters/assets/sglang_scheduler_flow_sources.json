@@ -30,6 +30,30 @@
         "sglang/srt/managers/schedule_batch.py": {
           "sha256": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96",
           "size": 169255
+        },
+        "sglang/srt/managers/utils.py": {
+          "sha256": "ca5adcdee35e3a53f32d7853518b828453df104d0e3ef0892cd7129a14e9e1cc",
+          "size": 21726
+        },
+        "sglang/srt/mem_cache/allocator/base.py": {
+          "sha256": "e5eacbff7efa88d3dabd5117dd21950bb75a2176845fecf9ec838454fd281dfc",
+          "size": 11952
+        },
+        "sglang/srt/mem_cache/allocator/token.py": {
+          "sha256": "ee09d0021b69b111e3262811e2fdaf2f495ecfc2cf6ed142070a7f7e95a030ec",
+          "size": 3093
+        },
+        "sglang/srt/mem_cache/allocator/paged.py": {
+          "sha256": "c72f28d9c5b953a05fcc0a0451307ecdbfbfb756eca3f0073f7be3eb737d38f6",
+          "size": 14188
+        },
+        "sglang/srt/mem_cache/base_prefix_cache.py": {
+          "sha256": "d6b87103eebf39514cd571f6da03eb934e5211512242c2b383c67b128854d1be",
+          "size": 26552
+        },
+        "sglang/srt/mem_cache/radix_cache.py": {
+          "sha256": "67fa9a88955b9d6071d233a8a5dc2e5c91683714ba7bc9c834c2e666d41bc090",
+          "size": 31381
         }
       },
       "points": {
@@ -105,6 +129,15 @@
             "req",
             "tree_cache"
           ]
+        },
+        "BasePrefixCache.free_kv_row": {
+          "module": "sglang.srt.mem_cache.base_prefix_cache",
+          "ast_sha256": "07dfc924542e1a2d6c19f2c692404891729407b83ac8233e5a6701cb60f4ca6f",
+          "arguments": [
+            "self",
+            "kv",
+            "ranges"
+          ]
         }
       }
     },
@@ -136,6 +169,34 @@
         "sglang/srt/managers/schedule_batch.py": {
           "sha256": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7",
           "size": 178701
+        },
+        "sglang/srt/managers/utils.py": {
+          "sha256": "92d769c6aa566282f01704a709fe47b880ea286fdcb14d1ad2625920d083c32e",
+          "size": 21968
+        },
+        "sglang/srt/managers/async_d2h_copy_worker.py": {
+          "sha256": "4d28960931a66b5461f6f9a2443030b49719b554f0524790d45e9239d418659b",
+          "size": 3920
+        },
+        "sglang/srt/mem_cache/allocator/base.py": {
+          "sha256": "17c07a9ab32c62932048d3579e620eaa2e2558b03b828df152b2ee953c4bfe32",
+          "size": 12268
+        },
+        "sglang/srt/mem_cache/allocator/token.py": {
+          "sha256": "ee09d0021b69b111e3262811e2fdaf2f495ecfc2cf6ed142070a7f7e95a030ec",
+          "size": 3093
+        },
+        "sglang/srt/mem_cache/allocator/paged.py": {
+          "sha256": "c72f28d9c5b953a05fcc0a0451307ecdbfbfb756eca3f0073f7be3eb737d38f6",
+          "size": 14188
+        },
+        "sglang/srt/mem_cache/base_prefix_cache.py": {
+          "sha256": "92dc72c5e34e1106c30b5692d3be5bdae52216cc8689ef951bcf4b10d80ccbf7",
+          "size": 28106
+        },
+        "sglang/srt/mem_cache/radix_cache.py": {
+          "sha256": "eea7015fcf678167ac7296b08c8dc568ccbe42a4bb106da23b33a7c59debec01",
+          "size": 31391
         }
       },
       "points": {
@@ -210,6 +271,15 @@
           "arguments": [
             "req",
             "tree_cache"
+          ]
+        },
+        "BasePrefixCache.free_kv_row": {
+          "module": "sglang.srt.mem_cache.base_prefix_cache",
+          "ast_sha256": "07dfc924542e1a2d6c19f2c692404891729407b83ac8233e5a6701cb60f4ca6f",
+          "arguments": [
+            "self",
+            "kv",
+            "ranges"
           ]
         }
       }

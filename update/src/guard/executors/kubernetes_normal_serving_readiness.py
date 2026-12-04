@@ -50,9 +50,10 @@ def _owned_ready(transport):
     condition, = [row for row in pod["status"]["conditions"] if row.get("type") == "Ready"]
     readiness = container["readinessProbe"]
     probe = readiness["httpGet"]
+    allowed_paths = ("/health", "/ready") if transport.engine_name == "sglang" else ("/health",)
     if ({"exec", "tcpSocket", "grpc"} & readiness.keys()
             or type(probe) is not dict or set(probe) - {"path", "port", "scheme", "host", "httpHeaders"}
-            or probe.get("path") != "/health" or probe.get("scheme", "HTTP") != "HTTP"
+            or probe.get("path") not in allowed_paths or probe.get("scheme", "HTTP") != "HTTP"
             or probe.get("host", "") != "" or probe.get("httpHeaders", []) != []
             or state.get("ready") is not True or condition.get("status") != "True"):
         raise ValueError("OBS02_HEALTH_READINESS_UNVERIFIED")
@@ -73,7 +74,7 @@ def _owned_ready(transport):
     transition = _pod_ready_transition(condition.get("lastTransitionTime"), engine["started_at"], observed_at)
     return {"observed_at": observed_at.isoformat(), "pod_ready": True, "engine_container_ready": True,
             "pod_ready_last_transition_at": transition,
-            "readiness_probe": {"method": "GET", "path": "/health", "scheme": "HTTP", "bound_engine_port": port,
+            "readiness_probe": {"method": "GET", "path": probe["path"], "scheme": "HTTP", "bound_engine_port": port,
                                 "timing": timing}}
 
 

@@ -18,9 +18,10 @@ class OwnedLogWindow:
         if self._attach is not None: raise ValueError('LOG_WINDOW_ALREADY_STARTED')
         self._attach = self.transport.engine_attach(MAX_CAPTURE_BYTES)
 
-    def finish(self, since, until):
+    def finish(self, since, until, *, cri_only=False):
         try:
-            return self._read(SimpleNamespace(cprobe=self.transport), since, until, time.monotonic() + 30)
+            return self._read(SimpleNamespace(cprobe=self.transport), since, until, time.monotonic() + 30,
+                              cri_only=cri_only)
         finally:
             self.close()
 

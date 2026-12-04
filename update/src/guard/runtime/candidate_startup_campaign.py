@@ -30,7 +30,10 @@ def run(transport, strategy, *, target, sleep=time.sleep):
             sleep(min(0.2, max(0, transport.base.deadline - transport.base.clock())))
         if held is None:
             raise ValueError('CANDIDATE_STARTUP_HOLD_UNOBSERVED')
-        rows.append(transport.perform('during', token))
+        if held.get('configured_hold_deadline_elapsed') is True:
+            gaps.append('startup_hold_budget_elapsed_at_inspect')
+        else:
+            rows.append(transport.perform('during', token))
     except Exception:
         gaps.append('startup_trial_or_control_unavailable')
     finally:
@@ -39,10 +42,13 @@ def run(transport, strategy, *, target, sleep=time.sleep):
         # ownership/source checks prevent release; expiry is never a success.
         release_attempted = True
         try:
-            controls.append(transport.control(strategy['delay']['release'], target=target, target_sha256=target_sha))
+            release = transport.control(strategy['delay']['release'], target=target, target_sha256=target_sha)
+            controls.append(release)
+            if release['projection'].get('configured_hold_deadline_elapsed') is True:
+                gaps.append('startup_hold_budget_elapsed_at_release')
         except Exception:
             gaps.append('startup_release_unverified')
-    if len(rows) == 2:
+    if len(rows) == 2 or (len(rows) == 1 and 'startup_hold_budget_elapsed_at_inspect' in gaps):
         try:
             while transport.base.clock() < transport.base.deadline:
                 state = transport.startup()['engine_readiness']
@@ -50,14 +56,19 @@ def run(transport, strategy, *, target, sleep=time.sleep):
                     rows.append(transport.perform('after', token))
                     break
                 sleep(min(0.2, max(0, transport.base.deadline - transport.base.clock())))
-            if len(rows) != 3: gaps.append('startup_ready_after_release_unobserved')
+            if rows[-1]['phase'] != 'after': gaps.append('startup_ready_after_release_unobserved')
         except Exception:
             gaps.append('startup_after_release_trial_unavailable')
-    for component, capture_strategy in strategy['collection'].items():
+    # The delay journal is needed to explain the controlled window and expiry.
+    for component in ('delay', 'stages', 'admission'):
+        diagnostics = []
         try:
-            captures[component] = collect(transport, capture_strategy, target=target, target_sha256=target_sha, kind='initialization')
+            captures[component] = collect(transport, strategy['collection'][component], target=target,
+                                          target_sha256=target_sha, kind='initialization', diagnostics=diagnostics)
         except Exception:
-            gaps.append('startup_' + component + '_capture_unavailable')
+            prefix = 'startup_' + component + '_capture_'
+            gaps.append(prefix + 'unavailable')
+            gaps.extend(prefix + code.lower() for code in diagnostics)
     return {'schema': 'guard-candidate-startup-campaign/1', 'target_sha256': target_sha,
         'trials': deepcopy(rows), 'controls': deepcopy(controls), 'captures': captures,
         'release_attempted': release_attempted, 'gaps': sorted(set(gaps) | {

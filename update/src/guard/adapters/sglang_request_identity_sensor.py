@@ -37,8 +37,8 @@ SEALED_HELPER_SHA256 = '8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43f
 FLOW_HELPER_SHA256 = '8de715efe27a803ee46731c89466d67b918a27ceddc6ddbf7d5b2c87b619cd57'
 FLOW_PROFILE = 'sglang-native-request-identity/2'
 FLOW_SCHEMA = 'guard-sglang-request-identity-events/2'
-SCHEDULER_HELPER_SHA256 = 'ac023184521c88e2ffdf8a584b80c660fa7de49089a78a8e12dde77ee32aa5f7'
-SCHEDULER_CATALOG_SHA256 = 'f78dd36c5f62c222695fac802dcaf50b3f61412bb79729ec76c9ce3d9bea5359'
+SCHEDULER_HELPER_SHA256 = 'dfb5f72ad0eac5e30ed282ee34a5c708a0cdcde9ed2a5a5c9a7eb5cdcf4bb319'
+SCHEDULER_CATALOG_SHA256 = '7be297f5bfad1502d52781bfd3689d81a346eebbb2b5bb8df63b97cb8b03c14b'
 SCHEDULER_PROFILE = 'sglang-native-request-identity/3'
 SCHEDULER_SCHEMA = 'guard-sglang-request-identity-events/3'
 
@@ -98,8 +98,23 @@ def decode_key(raw):
         raise ValueError('SGLANG_REQUEST_IDENTITY_KEY_INVALID') from None
 
 
+_OWNED_KEY_FILES = frozenset({
+    *(session_paths(slot)[1] for slot in (None, 'lif07', 'lif10', 'lif12', 'req12')),
+    'model-selection-key.json',
+    'input-path-req08-key.json',
+    'input-path-req09-key.json',
+    'input-path-sup08-key.json',
+    'input-path-sup13-key.json',
+    'obs01-audit-auth-key.json',
+    'plt12-audit-auth-key.json',
+    'sup07-supply-key.json',
+    'sup12-supply-key.json',
+    'supconsumption-supply-key.json',
+})
+
+
 def _read_key(base, filename=KEY_FILE):
-    if filename not in {session_paths(slot)[1] for slot in (None, 'lif07', 'lif10', 'lif12', 'req12')}:
+    if type(filename) is not str or filename not in _OWNED_KEY_FILES:
         raise ValueError('SGLANG_REQUEST_IDENTITY_KEY_INVALID')
     directory = base._open_directory(str(ROOT))
     fd = None
@@ -130,7 +145,7 @@ def _read_key(base, filename=KEY_FILE):
 
 def fingerprint(key, domain, raw):
     if (type(key) is not bytes or len(key) != 32 or domain not in
-            {'native-request', 'asgi-header', 'asgi-invocation', 'native-owner', 'native-state'}
+            {'native-request', 'asgi-header', 'asgi-attempt', 'asgi-invocation', 'native-owner', 'native-state'}
             or type(raw) is not bytes or not 0 < len(raw) <= 512):
         return None
     return hmac.new(key, b'guard-sglang-request-identity/1\0' + domain.encode() + b'\0' + raw,
@@ -138,6 +153,31 @@ def fingerprint(key, domain, raw):
 
 
 def _fields(value):
+    # The reviewed IPC classes inherit msgspec.Struct slots rather than an
+    # instance dictionary. Read only routing/finished-presence inputs on the
+    # exact checked export. Custom descriptors and payload fields stay unread.
+    cls = type(value)
+    module = sys.modules.get(IO_MODULE)
+    name = type.__getattribute__(cls, '__name__')
+    ipc_fields = {'AbortReq': ('rid', 'abort_all'),
+        'BatchStrOutput': ('rids', 'finished_reasons'),
+        'BatchTokenIDOutput': ('rids', 'finished_reasons'),
+        'BatchEmbeddingOutput': ('rids', 'finished_reasons')}
+    if type(module) is types.ModuleType and name in ipc_fields and vars(module).get(name) is cls:
+        result = {}
+        for field in ipc_fields[name]:
+            for ancestor in type.__getattribute__(cls, '__mro__'):
+                descriptor = type.__getattribute__(ancestor, '__dict__').get(field)
+                if descriptor is None:
+                    continue
+                if type(descriptor) is types.MemberDescriptorType:
+                    try:
+                        result[field] = descriptor.__get__(value, cls)
+                    except (AttributeError, TypeError):
+                        pass
+                break
+        if result:
+            return result
     for cls in type.__getattribute__(type(value), '__mro__'):
         descriptor = type.__getattribute__(cls, '__dict__').get('__dict__')
         if descriptor is not None:
@@ -190,6 +230,7 @@ def configure(base, release, private_key, *, slot=None, flow_module=None, schedu
     base.MAX_ROWS, base.MAX_BYTES, base.__file__ = 2048, 2 * 1024**2, __file__
     base.request_fingerprint = lambda domain, raw: fingerprint(key, domain, raw)
     base.request_header_prefix = ('byul-' + slot + '-').encode() if slot is not None else None
+    base.request_attempt_header_enabled = slot in {'lif12', 'req12'}
     writer_parent = base.Writer
 
     class Writer(writer_parent):
@@ -309,6 +350,18 @@ class Middleware:
                     context = {'pid': os.getpid(), 'scope_id': id(scope), 'closed': False,
                         'request': _BASE.request_fingerprint('asgi-header', header) if header else None,
                         'invocation': _BASE.request_fingerprint('asgi-invocation', os.urandom(32))}
+                    if getattr(_BASE, 'request_attempt_header_enabled', False) and header is not None:
+                        attempts = [item[1] for item in headers if type(item) in (list, tuple) and len(item) == 2
+                            and type(item[0]) is bytes and item[0].lower() == b'x-byul-request-attempt']
+                        if len(attempts) == 1 and type(attempts[0]) is bytes and len(attempts[0]) <= 80:
+                            value = attempts[0]
+                            match = re.fullmatch(rb'(byul-(?:lif12|req12)-[0-9a-f]{32})-(before|repeat|disconnect|replacement|after)', value)
+                            if match:
+                                stem, case = match.groups()
+                                group = (b'normal' if case in {b'before', b'repeat'} else
+                                         b'shared' if case in {b'disconnect', b'replacement'} else b'after')
+                                if header == stem + b'-' + group:
+                                    context['attempt'] = _BASE.request_fingerprint('asgi-attempt', value)
             except Exception:
                 context = None
         token = _REQUEST.set(context)
@@ -319,7 +372,9 @@ class Middleware:
                     observer.emit('SG_IDENTITY_ASGI', {'phase': phase,
                         'asgi_request_hmac_sha256': context['request'],
                         'asgi_invocation_hmac_sha256': context['invocation'], 'more_body': more_body,
-                        'output_delivery_verified': False})
+                        'output_delivery_verified': False,
+                        **({'asgi_attempt_hmac_sha256': context['attempt']}
+                           if phase == 'APP_ENTER' and context.get('attempt') else {})})
                 except Exception:
                     pass
 

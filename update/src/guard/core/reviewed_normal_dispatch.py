@@ -5,8 +5,9 @@ import inspect
 from pathlib import Path
 import re
 
-from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_PREPARED_CASES, REVIEWED_RECORD_CASES,
-                                 REVIEWED_RECORD_FILES, reviewed_check_settings)
+from guard.configuration import (COLLECTION_DEPENDENCIES_OPTION, REVIEWED_NORMAL_CASES, REVIEWED_PREPARED_CASES, REVIEWED_RECORD_CASES,
+                                 REVIEWED_RECORD_FILES, SGLANG_GATEWAY_PRODUCER_SHA256, SGLANG_GATEWAY_RECORD_PATH,
+                                 reviewed_check_settings)
 from guard.models import canonical_json, sha256_hex, utcnow
 
 
@@ -60,8 +61,6 @@ def eligible(check, settings, executor, *, env=None):
         return False
     name = REVIEWED_PREPARED_CASES.get(check.id)
     fields = {"target", "prepared"} if name is not None else {"target"}
-    if check.id in REVIEWED_RECORD_FILES:
-        fields.add(REVIEWED_RECORD_FILES[check.id])
     if name is None:
         name, _ = REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_RECORD_CASES[check.id]
     module, typename = _TYPES[check.id]
@@ -75,7 +74,8 @@ def eligible(check, settings, executor, *, env=None):
                     or re.fullmatch('[a-z][a-z0-9_]*',descriptor[0]) is None or type(descriptor[1]) is not str
                     or re.fullmatch('[A-Za-z][A-Za-z0-9_]*',descriptor[1]) is None
                     or type(descriptor[2]) is not frozenset or 'target' not in descriptor[2]
-                    or not descriptor[2]<={'target','prepared'}):
+                    or not descriptor[2] <= ({'target', 'prepared', SGLANG_GATEWAY_RECORD_PATH, SGLANG_GATEWAY_PRODUCER_SHA256}
+                                             if check.id == 'OBS-01' else {'target', 'prepared'})):
                 return False
             module,typename,fields=descriptor[:3]
             if len(descriptor)==4:
@@ -84,6 +84,16 @@ def eligible(check, settings, executor, *, env=None):
                         or re.fullmatch('[a-z][a-z0-9_]*_only',k) is None or v is not True for k,v in options.items())):
                     return False
                 expected=options
+    if check.id in REVIEWED_RECORD_FILES:
+        fields = fields | {REVIEWED_RECORD_FILES[check.id]}
+    if check.id == "OBS-11" and COLLECTION_DEPENDENCIES_OPTION in settings:
+        from guard.executors.log_collection_gap import validate_dependencies
+
+        try:
+            validate_dependencies(settings[COLLECTION_DEPENDENCIES_OPTION])
+        except ValueError:
+            return False
+        settings = {key: value for key, value in settings.items() if key != COLLECTION_DEPENDENCIES_OPTION}
     cls = type(executor)
     return (name == check.executor and settings.keys() == fields | expected.keys()
             and all(type(settings[key]) is str and settings[key] for key in fields)
@@ -113,6 +123,10 @@ def required_input_gap(check, env, values, executor, target_sha256, *, prepared_
         prepare = (executor.prepared_record_snapshot if check.id == "OBS-01"
                    else executor.prepared_copy_record_snapshot)
         try:
+            if getattr(executor, "auth_witness_path", None) is not None:
+                if type(prepared_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", prepared_sha256):
+                    return "SGLANG_AUDIT_AUTH_WITNESS_PREPARED_UNVERIFIED"
+                executor.prepared_auth_witness(check, env, expected_sha256=prepared_sha256)
             prepare(check, env, values, expected_target_sha256=target_sha256)
         except (OSError, ValueError) as exc:
             return str(exc) if isinstance(exc, ValueError) else "REVIEWED_NORMAL_REQUIRED_INPUT_UNVERIFIED"

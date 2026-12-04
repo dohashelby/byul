@@ -13,7 +13,7 @@ from guard.adapters import vllm_baseline_stream_composition as baseline_stream
 from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
-from .stream_buffer_contract import PROFILE,normalize_policy,stamp
+from .stream_buffer_contract import PROFILE, normalize_policy, stamp, validate_normal_policy_declaration
 from . import normal_stream_buffer
 
 
@@ -32,12 +32,23 @@ class KubernetesStreamBufferExecutor(LifecycleCommonInputConsumer, HttpCheckExec
         self.normal_only=self.cfg.get('normal_stream_only') is True
         if self.normal_only:self.version='0.1.0+normal-stream'
 
-    def validate_policy(self,check,values):
+    def _validate_configuration(self, check):
         if CHECK_PROFILES.get(check.id)!=getattr(check,'collection_profile',None) or check.id not in CHECK_PROFILES:raise ValueError('STREAM_BUFFER_PROFILE_UNSUPPORTED')
         if 'normal_stream_only' in self.cfg and (not self.normal_only or check.id!='LIF-04'
                 or set(self.cfg)-normal_stream_buffer.NORMAL_CONFIG_KEYS or self.b_common_inputs is not None):
             raise ValueError('STREAM_BUFFER_NORMAL_CONFIGURATION_INVALID')
+
+    def validate_policy(self,check,values):
+        self._validate_configuration(check)
         normalize_policy(values,normal_only=self.normal_only)
+
+    def prepared_declaration(self, check, values):
+        from .run_binding import stages_for
+
+        if not self.normal_only or check.id != 'LIF-04' or check.executor != self.name or stages_for(check) != (1,):
+            raise ValueError('STREAM_BUFFER_NORMAL_CONFIGURATION_INVALID')
+        self._validate_configuration(check)
+        validate_normal_policy_declaration(values)
 
     def _validate_target(self, target, env, values, *, expected_target_sha256=None):
         digest = sha256_hex(canonical_json(target))

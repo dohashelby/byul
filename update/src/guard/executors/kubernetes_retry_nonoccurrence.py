@@ -21,10 +21,18 @@ from .kubernetes_request_attempts import CASES, KubernetesRequestAttemptsExecuto
 from .kubernetes_request_termination import _time
 
 _BOUND = ('environment_sha256', 'target_sha256', 'validity_start', 'validity_end')
-POLICY_KEYS = frozenset({*(f'retry_{name}' for name in _BOUND), 'retry_policy_mode',
-                         contract.DECISION_KEY, 'retry_max_record_delay_ms'})
+_DECLARED_KEYS = {'retry_policy_mode', contract.DECISION_KEY, 'retry_max_record_delay_ms'}
+POLICY_KEYS = frozenset({*(f'retry_{name}' for name in _BOUND), *_DECLARED_KEYS})
 SCOPE = ('engine request assignments per client call of the closed REQ-12 procedure; '
          'retries outside the engine, under a new external ID, or for timeout/server-failure triggers are not observed')
+
+
+def validate_declared_policy(values):
+    if (type(values) is not dict or set(values) != _DECLARED_KEYS or type(values['retry_policy_mode']) is not str
+            or values['retry_policy_mode'] not in contract.MODES
+            or not contract.uint(values['retry_max_record_delay_ms'], 600000)):
+        raise ValueError('RETRY_NONOCCURRENCE_POLICY_INVALID')
+    contract.validate_limits(values[contract.DECISION_KEY])
 
 
 def normalize_policy(values):
@@ -34,11 +42,7 @@ def normalize_policy(values):
         if any(type(values[k]) is not str or re.fullmatch(r'[0-9a-f]{64}', values[k]) is None
                for k in ('retry_environment_sha256', 'retry_target_sha256')):
             raise ValueError
-        if values['retry_policy_mode'] not in contract.MODES:
-            raise ValueError
-        contract.validate_limits(values[contract.DECISION_KEY])
-        if not contract.uint(values['retry_max_record_delay_ms'], 600000):
-            raise ValueError
+        validate_declared_policy({key: values[key] for key in _DECLARED_KEYS})
         start, end = (_time(values[k]) for k in ('retry_validity_start', 'retry_validity_end'))
         if not 0 < (end - start).total_seconds() <= 600:
             raise ValueError

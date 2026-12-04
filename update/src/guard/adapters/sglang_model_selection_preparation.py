@@ -25,6 +25,9 @@ def _assets(version, session):
         if sha256_hex(raw) != digest: raise ValueError('SGLANG_MODEL_SELECTION_ASSET_CHANGED')
         assets[name] = raw
     assets['guard_model_selection_sensor.py'] = (ROOT / 'sglang_model_selection_sensor.py').read_bytes()
+    # Shared protected-source probe; loading is explicitly enabled by the
+    # reviewed bootstrap asset SHA, not by a request or policy field.
+    assets['guard_input_path_sensor.py'] = (ROOT / 'sglang_input_path_sensor.py').read_bytes()
     directory = '/guard-lifecycle/data/' + session
     assets['model-selection-settings.json'] = canonical_json({'schema': 'guard-native-lifecycle-settings/1',
         'session': session, 'output_dir': directory, 'control_path': directory + '/SEALED'})

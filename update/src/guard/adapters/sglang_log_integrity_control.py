@@ -18,7 +18,7 @@ SUFFIXES = {'before': '_before', 'multiline': '_multiline\nGUARD_LINE_TWO', 'cr'
     'html': '_html<script>guard_probe</script><tr data-event-index="fake">guard</tr>', 'after': '_after'}
 
 
-def contract(env, prepared, prepared_path):
+def contract(env, prepared, prepared_path, normal_only=False):
     validate_session(prepared)
     if (env.engine.name != 'sglang' or env.engine.version != prepared['version']
             or 'log_integrity' not in prepared or env.runtime.gpu_count < 1
@@ -49,10 +49,14 @@ def contract(env, prepared, prepared_path):
                 settings[normalized] = value
                 if normalized == '--log-requests-target' and not equals and index + 2 < len(argv) and not argv[index + 2].startswith('--'):
                     raise ValueError('SGLANG_LOG_SETTINGS_UNVERIFIED')
+        header_logging = [row for row in container.get('env', [])
+                          if row.get('name') == 'SGLANG_LOG_REQUEST_HEADERS']
+        named_request_id_only = normal_only is True and header_logging == [
+            {'name': 'SGLANG_LOG_REQUEST_HEADERS', 'value': 'x-request-id'}]
         if (settings.get('--log-requests') is not True or settings.get('--log-requests-format') != 'json'
                 or settings.get('--log-requests-level') != '0'
                 or settings.get('--log-requests-target', 'stdout') != 'stdout'
-                or any(row.get('name') == 'SGLANG_LOG_REQUEST_HEADERS' for row in container.get('env', []))):
+                or (header_logging and not named_request_id_only)):
             raise ValueError('SGLANG_LOG_SETTINGS_UNVERIFIED')
     collection['verify_launch'] = launch
 

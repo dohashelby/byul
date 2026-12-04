@@ -3,7 +3,7 @@ import re
 import time
 import uuid
 from guard.collectors.file import load_bounded_json
-from guard.configuration import GATEWAY_RECORD_SNAPSHOT_OPTION
+from guard.configuration import GATEWAY_RECORD_SNAPSHOT_OPTION, SGLANG_GATEWAY_RECORD_PATH, SGLANG_GATEWAY_PRODUCER_SHA256
 from guard.models import DataOrigin,ExecStatus,canonical_json,sha256_hex,utcnow
 from guard.runtime.bounded import capture_pipes,strict_json
 from guard.runtime.kubernetes_http import KubernetesBindingError,KubernetesHTTP,REQUEST_BINDING_PROFILE,REQUIRED_EVENT_PROFILE
@@ -41,7 +41,9 @@ def finish_required_event(draft, ctx, *, injected_runner):
     ceiling = record_origin_ceiling(ctx.env.data_origin, local_example=injected_runner or ctx.target["lab"])
     snapshot_only = getattr(ctx, '_obs_snapshot_only', False)
     incomplete = bool(ctx._obs_gap or ctx._obs_cleanup)
-    if snapshot_only and draft.status == ExecStatus.COMPLETED and not incomplete:
+    if getattr(ctx, '_obs_staged_gateway', False):
+        ceiling = record_origin_ceiling(ctx.env.data_origin, local_example=injected_runner)
+    elif snapshot_only and draft.status == ExecStatus.COMPLETED and not incomplete:
         ceiling = DataOrigin(ctx.cprobe.process_observation_origin)
     if snapshot_only and incomplete:
         draft.abort_reason = draft.abort_reason or 'OBSERVATION_RECORD_SNAPSHOT_INCOMPLETE'
@@ -50,8 +52,9 @@ def finish_required_event(draft, ctx, *, injected_runner):
 
 class KubernetesRequiredEventExecutor(HttpCheckExecutor):
     name='required_event_record';version='0.2.0';requires_roles=True;requires_route_scope=False;functional_via='engine'
-    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
+    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None,auth_witness_path=None):
         super().__init__(cfg,environ=environ);self.runner=runner;self.expected_target=expected_target_sha256
+        self.auth_witness_path = auth_witness_path
         if self.cfg.get('record_snapshot_only') is True:
             self.requires_roles=False
             self.version='0.2.0+record-snapshot'
@@ -63,6 +66,10 @@ class KubernetesRequiredEventExecutor(HttpCheckExecutor):
             from .kubernetes_credential_copy import SNAPSHOT_VERSION
             self.requires_roles=False
             self.version=SNAPSHOT_VERSION
+
+    def prepared_auth_witness(self, check, env, *, expected_sha256=None):
+        from .kubernetes_audit_auth_witness import prepare
+        return prepare(check, env, self.auth_witness_path, expected_sha256=expected_sha256)
 
     def keys(self):
         if (self.cfg.get('record_snapshot_only') is True or self.cfg.get('copy_record_snapshot_only') is True
@@ -93,7 +100,11 @@ class KubernetesRequiredEventExecutor(HttpCheckExecutor):
         if 'record_snapshot_only' in self.cfg and (
                 self.cfg['record_snapshot_only'] is not True or check.id!='OBS-01'
                 or getattr(check,'collection_profile',None)!=PROFILE
-                or set(self.cfg)-{'target','record_snapshot_only','kubectl_binary','max_duration_seconds'}):
+                or set(self.cfg)-{'target','record_snapshot_only','kubectl_binary','max_duration_seconds',
+                                 SGLANG_GATEWAY_RECORD_PATH, SGLANG_GATEWAY_PRODUCER_SHA256}
+                or SGLANG_GATEWAY_RECORD_PATH in self.cfg and (self.auth_witness_path is None
+                    or type(self.cfg[SGLANG_GATEWAY_RECORD_PATH]) is not str or not self.cfg[SGLANG_GATEWAY_RECORD_PATH]
+                    or self.cfg.get(SGLANG_GATEWAY_PRODUCER_SHA256) != values.get('observation_expected_source_sha256'))):
             raise ValueError('OBSERVATION_RECORD_SNAPSHOT_CONFIGURATION_INVALID')
         if check.id=='PLT-12':
             from . import credential_copy_contract as copy_contract
@@ -139,7 +150,21 @@ class KubernetesRequiredEventExecutor(HttpCheckExecutor):
         except OverflowError:
             raise ValueError('OBSERVATION_CONFIGURATION_INVALID') from None
 
-    def run(self,check,env,policy_values,adapter,workdir):
+    def run(self,check,env,policy_values,adapter,workdir,*,expected_prepared_sha256=None):
+        if self.auth_witness_path is None:
+            return self._run(check,env,policy_values,adapter,workdir)
+        from . import kubernetes_audit_auth_witness as witness
+        from .credential_copy_contract import normalize_policy as normalize_copy_policy
+
+        prepared = self.prepared_auth_witness(check, env, expected_sha256=expected_prepared_sha256)
+        prefix = 'observation' if check.id == 'OBS-01' else 'copy'
+        end = (normalize_policy if check.id == 'OBS-01' else normalize_copy_policy)(policy_values)[1]
+        draft = self._run(check,env,policy_values,adapter,workdir)
+        return witness.attach(draft, check=check, env=env, workdir=workdir, settings=self.cfg,
+            prepared_path=self.auth_witness_path, prepared=prepared, target_sha256=policy_values[prefix + '_target_sha256'],
+            end=end, runner=self.runner)
+
+    def _run(self,check,env,policy_values,adapter,workdir):
         if GATEWAY_RECORD_SNAPSHOT_OPTION in self.cfg:
             return self._gateway_snapshot().run(check,env,policy_values,adapter,workdir)
         self.validate_policy(check,policy_values)
@@ -175,6 +200,7 @@ class KubernetesRequiredEventExecutor(HttpCheckExecutor):
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,
             allow_mutating=False,keys=keys,secrets=[v for v in keys.values() if v],cprobe=transport,workdir=workdir,started=utcnow())
         ctx._obs_snapshot_only=snapshot_only
+        ctx._obs_staged_gateway = SGLANG_GATEWAY_RECORD_PATH in self.cfg
         if snapshot_only:ctx.http_probe_profile=profile
         return self._finish(ctx)
 
@@ -240,7 +266,41 @@ class KubernetesRequiredEventExecutor(HttpCheckExecutor):
         return ({key:{'value':value,'collected':verified} for key,(value,verified) in observations.items()},normal,
                 [{'step':step,'attempted':False} for step in ctx.check.challenge_steps],summary)
 
+    def _collect_staged_gateway(self, ctx):
+        from .sglang_gateway_audit import DIAGNOSTICS, read_record
+
+        receipt = digest = None
+        diagnostic = None
+        try:
+            receipt, digest = read_record(self.cfg[SGLANG_GATEWAY_RECORD_PATH], env=ctx.env,
+                                          transport=ctx.cprobe, values=ctx.policy_values)
+            ctx.cprobe._verify()
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+            receipt = digest = None
+            diagnostic = str(error) if str(error) in DIAGNOSTICS else 'SGLANG_GATEWAY_RECORD_UNAVAILABLE'
+        observed = receipt is not None
+        ctx._obs_cleanup = list(ctx.cprobe.cleanup_errors)
+        ctx._obs_gap = not observed or bool(ctx._obs_cleanup)
+        capture = {'stage': 'staged-gateway-record', 'collected': observed, 'receipt_sha256': digest,
+                   'gateway_audit_receipt': receipt, 'engine_probe_generation_verified': observed,
+                   'diagnostic': diagnostic}
+        records = [receipt['record']] if observed else None
+        missing = [{'case_id': None, 'event': event, 'reason': 'independent_trigger_and_collection_time_unverified'}
+                   for event in ctx.policy_values['observation_required_events']]
+        observations = {
+            'required_event_trials': (None, False), 'required_event_records': (records, observed),
+            'required_event_matches': (None, False), 'required_event_missing': (missing, True),
+            'required_event_conflict_candidates': (None, False), 'required_event_collection': ([capture], True),
+            'required_event_records_collected': (observed, True), 'required_event_producer_authenticated': (False, True),
+            'required_event_independent_trigger_verified': (False, True), 'required_event_scope_complete': (False, True),
+        }
+        normal = {'attempted': False, 'succeeded': None, 'detail': 'Read a staged Gateway audit record.'}
+        return ({key: {'value': value, 'collected': collected} for key, (value, collected) in observations.items()},
+                normal, [{'step': step, 'attempted': False} for step in ctx.check.challenge_steps],
+                {'profile': PROFILE, 'capture': capture, 'fixture': {'scope': 'sglang-staged-gateway-record'}})
+
     def collect(self,ctx):
+        if getattr(ctx, '_obs_staged_gateway', False):return self._collect_staged_gateway(ctx)
         if getattr(ctx,'_obs_snapshot_only',False):return self._collect_snapshot(ctx)
         values=ctx.policy_values;start,end=normalize_policy(values)
         summary={'profile':PROFILE,'trials':[],'snapshots':[],'collection':[],'diagnostic_codes':[],

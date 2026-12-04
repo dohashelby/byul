@@ -14,7 +14,8 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from guard.configuration import REVIEWED_NORMAL_CASES, reviewed_check_settings, RETRY_NONOCCURRENCE_OPTION
+from guard.configuration import (NORMAL_GRAPH_CAPTURE_OPTION, OWNED_GRAPH_BOOT_LOG_OPTION, REVIEWED_NORMAL_CASES,
+                                 RETRY_NONOCCURRENCE_OPTION, reviewed_check_settings)
 from guard.executors import registry
 from guard.models import canonical_json, load_pack, sha256_hex
 from tools import campaign_config as campaign
@@ -69,6 +70,23 @@ SCOPED_CONSUMERS = {
     'SUP-13': ('fixed supplied-template type-reference API witness; renderer/worker and full sandbox unqualified',
                {'template_type_candidate_only': True}),
 }
+ENV_S_SCOPED_OVERRIDES = {
+    'OBS-09': ('ordinary engine log and matching native handler on the owned workload',
+               {'candidate_log_integrity_only': True, 'candidate_log_normal_only': True}),
+    **dict.fromkeys(("SUP-05", "SUP-09", "SUP-11"),
+        ("owned configuration, installed source or process invocation metadata; enforcement unverified",
+         {"normal_supply_input_snapshot_only": True})),
+    'PLT-07': ('reported egress policy mode on the owned Cilium engine endpoint; sender and packet verdict unverified',
+               {'cilium_egress_status_only': True}),
+    'REQ-06': ('installed Responses observer sources and bootstrap assets; actual object and worker effects unverified',
+               {'stored_source_metadata_only': True}),
+    'REQ-11': ('ordinary model-bound JSON and SSE pairs; input consumer and worker attribution unverified',
+               reviewed_check_settings('REQ-11')),
+    'REQ-20': ('source-bound startup capture report and call metadata from the same owned Pod; GPU replay unverified',
+               {NORMAL_GRAPH_CAPTURE_OPTION: True, OWNED_GRAPH_BOOT_LOG_OPTION: True}),
+    'SUP-13': ('fixed model template file digests in the owned engine; runtime selection and renderer enforcement unverified',
+               {'model_template_snapshot_only': True}),
+}
 
 WORK = {
     "supply_boot": "SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient",
@@ -88,6 +106,15 @@ WORK = {
     "input_validation": "SGLang native input/rejection/code-selection source and producers",
     "sampling_validation": "Normal sampling HTTP collection connected; native consumption/rejection/structured-output proof remains uncollected",
     "engine_sensor": "SGLang normal CUDA graph capture source/callsite; no full graph safety claim",
+}
+
+ADDITIONAL_SCOPED_CONSUMERS = {
+    'LIF-01': ('owned startup load-call interval; GPU completion and whole resource budgets unverified',
+               {'normal_startup_load_only': True}),
+    'SUP-07': ('owned cache/compiler call metadata; writer/integrity/consumption scope unverified',
+               {'normal_compile_cache_only': True}),
+    'SUP-12': ('owned native safe_open constructor metadata; dependency/fallback/effects scope unverified',
+               {'normal_safetensors_reader_only': True}),
 }
 
 
@@ -121,7 +148,7 @@ def inspect(pack, spec):
         registered = {side: registry.resolve_executor(check.executor, "kubernetes", engine=spec["engine"],
                       version=spec["releases"][side]["version"]) is not None for side in SIDES}
         mode = reviewed_check_settings(cid) if cid in REVIEWED_NORMAL_CASES else {}
-        scope = SCOPED_CONSUMERS.get(cid)
+        scope = SCOPED_CONSUMERS.get(cid) or ADDITIONAL_SCOPED_CONSUMERS.get(cid)
         if scope is not None:
             mode = scope[1]
         rows.append({"check_id": cid, "question": check.question, "executor": check.executor,
@@ -144,7 +171,7 @@ def inspect(pack, spec):
             "runtime_qualified": False, "gpu_execution": False}
 
 
-def configure(pack, spec, environments, policy, targets, *, sides=None, binding="after_baseline"):
+def configure(pack, spec, environments, policy, targets, *, sides=None, binding="after_baseline", environment_s=False):
     """Never silently omit a check or fall back to a local/managed executor."""
     if len(environments) != len(SIDES):
         raise ValueError("SGLANG_CAMPAIGN_TWO_SIDES_REQUIRED")
@@ -155,11 +182,13 @@ def configure(pack, spec, environments, policy, targets, *, sides=None, binding=
     if campaign.selected_checks(pack, environments, policy) != wanted:
         raise ValueError("SGLANG_CAMPAIGN_POLICY_SCOPE_MISMATCH")
     result = campaign.build(pack, environments, wanted, targets, sides=sides, binding=binding)
+    scoped_consumers = {**SCOPED_CONSUMERS, **ENV_S_SCOPED_OVERRIDES} if environment_s else SCOPED_CONSUMERS
     # Generic campaign defaults must not re-enable a different mode on the
     # engine adapter. Explicit side inputs are conflicts, never silently erased.
-    for cid in ORIGINAL_UNREGISTERED & set(wanted):
+    replacements = ORIGINAL_UNREGISTERED | (ENV_S_SCOPED_OVERRIDES.keys() if environment_s else set())
+    for cid in replacements & set(wanted):
         generated = reviewed_check_settings(cid) if cid in REVIEWED_NORMAL_CASES else {}
-        mode = SCOPED_CONSUMERS.get(cid, ('', {}))[1]
+        mode = scoped_consumers.get(cid, ('', {}))[1]
         for key in set(generated) - set(mode):
             for side in SIDES:
                 raw = result.get('sides', {}).get(side, {})
@@ -169,7 +198,7 @@ def configure(pack, spec, environments, policy, targets, *, sides=None, binding=
             if key in section:
                 if section[key] != generated[key]: raise ValueError('SGLANG_CAMPAIGN_MODE_CONFLICT:' + cid)
                 del section[key]
-    for cid, (_, mode) in SCOPED_CONSUMERS.items():
+    for cid, (_, mode) in scoped_consumers.items():
         if cid in wanted and mode:
             section = result.setdefault('check_config', {}).setdefault(cid, {})
             for key, value in mode.items():
@@ -258,6 +287,84 @@ def main(argv=None):
     session = sub.add_parser("profiler-session")
     session.add_argument("--version", required=True)
     session.add_argument("--out", type=Path, required=True)
+    round_sessions = sub.add_parser('environment-s-sessions')
+    round_sessions.add_argument('--out', type=Path, required=True)
+    round_sessions.add_argument('--delay-stage', choices=('model-load', 'worker-ready'), required=True)
+    round_sessions.add_argument('--delay-max-hold-ms', type=int, required=True)
+    round_sessions.add_argument('--observe-source-consumption', action='store_true')
+    supply_sessions = sub.add_parser('environment-s-check-supply-sessions')
+    supply_sessions.add_argument('--sessions', type=Path, required=True)
+    supply_sessions.add_argument('--config', type=Path, required=True)
+    supply_sessions.add_argument('--side', action='append', choices=SIDES)
+    workloads = sub.add_parser('environment-s-workloads')
+    for field in ('sessions', 'inputs', 'out'):
+        workloads.add_argument(f'--{field}', type=Path, required=True)
+    stage_node = sub.add_parser('environment-s-stage-node')
+    stage_node.add_argument('--sessions', type=Path, required=True)
+    stage_node.add_argument('--workloads', type=Path, required=True)
+    stage_node.add_argument('--side', choices=SIDES, required=True)
+    policy = sub.add_parser('environment-s-policy')
+    policy.add_argument('--declarations', type=Path, required=True)
+    policy.add_argument('--out', type=Path, required=True)
+    environments = sub.add_parser('environment-s-environments')
+    targets = sub.add_parser('environment-s-targets')
+    for command_parser in (environments, targets):
+        for field in ('node', 'gpu-query', 'model-inventory', 'out'):
+            command_parser.add_argument(f'--{field}', type=Path, required=True)
+        command_parser.add_argument('--example', action='store_true')
+    for field in ('workloads', 'environment', 'namespace', 'engine-pod', 'probe-pod'):
+        targets.add_argument(f'--{field}', type=Path, required=True)
+    for field in ('cilium-namespace', 'cilium-daemonset', 'cilium-pod'):
+        targets.add_argument(f'--{field}', type=Path)
+    targets.add_argument('--context', required=True)
+    targets.add_argument('--side', choices=SIDES, required=True)
+    gateway = sub.add_parser('environment-s-gateway')
+    for field in ('environment', 'target', 'expectations', 'namespace', 'gateway-before', 'gateway-after',
+                  'service', 'endpoint-slices', 'status', 'out'):
+        gateway.add_argument(f'--{field}', type=Path, required=True)
+    gateway_status = sub.add_parser('environment-s-gateway-status')
+    for field in ('expectations', 'out'):
+        gateway_status.add_argument(f'--{field}', type=Path, required=True)
+    gateway_status.add_argument('--port', type=int, required=True)
+    gateway_status.add_argument('--kind', choices=('gateway', 'collectors'), default='gateway')
+    gateway_response = sub.add_parser('environment-s-gateway-response')
+    for field in ('gateway', 'environment', 'target', 'out'):
+        gateway_response.add_argument(f'--{field}', type=Path, required=True)
+    gateway_response.add_argument('--port', type=int, required=True)
+    obs01 = sub.add_parser('environment-s-obs01-record')
+    for field in ('gateway', 'status', 'journal', 'producer', 'out'):
+        obs01.add_argument(f'--{field}', type=Path, required=True)
+    for field in ('producer-sha256', 'request-sha256', 'actor-sha256'):
+        obs01.add_argument(f'--{field}', required=True)
+    obs01.add_argument('--collection-session')
+    obs01.add_argument('--response-capture', type=Path)
+    snapshot = sub.add_parser('environment-s-obs11-snapshot')
+    snapshot.add_argument('--kind', choices=('management-source', 'observations', 'collector-status'), required=True)
+    snapshot.add_argument('--journal', type=Path, required=True)
+    snapshot.add_argument('--out', type=Path, required=True)
+    obs11 = sub.add_parser('environment-s-obs11-package')
+    for field in ('sessions', 'environment', 'target', 'policy', 'selection', 'source', 'before', 'after', 'out'):
+        obs11.add_argument(f'--{field}', type=Path, required=True)
+    for field in ('outage-selection', 'collector-before', 'collector-failed', 'during', 'recovered-journal', 'collector-recovered'):
+        obs11.add_argument(f'--{field}', type=Path)
+    obs11.add_argument('--notice-marker', type=Path)
+    obs11.add_argument('--notice-acknowledgement', type=Path)
+    obs11.add_argument('--side', choices=SIDES, required=True)
+    obs11.add_argument('--runtime-environment', required=True)
+    obs11.add_argument('--max-source-clock-error-ms', type=int, required=True)
+    obs11_publish = sub.add_parser('environment-s-obs11-publish')
+    for field in ('bundle', 'workloads', 'environment', 'target'):
+        obs11_publish.add_argument(f'--{field}', type=Path, required=True)
+    obs11_publish.add_argument('--side', choices=SIDES, required=True)
+    obs11_mark = sub.add_parser('environment-s-obs11-mark-gap')
+    for field in ('environment', 'target', 'policy', 'source', 'normal-after', 'during', 'failed', 'out'):
+        obs11_mark.add_argument(f'--{field}', type=Path, required=True)
+    for field in ('runtime-environment', 'record', 'event-id'):
+        obs11_mark.add_argument(f'--{field}', required=True)
+    obs11_mark.add_argument('--max-source-clock-error-ms', type=int, required=True)
+    obs11_ack = sub.add_parser('environment-s-obs11-acknowledge')
+    obs11_ack.add_argument('--marker', type=Path, required=True)
+    obs11_ack.add_argument('--out', type=Path, required=True)
     combined = sub.add_parser('combined-session')
     combined.add_argument('--version', required=True)
     combined.add_argument('--out', type=Path, required=True)
@@ -271,6 +378,13 @@ def main(argv=None):
     combined.add_argument('--include-cuda-graph', action='store_true')
     combined.add_argument('--include-stored-responses', action='store_true')
     combined.add_argument('--include-audit-auth', action='store_true')
+    combined.add_argument('--include-supply', action='store_true')
+    supply_collect = sub.add_parser('collect-supply')
+    for field in ('environment', 'target', 'prepared', 'out'):
+        supply_collect.add_argument('--' + field, type=Path, required=True)
+    supply_collect.add_argument('--slot', choices=('sup07', 'sup12', 'supconsumption'), required=True)
+    supply_collect.add_argument('--seal', action='store_true')
+    supply_collect.add_argument('--kubectl', default='kubectl')
     combined.add_argument('--initialization-delay-stage', choices=('model-load', 'worker-ready'))
     combined.add_argument('--initialization-delay-max-hold-ms', type=int)
     recording = sub.add_parser("profiler-recording")
@@ -365,10 +479,156 @@ def main(argv=None):
         config.add_argument("--" + field, type=Path, required=True)
     config.add_argument("--sides", type=Path)
     config.add_argument("--fragment", action="append", default=[], metavar="[SIDE=]PATH")
+    config.add_argument('--environment-s-sessions', type=Path)
+    config.add_argument('--environment-s-obs01-producer', type=Path)
+    config.add_argument('--environment-s-obs01-producer-sha256')
+    config.add_argument('--environment-s-plt12-mounted-file', action='store_true')
+    config.add_argument('--environment-s-observe-source-consumption', action='store_true')
+    config.add_argument('--environment-s-obs11-dependencies', type=Path)
+    for side in SIDES:
+        config.add_argument(f'--{side}-startup-target', type=Path)
     config.add_argument("--binding", choices=sorted(campaign.CANDIDATE_BINDINGS), default="after_baseline")
     args = parser.parse_args(argv)
-    if args.out.exists():
+    if getattr(args, 'out', None) is not None and args.out.exists():
         raise SystemExit("SGLANG_CAMPAIGN_OUTPUT_EXISTS")
+    if args.command == 'environment-s-sessions':
+        from tools import sglang_env_s_sessions
+
+        sglang_env_s_sessions.validate_releases(read_spec(args.spec))
+        result = sglang_env_s_sessions.prepare(args.out, delay_stage=args.delay_stage,
+            delay_max_hold_ms=args.delay_max_hold_ms, observe_source_consumption=args.observe_source_consumption)
+        print(json.dumps({'out': str(args.out), 'versions': [row['version'] for row in result['sides'].values()],
+                          'obs11_records_prepared': 0, 'runtime_qualified': False, 'gpu_execution': False}))
+        return
+    if args.command == 'environment-s-workloads':
+        from tools import sglang_env_s_workloads
+
+        result = sglang_env_s_workloads.render(args.sessions, args.inputs, args.out, read_spec(args.spec))
+        print(json.dumps({'out': str(args.out), 'versions': [row['version'] for row in result['sides'].values()],
+                          'live_target_bound': result['live_target_bound'], 'gpu_execution': result['gpu_execution']}))
+        return
+    if args.command == 'environment-s-check-supply-sessions':
+        import tomllib
+        from tools import sglang_env_s_sessions
+
+        raw = args.config.read_text(encoding='utf-8')
+        config = json.loads(raw) if args.config.suffix == '.json' else tomllib.loads(raw)
+        verified = sglang_env_s_sessions.validate_supply_bindings(
+            args.sessions, config, load_pack(args.pack), sides=tuple(args.side or SIDES))
+        print(json.dumps({'verified_supply_bindings': verified}))
+        return
+    if args.command == 'environment-s-stage-node':
+        from tools import sglang_env_s_workloads
+
+        result = sglang_env_s_workloads.stage_node(args.sessions, args.workloads, args.side)
+        print(json.dumps(result))
+        return
+    if args.command == 'environment-s-policy':
+        from tools import sglang_env_s_policy
+
+        result = sglang_env_s_policy.prepare(load_pack(args.pack), read_spec(args.spec), args.declarations, args.out)
+        print(json.dumps({'out': str(args.out), 'checks_per_side': result['checks_per_side'],
+                          'execution_rows': result['execution_rows'], 'data_origin': result['data_origin']}))
+        return
+    if args.command in {'environment-s-environments', 'environment-s-targets'}:
+        from tools import sglang_env_s_targets
+
+        if args.command == 'environment-s-environments':
+            result = sglang_env_s_targets.prepare_environments(spec=read_spec(args.spec), node_path=args.node,
+                gpu_path=args.gpu_query, inventory_path=args.model_inventory, example=args.example, out=args.out)
+            print(json.dumps({'out': str(args.out), 'environments': sorted(result['environments']),
+                              'data_origin': result['data_origin'], 'live_cluster_contacted': False}))
+            return
+        cilium = {name: getattr(args, name.replace('-', '_')) for name in (
+            'cilium-namespace', 'cilium-daemonset', 'cilium-pod') if getattr(args, name.replace('-', '_')) is not None}
+        result = sglang_env_s_targets.prepare(spec=read_spec(args.spec), workload_path=args.workloads, side=args.side,
+            environment_path=args.environment, namespace_path=args.namespace, engine_path=args.engine_pod,
+            probe_path=args.probe_pod, node_path=args.node, gpu_path=args.gpu_query, inventory_path=args.model_inventory,
+            context=args.context, example=args.example, out=args.out, cilium_paths=cilium or None)
+        print(json.dumps({'out': str(args.out), 'side': result['side'], 'version': result['version'],
+                          'data_origin': result['data_origin'], 'live_cluster_contacted': False, 'gpu_execution': False}))
+        return
+    if args.command in {'environment-s-gateway', 'environment-s-gateway-status', 'environment-s-gateway-response'}:
+        from tools import sglang_env_s_gateway
+
+        if args.command == 'environment-s-gateway-response':
+            receipt = sglang_env_s_gateway.capture_response(gateway=args.gateway, environment=args.environment,
+                target=args.target, port=args.port, out=args.out)
+            print(json.dumps({'out': str(args.out), 'request_sha256': receipt['request_sha256'],
+                              'response_body_sha256': receipt['response_body_sha256']}))
+            return
+        if args.command == 'environment-s-gateway-status':
+            digest = sglang_env_s_gateway.capture_status(expectations=args.expectations, port=args.port, out=args.out,
+                                                         kind=args.kind)
+            print(json.dumps({'out': str(args.out), 'status_sha256': digest}))
+            return
+        paths = {name: getattr(args, name.replace('-', '_')) for name in (
+            'environment', 'target', 'expectations', 'namespace', 'gateway-before', 'gateway-after',
+            'service', 'endpoint-slices', 'status')}
+        result = sglang_env_s_gateway.prepare(paths=paths, out=args.out)
+        print(json.dumps({'out': str(args.out), 'data_origin': result['data_origin'],
+                          'policy_profile': result['policy_profile'], 'saved_records_consistent': True}))
+        return
+    if args.command == 'environment-s-obs11-snapshot':
+        from tools import sglang_env_s_obs11
+
+        result = sglang_env_s_obs11.snapshot(args.journal, args.out, kind=args.kind)
+        print(json.dumps({'out': str(args.out), 'journal_sha256': result['journal_sha256']}))
+        return
+    if args.command == 'environment-s-obs01-record':
+        from tools import sglang_env_s_obs01
+
+        result = sglang_env_s_obs01.prepare(gateway=args.gateway, status=args.status, journal=args.journal,
+            producer=args.producer, producer_sha256=args.producer_sha256, request_sha256=args.request_sha256,
+            actor_sha256=args.actor_sha256, out=args.out, collection_session=args.collection_session,
+            response_capture=args.response_capture)
+        print(json.dumps({'out': str(args.out), 'record_sha256': result['record_sha256'],
+                          'data_origin': result['data_origin']}))
+        return
+    if args.command == 'environment-s-obs11-package':
+        from guard.collectors.file import load_bounded_json, load_environment, load_policy
+        from tools import sglang_env_s_obs11, sglang_env_s_obs11_outage
+
+        outage = {field: getattr(args, field.replace('-', '_')) for field in sglang_env_s_obs11_outage.SOURCES}
+        if (args.outage_selection is not None or any(outage.values())) and not (args.outage_selection and all(outage.values())):
+            parser.error('OBS-11 outage inputs must be provided together')
+        notice = {'marker': args.notice_marker, 'acknowledgement': args.notice_acknowledgement}
+        if any(notice.values()) and not all(notice.values()):
+            parser.error('OBS-11 notice marker and acknowledgement must be provided together')
+        result = sglang_env_s_obs11.package(rounds=args.sessions, side=args.side, env=load_environment(args.environment),
+            target=load_bounded_json(args.target), policy=load_policy(args.policy, load_pack(args.pack)),
+            runtime_environment=args.runtime_environment, selection=load_bounded_json(args.selection),
+            max_source_clock_error_ms=args.max_source_clock_error_ms, source=args.source, before=args.before,
+            after=args.after, out=args.out, outage=outage if args.outage_selection else None,
+            outage_selection=load_bounded_json(args.outage_selection) if args.outage_selection else None,
+            notice=notice if all(notice.values()) else None)
+        print(json.dumps({'out': str(args.out), 'normal_arrival_count': result['normal_arrival_count'],
+                          'recovered_outage_count': result['recovered_outage_count'],
+                          'data_origin': result['data_origin'], 'outage_and_alert_assessed': False,
+                          'notices_observed': len(result.get('notice_timing', ())), 'gpu_execution': False}))
+        return
+    if args.command in {'environment-s-obs11-mark-gap', 'environment-s-obs11-acknowledge'}:
+        from guard.collectors.file import load_bounded_json, load_environment, load_policy
+        from tools import sglang_env_s_obs11_notice
+
+        if args.command == 'environment-s-obs11-acknowledge':
+            result = sglang_env_s_obs11_notice.acknowledge(args.marker, args.out)
+        else:
+            result = sglang_env_s_obs11_notice.mark(source=args.source, normal_after=args.normal_after,
+                during=args.during, failed=args.failed, env=load_environment(args.environment),
+                target=load_bounded_json(args.target), policy=load_policy(args.policy, load_pack(args.pack)),
+                environment=args.runtime_environment, record=args.record, event_id=args.event_id,
+                clock_error_ms=args.max_source_clock_error_ms, out=args.out)
+        print(json.dumps({'out': str(args.out), 'schema': result['schema']}))
+        return
+    if args.command == 'environment-s-obs11-publish':
+        from guard.collectors.file import load_bounded_json, load_environment
+        from tools import sglang_env_s_obs11
+
+        result = sglang_env_s_obs11.publish(bundle=args.bundle, workloads_path=args.workloads,
+            env=load_environment(args.environment), target=load_bounded_json(args.target), side=args.side)
+        print(json.dumps(result))
+        return
     if args.command == 'startup-target':
         from guard.collectors.file import load_bounded_json
         from guard.models import Environment
@@ -394,9 +654,23 @@ def main(argv=None):
                                 include_initialization=args.include_initialization, initialization_delay=delay,
                                 include_usage_network=args.include_usage_network, include_model_selection=args.include_model_selection,
                                 include_input_path=args.include_input_path, include_request_flow=args.include_request_flow,
-                                include_scheduler_flow=args.include_scheduler_flow,include_cuda_graph=args.include_cuda_graph,include_stored_responses=args.include_stored_responses,include_audit_auth=args.include_audit_auth)
+                                include_scheduler_flow=args.include_scheduler_flow,include_cuda_graph=args.include_cuda_graph,include_stored_responses=args.include_stored_responses,include_audit_auth=args.include_audit_auth,include_supply=args.include_supply)
         print(json.dumps({'out': str(args.out), 'public_assets': len(receipt['assets']),
             'private_file_count': len(receipt['private_files']), 'runtime_qualified': False, 'gpu_execution': False}))
+        return
+    if args.command == 'collect-supply':
+        from guard.adapters.engine_provider import get_provider
+        from guard.collectors.file import load_bounded_json, load_environment
+        from guard.collectors.owned_profiler import collect
+        from guard.runtime.engine_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
+        env, target, prepared = load_environment(args.environment), load_bounded_json(args.target), load_bounded_json(args.prepared)
+        strategy = get_provider(env.engine.name).evidence_contract('supply_candidate_collection', env, prepared,
+            args.slot, 'seal' if args.seal else 'read')
+        value = collect(KubernetesHTTP(target, env, duration=60, binary=args.kubectl, profile=REQUEST_BINDING_PROFILE),
+            strategy, target=target, target_sha256=sha256_hex(canonical_json(target)), kind='supply')
+        _write_new(args.out, value)
+        print(json.dumps({'out': str(args.out), 'slot': args.slot, 'data_origin': value['data_origin'],
+                          'runtime_qualified': False, 'gpu_execution': False}))
         return
     if args.command == 'collect-audit-auth':
         from guard.adapters.engine_provider import get_provider
@@ -710,16 +984,64 @@ def main(argv=None):
     elif args.command == "summarize":
         value = summarize(json.loads(args.report.read_text(encoding="utf-8")), spec, pack)
     else:
-        from guard.collectors.file import load_environment, load_policy
+        from guard.collectors.file import load_bounded_json, load_environment, load_policy
         environments = [load_environment(args.baseline), load_environment(args.candidate)]
         policy = load_policy(args.policy, pack)
         sides = json.loads(args.sides.read_text(encoding="utf-8")) if args.sides else None
         value = configure(pack, spec, environments, policy,
                           {"baseline": args.baseline_target, "candidate": args.candidate_target},
-                          sides=sides, binding=args.binding)
+                          sides=sides, binding=args.binding, environment_s=args.environment_s_sessions is not None)
         fragments = [(side, campaign.load_fragment(path)) for side, path in map(campaign._side_path, args.fragment)]
+        startup_targets = (args.baseline_startup_target, args.candidate_startup_target)
+        if any(startup_targets) and not args.environment_s_sessions:
+            raise ValueError('SGLANG_ENV_S_STARTUP_TARGETS_REQUIRE_SESSIONS')
+        if (args.environment_s_obs01_producer is not None or args.environment_s_obs01_producer_sha256 is not None
+                ) and not args.environment_s_sessions:
+            raise ValueError('SGLANG_ENV_S_OBS01_REQUIRES_SESSIONS')
+        if args.environment_s_plt12_mounted_file and not args.environment_s_sessions:
+            raise ValueError('SGLANG_ENV_S_PLT12_REQUIRES_SESSIONS')
+        if args.environment_s_observe_source_consumption and not args.environment_s_sessions:
+            raise ValueError('SGLANG_ENV_S_SOURCE_CONSUMPTION_REQUIRES_SESSIONS')
+        if args.environment_s_obs11_dependencies is not None and not args.environment_s_sessions:
+            raise ValueError('SGLANG_ENV_S_OBS11_REQUIRES_SESSIONS')
+        if args.environment_s_sessions:
+            from tools import sglang_env_s_sessions
+
+            sglang_env_s_sessions.validate_releases(spec)
+            required_checks = set(sglang_env_s_sessions.PREPARED_CHECKS) | {'OBS-11'}
+            if args.binding != 'after_baseline' or not required_checks <= set(value['update']['allowed_checks']):
+                raise ValueError('SGLANG_ENV_S_SESSION_CAMPAIGN_SCOPE_INVALID')
+            if not all(startup_targets):
+                raise ValueError('SGLANG_ENV_S_STARTUP_TARGETS_REQUIRED')
+            targets = (args.baseline_target, args.candidate_target, *startup_targets)
+            if len({path.resolve() for path in targets}) != len(targets):
+                raise ValueError('SGLANG_ENV_S_TARGET_PATH_REUSED')
+            if args.candidate_target.exists() or args.candidate_startup_target.exists():
+                raise ValueError('KUBERNETES_CANDIDATE_BINDING_MUST_BE_FRESH')
+            value['update']['baseline_evidence_checkpoint'] = True
+            fragment = sglang_env_s_sessions.fragment(args.environment_s_sessions,
+                obs01_producer=args.environment_s_obs01_producer,
+                obs01_producer_sha256=args.environment_s_obs01_producer_sha256,
+                plt12_mounted_file=args.environment_s_plt12_mounted_file,
+                observe_source_consumption=args.environment_s_observe_source_consumption)
+            if args.environment_s_obs11_dependencies is not None:
+                from guard.configuration import COLLECTION_DEPENDENCIES_OPTION
+                from guard.executors.log_collection_gap import validate_dependencies, validate_policy_shape
+
+                declarations = load_bounded_json(args.environment_s_obs11_dependencies)
+                values = policy.values.get('OBS-11')
+                validate_policy_shape(values)
+                validate_dependencies(declarations, records=values['required_records'], checks=pack.checks,
+                                      allowed=set(value['update']['allowed_checks']))
+                for side in SIDES:
+                    fragment['sides'][side]['check_config']['OBS-11'] = {COLLECTION_DEPENDENCIES_OPTION: declarations}
+            for side, path in zip(SIDES, startup_targets, strict=True):
+                fragment['sides'][side]['check_config']['LIF-07']['target'] = str(path)
+            fragments.append((None, fragment))
         merged = campaign.merge_fragments(value, pack, fragments)
-        campaign.write(value, args.out)
+        if args.environment_s_sessions:
+            sglang_env_s_sessions.validate_supply_bindings(args.environment_s_sessions, value, pack)
+        campaign.write(value, args.out, exclusive=True)
         print(json.dumps({"out": str(args.out), "selected": len(value["update"]["allowed_checks"]),
                           "fragments": merged, "declarations": campaign.operator_declarations(pack, value)},
                          ensure_ascii=False))

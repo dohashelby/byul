@@ -16,6 +16,8 @@ from guard.models import canonical_json, load_pack
 from guard.runtime.kubernetes_http import KubernetesBindingError
 from guard.runtime.kubernetes_transition import KubernetesTransition
 from guard.store import Store
+from guard.store.bundle import restore_bundle
+from guard.store.integrity import file_sha256
 from tests.builders import baseline_pack, policy, T0
 from tests.test_kubernetes_request_binding import World, env, target, VALUES
 from tools.j02_run_config import ROOT as UPDATE_ROOT, _row as j02_row
@@ -83,6 +85,35 @@ def test_prepare_stop_wait_candidate_ready_is_read_only_and_not_gpu_release(tmp_
     assert all("get" in call and not any(op in call for op in ("apply","delete","patch","exec")) for call in pair.calls)
 
 
+def test_checkpointed_teardown_and_candidate_have_separate_bounded_windows():
+    from types import SimpleNamespace
+
+    clock = Clock()
+    baseline = SimpleNamespace(deadline=None)
+    candidate = SimpleNamespace(deadline=None, _verify=lambda **options: {})
+    gate = object.__new__(KubernetesTransition)
+    gate.require_baseline_absence = True
+    gate.duration = 1.0
+    gate.clock = clock
+    gate.sleep = clock.sleep
+    gate.interval = .1
+    gate.events = []
+    gate.transports = {"baseline": baseline}
+    gate._candidate_target_paths = lambda: ()
+    gate._baseline_pod = lambda transport, role: (None, clock.value >= .8)
+    gate._candidate_targets_published = lambda: clock.value > 1.2
+    gate._load = lambda side: candidate
+    gate._verify_pair = lambda: None
+    gate._candidate_admitted = lambda transport, pods: clock.value > 1.5
+
+    absences = []
+    gate.candidate_ready(on_baseline_absent=lambda: absences.append(clock.value))
+    assert len(absences) == 1
+    assert absences[0] < gate.duration < clock.value < gate.deadline
+    assert gate.deadline == pytest.approx(absences[0] + gate.duration)
+    assert baseline.deadline == gate.deadline
+
+
 @pytest.mark.parametrize("mode",["still-running","replaced"])
 def test_failed_stop_or_replacement_requires_operator_recovery(tmp_path,mode):
     pair=Pair(stop=mode!="still-running",replace=mode=="replaced");clock=Clock()
@@ -100,6 +131,143 @@ def test_update_cli_sides_evidence_report_and_failed_candidate_preserve_baseline
 @pytest.mark.parametrize("stop",[True,False])
 def test_full_j02_config_reaches_update_evidence_and_report(tmp_path,monkeypatch,stop):
     _update_cli(tmp_path,monkeypatch,stop,mixed=True)
+
+
+@pytest.mark.parametrize("scenario", ["complete", "archive-failed", "early-binding", "early-overlay", "delayed-overlay"])
+def test_staged_update_checkpoints_exact_baseline_before_candidate_activation(tmp_path, monkeypatch, scenario):
+    archive_failure = scenario == 'archive-failed'
+    completed = scenario in {'complete', 'delayed-overlay'}
+    early = scenario in {'early-binding', 'early-overlay'}
+    pair = Pair()
+    baseline, candidate = pair.worlds
+    candidate.target['kubernetes']['run_id'] = 'fixture-new-generation'
+    candidate.target['kubernetes']['probe'].update(pod='candidate-probe',
+        pod_uid='00000000-0000-0000-0000-000000000098', container_id='containerd://' + 'f' * 64,
+        pod_ip='127.0.0.4')
+    candidate.mutate = lambda role, value, _after: (
+        value['metadata']['labels'].update({'guard.run': 'fixture-new-generation'}) if role != 'namespaces' else None)
+    config_path = tmp_path / 'update.toml'
+    output = tmp_path / 'updates'
+    store_path = tmp_path / 'store'
+    baseline_target, candidate_target = (tmp_path / f'{side}.json' for side in ('baseline', 'candidate'))
+    overlay = tmp_path / 'candidate-check-target.json'
+    baseline_target.write_bytes(canonical_json(baseline.target))
+    unrelated = pair.envs[0].model_copy(update={'id': 'ENV-UNRELATED-BASELINE-CHECKPOINT'}).seal()
+    Store(store_path).put(unrelated)
+    calls = []
+    checked = {'engine': 0, 'probe': 0}
+    no_pod = {"returncode": 0, "stdout_bytes": b"", "stderr_bytes": b"", "capture": {"complete": True}}
+
+    def runner(argv, **kwargs):
+        if 'namespace' in argv:
+            namespace = argv[argv.index('namespace') + 1]
+            role = next(item for item in baseline.target['kubernetes'].values()
+                        if isinstance(item, dict) and item['namespace'] == namespace)
+            document = {'kind': 'Namespace', 'metadata': {'name': namespace, 'uid': role['namespace_uid']}}
+            return {**no_pod, 'stdout_bytes': canonical_json(document)}
+        if '--ignore-not-found' in argv:
+            assert not archive_failure
+            checkpoint, = output.glob('*/baseline-checkpoint/checkpoint.json')
+            receipt = json.loads(checkpoint.read_bytes())
+            assert receipt['candidate_transition_eligible']
+            assert file_sha256(checkpoint.with_name('evidence.zip')) == receipt['bundle']['sha256']
+            role = 'engine' if 'engine-pod' in argv else 'probe'
+            checked[role] += 1
+            calls.append(role)
+            if role == 'probe' and checked[role] == 1 and early:
+                premature = overlay if scenario == 'early-overlay' else candidate_target
+                assert not premature.exists()
+                premature.write_bytes(canonical_json(candidate.target))
+            if checked[role] >= 2:
+                return no_pod
+            return pair.runner(argv, **kwargs) if role == 'engine' else baseline.runner(argv, **kwargs)
+        if 'candidate-probe' in argv or 'candidate-pod' in argv:
+            assert calls == ['engine', 'probe'] * (4 if scenario == 'delayed-overlay' else 3)
+            return candidate.runner(argv, **kwargs)
+        return pair.runner(argv, **kwargs)
+
+    clock = Clock()
+
+    def advance(delay):
+        clock.sleep(delay)
+        markers = list(output.glob('*/baseline-absence.json'))
+        if markers and not candidate_target.exists():
+            assert len(markers) == 1 and completed
+            checkpoint = markers[0].parent / 'baseline-checkpoint/checkpoint.json'
+            assert json.loads(markers[0].read_bytes())['checkpoint_sha256'] == file_sha256(checkpoint)
+            candidate_target.write_bytes(canonical_json(candidate.target))
+        elif markers and scenario == 'delayed-overlay' and not overlay.exists():
+            assert not any('candidate-pod' in call for call in pair.calls)
+            overlay.write_bytes(canonical_json(candidate.target))
+
+    original = application.KubernetesTransition
+    def transition(*args, **kwargs):
+        if scenario in {'early-overlay', 'delayed-overlay'}:
+            kwargs['candidate_target_paths'] = (overlay,)
+        return original(*args, **kwargs, runner=runner, clock=clock, sleep=advance)
+
+    monkeypatch.setattr(application, 'KubernetesTransition', transition)
+    monkeypatch.setitem(registry.EXECUTORS, 'request_binding:kubernetes', lambda raw:
+        KubernetesRequestBindingExecutor(raw['request_binding'], runner=runner))
+    if archive_failure:
+        def save_failure(*args, **kwargs):
+            raise OSError('EXAMPLE checkpoint writer failed')
+        monkeypatch.setattr(application, 'publish_baseline_checkpoint', save_failure)
+    config = {'executors': {'request_binding': 'kubernetes'}, 'adapter': {'name': 'vllm'},
+              'update': {'mode': 'external', 'kubernetes_candidate_binding': 'after_baseline',
+                         'baseline_evidence_checkpoint': True, 'transition_poll_interval': 0.01},
+              'sides': {side: {'request_binding': {'target': str(path)}}
+                        for side, path in (('baseline', baseline_target), ('candidate', candidate_target))}}
+    config_path.write_text(dumps_toml(config), encoding='utf-8')
+    pack = baseline_pack()
+    pol = policy(pack.ref(), scope={'include': ['REQ-11']}, values={'REQ-11': VALUES})
+    args = ['update', '--pack', str(pack.path), '--config', str(config_path),
+            '--store', str(store_path), '--output', str(output), '--as-of', T0.isoformat()]
+    for side, value in zip(('baseline', 'candidate', 'policy'), (*pair.envs, pol), strict=True):
+        path = tmp_path / f'{side}-ref.json'
+        path.write_bytes(canonical_json(value.to_dict()))
+        args.extend(['--' + side, str(path)])
+    result = CliRunner().invoke(app, args)
+    if result.exception is not None and not isinstance(result.exception, SystemExit):
+        raise result.exception
+    assert result.exit_code == int(not completed), (result.output, repr(result.exception))
+    store = Store(store_path)
+    evidence = {e.side.value: e for e in store.iter_kind('EVD')}
+    assert evidence['baseline'].execution.status.value == 'COMPLETED'
+    report, = store.iter_kind('RPT')
+    assert all(item.ref() in report.inputs_manifest for item in evidence.values())
+    if archive_failure:
+        assert not calls and not candidate_target.exists() and not candidate.packets
+        assert evidence['candidate'].execution.abort_reason == 'BASELINE_CHECKPOINT_UNAVAILABLE'
+        assert not list(output.glob('*/baseline-checkpoint'))
+        return
+    checkpoint, = output.glob('*/baseline-checkpoint/checkpoint.json')
+    receipt = json.loads(checkpoint.read_bytes())
+    ref = evidence['baseline'].ref()
+    assert receipt['evidence']['REQ-11']['ref'] == ref.model_dump(mode='json')
+    assert receipt['missing_current_attempt_checks'] == []
+    assert not receipt['baseline_pod_absence_verified'] and not receipt['gpu_release_verified']
+    restored = tmp_path / 'restored'
+    restore_bundle(checkpoint.with_name('evidence.zip'), restored)
+    restored_store = Store.read_only(restored)
+    assert [item.ref() for item in restored_store.iter_kind('EVD')] == [ref]
+    assert unrelated.ref() not in [item.ref() for item in restored_store.iter_kind('ENV')]
+    diagnostics = {artifact.name: json.loads((store_path / artifact.path).read_bytes())
+                   for artifact in report.diagnostic_artifacts}
+    assert diagnostics['baseline-checkpoint.json'] == receipt
+    events = diagnostics['kubernetes-transition.json']['events']
+    if early:
+        assert evidence['candidate'].execution.status.value == 'ABORTED'
+        assert 'CANDIDATE_BINDING_PUBLISHED_BEFORE_BASELINE_ABSENCE' in events
+        assert not candidate.packets and 'baseline-absence.json' not in diagnostics
+        return
+    assert evidence['candidate'].execution.status.value == 'COMPLETED'
+    assert diagnostics['baseline-absence.json']['checkpoint_sha256'] == file_sha256(checkpoint)
+    assert diagnostics['baseline-absence.json']['baseline_pods_absent'] is True
+    assert events.index('BASELINE_PODS_ABSENT') < events.index('CANDIDATE_READY_OBSERVED')
+    if scenario == 'delayed-overlay':
+        assert events.index('BASELINE_PODS_ABSENT') < events.index('WAITING_CANDIDATE_BINDING')
+        assert events.index('WAITING_CANDIDATE_BINDING') < events.index('CANDIDATE_READY_OBSERVED')
 
 
 def _update_cli(tmp_path,monkeypatch,stop,*,mixed):

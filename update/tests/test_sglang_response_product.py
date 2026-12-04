@@ -18,6 +18,89 @@ from tests.test_sglang_response_observation import native,framed,wire,CONTEXT
 from tests.test_sglang_request_identity_collection import packet
 
 
+@pytest.mark.parametrize("version,damaged", [("0.5.22", False), ("0.5.23", False), ("0.5.23", True)])
+def test_strict_campaign_reads_bound_response_source_and_assets_without_http(tmp_path, version, damaged):
+    from guard.configuration import STORED_SOURCE_METADATA_OPTION
+    from guard.core.run import _normalize
+    from guard.executors import run_binding
+    from guard.judges.rule_table import RuleTableJudge
+    from guard.models import DataOrigin, Verdict, load_pack, utcnow
+    from tests.builders import evidence
+    from tests.test_gpu_a_run_inputs import UPDATE
+    from tests.test_kubernetes_sampling import World, normal_sampling_inputs
+    from tests.test_sglang_installed_sources import inventory
+    from tests.test_sglang_snapshot_consumers import rebind
+
+    env, target, _, path = normal_sampling_inputs(tmp_path, version)
+    env, _ = rebind(env, target, version)
+    _, _, prepared = candidate_session(version, include_stored_responses=True)
+    target['engine']['command'] = prepared['launch_command']
+    target['comparison_config'] = {'launch': {'argv': ['--served-model-name', 'fixture-model']}}
+    path.write_bytes(canonical_json(target))
+    prepared_path = tmp_path / 'prepared.json'
+    prepared_path.write_bytes(canonical_json(prepared))
+    options = {'target': str(path), 'prepared': str(prepared_path), STORED_SOURCE_METADATA_OPTION: True}
+    claims = {'stored_origins': ['gateway', 'direct'], 'stored_operations': ['read', 'cancel', 'previous', 'overwrite'],
+              'stored_retention': 'retain-owned-lab-objects'}
+    inputs = {'record_session': prepared['stored_responses']['session']}
+    check = load_pack(UPDATE / 'packs/PACK-BASELINE').checks['REQ-06']
+    _, values = run_binding.effective_values(check, options, env, claims, side='baseline', attempt_id=None,
+        issued_at=utcnow(), valid_from=None, valid_until=None, run_cfg=inputs)
+    executor = build_executor('stored_responses', 'kubernetes', {
+        'stored_responses': options, '_kubernetes_target_sha256': sha256_hex(path.read_bytes())},
+        engine='sglang', version=version)
+    with pytest.raises(ValueError, match='STORED_RESPONSE_SOURCE_SESSION_UNVERIFIED'):
+        executor.prepared_sources(check, env, claims, {'record_session': '0' * 32})
+    _, strategy = executor.prepared_sources(check, env, claims, inputs)
+    world = World(target)
+    for_read = []
+
+    def project_owned(role, doc, _):
+        if role == 'namespaces':
+            for item in doc['items']:
+                item['kind'] = 'Namespace'
+        else:
+            doc['kind'] = 'Pod'
+        if role == 'engine':
+            doc['spec']['containers'][0].update(command=prepared['launch_command'],
+                args=target['comparison_config']['launch']['argv'], env=[{'name': 'PYTHONPATH', 'value': '/guard-lifecycle'}],
+                volumeMounts=[{'name': 'observer', 'mountPath': '/guard-lifecycle', 'readOnly': True}])
+
+    world.mutate = project_owned
+
+    def read_only_runner(argv, **kwargs):
+        assert 'input_bytes' not in kwargs
+        if 'get' in argv:
+            return world.runner(argv, **kwargs)
+        assert 'exec' in argv
+        script = argv[-1]
+        if script == strategy['source_profile']['inventory_script']:
+            for_read.append('installed')
+            document = inventory(strategy['source_profile'])
+            if damaged:
+                source = next(row for row in document['sources'] if row['path'].endswith('serving_responses.py'))
+                source['sha256'] = '0' * 64
+        else:
+            assert script == strategy['asset_profile']['inventory_script']
+            for_read.append('observer')
+            document = {'schema': 'guard-sglang-combined-asset-inventory/1', 'assets': {
+                name: {**identity, 'mount_readonly': True}
+                for name, identity in {**prepared['assets'], **prepared['private_files']}.items()},
+                'mountinfo_sha256': 'a' * 64, 'producer_authenticated': False}
+        return {'returncode': 0, 'stdout_bytes': canonical_json(document), 'stderr_bytes': b'',
+                'capture': {'complete': True}}
+
+    executor.runner = read_only_runner
+    draft = executor.run(check, env, values, get_provider('sglang').adapter(), tmp_path / 'work')
+    report = json.loads(draft.artifacts[0].path.read_bytes())
+    assert for_read == (['installed'] if damaged else ['installed', 'observer']) and not world.execs
+    assert (report['installed'] is None) is damaged
+    assert draft.data_origin == DataOrigin.EXAMPLE
+    evd = evidence(check_id=check.id, observations=_normalize(check, draft)['observations'],
+                   normal=draft.normal_control.model_dump())
+    assert RuleTableJudge().judge(check, evd, check.judge.params, claims).verdicts['security'] == Verdict.UNKNOWN
+
+
 @pytest.mark.parametrize('version,damage',[(v,d) for v in ('0.5.22','0.5.23') for d in (None,'source','process','missing-create','one-create')])
 def test_owned_http_and_native_store_candidates_remain_unqualified(tmp_path,monkeypatch,version,damage):
     env,world,values,pack,_=inputs(tmp_path,operations=['read','cancel'])

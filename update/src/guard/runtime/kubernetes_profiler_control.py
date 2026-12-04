@@ -22,7 +22,10 @@ CONTROL_PATHS = {'start': '/start_profile', 'stop': '/stop_profile',
 
 
 class KubernetesProfilerControlHTTP(KubernetesHTTP):
-    def __init__(self, target, env, *, control_strategy=None, owned_scope=None, **kwargs):
+    def __init__(self, target, env, *, control_strategy=None, owned_scope=None, control_bearer=None, **kwargs):
+        if control_bearer is not None and (control_strategy is None or type(control_bearer) is not str
+                or re.fullmatch(r'[\x21-\x7e]{1,512}', control_bearer) is None):
+            raise KubernetesBindingError()
         if control_strategy is None:
             if (owned_scope is not None or target.get('lab') is not True
                     or not supports(env.engine.name, env.engine.version)):
@@ -42,6 +45,7 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
                 raise KubernetesBindingError()
         super().__init__(target, env, profile=REQUEST_BINDING_PROFILE, **kwargs)
         self._control_strategy = control_strategy
+        self._control_bearer = control_bearer
         self._last_slot = -1; self._control_token = None
         self._trace_receipt = None; self._trace_recovery = None; self._trace_session = None
         self._trace_attempts = []
@@ -113,9 +117,12 @@ class KubernetesProfilerControlHTTP(KubernetesHTTP):
                 body = self._control_strategy['start_body'](slot)
                 if type(body) is not dict or len(canonical_json(body)) > 4096:
                     raise ValueError
+            headers = {'X-Request-Id': request_id}
+            if slot in CONTROL_PATHS and self._control_bearer is not None:
+                headers['Authorization'] = 'Bearer ' + self._control_bearer
             request = {'id': slot, 'method': 'POST', 'mode': 'json',
                 'url': self.endpoint.scheme + '://' + self.endpoint.netloc + path,
-                'headers': {'X-Request-Id': request_id}, 'body': body}
+                'headers': headers, 'body': body}
             probe = self.binding['probe']
             packet = self._call(['--namespace=' + probe['namespace'], 'exec', '-i', probe['pod'],
                 '--container=' + probe['container'], '--', 'python3', '-c', self.source, str(budget)],

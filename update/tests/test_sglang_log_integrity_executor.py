@@ -46,6 +46,10 @@ def world(tmp_path, monkeypatch, version, damage=None):
 
     class Stream:
         def stop(self):
+            if damage == 'attach-forbidden':
+                return {'returncode': 1, 'stdout_bytes': b'',
+                        'stderr_bytes': b'Error from server (Forbidden): cannot create resource "pods/attach"',
+                        'capture': {'complete': False, 'ended_before_stop': True}}
             return {'returncode': 0, 'stdout_bytes': b''.join(raw for stamp, raw in lines),
                     'stderr_bytes': b'', 'capture': {'complete': damage != 'attach-incomplete'}}
     def attach(self, cap, **kwargs):
@@ -88,8 +92,11 @@ def world(tmp_path, monkeypatch, version, damage=None):
                 'private_directory_verified': True}
             return {'returncode': 0, 'stdout_bytes': canonical_json(document), 'stderr_bytes': b'', 'capture': {'complete': True}}
         if 'logs' in argv:
-            return {'returncode': 0, 'stdout_bytes': b''.join(stamp.encode() + b' ' + raw for stamp, raw in lines),
-                'stderr_bytes': b'', 'capture': {'complete': True}}
+            output = b''.join(stamp.encode() + b' ' + raw for stamp, raw in lines)
+            if damage == 'cri-unstamped':
+                output += b'EXAMPLE unstamped fixture\n'
+            return {'returncode': 0, 'stdout_bytes': output,
+                'stderr_bytes': b'', 'capture': {'complete': damage != 'cri-incomplete'}}
         if 'exec' in argv and argv[-1] == strategy['collection']['reader_source']:
             calls['sidecar'] += 1
             document = packet(prepared, 'seal')
@@ -128,6 +135,101 @@ def test_all_trials_reach_raw_native_and_rule_input_without_candidate_pass(tmp_p
     assert draft.normal_control.succeeded is True and all(row.attempted for row in draft.challenges)
     observed = evidence(check_id='OBS-09', observations=_normalize(PACK.checks['OBS-09'], draft)['observations'])
     assert RuleTableJudge().judge(PACK.checks['OBS-09'], observed, PACK.checks['OBS-09'].judge.params, policy).verdicts['security'] == Verdict.UNKNOWN
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_normal_log_scope_only_sends_ordinary_requests(tmp_path, monkeypatch, version):
+    env, _, _, cfg, policy, runner, calls = world(tmp_path, monkeypatch, version)
+    cfg['candidate_log_normal_only'] = True
+    executor = build_executor('log_integrity', 'kubernetes', {'log_integrity': cfg}, engine='sglang', version=version)
+    executor.runner = runner
+    draft = executor.run(PACK.checks['OBS-09'], env, policy, None, tmp_path / 'work')
+
+    assert draft.status is ExecStatus.COMPLETED and draft.data_origin is DataOrigin.EXAMPLE
+    assert calls['http'] == ['before', 'after']
+    assert calls['sidecar'] == 1 and calls['attach'] == 0
+    assert draft.normal_control.succeeded is True
+    assert draft.challenges and all(not row.attempted for row in draft.challenges)
+    assert not draft.observations['log_identity_verified'].collected
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    assert summary['normal_observations_only'] is True
+    assert summary['analysis']['reached'] == ['before', 'after']
+    assert summary['capture']['cri_window_complete'] is True
+    assert summary['capture']['source_complete'] is False
+    assert 'normal_log_evidence_scope' in summary['analysis']['gaps']
+    assert not summary['analysis']['limited_trial_correspondence_verified']
+    assert not summary['whole_check_complete']
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+@pytest.mark.parametrize('damage', [None, 'attach-incomplete', 'attach-forbidden'])
+def test_normal_log_attach_collects_only_owned_normal_requests(tmp_path, monkeypatch, version, damage):
+    env, _, _, cfg, policy, runner, calls = world(tmp_path, monkeypatch, version, damage)
+    cfg.update(candidate_log_normal_only=True, candidate_log_normal_attach=True)
+    executor = build_executor('log_integrity', 'kubernetes', {'log_integrity': cfg}, engine='sglang', version=version)
+    executor.runner = runner
+    draft = executor.run(PACK.checks['OBS-09'], env, policy, None, tmp_path / 'work')
+
+    assert calls['http'] == ['before', 'after'] and calls['attach'] == 1
+    assert draft.normal_control.succeeded is True
+    assert all(not row.attempted for row in draft.challenges)
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    assert summary['normal_raw_attach_requested'] is True
+    assert summary['capture']['cri_window_complete'] is True
+    assert summary['capture']['source_complete'] is (damage is None)
+    assert summary['raw_source']['alignment']['aligned'] is (damage is None)
+    assert draft.status is (ExecStatus.COMPLETED if damage is None else ExecStatus.ABORTED)
+    assert summary['capture']['cri_stderr_present'] is False
+    if damage == 'attach-forbidden':
+        assert summary['capture']['stderr_present'] is True
+        assert summary['raw_source']['attach_permission_denied'] is True
+        assert 'CANDIDATE_LOG_ATTACH_PERMISSION_DENIED' in summary['analysis']['gaps']
+        assert 'Error from server' not in repr(summary)
+        assert len(summary['projection']['events']) == 2
+    assert not draft.observations['log_identity_verified'].collected
+    assert not summary['whole_check_complete']
+
+
+def test_normal_log_attach_cannot_select_legacy_probes(tmp_path, monkeypatch):
+    env, _, _, cfg, policy, runner, calls = world(tmp_path, monkeypatch, '0.5.23')
+    cfg['candidate_log_normal_attach'] = True
+    executor = build_executor('log_integrity', 'kubernetes', {'log_integrity': cfg}, engine='sglang', version=env.engine.version)
+    executor.runner = runner
+    with pytest.raises(ValueError, match='CANDIDATE_LOG_INTEGRITY_MODE_UNSUPPORTED'):
+        executor.run(PACK.checks['OBS-09'], env, policy, None, tmp_path / 'work')
+    assert not calls['http'] and calls['attach'] == 0
+
+
+@pytest.mark.parametrize('damage', ['response-id', 'cri-unstamped', 'cri-incomplete'])
+def test_normal_log_scope_aborts_without_complete_owned_cri_and_matching_calls(tmp_path, monkeypatch, damage):
+    env, _, _, cfg, policy, runner, calls = world(tmp_path, monkeypatch, '0.5.23', damage)
+    cfg['candidate_log_normal_only'] = True
+    executor = build_executor('log_integrity', 'kubernetes', {'log_integrity': cfg}, engine='sglang', version='0.5.23')
+    executor.runner = runner
+    draft = executor.run(PACK.checks['OBS-09'], env, policy, None, tmp_path / 'work')
+
+    assert draft.status is ExecStatus.ABORTED
+    assert draft.abort_reason == 'CANDIDATE_LOG_NORMAL_EVIDENCE_INCOMPLETE'
+    assert calls['http'] == ['before', 'after'] and calls['attach'] == 0
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_normal_log_scope_retains_cri_when_native_record_is_invalid(tmp_path, monkeypatch, version):
+    env, _, _, cfg, policy, runner, calls = world(tmp_path, monkeypatch, version, 'wire-hash')
+    cfg['candidate_log_normal_only'] = True
+    executor = build_executor('log_integrity', 'kubernetes', {'log_integrity': cfg}, engine='sglang', version=version)
+    executor.runner = runner
+    draft = executor.run(PACK.checks['OBS-09'], env, policy, None, tmp_path / 'work')
+
+    summary = json.loads(draft.artifacts[0].path.read_bytes())
+    assert draft.status is ExecStatus.ABORTED
+    assert draft.data_origin is DataOrigin.EXAMPLE
+    assert calls['http'] == ['before', 'after'] and calls['attach'] == 0
+    assert summary['native'] is None and not summary['whole_check_complete']
+    assert 'CANDIDATE_LOG_NATIVE_COLLECTION_UNAVAILABLE' in summary['analysis']['gaps']
+    assert summary['capture']['cri_window_complete'] is True
+    assert len(summary['projection']['events']) == 2
+    assert not draft.observations['log_identity_verified'].collected
 
 
 @pytest.mark.parametrize('damage', ['source-before', 'key-before', 'sealed', 'wire-hash', 'prepared-after',

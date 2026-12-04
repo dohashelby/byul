@@ -120,6 +120,35 @@ def test_bound_normal_control_and_candidate_records_reach_judge_without_native_s
     assert binding['files']['profiler_prepared_sha256'] == values['profiler_prepared_sha256']
 
 
+def test_owned_profiler_admin_credential_stays_in_control_requests(tmp_path):
+    env, _, _, cfg, values, runner, _, _ = world(tmp_path)
+    cfg['admin_key_env'] = 'EXAMPLE_PROFILER_ADMIN'
+    secret = 'EXAMPLE-profiler-private-key'
+    credential_slots = []
+
+    def inspect_request(argv, **kwargs):
+        assert all(secret not in arg for arg in argv)
+        if 'input_bytes' in kwargs:
+            request, = json.loads(kwargs['input_bytes'])['requests']
+            if 'Authorization' in request['headers']:
+                assert request['headers']['Authorization'] == 'Bearer ' + secret
+                credential_slots.append(request['id'])
+        return runner(argv, **kwargs)
+
+    executor = build_executor('profiler_observation', 'kubernetes',
+        {'profiler_observation': cfg, '_runtime_environ': {cfg['admin_key_env']: secret}},
+        engine='sglang', version=env.engine.version)
+    executor.runner = inspect_request
+    draft = executor.run(PACK.checks['LIF-14'], env, values, None, tmp_path / 'work')
+    assert credential_slots == list(CONTROL_PATHS)
+    assert all(secret.encode() not in artifact.path.read_bytes() for artifact in draft.artifacts)
+    missing = build_executor('profiler_observation', 'kubernetes',
+        {'profiler_observation': cfg, '_runtime_environ': {}}, engine='sglang', version=env.engine.version)
+    missing.runner = lambda *_, **__: pytest.fail('Missing admin key reached a transport call')
+    with pytest.raises(ValueError, match='CANDIDATE_PROFILER_CONTROL_CONFIGURATION_INVALID'):
+        missing.run(PACK.checks['LIF-14'], env, values, None, tmp_path / 'missing')
+
+
 @pytest.mark.parametrize('fault', ['source-before', 'already-sealed', 'stop-error', 'native-forged', 'unexpected-response'])
 def test_source_precondition_control_or_wire_failure_preserves_missing_evidence(tmp_path, fault):
     env, target, prepared, cfg, values, runner, calls, binding = world(tmp_path, fault=fault)

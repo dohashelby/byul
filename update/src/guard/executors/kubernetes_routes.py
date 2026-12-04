@@ -4,12 +4,22 @@ import math
 import re
 
 from guard.collectors.file import load_bounded_json
+from guard.configuration import GATEWAY_ROUTE_CONTROL
 from guard.models import DataOrigin, canonical_json, sha256_hex, utcnow
 from guard.runtime.kubernetes_routes import KubernetesRoutesHTTP, PROFILE
 from .base import DraftArtifact
 from .direct_route import DirectRouteExecutor
 from .role_route import RoleRouteExecutor
 from .http_common import Ctx, incomplete_artifact_capture
+
+
+def kubernetes_routes(name, cfg, **pins):
+    if GATEWAY_ROUTE_CONTROL in cfg:
+        from .kubernetes_gateway_route_control import KubernetesGatewayRouteControlExecutor
+
+        return KubernetesGatewayRouteControlExecutor(name, cfg, **pins)
+    selected = KubernetesDirectRouteExecutor if name == "direct_route" else KubernetesRoleRouteExecutor
+    return selected(cfg, **pins)
 
 
 class _KubernetesRoutes:
@@ -32,11 +42,21 @@ class _KubernetesRoutes:
         self.validate_policy(check, policy_values)
         try:
             allowed = {'target','roles','allowed_key_env','denied_key_env','wrong_key_env','admin_role',
-                       'principals_policy','comparison_routes','request_timeout','kubectl_binary','max_duration_seconds'}
+                       'principals_policy','comparison_routes','request_timeout','kubectl_binary','max_duration_seconds',
+                       'functional_roles'}
             if type(self.cfg) is not dict or set(self.cfg)-allowed or adapter is None:
                 raise ValueError
             if any(re.fullmatch('[A-Za-z0-9_.-]{1,64}', role) is None for role in self.roles()):
                 raise ValueError
+            mapping = self.cfg.get('functional_roles', {})
+            probe_roles = {probe.as_role for probe in check.functional_probes}
+            if (type(mapping) is not dict or any(type(alias) is not str or alias not in probe_roles
+                    or type(role) is not str or role not in self.roles() for alias, role in mapping.items())):
+                raise ValueError
+            # Only functional probe principals are mapped. Route matrices continue to
+            # enumerate the original configured roles and their original policy grants.
+            effective = check.model_copy(update={'functional_probes': [probe.model_copy(
+                update={'as_role': mapping.get(probe.as_role, probe.as_role)}) for probe in check.functional_probes]})
             target = load_bounded_json(self.cfg['target'])
             if self._target_pin is not None and sha256_hex(canonical_json(target)) != self._target_pin:
                 raise ValueError
@@ -50,11 +70,13 @@ class _KubernetesRoutes:
             raise ValueError('KUBERNETES_ROUTE_CONFIGURATION_INVALID') from None
         transport = KubernetesRoutesHTTP(target, env, duration=self.cfg.get('max_duration_seconds', 300),
             binary=self.cfg.get('kubectl_binary','kubectl'), runner=self._kubectl_runner)
-        ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
+        ctx = Ctx(check=effective, env=env, adapter=adapter, target=target, policy_values=policy_values,
                   timeout=float(timeout), allow_mutating=False,
                   keys=keys, secrets=[x for x in keys.values() if x], cprobe=transport,
                   workdir=workdir, started=utcnow(), http_probe_profile=PROFILE)
         draft = self._finish(ctx)
+        if mapping:
+            draft.config['functional_roles_sha256'] = sha256_hex(canonical_json(mapping))
         draft.cleanup_errors.extend(transport.report()['cleanup_errors'])
         if transport.injected:
             draft.data_origin = DataOrigin.EXAMPLE

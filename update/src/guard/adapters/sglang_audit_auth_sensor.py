@@ -7,7 +7,7 @@ import types
 
 PROFILE='sglang-native-audit-auth-candidate/1'
 SCHEMA='guard-sglang-native-audit-auth-events/1'
-CATALOG_SHA256='161cc458c308a59db10629cb23faf37d77b1be7b328cf7d6d807b27fba681cd1'
+CATALOG_SHA256='8582cdf46f7e6c3152262a058d2e085e505565da0fa2b6cd6d4f4d9ea759000d'
 AUTH='sglang.srt.utils.auth'
 HTTP='sglang.srt.entrypoints.http_server'
 ROOT=Path('/guard-lifecycle')
@@ -28,7 +28,7 @@ def configure(base,release,private,helper,model_sensor,slot):
     _,_,key_sha=helper.decode_key(private)
     model_sensor.configure(base,release,private,helper)
     base.PROFILE,base.SCHEMA,base.CONFIG_PATH=PROFILE,SCHEMA,str(ROOT/settings)
-    base.POINTS,base.FUNCTION_POINTS,base.HANDLER_POINTS={},{AUTH:('decide_request_auth',)},{}
+    base.POINTS,base.FUNCTION_POINTS,base.HANDLER_POINTS={},{AUTH:('decide_request_auth','add_api_key_middleware')},{}
     base.request_header_prefix=prefix.encode()
     base.__file__=__file__
     parent=base.Observer

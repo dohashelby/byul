@@ -158,6 +158,11 @@ class VllmProvider(EngineProvider):
         return {"contract": contract, "request_logger_line": 63}
 
     def evidence_contract(self, name, *args):
+        if name == "installed_plugin_groups":
+            from .engine_profiles import supports
+            from guard.executors.plugin_loading import GROUPS
+            version, = args
+            return GROUPS if supports(self.name, version) else None
         if name == "native_log_replay_profile":
             return self.native_log_replay_profile(*args)
         if name == "stored_response_http":
@@ -472,7 +477,7 @@ class SGLangProvider(EngineProvider):
         if settings.get(OPTION) is not True:
             raise ValueError('SGLANG_NATIVE_PROFILER_OBSERVATION_UNAVAILABLE')
         return KubernetesCandidateProfilerControlExecutor(settings,
-            expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+            expected_target_sha256=cfg.get('_kubernetes_target_sha256'), environ=cfg.get('_runtime_environ'))
 
     @staticmethod
     def _normal_graph_capture(cfg):
@@ -484,12 +489,24 @@ class SGLangProvider(EngineProvider):
 
     @staticmethod
     def _stored_response_consumer(cfg):
+        from guard.configuration import STORED_SOURCE_METADATA_OPTION
         from guard.executors.kubernetes_stored_responses import KubernetesStoredResponsesExecutor
-        return KubernetesStoredResponsesExecutor(cfg.get('stored_responses', {}),
+        settings = cfg.get('stored_responses', {})
+        if STORED_SOURCE_METADATA_OPTION in settings:
+            from guard.executors.kubernetes_stored_response_source import KubernetesStoredResponseSourceExecutor
+
+            return KubernetesStoredResponseSourceExecutor(settings, expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
+        return KubernetesStoredResponsesExecutor(settings,
             environ=cfg.get('_runtime_environ'), expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
 
     @staticmethod
     def _template_consumer(cfg):
+        settings = cfg.get('template_validation', {})
+        if settings.get('model_template_snapshot_only') is True:
+            if cfg.get('lab_activation') or cfg.get('record_attestation') or 'template_type_candidate_only' in settings:
+                raise ValueError('SGLANG_MODEL_TEMPLATE_SNAPSHOT_SCOPE_INVALID')
+            from guard.executors.kubernetes_model_template_snapshot import KubernetesModelTemplateSnapshotExecutor
+            return KubernetesModelTemplateSnapshotExecutor(settings, expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
         if cfg.get('template_validation', {}).get('template_type_candidate_only') is True:
             if cfg.get('lab_activation') or cfg.get('record_attestation'):
                 raise ValueError('SGLANG_TEMPLATE_TYPE_ACTIVATION_UNSUPPORTED')
@@ -530,6 +547,17 @@ class SGLangProvider(EngineProvider):
             settings = cfg.get(name, {})
             if not (settings.get('record_snapshot_only') is True or settings.get('copy_record_snapshot_only') is True):
                 raise ValueError('SGLANG_NATIVE_REQUIRED_EVENTS_UNAVAILABLE')
+            if 'prepared' in settings:
+                from guard.configuration import GATEWAY_RECORD_SNAPSHOT_OPTION
+                from guard.executors.kubernetes_observation import KubernetesRequiredEventExecutor
+                path = settings['prepared']
+                if (type(path) is not str or not path or cfg.get('lab_activation') or cfg.get('record_attestation')
+                        or GATEWAY_RECORD_SNAPSHOT_OPTION in settings
+                        or sum(option in settings for option in ('record_snapshot_only', 'copy_record_snapshot_only')) != 1):
+                    raise ValueError('SGLANG_AUDIT_AUTH_WITNESS_SCOPE_INVALID')
+                return KubernetesRequiredEventExecutor({k: v for k, v in settings.items() if k != 'prepared'},
+                    environ=cfg.get('_runtime_environ'), expected_target_sha256=cfg.get('_kubernetes_target_sha256'),
+                    auth_witness_path=path)
         if name == 'unix_ipc':
             settings = cfg.get(name, {})
             if not (settings.get('protected_path_metadata_only') is True
@@ -539,20 +567,70 @@ class SGLangProvider(EngineProvider):
         return EXECUTORS[name + ':kubernetes'](cfg)
 
     def evidence_contract(self, name, *args):
+        if name == 'installed_plugin_groups':
+            version, = args
+            if version in ('0.5.22', '0.5.23'):
+                # Both reviewed releases declare these in srt/plugins/__init__.py.
+                return ('sglang.srt.platforms', 'sglang.srt.plugins')
+            return None
         if name == 'candidate_scheduler_flow_analysis':
             from .sglang_scheduler_flow_analysis import analyze
             return analyze(*args)
         if name == 'candidate_template_type':
             from .sglang_templates import type_boundary_contract
             return type_boundary_contract(*args)
+        if name == 'model_template_supply':
+            from .sglang_templates import model_template_supply_contract
+            return model_template_supply_contract(*args)
         if name == 'stored_response_http':
             from .sglang_stored_responses import contract
             return contract(*args)
+        if name == 'stored_response_saved_normal':
+            from .sglang_audit_auth_stored_originals import read_product_normal
+            return read_product_normal
+        if name == 'usage_saved_originals':
+            from .sglang_usage_network_product import read_product_usage
+            return read_product_usage
+        if name == 'runtime_record_hop_originals':
+            from .sglang_audit_auth_record_path import read_hop_originals
+            return read_hop_originals
+        if name == 'copy_public_marker_originals':
+            from .sglang_audit_auth_copy_originals import read_product_public_marker
+            return read_product_public_marker
+        if name == 'gateway_saved_normal':
+            from .sglang_audit_auth_gateway_originals import project_shared_normal, read_shared_normal
+            return {'read': read_shared_normal, 'project': project_shared_normal}
+        if name == 'gateway_saved_normal_factory':
+            from guard.executors.kubernetes_gateway_observation import KubernetesSavedGatewayOriginalsExecutor
+            return KubernetesSavedGatewayOriginalsExecutor
         if name == 'normal_graph_capture_report':
             from .sglang_graph_capture import contract
             return contract(*args)
         if name == 'reviewed_normal_entry':
             env,check,settings=args
+            if (check.id in {'OBS-01', 'PLT-12'} and check.executor == 'required_event_record'
+                    and type(settings) is dict and 'prepared' in settings):
+                from guard.configuration import RECORD_SNAPSHOT_OPTIONS, SGLANG_GATEWAY_PRODUCER_SHA256, SGLANG_GATEWAY_RECORD_PATH
+                if settings.get(RECORD_SNAPSHOT_OPTIONS[check.id]) is True:
+                    from .sglang_audit_auth_preparation import release
+                    release(env.engine.version)
+                    fields = {'target', 'prepared'}
+                    if check.id == 'OBS-01' and SGLANG_GATEWAY_RECORD_PATH in settings:
+                        fields.update({SGLANG_GATEWAY_RECORD_PATH, SGLANG_GATEWAY_PRODUCER_SHA256})
+                    return ('kubernetes_observation', 'KubernetesRequiredEventExecutor', frozenset(fields))
+            supply_options = {'SUP-07': 'normal_compile_cache_only', 'SUP-12': 'normal_safetensors_reader_only'}
+            if (check.id in supply_options and check.executor == 'supply_boot' and type(settings) is dict
+                    and settings.get(supply_options[check.id]) is True):
+                from .sglang_supply_preparation import release
+                release(env.engine.version)
+                return ('kubernetes_candidate_supply_metadata','KubernetesCandidateSupplyMetadataExecutor',
+                    frozenset({'target','prepared'}),{supply_options[check.id]:True})
+            if (check.id=='LIF-01' and check.executor=='supply_boot' and type(settings) is dict
+                    and settings.get('normal_startup_load_only') is True):
+                from .sglang_serving_sources import source_profile
+                source_profile(env.engine.version)
+                return ('kubernetes_candidate_supply_load','KubernetesCandidateSupplyLoadExecutor',
+                    frozenset({'target','prepared'}),{'normal_startup_load_only':True})
             if (check.id=='LIF-10' and check.executor=='request_termination' and type(settings) is dict
                     and settings.get('request_identity_control_only') is True):
                 from .sglang_serving_sources import source_profile
@@ -560,10 +638,14 @@ class SGLangProvider(EngineProvider):
                 return ('kubernetes_candidate_request_control','KubernetesCandidateRequestControlExecutor',
                     frozenset({'target','prepared'}),{'request_identity_control_only':True})
             if check.id!='REQ-20' or check.executor!='engine_sensor' or type(settings) is not dict or settings.get('normal_graph_capture_only') is not True:return None
+            from guard.configuration import NORMAL_GRAPH_CAPTURE_OPTION, OWNED_GRAPH_BOOT_LOG_OPTION
             from .sglang_serving_sources import source_profile
             source_profile(env.engine.version)
-            return ('kubernetes_source_bound_graph_capture','KubernetesSourceBoundGraphCaptureExecutor',
-                frozenset({'target','prepared'} if 'prepared' in settings else {'target'}))
+            entry = ('kubernetes_source_bound_graph_capture', 'KubernetesSourceBoundGraphCaptureExecutor',
+                     frozenset({'target', 'prepared'} if 'prepared' in settings else {'target'}))
+            if settings.get(OWNED_GRAPH_BOOT_LOG_OPTION) is True:
+                return (*entry, {NORMAL_GRAPH_CAPTURE_OPTION: True, OWNED_GRAPH_BOOT_LOG_OPTION: True})
+            return entry
         if name == 'graph_capture_source':
             from .sglang_serving_sources import source_profile
             env,=args
@@ -571,6 +653,31 @@ class SGLangProvider(EngineProvider):
             return {'source_commit':row['source_commit'],'source_status':row['source_status'],
                 'sources':{p:row['sources'][p] for p in row['groups']['normal_graph_capture']},
                 'runtime_qualified':False,'native_producer_registered':False,'gpu_execution':False}
+        if name == 'normal_startup_load_factory':
+            from .sglang_serving_sources import source_profile
+            source_profile(args[0])
+            from guard.executors.kubernetes_candidate_supply_load import KubernetesCandidateSupplyLoadExecutor
+            return KubernetesCandidateSupplyLoadExecutor
+        if name == 'normal_startup_target_validator':
+            from .sglang_supply_load import validate_target
+            return validate_target
+        if name in {'normal_compile_cache_target_validator', 'normal_safetensors_reader_target_validator'}:
+            from .sglang_supply_load import validate_target
+            return validate_target
+        if name == 'normal_supply_metadata_factory':
+            from .sglang_supply_preparation import release
+            release(args[0])
+            from guard.executors.kubernetes_candidate_supply_metadata import KubernetesCandidateSupplyMetadataExecutor
+            return KubernetesCandidateSupplyMetadataExecutor
+        if name == 'supply_candidate_collection':
+            from .sglang_supply_collection import contract
+            return contract(*args)
+        if name == 'supply_load_candidate_collection':
+            from .sglang_supply_load import collection
+            return collection(*args)
+        if name == 'supply_load_candidate_analysis':
+            from .sglang_supply_load import analyze
+            return analyze(*args)
         if name == 'graph_candidate_collection':
             env,prepared=args
             if type(prepared) is not dict or prepared.get('cuda_graph_integrated') is not True:return None
@@ -578,6 +685,16 @@ class SGLangProvider(EngineProvider):
             return contract(env,prepared,'seal')
         if name == 'stored_response_candidate_control':
             from .sglang_response_control import contract
+            return contract(*args)
+        if name == 'stored_response_source_metadata':
+            from .sglang_response_collection import contract
+
+            env, prepared = args
+            sources = contract(env, prepared, 'read')
+            return prepared['stored_responses']['session'], sources
+        if name == 'normal_supply_input_snapshot':
+            from .sglang_supply_input_snapshot import contract
+
             return contract(*args)
         if name == 'audit_auth_candidate_collection':
             from .sglang_audit_auth_collection import contract
@@ -687,9 +804,16 @@ class SGLangProvider(EngineProvider):
     @staticmethod
     def _response_content(cfg):
         # Lazy import preserves the registry/provider initialization boundary.
+        from guard.configuration import GATEWAY_ROUTE_CONTROL
         from guard.executors.kubernetes_response_content import KubernetesResponseContentExecutor
+        settings = cfg.get('response_content', {})
+        if GATEWAY_ROUTE_CONTROL in settings:
+            from guard.executors.kubernetes_gateway_route_control import KubernetesGatewayRouteControlExecutor
+
+            return KubernetesGatewayRouteControlExecutor('response_content', settings,
+                expected_target_sha256=cfg.get('_kubernetes_target_sha256'))
         return KubernetesResponseContentExecutor(
-            cfg.get('response_content', {}), environ=cfg.get('_runtime_environ'),
+            settings, environ=cfg.get('_runtime_environ'),
             expected_target_sha256=cfg.get('_kubernetes_target_sha256'),
         )
 

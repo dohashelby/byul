@@ -230,3 +230,49 @@ def test_existing_cli_evd_res_rpt_refs_export_restore_and_rejudge(tmp_path,monke
     assert restored.resolve(evd.ref()).to_dict()==evd.to_dict() and restored.resolve(rpt.ref()).to_dict()==rpt.to_dict()
     cli(["judge","--plan",plan,"--pack",str(pack.path),"--as-of",T0.isoformat(),"--store",str(restored_path),"--config",str(config)])
     assert restored.find_latest("RES",lambda e:True)[0].ref()==res.ref()
+
+@pytest.mark.parametrize("mode", ["json", "sse"])
+def test_normal_sglang_generated_id_shape_is_engine_specific(mode):
+    from guard.executors.kubernetes_request_binding import _ordinary_response
+
+    identifier = "0123456789abcdef" * 2
+    obj = "chat.completion" if mode == "json" else "chat.completion.chunk"
+    frame = {"id": identifier, "object": obj, "model": "fixture-model",
+             "choices": [{"index": 0, "finish_reason": "length"}]}
+    row = {"outcome": 200, "capture_complete": True, "eof": True}
+    if mode == "json":
+        row.update(content_type="application/json", body=json.dumps(frame))
+    else:
+        row.update(content_type="text/event-stream", terminal_seen=True,
+                   events=[{"seq": 0, "data": json.dumps(frame)}, {"seq": 1, "data": "[DONE]"}])
+    assert _ordinary_response(row, mode, "fixture-model", "sglang") == identifier
+    assert _ordinary_response(row, mode, "fixture-model", "vllm") is None
+
+
+def test_incomplete_live_normal_pair_does_not_persist_invalid_measured_draft(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from guard.executors import kubernetes_request_binding as subject
+    from guard.executors.base import EvidenceDraft
+    from guard.models import ExecStatus, DataOrigin, sha256_hex
+
+    path = tmp_path / "target.json"
+    raw_target = {"lab": False}
+    path.write_bytes(canonical_json(raw_target))
+    exe = KubernetesRequestBindingExecutor(
+        {"target": str(path), subject.NORMAL_ONLY: True},
+        expected_target_sha256=sha256_hex(canonical_json(raw_target)),
+    )
+    transport = SimpleNamespace(injected=False, report=lambda: {"cleanup_errors": []})
+    monkeypatch.setattr(subject, "KubernetesHTTP", lambda *args, **kwargs: transport)
+    monkeypatch.setattr(subject, "Ctx", lambda **kwargs: None)
+    monkeypatch.setattr(exe, "_finish", lambda ctx: EvidenceDraft(
+        status=ExecStatus.COMPLETED, data_origin=DataOrigin.MEASURED,
+        normal_control={"attempted": True, "succeeded": False},
+    ))
+
+    draft = exe.run(baseline_pack().checks["REQ-11"], env(), VALUES, VllmAdapter(), tmp_path)
+    verified = EvidenceDraft.model_validate(draft.model_dump())
+    assert verified.status == ExecStatus.ABORTED
+    assert verified.data_origin == DataOrigin.DECLARED
+    assert verified.abort_reason == "REQUEST_BINDING_ORDINARY_GENERATED_SCOPE_INCOMPLETE"

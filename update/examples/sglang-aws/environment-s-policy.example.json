@@ -1,0 +1,26 @@
+{
+  "schema": "guard-env-s-trial-policy-declarations/1",
+  "startup_stage": "model-load",
+  "profiler_control_owner_ref": "example:environment-s-owned-profiler",
+  "profiler_admin_key_env": "BYUL_S_PROFILER_ADMIN_KEY",
+  "model_principals": {
+    "allowed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "denied": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "model_key_env": { "allowed": "BYUL_S_ALLOWED_KEY", "denied": "BYUL_S_DENIED_KEY" },
+  "audit_actors": {
+    "allowed": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "denied": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "copy_selection": {
+    "started_at": "2026-12-01T00:00:00Z",
+    "credential_family_id": "11111111111111111111111111111111",
+    "copies": [{
+      "copy_id": "22222222222222222222222222222222",
+      "generation": 1,
+      "location_id": "cc04aa8cf56d6587845828b405ca8a2f",
+      "location_kind": "FILE",
+      "recipient_id": "99f4b16b49a15379a39d0aca089f6620"
+    }]
+  }
+}

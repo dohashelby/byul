@@ -14,6 +14,7 @@ from .kubernetes_normal_token_input import _normal_exchange
 from .lifecycle_common_input_consumption import _read
 
 OPTION = 'input_path_candidate_only'
+NORMAL_OPTION = 'normal_input_path_only'
 
 
 class KubernetesCandidateInputFieldsExecutor:
@@ -25,7 +26,8 @@ class KubernetesCandidateInputFieldsExecutor:
 
     def validate_policy(self, check, values):
         if (check.executor != self.name or self.cfg.get(OPTION) is not True
-                or set(self.cfg) - {OPTION, 'target', 'prepared', 'kubectl_binary', 'request_timeout', 'max_duration_seconds'}
+                or type(self.cfg.get(NORMAL_OPTION, False)) is not bool
+                or set(self.cfg) - {OPTION, NORMAL_OPTION, 'target', 'prepared', 'kubectl_binary', 'request_timeout', 'max_duration_seconds'}
                 or any(type(self.cfg.get(k)) is not str or not self.cfg[k] for k in ('target', 'prepared'))
                 or not callable(self.policy_scope)):
             raise ValueError('CANDIDATE_INPUT_FIELDS_MODE_UNSUPPORTED')
@@ -43,7 +45,9 @@ class KubernetesCandidateInputFieldsExecutor:
         if self.expected_target is not None and self.expected_target != target_sha:
             raise ValueError('CANDIDATE_INPUT_FIELDS_TARGET_BINDING_INVALID')
         provider = get_provider(env.engine.name)
-        strategy = provider.evidence_contract('candidate_input_field_control', env, prepared, self.cfg['prepared'], check, values)
+        normal_only = self.cfg.get(NORMAL_OPTION, False)
+        args = (env, prepared, self.cfg['prepared'], check, values)
+        strategy = provider.evidence_contract('candidate_input_field_control', *(args + (True,) if normal_only else args))
         metadata = KubernetesHTTP(target, env, runner=self.runner, duration=self.cfg.get('max_duration_seconds', 300),
             binary=self.cfg.get('kubectl_binary', 'kubectl'), profile=REQUEST_BINDING_PROFILE)
         started, diagnostics, cleanup, trials, http_reports = utcnow(), [], [], [], []
@@ -56,7 +60,7 @@ class KubernetesCandidateInputFieldsExecutor:
             private = strategy['validate_preflight'](p['inventory'])
         except Exception: diagnostics.append('CANDIDATE_INPUT_SOURCE_OR_PRIVATE_PREFLIGHT_UNAVAILABLE')
         ready = private is not None
-        if ready and check.id == 'REQ-08':
+        if ready and check.id == 'REQ-08' and not normal_only:
             try:
                 body = {'model': metadata.api_model, 'prompt': 'ping', 'add_special_tokens': False, 'return_token_strs': False}
                 _, document, tokenizer, errors = _normal_exchange(metadata, '/tokenize', 'tokenize-A', body,
@@ -88,13 +92,13 @@ class KubernetesCandidateInputFieldsExecutor:
                     transport.clock = metadata.clock
                 except Exception: diagnostics.append('CANDIDATE_INPUT_FIELD_CONTROL_UNAVAILABLE:' + str(index))
             before_ok = False
-            for phase in ('before', 'challenge', 'after'):
+            for phase in (('before', 'after') if normal_only else ('before', 'challenge', 'after')):
                 row = {'field': field, 'field_index': index, 'phase': phase, 'attempted': False, 'outcome': None,
                     'normal_shape_verified': False, 'bounded_response_verified': False, 'rid_hmac_sha256': None}
                 trials.append(row)
                 if transport is None or phase == 'challenge' and not before_ok: continue
                 try:
-                    row['rid_hmac_sha256'] = strategy['fingerprint'](index, phase, token)
+                    row.update(strategy['trial_fingerprints'](index, phase, token))
                     row.update(attempted=True, started_at=utcnow().isoformat())
                     row.update(transport.perform(phase, token, min(self.cfg.get('request_timeout', 10), metadata.deadline - metadata.clock())))
                     row.update(control['response_metadata'](phase))
@@ -108,7 +112,8 @@ class KubernetesCandidateInputFieldsExecutor:
                 http_reports.append(report);cleanup.extend(report['cleanup_errors'])
         if private is not None:
             try:
-                native = collect(metadata, strategy['collection'], target=target, target_sha256=target_sha, kind='input-path')
+                native = collect(metadata, strategy['collection'], target=target, target_sha256=target_sha,
+                                 kind='input-path', diagnostics=diagnostics)
                 if native['binding_sha256'] != before['binding_sha256']: raise ValueError
                 for key, digest in (('target', target_file), ('prepared', prepared_file)):
                     _read(self.cfg[key], expected_file={'path': str(Path(self.cfg[key]).absolute()), 'sha256': digest})
@@ -124,6 +129,9 @@ class KubernetesCandidateInputFieldsExecutor:
             or r['normal_shape_verified']) for r in trials if r['phase'] == 'challenge')
         report = metadata.report();cleanup.extend(report['cleanup_errors'])
         summary = {'profile': 'candidate-input-fields/1', 'check_id': check.id, 'analysis': analysis, 'source_before': before,
+            'normal_observation_only': normal_only, 'challenge_scope_planned': not normal_only,
+            'challenge_request_attempted': any(r['phase'] == 'challenge' and r['attempted'] for r in trials),
+            'field_labels_are_normal_control_slots': normal_only,
             'private_before': private, 'native': native, 'metadata_transport': report, 'http_transports': http_reports,
             'tokenizer_control': tokenizer, 'owned_token_fixture_count': fixture_count,
             'environment_sha256': env.ref().sha256, 'target_sha256': target_sha, 'prepared_sha256': prepared_sha,
@@ -143,5 +151,6 @@ class KubernetesCandidateInputFieldsExecutor:
                 'succeeded': normal if any(r['attempted'] for r in normals) else None,
                 'detail': 'Fixed field controls and candidate conversion/validation/object correspondence; token/code consumption unverified.'},
             challenges=[{'step': step, 'attempted': False} for step in check.challenge_steps], artifacts=artifacts,
-            cleanup_errors=cleanup, config={OPTION: True, 'target_sha256': target_sha, 'prepared_sha256': prepared_sha},
+            cleanup_errors=cleanup, config={OPTION: True, NORMAL_OPTION: normal_only,
+                'target_sha256': target_sha, 'prepared_sha256': prepared_sha},
             started_at=started, finished_at=utcnow())

@@ -18,6 +18,10 @@ MAPPING_FIELDS = {'environment_ref', 'target_sha256', 'gateway_policy_sha256', '
 FIXTURE = ROOT / 'docs/dev-1/ma8-poc-fixture-contract.json'
 
 
+def selected_grant(principal, model, revision):
+    return f'{principal}:{sha256_hex(model.encode())}:{sha256_hex(revision.encode())}'
+
+
 def materialize(policy, pack, environments, targets, inventory):
     """Return a sealed policy revision. Input bindings do not authenticate a gateway."""
     rules = approved_rules(policy, pack, CHECK)
@@ -67,7 +71,7 @@ def materialize(policy, pack, environments, targets, inventory):
         mapping = validate_model_mapping(env, target.get('model_mapping'))
         if row['served_model_name'] != mapping['served_model_name']:
             raise ValueError('MVP_MODEL_GRANT_ALIAS_MISMATCH')
-    grant = f'{principal}:{sha256_hex(model.encode())}:{sha256_hex(revision.encode())}'
+    grant = selected_grant(principal, model, revision)
     return fill_runtime_values(policy, CHECK, {GRANT: [grant]})
 
 

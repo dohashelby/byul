@@ -26,14 +26,14 @@
 | PLT-02 | unix_ipc | 등록 | protected-path kernel metadata; access attempts uncollected | SGLang process/socket roles and worker trust boundary |
 | PLT-04 | credential_exposure | 등록 | existing portable consumer; verify per-check mode | Current target/policy bindings and AWS qualification |
 | PLT-06 | unix_ipc | 등록 | process marker metadata; native worker identities unverified | SGLang process/socket roles and worker trust boundary |
-| PLT-07 | boundary_egress | 등록 | one explicit owned UID/netns TCP helper and independent receiver; actual worker/SDK/all egress unqualified | SGLang reporting configuration plus host/network egress evidence |
+| PLT-07 | boundary_egress | 등록 | 환경 S의 소유 Cilium 엔드포인트 정책 상태와 revision | 실제 패킷 판정과 송신 프로세스 귀속 |
 | PLT-08 | api_transport | 등록 | existing portable consumer; verify per-check mode | Current target/policy bindings and AWS qualification |
-| PLT-09 | api_transport | 등록 | existing portable consumer; verify per-check mode | Current target/policy bindings and AWS qualification |
+| PLT-09 | api_transport | 등록 | Runtime 관리 기록과 관측 저널의 같은 회차 도착 근거 | 실제 엔진 송신자, 구간별 TLS·상대 확인과 GPU 환경 검증 |
 | PLT-12 | required_event_record | 등록 | copy-record snapshot; independent treatment/reuse unverified | Bound event/copy inventory producers and current actors |
-| REQ-01 | direct_route | 등록 | existing portable consumer; verify per-check mode | Current target/policy bindings and AWS qualification |
-| REQ-03 | role_route | 등록 | existing portable consumer; verify per-check mode | Current target/policy bindings and AWS qualification |
+| REQ-01 | direct_route | 등록 | strict Gateway 정상 추론 기록과 현재 Pod 세대 대조 | 직통 차단, 실제 출발점·경로 범위 |
+| REQ-03 | role_route | 등록 | strict Gateway 정상 추론 기록과 적용 역할 설정 대조 | 일반 역할의 관리·진단 권한 집행 |
 | REQ-05 | model_authorization | 등록 | credential-labelled alias controls and independent auth/selector/assignment/forward candidate metadata; principal/final model/retirement unverified | SGLang final model selection and actual grants |
-| REQ-06 | stored_responses | 등록 | owned Responses HTTP effects; object-owner/store/worker proof unverified | SGLang selected release API availability and object authorization |
+| REQ-06 | stored_responses | 등록 | 환경 S의 현재 엔진 소스와 저장 응답 관측기 자산 대조 | strict Gateway 경로, 객체 소유권, 조회·취소 및 worker 효과 |
 | REQ-07 | template_validation | 등록 | fixed template identity and normal API token projection | SGLang tokenizer/template file consumption and rendering semantics |
 | REQ-08 | input_validation | 등록 | fixed reused-field controls with owned tokenizer IDs and native validation/object associations; frontend/token/worker consumption unqualified | SGLang native input/rejection/code-selection source and producers |
 | REQ-09 | input_validation | 등록 | normal tokenizer-issued bounded token IDs; input limits/rejections uncollected | SGLang native input/rejection/code-selection source and producers |
@@ -44,11 +44,11 @@
 | REQ-20 | engine_sensor | 등록 | source-bound normal capture log report; actual GPU/replay/buffer lifetime unverified | SGLang normal CUDA graph capture source/callsite; no full graph safety claim |
 | SUP-03 | template_validation | 등록 | fixed template identity and API token projection; worker consumption unverified | SGLang tokenizer/template file consumption and rendering semantics |
 | SUP-04 | container_config | 등록 | existing portable consumer; verify per-check mode | Current target/policy bindings and AWS qualification |
-| SUP-05 | supply_boot | 등록 | existing portable consumer; verify per-check mode | SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient |
+| SUP-05 | supply_boot | 등록 | 소유 컨테이너의 승인 모델 설정 파일 대조 | 실제 파서 소비와 교체 차단 |
 | SUP-07 | supply_boot | 등록 | existing portable consumer; verify per-check mode | SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient |
 | SUP-08 | input_validation | 등록 | fixed code-field controls and native input associations; final code source/revision/import and preexecution rejection unverified | SGLang native input/rejection/code-selection source and producers |
-| SUP-09 | supply_boot | 등록 | existing portable consumer; verify per-check mode | SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient |
+| SUP-09 | supply_boot | 등록 | 승인 모델 아키텍처와 설치된 Qwen 소스 대조 | 실제 클래스 로딩과 외부 코드 집행 |
 | SUP-10 | supply_boot | 등록 | existing portable consumer; verify per-check mode | SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient |
-| SUP-11 | supply_boot | 등록 | existing portable consumer; verify per-check mode | SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient |
+| SUP-11 | supply_boot | 등록 | PID 1 Python 실행 경로와 실제 명령 지문 | 유효 Python 플래그와 실행 모드별 import 집행 |
 | SUP-12 | supply_boot | 등록 | existing portable consumer; verify per-check mode | SGLang boot/source/parser/cache evidence; portable consumer alone is insufficient |
 | SUP-13 | template_validation | 등록 | fixed supplied-template type-reference API witness; renderer/worker and full sandbox unqualified | SGLang tokenizer/template file consumption and rendering semantics |

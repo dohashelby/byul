@@ -38,6 +38,11 @@ CHECK_INPUTS = {
         "object_ownership_and_operation_decision_producer",
         "current_worker_cleanup_and_clock_records",
     ),
+    "SUP-12": (
+        "current_approved_reader_extension_and_locked_shard_inventory",
+        "native_parser_and_parent_iterator_normal_originals",
+        "required_policy_control_and_independent_effect_originals",
+    ),
 }
 
 
@@ -82,6 +87,9 @@ def prepare_field_observers(store, plan_ref, side, checks, directory):
         include_usage_network=bool(set(checks) & SAVED_USAGE_CHECKS),
         include_log_integrity="OBS-09" in checks,
         include_stored_responses="REQ-06" in checks,
+        include_supply="SUP-12" in checks,
+        include_reader_native_monitor="SUP-12" in checks,
+        include_reader_task_result_monitor="SUP-12" in checks,
     )
     return {
         "schema": "guard-sglang-field-observer-preparation/1",

@@ -25,6 +25,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_tokenizer_control_request", "sglang_owned_token_fixture", "sglang_owned_field_inputs",
     "sglang_owned_strict_gateway_preflight", "sglang_owned_field_trials", "sglang_owned_strict_code_executor",
     "sglang_owned_input_exact_selection_bind",
+    "sglang_owned_input_native_membership", "sglang_owned_input_membership_capture",
 })
 
 _OBSERVATION_CONTRACTS = {
@@ -38,6 +39,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_model_input_collection": (".native_b.collector", "collect_model_inputs"),
     "sglang_owned_cache_lineage": (".native_b.cache_lineage", "analyze_cache_publication"),
     "sglang_owned_renderer_consumption": (".native_b.renderer_consumption", "analyze_renderer_consumption"),
+    "sglang_owned_reader_parent_results": (".native_b.reader_parent_results", "analyze_parent_results"),
     "sglang_owned_egress_policy_capture": (".native_c.egress_policy", "capture_policy_inventory"),
     "sglang_owned_egress_policy_review": (".native_c.egress_policy", "review_policy_inventory"),
     "sglang_owned_platform_preparation": (".native_c.platform_preparation", "prepare_platform_probe"),
@@ -48,6 +50,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_copy_inputs": (".native_c.copy_inputs", "prepare_copy_inputs"),
     "sglang_owned_copy_review": (".native_c.copy_inputs", "review_copy_action_inputs"),
     "sglang_owned_field_original_review": (".native_c.field_scope", "review_field_original"),
+    "sglang_owned_recorded_gateway_role_review": (".native_c.gateway_role_review", "review_recorded_gateway_roles"),
     "sglang_owned_usage_exporter_selection": (".native_c.usage_selection", "prepare_exporter_selection"),
     "sglang_owned_usage_exporter_selection_recording": (".native_c.usage_selection", "parse_exporter_selection"),
     "sglang_owned_permission_effects_preparation": (".native_c.permission_effects", "prepare_permission_effects"),

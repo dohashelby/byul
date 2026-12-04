@@ -13,6 +13,8 @@ from .native_b.collector import collect_model_inputs, collect_native_session
 _COMPONENTS = {
     "LIF-01": "stages", "LIF-07": "stages", "OBS-02": "stages",
     "LIF-14": "profiler", "REQ-20": "graph", "SUP-07": "sup07", "SUP-12": "sup12",
+    "SUP-05": "supconsumption", "SUP-09": "supconsumption",
+    "SUP-11": "supconsumption", "SUP-13": "supconsumption",
 }
 _READER_NAMES = {
     "source_before": "source_inventory", "source_after": "source_inventory",

@@ -121,6 +121,7 @@ def test_selected_log_archive_rejects_a_different_target(tmp_path, version, side
 
 def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qualification(tmp_path):
     from guard_sglang.obs09_archive import publish_archive
+    from guard_sglang.obs09_review import review_evidence
 
     pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE")
     rule = policy(pack.ref(), scope={"include": ["OBS-09"]}, values={"OBS-09": {
@@ -151,6 +152,11 @@ def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qu
     assert all(item.execution.status.value == "ABORTED" and item.data_origin.value == "EXAMPLE" for item in evidence)
     assert all(item.artifacts[0].name == "obs09-archive-review.json" for item in evidence)
     assert all(store.resolve(Ref.model_validate(ref)).verdicts.security.value != "PASS" for ref in result["results"])
+    for item in evidence:
+        review = review_evidence(Store.read_only(store.root), item.ref())
+        assert review["source_projection_sha256"] == item.artifacts[0].sha256
+        assert review["archive"]["sealed_plan_selection_matched"]
+        assert not review["whole_scope_complete"] and not review["new_live_observation"]
     assert publish_archive(store, plan.ref(), "ATTEMPT-EXAMPLE-LOGS", inputs, root=tmp_path) == result
 
 

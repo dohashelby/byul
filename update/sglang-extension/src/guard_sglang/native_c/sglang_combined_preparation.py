@@ -29,7 +29,7 @@ def _merge(target, incoming):
         target[name] = raw
 
 
-def _assemble(version, profiler_receipt, identity_receipts, log_receipt=None, init_receipt=None, usage_receipts=None, model_receipt=None, input_receipts=None, graph_receipt=None, response_receipt=None, audit_receipts=None, supply_receipts=None, *, include_reader_native_monitor=False):
+def _assemble(version, profiler_receipt, identity_receipts, log_receipt=None, init_receipt=None, usage_receipts=None, model_receipt=None, input_receipts=None, graph_receipt=None, response_receipt=None, audit_receipts=None, supply_receipts=None, *, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
     assets = profiler.validate_session(profiler_receipt)
     if profiler_receipt['version'] != version or set(identity_receipts) != set(SLOTS):
         raise ValueError('SGLANG_COMBINED_SESSION_UNVERIFIED')
@@ -127,6 +127,9 @@ def _assemble(version, profiler_receipt, identity_receipts, log_receipt=None, in
             if receipt['version']!=version or receipt['slot']!=slot:raise ValueError('SGLANG_COMBINED_AUDIT_SLOT_UNVERIFIED')
             sessions.append(receipt['session']);metadata,=receipt['private_files'].values();key_digests.append(metadata['sha256'])
             audit_metadata[slot]={'key_sha256':metadata['sha256'],'model_sensor_sha256':receipt['assets']['guard_model_selection_sensor.py']['sha256']}
+    if type(include_reader_task_result_monitor) is not bool or (
+            include_reader_task_result_monitor and include_reader_native_monitor is not True):
+        raise ValueError('SGLANG_COMBINED_SUP12_TASK_MONITOR_SCOPE_INVALID')
     if type(include_reader_native_monitor) is not bool or (
             include_reader_native_monitor and (supply_receipts is None or 'sup12' not in supply_receipts)):
         raise ValueError('SGLANG_COMBINED_SUP12_MONITOR_SCOPE_INVALID')
@@ -149,6 +152,11 @@ def _assemble(version, profiler_receipt, identity_receipts, log_receipt=None, in
     if len(set(sessions)) != len(sessions) or len(set(key_digests)) != len(key_digests):
         raise ValueError('SGLANG_COMBINED_SESSION_REUSED')
     template = (Path(__file__).with_name('assets') / 'sglang_combined_bootstrap_v1.py.txt').read_text(encoding='utf-8')
+    monitor_options = {}
+    if include_reader_native_monitor:
+        monitor_options['reader_native_monitor'] = True
+    if include_reader_task_result_monitor:
+        monitor_options['reader_task_result_monitor'] = True
     bootstrap = template.replace('__GUARD_VERSION__', repr(version)).replace(
         '__GUARD_ASSETS__', repr({name: sha256_hex(raw) for name, raw in assets.items()
                                  if name not in {'sitecustomize.py', 'launch.py'}})).replace(
@@ -159,7 +167,7 @@ def _assemble(version, profiler_receipt, identity_receipts, log_receipt=None, in
         '__GUARD_RESPONSES__',repr(response_metadata)).replace(
         '__GUARD_AUDIT_AUTH__',repr(audit_metadata)).replace('__GUARD_SUPPLY__', repr(supply_metadata)).replace(
         '__GUARD_SUP12_NATIVE_MONITOR__',
-        ", **({'reader_native_monitor': True} if slot == 'sup12' else {})" if include_reader_native_monitor else '').replace(
+        f", **({monitor_options!r} if slot == 'sup12' else {{}})" if monitor_options else '').replace(
         '__GUARD_INITIALIZATION__', repr(init_receipt is not None)).replace(
         '__GUARD_DELAY__', repr({'plan_sha256': sha256_hex(assets['initialization-delay-plan.json'])}
             if init_receipt is not None and 'delay' in init_receipt else None)).replace(
@@ -171,7 +179,7 @@ def _assemble(version, profiler_receipt, identity_receipts, log_receipt=None, in
     return assets
 
 
-def _receipt(version, assets, profiler_receipt, identities, log_receipt=None, init_receipt=None, usage_receipts=None, model_receipt=None, input_receipts=None, graph_receipt=None, response_receipt=None, audit_receipts=None, supply_receipts=None, *, include_reader_native_monitor=False):
+def _receipt(version, assets, profiler_receipt, identities, log_receipt=None, init_receipt=None, usage_receipts=None, model_receipt=None, input_receipts=None, graph_receipt=None, response_receipt=None, audit_receipts=None, supply_receipts=None, *, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
     receipt = {'schema': 'guard-sglang-combined-candidate-session/1', 'version': version,
         'assets': {name: {'bytes': len(raw), 'sha256': sha256_hex(raw)} for name, raw in assets.items()},
         'profiler': profiler_receipt, 'request_identity': identities,
@@ -248,12 +256,17 @@ def _receipt(version, assets, profiler_receipt, identities, log_receipt=None, in
         receipt['required_before_execution'].append('cache writer/integrity and native reader/dependency/effect qualification')
     if include_reader_native_monitor:
         receipt['sup12_native_monitor_requested'] = True
+    if include_reader_task_result_monitor:
+        receipt['sup12_task_result_monitor_requested'] = True
     return receipt
 
 
-def candidate_session(version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_reader_native_monitor=False):
+def candidate_session(version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
     if any(type(v) is not bool for v in (include_log_integrity, include_initialization, include_usage_network, include_model_selection, include_input_path, include_request_flow, include_scheduler_flow, include_cuda_graph, include_stored_responses, include_audit_auth, include_supply, include_supply_consumption)):
         raise ValueError('SGLANG_COMBINED_LOG_SELECTION_INVALID')
+    if type(include_reader_task_result_monitor) is not bool or (
+            include_reader_task_result_monitor and include_reader_native_monitor is not True):
+        raise ValueError('SGLANG_COMBINED_SUP12_TASK_MONITOR_SCOPE_INVALID')
     if type(include_reader_native_monitor) is not bool or (include_reader_native_monitor and not include_supply):
         raise ValueError('SGLANG_COMBINED_SUP12_MONITOR_SCOPE_INVALID')
     if include_scheduler_flow and not include_request_flow:
@@ -305,9 +318,11 @@ def candidate_session(version, *, include_log_integrity=False, include_initializ
         for slot in slots:
             _, files, supplied[slot] = supply.candidate_session(version, slot); _merge(private, files)
     assets = _assemble(version, profiled, identities, logged, initialized, usage, model, inputs, graphed, responded, audited, supplied,
-        include_reader_native_monitor=include_reader_native_monitor)
+        include_reader_native_monitor=include_reader_native_monitor,
+        include_reader_task_result_monitor=include_reader_task_result_monitor)
     return assets, private, _receipt(version, assets, profiled, identities, logged, initialized, usage, model, inputs, graphed, responded, audited, supplied,
-        include_reader_native_monitor=include_reader_native_monitor)
+        include_reader_native_monitor=include_reader_native_monitor,
+        include_reader_task_result_monitor=include_reader_task_result_monitor)
 
 
 def validate_session(receipt):
@@ -324,10 +339,13 @@ def validate_session(receipt):
         audited=receipt.get('audit_auth')
         supplied = receipt.get('supply')
         include_reader_native_monitor = receipt.get('sup12_native_monitor_requested', False)
+        include_reader_task_result_monitor = receipt.get('sup12_task_result_monitor_requested', False)
         assets = _assemble(receipt['version'], receipt['profiler'], receipt['request_identity'], logged, initialized, usage, model, inputs, graphed, responded, audited, supplied,
-            include_reader_native_monitor=include_reader_native_monitor)
+            include_reader_native_monitor=include_reader_native_monitor,
+            include_reader_task_result_monitor=include_reader_task_result_monitor)
         expected = _receipt(receipt['version'], assets, receipt['profiler'], receipt['request_identity'], logged, initialized, usage, model, inputs, graphed, responded, audited, supplied,
-            include_reader_native_monitor=include_reader_native_monitor)
+            include_reader_native_monitor=include_reader_native_monitor,
+            include_reader_task_result_monitor=include_reader_task_result_monitor)
         if receipt != expected:
             raise ValueError
         return assets
@@ -357,7 +375,7 @@ def asset_inventory_profile(receipt):
     return {'reader': {'inventory_script': reader, 'inventory_script_sha256': sha256_hex(reader.encode())}, 'assess': assess}
 
 
-def write_session(path, version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_reader_native_monitor=False):
+def write_session(path, version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
     """New owned Linux directory only; no existing file replacement or key echo."""
     if os.name != 'posix' or not hasattr(os, 'geteuid'):
         raise ValueError('SGLANG_COMBINED_PRIVATE_LINUX_OUTPUT_REQUIRED')
@@ -368,7 +386,8 @@ def write_session(path, version, *, include_log_integrity=False, include_initial
         include_initialization=include_initialization, initialization_delay=initialization_delay,
         include_usage_network=include_usage_network, include_model_selection=include_model_selection, include_input_path=include_input_path, include_request_flow=include_request_flow, include_scheduler_flow=include_scheduler_flow, include_cuda_graph=include_cuda_graph, include_stored_responses=include_stored_responses, include_audit_auth=include_audit_auth, include_supply=include_supply,
         include_supply_consumption=include_supply_consumption,
-        include_reader_native_monitor=include_reader_native_monitor)
+        include_reader_native_monitor=include_reader_native_monitor,
+        include_reader_task_result_monitor=include_reader_task_result_monitor)
     directory = parent = None
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:

@@ -9,6 +9,9 @@ from .supply import release, validate_supply_receipt as validate_session
 from . import sensor
 from .backend_records import sglang_reuse_b_backend
 from .renderer_consumption import valid_provenance
+from .reader_parent_results import valid_monitor as valid_parent_monitor,valid_event as valid_parent_event
+
+PARENT_RESULT_SENSORS=frozenset({'00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596'})
 
 FLAGS = {'gpu_completion_verified', 'whole_scope_complete'}
 IDENTITY = {'point', 'source_module', 'operation', 'parent_operation', 'source_verified',
@@ -106,6 +109,9 @@ def sglang_reuse_b_reader_accounting(accounting, monitor):
 
 
 def sglang_reuse_b_reader_monitor(value):
+    if type(value) is dict and 'parent_results' in value:
+        original={k:v for k,v in value.items() if k!='parent_results'}
+        return sglang_reuse_b_reader_monitor(original) and valid_parent_monitor(value['parent_results'],original)
     return value is None or (type(value) is dict and set(value) in ({'tool_id','installed','released','runtime',
         'profile_callback_preserved','code_count','call_count','unfinished_calls','bound_reached','gaps',
         'native_dependency_source_verified','file_content_consumed_verified','gpu_completion_verified'},
@@ -267,6 +273,7 @@ def parse_recording(raw, prepared):
     reader_active,reader_scopes={},[]
     native_active,native_calls={},[]
     task_active,loader_tasks={},[]
+    parent_results=[];consumed_tasks=set()
     worker_active,worker_configs={},[]
     for index, line in enumerate(lines):
         item = strict_json(line, limit=16384)
@@ -401,6 +408,22 @@ def parse_recording(raw, prepared):
                     'call_seq':start['seq'],'return_seq':index,'source_pair_verified':start['qualified'] and qualified})
                 if p['phase']=='RAISE':gaps.add('supply_reader_loader_task_raised')
             if not qualified:gaps.add('supply_reader_loader_task_source_unverified')
+        elif event == 'SG_SUPPLY_READER_PARENT_RESULT':
+            if (slot!='sup12' or prepared['assets']['guard_supply_sensor.py']['sha256'] not in PARENT_RESULT_SENSORS
+                    or not valid_parent_event(p) or p['source_sha256']!=sources[sensor.WEIGHTS]):
+                raise ValueError('SGLANG_READER_PARENT_RESULT_INVALID')
+            scope=reader_active.get(p['scope_operation'])
+            task=next((t for t in loader_tasks if t['task_operation']==p['task_operation']),None)
+            if (scope is None or task is None or p['operation'] in operations or p['task_operation'] in consumed_tasks
+                    or p['scope_operation']!=task['scope_operation'] or task['phase']!='RETURN'
+                    or p['worker_thread_id']!=task['thread_id'] or task['finished_ns']>stamp
+                    or p['result_object_hmac_sha256']!=task['result_object_hmac_sha256']
+                    or p['source_verified'] and sensor.WEIGHTS not in ready):
+                raise ValueError('SGLANG_READER_PARENT_RESULT_TASK_PAIR_INVALID')
+            operations.add(p['operation']);consumed_tasks.add(p['task_operation'])
+            parent_results.append({**p,'observed_ns':stamp,'event_seq':index,
+                'task_started_ns':task['started_ns'],'task_finished_ns':task['finished_ns'],
+                'source_pair_verified':scope[3] and task['source_pair_verified'] and p['source_verified']})
         elif event == 'SG_SUPPLY_READER_NATIVE':
             if (slot!='sup12' or set(p) not in (READER_NATIVE_FIELDS,READER_NATIVE_FIELDS|{'loader_task_operation'})
                     or p.get('loader_task_operation') is not None and not _integer(p['loader_task_operation'],1)
@@ -573,6 +596,9 @@ def parse_recording(raw, prepared):
             if not qualified: gaps.add('supply_worker_config_source_unverified')
         elif event=='SG_SUPPLY_READER_SCOPE':
             monitor=p.get('native_reader_monitor')
+            if (type(monitor) is dict and 'parent_results' in monitor
+                    and prepared['assets']['guard_supply_sensor.py']['sha256'] not in PARENT_RESULT_SENSORS):
+                raise ValueError('SGLANG_READER_PARENT_RESULT_SOURCE_UNSUPPORTED')
             if type(monitor) is dict and 'accounting' in monitor and not sglang_reuse_b_reader_monitor(monitor):
                 raise ValueError('SGLANG_SUPPLY_READER_MONITOR_ACCOUNTING_INVALID')
             scope_fields={'point','source_module','source_verified','operation','owner_hmac_sha256',
@@ -637,6 +663,9 @@ def parse_recording(raw, prepared):
                         if accounting['total_raises']:gaps.add('supply_reader_native_call_raised')
                         if monitor['bound_reached']:gaps.add('supply_reader_native_detail_omitted')
                     elif monitor['bound_reached']:gaps.add('supply_reader_native_monitor_bound_reached')
+                    if 'parent_results' in monitor and monitor['parent_results']['recorded_returns']!=sum(
+                            c['scope_operation']==op for c in parent_results):
+                        raise ValueError('SGLANG_READER_PARENT_RESULT_COUNT_INVALID')
                     tasks=[t for t in loader_tasks if t['scope_operation']==op]
                     pending_tasks=[t for t in task_active.values() if t['payload']['scope_operation']==op]
                     if (tasks or pending_tasks) and 'loader_tasks' not in monitor:
@@ -675,6 +704,7 @@ def parse_recording(raw, prepared):
         'context': context, 'calls': pairs, 'gaps': sorted(gaps), 'recording_closed': ended,
         'consumption_calls': consumption,
         'reader_scopes':reader_scopes,
+        **({'reader_parent_results':parent_results} if parent_results or any('parent_results' in (s.get('native_reader_monitor') or {}) for s in reader_scopes) else {}),
         **({'loader_tasks':loader_tasks} if loader_tasks or any('loader_tasks' in (s.get('native_reader_monitor') or {}) for s in reader_scopes) else {}),
         **({'reader_native_calls':native_calls} if any('native_reader_monitor' in s for s in reader_scopes)
             or any('native_reader_monitor' in s[0] for s in reader_active.values()) else {}),

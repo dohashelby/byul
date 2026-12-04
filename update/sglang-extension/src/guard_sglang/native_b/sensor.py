@@ -446,7 +446,7 @@ def sglang_reuse_b_loaded_reader_extension(observer, reader_type, *,
 
 
 def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, operation, *,
-                                      methods=('get_tensor','__exit__')):
+                                      methods=('get_tensor','__exit__'),observe_parent_results=False):
     """Code-local C call pairs in a returned load window, including pool threads.
 
     No backend method is invoked and no receiver, argument, result or frame is
@@ -454,6 +454,7 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
     Loader starts/returns are code-local; PY_UNWIND is global-only in CPython
     and is enabled on owned tool3 only after an exact task code is attached.
     """
+    if type(observe_parent_results) is not bool:raise ValueError('SGLANG_SUPPLY_PARENT_RESULT_MODE_INVALID')
     class Probe:
         def __init__(self):
             self.pid=os.getpid(); self.codes=(); self.reader_type=None
@@ -467,6 +468,9 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
             self.task_codes=();self.task_open={};self.task_stacks={};self.task_suppressed={}
             self.task_count=0;self.task_omitted=0;self.task_gaps=set();self.task_code_count=0
             self.task_global_unwind=False
+            self.parent_codes=();self.parent_pending={};self.parent_calls={};self.parent_gaps=set()
+            self.parent_observed=0;self.parent_recorded=0;self.parent_unmatched=0;self.parent_ambiguous=0;self.parent_omitted=0
+            self.parent_code_count=0;self.parent_unconsumed=0;self.parent_unfinished=0;self.parent_raised=0;self.parent_details=0
             self.code_count=0
             self.monitor=getattr(sys,'monitoring',None)
             self.token=observer.digest('reader-monitor',f'{self.pid}:{operation}'.encode())
@@ -519,10 +523,55 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
                         if not stack:return
                         task=stack.pop();payload=self.task_open.pop(task)
                         if not stack:self.task_stacks.pop(thread,None)
+                    if observe_parent_results and phase=='RETURN' and type(result) is dict:
+                        self.parent_pending.setdefault(id(result),[]).append({'task_operation':payload['task_operation'],
+                            'worker_thread_id':thread,'result_object_hmac_sha256':observer.digest(
+                                'reader-task-result',f'{self.pid}:{id(result)}'.encode())})
                     observer.emit('SG_SUPPLY_READER_TASK',{**payload,'phase':phase,
                         'result_object_hmac_sha256':observer.digest('reader-task-result',f'{self.pid}:{id(result)}'.encode())
                             if phase=='RETURN' and result is not None else None})
                 except Exception:self.task_gaps.add('callback_unavailable')
+
+        def parent_callback(self,phase,code,offset,function,owner,operand):
+            # Observe the existing dict.keys C dispatch. Never materialize
+            # frame.f_locals: its cached dictionary can retain tensor owners.
+            if not observe_parent_results or not any(code is c for c in self.parent_codes):return
+            frame=None
+            try:
+                frame=sys._getframe(1)
+                for _ in range(8):
+                    if frame is None or frame.f_code is code:break
+                    frame=frame.f_back
+                if frame is None or frame.f_globals is not getattr(observer,'_reader_namespace',None):
+                    self.parent_gaps.add('frame_unavailable');return
+                key=(threading.get_ident(),id(code),offset,id(function),id(owner))
+                if phase=='CALL':
+                    if self.parent_observed>=2**62-1:self.parent_gaps.add('counter_saturated');return
+                    self.parent_observed+=1
+                    if self.parent_details>=64:self.parent_omitted+=1;return
+                    matches=self.parent_pending.get(id(owner),[])
+                    if len(matches)!=1:
+                        if matches:self.parent_ambiguous+=1
+                        else:self.parent_unmatched+=1
+                        return
+                    if key in self.parent_calls:self.parent_gaps.add('nested_consumer_call_unavailable');self.parent_ambiguous+=1;return
+                    self.parent_details+=1;self.parent_calls[key]=dict(matches[0]);return
+                matched=self.parent_calls.pop(key,None)
+                if matched is None:return
+                if phase=='RAISE':self.parent_raised+=1;return
+                current=self.parent_pending.get(id(owner),[])
+                if len(current)!=1 or current[0]!=matched:self.parent_ambiguous+=1;return
+                self.parent_pending.pop(id(owner));self.parent_recorded+=1
+                observer.emit('SG_SUPPLY_READER_PARENT_RESULT',{'scope_operation':operation,'operation':observer.serial(),
+                    **matched,'source_module':WEIGHTS,'source_sha256':source_sha256,
+                    'parent_code_sha256':self.fingerprints[id(code)][0],
+                    'parent_qualname_sha256':self.fingerprints[id(code)][1],
+                    'parent_thread_id':threading.get_ident(),'instruction_offset':offset,
+                    'consumer_method':'keys','consumer_operand':operand,'source_verified':WEIGHTS in getattr(observer,'modules',()),
+                    'parent_result_object_observed':True,'future_identity_verified':False,
+                    'file_content_consumed_verified':False,'result_values_collected':False,'gpu_completion_verified':False})
+            except Exception:self.parent_gaps.add('callback_unavailable')
+            finally:del frame
 
         def observe_callback(self, phase, code, offset, function, arg0):
             try:
@@ -535,8 +584,10 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
                 elif kind in (types.MethodDescriptorType,types.WrapperDescriptorType):
                     owner=arg0; operand='unbound_descriptor'
                 else:return
-                if self.reader_type is None or type(owner) is not self.reader_type:return
                 method=function.__name__
+                if observe_parent_results and type(owner) is dict and method=='keys' and any(code is c for c in self.parent_codes):
+                    self.parent_callback(phase,code,offset,function,owner,operand);return
+                if self.reader_type is None or type(owner) is not self.reader_type:return
                 if method not in methods:return
                 thread=threading.get_ident()
                 key=(thread,id(code),offset,id(function),id(owner))
@@ -593,6 +644,8 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
                         self.fingerprints[id(code)]=(code_digest(code),hashlib.sha256(code.co_qualname.encode()).hexdigest())
                         self.codes+= (code,)
                         mask=self.mask
+                        if observe_parent_results and code.co_qualname=='buffered_multi_thread_safetensors_weights_iterator':
+                            self.parent_codes+=(code,)
                         if code.co_qualname in _READER_TASK_QUALNAMES and not code.co_flags & (
                                 inspect.CO_GENERATOR|inspect.CO_COROUTINE|inspect.CO_ASYNC_GENERATOR):
                             self.task_codes+=(code,);mask|=self.task_mask
@@ -628,6 +681,9 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
             self.profile_preserved=sys.getprofile() is self.previous_profile
             self.code_count=len(self.codes)
             self.task_code_count=len(self.task_codes)
+            self.parent_code_count=len(self.parent_codes)
+            self.parent_unconsumed=sum(len(v) for v in self.parent_pending.values())
+            self.parent_unfinished=len(self.parent_calls)
             if self.installed and not self.codes:self.gaps.add('source_codes_unavailable')
             try:
                 if self.installed:
@@ -642,6 +698,7 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
             except Exception:self.gaps.add('release_unavailable')
             finally:
                 self.codes=();self.task_codes=();self.reader_type=None;self.fingerprints={}
+                self.parent_codes=();self.parent_pending={};self.parent_calls={}
 
         def summary(self):
             totals={name:{'calls':v['CALL'],'returns':v['RETURN'],'raises':v['RAISE'],
@@ -672,6 +729,15 @@ def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, ope
                     'unfinished_calls':unfinished,'counter_saturated':self.counter_saturated,
                     'counts_complete':counts_complete,'details_complete':counts_complete and not self.bound,
                     'detail_limits':{name:16 if name=='__exit__' else 128 for name in methods}},
+                **({'parent_results':{'schema':'guard-sglang-parent-result-monitor/1','code_count':self.parent_code_count,
+                    'observed_calls':self.parent_observed,'recorded_returns':self.parent_recorded,
+                    'unmatched_calls':self.parent_unmatched,'ambiguous_calls':self.parent_ambiguous,
+                    'omitted_calls':self.parent_omitted,'raised_calls':self.parent_raised,'unfinished_calls':self.parent_unfinished,
+                    'unconsumed_task_results':self.parent_unconsumed,
+                    'gaps':sorted(self.parent_gaps),'coverage_complete':bool(self.installed and self.released
+                        and self.profile_preserved and self.parent_code_count and self.parent_observed
+                        and self.parent_recorded==self.parent_observed and not self.parent_unconsumed and not self.parent_gaps)}}
+                    if observe_parent_results else {}),
                 'native_dependency_source_verified':False,'file_content_consumed_verified':False,
                 'gpu_completion_verified':False}
     return Probe()
@@ -703,7 +769,9 @@ def sglang_reuse_b_renderer_probe(module,expected_sha256,source_sha256,helper,ba
 def configure(base, release, private, helper, slot, *, dispatch_probe=None, profile_registry=None,
               model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
               reader_dependency_inventory=False,renderer_probe_module=None,expected_renderer_probe_sha256=None,
-              expected_renderer_source_sha256=None):
+              expected_renderer_source_sha256=None,reader_task_result_monitor=False):
+    if type(reader_task_result_monitor) is not bool or reader_task_result_monitor and (slot!='sup12' or reader_native_monitor is not True):
+        raise ValueError('SGLANG_SUPPLY_PARENT_RESULT_MONITOR_SLOT_INVALID')
     if slot!='supconsumption' and any(v is not None for v in (
             renderer_probe_module,expected_renderer_probe_sha256,expected_renderer_source_sha256)):
         raise ValueError('SGLANG_SUPPLY_RENDERER_PROBE_SLOT_INVALID')
@@ -899,7 +967,8 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                             metadata.update(profile_owner_scope_hmac_sha256=reference,profile_callback_registered=True)
                         if reader_native_monitor:
                             metadata['native_reader_monitor']=None
-                            native=sglang_reuse_b_reader_native_probe(observer,source[WEIGHTS],base.code_digest,metadata['operation'])
+                            native=sglang_reuse_b_reader_native_probe(observer,source[WEIGHTS],base.code_digest,metadata['operation'],
+                                observe_parent_results=reader_task_result_monitor)
                             native.start(observer._reader_codes,observer._reader_type)
                             if native.installed and observer._reader_native_monitor is None:
                                 observer._reader_native_monitor=native
@@ -1330,7 +1399,7 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             expected_helper_sha256, expected_sealed_sha256, allow_sealed=False, profile_registry=None,
             model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
             reader_dependency_inventory=False,expected_renderer_source_sha256=None,
-            expected_renderer_probe_sha256=None):
+            expected_renderer_probe_sha256=None,reader_task_result_monitor=False):
     global _BASE
     if _BASE is not None or type(allow_sealed) is not bool:
         return False
@@ -1361,7 +1430,7 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             model_load_probe_module=model_load_probe_module,expected_model_load_probe_sha256=expected_model_load_probe_sha256,
             reader_native_monitor=reader_native_monitor,reader_dependency_inventory=reader_dependency_inventory,
             renderer_probe_module=renderer_module,expected_renderer_probe_sha256=expected_renderer_probe_sha256,
-            expected_renderer_source_sha256=expected_renderer_source_sha256)
+            expected_renderer_source_sha256=expected_renderer_source_sha256,reader_task_result_monitor=reader_task_result_monitor)
         if allow_sealed:
             filename = ROOT/'guard_sealed_session.py'
             sealed = types.ModuleType('_guard_sglang_supply_sealed_'+slot)

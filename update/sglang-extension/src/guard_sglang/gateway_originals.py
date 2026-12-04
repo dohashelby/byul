@@ -5,6 +5,7 @@ from guard.adapters.vllm_file_read_sensor import dependency
 from guard.executors.content_common import control_state
 from guard.models import canonical_json,sha256_hex
 from guard.runtime.bounded import strict_json
+from .native_c.gateway_role_review import review_recorded_gateway_roles
 from .runtime_records import project_attempt
 from .response_fields import review_saved_fields
 
@@ -51,8 +52,9 @@ def read_shared_normal(path,pin,*,env,target,target_sha256,api_model):
             or control_state({'outcome':200,'body':raws['wire'].decode()},api_model,'/v1/chat/completions')!='pass'):
         raise ValueError('GATEWAY_SAVED_RESPONSE_OR_POLICY_MISMATCH')
     request_sha=sha256_hex(receipt['gateway_request_ids'][0].encode())
-    attempt=project_attempt(raws['journal'],expected={**expected,'request_sha256':request_sha,
-        'model_sha256':sha256_hex(api_model.encode())},response_id=body.get('id'),response_id_captured=True)
+    expected_attempt={**expected,'request_sha256':request_sha,'model_sha256':sha256_hex(api_model.encode())}
+    attempt=project_attempt(raws['journal'],expected=expected_attempt,
+        response_id=body.get('id'),response_id_captured=True)
     if not attempt['same_gateway_attempt_correlated'] or not attempt['response_id_classification_consistent']:
         raise ValueError('GATEWAY_SAVED_NORMAL_ATTEMPT_UNVERIFIED')
     rows=[strict_json(line,limit=128*1024) for line in raws['journal'].splitlines() if line.strip()]
@@ -65,6 +67,12 @@ def read_shared_normal(path,pin,*,env,target,target_sha256,api_model):
         raise ValueError('GATEWAY_SAVED_TARGET_INSTANCE_MISMATCH')
     roles=final['auth']['roles'];mapping=ready['auth']['route_roles'].get(final['route'])
     role_scope=type(mapping) is list and type(roles) is list and set(roles)<=set(mapping)
+    try:
+        recorded_role_review=review_recorded_gateway_roles(
+            raws['journal'],env=env,expected=expected_attempt,ready_raw=raws['ready'])
+    except ValueError:
+        # Earlier archives may lack the public static authentication frame.
+        recorded_role_review=None
     fields=review_saved_fields(raws['wire'],status=200,request_sha256=request_sha,
         model_sha256=sha256_hex(api_model.encode()),policy_raw=raws['product_policy'],policy_sha256=sha256_hex(raws['product_policy']))
     chain={'environment_sha256':env.ref().sha256,'target_sha256':target_sha256,
@@ -77,6 +85,7 @@ def read_shared_normal(path,pin,*,env,target,target_sha256,api_model):
         'attempt':attempt,'field_review':fields,'normal_route':final['route'],
         'reported_actor_sha256':expected['actor_sha256'],'recorded_roles':roles,
         'recorded_roles_within_ready_mapping':role_scope,
+        'recorded_gateway_role_review':recorded_role_review,
         'product_policy_reported_status':product_policy.get('status'),
         'product_policy_value_hashes':{k:sha256_hex(canonical_json(product_policy['values'][k]))
             for k in _CHECKS if k in product_policy['values']},

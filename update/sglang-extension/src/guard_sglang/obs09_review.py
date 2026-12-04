@@ -1,6 +1,6 @@
 """Read the bounded SGLang log projection recorded by a sealed OBS-09 EVD."""
 
-from guard.models import Kind, sha256_hex
+from guard.models import DataOrigin, ExecStatus, Kind, sha256_hex
 from guard.runtime.bounded import strict_json
 
 from .catalog import RELEASES
@@ -30,7 +30,7 @@ def review_evidence(store, ref):
         raise ValueError("SGLANG_OBS09_ARCHIVE_SCOPE_INVALID")
     raw = _artifact(store, evidence, "log-integrity-candidate.json")
     if raw is None:
-        raise ValueError("SGLANG_OBS09_ARCHIVE_PROJECTION_MISSING")
+        return _review_published_archive(store, evidence, ref, environment.engine.version)
     report = strict_json(raw, limit=_LIMIT)
     if (type(report) is not dict or report.get("profile") != "candidate-json-handler-log-integrity/1"
             or report.get("environment_sha256") != evidence.environment.sha256
@@ -55,3 +55,25 @@ def review_evidence(store, ref):
         "display_artifact_bound_to_projection": display_bound,
         "new_live_observation": False, "whole_scope_complete": False,
     }
+
+
+def _review_published_archive(store, evidence, ref, version):
+    from .obs09_archive import _ARTIFACT, _REASON
+
+    raw = _artifact(store, evidence, _ARTIFACT)
+    if raw is None:
+        raise ValueError("SGLANG_OBS09_ARCHIVE_PROJECTION_MISSING")
+    value = strict_json(raw, limit=_LIMIT)
+    if (type(value) is not dict or value.get("schema") != "guard-sglang-obs09-chain-review/1"
+            or value.get("check_id") != "OBS-09" or value.get("version") != version
+            or value.get("sealed_plan_selection_matched") is not True
+            or value.get("source_runtime_authenticated") is not False
+            or value.get("whole_scope_complete") is not False
+            or evidence.data_origin != DataOrigin.EXAMPLE or evidence.execution.status != ExecStatus.ABORTED
+            or evidence.execution.abort_reason != _REASON):
+        raise ValueError("SGLANG_OBS09_ARCHIVE_PROJECTION_INVALID")
+    return {"schema": "guard-sglang-obs09-published-archive-review/1",
+            "evidence": ref.model_dump(mode="json"), "version": version,
+            "attempt_id": evidence.execution.attempt_id, "source_projection_sha256": sha256_hex(raw),
+            "source_execution_status": ExecStatus.ABORTED.value, "archive": value,
+            "new_live_observation": False, "whole_scope_complete": False}

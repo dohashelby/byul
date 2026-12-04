@@ -221,7 +221,9 @@ def _worker_request_path(native_id, receiver, calls):
     context = receiver['candidate_process_context']
     owned = [row for row in calls if row['candidate_process_context'] == context
              and row['state_before']['native_request_hmac_sha256'] == [native_id]
-             and row['state']['native_request_hmac_sha256'] == [native_id]]
+             and row['state']['native_request_hmac_sha256'] == [native_id]
+             and row['state_before'].get('native_membership_binding') == receiver['state_before'].get('native_membership_binding')
+             and row['state'].get('native_membership_binding') == receiver['state'].get('native_membership_binding')]
     builds = [row for row in owned if row['point'] == BUILD_REQ and row['parent_encloses_call'] is True
               and row['parent_operation'] == receiver['operation']
               and row['state_before']['object_hmac_sha256'] is not None
@@ -268,6 +270,9 @@ def _normal_input_transfer(native_id, groups, creates, receivers, worker_calls):
     if len(senders) != 1:
         return None, 'tokenizer_send_ambiguous' if senders else 'tokenizer_send_unobserved'
     sender, = senders
+    membership = sender['state_before'].get('native_membership_binding')
+    if membership != sender['state'].get('native_membership_binding'):
+        return None, 'native_membership_sender_receipt_changed'
     context = sender['candidate_process_context']
     observed_input = sender['state_before']['input']
     sources = [row for row in creates if row['candidate_process_context'] == context
@@ -285,12 +290,16 @@ def _normal_input_transfer(native_id, groups, creates, receivers, worker_calls):
     if len(matching) != 1:
         return None, 'scheduler_receive_ambiguous' if matching else 'scheduler_receive_unobserved'
     receiver, = matching
+    if (receiver['state_before'].get('native_membership_binding') != membership
+            or receiver['state'].get('native_membership_binding') != membership):
+        return None, 'native_membership_receiver_receipt_unmatched'
     received_length = receiver['state_before']['input']['length']
     return {'tokenizer_process_context': context, 'scheduler_process_context': receiver['candidate_process_context'],
             'tokenized_object_operation': sources[0]['operation'], 'tokenizer_send_operation': sender['operation'],
             'scheduler_receive_operation': receiver['operation'], 'native_request_hmac_sha256': native_id,
             'tokenizer_input_length': observed_input['length'], 'scheduler_input_length': received_length,
             'known_input_lengths_match': received_length == observed_input['length'],
+            'native_membership_binding': membership,
             'scheduler_started_before_send_return': receiver['started_ns'] < sender['finished_ns'],
             'token_values_equal_verified': False, 'actual_worker_consumption_verified': False,
             **_worker_request_path(native_id, receiver, worker_calls)}, None

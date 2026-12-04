@@ -102,6 +102,15 @@ class SavedObserverExecutor:
         if check.id == "LIF-01":
             budget_values = {param.key: values[param.key] for param in check.policy_params}
             return startup_evidence_inputs(capture, budget_values, **scope), True
+        if check.id == "SUP-12" and any(
+            record["summary"].get("reader_parent_results")
+            for record in capture["projection"]["recordings"]
+        ):
+            from .native_b.reader_parent_results import analyze_parent_results
+
+            parent = analyze_parent_results(capture, **scope)
+            return {**parent, "parent_result_correspondence": parent["observations"],
+                    "observations": parent["evidence_observations"]}, True
         if check.id in {"SUP-07", "SUP-12"}:
             return normal_supply_evidence_inputs(capture, check_id=check.id, **scope), True
         projector = {"REQ-20": graph_evidence_inputs, "LIF-14": profiler_evidence_inputs}.get(

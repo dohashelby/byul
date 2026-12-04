@@ -98,3 +98,27 @@ def bind_exact_selection(receipt, scope):
     assets = validate_session(receipt)
     return _receipt(receipt['version'], receipt['slot'], receipt['session'], assets,
                     receipt['private_files'], scope)
+
+
+def native_membership_bootstrap(receipt):
+    """Return a private-target recipe, not a live issuer or worker proof."""
+    validate_session(receipt)
+    scope = receipt.get('exact_selection_scope')
+    if scope is None or receipt['slot'] not in {'req08','sup08'}:
+        raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_SELECTION_REQUIRED')
+    filename = sensor.session_paths(receipt['slot'])[1]
+    return {'schema':'guard-sglang-input-native-membership-bootstrap/1',
+        'session':receipt['session'],'scope':scope,'scope_sha256':sha256_hex(canonical_json(scope)),
+        'module':'owned_a.sglang_reuse_a_input_path_sensor','class':'SglangReuseANativeMembership',
+        'source_sha256':receipt['assets']['owned_a/sglang_reuse_a_input_path_sensor.py']['sha256'],
+        'directory':'/guard-lifecycle/owned_a_membership/'+receipt['session'],
+        'directory_mode':'0700','record_mode':'0600','filename':sensor.SglangReuseANativeMembership.filename,
+        'private_key_file':filename,'private_key_sha256':receipt['private_files'][filename]['sha256'],
+        'configure_keyword':'native_membership',
+        'write_hook':'TokenizerManager._send_one_request CALL, after exact ASGI selection, before original dispatch',
+        'read_hooks':['Scheduler.handle_generate_request','Req.__init__','TpModelWorker.forward_batch_generation',
+                      'ModelRunner.forward','EagerRunner.load_batch','existing graph argument boundaries'],
+        'capture_api':'native_membership.capture(actual immutable-base _context()) after source/key checks',
+        'separate_from_pid_recording_directory':True,'waiting_or_request_id_change':False,
+        'actual_shared_mount_verified':False,'actual_before_dispatch_issuer_verified':False,
+        'producer_authenticated':False,'whole_scope_complete':False}

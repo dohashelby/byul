@@ -57,12 +57,17 @@ def _selected_code(v):
 
 
 def _state(s):
-    if (type(s) is not dict or set(s) - {'final_model_input', 'selected_model_code','graph_launch'} != {'object_hmac_sha256', 'input', 'native_request_hmac_sha256',
+    if (type(s) is not dict or set(s) - {'final_model_input', 'selected_model_code','graph_launch','native_membership_binding'} != {'object_hmac_sha256', 'input', 'native_request_hmac_sha256',
             'code_field_presence', 'tokenizer_class', 'returned_class'} or not _optional_hash(s['object_hmac_sha256'])
             or type(s['native_request_hmac_sha256']) is not list or len(s['native_request_hmac_sha256']) > 64
             or any(not _hash(x) for x in s['native_request_hmac_sha256'])
             or not _class(s['tokenizer_class']) or not _class(s['returned_class'])): return False
     if 'selected_model_code' in s and not _selected_code(s['selected_model_code']): return False
+    if 'native_membership_binding' in s:
+        m = s['native_membership_binding']
+        if (type(m) is not dict or set(m) != {'scope_sha256','record_sha256','producer_authenticated'}
+                or not _hash(m['scope_sha256']) or not _hash(m['record_sha256'])
+                or m['producer_authenticated'] is not False):return False
     if 'final_model_input' in s:
         f = s['final_model_input']
         if (type(f) is not dict or set(f) != {'forward_batch_hmac_sha256', 'input_object_hmac_sha256',
@@ -169,6 +174,12 @@ def parse_recording(raw, prepared):
                     or not _state(p['state']) or any(p[k] is not False for k in ('token_values_observed',
                         'final_code_identity_verified', 'actual_worker_consumption_verified'))): raise ValueError('SGLANG_INPUT_CALL_INVALID')
             phase, invocation = p['phase'], p['asgi_invocation_hmac_sha256']
+            membership = p['state'].get('native_membership_binding')
+            if membership is not None:
+                selection = prepared.get('exact_selection_scope')
+                if (p['point'] not in sensor.TRANSFER_POINTS or selection is None
+                        or membership['scope_sha256'] != sha256_hex(canonical_json(selection))):
+                    raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_SCOPE_UNMATCHED')
             if (invocation is None and (p['asgi_request_hmac_sha256'] is not None or p['asgi_context_active'])
                     or p['scope_identity_matched'] and (p['source_module'] not in {sensor.CHAT, sensor.COMPLETION} or invocation is None)
                     or p['point'] in sensor.TRANSFER_POINTS and len(p['state']['native_request_hmac_sha256']) != 1

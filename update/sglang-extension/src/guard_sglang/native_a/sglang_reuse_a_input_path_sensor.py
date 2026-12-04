@@ -76,6 +76,177 @@ def _normal_rid(value):
     return type(value) is str and len(value) <= 80 and _NORMAL_REQ08.fullmatch(value) is not None
 
 
+class SglangReuseANativeMembership:
+    """One selected native SEND's private local handoff to its real workers.
+
+    This is an observer side channel, not an engine/request-ID change. Workers
+    do not wait for a file and never accept a general ID pattern in this mode.
+    The bootstrap must supply the same private key and actual shared directory.
+    A matching HMAC proves local session consistency, not trusted actor/device
+    execution, exclusive ownership or producer authentication.
+    """
+    filename = 'selected-native-membership.json'
+
+    @staticmethod
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+
+    def __init__(self, directory, scope):
+        keys = {'schema','version','plan_ref','policy_ref','environment_ref','attempt_id','target_sha256',
+                'binding_sha256','source_manifest_sha256','gateway_source_sha256','identity_session_sha256',
+                'context_sha256','path','window_ns','max_selections'}
+        if (type(scope) is not dict or set(scope) != keys
+                or scope['schema'] != 'guard-sglang-exact-asgi-selection-scope/1'
+                or scope['version'] not in {'0.5.22','0.5.23'}
+                or scope['max_selections'] != 1 or type(scope['max_selections']) is not int
+                or type(scope['window_ns']) is not dict or set(scope['window_ns']) != {'start_ns','end_ns'}
+                or any(type(v) is not int or v < 0 for v in scope['window_ns'].values())
+                or scope['window_ns']['start_ns'] >= scope['window_ns']['end_ns']
+                or any(type(scope[k]) is not str or re.fullmatch('[0-9a-f]{64}',scope[k]) is None
+                    for k in ('identity_session_sha256','context_sha256','source_manifest_sha256'))
+                or not Path(directory).is_absolute()):
+            raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_SCOPE_INVALID')
+        self.directory = Path(directory)
+        self._scope = json.loads(self.canonical(scope))
+        self.scope_sha256 = hashlib.sha256(self.canonical(scope)).hexdigest()
+        self.key, self.session = None, None
+
+    @property
+    def scope(self):
+        return json.loads(self.canonical(self._scope))
+
+    def bind(self, session, key, key_sha256):
+        if (self.key is not None or type(session) is not str or re.fullmatch('[0-9a-f]{32}',session) is None
+                or self.directory.name != session or type(key) is not bytes or len(key) != 32
+                or key_sha256 != self.scope['identity_session_sha256']):
+            raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_SESSION_INVALID')
+        self.key, self.session = key, session
+
+    def _directory(self):
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        fd = os.open(self.directory, flags)
+        meta = os.fstat(fd)
+        if (not stat.S_ISDIR(meta.st_mode) or stat.S_IMODE(meta.st_mode) != 0o700
+                or meta.st_uid != os.geteuid()):
+            os.close(fd)
+            raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_DIRECTORY_INVALID')
+        return fd
+
+    @staticmethod
+    def _clock(context):
+        keys = ('uid','boot_sha256','pid_namespace','time_namespace','time_offsets_sha256')
+        if type(context) is not dict or any(k not in context for k in keys):
+            raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_CONTEXT_INVALID')
+        return {k: context[k] for k in keys}
+
+    def _active(self):
+        now = time.monotonic_ns()
+        return self.key is not None and self.scope['window_ns']['start_ns'] <= now <= self.scope['window_ns']['end_ns']
+
+    def publish(self, rid, context, asgi):
+        """Called synchronously before the actual selected native SEND original.
+
+        A failed/colliding observer write has no effect on the engine call.
+        O_EXCL prevents rearming or replacing a prior membership record.
+        """
+        directory = fd = None
+        try:
+            if (not self._active() or type(rid) is not str or not 0 < len(rid) <= 512
+                    or hashlib.sha256(self.canonical(context)).hexdigest() != self.scope['context_sha256']
+                    or type(asgi) is not dict or asgi.get('closed') is not False
+                    or asgi.get('pid') != os.getpid()
+                    or any(type(asgi.get(k)) is not str or re.fullmatch('[0-9a-f]{64}',asgi[k]) is None
+                           for k in ('request','invocation'))):
+                return False
+            value = {'schema':'guard-sglang-native-membership/1','session':self.session,
+                'scope_sha256':self.scope_sha256,'clock_context':self._clock(context),
+                'frontend_context_sha256':self.scope['context_sha256'],
+                'published_monotonic_ns':time.monotonic_ns(),
+                'native_request_hmac_sha256':fingerprint(self.key,'native-request',rid),
+                'asgi_request_hmac_sha256':asgi['request'], 'asgi_invocation_hmac_sha256':asgi['invocation']}
+            body = self.canonical(value)
+            record = self.canonical({'value':value,'hmac_sha256':hmac.new(self.key,
+                b'guard-sglang-native-membership/1\0'+body,hashlib.sha256).hexdigest()})
+            directory = self._directory()
+            fd = os.open(self.filename,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                         0o600,dir_fd=directory)
+            # Never weaken a restrictive umask; an unreadable witness stays a gap.
+            view = memoryview(record)
+            while view:
+                count = os.write(fd,view)
+                if count <= 0:
+                    return False
+                view = view[count:]
+            return True
+        except Exception:
+            return False
+        finally:
+            if fd is not None:os.close(fd)
+            if directory is not None:os.close(directory)
+
+    def capture(self, context):
+        """Read a bounded original after execution too; never extend admission."""
+        directory = fd = None
+        try:
+            if self.key is None:
+                return False
+            directory = self._directory()
+            fd = os.open(self.filename,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK,dir_fd=directory)
+            before = os.fstat(fd)
+            if (not stat.S_ISREG(before.st_mode) or stat.S_IMODE(before.st_mode) != 0o600
+                    or before.st_uid != os.geteuid() or before.st_nlink != 1 or not 0 < before.st_size <= 4096):
+                return False
+            raw = os.read(fd,4097)
+            after = os.fstat(fd)
+            current = os.stat(self.filename,dir_fd=directory,follow_symlinks=False)
+            if ((before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)
+                    != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns)
+                    or (current.st_dev,current.st_ino) != (before.st_dev,before.st_ino)
+                    or len(raw) != before.st_size):
+                return False
+            record = json.loads(raw)
+            if type(record) is not dict or set(record) != {'value','hmac_sha256'} or self.canonical(record) != raw:
+                return False
+            value = record['value']
+            if (type(value) is not dict or set(value) != {'schema','session','scope_sha256','clock_context',
+                    'frontend_context_sha256','published_monotonic_ns','native_request_hmac_sha256','asgi_request_hmac_sha256','asgi_invocation_hmac_sha256'}
+                    or value['schema'] != 'guard-sglang-native-membership/1'
+                    or value['session'] != self.session or value['scope_sha256'] != self.scope_sha256
+                    or value['frontend_context_sha256'] != self.scope['context_sha256']
+                    or type(value['published_monotonic_ns']) is not int
+                    or not self.scope['window_ns']['start_ns'] <= value['published_monotonic_ns'] <= self.scope['window_ns']['end_ns']
+                    or value['clock_context'] != self._clock(context)
+                    or any(type(value[k]) is not str or re.fullmatch('[0-9a-f]{64}',value[k]) is None
+                           for k in ('native_request_hmac_sha256','asgi_request_hmac_sha256','asgi_invocation_hmac_sha256'))
+                    or type(record['hmac_sha256']) is not str
+                    or not hmac.compare_digest(record['hmac_sha256'],hmac.new(self.key,
+                        b'guard-sglang-native-membership/1\0'+self.canonical(value),hashlib.sha256).hexdigest())):
+                return False
+            return {'schema':'guard-sglang-native-membership-capture/1','value':value,
+                    'scope_sha256':self.scope_sha256,'record_sha256':hashlib.sha256(raw).hexdigest(),
+                    'file_identity':[before.st_dev,before.st_ino,before.st_uid,before.st_mode,
+                                     before.st_size,before.st_mtime_ns,before.st_ctime_ns],
+                    'local_session_hmac_verified':True,'producer_authenticated':False}
+        except Exception:
+            return False
+        finally:
+            if fd is not None:os.close(fd)
+            if directory is not None:os.close(directory)
+
+    def allows(self, rid, context):
+        return type(self.witness(rid,context)) is dict
+
+    def witness(self, rid, context):
+        """Immediate bounded read: no polling, device sync or token payload."""
+        if not self._active() or type(rid) is not str or not 0 < len(rid) <= 512:
+            return None
+        capture = self.capture(context)
+        if (type(capture) is not dict or not hmac.compare_digest(
+                capture['value']['native_request_hmac_sha256'],fingerprint(self.key,'native-request',rid))):
+            return None
+        return {key:capture[key] for key in ('scope_sha256','record_sha256','producer_authenticated')}
+
+
 def _model_forward_descriptor(model):
     """Resolve plain function metadata without calling decorators or descriptors.
 
@@ -204,7 +375,8 @@ def sglang_reuse_a_model_code_probe(runner, fields, object_id, code_digest):
     return info, finish
 
 
-def configure(base, release, private, slot, helper, *, request_context=None, asgi_middleware=None):
+def configure(base, release, private, slot, helper, *, request_context=None, asgi_middleware=None,
+              native_membership=None):
     if (base.PROFILE != 'vllm-native-lifecycle-metadata/8' or base.SCHEMA != 'guard-native-lifecycle-events/8'
             or release.get('source_status') != 'TAG_SOURCE_CANDIDATE'):
         raise ValueError('SGLANG_INPUT_PATH_BASE_INVALID')
@@ -217,6 +389,10 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
     helper._dependency(base.__file__, BASE_SHA256)
     settings, _ = session_paths(slot)
     session, key, key_sha = helper.decode_key(private)
+    if native_membership is not None:
+        if type(native_membership) is not SglangReuseANativeMembership or request_context is None:
+            raise ValueError('SGLANG_INPUT_NATIVE_MEMBERSHIP_DEPENDENCY_INVALID')
+        native_membership.bind(session,key,key_sha)
     base.PROFILE, base.SCHEMA, base.COMMIT = PROFILE, SCHEMA, release['source_commit']
     base.CONFIG_PATH = settings
     base.SOURCE_SHA = {p.removesuffix('.py').replace('/', '.'): m['sha256'] for p, m in release['sources'].items()}
@@ -343,8 +519,15 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                 return None, None
             cls = self.exact_batch_class('Req')
             selected = [(req, helper._fields(req).get('rid')) for req in requests if type(req) is cls]
-            matches = [(req, rid) for req, rid in selected if _normal_rid(rid) and rid.startswith('byul-' + slot + '-')]
+            matches = [(req, rid) for req, rid in selected if self.accept_native(rid)
+                       and (native_membership is not None or rid.startswith('byul-' + slot + '-'))]
             return matches[0] if len(matches) == 1 else (None, None)
+
+        def accept_native(self, rid):
+            if native_membership is None:
+                return _normal_rid(rid)
+            context = self.writer.context if self.writer is not None else None
+            return native_membership.allows(rid,context)
 
         def final_input(self, batch, request_object):
             module = sys.modules.get(FORWARD_BATCH)
@@ -410,7 +593,7 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                     # Worker filters remain unchanged; header != native RID.
                     exact_send = (point == SEND and request_context is not None and context is not None
                                   and type(rid) is str and 0 < len(rid) <= 512)
-                    if not _normal_rid(rid) and not exact_send:
+                    if not observer.accept_native(rid) and not exact_send:
                         return None
                 elif point == BUILD_REQ:
                     if chain is None or chain['point'] != RECEIVE or type(owner) is not observer.exact_batch_class('Req'):
@@ -427,20 +610,20 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                         return None
                 elif point in GRAPH_POINTS:
                     allowed = {'DecodeCudaGraphRunner.execute','PrefillCudaGraphRunner.execute'} if module == FULL_GRAPH else {MODEL_FORWARD}
-                    if chain is None or chain['point'] not in allowed or not _normal_rid(chain['rid']): return None
+                    if chain is None or chain['point'] not in allowed or not observer.accept_native(chain['rid']): return None
                     obj = (args[2] if len(args)>2 else kwargs.get('static_forward_batch')) if module == FULL_GRAPH else (
                         args[1] if len(args)>1 else kwargs.get('forward_batch'))
                     rid = chain['rid']
                     if observer.final_input(obj,chain.get('request_object')) is None: return None
                 elif point == MODEL_FORWARD:
-                    if chain is None or chain['point'] != WORKER_FORWARD or not _normal_rid(chain['rid']):
+                    if chain is None or chain['point'] != WORKER_FORWARD or not observer.accept_native(chain['rid']):
                         return None
                     obj = args[1] if len(args) > 1 else kwargs.get('forward_batch')
                     rid = chain['rid']
                     if observer.final_input(obj, chain.get('request_object')) is None:
                         return None
                 elif point == EAGER_LOAD:
-                    if chain is None or chain['point'] != MODEL_FORWARD or not _normal_rid(chain['rid']):
+                    if chain is None or chain['point'] != MODEL_FORWARD or not observer.accept_native(chain['rid']):
                         return None
                     obj = args[1] if len(args) > 1 else kwargs.get('forward_batch')
                     rid = chain['rid']
@@ -487,6 +670,10 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                         'native_request_hmac_sha256': [fingerprint(key, 'native-request', rid) for rid in native_ids],
                         'code_field_presence': code, 'tokenizer_class': observer.class_info(helper._fields(owner).get('tokenizer')),
                         'returned_class': observer.class_info(result) if point == 'tokenizer_manager.get_processor_wrapper' and phase == 'RETURN' else None}
+                    if native_membership is not None and point in TRANSFER_POINTS:
+                        witness = native_membership.witness(rid,observer.writer.context)
+                        if type(witness) is dict:
+                            state['native_membership_binding'] = witness
                     if point in {MODEL_FORWARD, EAGER_LOAD} or point in GRAPH_POINTS:
                         chain = _CHAIN.get()
                         state['final_model_input'] = observer.final_input(adapted if point == EAGER_LOAD else obj, chain.get('request_object'))
@@ -502,7 +689,7 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                                 'graph_buffer_contents_verified':False,'device_execution_verified':False,
                                 'token_values_equal_verified':False}
                         elif model_code is not None: state['selected_model_code'] = model_code
-                    current = helper._REQUEST.get()
+                    current = active_request_context.get()
                     active = bool(type(current) is dict and not current['closed'] and current['pid'] == os.getpid()
                         and current['invocation'] == metadata['asgi_invocation_hmac_sha256'])
                     payload = {**metadata, 'phase': phase, 'source_verified': module in observer.modules,
@@ -522,6 +709,8 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                 try:
                     frame = enter(args, kwargs)
                     if frame is None: return None, None
+                    if native_membership is not None and point == SEND and frame[5] is not None:
+                        native_membership.publish(frame[-1],observer.writer.context,frame[5])
                     emit(frame, 'CALL')
                     token = _CHAIN.set({'pid': os.getpid(), 'operation': frame[0]['operation'],
                                         'point': point, 'rid': frame[-1], 'closed': False,
@@ -575,7 +764,7 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
 
 
 def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow_sealed=False,
-            request_context=None, asgi_middleware=None):
+            request_context=None, asgi_middleware=None, native_membership=None):
     global _BASE, Middleware
     if _BASE is not None or type(allow_sealed) is not bool: return False
     try:
@@ -604,7 +793,8 @@ def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow
         private = helper._read_key(base, filename)
         if hashlib.sha256(private).hexdigest() != expected_key_sha256: return False
         configure(base, release, private, slot, helper,
-                  request_context=request_context, asgi_middleware=asgi_middleware)
+                  request_context=request_context, asgi_middleware=asgi_middleware,
+                  native_membership=native_membership)
         if allow_sealed:
             raw = helper._dependency(ROOT / 'guard_sealed_session.py', SEALED_HELPER_SHA256)
             sealed = types.ModuleType('_guard_sglang_input_path_sealed')

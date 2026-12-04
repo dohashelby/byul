@@ -22,6 +22,7 @@ VALUES = {
                "client_request_id_trust": "untrusted"},
     "PLT-07": {"forbidden_protocol": "TCP", "forbidden_operation": "example"},
     "REQ-06": {"stored_origins": ["example"], "stored_operations": ["read"], "stored_retention": "test-only"},
+    "SUP-12": {"supply_allowed_readers": ["safetensors"]},
 }
 
 
@@ -49,6 +50,16 @@ def test_prepare_field_observers_from_a_sealed_update_plan(tmp_path, side):
     assert report["source_policy"] == choices.ref().model_dump(mode="json")
     assert set(json.loads(receipt)["usage_network"]) == {"obs04", "obs05", "plt07"}
     assert json.loads(receipt)["stored_responses_integrated"]
+    parsed = json.loads(receipt)
+    assert parsed["sup12_native_monitor_requested"] and parsed["sup12_task_result_monitor_requested"]
+    source = (assets / "combined-bootstrap.py").read_bytes()
+    assert b"{'reader_native_monitor': True, 'reader_task_result_monitor': True} if slot == 'sup12'" in source
+    compile(source, "combined-bootstrap.py", "exec")
+    from guard_sglang.native_c.sglang_combined_preparation import validate_session
+
+    assert validate_session(parsed)["combined-bootstrap.py"] == source
+    with pytest.raises(ValueError, match="COMBINED_SESSION_UNVERIFIED"):
+        validate_session({**parsed, "sup12_native_monitor_requested": False})
     assert assets.stat().st_mode & 0o777 == 0o700
     assert all(item.stat().st_mode & 0o777 == 0o600 for item in assets.iterdir())
     assert len(report["rows"]) == len(VALUES) and not report["new_live_observation"]

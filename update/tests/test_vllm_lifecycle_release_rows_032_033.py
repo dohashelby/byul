@@ -1,0 +1,164 @@
+"""/39(0.32.0)·/40(0.33.0): 카탈로그 행으로 기반 /8을 설정한다. /25와 같은 방식이며 판본을 섞지 않는다."""
+import hashlib
+import json
+from pathlib import Path
+import threading
+import types
+from types import SimpleNamespace
+
+import pytest
+
+from guard.adapters import engine_profiles
+from guard.adapters import vllm_lifecycle_profiles as profiles
+from guard.adapters import vllm_lifecycle_release_catalog as catalog
+from guard.adapters import vllm_lifecycle_release_sensor as release25
+from guard.adapters import vllm_lifecycle_sensor as legacy
+from guard.collectors import lifecycle
+from guard.executors import lifecycle_capture as capture
+from guard.executors.registry import resolve_executor
+from tests.test_lifecycle_capture import external  # noqa: F401  (fixture)
+from tests.test_lifecycle_sensor import CONTEXT, FakeOS, SilentThread
+
+REPO = Path(__file__).resolve().parents[2]
+P032, P033 = 'vllm-native-lifecycle-metadata/39', 'vllm-native-lifecycle-metadata/40'
+RELEASES = {P032: '0.32.0', P033: '0.33.0'}
+# /8 대상 함수가 0.31.0과 달라 행을 두지 않은 모듈(대조 결과).
+CHANGED = {P032: {'vllm.v1.worker.gpu_model_runner', 'vllm.model_executor.model_loader.base_loader',
+                  'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils'},
+           P033: {'vllm.v1.worker.gpu_model_runner', 'vllm.model_executor.model_loader.base_loader',
+                  'vllm.model_executor.model_loader.default_loader', 'vllm.model_executor.model_loader.weight_utils',
+                  'vllm.v1.core.block_pool', 'vllm.v1.core.sched.scheduler',
+                  'vllm.v1.core.single_type_kv_cache_manager', 'vllm.v1.engine.output_processor'}}
+
+
+def _rendered(profile):
+    module = types.ModuleType('_release_rows_fixture')
+    module.__file__ = '/guard-lifecycle/guard_lifecycle_sensor.py'
+    exec(compile(catalog.render_source(profile), module.__file__, 'exec', dont_inherit=True, optimize=0),
+         module.__dict__)
+    return module
+
+
+@pytest.mark.parametrize('profile', sorted(RELEASES))
+def test_catalog_rows_replace_only_code_equal_modules(profile):
+    assert catalog.PROFILES == frozenset(RELEASES)
+    assert catalog.BASE_SHA256 == release25.BASE_SHA256 == hashlib.sha256(Path(legacy.__file__).read_bytes()).hexdigest()
+    row = catalog.row(profile)
+    assert row['version'] == RELEASES[profile] and row['profile'] == profile
+    assert set(row['rows']) < set(legacy.SOURCE_SHA) and not set(row['rows']) & CHANGED[profile]
+    merged = profiles.source_hashes(profile)
+    assert merged == {**legacy.SOURCE_SHA, **row['rows']}
+    for module in CHANGED[profile]:
+        assert merged[module] == legacy.SOURCE_SHA[module]
+    assert profiles.points(profile) == legacy.POINTS
+    assert profiles.point_sources(profile) == profiles.point_sources(release25.PROFILE)
+    assert profiles.public_commit(profile) == row['commit'] != legacy.COMMIT
+    assert profiles.SCHEMAS[profile] == row['schema']
+    module = _rendered(profile)
+    assert module.SPEC == catalog.spec(profile)
+    assert profiles.asset_supported(profile, catalog.render_source(profile))
+    assert not profiles.asset_supported(profile, catalog.render_source(sorted(set(RELEASES) - {profile})[0]))
+    with pytest.raises(ValueError, match='LIFECYCLE_RELEASE_ROWS_UNAVAILABLE'):
+        module.source_rows({k: v for k, v in legacy.SOURCE_SHA.items() if k not in row['rows']})
+
+
+@pytest.mark.parametrize('profile', sorted(RELEASES))
+def test_catalog_rows_are_the_image_bytes_of_the_compare_report(profile):
+    report = json.loads((REPO / 'update/docs/dev-1/vllm-032-033/pin-compare-031-032-033.json').read_text())
+    side = {'0.32.0': 'v0320', '0.33.0': 'v0330'}[RELEASES[profile]]
+    files = {row['module']: row['sides'][side]['file'] for row in report['modules']}
+    for module, digest in catalog.row(profile)['rows'].items():
+        assert files[module]['sha256'] == digest
+        assert report['modules'][[r['module'] for r in report['modules']].index(module)]['sides'][side]['pin_kind'] == 'image_pin'
+
+
+@pytest.fixture(params=sorted(RELEASES))
+def world(request, external, monkeypatch):  # noqa: F811
+    profile = request.param
+    prepared = lifecycle.prepare_assets(external / 'assets', REPO, profile=profile)
+    assert lifecycle.load_prepared(external / 'assets/manifest.json') == prepared
+    base = types.ModuleType('_release_rows_base_fixture')
+    base.__file__ = legacy.__file__
+    exec(compile(Path(legacy.__file__).read_bytes(), legacy.__file__, 'exec', dont_inherit=True, optimize=0), base.__dict__)
+    fake = FakeOS()
+    base.os = fake
+    base._context = lambda: dict(CONTEXT)
+    base._open_directory = lambda p: 10
+    base.threading = SimpleNamespace(RLock=threading.RLock, Thread=SilentThread, Event=threading.Event)
+    _rendered(profile).configure(base)
+    settings = json.loads((external / 'assets/settings.json').read_text())
+    writer = base.Writer(settings, prepared['assets']['settings.json']['sha256'], dict(CONTEXT))
+    return SimpleNamespace(profile=profile, prepared=prepared, base=base, writer=writer, fake=fake, root=external)
+
+
+def test_prepared_catalog_profile_ships_the_exact_base_and_rendered_rows(world):
+    prepared, row = world.prepared, catalog.row(world.profile)
+    assert prepared['profile'] == world.profile
+    assert set(prepared['assets']) == {'guard_lifecycle_sensor.py', 'sitecustomize.py', 'settings.json', 'guard_lifecycle_base.py'}
+    assert prepared['assets']['guard_lifecycle_base.py']['sha256'] == catalog.BASE_SHA256
+    assert prepared['assets']['guard_lifecycle_sensor.py']['sha256'] == hashlib.sha256(catalog.render_source(world.profile)).hexdigest()
+    assert prepared['source_sha256'] == profiles.source_hashes(world.profile)
+    assert world.base.PROFILE == world.profile and world.base.SCHEMA == row['schema'] and world.base.COMMIT == row['commit']
+    assert legacy.PROFILE == 'vllm-native-lifecycle-metadata/8'
+
+
+def _recording(world, rows):
+    for event, payload in rows:
+        world.writer.write(event, payload)
+    world.writer.close('SEALED')
+    return bytes(world.fake.data)
+
+
+def test_catalog_module_rows_parse_and_other_release_bytes_are_rejected(world):
+    module = 'vllm.v1.engine.core'
+    row = catalog.row(world.profile)['rows']
+    raw = _recording(world, [('MODULE', {'module': module, 'verified': True, 'source_sha256': row[module],
+                                         'code_sha256': 'c' * 64}),
+                             ('MODULE', {'module': 'vllm.v1.worker.gpu_model_runner', 'verified': False})])
+    rows, summary = capture.parse_recording(raw, world.prepared)
+    assert rows[0]['payload']['profile'] == world.profile and summary['source_profile_modules'] == [module]
+
+
+def test_catalog_profile_does_not_admit_previous_release_bytes(world):
+    module = 'vllm.v1.engine.core'
+    raw = _recording(world, [('MODULE', {'module': module, 'verified': True,
+                                         'source_sha256': legacy.SOURCE_SHA[module], 'code_sha256': 'c' * 64})])
+    with pytest.raises(ValueError, match='LIFECYCLE_RECORDING_MODULE_HASH_INVALID'):
+        capture.parse_recording(raw, world.prepared)
+
+
+def test_executors_accept_catalog_profiles_like_release25():
+    from guard.executors.kubernetes_native_route import KubernetesNativeRouteExecutor as R
+    from guard.executors.kubernetes_request_termination import KubernetesRequestTerminationExecutor as T
+    from guard.executors.kubernetes_request_attempts import KubernetesRequestAttemptsExecutor as A
+    from guard.executors.kubernetes_observation_state import KubernetesObservationStateExecutor as O
+    for executor in (T, A, O, R):
+        assert {release25.PROFILE, P032, P033} <= executor.supported_native_profiles
+
+
+def test_catalog_releases_open_only_base_row_features():
+    for version in ('0.32.0', '0.33.0'):
+        assert engine_profiles.resolve('vllm', version, 'lifecycle_release_rows').profile == 'vllm-lifecycle-release-rows/2'
+        for executor in ('request_termination', 'observation_state', 'native_route'):
+            assert resolve_executor(executor, 'kubernetes', engine='vllm', version=version) is not None
+        for feature in ('initialization', 'profiler_control', 'stream_buffer', 'native_lifecycle', 'unix_ipc'):
+            assert not engine_profiles.supports('vllm', version, feature)
+    for version in ('0.31.0', 'EXAMPLE-future'):
+        assert not engine_profiles.supports('vllm', version, 'lifecycle_release_rows')
+
+
+@pytest.mark.parametrize('profile', sorted(RELEASES))
+def test_session_binding_admits_only_the_catalogued_image(profile):
+    row = catalog.row(profile)
+    def env(version, image, commit=None):
+        return SimpleNamespace(engine=SimpleNamespace(name='vllm', version=version, image_digest=image,
+                                                      source_commit=commit))
+    other = sorted(set(RELEASES) - {profile})[0]
+    with pytest.raises(ValueError, match='LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED'):
+        lifecycle.validate_session_binding(env(row['version'], catalog.row(other)['images'][0]), None, None,
+                                           {'profile': profile})
+    with pytest.raises(ValueError, match='LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED'):
+        lifecycle.validate_session_binding(env(row['version'], row['images'][0], '0' * 40), None, None,
+                                           {'profile': profile})
+    with pytest.raises(ValueError, match='LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED'):
+        lifecycle.validate_session_binding(env('0.31.0', row['images'][0]), None, None, {'profile': profile})

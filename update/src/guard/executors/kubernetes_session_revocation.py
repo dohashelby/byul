@@ -4,6 +4,7 @@ from datetime import datetime,timezone
 from guard.collectors.file import load_bounded_json
 from guard.adapters import vllm_lifecycle_sensor as sensor
 from guard.adapters import vllm_lifecycle_release_sensor as release_sensor
+from guard.adapters import vllm_lifecycle_release_catalog as release_rows
 from guard.models import DataOrigin,canonical_json,sha256_hex,utcnow
 from guard.runtime.kubernetes_session_revocation import KubernetesSessionRevocationHTTP,PROFILE as HTTP_PROFILE,SLOTS
 from .http_common import Ctx,HttpCheckExecutor
@@ -38,7 +39,7 @@ class KubernetesSessionRevocationExecutor(HttpCheckExecutor):
             target=load_bounded_json(self.cfg['target'])
             target_hash=sha256_hex(canonical_json(target));prepared=load_prepared(self.cfg['prepared']);start,end,event,opening,deadline=normalize_policy(policy_values)
             if (target_hash!=policy_values['session_target_sha256'] or env.ref().sha256!=policy_values['session_environment_sha256']
-                    or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,release_sensor.PROFILE}
+                    or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,release_sensor.PROFILE,*release_rows.PROFILES}
                     or sha256_hex(canonical_json(prepared))!=policy_values['session_prepared_sha256'] or not start<=utcnow()<=end or type(env.model.inventory_sha256) is not str or len(env.model.inventory_sha256)!=64):raise ValueError
         except (KeyError,ValueError,TypeError,RuntimeError,OSError):raise ValueError('SESSION_REVOCATION_CONFIGURATION_INVALID') from None
         transport=KubernetesSessionRevocationHTTP(target,env,keys,runner=self.runner,duration=self.cfg.get('max_duration_seconds',120),binary=self.cfg.get('kubectl_binary','kubectl'))

@@ -1,0 +1,55 @@
+{
+  "profiles": [
+    {
+      "commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+      "engine": "vllm",
+      "images": [
+        "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+        "vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9"
+      ],
+      "profile": "vllm-native-lifecycle-metadata/39",
+      "review": "docs/dev-1/vllm-032-033-pin-compare.md",
+      "rows": {
+        "vllm.entrypoints.generate.base.serving": "74948d88c9e5edfed6993f749644f3da41719b8a670bb675fd837753b40b89fe",
+        "vllm.entrypoints.serve.engine.serving": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+        "vllm.v1.core.block_pool": "6d1e0d89b43e3b2ae396906b9c2f0551dbe192b60d05f8c1ca2d93a91bbbeea3",
+        "vllm.v1.core.kv_cache_manager": "d08315437c6b07040d1b7e12d7bd7d6e966c976a286f05a9788098cfdd9754c7",
+        "vllm.v1.core.sched.scheduler": "d9a39870286c424cef2fc0730e24092ee3df67e848608e2278944846bab804ae",
+        "vllm.v1.core.single_type_kv_cache_manager": "fe38816a388bb5b615231f621adc208e3893d20349865d041cc4f646d4d89b0a",
+        "vllm.v1.engine.async_llm": "3491dde64ef226b9f65e4341c944615cf6ebd23de3210293dc66767c4c18365c",
+        "vllm.v1.engine.core": "458fd729771681b124d3a4d5b1c575f689bf789a5e0c8cc9f5c524eb6ec84f87",
+        "vllm.v1.engine.input_processor": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+        "vllm.v1.engine.output_processor": "e78c5af6b0db10c93f19af359d4cb003a82f7ddfde1ae2c58084a53a56d0adb4",
+        "vllm.v1.worker.cpu_model_runner": "d2810a0bae39552342cb447d4e864763e76c5802422d830a9022d084263fc50c",
+        "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388"
+      },
+      "schema": "guard-native-lifecycle-events/39",
+      "version": "0.32.0"
+    },
+    {
+      "commit": "4ba787ec9959e566d3b587a796dff07673324da5",
+      "engine": "vllm",
+      "images": [
+        "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+        "vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3"
+      ],
+      "profile": "vllm-native-lifecycle-metadata/40",
+      "review": "docs/dev-1/vllm-032-033-pin-compare.md",
+      "rows": {
+        "vllm.entrypoints.generate.base.serving": "779bca23fdde29e926deffdc335a88cab960c29b9368b73fd6bf1b9da5c4d14d",
+        "vllm.entrypoints.openai.completion.api_router": "1a165944d49b0255bae3fff1da204b83afefe0bfd4063932a2fe0f0b11310605",
+        "vllm.entrypoints.openai.models.serving": "12cb693f1bb11da87de829fc8a096ca905f45e97325c0f695ef2fc9e7a6e88df",
+        "vllm.entrypoints.serve.engine.serving": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+        "vllm.v1.core.kv_cache_manager": "39ae1c1564a034fd59736a92d962bfab5a0af03529e01349b765422dbd5a355d",
+        "vllm.v1.engine.async_llm": "73ef3bfe5352efa4104fd36a6053e5044f5347b36b197a745361dfe195d5800e",
+        "vllm.v1.engine.core": "d02d32df5d15f0a8b8ffc731ed4bc6f7fcb68b8a9273ec5e4c5d1ab4bd7d7e01",
+        "vllm.v1.engine.input_processor": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+        "vllm.v1.worker.cpu_model_runner": "d2810a0bae39552342cb447d4e864763e76c5802422d830a9022d084263fc50c",
+        "vllm.v1.worker.gpu_input_batch": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388"
+      },
+      "schema": "guard-native-lifecycle-events/40",
+      "version": "0.33.0"
+    }
+  ],
+  "schema": "guard-lifecycle-release-rows/1"
+}

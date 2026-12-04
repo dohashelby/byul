@@ -126,6 +126,25 @@
       "qualification": "기반 /8 센서를 이 판본의 정확 설치 bytes 행으로 설정하는 /25 profile(사용자 결정 M-A6-V6). /29 stream은 이미지 대조된 Uvicorn 원 bytes를, /30 profiler는 후보 wrapper/worker 정확 bytes와 별도 호출 세대를 사용한다. 행이 없는 모듈(default_loader 등)은 검증되지 않은 모듈로 남는다. GPU 생산자 등록은 별도다. 근거 docs/dev-1/ma6-version-applicability.md 22·23절."
     },
     {
+      "id": "vllm-lifecycle-release-rows/2",
+      "engine": "vllm",
+      "versions": [
+        "0.32.0",
+        "0.33.0"
+      ],
+      "features": [
+        "credential_revocation",
+        "lifecycle_release_rows",
+        "native_route",
+        "observation_state",
+        "request_attempts",
+        "session_revocation",
+        "termination"
+      ],
+      "pin_status": "image_pin",
+      "qualification": "기반 /8 센서를 판본 카탈로그(vllm_lifecycle_release_rows.json)의 정확 설치 bytes 행으로 설정하는 /39(0.32.0)·/40(0.33.0) profile(사용자 결정 2026-12-04, /25와 같은 방식). 행은 /8 대상 함수가 0.31.0과 code 객체까지 같은 모듈만이며, 바뀐 모듈(gpu_model_runner·model_loader 등)은 검증되지 않은 모듈로 남는다. initialization·profiler·stream 판본 행은 없다. GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/vllm-032-033-pin-compare.md."
+    },
+    {
       "id": "sglang-runtime-request-lifecycle/1",
       "engine": "sglang",
       "versions": [

@@ -191,7 +191,7 @@ def test_preflight_keeps_source_lab_profile_and_explicit_key_boundaries(tmp_path
     cfg={'target':str(tmp_path/'target.json'),'prepared':str(tmp_path/'prepared/manifest.json')};environ={}
     if bad=='prepared-pin':values['route_native_prepared_sha256']='0'*64
     if bad=='lab-false':world.target['lab']=False;values['route_native_target_sha256']=sha256_hex(canonical_json(world.target))
-    if bad=='native032':env=group.env.model_copy(deep=True);env.engine.version='0.32.0';group.env=env.seal()
+    if bad=='native032':env=group.env.model_copy(deep=True);env.engine.version='0.99.0';group.env=env.seal()
     if bad in {'key-env','key-shape'}:cfg['probe_key_env']='BYUL_EXAMPLE_REQ02_KEY'
     if bad=='key-shape':environ['BYUL_EXAMPLE_REQ02_KEY']=PRIVATE+'\r\nother'
     if bad=='unknown-config':cfg['implicit_key']=PRIVATE

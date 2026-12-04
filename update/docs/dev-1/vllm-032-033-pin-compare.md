@@ -88,3 +88,24 @@ callback 관측기에서 이번 행으로 열리는 모듈:
 | SUP-05 config parser | 행 있음 | 없음 | 없음 | transformers `configuration_utils.py` 고정값이 판본 공통 상수이고 두 이미지의 transformers bytes를 꺼내지 않았다 |
 
 SUP-05가 닫혀 있으므로 그 고정값을 함께 쓰는 SUP-09·11 boot identity(`kubernetes_normal_boot_identity.py`)도 두 판본에서 닫혀 있다. `logger.py`는 0.32.0부터 JSON 형식(`--logging-config.formatter json`)을 지원한다. 기본은 같은 text 형식이다. 금지 인자 비교는 정확 일치라 `--logging-config.<필드>` 점 표기를 막지 않는데, 이것은 0.31.0에도 있던 공백이다.
+
+## lifecycle 판본 행 프로필 /39·/40 (사용자 결정 2026-12-04)
+
+0.30.0의 `/25`와 같은 방식이다. 엔진 안에 설치하는 `/8` 기반 센서는 바꾸지 않고, 그 판본의 정확 설치 bytes 행으로 기반의 모듈 SHA 표만 바꾼다. `/25`가 0.30.0 행을 코드에 둔 것과 달리 판본 행은 데이터로 둔다.
+- 행: `adapters/assets/vllm_lifecycle_release_rows.json`
+- 렌더링 템플릿: `vllm_lifecycle_release_rows_sensor.py`
+- 카탈로그: `vllm_lifecycle_release_catalog.py`
+
+엔진에 설치되는 `guard_lifecycle_sensor.py`는 템플릿에 그 행(SPEC)을 덧붙인 bytes다. 다음 판본은 JSON 행만 더한다.
+
+| 프로필 | 판본 | 행(모듈) | 행 없이 공백인 모듈(`/8` 대상 함수 바뀜) |
+|---|---|---:|---|
+| `vllm-native-lifecycle-metadata/39` | 0.32.0 | 12 | gpu_model_runner(`execute_model`·`load_model`), base_loader·default_loader·weight_utils |
+| `vllm-native-lifecycle-metadata/40` | 0.33.0 | 10 | 위 4개와 block_pool·scheduler(`finish_requests`)·single_type_kv_cache_manager·output_processor(`_finish_request`) |
+
+- 대상 함수가 같고 파일이 0.31.0 고정값과 이미 같은 모듈은 행이 필요 없다(0.32.0: authenticate·models.serving·completion.api_router·models.api_router, 0.33.0: authenticate·models.api_router).
+- 대상 함수가 없는 자료형 모듈(`sched.output`·`core_client` 등)은 `/25`처럼 별도 의미 검토를 하지 않았으므로 행을 두지 않았다. 기반이 `SchedulerOutput`에서 읽는 `num_scheduled_tokens`·`finished_req_ids`는 세 판본에서 같고, 이 필드는 행이 없는 gpu_model_runner 지점에서만 읽는다.
+- 지원표 `vllm-lifecycle-release-rows/2`(0.32.0·0.33.0): `lifecycle_release_rows`·termination·request_attempts·observation_state·native_route·두 revocation만 연다. initialization(`/26`)·profiler(`/30`)·stream(`/29`)·native_lifecycle 판본 행은 없다.
+- 세션 결합은 카탈로그 행의 정확한 판본·이미지·커밋만 받는다. 다른 판본 이미지는 `LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED`로 거부한다.
+- 0.32.0부터 이미지에 `.pyc`가 함께 설치된다. 기반의 `CheckedLoader`는 `get_code` 결과(`.pyc`에서 올 수 있음)를 `.py` bytes 컴파일 결과와 비교하므로, 실제 GPU 기동에서 이 대조가 통과하는지 확인해야 한다.
+- GPU 실측·생산자 등록과 일괄 합성 프로필(`/37`·`/38`에 해당)은 하지 않았다.

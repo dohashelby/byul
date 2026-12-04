@@ -26,6 +26,7 @@ from guard.adapters import vllm_online_sensor as online, vllm_online_input as on
 from guard.adapters import vllm_attempt_sensor as attempt
 from guard.adapters import vllm_campaign_lifecycle_sensor as campaign_sensor
 from guard.adapters import vllm_lifecycle_release_sensor as release_sensor
+from guard.adapters import vllm_lifecycle_release_catalog as release_rows
 from guard.adapters import vllm_lifecycle_catalog as configured
 from guard.adapters import vllm_initialization_release_sensor as init_release
 from guard.adapters import vllm_release_observation_sensor as release_observation
@@ -58,6 +59,7 @@ _FIXED_BASE_PINS = {
     profiler_sensor.PROFILE: (profiler_sensor.BASE8_SHA256, 'LIFECYCLE_PROFILER_DEPENDENCY_UNAVAILABLE'),
     weight_sensor.PROFILE: (weight_sensor.BASE8_SHA256, 'LIFECYCLE_WEIGHT_ITERATION_DEPENDENCY_UNAVAILABLE'),
     release_sensor.PROFILE: (release_sensor.BASE_SHA256, 'LIFECYCLE_RELEASE_DEPENDENCY_UNAVAILABLE'),
+    **{profile: (release_rows.BASE_SHA256, 'LIFECYCLE_RELEASE_DEPENDENCY_UNAVAILABLE') for profile in release_rows.PROFILES},
     online.PROFILE: (online.BASE_SHA256, 'LIFECYCLE_ONLINE_DEPENDENCY_UNAVAILABLE'),
     output_sensor.PROFILE: (output_sensor.BASE8_SHA256, 'LIFECYCLE_OUTPUT_DEPENDENCY_UNAVAILABLE'),
 }
@@ -133,13 +135,13 @@ def _release_variant_dependencies(profile):
 
 
 def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fault_control_target_sha256=None):
-    selected = campaign_sensor if profile in campaign_sensor.PROFILES else release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
+    selected = release_rows if release_rows.contains(profile) else campaign_sensor if profile in campaign_sensor.PROFILES else release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
     if selected is None:
         raise ValueError("LIFECYCLE_PROFILE_UNAVAILABLE")
     if selected is fault_sensor:
         if not fault_control.fingerprint(fault_control_target_sha256):raise ValueError('FAULT_CONTROL_TARGET_REQUIRED')
     elif fault_control_target_sha256 is not None:raise ValueError('FAULT_CONTROL_PROFILE_REQUIRED')
-    selected_profile = profile if selected in (configured, release_observation, campaign_sensor) else selected.PROFILE
+    selected_profile = profile if selected in (configured, release_observation, campaign_sensor, release_rows) else selected.PROFILE
     from guard.collectors import model_read_scope as scope_contract
     approved_file_read = configured.approved_file_read(selected_profile)
     model_read = approved_file_read or selected_profile in _MODEL_READ_PROFILES
@@ -166,7 +168,8 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         release_observation.render_source(release_observation.variant_for(profile),
             request_key_sha256=hashlib.sha256(key_raw).hexdigest())
         if selected is release_observation else campaign_sensor.render_source(profile)
-        if selected is campaign_sensor else Path(selected.__file__).read_bytes())
+        if selected is campaign_sensor else release_rows.render_source(profile)
+        if selected is release_rows else Path(selected.__file__).read_bytes())
     digest = hashlib.sha256(source).hexdigest()
     config = {"schema":sensor.CONFIG_SCHEMA, "session":session,
         "output_dir":"/guard-lifecycle/data/"+session,
@@ -539,12 +542,18 @@ def validate_session_binding(env,target,source,prepared):
         except ValueError:
             code = ('RANK' if prepared['profile'] in {fault_sensor.PROFILE, rank_sensor.PROFILE} else 'ONLINE' if prepared['profile'] == online.PROFILE else 'ATTEMPT')
             raise ValueError('LIFECYCLE_' + code + '_ENGINE_UNSUPPORTED') from None
-    if prepared['profile'] in {release_sensor.PROFILE, init_release.PROFILE}:
+    if prepared['profile'] in {release_sensor.PROFILE, init_release.PROFILE} or release_rows.contains(prepared['profile']):
         # Release rows are admitted per engine release by the profile catalog only.
         try:
             require(env.engine.name, env.engine.version, 'lifecycle_release_rows')
         except ValueError:
             raise ValueError('LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED') from None
+        if release_rows.contains(prepared['profile']) and (not release_rows.matches(
+                prepared['profile'], env.engine.name, env.engine.version, env.engine.image_digest)
+                or env.engine.source_commit is not None
+                and not release_rows.commit(prepared['profile']).startswith(env.engine.source_commit)):
+            # One catalog row is one exact release image; another release never borrows it.
+            raise ValueError('LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED')
     if configured.contains(prepared['profile']):
         try:
             if configured.approved_file_read(prepared['profile']):

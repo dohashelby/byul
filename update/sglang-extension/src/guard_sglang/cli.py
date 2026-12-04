@@ -32,6 +32,16 @@ def main(argv=None):
     readiness.add_argument("--lines", required=True, type=Path)
     readiness.add_argument("--lines-sha256", required=True)
     readiness.add_argument("--out", required=True, type=Path)
+    supply = commands.add_parser("prepare-supply", help="Prepare pinned SGLang observer assets, without engine execution")
+    supply.add_argument("--version", required=True)
+    supply.add_argument("--slot", required=True, choices=("sup07", "sup12", "supconsumption"))
+    supply.add_argument("--directory", required=True, type=Path)
+    supply.add_argument("--out", required=True, type=Path)
+    supply_review = commands.add_parser("review-supply", help="Review an exact source-bound saved supply recording")
+    supply_review.add_argument("--receipt", required=True, type=Path)
+    supply_review.add_argument("--recording", required=True, type=Path)
+    supply_review.add_argument("--recording-sha256", required=True)
+    supply_review.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
 
     from guard.models import canonical_json, load_pack
@@ -62,6 +72,13 @@ def main(argv=None):
     elif args.command == "review-lif07":
         from .readiness_review import review_readiness
         payload = review_readiness(args.receipt, args.receipt_sha256, args.lines, args.lines_sha256)
+    elif args.command == "prepare-supply":
+        from .native_b.supply import write_supply_bundle
+        payload = write_supply_bundle(args.version, args.slot, args.directory)
+    elif args.command == "review-supply":
+        from guard.collectors.file import load_bounded_json
+        from .native_b.review import review_supply_recording
+        payload = review_supply_recording(load_bounded_json(args.receipt), args.recording, args.recording_sha256)
     else:
         from .campaign import run_saved_gateway
         payload = run_saved_gateway(load_pack(args.pack), args.inputs, args.store)

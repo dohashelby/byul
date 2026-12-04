@@ -16,3 +16,24 @@ REQ-01, REQ-03 and REQ-13 can store completed replay evidence. OBS-01 still requ
 - `guard-sglang review-lif07 --receipt RECEIPT.json --receipt-sha256 HASH --lines LOG.bin --lines-sha256 HASH --out REVIEW.json` checks the selected readiness log bytes and confirms the recorded ordinary HTTP 503 → 200 transition where present.
 
 The OBS-09 and OBS-11 report review commands require a standalone serialized Guard Ref. Review outputs document the saved scope. Live collectors for the remaining checks and GPU qualification require further integration.
+
+Supply observation assets and saved recordings are available without changing
+the core provider or importing the engine:
+
+- `guard-sglang prepare-supply --version VERSION --slot SLOT --directory NEW_PRIVATE_POSIX_DIR --out RECEIPT.json`
+  prepares the preserved source-bound observer and its catalog. Slots are
+  `sup07`, `sup12` and `supconsumption`. The new output directory is mode 0700,
+  the request key is mode 0600, and the public receipt contains its hash only.
+  An existing output directory is never reused. The base lifecycle helper is
+  read from the unchanged Guard installation and must match its reviewed hash.
+- `guard-sglang review-supply --receipt RECEIPT.json --recording RECORDING.jsonl --recording-sha256 HASH --out REVIEW.json`
+  verifies the exact source/session and hash-chain recording in the standalone
+  namespace. Source gaps, unfinished calls, omitted detail and absent closure
+  remain explicit. This is a saved-record review; it sends no requests and
+  does not establish actual worker identity, reader policy enforcement or GPU
+  completion. Earlier recordings require their exact compatible assets and
+  receipt; a newly prepared session cannot be substituted for an old one.
+
+The packaged sensor retains B's existing bytes. A stdlib-owned monitoring
+probe checks accounting and restoration of other monitoring tools. Those
+local checks do not register a production observer or qualify an engine image.

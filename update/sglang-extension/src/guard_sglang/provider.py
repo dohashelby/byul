@@ -20,7 +20,17 @@ class SGLangProvider(EngineProvider):
         return super().executor(executor, implementation, version)
 
     def execution_recipe_files(self, factory):
-        return super().execution_recipe_files(factory) | set(Path(__file__).parent.glob("*.py"))
+        root = Path(__file__).parent
+        return (super().execution_recipe_files(factory) | set(root.glob("*.py"))
+                | {path for path in (root / "native_b").rglob("*")
+                   if path.is_file() and path.suffix in {".py", ".txt", ".json"}})
+
+    def evidence_contract(self, name, *args):
+        if name == "supply_observer_session":
+            from .native_b.supply import prepare_supply_session
+
+            return prepare_supply_session(*args)
+        return super().evidence_contract(name, *args)
 
 
 def _saved_gateway(executor, config):

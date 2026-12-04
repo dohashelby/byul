@@ -971,3 +971,5 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - 데스크탑 계획 원본 12개를 바이트 그대로 대조해 재복사했고 두 push 워크플로에 `runtime-v3`를 추가했다. Linux에서 기준판에 없던 시계 조회 호환성·감사 형식 문서·정적 import 규칙의 세 실패를 기존 시험 본문을 유지한 채 고쳤다.
 - 엔진 프로세스 초기화, Kubernetes 중계 전송, Pod 일치 및 사고 감사 구간 읽기를 분리했다. 800줄 초과 파일과 80줄 초과 함수의 기준을 유지했다. 엔진 exec·exit 범위 설정 세 개를 확인해 CLI 인자 정의 기준은 564로 올렸다.
 - **12/8 이후 코드 정리:** `attribute_incident_window`, `query_stage_latency_window`, `TetragonStream.__init__`의 입력을 설정 객체로 묶고 호출부와 호환 경로를 정리한다. 이번에는 확인된 호출 규격을 유지해 8인자 초과 함수 상한을 40에서 43으로 조정했다. [품질 기준](../tests/quality_baseline.md)
+
+- **12/8 전 추가 기능:** 엔진 의존성 인벤토리·승인 드리프트·운영 중 import 관측을 `1f22dfae`에 반영했다. 제품 wheel과 LAB wheel을 분리하고, 환경 A 엔진 handoff 전용 컴포넌트에서만 LAB wheel을 검증·설치한다. 제품 wheel 단독은 스위치가 켜져도 기존 요청 처리를 유지하고, 기준선은 스위치 및 두 wheel 해시를 별도로 비교한다. 현장 승인 목록은 실제 엔진 인벤토리 검토 뒤 등록한다.

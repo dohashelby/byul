@@ -35,8 +35,9 @@ from serving_runtime.audit_plugin.context import (
     request_context,
     stage_cpu_accumulator,
 )
-from serving_runtime.audit_plugin.lab_inject import (is_lab_inject_enabled,
-                                                     maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection)
+from serving_runtime.audit_plugin.lab_adapter import (
+    is_lab_inject_enabled, maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection,
+)
 from serving_runtime.audit_plugin.dependencies import start_dependency_monitor
 from serving_runtime.audit_plugin.process_setup import (
     infer_process_role,

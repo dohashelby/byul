@@ -14,7 +14,7 @@ from zipfile import ZipFile
 import pytest
 
 from serving_runtime.audit_plugin import HookSpec, request_context
-from serving_runtime.audit_plugin import lab_inject
+from lab_wheel_fixture import lab_audit_fixture
 from serving_runtime.audit_plugin.context import current_request_id
 from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions, install_audit_hooks
 from serving_runtime.audit_plugin.resource_usage import install_resource_usage_hooks
@@ -136,8 +136,11 @@ def test_pinned_wheel_hook_inputs_and_request_ids(wheel_classes, tmp_path):
     assert resource["max_kv_blocks"] == 3
 
 
-def test_pinned_wheel_render_lab_markers_are_switch_gated_and_request_scoped(wheel_classes, tmp_path, monkeypatch):
+def test_pinned_wheel_render_lab_markers_are_switch_gated_and_request_scoped(
+    wheel_classes, tmp_path, monkeypatch, lab_audit_fixture,
+):
     """Run the real wheel's render_chat_request signature with inert LAB side effects."""
+    lab_inject = lab_audit_fixture
     with AuditSpanWriter(tmp_path / "wheel-lab.jsonl", options=WriterOptions(async_write=False)) as writer:
         specs = resolve_vllm_stage_hook_specs(HookSpec, fail_closed_startup=True)
         install_audit_hooks(specs, writer=writer)

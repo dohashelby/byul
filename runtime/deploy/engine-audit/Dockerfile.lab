@@ -1,0 +1,12 @@
+# Context: runtime/. This image is used only by the engine LAB initContainer.
+ARG PYTHON_IMAGE=python:3.12-slim
+FROM ${PYTHON_IMAGE}
+
+COPY deploy/gateway/build_wheel.py /tmp/build_wheel.py
+COPY labtools/lab-wheel/pyproject.toml /tmp/lab-pyproject.toml
+COPY labtools/lab-wheel/src/byul_runtime_lab /tmp/byul_runtime_lab
+RUN python /tmp/build_wheel.py --pyproject /tmp/lab-pyproject.toml \
+      --src /tmp/byul_runtime_lab --dist-dir /opt/byul-lab/dist \
+    && rm -rf /tmp/build_wheel.py /tmp/lab-pyproject.toml /tmp/byul_runtime_lab
+
+USER 10000:10000

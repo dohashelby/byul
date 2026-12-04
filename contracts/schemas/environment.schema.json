@@ -254,6 +254,10 @@
                         }
                       }
                     },
+                    "byul_audit_lab_wheel_sha256": {
+                      "type": ["string", "null"],
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
                     "byul_audit_plugin_sha256": {
                       "type": [
                         "string",

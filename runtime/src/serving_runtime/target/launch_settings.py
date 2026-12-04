@@ -63,6 +63,7 @@ EXTENDED_DEFAULTS = {
         "byul_audit_lab_inject": False,
         "byul_audit_resource_usage": True,
         "byul_audit_plugin_sha256": None,
+        "byul_audit_lab_wheel_sha256": None,
         "byul_audit_resource_usage": True,
     },
     "sglang": {
@@ -138,6 +139,7 @@ VLLM_ENV = {
     "BYUL_AUDIT_RESOURCE_USAGE": "byul_audit_resource_usage",
     "BYUL_AUDIT_LAB_INJECT": "byul_audit_lab_inject",
     "BYUL_AUDIT_PLUGIN_SHA256": "byul_audit_plugin_sha256",
+    "BYUL_AUDIT_LAB_WHEEL_SHA256": "byul_audit_lab_wheel_sha256",
     "BYUL_AUDIT_RESOURCE_USAGE": "byul_audit_resource_usage",
 }
 
@@ -182,7 +184,7 @@ def _safe_value(key: str, value: Any, engine: str | None = None) -> bool:
         return _media_limits(value, engine)
     if key == "vllm_plugins_allowlist":
         return _plugin_allowlist(value)
-    if key == "byul_audit_plugin_sha256":
+    if key in {"byul_audit_plugin_sha256", "byul_audit_lab_wheel_sha256"}:
         return value is None or (isinstance(value, str) and bool(_SHA256_HEX_RE.fullmatch(value)))
     return value is None or isinstance(value, str) and _revision(value) == value
 
@@ -320,7 +322,7 @@ def _apply_vllm_env(container: dict[str, Any], values: dict[str, Any], invalid: 
                 values[target] = raw == "1"
             else:
                 invalid.add(target)
-        elif target == "byul_audit_plugin_sha256":
+        elif target in {"byul_audit_plugin_sha256", "byul_audit_lab_wheel_sha256"}:
             candidate = raw.strip()
             if candidate.startswith("sha256:"):
                 candidate = candidate[7:]

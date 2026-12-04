@@ -2917,6 +2917,7 @@ export interface components {
                         loaded_packages: components["schemas"]["Environment_dependency_packages"];
                         loaded_modules: string[];
                     };
+                    byul_audit_lab_wheel_sha256?: string | null;
                     byul_audit_plugin_sha256?: string | null;
                     /** @enum {unknown} */
                     vllm_plugins_mode?: "default" | "disabled" | "allowlisted" | null;

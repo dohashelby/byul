@@ -4,6 +4,13 @@ from __future__ import annotations
 
 import unittest
 
+import pytest
+
+from lab_wheel_fixture import lab_audit_fixture
+
+
+pytestmark = pytest.mark.usefixtures("lab_audit_fixture")
+
 
 class LabInjectVllm034WrapperTests(unittest.TestCase):
     """Use the vLLM 0.34 render_chat_request(self, request) call shape."""
@@ -17,7 +24,7 @@ class LabInjectVllm034WrapperTests(unittest.TestCase):
         from unittest.mock import patch
 
         from serving_runtime.audit_plugin.context import current_request_id, request_context
-        from serving_runtime.audit_plugin import lab_inject
+        from byul_runtime_lab import injection as lab_inject
         from serving_runtime.audit_plugin.plugin import AuditSpanWriter, HookSpec, WriterOptions, install_audit_hooks
 
         class ServingChat:
@@ -54,7 +61,7 @@ class LabInjectVllm034WrapperTests(unittest.TestCase):
         from unittest.mock import patch
 
         from serving_runtime.audit_plugin.context import current_request_id, request_context
-        from serving_runtime.audit_plugin import lab_inject
+        from byul_runtime_lab import injection as lab_inject
         from serving_runtime.audit_plugin.plugin import AuditSpanWriter, HookSpec, WriterOptions, install_audit_hooks
 
         class ServingChat:
@@ -86,7 +93,7 @@ from test_launch_settings import pod
 
 class LabInject173Tests(unittest.TestCase):
     def test_disabled_by_default_does_nothing_even_with_marker(self) -> None:
-        from serving_runtime.audit_plugin.lab_inject import (
+        from byul_runtime_lab.injection import (
             LAB_INJECT_MARKER,
             maybe_run_lab_17_3_injection,
         )
@@ -109,7 +116,7 @@ class LabInject173Tests(unittest.TestCase):
         self.assertEqual(called, [])
 
     def test_enabled_with_marker_runs_harmless_id_and_disallowed_connect_and_ignores_clean_prompts(self) -> None:
-        from serving_runtime.audit_plugin.lab_inject import (
+        from byul_runtime_lab.injection import (
             LAB_DISALLOWED_ADDR,
             LAB_INJECT_MARKER,
             maybe_run_lab_17_3_injection,
@@ -167,7 +174,7 @@ class LabInject173Tests(unittest.TestCase):
 
 class LabInject172Tests(unittest.TestCase):
     def test_lab_17_2_disabled_by_default_and_stage_gated_and_terminates_on_marker(self) -> None:
-        from serving_runtime.audit_plugin.lab_inject import (
+        from byul_runtime_lab.injection import (
             LAB_INJECT_17_2_MARKER,
             maybe_run_lab_17_2_injection,
         )
@@ -242,7 +249,9 @@ class LabInject172Tests(unittest.TestCase):
                 "asyncio.run(go())\n"
             )
             env = dict(os.environ)
-            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+            runtime = Path(__file__).resolve().parents[1]
+            lab_path = os.environ.get("BYUL_LAB_TEST_WHEEL") or str(runtime / "labtools/lab-wheel/src")
+            env["PYTHONPATH"] = os.pathsep.join((str(runtime / "src"), lab_path))
             env["BYUL_AUDIT_LAB_INJECT"] = "1"
             proc = subprocess.run([sys.executable, "-c", child_code], env=env, capture_output=True, text=True)
             self.assertEqual(proc.returncode, 137, proc.stderr)

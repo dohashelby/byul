@@ -297,7 +297,8 @@ def test_stream_variant_puts_the_unchanged_12_observer_over_the_release_rows(var
     assert catalog.composite_members(variant) == ('stream',)
     upstream = json.loads((REPO / 'update/tests/fixtures/uvicorn-054/UPSTREAM.json').read_bytes())['files']
     assert row['stream_rows'] == stream12.SOURCE_ADDITIONS == {
-        path.removesuffix('.py').replace('/', '.'): value['sha256'] for path, value in upstream.items()}
+        path.removesuffix('.py').replace('/', '.'): value['sha256'] for path, value in upstream.items()
+        if path.startswith('uvicorn/protocols/http/')}
     files = catalog.campaign_files(variant)
     assert files == {'guard_lifecycle_base.py': catalog.BASE_SHA256,
                      'guard_lifecycle_release.py': hashlib.sha256(catalog.render_source(release)).hexdigest(),

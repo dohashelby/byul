@@ -179,13 +179,15 @@ def test_external_target_launch_metadata_is_unconfirmed_without_reading_it(pack)
     assert all("runtime verification" in " ".join(row["reasons"]) for row in rows)
 
 
-@pytest.mark.parametrize(("version", "image_prefix", "expected"), [
-    pytest.param("0.30.0", "vllm/", "UNSUPPORTED", id="baseline-pin"),
-    pytest.param("0.31.0", "vllm/", "UNKNOWN", id="reviewed-candidate-pin"),
-    pytest.param("0.31.0", "docker.io/vllm/", "UNSUPPORTED", id="deployed-candidate-pin"),
+@pytest.mark.parametrize(("version", "image_prefix", "expected", "binding_expected"), [
+    pytest.param("0.30.0", "vllm/", "UNSUPPORTED", "UNSUPPORTED", id="baseline-pin"),
+    pytest.param("0.31.0", "vllm/", "UNKNOWN", "UNKNOWN", id="reviewed-candidate-pin"),
+    # The request-binding contract accepts the deployed docker.io/ spelling of the reviewed
+    # GPU manifest (2026-12-04); the log contract keeps its own pin.
+    pytest.param("0.31.0", "docker.io/vllm/", "UNSUPPORTED", "UNKNOWN", id="deployed-candidate-pin"),
 ])
 def test_external_kubernetes_obs09_uses_its_own_source_contract(
-        pack, monkeypatch, tmp_path, version, image_prefix, expected):
+        pack, monkeypatch, tmp_path, version, image_prefix, expected, binding_expected):
     from guard import readiness_support
     from guard.adapters.vllm_release_profiles import release_profile
 
@@ -207,7 +209,7 @@ def test_external_kubernetes_obs09_uses_its_own_source_contract(
     monkeypatch.setattr(readiness_support, "evidence_contract", track)
     obs, req = assess_check_support(pack, env, pol, cfg, selected_check_ids=["OBS-09", "REQ-11"], managed=False)
     assert requested == [("native_log_contract", image, version), ("request_binding_contract", image, version)]
-    assert (obs["status"], req["status"]) == (expected, expected)
+    assert (obs["status"], req["status"]) == (expected, binding_expected)
     assert obs["code_available"] and obs["policy_valid"] and obs["policy_supported"]
     assert obs["profile_available"] == (expected == "UNKNOWN")
     assert not obs["runtime_qualified"]

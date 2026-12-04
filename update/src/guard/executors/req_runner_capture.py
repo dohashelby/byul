@@ -68,7 +68,7 @@ class Capture:
         spec = cfg["runner_capture"]
         if ctx.target.get("lab") is not True and ctx.check.id in {"REQ-08", "REQ-09", "REQ-10"}:
             # Stock target (2026-12-04, third branch): this lab path needs an engine env change
-            # (`VLLM_DISABLE_REQUEST_ID_RANDOMIZATION`), which is not a sensor overlay. The stock path
+            # (request ID randomization disabled), which is not a sensor overlay. The stock path
             # joins by prompt digest (`sampling_limits_join`) behind a registered producer; it is
             # not connected to this executor yet, so a stock target stops with its own code.
             from .stock_producer_registration import registration_gap

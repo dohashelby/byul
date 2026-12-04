@@ -10,7 +10,7 @@ import pytest
 from guard.collectors import sensor_chain
 from guard.executors import execution_scope
 from guard.executors import sensor_overlay_target as subject
-from guard.executors.kubernetes_lab_targets import LAB_TARGET_REQUIRED, lab_target_gap
+from guard.executors.kubernetes_lab_targets import LAB_TARGET_REQUIRED, PRODUCER_UNREGISTERED, lab_target_gap
 from guard.executors.kubernetes_lifecycle_capture import KubernetesCaptureError, KubernetesLifecycleReader
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
 from guard.models import DataOrigin, ORIGIN_STRENGTH
@@ -355,16 +355,25 @@ def test_opened_lab_checks_pass_the_gate_with_the_static_overlay_declaration(tmp
 
 
 def test_req06_declaration_needs_no_sensor_part():
-    # REQ-06 reads no sensor record: its gate asks the declaration for no part; the readers ask for lifecycle.
-    from guard.executors.kubernetes_lab_targets import STOCK_OVERLAY_PARTS
+    # REQ-06 reads no sensor record: its gate asks the declaration for no part; the lifecycle readers ask for lifecycle.
+    # 2026-12-04 user decision (third branch): the re-qualified producers' stock overlay paths declare their own part.
+    from guard.executors.kubernetes_lab_targets import REGISTERED_PRODUCER_CHECKS, STOCK_OVERLAY_PARTS
     assert STOCK_OVERLAY_PARTS[("REQ-06", "stored_responses")] == frozenset()
-    assert {STOCK_OVERLAY_PARTS[key] for key in STOCK_OVERLAY_PARTS if key[0] != "REQ-06"} == {subject.READER_PARTS}
+    assert {STOCK_OVERLAY_PARTS[key] for key in STOCK_OVERLAY_PARTS
+            if key[0] != "REQ-06" and key not in REGISTERED_PRODUCER_CHECKS} == {subject.READER_PARTS}
+    assert STOCK_OVERLAY_PARTS[("REQ-08", "input_validation")] == frozenset({"native_input"})
+    assert STOCK_OVERLAY_PARTS[("REQ-09", "input_validation")] == frozenset({"native_input"})
+    assert STOCK_OVERLAY_PARTS[("REQ-10", "sampling_validation")] == frozenset({"engine_callbacks"})
+    assert STOCK_OVERLAY_PARTS[("REQ-19", "engine_sensor")] == frozenset({"engine_callbacks"})
+    assert STOCK_OVERLAY_PARTS[("REQ-20", "engine_sensor")] == frozenset({"engine_callbacks"})
     assert subject.statically_declared(stock_target(), frozenset())
 
 
 @pytest.mark.parametrize("check,executor,cause", [
     ("OBS-05", "boundary_egress", "LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV"),
-    ("REQ-08", "input_validation", "LAB_CAUSE_NATIVE_INPUT_CAPTURE_OWNED_LAB_ONLY"),
+    # 2026-12-04 user decisions ("lab 전용 점검을 기본 대상에서 연다", third branch): REQ-08's stock path
+    # needs a registered re-qualified producer first; with no registry row it stops before access.
+    ("REQ-08", "input_validation", PRODUCER_UNREGISTERED),
 ])
 def test_remaining_lab_checks_stop_before_access_even_with_the_overlay(tmp_path, check, executor, cause):
     assert lab_target_gap(check, executor, _write(tmp_path, stock_target())) == f"{LAB_TARGET_REQUIRED}; {cause}"

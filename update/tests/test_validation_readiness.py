@@ -34,7 +34,8 @@ def test_kubernetes_only_readiness_keeps_unconfigured_input_without_docker(monke
                                 "image_digest": "example/engine@sha256:" + digit * 64})
             for version, digit in (("0.30.0", "a"), ("0.31.0", "b"))]
     pol = policy(pack.ref(), scope={"include": ["SUP-03"]},
-                 values={"SUP-03": {"allowed_template_sha256": ["a" * 64]}})
+                 values={"SUP-03": {"allowed_template_sha256": ["a" * 64],
+                                    "approved_supply_files": {"chat_template": "a" * 64}}})
     cfg = {
         "update": {"mode": "external", "kubernetes_candidate_binding": "after_baseline"},
         "sides": {side: {"executors": {"container_config": "kubernetes"}}

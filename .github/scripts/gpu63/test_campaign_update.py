@@ -471,12 +471,15 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
     for side in front.SIDES:
         assert (root / "window-copies" / side / "SUP-03" / "normal").is_dir()
     # The callback sensor of each version records supply reads under the model, template and HF roots.
+    # HF_HOME (stock /cache/hf) takes precedence over HOME/.cache/huggingface, as supply_roots() documents.
     from guard.adapters import vllm as vllm_adapter
+    hf_homes = {row["value"] for doc in created if doc["kind"] == "Deployment"
+                for row in doc["spec"]["template"]["spec"]["containers"][0]["env"] if row["name"] == "HF_HOME"}
+    assert hf_homes == {"/cache/hf"}
     for side in front.SIDES:
         callback = json.loads((root / side / "engine-callbacks" / "manifest.json").read_bytes())
         assert callback["supply_watch"] is True
-        assert callback["supply_roots"] == ["/models", vllm_adapter.CHAT_TEMPLATE_CONTAINER_PATH,
-                                            "/cache/home/.cache/huggingface"]
+        assert callback["supply_roots"] == ["/models", vllm_adapter.CHAT_TEMPLATE_CONTAINER_PATH, *hf_homes]
     # Each version's target declares guard's overlay code by container path and SHA-256 (SUP-04).
     overlay = candidate["guard_overlay_code"]
     assert overlay["schema"] == "guard-overlay-code/1" and overlay["args"] == middleware
@@ -488,6 +491,7 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
         if doc["kind"] == "Deployment":
             env = doc["spec"]["template"]["spec"]["containers"][0]["env"]
             assert {"name": "HOME", "value": "/cache/home"} in env
+            assert {"name": "HF_HOME", "value": "/cache/hf"} in env
             assert not any(row["name"] in {"PYTHONNOUSERSITE", "PYTHONUSERBASE"} for row in env)
     # Both versions launch with the enterprise-approved guard chat template (REQ-07·SUP-03 policy).
     from guard.adapters import vllm

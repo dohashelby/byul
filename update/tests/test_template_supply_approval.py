@@ -280,7 +280,7 @@ def test_manual_pass_is_unsupported_while_declared_fail_unknown_survive(tmp_path
     raw["artifacts"] = [{"name": "EXAMPLE-attachment", "path": "EXAMPLE-attachment", "sha256": "e" * 64,
                          "bytes": 1, "collected_at": T0, "collector": "EXAMPLE"}]
     claimed = Evidence.model_validate(raw).seal()
-    out = DeclaredJudge().judge(check, claimed, {}, VALUES)
+    out = DeclaredJudge().judge(check, claimed, {}, {**VALUES, "approved_supply_files": {"chat_template": SHA}})
     assert out.verdicts["security"] == expected
     if claim == "PASS":
         assert any("AUTOMATION_MANUAL_POLICY_UNRESOLVED" in reason for reason in out.reasons)

@@ -36,8 +36,9 @@ def test_all_69_checks_and_138_sides_remain_visible_without_network_or_execution
     assert report['active_checks'] == 69 and len(report['rows']) == report['sides'] == 138
     assert len({(r['check_id'], r['side']) for r in report['rows']}) == 138
     assert all('ACTUAL_INPUT_FILES_MISSING' in r['blocking_codes'] for r in report['rows'])
-    assert report['blocking_counts']['SECURITY_RULES_EMPTY'] == 2
-    assert {r['check_id'] for r in report['rows'] if not r['security_rules_present']} == {'SUP-03'}
+    # PACK-BASELINE@41 SUP-03 r7 gained pass_when_all/fail_when_any, so no check is left without security rules.
+    assert 'SECURITY_RULES_EMPTY' not in report['blocking_counts']
+    assert all(r['security_rules_present'] for r in report['rows'])
     assert all(r['engine_executed'] is r['ready_for_execution'] is r['live_target_verified'] is False
                and r['actual_results'] is None for r in report['rows'])
     assert report['engine_executed'] is report['ready_for_execution'] is False

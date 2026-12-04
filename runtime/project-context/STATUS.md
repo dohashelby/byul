@@ -960,3 +960,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 종료 사건의 신원·시계와 컨테이너 PID·범위, 분리 슬롯 복사 영수증, Pod UID 일치를 확인한다. 사고 조회는 단계 구간을 원인 증거로 사용하지 않는다. CLI는 대상 노드와 당시 Gateway 세션을 맞추고 시계 불확실성만큼 relay gap 확인 범위를 넓힌다. 배치는 요청 후보만 남긴다.
 - 보존된 17-2 현장 원본은 표식 요청 entered 슬롯을 포함하지 않는다. 이를 추가한 반사실 재생에서 표식 단독을 확인했다. 17-3 및 17-4, 직접 전달 600초 유예 설명을 갱신했다. (나)는 재승인 대기.
+
+## 2026-12-04 · 통제 워커 Tetragon 실행·종료 수집과 현장 재생
+
+- `c0679aa0` 현장 17-4의 무정책명 `process_exec`가 정책 이름 구독에서 빠진 경로를 수정했다. split-full 설치 유닛은 기존 정책 구독과 별도로 `serving-lab`의 `app=serving-engine` Pod 실행·종료를 수집한다. 17-4 게이트는 실행 구간·Pod UID로 원본 피드의 `id`를 찾고 Gateway의 같은 시각·PID·실행 파일에 붙은 확인 신원과 현재 세션 시계를 대조한다.
+- W1 exporter 1,430행과 원본 Gateway 기록·감사 JSONL/슬롯으로 Tetra v1.7.1 → 설치 인자의 스트림 → Gateway → incident를 재생했다. 실제 `id`는 확인 신원·Pod UID·시계가 붙고 겹친 정상 요청은 시간상 후보, 단독 귀속 0이었다. 합성 종료 표본은 컨테이너 PID 182와 확인 신원이 붙었다. Linux GID 10010 재생 통과, 관련 127건·하위 44건 통과, 스트림 옵션·엔진 라벨·시계 세션 변이 3건 검출. [로컬 재생·판정](../../../20261204_tetragon_stream_replay_evidence/결과.md). AWS와 push는 미실시했고 (나)는 재승인 대기다.

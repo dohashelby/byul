@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -321,7 +321,10 @@ def render_unit(name: str, gateway_pod: str | None, session: str | None) -> str:
         elif name == "byul-tetragon-identities.service" and gateway_pod is not None:
             text = text.replace(" --watch\n", f" --watch --clock-gateway-pod {gateway_pod} --clock-gateway-session-id {session}\n")
         elif name == "byul-tetragon-stream.service":
-            text = text.replace("--policy runtime-tg-health-01 --output", "--policy runtime-tg-health-01-sentinel-v2 --output")
+            text = text.replace(
+                "--policy runtime-tg-health-01 --output",
+                "--policy runtime-tg-health-01-sentinel-v2 --engine-process-events --output",
+            )
     return MARK + text
 
 
@@ -507,6 +510,57 @@ def fresh(path: Path) -> tuple[bool, str]:
         return False, "missing-or-invalid"
 
 
+def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes: set, session: str) -> tuple[int, int]:
+    """Find the same 17-4 executable in the raw feed and the scoped Gateway window."""
+    start = datetime.fromisoformat(operator["started_at"].replace("Z", "+00:00"))
+    end = datetime.fromisoformat(operator["ended_at"].replace("Z", "+00:00"))
+    pod_uid = operator["pod_uid"]
+    if not start.tzinfo or not end.tzinfo or end < start or not pod_uid or operator["exit_code"] != 0:
+        raise ValueError("invalid or failed 17-4 operator exec")
+    # Allow for the offset between the control host and the engine node.
+    start, end = start - timedelta(seconds=1), end + timedelta(seconds=1)
+    stamps = set()
+    with path.open("rb") as feed:
+        size = feed.seek(0, os.SEEK_END)
+        offset = max(0, size - 4 * 1024 * 1024 - 1)
+        feed.seek(offset)
+        lines = feed.read(size - offset).split(b"\n")
+    if offset:
+        lines = lines[1:]
+    for line in lines[:-1]:
+        try:
+            row = json.loads(line)
+            process = row["process_exec"]["process"]
+            pod = process["pod"]
+            pid = process["pid"]
+            if (process["binary"] not in {"/usr/bin/id", "/bin/id"} or pod["uid"] != pod_uid
+                    or pod["namespace"] != NAMESPACE or pod["pod_labels"]["app"] != "serving-engine"
+                    or type(pid) is not int or pid < 1):
+                continue
+            observed = datetime.fromisoformat(row["time"].replace("Z", "+00:00"))
+            if observed.tzinfo and start <= observed <= end:
+                stamps.add((observed, process["binary"], pid))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    confirmed = 0
+    for event in events:
+        actor = event.get("identity")
+        if event.get("kind") != "process_exec" or not isinstance(actor, dict):
+            continue
+        sample = actor.get("clock_sample")
+        if (actor.get("state") != "confirmed" or actor.get("pod_uid") != pod_uid
+                or actor.get("node") not in engine_nodes or not isinstance(sample, dict)
+                or sample.get("gateway_observation_session_id") != session):
+            continue
+        try:
+            observed = datetime.fromisoformat(event["observed_at"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if (observed, event.get("binary"), actor.get("pid")) in stamps:
+            confirmed += 1
+    return len(stamps), confirmed
+
+
 def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
     rows: list[tuple[str, bool, str]] = []
     if not host_only:
@@ -528,6 +582,13 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
         rows.append(("tetragon status service", state == "active", state))
     else:
         rows.append(("systemd service check", False, "run check as root on control worker"))
+    if host_only and os.geteuid() == 0:
+        try:
+            command = userctl("show", "byul-tetragon-stream.service", "--property=ExecStart", "--value")
+            enabled = "--engine-process-events" in command.split()
+        except RuntimeError:
+            enabled = False
+        rows.append(("engine process stream configured", enabled, "installed ExecStart"))
     heartbeat_deadline = time.monotonic() + 30
     for name in ("hubble", "tetragon"):
         heartbeat = OBS / f"{name}.heartbeat.json"
@@ -591,6 +652,7 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
         except (OSError, ValueError, KeyError, TypeError):
             okay, detail = False, "missing-or-invalid"
         rows.append((name, okay, detail))
+    matched_nodes: set = set()
     try:
         identity = json.loads((OBS / "tetragon-identities.json").read_text())
         engine_nodes = {
@@ -629,15 +691,16 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
                 if observed >= started:
                     matches.append(event)
             if source == "tetragon":
-                good = [
-                    e for e in matches
-                    if isinstance(e.get("identity"), dict)
-                    and e["identity"].get("state") == "confirmed"
-                    and e["identity"].get("pod_uid")
-                    and e["identity"].get("node") in matched_nodes
-                    and isinstance(e["identity"].get("clock_sample"), dict)
-                    and e["identity"]["clock_sample"].get("gateway_observation_session_id") == session
-                ]
+                if args.operator_exec_evidence is None:
+                    rows.append(("17-4 engine process_exec", False, "waiting for --operator-exec-evidence"))
+                    continue
+                operator = json.loads(args.operator_exec_evidence.read_text())["operator"]
+                feed_count, confirmed = operator_exec_samples(
+                    OBS / "tetragon.jsonl", operator, matches, matched_nodes, args.gateway_session,
+                )
+                rows.append(("17-4 engine process_exec", (feed_count, confirmed) == (1, 1),
+                             f"raw feed={feed_count}, Gateway current identity and clock={confirmed}"))
+                continue
             else:
                 good = [e for e in matches if any(isinstance(e.get(side), dict) and e[side].get("namespace") == NAMESPACE and e[side].get("pod") for side in ("src", "dst"))]
             rows.append((source + " scoped sample", bool(good), f"real scope={args.environment}/{args.run_id}; count={len(good)}"))
@@ -675,6 +738,7 @@ def main() -> None:
         item.add_argument("--environment", required=required)
         item.add_argument("--run-id", required=required)
         item.add_argument("--started-at", required=required, help="field start time as RFC3339 with timezone")
+        item.add_argument("--operator-exec-evidence", type=Path, help="17-4 overlap.json with operator pod_uid and exec interval")
         if name == "install":
             item.add_argument("--source-kubeconfig", type=Path, required=True)
             item.add_argument("--setup-only", action="store_true", help="start host collectors without a GPU/Gateway session")

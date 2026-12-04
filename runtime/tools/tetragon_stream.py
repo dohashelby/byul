@@ -31,6 +31,12 @@ from tools.k8s_observation_feed import (
 from tools.tetragon_trial import run, atomic_json
 from tools.tetragon_node_scope import node_readiness, engine_nodes
 
+ENGINE_PROCESS_FILTER = " || ".join(
+    f"(has({kind}.process.pod) && 'app' in {kind}.process.pod.pod_labels "
+    f"&& {kind}.process.pod.pod_labels['app'] == 'serving-engine')"
+    for kind in ("process_exec", "process_exit")
+)
+
 
 class StreamScopeError(ValueError):
     """An absent/ambiguous policy scope requires configuration, not retries."""
@@ -143,19 +149,21 @@ class AgentEpochGuard:
 
 
 class TetragonStream:
-    def __init__(self, context, namespace, policies, output, *, heartbeat_feed_path: Path | None = None, runner=run):
+    def __init__(self, context, namespace, policies, output, *, heartbeat_feed_path: Path | None = None,
+                 engine_process_events: bool = False, runner=run):
         if not policies or any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", p) for p in policies):
             raise ValueError("explicit policy names are required")
         self.context, self.namespace, self.policies = context, namespace, sorted(set(policies))
         self.output = Path(output).absolute()
         self.heartbeat_feed_path = heartbeat_feed_path
+        self.engine_process_events = engine_process_events
         self.run = (lambda command: run(command, timeout=5)) if runner is run else runner
         self.guard = AgentEpochGuard(context, namespace=namespace, runner=self.run)
         self.tag = "byul-tetragon-stream-" + uuid4().hex
         self.stack, self.group, self.supervisor = ExitStack(), None, None
         self.stop_requested = threading.Event()
 
-    def command(self, node, since=None):
+    def command(self, node, since=None, *, engine_process=False):
         # gRPC has no historical replay here. Gaps remain explicitly unverified.
         agents = self.guard.agents()
         if node not in agents:
@@ -164,6 +172,13 @@ class TetragonStream:
             'stream_pid=; cleanup() { if [ -n "$stream_pid" ]; then kill "$stream_pid" 2>/dev/null; '
             'wait "$stream_pid" 2>/dev/null; stream_pid=; fi; }; trap cleanup TERM EXIT; '
             'tetra getevents "$@" & stream_pid=$!; wait "$stream_pid"; code=$?; stream_pid=; exit "$code"'
+        )
+        # tetra combines flags within a single request with AND, so the
+        # policy and engine lifecycle filters need separate subscriptions.
+        filters = (
+            ["--namespace", self.namespace, "--event-types", "PROCESS_EXEC,PROCESS_EXIT",
+             "--cel-expression", ENGINE_PROCESS_FILTER]
+            if engine_process else ["--policy-names", ",".join(self.policies)]
         )
         return [
             "kubectl",
@@ -180,10 +195,24 @@ class TetragonStream:
             "-c",
             script,
             self.tag,
-            "--policy-names",
-            ",".join(self.policies),
+            *filters,
             "-o",
             "json",
+        ]
+
+    def children(self, nodes):
+        policy_children = [
+            _Child(node, lambda since, n=node: self.command(n, since),
+                   self.out, self.error, transform=redact_tetragon_line)
+            for node in nodes
+        ]
+        if not self.engine_process_events:
+            return policy_children
+        return policy_children + [
+            _Child(f"{node}:engine-process",
+                   lambda since, n=node: self.command(n, since, engine_process=True),
+                   self.out, self.error, transform=redact_tetragon_line)
+            for node in nodes
         ]
 
     def start(self):
@@ -217,17 +246,14 @@ class TetragonStream:
         error = self.stack.enter_context(_open_append(self.output / "tetragon.stderr.log"))
         self.out, self.error = out, error
         self.guard.check()
-        nodes = sorted(self.guard.agents())
+        self.nodes = sorted(self.guard.agents())
         self.group = _FeedGroup(
             "tetragon",
             feed_path=self.output / "tetragon.jsonl",
             heartbeat_feed_path=self.heartbeat_feed_path,
             heartbeat_path=self.output / "tetragon.heartbeat.json",
             gap_path=self.output / "tetragon.gaps.jsonl",
-            children=[
-                _Child(node, lambda since, n=node: self.command(n, since), out, error, transform=redact_tetragon_line)
-                for node in nodes
-            ],
+            children=self.children(self.nodes),
             health_check=self.guard.check,
             supports_backfill=False,
         )
@@ -241,22 +267,14 @@ class TetragonStream:
     def tick(self):
         try:
             nodes = sorted(self.guard.agents())
-            if nodes != sorted(child.name for child in self.group.children):
+            if nodes != self.nodes:
                 _stop_children(self.group)
                 if self.group.open_gap is None:
                     self.supervisor._open_gap(
                         self.group, [{"name": "tetragon_agents", "error": "AgentTopologyChanged"}]
                     )
-                self.group.children = [
-                    _Child(
-                        node,
-                        lambda since, n=node: self.command(n, since),
-                        self.out,
-                        self.error,
-                        transform=redact_tetragon_line,
-                    )
-                    for node in nodes
-                ]
+                self.group.children = self.children(nodes)
+                self.nodes = nodes
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
         self.supervisor.tick()
@@ -317,6 +335,8 @@ def main():
         help="Gateway에서 읽는 Tetragon feed 절대 경로 (기본: 물리 출력 파일 경로)",
     )
     parser.add_argument("--reader-group", type=int)
+    parser.add_argument("--engine-process-events", action="store_true",
+                        help="also collect exec and exit from serving-engine Pods in the selected namespace")
     args = parser.parse_args()
     feed.check_reader_group(args.reader_group)
     feed._reader_gid = args.reader_group
@@ -336,6 +356,7 @@ def main():
         while not shutdown[0] and not stop_requested.is_set():
             stream = TetragonStream(
                 args.context, args.namespace, args.policy, args.output, heartbeat_feed_path=args.heartbeat_feed_path,
+                engine_process_events=args.engine_process_events,
             )
             stream.stop_requested = stop_requested
             try:

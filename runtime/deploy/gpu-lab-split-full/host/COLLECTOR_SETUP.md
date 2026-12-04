@@ -55,7 +55,7 @@
    ssh <통제_워커_SSH> 'sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py check-host'
    ```
 
-   `check-host`는 네 서비스 active, heartbeat·JSONL 경로와 권한, 에이전트의 읽기 성공·쓰기 거부, 상태·대상·식별 파일 신선도를 한 화면에 출력한다. 설치 직후 사건이 아직 없으면 정상 관측 뒤 반복한다. (가) 종료에는 유닛·RBAC·제한 자격을 유지하고 제어 노드·통제 워커만 stop한다.
+   `check-host`는 네 서비스 active, 설치된 Tetragon 유닛의 `--engine-process-events`, heartbeat·JSONL 경로와 권한, 에이전트의 읽기 성공·쓰기 거부, 상태·대상·식별 파일 신선도를 한 화면에 출력한다. 설치 직후 사건이 아직 없으면 정상 관측 뒤 반복한다. (가) 종료에는 유닛·RBAC·제한 자격을 유지하고 제어 노드·통제 워커만 stop한다.
 
 5. **(나) 주입 전 — Gateway 세션 결합:** 별도 승인을 받은 뒤 제어 노드·통제 워커·W1을 기동한다. 제한 토큰 수명이 짧으면 제어 노드에서 새로 발급·교체한다. Gateway의 `--environment`·`--observation-environment`와 `--run-id`·`--observation-run-id` 일치를 확인하고 인증된 `/api/status`의 세션 ID와 실제 Gateway Pod를 기록한다. 정상 요청 200의 직접 전달 Pod UID·generation을 대조한다. 다음 `install` 재실행은 식별 유닛을 현재 세션에 묶고 전체 주입 전 게이트를 실행한다.
 
@@ -67,16 +67,16 @@
      --environment aws-lab --run-id <현재_run_id> --started-at <회차_시작_RFC3339>
    ```
 
-scoped stream이 Tetragon의 유일한 writer가 되도록 feed에는 `--hubble-only`·`--include-forwarded`가 붙는다. `/etc/byul/observation.kubeconfig`는 `ubuntu`, `/etc/byul/status.kubeconfig`는 `runtime-agent`가 각각 0600으로 소유한다. `/etc/byul`은 traverse 전용 0711이다. 원래 유닛 파일은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 주입 회차의 재실행은 그 원본을 덮어쓰지 않는다.
+Tetragon 유닛 하나가 두 구독을 같은 피드에 기록한다. 기존 정책 이름 구독과 별도로 `serving-lab`의 `app=serving-engine` Pod에서 나온 `process_exec`·`process_exit`를 수집한다. Hubble feed는 `--hubble-only`·`--include-forwarded`를 사용한다. `/etc/byul/observation.kubeconfig`는 `ubuntu`, `/etc/byul/status.kubeconfig`는 `runtime-agent`가 각각 0600으로 소유한다. `/etc/byul`은 traverse 전용 0711이다. 원래 유닛 파일은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 주입 회차의 재실행은 그 원본을 덮어쓰지 않는다.
 split-full stream은 현장에 설치된 `runtime-tg-health-01-sentinel-v2`를 포함한다. 정책 이름이 다르면 설치 전에 실제 정책과 승인 기준을 대조한다.
 
 ## (나) 주입 전 한 화면 게이트
 
-`install` 마지막 또는 같은 인자의 `check`가 다음을 `PASS`/`STOP`으로 출력한다. 설치 직후 적격 Tetragon 사건이 없으면 `install`이 STOP으로 끝나되 유닛은 실행 상태로 남는다. 실행표 B2의 17-4 운영자 `id`와 겹친 정상 요청으로 사건을 만들고 `check`를 재실행한다. `check`에는 위 `install` 인자 중 `--source-kubeconfig`만 제외하고 같은 현재 세션·시작 시각을 넣는다. **STOP이 하나라도 있으면 LAB 스위치와 17-3·17-2를 시작하지 않는다.**
+`install` 마지막 또는 같은 인자의 `check`가 다음을 `PASS`/`STOP`으로 출력한다. 설치 직후 적격 Tetragon 사건이 없으면 `install`이 STOP으로 끝나되 유닛은 실행 상태로 남는다. 실행표 B2의 17-4 운영자 `id`와 겹친 정상 요청으로 사건을 만든다. 운영자 실행의 `started_at`·`ended_at`·`pod_uid`·`exit_code`를 담은 `overlap.json`을 통제 워커의 보호된 증거 경로에 복사한다. `check`는 위 `install` 인자 중 `--source-kubeconfig`를 빼고 같은 현재 세션·시작 시각과 `--operator-exec-evidence <보호경로>/overlap.json`을 받는다. **STOP이 하나라도 있으면 LAB 스위치와 17-3·17-2를 시작하지 않는다.**
 
 - Hubble·Tetragon heartbeat 각각 15초 이내 `running`, context 일치, 실제 Gateway 마운트 경로, GID10010·0640. JSONL도 같은 GID·0640이고 상태·대상 스냅숏·식별 파일이 존재해야 한다.
 - 인증된 `/api/collectors`의 `observation_feed_hubble`, `observation_feed_tetragon`, `target_pods` 모두 `ok`. 현재 `/api/status` 세션 ID와 식별 수집기의 세션 바인딩 및 **현재 Running 엔진 Pod의 노드** `clock_sample: true`.
-- 인증된 `/api/observations?source=tetragon`의 **회차 시작 이후 실제 사건** 하나에 `data_origin=real`, `environment`, `run_id`, 확인된 `identity.pod_uid/node`, 현재 세션의 `identity.clock_sample`이 있어야 한다. `/api/observations?source=hubble`의 회차 시작 이후 실제 사건 하나에도 같은 범위 값과 `serving-lab` Pod endpoint가 있어야 한다. Hubble 정규화 스키마에는 프로세스 identity·clock_sample 필드가 없으므로 그 값은 Tetragon 행에서 검사한다. 과거 행과 합성 행은 통과 근거로 쓰지 않는다.
+- `17-4 engine process_exec` 행은 원본 `tetragon.jsonl`에서 운영자 실행과 일치한 엔진 Pod의 `id` 1건, 인증된 `/api/observations?source=tetragon`에서 같은 시각·PID·실행 파일의 사건 1건을 요구한다. Gateway 사건에 `data_origin=real`, 현재 `environment`·`run_id`, 확인된 Pod UID·노드, 현재 세션의 `identity.clock_sample`이 있어야 한다. `/api/observations?source=hubble`의 회차 시작 이후 실제 사건 하나에도 같은 범위 값과 `serving-lab` Pod endpoint가 있어야 한다. Hubble 정규화 스키마에는 프로세스 identity·clock_sample 필드가 없으므로 그 값은 Tetragon 행에서 검사한다. 과거 행과 합성 행은 통과 근거로 쓰지 않는다.
 
 사전 게이트용 Tetragon 실제 사건은 실행표 B2의 **17-4 운영자 `id`**에서 얻고, 정상 요청을 겹쳐 단독 귀속 0을 함께 확인한다. Hubble은 승인된 정상 네트워크 대조 사건을 사용한다. 표식 요청이나 새 주입 코드는 사용하지 않는다. Gateway API의 원본 응답·heartbeat·유닛 journal·현장 `kubectl auth can-i` 결과를 보호된 증거 폴더에 보관하고 SHA-256을 남긴다. 이 검사는 연결과 범위의 사전 조건이며, 사건별 단독 귀속의 합격을 대신하지 않는다.
 

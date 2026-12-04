@@ -154,6 +154,30 @@ class CollectorBootstrapTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "collector setup gate failed"):
                     collector.check(SimpleNamespace(), host_only=True)
 
+    def test_operator_gate_requires_the_same_raw_engine_id_event_and_current_identity(self):
+        from copy import deepcopy
+        row = {"time": "2026-12-04T00:29:09.398292938Z", "process_exec": {"process": {
+            "binary": "/usr/bin/id", "pid": 101, "pod": {"uid": "engine-uid", "namespace": "serving-lab",
+                                              "pod_labels": {"app": "serving-engine"}}}}}
+        event = {"kind": "process_exec", "binary": "/usr/bin/id",
+                 "observed_at": "2026-12-04T00:29:09.398292+00:00",
+                 "identity": {"state": "confirmed", "pod_uid": "engine-uid", "node": "w1", "pid": 101,
+                              "clock_sample": {"gateway_observation_session_id": "current"}}}
+        operator = {"started_at": "2026-12-04T00:29:09Z", "ended_at": "2026-12-04T00:29:10Z",
+                    "pod_uid": "engine-uid", "exit_code": 0}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tetragon.jsonl"
+            path.write_text(json.dumps(row) + "\n")
+            self.assertEqual(collector.operator_exec_samples(path, operator, [event], {"w1"}, "current"), (1, 1))
+            for changed in ({"kind": "process_exit"}, {"binary": "/bin/sleep"},
+                            {"observed_at": "2026-12-04T00:29:09.699999Z"}):
+                self.assertEqual(collector.operator_exec_samples(path, operator, [{**event, **changed}], {"w1"}, "current"), (1, 0))
+            self.assertEqual(collector.operator_exec_samples(path, operator, [event], {"w1"}, "previous"), (1, 0))
+            wrong_pod = deepcopy(row)
+            wrong_pod["process_exec"]["process"]["pod"]["pod_labels"]["app"] = "other"
+            path.write_text(json.dumps(wrong_pod) + "\n")
+            self.assertEqual(collector.operator_exec_samples(path, operator, [event], {"w1"}, "current"), (0, 0))
+
     def test_rbac_is_scoped_to_exact_read_and_sensor_subresources(self):
         items = collector.rbac(["tetra-a", "tetra-b"], ["relay-a"])["items"]
         self.assertEqual([item["kind"] for item in items], [
@@ -187,6 +211,7 @@ class CollectorBootstrapTests(unittest.TestCase):
         self.assertIn("--hubble-only", feed)
         self.assertIn("--include-forwarded", feed)
         self.assertIn("--policy runtime-tg-health-01-sentinel-v2", stream)
+        self.assertIn("--engine-process-events", stream)
         self.assertNotIn("--policy runtime-tg-health-01 --output", stream)
         self.assertIn(f"--clock-gateway-pod gateway-a --clock-gateway-session-id {session}", identity)
         self.assertNotIn("--hubble-only", stream)

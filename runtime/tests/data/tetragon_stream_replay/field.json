@@ -1,0 +1,422 @@
+{
+  "operator": {
+    "process_exec": {
+      "process": {
+        "exec_id": "Ynl1bC1lMS1mb3JtYWwtd29ya2VyLTE6NjIxNTE2OTQ4Mjc0OjQ5NTcw",
+        "pid": 49570,
+        "binary": "/usr/bin/id",
+        "start_time": "2026-12-04T00:29:09.398293428Z",
+        "pod": {
+          "namespace": "serving-lab",
+          "name": "serving-engine-5876bbb9df-hsmgc",
+          "uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+          "container": {
+            "id": "containerd://3138a00168ca3bef4e71f4c51de0d975dd91f0e5c6053da85dad81b73c0d9c19",
+            "name": "engine",
+            "image": {
+              "id": "docker.io/library/import-2026-11-28@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484",
+              "name": "sha256:0372147e2b3daa1baa5c6aa9b90ae5de2f926e25742650f91fa24dbca9cc645a"
+            },
+            "start_time": "2026-12-04T00:24:30Z",
+            "pid": 182,
+            "security_context": {}
+          },
+          "pod_labels": {
+            "app": "serving-engine"
+          },
+          "workload": "serving-engine",
+          "workload_kind": "Deployment"
+        },
+        "docker": "3138a00168ca3bef4e71f4c51de0d97",
+        "tid": 49570,
+        "in_init_tree": false
+      },
+      "parent": {
+        "exec_id": "Ynl1bC1lMS1mb3JtYWwtd29ya2VyLTE6MjIxMzAwNzY0OTc5OjEzMDAy",
+        "pid": 13002,
+        "uid": 0,
+        "binary": "/usr/bin/containerd-shim-runc-v2",
+        "flags": "execve clone",
+        "start_time": "2026-12-04T00:22:29.182110153Z",
+        "auid": 4294967295,
+        "parent_exec_id": "Ynl1bC1lMS1mb3JtYWwtd29ya2VyLTE6MjIxMjk2MzE3NjgzOjEyOTk0",
+        "tid": 13002,
+        "in_init_tree": false
+      }
+    },
+    "node_name": "byul-e1-formal-worker-1",
+    "time": "2026-12-04T00:29:09.398292938Z"
+  },
+  "overlap": {
+    "normal": {
+      "started_at": "2026-12-04T00:29:09.119387+00:00",
+      "ended_at": "2026-12-04T00:29:12.080645+00:00",
+      "status": 200,
+      "request_id": "a833dabffb5c45dc8f2aa861e422b0ab"
+    },
+    "operator": {
+      "started_at": "2026-12-04T00:29:09.119299+00:00",
+      "ended_at": "2026-12-04T00:29:09.445320+00:00",
+      "exit_code": 0,
+      "pod": "serving-engine-5876bbb9df-hsmgc",
+      "pod_uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+      "node": "byul-e1-formal-worker-1"
+    }
+  },
+  "records": [
+    {
+      "schema_version": "runtime-mvp-record/1.0",
+      "phase": "started",
+      "request_id": "a833dabffb5c45dc8f2aa861e422b0ab",
+      "observation_session_id": "255308dfab294a6fa10655f2230b27b3",
+      "environment": "aws-lab",
+      "run_id": "blocka-c0679aa0-injection-20261204",
+      "target_id": "serving-engine-aws-lab",
+      "target": {
+        "registration": "ok",
+        "target_id": "serving-engine-aws-lab",
+        "instance_id": "02a353b14b986385",
+        "instance_state": "ok",
+        "verification_state": "ok",
+        "last_confirmed_at": "2026-12-04T00:29:04.843238+00:00",
+        "target_snapshot_stale": false,
+        "target_snapshot_last_confirmed_at": null,
+        "pod_uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+        "container_id": "containerd://3138a00168ca3bef4e71f4c51de0d975dd91f0e5c6053da85dad81b73c0d9c19",
+        "restart_count": 0,
+        "image_digest": "sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484"
+      },
+      "recorded_at": "2026-12-04T00:29:09.171916+00:00",
+      "auth": {
+        "state": "authenticated",
+        "method": "bearer_sha256",
+        "principal_id": "normal-01",
+        "roles": [
+          "inference"
+        ]
+      },
+      "decision": {
+        "result": "ALLOWED",
+        "reason_code": "REQUEST_ALLOWED",
+        "rule_id": null,
+        "message": "request is allowed",
+        "http_status": 200,
+        "source": "gateway",
+        "engine_http_status": null
+      },
+      "delivery": {
+        "attempted": false,
+        "backend_receipt": "not_available",
+        "response": "none",
+        "error_code": null
+      },
+      "http_start_status": null,
+      "final_outcome": null,
+      "data_origin": "external_backend",
+      "route": "POST /v1/chat/completions",
+      "upstream_request_id": "byul-cb-a833dabffb5c45dc8f2aa861e422b0ab",
+      "backend_kind": "vllm",
+      "stream": false,
+      "response_started": false,
+      "backend_cancel": "not_observed"
+    },
+    {
+      "schema_version": "runtime-mvp-record/1.0",
+      "phase": "final",
+      "request_id": "a833dabffb5c45dc8f2aa861e422b0ab",
+      "observation_session_id": "255308dfab294a6fa10655f2230b27b3",
+      "environment": "aws-lab",
+      "run_id": "blocka-c0679aa0-injection-20261204",
+      "target_id": "serving-engine-aws-lab",
+      "target": {
+        "registration": "ok",
+        "target_id": "serving-engine-aws-lab",
+        "instance_id": "02a353b14b986385",
+        "instance_state": "ok",
+        "verification_state": "ok",
+        "last_confirmed_at": "2026-12-04T00:29:04.843238+00:00",
+        "target_snapshot_stale": false,
+        "target_snapshot_last_confirmed_at": null,
+        "pod_uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+        "container_id": "containerd://3138a00168ca3bef4e71f4c51de0d975dd91f0e5c6053da85dad81b73c0d9c19",
+        "restart_count": 0,
+        "image_digest": "sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484"
+      },
+      "recorded_at": "2026-12-04T00:29:11.009162+00:00",
+      "auth": {
+        "state": "authenticated",
+        "method": "bearer_sha256",
+        "principal_id": "normal-01",
+        "roles": [
+          "inference"
+        ]
+      },
+      "decision": {
+        "result": "ALLOWED",
+        "reason_code": "REQUEST_ALLOWED",
+        "rule_id": null,
+        "message": "request is allowed",
+        "http_status": 200,
+        "source": "gateway",
+        "engine_http_status": null
+      },
+      "delivery": {
+        "attempted": true,
+        "backend_receipt": "engine_response_id_matched",
+        "response": "completed",
+        "error_code": null,
+        "backend_pod": {
+          "namespace": "serving-lab",
+          "pod_name": "serving-engine-5876bbb9df-hsmgc",
+          "pod_uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+          "node": "byul-e1-formal-worker-1",
+          "source": "direct_pod"
+        },
+        "backend_generation_sha256": "f5610aece53bac27c15ce99503b66601800d9cc0996e117729e8412afa008937"
+      },
+      "http_start_status": 200,
+      "final_outcome": "completed",
+      "data_origin": "external_backend",
+      "route": "POST /v1/chat/completions",
+      "upstream_request_id": "byul-cb-a833dabffb5c45dc8f2aa861e422b0ab",
+      "backend_kind": "vllm",
+      "stream": false,
+      "response_started": true,
+      "backend_cancel": "not_observed"
+    }
+  ],
+  "identities": {
+    "schema_version": "runtime-tetragon-identities/1.0",
+    "context": "byul-runtime-e1",
+    "namespace": "serving-lab",
+    "selector": "app in (serving-engine,byul-tetragon-proof,byul-tetragon-sentinel)",
+    "generated_at": "2026-12-04T00:29:38.712548+00:00",
+    "state": "ok",
+    "error": null,
+    "records": [
+      {
+        "node": "byul-e1-formal-worker-1",
+        "namespace": "serving-lab",
+        "pod_uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+        "pod_name": "serving-engine-5876bbb9df-hsmgc",
+        "labels": {
+          "app": "serving-engine"
+        },
+        "container_id": "3138a00168ca3bef4e71f4c51de0d975dd91f0e5c6053da85dad81b73c0d9c19",
+        "container_name": "engine",
+        "node_pid": 20837,
+        "pidns": 4026533342,
+        "start_ticks": 34160,
+        "clock_ticks": 100,
+        "ns_pid": 1,
+        "binary": "/usr/bin/python3.12",
+        "binary_file_id": "179:23598046",
+        "binary_aliases": [
+          {
+            "path": "/usr/bin/python3",
+            "file_id": "179:23598046"
+          }
+        ],
+        "stable": true
+      },
+      {
+        "node": "byul-e1-formal-worker-1",
+        "namespace": "serving-lab",
+        "pod_uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+        "pod_name": "serving-engine-5876bbb9df-hsmgc",
+        "labels": {
+          "app": "serving-engine"
+        },
+        "container_id": "3138a00168ca3bef4e71f4c51de0d975dd91f0e5c6053da85dad81b73c0d9c19",
+        "container_name": "engine",
+        "node_pid": 23778,
+        "pidns": 4026533342,
+        "start_ticks": 38241,
+        "clock_ticks": 100,
+        "ns_pid": 84,
+        "binary": "/usr/bin/python3.12",
+        "binary_file_id": "179:23598046",
+        "binary_aliases": [
+          {
+            "path": "/usr/bin/python3",
+            "file_id": "179:23598046"
+          }
+        ],
+        "stable": true
+      },
+      {
+        "node": "byul-e1-formal-worker-1",
+        "namespace": "serving-lab",
+        "pod_uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+        "pod_name": "serving-engine-5876bbb9df-hsmgc",
+        "labels": {
+          "app": "serving-engine"
+        },
+        "container_id": "3138a00168ca3bef4e71f4c51de0d975dd91f0e5c6053da85dad81b73c0d9c19",
+        "container_name": "engine",
+        "node_pid": 23779,
+        "pidns": 4026533342,
+        "start_ticks": 38241,
+        "clock_ticks": 100,
+        "ns_pid": 85,
+        "binary": "/usr/bin/python3.12",
+        "binary_file_id": "179:23598046",
+        "binary_aliases": [],
+        "stable": true
+      }
+    ],
+    "policies": [],
+    "clock_samples": [
+      {
+        "schema_version": "runtime-node-clock-sample/1.0",
+        "node": "byul-e1-formal-worker-1",
+        "gateway_observation_session_id": "255308dfab294a6fa10655f2230b27b3",
+        "valid_from": "2026-12-04T00:29:05.342342+00:00",
+        "sampled_at": "2026-12-04T00:29:05.342342+00:00",
+        "valid_until": "2026-12-04T00:29:05.804231+00:00",
+        "offset_lower_ms": -544,
+        "offset_upper_ms": 467,
+        "measurement": {
+          "method": "two_kubernetes_node_reads_on_gateway_host",
+          "kube_context": "byul-runtime-e1",
+          "tetragon_pod_uid": "05fcac33-ec56-4927-a60d-baf9b88f51df",
+          "gateway": {
+            "pod_uid": "defe8b19-80c9-4138-919b-322ea6b4f306",
+            "node": "byul-blocka-control-worker",
+            "container_id": "containerd://cf745f682360465c04a410ffa14a12cab2037f6c9b81b32395af10289206b494",
+            "restart_count": 0,
+            "boot_sha256": "d70eb2b5361b0bfedaa183365e3e6bbfbf8da2b9f10c8b14a31e3a80e27c712f"
+          },
+          "first": {
+            "gateway_before_ns": 1796344145260444001,
+            "gateway_after_ns": 1796344145346723741,
+            "gateway_mono_before_ns": 766017660222,
+            "gateway_mono_after_ns": 766103940109,
+            "node_wall_ns": 1796344145342341000,
+            "node_wall_precision_ns": 1000,
+            "node_uptime_ns": 617450000000,
+            "node_boot_sha256": "ee3d047d6a52142285984eb3cb65e762c04763b42902a9882d1e3befcc22eb6a"
+          },
+          "last": {
+            "gateway_before_ns": 1796344145727067123,
+            "gateway_after_ns": 1796344145808770487,
+            "gateway_mono_before_ns": 766484283659,
+            "gateway_mono_after_ns": 766565986833,
+            "node_wall_ns": 1796344145804232000,
+            "node_wall_precision_ns": 1000,
+            "node_uptime_ns": 617920000000,
+            "node_boot_sha256": "ee3d047d6a52142285984eb3cb65e762c04763b42902a9882d1e3befcc22eb6a"
+          }
+        },
+        "evidence_sha256": "62e9ed26d906e98fba1dc6d51d7ce09d12dd9995ed9ed5a49f9158d627efd1b6"
+      },
+      {
+        "schema_version": "runtime-node-clock-sample/1.0",
+        "node": "byul-e1-formal-worker-1",
+        "gateway_observation_session_id": "255308dfab294a6fa10655f2230b27b3",
+        "valid_from": "2026-12-04T00:29:12.020464+00:00",
+        "sampled_at": "2026-12-04T00:29:12.020464+00:00",
+        "valid_until": "2026-12-04T00:29:12.526804+00:00",
+        "offset_lower_ms": -599,
+        "offset_upper_ms": 513,
+        "measurement": {
+          "method": "two_kubernetes_node_reads_on_gateway_host",
+          "kube_context": "byul-runtime-e1",
+          "tetragon_pod_uid": "05fcac33-ec56-4927-a60d-baf9b88f51df",
+          "gateway": {
+            "pod_uid": "defe8b19-80c9-4138-919b-322ea6b4f306",
+            "node": "byul-blocka-control-worker",
+            "container_id": "containerd://cf745f682360465c04a410ffa14a12cab2037f6c9b81b32395af10289206b494",
+            "restart_count": 0,
+            "boot_sha256": "d70eb2b5361b0bfedaa183365e3e6bbfbf8da2b9f10c8b14a31e3a80e27c712f"
+          },
+          "first": {
+            "gateway_before_ns": 1796344151928554422,
+            "gateway_after_ns": 1796344152024860241,
+            "gateway_mono_before_ns": 772685770634,
+            "gateway_mono_after_ns": 772782076888,
+            "node_wall_ns": 1796344152020463000,
+            "node_wall_precision_ns": 1000,
+            "node_uptime_ns": 624130000000,
+            "node_boot_sha256": "ee3d047d6a52142285984eb3cb65e762c04763b42902a9882d1e3befcc22eb6a"
+          },
+          "last": {
+            "gateway_before_ns": 1796344152448663597,
+            "gateway_after_ns": 1796344152532551393,
+            "gateway_mono_before_ns": 773205879946,
+            "gateway_mono_after_ns": 773289767730,
+            "node_wall_ns": 1796344152526805000,
+            "node_wall_precision_ns": 1000,
+            "node_uptime_ns": 624640000000,
+            "node_boot_sha256": "ee3d047d6a52142285984eb3cb65e762c04763b42902a9882d1e3befcc22eb6a"
+          }
+        },
+        "evidence_sha256": "8d9fc8344c2971fffd7693a6926d701df1d24bc9123a8f581ecb5fb22fb7c6b1"
+      }
+    ]
+  },
+  "export": [
+    {
+      "process_exec": {
+        "process": {
+          "exec_id": "Ynl1bC1lMS1mb3JtYWwtd29ya2VyLTE6NjIxNTE2OTQ4Mjc0OjQ5NTcw",
+          "pid": 49570,
+          "binary": "/usr/bin/id",
+          "start_time": "2026-12-04T00:29:09.398293428Z",
+          "pod": {
+            "namespace": "serving-lab",
+            "name": "serving-engine-5876bbb9df-hsmgc",
+            "uid": "8567d84e-e7d2-4383-9387-a4c67b1c8a8b",
+            "container": {
+              "id": "containerd://3138a00168ca3bef4e71f4c51de0d975dd91f0e5c6053da85dad81b73c0d9c19",
+              "name": "engine",
+              "image": {
+                "id": "docker.io/library/import-2026-11-28@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484",
+                "name": "sha256:0372147e2b3daa1baa5c6aa9b90ae5de2f926e25742650f91fa24dbca9cc645a"
+              },
+              "start_time": "2026-12-04T00:24:30Z",
+              "pid": 182,
+              "security_context": {}
+            },
+            "pod_labels": {
+              "app": "serving-engine"
+            },
+            "workload": "serving-engine",
+            "workload_kind": "Deployment"
+          },
+          "docker": "3138a00168ca3bef4e71f4c51de0d97",
+          "tid": 49570,
+          "in_init_tree": false
+        },
+        "parent": {
+          "exec_id": "Ynl1bC1lMS1mb3JtYWwtd29ya2VyLTE6MjIxMzAwNzY0OTc5OjEzMDAy",
+          "pid": 13002,
+          "uid": 0,
+          "binary": "/usr/bin/containerd-shim-runc-v2",
+          "flags": "execve clone",
+          "start_time": "2026-12-04T00:22:29.182110153Z",
+          "auid": 4294967295,
+          "parent_exec_id": "Ynl1bC1lMS1mb3JtYWwtd29ya2VyLTE6MjIxMjk2MzE3NjgzOjEyOTk0",
+          "tid": 13002,
+          "in_init_tree": false
+        }
+      },
+      "node_name": "byul-e1-formal-worker-1",
+      "time": "2026-12-04T00:29:09.398292938Z"
+    },
+    {
+      "time": "2026-12-04T00:29:10Z",
+      "node_name": "byul-e1-formal-worker-1",
+      "process_kprobe": {
+        "policy_name": "runtime-tg-health-01-sentinel-v2",
+        "process": {
+          "pid": 5,
+          "binary": "/usr/bin/test"
+        },
+        "function_name": "security_file_permission",
+        "action": "KPROBE_ACTION_POST",
+        "args": []
+      }
+    }
+  ]
+}

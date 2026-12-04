@@ -73,9 +73,13 @@ def _guard_sensor_chain_share(added):
     # The lifecycle and callback sensors each claim some of the same engine modules, and
     # one import can take only one finder: the later-installed callback finder used to take
     # them all, so the lifecycle sensor never checked or recorded them. Share one import
-    # instead: the lifecycle loader checks, runs and wraps the original module first, then the
-    # callback loader wraps it. A point both sensors wrap stays the lifecycle one; the
-    # callback sensor then leaves its own gap for that module, as for any changed entry.
+    # instead: the lifecycle loader checks the original source and runs it; the callback
+    # sensor wraps its points on the original functions; the lifecycle sensor then wraps its
+    # points on top. Where both wrap the same point, the callback wrapper names the lifecycle
+    # wrapper as its outer entry (`guard_outer`, the callback sensor's own outer-wrapper slot),
+    # so its per-call check still accepts the installed entry. The lifecycle wrapper never
+    # re-checks the function it wraps. When the lifecycle check fails, the module runs
+    # unchanged by it and the callback sensor wraps it as before.
     import sys
     lifecycle, callbacks = added.get('lifecycle', ()), added.get('engine_callbacks', ())
     if not lifecycle or not callbacks:
@@ -84,6 +88,62 @@ def _guard_sensor_chain_share(added):
         sys.stderr.write('GUARD_SENSOR_CHAIN_SHARED_IMPORT_UNAVAILABLE\\n')
         return
     lifecycle, callbacks = lifecycle[0], callbacks[0]
+
+    def functions(module):
+        found = {}
+        for owner in list(vars(module).values()):
+            if isinstance(owner, type) and getattr(owner, '__module__', None) == module.__name__:
+                for key, value in list(vars(owner).items()):
+                    found[(owner, key)] = value
+        return found
+
+    class Observer:
+        # The lifecycle observer, except that its wrap step first lets the callback sensor wrap.
+        def __init__(self, observer, shared):
+            self._observer, self._shared = observer, shared
+
+        def __getattr__(self, key):
+            return getattr(self._observer, key)
+
+        def instrument(self, module):
+            try:
+                self._shared.callback_first(module)
+            except Exception:
+                pass  # a callback failure never turns the lifecycle check into a failure
+            changed = self._shared.changed
+            try:
+                return self._observer.instrument(module)
+            finally:
+                for (owner, key), wrapped in changed.items():
+                    current = vars(owner).get(key)
+                    if (current is not wrapped and getattr(current, '__wrapped__', None) is wrapped
+                            and getattr(wrapped, 'guard_outer', None) is None):
+                        wrapped.guard_outer = current
+
+    class SharedLoader:
+        def __init__(self, checked, callback_loader):
+            self.checked, self.callbacks, self.called, self.changed = checked, callback_loader.callbacks, False, {}
+            checked.observer = Observer(checked.observer, self)
+
+        def __getattr__(self, key):
+            return getattr(self.checked, key)
+
+        def create_module(self, spec):
+            return self.checked.create_module(spec)
+
+        def callback_first(self, module):
+            self.called = True
+            before = functions(module)
+            try:
+                self.callbacks.instrument(module)
+            finally:
+                self.changed = {place: value for place, value in functions(module).items()
+                                if before.get(place) is not value}
+
+        def exec_module(self, module):
+            self.checked.exec_module(module)
+            if not self.called:  # the lifecycle check failed: the module ran unchanged by it
+                self.callback_first(module)
 
     class SharedFinder:
         def find_spec(self, fullname, path=None, target=None):
@@ -94,8 +154,11 @@ def _guard_sensor_chain_share(added):
                 checked = lifecycle.find_spec(fullname, path, target)
             except Exception:
                 checked = None
-            if (checked is not None and checked.loader is not None and checked.origin == spec.origin
-                    and getattr(spec.loader, 'loader', None) is not None):
+            if checked is None or checked.loader is None or checked.origin != spec.origin:
+                return spec
+            if hasattr(checked.loader, 'observer') and hasattr(spec.loader, 'callbacks'):
+                spec.loader = SharedLoader(checked.loader, spec.loader)
+            elif getattr(spec.loader, 'loader', None) is not None:
                 spec.loader.loader = checked.loader
             return spec
 

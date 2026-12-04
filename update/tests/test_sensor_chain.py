@@ -154,7 +154,7 @@ def test_lifecycle_and_callback_sensors_share_a_module_both_claim(tmp_path):
     path = sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain))
     program = (f'import {SHARED}, {LIFECYCLE_ONLY}, {CALLBACK_ONLY}, sys\n'
                f'print(type(sys.modules[{SHARED!r}].__spec__.loader).__name__, '
-               f'type(sys.modules[{SHARED!r}].__spec__.loader.loader).__name__)')
+               f'type(sys.modules[{SHARED!r}].__spec__.loader.checked).__name__)')
     result = subprocess.run([sys.executable, '-B', '-c', program], env={'PYTHONPATH': path + ':' + str(engine), 'CHAIN_OUT': str(out)},
                             capture_output=True, text=True, timeout=120, check=True)
     assert 'GUARD_SENSOR_CHAIN' not in result.stderr
@@ -162,7 +162,7 @@ def test_lifecycle_and_callback_sensors_share_a_module_both_claim(tmp_path):
     # and runs the original module; what matters is that it saw the module, before the callback wrap.
     assert out.read_text().splitlines() == [f'lifecycle {SHARED} False', f'callback {SHARED}',
                                             f'lifecycle {LIFECYCLE_ONLY} False', f'callback {CALLBACK_ONLY}']
-    assert result.stdout.split() == ['_Loader', 'CheckedLoader']
+    assert result.stdout.split() == ['SharedLoader', 'CheckedLoader']
 
 
 def test_chain_alone_or_with_one_sensor_finder_leaves_import_finders_as_installed(tmp_path):
@@ -176,3 +176,78 @@ def test_chain_alone_or_with_one_sensor_finder_leaves_import_finders_as_installe
                             env={'PYTHONPATH': path, 'CHAIN_OUT': str(tmp_path / 'x')},
                             capture_output=True, text=True, timeout=120, check=True)
     assert result.stdout.split() == ['Finder'] and 'GUARD_SENSOR_CHAIN' not in result.stderr
+
+
+# Stand-ins with the two sensors' loader shapes on the verified path: the lifecycle loader runs
+# the checked module and then calls observer.instrument; the callback wrapper re-checks on every
+# call that the installed entry is its own wrapper or that wrapper's `guard_outer`.
+VERIFIED_LIFECYCLE = '''import functools, importlib.abc, importlib.machinery, os, sys
+def log(line):
+    open(os.environ["CHAIN_OUT"], "a").write(line + "\\n")
+class Observer:
+    def instrument(self, module):
+        original = module.KVCacheManager.free
+        @functools.wraps(original)
+        def lifecycle_free(*args, **kwargs):
+            log("lifecycle call")
+            return original(*args, **kwargs)
+        module.KVCacheManager.free = lifecycle_free
+        log("lifecycle wrap")
+class CheckedLoader:
+    def __init__(self, original, observer):
+        self.original, self.observer = original, observer
+    def create_module(self, spec):
+        return None
+    def exec_module(self, module):
+        exec(self.original.get_code(module.__name__), module.__dict__)
+        self.observer.instrument(module)
+        log("lifecycle verified")
+class Finder(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname != "vllm.v1.core.kv_cache_manager":
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path)
+        spec.loader = CheckedLoader(spec.loader, Observer())
+        return spec
+sys.meta_path.insert(0, Finder())
+'''
+QUALIFYING_CALLBACK = '''import functools, os, sys
+from guard.adapters import vllm_engine_callback_sensor as sensor
+def log(line):
+    open(os.environ["CHAIN_OUT"], "a").write(line + "\\n")
+class Callbacks:
+    def instrument(self, module):
+        cls = module.KVCacheManager
+        original = cls.free
+        @functools.wraps(original)
+        def callback_free(*args, **kwargs):
+            current = vars(cls).get("free")
+            log("callback call qualified=%s" % (current in (original, callback_free, getattr(callback_free, "guard_outer", None))))
+            return original(*args, **kwargs)
+        cls.free = callback_free
+        log("callback wrap")
+sys.meta_path.insert(0, sensor.Finder(Callbacks()))
+'''
+
+
+def test_a_point_both_sensors_wrap_keeps_both_observations(tmp_path):
+    roots = _roots(tmp_path)
+    parts = {'lifecycle': _sensor(roots['lifecycle'], VERIFIED_LIFECYCLE),
+             'engine_callbacks': _sensor(roots['engine_callbacks'], QUALIFYING_CALLBACK)}
+    engine = tmp_path / 'engine'
+    _engine_tree(engine)
+    (engine / 'vllm' / 'v1' / 'core' / 'kv_cache_manager.py').write_text(
+        'class KVCacheManager:\n    def free(self):\n        return "freed"\n')
+    chain = tmp_path / 'chain'
+    chain.mkdir()
+    (chain / 'sitecustomize.py').write_bytes(sensor_chain.render(parts, roots=roots))
+    out = tmp_path / 'events.txt'
+    path = sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain))
+    program = f'import {SHARED} as m\nprint(m.KVCacheManager().free())'
+    result = subprocess.run([sys.executable, '-B', '-c', program], env={'PYTHONPATH': path + ':' + str(engine), 'CHAIN_OUT': str(out)},
+                            capture_output=True, text=True, timeout=120, check=True)
+    assert result.stdout.split() == ['freed'] and 'GUARD_SENSOR_CHAIN' not in result.stderr
+    # Callback wraps the original function, lifecycle wraps on top; each call passes both and the
+    # callback's per-call check accepts the lifecycle wrapper as its outer entry.
+    assert out.read_text().splitlines() == ['callback wrap', 'lifecycle wrap', 'lifecycle verified',
+                                            'lifecycle call', 'callback call qualified=True']

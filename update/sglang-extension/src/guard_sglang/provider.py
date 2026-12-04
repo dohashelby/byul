@@ -31,6 +31,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
 _OBSERVATION_CONTRACTS = {
     "sglang_owned_selected_native_pod_collection": (".native_pod_collection", "collect_selected_native"),
     "sglang_owned_selected_model_pod_collection": (".native_pod_collection", "collect_selected_model_inputs"),
+    "sglang_owned_selected_log_pod_collection": (".log_native_pod", "collect_selected_log"),
     "sglang_owned_profiler_control": (".native_b.profiler_control", "normal_profiler_control_contract"),
     "sglang_owned_profiler_trace_input": (".native_b.profiler_trace", "prepare_trace_input"),
     "sglang_owned_profiler_trace_recipe": (".native_b.profiler_trace", "trace_metadata_contract"),
@@ -40,6 +41,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_cache_lineage": (".native_b.cache_lineage", "analyze_cache_publication"),
     "sglang_owned_renderer_consumption": (".native_b.renderer_consumption", "analyze_renderer_consumption"),
     "sglang_owned_reader_parent_results": (".native_b.reader_parent_results", "analyze_parent_results"),
+    "sglang_owned_supply_installation_review": (".supply_installation", "review_supply_installation"),
     "sglang_owned_egress_policy_capture": (".native_c.egress_policy", "capture_policy_inventory"),
     "sglang_owned_egress_policy_review": (".native_c.egress_policy", "review_policy_inventory"),
     "sglang_owned_platform_preparation": (".native_c.platform_preparation", "prepare_platform_probe"),

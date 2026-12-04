@@ -10,6 +10,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="guard-sglang")
     commands = parser.add_subparsers(dest="command", required=True)
     inventory = commands.add_parser("inspect", help="List the pinned Environment S scope")
+    supply_pack = commands.add_parser("prepare-sup04-pack", help="Stage the SGLang-only SUP-04 draft verdict rules")
+    supply_pack.add_argument("--baseline-pack", required=True, type=Path)
+    supply_pack.add_argument("--directory", required=True, type=Path)
+    supply_pack.add_argument("--out", required=True, type=Path)
     replay = commands.add_parser("replay-gateway", help="Build a Guard report from saved, pinned originals")
     for command in (inventory, replay):
         command.add_argument("--pack", required=True, type=Path)
@@ -151,6 +155,10 @@ def main(argv=None):
         else:
             from .obs09_review import review_evidence
             payload = review_evidence(store, Ref.model_validate(load_bounded_json(args.evidence_ref)))
+    elif args.command == "prepare-sup04-pack":
+        from .supply_pack import stage_supply_pack
+
+        payload = stage_supply_pack(args.baseline_pack, args.directory)
     elif args.command == "inspect":
         from .catalog import RELEASES, inspect
         payload = {"schema": "guard-sglang-extension-inventory/1",

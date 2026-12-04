@@ -153,6 +153,7 @@ def test_normal_log_scope_only_sends_ordinary_requests(tmp_path, monkeypatch, ve
     assert not draft.observations['log_identity_verified'].collected
     summary = json.loads(draft.artifacts[0].path.read_bytes())
     assert summary['normal_observations_only'] is True
+    assert summary['saved_display_sha256'] == sha256_hex(draft.artifacts[1].path.read_bytes())
     assert summary['analysis']['reached'] == ['before', 'after']
     assert summary['capture']['cri_window_complete'] is True
     assert summary['capture']['source_complete'] is False
@@ -232,6 +233,29 @@ def test_normal_log_scope_retains_cri_when_native_record_is_invalid(tmp_path, mo
     assert not draft.observations['log_identity_verified'].collected
 
 
+def test_normal_log_scope_withholds_display_when_output_is_unavailable(tmp_path, monkeypatch):
+    env, _, _, cfg, policy, runner, _ = world(tmp_path, monkeypatch, '0.5.23')
+    cfg['candidate_log_normal_only'] = True
+    executor = build_executor('log_integrity', 'kubernetes', {'log_integrity': cfg},
+                              engine='sglang', version='0.5.23')
+    executor.runner = runner
+    workdir = tmp_path / 'work'
+    workdir.mkdir()
+    existing = workdir / 'log-integrity-candidate.html'
+    existing.write_bytes(b'existing result')
+
+    draft = executor.run(PACK.checks['OBS-09'], env, policy, None, workdir)
+
+    assert draft.status is ExecStatus.ABORTED
+    assert existing.read_bytes() == b'existing result'
+    summary, = draft.artifacts
+    record = json.loads(summary.path.read_bytes())
+    assert record['capture']['cri_window_complete'] is True
+    assert record['saved_display_verified'] is False
+    assert record['saved_display_sha256'] is None
+    assert not draft.observations['log_display_verified'].collected
+
+
 @pytest.mark.parametrize('damage', ['source-before', 'key-before', 'sealed', 'wire-hash', 'prepared-after',
     'missing-line', 'duplicate-line', 'attach-incomplete', 'response-id', 'trusted-level', 'trusted-source'])
 def test_failed_inputs_and_partial_correspondence_cannot_become_pass(tmp_path, monkeypatch, damage):
@@ -242,6 +266,10 @@ def test_failed_inputs_and_partial_correspondence_cannot_become_pass(tmp_path, m
     summary = json.loads(draft.artifacts[0].path.read_bytes())
     assert summary['analysis']['limited_trial_correspondence_verified'] is False
     assert draft.observations['log_identity_verified'].collected is False
+    if damage == 'wire-hash':
+        assert draft.status is ExecStatus.ABORTED
+        assert summary['native'] is None and summary['projection']['events']
+        assert 'CANDIDATE_LOG_NATIVE_COLLECTION_UNAVAILABLE' in summary['analysis']['gaps']
     if damage in {'source-before', 'key-before', 'sealed'}: assert calls['http'] == []
     if damage in {'duplicate-line', 'trusted-level', 'trusted-source'}:
         assert summary['analysis']['violation_candidates']

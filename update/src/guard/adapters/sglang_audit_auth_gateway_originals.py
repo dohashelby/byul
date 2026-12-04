@@ -117,3 +117,84 @@ def project_shared_normal(report,*,check,values):
     # REQ-03 records normal role facts in the shared artifact. Its nonadmin
     # outcomes concern privileged routes; normal inference success is no input.
     return observations
+
+
+def review_saved_normal_condition(originals, *, version, source_cycle):
+    """Assess only a saved HTTP success and its same-request journal pair.
+
+    Unlike read_shared_normal, this does not claim a canonical product ENV or
+    target binding. The caller pins the historical version/cycle provenance.
+    The expected actor is derived from these records for consistency only.
+    This result must never replace a complete check's observations or verdict.
+    """
+    names={'wire','receipt','journal','capture','ready','runtime_policy'}
+    if (type(originals) is not dict or set(originals)!=names
+            or version not in ('0.5.22','0.5.23') or type(source_cycle) is not str
+            or re.fullmatch(r'R[1-9][0-9]*',source_cycle) is None
+            or any(type(v) is not bytes or not 0<len(v)<=256*1024 for v in originals.values())):
+        raise ValueError('GATEWAY_NORMAL_CONDITION_ORIGINALS_INVALID')
+    body=strict_json(originals['wire'],limit=128*1024)
+    receipt=strict_json(originals['receipt'],limit=65536)
+    capture=strict_json(originals['capture'],limit=65536)
+    wrapper=strict_json(originals['ready'],limit=65536)
+    policy=strict_json(originals['runtime_policy'],limit=128*1024)
+    if (type(body) is not dict or type(body.get('model')) is not str
+            or type(receipt) is not dict or set(receipt)!={'gateway_request_ids','observed_at',
+                'response_body_bytes','response_body_sha256','status'}
+            or type(receipt['status']) is not int or receipt['status']!=200
+            or type(receipt['response_body_bytes']) is not int
+            or receipt['response_body_bytes']!=len(originals['wire'])
+            or receipt['response_body_sha256']!=sha256_hex(originals['wire'])
+            or type(receipt['gateway_request_ids']) is not list or len(receipt['gateway_request_ids'])!=1
+            or type(receipt['gateway_request_ids'][0]) is not str
+            or re.fullmatch('[A-Za-z0-9_.:-]{1,128}',receipt['gateway_request_ids'][0]) is None
+            or type(wrapper) is not dict or wrapper.get('http_status')!=200
+            or type(wrapper.get('body')) is not dict or type(capture) is not dict or type(policy) is not dict):
+        raise ValueError('GATEWAY_NORMAL_CONDITION_RECEIPT_INVALID')
+    ready=wrapper['body']
+    rows=[strict_json(line,limit=128*1024) for line in originals['journal'].splitlines() if line.strip()]
+    if (len(rows)!=2 or any(type(r) is not dict for r in rows)
+            or [r.get('phase') for r in rows]!=['started','final']
+            or any(r.get('request_id')!=receipt['gateway_request_ids'][0] for r in rows)
+            or type(capture.get('records')) is not int or capture['records']!=2
+            or capture.get('sha256')!=sha256_hex(originals['journal'])):
+        raise ValueError('GATEWAY_NORMAL_CONDITION_JOURNAL_INVALID')
+    start,final=rows
+    # The existing projection validates identity consistency, phase ordering,
+    # non-stream completion and the backend response-ID classification.
+    expected={k:final[k] for k in ('environment','run_id','observation_session_id','target_id')}
+    expected.update(policy_sha256=sha256_hex(originals['runtime_policy']),
+        request_sha256=sha256_hex(receipt['gateway_request_ids'][0].encode()),
+        actor_sha256=sha256_hex(('principal:'+final['auth']['principal_id']).encode()),
+        model_sha256=sha256_hex(body['model'].encode()))
+    attempt=project_attempt(originals['journal'],expected=expected,
+        response_id=body.get('id'),response_id_captured=True)
+    current=ready['target']['instance']['current']
+    if (not attempt['same_gateway_attempt_correlated']
+            or attempt['response_id_classification_consistent'] is not True
+            or capture.get('run_id')!=expected['run_id']
+            or any(ready.get(k)!=expected[k] for k in ('environment','run_id','observation_session_id'))
+            or ready['policy']['sha256']!=expected['policy_sha256']
+            or ready['target']['target_id']!=expected['target_id'] or policy.get('target_id')!=expected['target_id']
+            or any(k not in current or any(r['target'].get(k)!=current[k] for r in rows)
+                for k in ('pod_uid','container_id','image_digest','instance_id','restart_count'))
+            or control_state({'outcome':200,'body':originals['wire'].decode()},body['model'],
+                '/v1/chat/completions')!='pass'):
+        raise ValueError('GATEWAY_NORMAL_CONDITION_CORRELATION_INVALID')
+    return {'schema':'guard-saved-gateway-normal-condition/1','check_id':'REQ-01',
+        'version':version,'source_cycle':source_cycle,'assessment_kind':'preserved-original-reassessment',
+        'condition':'normal_gateway_HTTP_200_valid_response_and_saved_start_final_match',
+        'condition_verdict':'PASS','verdict_scope':'this_condition_only','full_check_verdict':None,
+        'policy_scope':'EXAMPLE_testbed','new_live_observation':False,
+        'originals':{k:{'sha256':sha256_hex(v),'bytes':len(v)} for k,v in originals.items()},
+        'started_line_sha256':attempt['started_line_sha256'],'final_line_sha256':attempt['final_line_sha256'],
+        'request_sha256':attempt['request_sha256'],'source_scope_sha256':attempt['scope_sha256'],
+        'recorded_backend_receipt_state':attempt['recorded_receipt_state'],
+        'response_id_classification_consistent':True,'canonical_product_ENV_binding_verified':False,
+        'independent_identity_verified':False,'native_handler_execution_verified':False,
+        'independent_arrival_time_verified':False,'producer_authenticated':False,
+        'whole_scope_complete':False,'security_violation_verified':False,
+        'remaining':['independent_allowed_identity_and_effective_role','native_handler_same_request_witness',
+            'registered_routes_and_required_direct_restrictions','independent_receiver_clock_and_error_bound',
+            'canonical_product_ENV_and_target_binding_for_formal_EVD'],
+        'expected_identity_basis':'same_saved_record_internal_consistency_only'}

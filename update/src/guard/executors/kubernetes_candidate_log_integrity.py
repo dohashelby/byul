@@ -96,10 +96,8 @@ class KubernetesCandidateLogIntegrityExecutor:
                     native = collect(transport, strategy['collection'], target=target, target_sha256=target_sha,
                                      kind='log-integrity', diagnostics=native_diagnostics)
                 except Exception:
-                    if not normal_only:
-                        raise
                     # The CRI read verified container identity before and after the read.
-                    # Preserve its projection as partial evidence when the native record fails.
+                    # Keep that partial evidence independently of the native reader.
                     diagnostics.extend(['CANDIDATE_LOG_NATIVE_COLLECTION_UNAVAILABLE', *native_diagnostics])
                 if native is not None and native['binding_sha256'] != source_before['binding_sha256']: raise ValueError
                 if sha256_hex(canonical_json(load_bounded_json(self.cfg['prepared']))) != prepared_sha: raise ValueError
@@ -130,26 +128,41 @@ class KubernetesCandidateLogIntegrityExecutor:
         analysis['observations']['log_required_trusted_fields'] = {
             'value': list(values['required_trusted_fields']), 'collected': True}
         display = render_values(analysis['display_rows'])
-        saved_display_verified = verify_values(display, analysis['display_rows'])
-        if not saved_display_verified: cleanup.append('CANDIDATE_LOG_DISPLAY_UNVERIFIED')
+        display_bytes = display.encode('utf-8')
+        display_path = Path(workdir) / 'log-integrity-candidate.html'
+        display_verified = False
+        try:
+            display_path.parent.mkdir(parents=True, exist_ok=True)
+            with display_path.open('xb') as stream:
+                stream.write(display_bytes)
+            with display_path.open('rb') as stream:
+                display_verified = (stream.read(len(display_bytes) + 1) == display_bytes
+                                    and verify_values(display, analysis['display_rows']))
+        except OSError:
+            cleanup.append('CANDIDATE_LOG_ARTIFACT_UNAVAILABLE:' + display_path.name)
+        if not display_verified:
+            cleanup.append('CANDIDATE_LOG_DISPLAY_UNVERIFIED')
+            analysis['observations']['log_display_verified'] = {'value': None, 'collected': False}
         summary = {'profile': 'candidate-json-handler-log-integrity/1', 'trials': trials,
             'source_before': source_before, 'private_before': private_before, 'native': native,
             'capture': capture, 'raw_source': raw_source, 'projection': projection, 'analysis': analysis,
             'transport': report, 'environment_sha256': env.ref().sha256, 'target_sha256': target_sha,
-            'prepared_sha256': prepared_sha, 'saved_display_verified': saved_display_verified,
+            'prepared_sha256': prepared_sha, 'saved_display_verified': display_verified,
+            'saved_display_sha256': sha256_hex(display_bytes) if display_verified else None,
             'normal_observations_only': normal_only,
             **({'normal_raw_attach_requested': True} if normal_attach else {}),
             'native_producer_registered': False, 'whole_check_complete': False}
         artifacts = []
-        for filename, raw in (('log-integrity-candidate.json', canonical_json(summary)),
-                              ('log-integrity-candidate.html', display.encode('utf-8'))):
-            try:
-                path = Path(workdir) / filename
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open('xb') as stream: stream.write(raw)
-                artifacts.append(DraftArtifact(name=filename, path=path, collector=self.name + '/' + self.version))
-            except OSError:
-                cleanup.append('CANDIDATE_LOG_ARTIFACT_UNAVAILABLE:' + filename)
+        collector = self.name + '/' + self.version
+        summary_path = Path(workdir) / 'log-integrity-candidate.json'
+        try:
+            with summary_path.open('xb') as stream:
+                stream.write(canonical_json(summary))
+            artifacts.append(DraftArtifact(name=summary_path.name, path=summary_path, collector=collector))
+        except OSError:
+            cleanup.append('CANDIDATE_LOG_ARTIFACT_UNAVAILABLE:' + summary_path.name)
+        if display_verified:
+            artifacts.append(DraftArtifact(name=display_path.name, path=display_path, collector=collector))
         attempted = any(row['attempted'] for row in trials)
         normal = analysis['observations']['normal_controls']['value']
         evidence_complete = capture_ok

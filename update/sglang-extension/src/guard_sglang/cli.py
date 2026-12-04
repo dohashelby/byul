@@ -22,6 +22,10 @@ def main(argv=None):
     log_review.add_argument("--store", required=True, type=Path)
     log_review.add_argument("--evidence-ref", required=True, type=Path)
     log_review.add_argument("--out", required=True, type=Path)
+    log_chain = commands.add_parser("review-obs09-chain", help="Compare the saved OBS-09 metadata stages")
+    log_chain.add_argument("--manifest", required=True, type=Path)
+    log_chain.add_argument("--manifest-sha256", required=True)
+    log_chain.add_argument("--out", required=True, type=Path)
     notices = commands.add_parser("review-obs11-notices", help="Collect saved notice and acknowledgement metadata")
     notices.add_argument("--inputs", required=True, type=Path)
     notices.add_argument("--directory", required=True, type=Path)
@@ -60,6 +64,9 @@ def main(argv=None):
         from .catalog import RELEASES, inspect
         payload = {"schema": "guard-sglang-extension-inventory/1",
                    "releases": RELEASES, "rows": inspect(load_pack(args.pack))}
+    elif args.command == "review-obs09-chain":
+        from .obs09_chain import review_chain
+        payload = review_chain(args.manifest, args.manifest_sha256)
     elif args.command == "review-obs11-notices":
         from guard.collectors.file import load_bounded_json
         from .obs11_notices import collect_existing_notices

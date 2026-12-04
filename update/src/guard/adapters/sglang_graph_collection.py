@@ -22,6 +22,33 @@ def sglang_reuse_b_graph_sequences(recordings):
     return sglang_reuse_b_graph_lifecycle(recordings)['sequences']
 
 
+def sglang_reuse_b_reset_observations(recordings):
+    """Original graph receiver dispatch; never request/device completion."""
+    rows=[]
+    for record in recordings:
+        summary=record['summary']
+        if summary.get('physical_process_binding_verified') is not True:
+            continue
+        for call in summary['calls']:
+            if call['point']!='FullCudaGraphBackend.cleanup' or not call['source_pair_verified']:
+                continue
+            dispatch=call.get('native_dispatch')
+            ordered=dispatch.get('dispatch_order',[]) if type(dispatch) is dict else []
+            owners=sorted({e['owner_hmac_sha256'] for e in ordered
+                if e['method']=='reset' and e['owner_hmac_sha256'] is not None})
+            for owner in owners:
+                rows.append({'context':summary['context'],'recording_sha256':record['sha256'],
+                    'cleanup_operation':call['operation'],'cleanup_phase':call['phase'],
+                    'backend_owner_hmac_sha256':call['owner_hmac_sha256'],'graph_object_hmac_sha256':owner,
+                    'started_ns':call['started_ns'],'finished_ns':call['finished_ns'],
+                    'time_scope':'enclosing_cleanup_call_not_device_or_individual_reset',
+                    'original_reset_dispatch':sglang_reuse_b_dispatch_correspondence(dispatch,owner,'reset'),
+                    'request_identity':None,'attempt_identity':None,'device_identity':None,
+                    'gpu_completion_verified':False,'request_resource_return_verified':False,
+                    'device_allocator_release_verified':False,'whole_scope_complete':False})
+    return rows
+
+
 def sglang_reuse_b_call_before(first,second):
     if type(first.get('return_seq')) is int and type(second.get('call_seq')) is int:
         return first['return_seq']<second['call_seq']
@@ -129,6 +156,7 @@ def parse_packet(packet,prepared,*,action):
         'recordings':records,'sealed_observer_files_collected':True,
         'observed_capture_replay_sequences': lifecycle['sequences'],
         'capture_replay_lifecycle_gaps':lifecycle['lifecycle_gaps'],
+        'original_graph_reset_observations':sglang_reuse_b_reset_observations(records),
         'python_object_lifetimes': [{'context':r['summary']['context'],'recording_sha256':r['sha256'],**item}
             for r in records if r['summary']['physical_process_binding_verified']
             for item in r['summary'].get('python_object_lifetimes',[])],

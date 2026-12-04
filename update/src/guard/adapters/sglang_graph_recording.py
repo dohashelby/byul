@@ -75,7 +75,7 @@ def parse_recording(raw,prepared):
         elif event=='SG_CUDA_GRAPH':
             if (set(p) not in (_FIELDS,_FIELDS|{'native_dispatch'})
                     or not sglang_reuse_b_backend(p.get('native_dispatch'),methods=('replay','reset'))
-                    or p.get('native_dispatch') is not None and (p.get('point')!='FullCudaGraphBackend.replay' or p.get('phase')=='CALL')
+                    or p.get('native_dispatch') is not None and (p.get('point') not in ('FullCudaGraphBackend.replay','FullCudaGraphBackend.cleanup') or p.get('phase')=='CALL')
                     or p['source_module']!=sensor.BACKEND or type(p['point']) is not str or p['point'] not in _POINTS
                     or not _int(p['operation'],1) or p['parent_operation'] is not None and not _int(p['parent_operation'],1,p['operation'])
                     or not _hash(p['owner_hmac_sha256']) or not _shape(p['shape']) or not _state(p['state'])
@@ -109,11 +109,16 @@ def parse_recording(raw,prepared):
                 if p['phase']=='RAISE':gaps.add('graph_call_raised')
                 dispatch=p.get('native_dispatch')
                 if dispatch is not None and 'dispatch_order' in dispatch:
-                    if not dispatch['profile_hook_installed']:gaps.add('graph_replay_dispatch_hook_unavailable')
-                    if not dispatch['profile_hook_restored']:gaps.add('graph_replay_dispatch_hook_replaced')
-                    if dispatch['dispatch_order_bound_reached']:gaps.add('graph_replay_dispatch_order_bound_reached')
+                    role='cleanup' if p['point'].endswith('.cleanup') else 'replay'
+                    method='reset' if role=='cleanup' else 'replay'
+                    if not dispatch['profile_hook_installed']:gaps.add(f'graph_{role}_dispatch_hook_unavailable')
+                    if not dispatch['profile_hook_restored']:gaps.add(f'graph_{role}_dispatch_hook_replaced')
+                    if dispatch['dispatch_order_bound_reached']:gaps.add(f'graph_{role}_dispatch_order_bound_reached')
                     if not any(row['event'].endswith('_entry') and row['method']=='replay'
-                            for row in dispatch['dispatch_order']):gaps.add('graph_original_replay_dispatch_unobserved')
+                            for row in dispatch['dispatch_order']) and role=='replay':gaps.add('graph_original_replay_dispatch_unobserved')
+                    if role=='cleanup' and call['state']['native_graph_count'] and not any(
+                            row['event'].endswith('_entry') and row['method']==method for row in dispatch['dispatch_order']):
+                        gaps.add('graph_original_reset_dispatch_unobserved')
         elif event=='SG_CUDA_GRAPH_LIFETIME':
             if (set(p)!={'kind','object_hmac_sha256','owner_hmac_sha256','capture_operation',
                     'source_module','source_verified','gpu_completion_verified','device_allocator_release_verified','phase'}

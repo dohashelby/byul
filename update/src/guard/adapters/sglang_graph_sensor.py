@@ -182,11 +182,18 @@ def configure(base,release,*,dispatch_probe=None):
             def wrapped(*args,**kwargs):
                 scope=enter(args,kwargs)
                 probe=None
-                if scope is not None and point.endswith('.replay') and dispatch_probe is not None:
+                if scope is not None and point.endswith(('.replay','.cleanup')) and dispatch_probe is not None:
                     try:
-                        graph,_,complete=selected_map(_fields(scope[0]['owner']).get('_graphs'),scope[0]['shape'])
-                        if complete and graph is not None:
-                            probe=dispatch_probe([graph],('replay','reset'),
+                        graphs=_fields(scope[0]['owner']).get('_graphs')
+                        if point.endswith('.cleanup'):
+                            # Observe only the already selected native cleanup.
+                            # No reset, CUDA query or synchronization is added.
+                            owners=list(graphs.values()) if type(graphs) is dict and len(graphs)<=128 else None
+                        else:
+                            graph,_,complete=selected_map(graphs,scope[0]['shape'])
+                            owners=[graph] if complete and graph is not None else None
+                        if owners is not None:
+                            probe=dispatch_probe(owners,('replay','reset'),
                                 identity=lambda value:opaque(value,'graph'),record_order=True);probe.__enter__()
                     except Exception:probe=None
                 try:

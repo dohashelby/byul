@@ -62,9 +62,13 @@ class KubernetesCandidateRequestControlExecutor:
     name = 'request_termination'
     version = '0.1.0+k8s-candidate-request-control'
 
-    def __init__(self, cfg, *, runner=None, expected_target_sha256=None, prepared_validator=None):
+    def __init__(self, cfg, *, runner=None, expected_target_sha256=None, prepared_validator=None,
+                 termination_provider=None):
+        if termination_provider is not None and not callable(termination_provider):
+            raise ValueError('CANDIDATE_TERMINATION_PROVIDER_INVALID')
         self.cfg, self.runner, self.expected_target_sha256 = cfg, runner, expected_target_sha256
         self._prepared_validator=prepared_validator
+        self._termination_provider=termination_provider
 
     def prepared_recording(self, *, expected_sha256=None):
         """Validate the declared candidate session without engine/transport I/O."""
@@ -281,14 +285,33 @@ class KubernetesCandidateRequestControlExecutor:
         retry_observation = None
         collection_attribution = None
         if prepared.get('native_scheduler_flow_integrated') is True:
-            analysis = get_provider(env.engine.name).evidence_contract('candidate_scheduler_flow_analysis',
-                prepared, native, trials, slot, transport_report)
+            physical_inputs = None
+            if self._termination_provider is not None:
+                if check.id != 'LIF-10':
+                    missing.append('CANDIDATE_TERMINATION_PROVIDER_CHECK_SCOPE_INVALID')
+                else:
+                    try:
+                        # Main injects a read-only original/receipt loader, not configuration flags.
+                        physical_inputs = self._termination_provider(prepared, native, trials, transport_report)
+                    except Exception:
+                        missing.append('CANDIDATE_TERMINATION_PROVIDER_INPUT_UNAVAILABLE')
+            analysis_args = (prepared, native, trials, slot, transport_report)
+            try:
+                analysis = get_provider(env.engine.name).evidence_contract('candidate_scheduler_flow_analysis',
+                    *analysis_args, *(() if physical_inputs is None else (physical_inputs,)))
+            except (ValueError, TypeError):
+                if physical_inputs is None: raise
+                # Invalid optional input must not erase already collected native originals.
+                missing.append('CANDIDATE_TERMINATION_PROVIDER_INPUT_INVALID')
+                analysis = get_provider(env.engine.name).evidence_contract('candidate_scheduler_flow_analysis', *analysis_args)
             request_families = analysis.get('request_families', [])
             retry_observation = analysis.get('automatic_retry_observation')
             collection_attribution = analysis.get('normal_collection_attribution')
             for trial in trials:
                 case = trial['case_id']
                 trial['request_lifetime_evidence'] = analysis.get('request_lifetime_evidence',{}).get(case)
+                if 'independent_termination_evidence' in analysis:
+                    trial['independent_termination_evidence'] = analysis['independent_termination_evidence'].get(case)
                 trial['attempt_output_observations'] = analysis.get('attempt_output_observations', {}).get(case)
                 trial['scheduler_flow_candidates'] = analysis['trials'][case]
                 trial['passive_resource_boundaries'] = analysis.get('passive_resource_boundaries', {}).get(case)

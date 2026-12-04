@@ -204,10 +204,16 @@ def sglang_reuse_a_model_code_probe(runner, fields, object_id, code_digest):
     return info, finish
 
 
-def configure(base, release, private, slot, helper):
+def configure(base, release, private, slot, helper, *, request_context=None, asgi_middleware=None):
     if (base.PROFILE != 'vllm-native-lifecycle-metadata/8' or base.SCHEMA != 'guard-native-lifecycle-events/8'
             or release.get('source_status') != 'TAG_SOURCE_CANDIDATE'):
         raise ValueError('SGLANG_INPUT_PATH_BASE_INVALID')
+    if ((request_context is None) != (asgi_middleware is None)
+            or request_context is not None and (type(request_context) is not contextvars.ContextVar
+                                                or not callable(asgi_middleware))):
+        raise ValueError('SGLANG_INPUT_EXACT_CONTEXT_INVALID')
+    active_request_context = helper._REQUEST if request_context is None else request_context
+    identity_middleware = helper.Middleware if asgi_middleware is None else asgi_middleware
     helper._dependency(base.__file__, BASE_SHA256)
     settings, _ = session_paths(slot)
     session, key, key_sha = helper.decode_key(private)
@@ -242,13 +248,13 @@ def configure(base, release, private, slot, helper):
     class InputPathMiddleware:
         def __init__(self, app):
             self.app = app
-            self.wrapped = helper.Middleware(self.observe_scope)
+            self.wrapped = identity_middleware(self.observe_scope)
 
         async def __call__(self, scope, receive, send):
             return await self.wrapped(scope, receive, send)
 
         async def observe_scope(self, scope, receive, send):
-            context = helper._REQUEST.get()
+            context = active_request_context.get()
             registered = False
             if context is not None:
                 with scope_lock:
@@ -372,7 +378,7 @@ def configure(base, release, private, slot, helper):
             observer = self
 
             def enter(args, kwargs):
-                context = helper._REQUEST.get()
+                context = active_request_context.get()
                 context = context if type(context) is dict and not context['closed'] and context['pid'] == os.getpid() else None
                 off_thread_scope = None
                 if module in {CHAT, COMPLETION}:
@@ -399,7 +405,12 @@ def configure(base, release, private, slot, helper):
                     obj = args[1] if len(args) > 1 else kwargs.get('recv_req' if point == RECEIVE else 'tokenized_obj')
                     tokenized = observer.tokenized_fields(obj)
                     rid = tokenized.get('rid') if tokenized is not None else None
-                    if not _normal_rid(rid):
+                    # Only a currently selected exact ASGI context may expose
+                    # its actual single native DTO ID at the send boundary.
+                    # Worker filters remain unchanged; header != native RID.
+                    exact_send = (point == SEND and request_context is not None and context is not None
+                                  and type(rid) is str and 0 < len(rid) <= 512)
+                    if not _normal_rid(rid) and not exact_send:
                         return None
                 elif point == BUILD_REQ:
                     if chain is None or chain['point'] != RECEIVE or type(owner) is not observer.exact_batch_class('Req'):
@@ -563,7 +574,8 @@ def configure(base, release, private, slot, helper):
     return base
 
 
-def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow_sealed=False):
+def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow_sealed=False,
+            request_context=None, asgi_middleware=None):
     global _BASE, Middleware
     if _BASE is not None or type(allow_sealed) is not bool: return False
     try:
@@ -591,7 +603,8 @@ def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow
         exec(compile(raw, base.__file__, 'exec', dont_inherit=True, optimize=0), vars(base))
         private = helper._read_key(base, filename)
         if hashlib.sha256(private).hexdigest() != expected_key_sha256: return False
-        configure(base, release, private, slot, helper)
+        configure(base, release, private, slot, helper,
+                  request_context=request_context, asgi_middleware=asgi_middleware)
         if allow_sealed:
             raw = helper._dependency(ROOT / 'guard_sealed_session.py', SEALED_HELPER_SHA256)
             sealed = types.ModuleType('_guard_sglang_input_path_sealed')

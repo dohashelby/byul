@@ -41,14 +41,27 @@ def _assets(version, slot, session):
     return assets
 
 
-def _receipt(version, slot, session, assets, private):
-    return {'schema': 'guard-sglang-owned-a-input-session/1', 'version': version, 'slot': slot,
+def _receipt(version, slot, session, assets, private, selection_scope=None):
+    selected = None
+    if selection_scope is not None:
+        from .sglang_reuse_a_exact_asgi import ExactInvocationRegistry
+        registry = ExactInvocationRegistry(selection_scope, fingerprint=lambda *args: None,
+                                           context_provider=lambda: None)
+        filename = sensor.session_paths(slot)[1]
+        if (registry.scope['version'] != version
+                or registry.scope['identity_session_sha256'] != private[filename]['sha256']):
+            raise ValueError('SGLANG_INPUT_EXACT_SCOPE_UNMATCHED')
+        selected = registry.scope
+    result = {'schema': 'guard-sglang-owned-a-input-session/1', 'version': version, 'slot': slot,
         'profile': sensor.PROFILE, 'session': session, 'source_commit_claim': release(version)['source_commit'],
         'assets': {name: {'bytes': len(raw), 'sha256': sha256_hex(raw)} for name, raw in assets.items()},
         'private_files': private, 'private_file_mode': '0600', 'data_directory_mode': '0700',
         'data_directory': '/guard-lifecycle/data/' + session, 'request_id_prefix': 'byul-' + slot + '-',
         'bootstrap_integrated': False, 'native_producer_registered': False, 'runtime_qualified': False,
         'gpu_execution': False, 'whole_check_complete': False}
+    if selected is not None:
+        result['exact_selection_scope'] = selected
+    return result
 
 
 def candidate_session(version, *, slot):
@@ -73,8 +86,15 @@ def validate_session(receipt):
                 or type(private[filename]['bytes']) is not int or not 0 < private[filename]['bytes'] <= 256
                 or type(private[filename]['sha256']) is not str
                 or re.fullmatch('[0-9a-f]{64}', private[filename]['sha256']) is None
-                or receipt != _receipt(receipt['version'], receipt['slot'], receipt['session'], assets, private)):
+                or receipt != _receipt(receipt['version'], receipt['slot'], receipt['session'], assets, private,
+                                       receipt.get('exact_selection_scope'))):
             raise ValueError
         return assets
     except (KeyError, TypeError, ValueError):
         raise ValueError('SGLANG_INPUT_PATH_SESSION_UNVERIFIED') from None
+
+
+def bind_exact_selection(receipt, scope):
+    assets = validate_session(receipt)
+    return _receipt(receipt['version'], receipt['slot'], receipt['session'], assets,
+                    receipt['private_files'], scope)

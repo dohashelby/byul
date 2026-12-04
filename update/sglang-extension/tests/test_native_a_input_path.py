@@ -53,7 +53,7 @@ class TokenizerManager:
 '''
 
 
-def fixture(tmp_path, monkeypatch, version='0.5.23', slot='req08', *, bundle=None):
+def fixture(tmp_path, monkeypatch, version='0.5.23', slot='req08', *, bundle=None, configure_kwargs=None):
     assets, private, prepared = candidate_session(version, slot=slot) if bundle is None else bundle
     helper = types.ModuleType('_EXAMPLE_private_input_helper')
     helper.__file__ = str(Path(sensor.__file__).with_name('sglang_reuse_a_identity_sensor.py'))
@@ -65,7 +65,8 @@ def fixture(tmp_path, monkeypatch, version='0.5.23', slot='req08', *, bundle=Non
     def dependency(path, digest):
         raw = Path(path).read_bytes();assert sha(raw) == digest;return raw
     helper._dependency = dependency
-    sensor.configure(base, release(version), private[sensor.session_paths(slot)[1]], slot, helper)
+    sensor.configure(base, release(version), private[sensor.session_paths(slot)[1]], slot, helper,
+                     **(configure_kwargs or {}))
     observer = base.Observer({'session': prepared['session']}, 'a' * 64)
     context = {'pid': os.getpid(), 'start_ticks': 3, 'uid': 1000, 'boot_sha256': 'e' * 64,
         'pid_namespace': 4, 'time_namespace': 5, 'time_offsets_sha256': 'f' * 64}

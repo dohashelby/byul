@@ -102,6 +102,8 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_model_recording import parse_recording as selected
     elif name=='sglang_owned_input_session':
         from .sglang_reuse_a_input_preparation import candidate_session as selected
+    elif name=='sglang_owned_input_exact_selection_bind':
+        from .sglang_reuse_a_input_preparation import bind_exact_selection as selected
     elif name=='sglang_owned_input_capture':
         from .sglang_reuse_a_input_collection import input_capture_contract as selected
     elif name=='sglang_owned_input_parse':

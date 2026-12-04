@@ -1,6 +1,6 @@
 """Closed async input metadata; structural correspondence is not token equality."""
 import re
-from guard.models import sha256_hex
+from guard.models import sha256_hex, canonical_json
 from guard.runtime.bounded import strict_json
 from .sglang_reuse_a_recording_context import _context, _integer
 from .sglang_reuse_a_identity_recording import canonical
@@ -132,13 +132,25 @@ def parse_recording(raw, prepared):
             if verified: ready.add(name)
             else: ready.discard(name);gaps.add('source_module_unverified')
         elif event == 'SG_IDENTITY_ASGI':
-            if (set(p) != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256', 'more_body', 'output_delivery_verified'}
-                    or type(p['phase']) is not str or p['phase'] not in {'APP_ENTER', 'APP_RETURN', 'APP_RAISE', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN'}
+            status_event = p.get('phase') == 'RESPONSE_START_SEND_RETURN'
+            keys = {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256', 'more_body', 'output_delivery_verified'}
+            attempt_key = 'asgi_attempt_hmac_sha256'
+            if attempt_key in p:
+                keys = keys | {attempt_key}
+            if (set(p) != keys | ({'http_status'} if status_event else set())
+                    or attempt_key in p and (p.get('phase') != 'APP_ENTER' or not _hash(p[attempt_key]))
+                    or type(p['phase']) is not str or p['phase'] not in {'APP_ENTER', 'APP_RETURN', 'APP_RAISE', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN', 'RESPONSE_START_SEND_RETURN'}
+                    or status_event and (type(p['http_status']) is not int or not 100 <= p['http_status'] <= 599)
                     or not _optional_hash(p['asgi_request_hmac_sha256']) or not _hash(p['asgi_invocation_hmac_sha256'])
                     or p['output_delivery_verified'] is not False or p['more_body'] is not None and type(p['more_body']) is not bool
                     or p['phase'] != 'BODY_SEND_RETURN' and p['more_body'] is not None): raise ValueError('SGLANG_INPUT_ASGI_INVALID')
             i, phase = p['asgi_invocation_hmac_sha256'], p['phase']
             if phase == 'APP_ENTER':
+                selected = prepared.get('exact_selection_scope')
+                if selected is not None and sha256_hex(canonical_json(context)) != selected['context_sha256']:
+                    raise ValueError('SGLANG_INPUT_EXACT_CONTEXT_UNMATCHED')
+                if selected is not None and not selected['window_ns']['start_ns'] <= stamp <= selected['window_ns']['end_ns']:
+                    raise ValueError('SGLANG_INPUT_EXACT_WINDOW_UNMATCHED')
                 if i in invocations: raise ValueError('SGLANG_INPUT_ASGI_REUSED')
                 invocations[i] = {'rid': p['asgi_request_hmac_sha256'], 'closed': False}
             else:

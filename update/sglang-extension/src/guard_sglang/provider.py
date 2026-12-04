@@ -24,6 +24,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_model_session", "sglang_owned_model_exact_selection_bind", "sglang_owned_model_parse",
     "sglang_owned_tokenizer_control_request", "sglang_owned_token_fixture", "sglang_owned_field_inputs",
     "sglang_owned_strict_gateway_preflight", "sglang_owned_field_trials", "sglang_owned_strict_code_executor",
+    "sglang_owned_input_exact_selection_bind",
 })
 
 _OBSERVATION_CONTRACTS = {
@@ -51,6 +52,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_usage_exporter_selection_recording": (".native_c.usage_selection", "parse_exporter_selection"),
     "sglang_owned_permission_effects_preparation": (".native_c.permission_effects", "prepare_permission_effects"),
     "sglang_owned_permission_effects_review": (".native_c.permission_effects", "review_permission_effects"),
+    "sglang_owned_channel_inventory_preparation": (".native_c.channel_inventory", "prepare_channel_inventory"),
+    "sglang_owned_channel_inventory_review": (".native_c.channel_inventory", "review_channel_inventory"),
 }
 
 

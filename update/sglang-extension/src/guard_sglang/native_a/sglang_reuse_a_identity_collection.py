@@ -119,6 +119,11 @@ def identity_capture_contract(prepared,*,reader_template,action='read'):
         for name,value in source_release(prepared['version'])['sources'].items():
             if name in sources and sources[name]!=value:raise ValueError('SGLANG_A_CAPTURE_SOURCE_CONFLICT')
             sources[name]=value
+    if prepared['request_options_enabled']:
+        from .sglang_reuse_a_request_options_sensor import source_release as options_release
+        for name,value in options_release(prepared['version'])['sources'].items():
+            if name in sources and sources[name]!=value:raise ValueError('SGLANG_A_CAPTURE_SOURCE_CONFLICT')
+            sources[name]=value
     return {'component':prepared['slot'],'session':prepared['session'],'action':action,
         'reader_source':text,'reader_source_sha256':sha256_hex(text.encode()),
         'template_sha256':READER_TEMPLATE_SHA256,'receipt_sha256':sha256_hex(canonical_json(prepared)),

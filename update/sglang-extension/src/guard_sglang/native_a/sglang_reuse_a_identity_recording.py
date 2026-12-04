@@ -43,6 +43,13 @@ def parse_recording(raw, prepared):
         from .sglang_reuse_a_factory import source_release as scheduler_release
         sources.update({name.removesuffix('.py').replace('/', '.'): data['sha256']
             for name, data in scheduler_release(prepared['version'])['sources'].items()})
+    if prepared['request_options_enabled']:
+        from .sglang_reuse_a_request_options_sensor import source_release as options_release
+        for name,data in options_release(prepared['version'])['sources'].items():
+            module=name.removesuffix('.py').replace('/','.')
+            if module in sources and sources[module]!=data['sha256']:
+                raise ValueError('SGLANG_OPTIONS_CAPTURE_SOURCE_CONFLICT')
+            sources[module]=data['sha256']
     if type(raw) is not bytes or not 0 < len(raw) <= 2 * 1024**2 or not raw.endswith(b'\n'):
         raise ValueError('SGLANG_REQUEST_IDENTITY_RECORDING_INVALID')
     lines = raw.splitlines(keepends=True)
@@ -52,6 +59,7 @@ def parse_recording(raw, prepared):
     ready, gaps, operations, invocations, assignments, rows, asgi = set(), set(), {}, {}, [], [], []
     flow_calls, flows = {}, []
     send_parsers,send_event_rows = {},[]
+    options_parser,options_event_rows,options_source_calls = None,[],{}
     scheduler_parser, used_sources = None, set()
     if scheduler_enabled:
         from .sglang_reuse_a_scheduler_recording import Parser
@@ -128,6 +136,29 @@ def parse_recording(raw, prepared):
                 if p['phase'] in {'APP_RETURN', 'APP_RAISE'}:
                     entry['closed'] = True
             asgi.append({**p, 'seq': seq, 'monotonic_ns': timestamp})
+        elif event in {'SG_REQUEST_OPTIONS','SG_REQUEST_OPTIONS_GAP'}:
+            from .sglang_reuse_a_request_options_recording import RequestOptionsParser
+            from .sglang_reuse_a_send_wait import canonical_json
+            selection=prepared['exact_selection_scope']
+            invocation=p.get('asgi_invocation_hmac_sha256')
+            entry=invocations.get(invocation) if type(invocation) is str else None
+            if (prepared['request_options_enabled'] is not True or type(selection) is not dict
+                    or entry is None or entry['closed'] or not _hash(entry['request'])
+                    or hashlib.sha256(canonical_json(context)).hexdigest()!=selection['context_sha256']
+                    or event=='SG_REQUEST_OPTIONS' and (p.get('external_request_hmac_sha256')!=entry['request']
+                        or p.get('attempt_hmac_sha256')!=entry['attempt'])):
+                raise ValueError('SGLANG_A_OPTIONS_NOT_BOUND')
+            if options_parser is None:
+                options_parser=RequestOptionsParser(version=prepared['version'],
+                    scope_sha256=hashlib.sha256(canonical_json(selection)).hexdigest(),context=context)
+            options_parser.consume(event,p,timestamp,seq)
+            if event=='SG_REQUEST_OPTIONS':
+                qualified=p['source_module'] in ready
+                used_sources.add(p['source_module'])
+                if not qualified:gaps.add('request_options_source_unverified')
+                if p['phase']=='CALL':options_source_calls[p['operation_hmac_sha256']]=qualified
+                else:options_parser.pairs[-1]['source_pair_verified']=qualified and options_source_calls.get(p['operation_hmac_sha256'],False)
+            options_event_rows.append({'event':event,'payload':p,'monotonic_ns':timestamp,'seq':seq})
         elif event in {'SG_ASGI_SEND_WAIT','SG_ASGI_SEND_WAIT_GAP'}:
             from .sglang_reuse_a_send_wait import SglangReuseASendBinding,SglangReuseASendWaitParser,canonical_json
             selection=prepared.get('exact_selection_scope')
@@ -316,6 +347,10 @@ def parse_recording(raw, prepared):
         summary['asgi_send_wait']=send_summaries
         summary['asgi_send_wait_events']=send_event_rows
         summary['gaps']=sorted(gaps)
+    if options_parser is not None:
+        summary['request_options']=options_parser.finish()
+        summary['request_options_events']=options_event_rows
+        gaps.update(summary['request_options']['gaps']);summary['gaps']=sorted(gaps)
     # This private parser's preparation/asset closure is distinct from legacy
     # host adapters; do not make an old common schema silently accept it.
     summary['schema']='guard-sglang-owned-a-request-identity-summary/1'

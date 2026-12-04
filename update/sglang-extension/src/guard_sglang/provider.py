@@ -17,7 +17,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_retry_effective", "sglang_owned_identity_source_bundle",
     "sglang_owned_identity_session", "sglang_owned_identity_parse",
     "sglang_owned_exact_selection_bind", "sglang_owned_identity_capture",
-    "sglang_owned_request_lifetime",
+    "sglang_owned_request_lifetime", "sglang_owned_request_options_bind",
 })
 
 
@@ -41,6 +41,11 @@ class SGLangProvider(EngineProvider):
             from .native_c.usage_review import usage_factory
 
             return usage_factory
+        if implementation == "sglang-owned-observer-archive-v1" and version in RELEASES.values():
+            from .observer_replay import EXECUTORS, saved_observer_factory
+
+            if executor in EXECUTORS.values():
+                return partial(saved_observer_factory, executor)
         return super().executor(executor, implementation, version)
 
     def execution_recipe_files(self, factory):
@@ -89,6 +94,28 @@ class SGLangProvider(EngineProvider):
             from .native_b.readiness import analyze_normal_phases
 
             return analyze_normal_phases(*args, **kwargs)
+        if name == "sglang_owned_graph_bootstrap":
+            from .native_b.graph import graph_bootstrap_contract
+
+            return graph_bootstrap_contract(*args, **kwargs)
+        if name == "sglang_owned_profiler_bootstrap":
+            from .native_b.profiler import profiler_bootstrap_contract
+
+            return profiler_bootstrap_contract(*args, **kwargs)
+        if name == "sglang_owned_graph_evidence":
+            from .native_b.graph_analysis import graph_evidence_inputs
+
+            return graph_evidence_inputs(*args, **kwargs)
+        if name == "sglang_owned_profiler_evidence":
+            from .native_b.profiler_analysis import profiler_evidence_inputs
+
+            return profiler_evidence_inputs(*args, **kwargs)
+        if name in ("sglang_owned_supply_input_evidence", "sglang_owned_supply_normal_evidence"):
+            from .native_b import supply_analysis
+
+            projector = (supply_analysis.analyze_supply_inputs if name == "sglang_owned_supply_input_evidence"
+                         else supply_analysis.normal_supply_evidence_inputs)
+            return projector(*args, **kwargs)
         if name == "sglang_owned_usage_network_capture":
             from .native_c.sglang_usage_network_collection import contract
 

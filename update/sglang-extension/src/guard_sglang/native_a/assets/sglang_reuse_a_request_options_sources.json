@@ -1,0 +1,35 @@
+{
+  "schema": "guard-sglang-request-options-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/sampling/sampling_params.py": {
+          "sha256": "0929211a3fb57315e38a98489185f95e6926c7a23f7d6b946ec103f1a956ffdb",
+          "bytes": 17531
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "sha256": "de02cd317a4208c7357f6860644e1a7d114cc3a3c55affa68829ab06bd2322c0",
+          "bytes": 138492
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/sampling/sampling_params.py": {
+          "sha256": "e633de54fa79d5c0f2e83b85e79d9a5c37cacf659d54026f712632c6c1b49a84",
+          "bytes": 18366
+        },
+        "sglang/srt/entrypoints/openai/serving_chat.py": {
+          "sha256": "b5af9a2be0d566d0340611f963dae566d9bbd00e5a78d3e443a6a184abea6930",
+          "bytes": 162169
+        }
+      }
+    }
+  ]
+}

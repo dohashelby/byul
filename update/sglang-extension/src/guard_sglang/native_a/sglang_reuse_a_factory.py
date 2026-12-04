@@ -76,7 +76,9 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_request_lifetime':
+    if name=='sglang_owned_request_options_bind':
+        from .sglang_reuse_a_identity_preparation import bind_request_options as selected
+    elif name=='sglang_owned_request_lifetime':
         from .sglang_reuse_a_request_lifetime import analyze as selected
     elif name=='sglang_owned_identity_capture':
         from .sglang_reuse_a_identity_collection import identity_capture_contract as selected

@@ -9,7 +9,8 @@ from guard.models import sha256_hex
 
 _SOURCE_FILES=('__init__.py','sglang_reuse_a_recording_context.py','sglang_reuse_a_send_wait.py',
     'sglang_reuse_a_exact_asgi.py','sglang_reuse_a_identity_sensor.py',
-    'sglang_reuse_a_request_flow_sensor.py','sglang_reuse_a_scheduler_sensor.py')
+    'sglang_reuse_a_request_flow_sensor.py','sglang_reuse_a_scheduler_sensor.py',
+    'sglang_reuse_a_request_options_sensor.py')
 
 
 def identity_source_bundle(*,include_sealed=True):
@@ -26,6 +27,9 @@ def identity_source_bundle(*,include_sealed=True):
             identity.CATALOG_SHA256)
         assets['sglang_scheduler_flow_sources.json']=dependency(root/'assets'/'sglang_reuse_a_scheduler_sources.json',
             identity.SCHEDULER_CATALOG_SHA256)
+        from .sglang_reuse_a_request_options_sensor import CATALOG_SHA256 as options_catalog_sha
+        assets['owned_a/assets/sglang_reuse_a_request_options_sources.json']=dependency(
+            root/'assets'/'sglang_reuse_a_request_options_sources.json',options_catalog_sha)
         assets['guard_lifecycle_base.py']=dependency(Path(guard.adapters.__file__).parent/'vllm_lifecycle_sensor.py',
             identity.BASE_SHA256)
         if include_sealed:

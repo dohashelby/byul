@@ -36,6 +36,18 @@ def _identity(value,mode,regular):
 
 def _selection(receipt):
     if type(receipt) is not dict:raise ValueError('SGLANG_NATIVE_CAPTURE_RECEIPT_INVALID')
+    if receipt.get('schema')=='guard-sglang-passive-profiler-session/1':
+        from .profiler import validate_profiler_receipt
+        from .profiler_recording import parse_recording as parse_profiler
+        validate_profiler_receipt(receipt)
+        profile=initialization.source_profile(receipt['version'])
+        expected={p:profile['sources'][p] for p in profile['groups']['profiler_control']}
+        return 'profiler','profiler-settings.json','guard-sglang-profiler-recording-capture/1',parse_profiler,expected
+    if receipt.get('schema')=='guard-sglang-passive-graph-session/1':
+        from .graph import release,validate_graph_receipt
+        from .graph_recording import parse_recording as parse_graph
+        validate_graph_receipt(receipt)
+        return 'graph','graph-settings.json','guard-sglang-cuda-graph-recording-capture/1',parse_graph,release(receipt['version'])['sources']
     if receipt.get('schema')=='guard-sglang-passive-startup-session/1':
         initialization.validate_initialization_receipt(receipt)
         profile=initialization.source_profile(receipt['version'])

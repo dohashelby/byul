@@ -75,6 +75,16 @@ def _prepare(pack, input_path):
 
 def run_saved_gateway(pack, input_path, store_path):
     policy, envs, plan, config, supplemental = _prepare(pack, Path(input_path))
+    receipt = publish_report(pack, policy, envs, plan, config, store_path)
+    return {
+        "schema": "guard-sglang-saved-gateway-receipt/1", **receipt,
+        "supplemental_archive_review": supplemental,
+        "saved_originals": True,
+        "new_live_execution": False,
+    }
+
+
+def publish_report(pack, policy, envs, plan, config, store_path):
     store = Store(store_path)
     put_pack(store, pack.path, expected_ref=pack.ref())
     store.put_many([policy, *envs, plan])
@@ -84,7 +94,6 @@ def run_saved_gateway(pack, input_path, store_path):
     report = build_report(store, pack, plan, as_of, attempt_id=config.attempt_id, evidence=evidence, judged=results)
     report_ref = store.put(report)
     return {
-        "schema": "guard-sglang-saved-gateway-receipt/1",
         "plan": plan.ref().model_dump(mode="json"),
         "report": report_ref.model_dump(mode="json"),
         "attempt_id": config.attempt_id,
@@ -92,7 +101,8 @@ def run_saved_gateway(pack, input_path, store_path):
         "evidence_status": [{"check_id": item.check_id, "side": item.side.value,
                              "status": item.execution.status.value, "reason": item.execution.abort_reason}
                             for item in evidence],
-        "supplemental_archive_review": supplemental,
-        "saved_originals": True,
-        "new_live_execution": False,
+        "security_results": [{"check_id": result.check_id, "side": result.side.value,
+                              "verdict": result.verdicts.security.value,
+                              "failure_tags": sorted(tag.value for tag in result.security_failure_tags)}
+                             for result in results],
     }

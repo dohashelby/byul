@@ -47,7 +47,9 @@ def _assets(version,session,slot,flow,scheduler):
     return assets,release
 
 
-def _receipt(version,session,slot,flow,scheduler,assets,release,key_metadata,selection=None,send_wait=False):
+def _receipt(version,session,slot,flow,scheduler,assets,release,key_metadata,selection=None,send_wait=False,options=False):
+    if type(options) is not bool or options and selection is None:
+        raise ValueError('SGLANG_A_OPTIONS_SELECTION_UNPROVIDED')
     if type(send_wait) is not bool or send_wait and selection is None:
         raise ValueError('SGLANG_A_SEND_SELECTION_UNPROVIDED')
     if selection is not None:
@@ -63,7 +65,7 @@ def _receipt(version,session,slot,flow,scheduler,assets,release,key_metadata,sel
         'private_files':{sensor.session_paths(slot)[1]:key_metadata},'private_file_mode':'0600',
         'data_directory':'/guard-lifecycle/data/'+session,'data_directory_mode':'0700',
         'native_flow_enabled':flow,'native_scheduler_flow_enabled':scheduler,
-        'exact_selection_scope':selection,'asgi_send_wait_enabled':send_wait,
+        'exact_selection_scope':selection,'asgi_send_wait_enabled':send_wait,'request_options_enabled':options,
         'bootstrap_integrated':False,'native_producer_registered':False,'runtime_qualified':False,
         'gpu_execution':False,'whole_check_complete':False}
 
@@ -87,7 +89,7 @@ def validate_session(receipt):
                 or re.fullmatch('[0-9a-f]{64}',key['sha256']) is None
                 or receipt!=_receipt(receipt['version'],receipt['session'],receipt['slot'],
                     receipt['native_flow_enabled'],receipt['native_scheduler_flow_enabled'],assets,release,key,
-                    receipt['exact_selection_scope'],receipt['asgi_send_wait_enabled'])):
+                    receipt['exact_selection_scope'],receipt['asgi_send_wait_enabled'],receipt['request_options_enabled'])):
             raise ValueError
         return assets
     except (KeyError,TypeError,ValueError):
@@ -98,4 +100,12 @@ def bind_exact_selection(receipt,scope,*,observe_send_wait=False):
     assets=validate_session(receipt)
     return _receipt(receipt['version'],receipt['session'],receipt['slot'],receipt['native_flow_enabled'],
         receipt['native_scheduler_flow_enabled'],assets,source_profile(receipt['version']),
-        receipt['private_files'][sensor.session_paths(receipt['slot'])[1]],scope,observe_send_wait)
+        receipt['private_files'][sensor.session_paths(receipt['slot'])[1]],scope,observe_send_wait,receipt['request_options_enabled'])
+
+
+def bind_request_options(receipt,*,enabled=True):
+    assets=validate_session(receipt)
+    return _receipt(receipt['version'],receipt['session'],receipt['slot'],receipt['native_flow_enabled'],
+        receipt['native_scheduler_flow_enabled'],assets,source_profile(receipt['version']),
+        receipt['private_files'][sensor.session_paths(receipt['slot'])[1]],receipt['exact_selection_scope'],
+        receipt['asgi_send_wait_enabled'],enabled)

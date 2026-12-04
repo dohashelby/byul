@@ -1,0 +1,3 @@
+GETTER = b"import json\nfrom functools import lru_cache\nclass Config: pass\n@lru_cache(maxsize=32)\ndef get_config(model_path):\n    with open(CONFIG,encoding='utf-8') as stream: data=json.load(stream)\n    result=Config()\n    result.hidden_size=data['hidden_size']\n    result.max_position_embeddings=data['max_position_embeddings']\n    result.vocab_size=data['vocab_size']\n    return result\n"
+MODEL_SOURCE = b'import copy\nclass ModelConfig:\n    def __init__(self,model_path):\n        self.hf_config=copy.deepcopy(get_config(model_path))\n        self.context_len=64\n'
+WORKER = b'class ModelRunner:\n    def load_model(self): return RESULT\n'

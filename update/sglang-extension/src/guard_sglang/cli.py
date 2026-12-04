@@ -16,6 +16,11 @@ def main(argv=None):
         command.add_argument("--out", required=True, type=Path)
     replay.add_argument("--inputs", required=True, type=Path)
     replay.add_argument("--store", required=True, type=Path)
+    observers = commands.add_parser("replay-observers", help="Archive pinned SGLang observer metadata in a Guard report")
+    observers.add_argument("--pack", required=True, type=Path)
+    observers.add_argument("--inputs", required=True, type=Path)
+    observers.add_argument("--store", required=True, type=Path)
+    observers.add_argument("--out", required=True, type=Path)
     review = commands.add_parser("review-obs11", help="Review OBS-11 dependencies cited by a saved Guard report")
     review.add_argument("--store", required=True, type=Path)
     review.add_argument("--report-ref", required=True, type=Path)
@@ -63,6 +68,11 @@ def main(argv=None):
     startup.add_argument("--version", required=True)
     startup.add_argument("--directory", required=True, type=Path)
     startup.add_argument("--out", required=True, type=Path)
+    observer = commands.add_parser("prepare-native-observer", help="Stage pinned graph or profiler assets")
+    observer.add_argument("--observer", choices=("graph", "profiler"), required=True)
+    observer.add_argument("--version", required=True)
+    observer.add_argument("--directory", required=True, type=Path)
+    observer.add_argument("--out", required=True, type=Path)
     startup_review = commands.add_parser("review-startup", help="Review a pinned saved SGLang startup recording")
     startup_review.add_argument("--receipt", required=True, type=Path)
     startup_review.add_argument("--recording", required=True, type=Path)
@@ -139,6 +149,12 @@ def main(argv=None):
         from guard.collectors.file import load_bounded_json
         from .native_b.review import review_initialization_recording
         payload = review_initialization_recording(load_bounded_json(args.receipt), args.recording, args.recording_sha256)
+    elif args.command == "prepare-native-observer":
+        from .native_b.graph import write_graph_bundle
+        from .native_b.profiler import write_profiler_bundle
+
+        writer = write_graph_bundle if args.observer == "graph" else write_profiler_bundle
+        payload = writer(args.version, args.directory)
     elif args.command == "prepare-field-observers":
         from guard.collectors.file import load_bounded_json
         from guard.models import Ref
@@ -151,6 +167,10 @@ def main(argv=None):
         from .readiness import read_readiness
 
         payload = read_readiness(args.inputs, args.evidence_root)
+    elif args.command == "replay-observers":
+        from .observer_replay import replay_observers
+
+        payload = replay_observers(load_pack(args.pack), args.inputs, args.store)
     else:
         from .campaign import run_saved_gateway
         payload = run_saved_gateway(load_pack(args.pack), args.inputs, args.store)

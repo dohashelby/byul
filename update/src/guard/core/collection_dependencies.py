@@ -171,9 +171,25 @@ def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of)
                 result = None
             executor = source.execution.executor
             collected = source.execution.status == ExecStatus.COMPLETED and executor is not None and executor.name == "log_integrity"
-            rows = declared["outages"] if collected else []
-            if witness is not None:
-                error = witness["witness"]["clock_uncertainty_ms"]
+            rows = [row for row in declared["outages"] if row["record"] == record] if collected else []
+            record_witness = (witness["witness"] if collected and witness is not None
+                              and record in witness["witness"]["supported_records"] else None)
+            witnessed_status = None
+            same_witness_event = False
+            if record_witness is not None and evidence is not None and result is not None:
+                try:
+                    same_witness_event = (
+                        witness["dependent_evidence"] == evidence.ref().model_dump(mode="json")
+                        and witness["dependent_result"] == result.ref().model_dump(mode="json")
+                        and witness["dependent_result_as_of"] == as_of.isoformat()
+                        and dependent_event_matches(store, evidence, review=record_witness, record=record))
+                    statuses = witness.get("dependencies")
+                    if type(statuses) is dict:
+                        witnessed_status = statuses.get(record)
+                except (OSError, TypeError, ValueError, KeyError):
+                    same_witness_event = False
+            if same_witness_event:
+                error = record_witness["clock_uncertainty_ms"]
                 rows = [{**row, "clock_uncertainty_ms": max(row["clock_uncertainty_ms"], error)} for row in rows]
             status = _status(record, rows, values, evidence, result, observation)
             origins = [DataOrigin.DECLARED, source.data_origin]
@@ -183,16 +199,8 @@ def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of)
             details = f" result={result.id}@{result.revision} security={result.verdicts.security.value}" if result else ""
             if verified_original:
                 details += " collection_status_original=VERIFIED"
-            if witness is not None and evidence is not None and result is not None:
-                try:
-                    matches = (witness["dependent_evidence"] == evidence.ref().model_dump(mode="json")
-                               and witness["dependent_result"] == result.ref().model_dump(mode="json")
-                               and witness["dependent_result_as_of"] == as_of.isoformat()
-                               and witness["dependencies"].get(record) == status
-                               and dependent_event_matches(store, evidence, review=witness["witness"], record=record))
-                except (OSError, TypeError, ValueError, KeyError):
-                    matches = False
-                if matches:
+            if record_witness is not None and evidence is not None and result is not None:
+                if same_witness_event and witnessed_status == status:
                     details += " collection_live_witness_receipts=VERIFIED collection_live_witness_scope=access"
                 else:
                     details += " collection_live_witness_dependency=UNVERIFIED"

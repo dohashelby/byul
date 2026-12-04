@@ -64,6 +64,7 @@ def test_event_reader_factory_only_captures_the_bound_product_attempt(tmp_path):
     ('original-other-timeline', 'COLLECTION_DEPENDENCY_ARTIFACT_UNVERIFIED'),
     ('witness-matched', 'collection_live_witness_receipts=VERIFIED'),
     ('witness-access-only', 'collection_live_witness_scope=access'),
+    ('witness-other-record-clock', 'collection_live_witness_scope=access'),
     ('witness-other-receipt', 'COLLECTION_WITNESS_RECEIPTS_UNVERIFIED'),
     ('witness-other-result', 'collection_live_witness_dependency=UNVERIFIED'),
     ('witness-other-event', 'collection_live_witness_dependency=UNVERIFIED'),
@@ -71,10 +72,13 @@ def test_event_reader_factory_only_captures_the_bound_product_attempt(tmp_path):
 def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_path, case, expected):
     store = Store(tmp_path / 'store')
     env, candidate = (environment(id='ENV-' + side) for side in ('BASELINE', 'CANDIDATE'))
-    records = ['access', 'request', 'policy', 'execution', 'result'] if case == 'witness-access-only' else ['access']
+    records = (['access', 'request', 'policy', 'execution', 'result']
+               if case in {'witness-access-only', 'witness-other-record-clock'} else ['access'])
     values = {'required_records': records, 'collection_deadline_ms': dict.fromkeys(records, 4000),
               'max_clock_uncertainty_ms': dict.fromkeys(records, 100), 'detection_deadline_ms': dict.fromkeys(records, 4000),
               'alert_deadline_ms': dict.fromkeys(records, 4000)}
+    if case == 'witness-other-record-clock':
+        values['max_clock_uncertainty_ms']['policy'] = 55
     witness_case = case.startswith('witness-')
     check_id, observation = ('PLT-09', 'record_transport_trials') if witness_case else ('OBS-01', 'required_event_records')
     dependent_values = ({'record_transport_segments': ['engine-collector'], 'record_tls_required_segments': ['engine-collector']}
@@ -94,6 +98,9 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
                           'gap_marked_at_ms': None, 'alert_at_ms': None, 'dependent_result': None,
                           'clock_uncertainty_ms': 50, 'absence_confirmed_through_ms': t0_ms + 10000,
                           'collector_storage_error_at_ms': t0_ms, 'collector_recovered_at_ms': t0_ms + 15000}]}
+    if case == 'witness-other-record-clock':
+        dependency['policy'] = dependency['access']
+        packet['events'].append({**packet['events'][0], 'record': 'policy'})
     payload = canonical_json(dependency_projection(packet, dependency))
     saved = store.put_artifact(payload)
     attachment = {'name': DEPENDENCY_ARTIFACT, 'path': saved.path, 'sha256': saved.sha256, 'bytes': saved.bytes,
@@ -129,7 +136,7 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
     claims = {}
     if witness_case:
         peer_result, = judge_plan(store, PACK, plan, judged_at, evidence=[peer])
-        whole_scope = case != 'witness-access-only'
+        whole_scope = case not in {'witness-access-only', 'witness-other-record-clock'}
         claims = {key: {'value': whole_scope, 'collected': True} for key in
                   ('collection_producer_authenticated', 'collection_independent_event_verified')}
         captures = []
@@ -163,7 +170,12 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
     note = notes[-1]
     assert any(expected in item for item in notes)
     if witness_case:
-        assert ('collection_live_witness_receipts=VERIFIED' in note) == (case in {'witness-matched', 'witness-access-only'})
+        assert any('collection_live_witness_receipts=VERIFIED' in item for item in notes) == (
+            case in {'witness-matched', 'witness-access-only', 'witness-other-record-clock'})
+    if case == 'witness-other-record-clock':
+        policy_note, = (item for item in notes if ' record=policy ' in item)
+        assert 'PASS_WITHHELD' in policy_note
+        assert 'collection_live_witness' not in policy_note
     if case == 'witness-access-only':
         assert source.observations['collection_producer_authenticated'].value is False
         assert next(row for row in results if row.check_id == 'OBS-11').verdicts.security == Verdict.FAIL

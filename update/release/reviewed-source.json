@@ -455,7 +455,7 @@
   "update/src/guard/core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "update/src/guard/core/aggregate.py": "bda9f20b98a534845370dcedaf51e69eaa158a636887ccaa231ff3be7444999d",
   "update/src/guard/core/change_selection.py": "2db048bf19b61b176f29bead8732aed7d7f91309e58660b8f44595166afdbbb1",
-  "update/src/guard/core/collection_dependencies.py": "da59f6108ee45f9d1c9a0e3de7cea26f32beab48b406709af1309c67a01a7165",
+  "update/src/guard/core/collection_dependencies.py": "845e7a1306002c65f0ff3092dd185f078c8d4862318e625a963d736a9fda5252",
   "update/src/guard/core/compare.py": "ddff0b1eb1ec8075fb12a64b028bd4cda74bc9891c3ca582579511e07bd61812",
   "update/src/guard/core/execution_recipe.py": "7207fa4f1f9a647a5f295b4bd885c91595acff0d3270ef8e48bc4f1d75f55f62",
   "update/src/guard/core/judge.py": "5cc01374b27dc8a349971dd2c9161e6a994b93710871edb5296dc1d1b81ab326",

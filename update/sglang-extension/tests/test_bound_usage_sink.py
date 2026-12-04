@@ -36,6 +36,13 @@ def test_sealed_plan_receiver_records_original_with_process_and_clock(tmp_path, 
     assert staged["version"] == RELEASES[side] and not staged["observer_installed"]
     for name, info in staged["observer_receipt"]["assets"].items():
         assert sha256_hex((observer / name).read_bytes()) == info["sha256"]
+    selection = tmp_path / "exporter-selection"
+    selected = stage_usage_settings(store, plan.ref(), side, "OBS-05", "a" * 32, selection,
+                                    exporter_selection=True)
+    assert selected["observer_receipt"]["schema"] == "guard-sglang-usage-settings-session/2"
+    assert not selected["observer_installed"] and not selected["actual_selected_sender_verified"]
+    assert staged["observer_receipt"]["assets"]["usage-settings-bootstrap.py"]["sha256"] != (
+        selected["observer_receipt"]["assets"]["usage-settings-bootstrap.py"]["sha256"])
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     journal = private / "arrivals.jsonl"

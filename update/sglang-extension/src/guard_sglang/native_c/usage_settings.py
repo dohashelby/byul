@@ -50,6 +50,11 @@ if not base.install('/guard-lifecycle/usage-settings-settings.json',open_sink=Tr
 
 def parse_settings_recording(raw,prepared):
     _,expected=prepare_usage_settings(prepared.get('version'),prepared.get('session'))
+    return _parse_settings_recording(raw,prepared,expected=expected,profile=sensor.PROFILE,schema=sensor.SCHEMA,
+        allow_manager_selection=False)
+
+
+def _parse_settings_recording(raw,prepared,*,expected,profile,schema,allow_manager_selection):
     if prepared!=expected:raise ValueError('SGLANG_USAGE_SETTINGS_PREPARATION_CHANGED')
     if type(raw) is not bytes or not 0<len(raw)<=2*1024**2 or not raw.endswith(b'\n'):
         raise ValueError('SGLANG_USAGE_SETTINGS_RECORDING_INVALID')
@@ -67,7 +72,7 @@ def parse_settings_recording(raw,prepared):
         last=row['monotonic_ns'];previous=sha256_hex(line);event=row['event'];v=row['payload']
         if seq==0:
             if (event!='START' or set(v)!={'schema','profile','commit','session','settings_sha256','sensor_sha256','context','producer_authenticated'}
-                    or v['schema']!=sensor.SCHEMA or v['profile']!=sensor.PROFILE or v['commit']!=prepared['source_commit']
+                    or v['schema']!=schema or v['profile']!=profile or v['commit']!=prepared['source_commit']
                     or v['session']!=prepared['session'] or v['settings_sha256']!=prepared['assets']['usage-settings-settings.json']['sha256']
                     or v['sensor_sha256']!=prepared['assets']['guard_usage_settings_sensor.py']['sha256']
                     or v['producer_authenticated'] is not False or not _context(v['context'])):
@@ -96,7 +101,7 @@ def parse_settings_recording(raw,prepared):
                     or type(state['snapshot_complete']) is not bool
                     or state['snapshot_complete'] and any(state[k] is None for k in ('export_metrics_to_file','directory_configured'))):
                 raise ValueError('SGLANG_USAGE_SETTINGS_SNAPSHOT_INVALID')
-            if selected is not None and (v['phase']!='RETURN' or not v['point'].startswith('request_metrics_exporter.')
+            if selected is not None and (v['phase']!='RETURN' or not (v['point'].startswith('request_metrics_exporter.') or allow_manager_selection and v['point']=='RequestMetricsExporterManager.__init__')
                     or type(selected) is not dict or set(selected)!={'count','file_exporters','other_exporters'}
                     or any(type(x) is not int or not 0<=x<=128 for x in selected.values())
                     or selected['count']!=selected['file_exporters']+selected['other_exporters']):

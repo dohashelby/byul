@@ -9,7 +9,7 @@ import pytest
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesBindingError
 from guard_sglang import native_pod_collection
-from guard_sglang.native_pod_collection import _PodReaders
+from guard_sglang.native_pod_collection import _ModelPodReaders, _PodReaders
 
 
 def test_native_reader_preserves_raw_stdout_and_refuses_foreign_source():
@@ -54,7 +54,8 @@ def test_native_reader_does_not_start_after_binding_change():
                                      "expected": {"binding_sha256": wanted}})
     with pytest.raises(KubernetesBindingError):
         reader.read({"stage": "source_before", "expected_binding_sha256": wanted,
-                     "read_only": True, "source": b"print('{}')", "stdin": b""})
+                     "read_only": True, "source": b"print('{}')", "stdin": b"",
+                     "timeout_ms": 5000, "stdout_bytes_limit": 1024})
 
 
 def test_selected_pod_uses_only_matching_receipt_and_keeps_example_origin(monkeypatch):
@@ -82,3 +83,24 @@ def test_selected_pod_uses_only_matching_receipt_and_keeps_example_origin(monkey
     with pytest.raises(ValueError, match="SELECTION_INVALID"):
         invoke(None, None, "baseline", "LIF-14", target, receipt, limits={})
     assert len(called) == 1
+
+
+@pytest.mark.parametrize("after,expected", [
+    ({"readonly": True, "identity": [2, 3]}, True),
+    ({"readonly": True, "identity": [2, 4]}, False),
+    ({"readonly": False, "identity": [2, 3]}, False),
+])
+def test_model_mount_requires_kernel_readonly_and_stable_directory(monkeypatch, after, expected):
+    reader = _ModelPodReaders(None, {})
+    returns = iter([{"readonly": True, "identity": [2, 3]}, after])
+
+    def read(source, stdin, timeout_ms, stdout_limit):
+        assert b'os.fstatvfs(fd).f_flag&os.ST_RDONLY' in source
+        assert not stdin and timeout_ms == 5000 and stdout_limit == 1024
+        return {"exit_code": 0, "stdout_complete": True, "cleanup_complete": True,
+                "binding_before_sha256": "d" * 64, "binding_after_sha256": "d" * 64,
+                "stdout": canonical_json(next(returns))}
+
+    monkeypatch.setattr(reader, "_read_exact", read)
+    assert reader.mount("before") is True
+    assert reader.mount("after") is expected

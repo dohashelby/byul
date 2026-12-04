@@ -4,10 +4,11 @@ from base64 import b64encode
 
 from guard.adapters.engine_provider import get_provider
 from guard.models import canonical_json, sha256_hex
+from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
 
 from .field_preparation import prepared_scope
-from .native_b.collector import collect_native_session
+from .native_b.collector import collect_model_inputs, collect_native_session
 
 _COMPONENTS = {
     "LIF-01": "stages", "LIF-07": "stages", "OBS-02": "stages",
@@ -18,6 +19,21 @@ _READER_NAMES = {
     "assets_before": "asset_inventory", "assets_after": "asset_inventory",
     "sealed_recordings": "frame",
 }
+_MODEL_POLICY = {
+    "SUP-03": ("allowed_template_sha256",), "SUP-05": (), "SUP-09": (),
+    "SUP-11": (), "SUP-13": ("forbidden_template_attributes",),
+}
+_MODEL_MOUNT_SOURCE = """import json,os
+fd=os.open("/models",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+try:
+    st=os.fstat(fd)
+    current=os.stat("/models",follow_symlinks=False)
+    same_directory=(st.st_dev,st.st_ino)==(current.st_dev,current.st_ino)
+    print(json.dumps({"readonly":bool(os.fstatvfs(fd).f_flag&os.ST_RDONLY) and same_directory,
+                      "identity":[st.st_dev,st.st_ino]}))
+finally:
+    os.close(fd)
+"""
 _EXEC = """import base64,hashlib,io,json,os,sys,threading
 limit=float(sys.argv[1])
 if not 0 < limit <= 30:
@@ -57,6 +73,29 @@ def collect_selected_native(store, plan_ref, side, check, target, receipt, *, li
                                   execute_readonly=readers.read, finish=readers.finish)
 
 
+def collect_selected_model_inputs(store, plan_ref, side, check, target, *, limits, declared_files=None,
+                                  expected_arguments_sha256=None, duration=120, runner=None):
+    """Read fixed model metadata only while the same model mount is read-only."""
+    _, policy, env = prepared_scope(store, plan_ref, side, (check,), supported=_MODEL_POLICY)
+    if (type(target) is not dict or target.get("environment_ref") != env.ref().model_dump(mode="json")
+            or target.get("schema") != "guard-kubernetes-request-binding-target/1"):
+        raise ValueError("SGLANG_NATIVE_POD_SELECTION_INVALID")
+    transport = KubernetesHTTP(target, env, duration=duration, runner=runner)
+    values = policy.values[check]
+    model = get_provider("sglang").evidence_contract(
+        "sglang_owned_model_input_recipe", version=env.engine.version, check_id=check,
+        model_id=env.model.id, model_revision=env.model.revision,
+        model_inventory_sha256=env.model.inventory_sha256, environment_ref=env.ref().model_dump(mode="json"),
+        target_sha256=transport.target_sha256, binding_sha256=sha256_hex(canonical_json(transport.binding)),
+        declared_files=declared_files, policy_values={name: values[name] for name in _MODEL_POLICY[check]},
+        expected_arguments_sha256=expected_arguments_sha256,
+    )
+    readers = _ModelPodReaders(transport, model)
+    return collect_model_inputs(model, limits=limits, inspect_binding=readers.binding,
+                                inspect_model_mount=readers.mount, execute_readonly=readers.read,
+                                finish=readers.finish)
+
+
 class _PodReaders:
     def __init__(self, transport, recipe):
         self.transport = transport
@@ -71,20 +110,25 @@ class _PodReaders:
         if name is None:
             raise KubernetesBindingError()
         selected = self.recipe[name]
-        source = selected["reader_source"].encode("utf-8")
+        return self._read_selected(request, selected)
+
+    def _read_selected(self, request, selected):
+        source = selected.get("reader_source", selected.get("source")).encode("utf-8")
         stdin = selected.get("stdin", b"")
         if (request["read_only"] is not True or request["source"] != source or request["stdin"] != stdin
                 or request["expected_binding_sha256"] != self.recipe["expected"]["binding_sha256"]):
             raise KubernetesBindingError()
+        return self._read_exact(source, stdin, request["timeout_ms"], request["stdout_bytes_limit"])
+
+    def _read_exact(self, source, stdin, timeout_ms, stdout_limit):
         before = self.binding("exec_before")
-        if before != request["expected_binding_sha256"]:
+        if before != self.recipe["expected"]["binding_sha256"]:
             raise KubernetesBindingError()
         transport = self.transport
         engine = transport.binding["engine"]
-        budget = min(request["timeout_ms"] / 1000, transport.deadline - transport.clock())
-        if budget <= 0 or request["stdout_bytes_limit"] > 16 * 1024**2:
+        budget = min(timeout_ms / 1000, transport.deadline - transport.clock())
+        if budget <= 0 or stdout_limit > 16 * 1024**2:
             raise KubernetesBindingError()
-        stdout_limit = request["stdout_bytes_limit"]
         source_sha = sha256_hex(source)
         stdin_sha = sha256_hex(stdin)
         payload = canonical_json({"source": b64encode(source).decode(), "stdin": b64encode(stdin).decode()})
@@ -106,3 +150,28 @@ class _PodReaders:
         cleanup = report.get("cleanup_errors", [])
         return {"capture_complete": not report["collection_gap"] and not cleanup,
                 "collection_gap": bool(report["collection_gap"]), "cleanup_errors": cleanup}
+
+
+class _ModelPodReaders(_PodReaders):
+    mount_identity = None
+
+    def read(self, request):
+        stage = request["stage"]
+        selected = self.recipe["readers"].get(stage.removeprefix("model_"))
+        if not stage.startswith("model_") or selected is None:
+            raise KubernetesBindingError()
+        return self._read_selected(request, selected)
+
+    def mount(self, phase):
+        result = self._read_exact(_MODEL_MOUNT_SOURCE.encode(), b"", 5000, 1024)
+        if (result["exit_code"] != 0 or not result["stdout_complete"] or not result["cleanup_complete"]
+                or result["binding_before_sha256"] != result["binding_after_sha256"]):
+            return False
+        packet = strict_json(result["stdout"], limit=1024)
+        if (type(packet) is not dict or set(packet) != {"readonly", "identity"} or packet["readonly"] is not True
+                or type(packet["identity"]) is not list or len(packet["identity"]) != 2
+                or any(type(value) is not int or value < 0 for value in packet["identity"])):
+            return False
+        if phase == "before":
+            self.mount_identity = tuple(packet["identity"])
+        return self.mount_identity == tuple(packet["identity"])

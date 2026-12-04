@@ -27,6 +27,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
 
 _OBSERVATION_CONTRACTS = {
     "sglang_owned_selected_native_pod_collection": (".native_pod_collection", "collect_selected_native"),
+    "sglang_owned_selected_model_pod_collection": (".native_pod_collection", "collect_selected_model_inputs"),
     "sglang_owned_profiler_control": (".native_b.profiler_control", "normal_profiler_control_contract"),
     "sglang_owned_profiler_trace_input": (".native_b.profiler_trace", "prepare_trace_input"),
     "sglang_owned_profiler_trace_recipe": (".native_b.profiler_trace", "trace_metadata_contract"),
@@ -45,6 +46,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_copy_inputs": (".native_c.copy_inputs", "prepare_copy_inputs"),
     "sglang_owned_copy_review": (".native_c.copy_inputs", "review_copy_action_inputs"),
     "sglang_owned_field_original_review": (".native_c.field_scope", "review_field_original"),
+    "sglang_owned_usage_exporter_selection": (".native_c.usage_selection", "prepare_exporter_selection"),
+    "sglang_owned_usage_exporter_selection_recording": (".native_c.usage_selection", "parse_exporter_selection"),
 }
 
 

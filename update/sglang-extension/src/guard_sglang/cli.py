@@ -88,6 +88,7 @@ def main(argv=None):
     usage_settings.add_argument("--side", choices=("baseline", "candidate"), required=True)
     usage_settings.add_argument("--check", choices=("OBS-04", "OBS-05"), required=True)
     usage_settings.add_argument("--session", required=True)
+    usage_settings.add_argument("--exporter-selection", action="store_true")
     usage_settings.add_argument("--directory", required=True, type=Path)
     usage_settings.add_argument("--out", required=True, type=Path)
     arrivals = commands.add_parser("review-usage-arrivals", help="Review the protected journal of the official receiver")
@@ -224,7 +225,8 @@ def main(argv=None):
 
         plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
         payload = stage_usage_settings(
-            Store.read_only(args.store), plan_ref, args.side, args.check, args.session, args.directory
+            Store.read_only(args.store), plan_ref, args.side, args.check, args.session, args.directory,
+            exporter_selection=args.exporter_selection,
         )
     elif args.command == "review-usage-arrivals":
         from guard.collectors.file import load_bounded_json

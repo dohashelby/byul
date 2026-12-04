@@ -130,15 +130,21 @@ def prepare_usage_receiver(store, plan_ref, side, sink_id):
     }
 
 
-def stage_usage_settings(store, plan_ref, side, check, session, directory):
+def stage_usage_settings(store, plan_ref, side, check, session, directory, *, exporter_selection=False):
     """Write the independent pre-engine observer for one selected usage check."""
     from .native_b.supply import write_assets_bundle
-    from .native_c.usage_settings import prepare_usage_settings
 
-    if check not in ("OBS-04", "OBS-05"):
+    if check not in ("OBS-04", "OBS-05") or type(exporter_selection) is not bool:
         raise ValueError("SGLANG_USAGE_SETTINGS_CHECK_UNSUPPORTED")
     plan, policy, env = prepared_scope(store, plan_ref, side, (check,))
-    assets, receipt = prepare_usage_settings(env.engine.version, session)
+    if exporter_selection:
+        from .native_c.usage_selection import prepare_exporter_selection
+
+        assets, receipt = prepare_exporter_selection(env.engine.version, session)
+    else:
+        from .native_c.usage_settings import prepare_usage_settings
+
+        assets, receipt = prepare_usage_settings(env.engine.version, session)
     write_assets_bundle(assets, {}, directory)
     return {
         "schema": "guard-sglang-owned-usage-settings-preparation/1",

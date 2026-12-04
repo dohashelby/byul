@@ -20,6 +20,11 @@ def main(argv=None):
     supply_study.add_argument("--directory", required=True, type=Path)
     supply_study.add_argument("--store", required=True, type=Path)
     supply_study.add_argument("--out", required=True, type=Path)
+    supply_run = commands.add_parser("prepare-sup04-run", help="Seal both SUP-04 execution settings without running")
+    supply_run.add_argument("--study", required=True, type=Path)
+    supply_run.add_argument("--inputs", required=True, type=Path)
+    supply_run.add_argument("--store", required=True, type=Path)
+    supply_run.add_argument("--out", required=True, type=Path)
     replay = commands.add_parser("replay-gateway", help="Build a Guard report from saved, pinned originals")
     for command in (inventory, replay):
         command.add_argument("--pack", required=True, type=Path)
@@ -169,6 +174,10 @@ def main(argv=None):
         from .supply_study import prepare_supply_study
 
         payload = prepare_supply_study(args.baseline_pack, args.inputs, args.directory, args.store)
+    elif args.command == "prepare-sup04-run":
+        from .supply_run import prepare_supply_run
+
+        payload = prepare_supply_run(args.store, args.study, args.inputs)
     elif args.command == "inspect":
         from .catalog import RELEASES, inspect
         payload = {"schema": "guard-sglang-extension-inventory/1",

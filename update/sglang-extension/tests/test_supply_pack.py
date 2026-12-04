@@ -111,6 +111,24 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
     assert scoped.values == base.values and scoped.data_origin.value == "EXAMPLE"
     assert scoped.source_document_sha256 == sha256_hex(canonical_json(receipt["input_approval_refs"]))
     assert not list(store.iter_kind("EVD")) and not receipt["field_execution"]
+    configurations = {}
+    for side, env_ref in zip(RELEASES, plan.inputs.environments, strict=True):
+        selected = store.resolve(env_ref)
+        target_file, inventory_file = (tmp_path / f"{side}-{name}.json" for name in ("target", "inventory"))
+        target_file.write_bytes(canonical_json({"environment_ref": env_ref.model_dump(mode="json")}))
+        inventory_file.write_bytes(canonical_json({"environment_sha256": env_ref.sha256, "version": selected.engine.version}))
+        configurations[side] = {"target": target_file.name, "target_sha256": sha256_hex(target_file.read_bytes()),
+            "inventory": inventory_file.name, "inventory_sha256": sha256_hex(inventory_file.read_bytes()),
+            "node_image_verification": "local-k3s-containerd-v1"}
+    run_inputs, run_out = (tmp_path / name for name in ("run-inputs.json", "run-out.json"))
+    run_inputs.write_bytes(canonical_json({"schema": "guard-sglang-sup04-run/1", "sides": configurations}))
+    assert main(["prepare-sup04-run", "--study", str(out), "--inputs", str(run_inputs),
+                 "--store", str(store_path), "--out", str(run_out)]) == 0
+    run_receipt = json.loads(run_out.read_bytes())
+    execution = store.resolve(Ref.model_validate(run_receipt["execution_plan"]))
+    assert execution.ref() != plan.ref() and execution.inputs.execution_recipe_sha256 == run_receipt["execution_recipe_sha256"]
+    assert execution.inputs.environments == plan.inputs.environments and execution.inputs.policy == plan.inputs.policy
+    assert not run_receipt["field_execution"] and not list(store.iter_kind("EVD"))
     approved = (tmp_path / "candidate-approval.json").read_bytes()
     assert (store.root / "artifacts" / sha256_hex(approved)).read_bytes() == approved
     observed = {**json.loads(approved), "kind": "observed"}
@@ -239,3 +257,16 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
     executor = build_executor("container_config", supply_execution.IMPLEMENTATION, cfg, engine="sglang", version="0.5.23")
     trial = executor.run(check, current, scoped.values["SUP-04"], None, tmp_path / "source-consumption")
     assert any(item.name == "installed-source-consumption.json" for item in trial.artifacts)
+
+    executed = []
+
+    def normal_candidate(self, definition, env, values, adapter, workdir):
+        executed.append((definition.id, env.engine.version))
+        return EvidenceDraft(status="ABORTED", data_origin="EXAMPLE", normal_control={"attempted": False},
+                             abort_reason="EXAMPLE_UNQUALIFIED_SOURCE")
+
+    monkeypatch.setattr(supply_execution.SupplyExecution, "run", normal_candidate)
+    bound_report = provider.evidence_contract("sglang_owned_execute_prepared_supply", store_path, run_receipt)
+    assert set(executed) == {("SUP-04", "0.5.22"), ("SUP-04", "0.5.23")}
+    assert len(bound_report["evidence"]) == len(bound_report["results"]) == 2
+    assert bound_report["plan"] == run_receipt["execution_plan"]

@@ -54,6 +54,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_bound_artifact_inventory": (".supply_pod", "collect_supply_artifacts"),
     "sglang_owned_study_installation_review": (".supply_study", "review_study_installation"),
     "sglang_owned_publish_supply_archive": (".supply_archive", "publish_supply_archive"),
+    "sglang_owned_execute_prepared_supply": (".supply_run", "execute_prepared_supply_run"),
     "sglang_owned_egress_policy_capture": (".native_c.egress_policy", "capture_policy_inventory"),
     "sglang_owned_egress_policy_review": (".native_c.egress_policy", "review_policy_inventory"),
     "sglang_owned_platform_preparation": (".native_c.platform_preparation", "prepare_platform_probe"),

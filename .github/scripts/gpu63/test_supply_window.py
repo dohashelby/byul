@@ -132,7 +132,7 @@ def test_campaign_assembly_turns_the_window_on_for_sup05_with_distinct_side_file
     sides = window.merge_sides({"baseline": {"run_binding": {"OBS-11": {"record_session": "ab" * 16}}}},
                                window.side_declarations(tmp_path / "published", producers, ["SUP-05"]))
     assert sides["baseline"]["run_binding"]["OBS-11"] == {"record_session": "ab" * 16}
-    assert front.SUPPLY_WINDOW_CHECKS == ("SUP-05",)
+    assert front.SUPPLY_WINDOW_CHECKS == ("SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
     from tools import campaign_config as campaign
     config = campaign.build(pack, envs, ["SUP-05", "PLT-01"],
                             {side: tmp_path / f"{side}-target.json" for side in front.SIDES},
@@ -179,8 +179,91 @@ def test_role_pods_carry_no_gpu_and_fit_together_on_the_node():
     container, = pod["spec"]["containers"]
     assert "runtimeClassName" not in pod["spec"]
     assert container["resources"] == window.ROLE_RESOURCES
+    # Every window check's two role Pods of a side are scheduled together on one g6.2xlarge
+    # (8 vCPU, 32 GiB) next to the node's own daemons: requests stay within 6 CPU and 24 GiB.
+    requests = window.ROLE_RESOURCES["requests"]
+    pods = len(window.WINDOW_CHECKS) * len(window.ROLES)
+    assert requests["cpu"].endswith("m") and requests["memory"].endswith("Gi")
+    assert pods * int(requests["cpu"][:-1]) <= 6000 and pods * int(requests["memory"][:-2]) <= 24
     assert {"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"} in container["env"]
     assert container["command"][-1] == "--serve"
     with pytest.raises(ValueError, match="SUPPLY_WINDOW_ROLE_POD_GPU_ASSIGNED"):
         window.role_pod(supply_lab.engine_pod("run", "img", Path("/approved"), Path("/w/case-work"),
                                               Path("/w/assets"), Path("/w/journals")))
+
+
+def test_sup09_roles_have_their_own_pods_folders_and_default_lifecycle_manifest(tmp_path):
+    import stock_capture as stock
+    from guard.collectors.lifecycle import load_prepared
+    names = {window.role_namespace("campaign-20261204T000000Z", side, cid, role)
+             for side in front.SIDES for cid in window.WINDOW_CHECKS for role in window.ROLES}
+    assert len(names) == 20 and all(len(name) <= 63 for name in names)
+    assert window.role_base(tmp_path, "baseline", "SUP-05", "normal") != window.role_base(
+        tmp_path, "baseline", "SUP-09", "normal")
+    paths = window.role_paths(tmp_path / "published", "baseline", "SUP-09")
+    assert all(Path(paths[role]["prepared"]).parent.name == "lifecycle" for role in window.ROLES)
+    sup10 = window.role_paths(tmp_path / "published", "baseline", "SUP-10")
+    assert all(Path(sup10[role]["prepared"]).parent.name == "lifecycle" for role in window.ROLES)
+    assert {sup10[role]["prepared"] for role in window.ROLES}.isdisjoint({paths[role]["prepared"] for role in window.ROLES})
+    sup11 = window.role_paths(tmp_path / "published", "baseline", "SUP-11")
+    assert all(Path(sup11[role]["prepared"]).parent.name == "lifecycle" for role in window.ROLES)
+    sup12 = window.role_paths(tmp_path / "published", "baseline", "SUP-12")
+    assert all(Path(sup12[role]["prepared"]).parent.name == "lifecycle" for role in window.ROLES)
+    assert len({role_files[role]["prepared"] for role_files in (paths, sup10, sup11, sup12) for role in window.ROLES}) == 8
+    assert window.role_base(tmp_path, "baseline", "SUP-12", "normal") != window.role_base(
+        tmp_path, "baseline", "SUP-05", "normal")
+    assert window.role_namespace("campaign-20261204T000000Z", "candidate", "SUP-12", "challenge") \
+        == "campaign-20261204T000000Z-candidate-wsup12c"
+    assert window.role_base(tmp_path, "baseline", "SUP-11", "challenge") != window.role_base(
+        tmp_path, "baseline", "SUP-09", "challenge")
+    assert Path(window.role_paths(tmp_path / "published", "baseline", "SUP-05")["normal"]["prepared"]).parent.name \
+        == "native17"
+    info = window._lifecycle_assets(stock, paths["normal"]["prepared"])
+    assert info["manifest_path"] == paths["normal"]["prepared"]
+    manifest = load_prepared(info["manifest_path"], expected_sha256=info["manifest_sha256"])
+    assert manifest["session"] == info["session"]
+
+
+def test_campaign_assembly_defers_and_pins_both_window_checks(tmp_path):
+    from guard import application
+    from guard.configuration import for_side, requested_input_paths, supply_window_roles, supply_window_settings
+    from guard.models import load_pack
+    from tests.builders import environment
+    import stock_capture as stock
+    from tools import campaign_config as campaign
+    pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
+    envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
+    producers = {side: tmp_path / side / "producer.pyz" for side in front.SIDES}
+    checks = ["SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"]
+    sides = window.side_declarations(tmp_path / "published", producers, checks)
+    config = campaign.build(pack, envs, [*checks, "PLT-01"],
+                            {side: tmp_path / f"{side}-target.json" for side in front.SIDES},
+                            sides=sides, supply_window={"checks": checks})
+    assert supply_window_settings(config)["checks"] == set(checks)
+    assert {"SUP-09", "SUP-10", "SUP-11", "SUP-12"}.isdisjoint(config["check_config"])
+    deferred = {str(path) for _, path, late in requested_input_paths(config) if late == "owned-supply-window/1"}
+    roles = {cid: supply_window_roles(for_side(config, "baseline"), cid) for cid in checks}
+    assert {path for cid in checks for role in roles[cid].values() for path in role.values()} <= deferred
+    for cid in checks:
+        for files in roles[cid].values():
+            for path in files.values():
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_text(json.dumps({"EXAMPLE": path}))
+    producers["baseline"].parent.mkdir(parents=True, exist_ok=True)
+    producers["baseline"].write_bytes(b"# EXAMPLE producer")
+    written = {}
+    window.write_announcement(tmp_path, "baseline", window.announcement("baseline", "ATTEMPT-X", roles),
+                              lambda path, data: written.setdefault(path, data))
+    _, pins = application._verify_supply_window(written[tmp_path / "baseline-supply-window.json"], "baseline",
+                                                "ATTEMPT-X", roles, for_side(config, "baseline"))
+    assert set(pins) == set(checks)
+    assert pins["SUP-09"]["challenge"] == sha256(Path(roles["SUP-09"]["challenge"]["prepared"]).read_bytes()).hexdigest()
+    assert pins["SUP-10"]["normal_target"] == sha256(Path(roles["SUP-10"]["normal"]["target"]).read_bytes()).hexdigest()
+    assert pins["SUP-11"]["challenge_target"] == sha256(
+        Path(roles["SUP-11"]["challenge"]["target"]).read_bytes()).hexdigest()
+    assert pins["SUP-11"]["record_producer"] == pins["SUP-09"]["record_producer"]
+    # SUP-12 drops its normal-only reader entry and is pinned like the others.
+    assert pins["SUP-12"]["normal"] == sha256(Path(roles["SUP-12"]["normal"]["prepared"]).read_bytes()).hexdigest()
+    assert pins["SUP-12"]["challenge_target"] == sha256(
+        Path(roles["SUP-12"]["challenge"]["target"]).read_bytes()).hexdigest()
+    assert pins["SUP-12"]["record_producer"] == pins["SUP-05"]["record_producer"]

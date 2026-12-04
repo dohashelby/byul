@@ -307,14 +307,14 @@ def test_without_the_window_each_side_is_dispatched_once_as_before(tmp_path, mon
 
 # --- Dispatch and run binding -------------------------------------------------------------
 
-def _window_pair(external):  # noqa: F811
+def _window_pair(external, check_id="SUP-05"):  # noqa: F811
     from tests.test_sup15_owned_record_admission import _prepare_roles
     from tools.mvp_versions import versions
 
     cfg = {"adapter": {"name": "vllm"}, "executors": {"supply_boot": "kubernetes"},
-           "update": {"mode": "external", REVIEWED_NORMAL_OPTION: True, "allowed_checks": ["SUP-05"],
+           "update": {"mode": "external", REVIEWED_NORMAL_OPTION: True, "allowed_checks": [check_id],
                       "kubernetes_candidate_binding": "prebound",
-                      "supply_window": {"mode": "after_main", "checks": ["SUP-05"]}},
+                      "supply_window": {"mode": "after_main", "checks": [check_id]}},
            "sides": {}}
     envs, pins = [], {}
     for index, (side, version) in enumerate(versions().items()):
@@ -329,20 +329,23 @@ def _window_pair(external):  # noqa: F811
         producer.write_bytes(b"# EXAMPLE identity only\n")
         main = root / "main-target.json"
         main.write_text('{"EXAMPLE": "main workload target"}')
-        cfg["sides"][side] = {"supply_boot": {"target": str(main)}, "check_config": {"SUP-05": settings},
-                              "run_binding": {"SUP-05": {"record_producer": str(producer)}}}
+        cfg["sides"][side] = {"supply_boot": {"target": str(main)}, "check_config": {check_id: settings},
+                              "run_binding": {check_id: {"record_producer": str(producer)}}}
         pins[side] = {**{role: sha256_hex(Path(settings[role]["prepared"]).read_bytes()) for role in ROLES},
                       **{role + "_target": sha256_hex(Path(settings[role]["target"]).read_bytes()) for role in ROLES},
                       "record_producer": sha256_hex(producer.read_bytes())}
-    return envs, policy(PACK.ref(), scope={"include": ["SUP-05"]}, values={}), cfg, pins
+    # SUP-12 is the one window check with an enterprise policy parameter (VE-NURI value, EXAMPLE policy).
+    values = {"SUP-12": {"supply_allowed_readers": ["safetensors"]}} if check_id == "SUP-12" else {}
+    return envs, policy(PACK.ref(), scope={"include": [check_id]}, values=values), cfg, pins
 
 
-def test_run_binding_reads_only_the_announced_role_bytes(external):  # noqa: F811
-    envs, _, cfg, pins = _window_pair(external)
-    check = PACK.checks["SUP-05"]
+@pytest.mark.parametrize("check_id", ["SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"])
+def test_run_binding_reads_only_the_announced_role_bytes(external, check_id):  # noqa: F811
+    envs, _, cfg, pins = _window_pair(external, check_id)
+    check = PACK.checks[check_id]
     assert run_binding.is_supply_window_binding(check)
-    settings = cfg["sides"]["baseline"]["check_config"]["SUP-05"]
-    run_cfg = cfg["sides"]["baseline"]["run_binding"]["SUP-05"]
+    settings = cfg["sides"]["baseline"]["check_config"][check_id]
+    run_cfg = cfg["sides"]["baseline"]["run_binding"][check_id]
     document, values = run_binding.compute(check, settings, envs[0], side="baseline", attempt_id="ATTEMPT-EXAMPLE",
                                            issued_at=utcnow(), run_cfg=run_cfg,
                                            expected_supply_record_digests=pins["baseline"])
@@ -362,10 +365,11 @@ def test_run_binding_reads_only_the_announced_role_bytes(external):  # noqa: F81
                             run_cfg=run_cfg, expected_supply_record_digests=pins["baseline"])
 
 
+@pytest.mark.parametrize("check_id", ["SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"])
 @pytest.mark.parametrize("pinned", ["absent", "announced", "other-bytes"])
 def test_window_check_dispatches_only_with_pins_and_without_the_main_target(external, tmp_path, monkeypatch,
-                                                                           pinned):  # noqa: F811
-    envs, pol, cfg, pins = _window_pair(external)
+                                                                           pinned, check_id):  # noqa: F811
+    envs, pol, cfg, pins = _window_pair(external, check_id)
     store = Store(tmp_path / "store")
     put_pack(store, PACK.path)
     store.put_many([*envs, pol])
@@ -384,7 +388,7 @@ def test_window_check_dispatches_only_with_pins_and_without_the_main_target(exte
         digests = dict(pins["baseline"])
         if pinned == "other-bytes":
             digests["normal"] = "0" * 64
-        run_cfg.side_configs["baseline"].supply_window_digests["SUP-05"] = digests
+        run_cfg.side_configs["baseline"].supply_window_digests[check_id] = digests
     evd, = run_locked_update_trial(store, PACK, plan, run_cfg, only_side=Side.baseline)
     if pinned == "absent":
         assert evd.execution.status == ExecStatus.NOT_RUN
@@ -401,6 +405,21 @@ def test_window_check_dispatches_only_with_pins_and_without_the_main_target(exte
         assert evd.observations["supply_boot_record_authenticated"].value is False
         files = evd.execution.run_binding["files"]
         assert files["record_producer_sha256"] == pins["baseline"]["record_producer"]
-        normal = cfg["sides"]["baseline"]["check_config"]["SUP-05"]["normal"]
+        normal = cfg["sides"]["baseline"]["check_config"][check_id]["normal"]
         assert files["supply_normal_prepared_sha256"] == sha256_hex(
             canonical_json(json.loads(Path(normal["prepared"]).read_bytes())))
+        if check_id in {"SUP-09", "SUP-10", "SUP-11", "SUP-12"}:
+            # No record could be read, so no change is claimed and the challenge is not marked attempted.
+            assert evd.observations["supply_boot_change_applied"].value in (False, None)
+            assert not any(step.attempted for step in evd.challenges)
+
+
+def test_window_prepared_pins_are_accepted_only_for_window_and_recipe_pinned_checks():
+    pins = {"normal": "a" * 64, "challenge": "b" * 64}
+    executor = KubernetesSupplyBootExecutor({}, expected_prepared_sha256_by_role=pins)
+    with pytest.raises(ValueError, match="^SUPPLY_BOOT_PREPARED_PINS_INVALID$"):
+        executor.validate_policy(PACK.checks["SUP-07"], {})
+    # The window checks pass the pin scope and reach their own policy check (empty values are refused there).
+    for check_id in ("SUP-09", "SUP-10", "SUP-11", "SUP-12"):
+        with pytest.raises(ValueError, match="^SUPPLY_BOOT_POLICY_INVALID$"):
+            executor.validate_policy(PACK.checks[check_id], {})

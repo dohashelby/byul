@@ -33,13 +33,89 @@ def bundle(directory, reference):
     archive = directory / "producer.pyz"
     names = {"supply_baseline_probe.py", "supply_native.py"}
     names.update(f"supply_{component}_probe.py" for component, _ in supply_producer.CASES.values())
+    if "SUP-11" in supply_producer.CASES:
+        # The SUP-11 producer runs the SUP-09 producer's children and reads its case assets.
+        names.add("supply_model_code_probe.py")
     sources = {name: (here / name).read_bytes() for name in sorted(names)}
     sources["model-reference.json"] = reference.read_bytes()
+    if {"SUP-09", "SUP-11"} & supply_producer.CASES.keys():
+        sources.update(model_code_assets())
+    if "SUP-10" in supply_producer.CASES:
+        sources.update(plugin_assets())
     with zipfile.ZipFile(archive, "x") as z:
         for name, data in sorted({**sources, "__main__.py": (here / "supply_producer.py").read_bytes()}.items()):
             z.writestr(zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0)), data, compress_type=zipfile.ZIP_DEFLATED)
     sources[archive.name] = archive.read_bytes()
     return archive, sources
+
+
+MODEL_CODE_ASSETS = {"builtin/config.json": "model-code-builtin-config.json",
+                     "model/config.json": "model-code-model-config.json",
+                     "model/configuration_b1_probe.py": "model-code-configuration_b1_probe.py"}
+
+
+def model_code_assets():
+    """SUP-09 producer inputs the role Pod cannot build itself (it has no guard package).
+
+    The harmless marker fixture bytes, refused unless they match the pins of the existing
+    `tools.b1_dynamic_code_cpu` collector, and the twelve `dynamic_code_cpu` cases with the
+    product's own case identities (`model-code-cases.json`, `byul-supply-model-code-cases/1`).
+    """
+    from guard.executors.dynamic_code_cpu import fixtures, identity
+    from tools import b1_dynamic_code_cpu as b1
+    if set(b1.FIXTURE_SHA256) != set(MODEL_CODE_ASSETS):
+        raise ValueError("DYNAMIC_CPU_FIXTURE_MISMATCH")
+    out, fixture = {}, {}
+    for relative, digest in sorted(b1.FIXTURE_SHA256.items()):
+        raw = (b1.FIXTURE / relative).read_bytes()
+        if sha256(raw).hexdigest() != digest:
+            raise ValueError("DYNAMIC_CPU_FIXTURE_MISMATCH")
+        out[MODEL_CODE_ASSETS[relative]] = raw
+        fixture[relative] = {"asset": MODEL_CODE_ASSETS[relative], "sha256": digest}
+    cases = [{"case": case, "identity": identity(case)} for case in fixtures()]
+    out["model-code-cases.json"] = json.dumps({"schema": "byul-supply-model-code-cases/1", "cases": cases,
+                                               "fixture": fixture}, sort_keys=True, separators=(",", ":")).encode()
+    return out
+
+
+PLUGIN_ASSETS = {f"byul_b_cpu_probe/{name}.py": f"plugin-fixture-{name}.py"
+                 for name in ("__init__", "approved", "events", "mismatch", "runtime", "unapproved")}
+PLUGIN_PROJECT_ASSET = "plugin-fixture-pyproject.toml"
+
+
+def plugin_assets():
+    """SUP-10 producer inputs the role Pod cannot build itself (it has no guard package).
+
+    The harmless plugin fixture bytes and its `pyproject.toml`, refused unless they match the pins
+    of the existing `tools.b1_plugin_cpu` collector (file bytes, project bytes and the declared
+    entry points), and the product's ten `plugin_loading` cases (`plugin-cases.json`,
+    `byul-supply-plugin-cases/1`). The fixture folder itself is read, never changed.
+    """
+    import tomllib
+    from guard.executors.plugin_loading import CASES
+    from tools import b1_plugin_cpu as b1
+    root = Path(b1.__file__).resolve().parents[2] / b1.FIXTURE_SCOPE[0]
+    present = {path.relative_to(root).as_posix() for path in root.rglob("*.py")}
+    if set(b1.FIXTURE_SHA256) != set(PLUGIN_ASSETS) or present != set(PLUGIN_ASSETS):
+        raise ValueError("PLUGIN_CPU_FIXTURE_SOURCE_MISMATCH")
+    out, fixture = {}, {}
+    for relative, digest in sorted(b1.FIXTURE_SHA256.items()):
+        raw = (root / relative).read_bytes()
+        if sha256(raw).hexdigest() != digest:
+            raise ValueError("PLUGIN_CPU_FIXTURE_SOURCE_MISMATCH")
+        out[PLUGIN_ASSETS[relative]] = raw
+        fixture[relative] = {"asset": PLUGIN_ASSETS[relative], "sha256": digest}
+    project = (root / "pyproject.toml").read_bytes()
+    definition = tomllib.loads(project.decode())["project"]
+    if (sha256(project).hexdigest() != b1.FIXTURE_PROJECT_SHA256 or definition["name"] != b1.FIXTURE_DIST
+            or definition["entry-points"] != b1.FIXTURE_ENTRYPOINTS):
+        raise ValueError("PLUGIN_CPU_FIXTURE_PROJECT_MISMATCH")
+    out[PLUGIN_PROJECT_ASSET] = project
+    out["plugin-cases.json"] = json.dumps(
+        {"schema": "byul-supply-plugin-cases/1", "cases": [list(case) for case in CASES], "fixture": fixture,
+         "project": {"asset": PLUGIN_PROJECT_ASSET, "sha256": b1.FIXTURE_PROJECT_SHA256}},
+        sort_keys=True, separators=(",", ":")).encode()
+    return out
 
 
 def engine_pod(run, image, model_root, scratch, assets, lifecycle_data, *, physical_gpu=True):

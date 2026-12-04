@@ -112,8 +112,31 @@ class ProducerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "NATIVE_SESSION_REQUIRED"):
                 producer.probe_command({"check_id": "SUP-05", "role": "normal", "session": "b" * 32,
                                         "target_sha256": "2" * 64}, root / "case")
-            self.assertEqual(producer.WINDOW_ONLY, {"SUP-05"})
+            self.assertEqual(producer.WINDOW_ONLY, {"SUP-05", "SUP-09", "SUP-10", "SUP-11"})
             self.assertIn("supply_substitution_probe.py", sources)
+            # SUP-09: the probe, the pinned harmless fixture and the product's cases travel in the bundle.
+            self.assertIn("supply_model_code_probe.py", sources)
+            for name in ("model-code-cases.json", *supply_lab.MODEL_CODE_ASSETS.values()):
+                self.assertIn(name, sources)
+                with zipfile.ZipFile(archive) as bundle:
+                    self.assertEqual(bundle.read(name), sources[name])
+            # SUP-10: the probe, the pinned plugin fixture with its project file and the product's cases.
+            self.assertIn("supply_plugin_probe.py", sources)
+            for name in ("plugin-cases.json", supply_lab.PLUGIN_PROJECT_ASSET, *supply_lab.PLUGIN_ASSETS.values()):
+                self.assertIn(name, sources)
+                self.assertEqual(Path(name).name, name)
+                with zipfile.ZipFile(archive) as bundle:
+                    self.assertEqual(bundle.read(name), sources[name])
+            # SUP-11: its probe runs the SUP-09 children over the same bundled cases; no model root.
+            self.assertIn("supply_mode_probe.py", sources)
+            self.assertNotIn("--model-root", producer.probe_command(
+                {"check_id": "SUP-11", "role": "challenge", "session": "b" * 32}, root / "case"))
+            # SUP-12: the window sends its role request without a native session; the lab keeps the case too.
+            self.assertNotIn("SUP-12", producer.WINDOW_ONLY)
+            self.assertEqual(producer.probe_command(
+                {"check_id": "SUP-12", "role": "challenge", "session": "b" * 32}, root / "case")[3:], [
+                str(producer.TOOLS / "supply_reader_probe.py"), "--role", "challenge",
+                "--work-dir", str(root / "case"), "--model-root", "/models"])
             (tools / "supply_reader_probe.py").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 producer.verify_bundle(archive, tools)

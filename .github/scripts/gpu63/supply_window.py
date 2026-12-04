@@ -9,9 +9,22 @@ in `<side>-supply-window.json` (`byul-supply-window/1`). guard pins those bytes,
 the window checks of that side in the same attempt and writes `<side>-dispatched.txt`; only
 then are the role namespaces removed.
 
-- Only checks with an implemented window path run here (SUP-05 first). The role Pods carry no
-  GPU: the SUP-05 producer consumes the copy through the installed vLLM weight iterator in a
-  fresh CPU process under the unmodified native lifecycle sensor (no engine GPU boot).
+- Only checks with an implemented window path run here (SUP-05, SUP-09, SUP-10, SUP-11, SUP-12).
+  The role Pods carry no GPU: the SUP-05 producer consumes the copy through the installed vLLM
+  weight iterator in a fresh CPU process under the unmodified native lifecycle sensor (no engine
+  GPU boot). The SUP-09 producer runs the installed transformers and vLLM config loaders with trust allowed and denied
+  over the owned harmless marker module in fresh CPU children (no model copy, no engine GPU
+  boot). The SUP-10 producer runs the installed vLLM plugin loaders over the owned harmless
+  fixture registered in an isolated site (approved entry points only for normal, approved and
+  unapproved for challenge) in fresh CPU children. The SUP-11 producer runs the SUP-09 loader
+  matrix with the Python mode (normal, -O, -OO) as the only change between cases of one entry and
+  trust value (no engine GPU boot). The SUP-12 producer feeds its own inert fixtures (normal: one
+  tensor-only safetensors file; challenge: a tensor-only torch.save file, a safetensors header with an
+  OBJECT dtype and a truncated safetensors file) to the installed vLLM default loader with
+  `load_format=auto` in fresh network-denied CPU children (no model copy is read, no engine GPU boot).
+  SUP-09, SUP-10, SUP-11 and SUP-12 take the product's default lifecycle manifest of the role session
+  as their prepared input.
+- Each check has its own two role Pods (namespace `<root>-<side>-w<check><role initial>`).
 - Role targets are `lab: true` owned producer targets (the supply-boot executor accepts only
   those); the main campaign target stays `lab: false`.
 - Nothing here signs a record or raises an origin: the supply-boot executor keeps its
@@ -33,7 +46,9 @@ import time
 ANNOUNCEMENT_SCHEMA = "byul-supply-window/1"
 REPORT_SCHEMA = "byul-supply-window-front/1"
 # Checks this front step can produce role inputs for (guard SUPPLY_WINDOW_SUPPORTED_CHECKS).
-WINDOW_CHECKS = ("SUP-05",)
+WINDOW_CHECKS = ("SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+# Window checks whose role session is the unmodified native lifecycle sensor over a model copy.
+NATIVE_WINDOW_CHECKS = frozenset({"SUP-05"})
 ROLES = ("normal", "challenge")
 ROLE_FILES = ("target", "prepared")
 POLL_SECONDS = 1.0
@@ -46,13 +61,20 @@ NODE_HOURLY_USD = 1.27
 def role_paths(published, side, check_id):
     """Where the front step publishes one side's role files; the campaign TOML names the same paths.
 
-    The prepared manifest is the native17 `manifest.json` itself, generated in place: guard's
-    `load_prepared` reads every asset the manifest names from the manifest's own directory,
-    so each role keeps its own asset folder (`<role>/native17/`) next to nothing else.
+    The prepared manifest is generated in place: guard's `load_prepared` reads every asset the
+    manifest names from the manifest's own directory, so each role keeps its own asset folder
+    next to nothing else (`<role>/native17/` for SUP-05, `<role>/lifecycle/` for the default
+    lifecycle manifest of the other window checks).
     """
     folder = Path(published) / f"{side}-supply-window" / check_id
+    kind = "native17" if check_id in NATIVE_WINDOW_CHECKS else "lifecycle"
     return {role: {"target": str(folder / f"{role}-target.json"),
-                   "prepared": str(folder / role / "native17" / "manifest.json")} for role in ROLES}
+                   "prepared": str(folder / role / kind / "manifest.json")} for role in ROLES}
+
+
+def role_namespace(root_name, side, check_id, role):
+    """One owned namespace per side, check and role, so two window checks never share a name."""
+    return f"{root_name}-{side}-w{check_id.lower().replace('-', '')}{role[0]}"
 
 
 def side_declarations(published, producers, checks):
@@ -200,9 +222,11 @@ def _host_dirs(base):
     return scratch, assets, journals, control
 
 
-# Both role Pods of a side stay up together while guard reads them, on an 8-vCPU node: smaller
-# requests than the lab reference profile, and the producer consumes one role at a time.
-ROLE_RESOURCES = {"requests": {"cpu": "1", "memory": "4Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
+# All role Pods of a side (two per window check) stay up together while guard reads them, on one
+# 8-vCPU / 32-GiB node: `open_side` runs one producer at a time and an idle role Pod only keeps its
+# serve loop, so the requests stay small enough for every window check's Pods to be scheduled
+# together (5 checks x 2 roles = 5 CPU, 20Gi requested); the limits leave the running producer room.
+ROLE_RESOURCES = {"requests": {"cpu": "500m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
 
 
 def role_pod(pod):
@@ -258,6 +282,28 @@ def _native_assets(stock, destination, check_id, role, env, target, reference, a
     return info
 
 
+def _lifecycle_assets(stock, prepared_path):
+    """The product's default lifecycle manifest of a non-native role session, generated in place.
+
+    Same as the twelve-decision lab's non-native roles (`supply_lab.role_assets`): only its
+    session names the record slot; nothing from it is installed in the role Pod.
+    """
+    from guard.collectors.lifecycle import prepare_assets
+    destination = Path(prepared_path).parent
+    destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    manifest = prepare_assets(destination, stock.UPDATE.parent)
+    raw = (destination / "manifest.json").read_bytes()
+    if json.loads(raw).get("session") != manifest["session"]:
+        raise ValueError("SUPPLY_WINDOW_PREPARED_PATH_CHANGED")
+    return {"session": manifest["session"], "manifest_path": str(destination / "manifest.json"),
+            "manifest_sha256": sha256(raw).hexdigest()}
+
+
+def role_base(root, side, check_id, role):
+    """Host folders of one role Pod (each window check keeps its own)."""
+    return Path(root) / "window" / side / check_id / role
+
+
 def open_role(stock, kubeconfig, context, root, side, check_id, role, env, release, window, model_root, reference,
               namespaces, publish):
     """Boot one role Pod, run its producer, check the record and publish the role files."""
@@ -267,8 +313,8 @@ def open_role(stock, kubeconfig, context, root, side, check_id, role, env, relea
     import supply_lab
     out = {"published": False}
     clock = time.monotonic()
-    run = f"{root.name}-{side}-w{role[0]}"
-    base = root / "window" / side / role
+    run = role_namespace(root.name, side, check_id, role)
+    base = role_base(root, side, check_id, role)
     dirs = _host_dirs(base)
     scratch, assets, journals, control = dirs
     folder = base / "export"
@@ -288,14 +334,18 @@ def open_role(stock, kubeconfig, context, root, side, check_id, role, env, relea
     target_sha256 = sha256(target_raw).hexdigest()
     out.update(run=run, pod_uid=binding["pod_uid"], owner=owner, target_sha256=target_sha256)
     paths = window["roles"][side][check_id][role]
-    native = _native_assets(stock, Path(paths["prepared"]).parent.parent, check_id, role, env, target, reference,
-                            assets, journals)
+    if check_id in NATIVE_WINDOW_CHECKS:
+        native = _native_assets(stock, Path(paths["prepared"]).parent.parent, check_id, role, env, target, reference,
+                                assets, journals)
+    else:
+        native = _lifecycle_assets(stock, paths["prepared"])
     if Path(native["manifest_path"]) != Path(paths["prepared"]):
         raise ValueError("SUPPLY_WINDOW_PREPARED_PATH_CHANGED")
     request = {"session": native["session"], "role": role, "check_id": check_id,
                "environment_ref": target["environment_ref"], "target_sha256": target_sha256,
-               "producer_sha256": window["digest"][side], "policy": {},
-               "native_session": native["session"], "native_manifest_sha256": native["manifest_sha256"]}
+               "producer_sha256": window["digest"][side], "policy": {}}
+    if check_id in NATIVE_WINDOW_CHECKS:
+        request.update(native_session=native["session"], native_manifest_sha256=native["manifest_sha256"])
     started = time.monotonic()
     try:
         receipt = supply_lab.wait_receipt(control, scratch, request, timeout=ROLE_RECEIPT_SECONDS)
@@ -328,7 +378,8 @@ def open_role(stock, kubeconfig, context, root, side, check_id, role, env, relea
 def open_side(stock, kubeconfig, context, root, side, env, release, window, run_dir, attempt_id, *,
               model_root, reference, namespaces, publish):
     """All role Pods of one side, then the announcement (or an unavailable notice with its code)."""
-    state = {"side": side, "namespaces": [], "roles": {}, "announced": False, "root": root}
+    state = {"side": side, "namespaces": [], "roles": {}, "announced": False, "root": root,
+             "checks": list(window["checks"])}
     before = set(namespaces)
     try:
         for check_id in window["checks"]:
@@ -355,8 +406,8 @@ def close_side(stock, kubeconfig, state, namespaces):
         return {}
     out = {}
     for key in state.get("roles", {}):
-        role = key.rsplit("-", 1)[1]
-        base = state["root"] / "window" / state["side"] / role
+        check_id, role = key.rsplit("-", 1)
+        base = role_base(state["root"], state["side"], check_id, role)
         try:
             supply_lab.retain_journals(base / "native-journals", base / "export" / "native-journals")
         except (OSError, ValueError) as error:
@@ -366,8 +417,9 @@ def close_side(stock, kubeconfig, state, namespaces):
     for run, status in out["namespaces"].items():
         if status == "owned_namespace_removed":
             namespaces.pop(run, None)
-    for role in ROLES:
-        cases = state["root"] / "window" / state["side"] / role / "case-work" / "cases"
-        if cases.is_dir() and set(out["namespaces"].values()) <= {"owned_namespace_removed"}:
-            shutil.rmtree(cases, ignore_errors=True)  # The isolated model copies (about 12 GB each).
+    for check_id in state.get("checks", []):
+        for role in ROLES:
+            cases = role_base(state["root"], state["side"], check_id, role) / "case-work" / "cases"
+            if cases.is_dir() and set(out["namespaces"].values()) <= {"owned_namespace_removed"}:
+                shutil.rmtree(cases, ignore_errors=True)  # SUP-05 model copies (about 12 GB each), probe fixtures.
     return out

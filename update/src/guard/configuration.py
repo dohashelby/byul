@@ -228,8 +228,12 @@ SUPPLY_WINDOW_MODE = "after_main"
 SUPPLY_WINDOW_BINDING = "owned-supply-window/1"
 SUPPLY_WINDOW_ERROR = "SUPPLY_WINDOW_CONFIGURATION_INVALID"
 # Checks with an implemented window path. Other decided supply checks wait for their own
-# producers or decisions (signed-record source, SUP-03/04 pass rules, SUP-08 model).
-SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"SUP-05"})
+# producers or decisions (SUP-03/04 pass rules, SUP-08 model). SUP-09 (2026-12-04): GPU-less
+# role Pods run the installed config loaders over the harmless marker module. SUP-10 (2026-12-04):
+# GPU-less role Pods run the installed plugin loaders over harmless entry points in an isolated site.
+# SUP-11 (2026-12-04): GPU-less role Pods run the SUP-09 loader matrix per Python mode (normal/-O/-OO).
+# SUP-12 (2026-12-04): GPU-less role Pods feed inert fixtures to the installed default weight loader.
+SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"})
 SUPPLY_WINDOW_ROLES = ("normal", "challenge")
 SUPPLY_WINDOW_ROLE_FILES = ("target", "prepared")
 # Raw-byte pins one window check receives: each role's prepared and target file, and the

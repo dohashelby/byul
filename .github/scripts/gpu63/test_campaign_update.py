@@ -445,9 +445,15 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
         assert (cache / "byul-boot-trace" / session).is_dir()
         profile = json.loads(cache.joinpath(*front.TRACE_SITE, "byul_owned_trace_profile.json").read_bytes())
         assert profile["session"] == session and profile["trial_approval_sha256"] == approval
-    for check, option in (("SUP-05", "normal_approved_config_parser_only"), ("SUP-09", "normal_model_class_origin_only"),
-                          ("SUP-11", "normal_python_runtime_only")):
-        assert cfg["check_config"][check] == {option: True}
+    # The supply window checks (2026-12-04: SUP-05, SUP-09, SUP-10, SUP-11, SUP-12) drop their normal-only
+    # entry and get per-side paired role files instead (published inside the window).
+    assert {"SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"} <= set(front.SUPPLY_WINDOW_CHECKS)
+    assert cfg["update"]["supply_window"]["checks"] == sorted(front.SUPPLY_WINDOW_CHECKS)
+    for check in front.SUPPLY_WINDOW_CHECKS:
+        assert check not in cfg["check_config"]
+        for side in front.SIDES:
+            assert set(cfg["sides"][side]["check_config"][check]) == {"normal", "challenge"}
+            assert cfg["sides"][side]["run_binding"][check]["record_producer"].endswith("producer.pyz")
     for doc in created:
         if doc["kind"] == "Deployment":
             env = doc["spec"]["template"]["spec"]["containers"][0]["env"]

@@ -21,11 +21,17 @@ CASES = {
     "SUP-15": ("compat", "supply-boot-cache-reuse-v1"),
     # Campaign supply window only (2026-12-04): native17 role session over an isolated copy.
     "SUP-05": ("substitution", "supply-boot-substitution-v1"),
+    # Campaign supply window only (2026-12-04): installed loaders over the harmless marker module, no GPU.
+    "SUP-09": ("model_code", "supply-boot-model-code-v1"),
+    # Campaign supply window only (2026-12-04): installed plugin loaders over an isolated harmless site, no GPU.
+    "SUP-10": ("plugin", "supply-boot-plugin-v1"),
+    # Campaign supply window only (2026-12-04): the SUP-09 loader matrix compared across Python modes, no GPU.
+    "SUP-11": ("mode", "supply-boot-python-mode-v1"),
 }
 # Cases whose role session is the unmodified native lifecycle sensor (`supply_native`).
 NATIVE_CASES = frozenset({"SUP-16", "SUP-05"})
 # Cases that only the campaign supply window runs; the twelve-decision lab keeps its own set.
-WINDOW_ONLY = frozenset({"SUP-05"})
+WINDOW_ONLY = frozenset({"SUP-05", "SUP-09", "SUP-10", "SUP-11"})
 TOOLS = Path("/guard-tools")
 WORK = Path("/case-work")
 RECORDS = Path("/guard-supply-boot/data")
@@ -92,7 +98,7 @@ def probe_command(request, case_dir):
         raise ValueError(reason)
     cmd = [sys.executable, "-I", "-B", str(TOOLS / ("supply_" + CASES[cid][0] + "_probe.py")),
            "--role", request["role"], "--work-dir", str(case_dir)]
-    if cid not in ("LIF-02", "PLT-05"):
+    if cid not in ("LIF-02", "PLT-05", "SUP-11"):
         cmd += ["--model-root", "/models"]
     if cid == "SUP-05" and "native_session" not in request:
         raise ValueError("NATIVE_SESSION_REQUIRED")

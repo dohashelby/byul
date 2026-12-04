@@ -54,6 +54,12 @@ def main(argv=None):
     stored.add_argument("--side", choices=("baseline", "candidate"), required=True)
     stored.add_argument("--inputs", required=True, type=Path)
     stored.add_argument("--out", required=True, type=Path)
+    delivery = commands.add_parser("review-protected-delivery", help="Compare protected PLT-09 saved delivery originals")
+    delivery.add_argument("--store", required=True, type=Path)
+    delivery.add_argument("--plan-ref", required=True, type=Path)
+    delivery.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    delivery.add_argument("--inputs", required=True, type=Path)
+    delivery.add_argument("--out", required=True, type=Path)
     supply = commands.add_parser("prepare-supply", help="Prepare pinned SGLang observer assets, without engine execution")
     supply.add_argument("--version", required=True)
     supply.add_argument("--slot", required=True, choices=("sup07", "sup12", "supconsumption"))
@@ -135,6 +141,14 @@ def main(argv=None):
         payload = review_stored_responses(Store.read_only(args.store),
                                           Ref.model_validate(load_bounded_json(args.plan_ref)),
                                           args.side, load_bounded_json(args.inputs))
+    elif args.command == "review-protected-delivery":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .delivery_review import review_delivery
+
+        plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
+        payload = review_delivery(Store.read_only(args.store), plan_ref, args.side, load_bounded_json(args.inputs))
     elif args.command == "prepare-supply":
         from .native_b.supply import write_supply_bundle
         payload = write_supply_bundle(args.version, args.slot, args.directory)

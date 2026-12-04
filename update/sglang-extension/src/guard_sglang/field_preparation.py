@@ -36,10 +36,10 @@ CHECK_INPUTS = {
 }
 
 
-def prepared_scope(store, plan_ref, side, checks):
+def prepared_scope(store, plan_ref, side, checks, *, supported=CHECK_INPUTS):
     checks = tuple(checks)
     if (plan_ref.kind != Kind.PLAN or side not in RELEASES or not checks
-            or len(set(checks)) != len(checks) or not set(checks) <= CHECK_INPUTS.keys()):
+            or len(set(checks)) != len(checks) or not set(checks) <= set(supported)):
         raise ValueError("SGLANG_FIELD_PREPARATION_SCOPE_INVALID")
     plan = store.resolve(plan_ref)
     if plan.mode != Mode.update or len(plan.inputs.environments) != len(RELEASES):

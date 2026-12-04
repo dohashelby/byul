@@ -1,0 +1,78 @@
+{
+  "normal_flow_id_barrier_present": false,
+  "qualified_installed_source": false,
+  "schema": "guard-sglang-owned-strict-gateway-source-candidates/1",
+  "source_status": "LOCAL_REVIEWED_SOURCE_CANDIDATE",
+  "sources": [
+    {
+      "bytes": 26617,
+      "path": "serving_runtime/gateway/http_handler.py",
+      "reviewed_functions": [
+        "Handler.handle_one_request",
+        "Handler.do_POST"
+      ],
+      "sha256": "94e56881db0bc14f57474764654cacba55213655391637b650d62c58b06568b8"
+    },
+    {
+      "bytes": 36217,
+      "path": "serving_runtime/gateway/request_flow.py",
+      "reviewed_functions": [
+        "RequestFlow._read_validated_request",
+        "RequestFlow.finish_without_relay",
+        "RequestFlow.chat"
+      ],
+      "sha256": "1cf480a5fd5e501f153593921829d7da5253045fe867211a26303dd02f30d749"
+    },
+    {
+      "bytes": 8731,
+      "path": "serving_runtime/gateway/request_records.py",
+      "reviewed_functions": [
+        "RequestRecords.bind_context",
+        "RequestRecords.build",
+        "RequestRecords.append"
+      ],
+      "sha256": "e119eeea2d7eeeff833e420ec5f02bfa22a549cc7694bf45fc5f0fff576f3c70"
+    },
+    {
+      "bytes": 13805,
+      "path": "serving_runtime/gateway/validator.py",
+      "reviewed_functions": [
+        "validate_request",
+        "_code_selection_field"
+      ],
+      "sha256": "a5ce90a71193af80809f808c5da9684cde315c9ab4045e3d919342ee80b2980b"
+    },
+    {
+      "bytes": 22624,
+      "path": "serving_runtime/gateway/backend.py",
+      "reviewed_functions": [
+        "upstream_request_id"
+      ],
+      "sha256": "f48118f299e4f697644166da0393c30dd98d0cf8ffaf591dd65ba8bb5ea1ecb2"
+    },
+    {
+      "bytes": 20146,
+      "path": "serving_runtime/gateway/engine_client.py",
+      "reviewed_functions": [
+        "EngineClient.receipt_not_queried"
+      ],
+      "sha256": "3adc7f6fe9c1214782f9748b89230b12ddf8f85e31eaa9bc2c8700df1c9f2e59"
+    },
+    {
+      "bytes": 4837,
+      "path": "serving_runtime/policy/selected_profile.py",
+      "reviewed_functions": [
+        "UNSUPPORTED_ENTRY_GROUPS"
+      ],
+      "sha256": "862a0511b3d436e573bf9cee71fd1df31fcee432158696a8f4d1dd8c2a49389b"
+    },
+    {
+      "bytes": 18015,
+      "path": "serving_runtime/policy/policy.py",
+      "reviewed_functions": [
+        "PolicyState"
+      ],
+      "sha256": "8cc6bc08047380c3a7ed0302ff8a4a8c89ad753bc02bf3d0029340872a8211fe"
+    }
+  ]
+}

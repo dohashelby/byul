@@ -111,6 +111,7 @@ class FieldInputPlan:
             raise ValueError('SGLANG_FIELD_INPUT_ROUTE_UNSUPPORTED')
         source_release(self.scope['version'])
         self.fields = validate_policy(check, values)
+        self.rejection_codes = tuple(values['rejection_codes'])
         self.check_id = check.id
         self.policy_sha = sha256_hex(canonical_json(values))
         allowed = values['reused_token_allowed'] if check.id == 'REQ-08' else values['code_selection_allowed']

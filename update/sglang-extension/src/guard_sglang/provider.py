@@ -23,6 +23,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_input_session", "sglang_owned_input_parse",
     "sglang_owned_model_session", "sglang_owned_model_exact_selection_bind", "sglang_owned_model_parse",
     "sglang_owned_tokenizer_control_request", "sglang_owned_token_fixture", "sglang_owned_field_inputs",
+    "sglang_owned_strict_gateway_preflight", "sglang_owned_field_trials", "sglang_owned_strict_code_executor",
 })
 
 _OBSERVATION_CONTRACTS = {
@@ -48,6 +49,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_field_original_review": (".native_c.field_scope", "review_field_original"),
     "sglang_owned_usage_exporter_selection": (".native_c.usage_selection", "prepare_exporter_selection"),
     "sglang_owned_usage_exporter_selection_recording": (".native_c.usage_selection", "parse_exporter_selection"),
+    "sglang_owned_permission_effects_preparation": (".native_c.permission_effects", "prepare_permission_effects"),
+    "sglang_owned_permission_effects_review": (".native_c.permission_effects", "review_permission_effects"),
 }
 
 
@@ -56,10 +59,16 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-permission-effects-v1" and executor == "container_config"
+                and version in RELEASES.values()):
+            from .native_c.permission_effects import permission_factory
+
+            return permission_factory
         if (implementation == SAVED_GATEWAY_IMPL and version in RELEASES.values()
                 and executor in SAVED_GATEWAY.values()):
             return partial(_saved_gateway, executor)
-        if implementation == OWNED_COHORT_BUDGET_IMPL and executor == "stream_buffer" and version in RELEASES.values():
+        if (version in RELEASES.values() and (executor, implementation) in (
+                ("stream_buffer", OWNED_COHORT_BUDGET_IMPL), ("input_validation", "sglang-owned-strict-code-selection"))):
             from .native_a.sglang_reuse_a_factory import executor_factory
 
             return executor_factory(executor, implementation, version)
@@ -82,10 +91,15 @@ class SGLangProvider(EngineProvider):
         from .native_c import recipe_files as stored_recipe_files
 
         root = Path(__file__).parent
-        return (super().execution_recipe_files(factory) | set(root.glob("*.py"))
-                | {path for package in ("native_a", "native_b") for path in (root / package).rglob("*")
-                   if path.is_file() and path.suffix in {".py", ".txt", ".json"}}
-                | stored_recipe_files(factory))
+        files = (super().execution_recipe_files(factory) | set(root.glob("*.py"))
+                 | {path for package in ("native_a", "native_b") for path in (root / package).rglob("*")
+                    if path.is_file() and path.suffix in {".py", ".txt", ".json"}}
+                 | stored_recipe_files(factory))
+        if getattr(factory, "__module__", None) == __package__ + ".native_c.permission_effects":
+            from .native_c.permission_effects import permission_recipe_files
+
+            files |= permission_recipe_files()
+        return files
 
     def evidence_contract(self, name, *args, **kwargs):
         observation = _OBSERVATION_CONTRACTS.get(name)

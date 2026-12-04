@@ -67,6 +67,10 @@ def factory(executor, config):
 def executor_factory(executor, implementation, version=None):
     """Existing provider selector hook. None means use the caller's fallback."""
     from functools import partial
+    if (executor == 'input_validation' and implementation == 'sglang-owned-strict-code-selection'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_field_executor import factory as field_factory
+        return partial(field_factory, executor)
     if (type(executor) is str and executor==EXECUTOR
             and type(implementation) is str and implementation==IMPLEMENTATION
             and type(version) is str and version in VERSIONS):
@@ -76,7 +80,13 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_field_inputs':
+    if name=='sglang_owned_strict_gateway_preflight':
+        from .sglang_reuse_a_field_review import gateway_source_preflight as selected
+    elif name=='sglang_owned_field_trials':
+        from .sglang_reuse_a_field_review import review_field_trials as selected
+    elif name=='sglang_owned_strict_code_executor':
+        from .sglang_reuse_a_field_executor import SglangReuseAStrictCodeSelectionExecutor as selected
+    elif name=='sglang_owned_field_inputs':
         from .sglang_reuse_a_field_inputs import prepare_field_inputs as selected
     elif name=='sglang_owned_tokenizer_control_request':
         from .sglang_reuse_a_field_inputs import tokenizer_control_request as selected

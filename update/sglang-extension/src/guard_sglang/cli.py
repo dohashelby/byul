@@ -36,6 +36,11 @@ def main(argv=None):
     readiness.add_argument("--lines", required=True, type=Path)
     readiness.add_argument("--lines-sha256", required=True)
     readiness.add_argument("--out", required=True, type=Path)
+    cohort = commands.add_parser("review-cohort-budget", help="Review a saved LIF-03 cohort capture")
+    cohort.add_argument("--store", required=True, type=Path)
+    cohort.add_argument("--inputs", required=True, type=Path)
+    cohort.add_argument("--directory", required=True, type=Path)
+    cohort.add_argument("--out", required=True, type=Path)
     supply = commands.add_parser("prepare-supply", help="Prepare pinned SGLang observer assets, without engine execution")
     supply.add_argument("--version", required=True)
     supply.add_argument("--slot", required=True, choices=("sup07", "sup12", "supconsumption"))
@@ -79,6 +84,11 @@ def main(argv=None):
     elif args.command == "review-lif07":
         from .readiness_review import review_readiness
         payload = review_readiness(args.receipt, args.receipt_sha256, args.lines, args.lines_sha256)
+    elif args.command == "review-cohort-budget":
+        from guard.collectors.file import load_bounded_json
+        from guard.store import Store
+        from .cohort_budget_review import review_cohort_budget
+        payload = review_cohort_budget(Store.read_only(args.store), load_bounded_json(args.inputs), args.directory)
     elif args.command == "prepare-supply":
         from .native_b.supply import write_supply_bundle
         payload = write_supply_bundle(args.version, args.slot, args.directory)

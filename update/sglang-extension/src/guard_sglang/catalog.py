@@ -17,6 +17,7 @@ SAVED_GATEWAY = {
     "REQ-13": "response_content", "OBS-01": "required_event_record",
 }
 SAVED_GATEWAY_IMPL = "sglang-saved-gateway"
+OWNED_COHORT_BUDGET_IMPL = "sglang-owned-cohort-budget"
 
 
 def validate_pack_scope(pack):
@@ -37,5 +38,10 @@ def inspect(pack):
             ) is not None
         ),
         "saved_gateway_official_execution_entry": check in SAVED_GATEWAY and check != "OBS-01",
+        "saved_cohort_budget_executor_available": (
+            check == "LIF-03" and resolve_executor(
+                pack.checks[check].executor, OWNED_COHORT_BUDGET_IMPL, engine="sglang", version=version,
+            ) is not None
+        ),
         "live_execution_qualified": False,
     } for side, version in RELEASES.items() for check in CHECKS]

@@ -6,7 +6,7 @@ from pathlib import Path
 from guard.adapters.engine_provider import EngineProvider
 from guard.adapters.openai_engine import SGLangAdapter
 
-from .catalog import RELEASES, SAVED_GATEWAY, SAVED_GATEWAY_IMPL
+from .catalog import OWNED_COHORT_BUDGET_IMPL, RELEASES, SAVED_GATEWAY, SAVED_GATEWAY_IMPL
 
 
 class SGLangProvider(EngineProvider):
@@ -17,12 +17,14 @@ class SGLangProvider(EngineProvider):
         if (implementation == SAVED_GATEWAY_IMPL and version in RELEASES.values()
                 and executor in SAVED_GATEWAY.values()):
             return partial(_saved_gateway, executor)
+        if implementation == OWNED_COHORT_BUDGET_IMPL and executor == "stream_buffer" and version in RELEASES.values():
+            return _cohort_budget
         return super().executor(executor, implementation, version)
 
     def execution_recipe_files(self, factory):
         root = Path(__file__).parent
         return (super().execution_recipe_files(factory) | set(root.glob("*.py"))
-                | {path for path in (root / "native_b").rglob("*")
+                | {path for package in ("native_a", "native_b") for path in (root / package).rglob("*")
                    if path.is_file() and path.suffix in {".py", ".txt", ".json"}})
 
     def evidence_contract(self, name, *args):
@@ -39,6 +41,12 @@ def _saved_gateway(executor, config):
     if config.get("lab_activation") or config.get("record_attestation"):
         raise ValueError("SGLANG_SAVED_GATEWAY_CONFIGURATION_INVALID")
     return SavedGatewayExecutor(executor, config.get(executor))
+
+
+def _cohort_budget(config):
+    from .native_a.sglang_reuse_a_factory import factory
+
+    return factory("stream_buffer", config)
 
 
 def contribution():

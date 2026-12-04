@@ -1,0 +1,64 @@
+"""Lazy SGLang-only factory; no engine imports or common executor replacement."""
+from pathlib import Path
+
+from guard.models import canonical_json, sha256_hex
+
+IMPLEMENTATION = 'sglang-owned-cohort-budget'
+EXECUTOR = 'stream_buffer'
+VERSIONS = frozenset({'0.5.22', '0.5.23'})
+SOURCE_CATALOG_SHA256 = '7be297f5bfad1502d52781bfd3689d81a346eebbb2b5bb8df63b97cb8b03c14b'
+
+
+def recipe_files():
+    root = Path(__file__).parent
+    return {path for path in root.rglob('*')
+            if path.is_file() and path.suffix in {'.py', '.json', '.txt'}}
+
+
+def source_release(version):
+    from guard.adapters.vllm_file_read_sensor import dependency
+    from guard.runtime.bounded import strict_json
+    if type(version) is not str or version not in VERSIONS:
+        raise ValueError('SGLANG_A_SOURCE_VERSION_UNSUPPORTED')
+    raw = dependency(Path(__file__).parent / 'assets' / 'sglang_reuse_a_scheduler_sources.json',
+                     SOURCE_CATALOG_SHA256)
+    catalog = strict_json(raw, limit=2*1024**2)
+    if catalog.get('schema') != 'guard-sglang-scheduler-flow-source-candidates/1':
+        raise ValueError('SGLANG_A_SOURCE_CATALOG_INVALID')
+    selected = [row for row in catalog['releases'] if row['version'] == version]
+    if len(selected) != 1 or selected[0].get('source_status') != 'TAG_SOURCE_CANDIDATE':
+        raise ValueError('SGLANG_A_SOURCE_CATALOG_INVALID')
+    return selected[0]
+
+
+def factory(executor, config):
+    """Consume one explicitly pinned, budget-only capture; never issue requests.
+
+    Main may select this factory using the existing provider.executor API.
+    This JSON configuration cannot name a Python module, callback or key.
+    A live collector remains an explicitly injected trusted dependency of the
+    executor class, never a callable reconstructed from an untrusted file.
+    """
+    from guard.adapters.vllm_file_read_sensor import dependency
+    from .sglang_reuse_a_cohort_budget import SglangReuseACohortBudgetExecutor
+    from .sglang_reuse_a_scheduler_sensor import sglang_reuse_a_budget_scope, _budget_hash
+    if (executor != EXECUTOR or type(config) is not dict
+            or config.get('lab_activation') or config.get('record_attestation')):
+        raise ValueError('SGLANG_A_BUDGET_CONFIGURATION_INVALID')
+    selected = config.get('sglang_owned_cohort_budget')
+    if (type(selected) is not dict
+            or set(selected) != {'scope', 'policy_values_sha256', 'capture_path', 'capture_sha256'}
+            or not _budget_hash(selected['policy_values_sha256'])
+            or not _budget_hash(selected['capture_sha256'])
+            or type(selected['capture_path']) is not str or not selected['capture_path']
+            or not Path(selected['capture_path']).is_absolute()):
+        raise ValueError('SGLANG_A_BUDGET_CONFIGURATION_INVALID')
+    scope = sglang_reuse_a_budget_scope(selected['scope'])
+    source_release(scope['version'])
+    capture_path, capture_sha = selected['capture_path'], selected['capture_sha256']
+    def collect(prepared):
+        if prepared['scope_sha256'] != sha256_hex(canonical_json(scope)):
+            raise ValueError('SGLANG_A_BUDGET_PREPARED_SCOPE_INVALID')
+        return dependency(capture_path, capture_sha)
+    return SglangReuseACohortBudgetExecutor(scope,
+        policy_values_sha256=selected['policy_values_sha256'], collector=collect)

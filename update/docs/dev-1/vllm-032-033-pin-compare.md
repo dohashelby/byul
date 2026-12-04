@@ -248,6 +248,6 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 - 0.32부터 이미지에 들어 있는 `.pyc`는 막지 않았다. CheckedLoader의 소스 SHA·code 객체 대조가 실제 기동에서 통과했다.
 - `verified=false` 모듈은 판본 행이 없어 0.31.0 SHA가 남은 모듈이다. 설계대로 감싸지 않았고 엔진은 정상 동작했다. 행을 더하려면 함수 의미를 검토해야 한다.
 - 세 판본의 관측 지점 기록(NATIVE·ASGI·TERMINATION 지점별 건수)이 같다.
-- 판본 행이 있는데도 MODULE 기록이 없는 모듈이 있다: `async_llm`·`engine.core`·`scheduler`·`kv_cache_manager`·`gpu_model_runner`·`gpu_input_batch`·`default_loader`·`input_processor` 등. 0.31.0에서도 똑같이 나오지 않았으므로 판본 문제가 아니라 기존 구성의 성질이다. 이 기동 경로에서 센서가 이 모듈들을 감싸는지는 별도로 확인할 일이다.
+- 판본 행이 있는데도 MODULE 기록이 없는 모듈(`async_llm`·`engine.core`·`core_client`·`scheduler`·`kv_cache_manager`·`input_processor`·`gpu_model_runner`·`gpu_input_batch`·`default_loader` 등)은 0.31.0에서도 같았다. 원인은 센서 체인의 import 가로채기 충돌이다. 체인은 수명주기 센서를 먼저, callback 센서를 나중에 설치한다. 그래서 callback의 `Finder`가 `sys.meta_path` 맨 앞에 들어가고, 켠 옵션과 관계없이 `MODULES` 전체(요청 시도·전이·health·profiler·consumption·worker shard 대상 포함)를 `PathFinder` spec으로 가져간다. 그 뒤에 있는 수명주기 `Finder`는 이 모듈들을 보지 못해 감싸지도 기록하지도 못한다. 같은 기동에서 SELECTION(`InputProcessor.assign_request_id`)·INITIALIZATION·PROFILER 사건이 하나도 없었다. 13번째 일괄 실측(0.30→0.31)의 LIF-10 진단 `TERMINATION_UNIQUE_NATIVE_DISCONNECT_BINDING_UNAVAILABLE`도 이 SELECTION을 요구한다. 수명주기 공유 세션을 쓰는 점검(LIF-03·04·07·10·12·14, OBS-02, REQ-12)이 일괄 실측에서 막히는 원인일 가능성이 크다.
 - stream 변형 `/43`·`/44`는 이번 기동에 쓰지 않았다.
 - 비용: 0.32·0.33 약 24분, 0.31 약 13분. 시간당 $1.27 기준 합계 약 $0.78이다. 0.31 첫 시작 두 번은 시드니 재고 부족으로 시작되지 않았다(과금 없음).

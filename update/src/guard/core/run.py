@@ -34,6 +34,7 @@ from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks
                                  NORMAL_SERVING_READINESS_SCOPE_ERROR, normal_request_latency_requested,
                                  NORMAL_STARTUP_LOAD_SCOPE_ERROR, normal_startup_load_requested,
                                  RETRY_RECORD_SNAPSHOT_SCOPE_ERROR, UPDATE_CHECK_OUTSIDE_SCOPE,
+                                 SUPPLY_WINDOW_DIGEST_KEYS, supply_window_checks,
                                  bounded_metadata_scopes, collection_status_snapshot_requested, merge_config,
                                  normal_serving_readiness_requested,
                                  normal_token_input_requested, retry_record_snapshot_requested, staged_observer_executors,
@@ -75,6 +76,9 @@ class RunConfig:
     kubernetes_target_pins: dict[str, str] | None = None
     check_abort_reasons: dict[str, str] = field(default_factory=dict)  # Runtime preflight failures for this side.
     normal_file_read_sha256: dict[str, str | None] = field(default_factory=dict)  # Private PLAN input snapshots.
+    # Supply-window role-file pins per window check (raw-byte SHA-256). The coordinator sets them
+    # only after it verified the front step's announcement for this side (2026-12-04).
+    supply_window_digests: dict[str, dict[str, str]] = field(default_factory=dict)
     lif05_stage: Any = field(default=None, repr=False)  # Internal live coordinator handoff.
 
 
@@ -435,6 +439,22 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         return stopped(ExecStatus.NOT_RUN, "CHECK_CONFIG_INVALID")
     check_hashes = (raw or {}).get("_kubernetes_target_sha256_by_check")
     section = (raw or {}).get(item.executor)
+    try:
+        window_checks = supply_window_checks(cfg.raw)
+    except ValueError as exc:
+        return stopped(ExecStatus.NOT_RUN, str(exc))
+    window_pins = None
+    if check.id in window_checks:
+        # Supply window (2026-12-04): only role files whose bytes the coordinator pinned from the
+        # front step's announcement are read. The roles carry their own owned lab targets, so the
+        # main workload target is not an input of this check.
+        window_pins = cfg.supply_window_digests.get(check.id)
+        if (impl_name != "kubernetes" or type(section) is not dict or type(window_pins) is not dict
+                or set(window_pins) != SUPPLY_WINDOW_DIGEST_KEYS):
+            return stopped(ExecStatus.NOT_RUN, "SUPPLY_WINDOW_INPUTS_UNPINNED")
+        section = {key: value for key, value in section.items() if key != "target"}
+        raw = {**raw, item.executor: section,
+               "_supply_prepared_sha256_by_role": {role: window_pins[role] for role in ("normal", "challenge")}}
     option = kubernetes_bound_option(check.id, section)
     from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
     reviewed_record = (check.id in {"OBS-01", "PLT-12"} and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
@@ -604,6 +624,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
                     raise run_binding.RunBindingUnavailable('RUN_BINDING_SUPPLY_RECORD_FILES_UNAVAILABLE')
                 target_options['expected_supply_record_digests'] = expected
                 raw = {**raw, '_supply_prepared_sha256_by_role': {role: expected[role] for role in ('normal', 'challenge')}}
+            if window_pins is not None:
+                target_options['expected_supply_record_digests'] = dict(window_pins)
             if (record_access_digests is not None and cfg.executors[item.executor] == 'kubernetes'
                     and run_binding.is_record_access_binding(check)
                     and item.check_revision >= run_binding.OBS06_STAGE4_MIN_CHECK_REVISION):

@@ -19,7 +19,13 @@ CASES = {
     "LIF-01": ("cost", "supply-boot-stage-budget-v1"),
     "SUP-16": ("partial", "supply-boot-partial-artifact-v1"),
     "SUP-15": ("compat", "supply-boot-cache-reuse-v1"),
+    # Campaign supply window only (2026-12-04): native17 role session over an isolated copy.
+    "SUP-05": ("substitution", "supply-boot-substitution-v1"),
 }
+# Cases whose role session is the unmodified native lifecycle sensor (`supply_native`).
+NATIVE_CASES = frozenset({"SUP-16", "SUP-05"})
+# Cases that only the campaign supply window runs; the twelve-decision lab keeps its own set.
+WINDOW_ONLY = frozenset({"SUP-05"})
 TOOLS = Path("/guard-tools")
 WORK = Path("/case-work")
 RECORDS = Path("/guard-supply-boot/data")
@@ -88,7 +94,9 @@ def probe_command(request, case_dir):
            "--role", request["role"], "--work-dir", str(case_dir)]
     if cid not in ("LIF-02", "PLT-05"):
         cmd += ["--model-root", "/models"]
-    if cid == "SUP-16" and "native_session" in request:
+    if cid == "SUP-05" and "native_session" not in request:
+        raise ValueError("NATIVE_SESSION_REQUIRED")
+    if cid in NATIVE_CASES and "native_session" in request:
         if (request["native_session"] != request["session"]
                 or not re.fullmatch("[0-9a-f]{64}", request["native_manifest_sha256"])):
             raise ValueError("NATIVE_SESSION_BINDING_CHANGED")

@@ -35,7 +35,8 @@ import tomllib
 
 from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
                                  RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
-                                 reviewed_check_settings)
+                                 SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MODE, SUPPLY_WINDOW_OPTION,
+                                 SUPPLY_WINDOW_SUPPORTED_CHECKS, reviewed_check_settings)
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 from tools.j02_run_config import SIDES, dumps_toml
 
@@ -57,12 +58,15 @@ RUNTIME_OWNED_CHECKS = frozenset({"OBS-01", "OBS-06", "PLT-10", "PLT-11", "PLT-1
 UPDATE_SCOPE_EXCLUDED = RESTART_REQUIRED_CHECKS | SUPPLY_REBOOT_CHECKS | RUNTIME_OWNED_CHECKS
 # In-scope supply-comparison checks allowed an extra boot per version (2026-12-04 user
 # decision, an exception to the one-boot rule above). Only these may use a later owned
-# supply window; every other check keeps the single boot. The window itself (front step,
-# guard dispatch pass, role producers) is not wired yet, so the campaign does not use it.
+# supply window; every other check keeps the single boot. `build(..., supply_window=...)`
+# turns the window on explicitly; only checks with an implemented window path
+# (`guard.configuration.SUPPLY_WINDOW_SUPPORTED_CHECKS`, SUP-05 first) can be named.
 SUPPLY_WINDOW_CHECKS = frozenset({"LIF-01", "SUP-03", "SUP-04", "SUP-05", "SUP-07", "SUP-08", "SUP-09",
                                   "SUP-10", "SUP-11", "SUP-12"})
 if SUPPLY_WINDOW_CHECKS & UPDATE_SCOPE_EXCLUDED:
     raise RuntimeError("SUPPLY_WINDOW_SCOPE_OVERLAPS_EXCLUDED_CHECKS")
+if not SUPPLY_WINDOW_SUPPORTED_CHECKS <= SUPPLY_WINDOW_CHECKS:
+    raise RuntimeError("SUPPLY_WINDOW_SUPPORT_OUTSIDE_DECISION")
 # Need two GPUs (TP2). They stay in scope and run when the one-boot campaign
 # itself starts on a multi-GPU engine; a single L4 campaign leaves them out.
 SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})
@@ -144,8 +148,16 @@ def kubernetes_selection(pack, environments, checks):
                                              version=env.engine.version) is not None for env in environments)}
 
 
-def build(pack, environments, checks, targets, *, sides=None, binding="after_baseline", store=".guard-campaign"):
-    """guard.toml content (dict) for one all-selected campaign over `checks`."""
+def build(pack, environments, checks, targets, *, sides=None, binding="after_baseline", store=".guard-campaign",
+          supply_window=None):
+    """guard.toml content (dict) for one all-selected campaign over `checks`.
+
+    `supply_window` (`{"checks": [...], "wait_seconds": N}`, off when None) asks for the
+    per-version supply window (2026-12-04 user decision). Its checks lose their normal-only
+    entry and run their paired roles; the per-side role files (`[check_config.<CHECK>]`
+    normal/challenge target and prepared) and `[run_binding.<CHECK>].record_producer` come
+    in `sides`, so the operator decides where the front step publishes them.
+    """
     if len(environments) != len(SIDES) or set(targets) != set(SIDES):
         raise ValueError("CAMPAIGN_TWO_SIDES_REQUIRED")
     if binding not in CANDIDATE_BINDINGS:
@@ -153,6 +165,14 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
     checks = sorted(checks)
     if not checks or len(set(checks)) != len(checks) or any(cid not in pack.checks for cid in checks):
         raise ValueError("CAMPAIGN_CHECKS_INVALID")
+    window_checks = []
+    if supply_window is not None:
+        if (type(supply_window) is not dict or set(supply_window) - {"checks", "wait_seconds"}
+                or type(supply_window.get("checks")) is not list or not supply_window["checks"]
+                or len(set(supply_window["checks"])) != len(supply_window["checks"])
+                or not set(supply_window["checks"]) <= SUPPLY_WINDOW_SUPPORTED_CHECKS & SUPPLY_WINDOW_CHECKS & set(checks)):
+            raise ValueError("CAMPAIGN_SUPPLY_WINDOW_INVALID")
+        window_checks = sorted(supply_window["checks"])
     executors = kubernetes_selection(pack, environments, checks)
     config = {
         "store": store,
@@ -163,10 +183,15 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
                    # The one-boot handoff removes the baseline Pod and loads the candidate model.
                    "transition_timeout": MAX_TRANSITION_SECONDS},
         "check_config": {cid: settings for cid in checks
-                         if cid in REVIEWED_NORMAL_CASES and (settings := reviewed_check_settings(cid))}
+                         if cid in REVIEWED_NORMAL_CASES and cid not in window_checks
+                         and (settings := reviewed_check_settings(cid))}
                          | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},
         "sides": {},
     }
+    if window_checks:
+        config["update"][SUPPLY_WINDOW_OPTION] = {
+            "mode": SUPPLY_WINDOW_MODE, "checks": window_checks,
+            "wait_seconds": supply_window.get("wait_seconds", SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS)}
     for cid, settings in SHARED_MEMBER_CHECK_CONFIG.items():
         if cid in checks:
             config["check_config"].setdefault(cid, {}).update(settings)

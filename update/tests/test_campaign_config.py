@@ -262,3 +262,34 @@ def test_supply_window_scope_is_the_decided_set_and_stays_outside_every_exclusio
     # The earlier exclusions stay as decided.
     assert campaign.SUPPLY_REBOOT_CHECKS == {"LIF-02", "PLT-03", "PLT-05", "SUP-13", "SUP-15", "SUP-16"}
     assert all(cid in PACK.checks and not PACK.checks[cid].retired for cid in campaign.SUPPLY_WINDOW_CHECKS)
+
+
+def test_supply_window_is_off_unless_asked_and_then_drops_only_its_normal_entry():
+    from guard.configuration import (SUPPLY_WINDOW_SUPPORTED_CHECKS, for_side, reviewed_check_settings,
+                                     supply_window_roles, supply_window_settings)
+    from tests.builders import environment
+    envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
+    targets = {side: Path(f"/owned/{side}-target.json") for side in ("baseline", "candidate")}
+    checks = ["SUP-05", "SUP-07", "PLT-01"]
+    off = campaign.build(PACK, envs, checks, targets)
+    assert "supply_window" not in off["update"]
+    assert off["check_config"]["SUP-05"] == reviewed_check_settings("SUP-05")
+    assert SUPPLY_WINDOW_SUPPORTED_CHECKS <= campaign.SUPPLY_WINDOW_CHECKS
+    sides = {side: {"check_config": {"SUP-05": {role: {name: f"/published/{side}/{role}-{name}.json"
+                                                       for name in ("target", "prepared")}
+                                                for role in ("normal", "challenge")}},
+                    "run_binding": {"SUP-05": {"record_producer": f"/producer/{side}/producer.pyz"}}}
+             for side in ("baseline", "candidate")}
+    on = campaign.build(PACK, envs, checks, targets, sides=sides, supply_window={"checks": ["SUP-05"]})
+    assert on["update"]["supply_window"] == {"mode": "after_main", "checks": ["SUP-05"], "wait_seconds": 2700}
+    assert "SUP-05" not in on["check_config"]
+    assert on["check_config"]["SUP-07"] == off["check_config"]["SUP-07"]
+    assert supply_window_settings(on)["checks"] == {"SUP-05"}
+    for side in ("baseline", "candidate"):
+        assert supply_window_roles(for_side(on, side), "SUP-05") == sides[side]["check_config"]["SUP-05"]
+    for window in ({"checks": ["SUP-07"]}, {"checks": ["LIF-02"]}, {"checks": []}, {"checks": ["SUP-05"], "x": 1},
+                   {"checks": ["SUP-05", "SUP-05"]}):
+        with pytest.raises(ValueError, match="^CAMPAIGN_SUPPLY_WINDOW_INVALID$"):
+            campaign.build(PACK, envs, checks, targets, supply_window=window)
+    with pytest.raises(ValueError, match="^CAMPAIGN_SUPPLY_WINDOW_INVALID$"):
+        campaign.build(PACK, envs, ["SUP-07", "PLT-01"], targets, supply_window={"checks": ["SUP-05"]})

@@ -1,3 +1,13 @@
+## 2026-12-04 — 공급 창 SUP-05 끝까지 연결(설정으로 켬, GPU 확인 전)
+
+- 한 일: `update.supply_window = {mode: after_main, checks: [SUP-05]}`를 켜면 판본마다 본 dispatch → `<side>-main-dispatched.txt` → front step 역할 Pod(정상·변경) → 공고 `<side>-supply-window.json` → guard가 역할 파일 bytes를 확인·고정 → 같은 attempt에서 SUP-05 dispatch → `<side>-dispatched.txt` 순서로 진행한다. 끄면 기존 한 번 기동 흐름 그대로다.
+  - 제품: `configuration.supply_window_settings/roles`(닫힌 설정 검증), 역할 파일 지연(`owned-supply-window/1`), 창 점검을 reviewed 정상 전용 범위에서 뺌, `application` handshake(대기 상한, 공고 확인, 실패 시 `SUPPLY_WINDOW_UNAVAILABLE`·`SUPPLY_WINDOW_INPUT_CHANGED` ABORTED, 진단 artifact), `core/run` 고정값 없으면 `SUPPLY_WINDOW_INPUTS_UNPINNED`, `run_binding` 공고 bytes로 target·prepared·producer 고정, supply_boot 실행기는 SUP-05 prepared 고정값을 받는다.
+  - 일괄: `campaign_config.build(..., supply_window=...)`, front step `supply_window.py`(역할 Pod·공고·정리·비용 진단), `supply_substitution_probe.py`(격리 사본, 변경 역할은 shard 한 개의 tensor bytes 반전, vLLM weight iterator CPU 소비, native17 센서), `supply_producer` SUP-05 사례, `campaign_update.execute`가 SUP-05에 창을 켠다.
+  - 설계와 코드가 달랐던 점: SUP-05 실행기는 정상·변경 역할의 target이 달라야 해서(같은 Pod 두 세션 불가) 역할마다 소유 namespace의 Pod를 따로 띄운다. 두 Pod가 같은 dispatch에서 함께 살아 있어야 하므로 L4 한 장으로는 둘 다 GPU를 가질 수 없어 역할 Pod는 GPU 없이 CPU로 소비한다(엔진 GPU 기동 아님).
+- 출처·판정: 실행기 출처(DECLARED, 생산자 미인증)와 `supply_boot_record_authenticated=false`를 그대로 둔다. 팩·판정 규칙은 바꾸지 않았다. 서명 기록을 만들지 않는다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_supply_window.py`(신규), `tests/test_campaign_config.py`(창 설정 조립), `.github/scripts/gpu63/test_supply_window.py`(신규), `test_supply_lab.py`(SUP-05 native 인자).
+- 막힌 것·남은 것: GPU 실측 전까지 준비 상태다. 기준 판본 SUP-05가 ABORTED이면 기존 reviewed 규칙으로 후보 판본 SUP-05도 실행 없이 ABORTED다. 실측 시간이 190분 상한을 넘을 수 있다. `release/reviewed-source.json`은 병합하는 쪽이 다시 만든다.
+
 ## 2026-12-04 — 공급 대조 추가 기동(공급 창): 기반 두 가지만 구현, 창 자체는 미연결
 
 - 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 둘째 항목)과 설계를 코드와 대조했다. 이번에는 아래 기반 두 가지만 넣었다. 일괄 동작은 바뀌지 않는다.

@@ -26,6 +26,11 @@ Request logging (OBS-09, 2026-12-04 user decision, campaign only): both versions
 This is a test-only exception to the enterprise policy against request bodies in logs; the trial
 requests carry only synthetic text and synthetic secrets, and the policy values stay unchanged.
 Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
+Supply window (2026-12-04 user decision "공급 대조 추가 기동 허용", SUP-05 first): after guard's main
+dispatch of a version (`<side>-main-dispatched.txt`) the front step removes that version's main Pod,
+boots its owned changed-supply role Pods (`supply_window`), publishes their role files and announces
+them; guard dispatches SUP-05 for that side in the same attempt, and the role namespaces go after
+`<side>-dispatched.txt`. Seconds and an estimated cost per side are in `result.json`.
 
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
 per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
@@ -44,6 +49,10 @@ from guard.collectors import sensor_chain
 from guard.executors import execution_scope
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
+import supply_window
+
+# Checks the per-version supply window runs (2026-12-04 decision; the front step has their producer).
+SUPPLY_WINDOW_CHECKS = supply_window.WINDOW_CHECKS
 
 # The composite lifecycle profile of each release in the MVP pair (operator data).
 CAMPAIGN_PROFILES = {"0.30.0": CAMPAIGN_030_PROFILE, "0.31.0": CAMPAIGN_031_PROFILE}
@@ -1022,11 +1031,15 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
 
 
 def campaign_configuration(pack, envs, checks, targets, states, store, scenarios, *, sides=None, roles=None,
-                           functional_roles=None):
-    """The one campaign TOML with each version's shared lifecycle prepared, callback manifests and LIF-07 scenarios."""
+                           functional_roles=None, supply_window=None):
+    """The one campaign TOML with each version's shared lifecycle prepared, callback manifests and LIF-07 scenarios.
+
+    `supply_window` (`{"checks": [...]}`) turns on the per-version supply window; its role files
+    and record producer arrive in `sides` (`supply_window.side_declarations`).
+    """
     from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
     from tools import campaign_config as campaign
-    config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store))
+    config = campaign.build(pack, envs, checks, targets, sides=sides, store=str(store), supply_window=supply_window)
     selected = config["update"]["allowed_checks"]
     # Every shared-session member gets the version's lifecycle prepared (2026-12-03 D1). On the stock
     # target the readers (LIF-10, LIF-12, REQ-12) qualify by the declared overlay and LIF-07 and LIF-14
@@ -1220,12 +1233,23 @@ def execute(args):
             collect_obs11(stock, kubeconfig, observed, baseline_dir, policy.values.get("OBS-11", {}), obs11["baseline"], result)
         candidate_target = published / "candidate-target.json"
         result["phase"] = "campaign-config"
+        # Supply window (2026-12-04 decision): the role producer exists before guard starts so the
+        # recipe binds it; the role files are only named here and published inside the window.
+        window_checks = [cid for cid in SUPPLY_WINDOW_CHECKS if cid in checks]
+        window = (supply_window.prepare(published, root / "supply-window-producer", args.reference, window_checks)
+                  if window_checks else None)
+        sides = supply_window.merge_sides(
+            {side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},
+            supply_window.side_declarations(published, window["producers"], window_checks) if window else None)
         config, assembly = campaign_configuration(
             pack, envs, checks, {"baseline": observed["target_path"], "candidate": candidate_target},
             states, root / "store", root / "scenarios",
-            sides={side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},
+            sides=sides,
             roles=role_settings(policy.values),
-            functional_roles=functional_role_settings(policy.values))
+            functional_roles=functional_role_settings(policy.values),
+            supply_window={"checks": window_checks} if window else None)
+        if window:
+            result["supply_window"] = {"checks": window_checks, "producer_sha256": window["digest"]}
         campaign.write(config, export / "campaign.toml")
         stock.save(export, "campaign-assembly.json", assembly)
         result.update(selected=checks, environments={"baseline": str(observed["environment_path"]),
@@ -1236,11 +1260,41 @@ def execute(args):
         print(result["phase"], flush=True)
         guard.start()
 
-        def remove_baseline():
+        def remove_main(state):
             # guard's transition waits for the baseline engine Pod to end inside a namespace that
             # stays (an owned namespace being deleted is UNVERIFIED). The namespace goes at the end.
-            remove_workloads(stock, kubeconfig, baseline)
+            # A supply window already removed this version's workloads before its role Pods.
+            if not state.get("main_removed"):
+                remove_workloads(stock, kubeconfig, state)
+                state["main_removed"] = True
             release_gpu(stock, kubeconfig, releases)
+
+        def remove_baseline():
+            remove_main(baseline)
+
+        remaining_seconds = lambda: max(0.0, (deadline - datetime.now(deadline.tzinfo)).total_seconds())
+
+        def run_window(side, state, env):
+            def open_window(attempt_id):
+                result["phase"] = f"supply-window-{side}"
+                print(result["phase"], flush=True)
+                try:
+                    remove_main(state)
+                except Exception as error:  # noqa: BLE001 - guard aborts the window checks with this notice
+                    code = stock.diagnostic(error)
+                    supply_window.write_announcement(run_dir, side, supply_window.unavailable(side, attempt_id, code),
+                                                     publish)
+                    return {"unavailable": code, "roles": {}}
+                return supply_window.open_side(stock, kubeconfig, context, root, side, env, state["release"], window,
+                                               run_dir, attempt_id, model_root=args.model_root,
+                                               reference=args.reference, namespaces=namespaces, publish=publish)
+
+            report = supply_window.window_step(
+                run_dir, side, guard_alive=guard.alive, open_window=open_window,
+                close_window=lambda opened: supply_window.close_side(stock, kubeconfig, opened, namespaces),
+                deadline=time.monotonic() + remaining_seconds())
+            result["supply_window"][side] = report
+            stock.save(export, f"supply-window-{side}.json", report)
 
         def start_candidate():
             result["phase"] = "start-" + candidate["release"]["version"]
@@ -1258,12 +1312,16 @@ def execute(args):
                                candidate["callback_manifests"], write=publish)
             publish(candidate_target, captured["target"])
 
-        remaining = (deadline - datetime.now(deadline.tzinfo)).total_seconds()
+        if window:
+            # The baseline window ends with guard's `baseline-dispatched.txt`, which the handoff waits for.
+            run_window("baseline", baseline, observed["environment"])
         report = handoff(run_dir, guard_alive=guard.alive, remove_baseline=remove_baseline,
                          start_candidate=start_candidate,
                          publish_candidate=publish_candidate,
-                         deadline=time.monotonic() + max(0.0, remaining))
+                         deadline=time.monotonic() + remaining_seconds())
         stock.save(export, "handoff.json", report)
+        if window and report.get("candidate_published"):
+            run_window("candidate", candidate, declared)
         result["phase"] = "guard-update-finish"
         guard.thread.join(max(0.0, (deadline - datetime.now(deadline.tzinfo)).total_seconds()))
         stock.save(export, "executor-failures.json", {"schema": "byul-campaign-executor-failures/1",

@@ -175,7 +175,8 @@ class KubernetesSupplyBootExecutor:
     def validate_policy(self, check, values):
         if check.id not in contract.CHECK_PROFILES or getattr(check, "collection_profile", None) != contract.CHECK_PROFILES[check.id]:
             raise ValueError("SUPPLY_BOOT_PROFILE_UNSUPPORTED")
-        if self.expected_prepared_sha256_by_role and check.id not in {'SUP-15', 'SUP-16'}:
+        # SUP-05 receives the same byte pins from the supply window announcement (2026-12-04).
+        if self.expected_prepared_sha256_by_role and check.id not in {'SUP-05', 'SUP-15', 'SUP-16'}:
             raise ValueError('SUPPLY_BOOT_PREPARED_PINS_INVALID')
         if NORMAL_FILE_READS_OPTION in self.cfg:
             self.validate_configuration(check)

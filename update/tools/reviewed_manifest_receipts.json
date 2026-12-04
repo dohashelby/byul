@@ -1570,6 +1570,11 @@
       "manifest_sha256": "2f028fa11329808ae726a7b1c5ce611659a8913415bedfd4d61920ceb4faf9a7",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-04T06:35:46+00:00"
+    },
+    {
+      "manifest_sha256": "e179628fa00781a9b9966423210ffc16c2dff8b770378b0e2d07802a2b675001",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T08:21:50+00:00"
     }
   ]
 }

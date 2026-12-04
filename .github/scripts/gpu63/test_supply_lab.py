@@ -107,7 +107,13 @@ class ProducerTests(unittest.TestCase):
                 raw = sources["supply_" + name + "_probe.py"].decode()
                 for flag in [value for value in cmd if value.startswith("--")]:
                     self.assertIn('"' + flag + '"', raw, (cid, flag))
-                self.assertEqual("--native-session" in cmd, cid == "SUP-16")
+                self.assertEqual("--native-session" in cmd, cid in producer.NATIVE_CASES)
+            # The supply-window case never runs without its native role session.
+            with self.assertRaisesRegex(ValueError, "NATIVE_SESSION_REQUIRED"):
+                producer.probe_command({"check_id": "SUP-05", "role": "normal", "session": "b" * 32,
+                                        "target_sha256": "2" * 64}, root / "case")
+            self.assertEqual(producer.WINDOW_ONLY, {"SUP-05"})
+            self.assertIn("supply_substitution_probe.py", sources)
             (tools / "supply_reader_probe.py").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 producer.verify_bundle(archive, tools)

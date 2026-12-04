@@ -517,7 +517,7 @@ def run(args):
         except Exception as error:
             stock.save(folder, "passive-observation-error.json", error_details(error))
         configs = {"check_config": {}, "run_binding": {}}
-        cases = list(args.cases or supply_producer.CASES)
+        cases = list(args.cases or (cid for cid in supply_producer.CASES if cid not in supply_producer.WINDOW_ONLY))
         if not physical_gpu:
             cases = [cid for cid in cases if cid in ("LIF-02", "PLT-03", "PLT-05", "SUP-12")]
         for cid in cases:

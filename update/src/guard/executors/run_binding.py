@@ -50,7 +50,7 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, GATEWAY_RECORD_SNA
                                  NORMAL_SAFETENSORS_READER_OPTION,
                                  NORMAL_SERVING_READINESS_OPTION, NORMAL_STARTUP_LOAD_OPTION,
                                  NORMAL_STREAM_OPTION, RETRY_NONOCCURRENCE_OPTION, RETRY_RECORD_SNAPSHOT_OPTION,
-                                 SUP05_CONFIG_PARSER_OPTION)
+                                 SUP05_CONFIG_PARSER_OPTION, SUPPLY_WINDOW_DIGEST_KEYS, SUPPLY_WINDOW_SUPPORTED_CHECKS)
 from guard.models import canonical_json, sha256_hex
 
 SCHEMA = 'guard-run-binding/1'
@@ -300,6 +300,12 @@ def keys_for(check) -> tuple[str, ...]:
 
 def is_supply_record_binding(check) -> bool:
     return (check.id in SUPPLY_RECORD_CHECKS and check.executor == 'supply_boot'
+            and {1, 3}.issubset(stages_for(check)))
+
+
+def is_supply_window_binding(check) -> bool:
+    """Paired role files published in the supply window and pinned from its announcement (2026-12-04)."""
+    return (check.id in SUPPLY_WINDOW_SUPPORTED_CHECKS and check.executor == 'supply_boot'
             and {1, 3}.issubset(stages_for(check)))
 
 
@@ -601,7 +607,11 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
             or type(executor_cfg) is not dict or executor_cfg.get('input_mode') != 'common-records'):
         raise RunBindingUnavailable('RUN_BINDING_RANK_COMMON_SCOPE_INVALID')
     supply_digests = expected_supply_record_digests
-    if supply_digests is not None and (
+    # Supply-window role files: the prepared and target bytes the coordinator pinned from the
+    # front step's announcement (2026-12-04); SUP-15/16 keep their recipe-bound prepared pins.
+    supply_window = (supply_digests is not None and is_supply_window_binding(check)
+                     and type(supply_digests) is dict and set(supply_digests) == SUPPLY_WINDOW_DIGEST_KEYS)
+    if supply_digests is not None and not supply_window and (
             not is_supply_record_binding(check) or type(supply_digests) is not dict
             or set(supply_digests) != {'normal', 'challenge', 'record_producer'}):
         raise RunBindingUnavailable('RUN_BINDING_SUPPLY_RECORD_FILE_SCOPE_INVALID')
@@ -782,6 +792,16 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
                 except (OSError, ValueError):
                     raise RunBindingUnavailable(f'RUN_BINDING_SUPPLY_{role.upper()}_PREPARED_CHANGED') from None
                 values[key] = files[key] = sha256_hex(canonical_json(manifest))
+            elif supply_window and key in {'supply_normal_target_sha256', 'supply_challenge_target_sha256'}:
+                from guard.adapters.vllm_file_read_sensor import dependency
+                from guard.runtime.bounded import strict_json
+                role = key.split('_')[1]
+                try:
+                    target = strict_json(dependency(executor_cfg[role]['target'], supply_digests[role + '_target']),
+                                         limit=_MAX_JSON)
+                except (KeyError, OSError, TypeError, ValueError):
+                    raise RunBindingUnavailable(f'RUN_BINDING_SUPPLY_{role.upper()}_TARGET_CHANGED') from None
+                values[key] = files[key] = sha256_hex(canonical_json(target))
             else:
                 values[key] = files[key] = file_hash(check.id, key, executor_cfg)
         if (normal_file_reads and expected_target_sha256 is not None

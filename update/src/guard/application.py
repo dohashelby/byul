@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 
 from guard.adapters.model_inventory import inventory
 from guard.adapters.engine_provider import get_provider
@@ -336,6 +337,15 @@ def _prepare_update_inputs(pack, envs, cfg):
     _validate_requested_normal_scopes(cfg, pack, allowed_checks)
     prepared = update_inputs(envs, _update_config_for_execution(pack, cfg, allowed_checks))
     bounded_metadata_scopes(prepared[1].values(), pack, allowed_checks)
+    from guard.configuration import supply_window_roles, supply_window_settings
+    window = supply_window_settings(cfg)
+    if window is not None:
+        # A malformed window stops before any PLAN or attempt, never falls back to one boot.
+        if prepared[0] != "external":
+            raise ValueError("SUPPLY_WINDOW_CONFIGURATION_INVALID")
+        for side_settings in prepared[1].values():
+            for check_id in window["checks"]:
+                supply_window_roles(side_settings, check_id)
     return prepared, allowed_checks
 
 
@@ -452,6 +462,179 @@ def _record_attempt(run_dir: Path, attempt_id: str):
         os.fsync(stream.fileno())
 
 
+# Supply window handshake (2026-12-04 user decision "공급 대조 추가 기동 허용"). Per side:
+# main dispatch → shared-session finalize → `<side>-main-dispatched.txt` → the front step boots
+# the changed-supply role Pods and writes `<side>-supply-window.json` → guard verifies and pins
+# the announced role-file bytes → window dispatch → `<side>-dispatched.txt` (the existing
+# handoff marker). Markers and the announcement are operator handoff files, not EVD.
+SUPPLY_WINDOW_ANNOUNCEMENT_SCHEMA = "byul-supply-window/1"
+SUPPLY_WINDOW_UNAVAILABLE = "SUPPLY_WINDOW_UNAVAILABLE"
+SUPPLY_WINDOW_INPUT_CHANGED = "SUPPLY_WINDOW_INPUT_CHANGED"
+_SUPPLY_WINDOW_FILE_LIMIT = 262144
+# Indirection points for tests; the run uses the real monotonic clock and sleep.
+_supply_window_clock = None
+_supply_window_sleep = None
+_SUPPLY_WINDOW_POLL_SECONDS = 1.0
+
+
+def _supply_window_plan(cfg, plan, side_cfgs):
+    """The window of this run: its checks (selected only), wait, per-side role paths and main scope."""
+    from guard.configuration import SUPPLY_WINDOW_ERROR, supply_window_roles, supply_window_settings
+    settings = supply_window_settings(cfg)
+    if settings is None:
+        return None
+    selected = {item.check_id for item in plan.items if item.selected}
+    checks = settings["checks"] & selected
+    if not checks:
+        return None
+    roles = {side: {cid: supply_window_roles(c, cid) for cid in sorted(checks)} for side, c in side_cfgs.items()}
+    files = [{Path(path) for check in by_check.values() for role in check.values() for path in role.values()}
+             for by_check in roles.values()]
+    if len(files) == 2 and files[0] & files[1]:
+        raise ValueError(SUPPLY_WINDOW_ERROR)  # Each version publishes its own role files.
+    return {"checks": frozenset(checks), "main": frozenset(selected - checks),
+            "wait_seconds": settings["wait_seconds"], "roles": roles}
+
+
+def _record_marker(run_dir: Path, name: str, attempt_id: str):
+    with (run_dir / name).open("x", encoding="utf-8") as stream:
+        stream.write(attempt_id + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _read_handoff_file(path) -> bytes:
+    """Bytes of one regular, non-symlink handoff file within the bound."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= _SUPPLY_WINDOW_FILE_LIMIT:
+            raise ValueError(SUPPLY_WINDOW_INPUT_CHANGED)
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(_SUPPLY_WINDOW_FILE_LIMIT + 1)
+        after = os.fstat(fd)
+        if len(raw) != before.st_size or (before.st_ino, before.st_size, before.st_mtime_ns) != (
+                after.st_ino, after.st_size, after.st_mtime_ns):
+            raise ValueError(SUPPLY_WINDOW_INPUT_CHANGED)
+        return raw
+    finally:
+        os.close(fd)
+
+
+def _verify_supply_window(raw, side, attempt_id, roles, side_raw):
+    """Pins per window check from one announcement, or ValueError(SUPPLY_WINDOW_INPUT_CHANGED).
+
+    Every role file must be the configured path and still hold the announced bytes; the
+    producer is the side's recipe-bound `[run_binding.<CHECK>].record_producer`.
+    """
+    from guard.configuration import SUPPLY_WINDOW_ROLE_FILES, SUPPLY_WINDOW_ROLES
+    from guard.executors.run_binding import RunBindingUnavailable, producer_sha256
+    from guard.runtime.bounded import strict_json
+    try:
+        document = strict_json(raw, limit=_SUPPLY_WINDOW_FILE_LIMIT)
+        if (type(document) is dict and set(document) == {"schema", "side", "attempt_id", "diagnostics"}
+                and document["schema"] == SUPPLY_WINDOW_ANNOUNCEMENT_SCHEMA and document["side"] == side
+                and document["attempt_id"] == attempt_id and type(document["diagnostics"]) is dict
+                and set(document["diagnostics"]) == {"unavailable"} and type(document["diagnostics"]["unavailable"]) is str
+                and re.fullmatch(r"[A-Z][A-Z0-9_]{0,117}", document["diagnostics"]["unavailable"])):
+            # The front step could not prepare this side's window and says so with a code.
+            raise _SupplyWindowUnavailable(document["diagnostics"]["unavailable"])
+        if (type(document) is not dict or not {"schema", "side", "attempt_id", "checks"} <= set(document)
+                or set(document) - {"schema", "side", "attempt_id", "checks", "diagnostics"}
+                or document["schema"] != SUPPLY_WINDOW_ANNOUNCEMENT_SCHEMA or document["side"] != side
+                or document["attempt_id"] != attempt_id or type(document["checks"]) is not dict
+                or set(document["checks"]) != set(roles)):
+            raise ValueError
+        pins = {}
+        for check_id, paths in roles.items():
+            announced = document["checks"][check_id]
+            if type(announced) is not dict or set(announced) != set(SUPPLY_WINDOW_ROLES):
+                raise ValueError
+            digests = {}
+            for role in SUPPLY_WINDOW_ROLES:
+                entry = announced[role]
+                if type(entry) is not dict or set(entry) != set(SUPPLY_WINDOW_ROLE_FILES):
+                    raise ValueError
+                for name in SUPPLY_WINDOW_ROLE_FILES:
+                    item = entry[name]
+                    if (type(item) is not dict or set(item) != {"path", "sha256"} or item["path"] != paths[role][name]
+                            or type(item["sha256"]) is not str or re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) is None
+                            or sha256_hex(_read_handoff_file(paths[role][name])) != item["sha256"]):
+                        raise ValueError
+                digests[role] = entry["prepared"]["sha256"]
+                digests[role + "_target"] = entry["target"]["sha256"]
+            digests["record_producer"] = producer_sha256(side_raw["run_binding"][check_id]["record_producer"])
+            pins[check_id] = digests
+        return document, pins
+    except _SupplyWindowUnavailable:
+        raise
+    except (KeyError, TypeError, ValueError, OSError, RunBindingUnavailable):
+        raise ValueError(SUPPLY_WINDOW_INPUT_CHANGED) from None
+
+
+class _SupplyWindowUnavailable(ValueError):
+    """The front step announced that it could not prepare the window (its code is the message)."""
+
+
+def _await_supply_window(run_dir: Path, side: str, wait_seconds: int):
+    """Raw announcement bytes once the front step publishes them, or None after the bounded wait."""
+    import time
+    clock = _supply_window_clock or time.monotonic
+    sleep = _supply_window_sleep or time.sleep
+    path = run_dir / f"{side}-supply-window.json"
+    deadline = clock() + wait_seconds
+    while not path.exists():
+        if clock() >= deadline:
+            return None
+        sleep(_SUPPLY_WINDOW_POLL_SECONDS)
+    return _read_handoff_file(path)
+
+
+def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, result):
+    """Wait, verify and pin one side's window inputs; on failure the window checks abort with the cause."""
+    started = utcnow()
+    report = {"schema": "byul-supply-window-guard/1", "side": side, "checks": sorted(window["checks"]),
+              "waited_seconds": None, "announcement_sha256": None, "pinned": False, "abort_reason": None}
+    import time
+    clock = _supply_window_clock or time.monotonic
+    begin = clock()
+    reason = None
+    try:
+        raw = _await_supply_window(run_dir, side, window["wait_seconds"])
+    except (OSError, ValueError):
+        raw, reason = None, SUPPLY_WINDOW_INPUT_CHANGED
+    report["waited_seconds"] = round(clock() - begin, 3)
+    if raw is None and reason is None:
+        reason = SUPPLY_WINDOW_UNAVAILABLE
+    if raw is not None:
+        report["announcement_sha256"] = sha256_hex(raw)
+        try:
+            _, pins = _verify_supply_window(raw, side, attempt_id, window["roles"][side], side_cfg.raw)
+        except _SupplyWindowUnavailable as exc:
+            reason = SUPPLY_WINDOW_UNAVAILABLE
+            report["front_step_code"] = str(exc)
+        except ValueError:
+            reason = SUPPLY_WINDOW_INPUT_CHANGED
+        else:
+            side_cfg.supply_window_digests.update(pins)
+            report["pinned"] = True
+    if reason is not None:
+        report["abort_reason"] = reason
+        for check_id in window["checks"]:
+            side_cfg.check_abort_reasons.setdefault(check_id, reason)
+    report["started_at"] = started.isoformat()
+    from guard.models import canonical_json
+    try:
+        artifact = _diagnostic_artifact(store, f"supply-window-{side}.json", canonical_json(report))
+        result.diagnostics.append(artifact)
+        result.diagnostic_refs.append(
+            f"Supply window {side} (not EVD): {artifact.path}; pinned={report['pinned']}"
+            + (f"; {reason}" if reason else ""))
+    except Exception:
+        result.errors.append("SUPPLY_WINDOW_DIAGNOSTIC_STORE_UNAVAILABLE")
+    return report
+
+
 def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, replace_manual,
                       target_paths, target_snapshots, normal_file_hashes):
     mode, side_cfgs, managed = prepared
@@ -474,9 +657,14 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
         set(c.executors.values()) == {"common-input"} for c in rc.side_configs.values()
     )
     result = _TrialResult()
+    window = _supply_window_plan(cfg, plan, side_cfgs) if mode == "external" else None
 
-    def dispatch(side):
-        result.evidence.extend(run_plan_locked(store, pack, plan, rc, only_side=side))
+    def dispatch(side, check_ids=None):
+        if check_ids is None:
+            result.evidence.extend(run_plan_locked(store, pack, plan, rc, only_side=side))
+        elif check_ids:
+            # One pass of a side split by the supply window; an empty pass has nothing to dispatch.
+            result.evidence.extend(run_plan_locked(store, pack, plan, rc, only_side=side, check_ids=check_ids))
     kube_transition = None
     transition_cfgs, transition_executors = _kubernetes_transition_configurations(side_cfgs)
     reviewed = bool(side_cfgs) and all(reviewed_normal_executors(c) for c in side_cfgs.values())
@@ -519,9 +707,21 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                     result.errors.append(f"{side.value}: KUBERNETES_TRANSITION_UNVERIFIED; operator recovery required; GPU release unverified")
             if target_paths.get(side.value) and (kube_transition is None or kube_transition.candidate_binding != "after_baseline"):
                 _pin_prebound_kubernetes_targets(side_cfg.raw, env, target_paths[side.value], target_snapshots)
-            dispatch(side)
-            if not side_cfg.abort_reason:
-                _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
+            if window is None:
+                dispatch(side)
+                if not side_cfg.abort_reason:
+                    _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
+            else:
+                dispatch(side, window["main"])
+                if not side_cfg.abort_reason:
+                    # The main Pod's lifecycle session closes before the window, as without one.
+                    _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
+                # A side or check that already stops never asks the front step for a window:
+                # without `<side>-main-dispatched.txt` the front step sees only the handoff marker.
+                if not side_cfg.abort_reason and not all(side_cfg.check_abort_reasons.get(cid) for cid in window["checks"]):
+                    _record_marker(run_dir, f"{side.value}-main-dispatched.txt", rc.attempt_id)
+                    _supply_window_side(store, run_dir, side.value, side_cfg, rc.attempt_id, window, result)
+                dispatch(side, window["checks"])
             _record_side_dispatched(run_dir, side.value, rc.attempt_id)
             if side == Side.baseline and any(
                 e.execution.cleanup_errors or

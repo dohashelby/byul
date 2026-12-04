@@ -212,8 +212,86 @@ def reviewed_entry_scope(raw, declared_checks):
                 optional.update(cid for cid, (name, option) in REVIEWED_RECORD_CASES.items()
                                 if implementations.get(name) == "kubernetes"
                                 and type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
-        return frozenset(declared_checks) & (REVIEWED_NORMAL_CASES.keys() | optional)
+        # A supply-window check runs its paired roles on the ordinary path, never a normal-only entry.
+        return frozenset(declared_checks) & (REVIEWED_NORMAL_CASES.keys() | optional) - supply_window_checks(raw)
     return declared_checks
+
+
+# Supply window (2026-12-04 user decision "공급 대조 추가 기동 허용"): after one version's main
+# dispatch the operator front step boots that version's changed-supply role Pods, publishes
+# their role files, and guard dispatches the window checks of that side within the same
+# attempt. The role files are written after guard starts, so the recipe binds their paths
+# and defers their bytes (`owned-supply-window/1`); guard pins the bytes the front step
+# announces before the window dispatch. Off unless `update.supply_window` is requested.
+SUPPLY_WINDOW_OPTION = "supply_window"
+SUPPLY_WINDOW_MODE = "after_main"
+SUPPLY_WINDOW_BINDING = "owned-supply-window/1"
+SUPPLY_WINDOW_ERROR = "SUPPLY_WINDOW_CONFIGURATION_INVALID"
+# Checks with an implemented window path. Other decided supply checks wait for their own
+# producers or decisions (signed-record source, SUP-03/04 pass rules, SUP-08 model).
+SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"SUP-05"})
+SUPPLY_WINDOW_ROLES = ("normal", "challenge")
+SUPPLY_WINDOW_ROLE_FILES = ("target", "prepared")
+# Raw-byte pins one window check receives: each role's prepared and target file, and the
+# record producer whose identity the role records must carry.
+SUPPLY_WINDOW_DIGEST_KEYS = frozenset({"normal", "challenge", "normal_target", "challenge_target", "record_producer"})
+SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS = 2700
+SUPPLY_WINDOW_MAX_WAIT_SECONDS = 3600
+
+
+def supply_window_settings(raw):
+    """`{"checks": frozenset, "wait_seconds": int}` of a requested window, or None when off.
+
+    Only an explicit external review campaign can request it. Any other shape is refused,
+    so a malformed request never silently falls back to the one-boot flow.
+    """
+    options = raw.get("update", {}) if type(raw) is dict else None
+    if type(options) is not dict or SUPPLY_WINDOW_OPTION not in options:
+        return None
+    value = options[SUPPLY_WINDOW_OPTION]
+    allowed = options.get("allowed_checks")
+    if (type(value) is not dict or not {"mode", "checks"} <= set(value) <= {"mode", "checks", "wait_seconds"}
+            or value["mode"] != SUPPLY_WINDOW_MODE or type(value["checks"]) is not list or not value["checks"]
+            or any(type(cid) is not str or cid not in SUPPLY_WINDOW_SUPPORTED_CHECKS for cid in value["checks"])
+            or len(set(value["checks"])) != len(value["checks"])
+            or type(allowed) is not list or not set(value["checks"]) <= set(allowed)
+            or options.get(REVIEWED_NORMAL_OPTION) is not True or options.get("mode", "external") != "external"):
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    wait = value.get("wait_seconds", SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS)
+    if type(wait) is not int or not 1 <= wait <= SUPPLY_WINDOW_MAX_WAIT_SECONDS:
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    return {"checks": frozenset(value["checks"]), "wait_seconds": wait}
+
+
+def supply_window_checks(raw):
+    settings = supply_window_settings(raw)
+    return settings["checks"] if settings is not None else frozenset()
+
+
+def supply_window_roles(side_raw, check_id):
+    """`{role: {"target": path, "prepared": path}}` of one side's window check, validated.
+
+    Only the two role files go in `[check_config.<CHECK>]`; a normal-only option of the
+    check would select another path and is refused with the window.
+    """
+    overlays = side_raw.get(CHECK_CONFIG) if type(side_raw) is dict else None
+    entry = overlays.get(check_id) if type(overlays) is dict else None
+    if type(entry) is not dict or set(entry) != set(SUPPLY_WINDOW_ROLES):
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    roles, paths = {}, []
+    for role in SUPPLY_WINDOW_ROLES:
+        section = entry[role]
+        if (type(section) is not dict or set(section) != set(SUPPLY_WINDOW_ROLE_FILES)
+                or any(type(section[name]) is not str or not section[name] for name in SUPPLY_WINDOW_ROLE_FILES)):
+            raise ValueError(SUPPLY_WINDOW_ERROR)
+        roles[role] = {name: section[name] for name in SUPPLY_WINDOW_ROLE_FILES}
+        paths.extend(Path(section[name]) for name in SUPPLY_WINDOW_ROLE_FILES)
+    bindings = side_raw.get("run_binding")
+    binding = bindings.get(check_id) if type(bindings) is dict else None
+    if (len(set(paths)) != len(paths) or type(binding) is not dict or set(binding) != {"record_producer"}
+            or type(binding["record_producer"]) is not str or not binding["record_producer"]):
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    return roles
 
 
 REVIEWED_OPTION_SHARED_WITH_SIBLING = "REVIEWED_NORMAL_OPTION_SHARED_WITH_SIBLING"
@@ -337,6 +415,7 @@ def requested_input_paths(config, *, base_dir=None):
     """Yield approved local input paths and whether discovery is deferred."""
     validate_requested_config(config)
     normal_file_reads = normal_file_reads_requested(config)
+    window_checks = supply_window_checks(config)
     deferred_paths = set()
     staged_observers = set()
     staged_candidate = config.get("update", {}).get("kubernetes_candidate_binding") == "after_baseline"
@@ -399,6 +478,12 @@ def requested_input_paths(config, *, base_dir=None):
                         # written after that Pod is up; its hash is bound when the check runs (2026-11-30).
                         deferred = deferred or (staged_candidate and key == "manifest" and location[:2] == ("sides", "candidate")
                                                 and ("engine_sensor" in location or location[2:3] == ("check_config",)))
+                        # Supply-window role files are published after the side's main dispatch; the
+                        # recipe binds their paths and guard pins the announced bytes (2026-12-04).
+                        if (key in SUPPLY_WINDOW_ROLE_FILES and len(location) >= 3
+                                and location[-3] == CHECK_CONFIG and location[-2] in window_checks
+                                and location[-1] in SUPPLY_WINDOW_ROLES):
+                            deferred = SUPPLY_WINDOW_BINDING
                         yield field, path, deferred
                         if key in _MANIFEST_FILES and not deferred:
                             for asset in manifest_assets(path):

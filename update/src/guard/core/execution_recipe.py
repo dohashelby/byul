@@ -67,7 +67,9 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
     normal_file_reads = normal_file_reads_requested(cfg)
     for location, path, deferred in requested_input_paths(cfg):
         if deferred:
-            inputs.setdefault(str(path), {'binding': 'owned-candidate-after-baseline/1'})
+            # A string names its own late binding (supply window); True is the staged candidate.
+            binding = deferred if isinstance(deferred, str) else 'owned-candidate-after-baseline/1'
+            inputs.setdefault(str(path), {'binding': binding})
             continue
         normal_file = (normal_file_reads and location[-1] in {'prepared', 'reference_manifest'}
                        and location[-3:-1] in {('supply_boot', 'normal'), ('SUP-05', 'normal')})

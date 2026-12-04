@@ -45,8 +45,24 @@ def run(version,output):
         batch_total_file_bytes=268435456,collections=items)
     assert not review['sampled_active_native_file_bytes_match_independent_selection']
     assert 'native_scope_selection_incomplete' in review['missing'] and not review['whole_scope_complete']
+    source=parent/'installed.py';source.write_bytes(b'EXAMPLE_READ_ONLY_SOURCE_NEVER_IMPORTED=True\n')
+    approval['artifacts'].extend([config['artifacts'][0],{'root':'entry','relative':source.name,'role':'source',
+        'sha256':reader.sha(source.read_bytes()),'max_bytes':1024,'require_executable_mapping':False}])
+    full_raw=artifacts.canonical(approval)
+    full_args=dict(probe_config=config,approved_raw=full_raw,approved_sha256=reader.sha(full_raw),
+        batch_total_file_bytes=268435456,collection_scope='approved_selection')
+    full_plan=scope.prepare_native_scope(envelope,**full_args)
+    assert sum(len(c['artifacts']) for c in full_plan['planned_configs'])==3
+    full_items=[{'config':c,'envelope':collect(c)} for c in full_plan['planned_configs']]
+    full_review=scope.review_native_scope(envelope,collections=full_items,**full_args)
+    assert all(item['collection_usable'] for item in full_review['collections'])
+    source_rows=[row for item in full_review['collections'] for row in item['packet']['artifacts'] if row['role']=='source']
+    assert len(source_rows)==1 and source_rows[0]['file']['sha256']==reader.sha(source.read_bytes())
+    assert not source_rows[0]['mapped_through_collection'] and source_rows[0]['file']['complete_file_hashed']
+    assert not full_review['approved_selection_comparison_complete'] and not full_review['byte_mismatches']
+    assert not full_review['actual_native_calls_or_content_consumption_verified']
     output.write_text(json.dumps({'schema':'byul-native-b-native-scope-linux-direct/1','origin':'EXAMPLE','version':version,
-        'actual_engine_or_GPU_called':False,'review':review,'approval_file':approval,
+        'actual_engine_or_GPU_called':False,'review':review,'explicit_selection_review':full_review,'approval_file':approval,
         'automatic_approval_from_observed_paths':False},sort_keys=True),encoding='utf-8')
 
 

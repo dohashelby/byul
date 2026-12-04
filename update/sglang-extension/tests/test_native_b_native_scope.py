@@ -108,3 +108,87 @@ def test_duplicate_selected_and_unselected_physical_identity_is_not_overwritten(
     config,packet,envelope,approval,raw=setup()
     packet['unselected_executable_files'][0].update(device_major=0,device_minor=1,inode=2)
     with pytest.raises(ValueError,match='PHYSICAL_IDENTITY_AMBIGUOUS'):prepare(config,envelope,raw)
+
+
+def approved_source_setup(version='0.5.23'):
+    config,packet,envelope,approval,raw=setup(version)
+    approval['artifacts'].append({**deepcopy(config['artifacts'][0]),'relative':'installed.py',
+        'role':'source','sha256':'b'*64,'require_executable_mapping':False})
+    return config,envelope,artifacts.canonical(approval)
+
+
+def source_collection(planned):
+    _,_,packet,envelope=world(planned['version']);selected=planned['artifacts'][0]
+    packet['artifacts'][0].update(root=selected['root'],relative_sha256=reader.sha(selected['relative'].encode()),
+        role=selected['role'],executable_segments_before=0,executable_segments_after=0,mapped_through_collection=False)
+    packet['artifacts'][0]['file'].update(sha256=selected['sha256'],elf_magic_observed=False)
+    packet['artifacts'][0]['file']['identity'][1]=8
+    packet['unselected_executable_files']=[
+        {'device_major':0,'device_minor':1,'inode':2,'segments':1,'path_sha256':reader.sha(b'/EXAMPLE/approved/native.so'),'deleted_path_observed':False},
+        {'device_major':1,'device_minor':1,'inode':3,'segments':1,'path_sha256':reader.sha(b'/EXAMPLE/approved/other.so'),'deleted_path_observed':False}]
+    packet['unselected_executable_file_count']=2
+    envelope['stdin_sha256']=reader.sha(artifacts.canonical(planned))
+    return {'config':deepcopy(planned),'envelope':envelope}
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_explicit_approval_scope_collects_unmapped_source_without_claiming_execution(version):
+    config,envelope,raw=approved_source_setup(version)
+    args=dict(probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),batch_total_file_bytes=10)
+    default=scope.prepare_native_scope(envelope,**args)
+    assert [a['relative'] for c in default['planned_configs'] for a in c['artifacts']]==['other.so']
+    assert default['collection_scope']=='sampled_native'
+    plan=scope.prepare_native_scope(envelope,collection_scope='approved_selection',**args)
+    assert plan['selection_ready'] and plan['approved_selection_file_count']==3
+    items=[source_collection(c) if c['artifacts'][0]['role']=='source' else batch_collection(c)
+        for c in plan['planned_configs']]
+    result=scope.review_native_scope(envelope,collections=items,collection_scope='approved_selection',**args)
+    assert result['approved_selection_comparison_complete'] and result['approved_selection_complete_file_bytes_match']
+    assert not result['actual_native_calls_or_content_consumption_verified']
+    assert not result['approval_origin_authenticated'] and not result['policy_enforcement_verified']
+    assert not result['all_runtime_dependency_loads_verified'] and not result['whole_scope_complete']
+    normal=scope.review_native_scope(envelope,collections=[batch_collection(c) for c in default['planned_configs']],**args)
+    assert not normal['approved_selection_comparison_complete']
+
+
+@pytest.mark.parametrize('damage',['missing-source','source-mismatch','required-mapping'])
+def test_explicit_scope_keeps_unmapped_missing_deviation_and_required_mapping_separate(damage):
+    config,envelope,raw=approved_source_setup()
+    if damage=='required-mapping':
+        approval=__import__('json').loads(raw);approval['artifacts'][-1].update(role='native_dependency',require_executable_mapping=True)
+        raw=artifacts.canonical(approval)
+    args=dict(probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),batch_total_file_bytes=10,collection_scope='approved_selection')
+    plan=scope.prepare_native_scope(envelope,**args)
+    if damage=='required-mapping':
+        assert not plan['selection_ready'] and any(r['reason']=='approved_required_mapping_unobserved' for r in plan['unresolved'])
+        return
+    items=[source_collection(c) if c['artifacts'][0]['role']=='source' else batch_collection(c) for c in plan['planned_configs']]
+    index=next(i for i,item in enumerate(items) if item['config']['artifacts'][0]['role']=='source')
+    if damage=='missing-source':items.pop(index)
+    else:
+        p=items[index]['envelope']['packet'];p['artifacts'][0]['file']['sha256']='0'*64
+        p['artifacts'][0]['declared_digest_matches']=False;p['all_selected_declared_digests_match']=False
+    result=scope.review_native_scope(envelope,collections=items,**args)
+    assert not result['approved_selection_complete_file_bytes_match']
+    assert result['approved_selection_comparison_complete']==(damage=='source-mismatch')
+    assert bool(result['byte_mismatches'])==(damage=='source-mismatch')
+
+
+@pytest.mark.parametrize('value',[[],{},None,'all-observed-autoapproved'])
+def test_collection_scope_is_explicit_and_malformed_values_reject_cleanly(value):
+    config,envelope,raw=approved_source_setup()
+    with pytest.raises(ValueError,match='COLLECTION_SCOPE_INVALID'):
+        scope.prepare_native_scope(envelope,probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),
+            batch_total_file_bytes=100,collection_scope=value)
+
+
+@pytest.mark.parametrize('selection',['sampled_native','approved_selection'])
+def test_mapping_requirement_is_preserved_for_observed_native_even_if_approval_did_not_require_it(selection):
+    config,packet,envelope,approval,raw=setup();approval['artifacts'][1]['require_executable_mapping']=False
+    raw=artifacts.canonical(approval)
+    args=dict(probe_config=config,approved_raw=raw,approved_sha256=reader.sha(raw),batch_total_file_bytes=100,collection_scope=selection)
+    plan=scope.prepare_native_scope(envelope,**args);item=batch_collection(plan['planned_configs'][0])
+    item['envelope']['packet']['artifacts'][0].update(executable_segments_after=0,mapped_through_collection=False)
+    result=scope.review_native_scope(envelope,collections=[item],**args)
+    assert 'native_scope_selected_mapping_not_stable' in result['missing']
+    assert not result['approved_selection_comparison_complete'] and not result['sampled_scope_comparison_complete']

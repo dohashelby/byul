@@ -249,7 +249,7 @@ class SupplyExecution:
         output.append(("native-scope-review.json", canonical_json(review)))
         draft.config["native_scope_status"] = (
             "BYTE_DEVIATION_RECORDED" if review["byte_mismatches"] else
-            "SAMPLED_COMPARISON_COMPLETE" if review["sampled_scope_comparison_complete"]
+            "APPROVED_SELECTION_COMPARISON_COMPLETE" if review["approved_selection_comparison_complete"]
             else "NATIVE_SCOPE_COVERAGE_INCOMPLETE"
         )
 

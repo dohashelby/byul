@@ -38,7 +38,10 @@ def sampled_files(config,packet):
     return result
 
 
-def prepare_native_scope(probe_envelope,*,probe_config,approved_raw,approved_sha256,batch_total_file_bytes):
+def prepare_native_scope(probe_envelope,*,probe_config,approved_raw,approved_sha256,batch_total_file_bytes,
+        collection_scope='sampled_native'):
+    if type(collection_scope) is not str or collection_scope not in ('sampled_native','approved_selection'):
+        raise ValueError('SGLANG_NATIVE_SCOPE_COLLECTION_SCOPE_INVALID')
     reader.validate_input(probe_config)
     if type(approved_raw) is not bytes or not reader.digest(approved_sha256) or reader.sha(approved_raw)!=approved_sha256:
         raise ValueError('SGLANG_NATIVE_SCOPE_APPROVAL_BYTES_UNVERIFIED')
@@ -75,6 +78,13 @@ def prepare_native_scope(probe_envelope,*,probe_config,approved_raw,approved_sha
         if existing:reused.append({'identity':list(key),'path_sha256':row['path_sha256'],'approved_sha256':entry['sha256']})
         else:selected[row['path_sha256']]=deepcopy(entry)
     if not observed:unresolved.append({'reason':'current_executable_map_inventory_empty'})
+    if collection_scope=='approved_selection':
+        reused_paths={row['path_sha256'] for row in reused}
+        for path_hash,entry in by_path.items():
+            if path_hash in selected or path_hash in reused_paths:continue
+            if entry['require_executable_mapping'] and path_hash not in by_observed_path:
+                unresolved.append({'path_sha256':path_hash,'reason':'approved_required_mapping_unobserved'})
+            selected[path_hash]=deepcopy(entry)
     plans=[];chunk=[];planned_limit=0
     for path_hash,entry in sorted(selected.items()):
         if chunk and (len(chunk)==64 or planned_limit+entry['max_bytes']>batch_total_file_bytes):
@@ -86,17 +96,20 @@ def prepare_native_scope(probe_envelope,*,probe_config,approved_raw,approved_sha
     for config in plans:reader.validate_input(config)
     omitted=probe['packet']['unselected_executable_details_omitted']
     return {'schema':'guard-sglang-native-scope-preparation/1','scope':{k:deepcopy(probe_config[k]) for k in SCOPE},
+        'collection_scope':collection_scope,'approved_selection_file_count':len(approved),
         'approved_selection_sha256':approved_sha256,'probe_config':deepcopy(probe_config),'probe_envelope':deepcopy(probe_envelope),
         'probe_packet_sha256':probe['packet_sha256'],'sampled_executable_file_identities':[list(key) for key in sorted(observed)],
+        'sampled_executable_path_sha256':sorted(by_observed_path),
         'sampled_executable_file_details_omitted':omitted,'reused_probe_files':reused,'unresolved':unresolved,
         'planned_configs':plans,'selection_ready':not unresolved and not omitted,
         'all_selected_file_bytes_verified':False,'all_runtime_dependency_loads_verified':False,
         'approval_origin_authenticated':False,'whole_scope_complete':False}
 
 
-def review_native_scope(probe_envelope,*,probe_config,approved_raw,approved_sha256,batch_total_file_bytes,collections):
+def review_native_scope(probe_envelope,*,probe_config,approved_raw,approved_sha256,batch_total_file_bytes,collections,
+        collection_scope='sampled_native'):
     plan=prepare_native_scope(probe_envelope,probe_config=probe_config,approved_raw=approved_raw,
-        approved_sha256=approved_sha256,batch_total_file_bytes=batch_total_file_bytes)
+        approved_sha256=approved_sha256,batch_total_file_bytes=batch_total_file_bytes,collection_scope=collection_scope)
     if type(collections) is not list or len(collections)>8192:raise ValueError('SGLANG_NATIVE_SCOPE_COLLECTION_LIST_INVALID')
     expected={reader.sha(artifacts.canonical(config)):config for config in plan['planned_configs']}
     seen=set();gaps=[];facts=[];mismatches=[];set_before=plan['sampled_executable_file_identities']
@@ -119,10 +132,16 @@ def review_native_scope(probe_envelope,*,probe_config,approved_raw,approved_sha2
         packet=result['packet'];sample=sampled_files(expected[key],packet)
         if packet['unselected_executable_details_omitted']:gaps.append('native_scope_map_detail_omitted')
         if [list(k) for k in sorted(sample)]!=set_before:gaps.append('native_scope_active_set_changed_between_collections')
-        if any(not row['mapped_through_collection'] for row in packet['artifacts']):gaps.append('native_scope_selected_mapping_not_stable')
+        if any((collection_scope=='sampled_native' or selected['require_executable_mapping']
+                or reader.sha(_path(expected[key],selected).encode()) in plan['sampled_executable_path_sha256'])
+                and not row['mapped_through_collection']
+                for selected,row in zip(expected[key]['artifacts'],packet['artifacts'])):
+            gaps.append('native_scope_selected_mapping_not_stable')
     if seen!=set(expected):gaps.append('native_scope_planned_collection_missing')
     return {'schema':'guard-sglang-native-scope-review/1','preparation':plan,'collections':facts,'missing':sorted(set(gaps)),
         'byte_mismatches':mismatches,'sampled_scope_comparison_complete':not gaps,
         'sampled_active_native_file_bytes_match_independent_selection':not gaps and not mismatches,
+        'approved_selection_comparison_complete':collection_scope=='approved_selection' and not gaps,
+        'approved_selection_complete_file_bytes_match':collection_scope=='approved_selection' and not gaps and not mismatches,
         'all_runtime_dependency_loads_verified':False,'actual_native_calls_or_content_consumption_verified':False,
         'approval_origin_authenticated':False,'policy_enforcement_verified':False,'whole_scope_complete':False}

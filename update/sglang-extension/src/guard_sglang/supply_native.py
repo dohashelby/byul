@@ -59,7 +59,8 @@ def bind_native_selection(original, *, version, image_digest, proof):
 def collect_native_scope(probe, probe_config, selection, *, approval_sha256, budget, collect, deadline_seconds=300):
     """Follow only the batches B27 derived from the explicitly approved selection."""
     common = {"probe_config": probe_config, "approved_raw": selection,
-              "approved_sha256": sha256_hex(selection), "batch_total_file_bytes": budget}
+              "approved_sha256": sha256_hex(selection), "batch_total_file_bytes": budget,
+              "collection_scope": "approved_selection"}
     planned = prepare_native_scope(probe, **common)
     deadline = monotonic() + deadline_seconds
     batches, collections, raw_artifacts = [], [], []
@@ -89,9 +90,10 @@ def collect_native_scope(probe, probe_config, selection, *, approval_sha256, bud
         "reused_probe_files": planned["reused_probe_files"], "unresolved": planned["unresolved"],
         "sampled_executable_file_details_omitted": planned["sampled_executable_file_details_omitted"],
         "planned_batches": len(planned["planned_configs"]), "batches": batches,
+        "collection_scope": planned["collection_scope"],
+        "approved_selection_file_count": planned["approved_selection_file_count"],
         "missing": result["missing"], "byte_mismatches": result["byte_mismatches"],
-        "sampled_scope_comparison_complete": result["sampled_scope_comparison_complete"],
-        "sampled_active_native_file_bytes_match_independent_selection":
-            result["sampled_active_native_file_bytes_match_independent_selection"],
+        "approved_selection_comparison_complete": result["approved_selection_comparison_complete"],
+        "approved_selection_complete_file_bytes_match": result["approved_selection_complete_file_bytes_match"],
         "approval_origin_authenticated": False, "whole_scope_complete": False,
     }, raw_artifacts

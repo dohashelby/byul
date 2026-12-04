@@ -1,5 +1,6 @@
 """Exact fixed text requests and session HMACs; no termination/retry verdict."""
 import ast
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import stat
@@ -62,6 +63,228 @@ def sglang_reuse_a_gateway_response_fingerprint(response_headers, private_raw=No
     if not result['gaps']:
         result['asgi_request_hmac_sha256'] = fingerprint(key, 'asgi-header', value.encode('ascii'))
         result['response_id_candidate_collected'] = True
+    return result
+
+
+@dataclass(frozen=True)
+class SglangReuseAGatewayNativeCapture:
+    """Internal live-issuer result; no JSON/configuration capability loader.
+
+    Main must check actual current owner, process, channel and source first.
+    A hash, source label or offline fixture cannot issue this capability.
+    """
+    role: str
+    scope_sha256: str
+    originals_sha256: frozenset[str]
+    process_identity_sha256: str
+    boot_sha256: str
+    source_sha256: str
+    verification_receipt_sha256: str
+
+
+def sglang_reuse_a_review_gateway_native_originals(originals, *, original_sha256, scope,
+        prepared, private_raw=None, expected_key_sha256=None, gateway_projector=None,
+        gateway_projector_sha256=None, runtime_source_pins=None,
+        verify_live_capture=None, trusted_source_pins=None):
+    """Current one-request correspondence only; no transport, arming or verdict.
+
+    Reparse exact native wire and reuse the existing C Gateway journal reader.
+    Without all internal live-capture results, record witnesses stay None.
+    Policy/result records, audit-writer authentication and delivery are separate.
+    """
+    import inspect
+    from .candidate_recording_files import _context, _integer
+    from .sglang_request_identity_sensor import _dependency
+    from .sglang_request_identity_collection import sglang_reuse_a_capture_original_packet
+    from .sglang_scheduler_flow_analysis import analyze, _source_reference, _CLOCK
+    from .vllm_lifecycle_sensor import code_digest
+    from guard.models import Ref
+
+    def fail(): raise ValueError('SGLANG_GATEWAY_NATIVE_ORIGINAL_BINDING_INVALID')
+    def hash_value(v): return type(v) is str and re.fullmatch('[0-9a-f]{64}', v) is not None
+    def json_original(name, limit):
+        raw = originals[name]
+        if (type(raw) is not bytes or not 0 < len(raw) <= limit
+                or not hash_value(original_sha256.get(name)) or sha256_hex(raw) != original_sha256[name]): fail()
+        value = strict_json(raw, limit=limit)
+        if type(value) is not dict: fail()
+        return value
+
+    names = {'client','journal','native','packet','selection','runtime_source'}
+    roles = {'client','gateway','native','selection'}
+    keys = {'schema','cycle_id','version','side','plan_ref','policy_ref','environment_ref','attempt_id',
+        'target_sha256','binding_sha256','source_manifest_sha256','slot','session','method','path',
+        'gateway_expected','producer_contexts','target_instance'}
+    if (type(scope) is not dict or set(scope) != keys or scope['schema'] != 'guard-sglang-gateway-native-scope/1'
+            or scope['version'] != prepared.get('version') or scope['slot'] not in {'lif12','req12'}
+            or scope['side'] not in {'baseline','candidate','single'} or scope['method'] != 'POST'
+            or scope['path'] != '/v1/chat/completions'
+            or any(type(scope[k]) is not str or not 0 < len(scope[k]) <= 128 for k in ('cycle_id','attempt_id'))
+            or any(not hash_value(scope[k]) for k in ('target_sha256','binding_sha256','source_manifest_sha256'))
+            or type(scope['producer_contexts']) is not dict or set(scope['producer_contexts']) != roles
+            or any(not _context(c) for c in scope['producer_contexts'].values())): fail()
+    for key, kind in (('plan_ref','PLAN'),('policy_ref','POL'),('environment_ref','ENV')):
+        try:
+            valid_ref = Ref.model_validate(scope[key]).kind == kind
+        except (ValueError, TypeError):
+            fail()
+        if not valid_ref: fail()
+    identity = prepared.get('request_identity', {}).get(scope['slot'])
+    if type(identity) is not dict or scope['session'] != identity['session']: fail()
+    key_metadata = prepared.get('private_files', {}).get(session_paths(scope['slot'])[1], {})
+    if private_raw is not None and (expected_key_sha256 != key_metadata.get('sha256')
+            or type(private_raw) is not bytes or len(private_raw) != key_metadata.get('bytes')): fail()
+    scope_sha = sha256_hex(canonical_json(scope))
+    result = {'schema':'guard-sglang-gateway-native-request-execution-witness/1',
+        'scope_sha256':scope_sha,'data_origin':'EXAMPLE','source_event_metadata_candidate':None,
+        'record_witnesses':{'request':None,'execution':None},'verified_capture_receipts':{},'gaps':[],
+        'request_selection_armed':False,'producer_authenticated':False,'principal_identity_verified':False,
+        'actual_client_receipt_verified':False,'device_completion_verified':False,
+        'cross_process_clock_mapping_verified':False,'collection_deadline_verified':False,
+        'policy_or_result_record_produced':False,'whole_scope_complete':False}
+    if (type(originals) is not dict or set(originals) - names or type(original_sha256) is not dict
+            or set(original_sha256) != set(originals)): fail()
+    missing = names - set(originals)
+    if missing:
+        result['gaps'] = ['original_unprovided:' + name for name in sorted(missing)]
+        return result
+    client = json_original('client', 65536)
+    native = json_original('native', 16*1024**2)
+    packet = json_original('packet', 12*1024**2)
+    selection = json_original('selection', 65536)
+    source = json_original('runtime_source', 65536)
+    journal = originals['journal']
+    if (type(journal) is not bytes or not 0 < len(journal) <= 2*1024**2
+            or sha256_hex(journal) != original_sha256['journal']): fail()
+    if (set(client) != {'schema','scope_sha256','method','path','status','capture_complete',
+            'response_headers','response_body_sha256','response_body_bytes','context','started_ns','finished_ns'}
+            or client['schema'] != 'guard-sglang-owned-gateway-normal-receipt/1'
+            or client['scope_sha256'] != scope_sha or client['method'] != scope['method'] or client['path'] != scope['path']
+            or type(client['status']) is not int or client['status'] != 200 or client['capture_complete'] is not True
+            or not hash_value(client['response_body_sha256']) or not _integer(client['response_body_bytes'])
+            or client['context'] != scope['producer_contexts']['client']
+            or not _integer(client['started_ns']) or not _integer(client['finished_ns'])
+            or client['started_ns'] > client['finished_ns']): fail()
+    header = sglang_reuse_a_gateway_response_fingerprint(client['response_headers'], private_raw,
+        expected_session=scope['session'], expected_key_sha256=expected_key_sha256,
+        response_source_sha256=original_sha256['client'])
+    if not header['response_id_candidate_collected']:
+        result['gaps'] = header['gaps']; return result
+    rid, = [r[1] for r in client['response_headers'] if r[0].lower() == 'x-request-id']
+    if (set(source) != {'schema','scope_sha256','backend_kind','sources','context','target_instance'}
+            or source['schema'] != 'guard-sglang-gateway-runtime-source-binding/1'
+            or source['scope_sha256'] != scope_sha or source['backend_kind'] != 'sglang'
+            or type(runtime_source_pins) is not dict or not runtime_source_pins
+            or set(runtime_source_pins) != {'runtime/src/serving_runtime/gateway/' + name
+                for name in ('http_handler.py','backend.py','relay.py','engine_client.py','request_flow.py')}
+            or any(not hash_value(v) for v in runtime_source_pins.values()) or source['sources'] != runtime_source_pins
+            or source['context'] != scope['producer_contexts']['gateway']
+            or source['target_instance'] != scope['target_instance']): fail()
+    if gateway_projector is None:
+        result['gaps'] = ['current_gateway_journal_projector_unprovided']; return result
+    if (not inspect.isfunction(gateway_projector) or gateway_projector.__name__ != 'project_attempt'
+            or gateway_projector.__module__ != 'guard.adapters.sglang_audit_auth_runtime_records'
+            or not hash_value(gateway_projector_sha256)): fail()
+    projector_raw = _dependency(gateway_projector.__code__.co_filename, gateway_projector_sha256)
+    compiled = compile(projector_raw, gateway_projector.__code__.co_filename, 'exec', dont_inherit=True, optimize=0)
+    code = [v for v in compiled.co_consts if type(v) is type(gateway_projector.__code__)
+        and v.co_qualname == 'project_attempt']
+    if len(code) != 1 or code_digest(code[0]) != code_digest(gateway_projector.__code__): fail()
+    gateway = gateway_projector(journal, expected={**scope['gateway_expected'],
+        'request_sha256':sha256_hex(rid.encode('ascii'))})
+    if (gateway.get('schema') != 'guard-sglang-runtime-gateway-attempt/1'
+            or gateway.get('same_gateway_attempt_correlated') is not True
+            or gateway.get('upstream_request_sha256') != sha256_hex(rid.encode('ascii'))):
+        result['gaps'] = ['gateway_started_final_upstream_relation_unverified']; return result
+    final = [strict_json(line, limit=128*1024) for line in journal.splitlines()
+        if sha256_hex(line) == gateway['final_line_sha256']]
+    if (len(final) != 1 or type(scope['target_instance']) is not dict
+            or set(scope['target_instance']) != {'pod_uid','container_id','image_digest','restart_count'}
+            or any(final[0].get('target', {}).get(k) != v for k,v in scope['target_instance'].items())): fail()
+    projection, raw_packet = sglang_reuse_a_capture_original_packet(packet, prepared, slot=scope['slot'], action='seal')
+    if (native.get('schema') != 'guard-bound-candidate-request-identity-collection/1'
+            or any(native.get(k) != scope[k] for k in ('target_sha256','binding_sha256','environment_ref'))
+            or native.get('container_identity_stable') is not True or native.get('projection') != projection
+            or native.get('packet_sha256') != sha256_hex(raw_packet)
+            or projection['all_current_process_contexts_verified'] is not True): fail()
+    if (set(selection) != {'schema','scope_sha256','session','selected_request_hmac_sha256',
+            'selected_invocation_hmac_sha256','context','permit_nonce','eligible_post_count',
+            'valid_from_ns','consumed_ns','valid_through_ns'}
+            or selection['schema'] != 'guard-sglang-gateway-one-request-selection-receipt/1'
+            or selection['scope_sha256'] != scope_sha or selection['session'] != scope['session']
+            or selection['selected_request_hmac_sha256'] != header['asgi_request_hmac_sha256']
+            or not hash_value(selection['selected_invocation_hmac_sha256'])
+            or type(selection['permit_nonce']) is not str or re.fullmatch('[0-9a-f]{32}',selection['permit_nonce']) is None
+            or type(selection['eligible_post_count']) is not int or selection['eligible_post_count'] != 1
+            or selection['context'] != scope['producer_contexts']['native']
+            or selection['context'] != scope['producer_contexts']['selection']
+            or any(not _integer(selection[k]) for k in ('valid_from_ns','consumed_ns','valid_through_ns'))
+            or not selection['valid_from_ns'] <= selection['consumed_ns'] <= selection['valid_through_ns']): fail()
+    trial = {'case_id':'before','attempted':True,'external_request_hmac_sha256':header['asgi_request_hmac_sha256']}
+    analysis = analyze(prepared, native, [trial], scope['slot'])
+    result['native_collection_gaps'] = sorted(set(projection.get('gaps', [])) | set(analysis.get('gaps', [])))
+    lifetime = analysis['request_lifetime_evidence']['before']
+    inv = selection['selected_invocation_hmac_sha256']
+    records = projection['recordings']
+    starts = [(e,r) for r in records for e in r['summary']['asgi'] if e['phase']=='APP_ENTER']
+    if (len(starts) != 1 or starts[0][0]['asgi_invocation_hmac_sha256'] != inv
+            or starts[0][0]['asgi_request_hmac_sha256'] != header['asgi_request_hmac_sha256']
+            or starts[0][1]['summary']['context'] != selection['context']
+            or lifetime['asgi_invocation_hmac_sha256'] != inv or lifetime['assignment'] is None):
+        result['gaps'] = ['single_selected_asgi_assignment_unobserved']; return result
+    entry, frontend = starts[0]
+    asgi = [e for e in frontend['summary']['asgi'] if e['asgi_invocation_hmac_sha256']==inv]
+    ends = [e for e in asgi if e['phase']=='APP_RETURN']
+    status = [e for e in asgi if e['phase']=='RESPONSE_START_SEND_RETURN' and e['http_status']==200]
+    bodies = [e for e in asgi if e['phase']=='BODY_SEND_RETURN' and e['more_body'] is False]
+    if (len(ends)!=1 or len(status)!=1 or len(bodies)!=1
+            or not selection['consumed_ns'] <= entry['monotonic_ns'] <= status[0]['monotonic_ns']
+                <= bodies[0]['monotonic_ns'] <= ends[0]['monotonic_ns'] <= selection['valid_through_ns']):
+        result['gaps'] = ['selected_asgi_response_return_unobserved']; return result
+    rows = [r for r in analysis['trials']['before'] if r['phase']=='RETURN' and r['source_pair_verified'] is True
+        and r['assignment_invocation_hmac_sha256']==[inv] and r['source_reference'] is not None
+        and all(r['process_context'][k]==selection['context'][k] for k in _CLOCK)
+        and lifetime['assignment'] is not None and entry['monotonic_ns']<=r['started_ns']<=r['finished_ns']<=ends[0]['monotonic_ns']]
+    pairs = [(w,r) for w in rows if w['point']=='TpModelWorker.forward_batch_generation'
+        for r in rows if r['point']=='ModelRunner.forward' and r['parent_encloses_call'] is True
+        and r['parent_operation']==w['operation'] and r['process_context']==w['process_context']
+        and w['started_ns']<=r['started_ns']<=r['finished_ns']<=w['finished_ns']]
+    if not pairs:
+        result['gaps'] = ['same_request_python_worker_pair_unobserved']; return result
+    candidate = {'asgi_request_hmac_sha256':header['asgi_request_hmac_sha256'],
+        'asgi_invocation_hmac_sha256':inv,'native_request_hmac_sha256':lifetime['native_request_hmac_sha256'],
+        'gateway_started_line_sha256':gateway['started_line_sha256'],'gateway_final_line_sha256':gateway['final_line_sha256'],
+        'asgi_source_references':[_source_reference(frontend,seq=e['seq']) for e in (entry,status[0],bodies[0],ends[0])],
+        'assignment_source_reference':lifetime['assignment']['source_reference'],
+        'worker_source_references':[row['source_reference'] for pair in pairs for row in pair],
+        'asgi_boundaries':[{'phase':e['phase'],'monotonic_ns':e['monotonic_ns'],
+            'context':selection['context'],'source_reference':_source_reference(frontend,seq=e['seq'])}
+            for e in (entry,status[0],bodies[0],ends[0])],
+        'worker_boundaries':[{'point':row['point'],'started_ns':row['started_ns'],'finished_ns':row['finished_ns'],
+            'context':row['process_context'],'source_reference':row['source_reference']} for pair in pairs for row in pair],
+        'python_worker_pair_count':len(pairs),'original_sha256':dict(original_sha256),
+        'producer_authenticated':False,'device_completion_verified':False,'whole_scope_complete':False}
+    result['source_event_metadata_candidate'] = candidate
+    if verify_live_capture is not None and not callable(verify_live_capture): fail()
+    role_originals = {'client':{'client'},'gateway':{'journal','runtime_source'},
+        'native':{'native','packet'},'selection':{'selection'}}
+    for role in sorted(roles):
+        expected = frozenset(original_sha256[k] for k in role_originals[role])
+        cap = verify_live_capture(role,scope_sha,expected) if verify_live_capture else None
+        context = scope['producer_contexts'][role]
+        if (type(cap) is not SglangReuseAGatewayNativeCapture or cap.role!=role or cap.scope_sha256!=scope_sha
+                or type(cap.originals_sha256) is not frozenset or cap.originals_sha256!=expected
+                or cap.process_identity_sha256!=sha256_hex(canonical_json(context)) or cap.boot_sha256!=context['boot_sha256']
+                or type(trusted_source_pins) is not dict or not hash_value(trusted_source_pins.get(role))
+                or cap.source_sha256!=trusted_source_pins[role] or not hash_value(cap.verification_receipt_sha256)):
+            result['gaps'].append('live_capture_unverified:'+role)
+        else: result['verified_capture_receipts'][role] = cap.verification_receipt_sha256
+    if scope['producer_contexts']['client'] in [r['summary']['context'] for r in records]+[scope['producer_contexts']['gateway']]:
+        result['gaps'].append('independent_client_process_unverified')
+    if not result['gaps']:
+        result['record_witnesses'] = {record:{**candidate,'record':record,
+            'live_source_correspondence_verified':True,'managed_audit_record_arrival_verified':False}
+            for record in ('request','execution')}
     return result
 
 

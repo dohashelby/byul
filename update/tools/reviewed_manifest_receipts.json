@@ -2030,6 +2030,11 @@
       "manifest_sha256": "bc7d4487bd53f892a098678094a731280e25eb2601a20a60f52c68bc3f568ae1",
       "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-04T05:37:28.105205+00:00"
+    },
+    {
+      "manifest_sha256": "e7ef0a538e919df7cd36747df1e831494ba16946e5e69f889359f30c21fd6a5c",
+      "reviewed_by": "Codex / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T05:43:58.049201+00:00"
     }
   ]
 }

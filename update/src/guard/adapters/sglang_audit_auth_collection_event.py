@@ -223,13 +223,27 @@ def review_event_read(*, scope, selection, source_read, journal_read,
 
 
 def review_notice_set(*, scope, selections, notice_originals, reference_clocks, base_error_ms):
+    """Legacy management-only structural reader; other names remain refused."""
+    if type(selections) is not list or any(type(r) is not dict for r in selections): _fail()
+    return review_bound_notice_set(scope=scope, selections=selections, notice_originals=notice_originals,
+        reference_clocks=reference_clocks, base_error_ms=base_error_ms,
+        record_bindings={'access': [r.get('event_key') for r in selections]} if type(selections) is list else {})
+
+
+def review_bound_notice_set(*, scope, selections, notice_originals, reference_clocks, base_error_ms,
+                            record_bindings):
     """Validate distinct existing marker/ack/context pairs with ONE clock bound.
 
     This is structural consumption only: it does not authenticate a producer,
     establish occurrence, attach notices to the singleton publisher, or relax
-    the five-record policy. Management notices remain access-only.
+    the five-record policy. Callers must bind keys to actual typed source/sink
+    originals separately. A supplied key list is data, never issuer authority.
     """
     scope_sha = scope_digest(scope)
+    if (type(record_bindings) is not dict or not record_bindings
+            or not set(record_bindings) <= {'access', 'request', 'policy', 'execution', 'result'}
+            or any(type(keys) is not list or not keys or len(keys) > 64 or not all(_hash(k) for k in keys)
+                   or len(set(keys)) != len(keys) for keys in record_bindings.values())): _fail()
     if (type(selections) is not list or not 1 <= len(selections) <= 64
             or type(notice_originals) is not list or len(notice_originals) != len(selections)
             or type(reference_clocks) is not list or not reference_clocks or not _int(base_error_ms)):
@@ -238,7 +252,8 @@ def review_notice_set(*, scope, selections, notice_originals, reference_clocks, 
     fields = {'record', 'event_key', 'event_at_ms', 'absence_confirmed_through_ms',
         'recovery_started_ms', 'detection_deadline_ms', 'alert_deadline_ms', 'max_clock_uncertainty_ms'}
     for row in selections:
-        if (type(row) is not dict or set(row) != fields or row['record'] != 'access'
+        if (type(row) is not dict or set(row) != fields or type(row['record']) is not str or row['record'] not in record_bindings
+                or row['event_key'] not in record_bindings[row['record']]
                 or not _hash(row['event_key']) or row['event_key'] in by_key
                 or not all(_int(row[k]) for k in fields - {'record', 'event_key'})): _fail()
         by_key[row['event_key']] = row
@@ -287,7 +302,7 @@ def review_notice_set(*, scope, selections, notice_originals, reference_clocks, 
                 (detection, row['detection_deadline_ms']), (alert, row['alert_deadline_ms'])))
                 else 'LATE' if detection[0] > row['detection_deadline_ms'] or alert[0] > row['alert_deadline_ms']
                 else 'WITHIN_DEADLINES')
-        relations.append({'record': 'access', 'event_key': row['event_key'], 'marker_sha256': marker_sha,
+        relations.append({'record': row['record'], 'event_key': row['event_key'], 'marker_sha256': marker_sha,
             'ack_sha256': ack_sha, 'timing_state': state})
     return {'schema': 'guard-c-multiple-notice-structure/1', 'scope_sha256': scope_sha,
         'clock_uncertainty_ms': error, 'relations': relations, 'producer_authenticated': False,

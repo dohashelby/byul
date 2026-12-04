@@ -39,7 +39,7 @@ from serving_runtime.audit_plugin.context import (
 )
 from serving_runtime.audit_plugin.lab_inject import (is_lab_inject_enabled,
                                                      maybe_run_lab_17_2_injection, maybe_run_lab_17_3_injection)
-from serving_runtime.audit_plugin.health import (
+from serving_runtime.common.audit_health import (
     AUDIT_HEARTBEAT_INTERVAL_S, AUDIT_HEARTBEAT_SCHEMA, AUDIT_HEARTBEAT_SUFFIX,
     AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA,
 )

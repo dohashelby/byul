@@ -80,6 +80,26 @@ def load_incident_clock_index(
     return {"clock_samples": list(samples.values())}
 
 
+def load_latest_clock_sample(
+    observation_path: str | Path,
+    *,
+    start_dt: datetime,
+    end_dt: datetime,
+    scope: tuple[str, str] | None,
+) -> dict | None:
+    """Keep the single-sample API for readers that require a direct sample."""
+    if scope is None or start_dt > end_dt:
+        return None
+    node, session = scope
+    index = load_incident_clock_index(observation_path, start_dt=start_dt, end_dt=end_dt, session=session)
+    midpoint = start_dt + (end_dt - start_dt) / 2
+    sample, resolution = resolve_clock_sample(index, node=node, at=midpoint, session=session)
+    if sample is None or resolution.get("derivation") != "direct":
+        return None
+    valid_from, valid_until = (timestamp(sample[key]) for key in ("valid_from", "valid_until"))
+    return sample if valid_from <= start_dt and end_dt <= valid_until else None
+
+
 @dataclass(frozen=True)
 class IncidentClockWindow:
     lower_ms: int

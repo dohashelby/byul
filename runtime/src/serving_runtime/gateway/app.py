@@ -78,7 +78,7 @@ from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.route_rejections import RouteRejections
 from serving_runtime.observation.store import JsonlStore
-from serving_runtime.audit_plugin.health import collect_audit_writer_health
+from serving_runtime.common.audit_health import collect_audit_writer_health
 
 
 class GatewayApp:

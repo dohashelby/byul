@@ -41,7 +41,7 @@ SOURCES = candidate_sources({
     LOADER: ('d17ab54969489de2338bea88190b4af78c8a1f66e866796f612ff554eea3cca9',
              _INDEX_SOURCES[LOADER]),
     MP: '11a1554380d1efa516bb481416c798798d5839f38ac3b0f379ef4b8b547f4d1b',
-}, (MP,))
+}, {MP: TARGETS[MP]})
 SCHEMA = 'guard-vllm-worker-shard-callback/1'
 MAX_FILES = 256
 

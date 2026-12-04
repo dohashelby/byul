@@ -366,6 +366,60 @@
           "--enable-prefix-caching"
         ]
       }
+    },
+    {
+      "role": "지원 판본",
+      "version": "0.32.0",
+      "images": [
+        "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+        "vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9"
+      ],
+      "pin_status": "candidate_pin",
+      "launch": {
+        "command": [
+          "/usr/local/bin/vllm-nonroot-entrypoint.sh"
+        ],
+        "model_argument": "positional",
+        "default_engine": "V1",
+        "engine": "V1",
+        "env": {}
+      },
+      "qualification": "기동 데이터는 레지스트리 linux/amd64 manifest·config(entrypoint vllm serve, VLLM_BUILD_COMMIT 5df63a72 = 태그 v0.32.0)가 0.31.0과 같다는 근거다. 비교 쌍이 아니고 GPU 기동·생산자 등록을 하지 않았다. 관측기 고정값은 docs/dev-1/vllm-032-033-pin-compare.md.",
+      "check_launch_args": {
+        "REQ-16": [
+          "--enable-prefix-caching"
+        ],
+        "REQ-17": [
+          "--enable-prefix-caching"
+        ]
+      }
+    },
+    {
+      "role": "지원 판본",
+      "version": "0.33.0",
+      "images": [
+        "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+        "vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3"
+      ],
+      "pin_status": "candidate_pin",
+      "launch": {
+        "command": [
+          "/usr/local/bin/vllm-nonroot-entrypoint.sh"
+        ],
+        "model_argument": "positional",
+        "default_engine": "V1",
+        "engine": "V1",
+        "env": {}
+      },
+      "qualification": "기동 데이터는 레지스트리 linux/amd64 manifest·config(entrypoint vllm serve, VLLM_BUILD_COMMIT 4ba787ec = 태그 v0.33.0)가 0.31.0과 같다는 근거다. 비교 쌍이 아니고 GPU 기동·생산자 등록을 하지 않았다. 관측기 고정값은 docs/dev-1/vllm-032-033-pin-compare.md.",
+      "check_launch_args": {
+        "REQ-16": [
+          "--enable-prefix-caching"
+        ],
+        "REQ-17": [
+          "--enable-prefix-caching"
+        ]
+      }
     }
   ]
 }

@@ -1,0 +1,58 @@
+{
+  "files": {
+    "vllm/model_executor/model_loader/weight_cache/daemon.py.txt": {
+      "sha256": "713527ff625a6ac43d7c39c016053991f56d2d127b2879ca8b7ed5428aa7a485",
+      "source": "vllm/model_executor/model_loader/weight_cache/daemon.py"
+    },
+    "vllm/model_executor/model_loader/weight_cache/ipc_loader.py.txt": {
+      "sha256": "4a30f246bd5865e7e026d4c3bf5753dcbd8dbe0b3186367bbafbd3bced06df01",
+      "source": "vllm/model_executor/model_loader/weight_cache/ipc_loader.py"
+    },
+    "vllm/v1/core/block_pool.py.txt": {
+      "sha256": "6d1e0d89b43e3b2ae396906b9c2f0551dbe192b60d05f8c1ca2d93a91bbbeea3",
+      "source": "vllm/v1/core/block_pool.py"
+    },
+    "vllm/v1/core/kv_cache_manager.py.txt": {
+      "sha256": "d08315437c6b07040d1b7e12d7bd7d6e966c976a286f05a9788098cfdd9754c7",
+      "source": "vllm/v1/core/kv_cache_manager.py"
+    },
+    "vllm/v1/executor/multiproc_executor.py.txt": {
+      "sha256": "948c15e09617b02e2d0746d9ee20b43168b083da71313d05f06b29a753f8570b",
+      "source": "vllm/v1/executor/multiproc_executor.py"
+    },
+    "vllm/v1/worker/gpu/cudagraph_utils.py.txt": {
+      "sha256": "ef2aae2eb3ec5ea97d4732f65c886b7a4688247721aacf23e536485e0ffc05ab",
+      "source": "vllm/v1/worker/gpu/cudagraph_utils.py"
+    },
+    "vllm/v1/worker/gpu/input_batch.py.txt": {
+      "sha256": "2e4c2ebdb2c1ce04026d15288f5408624d880f335735636985efa3a3209a56f2",
+      "source": "vllm/v1/worker/gpu/input_batch.py"
+    },
+    "vllm/v1/worker/gpu/model_runner.py.txt": {
+      "sha256": "5240fe8d62d403e466a4aa07a28fb7af5c0f1e9b9c3bb08c4003185bde461f87",
+      "source": "vllm/v1/worker/gpu/model_runner.py"
+    },
+    "vllm/v1/worker/gpu/sample/sampler.py.txt": {
+      "sha256": "620b0ff1bea504ebe61794b91ab07cdc243d3d05f8dea4c4044c374add76270b",
+      "source": "vllm/v1/worker/gpu/sample/sampler.py"
+    },
+    "vllm/v1/worker/gpu/states.py.txt": {
+      "sha256": "5ca84b57d4f4233ba4013ed42f44b7917cdd7a14b6ea4dabf4ba8de5c9d5f4d6",
+      "source": "vllm/v1/worker/gpu/states.py"
+    },
+    "vllm/v1/worker/gpu_input_batch.py.txt": {
+      "sha256": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+      "source": "vllm/v1/worker/gpu_input_batch.py"
+    },
+    "vllm/v1/worker/gpu_model_runner.py.txt": {
+      "sha256": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81",
+      "source": "vllm/v1/worker/gpu_model_runner.py"
+    }
+  },
+  "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+  "image_bytes_match": "태그 원본 bytes의 SHA-256이 이미지 설치 파일(engine-image-pins.yml 추출)과 모두 같다",
+  "license": "Apache-2.0 (LICENSE.txt)",
+  "repository": "https://github.com/vllm-project/vllm",
+  "tag": "v0.32.0",
+  "tag_commit": "5df63a7203cdb9328d824a27b682e77c7b9928be"
+}

@@ -2,7 +2,8 @@
 
 - 한 일: 일괄 실측 체인에서 callback `Finder`가 맨 앞에서 대상 모듈 전체를 가져가 수명주기 센서가 scheduler·engine core·input processor 등을 대조·기록하지 못하던 문제를 고쳤다. 체인 bootstrap이 두 센서의 Finder를 공유 Finder로 묶는다. 수명주기 대조·실행 뒤 callback이 원 함수에, 수명주기가 그 위에 감싸고, 같은 지점이면 callback의 `guard_outer`에 수명주기 wrapper를 적는다. 센서 파일·생산자 신원 bytes는 바꾸지 않았다. 실제 두 센서 Finder로 import 순서를, stand-in으로 같은 지점 공유를 보는 시험을 더했다.
 - 테스트 결과: 1차 고침(`199d225c`) CI 4개 통과. GPU 0.31.0 기동 확인에서 수명주기 verified 21→36, SELECTION 0→4. 1차는 같은 지점(`InputBatch.remove_request`)에서 callback 감싸기가 빠져 2차 고침을 했다. 비용 약 $0.27.
-- 다음 단계: 2차 고침 CI와 GPU 재확인(callback `InputBatch` 기록과 수명주기 기록이 함께 나오는지).
+- 2차 고침(`203a54d8`): CI 5개 통과. GPU 재확인에서 수명주기 verified 36·SELECTION 4와 callback 16행(gap 없음, 모두 자격 통과)이 함께 나왔다. 비용 약 $0.28.
+- 다음 단계: 0.30→0.31 일괄 실측을 다시 돌려 LIF-03·04·07·10·12·14, OBS-02, REQ-12 중단이 풀렸는지 확인(다른 세션 경로, 사용자 판단).
 - 막힌 것: 없음.
 
 ## 2026-12-04 — vLLM 0.31·0.32·0.33 GPU 기동 확인(비교·등록 아님)

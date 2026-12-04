@@ -77,3 +77,14 @@ def test_path_escape_is_gap(tmp_path):
 def test_image_reference_must_be_manifest_digest(tmp_path):
     with pytest.raises(ValueError, match="IMAGE_TREE_REFERENCE_INVALID"):
         tool.extract("docker.io/vllm/vllm-openai:v0.33.0", tmp_path)
+
+
+def test_registry_token_is_not_forwarded_to_another_host():
+    import urllib.request
+    handler = tool._NoCrossHostAuth()
+    request = urllib.request.Request("https://registry-1.docker.io/v2/r/blobs/sha256:x",
+                                     headers={"Authorization": "Bearer EXAMPLE"})
+    other = handler.redirect_request(request, None, 307, "redirect", {}, "https://cdn.example/blob?sig=1")
+    assert not other.has_header("Authorization")
+    same = handler.redirect_request(request, None, 307, "redirect", {}, "https://registry-1.docker.io/v2/r/blobs/y")
+    assert same.get_header("Authorization") == "Bearer EXAMPLE"

@@ -21,6 +21,7 @@ import re
 import shutil
 import sys
 import tarfile
+import urllib.parse
 import urllib.request
 from pathlib import Path, PurePosixPath
 
@@ -158,10 +159,23 @@ def _token(repo):
         return json.load(response)["token"]
 
 
+class _NoCrossHostAuth(urllib.request.HTTPRedirectHandler):
+    """레지스트리 토큰을 다른 호스트(blob CDN 서명 URL)로 넘기지 않는다. 넘기면 CDN이 400을 낸다."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            new.remove_header("Authorization")
+        return new
+
+
+_OPENER = urllib.request.build_opener(_NoCrossHostAuth)
+
+
 def _get(repo, path, token, accept=None):
     request = urllib.request.Request(f"https://registry-1.docker.io/v2/{repo}/{path}",
                                      headers={"Authorization": f"Bearer {token}", **({"Accept": accept} if accept else {})})
-    return urllib.request.urlopen(request, timeout=300)
+    return _OPENER.open(request, timeout=300)
 
 
 def extract(image, out, package="vllm"):

@@ -39,3 +39,16 @@ def test_usage_metadata_registry_requires_the_sglang_replay_profile():
         assert "sglang_usage_network_recording.py" in assets
     assert resolve_executor("boundary_egress", SAVED_USAGE_IMPL, engine="sglang", version="0.5.21") is None
     assert resolve_executor("boundary_egress", SAVED_USAGE_IMPL, engine="vllm", version="0.31.0") is None
+
+
+def test_sglang_recording_capture_provider_uses_packaged_reader():
+    from guard_sglang.native_b.initialization import prepare_initialization_session
+
+    _, _, receipt = prepare_initialization_session(RELEASES["candidate"])
+    provider = get_provider("sglang")
+    contract = provider.evidence_contract("sglang_owned_recording_capture", receipt, action="seal")
+    assert contract["action"] == "seal"
+    assert contract["session"] == receipt["session"]
+    assert callable(contract["project"])
+    assert not contract["current_target_and_assets_verified"]
+    assert not contract["producer_authenticated"]

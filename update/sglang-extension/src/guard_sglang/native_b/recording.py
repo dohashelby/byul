@@ -267,7 +267,7 @@ def parse_recording(raw, prepared):
             raise ValueError('SGLANG_SUPPLY_START_REQUIRED')
         elif event == 'MODULE':
             module, verified = p.get('module'), p.get('verified')
-            if (module not in sources or type(verified) is not bool
+            if (type(module) is not str or module not in sources or type(verified) is not bool
                     or verified and (set(p) not in ({'module','verified','source_sha256','code_sha256'},
                         {'module','verified','source_sha256','code_sha256','inherited'})
                         or p['source_sha256'] != sources[module] or not _hash(p['code_sha256'])

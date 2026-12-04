@@ -58,6 +58,16 @@ class SGLangProvider(EngineProvider):
             from .native_b.supply import prepare_supply_session
 
             return prepare_supply_session(*args, **kwargs)
+        if name == "sglang_owned_plugin_inventory":
+            from .native_b.inventory import plugin_inventory_contract
+
+            return plugin_inventory_contract(*args, **kwargs)
+        if name == "sglang_owned_recording_capture":
+            from .native_b.collection import recording_capture_contract
+            from .native_c.asset_sources import asset_bytes
+
+            reader = asset_bytes("assets/sglang_profiler_recording_reader_v1.py.txt")
+            return recording_capture_contract(*args, reader_template=reader, **kwargs)
         return super().evidence_contract(name, *args, **kwargs)
 
 

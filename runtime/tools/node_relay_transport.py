@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from typing import Any, Callable
 
@@ -12,6 +13,7 @@ from tools import node_agent_reader as reader
 AGENT_LABEL = "app=byul-node-agent"
 READER_PATH = "/opt/byul/runtime/tools/node_agent_reader.py"
 ASSETS_PATH = "/opt/byul/runtime/tools/node_agent_assets.py"
+_POD_NAME = re.compile(r"[a-z0-9](?:[-.a-z0-9]{0,251}[a-z0-9])?")
 
 
 class PullFailure(Exception):
@@ -45,6 +47,11 @@ class KubectlFetch:
         except OSError as error:
             raise PullFailure("EXEC_FAILED") from error
 
+    def _ready_on_node(self, pod: dict) -> bool:
+        status = pod["status"]
+        return (pod["spec"].get("nodeName") == self.node and status.get("phase") == "Running"
+                and any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", [])))
+
     def _find_pod(self) -> str:
         done = self._run([*self._base(), "get", "pods", "-l", AGENT_LABEL,
                           "--field-selector", f"spec.nodeName={self.node}", "-o", "json"])
@@ -53,9 +60,7 @@ class KubectlFetch:
         try:
             items = json.loads(done.stdout)["items"]
             for item in items:
-                ready = any(c.get("type") == "Ready" and c.get("status") == "True"
-                            for c in item.get("status", {}).get("conditions", []))
-                if item["spec"].get("nodeName") == self.node and item["status"].get("phase") == "Running" and ready:
+                if self._ready_on_node(item):
                     return item["metadata"]["name"]
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise PullFailure("AGENT_LOOKUP_FAILED") from error
@@ -86,3 +91,28 @@ class KubectlFetch:
         except PullFailure:
             self._pod = None  # look the Pod up again next time (it may have been replaced)
             raise
+
+
+class NamedKubectlFetch(KubectlFetch):
+    """Use a Role scoped to one node-agent Pod name."""
+
+    def __init__(self, agent_pod: str, **kwargs: Any):
+        if not _POD_NAME.fullmatch(agent_pod):
+            raise ValueError("invalid node-agent Pod name")
+        super().__init__(**kwargs)
+        self.agent_pod = agent_pod
+
+    def _find_pod(self) -> str:
+        name = self.agent_pod
+        done = self._run([*self._base(), "get", "pod", name, "-o", "json"])
+        if done.returncode != 0:
+            raise PullFailure("AGENT_LOOKUP_FAILED")
+        try:
+            pod = json.loads(done.stdout)
+            metadata = pod["metadata"]
+            if (metadata.get("name") == name and metadata.get("labels", {}).get("app") == "byul-node-agent"
+                    and not metadata.get("deletionTimestamp") and self._ready_on_node(pod)):
+                return name
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise PullFailure("AGENT_LOOKUP_FAILED") from error
+        raise PullFailure("AGENT_NOT_FOUND")

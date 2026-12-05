@@ -43,7 +43,7 @@ from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 from serving_runtime.observation.audit_health import AUDIT_HEARTBEAT_MAX_BYTES, AUDIT_HEARTBEAT_SUFFIX, parse_audit_heartbeat
 from tools import node_agent_reader as reader
 from tools.node_relay_gaplog import GapLogMixin, new_gap
-from tools.node_relay_transport import KubectlFetch, PullFailure
+from tools.node_relay_transport import KubectlFetch, NamedKubectlFetch, PullFailure
 
 STATE_SCHEMA = "node-observation-relay-state/1.0"
 PROVENANCE_SCHEMA = "node-observation-relay-provenance/1.0"
@@ -681,6 +681,7 @@ def _parser() -> argparse.ArgumentParser:
         (("command",), {"choices": ["run"]}),
         (("--context",), {"required": True}),
         (("--node",), {"required": True, "help": "engine node name"}),
+        (("--agent-pod",), {"help": "approved node-agent Pod name; use a named GET instead of a namespace list"}),
         (("--management-dir",), {"required": True}),
         (("--state-dir",), {"required": True}),
         (("--audit-dir",), {"default": None}),
@@ -711,8 +712,16 @@ def main(argv: list[str] | None = None, *, fetch: Callable[..., dict] | None = N
         parser.error("--asset-manifest and --asset-report go together")
 
     def transport() -> Callable[..., dict]:
-        return fetch or KubectlFetch(context=args.context, namespace=args.namespace, node=args.node,
-                                     kubectl=args.kubectl, asset_timeout_s=args.asset_timeout)
+        if fetch is not None:
+            return fetch
+        config = dict(context=args.context, namespace=args.namespace, node=args.node,
+                      kubectl=args.kubectl, asset_timeout_s=args.asset_timeout)
+        if args.agent_pod is None:
+            return KubectlFetch(**config)
+        try:
+            return NamedKubectlFetch(args.agent_pod, **config)
+        except ValueError as error:
+            parser.error(str(error))
 
     try:
         relay = Relay(transport(), node=args.node, management_dir=args.management_dir, state_dir=args.state_dir,

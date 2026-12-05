@@ -1182,6 +1182,37 @@ def test_the_agent_pod_is_looked_up_again_after_a_failure():
     assert run.commands[3][0][run.commands[3][0].index("exec") + 1] == "agent-2"
 
 
+def pinned_agent(name="agent-1", node=NODE, label="byul-node-agent", ready="True"):
+    doc = json.loads(pod_list((name, node, "Running", ready)))["items"][0]
+    doc["metadata"]["labels"] = {"app": label}
+    return json.dumps(doc)
+
+
+def test_pinned_agent_retries_only_the_named_pod():
+    run = FakeRun((0, pinned_agent(), ""), (1, "", ""), (0, pinned_agent(), ""), (0, answer(), ""))
+    fetch = relay_mod.NamedKubectlFetch("agent-1", context="ctx", namespace="serving-lab", node=NODE, runner=run)
+    with pytest.raises(relay_mod.PullFailure):
+        fetch(["check"])
+    assert fetch(["check"])["ok"] is True
+    assert [command[5:9] for command, _ in run.commands[::2]] == [
+        ["get", "pod", "agent-1", "-o"], ["get", "pod", "agent-1", "-o"],
+    ]
+    assert all(command[5:7] == ["exec", "agent-1"] for command, _ in run.commands[1::2])
+
+
+@pytest.mark.parametrize("reply", [
+    (1, "", "NotFound"), (0, pinned_agent(name="another"), ""),
+    (0, pinned_agent(node="wrong-node"), ""), (0, pinned_agent(label="another"), ""),
+    (0, pinned_agent(ready="False"), ""),
+])
+def test_pinned_agent_refuses_unverified_pod_without_discovery(reply):
+    run = FakeRun(reply)
+    fetch = relay_mod.NamedKubectlFetch("agent-1", context="ctx", namespace="serving-lab", node=NODE, runner=run)
+    with pytest.raises(relay_mod.PullFailure):
+        fetch(["check"])
+    assert len(run.commands) == 1 and run.commands[0][0][5:8] == ["get", "pod", "agent-1"]
+
+
 # --- command line ----------------------------------------------------------------------------
 
 def run_main(argv, **kwargs):
@@ -1200,6 +1231,23 @@ def test_once_runs_a_single_cycle_and_prints_a_summary_without_paths_or_tokens(o
     assert code == 0 and summary["ok"] is True and summary["node"] == NODE
     assert str(dirs["management"]) not in text and "ctx" not in text
     assert out(dirs).exists()
+
+
+def test_cli_passes_approved_pod_to_transport(monkeypatch, origin, dirs):
+    names = []
+
+    def named(name, **_options):
+        names.append(name)
+        return origin
+
+    monkeypatch.setattr(relay_mod, "NamedKubectlFetch", named)
+    origin.record(1)
+    code, text = run_main([
+        "run", "--once", "--context", "ctx", "--namespace", "serving-lab", "--node", NODE,
+        "--agent-pod", "agent-1", "--management-dir", str(dirs["management"]),
+        "--state-dir", str(dirs["state"]), "--expect-uid", str(os.geteuid()),
+    ])
+    assert code == 0 and json.loads(text)["ok"] and names == ["agent-1"]
 
 
 def test_a_failed_cycle_exits_nonzero(origin, dirs):

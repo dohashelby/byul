@@ -184,11 +184,16 @@ def test_registered_path_still_needs_the_declared_part(tmp_path, monkeypatch, ch
 
 
 @pytest.mark.parametrize('check,executor,option', [
+    ('REQ-08', 'input_validation', 'normal_reused_token_only'),
     ('REQ-09', 'input_validation', 'normal_token_input_only'),
     ('REQ-10', 'sampling_validation', 'normal_sampling_only'),
+    ('REQ-19', 'engine_sensor', 'normal_kernel_shape_only'),
     ('REQ-20', 'engine_sensor', 'normal_graph_capture_only')])
 def test_normal_only_campaign_entries_are_not_this_path(tmp_path, check, executor, option):
     assert gate.lab_target_gap(check, executor, {'target': _target_file(tmp_path), option: True}) is None
+    # Without its option the same section stays on the gated stock overlay path.
+    assert gate.lab_target_gap(check, executor, {'target': _target_file(tmp_path)}) == (
+        f'{gate.LAB_TARGET_REQUIRED}; {gate.PRODUCER_UNREGISTERED}')
 
 
 # ------------------------------------------------------------------ native-input capture on a stock target

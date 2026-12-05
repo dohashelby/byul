@@ -47,9 +47,12 @@ PRODUCER_KEYS = registry.PRODUCER_KEYS
 # The callback settings the re-qualification boot and every later campaign using these producers share.
 CALLBACK_FLAGS = {"runner_consumption": True, "sampling_limits": True, "v1_kernel_graph": True}
 REJECTION_CODES = (400, 422)
-# User-approved import ownership table per version ({"composed": [...], "callback_owned": [...]}).
-# Empty until the user decides whether LIF-10·12·REQ-12 accept losing the lifecycle rows of the
-# modules the callback part takes over (design 0.2); until then the run refuses before any boot.
+# User-approved import ownership table per version (`sensor_chain.ownership`: {"composed": [...],
+# "stacked": {module: [points]}, "callback_owned": [...], "stack_refused": {module: [points]}}).
+# The rule is decided (2026-12-04 "함수 단위로 겹쳐 감싸기": a function both sensors wrap carries both
+# wrappers, callback innermost); the literal table is not written by hand. It is copied from the
+# host-computed `chain-ownership.json` of these exact chain bytes after review; until then the run
+# refuses before any boot (`REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED`).
 APPROVED_CHAIN_OWNERSHIP: dict[str, dict] = {}
 # Callback GAP codes of the last campaign export of each version (the "no new gap" baseline).
 # A version without a row has an empty baseline: every GAP code of the run is new.
@@ -211,6 +214,12 @@ def send(stock, kubeconfig, target, plan):
 # ------------------------------------------------------------------ composite chain checks
 
 
+def _canonical_ownership(table):
+    """Lists in any order, and per-module point lists (`stacked`, `stack_refused`) in any order."""
+    return {key: ({module: sorted(points) for module, points in value.items()} if type(value) is dict
+                  else sorted(value)) for key, value in table.items()}
+
+
 def ownership_check(version, chain, approved=None):
     """The chain's import ownership table against the user-approved table (host, before any boot)."""
     approved = APPROVED_CHAIN_OWNERSHIP if approved is None else approved
@@ -221,7 +230,7 @@ def ownership_check(version, chain, approved=None):
         codes.append("REQUALIFY_CHAIN_NOT_COMPOSED")
     elif expected is None:
         codes.append("REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED")
-    elif {k: sorted(v) for k, v in expected.items()} != {k: sorted(v) for k, v in table.items()}:
+    elif _canonical_ownership(expected) != _canonical_ownership(table):
         codes.append("REQUALIFY_CHAIN_OWNERSHIP_CHANGED")
     return {"schema": CHAIN_OWNERSHIP_SCHEMA, "version": version, "import_ownership": table,
             "approved": expected, "sitecustomize_sha256": chain.get("sitecustomize_sha256"),
@@ -267,13 +276,17 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
     """The composite chain on one version, from its own records after the cases.
 
     - every lifecycle MODULE row of a module the lifecycle part keeps is verified; every composed
-      module has a verified row; a callback-owned module has none;
+      and stacked module has a verified row; a callback-owned module has none;
+    - every stacked point (both sensors wrap it, callback innermost) has a lifecycle NATIVE row and
+      a callback CALL row qualified before the call, and no callback row of it is unqualified
+      (a refused declaration of the outer wrapper shows up there);
     - one `assign_request_id` SELECTION CALL and RETURN row per served request;
     - no callback GAP code outside the version's baseline, no chain code in the engine log.
     """
     from guard.collectors import sensor_chain
     claimed = sensor_chain.lifecycle_modules() if claimed is None else claimed
     owned, composed = set(ownership["callback_owned"]), set(ownership["composed"])
+    stacked = {module: sorted(points) for module, points in (ownership.get("stacked") or {}).items()}
     modules = {}
     for row in rows:
         payload = row.get("payload") if type(row.get("payload")) is dict else {}
@@ -288,6 +301,23 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
     for name in sorted(composed):
         if modules.get(name) != {True}:
             codes.append("REQUALIFY_COMPOSED_MODULE_UNVERIFIED:" + name)
+    native = {row["payload"]["point"] for row in rows if row.get("event") == "NATIVE"
+              and type(row.get("payload")) is dict and type(row["payload"].get("point")) is str}
+    calls = {}
+    for row in events:
+        if type(row) is dict and type(row.get("point")) is str and row.get("phase") in ("CALL", "RETURN", "RAISE"):
+            calls.setdefault(row["point"], set()).add(
+                row.get("entry_qualified_before") is True and row.get("entry_qualified_after", True) is True)
+    for name, points in sorted(stacked.items()):
+        if modules.get(name) != {True}:
+            codes.append("REQUALIFY_STACKED_MODULE_UNVERIFIED:" + name)
+        for point in points:
+            if point not in native:
+                codes.append("REQUALIFY_STACKED_LIFECYCLE_ROWS_MISSING:" + name + ":" + point)
+            if True not in calls.get(point, set()):
+                codes.append("REQUALIFY_STACKED_CALLBACK_ROWS_MISSING:" + name + ":" + point)
+            elif False in calls[point]:
+                codes.append("REQUALIFY_STACKED_CALLBACK_UNQUALIFIED:" + name + ":" + point)
     phases = {"CALL": 0, "RETURN": 0}
     for row in rows:
         payload = row.get("payload") if type(row.get("payload")) is dict else {}
@@ -307,7 +337,7 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
     codes += ["REQUALIFY_CHAIN_STDERR:" + code for code in stderr]
     return {"schema": CHAIN_CHECKS_SCHEMA, "version": version, "passed": not codes, "codes": codes,
             "lifecycle_modules": {name: sorted(states) for name, states in sorted(modules.items())},
-            "composed": sorted(composed), "callback_owned": sorted(owned), "selection_rows": phases,
+            "composed": sorted(composed), "stacked": stacked, "callback_owned": sorted(owned), "selection_rows": phases,
             "served_requests": served, "callback_gaps": gaps, "gap_baseline": sorted(base), "chain_stderr": stderr}
 
 

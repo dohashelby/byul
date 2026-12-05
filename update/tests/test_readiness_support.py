@@ -180,7 +180,9 @@ def test_external_target_launch_metadata_is_unconfirmed_without_reading_it(pack)
 
 
 @pytest.mark.parametrize(("version", "image_prefix", "expected", "binding_expected"), [
-    pytest.param("0.30.0", "vllm/", "UNSUPPORTED", "UNSUPPORTED", id="baseline-pin"),
+    # REQ-11 0.30.0 is served by the reviewed line-derivation row (tools/req11_release_row.py, 2026-12-04);
+    # OBS-09 0.30.0 still has no native log contract.
+    pytest.param("0.30.0", "vllm/", "UNSUPPORTED", "UNKNOWN", id="baseline-pin"),
     pytest.param("0.31.0", "vllm/", "UNKNOWN", "UNKNOWN", id="reviewed-candidate-pin"),
     # The request-binding contract accepts the deployed docker.io/ spelling of the reviewed
     # GPU manifest (2026-12-04); the log contract keeps its own pin.

@@ -1,0 +1,51 @@
+{
+  "schema": "guard-vllm-consumer-contract-rows/1",
+  "note": "Each row must equal the candidate_row of tools/req11_release_row.py over installed image bytes with the named review record. The 0.30.0 row was computed from the 14th export bytes (campaign-f07de69ea28a) with shell tools (shasum, diff, a node port of the difflib opcodes), not by running the tool; tests/test_req11_release_row.py runs the tool on the fixture bytes and requires the same row. Do not edit by hand.",
+  "rows": [
+    {
+      "name": "request_binding_contract",
+      "engine": "vllm",
+      "version": "0.30.0",
+      "status": "reviewed_line_derivation",
+      "images": [
+        "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+        "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+      ],
+      "contract": {
+        "profile": "request-connection-binding-v1",
+        "id_prefix": "chatcmpl-",
+        "body_request_id": true,
+        "header_request_id": true,
+        "header_precedence": true,
+        "consumer_prompt_ids": true,
+        "consumer_prompt_text": true,
+        "launch_profile": "gpu-bounded-v1",
+        "launch_profiles": ["gpu-bounded-v1", "k8s-reference-v1"],
+        "sources": [
+          {"path": "vllm/entrypoints/serve/engine/serving.py", "sha256": "70143311acc2230b925e7f3603b8b9314f029ff5e98d5af990b3bdca691331f1", "lines": "116-126"},
+          {"path": "vllm/entrypoints/openai/chat_completion/serving.py", "sha256": "ea1f76074a9587c8054f54d30a6ba748b6a5fc4d90dd82c801504505c1da1f92", "lines": "281-307,549-560,733-750,1164-1175"},
+          {"path": "vllm/entrypoints/openai/chat_completion/protocol.py", "sha256": "51fb06a943201ffdc0a0bbae44b79a996bdd6ae3373593a67666868d996451b2", "lines": "391-400,416-423,446-452"}
+        ]
+      },
+      "review_record": "vllm_req11_030_consumer_review.json",
+      "review_record_sha256": "24dfa3a463ef2716f131c575fd15d70d8f936160c2d171a4ef301d34382a0b79",
+      "basis": {
+        "tool": "tools/req11_release_row.py",
+        "schema": "guard-req11-release-row-review/1",
+        "reference_version": "0.31.0",
+        "reference_image": "vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+        "comparison": "every reference contract line range maps to exactly one equal side line block (docstring-only lines excepted); every changed region of the enclosing function or class is reviewed as not affecting the fixed request",
+        "contract_docstring_lines": [
+          {"path": "vllm/entrypoints/serve/engine/serving.py", "reference_line": 123, "side_line": 120}
+        ],
+        "scopes": [
+          {"path": "vllm/entrypoints/serve/engine/serving.py", "qualname": "BaseServing._base_request_id", "reference_span": "119-129", "side_span": "116-126", "reference_sha256": "4232371fcd013aa22492b0f75b37f5edf6b93e24f80f4c80b956038a27986b66", "side_sha256": "540ba60479cbcf9a022c06e905494607410100b756e8a9d850813d0c79b55104", "changed": true},
+          {"path": "vllm/entrypoints/openai/chat_completion/serving.py", "qualname": "OpenAIServingChat._create_chat_completion", "reference_span": "273-425", "side_span": "258-415", "reference_sha256": "238ac4bc9f3d1b5a67af83a53b12ec576c59703a59328a81ab594ad8a4c6344a", "side_sha256": "b6e42fec1a433ae8e0c5eaeac23d237ae784587e3c4a0b862775e1a03a31bf4c", "changed": true},
+          {"path": "vllm/entrypoints/openai/chat_completion/serving.py", "qualname": "OpenAIServingChat.chat_completion_stream_generator", "reference_span": "460-931", "side_span": "450-910", "reference_sha256": "30ba14741073675fe9b74517c715363dbb4af335a9baadec778a377963aa757e", "side_sha256": "3c84863d4f2c3b2a461639820f4a24290a78e0a8c57d6e385cd5403ed346b821", "changed": true},
+          {"path": "vllm/entrypoints/openai/chat_completion/serving.py", "qualname": "OpenAIServingChat.chat_completion_full_generator", "reference_span": "933-1238", "side_span": "912-1212", "reference_sha256": "cb9be550fbffe20446d86cdeac7ba79d2a11a544957c4045bc9aff4d340fc2c3", "side_sha256": "7327a7e3475b569f67e6f64b984af152210fc37853ee2c3b6cd3c63e23fb3def", "changed": true},
+          {"path": "vllm/entrypoints/openai/chat_completion/protocol.py", "qualname": "ChatCompletionRequest", "reference_span": "213-1026", "side_span": "213-1056", "reference_sha256": "aa716a4dbd8ecd3e27b485c14ce233ff8928c8eb1c99579ad357168f7e79e054", "side_sha256": "782ab63ab99ecc28ae4f079be916bf41e41c1c4236300b98219d3e1b7e211aff", "changed": true}
+        ]
+      }
+    }
+  ]
+}

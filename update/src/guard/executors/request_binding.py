@@ -324,8 +324,8 @@ class RequestBindingExecutor(HttpCheckExecutor):
         argv, image = launch.get("argv") or [], ctx.target.get("engine", {}).get("image_digest")
         contract = None
         try:
-            method = getattr(ctx.adapter, "request_binding_contract", None)
-            contract = method(image, ctx.env.engine.version) if callable(method) else None
+            # The adapter's pinned contract first, then the provider's reviewed data rows (same lookup as readiness).
+            contract = evidence_contract(ctx.adapter, "request_binding_contract", image, ctx.env.engine.version)
         except Exception:
             pass
         source_verified = bool(type(contract) is dict and contract.get("profile") == PROFILE

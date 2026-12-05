@@ -454,6 +454,17 @@ IMAGE_SOURCE_PATHS = (
     "vllm/v1/sample/logits_processor/__init__.py", "vllm/v1/sample/sampler.py", "vllm/v1/worker/block_table.py",
     "vllm/compilation/cuda_graph.py", "vllm/compilation/piecewise_backend.py", "vllm/v1/cudagraph_dispatcher.py",
     "vllm/forward_context.py",
+    # OBS-09 0.30.0 row (2026-12-04): in 0.30.0 the trusted `(APIServer pid=N)` prefix is added by
+    # `utils/system_utils.py` `decorate_logs` wrapping stdout/stderr writes, not by the logger format.
+    # The 14th export had EngineCore/Worker call sites only; the APIServer call site (upstream tag
+    # source: `launchers/api_server/entry.py` `run_server`, multi-server `v1/utils.py`
+    # `run_api_server_worker_proc`), the `vllm serve` path reaching it, the deprecated
+    # `openai/api_server.py` shim, the env switches (`VLLM_CONFIGURE_LOGGING`,
+    # `VLLM_PROCESS_NAME_PREFIX`, `VLLM_LOGGING_PREFIX`) and uvicorn's log config are read from the
+    # image itself. Collection only; a path absent in an image comes back as null.
+    "vllm/entrypoints/launchers/api_server/entry.py", "vllm/entrypoints/openai/api_server.py",
+    "vllm/entrypoints/cli/main.py", "vllm/entrypoints/cli/serve.py", "vllm/v1/utils.py", "vllm/envs.py",
+    "vllm/logging_utils/__init__.py", "uvicorn/config.py",
 )
 IMAGE_SOURCE_FILE_LIMIT = 1024 * 1024
 # The whole JSON reply. `stock.kube` asks the bounded pipe reader for one byte more than this, and
@@ -2017,7 +2028,7 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
             prepared = lifecycle.load_prepared(state["lifecycle_prepared"])
             rows, row_codes = requal_run.lifecycle_rows(copies["lifecycle"], prepared)
             events = requal_run.callback_events(copies["callbacks"])
-            ownership = state["chain"].get("import_ownership") or {"composed": [], "callback_owned": []}
+            ownership = state["chain"].get("import_ownership") or {"composed": [], "stacked": {}, "callback_owned": []}
             checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes)
             checks["codes"] = row_codes + checks["codes"]
             checks["passed"] = not checks["codes"]

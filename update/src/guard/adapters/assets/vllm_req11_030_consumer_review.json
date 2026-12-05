@@ -1,0 +1,185 @@
+{
+  "schema": "guard-req11-consumer-line-review/1",
+  "check_id": "REQ-11",
+  "contract_profile": "request-connection-binding-v1",
+  "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+  "reviewed_at": "2026-12-04",
+  "reference": {
+    "version": "0.31.0",
+    "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+    "export": "campaign-f07de69ea28a export/capture/candidate/image-sources.json",
+    "export_sha256": "82c63ad50fc6cee01e859316a558b551d475a76eebbc5f626891d8fc0b3589db"
+  },
+  "side": {
+    "version": "0.30.0",
+    "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+    "export": "campaign-f07de69ea28a export/capture/baseline/image-sources.json",
+    "export_sha256": "440978ac9dc2b92cdec42fa543d57979b92d9062d543f98b2d6c312fedf39dee"
+  },
+  "fixed_request": {
+    "executor": "update/src/guard/executors/request_binding.py (inference)",
+    "endpoint": "POST /v1/chat/completions, JSON and SSE",
+    "body_fields": ["model", "messages (one user text)", "max_tokens", "temperature=0", "return_token_ids=true", "return_prompt_text=true", "add_generation_prompt=true", "add_special_tokens=false", "stream", "stream_options.include_usage=true (SSE only)", "allowed_token_ids", "request_id (body cases only)"],
+    "headers": ["X-Request-Id (collision_header case only)"],
+    "absent": ["tools", "tool_choice", "logprobs", "top_logprobs", "n (default 1)", "presence_penalty", "frequency_penalty", "return_assistant_tokens_mask", "include_reasoning (default)"],
+    "launch": "k8s-reference-v1 argv of the 14th export: no --reasoning-parser, --tool-call-parser or --enable-auto-tool-choice",
+    "contract_observed_fields": ["response id (chatcmpl- + header/body/random request id)", "prompt_token_ids", "prompt_text", "choices[0].token_ids", "finish_reason in {stop, length}", "usage shape"]
+  },
+  "scopes": [
+    {
+      "path": "vllm/entrypoints/serve/engine/serving.py",
+      "qualname": "BaseServing._base_request_id",
+      "reference_span": "119-129",
+      "side_span": "116-126",
+      "reference_sha256": "4232371fcd013aa22492b0f75b37f5edf6b93e24f80f4c80b956038a27986b66",
+      "side_sha256": "540ba60479cbcf9a022c06e905494607410100b756e8a9d850813d0c79b55104",
+      "regions": [
+        {
+          "reference_lines": [123, 124],
+          "side_lines": [120, 121],
+          "change": "Docstring only: 0.31.0 ends the sentence with a period, 0.30.0 does not. This line is inside the contract range 119-129.",
+          "judgment": "non_affecting",
+          "reasoning": "A docstring is a string constant with no runtime effect on the header precedence, body request_id fallback or random_uuid default. Every executable line of the contract range is identical."
+        }
+      ]
+    },
+    {
+      "path": "vllm/entrypoints/openai/chat_completion/serving.py",
+      "qualname": "OpenAIServingChat._create_chat_completion",
+      "reference_span": "273-425",
+      "side_span": "258-415",
+      "reference_sha256": "238ac4bc9f3d1b5a67af83a53b12ec576c59703a59328a81ab594ad8a4c6344a",
+      "side_sha256": "b6e42fec1a433ae8e0c5eaeac23d237ae784587e3c4a0b862775e1a03a31bf4c",
+      "regions": [
+        {
+          "reference_lines": [284, 285],
+          "side_lines": [269, 275],
+          "change": "Parser construction moved into OpenAIServingChat._make_parser (0.31.0); 0.30.0 calls self.parser_cls(tokenizer, request.tools, chat_template_kwargs=..., model_config=self.model_config) inline.",
+          "judgment": "non_affecting",
+          "reasoning": "Runs only when self.parser_cls is not None, which the fixed launch does not configure. Even when a parser exists, 0.31.0 _make_parser passes the same four arguments to the same class, so the parser object is equivalent. Request id, prompt token ids and prompt text are produced by the unchanged contract lines 281-307 (0.30.0)."
+        }
+      ]
+    },
+    {
+      "path": "vllm/entrypoints/openai/chat_completion/serving.py",
+      "qualname": "OpenAIServingChat.chat_completion_stream_generator",
+      "reference_span": "460-931",
+      "side_span": "450-910",
+      "reference_sha256": "30ba14741073675fe9b74517c715363dbb4af335a9baadec778a377963aa757e",
+      "side_sha256": "3c84863d4f2c3b2a461639820f4a24290a78e0a8c57d6e385cd5403ed346b821",
+      "regions": [
+        {
+          "reference_lines": [502, 503],
+          "side_lines": [492, 498],
+          "change": "Per-choice stream parser construction: _make_parser call (0.31.0) versus the inline self.parser_cls(...) call (0.30.0).",
+          "judgment": "non_affecting",
+          "reasoning": "Inside 'if self.parser_cls is not None'; without a configured parser both versions take parsers = [None] * num_choices. With a parser the constructor arguments are the same."
+        },
+        {
+          "reference_lines": [679, 687],
+          "side_lines": [674, 679],
+          "change": "Reasoning-token counting: 0.31.0 also requires self._include_reasoning_tokens_details and counts per chunk only with continuous usage; 0.30.0 counts whenever a parser exists.",
+          "judgment": "non_affecting",
+          "reasoning": "Both branches need parser is not None (no parser in the fixed launch). The counted value only feeds usage completion_tokens_details, which both versions emit only when _include_reasoning_tokens_details = bool(reasoning_parser) is true; the fixed launch sets no reasoning parser. Response id, prompt_token_ids, token_ids and prompt_text are not touched."
+        },
+        {
+          "reference_lines": [703, 710],
+          "side_lines": [695, 700],
+          "change": "Skip condition for a None delta: 0.31.0 adds 'and logprobs is None' (and the comment mentions logprobs).",
+          "judgment": "non_affecting",
+          "reasoning": "The fixed request sends no logprobs, so logprobs is None in both versions (request.logprobs is falsy; hidden metadata also sets None). With logprobs None the 0.31.0 condition reduces to the 0.30.0 condition exactly, so the same chunks are sent or skipped, including the return_token_ids chunks the contract reads."
+        },
+        {
+          "reference_lines": [769, 774],
+          "side_lines": [759, 760],
+          "change": "finish_reason 'tool_calls' rewrite: 0.31.0 applies it only when output.finish_reason == 'stop'.",
+          "judgment": "non_affecting",
+          "reasoning": "Requires tools_streamed[i], which is set only when a configured parser returns tool_calls. The fixed request has no tools and the launch has no tool parser, so finish_reason is the engine value (stop or length) in both versions."
+        },
+        {
+          "reference_lines": [829, 837],
+          "side_lines": [815, 817],
+          "change": "0.31.0 adds a final reasoning-token count after the choice loop when _include_reasoning_tokens_details and not continuous usage.",
+          "judgment": "non_affecting",
+          "reasoning": "Gated by _include_reasoning_tokens_details, false without a reasoning parser; it only sets previous_reasoning_tokens for usage details and never changes ids, prompt fields or token_ids."
+        }
+      ]
+    },
+    {
+      "path": "vllm/entrypoints/openai/chat_completion/serving.py",
+      "qualname": "OpenAIServingChat.chat_completion_full_generator",
+      "reference_span": "933-1238",
+      "side_span": "912-1212",
+      "reference_sha256": "cb9be550fbffe20446d86cdeac7ba79d2a11a544957c4045bc9aff4d340fc2c3",
+      "side_sha256": "7327a7e3475b569f67e6f64b984af152210fc37853ee2c3b6cd3c63e23fb3def",
+      "regions": [
+        {
+          "reference_lines": [968, 977],
+          "side_lines": [947, 952],
+          "change": "0.31.0 enumerates the outputs and builds a fresh parser for every choice after the first (i > 0 and parser is not None).",
+          "judgment": "non_affecting",
+          "reasoning": "The fixed request has n = 1, so only i = 0 runs and the new branch never executes; it also needs a configured parser. The loop body that builds the choice and the response fields in contract lines 1164-1175 (0.30.0) is otherwise the same."
+        }
+      ]
+    },
+    {
+      "path": "vllm/entrypoints/openai/chat_completion/protocol.py",
+      "qualname": "ChatCompletionRequest",
+      "reference_span": "213-1026",
+      "side_span": "213-1056",
+      "reference_sha256": "aa716a4dbd8ecd3e27b485c14ce233ff8928c8eb1c99579ad357168f7e79e054",
+      "side_sha256": "782ab63ab99ecc28ae4f079be916bf41e41c1c4236300b98219d3e1b7e211aff",
+      "regions": [
+        {
+          "reference_lines": [218, 219],
+          "side_lines": [218, 219],
+          "change": "frequency_penalty field default: None (0.31.0) versus 0.0 (0.30.0).",
+          "judgment": "non_affecting",
+          "reasoning": "Affects only the sampling penalty when the request omits it (see the to_sampling_params regions). It does not change request id handling, prompt token ids, prompt text or the token_ids projection. Generated tokens stay restricted to the request's allowed_token_ids in both versions, which is what REQ-11 uses for output attribution."
+        },
+        {
+          "reference_lines": [229, 230],
+          "side_lines": [229, 230],
+          "change": "presence_penalty field default: None (0.31.0) versus 0.0 (0.30.0).",
+          "judgment": "non_affecting",
+          "reasoning": "Same as frequency_penalty: a sampling default only, outside the contract fields; output attribution relies on allowed_token_ids, which both versions pass through unchanged."
+        },
+        {
+          "reference_lines": [453, 456],
+          "side_lines": [453, 468],
+          "change": "0.30.0 has an extra return_assistant_tokens_mask field (default False) after return_prompt_text; the contract lines 446-452 of return_prompt_text are identical.",
+          "judgment": "non_affecting",
+          "reasoning": "The fixed request does not send return_assistant_tokens_mask, so it is False; the field only adds an assistant_tokens_mask to /render responses. It does not alter return_prompt_text, return_token_ids or request_id parsing."
+        },
+        {
+          "reference_lines": [595, 597],
+          "side_lines": [607, 610],
+          "change": "0.30.0 build_chat_params passes return_assistant_tokens_mask=bool(self.return_assistant_tokens_mask) to the chat params.",
+          "judgment": "non_affecting",
+          "reasoning": "The value is False for the fixed request; the chat template rendering and the rendered prompt text are produced the same way, and the contract compares prompt_text with the independently rendered fixture at run time."
+        },
+        {
+          "reference_lines": [627, 629],
+          "side_lines": [639, 641],
+          "change": "0.31.0 adds presence_penalty 0.0 and frequency_penalty 0.0 to _DEFAULT_SAMPLING_PARAMS.",
+          "judgment": "non_affecting",
+          "reasoning": "Used only as the last fallback for omitted penalties in to_sampling_params; a sampling default outside the contract fields, and output attribution still relies on allowed_token_ids."
+        },
+        {
+          "reference_lines": [666, 675],
+          "side_lines": [677, 699],
+          "change": "to_sampling_params default resolution: 0.31.0 builds one dict over _DEFAULT_SAMPLING_PARAMS (user value, then server default, then built-in default); 0.30.0 resolves repetition_penalty, temperature, top_p, top_k and min_p one by one the same way and passes penalties from the request fields.",
+          "judgment": "non_affecting",
+          "reasoning": "For repetition_penalty, temperature (0 in the fixed request), top_p, top_k and min_p the order user -> server default -> built-in default is the same. The only difference is that omitted presence/frequency penalties may take a server generation-config default in 0.31.0 but are 0.0 in 0.30.0; that can change which allowed token is sampled, not the request id, prompt token ids, prompt text or the per-request allowed_token_ids restriction."
+        },
+        {
+          "reference_lines": [701, 704],
+          "side_lines": [725, 733],
+          "change": "SamplingParams.from_optional receives **sampling_params (0.31.0) instead of the explicit presence_penalty, frequency_penalty, repetition_penalty, temperature, top_p, top_k and min_p keywords (0.30.0).",
+          "judgment": "non_affecting",
+          "reasoning": "The same seven keywords reach SamplingParams (values as reviewed in the previous region); n, seed, stop, max_tokens, allowed_token_ids and the rest of the call are unchanged."
+        }
+      ]
+    }
+  ]
+}

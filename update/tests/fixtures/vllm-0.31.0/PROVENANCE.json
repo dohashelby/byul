@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/vllm-project/vllm",
+  "license": "Apache-2.0 (LICENSE.txt)",
+  "files": {
+    "vllm/entrypoints/serve/engine/serving.py.txt": {
+      "source": "vllm/entrypoints/serve/engine/serving.py",
+      "sha256": "e5239ca4e2119fd019ee0ffcbf6e68f642b7ce94bad1b3fabe22ccdd8cf9eb02",
+      "bytes": 7357,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "14th campaign export (campaign-f07de69ea28a) export/capture/candidate/image-sources.json byul-image-sources/1, probe Pod python3 -I -B read of the installed file; export SHA256 82c63ad50fc6cee01e859316a558b551d475a76eebbc5f626891d8fc0b3589db"
+    },
+    "vllm/entrypoints/openai/chat_completion/serving.py.txt": {
+      "source": "vllm/entrypoints/openai/chat_completion/serving.py",
+      "sha256": "532dadea845c77a5a79011027b9989987c3e32467614e993f439f29c924de002",
+      "bytes": 57487,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "14th campaign export (campaign-f07de69ea28a) export/capture/candidate/image-sources.json byul-image-sources/1, probe Pod python3 -I -B read of the installed file; export SHA256 82c63ad50fc6cee01e859316a558b551d475a76eebbc5f626891d8fc0b3589db"
+    },
+    "vllm/entrypoints/openai/chat_completion/protocol.py.txt": {
+      "source": "vllm/entrypoints/openai/chat_completion/protocol.py",
+      "sha256": "4bdc71f668e4820d8ae5bae2a153fed0296b430cd6353ace8c0c27cfb982ebc1",
+      "bytes": 47050,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "14th campaign export (campaign-f07de69ea28a) export/capture/candidate/image-sources.json byul-image-sources/1, probe Pod python3 -I -B read of the installed file; export SHA256 82c63ad50fc6cee01e859316a558b551d475a76eebbc5f626891d8fc0b3589db"
+    }
+  },
+  "pin_status": "installed image bytes; these three files are the reviewed 0.31.0 REQ-11 consumer contract sources"
+}

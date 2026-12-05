@@ -103,7 +103,7 @@ def test_prepare_pins_each_prepared_bootstrap(tmp_path):
 # --- Composite import Finder (2026-12-04 user decision "남은 PASS 경로 세 갈래를 연다") ---
 
 COMPOSED_MODULE = 'vllm.v1.engine.async_llm'          # both sensors claim it, attributes disjoint by default
-CALLBACK_OWNED = 'vllm.v1.worker.gpu_input_batch'     # both wrap InputBatch.remove_request
+CALLBACK_OWNED = 'vllm.v1.worker.gpu_input_batch'     # both claim it; the explicit tables below leave it out
 LIFECYCLE_ONLY = 'vllm.v1.core.block_pool'
 CALLBACK_ONLY = 'vllm.v1.worker.gpu.input_batch'
 FAKE_MODULES = (COMPOSED_MODULE, CALLBACK_OWNED, LIFECYCLE_ONLY, CALLBACK_ONLY)
@@ -175,7 +175,7 @@ def test_composed_module_runs_the_lifecycle_hooks_then_the_callback_hooks(tmp_pa
     assert by_module[COMPOSED_MODULE] == ['lifecycle-hook', 'lifecycle-MODULE', 'callback-hook']
     assert [row for row in rows if row[0] == 'lifecycle-MODULE'] == [
         ['lifecycle-MODULE', COMPOSED_MODULE, True], ['lifecycle-MODULE', LIFECYCLE_ONLY, True]]
-    # A module both sensors replace stays callback-owned, exactly as before the composition.
+    # A module both sensors claim and the table leaves out stays callback-owned, as before.
     assert by_module[CALLBACK_OWNED] == ['callback-hook']
     assert by_module[LIFECYCLE_ONLY] == ['lifecycle-hook', 'lifecycle-MODULE']
     assert by_module[CALLBACK_ONLY] == ['callback-hook']
@@ -190,6 +190,265 @@ def test_without_an_ownership_table_the_later_callback_finder_keeps_every_module
     assert by_module[LIFECYCLE_ONLY] == ['lifecycle-hook', 'lifecycle-MODULE']
 
 
+# --- Stacked functions (2026-12-04 user decision "함수 단위로 겹쳐 감싸기") ---
+# The lifecycle stand-in follows the /8 install pattern (all listed methods or none, functools.wraps);
+# it can also compare a slot's code object as /14 and /15 do. The callback stand-in uses the real
+# source-bound wrapper (`CacheCallbackObserver.wrap`: native code digest at install and on every
+# call, slot identity per call) pinned to the fake module bytes.
+
+RUNNER = 'vllm.v1.worker.gpu_model_runner'
+ASYNC_MODULE = 'vllm.v1.engine.async_llm'
+FORWARD, UPDATE, ABORT = 'GPUModelRunner._model_forward', 'GPUModelRunner._update_states', 'AsyncLLM.abort'
+STACK_SOURCES = {RUNNER: '''import json, os
+
+
+def _log(*row):
+    with open(os.environ["CHAIN_OUT"], "a") as stream:
+        stream.write(json.dumps(list(row)) + "\\n")
+
+
+class GPUModelRunner:
+    def _model_forward(self, value):
+        _log("native", "GPUModelRunner._model_forward")
+        return value + 1
+
+    def _update_states(self, value):
+        _log("native", "GPUModelRunner._update_states")
+        return value
+''', ASYNC_MODULE: '''class AsyncLLM:
+    async def abort(self, request_id):
+        return request_id
+'''}
+STACK_LIFECYCLE = r'''import functools, hashlib, inspect, json, os, sys
+from guard.adapters import vllm_lifecycle_sensor as base
+import guard.adapters.vllm_engine_callback_sensor  # its tables are built from the real pins first
+OUT, ROOT = os.environ["CHAIN_OUT"], os.environ["FAKE_ROOT"]
+CONFIG = json.loads(os.environ["STACK_CONFIG"])
+def log(*row):
+    with open(OUT, "a") as stream:
+        stream.write(json.dumps(list(row)) + "\n")
+for name in CONFIG["pinned"]:
+    path = os.path.join(ROOT, *name.split(".")) + ".py"
+    base.SOURCE_SHA = {**base.SOURCE_SHA, name: hashlib.sha256(open(path, "rb").read()).hexdigest()}
+class Observer:
+    modules = {}
+    def active(self):
+        return True
+    def emit(self, event, payload):
+        log("lifecycle-" + event, payload["module"], payload["verified"])
+    def instrument(self, module):
+        log("lifecycle-hook", module.__name__)
+        targets = []
+        for owner, methods in CONFIG["lifecycle"].get(module.__name__, {}).items():
+            cls = vars(module)[owner]
+            for method in methods:
+                original, point = vars(cls).get(method), owner + "." + method
+                if not inspect.isfunction(original):
+                    raise ValueError("METHOD_UNAVAILABLE")
+                if point in CONFIG["check_code"] and original.__code__.co_filename != module.__file__:
+                    raise ValueError("CODE_UNAVAILABLE")
+                targets.append((cls, method, self.wrap(point, original)))
+        for cls, method, wrapped in targets:
+            setattr(cls, method, wrapped)
+    def wrap(self, point, original):
+        @functools.wraps(original)
+        def wrapped(*args, **kwargs):
+            log("lifecycle-CALL", point)
+            try:
+                return original(*args, **kwargs)
+            finally:
+                log("lifecycle-RETURN", point)
+        return wrapped
+sys.meta_path.insert(0, base.Finder(Observer()))
+'''
+STACK_CALLBACK = r'''import hashlib, json, os, sys
+from guard.adapters import vllm_cache_callback as cache
+from guard.adapters import vllm_engine_callback_sensor as sensor
+OUT, ROOT = os.environ["CHAIN_OUT"], os.environ["FAKE_ROOT"]
+CONFIG = json.loads(os.environ["STACK_CONFIG"])
+def log(*row):
+    with open(OUT, "a") as stream:
+        stream.write(json.dumps(list(row)) + "\n")
+def pin(name):
+    with open(os.path.join(ROOT, *name.split(".")) + ".py", "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+TARGETS = {name: tuple(points) for name, points in CONFIG["callback"].items()}
+class Observer(cache.CacheCallbackObserver):
+    targets = TARGETS
+    sources = {name: pin(name) for name in TARGETS}
+    def _snapshot(self, point, args, kwargs, result=None, returned=False):
+        return {}
+def sink(row):
+    log("callback-" + row["phase"], row["point"], row["entry_qualified_before"], row.get("entry_qualified_after"))
+OBSERVER = Observer("0" * 32, sink=sink, context_provider=lambda: {"pid": os.getpid()})
+class Callbacks:
+    def instrument(self, module):
+        name = module.__name__
+        log("callback-hook", name)
+        if name not in TARGETS:
+            return False
+        try:
+            changes = [(cache._function(module, point), OBSERVER.wrap(module, point)) for point in TARGETS[name]]
+        except Exception as exc:
+            log("callback-gap", name, str(exc))
+            return False
+        for (owner, method, _), wrapped in changes:
+            setattr(owner, method, wrapped)
+        return True
+sys.meta_path.insert(0, sensor.Finder(Callbacks()))
+'''
+# Slot layout after import: which wrapper is where, read from code objects and `__wrapped__`.
+SLOT_REPORT = '''import importlib, inspect, json, sys
+def layout(cls, method, module):
+    slot = vars(cls)[method]
+    chain = [slot]
+    while '__wrapped__' in vars(chain[-1]):
+        chain.append(vars(chain[-1])['__wrapped__'])
+    files = [value.__code__.co_filename for value in chain]
+    return {"layers": ["lifecycle" if f.endswith("/lifecycle/sitecustomize.py") else "callback"
+                       if f.endswith("vllm_cache_callback.py") else "native" if f == module.__file__ else f for f in files],
+            "unwrap_native": inspect.unwrap(slot) is chain[-1] and chain[-1].__globals__ is vars(module),
+            "declared_outer": [vars(value).get("guard_outer") is slot if "guard_outer" in vars(value) else None
+                               for value in chain]}
+'''
+
+
+def _start_stacked(tmp_path, *, stacked, lifecycle, callback, pinned, program, check_code=()):
+    roots = _roots(tmp_path)
+    parts = {'lifecycle': _sensor(roots['lifecycle'], STACK_LIFECYCLE),
+             'engine_callbacks': _sensor(roots['engine_callbacks'], STACK_CALLBACK)}
+    chain = tmp_path / 'chain'
+    chain.mkdir()
+    (chain / 'sitecustomize.py').write_bytes(sensor_chain.render(parts, roots=roots, stacked=stacked))
+    fake = tmp_path / 'fake-engine'
+    for name, source in STACK_SOURCES.items():
+        parts_of = name.split('.')
+        for depth in range(1, len(parts_of)):
+            package = fake.joinpath(*parts_of[:depth])
+            package.mkdir(parents=True, exist_ok=True)
+            (package / '__init__.py').touch()
+        fake.joinpath(*parts_of[:-1], parts_of[-1] + '.py').write_text(source)
+    out = tmp_path / 'stack.jsonl'
+    guard_src = str(__import__('pathlib').Path(sensor_chain.__file__).resolve().parents[2])
+    path = sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain))
+    config = {'pinned': list(pinned), 'lifecycle': lifecycle, 'callback': callback, 'check_code': list(check_code)}
+    env = {'PYTHONPATH': ':'.join([path, guard_src, str(fake)]), 'CHAIN_OUT': str(out), 'FAKE_ROOT': str(fake),
+           'STACK_CONFIG': json.dumps(config)}
+    result = subprocess.run([sys.executable, '-c', SLOT_REPORT + program], env=env, capture_output=True, text=True,
+                            timeout=120)
+    assert result.returncode == 0, result.stderr
+    rows = [json.loads(line) for line in out.read_text().splitlines()] if out.exists() else []
+    return rows, json.loads(result.stdout.splitlines()[-1]), result.stderr
+
+
+RUNNER_PROGRAM = '''import vllm.v1.worker.gpu_model_runner as m
+runner = m.GPUModelRunner()
+assert runner._model_forward(1) == 2 and runner._update_states(5) == 5
+report = {"forward": layout(m.GPUModelRunner, "_model_forward", m), "update": layout(m.GPUModelRunner, "_update_states", m)}
+print(json.dumps(report))
+'''
+RUNNER_LIFECYCLE = {RUNNER: {'GPUModelRunner': ['_model_forward', '_update_states']}}
+RUNNER_CALLBACK = {RUNNER: [FORWARD, UPDATE]}
+
+
+def _calls(rows, point):
+    return [row for row in rows if len(row) > 1 and row[1] == point and not row[0].endswith('-hook')]
+
+
+def test_a_function_both_sensors_wrap_carries_both_wrappers_callback_innermost(tmp_path):
+    rows, report, stderr = _start_stacked(tmp_path, stacked={RUNNER: [FORWARD, UPDATE]}, lifecycle=RUNNER_LIFECYCLE,
+                                          callback=RUNNER_CALLBACK, pinned=[RUNNER], program=RUNNER_PROGRAM)
+    assert 'GUARD_SENSOR_CHAIN' not in stderr
+    # One load: the callback instruments the native functions inside the lifecycle step, exactly once,
+    # then the lifecycle instruments the slots; the lifecycle source check passed.
+    assert [row for row in rows if row[1] == RUNNER] == [
+        ['callback-hook', RUNNER], ['lifecycle-hook', RUNNER], ['lifecycle-MODULE', RUNNER, True]]
+    for point in (FORWARD, UPDATE):
+        # Both hooks fire on the shared function, in the fixed order, around one native call; the
+        # callback's per-call check (native code digest, slot identity) still passes before and after.
+        assert _calls(rows, point) == [['lifecycle-CALL', point], ['callback-CALL', point, True, None],
+                                       ['native', point], ['callback-RETURN', point, True, True],
+                                       ['lifecycle-RETURN', point]]
+    for key in ('forward', 'update'):
+        assert report[key]['layers'] == ['lifecycle', 'callback', 'native']
+        # Termination-style unwrap reaches the module's own function; the only declaration is the
+        # lifecycle wrapper as the callback wrapper's outer wrapper.
+        assert report[key]['unwrap_native'] is True
+        assert report[key]['declared_outer'] == [None, True, None]
+
+
+def test_without_the_outer_declaration_the_callback_refuses_the_stacked_slot(tmp_path):
+    # Control: the declaration is what the callback check accepts; nothing else was widened.
+    program = RUNNER_PROGRAM + '''slot = vars(m.GPUModelRunner)["_model_forward"]
+del vars(slot)["__wrapped__"].guard_outer
+runner._model_forward(1)
+print(json.dumps(report))
+'''
+    rows, _, _ = _start_stacked(tmp_path, stacked={RUNNER: [FORWARD, UPDATE]}, lifecycle=RUNNER_LIFECYCLE,
+                                callback=RUNNER_CALLBACK, pinned=[RUNNER], program=program)
+    assert _calls(rows, FORWARD)[-5:] == [['lifecycle-CALL', FORWARD], ['callback-CALL', FORWARD, False, None],
+                                          ['native', FORWARD], ['callback-RETURN', FORWARD, False, False],
+                                          ['lifecycle-RETURN', FORWARD]]
+
+
+def test_a_lifecycle_point_that_checks_the_slot_code_stays_a_gap_and_the_callback_check_is_not_widened(tmp_path):
+    # A member that compares the slot's own code object (as /14 and /15 do) refuses the callback
+    # wrapper: the lifecycle installs nothing on the module (MODULE verified false), the callback
+    # wrappers stay with their unchanged checks, and no outer wrapper is declared.
+    rows, report, stderr = _start_stacked(tmp_path, stacked={RUNNER: [FORWARD, UPDATE]}, lifecycle=RUNNER_LIFECYCLE,
+                                          callback=RUNNER_CALLBACK, pinned=[RUNNER], program=RUNNER_PROGRAM,
+                                          check_code=[UPDATE])
+    assert 'GUARD_SENSOR_CHAIN' not in stderr
+    assert [row for row in rows if row[1] == RUNNER] == [
+        ['callback-hook', RUNNER], ['lifecycle-hook', RUNNER], ['lifecycle-MODULE', RUNNER, False]]
+    for point in (FORWARD, UPDATE):
+        assert _calls(rows, point) == [['callback-CALL', point, True, None], ['native', point],
+                                       ['callback-RETURN', point, True, True]]
+    for key in ('forward', 'update'):
+        assert report[key]['layers'] == ['callback', 'native'] and report[key]['declared_outer'] == [None, None]
+
+
+def test_a_coroutine_function_is_not_stacked(tmp_path):
+    # The callback wrapper of a coroutine function is a plain function: a lifecycle wrapper over it
+    # would time coroutine creation, not the awaited call. The chain refuses before the lifecycle step.
+    program = '''import vllm.v1.engine.async_llm as m
+print(json.dumps({"abort": layout(m.AsyncLLM, "abort", m)}))
+'''
+    rows, report, stderr = _start_stacked(tmp_path, stacked={ASYNC_MODULE: [ABORT]},
+                                          lifecycle={ASYNC_MODULE: {'AsyncLLM': ['abort']}},
+                                          callback={ASYNC_MODULE: [ABORT]}, pinned=[ASYNC_MODULE], program=program)
+    assert 'GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE' in stderr
+    assert [row for row in rows if row[1] == ASYNC_MODULE] == [
+        ['callback-hook', ASYNC_MODULE], ['lifecycle-MODULE', ASYNC_MODULE, False]]
+    assert report['abort']['layers'] == ['callback', 'native'] and report['abort']['declared_outer'] == [None, None]
+
+
+def test_a_stacked_slot_the_callback_left_unchanged_keeps_the_lifecycle_as_when_alone(tmp_path):
+    # No callback wrapper in the slot (for example its pin did not match): nothing to stack, so the
+    # load-time stacking conditions (here: a coroutine function) do not take the module from the lifecycle.
+    program = '''import vllm.v1.engine.async_llm as m
+print(json.dumps({"abort": layout(m.AsyncLLM, "abort", m)}))
+'''
+    rows, report, stderr = _start_stacked(tmp_path, stacked={ASYNC_MODULE: [ABORT]},
+                                          lifecycle={ASYNC_MODULE: {'AsyncLLM': ['abort']}},
+                                          callback={}, pinned=[ASYNC_MODULE], program=program)
+    assert 'GUARD_SENSOR_CHAIN' not in stderr
+    assert [row for row in rows if row[1] == ASYNC_MODULE] == [
+        ['callback-hook', ASYNC_MODULE], ['lifecycle-hook', ASYNC_MODULE], ['lifecycle-MODULE', ASYNC_MODULE, True]]
+    assert report['abort']['layers'] == ['lifecycle', 'native'] and report['abort']['declared_outer'] == [None, None]
+
+
+def test_a_stacked_module_whose_lifecycle_source_check_fails_is_instrumented_by_the_callback_once(tmp_path):
+    rows, report, stderr = _start_stacked(tmp_path, stacked={RUNNER: [FORWARD, UPDATE]}, lifecycle=RUNNER_LIFECYCLE,
+                                          callback=RUNNER_CALLBACK, pinned=[], program=RUNNER_PROGRAM)
+    assert 'GUARD_SENSOR_CHAIN' not in stderr
+    # The fake bytes do not match the real lifecycle pin: native load, then the callback loader.
+    assert [row for row in rows if row[1] == RUNNER] == [['lifecycle-MODULE', RUNNER, False], ['callback-hook', RUNNER]]
+    assert _calls(rows, FORWARD) == [['callback-CALL', FORWARD, True, None], ['native', FORWARD],
+                                     ['callback-RETURN', FORWARD, True, True]]
+    assert report['forward']['layers'] == ['callback', 'native']
+
+
 def _defaults():
     from guard.collectors import engine_callbacks
     import inspect
@@ -198,27 +457,72 @@ def _defaults():
             if parameter.default is not inspect.Parameter.empty}
 
 
-def test_campaign_ownership_composes_the_request_path_and_keeps_overlaps_callback_owned():
+def _table_is_consistent(table, settings):
+    lifecycle = sensor_chain.lifecycle_wrap_points()
+    stackable = sensor_chain.lifecycle_stackable_points()
+    strict = sensor_chain.callback_strict_points()
+    callback = sensor_chain.callback_points(settings)
+    groups = (set(table['composed']), set(table['stacked']), set(table['callback_owned']))
+    assert not groups[0] & groups[1] and not groups[0] & groups[2] and not groups[1] & groups[2]
+    for module in table['composed']:
+        assert not lifecycle.get(module, frozenset()) & callback[module], module
+    for module, points in table['stacked'].items():
+        assert points == sorted(lifecycle[module] & callback[module]) and points, module
+        assert set(points) <= stackable[module] and not set(points) & strict.get(module, frozenset()), module
+    for module in table['callback_owned']:
+        assert callback[module] is None or lifecycle[module] & callback[module], module
+        if callback[module] is not None:
+            # Owned only because a shared point cannot carry both wrappers; those points are named.
+            assert table['stack_refused'][module] and set(table['stack_refused'][module]) <= callback[module], module
+    assert set(table['stack_refused']) <= set(table['callback_owned'])
+
+
+def test_campaign_ownership_composes_the_request_path_and_stacks_shared_functions():
     table = sensor_chain.ownership(_defaults())
     for module in ('vllm.v1.engine.input_processor', 'vllm.v1.engine.async_llm', 'vllm.v1.engine.core',
                    'vllm.v1.core.sched.scheduler', 'vllm.v1.core.kv_cache_manager', 'vllm.v1.worker.gpu_model_runner'):
         assert module in table['composed'], module
-    assert CALLBACK_OWNED in table['callback_owned']
-    assert not set(table['composed']) & set(table['callback_owned'])
-    lifecycle = sensor_chain.lifecycle_wrap_points()
-    callback = sensor_chain.callback_points(_defaults())
-    for module in table['composed']:
-        assert not lifecycle.get(module, frozenset()) & callback[module], module
-    for module in table['callback_owned']:
-        assert callback[module] is None or lifecycle[module] & callback[module], module
+    # 2026-12-04 "함수 단위로 겹쳐 감싸기": both sensors wrap InputBatch.remove_request (callback slot observer,
+    # lifecycle /8); the function carries both wrappers instead of the module moving to the callback part.
+    assert table['stacked'][CALLBACK_OWNED] == ['InputBatch.remove_request']
+    _table_is_consistent(table, _defaults())
 
 
-@pytest.mark.parametrize('option,module', [('execution_links', 'vllm.v1.engine.input_processor'),
-                                           ('request_attempts', 'vllm.v1.core.kv_cache_manager'),
+@pytest.mark.parametrize('option,module', [('request_attempts', 'vllm.v1.core.kv_cache_manager'),
                                            ('transition_dispatches', 'vllm.v1.worker.gpu_model_runner')])
-def test_enabled_callback_points_that_overlap_move_the_module_to_the_callback(option, module):
+def test_enabled_callback_points_that_overlap_stack_the_shared_functions(option, module):
     assert module in sensor_chain.ownership(_defaults())['composed']
-    assert module in sensor_chain.ownership({**_defaults(), option: True})['callback_owned']
+    settings = {**_defaults(), option: True}
+    table = sensor_chain.ownership(settings)
+    assert module in table['stacked'] and module not in table['callback_owned']
+    _table_is_consistent(table, settings)
+
+
+def test_a_strict_callback_point_keeps_the_module_callback_owned():
+    # The execution-link assignment wrapper accepts only the native function or itself in its slot:
+    # a lifecycle wrapper over it would turn every call into a gap, so the module is not stacked.
+    settings = {**_defaults(), 'execution_links': True}
+    table = sensor_chain.ownership(settings)
+    assert 'vllm.v1.engine.input_processor' in table['callback_owned']
+    assert table['stack_refused']['vllm.v1.engine.input_processor'] == ['InputProcessor.assign_request_id']
+    _table_is_consistent(table, settings)
+
+
+def test_lifecycle_members_that_check_the_slot_code_are_never_stacked(monkeypatch):
+    from guard.adapters import vllm_initialization_sensor as initialization
+    from guard.adapters import vllm_profiler_sensor as profiler
+    stackable = sensor_chain.lifecycle_stackable_points()
+    for module, classes in profiler.TARGETS.items():
+        checked = {owner + '.' + method for owner, methods in classes.items() for method in methods}
+        assert not checked & stackable.get(module, frozenset()), module
+    assert not set(initialization.POINTS) & stackable.get(initialization.MP, frozenset())
+    # A callback wrapper under a /15 point would fail the profiler's code comparison: the module stays
+    # callback-owned (the lifecycle point stays a gap) instead of widening that comparison.
+    worker = profiler.WORKER
+    monkeypatch.setattr(sensor_chain, 'callback_points', lambda settings: {worker: frozenset({'Worker.profile'})})
+    table = sensor_chain.ownership({})
+    assert table == {'composed': [], 'stacked': {}, 'callback_owned': [worker],
+                     'stack_refused': {worker: ['Worker.profile']}}
 
 
 def test_termination_monitoring_replaces_no_attribute_and_is_not_an_overlap():
@@ -228,6 +532,7 @@ def test_termination_monitoring_replaces_no_attribute_and_is_not_an_overlap():
     assert termination.STATES not in lifecycle and termination.RUNNER not in lifecycle
     assert termination.RUNNER in sensor_chain.ownership(_defaults())['composed']
     assert 'InputBatch.remove_request' in lifecycle[CALLBACK_OWNED]
+    assert 'InputBatch.remove_request' in sensor_chain.lifecycle_stackable_points()[CALLBACK_OWNED]
 
 
 def test_render_refuses_an_ownership_table_without_both_parts():
@@ -236,7 +541,15 @@ def test_render_refuses_an_ownership_table_without_both_parts():
     with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
         sensor_chain.render({'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64}, composed=('x', 'x'))
     raw = sensor_chain.render({'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64}, composed=('b.m', 'a.m'))
-    assert b"COMPOSED = frozenset(('a.m', 'b.m'))" in raw
+    assert b"COMPOSED = frozenset(('a.m', 'b.m'))" in raw and b'STACKED = {}\n' in raw
+    both = {'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64}
+    raw = sensor_chain.render(both, stacked={'s.m': ['C.g', 'C.f']})
+    assert b"STACKED = {'s.m': ('C.f', 'C.g')}\n" in raw
+    for stacked in ({'s.m': []}, {'s.m': ['f']}, {'s.m': ['C.f', 'C.f']}, {'a.m': ['C.f']}, ['s.m']):
+        with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
+            sensor_chain.render(both, composed=('a.m',), stacked=stacked)
+    with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
+        sensor_chain.render({'lifecycle': 'a' * 64}, stacked={'s.m': ['C.f']})
 
 
 def test_prepare_fixes_the_table_from_a_campaign_lifecycle_and_the_callback_options(tmp_path):
@@ -250,8 +563,11 @@ def test_prepare_fixes_the_table_from_a_campaign_lifecycle_and_the_callback_opti
     assert manifest['import_ownership'] == sensor_chain.ownership(_defaults())
     raw = (tmp_path / 'out' / 'sitecustomize.py').read_bytes()
     assert f"COMPOSED = frozenset({tuple(sorted(manifest['import_ownership']['composed']))!r})".encode() in raw
+    stacked = {module: tuple(points) for module, points in sorted(manifest['import_ownership']['stacked'].items())}
+    assert stacked and f"STACKED = {stacked!r}\n".encode() in raw
     # Any other lifecycle profile keeps the parts' own Finders (no table).
     (tmp_path / 'lifecycle' / 'manifest.json').write_text(json.dumps({'profile': 'vllm-native-lifecycle-metadata/8'}))
     other = sensor_chain.prepare(tmp_path / 'other', {name: roots[name] for name in ('lifecycle', 'engine_callbacks')})
     assert 'import_ownership' not in other
     assert b'COMPOSED = frozenset(())' in (tmp_path / 'other' / 'sitecustomize.py').read_bytes()
+    assert b'STACKED = {}\n' in (tmp_path / 'other' / 'sitecustomize.py').read_bytes()

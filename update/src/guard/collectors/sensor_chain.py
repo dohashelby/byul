@@ -17,14 +17,60 @@ all parts have started, the chain replaces those two Finders (found as the entri
 each part added to `sys.meta_path`) by one composite Finder with a per-module
 ownership table fixed at prepare time:
 
-- a module both sensors claim and whose replaced attributes overlap stays
-  callback-owned exactly as before (the lifecycle sensor loses it: its install is
-  all-or-nothing per module, and the callback install refuses a function that is
-  not the module's own);
 - a module both claim without overlap is composed: the lifecycle loader runs
   inside (source check, execution of the checked code, lifecycle hooks), then the
   callback loader instruments the resulting module;
+- a module both claim whose shared functions can carry both wrappers is stacked
+  (2026-12-04 user decision "함수 단위로 겹쳐 감싸기", below);
+- a module both claim with a shared function that cannot carry both wrappers
+  stays callback-owned exactly as before (the lifecycle sensor loses it: its
+  install is all-or-nothing per module); `stack_refused` names the blocking points;
 - every other module goes to the one sensor that claims it.
+
+Stacked modules, per shared function, in one fixed order: the callback wrapper is
+innermost, the lifecycle wrapper outermost (lifecycle(callback(native))). The order
+is the only one that keeps both sensors' checks unchanged:
+
+- the callback install wraps only the module's own function whose code object
+  matches its pinned digest (`__globals__` is the module, code digest equal). A
+  lifecycle wrapper in the slot fails both checks, so the callback must see the
+  native function first;
+- the base lifecycle (/8) install verifies the module source and code object at
+  load, before any wrapper exists, and then wraps whatever function the class
+  holds; it reads the same argument and result objects. Its rows therefore keep
+  their meaning; its timing (`observation_*_ns`, the call window) includes the
+  callback wrapper's own work, while the callback's `native_*_ns` window holds
+  the native call only;
+- the /23 termination member follows `__wrapped__` (`inspect.unwrap`) to the
+  native body and keeps its PEP 669 code events on the native code object.
+
+Load sequence of a stacked module: the lifecycle loader checks and executes the
+module code, then (inside its own instrument step) the callback instruments the
+native functions, then the lifecycle instruments the class slots, which now hold
+the callback wrappers. Finally the chain declares each lifecycle wrapper as the
+callback wrapper's outer wrapper (`guard_outer`, the attribute the callback's
+per-call check already accepts for the lab fault wrapper). No code digest, pin or
+fingerprint check is widened: the callback still verifies the native code object
+on every call, and only the slot identity accepts that one declared wrapper.
+
+A shared point stays out of stacking (the module stays callback-owned) when
+stacking would break a check instead of preserving it:
+
+- the /14 initialization and /15 profiler members compare the slot's own code
+  object with their pins (no unwrap), and base function points (module-level
+  functions, route handler registration identity) bind the exact function;
+- the execution-link assignment/grammar wrappers and the kernel-bounds wrappers
+  accept only the native function or themselves in the slot (no outer wrapper);
+- at load time, for a slot the callback actually replaced: a shared native
+  function that is not a plain function of the
+  module, is a coroutine or async generator function, or whose callback wrapper
+  is not a plain `__wrapped__` wrapper of it or already has an outer wrapper. The
+  chain then does not install the lifecycle on that module (the lifecycle loader
+  writes its MODULE row with `verified: false`), keeps the callback wrappers and
+  writes GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE to stderr.
+
+The callback instruments a stacked module exactly once: inside the lifecycle step
+when the lifecycle source check passed, otherwise after the native load as before.
 
 Sensor files are unchanged; the chain bytes (and so its SHA-256) carry the table.
 """
@@ -66,6 +112,9 @@ PART_MOUNTS = {'lifecycle': {'lifecycle-assets', 'lifecycle-data', 'profiler-tra
                'native_input': {'native-input', 'native-input-data'}}
 # The two parts whose import Finders the chain composes.
 COMPOSED_PARTS = ('lifecycle', 'engine_callbacks')
+MODULE_NAME = r'[A-Za-z_][\w.]*'
+# A stacked point is a method of a class of the module (`Class.method`).
+POINT_NAME = r'[A-Za-z_]\w*\.[A-Za-z_]\w*'
 # Engine-callback observer attribute -> prepared settings that create it (`EngineCallbacks.__init__`).
 CALLBACK_OPTIONS = {'link': ('execution_links',), 'attempt': ('request_attempts',),
                     'transition': ('generation_transitions',), 'health': ('health_causal',),
@@ -115,7 +164,7 @@ def _guard_sensor_chain():
         except Exception:
             sys.stderr.write('GUARD_SENSOR_CHAIN_' + name.upper() + '_UNAVAILABLE\\n')
         added[name] = [finder for finder in sys.meta_path if not any(finder is old for old in before)]
-    if COMPOSED:
+    if COMPOSED or STACKED:
         try:
             _guard_sensor_chain_compose(sys, added)
         except Exception:
@@ -135,13 +184,82 @@ def _guard_sensor_chain_compose(sys, added):
             sys.stderr.write('GUARD_SENSOR_CHAIN_COMPOSE_UNAVAILABLE\\n')
         return
     inner, outer = lifecycle[0], callbacks[0]
+    import inspect
+    import types
+
+    def refuse():
+        sys.stderr.write('GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE\\n')
+        raise ValueError('GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE')
+
+    class GuardSensorChainStack:
+        """The lifecycle observer of one stacked module load: callback innermost, lifecycle outermost."""
+        def __init__(self, points, observer, callbacks):
+            self.points, self.observer, self.callbacks, self.done = points, observer, callbacks, False
+
+        def __getattr__(self, attribute):
+            return getattr(self.observer, attribute)
+
+        def slots(self, module):
+            found = []
+            for point in self.points:
+                owner, _, attribute = point.rpartition('.')
+                cls = vars(module).get(owner) if owner else None
+                if not isinstance(cls, type):
+                    raise ValueError('GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE')
+                found.append((cls, attribute))
+            return found
+
+        def instrument(self, module):
+            # The lifecycle loader calls this after executing the checked module code.
+            self.done = True
+            try:
+                slots = self.slots(module)
+                natives = [vars(cls).get(attribute) for cls, attribute in slots]
+            except Exception:
+                slots = None
+            self.callbacks.instrument(module)
+            if slots is None:
+                refuse()
+            inner = [vars(cls).get(attribute) for cls, attribute in slots]
+            for native, value in zip(natives, inner):
+                # A slot the callback left unchanged needs no stacking: the lifecycle installs over
+                # the native function with its own checks, exactly as when it runs alone.
+                if value is not native and (
+                        type(native) is not types.FunctionType or native.__globals__ is not vars(module)
+                        or inspect.iscoroutinefunction(native) or inspect.isasyncgenfunction(native)
+                        or type(value) is not types.FunctionType
+                        or vars(value).get('__wrapped__') is not native or 'guard_outer' in vars(value)):
+                    refuse()
+            self.observer.instrument(module)
+            declared = [(value, vars(cls).get(attribute))
+                        for (cls, attribute), native, value in zip(slots, natives, inner) if value is not native]
+            if not all(type(wrapper) is types.FunctionType and vars(wrapper).get('__wrapped__') is value
+                       for value, wrapper in declared):
+                # The lifecycle stays installed; the callback reports its replaced entries as gaps.
+                sys.stderr.write('GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE\\n')
+                return
+            for value, wrapper in declared:
+                value.guard_outer = wrapper
+
+    class GuardSensorChainOnce:
+        """The callback loader's installer of a stacked module: instruments once."""
+        def __init__(self, stack):
+            self.stack = stack
+
+        def __getattr__(self, attribute):
+            return getattr(self.stack.callbacks, attribute)
+
+        def instrument(self, module):
+            if self.stack.done:
+                return False
+            return self.stack.callbacks.instrument(module)
 
     class GuardSensorChainFinder(importlib.abc.MetaPathFinder):
         def find_spec(self, name, path=None, target=None):
             spec = outer.find_spec(name, path, target)
             if spec is None:
                 return inner.find_spec(name, path, target)
-            if name not in COMPOSED:
+            if name not in COMPOSED and name not in STACKED:
                 return spec
             checked = inner.find_spec(name, path, target)
             fields = getattr(spec.loader, '__dict__', None)
@@ -151,6 +269,15 @@ def _guard_sensor_chain_compose(sys, added):
                     or type(fields.get('loader')) is not importlib.machinery.SourceFileLoader
                     or checked.origin != spec.origin):
                 return spec
+            if name in STACKED:
+                # The lifecycle loader keeps its observer in `observer`, the callback loader its
+                # installer in `callbacks`; both are replaced for this one load only.
+                checks = getattr(checked.loader, '__dict__', None)
+                if type(checks) is not dict or 'observer' not in checks or 'callbacks' not in fields:
+                    return spec
+                stack = GuardSensorChainStack(STACKED[name], checks['observer'], fields['callbacks'])
+                checks['observer'] = stack
+                fields['callbacks'] = GuardSensorChainOnce(stack)
             fields['loader'] = checked.loader
             return spec
 
@@ -165,22 +292,31 @@ def _sha(value):
     return type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None
 
 
-def render(parts, *, roots=None, composed=()):
+def render(parts, *, roots=None, composed=(), stacked=None):
     """`parts`: {sensor name: SHA-256 of its sitecustomize.py}. Returns the chain bootstrap bytes.
 
     `composed`: modules whose lifecycle and callback loaders the chain composes (`ownership`).
-    Empty keeps the two Finders as each part installed them.
+    `stacked`: {module: shared points} whose functions carry both wrappers (`ownership`).
+    Both empty keep the two Finders as each part installed them.
     """
     roots = ROOTS if roots is None else roots
+    stacked = {} if stacked is None else stacked
     if (type(parts) is not dict or not parts or set(parts) - set(ORDER) or not all(_sha(v) for v in parts.values())
             or set(roots) != set(ROOTS) or not all(type(v) is str and v.startswith('/') for v in roots.values())):
         raise ValueError('SENSOR_CHAIN_PARTS_INVALID')
-    if (type(composed) not in (tuple, list) or not all(type(v) is str and re.fullmatch(r'[A-Za-z_][\w.]*', v) for v in composed)
-            or len(set(composed)) != len(composed) or (composed and not set(COMPOSED_PARTS) <= set(parts))):
+    if (type(composed) not in (tuple, list) or not all(type(v) is str and re.fullmatch(MODULE_NAME, v) for v in composed)
+            or len(set(composed)) != len(composed) or type(stacked) is not dict
+            or not all(type(m) is str and re.fullmatch(MODULE_NAME, m) and type(p) in (tuple, list) and p
+                       and len(set(p)) == len(p) and all(type(v) is str and re.fullmatch(POINT_NAME, v) for v in p)
+                       for m, p in stacked.items())
+            or set(composed) & set(stacked)
+            or ((composed or stacked) and not set(COMPOSED_PARTS) <= set(parts))):
         raise ValueError('SENSOR_CHAIN_OWNERSHIP_INVALID')
     listed = tuple((name, roots[name], parts[name]) for name in ORDER if name in parts)
+    table = {module: tuple(sorted(points)) for module, points in sorted(stacked.items())}
     header = (f'PARTS = {listed!r}\nIMPORT_ROOTS = {tuple(sorted(IMPORT_ROOTS))!r}\n'
-              f'COMPOSED = frozenset({tuple(sorted(composed))!r})\n')
+              f'COMPOSED = frozenset({tuple(sorted(composed))!r})\n'
+              f'STACKED = {table!r}\n')
     return (header + _TEMPLATE).encode()
 
 
@@ -252,22 +388,72 @@ def callback_points(settings):
     return result
 
 
+def lifecycle_stackable_points():
+    """{module: lifecycle points that may sit over a callback wrapper}: the /8 base class-method points.
+
+    Left out: /14 initialization and /15 profiler points (their install compares the slot's own code
+    object with their pins, without unwrapping) and /8 function points (module functions; the route
+    handler registration binds the exact function)."""
+    from guard.adapters import vllm_initialization_sensor as initialization
+    from guard.adapters import vllm_lifecycle_sensor as base
+    from guard.adapters import vllm_profiler_sensor as profiler
+    checked = {initialization.MP: set(initialization.POINTS),
+               profiler.ROUTER: {*profiler.API_POINTS, *profiler.API_POINTS.values()}}
+    for module, classes in profiler.TARGETS.items():
+        checked.setdefault(module, set()).update(owner + '.' + method for owner, methods in classes.items() for method in methods)
+    return {module: frozenset(owner + '.' + method for owner, methods in classes.items() for method in methods)
+            - checked.get(module, set()) for module, classes in base.POINTS.items()}
+
+
+def callback_strict_points():
+    """{module: callback points whose per-call check accepts only the native function or the callback's
+    own wrapper in the slot (no declared outer wrapper)}: the execution-link assignment and grammar
+    wrappers (`ExecutionLinkObserver._wrap_function`) and the kernel-bounds module functions. Every other
+    callback point is wrapped by `CacheCallbackObserver.wrap` or `QualifiedObserver.wrap`, whose check
+    also accepts the wrapper's declared `guard_outer`."""
+    from guard.adapters import vllm_engine_callback_sensor as sensor
+    strict = {sensor.execution_link.INPUT: {'InputProcessor.assign_request_id'},
+              sensor.execution_link.STRUCTURED: {'apply_grammar_bitmask'}}
+    for module, points in sensor.kernel_bounds.TARGETS.items():
+        strict.setdefault(module, set()).update(points)
+    return {module: frozenset(points) for module, points in strict.items()}
+
+
 def ownership(callback_settings):
     """The import ownership table for a campaign lifecycle part next to the callback part.
 
-    Returns {'composed': [...], 'callback_owned': [...]} over the modules both Finders claim.
+    Returns, over the modules both Finders claim, {'composed': [...], 'stacked': {module: [points]},
+    'callback_owned': [...], 'stack_refused': {module: [points]}}. `stacked` lists the shared points
+    that carry both wrappers (callback innermost); `stack_refused` names, per callback-owned module,
+    the lifecycle points the callback part takes from the lifecycle part (the blocking shared points,
+    or every lifecycle point of a module the callback changes as a whole).
     """
     lifecycle = lifecycle_wrap_points()
+    stackable = lifecycle_stackable_points()
+    strict = callback_strict_points()
     claimed = lifecycle_modules()
-    composed, owned = [], []
+    composed, stacked, owned, refused = [], {}, [], {}
     for module, points in sorted(callback_points(callback_settings).items()):
         if module not in claimed:
             continue
-        if points is None or points & lifecycle.get(module, frozenset()):
+        mine = lifecycle.get(module, frozenset())
+        if points is None:
             owned.append(module)
-        else:
+            if mine:
+                refused[module] = sorted(mine)
+            continue
+        shared = points & mine
+        if not shared:
             composed.append(module)
-    return {'composed': composed, 'callback_owned': owned}
+            continue
+        blocking = {point for point in shared
+                    if point not in stackable.get(module, frozenset()) or point in strict.get(module, frozenset())}
+        if blocking:
+            owned.append(module)
+            refused[module] = sorted(blocking)
+        else:
+            stacked[module] = sorted(shared)
+    return {'composed': composed, 'stacked': stacked, 'callback_owned': owned, 'stack_refused': refused}
 
 
 def _prepared_manifest(directory):
@@ -314,7 +500,8 @@ def prepare(output, prepared_dirs):
             raise ValueError('SENSOR_CHAIN_BOOTSTRAP_UNAVAILABLE')
         parts[name] = hashlib.sha256(source.read_bytes()).hexdigest()
     table = prepared_ownership(prepared_dirs)
-    bootstrap = render(parts, composed=tuple(table['composed']) if table is not None else ())
+    bootstrap = render(parts, composed=tuple(table['composed']) if table is not None else (),
+                       stacked=table['stacked'] if table is not None else None)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     (output / 'sitecustomize.py').write_bytes(bootstrap)

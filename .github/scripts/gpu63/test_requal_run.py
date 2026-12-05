@@ -73,20 +73,34 @@ def test_send_plan_groups_cases_and_outcomes_must_be_exactly_the_plan():
 
 
 def test_ownership_must_equal_the_approved_table_before_any_boot():
-    table = {"composed": ["vllm.v1.engine.input_processor"], "callback_owned": ["vllm.v1.worker.gpu_model_runner"]}
+    table = {"composed": ["vllm.v1.engine.input_processor"],
+             "stacked": {"vllm.v1.worker.gpu_model_runner": ["GPUModelRunner._model_forward", "GPUModelRunner._update_states"]},
+             "callback_owned": ["vllm.v1.executor.multiproc_executor"],
+             "stack_refused": {"vllm.v1.executor.multiproc_executor": ["WorkerProc.x"]}}
     chain = {"import_ownership": table, "sitecustomize_sha256": "a" * 64, "parts": [{"name": "lifecycle"}]}
-    assert rq.APPROVED_CHAIN_OWNERSHIP == {}  # Design 0.2: the user has not approved a table yet.
+    # The literal table is copied from a reviewed host-computed chain-ownership.json, never hand-written.
+    assert rq.APPROVED_CHAIN_OWNERSHIP == {}
     assert rq.ownership_check("0.31.0", chain)["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED"]
     assert rq.ownership_check("0.31.0", chain, {"0.31.0": deepcopy(table)})["codes"] == []
-    changed = {"0.31.0": {"composed": [], "callback_owned": table["callback_owned"]}}
+    reordered = deepcopy(table)
+    reordered["stacked"]["vllm.v1.worker.gpu_model_runner"].reverse()
+    assert rq.ownership_check("0.31.0", chain, {"0.31.0": reordered})["codes"] == []
+    changed = {"0.31.0": {**deepcopy(table), "composed": []}}
     assert rq.ownership_check("0.31.0", chain, changed)["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_CHANGED"]
+    # A stacked point added or removed is a change even when the module list is the same.
+    fewer = deepcopy(table)
+    fewer["stacked"]["vllm.v1.worker.gpu_model_runner"] = ["GPUModelRunner._model_forward"]
+    assert rq.ownership_check("0.31.0", chain, {"0.31.0": fewer})["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_CHANGED"]
     assert rq.ownership_check("0.31.0", {"parts": []}, {"0.31.0": table})["codes"] == ["REQUALIFY_CHAIN_NOT_COMPOSED"]
 
 
-def test_requalify_settings_take_the_model_runner_from_the_lifecycle_part():
-    # The reason the table needs a user decision: the runner module becomes callback-owned.
+def test_requalify_settings_stack_the_model_runner_functions_both_sensors_wrap():
+    # 2026-12-04 "함수 단위로 겹쳐 감싸기": the runner stays with both parts; the two shared
+    # functions carry both wrappers (callback innermost) instead of moving to the callback part.
     table = sensor_chain.ownership(dict(rq.CALLBACK_FLAGS))
-    assert "vllm.v1.worker.gpu_model_runner" in table["callback_owned"]
+    assert table["stacked"]["vllm.v1.worker.gpu_model_runner"] == [
+        "GPUModelRunner._model_forward", "GPUModelRunner._update_states"]
+    assert "vllm.v1.worker.gpu_model_runner" not in table["callback_owned"]
     assert "vllm.v1.engine.input_processor" in table["composed"]
 
 
@@ -100,7 +114,7 @@ def _selection(phase):
 
 
 OWNERSHIP = {"composed": ["m.composed"], "callback_owned": ["m.owned"]}
-CLAIMED = frozenset({"m.composed", "m.owned", "m.kept"})
+CLAIMED = frozenset({"m.composed", "m.owned", "m.kept", "m.stacked"})
 
 
 def test_chain_checks_read_module_selection_gap_and_stderr_facts():
@@ -121,6 +135,39 @@ def test_chain_checks_read_module_selection_gap_and_stderr_facts():
                                  "REQUALIFY_SELECTION_ROWS_MISMATCH",
                                  "REQUALIFY_CALLBACK_GAP_NEW:SAMPLING_LIMITS_ENTRY_SHAPE_UNAVAILABLE",
                                  "REQUALIFY_CHAIN_STDERR:GUARD_SENSOR_CHAIN_COMPOSE_UNAVAILABLE"}
+
+
+def _native(point):
+    return {"event": "NATIVE", "payload": {"point": point, "phase": "CALL"}}
+
+
+def _callback(point, phase="CALL", before=True, after=None):
+    row = {"point": point, "phase": phase, "entry_qualified_before": before}
+    if after is not None:
+        row["entry_qualified_after"] = after
+    return row
+
+
+def test_chain_checks_require_both_sensors_rows_on_every_stacked_point():
+    stacked = {**OWNERSHIP, "stacked": {"m.stacked": ["C.f", "C.g"]}}
+    base = [_module("m.composed"), _module("m.stacked"), _selection("CALL"), _selection("RETURN")]
+    outcomes = {"a": {"sent": True, "status": 200}}
+    rows = base + [_native("C.f"), _native("C.g")]
+    events = [_callback("C.f"), _callback("C.f", "RETURN", after=True), _callback("C.g")]
+    good = rq.chain_checks("0.31.0", stacked, rows, events, "", outcomes, claimed=CLAIMED)
+    assert good["passed"] is True and good["stacked"] == {"m.stacked": ["C.f", "C.g"]}
+    # Lifecycle rows missing on one point, callback rows missing on the other.
+    one_each = rq.chain_checks("0.31.0", stacked, base + [_native("C.f")], [_callback("C.f")], "", outcomes,
+                               claimed=CLAIMED)
+    assert set(one_each["codes"]) == {"REQUALIFY_STACKED_LIFECYCLE_ROWS_MISSING:m.stacked:C.g",
+                                      "REQUALIFY_STACKED_CALLBACK_ROWS_MISSING:m.stacked:C.g"}
+    # An outer wrapper the callback did not accept: its rows are unqualified.
+    replaced = rq.chain_checks("0.31.0", stacked, rows, events + [_callback("C.g", "RETURN", after=False)], "",
+                               outcomes, claimed=CLAIMED)
+    assert replaced["codes"] == ["REQUALIFY_STACKED_CALLBACK_UNQUALIFIED:m.stacked:C.g"]
+    refused = rq.chain_checks("0.31.0", stacked, [r for r in rows if r != _module("m.stacked")]
+                              + [_module("m.stacked", False)], events, "", outcomes, claimed=CLAIMED)
+    assert "REQUALIFY_STACKED_MODULE_UNVERIFIED:m.stacked" in refused["codes"]
 
 
 def _forward(call, **fields):
@@ -476,7 +523,8 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
     assert set(ownership) == {baseline, candidate}
     for row in ownership.values():
         assert row["parts"] == ["lifecycle", "engine_callbacks", "native_input"]
-        assert "vllm.v1.worker.gpu_model_runner" in row["import_ownership"]["callback_owned"]
+        assert row["import_ownership"]["stacked"]["vllm.v1.worker.gpu_model_runner"] == [
+            "GPUModelRunner._model_forward", "GPUModelRunner._update_states"]
     if not approved:
         # Refused before any boot: no Deployment, no namespace, nothing sent.
         assert result["phase"] == "chain-ownership" and not created and not sent and not removed

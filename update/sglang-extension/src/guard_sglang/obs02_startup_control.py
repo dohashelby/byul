@@ -1,0 +1,32 @@
+"""Bind approved OBS-02 startup choices to the selected PLAN and workload."""
+
+import re
+
+from guard.models import DataOrigin, Mode, canonical_json, sha256_hex
+from guard.runtime.kubernetes_http import KubernetesHTTP
+
+from .native_b.startup_inputs import prepare_startup_trial_inputs
+
+
+def prepare_selected_startup(store, plan_ref, env, target, *, normal_arguments, attempt_id, normal_launch):
+    """Derive control inputs from the approved original and the same owned target."""
+    plan = store.resolve(plan_ref)
+    item = plan.item("OBS-02")
+    if (plan.mode != Mode.update or plan.data_origin != DataOrigin.EXAMPLE or not item.selected
+            or item.executor != "observation_state" or env.ref() not in plan.inputs.environments
+            or env.engine.name != "sglang" or target.get("lab") is not True
+            or type(attempt_id) is not str or re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,87}", attempt_id) is None
+            or type(normal_launch) is not dict
+            or normal_launch.get("environment") != env.ref().model_dump(mode="json")
+            or normal_launch.get("plan") != plan_ref.model_dump(mode="json")
+            or normal_launch.get("argv_sha256") != sha256_hex(canonical_json(normal_arguments))):
+        raise ValueError("SGLANG_OBS02_STARTUP_APPROVED_SCOPE_REQUIRED")
+    transport = KubernetesHTTP(target, env, duration=30)
+    if normal_launch.get("target_sha256") != transport.target_sha256:
+        raise ValueError("SGLANG_OBS02_STARTUP_TARGET_CHANGED")
+    return prepare_startup_trial_inputs(
+        env.engine.version, normal_arguments, environment_sha256=env.ref().sha256,
+        target_sha256=transport.target_sha256, binding_sha256=sha256_hex(canonical_json(transport.binding)),
+        attempt_sha256=sha256_hex(attempt_id.encode()), policy_sha256=plan.inputs.policy.sha256,
+        normal_launch_plan_sha256=sha256_hex(canonical_json(normal_launch)),
+    )

@@ -186,24 +186,32 @@ def link_record_source_execution(record_review, consumption, inventory, approved
     files = {}
     for row in record_review["file_observations"]:
         files.setdefault(row["selected_path_sha256"], []).append(row)
+    installed_files = {(row["root"], row["relative_sha256"]): row
+                       for row in installation["packet"]["source_files"]}
     links = []
     for selected in approved_modules:
         relative = selected["relative"]
         path_sha = sha256_hex((roots[selected["root"]] + "/" + relative).encode())
         current = files.get(path_sha, [])
+        relative_sha = sha256_hex(relative.encode())
+        installed = installed_files.get((selected["root"], relative_sha))
+        if not installed or not current or any(row["observed_file_identity"] != installed["identity"] for row in current):
+            continue
         for call in consumption["observations"]:
             if (call["module"] != selected["module"] or call["selected_file_root"] != selected["root"]
-                    or call["selected_file_relative_sha256"] != sha256_hex(relative.encode())
-                    or call["context"] != inventory["expected_context"] or not current
+                    or call["selected_file_relative_sha256"] != relative_sha
+                    or call["context"] != inventory["expected_context"]
                     or not call["actual_python_body_return_observed"] or not call["selected_installed_source_digest_matches"]
                     or any(row["context"] != call["context"] or not row["complete_file_digest_matches_record"]
                            or not row["actual_size_matches_record"]
                            or row["actual_complete_file_sha256"] != call["installed_file_sha256"] for row in current)
-                    or not installation["collection_usable"]):
+                    or not installation["collection_usable"] or not installed["approved_digest_matches"]
+                    or installed["sha256"] != call["installed_file_sha256"]):
                 continue
             links.append({"module": call["module"], "path_sha256": path_sha, "recording_sha256": call["recording_sha256"],
                           "file_packet_sha256": sorted({row["packet_sha256"] for row in current}),
-                          "file_sha256": call["installed_file_sha256"], "body_code_sha256": call["body_code_sha256"]})
+                          "file_sha256": call["installed_file_sha256"], "body_code_sha256": call["body_code_sha256"],
+                          "file_identity_sha256": sha256_hex(canonical_json(installed["identity"]))})
     return {"schema": "guard-sglang-sup04-active-record-source-links/1", "version": inventory["version"],
             "attempt_sha256": inventory["attempt_sha256"], "target_sha256": inventory["target_sha256"],
             "installation_packet_sha256": installation["packet_sha256"],

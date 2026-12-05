@@ -109,6 +109,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_armed_exit_review": (".native_b.armed_exit", "project_armed_exit"),
     "sglang_owned_obs02_armed_exit_collection": (".obs02_armed_collection", "collect_armed_exit"),
     "sglang_owned_historical_startup_cause_evidence": (".native_b.historical_cause", "historical_startup_cause_evidence_inputs"),
+    "sglang_owned_obs02_selected_startup_inputs": (".obs02_startup_control", "prepare_selected_startup"),
     "sglang_owned_startup_fixture_prepare": (".native_b.startup_trial_analysis", "prepare_startup_fixture"),
     "sglang_owned_startup_source_fixture": (".native_b.startup_trial_analysis", "startup_fixture_contract"),
     "sglang_owned_startup_fixture_replay": (".native_b.startup_trial_analysis", "replay_startup_fixture_files"),

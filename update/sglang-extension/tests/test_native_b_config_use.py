@@ -122,10 +122,21 @@ def test_readonly_comparison_reaches_existing_evd_fields_without_policy_promotio
     result=use.config_use_evidence_inputs(capture,environment_ref=ENV,target_sha256='b'*64,capture_attempt_sha256='d'*64,
         approved_raw=raw,approved_sha256=use.reader.sha(raw))
     observations=result['observations'];assert observations['supply_boot_sessions']['collected']
+    sessions=observations['supply_boot_sessions']['value']
+    assert type(sessions) is list and len(sessions)==1 and sessions[0]['file_parses'] and sessions[0]['worker_uses']
     assert not observations['supply_boot_complete']['value']
     assert observations['supply_boot_violations']=={'value':None,'collected':False}
     assert not observations['supply_boot_record_authenticated']['value']
     assert 'actual_after_approval_change_or_prevention_and_original_policy_effect' in observations['supply_boot_missing']['value']
+
+
+def test_unobserved_file_facts_keep_null_and_uncollected_instead_of_empty_session(tmp_path,monkeypatch):
+    capture,selection=fixture(tmp_path,monkeypatch);raw=artifacts.canonical(selection)
+    for call in capture['projection']['recordings'][0]['summary']['consumption_calls']:call['actual_body_execution_observed']=False
+    result=use.config_use_evidence_inputs(capture,environment_ref=ENV,target_sha256='b'*64,capture_attempt_sha256='d'*64,
+        approved_raw=raw,approved_sha256=use.reader.sha(raw))
+    assert result['observations']['supply_boot_sessions']=={'value':None,'collected':False}
+    assert not result['observations']['supply_boot_complete']['value']
 
 
 @pytest.mark.parametrize('label,expected',[('candidate','49132014c39ede11246bf0dc70e65ba65effb5dbb3d0af5f27ae2c06f36cc9d2'),

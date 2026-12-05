@@ -278,7 +278,8 @@ class SglangReuseASamplingTrialCollector:
     Two submissions are started together for required contrast. Their actual
     worker overlap is not claimed; Main's independent clocks/receipts decide it.
     """
-    def __init__(self,*,expected,send_case,cohort=None,sampling_receipt=None,capture_native=None,capture_health=None):
+    def __init__(self,*,expected,send_case,cohort=None,sampling_receipt=None,capture_native=None,capture_health=None,
+                 qualify_rejection=None):
         self.expected=_expected(expected)
         if not callable(send_case):raise ValueError('SGLANG_SAMPLING_SENDER_REQUIRED')
         self.send_case=send_case;self._lock=threading.Lock();self._attempted=False
@@ -288,6 +289,9 @@ class SglangReuseASamplingTrialCollector:
             raise ValueError('SGLANG_SAMPLING_NATIVE_COLLECTION_CONFIGURATION_INVALID')
         self.cohort=deepcopy(cohort);self.sampling_receipt=deepcopy(sampling_receipt)
         self.capture_native=capture_native;self.native_review=None;self._native_original=None
+        if qualify_rejection is not None and (not callable(qualify_rejection) or capture_native is None):
+            raise ValueError('SGLANG_SAMPLING_REJECTION_QUALIFIER_CONFIGURATION_INVALID')
+        self.qualify_rejection=qualify_rejection;self.rejection_captures={}
         if capture_health is not None and not callable(capture_health):
             raise ValueError('SGLANG_SAMPLING_HEALTH_CALLBACK_INVALID')
         self.capture_health=capture_health;self.health_originals={};self.health_review={}
@@ -344,12 +348,24 @@ class SglangReuseASamplingTrialCollector:
                 self._native_original=original
                 self.native_review=review_sampling_native_original(plan,self.cohort,self.sampling_receipt,original)
             except Exception:self._errors['native-final-capture']='SAMPLING_NATIVE_FINAL_CAPTURE_UNAVAILABLE'
+        if self.native_review is not None and self.qualify_rejection is not None:
+            for name,original in self._originals.items():
+                if plan.cases[name]['role']!='single-invalid' or name not in self.native_review['cases']:continue
+                try:
+                    capture=self.qualify_rejection(plan,name,original,self._native_original,deepcopy(self.native_review))
+                    if capture is not None:
+                        from .sglang_reuse_a_sampling_rejection_case import SglangReuseASamplingRejectionCapture
+                        if type(capture) is not SglangReuseASamplingRejectionCapture:raise ValueError()
+                        self.rejection_captures[name]=capture
+                except Exception:self._errors[name+'-native-rejection']='SAMPLING_REJECTION_QUALIFICATION_UNAVAILABLE'
         return dict(self._originals)
 
     def snapshot(self):
         return dict(attempted=self._attempted,collected_cases=sorted(self._originals),errors=dict(self._errors),
                     native_capture_connected=self.capture_native is not None,
                     native_capture_reviewed=self.native_review is not None,
+                    rejection_qualifier_connected=self.qualify_rejection is not None,
+                    rejection_capture_cases=sorted(self.rejection_captures),
                     health_capture_connected=self.capture_health is not None,health_cases_reviewed=sorted(self.health_review),
                     automatic_retries=0,actual_worker_overlap_verified=False)
 
@@ -423,7 +439,12 @@ class SglangReuseASamplingTrialsExecutor:
             originals=self.collector(plan)
             if type(originals) is not dict or not set(originals)<=set(plan.cases):raise ValueError()
             for name,original in originals.items():
-                trials.append(review_sampling_case(plan,name,original,expected=self.expected))
+                if type(self.collector) is SglangReuseASamplingTrialCollector and name in self.collector.rejection_captures:
+                    from .sglang_reuse_a_sampling_rejection_case import review_sampling_upstream_rejection
+                    row=review_sampling_upstream_rejection(plan,name,original,expected=self.expected,
+                        native_review=self.collector.native_review,capture=self.collector.rejection_captures[name])
+                else:row=review_sampling_case(plan,name,original,expected=self.expected)
+                trials.append(row)
             for key in ('request_id_sha256','case_attempt_sha256','verification_receipt_sha256'):
                 qualified=[r[key] for r in trials if r['qualified']]
                 if len(qualified)!=len(set(qualified)):raise ValueError()

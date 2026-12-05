@@ -89,7 +89,9 @@ def test_native_exception_identity_and_missing_context_or_emit_failure_cannot_ch
     def failed(self):raise error
     params=Params();wrapped=frontend.wrap_params('SamplingParams.verify',failed)
     with pytest.raises(RuntimeError) as caught:wrapped(params)
-    assert caught.value is error and events[-1][1]['phase']=='RAISE'
+    assert caught.value is error
+    assert [p['phase'] for e,p in events if e=='PARAMS']==['CALL','RAISE']
+    assert events[-1][0]=='PARAMS_ERROR' and events[-1][1]['error_site']['kind']=='other_exception'
     assert b'OWNED-PRIVATE-EXCEPTION-NOT-EXPORTED' not in canonical_json(events)
     request.set(None);before=len(events)
     assert frontend.wrap_params('SamplingParams.normalize',Params.normalize)(params) is params and len(events)==before

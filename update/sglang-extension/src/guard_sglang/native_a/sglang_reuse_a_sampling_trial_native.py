@@ -19,6 +19,8 @@ class SglangReuseASamplingNativeOriginal:
     input_packet:bytes=field(repr=False)
     sampling_packet:bytes=field(repr=False)
     membership_wires:dict=field(repr=False)
+    parameter_source:bytes|None=field(default=None,repr=False)
+    parameter_source_filename:str|None=None
 
 
 def _input_dispatch_bound(records,front,scope_sha,rid,value):
@@ -59,16 +61,24 @@ def review_sampling_native_original(plan,cohort,sampling_receipt,original):
     sampling=project_sampling_capture(strict_json(original.sampling_packet,limit=12*1024**2),
         receipt=sampling_receipt,prepared=prepared,action='seal')
     records=sampling['recordings'];front=[r['summary']['frontend_review'] for r in records]
+    from .sglang_reuse_a_sampling_rejections import verification_rule_sites,scalar_rejection_candidates,bind_rejection_asgi
+    rules=None;errors=dict(candidates=[],producer_authenticated=False,whole_scope_complete=False)
+    if original.parameter_source is not None or original.parameter_source_filename is not None:
+        rules=verification_rule_sites(plan.scope['version'],original.parameter_source,source_filename=original.parameter_source_filename)
+        errors=scalar_rejection_candidates(dict(pairs=[p for r in records for p in r['summary']['frontend_error_review']['pairs']]),rules)
     host=[r['summary']['host_call_review'] for r in records]
     combined=compare_normalized_host_arguments(front,host)
     pair=dict(schema='guard-sglang-sampling-trial-source-pair/1',
         input_packet_sha256=sha256_hex(original.input_packet),sampling_packet_sha256=sha256_hex(original.sampling_packet),
         input_prepared_sha256=sha256_hex(canonical_json(prepared)),sampling_receipt_sha256=sha256_hex(canonical_json(sampling_receipt)))
+    if rules is not None:pair['parameter_rule_sites_sha256']=sha256_hex(canonical_json(rules))
     cases={}
     for logical,native in mapping.items():
         scope=prepared['cohort_selection_scopes'][native];digest=sha256_hex(canonical_json(scope))
         result=dict(native_case_id=native,scope_sha256=digest,membership_original_sha256=None,
             native_request_hmac_sha256=None,candidates=[],gaps=[])
+        result['frontend_scalar_rejection_candidates']=[bind_rejection_asgi(c,inputs['recordings'],front)
+            for c in errors['candidates'] if c['scope_sha256']==digest]
         if logical not in original.membership_wires:
             result['gaps'].append('sampling_same_case_membership_unobserved');cases[logical]=result;continue
         wire=original.membership_wires[logical]

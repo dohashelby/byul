@@ -27,7 +27,7 @@ def parse_sampling_recording(raw,*,receipt,prepared):
     if not 2<=len(lines)<=2048:raise ValueError('SGLANG_SAMPLING_RECORDING_BOUND')
     previous='0'*64;stamp=-1;closed=False;rows=[];sites={};events=[];gaps=set();context=None;reason=None;sources=set();frontend=[]
     processing_site=None;processing_events=[];processing_source=False
-    renderer=[];tokens=[]
+    renderer=[];tokens=[];frontend_errors=[]
     transfer_site=None;transfer=[];transfer_gaps=[]
     forward_site=None;forward=[];forward_gaps=[]
     info_returns=[];info_return_gaps=[]
@@ -90,6 +90,10 @@ def parse_sampling_recording(raw,*,receipt,prepared):
             if payload.get('context')!=context or not _integer(payload.get('monotonic_ns')) or payload['monotonic_ns']>stamp:
                 raise ValueError('SGLANG_SAMPLING_FRONTEND_CONTEXT_INVALID')
             frontend.append(payload)
+        elif event=='PARAMS_ERROR':
+            if payload.get('context')!=context or not _integer(payload.get('monotonic_ns')) or payload['monotonic_ns']>stamp:
+                raise ValueError('SGLANG_SAMPLING_ERROR_CONTEXT_INVALID')
+            frontend_errors.append(payload)
         elif event=='SAMPLING_INFO_RETURN':
             if payload.get('context')!=context or not _integer(payload.get('monotonic_ns')) or payload['monotonic_ns']>stamp:
                 raise ValueError('SGLANG_SAMPLING_INFO_RETURN_CONTEXT_INVALID')
@@ -189,6 +193,8 @@ def parse_sampling_recording(raw,*,receipt,prepared):
     review=review_sampling_host_calls(events,tuple(sites.values()))
     from .sglang_reuse_a_sampling_normalized import review_sampling_frontend
     frontend_review=review_sampling_frontend(frontend,version=receipt['version'],scopes=prepared['cohort_selection_scopes'])
+    from .sglang_reuse_a_sampling_rejections import review_sampling_errors
+    frontend_error_review=review_sampling_errors(frontend_errors,frontend_review,version=receipt['version'],scopes=prepared['cohort_selection_scopes'])
     from .sglang_reuse_a_sampling_processing import review_processing_events
     processing_review=review_processing_events(processing_events,processing_site,scopes=prepared['cohort_selection_scopes'])
     from .sglang_reuse_a_sampling_info_return import review_info_returns,info_processing_candidates
@@ -232,6 +238,7 @@ def parse_sampling_recording(raw,*,receipt,prepared):
         sites=[dict(version=s.version,point=s.point,module=s.module,source_sha256=s.source_sha256,
             code_sha256=s.code_sha256,offsets=[list(p) for p in s.offsets]) for s in sites.values()],
         host_call_review=review,frontend_review=frontend_review,processing_review=processing_review,
+        frontend_error_review=frontend_error_review,
         info_return_review=info_return_review,info_processing_review=info_processing_review,
         minimum_return_review=minimum_return_review,minimum_prepare_review=minimum_prepare_review,
         minimum_apply_review=minimum_apply_review,

@@ -105,7 +105,7 @@ def config_use_evidence_inputs(capture,**kwargs):
     missing=sorted(set(review['missing'])|{'independent_config_approval_provenance',
         'actual_after_approval_change_or_prevention_and_original_policy_effect','whole_supply_scope'})
     return {'schema':'guard-sglang-config-use-evidence-inputs/1','review':review,'observations':{
-        'supply_boot_sessions':{'value':facts if facts['file_parses'] or facts['worker_uses'] else None,'collected':bool(facts['file_parses'] or facts['worker_uses'])},
+        'supply_boot_sessions':{'value':[facts] if facts['file_parses'] or facts['worker_uses'] else None,'collected':bool(facts['file_parses'] or facts['worker_uses'])},
         'supply_boot_missing':{'value':missing,'collected':True},'supply_boot_violations':{'value':None,'collected':False},
         'supply_boot_complete':{'value':False,'collected':True},'supply_boot_record_authenticated':{'value':False,'collected':True}},
         'whole_scope_complete':False}

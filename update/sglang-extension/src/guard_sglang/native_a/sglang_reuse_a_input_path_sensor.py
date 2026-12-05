@@ -804,7 +804,7 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                   'source_receipt_sha256','asset_metadata'}
         names={'owned_a/'+name for name in ('sglang_reuse_a_sampling_worker.py',
             'sglang_reuse_a_sampling_binding.py','sglang_reuse_a_sampling_session.py','sglang_reuse_a_sampling_loader.py',
-            'sglang_reuse_a_sampling_frontend.py','sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py')}
+            'sglang_reuse_a_sampling_frontend.py','sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py','sglang_reuse_a_sampling_error_site.py')}
         names|={'owned_a/assets/'+name for name in ('sglang_reuse_a_sampling_worker_sources.json',
                                                   'sglang_reuse_a_sampling_binding_sources.json',
                                                   'sglang_reuse_a_sampling_processing_sources.json','sglang_reuse_a_token_transfer_sources.json','sglang_reuse_a_token_forward_sources.json')}

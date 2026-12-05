@@ -102,10 +102,16 @@ class SglangReuseASamplingFrontend:
                         'asgi_context_active':True,'state':sampling_scalar_snapshot(owner,self.fields)})
             except BaseException:metadata=None
             try:result=original(*args,**kwargs)
-            except BaseException:
+            except BaseException as error:
                 if metadata is not None:
                     try:self._write('PARAMS',{**metadata,'phase':'RAISE','monotonic_ns':time.monotonic_ns(),
                         'asgi_context_active':selected[0].get('closed') is False,'state':sampling_scalar_snapshot(owner,self.fields)})
+                    except BaseException:pass
+                    try:
+                        from .sglang_reuse_a_sampling_error_site import value_error_site
+                        self._write('PARAMS_ERROR',{**metadata,'schema':'guard-sglang-sampling-frontend-error/1',
+                            'monotonic_ns':time.monotonic_ns(),'asgi_context_active':selected[0].get('closed') is False,
+                            'error_site':value_error_site(error,original.__code__)})
                     except BaseException:pass
                 raise
             if metadata is not None:

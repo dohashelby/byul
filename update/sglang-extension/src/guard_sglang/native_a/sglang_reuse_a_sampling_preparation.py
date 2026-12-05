@@ -21,7 +21,7 @@ def sampling_worker_bootstrap(prepared,*,tool_id):
     assets['owned_a/assets/sglang_reuse_a_sampling_worker_sources.json']=dependency(
         root/'assets/sglang_reuse_a_sampling_worker_sources.json',CATALOG_SHA256)
     for name in ('sglang_reuse_a_sampling_binding.py','sglang_reuse_a_sampling_session.py','sglang_reuse_a_sampling_loader.py',
-                 'sglang_reuse_a_sampling_frontend.py','sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py'):
+                 'sglang_reuse_a_sampling_frontend.py','sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py','sglang_reuse_a_sampling_error_site.py'):
         assets['owned_a/'+name]=dependency(root/name,None)
     assets['owned_a/assets/sglang_reuse_a_sampling_binding_sources.json']=dependency(
         root/'assets/sglang_reuse_a_sampling_binding_sources.json',BINDING_CATALOG_SHA256)
@@ -89,7 +89,7 @@ def sampling_install_spec(receipt,prepared,*,source_receipt_sha256):
     if not _hash(source_receipt_sha256):raise ValueError('SGLANG_SAMPLING_BOOTSTRAP_SOURCE_RECEIPT_REQUIRED')
     names={'owned_a/'+name for name in ('sglang_reuse_a_sampling_worker.py','sglang_reuse_a_sampling_binding.py',
         'sglang_reuse_a_sampling_session.py','sglang_reuse_a_sampling_loader.py','sglang_reuse_a_sampling_frontend.py',
-        'sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py')}
+        'sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py','sglang_reuse_a_sampling_error_site.py')}
     names|={'owned_a/assets/'+name for name in ('sglang_reuse_a_sampling_worker_sources.json','sglang_reuse_a_sampling_binding_sources.json',
         'sglang_reuse_a_sampling_processing_sources.json','sglang_reuse_a_token_transfer_sources.json','sglang_reuse_a_token_forward_sources.json')}
     return dict(session=receipt['session'],input_session=receipt['input_session'],cohort_sha256=receipt['cohort_sha256'],

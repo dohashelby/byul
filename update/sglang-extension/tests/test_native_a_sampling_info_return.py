@@ -177,7 +177,7 @@ def test_current_exact_asset_sealed_parser_consumes_declared_metadata_without_na
     _,receipt=evidence_contract('sglang_owned_sampling_session_prepare',prepared,tool_id=3)
     from guard_sglang.native_a.sglang_reuse_a_sampling_preparation import sampling_install_spec
     spec=sampling_install_spec(receipt,prepared,source_receipt_sha256='d'*64)
-    assert len(spec['asset_metadata'])==17 and 'owned_a/sglang_reuse_a_sampling_info_return.py' in spec['asset_metadata']
+    assert len(spec['asset_metadata'])==18 and 'owned_a/sglang_reuse_a_sampling_info_return.py' in spec['asset_metadata']
     assert all(receipt['assets'][name]==pin for name,pin in spec['asset_metadata'].items())
     cls,site,ctx,scope,row,events,objid,observer,monitor,batch,failure=unit(tmp_path,monkeypatch,version,selected)
     try:cls.from_schedule_batch(batch)
@@ -235,6 +235,7 @@ assert importlib.util.find_spec('guard') is None
 from owned_a.sglang_reuse_a_sampling_info_return import SglangReuseASamplingInfoReturnObserver
 from owned_a.sglang_reuse_a_sampling_minimum_return import SglangReuseAMinimumPrepareReturnObserver
 from owned_a.sglang_reuse_a_sampling_minimum_apply import SglangReuseAMinimumApplyObserver
+from owned_a.sglang_reuse_a_sampling_error_site import value_error_site
 assert not any(n in sys.modules for n in ('guard','torch','sglang','vllm'))
 '''
     result=subprocess.run([sys.executable,'-I','-S','-c',code,str(root)],capture_output=True,text=True)

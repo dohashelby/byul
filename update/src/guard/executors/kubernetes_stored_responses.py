@@ -14,6 +14,52 @@ from .http_common import Ctx,HttpCheckExecutor
 from .stored_response_contract import PROFILE,normalize_policy,stamp
 
 
+CROSS_STAGES=('cross-read','cross-cancel','cross-previous','cross-overwrite')
+COLLECTION_INCOMPLETE='STORED_RESPONSE_COLLECTION_INCOMPLETE'
+
+
+def _sent(row):
+    # Sent and answered by the probe: an outcome (HTTP status or a probe-observed
+    # failure such as `timeout`) exists. A dispatch killed before any row stays unsent.
+    return bool(row.get('attempted') and row.get('outcome') is not None)
+
+
+def stored_challenges(steps,trials):
+    """REQ-06 challenge records in the pack's own step wording; attempted only when sent.
+
+    1. "A·B object creation": a create of both A and B was sent and answered.
+    2. Cross-subject attempts: at least one cross read, cancel, previous or overwrite was
+       sent and answered (each stage is listed).
+    3. Stored object and actual work effect: never attempted. The step needs the actual work
+       effect, which no request here reads (`stored_worker_effect_verified` is fixed False); an
+       owner-after API read that followed a sent cross operation is kept as an observation only,
+       so half of the step is never recorded as the whole step.
+    """
+    steps=tuple(steps or ())
+    if len(steps)!=3:return []
+    created={r.get('actor') for r in trials if r.get('action')=='create' and r.get('stage')=='create' and _sent(r)}
+    cross=sorted({r['stage'] for r in trials if r.get('stage') in CROSS_STAGES and _sent(r)})
+    after=False;targets=set()
+    for r in trials:
+        key=(r.get('origin'),r.get('owner_claim'),r.get('kind'))
+        if r.get('stage') in CROSS_STAGES and _sent(r):targets.add(key)
+        elif r.get('stage')=='owner-after' and key in targets and _sent(r):after=True
+    return [
+        {'step':steps[0],'attempted':created=={'A','B'},'observations':{'created_actors':sorted(a for a in created if type(a) is str)}},
+        {'step':steps[1],'attempted':bool(cross),'observations':{'cross_stages':cross}},
+        {'step':steps[2],'attempted':False,'observations':{'owner_after_read':after,'worker_effect_verified':False}},
+    ]
+
+
+def abort_codes(diagnostics,transport,missing):
+    """Sorted cause codes of an incomplete REQ-06 collection (never empty)."""
+    codes=set(diagnostics)
+    codes.update(r['diagnostic'] for r in transport.get('requests') or [] if type(r.get('diagnostic')) is str)
+    if transport.get('cleanup_errors'):codes.add('STORED_RESPONSE_CLEANUP_UNVERIFIED')
+    if any(m['reason'] not in {'origin_not_selected','operation_not_selected'} for m in missing):codes.add('STORED_RESPONSE_SCOPE_INCOMPLETE')
+    return sorted(codes) or [COLLECTION_INCOMPLETE]
+
+
 class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
     name='stored_responses';version='0.1.0';requires_roles=True;requires_route_scope=False;functional_via='gateway'
 
@@ -176,14 +222,21 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
         if stock_summary is not None:
             summary['stock_overlay_admission']=stock_summary['stock_overlay_admission'];summary['target_class']=sensor_overlay_target.TARGET_CLASS
         ctx._stored_cleanup=transport['cleanup_errors'];ctx._stored_gap=bool(diagnostics or transport['collection_gap'] or any(m['reason'] not in {'origin_not_selected','operation_not_selected'} for m in missing))
+        ctx._stored_abort=abort_codes(diagnostics,transport,missing) if ctx._stored_gap else []
+        challenges=stored_challenges(getattr(getattr(ctx,'check',None),'challenge_steps',()),trials)
         data={'stored_trials':trials,'stored_objects':objects,'stored_effects':effects,'stored_missing':missing,'stored_conflict_candidates':candidates,'stored_cleanup':cleanup,
             'stored_producer_authenticated':False,'stored_object_owner_verified':False,'stored_worker_effect_verified':False,'stored_scope_complete':False}
         return {k:{'value':v,'collected':True} for k,v in data.items()}, {'attempted':any(r['attempted'] for r in trials),
-            'succeeded':None,'detail':'Owned HTTP response shapes and declared stored/cancel/chain effects; actual principal/store/worker source unverified.'},[],summary
+            'succeeded':None,'detail':'Owned HTTP response shapes and declared stored/cancel/chain effects; actual principal/store/worker source unverified.'},challenges,summary
 
     def _finish(self, ctx):
         # A stock target under its admitted overlay is DECLARED at most (2026-12-03 D2); a lab target,
         # an injected runner or an EXAMPLE environment stays EXAMPLE as before.
         ceiling=(DataOrigin.EXAMPLE if self.runner is not None or getattr(ctx.cprobe,'injected',False)
                  or ctx.env.data_origin==DataOrigin.EXAMPLE or ctx.target.get('lab') is not False else DataOrigin.DECLARED)
-        return super()._finish(ctx).finish_collection(ceiling, ctx._stored_gap, ctx._stored_cleanup)
+        draft=super()._finish(ctx).finish_collection(ceiling, ctx._stored_gap, ctx._stored_cleanup)
+        if ctx._stored_gap:
+            # Name the incomplete collection's causes (the 14th run left it null).
+            known=(draft.abort_reason or '').split('; ') if draft.abort_reason else []
+            draft.abort_reason='; '.join([*known,*(c for c in ctx._stored_abort if c not in known)])
+        return draft

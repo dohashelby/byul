@@ -302,12 +302,33 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                     "live_census_stable":bool(packet and packet["live_census_stable"]),"transport":reader.report(),
                     "recordings":[{"pid":r["pid"],"start_ticks":r["start_ticks"],"captured":r["capture"] is not None,
                         "capture_sha256":r["capture"]["provenance"]["capture_sha256"] if r["capture"] else None,
-                        "image_digest_verified":r["capture"]["image_digest_verified"] if r["capture"] else False}
+                        "image_digest_verified":r["capture"]["image_digest_verified"] if r["capture"] else False,
+                        # Why a recording was unread or unmatched; a record only, never a verdict input.
+                        "diagnostic_codes":list(r.get("diagnostic_codes") or []),
+                        "capture_failure_code":r.get("capture_failure_code")}
                         for r in packet["recordings"]] if packet else []}
         if shared and ctx._termination_prepared["profile"]=="vllm-native-lifecycle-metadata/38":
             # Shared session (decision A): live checkpoint coverage instead of a seal.
             from guard.adapters.vllm_termination_projection import project_checkpoint
             projected=project_checkpoint(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"])
+            if (packet is not None and projected.get("binding_observed") is False
+                    and projected.get("diagnostic_codes")==["TERMINATION_UNIQUE_NATIVE_DISCONNECT_BINDING_UNAVAILABLE"]):
+                # No unique request binding: the projection stops before its coverage step. The
+                # session is still judged under the checkpoint-only rule the legacy shared branch
+                # applies without an anchor (no recording takes the exit path). A complete session
+                # with no binding is then a recorded evidence gap (`unique_request_invocation`
+                # stays in activation_missing), not an incomplete collection. Only when the
+                # request-path sensor is shown installed (a verified MODULE row of the assignment
+                # module): without it the missing binding is our install defect (14th run: a
+                # competing import Finder took the module), an execution failure that stays ABORTED.
+                from . import shared_session
+                from guard.adapters import vllm_request_attempts as attempts_adapter
+                installed=any(type(m) is dict and m.get("module")==attempts_adapter.ASSIGNMENT_MODULE
+                              for m in attempts_adapter.source_modules(packet)["verified"])
+                projected["request_path_module_verified"]=installed
+                if not installed:summary["diagnostic_codes"].append("TERMINATION_ASSIGNMENT_MODULE_UNVERIFIED")
+                projected["checkpoint_coverage_verified"]=bool(installed and shared_session.covered(packet))
+                projected["checkpoint_coverage_basis"]="session_checkpoint_without_request_binding"
             if projected.get("checkpoint_coverage_verified") is not True:summary["diagnostic_codes"].append("TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED")
         elif shared:
             # Legacy rows (/37 carries /25): same projection, closed by the generic checkpoint coverage.

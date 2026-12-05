@@ -8,6 +8,14 @@ are live checkpoints closed by `shared_session.covered`; the owned trace fault s
 lab-only; evidence is DECLARED at most (D2). The overlay carries no profiler config (D4):
 the engine registers no profiler control route, so only the normal requests and the real
 control replies are recorded and `PROFILER_CONTROL_PROFILER_NOT_DECLARED` is kept.
+
+That declared absence is a collection limit, not an execution failure: when it is the only
+remaining cause (no control request sent, every normal request verified, coverage proven) the
+evidence is COMPLETED with the cause kept in `activation_missing` and the scope incomplete, so the
+unchanged pack rule fails it for missing evidence. Shared-session coverage on the stock target uses
+this check's own request rows as the deadline and the 2026-12-04 exit-closed rule
+(`shared_session.exit_anchor`), and the reader may take the same read-only node image proof as the
+other shared-session members (`node_image_verification`).
 """
 from copy import deepcopy
 from pathlib import Path
@@ -71,6 +79,56 @@ def normalize_policy(values):
 CLOSURE_ONLY = frozenset({'profiler_source_process_call_binding_unavailable', 'required_profiler_worker_rank_unavailable'})
 PROFILER_NOT_DECLARED = 'PROFILER_CONTROL_PROFILER_NOT_DECLARED'
 CHECKPOINT_COVERAGE_UNAVAILABLE = 'PROFILER_CONTROL_CHECKPOINT_COVERAGE_UNAVAILABLE'
+OBSERVATION_INCOMPLETE = 'PROFILER_CONTROL_OBSERVATION_INCOMPLETE'
+NODE_IMAGE_PROOF_PROFILE = 'local-containerd-v1'
+
+
+def own_match_rows(packet, trials):
+    """{request sha: [(recording, seq)]} of this check's attempted, bound normal requests.
+
+    Read from the capture's stored request index (fingerprint equality). An incomplete index,
+    a request found in more than one clock/owner domain or an ambiguous ASGI assignment gives
+    no rows, so the caller keeps the checkpoint-only rule.
+    """
+    try:
+        index = packet['request_index']
+        if index.get('stored_record_index_complete') is not True: return {}
+        domains = list(index['domains'].values())
+        rows = {}
+        for trial in trials:
+            sha = trial.get('request_id_sha256')
+            if (trial.get('case_id') in CONTROL_PATHS or trial.get('attempted') is not True
+                    or trial.get('binding_verified_before_after') is not True or type(sha) is not str): continue
+            hits = [domain for domain in domains if sha in domain['fingerprints']]
+            if not hits: continue
+            if len(hits) != 1 or sha in hits[0].get('ambiguous_asgi_request_sha256', []): return {}
+            matches = hits[0]['fingerprints'][sha]
+            if (type(matches) is not list or not matches
+                    or any(type(m) is not list or len(m) != 2 or any(type(v) is not int for v in m) for m in matches)):
+                return {}
+            rows[sha] = [(m[0], m[1]) for m in matches]
+        return rows
+    except (KeyError, TypeError, AttributeError): return {}
+
+
+def checkpoint_covered(packet, trials):
+    """Stock live checkpoint coverage past this check's own rows, with the exit-closed rule.
+
+    Without own rows the earlier checkpoint-only rule (`shared_session.covered(packet)`) applies.
+    """
+    match_rows = own_match_rows(packet, trials)
+    if not match_rows: return shared_session.covered(packet)
+    from .kubernetes_request_attempts import shared_checkpoint_covered
+    return shared_checkpoint_covered(packet, match_rows)
+
+
+def declared_profiler_limit(diagnostics, trials, *, stock):
+    """D4 alone: no profiler config on the stock overlay, no control request sent, normal path verified."""
+    normal = [t for t in trials if t['case_id'] not in CONTROL_PATHS]
+    return bool(stock and PROFILER_NOT_DECLARED in diagnostics
+                and not any(t['attempted'] for t in trials if t['case_id'] in CONTROL_PATHS)
+                and normal and all(t['attempted'] and t['normal_shape_verified'] and t['policy_window_verified']
+                                   for t in normal))
 
 
 def project_captures(captures, trials, *, sealed=False):
@@ -172,7 +230,9 @@ class KubernetesProfilerControlExecutor:
         from guard.collectors.lifecycle import load_prepared
         self.validate_policy(check, policy_values); start, end = normalize_policy(policy_values)
         try:
-            if set(self.cfg) - {'target', 'prepared', 'kubectl_binary', 'max_duration_seconds', 'owned_trace_fault'}: raise ValueError
+            if set(self.cfg) - {'target', 'prepared', 'kubectl_binary', 'max_duration_seconds', 'owned_trace_fault',
+                                'node_image_verification'}: raise ValueError
+            if self.cfg.get('node_image_verification') not in (None, NODE_IMAGE_PROOF_PROFILE): raise ValueError
             owned_fault = self.cfg.get('owned_trace_fault', False)
             if type(owned_fault) is not bool or owned_fault and (
                     policy_values['profiler_case'] != 'prepared-stop-failure' or policy_values['profiler_required_ranks'] != ['0']): raise ValueError
@@ -219,7 +279,9 @@ class KubernetesProfilerControlExecutor:
         try:
             reader = KubernetesLifecycleReader(native_target, env, prepared, runner=self.runner,
                 duration=self.cfg.get('max_duration_seconds', 180), binary=self.cfg.get('kubectl_binary', 'kubectl'),
-                **({'overlay_qualification': stock_admission['qualification']} if stock else {}))
+                **({'overlay_qualification': stock_admission['qualification']} if stock else {}),
+                **({'node_image_verification': self.cfg['node_image_verification']}
+                   if self.cfg.get('node_image_verification') is not None else {}))
             reader.snapshot()
         except Exception: diagnostics.append('PROFILER_CONTROL_PREFLIGHT_NATIVE_UNAVAILABLE')
 
@@ -231,7 +293,7 @@ class KubernetesProfilerControlExecutor:
                 row['projection'] = metadata.project(row['native'], policy_values['profiler_required_ranks'])
                 if not row['native'].get('recorded_files_covered'): diagnostics.append('PROFILER_CONTROL_NATIVE_COVERAGE_UNAVAILABLE')
             except Exception: diagnostics.append('PROFILER_CONTROL_CAPTURE_UNAVAILABLE:' + phase)
-            if stock and phase == 'final' and not shared_session.covered(row['native']):
+            if stock and phase == 'final' and not checkpoint_covered(row['native'], trials):
                 diagnostics.append(CHECKPOINT_COVERAGE_UNAVAILABLE)
             captures.append(row)
 
@@ -309,9 +371,15 @@ class KubernetesProfilerControlExecutor:
             identities = {row['case_id']: row['request_id_sha256'] for row in trials}
             http['requests'] = [{**row, 'request_id_sha256': identities.get(row['case_id'])}
                 for row in http['requests']]
+        node_image = None
         if reader is not None:
             try:
-                if reader.report().get('parent_cleanup_unverified'): cleanup.append('PROFILER_CONTROL_READER_CLEANUP_UNVERIFIED')
+                report = reader.report()
+                if report.get('parent_cleanup_unverified'): cleanup.append('PROFILER_CONTROL_READER_CLEANUP_UNVERIFIED')
+                if self.cfg.get('node_image_verification') is not None:
+                    node_image = {'profile': self.cfg['node_image_verification'],
+                                  'node_runtime_image_verified': report.get('node_runtime_image_verified') is True,
+                                  'failure_codes': list(report.get('node_image_failure_codes') or [])}
             except Exception: cleanup.append('PROFILER_CONTROL_READER_REPORT_UNAVAILABLE')
         projection = project_captures(captures, trials, sealed=sealed)
         normal_slots = [t for t in trials if t['case_id'] not in CONTROL_PATHS]
@@ -366,13 +434,18 @@ class KubernetesProfilerControlExecutor:
         if stock:
             summary.update(target_class=sensor_overlay_target.TARGET_CLASS, closure_basis='live_checkpoint',
                            stock_target_not_sealed=True, stock_overlay_admission=stock_summary['stock_overlay_admission'])
+        if node_image is not None: summary['node_image_verification'] = node_image
+        # D4's declared absence alone is a collection limit (kept in activation_missing), not a gap.
+        limit = declared_profiler_limit(diagnostics, trials, stock=stock)
+        if stock: summary['declared_profiler_limit'] = limit
         artifacts = []
         try:
             path = Path(workdir) / 'profiler-control.json'; path.parent.mkdir(parents=True, exist_ok=True)
             with path.open('xb') as stream: stream.write(canonical_json(summary))
             artifacts.append(DraftArtifact(name=path.name, path=path, collector=self.name + '/' + self.version))
         except OSError: cleanup.append('PROFILER_CONTROL_ARTIFACT_UNAVAILABLE')
-        gap = bool(diagnostics or cleanup or http['collection_gap']
+        gap_codes = [code for code in diagnostics if not (limit and code == PROFILER_NOT_DECLARED)]
+        gap = bool(gap_codes or cleanup or http['collection_gap']
             or any(v.startswith('profiler_control_api_unique_binding_unavailable') for v in projection['missing']))
         # A stock target under its admitted overlay is DECLARED at most (2026-12-03 D2); a lab target,
         # an injected runner or an EXAMPLE environment stays EXAMPLE as before.
@@ -390,6 +463,7 @@ class KubernetesProfilerControlExecutor:
             cleanup_errors=cleanup, config={'profile': PROFILE, 'target_sha256': digest, 'prepared_sha256': sha256_hex(canonical_json(prepared)),
                 'control_scope_declaration': scope_declaration},
             started_at=started, finished_at=utcnow())
+        if gap and draft.abort_reason is None: draft.abort_reason = OBSERVATION_INCOMPLETE
 
         from .lifecycle_common_input_consumption import attach_inputs
         return attach_inputs(draft, check, env, target, self.b_common_inputs, workdir,

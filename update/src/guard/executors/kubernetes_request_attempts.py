@@ -1,7 +1,7 @@
 """REQ12 procedure through the existing request_termination Kubernetes plugin."""
 from __future__ import annotations
 import uuid
-from guard.adapters.vllm_request_attempts import project_activation,project_attempts
+from guard.adapters.vllm_request_attempts import own_row_causes,project_activation,project_attempts
 from guard.adapters import vllm_attempt_sensor as attempt_sensor
 from guard.adapters import vllm_request_output_sensor as output_sensor
 from guard.models import canonical_json,sha256_hex,utcnow
@@ -166,12 +166,20 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                 sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,summary)
                 summary["native"]={"sealed":sealed,"session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),
                     "recorded_files_covered":bool(packet and packet["recorded_files_covered"]),"transport":reader.report(),
-                    "capture_sha256":[r["capture"]["provenance"]["capture_sha256"] for r in packet["recordings"] if r["capture"]] if packet else []}
+                    "capture_sha256":[r["capture"]["provenance"]["capture_sha256"] for r in packet["recordings"] if r["capture"]] if packet else [],
+                    # Why a recording was unread or left uncovered; a record only, never a verdict or gap input.
+                    "recordings":[{"pid":r.get("pid"),"start_ticks":r.get("start_ticks"),"captured":r.get("capture") is not None,
+                        "image_digest_verified":bool(r.get("capture") and r["capture"].get("image_digest_verified") is True),
+                        "diagnostic_codes":list(r.get("diagnostic_codes") or []),
+                        "capture_failure_code":r.get("capture_failure_code")}
+                        for r in packet["recordings"]] if packet else []}
         projected=project_attempts(packet,summary["trials"],binding_hashes=binding_hashes);summary["native_projection"]=projected
         if shared:
             summary["native"]=summary["native"] and {**summary["native"],"closure_basis":"live_checkpoint"}
             if not shared_checkpoint_covered(packet,projected["match_rows"]):
                 summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED")
+                # Cause only: the coverage code above is already the gap; these name why no own row anchored it.
+                summary["diagnostic_codes"].extend(own_row_causes(projected,summary["trials"]))
         summary["diagnostic_codes"].extend(projected["diagnostic_codes"]);summary["http_transport"]=ctx.cprobe.report()
         summary["diagnostic_codes"]=sorted(set(summary["diagnostic_codes"]))
         incomplete=bool(packet is None or not packet["recorded_files_covered"])

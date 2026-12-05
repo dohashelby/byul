@@ -18,6 +18,19 @@ MAX_INDEX_IDS = 256
 MAX_INDEX_EVENTS = 4096
 MAX_MODEL_EVENTS = 256
 
+
+def failure_code(error):
+    """The reason one recording could not be read, for the record only (never a verdict input).
+
+    The reader and parser raise their own upper-case codes (`LIFECYCLE_RECORDING_ROW_BOUND`,
+    `LIFECYCLE_RECORDING_CONTEXT_INVALID`, ...); any other message is not copied, only the
+    exception class name, so no row content or path leaves the reader.
+    """
+    message = str(error) if type(error) in (ValueError, RuntimeError) else ''
+    if re.fullmatch(r'[A-Z][A-Z0-9_]{2,95}', message):
+        return message
+    return 'EXCEPTION_' + type(error).__name__
+
 # No argv/environ, engine import, signal, directory creation or native cleanup.
 INVENTORY_READER = r'''
 import hashlib,json,os,re,stat,sys
@@ -282,7 +295,9 @@ def capture_session(docker,target,*,container,image,prepared,owner_identity=None
                     observed=row['capture']['provenance']['file_identity']
                     row['listed_file_identity_match']=all(observed.get(k)==expected[k] for k in ('device','inode'))
                 if not row["listed_file_identity_match"]:row["diagnostic_codes"].append("LIFECYCLE_LISTED_FILE_CHANGED")
-            except Exception:row["diagnostic_codes"].append("LIFECYCLE_PROCESS_RECORDING_UNAVAILABLE")
+            except Exception as error:
+                row["diagnostic_codes"].append("LIFECYCLE_PROCESS_RECORDING_UNAVAILABLE")
+                row["capture_failure_code"]=failure_code(error)
             return row, reader
         files=before['metadata']['files']
         # Only the production reader's stdlib subprocess runner is independently

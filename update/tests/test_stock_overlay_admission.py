@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from guard.executors import sensor_overlay_target as subject
-from guard.executors import shared_session
 from guard.models import DataOrigin, canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesBindingError
 from tests.test_lifecycle_capture import external  # noqa: F401 (fixture)
@@ -265,7 +264,8 @@ class _Admission:
         return True
 
 
-def _profiler(tmp_path, external, monkeypatch, *, owned=True, owned_fault=False):
+def _profiler(tmp_path, external, monkeypatch, *, owned=True, owned_fault=False, mode="normal", covered=True,
+              node_image=None):
     from guard.executors import kubernetes_profiler_control as product
     from guard.runtime.kubernetes_profiler_control import KubernetesProfilerControlHTTP
     from tests import test_kubernetes_profiler_control as fixture
@@ -273,7 +273,9 @@ def _profiler(tmp_path, external, monkeypatch, *, owned=True, owned_fault=False)
     measured = environment(engine={"name": "vllm", "version": "0.31.0", "image_digest": fixture.http_env().engine.image_digest},
                            model={"id": "EXAMPLE-repository-id", "revision": "EXAMPLE-revision"}, origin=DataOrigin.MEASURED)
     monkeypatch.setattr(fixture, "http_env", lambda: measured)
-    env, world, cfg, values = fixture.inputs(tmp_path, external, monkeypatch)
+    env, world, cfg, values = fixture.inputs(tmp_path, external, monkeypatch, mode)
+    if node_image is not None:
+        cfg["node_image_verification"] = node_image
     _stock(world.target)
     Path(cfg["target"]).write_bytes(canonical_json(world.target))
     values["profiler_target_sha256"] = sha256_hex(canonical_json(world.target))
@@ -291,7 +293,7 @@ def _profiler(tmp_path, external, monkeypatch, *, owned=True, owned_fault=False)
 
     class Reader:
         def __init__(self, target, env, prepared, **kwargs):
-            events.append(("reader", kwargs.get("overlay_qualification")))
+            events.append(("reader", kwargs.get("overlay_qualification"), kwargs.get("node_image_verification")))
             self.binding = {"engine": world.target["kubernetes"]["engine"]}
 
         def snapshot(self): return {}
@@ -308,7 +310,8 @@ def _profiler(tmp_path, external, monkeypatch, *, owned=True, owned_fault=False)
 
     monkeypatch.setattr(product, "KubernetesProfilerControlHTTP", Transport)
     monkeypatch.setattr(product, "KubernetesLifecycleReader", Reader)
-    monkeypatch.setattr(shared_session, "covered", lambda packet, deadline=0: packet is not None)
+    # The own-row deadline and the exit-closed rule are covered in tests/test_lif14_stock_coverage.py.
+    monkeypatch.setattr(product, "checkpoint_covered", lambda packet, trials: covered and packet is not None)
     executor = product.KubernetesProfilerControlExecutor(cfg)
     monkeypatch.setattr(executor, "_capture", capture)
     from types import SimpleNamespace
@@ -342,12 +345,64 @@ def test_lif14_stock_target_runs_under_the_admission_without_seal(tmp_path, exte
     trials = {row["case_id"]: row for row in draft.observations["profiler_control_trials"].value} \
         if "profiler_control_trials" in draft.observations else {}
     assert all(not trials[slot]["attempted"] for slot in product.CONTROL_PATHS if slot in trials)
-    assert draft.status.value == "ABORTED"
+    # D4's declared absence is a collection limit once everything else held (2026-12-04 goal: no
+    # ABORTED hiding a recorded cause): COMPLETED, the cause kept, the scope incomplete, so the
+    # unchanged pack rule fails it for missing evidence.
+    assert all(trials[slot]["attempted"] and trials[slot]["normal_shape_verified"]
+               for slot in trials if slot not in product.CONTROL_PATHS)
+    assert draft.status.value == "COMPLETED" and draft.abort_reason is None
     assert draft.data_origin == DataOrigin.DECLARED
     import json
     artifact = json.loads(draft.artifacts[0].path.read_bytes())
     assert artifact["closure_basis"] == "live_checkpoint" and artifact["stock_target_not_sealed"] is True
     assert artifact["target_class"] == subject.TARGET_CLASS and artifact["transport"]["stock_admission_sha256"]
+    assert artifact["declared_profiler_limit"] is True
+    assert "node_image_verification" not in artifact
+    assert reader[2] is None
+
+
+def test_lif14_stock_coverage_gap_stays_aborted_with_a_fixed_reason(tmp_path, external, monkeypatch):  # noqa: F811
+    from guard.executors import kubernetes_profiler_control as product
+    executor, check, env, values, world, admission, events = _profiler(tmp_path, external, monkeypatch, covered=False)
+    draft = executor.run(check, env, values, None, tmp_path / "work")
+    assert draft.status.value == "ABORTED" and draft.abort_reason == product.OBSERVATION_INCOMPLETE
+    missing = draft.observations["activation_missing"].value
+    assert product.CHECKPOINT_COVERAGE_UNAVAILABLE in missing and product.PROFILER_NOT_DECLARED in missing
+    assert [row.attempted for row in draft.challenges] == [False]
+    assert draft.data_origin == DataOrigin.DECLARED
+
+
+def test_lif14_stock_failed_normal_request_stays_aborted(tmp_path, external, monkeypatch):  # noqa: F811
+    from guard.executors import kubernetes_profiler_control as product
+    executor, check, env, values, world, admission, events = _profiler(tmp_path, external, monkeypatch,
+                                                                     mode="baseline-error")
+    draft = executor.run(check, env, values, None, tmp_path / "work")
+    assert draft.status.value == "ABORTED" and draft.abort_reason == product.OBSERVATION_INCOMPLETE
+    assert "PROFILER_CONTROL_NORMAL_REQUEST_UNAVAILABLE" in draft.observations["activation_missing"].value
+    import json
+    assert json.loads(draft.artifacts[0].path.read_bytes())["declared_profiler_limit"] is False
+
+
+def test_lif14_stock_reader_takes_the_node_image_proof(tmp_path, external, monkeypatch):  # noqa: F811
+    executor, check, env, values, world, admission, events = _profiler(tmp_path, external, monkeypatch,
+                                                                     node_image="local-containerd-v1")
+    draft = executor.run(check, env, values, None, tmp_path / "work")
+    reader, = [row for row in events if row[0] == "reader"]
+    assert reader[2] == "local-containerd-v1"
+    import json
+    artifact = json.loads(draft.artifacts[0].path.read_bytes())
+    # The fake reader reports no proof receipt: recorded as unverified, never claimed.
+    assert artifact["node_image_verification"] == {"profile": "local-containerd-v1",
+                                                   "node_runtime_image_verified": False, "failure_codes": []}
+
+
+@pytest.mark.parametrize("value", ["local-k3s-containerd-v1", True, ""])
+def test_lif14_node_image_proof_accepts_only_the_local_containerd_profile(tmp_path, external, monkeypatch, value):  # noqa: F811
+    executor, check, env, values, world, admission, events = _profiler(tmp_path, external, monkeypatch,
+                                                                     node_image=value)
+    with pytest.raises(ValueError, match="^PROFILER_CONTROL_CONFIGURATION_INVALID$"):
+        executor.run(check, env, values, None, tmp_path / "work")
+    assert admission.calls == [] and not world.execs and events == []
 
 
 def test_lif14_stock_target_without_owned_namespace_sends_nothing(tmp_path, external, monkeypatch):  # noqa: F811

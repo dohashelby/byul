@@ -152,6 +152,30 @@ def source_modules(packet):
         "unverified":sorted(unverified)}
 
 
+# The engine module of the only point `project_attempts` matches a call on (InputProcessor.assign_request_id).
+ASSIGNMENT_MODULE="vllm.v1.engine.input_processor"
+
+
+def own_row_causes(projected,trials):
+    """Cause codes when no attempted call matched any engine row (2026-12-04, LIF-12 run 14).
+
+    Names why a shared-session coverage check had no own row to anchor on; it never decides
+    coverage and never replaces the coverage gap code:
+    - REQUEST_ATTEMPT_OWN_ROWS_UNOBSERVED: calls were sent, none matched an engine assignment row.
+    - REQUEST_ATTEMPT_ASSIGNMENT_MODULE_UNVERIFIED: in addition, no verified MODULE row names the
+      assignment module, so the request-path sensor most likely never wrapped it (an install
+      defect such as a competing import Finder, not an engine behaviour).
+    Empty when no call was attempted or at least one call matched a row.
+    """
+    attempted=[t["case_id"] for t in trials if t.get("attempted")]
+    matched=(projected or {}).get("match_rows") or {}
+    if not attempted or any(matched.get(case) for case in attempted):return []
+    verified=((projected or {}).get("source_modules") or {}).get("verified") or []
+    return ["REQUEST_ATTEMPT_OWN_ROWS_UNOBSERVED"]+(
+        [] if any(type(m) is dict and m.get("module")==ASSIGNMENT_MODULE for m in verified)
+        else ["REQUEST_ATTEMPT_ASSIGNMENT_MODULE_UNVERIFIED"])
+
+
 ABORT_POINTS=frozenset({"OutputProcessor.abort_requests","AsyncLLM.abort","EngineCore.abort_requests"})
 FINISH_POINTS=frozenset({"OutputProcessor._finish_request"})
 

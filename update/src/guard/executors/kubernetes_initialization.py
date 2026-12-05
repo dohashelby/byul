@@ -60,6 +60,110 @@ def _activation_observations(projection, trials, diagnostics, *, source_sha256, 
             'activation_scope_complete': False}
 
 
+MP_EXECUTOR_NOT_LOADED = 'INITIALIZATION_MP_EXECUTOR_NOT_LOADED'
+# The assignment module (InputProcessor.assign_request_id) every serving engine process path imports.
+from guard.adapters.vllm_request_attempts import ASSIGNMENT_MODULE as REQUEST_PATH_MODULE
+
+
+def own_request_rows(packet, request_shas):
+    """({request sha: [(recording index, seq)]}, latest engine monotonic ns) of this check's own rows.
+
+    A row is this check's own when it names one of the requests it actually sent: an ASGI row by
+    its `request_sha256`, or a native row whose metadata (route handler, request selection) carries
+    it as `asgi_request_sha256`. Anything unreadable gives ({}, None).
+    """
+    shas = {sha for sha in request_shas if type(sha) is str and len(sha) == 64}
+    found, latest = {}, None
+    if not shas or not packet:
+        return found, latest
+    try:
+        for index, item in enumerate(packet['recordings']):
+            for row in (item.get('capture') or {}).get('records') or []:
+                payload = row.get('payload') or {}
+                names = {payload.get('request_sha256')} if row.get('event') == 'ASGI' else set()
+                metadata = payload.get('metadata')
+                if type(metadata) is dict:
+                    names |= {value.get('asgi_request_sha256') for value in metadata.values() if type(value) is dict}
+                for sha in names & shas:
+                    found.setdefault(sha, []).append((index, row['seq']))
+                    stamp = row['monotonic_ns']
+                    if type(stamp) is not int:
+                        return {}, None
+                    latest = stamp if latest is None else max(latest, stamp)
+    except (KeyError, TypeError, AttributeError):
+        return {}, None
+    return found, latest
+
+
+def checkpoint_covered(packet, trials):
+    """Shared-session coverage of this check's packet under the rule every member uses.
+
+    With own rows of the attempted requests, every recording must end in a checkpoint at or after
+    the latest of them, and a recording its process closed by exiting before the earliest of them
+    (holding none) counts only under `lifecycle_checkpoint.exit_closed` (2026-12-04 user
+    decision, `shared_session.covered`). Without own rows the checkpoint-only rule stays.
+    """
+    shas = [row.get('request_id_sha256') for row in trials if type(row) is dict and row.get('attempted') is True]
+    match_rows, latest = own_request_rows(packet, shas)
+    anchor, owned = shared_session.exit_anchor(packet, match_rows)
+    if anchor is None or latest is None:
+        return shared_session.covered(packet)
+    return shared_session.covered(packet, latest, exit_anchor=anchor, owned=owned)
+
+
+def mp_executor_not_loaded(packet):
+    """True only when the whole captured session shows the multiproc executor was never imported.
+
+    The installed initialization member emits a MODULE row for the multiproc executor in every
+    process that imports it (verified or not) and INITIALIZATION rows for its calls. Every
+    recording must be captured, a verified MODULE row of the request-path assignment module must
+    show the lifecycle loader really owned the engine modules a competing import Finder can take
+    (the 14th run lost input_processor, engine.core, scheduler and the multiproc executor that
+    way: an install defect, never a collection limit), and no recording may hold either row.
+    Anything else is False.
+    """
+    try:
+        recordings = packet['recordings']
+        if not recordings:
+            return False
+        census = False
+        for item in recordings:
+            capture = item.get('capture')
+            if not capture or not capture.get('records'):
+                return False
+            for row in capture['records']:
+                event = row.get('event')
+                payload = row.get('payload') or {}
+                if event == 'INITIALIZATION':
+                    return False
+                if event == 'MODULE':
+                    if payload.get('module') == sensor.MP:
+                        return False
+                    census = census or (payload.get('verified') is True and payload.get('module') == REQUEST_PATH_MODULE)
+        return census
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def aggregate_collection_limit(packet, projection, trials, diagnostics, transport, cleanup, *, stock, covered):
+    """The missing aggregate correspondence is a collection limit, not an execution failure.
+
+    Only on the stock LIF-07 target, after a complete run: live checkpoint coverage holds, both
+    normal requests were sent and verified (binding, policy window, normal shape), no other
+    diagnostic, transport gap or cleanup error, no aggregate call or sample at all, and the
+    session shows the multiproc executor was never loaded (a single-GPU uniprocess deployment
+    has no observation point). A loaded executor without rows stays an observer gap.
+    """
+    return bool(stock and covered is True and not diagnostics and not cleanup
+                and type(transport) is dict and transport.get('collection_gap') is False
+                and not transport.get('cleanup_errors')
+                and not projection['correspondence'] and not projection['calls'] and not projection['samples']
+                and trials and all(type(row) is dict and all(row.get(key) is True for key in (
+                    'attempted', 'binding_verified', 'policy_window_verified', 'normal_shape_verified'))
+                    for row in trials)
+                and mp_executor_not_loaded(packet))
+
+
 from .lifecycle_common_input_consumption import LifecycleCommonInputConsumer
 
 
@@ -189,7 +293,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         ctx._init_prepared=prepared;return self._finish(ctx)
 
     def collect(self,ctx):
-        start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[]
+        start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[];checkpoint=None
         shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         native_target = self._native_target(ctx.target, ctx.env, ctx.cprobe)
         stock = getattr(ctx.cprobe, 'stock_admission', None)
@@ -228,7 +332,9 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
                     engine=reader.binding['engine'];packet=capture_session(reader,native_target,container=engine['container'],image=engine['image'],
                         prepared=ctx._init_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                     if not packet.get('recorded_files_covered'):diagnostics.append('INITIALIZATION_NATIVE_COVERAGE_UNAVAILABLE')
-                    if shared and not shared_session.covered(packet):diagnostics.append('INITIALIZATION_CHECKPOINT_COVERAGE_UNAVAILABLE')
+                    if shared:
+                        checkpoint=checkpoint_covered(packet,trials)
+                        if not checkpoint:diagnostics.append('INITIALIZATION_CHECKPOINT_COVERAGE_UNAVAILABLE')
                 except Exception:diagnostics.append('INITIALIZATION_CAPTURE_UNAVAILABLE')
                 if stock is not None:
                     # The same Pod still qualifies after the requests and reads (TOCTOU bound); a gap only.
@@ -236,8 +342,6 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         source_sha256 = source_hashes(ctx._init_prepared['profile'])[sensor.MP]
         projection=metadata.project(packet,ctx.policy_values,source_sha256=source_sha256)
         http=ctx.cprobe.report();read_report=reader.report() if reader else None
-        if not projection['correspondence']:
-            diagnostics.append('INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE')
         if any(not row['source_process_binding_observed'] for row in projection['calls']):
             diagnostics.append('INITIALIZATION_RECORDING_PROCESS_BINDING_UNAVAILABLE')
         worker={'events':[],'model_candidates':[],'missing':['worker_startup_profile_not_selected']}
@@ -263,11 +367,20 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
                 diagnostics.append('INITIALIZATION_WORKER_PARTIAL_OBSERVATION')
         ctx._init_cleanup=list(http['cleanup_errors'])
         if read_report and read_report.get('parent_cleanup_unverified'):ctx._init_cleanup.append('INITIALIZATION_PARENT_CLEANUP_UNVERIFIED')
+        limits=[]
+        if not projection['correspondence']:
+            # Stock LIF-07 on a deployment that never loads the multiproc executor: a recorded
+            # collection limit (activation_missing, summary); the run stays COMPLETED and the
+            # verdict FAIL (PASS not established). Everything else stays a gate (ABORTED).
+            if aggregate_collection_limit(packet,projection,trials,diagnostics,http,ctx._init_cleanup,
+                    stock=stock is not None and ctx.check.id=='LIF-07',covered=checkpoint):
+                limits.append(MP_EXECUTOR_NOT_LOADED)
+            else:diagnostics.append('INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE')
         ctx._init_gap=bool(diagnostics or http['collection_gap'] or ctx._init_cleanup)
         ctx._init_diagnostic_codes=tuple(diagnostics)
         summary={'profile':ctx.check.collection_profile,'declared_phase':ctx.policy_values['init_phase'],
             'declared_scenario_sha256':ctx.policy_values['init_scenario_sha256'],'trials':trials,'native':packet,'projection':projection,
-            'transport':http,'reader':read_report,'worker_startup':worker,'sealed_selected_session':sealed,'diagnostic_codes':diagnostics,
+            'transport':http,'reader':read_report,'worker_startup':worker,'sealed_selected_session':sealed,'diagnostic_codes':diagnostics,'collection_limits':limits,
             'fixture':{'profile':PROFILE},'failure_control_implemented':False,'failure_activation_verified':False,
             'cross_phase_lineage_verified':False,'whole_scope_complete':False,'actual_worker_gpu_release_verified':False}
         if stock_summary is not None:
@@ -282,7 +395,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
             observations['init_unverified_readiness_items']=list(ctx.policy_values['required_readiness_items'])
         if has_activation_contract(ctx.check):
             phase = ctx.policy_values['init_phase']
-            activation = _activation_observations(projection, trials, diagnostics, source_sha256=source_sha256,
+            activation = _activation_observations(projection, trials, [*diagnostics, *limits], source_sha256=source_sha256,
                 declared_phase=phase)
             if phase == 'normal' and ctx._init_prepared['profile'] in GENERATION_PROFILES:
                 steps = normal_worker_steps(packet, ctx._init_prepared, worker, declared_phase=phase,

@@ -104,10 +104,18 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
                     'headers':{'Authorization':'Bearer '+self._credentials[actor],'X-Request-Id':rid},'body':body}
                 safe.update(case_id_sha256=sha256_hex(rid.encode()),object_id_sha256=sha256_hex(oid.encode()))
                 self._verify();budget=min(10,self.base.deadline-self.base.clock())
-                if budget<=0:raise ValueError
+                # Nested bounds, outer > inner (2026-12-04, 14th run REQ-06): kubectl `budget` >
+                # probe watchdog `limit` > the probe's own socket deadline `timeout`. One shared
+                # value let kubectl or the watchdog kill the probe before it could return its
+                # `"timeout"` row, so a single blocked create became a transport failure that
+                # invalidated every later case. The margins cover kubectl exec setup, the
+                # interpreter start and the result write; an unanswered request is now an
+                # observed `timeout` outcome, which stays an unavailable normal control.
+                limit,timeout=budget-1,budget-3
+                if timeout<1:raise ValueError
                 safe['attempted']=True;p=self.binding['external_probe']
                 raw=self.base._call(['--namespace='+p['namespace'],'exec','-i',p['pod'],'--container='+p['container'],'--',
-                    'python3','-c',self.source,str(budget)],payload=canonical_json({'requests':[request],'timeout':budget}),cap=2*1024**2,budget=budget)
+                    'python3','-c',self.source,str(limit)],payload=canonical_json({'requests':[request],'timeout':timeout}),cap=2*1024**2,budget=budget)
                 self._verify();safe['binding_verified']=True
                 if type(raw) is not list or len(raw)!=1 or type(raw[0]) is not dict:raise ValueError
                 row=raw[0]

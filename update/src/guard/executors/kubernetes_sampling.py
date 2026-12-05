@@ -1,4 +1,5 @@
 """REQ-10 transport implementation; reuses its fixtures, observations and judge."""
+from copy import deepcopy
 from pathlib import Path
 import json
 import math
@@ -25,6 +26,17 @@ NORMAL_FIXTURE = {"model": "{model}", "prompt": "guard sampling control", "max_t
 
 class KubernetesSamplingExecutor(SamplingValidationExecutor):
     version = "0.2.2"
+    # Stock join (`sampling_limits_link`): `prepared`/`prepared_sha256` name the side's own prepared
+    # callback session (per-side folder, random session and secret = run identity, same rule as LIF-10
+    # `prepared`). The comparison condition keeps that the join was declared and its token-ID prompt base.
+    comparison_location_settings = frozenset({"sampling_limits_join"})
+
+    def comparison_settings_view(self, settings):
+        view = super().comparison_settings_view(settings)
+        spec = settings.get("sampling_limits_join")
+        if type(spec) is dict:
+            view["sampling_limits_join"] = {"declared": True, "prompt_token_ids": spec.get("prompt_token_ids")}
+        return view
 
     def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None):
         super().__init__(cfg, environ=environ)
@@ -184,7 +196,8 @@ class KubernetesSamplingExecutor(SamplingValidationExecutor):
             return self._run_normal(check, env, policy_values, adapter, workdir)
         allowed = {"target", "constraint_source", "constraint_engine_version", "max_output_tokens", "max_total_requests",
                    "max_probe_tokens", "max_duration_seconds", "request_timeout", "kubectl_binary", "roles",
-                   "wrong_key_env", "denied_key_env", "allow_mutating_routes", "runner_input", "runner_capture"}
+                   "wrong_key_env", "denied_key_env", "allow_mutating_routes", "runner_input", "runner_capture",
+                   "sampling_limits_join"}
         try:
             if set(self.cfg) - allowed or self.cfg.get("allow_mutating_routes", False) is not False:
                 raise ValueError
@@ -196,6 +209,8 @@ class KubernetesSamplingExecutor(SamplingValidationExecutor):
             raise ValueError("KUBERNETES_SAMPLING_ENV_UNAVAILABLE")
         transport = KubernetesHTTP(target, env, duration=self.cfg["max_duration_seconds"],
                                    binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self._kubectl_runner)
+        # The stock join path admits the hashed target as read (`sampling_limits_link`).
+        stock_target = deepcopy(target) if "sampling_limits_join" in self.cfg else None
         if "runner_capture" not in self.cfg:
             target["probe_image"] = transport.binding["probe"]["image"]
         keys = self.keys()
@@ -203,6 +218,8 @@ class KubernetesSamplingExecutor(SamplingValidationExecutor):
                   timeout=float(self.cfg.get("request_timeout", 3)), allow_mutating=False, keys=keys,
                   secrets=[v for v in keys.values() if v], cprobe=transport, workdir=workdir, started=utcnow(),
                   http_probe_profile="http-probe/1")
+        if stock_target is not None:
+            ctx._stock_target = stock_target
         draft = self._finish(ctx)
         if transport.injected:
             draft.data_origin = DataOrigin.EXAMPLE

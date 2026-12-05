@@ -103,19 +103,39 @@ def test_retry_subjects_path_is_a_requested_input_anywhere_it_is_set(tmp_path):
 
 # --- (2) node image proof for the shared-session request_termination readers ---
 
-def test_campaign_asks_the_node_image_proof_only_for_the_request_termination_members():
+def test_campaign_asks_the_node_image_proof_for_the_request_termination_members_and_lif14():
     config = _build(["LIF-07", "LIF-10", "LIF-12", "LIF-14", "REQ-05", "REQ-12"])
     assert campaign.NODE_IMAGE_PROOF_PROFILE == node_image_proof.PROFILE
     for cid in ("LIF-10", "LIF-12", "REQ-12"):
         assert PACK.checks[cid].executor == "request_termination"
         assert config["check_config"][cid]["node_image_verification"] == node_image_proof.PROFILE
         assert config["check_config"][cid][SHARED_LIFECYCLE_OPTION] is True  # unchanged membership
-    # LIF-07 keeps its lab-only proof rule; LIF-14 and REQ-05 have their own readers.
-    for cid in ("LIF-07", "LIF-14", "REQ-05"):
+    # LIF-14 (14th campaign ABORTED analysis A3): its own lifecycle reader takes the same proof. It is
+    # the sealing member, so it never gets the no-seal marker; the proof is its only campaign setting.
+    assert PACK.checks["LIF-14"].executor == "profiler_observation"
+    assert config["check_config"]["LIF-14"] == {"node_image_verification": node_image_proof.PROFILE}
+    # LIF-07 keeps its lab-only proof rule (a separate decision); REQ-05 has its own reader.
+    for cid in ("LIF-07", "REQ-05"):
         assert "node_image_verification" not in config["check_config"].get(cid, {})
     # Not selected, not configured.
     assert "LIF-10" not in _build(["LIF-12"])["check_config"]
+    assert "LIF-14" not in _build(["LIF-12"])["check_config"]
     assert "node_image_verification" in KubernetesRequestTerminationExecutor.configuration_keys
+
+
+def test_lif14_campaign_proof_reaches_the_profiler_control_executor_unchanged():
+    from guard.configuration import for_check, for_side
+    from guard.executors.kubernetes_profiler_observation import KubernetesProfilerObservationExecutor
+    config = _build(["LIF-14"])
+    for side in ("baseline", "candidate"):
+        section = for_check(for_side(config, side), "profiler_observation", "LIF-14")["profiler_observation"]
+        assert section == {"target": f"/owned/{side}-target.json", "node_image_verification": node_image_proof.PROFILE}
+        # The profiler_observation dispatcher hands its config to the LIF-14 control executor as is
+        # (`common_input_config`), where the reader receives `node_image_verification`.
+        executor = KubernetesProfilerObservationExecutor(deepcopy(section))
+        assert executor.common_input_config()["node_image_verification"] == node_image_proof.PROFILE
+    # The shared-session finalize still sees LIF-14 only through its own prepared/target settings.
+    assert SHARED_LIFECYCLE_OPTION not in config["check_config"]["LIF-14"]
 
 
 def test_lif10_reviewed_entry_accepts_only_the_exact_proof_profile():

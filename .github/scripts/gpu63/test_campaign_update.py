@@ -694,6 +694,13 @@ def test_image_sources_are_read_from_the_version_probe_pod(tmp_path):
     compile(front.IMAGE_SOURCE_PROGRAM, "image-sources", "exec")
 
 
+def test_image_sources_collect_the_code_selection_surface_files_once():
+    # SUP-03·SUP-04: the surface review needs the argument parsers, env switches, plugin loader and
+    # middleware application of both releases; the list stays duplicate-free.
+    assert set(front.CODE_SELECTION_SOURCE_PATHS) <= set(front.IMAGE_SOURCE_PATHS)
+    assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
+
+
 @pytest.mark.parametrize("reply", [ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE"), b'{"schema": "other"}'])
 def test_image_source_failure_is_a_diagnostic_not_a_run_failure(tmp_path, reply):
     _, stock = _source_stock(tmp_path, reply)

@@ -92,9 +92,12 @@ SHARED_MEMBER_CHECK_CONFIG = {cid: {SHARED_LIFECYCLE_OPTION: True} for cid in SH
 # pinned grpcurl from 03-campaign-node.sh). The lifecycle readers of these shared-session members
 # use the same read-only proof so their captures can carry `image_digest_verified`; the proof
 # receipt of a `lab: false` target stays DECLARED. LIF-07 (initialization) keeps its lab-only rule.
+# LIF-14 (profiler_control, the last shared-session member) reads the same session with its own
+# lifecycle reader and takes the same proof (14th campaign ABORTED analysis A3): without it every
+# recording stays `image_digest_verified: false` and its exit-closed coverage can never hold.
 NODE_IMAGE_PROOF_PROFILE = "local-containerd-v1"
 NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE}
-                                 for cid in ("LIF-10", "LIF-12", "REQ-12")}
+                                 for cid in ("LIF-10", "LIF-12", "REQ-12", "LIF-14")}
 
 # Checks whose run binding asks only for this run's own label: the session names the
 # objects that run creates (REQ-06 owned Responses) and is kept as a hash. No external

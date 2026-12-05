@@ -121,6 +121,10 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     policy_normalizer=staticmethod(normalize_policy);transport_profile=TERMINATION_PROFILE
     supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})
     configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
+    # `prepared` names the side's own lifecycle-prepared folder (run identity, 14th run LIF-10
+    # NOT_COMPARABLE). Only its declaration is a condition: the path held nothing else, and the
+    # manifest profile is the version's own sensor pin row (per-version data), not an operator condition.
+    comparison_location_settings=frozenset({"prepared"})
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
         super().__init__(cfg,environ=environ);self.runner=runner;self.expected_target_sha256=expected_target_sha256

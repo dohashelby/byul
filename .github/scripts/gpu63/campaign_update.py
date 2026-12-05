@@ -465,6 +465,25 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/launchers/api_server/entry.py", "vllm/entrypoints/openai/api_server.py",
     "vllm/entrypoints/cli/main.py", "vllm/entrypoints/cli/serve.py", "vllm/v1/utils.py", "vllm/envs.py",
     "vllm/logging_utils/__init__.py", "uvicorn/config.py",
+    # SUP-03·SUP-04 code-selection surface review (2026-12-05): `adapters/assets/
+    # vllm_code_selection_surface.json` stays `source_reviewed: false` because the 14th export had
+    # none of the files that define the launch arguments and env switches that select or load code
+    # (and the secondary supply sources). The engine/OpenAI argument parsers, the config classes
+    # those arguments land in, the plugin loader, the tool/reasoning parser plugin importers (two
+    # layouts per upstream tag sources) and the HF/ModelScope config resolution are read from the
+    # image itself; `vllm/envs.py` and `openai/api_server.py` (middleware) are already above.
+    # Collection only; a path absent in an image comes back as null.
+    "vllm/engine/arg_utils.py", "vllm/entrypoints/openai/cli_args.py", "vllm/utils/argparse_utils.py",
+    "vllm/plugins/__init__.py", "vllm/config/model.py", "vllm/config/load.py", "vllm/config/lora.py",
+    "vllm/config/parallel.py", "vllm/config/speculative.py", "vllm/config/structured_outputs.py",
+    "vllm/entrypoints/openai/tool_parsers/abstract_tool_parser.py", "vllm/tool_parsers/abstract_tool_parser.py",
+    "vllm/reasoning/abs_reasoning_parsers.py", "vllm/transformers_utils/config.py",
+    "vllm/transformers_utils/utils.py", "vllm/model_executor/model_loader/__init__.py",
+)
+# The SUP-03·SUP-04 surface review reads these from both releases before `source_reviewed` may turn true.
+CODE_SELECTION_SOURCE_PATHS = (
+    "vllm/engine/arg_utils.py", "vllm/entrypoints/openai/cli_args.py", "vllm/envs.py",
+    "vllm/plugins/__init__.py", "vllm/entrypoints/openai/api_server.py",
 )
 IMAGE_SOURCE_FILE_LIMIT = 1024 * 1024
 # The whole JSON reply. `stock.kube` asks the bounded pipe reader for one byte more than this, and

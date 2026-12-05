@@ -68,6 +68,10 @@ class _Legs:
 
 class KubernetesResponseContentExecutor(ResponseContentExecutor):
     version = "0.2.2+k8s.1"
+    # `route_target` names the side's own target file (run identity, 14th run REQ-13 NOT_COMPARABLE).
+    # Its route content must equal the base target (`_gateway_transport`), whose conditions and the
+    # Gateway endpoint are already bound; only whether the Gateway leg was declared is a condition.
+    comparison_location_settings = frozenset({"route_target"})
 
     def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None, expected_route_target_sha256=None):
         super().__init__(cfg, environ=environ)

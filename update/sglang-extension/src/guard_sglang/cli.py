@@ -24,6 +24,14 @@ def main(argv=None):
     req08_run.add_argument("--store", required=True, type=Path)
     req08_run.add_argument("--plan-ref", required=True, type=Path)
     req08_run.add_argument("--out", required=True, type=Path)
+    req08_deployment = commands.add_parser("prepare-req08-deployment", help="Stage the selected Environment S observer deployment")
+    req08_deployment.add_argument("--store", required=True, type=Path)
+    req08_deployment.add_argument("--plan-ref", required=True, type=Path)
+    req08_deployment.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    req08_deployment.add_argument("--deployment", required=True, type=Path)
+    req08_deployment.add_argument("--workloads", required=True, type=Path)
+    req08_deployment.add_argument("--directory", required=True, type=Path)
+    req08_deployment.add_argument("--out", required=True, type=Path)
     supply_run = commands.add_parser("prepare-sup04-run", help="Seal both SUP-04 execution settings without running")
     supply_run.add_argument("--study", required=True, type=Path)
     supply_run.add_argument("--inputs", required=True, type=Path)
@@ -185,6 +193,22 @@ def main(argv=None):
         from .req08_run import prepare_req08_run
 
         payload = prepare_req08_run(args.store, Ref.model_validate(load_bounded_json(args.plan_ref)))
+    elif args.command == "prepare-req08-deployment":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .req08_env_s_startup import prepare_req08_env_s_deployment, write_req08_env_s_bundle
+
+        workloads = load_bounded_json(args.workloads)
+        if workloads.get("schema") != "guard-sglang-env-s-workloads/1":
+            parser.error("expected the existing Environment S workload receipt")
+        with args.deployment.open("rb") as stream:
+            rendered = stream.read(65537)
+        prepared = prepare_req08_env_s_deployment(
+            Store.read_only(args.store), Ref.model_validate(load_bounded_json(args.plan_ref)), args.side,
+            rendered_deployment=rendered, workload_entry=workloads["sides"][args.side],
+        )
+        payload = write_req08_env_s_bundle(args.directory, *prepared)
     elif args.command == "prepare-sup04-run":
         from .supply_run import prepare_supply_run
 

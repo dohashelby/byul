@@ -30,7 +30,7 @@ def _directory(path):
         raise ValueError("SGLANG_REQ08_WORKER_DIRECTORY_INVALID")
 
 
-def install(expected_sha256, *, frontend):
+def install(expected_sha256, *, frontend, staged_session=None):
     """Install the existing observer in this engine process with its mounted files."""
     from . import sglang_reuse_a_identity_sensor as identity
     from . import sglang_reuse_a_input_path_sensor as sensor
@@ -42,10 +42,17 @@ def install(expected_sha256, *, frontend):
     if (type(expected_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
             or type(frontend) is not bool or HTTP_SERVER in sys.modules):
         raise ValueError("SGLANG_REQ08_WORKER_SELECTION_INVALID")
-    raw = identity._dependency(ROOT / SETTINGS, expected_sha256)
+    if staged_session is None:
+        settings_path = ROOT / SETTINGS
+    else:
+        if type(staged_session) is not str or not re.fullmatch(r"[0-9a-f]{32}", staged_session):
+            raise ValueError("SGLANG_REQ08_WORKER_SELECTION_INVALID")
+        settings_path = ROOT / "data" / ("req08-startup-" + staged_session) / SETTINGS
+    raw = identity._dependency(settings_path, expected_sha256)
     settings = json.loads(raw)
     if (canonical_json(settings) != raw or settings.get("schema") != "guard-sglang-req08-worker-bootstrap/1"
-            or settings["version"] != importlib.metadata.version("sglang")):
+            or settings["version"] != importlib.metadata.version("sglang")
+            or staged_session is not None and settings["session"] != staged_session):
         raise ValueError("SGLANG_REQ08_WORKER_SETTINGS_INVALID")
     for name, expected in settings["assets"].items():
         path = Path(name)
@@ -97,11 +104,23 @@ def install(expected_sha256, *, frontend):
         source = identity._dependency(vars(module)["__file__"], settings["http_source_sha256"])
         if len(source) != settings["http_source_bytes"]:
             raise ValueError("SGLANG_REQ08_WORKER_ASGI_SOURCE_INVALID")
+        checked = {}
+        for path, pin in settings["tokenizer_sources"].items():
+            name = path.removesuffix(".py").replace("/", ".")
+            installed = sys.modules.get(name)
+            if installed is None or len(identity._dependency(vars(installed)["__file__"], pin["sha256"])) != pin["size"]:
+                raise ValueError("SGLANG_REQ08_WORKER_TOKENIZER_SOURCE_INVALID")
+            checked[path] = pin
         fields = vars(app)
         middlewares = fields.get("user_middleware")
         if (fields.get("middleware_stack") is not None or type(middlewares) is not list
                 or any(entry.cls is sensor.Middleware for entry in middlewares)):
             raise ValueError("SGLANG_REQ08_WORKER_ASGI_ALREADY_STARTED")
         app.add_middleware(sensor.Middleware)
+        if not any(entry.cls is sensor.Middleware for entry in middlewares):
+            raise ValueError("SGLANG_REQ08_WORKER_ASGI_ATTACHMENT_FAILED")
+        return {"context": base._context(), "http_source_sha256": settings["http_source_sha256"],
+                "worker_settings_sha256": expected_sha256,
+                "tokenizer_sources_sha256": sha256_hex(canonical_json(checked))}
 
     return attach

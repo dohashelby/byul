@@ -1,6 +1,7 @@
 """Selected REQ-08 transport over the existing verified Kubernetes routes."""
 
 import base64
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ from .native_a.sglang_reuse_a_reused_collection import (
     SglangReuseAFieldCaseOriginal, SglangReuseAPrivateFieldRequest,
 )
 from .req08_field import _scope, bound_req08_observation
+from .req08_env_s_gateway import Req08EnvironmentSGateway
 from .req08_http_wire import AUTHORIZATION, MAX_BODY, REQUEST_ID
 
 
@@ -91,7 +93,7 @@ class Req08KubernetesTransport:
 
     def __init__(self, routes, scopes, *, check, values, expected, engine_window,
                  inference_authorization, journal_authorization,
-                 qualify_gateway, qualify_tokenizer, preserve):
+                 qualify_gateway, qualify_tokenizer, preserve, authorize_start=None, permit_relay=None):
         if (not all(type(value) is str and AUTHORIZATION.fullmatch(value)
                     for value in (inference_authorization, journal_authorization))
                 or not all(callable(value) for value in (qualify_gateway, qualify_tokenizer, preserve))):
@@ -114,6 +116,8 @@ class Req08KubernetesTransport:
         self._qualify_gateway = qualify_gateway
         self._qualify_tokenizer = qualify_tokenizer
         self._preserve = preserve
+        self._authorize_start = authorize_start
+        self._permit_relay = permit_relay
         self._source = _WIRE_PATH.read_text(encoding="utf-8")
         self._source_sha256 = sha256_hex(self._source.encode())
         self._attempted = set()
@@ -133,7 +137,6 @@ class Req08KubernetesTransport:
         tokenizer = operation == "tokenizer"
         endpoint = self._routes.engine if tokenizer else self._routes.gateway
         role = "probe" if tokenizer else "external_probe"
-        pod = self._routes.binding[role]
         base = self._routes.base
         self._routes._verify()
         remaining = min(25.0, base.deadline - base.clock())
@@ -145,11 +148,15 @@ class Req08KubernetesTransport:
             "body": base64.b64encode(body).decode("ascii") if body is not None else None,
         })
         try:
-            raw = base._call(
-                ["--namespace=" + pod["namespace"], "exec", "-i", pod["pod"],
-                 "--container=" + pod["container"], "--", "python3", "-c", self._source, str(remaining)],
-                payload=payload, cap=2 * MAX_BODY, budget=remaining,
-            )
+            if not tokenizer and isinstance(self._routes, Req08EnvironmentSGateway):
+                raw = self._routes.gateway_call(self._source, payload, remaining, 2 * MAX_BODY)
+            else:
+                pod = self._routes.binding[role]
+                raw = base._call(
+                    ["--namespace=" + pod["namespace"], "exec", "-i", pod["pod"],
+                     "--container=" + pod["container"], "--", "python3", "-c", self._source, str(remaining)],
+                    payload=payload, cap=2 * MAX_BODY, budget=remaining,
+                )
         finally:
             self._routes._verify()
         return _response(raw)
@@ -173,8 +180,10 @@ class Req08KubernetesTransport:
                 or set(headers) != ({HEADER} if spec.case_id in self._normal_cases else set())):
             raise ValueError("SGLANG_REQ08_WIRE_CASE_INVALID")
         self._reserve(spec.case_id)
-        response = self._send("inference", body=body,
-                              headers={**headers, "Authorization": self._inference_authorization})
+        requires_permit = self._permit_relay is not None and spec.case_id in self._normal_cases
+        with self._permit_relay.forward(spec.case_id) if requires_permit else nullcontext():
+            response = self._send("inference", body=body,
+                                  headers={**headers, "Authorization": self._inference_authorization})
         client = self._receipt("inference", response, case_id=spec.case_id,
                                request_body_sha256=spec.body_sha256)
         self._preserve(client)
@@ -191,6 +200,11 @@ class Req08KubernetesTransport:
                        decision_export=exported.body if journal else None)
         if not journal:
             return SglangReuseAFieldCaseOriginal(b"")
+        if requires_permit:
+            permit = self._permit_relay.receipts.get(spec.case_id)
+            if (permit is None or permit["request_sha256"] != readback["response_request_id_sha256"]
+                    or permit["registration_sha256"] != sha256_hex(journal.splitlines()[0])):
+                return SglangReuseAFieldCaseOriginal(journal)
         origin = self._qualify_gateway(
             case=spec, client_receipt=client, journal_receipt=readback, journal=journal,
         )
@@ -213,6 +227,12 @@ class Req08KubernetesTransport:
         if request != self._tokenizer_request:
             raise ValueError("SGLANG_REQ08_WIRE_TOKENIZER_CONTROL_INVALID")
         self._reserve("tokenizer")
+        if isinstance(self._routes, Req08EnvironmentSGateway):
+            ready = self._send("ready", headers={"Authorization": self._journal_authorization})
+            self._preserve(self._receipt("ready", ready, case_id="tokenizer"))
+            if (ready.status != 200 or not callable(self._authorize_start)
+                    or self._authorize_start(self._routes, self._routes.qualify_ready(ready.body, self._expected)) is not True):
+                raise ValueError("SGLANG_REQ08_CURRENT_READY_REQUIRED")
         body = canonical_json(request["body"])
         response = self._send("tokenizer", body=body, headers={})
         client = self._receipt("tokenizer", response, case_id="tokenizer",
@@ -237,11 +257,21 @@ class Req08KubernetesTransport:
 
 def prepare_req08_transport(store, plan_ref, side, target, observer, *, expected, engine_window, inference_authorization,
                             journal_authorization, qualify_gateway, qualify_tokenizer, preserve,
-                            runner=None):
+                            runner=None, opened_gateway=None, authorize_start=None, permit_relay=None):
     """Bind the transport to the sealed observer and four existing pod generations."""
     env, scopes = bound_req08_observation(store, plan_ref, side, observer)
     _, policy, _, check = _scope(store, plan_ref, side)
-    routes = KubernetesRoutesHTTP(target, env, runner=runner)
+    if "req08_gateway" in target:
+        from .req08_permit_relay import Req08PermitRelay
+
+        if (type(opened_gateway) is not Req08EnvironmentSGateway or not callable(authorize_start)
+                or type(permit_relay) is not Req08PermitRelay
+                or opened_gateway.target_sha256 != sha256_hex(canonical_json(target))
+                or opened_gateway.base.environment_ref != env.ref().model_dump(mode="json")):
+            raise ValueError("SGLANG_REQ08_OPEN_ENV_S_GATEWAY_REQUIRED")
+        routes = opened_gateway
+    else:
+        routes = KubernetesRoutesHTTP(target, env, runner=runner)
     base_digest = sha256_hex(canonical_json(routes.base.binding))
     if (target.get("lab") is not True
             or any(scope["target_sha256"] != routes.target_sha256 or scope["binding_sha256"] != base_digest
@@ -251,5 +281,5 @@ def prepare_req08_transport(store, plan_ref, side, target, observer, *, expected
         routes, scopes, check=check, values=policy.values[check.id], expected=expected, engine_window=engine_window,
         inference_authorization=inference_authorization,
         journal_authorization=journal_authorization, qualify_gateway=qualify_gateway,
-        qualify_tokenizer=qualify_tokenizer, preserve=preserve,
+        qualify_tokenizer=qualify_tokenizer, preserve=preserve, authorize_start=authorize_start, permit_relay=permit_relay,
     )

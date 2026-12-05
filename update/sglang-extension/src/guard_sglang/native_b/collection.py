@@ -48,9 +48,10 @@ def _selection(receipt):
         from .graph_recording import parse_recording as parse_graph
         validate_graph_receipt(receipt)
         return 'graph','graph-settings.json','guard-sglang-cuda-graph-recording-capture/1',parse_graph,release(receipt['version'])['sources']
-    if receipt.get('schema')=='guard-sglang-passive-startup-session/1':
+    if receipt.get('schema') in ('guard-sglang-passive-startup-session/1',initialization.CAUSE_SCHEMA):
         initialization.validate_initialization_receipt(receipt)
-        profile=initialization.source_profile(receipt['version'])
+        profile=(initialization.cause_source_profile(receipt['version']) if receipt['schema']==initialization.CAUSE_SCHEMA
+            else initialization.source_profile(receipt['version']))
         expected={p:profile['sources'][p] for p in profile['groups']['initialization']}
         return 'stages','initialization-settings.json','guard-sglang-initialization-recording-capture/1',initialization_recording.parse_recording,expected
     supply.validate_supply_receipt(receipt)

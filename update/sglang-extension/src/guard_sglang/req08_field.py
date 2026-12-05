@@ -60,10 +60,20 @@ def bound_req08_observation(store, plan_ref, side, prepared):
 
 
 def prepare_req08_observation(store, plan_ref, side, *, target_sha256, binding_sha256,
-                              source_manifest_sha256, context_sha256, attempt_id, window_ns):
+                              source_manifest_sha256, context_sha256, attempt_id, window_ns,
+                              staged_session=None, staged_private=None):
     """Build the source-pinned native assets and return the private key separately."""
     plan, policy, env, check = _scope(store, plan_ref, side)
-    assets, private, session = candidate_session(env.engine.version, slot="req08")
+    if staged_session is None and staged_private is None:
+        assets, private, session = candidate_session(env.engine.version, slot="req08")
+    else:
+        session, private = staged_session, staged_private
+        assets = validate_session(session)
+        if (session["version"] != env.engine.version or session["slot"] != "req08"
+                or "cohort_selection_scopes" in session or "exact_selection_scope" in session
+                or type(private) is not dict or set(private) != set(session["private_files"])):
+            raise ValueError(_SCOPE_ERROR)
+        _key(session, next(iter(private.values())))
     key_meta, = session["private_files"].values()
     scope = {
         "schema": "guard-sglang-exact-asgi-selection-scope/1", "version": env.engine.version,
@@ -84,7 +94,8 @@ def prepare_req08_worker_assets(store, plan_ref, side, prepared):
     installer = "owned_a/req08_worker_install.py"
     assets[installer] = Path(__file__).with_name("req08_worker_install.py").read_bytes()
     pins = {name: {"sha256": sha256_hex(raw), "bytes": len(raw)} for name, raw in assets.items()}
-    source = source_release(env.engine.version)["sources"]["sglang/srt/entrypoints/http_server.py"]
+    tokenizer_sources = source_release(env.engine.version)["sources"]
+    source = tokenizer_sources["sglang/srt/entrypoints/http_server.py"]
     key_file, = prepared["private_files"]
     settings = "req08-worker-bootstrap.json"
     assets[settings] = canonical_json({
@@ -92,6 +103,7 @@ def prepare_req08_worker_assets(store, plan_ref, side, prepared):
         "session": prepared["session"], "scopes": scopes, "assets": pins,
         "key_sha256": prepared["private_files"][key_file]["sha256"],
         "http_source_sha256": source["sha256"], "http_source_bytes": source["size"],
+        "tokenizer_sources": tokenizer_sources,
     })
     return assets, {
         "schema": "guard-sglang-req08-worker-installation/1",
@@ -103,7 +115,7 @@ def prepare_req08_worker_assets(store, plan_ref, side, prepared):
 
 
 def prepare_req08_gateway(store, plan_ref, side, prepared, *, gateway_class, private_key_file,
-                          expected, publish, source_receipt_sha256):
+                          expected, publish, source_receipt_sha256, publisher_factory=None):
     """Attach one scoped case binder to the existing opt-in Gateway constructor."""
     _, scopes = bound_req08_observation(store, plan_ref, side, prepared)
     key = _key(prepared, private_key_file)
@@ -111,12 +123,24 @@ def prepare_req08_gateway(store, plan_ref, side, prepared, *, gateway_class, pri
 
     def wrap_records(original):
         return SglangOwnedPermitRecords(
-            original, scopes=scopes, key=key, expected=expected, publish=publish,
+            original, scopes=scopes, key=key, expected=expected,
+            publish=publisher_factory() if publisher_factory is not None else publish,
             source_receipt_sha256=source_receipt_sha256, case_binding=binding,
         )
 
     return make_gateway_app_class(gateway_class, wrap_records=wrap_records,
                                   expected_source_sha256=UPSTREAM_APP_SHA256, case_binding=binding)
+
+
+def prepare_req08_env_s_gateway_observer(store, plan_ref, side, prepared, *, gateway_class,
+                                      private_key_file, expected, source_receipt_sha256):
+    """Install the publisher in the selected original Gateway constructor's process."""
+    from .req08_permit_wire import GatewayPermitPublisher
+
+    return prepare_req08_gateway(store, plan_ref, side, prepared, gateway_class=gateway_class,
+                                 private_key_file=private_key_file, expected=expected,
+                                 publish=None, source_receipt_sha256=source_receipt_sha256,
+                                 publisher_factory=lambda: GatewayPermitPublisher(prepared["session"]))
 
 
 def _key(prepared, private_key_file):

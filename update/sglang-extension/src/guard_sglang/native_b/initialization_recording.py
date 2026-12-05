@@ -8,6 +8,7 @@ from guard.runtime.bounded import strict_json
 from . import initialization_sensor as sensor
 from .initialization import validate_initialization_receipt as validate_session
 from .initialization import source_profile
+from . import initialization
 
 _FIELDS = {'point', 'source_module', 'source_verified', 'operation', 'parent_operation', 'process_operation',
     'tp_rank', 'pp_rank', 'dp_rank', 'owner_hmac_sha256'}
@@ -47,7 +48,8 @@ def canonical(row):
 
 def parse_recording(raw, prepared):
     validate_session(prepared)
-    release = source_profile(prepared['version'])
+    cause_mode=prepared['schema']==initialization.CAUSE_SCHEMA
+    release = initialization.cause_source_profile(prepared['version']) if cause_mode else source_profile(prepared['version'])
     sources = {p.removesuffix('.py').replace('/', '.'): release['sources'][p]['sha256']
                for p in release['groups']['initialization']}
     if type(raw) is not bytes or not 0 < len(raw) <= 2 * 1024**2 or not raw.endswith(b'\n'):
@@ -58,6 +60,7 @@ def parse_recording(raw, prepared):
     ready, gaps, processes, calls, pairs, rows = set(), set(), {}, {}, [], []
     installations, rejected = {}, set()
     inputs = []
+    cause_open,cause_pairs,process_ends={},{},{}
     memory_setup,memory_open,memory_pairs,memory_summaries,memory_gaps=None,{},[],[],set()
     for seq, line in enumerate(lines):
         row = strict_json(line, limit=16384)
@@ -70,11 +73,12 @@ def parse_recording(raw, prepared):
         event, p = row['event'], row['payload']
         if seq == 0:
             if (event != 'START' or set(p) != {'schema', 'profile', 'commit', 'session', 'settings_sha256',
-                    'sensor_sha256', 'context', 'producer_authenticated'} or p['schema'] != sensor.SCHEMA
-                    or p['profile'] != sensor.PROFILE or p['commit'] != release['source_commit']
+                    'sensor_sha256', 'context', 'producer_authenticated'}
+                    or p['profile'] != prepared['profile'] or p['commit'] != release['source_commit']
                     or p['session'] != prepared['session'] or p['producer_authenticated'] is not False
                     or p['settings_sha256'] != prepared['assets']['initialization-settings.json']['sha256']
-                    or p['sensor_sha256'] != prepared['assets']['guard_initialization_sensor.py']['sha256']):
+                    or p['sensor_sha256'] != prepared['assets'][initialization.active_sensor_asset(prepared)]['sha256']
+                    or p['schema'] != ('guard-sglang-startup-cause-events/1' if cause_mode else sensor.SCHEMA)):
                 raise ValueError('SGLANG_INITIALIZATION_RECORDING_BINDING_INVALID')
             context = p['context']
             if (type(context) is not dict or set(context) != {'pid', 'start_ticks', 'uid', 'boot_sha256',
@@ -108,7 +112,7 @@ def parse_recording(raw, prepared):
                     or p['point'] != 'scheduler.run_scheduler_process' or p['source_module'] != sensor.SCHEDULER
                     or type(p['source_verified']) is not bool or not _integer(p['operation'], 1)
                     or any(not _rank(p[k]) for k in ('gpu_id', 'tp_rank', 'pp_rank', 'dp_rank'))
-                    or p['operation'] in processes or p['operation'] in calls or p['operation'] in memory_open):
+                    or p['operation'] in processes or p['operation'] in calls or p['operation'] in memory_open or p['operation'] in cause_open):
                 raise ValueError('SGLANG_INITIALIZATION_PROCESS_INVALID')
             processes[p['operation']] = dict(p)
             if not p['source_verified'] or sensor.SCHEDULER not in ready or p['tp_rank'] is None or p['pp_rank'] is None:
@@ -152,7 +156,7 @@ def parse_recording(raw, prepared):
             operation = p['operation']
             if p['phase'] == 'CALL':
                 parent = calls.get(p['parent_operation'])
-                if (operation in calls or operation in processes or operation in memory_open
+                if (operation in calls or operation in processes or operation in memory_open or operation in cause_open
                         or p['parent_operation'] is not None and (parent is None or parent['closed']
                             or parent['identity']['process_operation'] != p['process_operation'])
                         or any(state[k] is not None for k in ('readiness_result', 'scheduler_ready_count', 'scheduler_declares_ready'))):
@@ -174,6 +178,60 @@ def parse_recording(raw, prepared):
                     'state_after': state, 'source_pair_verified': call['qualified'] and qualified,
                     'host_resources_before':call['host_resources'], 'host_resources_after':p.get('host_resources')})
                 if p['phase'] != 'RETURN': gaps.add('initialization_call_raised')
+        elif event == 'SG_INIT_CAUSE':
+            identity_fields={'point','source_module','source_verified','source_sha256','operation','process_operation',
+                'thread_id','cause_key_sha256','caller_source_verified','exception_present','exception_object_hmac_sha256'}
+            if (not cause_mode or set(p)!=identity_fields|{'phase','formatter_result_available','formatter_result_bytes','formatted_message_hmac_sha256'}
+                    or p['point']!='utils.get_exception_traceback' or p['source_module']!='sglang.utils'
+                    or p['source_sha256']!=sources['sglang.utils'] or p['source_verified'] is not True or p['caller_source_verified'] is not True
+                    or p['cause_key_sha256']!=prepared['private_files']['startup-cause-key.json']['sha256']
+                    or any(not _integer(p[k],1) for k in ('operation','process_operation','thread_id'))
+                    or type(p['exception_present']) is not bool
+                    or (not _hash(p['exception_object_hmac_sha256']) if p['exception_present'] else p['exception_object_hmac_sha256'] is not None)
+                    or type(p['phase']) is not str or p['phase'] not in ('CALL','RETURN','RAISE')
+                    or type(p['formatter_result_available']) is not bool
+                    or p['formatter_result_available'] and (p['phase']!='RETURN' or not _integer(p['formatter_result_bytes'],1)
+                        or p['formatter_result_bytes']>65536 or not _hash(p['formatted_message_hmac_sha256']))
+                    or not p['formatter_result_available'] and (p['formatter_result_bytes'] is not None or p['formatted_message_hmac_sha256'] is not None)
+                    or p['process_operation'] not in processes or p['process_operation'] in process_ends):
+                raise ValueError('SGLANG_STARTUP_CAUSE_EVENT_INVALID')
+            identity={key:p[key] for key in identity_fields};operation=p['operation']
+            qualified=('sglang.utils' in ready and sensor.SCHEDULER in ready
+                and processes[p['process_operation']]['source_verified'] is True)
+            if p['phase']=='CALL':
+                if operation in cause_open or operation in calls or operation in processes or operation in memory_open:
+                    raise ValueError('SGLANG_STARTUP_CAUSE_ENTRY_INVALID')
+                cause_open[operation]={'identity':identity,'seq':seq,'started_ns':stamp,'closed':False,'qualified':qualified}
+            else:
+                start=cause_open.get(operation)
+                if start is None or start['closed'] or start['identity']!=identity:
+                    raise ValueError('SGLANG_STARTUP_CAUSE_PAIR_INVALID')
+                start['closed']=True
+                cause_pairs[operation]={**p,'call_seq':start['seq'],'return_seq':seq,'started_ns':start['started_ns'],
+                    'finished_ns':stamp,'source_pair_verified':start['qualified'] and qualified}
+                if not p['formatter_result_available']:gaps.add('startup_cause_formatter_result_unobserved')
+                if not p['exception_present']:gaps.add('startup_cause_handled_exception_unobserved')
+                if not qualified:gaps.add('startup_cause_source_unverified')
+        elif event=='SG_INIT_PROCESS_END':
+            process=processes.get(p.get('process_operation')) if _integer(p.get('process_operation'),1) else None
+            if (not cause_mode or set(p)!={'process_operation','source_module','source_verified','phase','cause_calls','detail_calls',
+                    'omitted_calls','cause_operations','counter_saturated','normal_exit_verified','process_termination_verified','cleanup_verified'}
+                    or process is None or p['process_operation'] in process_ends or p['source_module']!=sensor.SCHEDULER
+                    or type(p['source_verified']) is not bool or p['source_verified']!=process['source_verified']
+                    or type(p['phase']) is not str or p['phase'] not in ('RETURN','RAISE')
+                    or any(not _integer(p[k]) for k in ('cause_calls','detail_calls','omitted_calls'))
+                    or p['cause_calls']>2**62-1 or p['detail_calls']!=min(16,p['cause_calls'])
+                    or p['cause_calls']!=p['detail_calls']+p['omitted_calls'] or type(p['cause_operations']) is not list
+                    or len(p['cause_operations'])!=p['detail_calls'] or any(not _integer(v,1) for v in p['cause_operations'])
+                    or len(set(p['cause_operations']))!=len(p['cause_operations'])
+                    or set(p['cause_operations'])!={op for op,row in cause_open.items() if row['identity']['process_operation']==p['process_operation']}
+                    or any(op not in cause_pairs for op in p['cause_operations'])
+                    or type(p['counter_saturated']) is not bool or p['counter_saturated']!=(p['cause_calls']==2**62-1)
+                    or any(p[k] is not False for k in ('normal_exit_verified','process_termination_verified','cleanup_verified'))):
+                raise ValueError('SGLANG_STARTUP_PROCESS_END_INVALID')
+            process_ends[p['process_operation']]={**p,'event_ns':stamp,'source_pair_verified':p['source_verified'] and sensor.SCHEDULER in ready}
+            if p['omitted_calls']:gaps.add('startup_cause_detail_omitted')
+            if p['counter_saturated']:gaps.add('startup_cause_counter_saturated')
         elif event == 'SG_INIT_MEMORY_SETUP':
             if (memory_setup is not None or set(p)!={'source_module','source_sha256','code_sha256','installed','reason'}
                     or p['source_module']!=sensor.MEMORY_MODULE
@@ -204,7 +262,7 @@ def parse_recording(raw, prepared):
                 raise ValueError('SGLANG_INITIALIZATION_MEMORY_LOAD_INVALID')
             identity={k:v for k,v in p.items() if k not in ('phase','value')}; op=p['operation']
             if p['phase']=='CALL':
-                if op in memory_open or op in calls or op in processes or p['value'] is not None:
+                if op in memory_open or op in calls or op in processes or op in cause_open or p['value'] is not None:
                     raise ValueError('SGLANG_INITIALIZATION_MEMORY_CALL_INVALID')
                 memory_open[op]={'identity':identity,'seq':seq,'started_ns':stamp,'closed':False}
             else:
@@ -265,6 +323,7 @@ def parse_recording(raw, prepared):
     if not ended: gaps.add('recording_end_unobserved')
     if any(not call['closed'] for call in calls.values()): gaps.add('initialization_call_end_unobserved')
     if not pairs: gaps.add('initialization_call_pair_unobserved')
+    if any(not entry['closed'] for entry in cause_open.values()):gaps.add('startup_cause_formatter_end_unobserved')
     if any(not row['closed'] for row in memory_open.values()):memory_gaps.add('initialization_memory_query_end_unobserved')
     if any(not any(s['load_operation']==p['load_operation'] for s in memory_summaries) for p in memory_pairs):
         memory_gaps.add('initialization_memory_summary_unobserved')
@@ -274,6 +333,7 @@ def parse_recording(raw, prepared):
         'observer_installations': dict(sorted(installations.items())),
         'source_modules_rejected': sorted(rejected),
         'live_input_metadata': inputs,
+        **({'startup_cause_calls':list(cause_pairs.values()),'startup_process_ends':list(process_ends.values())} if cause_mode else {}),
         **({'memory_query_observations':{'setup':memory_setup,'calls':memory_pairs,'summaries':memory_summaries,
             'gaps':sorted(memory_gaps),'gpu_completion_verified':False,'stage_peak_verified':False}}
             if memory_setup is not None or memory_pairs or memory_summaries else {}),

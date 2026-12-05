@@ -14,6 +14,7 @@ from guard_sglang import req08_run
 from guard_sglang.native_a.sglang_reuse_a_field_review import GATEWAY_CATALOG_SHA256
 from guard_sglang.native_c.trial_scope import MODEL_ID, MODEL_REVISION
 from tests.builders import environment, policy
+from tests.test_kubernetes_request_binding import IMAGE
 from test_native_a_deferred_token_input import controlled_result
 from test_native_a_field_inputs import values
 from test_native_a_reused_collection import setup
@@ -26,7 +27,7 @@ def recorded_plan(tmp_path):
     baseline = Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE"
     pack = load_pack(baseline)
     envs = [
-        environment(id=f"ENV-REQ08-{side.upper()}", engine={"name": "sglang", "version": version},
+        environment(id=f"ENV-REQ08-{side.upper()}", engine={"name": "sglang", "version": version, "image_digest": IMAGE},
                     model={"id": MODEL_ID, "revision": MODEL_REVISION},
                     runtime={"gpu_count": 1, "gpu_model": "L4", "tp_size": 1, "pp_size": 1, "dp_size": 1})
         for side, version in (("baseline", "0.5.22"), ("candidate", "0.5.23"))

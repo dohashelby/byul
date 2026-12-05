@@ -1,6 +1,7 @@
 """Explicit scoped REQ-08 runner using the original Guard evidence and judge."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,7 +48,8 @@ class Req08Target:
     def from_kubernetes(cls, store, plan_ref, side, *, target, observer, expected,
                         engine_window, private_key_file, inference_authorization, journal_authorization,
                         qualify_gateway, qualify_tokenizer, verify_normal, verify_path,
-                        preserve_http, preserve_native, violation_captures=()):
+                        preserve_http, preserve_native, violation_captures=(), opened_gateway=None,
+                        authorize_start=None, permit_relay=None):
         """Use the original verified target and this extension's exact wire transport."""
         from .req08_transport import prepare_req08_transport
 
@@ -56,6 +58,7 @@ class Req08Target:
             inference_authorization=inference_authorization,
             journal_authorization=journal_authorization, qualify_gateway=qualify_gateway,
             qualify_tokenizer=qualify_tokenizer, preserve=preserve_http,
+            opened_gateway=opened_gateway, authorize_start=authorize_start, permit_relay=permit_relay,
         )
         return cls(
             target=target, observer=observer, expected=expected, model_alias=transport.model_alias,
@@ -63,6 +66,31 @@ class Req08Target:
             send_tokenizer_control=transport.send_tokenizer_control, verify_normal=verify_normal,
             verify_path=verify_path, preserve_native=preserve_native, violation_captures=violation_captures,
         )
+
+    @classmethod
+    @contextmanager
+    def open_env_s(cls, store, plan_ref, side, *, target, observer, startup_control,
+                   private_key_file, preserve_startup, **protected):
+        """Use the Environment S loopback listener only for the selected live target."""
+        from .req08_env_s_gateway import Req08EnvironmentSGateway
+        from .req08_env_s_startup import Req08StartupControl
+        from .req08_permit_relay import Req08PermitRelay
+
+        _, _, env, _ = _scope(store, plan_ref, side)
+        if (type(startup_control) is not Req08StartupControl or startup_control.release_receipt is None
+                or startup_control.release_receipt[0] != observer):
+            raise ValueError("SGLANG_REQ08_CURRENT_START_CONTROL_REQUIRED")
+        gateway = Req08EnvironmentSGateway(target, env)
+        with gateway.open() as opened:
+            relay = Req08PermitRelay(opened, observer, private_key_file, preserve_startup)
+
+            def authorize_start(routes, gateway_ready):
+                return startup_control.authorize(routes, gateway_ready, permit_ready=relay.ready, preserve=preserve_startup)
+
+            yield cls.from_kubernetes(store, plan_ref, side, target=target, observer=observer,
+                                      opened_gateway=opened, authorize_start=authorize_start,
+                                      permit_relay=relay, private_key_file=private_key_file,
+                                      qualify_tokenizer=startup_control.qualify_tokenizer, **protected)
 
 
 def _selection(store, plan_ref):

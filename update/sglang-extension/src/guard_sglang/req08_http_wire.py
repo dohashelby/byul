@@ -27,11 +27,14 @@ def probe(spec, timeout):
             or CASE_HEADER in headers and not re.fullmatch(r"[A-Za-z0-9_-]{1,4096}={0,2}", headers[CASE_HEADER])):
         raise ValueError("REQ08_WIRE_INPUT_INVALID")
     body = None
-    if operation == "journal":
+    if operation in {"journal", "ready"}:
         request_id = spec["request_id"]
-        if not REQUEST_ID.fullmatch(request_id) or set(headers) != {"Authorization"} or spec["body"] is not None:
+        if (set(headers) != {"Authorization"} or spec["body"] is not None
+                or (operation == "journal" and not REQUEST_ID.fullmatch(request_id))
+                or (operation == "ready" and request_id is not None)):
             raise ValueError("REQ08_WIRE_JOURNAL_INVALID")
-        method, path = "GET", f"/api/requests/{request_id}"
+        method = "GET"
+        path = f"/api/requests/{request_id}" if operation == "journal" else "/api/status"
     else:
         method = "POST"
         if operation == "tokenizer" and not headers:

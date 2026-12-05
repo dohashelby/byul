@@ -16,35 +16,21 @@ def collect_obs02_exit(env, target, observer, config, receipt, *, runner=None):
     recipe = startup_exit_collection_contract(config, receipt)
     watch = config["watch"]
     transport = KubernetesHTTP(target, env, duration=180, runner=runner)
-    engine = transport.binding["engine"]
     binding = sha256_hex(canonical_json(transport.binding))
     if (type(observer) is not dict or receipt["version"] != env.engine.version
             or watch["environment_sha256"] != env.ref().sha256 or watch["target_sha256"] != transport.target_sha256
             or watch["binding_sha256"] != binding):
         raise ValueError("SGLANG_OBS02_EXIT_SCOPE_CHANGED")
-    validate_container_binding(observer)
-    if (observer["namespace"] != engine["namespace"] or observer["namespace_uid"] != engine["namespace_uid"]
-            or observer["node"] != engine["node"] or observer["container_id"] == engine["container_id"]):
-        raise ValueError("SGLANG_OBS02_SURVIVING_OBSERVER_REQUIRED")
-
-    def verify_observer():
-        namespace = transport._call(["get", "namespace", observer["namespace"], "-o", "json"])
-        pod = transport._call(["--namespace=" + observer["namespace"], "get", "pod", observer["pod"], "-o", "json"])
-        if (namespace.get("kind") != "Namespace" or namespace["metadata"].get("name") != observer["namespace"]
-                or pod.get("kind") != "Pod"):
-            raise KubernetesBindingError()
-        verify_owned_pod(pod, namespace["metadata"], observer, transport.binding["run_id"], require_ready=False)
-
     helper = Path(__file__).with_name("req08_start_control.py").read_text(encoding="utf-8")
     source = _observer_program(recipe, helper)
     transport._verify(require_ready=False)
-    verify_observer()
+    verify_surviving_observer(transport, observer)
     result = transport._call(["--namespace=" + observer["namespace"], "exec", "-i", observer["pod"],
                               "--container=" + observer["container"], "--", "python3", "-I", "-S", "-c", source],
                              payload=recipe["stdin"], cap=6 * 1024**2, budget=watch["timeout_ms"] / 1000 + 15)
     verification_gap = False
     try:
-        verify_observer()
+        verify_surviving_observer(transport, observer)
     except KubernetesBindingError:
         verification_gap = True
     archived = base64.b64decode(result["original"], validate=True)
@@ -63,6 +49,20 @@ def collect_obs02_exit(env, target, observer, config, receipt, *, runner=None):
     review = recipe["project"](envelope)
     return {"schema": "guard-sglang-obs02-surviving-exit-collection/1", "original": archived,
             "original_sha256": result["original_sha256"], "envelope": envelope, "review": review}
+
+
+def verify_surviving_observer(transport, observer):
+    engine = transport.binding["engine"]
+    validate_container_binding(observer)
+    if (observer["namespace"] != engine["namespace"] or observer["namespace_uid"] != engine["namespace_uid"]
+            or observer["node"] != engine["node"] or observer["container_id"] == engine["container_id"]):
+        raise ValueError("SGLANG_OBS02_SURVIVING_OBSERVER_REQUIRED")
+    namespace = transport._call(["get", "namespace", observer["namespace"], "-o", "json"])
+    pod = transport._call(["--namespace=" + observer["namespace"], "get", "pod", observer["pod"], "-o", "json"])
+    if (namespace.get("kind") != "Namespace" or namespace["metadata"].get("name") != observer["namespace"]
+            or pod.get("kind") != "Pod"):
+        raise KubernetesBindingError()
+    verify_owned_pod(pod, namespace["metadata"], observer, transport.binding["run_id"], require_ready=False)
 
 
 def _observer_program(recipe, helper):

@@ -139,7 +139,8 @@ def _sampled_active_dependencies(native, observations):
     """Record which current executable mappings have measured approved bytes."""
     plan = native["preparation"]
     paths = set(plan["sampled_executable_path_sha256"])
-    unresolved = {row.get("path_sha256") for row in plan["unresolved"]}
+    unresolved = {row.get("path_sha256") for row in plan["unresolved"]
+                  if row["reason"] != "approved_file_limit_exceeds_batch_budget"}
     observed = {}
     for row in observations:
         if row["selected_path_sha256"] in paths:
@@ -156,13 +157,15 @@ def _sampled_active_dependencies(native, observations):
             matches.append({"path_sha256": path, "packet_sha256": sorted({row["packet_sha256"] for row in current})})
         else:
             mismatches.append(path)
+    compared = bool(paths and len(matches) + len(mismatches) == len(paths)
+                    and native["sampled_scope_comparison_complete"])
     return {
         "probe_packet_sha256": plan["probe_packet_sha256"],
         "mapped_path_count": len(paths), "omitted_mapping_details": plan["sampled_executable_file_details_omitted"],
         "matched_approved_paths": matches, "mapped_paths_with_unresolved_approval": sorted(paths & unresolved),
         "approved_paths_with_record_mismatch": mismatches, "approved_paths_without_current_bytes": missing,
-        "same_sample_comparison_complete": bool(paths and len(matches) == len(paths)
-                                                and native["sampled_scope_comparison_complete"]),
+        "same_sample_comparison_complete": compared,
+        "same_sample_all_record_bytes_match": compared and not mismatches,
         "all_runtime_dependency_loads_verified": False,
     }
 

@@ -7,7 +7,7 @@ import pytest
 from guard.adapters.engine_provider import get_provider
 from guard.models import canonical_json, sha256_hex
 from guard_sglang.native_b.artifacts import canonical
-from guard_sglang.supply_native import bind_native_selection, collect_native_scope, link_record_source_execution
+from guard_sglang.supply_native import _sampled_active_dependencies, bind_native_selection, collect_native_scope, link_record_source_execution
 from test_native_b_artifacts import world as artifact_world
 from test_native_b_native_scope import batch_collection, setup, source_collection
 from test_native_b_record_set import package
@@ -98,6 +98,7 @@ def test_record_set_provider_keeps_the_finite_collection_and_its_original(versio
     sample = result["sampled_active_dependencies"]
     assert sample["mapped_path_count"] == 2
     assert sample["same_sample_comparison_complete"] is available
+    assert sample["same_sample_all_record_bytes_match"] is available
     assert sample["all_runtime_dependency_loads_verified"] is False
     if available:
         assert files == [("native-scope-batch-0001.json", originals[0])]
@@ -106,6 +107,19 @@ def test_record_set_provider_keeps_the_finite_collection_and_its_original(versio
     else:
         assert not files and result["batches"] == [{"batch": 1, "status": "BATCH_COLLECTION_UNVERIFIED"}]
         assert sample["approved_paths_without_current_bytes"] == [sha256_hex(b"/EXAMPLE/approved/lib/other.so")]
+
+
+def test_active_mapping_mismatch_still_counts_as_compared():
+    path = sha256_hex(b"/EXAMPLE/active.so")
+    context = {"pid": 42}
+    plan = {"probe_packet_sha256": "1" * 64, "sampled_executable_path_sha256": [path],
+            "sampled_executable_file_details_omitted": 0, "unresolved": [], "scope": {"expected_context": context}}
+    review = _sampled_active_dependencies({"preparation": plan, "sampled_scope_comparison_complete": True}, [{
+        "selected_path_sha256": path, "context": context, "complete_file_digest_matches_record": False,
+        "actual_size_matches_record": True, "packet_sha256": "2" * 64,
+    }])
+    assert review["same_sample_comparison_complete"] and not review["same_sample_all_record_bytes_match"]
+    assert review["approved_paths_with_record_mismatch"] == [path]
 
 
 @pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])

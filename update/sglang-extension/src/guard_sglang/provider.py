@@ -121,6 +121,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_record_artifact_review": (".native_b.record_selection", "review_record_selection"),
     "sglang_owned_record_set_preparation": (".native_b.record_set", "prepare_record_set"),
     "sglang_owned_record_set_collection": (".supply_native", "collect_native_record_set"),
+    "sglang_owned_worker_body_file_correspondence": (".native_b.source_consumption", "correlate_worker_body_files"),
+    "sglang_owned_sup04_source_launch": (".sup04_source_launch", "prepare_source_launch"),
     "sglang_owned_gateway_auth_preparation": (".native_c.gateway_auth", "prepare_gateway_auth"),
     "sglang_owned_gateway_auth_collection": (".native_c.gateway_auth_collection", "capture_gateway"),
     "sglang_owned_gateway_auth_read_arrivals": (".native_c.gateway_auth_arrival", "review_gateway_arrivals"),

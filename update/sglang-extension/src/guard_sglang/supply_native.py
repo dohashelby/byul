@@ -114,7 +114,7 @@ def collect_native_scope(probe, probe_config, selection, *, approval_sha256, bud
     }, raw_artifacts
 
 
-def collect_native_record_set(records, probe, probe_config, *, budget, collect, deadline_seconds=300):
+def collect_native_record_set(records, probe, probe_config, *, budget, collect, deadline_seconds=300, on_collected=None):
     """Collect the finite RECORD selection with the existing bound native reader."""
     prepared = prepare_record_set(records)
     selection = prepared["approved_selection_utf8"]
@@ -130,6 +130,8 @@ def collect_native_record_set(records, probe, probe_config, *, budget, collect, 
     batches, collections, raw_artifacts = _collect_native_batches(planned, collect, deadline_seconds)
     review = review_record_set(records, probe_envelope=probe, probe_config=probe_config,
                                batch_total_file_bytes=budget, collections=collections)
+    if on_collected is not None:
+        on_collected(records, probe, probe_config, collections)
     native = review["native_scope_review"]
     return {**review, "batches": batches,
             "sampled_active_dependencies": _sampled_active_dependencies(native, review["file_observations"])}, raw_artifacts

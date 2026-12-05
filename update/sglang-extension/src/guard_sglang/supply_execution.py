@@ -25,6 +25,7 @@ _SETTINGS = {"store", "side", "target", "target_sha256", "study", "study_sha256"
              "inventory_sha256", "node_image_verification"}
 _TRIAL = {"target", "target_sha256", "inventory", "inventory_sha256", "expected_changed"}
 _CONSUMPTION = {"capture", "capture_sha256", "capture_attempt_sha256", "approved_sources", "approved_sources_sha256"}
+_BODY_RECEIPT = {"body_file_receipt", "body_file_receipt_sha256"}
 _FILES = {"config", "config_sha256"}
 _ADMISSION = {"normal", "normal_sha256", "changed", "changed_sha256"}
 _ADMISSION_EXPORT = {"export", "export_sha256"}
@@ -47,9 +48,11 @@ def supply_execution_factory(config):
             raise ValueError("SGLANG_SUP04_CHANGED_COPY_CONFIG_INVALID")
     if "consumption" in local:
         source = local["consumption"]
-        if (type(source) is not dict or set(source) != _CONSUMPTION
+        if (type(source) is not dict or set(source) not in (_CONSUMPTION, _CONSUMPTION | _BODY_RECEIPT)
                 or any(type(value) is not str or not value for value in source.values())
-                or not is_content_digest(source["capture_attempt_sha256"])):
+                or not is_content_digest(source["capture_attempt_sha256"])
+                or "body_file_receipt" in source and ("record_set_budget" not in local
+                    or not is_content_digest(source["body_file_receipt_sha256"]))):
             raise ValueError("SGLANG_SUP04_CONSUMPTION_CONFIG_INVALID")
     if "selected_artifacts" in local:
         files = local["selected_artifacts"]
@@ -120,6 +123,7 @@ class SupplyExecution:
             changed, raw = self._changed_copy(store, plan_ref, study, target, inventory, approval)
             output.extend([("changed-copy-stdout.json", raw), ("changed-copy-review.json", canonical_json(changed))])
         source_review = None
+        body_collector = None
         if review.get("inventory_matches") is True and "consumption" in cfg:
             from .native_b.installation_consumption import correlate_installation_consumption
 
@@ -134,6 +138,8 @@ class SupplyExecution:
             )
             output.append(("installed-source-consumption.json", canonical_json(body)))
             source_review = body, modules
+            if "body_file_receipt" in consumption:
+                body_collector = self._body_file_collector(consumption, capture, env, collection, output)
         if (review.get("inventory_matches") is True and (changed is None or changed["expected_change_detected"])
                 and (admission is None or admission["approved_rule_denial_recorded"])):
             stock = KubernetesContainerConfigExecutor(
@@ -152,7 +158,7 @@ class SupplyExecution:
         if "selected_artifacts" in cfg and draft.normal_control.succeeded is True:
             comparison = self._append_selected_artifacts(draft, output, store, plan_ref, target, inventory,
                                                         native_approval, env.engine.image_digest,
-                                                        record_approval=record_approval)
+                                                        record_approval=record_approval, body_collector=body_collector)
             if comparison is not None and source_review is not None:
                 consumption_result, modules = source_review
                 links = link_record_source_execution(comparison, consumption_result, inventory, modules)
@@ -196,6 +202,30 @@ class SupplyExecution:
                             deployment_change_control_verified=False)
         return draft
 
+    def _body_file_collector(self, consumption, capture, env, collection, output):
+        from .native_b.source_consumption import correlate_worker_body_files
+        from .native_b.supply import validate_supply_receipt
+
+        receipt = read_pinned_observer_document(consumption["body_file_receipt"],
+                                               consumption["body_file_receipt_sha256"], 262144)
+        if "guard_source_provenance.py" not in validate_supply_receipt(receipt):
+            raise ValueError("SGLANG_SUP04_BODY_FILE_OBSERVER_REQUIRED")
+
+        def collected(records, probe, probe_config, batches):
+            try:
+                body = correlate_worker_body_files(
+                    capture, receipt, records, probe_envelope=probe, probe_config=probe_config,
+                    batch_total_file_bytes=self.settings["record_set_budget"], collections=batches,
+                    environment_ref=env.ref().model_dump(mode="json"), target_sha256=collection["target_sha256"],
+                    capture_attempt_sha256=consumption["capture_attempt_sha256"],
+                )
+            except ValueError:
+                body = {"schema": "guard-sglang-worker-body-file-diagnostic/1",
+                        "status": "SOURCE_CORRESPONDENCE_UNVERIFIED", "whole_scope_complete": False}
+            output.append(("worker-body-file-correspondence.json", canonical_json(body)))
+
+        return collected
+
     def _review_admission(self, store, policy, study, target, inventory, approval, image_digest):
         if target.get("lab") is not True:
             raise ValueError("SGLANG_SUP04_ADMISSION_TARGET_INVALID")
@@ -225,7 +255,7 @@ class SupplyExecution:
                 "persistent_deployment_denial_verified": False}
 
     def _append_selected_artifacts(self, draft, output, store, plan_ref, target, inventory,
-                                   native_approval, image_digest, *, record_approval=None):
+                                   native_approval, image_digest, *, record_approval=None, body_collector=None):
         observed = next((artifact for artifact in draft.artifacts if artifact.name == "probe_log.jsonl"), None)
         if observed is None:
             draft.config["selected_artifact_status"] = "NORMAL_IMAGE_PROOF_MISSING"
@@ -262,7 +292,7 @@ class SupplyExecution:
                                               image_proof_sha256=probe_config["image_proof_sha256"])
                 comparison, originals = collect_native_record_set(
                     records, result["artifact_envelope"], probe_config, budget=self.settings["record_set_budget"],
-                    collect=collect)
+                    collect=collect, on_collected=body_collector)
                 output.extend(originals)
                 output.append(("record-set-review.json", canonical_json({
                     **comparison, "sealed_record_set_approval_sha256": sha256_hex(record_approval),

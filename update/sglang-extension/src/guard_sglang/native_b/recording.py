@@ -11,7 +11,8 @@ from .backend_records import sglang_reuse_b_backend
 from .renderer_consumption import valid_provenance
 from .reader_parent_results import valid_monitor as valid_parent_monitor,valid_event as valid_parent_event
 
-PARENT_RESULT_SENSORS=frozenset({'00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596'})
+PARENT_RESULT_SENSORS=frozenset({'00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596',
+    '40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219'})
 
 FLAGS = {'gpu_completion_verified', 'whole_scope_complete'}
 IDENTITY = {'point', 'source_module', 'operation', 'parent_operation', 'source_verified',
@@ -546,9 +547,15 @@ def parse_recording(raw, prepared):
         elif event == 'SG_SUPPLY_WORKER_CONFIG':
             extended = WORKER_FIELDS <= set(p)
             model_fields = MODEL_FIELDS <= set(p)
-            if (slot != 'supconsumption' or set(p) not in [fields|receipt for fields in (WORKER_CONFIG_FIELDS,
+            provenance_fields={'source_body_file_before','source_body_file_after'}
+            provenance=provenance_fields<=set(p)
+            if provenance and (prepared['assets']['guard_supply_sensor.py']['sha256']!='40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219'
+                    or prepared['assets'].get('guard_source_provenance.py',{}).get('sha256')!=sensor.SOURCE_FILE_PROBE_SHA256):
+                raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PRODUCER_UNSUPPORTED')
+            if (slot != 'supconsumption' or set(p) not in [fields|receipt|extra for fields in (WORKER_CONFIG_FIELDS,
                     WORKER_CONFIG_FIELDS | WORKER_FIELDS,WORKER_CONFIG_FIELDS | WORKER_FIELDS | MODEL_FIELDS)
-                    for receipt in (set(),BODY_BOUNDARY,BODY_RUNTIME,BODY_BOUNDARY|BODY_RUNTIME)]
+                    for receipt in (set(),BODY_BOUNDARY,BODY_RUNTIME,BODY_BOUNDARY|BODY_RUNTIME)
+                    for extra in (set(),provenance_fields)]
                     or model_fields and (any(p[k] is not None and not _hash(p[k]) for k in ('model_reference_before','model_reference_after'))
                         or any(not sglang_reuse_b_class_identity(p[k]) for k in ('model_class_before','model_class_after')))
                     or extended and (not sglang_reuse_b_scalars(p['config_fields_before'])
@@ -563,11 +570,17 @@ def parse_recording(raw, prepared):
                     or p['config_values_collected'] is not extended
                     or any(p[k] is not False for k in ('gpu_completion_verified','actual_worker_body_execution_verified'))):
                 raise ValueError('SGLANG_SUPPLY_WORKER_CONFIG_INVALID')
+            if provenance:
+                from .source_provenance import valid_snapshot
+                if any(not valid_snapshot(p[k],module_name=p['source_module'],qualname=p['point'],source_sha256=p['source_sha256'],
+                        body_code_sha256=p['body_code_sha256'],context=context,latest_ns=stamp) for k in provenance_fields):
+                    raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PROVENANCE_INVALID')
             op = p['operation']; qualified = p['source_verified'] and sensor.MODEL_RUNNER in ready
             if p['phase'] == 'CALL':
                 if (op in operations or op in calls or p['config_reference_after'] is not None
                         or p.get('python_load_body_boundary') is not None
                         or p.get('python_load_body_runtime_support') is not None
+                        or p.get('source_body_file_after') is not None
                         or extended and (p['hf_config_reference_after'] is not None or p['config_fields_after'] is not None)
                         or model_fields and (p['model_reference_after'] is not None or p['model_class_after'] is not None)):
                     raise ValueError('SGLANG_SUPPLY_WORKER_CONFIG_ENTRY_INVALID')
@@ -575,7 +588,7 @@ def parse_recording(raw, prepared):
             else:
                 start = worker_active.pop(op, None)
                 if (start is None or set(p) != set(start[0]) or extended and p['config_fields_after'] is None
-                        or any(p[k] != start[0][k] for k in set(p)-{'phase','config_reference_after','hf_config_reference_after','config_fields_after','model_reference_after','model_class_after','python_load_body_boundary','python_load_body_runtime_support'})):
+                        or any(p[k] != start[0][k] for k in set(p)-{'phase','config_reference_after','hf_config_reference_after','config_fields_after','model_reference_after','model_class_after','python_load_body_boundary','python_load_body_runtime_support','source_body_file_after'})):
                     raise ValueError('SGLANG_SUPPLY_WORKER_CONFIG_PAIR_INVALID')
                 receipt=sensor.sglang_reuse_b_load_body_receipt(p.get('python_load_body_boundary'),
                     p['source_sha256'],p['body_code_sha256'],context['pid'],started_ns=start[1],finished_ns=stamp)

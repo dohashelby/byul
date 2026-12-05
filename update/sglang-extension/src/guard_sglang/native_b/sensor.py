@@ -26,6 +26,7 @@ CATALOG_SHA256 = '39892374f10292081b67012889e8b2de9aab23d0b5feb64760a7ff686cdbe7
 PROFILE = 'sglang-source-bound-supply-candidate-v1'
 DISPATCH_HELPER_SHA256 = '3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'
 RENDERER_PROBE_SHA256 = 'd306fb5fbe04bffa9dc239b59f1c99832d2c61702558f1a34bbc6eaf9982bfb2'
+SOURCE_FILE_PROBE_SHA256 = '8e580a4c1e68f54a3c5b527ceaf8f1e54a51a76e80d91039a81cbd2034fc4f45'
 SCHEMA = 'guard-sglang-supply-candidate-recording/1'
 SLOTS = ('sup07', 'sup12', 'supconsumption')
 CACHE = 'sglang.kernels.jit.utils.compile.cache'
@@ -766,10 +767,51 @@ def sglang_reuse_b_renderer_probe(module,expected_sha256,source_sha256,helper,ba
         code_digest=base.code_digest,context_reader=base._context)
 
 
+def sglang_reuse_b_source_snapshot(probe,body):
+    try:return probe(body)
+    except Exception:return None
+
+
+def sglang_reuse_b_source_file_probe(module,file_reader,expected_sha256,helper,base,expected_source):
+    if module is None and file_reader is None and expected_sha256 is None:return None
+    if type(module) is not types.ModuleType or expected_sha256!=SOURCE_FILE_PROBE_SHA256:
+        raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PROBE_UNVERIFIED')
+    # Reuse the existing exact function/global validator for the immutable
+    # bounded reader. The returned renderer callable is not invoked.
+    sglang_reuse_b_renderer_probe(file_reader,RENDERER_PROBE_SHA256,expected_source,helper,base)
+    raw=helper._dependency(module.__file__,expected_sha256)
+    reference=types.ModuleType('_guard_sglang_source_file_reference')
+    exec(compile(raw,module.__file__,'exec',dont_inherit=True,optimize=0),vars(reference))
+    for name,value in vars(reference).items():
+        if type(value) is types.FunctionType:
+            actual=vars(module).get(name)
+            if (type(actual) is not types.FunctionType or actual.__globals__ is not vars(module)
+                    or base.code_digest(actual.__code__)!=base.code_digest(value.__code__)):
+                raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PROBE_CODE_UNVERIFIED')
+    for name in ('hashlib','os','re','sys','time','types'):
+        if vars(module).get(name) is not vars(reference)[name]:raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PROBE_GLOBALS_UNVERIFIED')
+    for name in ('SCHEMA','FILE_READER_SHA256','REASONS'):
+        if vars(module).get(name)!=vars(reference)[name]:raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PROBE_GLOBALS_UNVERIFIED')
+    functions=[(candidate,name,value,value.__code__) for candidate in (module,file_reader)
+        for name,value in vars(candidate).items() if type(value) is types.FunctionType]
+    selected=module.inspect_selected_source_body
+    def probe(body):
+        if any(vars(candidate).get(name) is not function or function.__code__ is not code
+                or function.__globals__ is not vars(candidate) for candidate,name,function,code in functions):
+            return None
+        return selected(body,module_name=MODEL_RUNNER,qualname='ModelRunner.load_model',expected_source_sha256=expected_source,
+            code_digest=base.code_digest,context_reader=base._context,file_reader=file_reader)
+    return probe
+
+
 def configure(base, release, private, helper, slot, *, dispatch_probe=None, profile_registry=None,
               model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
               reader_dependency_inventory=False,renderer_probe_module=None,expected_renderer_probe_sha256=None,
-              expected_renderer_source_sha256=None,reader_task_result_monitor=False):
+              expected_renderer_source_sha256=None,reader_task_result_monitor=False,
+              source_file_probe_module=None,source_file_reader_module=None,expected_source_file_probe_sha256=None):
+    if slot!='supconsumption' and any(v is not None for v in
+            (source_file_probe_module,source_file_reader_module,expected_source_file_probe_sha256)):
+        raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PROBE_SLOT_INVALID')
     if type(reader_task_result_monitor) is not bool or reader_task_result_monitor and (slot!='sup12' or reader_native_monitor is not True):
         raise ValueError('SGLANG_SUPPLY_PARENT_RESULT_MONITOR_SLOT_INVALID')
     if slot!='supconsumption' and any(v is not None for v in (
@@ -792,6 +834,8 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
               for p, value in release['sources'].items() if p.removesuffix('.py').replace('/', '.') in modules(slot)}
     if set(source) != set(modules(slot)):
         raise ValueError('SGLANG_SUPPLY_SOURCE_SCOPE_INVALID')
+    source_file_probe=sglang_reuse_b_source_file_probe(source_file_probe_module,source_file_reader_module,
+        expected_source_file_probe_sha256,helper,base,source.get(MODEL_RUNNER))
     base.PROFILE, base.SCHEMA, base.COMMIT = PROFILE, SCHEMA, release['source_commit']
     base.CONFIG_PATH, base.SOURCE_SHA = str(ROOT/settings), source
     base.POINTS = (CONSUMPTION_POINTS if slot == 'supconsumption' else POINTS if slot == 'sup07'
@@ -1027,6 +1071,9 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                     metadata.update(model_reference_before=observer.sglang_reuse_b_config_reference(model,create=True),
                         model_reference_after=None,model_class_before=sglang_reuse_b_class_identity(model),model_class_after=None)
                     if load_probe is not None:metadata.update(python_load_body_boundary=None,python_load_body_runtime_support=None)
+                    if source_file_probe is not None:
+                        metadata.update(source_body_file_before=None,source_body_file_after=None)
+                        metadata['source_body_file_before']=sglang_reuse_b_source_snapshot(source_file_probe,body)
                     observer.emit('SG_SUPPLY_WORKER_CONFIG', metadata)
                     if load_probe is not None:
                         runtime_support=sglang_reuse_b_load_runtime_support(load_interface['runtime_support'](),os.getpid(),thread_id=threading.get_ident())
@@ -1056,6 +1103,7 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                                 'config_fields_after':sglang_reuse_b_config_scalars(helper,config),
                                 'model_reference_after':observer.sglang_reuse_b_config_reference(model,create=True),
                                 'model_class_after':sglang_reuse_b_class_identity(model),
+                                **({'source_body_file_after':sglang_reuse_b_source_snapshot(source_file_probe,body)} if source_file_probe is not None else {}),
                                 **({'python_load_body_boundary':body_receipt,'python_load_body_runtime_support':runtime_support} if load_probe is not None else {})})
                         except Exception:
                             pass
@@ -1399,9 +1447,10 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             expected_helper_sha256, expected_sealed_sha256, allow_sealed=False, profile_registry=None,
             model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
             reader_dependency_inventory=False,expected_renderer_source_sha256=None,
-            expected_renderer_probe_sha256=None,reader_task_result_monitor=False):
+            expected_renderer_probe_sha256=None,reader_task_result_monitor=False,source_file_provenance=False):
     global _BASE
-    if _BASE is not None or type(allow_sealed) is not bool:
+    if (_BASE is not None or type(allow_sealed) is not bool or type(source_file_provenance) is not bool
+            or source_file_provenance and slot!='supconsumption'):
         return False
     try:
         settings, keyfile = paths(slot)
@@ -1426,11 +1475,23 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             renderer_module=types.ModuleType('_guard_sglang_renderer_provenance');renderer_module.__file__=str(renderer_path)
             exec(compile(helper._dependency(renderer_path,RENDERER_PROBE_SHA256),str(renderer_path),'exec',
                          dont_inherit=True,optimize=0),vars(renderer_module))
+        source_file_module=source_file_reader=None
+        if source_file_provenance:
+            source_file_path=ROOT/'guard_source_provenance.py'
+            source_file_module=types.ModuleType('_guard_sglang_source_provenance');source_file_module.__file__=str(source_file_path)
+            exec(compile(helper._dependency(source_file_path,SOURCE_FILE_PROBE_SHA256),str(source_file_path),'exec',
+                         dont_inherit=True,optimize=0),vars(source_file_module))
+            reader_path=ROOT/'guard_renderer_provenance.py'
+            source_file_reader=types.ModuleType('_guard_sglang_source_file_reader');source_file_reader.__file__=str(reader_path)
+            exec(compile(helper._dependency(reader_path,RENDERER_PROBE_SHA256),str(reader_path),'exec',
+                         dont_inherit=True,optimize=0),vars(source_file_reader))
         configure(base, release, private, helper, slot,dispatch_probe=monitor.sglang_reuse_b_dispatch_probe,profile_registry=profile_registry,
             model_load_probe_module=model_load_probe_module,expected_model_load_probe_sha256=expected_model_load_probe_sha256,
             reader_native_monitor=reader_native_monitor,reader_dependency_inventory=reader_dependency_inventory,
             renderer_probe_module=renderer_module,expected_renderer_probe_sha256=expected_renderer_probe_sha256,
-            expected_renderer_source_sha256=expected_renderer_source_sha256,reader_task_result_monitor=reader_task_result_monitor)
+            expected_renderer_source_sha256=expected_renderer_source_sha256,reader_task_result_monitor=reader_task_result_monitor,
+            source_file_probe_module=source_file_module,source_file_reader_module=source_file_reader,
+            expected_source_file_probe_sha256=SOURCE_FILE_PROBE_SHA256 if source_file_provenance else None)
         if allow_sealed:
             filename = ROOT/'guard_sealed_session.py'
             sealed = types.ModuleType('_guard_sglang_supply_sealed_'+slot)

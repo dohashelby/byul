@@ -114,6 +114,7 @@ def execute_prepared_supply_run(store_path, receipt):
                      "installation-approval-review.json", "native-scope-review.json",
                      "deployment-admission-review.json", "changed-copy-review.json",
                      "installed-source-consumption.json", "record-set-review.json", "active-record-source-links.json",
+                     "worker-body-file-correspondence.json",
                      "probe_log.jsonl",
                  }}}
                 for item in evidence
@@ -137,6 +138,8 @@ def _config(root, data, study, study_sha256, store_path, side):
         if section not in config:
             continue
         source = config[section]
+        if section == "consumption" and type(source) is dict and "body_file_receipt" in source:
+            keys = (*keys, "body_file_receipt")
         if section == "admission" and type(source) is dict and "export" in source:
             keys = ("export",)
         if type(source) is not dict or any(type(source.get(key)) is not str or not source[key] for key in keys):

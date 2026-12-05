@@ -958,6 +958,8 @@ def test_preboot_checks_each_version_with_the_cluster_replaced(tmp_path, monkeyp
             assert report["teardown"] == {"workloads_removed": True, "namespace_cleanup": "owned_namespace_removed",
                                           "gpu_idle": True}
             assert (root / "preboot" / report["side"] / "target.json").is_file()
+            # Installed source capture is recorded (bytes or the collection error) and never blocks readiness.
+            assert (root / "preboot" / report["side"] / "image-sources-status.json").is_file()
         # Front-step diagnostic (not evidence): both versions' requests run through the middleware.
         conditions = result["sensor_overlay_conditions"]
         assert set(conditions) == set(front.SIDES)

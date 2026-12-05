@@ -1794,6 +1794,11 @@ def preboot_version(stock, kubeconfig, context, devices, releases, state, namesp
         if set(captured["gpu_devices"]) != devices:
             # The campaign (observe_side) stops here, so the pre-boot must not say READY.
             codes.append("PREBOOT_GPU_BINDING_MISMATCH")
+        # Installed engine source bytes for later reviews (observer pins, code-selection surface, release
+        # contract rows): read-only probe of the same image, recorded as files, never a verdict input.
+        # A failure is recorded and does not change readiness (2026-12-05).
+        stock.save(output, "image-sources-status.json",
+                   {"error": image_sources(stock, kubeconfig, captured["target"], output)})
         report["phase"] = "lifecycle"
         report["lifecycle"] = lifecycle_loaded(state, version)
         codes += report["lifecycle"]["codes"]

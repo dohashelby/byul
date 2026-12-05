@@ -119,6 +119,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_response_case_report": (".native_c.response_report", "review_response_report"),
     "sglang_owned_req13_run_preparation": (".req13_run", "prepare_req13_run"),
     "sglang_owned_req13_run": (".req13_run", "execute_req13_run"),
+    "sglang_owned_obs02_selected_normal_originals": (".obs02_startup_control", "retain_selected_normal_originals"),
     "sglang_owned_obs02_selected_rejection_originals": (".obs02_rejection_originals", "retain_selected_rejection_originals"),
     "sglang_observed_response_content_factory": (".native_c.response_wire", "observed_response_factory"),
     "sglang_response_wire_report": (".native_c.response_wire_report", "review_response_wire_report"),
@@ -307,6 +308,11 @@ class SGLangProvider(EngineProvider):
             from .native_c.usage_review import usage_factory
 
             return usage_factory
+        if (implementation == "sglang-owned-normal-startup-episode-archive-v1" and executor == "observation_state"
+                and version in RELEASES.values()):
+            from .native_b.normal_episode_executor import normal_startup_episode_factory
+
+            return normal_startup_episode_factory
         if (implementation == "sglang-owned-configuration-episode-archive-v1" and executor == "observation_state"
                 and version in RELEASES.values()):
             from .native_b.episode_executor import configuration_episode_factory

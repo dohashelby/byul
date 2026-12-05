@@ -3,10 +3,12 @@ import json
 
 import pytest
 
+from guard.adapters.engine_provider import get_provider
 from guard.core.select import select
 from guard.models import Mode, canonical_json, load_pack, sha256_hex
 from guard.store import Store
 from guard_sglang import obs02_startup_control
+from guard_sglang.native_b import normal_episode, normal_episode_executor
 from guard_sglang.obs02_startup_control import prepare_selected_startup
 from test_native_c_role_execution import example
 from tests.builders import policy
@@ -59,6 +61,30 @@ def test_startup_trial_uses_current_owned_target_and_approved_arguments(tmp_path
                 with pytest.raises(ValueError, match="STOP_ATTEMPT_CHANGED"):
                     obs02_startup_control.execute_selected_normal_stop(*args, **options)
         assert actions == ["owned-stop"]
+        records = {"data_origin": "EXAMPLE"}
+        receipt = {"version": env.engine.version}
+        writes = []
+
+        def persist(envelope, **inputs):
+            writes.append((envelope, inputs))
+            return receipt
+
+        monkeypatch.setattr(normal_episode, "write_normal_startup_evidence", persist)
+        provider = get_provider("sglang")
+        public_args = (store, plan.ref(), env, owned)
+        original_args = {"normal_arguments": arguments, "normal_launch": approval,
+                         "attempt_id": "ATTEMPT-OBS02-EXAMPLE", "cli_envelope": records,
+                         "directory": tmp_path / "normal"}
+        with pytest.raises(ValueError, match="NORMAL_ATTEMPT_CHANGED"):
+            provider.evidence_contract("sglang_owned_obs02_selected_normal_originals", *public_args,
+                selected={**prepared, "attempt_sha256": "0" * 64}, **original_args)
+        configured = provider.evidence_contract("sglang_owned_obs02_selected_normal_originals", *public_args,
+                                                selected=prepared, **original_args)
+        assert len(writes) == 1
+        assert writes[0][1]["preparation"] == prepared
+        assert configured["observation_state"]["normal_startup_episode"]["receipt_sha256"] == sha256_hex(canonical_json(receipt))
+        assert (provider.executor("observation_state", normal_episode_executor.IMPLEMENTATION, env.engine.version)
+                is normal_episode_executor.normal_startup_episode_factory)
         with pytest.raises(ValueError, match="APPROVED_SCOPE_REQUIRED"):
             prepare_selected_startup(store, plan.ref(), env, owned, normal_arguments=arguments + ["--other"],
                                      attempt_id="ATTEMPT-OBS02-EXAMPLE", normal_launch=approval)

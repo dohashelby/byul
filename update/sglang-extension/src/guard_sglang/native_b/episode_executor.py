@@ -20,6 +20,11 @@ SCOPE_KEYS=('version','environment_sha256','target_sha256','binding_sha256','att
 class ConfigurationEpisodeExecutor:
     name='observation_state'
     version='0.1.0+sglang-configuration-episode'
+    implementation=IMPLEMENTATION
+    receipt_name='episode-receipt.json'
+    artifact_directory='configuration-episode-originals'
+    partial_reason='SGLANG_CONFIGURATION_EPISODE_SCOPE_PARTIAL'
+    private_output_reason='SGLANG_CONFIGURATION_EPISODE_PRIVATE_OUTPUT_UNAVAILABLE'
 
     def __init__(self,payloads,*,receipt_sha256,expected_scope,policy_values_sha256):
         parser_evidence._limits(payloads)
@@ -47,7 +52,7 @@ class ConfigurationEpisodeExecutor:
             check_policy_value(check.id,param.key,param.type,policy[param.key])
         if sha256_hex(canonical_json(policy))!=self.policy_values_sha256:
             raise ValueError('SGLANG_EPISODE_EXECUTOR_POLICY_CHANGED')
-        replay=parser_evidence.replay_configuration_episode_files(self.payloads,receipt_sha256=self.receipt_sha256)
+        replay=self._replay()
         review=replay['review']
         if review['data_origin']!='EXAMPLE' or any(review.get(key)!=value for key,value in self.expected_scope.items()):
             raise ValueError('SGLANG_EPISODE_EXECUTOR_ARCHIVE_SCOPE_UNVERIFIED')
@@ -60,25 +65,28 @@ class ConfigurationEpisodeExecutor:
             'required_component_count':len(policy['observation_state_required_components']),
             'archive_original_count':len(self.payloads),'whole_check_verified':False}
 
+    def _replay(self):
+        return parser_evidence.replay_configuration_episode_files(self.payloads,receipt_sha256=self.receipt_sha256)
+
     def _persist(self,workdir):
-        directory=Path(workdir)/'configuration-episode-originals'
-        supply.write_assets_bundle({'episode-receipt.json':self.payloads['episode-receipt.json']},
-            {key:value for key,value in self.payloads.items() if key!='episode-receipt.json'},directory)
-        return [DraftArtifact(name=name,path=directory/name,collector=IMPLEMENTATION) for name in sorted(self.payloads)]
+        directory=Path(workdir)/self.artifact_directory
+        supply.write_assets_bundle({self.receipt_name:self.payloads[self.receipt_name]},
+            {key:value for key,value in self.payloads.items() if key!=self.receipt_name},directory)
+        return [DraftArtifact(name=name,path=directory/name,collector=self.implementation) for name in sorted(self.payloads)]
 
     def run(self,check,env,values,adapter,workdir):
         prepared=self.prepare(check,env,values)
         Path(workdir).mkdir(parents=True,exist_ok=True)
-        reason='SGLANG_CONFIGURATION_EPISODE_SCOPE_PARTIAL';artifacts=[]
+        reason=self.partial_reason;artifacts=[]
         try:artifacts=self._persist(workdir)
         except ValueError as error:
             if str(error)!='SGLANG_SUPPLY_PRIVATE_OUTPUT_REQUIRES_POSIX':raise
-            reason='SGLANG_CONFIGURATION_EPISODE_PRIVATE_OUTPUT_UNAVAILABLE'
+            reason=self.private_output_reason
             prepared['observations']['activation_missing']['value'].append('protected_episode_originals_not_persisted')
             prepared['observations']['activation_missing']['value'].sort()
         return EvidenceDraft(status=ExecStatus.ABORTED,data_origin=DataOrigin.EXAMPLE,
             normal_control={'attempted':False,'succeeded':None},observations=prepared['observations'],artifacts=artifacts,
-            config={'implementation':IMPLEMENTATION,'receipt_sha256':self.receipt_sha256,
+            config={'implementation':self.implementation,'receipt_sha256':self.receipt_sha256,
                 'expected_scope':deepcopy(self.expected_scope),'policy_values_sha256':self.policy_values_sha256,
                 'new_live_execution':False,'originals_persisted':bool(artifacts),'whole_check_verified':False},abort_reason=reason)
 

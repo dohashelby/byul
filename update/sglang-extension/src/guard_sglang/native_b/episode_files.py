@@ -13,6 +13,21 @@ def _identity(value):
 
 
 def read_configuration_episode_directory(directory,*,receipt_sha256):
+    return _read_episode_directory(directory,receipt_sha256=receipt_sha256,normal=False)
+
+
+def read_normal_startup_directory(directory,*,receipt_sha256):
+    return _read_episode_directory(directory,receipt_sha256=receipt_sha256,normal=True)
+
+
+def _read_episode_directory(directory,*,receipt_sha256,normal):
+    if normal:
+        from . import normal_episode
+        receipt_name=normal_episode.RECEIPT;schema=normal_episode.SCHEMA
+        pins=normal_episode.implementation_pins;replay_originals=normal_episode.replay_normal_startup_files
+    else:
+        receipt_name='episode-receipt.json';schema='guard-sglang-configuration-episode-evidence/1'
+        pins=parser_evidence._implementation_pins;replay_originals=parser_evidence.replay_configuration_episode_files
     if os.name!='posix':raise ValueError('SGLANG_EPISODE_PRIVATE_READ_REQUIRES_POSIX')
     if type(receipt_sha256) is not str or re.fullmatch('[0-9a-f]{64}',receipt_sha256) is None:
         raise ValueError('SGLANG_EPISODE_RECEIPT_PIN_REQUIRED')
@@ -46,17 +61,17 @@ def read_configuration_episode_directory(directory,*,receipt_sha256):
                     raise ValueError('SGLANG_EPISODE_FILE_CHANGED')
                 return b''.join(chunks)
             finally:os.close(fd)
-        raw=read('episode-receipt.json',receipt=True)
+        raw=read(receipt_name,receipt=True)
         if sha256_hex(raw)!=receipt_sha256:raise ValueError('SGLANG_EPISODE_RECEIPT_CHANGED')
         receipt=parser_evidence._json(raw)
-        if (type(receipt) is not dict or receipt.get('schema')!='guard-sglang-configuration-episode-evidence/1'
-                or receipt.get('implementation_pins')!=parser_evidence._implementation_pins()
+        if (type(receipt) is not dict or receipt.get('schema')!=schema
+                or receipt.get('implementation_pins')!=pins()
                 or type(receipt.get('files')) is not dict
                 or not 1<=len(receipt['files'])<parser_evidence.MAX_FILES):
             raise ValueError('SGLANG_EPISODE_FILE_SET_BOUND')
-        payloads={'episode-receipt.json':raw};total=len(raw)
+        payloads={receipt_name:raw};total=len(raw)
         for name,expected in receipt['files'].items():
-            if name=='episode-receipt.json':raise ValueError('SGLANG_EPISODE_FILE_SET_BOUND')
+            if name==receipt_name:raise ValueError('SGLANG_EPISODE_FILE_SET_BOUND')
             content=read(name);total+=len(content)
             if total>parser_evidence.MAX_TOTAL_BYTES:raise ValueError('SGLANG_EPISODE_TOTAL_BOUND')
             if (type(expected) is not dict or set(expected)!={'sha256','bytes'} or type(expected['bytes']) is not int
@@ -67,7 +82,7 @@ def read_configuration_episode_directory(directory,*,receipt_sha256):
         if _identity(before)!=_identity(os.fstat(descriptor)) or _identity(before)!=_identity(current):
             raise ValueError('SGLANG_EPISODE_DIRECTORY_CHANGED')
         # Semantic replay also rejects an extra, swapped or wrong-receipt file.
-        replay=parser_evidence.replay_configuration_episode_files(payloads,receipt_sha256=receipt_sha256)
+        replay=replay_originals(payloads,receipt_sha256=receipt_sha256)
         return {'payloads':payloads,'replay':replay,'private_file_boundary_verified':True,
             'scope':'selected receipt files only','writer_or_live_actor_authenticated':False}
     except OSError:

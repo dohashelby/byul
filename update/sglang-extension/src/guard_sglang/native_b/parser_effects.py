@@ -84,9 +84,27 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
     This never authorizes a trial, sends a signal, reads a live path or judges
     the full component policy. Main owns approved control and protected IO.
     """
+    return _review_episode(cli_envelope,preparation=preparation,case='configuration_parse_rejection',
+        error_original=error_original,worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
+
+
+def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None):
+    """Normal parser + independent worker/stop originals, without raw logs.
+
+    This is not an inference normal-control result or worker/backend readiness.
+    The existing worker role, source, retained FD, pidfd and clock gates apply.
+    """
+    return _review_episode(cli_envelope,preparation=preparation,case='normal_start',error_original=None,
+        worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
+
+
+def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle):
     cli = parser_support.project_parser_support(cli_envelope, preparation=preparation,
-        case='configuration_parse_rejection', exit_bundle=exit_bundle)
-    config = parser_support.prepare_parser_support_input(preparation, 'configuration_parse_rejection')
+        case=case, exit_bundle=exit_bundle)
+    if case=='normal_start':
+        cli['missing']=[gap for gap in cli['missing'] if gap!='independent_protected_same_cause_error_original']
+        cli['observations']['activation_missing']['value']=list(cli['missing'])
+    config = parser_support.prepare_parser_support_input(preparation,case)
     rows, _, _, _, _ = parser_support._rows(cli_envelope['records_raw'], config)
     parent_context = rows[0]['payload']['context']
     if (type(worker_bundles) not in (list, tuple) or len(worker_bundles) > 64
@@ -96,7 +114,14 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
     error = _error_correspondence(error_original, preparation, parent_context, cli, rows) if error_original is not None else None
     if error is not None and error['same_actor_attempt_fixed_diagnostic_correspondence']:
         missing.discard('independent_protected_same_cause_error_original')
-    missing.add('actual_error_writer_sink_and_parent_worker_cause_link')
+    if case=='configuration_parse_rejection':missing.add('actual_error_writer_sink_and_parent_worker_cause_link')
+    else:
+        # No rejection diagnostic is expected in a normal-start trial. This
+        # removes only that case-specific expectation, not normal log/state
+        # or inference/ready evidence required by the original component policy.
+        missing.discard('independent_protected_same_cause_error_original')
+        missing.update({'actual_normal_component_ready_state_and_log_correspondence',
+            'actual_normal_inference_result_where_required'})
     workers = []; seen = set()
     for bundle in worker_bundles:
         cfg, receipt, envelope = _same_scope(bundle, preparation, cli['data_origin'])
@@ -152,6 +177,8 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
             'temporal_order_is_not_cause': True, 'resource_reclamation_verified': False,
             'device_completion_verified': False, 'release_return_is_not_cleanup_effect': True})
     if not workers: missing.add('actual_source_worker_inventory_or_independent_absence_probe')
+    if case=='normal_start' and any(worker['source_stage_raises'] for worker in workers):
+        missing.add('same_attempt_worker_failure_log_and_actual_cause_correspondence')
     if workers and not all(worker['eligible_source_worker_role_observed'] for worker in workers):
         missing.add('actual_worker_source_role_or_retained_collection_unverified')
     if not terms: missing.add('same_worker_armed_exit_and_release_originals_where_claimed')
@@ -162,11 +189,14 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
         'independent_resource_effect_only_where_component_claims_cleanup'})
     facts = {'cli': cli, 'error_correspondence': error, 'worker_states': workers, 'termination_states': terms,
         'absent_worker_record_is_not_worker_absence': True, 'whole_component_scope_complete': False}
+    if case=='normal_start':facts.update(normal_parser_return_is_not_worker_ready=True,
+        independent_exit_is_not_device_cleanup=True,normal_inference_control_verified=False)
     steps = [{'component': 'actual_source_cli_support', 'observations': cli['facts']}]
     for component, value in (('fixed_cli_error_correspondence', error), ('same_attempt_worker_states', workers),
             ('same_worker_release_exit', terms)):
         if value: steps.append({'component': component, 'observations': value})
-    return {'schema': 'guard-sglang-configuration-episode-review/1', 'version': preparation['version'],
+    return {'schema': ('guard-sglang-configuration-episode-review/1' if case=='configuration_parse_rejection'
+            else 'guard-sglang-normal-startup-episode-review/1'), 'version': preparation['version'],
         'data_origin': cli['data_origin'], **{key: preparation[key] for key in startup_inputs.BINDINGS},
         'preparation_sha256': sha256_hex(canonical_json(preparation)), 'facts': facts, 'missing': sorted(missing),
         'observations': {'activation_steps': {'value': steps, 'collected': True},

@@ -1,6 +1,7 @@
 """Bind approved OBS-02 startup choices to the selected PLAN and workload."""
 
 import re
+from pathlib import Path
 
 from guard.models import DataOrigin, Mode, canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesHTTP
@@ -45,3 +46,32 @@ def execute_selected_normal_stop(store, plan_ref, env, target, observer, config,
         raise ValueError("SGLANG_OBS02_SELECTED_STOP_ATTEMPT_CHANGED")
     return collect_armed_exit(store, plan_ref, env, target, observer, config, receipt, attempt_id=attempt_id,
                               directory=directory, approved_control=approved_control, runner=runner, popen=popen)
+
+
+def retain_selected_normal_originals(store, plan_ref, env, target, *, selected, normal_arguments, normal_launch,
+                                     attempt_id, cli_envelope, directory, worker_bundles=(),
+                                     termination_bundles=(), exit_bundle=None):
+    """Publish the selected normal-start archive and its matching observation executor inputs."""
+    from .native_b.episode_executor import POLICY_KEYS, SCOPE_KEYS
+    from .native_b.normal_episode import write_normal_startup_evidence
+
+    approved = prepare_selected_startup(store, plan_ref, env, target, normal_arguments=normal_arguments,
+                                        normal_launch=normal_launch, attempt_id=attempt_id)
+    if (selected != approved or type(cli_envelope) is not dict
+            or cli_envelope.get("data_origin") != DataOrigin.EXAMPLE.value):
+        raise ValueError("SGLANG_OBS02_SELECTED_NORMAL_ATTEMPT_CHANGED")
+    policy = store.resolve(store.resolve(plan_ref).inputs.policy)
+    values = policy.values.get("OBS-02", {})
+    if policy.data_origin != DataOrigin.EXAMPLE or not all(key in values for key in POLICY_KEYS):
+        raise ValueError("SGLANG_OBS02_SELECTED_NORMAL_POLICY_REQUIRED")
+    policy_values = {key: values[key] for key in POLICY_KEYS}
+    directory = Path(directory).absolute()
+    receipt = write_normal_startup_evidence(
+        cli_envelope, directory=directory, preparation=approved, worker_bundles=worker_bundles,
+        termination_bundles=termination_bundles, exit_bundle=exit_bundle,
+    )
+    return {"observation_state": {"normal_startup_episode": {
+        "directory": str(directory), "receipt_sha256": sha256_hex(canonical_json(receipt)),
+        "expected_scope": {key: approved[key] for key in SCOPE_KEYS},
+        "policy_values_sha256": sha256_hex(canonical_json(policy_values)),
+    }}}

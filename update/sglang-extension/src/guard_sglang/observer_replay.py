@@ -31,6 +31,8 @@ _GUARD_FILES = {
     "SUP-12": {"normal", "challenge", "record_producer"},
 }
 _HASH = re.compile(r"[0-9a-f]{64}")
+_ARCHIVE_FILES = {"receipt", "envelope"}
+_HISTORICAL_EXIT_FILES = _ARCHIVE_FILES | {"watch"}
 
 
 def _guard_binding(check, root, binding):
@@ -72,11 +74,14 @@ class SavedObserverExecutor:
         from .native_c.asset_sources import asset_bytes
 
         cfg = self.settings
+        historical_exit = type(cfg) is dict and "watch" in cfg
+        fields = {"receipt", "receipt_sha256", "envelope", "envelope_sha256", "target_sha256", "binding_sha256"}
+        if historical_exit:
+            fields.update(("watch", "watch_sha256", "attempt_sha256"))
         if (check.executor != self.name or EXECUTORS.get(check.id) != self.name
                 or env.engine.name != "sglang" or env.engine.version not in RELEASES.values()
                 or not env.hash_ok() or type(cfg) is not dict
-                or set(cfg) != {"receipt", "receipt_sha256", "envelope", "envelope_sha256",
-                                "target_sha256", "binding_sha256"}
+                or set(cfg) != fields or historical_exit and check.id != "OBS-02"
                 or any(type(value) is not str or not value for value in cfg.values())
                 or any(not _HASH.fullmatch(cfg[key]) for key in cfg if key.endswith("_sha256"))):
             raise ValueError("SGLANG_OBSERVER_ARCHIVE_SCOPE_INVALID")
@@ -84,6 +89,8 @@ class SavedObserverExecutor:
         if type(receipt) is not dict or receipt.get("version") != env.engine.version:
             raise ValueError("SGLANG_OBSERVER_ARCHIVE_WRONG_VERSION")
         envelope = read_pinned_observer_document(cfg["envelope"], cfg["envelope_sha256"], ARCHIVE_LIMIT)
+        if historical_exit:
+            return self._historical_exit(env, receipt, envelope)
         scope = {
             "environment_ref": env.ref().model_dump(mode="json"),
             "target_sha256": cfg["target_sha256"],
@@ -117,6 +124,22 @@ class SavedObserverExecutor:
             check.id, startup_state_evidence_inputs
         )
         return projector(capture, **scope), True
+
+    def _historical_exit(self, env, receipt, envelope):
+        from .native_b.startup_exit import startup_exit_collection_contract
+
+        cfg = self.settings
+        selected = read_pinned_observer_document(cfg["watch"], cfg["watch_sha256"], 262144)
+        scope = {"environment_sha256": env.ref().sha256, **{
+            key: cfg[key] for key in ("target_sha256", "binding_sha256", "attempt_sha256")
+        }}
+        watch = selected.get("watch") if type(selected) is dict else None
+        if type(watch) is not dict or any(watch.get(key) != value for key, value in scope.items()):
+            raise ValueError("SGLANG_OBS02_HISTORICAL_EXIT_SCOPE_INVALID")
+        if type(envelope) is not dict or envelope.get("data_origin") != DataOrigin.EXAMPLE.value:
+            raise ValueError("SGLANG_OBS02_HISTORICAL_EXIT_ORIGIN_INVALID")
+        reviewed = startup_exit_collection_contract(selected, receipt)["project"](envelope)
+        return reviewed, reviewed["collection_usable"]
 
     def run(self, check, env, values, adapter, workdir):
         analysis, usable = self.prepare(check, env, values)
@@ -183,7 +206,10 @@ def replay_observers(pack, inputs, store_path):
             if type(settings) is not dict or not {"receipt", "envelope"} <= settings.keys():
                 raise ValueError("SGLANG_OBSERVER_ARCHIVE_SECTION_INVALID")
             section = {key: value for key, value in settings.items() if key != "guard_binding"}
-            section.update({key: str(root / settings[key]) for key in ("receipt", "envelope")})
+            files = _HISTORICAL_EXIT_FILES if "watch" in settings else _ARCHIVE_FILES
+            if any(type(settings.get(key)) is not str or not settings[key] for key in files):
+                raise ValueError("SGLANG_OBSERVER_ARCHIVE_SECTION_INVALID")
+            section.update({key: str(root / settings[key]) for key in files})
             name = EXECUTORS[check]
             analysis, qualified = SavedObserverExecutor(name, section).prepare(
                 pack.checks[check], env, policy.values[check]

@@ -1,5 +1,6 @@
 """The explicit SUP-04 draft preserves the original definition and verdict semantics."""
 
+import base64
 import json
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from guard_sglang.catalog import RELEASES
 from guard_sglang.cli import main
 from guard_sglang.native_c.trial_scope import MODEL_ID, MODEL_REVISION
 from tests.builders import environment, evidence, policy
+from test_native_b_record_set import package
 
 
 def test_separate_supply_draft_can_judge_complete_missing_and_unapproved_observations(tmp_path):
@@ -86,8 +88,17 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
             "launch_argv_sha256": "a" * 64, "package_entries": {"b" * 64: "a" * 64}, "mount_entries": {}})
         (tmp_path / f"{side}-env.json").write_bytes(canonical_json(env.to_dict()))
         (tmp_path / f"{side}-approval.json").write_bytes(approval)
+        record = package(version)
+        record["config"].pop("image_proof_sha256")
+        document = canonical_json({"schema": "guard-sglang-sup04-record-set-approval/1",
+            "version": version, "image_digest": image, "records": [{
+                "package_ref_sha256": record["package_ref_sha256"], "config": record["config"],
+                "record_base64": base64.b64encode(record["record_raw"]).decode(),
+            }]})
+        (tmp_path / f"{side}-records.json").write_bytes(document)
         sides[side] = {"environment": f"{side}-env.json", "approval": f"{side}-approval.json",
-                       "approval_sha256": "0" * 64 if digest_changed and side == "candidate" else sha256_hex(approval)}
+                       "approval_sha256": "0" * 64 if digest_changed and side == "candidate" else sha256_hex(approval),
+                       "record_set_approval": f"{side}-records.json", "record_set_approval_sha256": sha256_hex(document)}
     base = policy(load_pack(baseline).ref(), values={"SUP-04": {"approved_image_digests": allowed}},
                   scope={"include": ["SUP-04"]})
     (tmp_path / "policy.json").write_bytes(canonical_json(base.to_dict()))
@@ -119,13 +130,20 @@ def test_study_stores_two_sealed_releases_and_uses_the_original_approval_values(
         inventory_file.write_bytes(canonical_json({"environment_sha256": env_ref.sha256, "version": selected.engine.version}))
         configurations[side] = {"target": target_file.name, "target_sha256": sha256_hex(target_file.read_bytes()),
             "inventory": inventory_file.name, "inventory_sha256": sha256_hex(inventory_file.read_bytes()),
+            "record_set_budget": 100, "selected_artifacts": {"config": inventory_file.name,
+                "config_sha256": sha256_hex(inventory_file.read_bytes())},
             "node_image_verification": "local-k3s-containerd-v1"}
+        sealed = receipt["input_approval_refs"]["approved"][side]["record_set_approval_sha256"]
+        assert (store.root / "artifacts" / sealed).read_bytes() == (tmp_path / f"{side}-records.json").read_bytes()
     run_inputs, run_out = (tmp_path / name for name in ("run-inputs.json", "run-out.json"))
     run_inputs.write_bytes(canonical_json({"schema": "guard-sglang-sup04-run/1", "sides": configurations}))
     assert main(["prepare-sup04-run", "--study", str(out), "--inputs", str(run_inputs),
                  "--store", str(store_path), "--out", str(run_out)]) == 0
     run_receipt = json.loads(run_out.read_bytes())
     execution = store.resolve(Ref.model_validate(run_receipt["execution_plan"]))
+    assert all(
+        row["container_config"]["record_set_budget"] == 100 for row in run_receipt["settings"]["sides"].values()
+    )
     assert execution.ref() != plan.ref() and execution.inputs.execution_recipe_sha256 == run_receipt["execution_recipe_sha256"]
     assert execution.inputs.environments == plan.inputs.environments and execution.inputs.policy == plan.inputs.policy
     assert not run_receipt["field_execution"] and not list(store.iter_kind("EVD"))

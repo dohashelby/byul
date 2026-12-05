@@ -6,7 +6,7 @@ import json
 import pytest
 
 from guard.models import canonical_json, sha256_hex
-from guard_sglang.supply_admission import review_deployment_admission
+from guard_sglang.supply_admission import review_admission_export, review_deployment_admission
 
 IMAGE = "example.invalid/sglang@sha256:" + "a" * 64
 
@@ -87,10 +87,12 @@ def test_never_promotes_a_generic_refusal_or_an_audit_warning(reason):
     assert not result["approved_rule_denial_recorded"]
 
 
-def test_executor_uses_policy_pinned_actor_and_originals(monkeypatch, tmp_path):
+@pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])
+@pytest.mark.parametrize("export", [False, True])
+def test_executor_uses_policy_pinned_actor_and_originals(monkeypatch, tmp_path, version, export):
     from guard_sglang import supply_execution
 
-    approved, normal, changed, attempt, launch = audit_pair("0.5.23")
+    approved, normal, changed, attempt, launch = audit_pair(version)
     approval = canonical_json(approved)
     scope_sha = sha256_hex(approval)
     study = {"input_approval_refs": {"approved": {"candidate": {"admission_approval_sha256": scope_sha}}}}
@@ -102,9 +104,11 @@ def test_executor_uses_policy_pinned_actor_and_originals(monkeypatch, tmp_path):
 
     monkeypatch.setattr(supply_execution, "read_study_approval", approved_scope)
     settings = {"side": "candidate", "admission": {}}
-    for case, original in (("normal", normal), ("changed", changed)):
+    originals = {"normal": canonical_json(normal), "changed": canonical_json(changed)}
+    if export:
+        originals = {"export": b"\n".join(originals.values()) + b"\n"}
+    for case, raw in originals.items():
         path = tmp_path / (case + ".json")
-        raw = canonical_json(original)
         path.write_bytes(raw)
         settings["admission"][case] = str(path)
         settings["admission"][case + "_sha256"] = sha256_hex(raw)
@@ -116,9 +120,27 @@ def test_executor_uses_policy_pinned_actor_and_originals(monkeypatch, tmp_path):
     assert reads == [("candidate", True)]
     assert result["approved_rule_denial_recorded"] and result["admission_approval_sha256"] == scope_sha
     assert result["audit_export_source_authenticated"] is False
-    (tmp_path / "changed.json").write_bytes(b"{}")
+    if export:
+        assert result["audit_export_sha256"] == sha256_hex(originals["export"])
+    (tmp_path / ("export.json" if export else "changed.json")).write_bytes(b"{}")
     with pytest.raises(ValueError, match="ADMISSION_ORIGINAL_CHANGED"):
         executor._review_admission(None, None, study, target, inputs, installed, IMAGE)
+
+
+def test_audit_export_rejects_ambiguous_pair_and_ignores_unrelated_actor():
+    approved, normal, changed, attempt, launch = audit_pair("0.5.23")
+    context = {"attempt_sha256": attempt, "approved_launch_sha256": launch, "approved_image": IMAGE}
+    alternate = deepcopy(changed)
+    alternate["auditID"] = "00000000-1000-4000-8000-000000000003"
+    raw = lambda *events: b"\n".join(map(canonical_json, events))
+    with pytest.raises(ValueError, match="ADMISSION_EXPORT_PAIR_AMBIGUOUS"):
+        review_admission_export(approved, raw(normal, changed, alternate), **context)
+    alternate["user"]["username"] = "EXAMPLE-other-user"
+    with pytest.raises(ValueError, match="ADMISSION_EXPORT_PAIR_MISSING"):
+        review_admission_export(approved, raw(normal, alternate), **context)
+    result = review_admission_export(approved, raw(normal, alternate, changed), **context)
+    assert result["normal_audit_sha256"] == sha256_hex(canonical_json(normal))
+    assert result["changed_audit_sha256"] == sha256_hex(canonical_json(changed))
 
 
 @pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])

@@ -52,6 +52,8 @@ def prepare_supply_run(store_path, study_path, inputs_path):
             read_study_approval(read_store, policy, study, side, admission=True)
         if "native_scope_budget" in config:
             read_study_approval(read_store, policy, study, side, native=True)
+        if "record_set_budget" in config:
+            read_study_approval(read_store, policy, study, side, record_set=True)
         bound[side] = {"container_config": config}
         envs.append(env)
     raw = {"adapter": {"name": "sglang"}, "executors": {"container_config": IMPLEMENTATION}, "sides": bound}
@@ -111,7 +113,7 @@ def execute_prepared_supply_run(store_path, receipt):
                  "artifacts": {artifact.name: artifact.sha256 for artifact in item.artifacts if artifact.name in {
                      "installation-approval-review.json", "native-scope-review.json",
                      "deployment-admission-review.json", "changed-copy-review.json",
-                     "installed-source-consumption.json", "probe_log.jsonl",
+                     "installed-source-consumption.json", "record-set-review.json", "probe_log.jsonl",
                  }}}
                 for item in evidence
             ]}
@@ -119,7 +121,8 @@ def execute_prepared_supply_run(store_path, receipt):
 
 def _config(root, data, study, study_sha256, store_path, side):
     allowed = {"target", "target_sha256", "inventory", "inventory_sha256", "node_image_verification",
-               "changed_copy", "consumption", "selected_artifacts", "admission", "native_scope_budget"}
+               "changed_copy", "consumption", "selected_artifacts", "admission", "native_scope_budget",
+               "record_set_budget"}
     if type(data) is not dict or not data.keys() <= allowed:
         raise ValueError("SGLANG_SUP04_RUN_CONFIG_INVALID")
     config = dict(data)
@@ -133,6 +136,8 @@ def _config(root, data, study, study_sha256, store_path, side):
         if section not in config:
             continue
         source = config[section]
+        if section == "admission" and type(source) is dict and "export" in source:
+            keys = ("export",)
         if type(source) is not dict or any(type(source.get(key)) is not str or not source[key] for key in keys):
             raise ValueError("SGLANG_SUP04_RUN_CONFIG_INVALID")
         config[section] = {**source, **{key: str(root / source[key]) for key in keys}}

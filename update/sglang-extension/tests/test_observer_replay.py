@@ -10,15 +10,43 @@ from guard.store import Store
 from guard_sglang.catalog import RELEASES
 from guard_sglang.cli import main
 from guard_sglang.native_b import initialization_recording
+from guard_sglang.observer_replay import SavedObserverExecutor
 from tests.builders import environment, policy
 import test_native_b_live as owned_startup
 from test_native_b_startup_budget import VALUES
+from test_native_b_startup_exit import example as historical_exit_example
 
 
 def write(path, document):
     raw = canonical_json(document)
     path.write_bytes(raw)
     return path.name, sha256_hex(raw)
+
+
+@pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])
+def test_observation_state_exit_archive_uses_pinned_watch_and_keeps_incomplete_verdict(tmp_path, monkeypatch, version):
+    config, receipt, envelope, original = historical_exit_example(tmp_path, monkeypatch, version)
+    pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE")
+    env = environment(engine={"name": "sglang", "version": version})
+    environment_sha = env.ref().sha256
+    config["watch"]["environment_sha256"] = environment_sha
+    packet = envelope["packet"]
+    packet["watch_packet"]["environment_sha256"] = environment_sha
+    packet["input_sha256"] = envelope["stdin_sha256"] = sha256_hex(canonical_json(config))
+    settings = {key: config["watch"][key] for key in ("target_sha256", "binding_sha256", "attempt_sha256")}
+    for name, doc in (("watch", config), ("receipt", receipt), ("envelope", envelope)):
+        path = tmp_path / (name + ".json")
+        _, settings[name + "_sha256"] = write(path, doc)
+        settings[name] = str(path)
+    check = pack.checks["OBS-02"]
+    executor = SavedObserverExecutor("observation_state", settings)
+    draft = executor.run(check, env, {}, None, tmp_path / "draft")
+    review = json.loads(draft.artifacts[0].path.read_bytes())
+    assert review["facts"]["original_recording_sha256"] == sha256_hex(original)
+    assert draft.observations["activation_scope_complete"].value is False
+    assert draft.observations["activation_violations"].collected is False
+    with pytest.raises(ValueError, match="HISTORICAL_EXIT_SCOPE_INVALID"):
+        SavedObserverExecutor("observation_state", {**settings, "attempt_sha256": "0" * 64}).prepare(check, env, {})
 
 
 @pytest.mark.parametrize("damage", [None, "archive_pin", "binding", "foreign_guard_option"])

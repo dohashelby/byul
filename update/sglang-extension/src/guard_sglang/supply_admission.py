@@ -16,6 +16,7 @@ _FAILURES = "validation.policy.admission.k8s.io/validation_failure"
 _ATTEMPT = "guard.sglang.example/sup04-attempt"
 _AUTHZ = "authorization.k8s.io/decision"
 _LIMIT = 256 * 1024
+AUDIT_EXPORT_CAP = 16 * 1024 * 1024
 _NAMES = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 _SCOPE = {"schema", "version", "namespace", "name", "container", "actor_sha256",
           "policy", "binding", "expression_index"}
@@ -99,6 +100,37 @@ def review_deployment_admission(approved, normal_raw, changed_raw, *, attempt_sh
         "non_dry_run_deployment_observed": False, "audit_export_source_authenticated": False,
         "whole_scope_complete": False,
     }
+
+
+def review_admission_export(approved, export, *, attempt_sha256, approved_launch_sha256, approved_image):
+    """Match one normal and one changed request in an existing protected JSONL export."""
+    validate_admission_approval(approved, approved.get("version") if type(approved) is dict else None)
+    if type(export) is not bytes or not 0 < len(export) <= AUDIT_EXPORT_CAP:
+        raise ValueError("SGLANG_SUP04_ADMISSION_EXPORT_BOUND")
+    by_launch = {True: {}, False: {}}
+    for raw in export.split(b"\n"):
+        if not raw.strip():
+            continue
+        if len(raw) > _LIMIT:
+            raise ValueError("SGLANG_SUP04_ADMISSION_EXPORT_EVENT_BOUND")
+        event = strict_json(raw, limit=_LIMIT)
+        if type(event) is not dict or event.get("apiVersion") != "audit.k8s.io/v1" or event.get("kind") != "Event":
+            raise ValueError("SGLANG_SUP04_ADMISSION_EXPORT_FORMAT")
+        try:
+            matched = _event(raw, approved, attempt_sha256, approved_image)
+        except ValueError:
+            continue
+        normal = sha256_hex(canonical_json(matched["launch"])) == approved_launch_sha256
+        originals = by_launch[normal]
+        previous = originals.setdefault(matched["id"], raw)
+        if previous != raw or len(originals) != 1:
+            raise ValueError("SGLANG_SUP04_ADMISSION_EXPORT_PAIR_AMBIGUOUS")
+    if any(len(items) != 1 for items in by_launch.values()):
+        raise ValueError("SGLANG_SUP04_ADMISSION_EXPORT_PAIR_MISSING")
+    normal_raw, changed_raw = (next(iter(by_launch[side].values())) for side in (True, False))
+    review = review_deployment_admission(approved, normal_raw, changed_raw, attempt_sha256=attempt_sha256,
+                                         approved_launch_sha256=approved_launch_sha256, approved_image=approved_image)
+    return {**review, "audit_export_sha256": sha256_hex(export)}
 
 
 def _event(raw, approved, attempt, approved_image):

@@ -1,11 +1,14 @@
 """Bind independent SUP-04 file approvals to the verified current image and worker."""
 
+import base64
+import binascii
 from math import ceil
 from time import monotonic
 
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import KubernetesBindingError
+from guard.store.integrity import is_content_digest
 
 from .native_b.artifact_observation import validate_input
 from .native_b.native_scope import prepare_native_scope, review_native_scope
@@ -14,6 +17,35 @@ from .native_b.record_set import prepare_record_set, review_record_set
 
 _VERSIONED_KEYS = {"schema", "version", "image_digest", "roots", "artifacts"}
 _LIMIT = 2 * 1024 * 1024
+
+
+def record_set_approval(original, *, version, image_digest, image_proof_sha256=None):
+    """Open sealed RECORD originals and bind them to the actual image proof when available."""
+    document = strict_json(original, limit=_LIMIT)
+    if (type(document) is not dict or set(document) != {"schema", "version", "image_digest", "records"}
+            or document["schema"] != "guard-sglang-sup04-record-set-approval/1"
+            or document["version"] != version or document["image_digest"] != image_digest
+            or type(document["records"]) is not list or not 1 <= len(document["records"]) <= 256
+            or image_proof_sha256 is not None and not is_content_digest(image_proof_sha256)):
+        raise ValueError("SGLANG_SUP04_RECORD_SET_APPROVAL_INVALID")
+    records = []
+    for row in document["records"]:
+        if (type(row) is not dict or set(row) != {"package_ref_sha256", "config", "record_base64"}
+                or type(row["config"]) is not dict or "image_proof_sha256" in row["config"]
+                or row["config"].get("version") != version or type(row["record_base64"]) is not str):
+            raise ValueError("SGLANG_SUP04_RECORD_SET_APPROVAL_INVALID")
+        try:
+            raw = base64.b64decode(row["record_base64"], validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("SGLANG_SUP04_RECORD_SET_APPROVAL_INVALID") from None
+        if base64.b64encode(raw).decode("ascii") != row["record_base64"]:
+            raise ValueError("SGLANG_SUP04_RECORD_SET_APPROVAL_INVALID")
+        records.append({
+            "package_ref_sha256": row["package_ref_sha256"], "record_raw": raw,
+            "config": {**row["config"], "image_proof_sha256": image_proof_sha256 or "0" * 64},
+        })
+    prepare_record_set(records)
+    return records
 
 
 def validate_native_approval(original, *, version, image_digest):

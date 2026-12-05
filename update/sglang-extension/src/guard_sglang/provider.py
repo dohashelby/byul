@@ -113,6 +113,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_gateway_auth_read_arrivals": (".native_c.gateway_auth_arrival", "review_gateway_arrivals"),
     "sglang_owned_gateway_auth_launch_preparation": (".native_c.gateway_auth_launch", "prepare_launch"),
     "sglang_owned_gateway_auth_launch_begin": (".native_c.gateway_auth_launch", "begin_launch"),
+    "sglang_owned_req03_strict_gateway_launch": (".req03_gateway_launch", "prepare_runtime_launch"),
     "sglang_owned_auth_subject_inputs": (".native_c.auth_subject_inputs", "prepare_subject_inputs"),
     "sglang_owned_role_authorization_check": (".native_c.role_authorization", "propose_check"),
     "sglang_owned_role_source_report_review": (".native_c.role_report", "review_role_report"),

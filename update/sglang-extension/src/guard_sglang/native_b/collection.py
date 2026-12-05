@@ -36,6 +36,11 @@ def _identity(value,mode,regular):
 
 def _selection(receipt):
     if type(receipt) is not dict:raise ValueError('SGLANG_NATIVE_CAPTURE_RECEIPT_INVALID')
+    if receipt.get('schema')=='guard-sglang-passive-termination-session/1':
+        from .termination import validate_termination_receipt,release as termination_release
+        from .termination_recording import parse_recording as parse_termination
+        validate_termination_receipt(receipt)
+        return 'termination','termination-settings.json','guard-sglang-termination-recording-capture/1',parse_termination,termination_release(receipt['version'])['sources']
     if receipt.get('schema') in ('guard-sglang-passive-profiler-session/1','guard-sglang-passive-profiler-session/2'):
         from .profiler import validate_profiler_receipt
         from .profiler_recording import parse_recording as parse_profiler

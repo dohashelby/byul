@@ -95,11 +95,17 @@ def test_record_set_provider_keeps_the_finite_collection_and_its_original(versio
     assert result["declared_selected_file_comparison_complete"] is available
     assert result["selected_actual_bytes_and_sizes_match_record"] is available
     assert not result["actual_deployment_approval_verified"] and not result["whole_scope_complete"]
+    sample = result["sampled_active_dependencies"]
+    assert sample["mapped_path_count"] == 2
+    assert sample["same_sample_comparison_complete"] is available
+    assert sample["all_runtime_dependency_loads_verified"] is False
     if available:
         assert files == [("native-scope-batch-0001.json", originals[0])]
         assert result["batches"][0]["stdout_sha256"] == sha256_hex(originals[0])
+        assert len(sample["matched_approved_paths"]) == 2
     else:
         assert not files and result["batches"] == [{"batch": 1, "status": "BATCH_COLLECTION_UNVERIFIED"}]
+        assert sample["approved_paths_without_current_bytes"] == [sha256_hex(b"/EXAMPLE/approved/lib/other.so")]
 
 
 @pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])

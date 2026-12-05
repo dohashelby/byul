@@ -8,10 +8,31 @@ import pytest
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesBindingError
 from guard_sglang import obs02_exit_collection
+from guard_sglang.native_b.termination import prepare_termination_session
+from guard_sglang.native_c.sglang_combined_preparation import candidate_session, validate_session
+from guard_sglang.obs02_termination_launch import prepare_obs02_termination_launch
 from test_native_b_startup_exit import example
 from tests.builders import environment
 from tests.test_kubernetes_request_binding import target
 
+
+@pytest.mark.parametrize("version,other", [("0.5.22", "0.5.23"), ("0.5.23", "0.5.22")])
+def test_termination_observer_requires_matching_release_and_keeps_default_bootstrap(version, other):
+    original, _, combined = candidate_session(version)
+    termination_assets, _, termination = prepare_termination_session(version)
+    assets, selected = prepare_obs02_termination_launch(combined, termination)
+    assert validate_session(combined) == original
+    assert selected["base_combined_sha256"] == sha256_hex(canonical_json(combined))
+    assert selected["termination_directory_mode"] == "0700"
+    assert not selected["installed"]
+    assert all(assets[name] == raw for name, raw in termination_assets.items())
+    bootstrap = assets["combined-bootstrap.py"]
+    assert bootstrap.count(b"finder = SharedFinder(bases)") == 1
+    assert bootstrap.index(b"_TERMINATION_SENSOR = sensor") < bootstrap.index(b"finder = SharedFinder(bases)")
+    assert b"_TERMINATION_SENSOR" not in original["combined-bootstrap.py"]
+    assert all(selected["assets"][name]["sha256"] == sha256_hex(raw) for name, raw in assets.items())
+    with pytest.raises(ValueError, match="TERMINATION_VERSION_CHANGED"):
+        prepare_obs02_termination_launch(combined, prepare_termination_session(other)[2])
 
 @pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])
 @pytest.mark.parametrize("restart", [False, True])

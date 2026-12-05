@@ -130,7 +130,41 @@ def collect_native_record_set(records, probe, probe_config, *, budget, collect, 
     batches, collections, raw_artifacts = _collect_native_batches(planned, collect, deadline_seconds)
     review = review_record_set(records, probe_envelope=probe, probe_config=probe_config,
                                batch_total_file_bytes=budget, collections=collections)
-    return {**review, "batches": batches}, raw_artifacts
+    native = review["native_scope_review"]
+    return {**review, "batches": batches,
+            "sampled_active_dependencies": _sampled_active_dependencies(native, review["file_observations"])}, raw_artifacts
+
+
+def _sampled_active_dependencies(native, observations):
+    """Record which current executable mappings have measured approved bytes."""
+    plan = native["preparation"]
+    paths = set(plan["sampled_executable_path_sha256"])
+    unresolved = {row.get("path_sha256") for row in plan["unresolved"]}
+    observed = {}
+    for row in observations:
+        if row["selected_path_sha256"] in paths:
+            observed.setdefault(row["selected_path_sha256"], []).append(row)
+    approved = paths - unresolved
+    expected = plan["scope"]["expected_context"]
+    matches, mismatches, missing = [], [], []
+    for path in sorted(approved):
+        current = observed.get(path, [])
+        if not current or any(row["context"] != expected for row in current):
+            missing.append(path)
+        elif all(row["complete_file_digest_matches_record"] and row["actual_size_matches_record"]
+                 for row in current):
+            matches.append({"path_sha256": path, "packet_sha256": sorted({row["packet_sha256"] for row in current})})
+        else:
+            mismatches.append(path)
+    return {
+        "probe_packet_sha256": plan["probe_packet_sha256"],
+        "mapped_path_count": len(paths), "omitted_mapping_details": plan["sampled_executable_file_details_omitted"],
+        "matched_approved_paths": matches, "mapped_paths_with_unresolved_approval": sorted(paths & unresolved),
+        "approved_paths_with_record_mismatch": mismatches, "approved_paths_without_current_bytes": missing,
+        "same_sample_comparison_complete": bool(paths and len(matches) == len(paths)
+                                                and native["sampled_scope_comparison_complete"]),
+        "all_runtime_dependency_loads_verified": False,
+    }
 
 
 def link_record_source_execution(record_review, consumption, inventory, approved_modules):

@@ -106,6 +106,12 @@ class SavedObserverExecutor:
                 "observations": {}, "collection_gaps": capture["collection_gaps"],
                 "whole_scope_complete": False,
             }, False
+        if receipt.get("schema") == "guard-sglang-passive-termination-session/1":
+            if check.id != "OBS-02":
+                raise ValueError("SGLANG_OBS02_TERMINATION_ARCHIVE_SCOPE_INVALID")
+            from .native_b.termination_analysis import current_termination_evidence_inputs
+
+            return current_termination_evidence_inputs(capture, receipt, **scope), True
         if check.id == "LIF-01":
             budget_values = {param.key: values[param.key] for param in check.policy_params}
             return startup_evidence_inputs(capture, budget_values, **scope), True

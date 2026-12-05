@@ -68,7 +68,8 @@ def collect_selected_native(store, plan_ref, side, check, target, receipt, *, li
         target_sha256=transport.target_sha256, binding_sha256=binding_sha,
         data_origin="EXAMPLE" if transport.process_observation_origin == "EXAMPLE" else "DECLARED",
     )
-    if recipe["frame"]["component"] != _COMPONENTS[check]:
+    component = recipe["frame"]["component"]
+    if component != _COMPONENTS[check] and (check, component) != ("OBS-02", "termination"):
         raise ValueError("SGLANG_NATIVE_POD_SELECTION_INVALID")
     readers = _PodReaders(transport, recipe)
     return collect_native_session(recipe, limits=limits, inspect_binding=readers.binding,

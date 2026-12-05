@@ -3,6 +3,7 @@ from guard.models import sha256_hex
 import re
 
 RECIPES={
+    'termination':('guard_termination_sensor.py','6943200ffd07756d50eb18576cfc1606979f137707a4cc81ea880eaa70a3f9e3'),
     'graph':('guard_graph_sensor.py','056baba70fc64be6a33896cc301be95fd376014cdd46b48affdb0479813ea6bd'),
     'profiler':('guard_lifecycle_sensor.py','3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'),
     'profiler_session':('guard_profiler_session_sensor.py','ff9388f4512175f4ea51e99605f720015436e19bfb0728f83940345e1556cdd9'),
@@ -64,6 +65,15 @@ del __FACTORY__
                      'legacy_source','helper_source','private_key','release_catalog','installed_distribution',
                      'source_profile','base_source','configure','sealed_source','observer_install')):
                 return {**result,'reason':'startup_cause_'+status['stage']+'_unverified'}
+        except Exception:return {**result,'reason':'source_or_install_unverified'}""")
+    if kind=='termination':
+        source=source.replace("        except Exception:return {**result,'reason':'source_or_install_unverified'}", """            status=vars(module).get('INSTALL_STATUS')
+            if (type(status) is dict and set(status)=={'stage','installed'} and status['installed'] is False
+                    and type(status['stage']) is str and status['stage'] in
+                    ('preflight','engine_already_loaded','dependency_helper','catalog','base_and_readonly_helpers',
+                     'late_session_freshness','late_session_already_sealed','fork_hook','observer_install',
+                     'fork_child_sink_unverified','fork_child_session_sealed')):
+                return {**result,'reason':'termination_'+status['stage']+'_unverified'}
         except Exception:return {**result,'reason':'source_or_install_unverified'}""")
     for token,value in {'__FACTORY__':factory,'__ENTRY__':entry,'__FILE__':repr(filename),
             '__SENSOR_SHA__':repr(digest),'__MODULE__':repr('_guard_sglang_passive_'+kind+'_sensor'),

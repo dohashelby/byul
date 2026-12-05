@@ -133,6 +133,14 @@ class VllmProvider(EngineProvider):
 
     def native_log_replay_profile(self, image_digest: str, engine_version: str) -> dict | None:
         """Reviewed additional source mapping for offline saved log evidence."""
+        from .vllm import NATIVE_LOG_RELEASES
+        for reviewed_version, release in NATIVE_LOG_RELEASES.items():
+            if image_digest in release["images"]:
+                if engine_version != reviewed_version:
+                    raise ValueError("saved native log image differs from the declared release")
+                contract = self.adapter().native_log_contract(image_digest, engine_version)
+                return {"contract": contract, "request_logger_line": release["request_logger_line"],
+                        "image_spellings": tuple(release["images"])}
         candidate_images = (REQUEST_BINDING_GPU_IMAGE, "docker.io/" + REQUEST_BINDING_GPU_IMAGE)
         baseline_images = (NATIVE_LOG_REPLAY_BASELINE_IMAGE, "docker.io/" + NATIVE_LOG_REPLAY_BASELINE_IMAGE)
         if image_digest in candidate_images:

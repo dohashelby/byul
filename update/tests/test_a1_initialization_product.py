@@ -81,7 +81,7 @@ class World(BaseWorld):
 def inputs(tmp_path,group,target,mode,*,profile=sensor.PROFILE):
     environment=group.env.model_copy(deep=True);environment.model.id='EXAMPLE-model';environment.model.revision='EXAMPLE-revision'
     environment.model.inventory_sha256='b'*64
-    if mode=='version032':environment.engine.version='0.32.0'
+    if mode=='version032':environment.engine.version='0.99.0'
     target=deepcopy(target)
     if profile == init_release.PROFILE:
         environment.engine.version = '0.30.0'

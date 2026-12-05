@@ -15,7 +15,7 @@ MODULES = ('vllm_attempt_callback', 'vllm_consumption_callback', 'vllm_consumpti
     'vllm_worker_startup_contract', 'vllm_worker_shard_callback', 'vllm_transition_dispatch_callback', 'vllm_execution_link_callback',
     'vllm_auxiliary_read', 'vllm_auxiliary_link_callback', 'vllm_scoped_consumption_callback', 'vllm_baseline_slot_sampling', 'vllm_baseline_graph_callback', 'vllm_baseline_attention_metadata', 'vllm_baseline_profiler_local', 'vllm_rank_ipc_sources', 'observer_runtime', 'vllm_observer_pin_rows',
     'vllm_sampling_limits_callback', 'vllm_v1_kernel_graph_callback')
-ASSETS = ('vllm_observer_pin_rows.json', 'vllm_requal_observer_pins.json')
+ASSETS = ('vllm_observer_pin_rows.json', 'vllm_observer_release_rows.json', 'vllm_requal_observer_pins.json')
 SITECUSTOMIZE = (f'from {PACKAGE} import vllm_engine_callback_sensor\n'
     'vllm_engine_callback_sensor.install()\n')
 

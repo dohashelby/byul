@@ -211,7 +211,7 @@ def test_unsupported_contract_has_no_actor_or_normal_execution(tmp_path, damage)
     ctx, world = context(tmp_path, "violation")
     args = deepcopy(KW)
     if damage == "lab": ctx.cprobe.lab = False
-    elif damage == "engine": ctx.cprobe.engine_version = "0.32.0"
+    elif damage == "engine": ctx.cprobe.engine_version = "0.99.0"
     elif damage == "profile": ctx.cprobe.profile = "unreviewed"
     elif damage == "target": ctx.cprobe.target_sha256 = "0" * 64
     elif damage == "check": ctx.check = baseline_pack().checks["PLT-02"]

@@ -24,7 +24,7 @@ def inputs(tmp_path,mode):
         'total_timeout':KW['total_timeout'],'max_duration_seconds':30}
     if mode=='lab-false':target['lab']=False
     if mode=='version032':
-        env=env.model_copy(deep=True);env.engine.version='0.32.0';env=env.seal();target['environment_ref']=env.ref().model_dump(mode='json')
+        env=env.model_copy(deep=True);env.engine.version='0.99.0';env=env.seal();target['environment_ref']=env.ref().model_dump(mode='json')
     return env,target,world,pack,cfg
 
 

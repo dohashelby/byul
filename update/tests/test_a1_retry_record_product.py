@@ -315,7 +315,7 @@ def test_retry_configuration_closed_before_any_remote_IO(tmp_path,change):
     elif change=='delay-bool':values['retry_max_record_delay_ms']=True
     elif change=='unknown':values['new_policy']=None
     elif change=='actual-lab':world.target['lab']=False;values['retry_target_sha256']=sha256_hex(canonical_json(world.target))
-    elif change=='version032':environment=environment.model_copy(update={'engine':environment.engine.model_copy(update={'version':'0.32.0'})}).seal();values['retry_environment_sha256']=environment.ref().sha256
+    elif change=='version032':environment=environment.model_copy(update={'engine':environment.engine.model_copy(update={'version':'0.99.0'})}).seal();values['retry_environment_sha256']=environment.ref().sha256
     target=tmp_path/'target.json';target.write_bytes(canonical_json(world.target))
     def forbidden(*args,**kwargs):raise AssertionError('retry configuration caused remote IO')
     executor=KubernetesRequestTerminationExecutor({'target':str(target),'retry_scope':str(path)},runner=forbidden,environ={})

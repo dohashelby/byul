@@ -512,6 +512,7 @@ class KubernetesSupplyBootExecutor:
     def _read_normal_file_inputs(self, env, values):
         from guard.adapters import vllm_file_read_sensor as sensor
         from guard.adapters.vllm_runner_capture import profile as reviewed_release
+        from guard.adapters import vllm_lifecycle_release_catalog as release_catalog
         from guard.collectors.lifecycle import load_prepared
 
         _normal_validity(values)
@@ -543,7 +544,8 @@ class KubernetesSupplyBootExecutor:
                     if expected_prepared is not None else load_prepared(section["prepared"]))
         target_sha256 = sha256_hex(canonical_json(target))
         prepared_sha256 = sha256_hex(canonical_json(prepared))
-        if prepared["profile"] == sensor.PROFILE:
+        if prepared["profile"] == sensor.PROFILE or release_catalog.contains(prepared["profile"]):
+            # /39·/40 are the same /8 base over one catalog release's rows (public commit of that release).
             release = reviewed_release(env.engine.version)
             profile_matches = (release is not None and prepared["public_commit"] == release.source_commit
                                and env.engine.source_commit in (None, release.source_commit))

@@ -75,6 +75,7 @@ def test_attachment_refuses_anything_outside_the_closed_overlay(damage):
 
 def test_release_profiles_are_the_campaign_composites():
     assert front.campaign_profile("0.31.0").endswith("/38") and front.campaign_profile("0.30.0").endswith("/37")
+    assert front.campaign_profile("0.32.0").endswith("/41") and front.campaign_profile("0.33.0").endswith("/42")
     with pytest.raises(ValueError, match="^CAMPAIGN_RELEASE_PROFILE_UNAVAILABLE$"):
         front.campaign_profile("0.7.0")
 

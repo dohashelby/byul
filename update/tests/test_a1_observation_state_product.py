@@ -294,7 +294,7 @@ def test_actual_or_unreviewed_engine_cannot_open_state_profile(damage):
     else:
         env=env.model_copy(deep=True)
         if damage=='engine':env.engine.name='other'
-        else:env.engine.version='0.32.0'
+        else:env.engine.version='0.99.0'
         env=env.seal()
     with pytest.raises(http.KubernetesBindingError):http.KubernetesHTTP(target,env,duration=30,runner=world.runner,profile=http.OBSERVATION_STATE_PROFILE)
     assert not world.calls

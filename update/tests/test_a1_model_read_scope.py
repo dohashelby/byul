@@ -77,7 +77,7 @@ def test_target_generation_model_and_version_binding_before_kubectl(tmp_path,gro
     elif changed=='target':target=deepcopy(target);target['run_id']='other-run'
     elif changed in {'model','revision','inventory'}:
         prepared['model_read_scope'][{'model':'model_sha256','revision':'revision_sha256','inventory':'inventory_sha256'}[changed]]='0'*64
-    else:env=env.model_copy(deep=True);env.engine.version='0.32.0';env=env.seal()
+    else:env=env.model_copy(deep=True);env.engine.version='0.99.0';env=env.seal()
     calls=[]
     with pytest.raises(ValueError):KubernetesLifecycleReader(target,env,prepared,runner=lambda *a,**k:calls.append(a))
     assert calls==[]

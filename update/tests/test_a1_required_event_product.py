@@ -341,8 +341,8 @@ def test_configuration_refuses_before_any_io(tmp_path,damage):
     environment,world,values,pack,_=inputs(tmp_path)
     if damage=='lab':world.target['lab']=False;values['observation_target_sha256']=sha256_hex(canonical_json(world.target))
     elif damage=='native032':
-        environment=environment.model_copy(deep=True);environment.engine.version='0.32.0';environment=environment.seal()
-        world.target['environment_ref']=environment.ref().model_dump(mode='json');world.target['observed_version']='0.32.0'
+        environment=environment.model_copy(deep=True);environment.engine.version='0.99.0';environment=environment.seal()
+        world.target['environment_ref']=environment.ref().model_dump(mode='json');world.target['observed_version']='0.99.0'
         values['observation_environment_sha256']=environment.ref().sha256;values['observation_target_sha256']=sha256_hex(canonical_json(world.target))
     elif damage=='target':values['observation_target_sha256']='0'*64
     elif damage=='environment':values['observation_environment_sha256']='0'*64

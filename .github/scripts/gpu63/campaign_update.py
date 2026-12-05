@@ -53,6 +53,7 @@ from pathlib import Path
 import time
 
 from guard.adapters.vllm_campaign_lifecycle_sensor import CAMPAIGN_030_PROFILE, CAMPAIGN_031_PROFILE
+from guard.adapters import vllm_lifecycle_release_catalog as release_catalog
 from guard.collectors import sensor_chain
 from guard.executors import execution_scope
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
@@ -65,7 +66,9 @@ import supply_window
 SUPPLY_WINDOW_CHECKS = (*supply_window.BEFORE_MAIN_CHECKS, *supply_window.WINDOW_CHECKS)
 
 # The composite lifecycle profile of each release in the MVP pair (operator data).
-CAMPAIGN_PROFILES = {"0.30.0": CAMPAIGN_030_PROFILE, "0.31.0": CAMPAIGN_031_PROFILE}
+CAMPAIGN_PROFILES = {"0.30.0": CAMPAIGN_030_PROFILE, "0.31.0": CAMPAIGN_031_PROFILE,
+                     # Catalog releases (/41, /42): /8 rows + initialization + profiler rows.
+                     **{row["version"]: row["campaign"]["profile"] for row in release_catalog.ROWS.values()}}
 PROFILER_MIDDLEWARE = "guard_lifecycle_sensor.Middleware"
 LIFECYCLE_SETTINGS = "/guard-lifecycle/settings.json"
 PROFILER_TRACES = sensor_chain.PROFILER_TRACES

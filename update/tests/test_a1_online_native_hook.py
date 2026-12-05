@@ -339,7 +339,7 @@ def test_online_032_and_nonlab_stay_closed_before_kubernetes_io(group,target):
     called=[];prepared={**group.prepared,'profile':online.PROFILE}
     nonlab={**target,'lab':False}
     with pytest.raises(ValueError):KubernetesLifecycleReader(nonlab,group.env,prepared,runner=lambda *a,**k:called.append(1))
-    environment=group.env.model_copy(deep=True);environment.engine.version='0.32.0';environment=environment.seal()
+    environment=group.env.model_copy(deep=True);environment.engine.version='0.99.0';environment=environment.seal()
     selected={**target,'environment_ref':environment.ref().model_dump(mode='json')}
     with pytest.raises(ValueError):KubernetesLifecycleReader(selected,environment,prepared,runner=lambda *a,**k:called.append(1))
     assert not called

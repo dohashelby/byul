@@ -138,7 +138,7 @@ def test_input_contract_rejects_before_reader_or_target_io(inputs,change):
     elif change=='inventory':prepared['model_read_scope']['inventory_sha256']='0'*64
     elif change=='model':target['model_mapping']['repository_id']='other/model'
     elif change=='lab':target['lab']=False
-    else:env.engine.version='0.32.0';env=env.seal()
+    else:env.engine.version='0.99.0';env=env.seal()
     called=[]
     with pytest.raises(ValueError):tool.collect_startup(env,target,prepared,manifest,_reader_factory=lambda *a,**k:called.append(a))
     assert not called

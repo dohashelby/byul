@@ -30,6 +30,13 @@
 - 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_stock_full_path_wiring.py`(새: 가짜 전송·행으로 등록 상태 송신·투영·join, 미등록·빈 정본 등록부·준비 관측기 없음·태그 밖 prompt·모드 오류·입장 실패면 송신 없음, 재확인 실패·행 잘림 ABORTED, 위반 기록, DECLARED 상한).
 - 남은 것: 등록 행(GPU 재자격 검토 뒤)과 일괄 설정(`[check_config.REQ-10] sampling_limits_join`, REQ-19·20 manifest의 token 사례·`cudagraph_mode`, 준비 세션 `v1_kernel_graph_prompts`)은 등록 후 후속이다. REQ-08·09는 native 거부·재사용 투영 자격 행(`native_input_rejection_qualifications.json` 등)도 따로 있어야 PASS 경로가 열린다. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
 
+## 2026-12-05 — 센서 체인 고침을 PR #325로 이관
+
+- 한 일: 같은 충돌을 PR #325(`campaign-aborted-fixes`)가 일괄 실측 경로에서 고치고 있어(같은 함수 겹쳐 감싸기 `10cc41da`), 이 PR의 체인 고침 두 커밋을 되돌렸다. `sensor_chain.py`·`test_sensor_chain.py`·소스 목록·검토 기록이 `a5c88c55`와 같다. GPU 기동 확인 결과는 근거로 문서에 남겼다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI 결과 대기.
+- 다음 단계: 0.30→0.31 일괄 실측 재확인은 PR #325 세션이 한다.
+- 막힌 것: 없음.
+
 ## 2026-12-04 — REQ-12 14회차 ABORTED: 원인은 HEAD 커밋이 다룸, 기록별 원인 기록과 공유 세션 범위 시험 추가(GPU 실행 전 준비 상태)
 
 - 한 일: 14회차 REQ-12 기준 쪽(`EVD-01M90BPAP9C50FB6RTEWY1EZKD`, `TERMINATION_OBSERVATION_INCOMPLETE`)은 다섯 요청을 모두 보냈지만 어느 요청도 엔진 배정 행과 맞지 않아(`match_rows` 전부 빈 값) `REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED` 하나로 ABORTED였다. 후보 쪽은 그 때문에 `REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`였다. 원인(요청 경로 모듈을 callback Finder가 가져감)은 실행 실패이고 8abc4883 합성 Finder가, 기동 중 끝난 프로세스는 8abc4883 `exit_closed`와 f87fc7cd 노드 이미지 증명이 이미 다룬다. 그래서 상태·gap·판정은 바꾸지 않았다.
@@ -267,6 +274,50 @@
 - 테스트 결과: 로컬 실행 없음. 새 `tests/test_verdict_binary_v2.py`와 기존 시험 이전(UNKNOWN 단언 → 태그 있는 FAIL, v2 기능·성능 None)은 PR CI로 확인한다.
 - 다음 단계: PR CI 결과 확인과 실패 수정. 그 뒤 0.30.0→0.31.0 저장 EVD로 `guard judge`/`report`를 다시 돌려 v2 revision을 append한다(GPU 재실측 없음, 원본 보존). platform 표시(unknown 건수 분리, 기능 열 감춤)는 별도 PR.
 - 막힌 것: 공용 계약 선택 필드·README 문구는 사용자 검토가 필요하다.
+
+## 2026-12-04 — 센서 체인 import 공유(수명주기·callback 충돌 고침)(되돌림)
+
+- 한 일: 일괄 실측 체인에서 callback `Finder`가 맨 앞에서 대상 모듈 전체를 가져가 수명주기 센서가 scheduler·engine core·input processor 등을 대조·기록하지 못하던 문제를 고쳤다. 체인 bootstrap이 두 센서의 Finder를 공유 Finder로 묶는다. 수명주기 대조·실행 뒤 callback이 원 함수에, 수명주기가 그 위에 감싸고, 같은 지점이면 callback의 `guard_outer`에 수명주기 wrapper를 적는다. 센서 파일·생산자 신원 bytes는 바꾸지 않았다. 실제 두 센서 Finder로 import 순서를, stand-in으로 같은 지점 공유를 보는 시험을 더했다.
+- 테스트 결과: 1차 고침(`199d225c`) CI 4개 통과. GPU 0.31.0 기동 확인에서 수명주기 verified 21→36, SELECTION 0→4. 1차는 같은 지점(`InputBatch.remove_request`)에서 callback 감싸기가 빠져 2차 고침을 했다. 비용 약 $0.27.
+- 2차 고침(`203a54d8`): CI 5개 통과. GPU 재확인에서 수명주기 verified 36·SELECTION 4와 callback 16행(gap 없음, 모두 자격 통과)이 함께 나왔다. 비용 약 $0.28.
+- 다음 단계: 0.30→0.31 일괄 실측을 다시 돌려 LIF-03·04·07·10·12·14, OBS-02, REQ-12 중단이 풀렸는지 확인(다른 세션 경로, 사용자 판단).
+- 막힌 것: 없음.
+
+## 2026-12-04 — vLLM 0.31·0.32·0.33 GPU 기동 확인(비교·등록 아님)
+
+- 한 일: 한 판본 기동 확인 앞단(`.github/scripts/gpu63/release_boot_check.py`, `campaign_local_run.sh --release`)을 만들어 단일 L4에서 0.32.0·0.33.0과 기준 0.31.0을 띄웠다. 세 판본 모두 기동하고 요청 2건이 200이었으며, 관측 지점 기록이 같았다. 0.32부터 들어 있는 `.pyc`가 소스 대조를 막지 않았다. 판본 행이 없는 3·4개 모듈은 설계대로 감싸지 않았다. 결과는 [대조 문서](docs/dev-1/vllm-032-033-pin-compare.md) "GPU 기동 확인"에 있다.
+- 테스트 결과: gpu63 CI 213개 통과. GPU 실행 3판본 모두 앞단 종료 0, namespace 삭제, 노드 정지 확인. 비용 약 $0.78.
+- 다음 단계: 행이 있는데 MODULE 기록이 없는 모듈(0.31.0도 같음)이 이 기동 경로에서 감싸지는지 확인. stream 변형 `/43`·`/44` 기동은 하지 않았다.
+- 막힌 것: 없음.
+
+## 2026-12-04 — vLLM 0.32.0·0.33.0 stream 변형(LIF-03·04)과 입력 검증 HTTP 경로
+
+- 한 일:
+  - 입력 검증(REQ-08·09·SUP-08) HTTP 경로를 GPU 이미지 거부 형식 검토로 열었다(`vllm-request-input-release-source/2`, 커밋 `21a33b3b`).
+  - 판본 카탈로그에 uvicorn stream 행(0.31.0 `/12` 고정값과 같은 bytes)과 stream 변형 `/43`·`/44`를 더했다. 합성 템플릿을 SPEC 구성원 목록으로 일반화해 `/39`·`/40` 위에 `/12` 파일을 그대로 얹는다. stream_buffer 공백을 지우고 지원표에 열었다.
+  - Kubernetes 기록 읽기에서 `/41`·`/42`가 확장 읽기·termination 크기 한도 목록에 빠져 있던 것을 고쳤다.
+  - 이로써 범위 안 엔진 결합 점검은 0.32·0.33에서 0.31.0과 같이 모두 열린다. 남은 판본 공백은 범위 밖 실행기(model_authorization·rank_failure·resource_recovery·observation_identity)뿐이다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI 결과 대기.
+- 다음 단계: CI 실패 수정. GPU 실측·생산자 등록·비교 쌍은 범위 밖(개발·CI까지).
+- 막힌 것: 없음.
+
+## 2026-12-04 — vLLM 0.32.0·0.33.0 지원 확대(외부 관측·로그·termination·callback·runner capture·compile)
+
+- 한 일:
+  - 외부 관측 실행기 10개와 REQ-13 검증 오류 경로를 0.32·0.33에 열었다. native INFO 로그 계약을 판본 데이터로 바꿨다(0.33.0 요청 로그 줄 66).
+  - termination(`/23`)을 그 판본 행으로 합성 `/41`·`/42`에 넣었다. `/40`에는 검토한 scheduler 등 4개 모듈을 더했다.
+  - callback·runner capture·sampling 지원표, REQ-10 runner capture profile, 입력 처리 관측 행, SUP-07 compile 행(0.32부터 `[backbone] ` 접두)을 더했다.
+  - 닫힌 실행기 원인을 `executor_gaps`에 기록했다. 이미지 추출에 Python·transformers·uvicorn 파일을 더했다.
+- 테스트 결과: 이전 커밋 `8bf50178` CI에서 UPDATE 전체 시험이 처음 끝까지 돌았다(16,441 통과, 실패 4·오류 6). 그 10건을 이번 묶음에서 고쳤다(시험 fixture 경로, callback 패키지 자산 누락, CI 문서 경로, 미지원 예시 판본).
+- 다음 단계: (후속 커밋에서 이미지 Python 3.12.3·transformers·uvicorn 확인, SUP-05·09·11·/8 전체 모듈 행 완료) 입력 거부 위치 계산 도구(REQ-08·09·SUP-08), stream 변형 프로필(LIF-03·04).
+- 막힌 것: 없음.
+
+## 2026-12-04 — vLLM 0.32.0·0.33.0 지원 데이터(비교 없음)
+
+- 한 일: 사용자 지시("필요한 거만 추가, 비교하지 말고", 개발·CI까지)로 두 판본의 amd64 이미지에서 설치 vLLM 파일을 스트림 추출하는 도구(`tools/image_engine_tree.py`)와 CI 대조(`engine-image-pins.yml`)를 더했다. 관측 대상 152개 중 0.31.0과 같은 함수는 0.32.0 104개, 0.33.0 85개다. 같은 함수만 판본별 관측기 행(`vllm_observer_release_rows.json`)으로 넣고, callback 관측기는 대상 함수가 모두 같을 때만 그 판본 SHA를 받는다. 판본 profile 행 두 개, 태그 원본 고정 자료(이미지 bytes와 일치), 대조 문서([vllm-032-033-pin-compare.md](docs/dev-1/vllm-032-033-pin-compare.md))를 더했다.
+- 테스트 결과: 로컬 실행 없음. PR #326 CI로 확인한다.
+- 다음 단계: callback 바뀐 함수 4개 검토, 기동 load 행, lifecycle /39·/40, initialization·profiler 행과 일괄 합성 /41·/42까지 했다. termination 행은 남았다. 남은 바뀐 함수 의미 검토, 자기 표를 쓰는 센서·HTTP·로그 데이터의 판본 행, 실행기 지원표 확장.
+- 막힌 것: 새 소스 목록 SHA의 검토 기록 행은 사용자 확인이 필요하다(권한 분류기가 자기 검토 기록 작성을 막음).
 
 ## 2026-12-03 — 실측 원격 실행 분리와 남은 소유 namespace 정리
 

@@ -18,9 +18,12 @@
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
 #   optional: BYUL_PREBOOT_EXPECTED_HOURS (estimate hours of a --preboot run; default BYUL_EXPECTED_HOURS)
 #   optional: BYUL_REQUALIFY_EXPECTED_HOURS (estimate hours of a --requalify run; default BYUL_EXPECTED_HOURS)
+#   optional: BYUL_RELEASE_EXPECTED_HOURS (estimate hours of a --release run; default BYUL_EXPECTED_HOURS)
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify]
-#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify|--release V[,V...]]
+#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify|--release V[,V...]]
+#
+# The three mode flags are mutually exclusive; each mode has its own run root, estimate and fetch.
 #
 # --preboot: the GPU pre-boot before a campaign (`campaign_update.py --preboot`). Each version boots
 # with the campaign render and sensor overlay, is checked for readiness and torn down. No guard
@@ -31,11 +34,16 @@
 # fixed cases and is torn down; the node then runs the negative controls and writes one bundle per
 # producer key. No guard update, no RES/EVD/RPT, no store; only `requalify/` is fetched, and the
 # candidate rows are made off the node (`update/tools/producer_requalification.py review`).
+#
+# --release V[,V...]: instead of the campaign, supported-release boot checks one after another in the
+# same instance start (release_boot_check.py; each exact catalog image is pulled on the node first and
+# removed again if it was not resident). Each release has its own root `<run>-rN`; only their
+# `export/` folders are fetched (export-rN.tar.gz). Not a comparison, not a registration.
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false mode=campaign
+commit="" confirmed="" out="" estimate_only=false mode=campaign release=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -45,6 +53,9 @@ while [ $# -gt 0 ]; do
         --estimate) estimate_only=true; shift;;
         --preboot) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }; mode=preboot; shift;;
         --requalify) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }; mode=requalify; shift;;
+        --release) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }
+            [ $# -ge 2 ] || { echo "CAMPAIGN_RELEASE_INVALID: missing value" >&2; exit 2; }
+            mode=release; release=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
@@ -63,6 +74,10 @@ number='^[0-9]+(\.[0-9]+)?$'
 hours=$BYUL_EXPECTED_HOURS
 [ "$mode" = preboot ] && hours=${BYUL_PREBOOT_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
 [ "$mode" = requalify ] && hours=${BYUL_REQUALIFY_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
+[ "$mode" = release ] && hours=${BYUL_RELEASE_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
+if [ "$mode" = release ]; then
+    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+(,[0-9]+\.[0-9]+\.[0-9]+)*$ ]] || { echo "CAMPAIGN_RELEASE_INVALID: $release" >&2; exit 2; }
+fi
 for value in "$BYUL_HOURLY_USD" "$hours" "$BYUL_BUDGET_USD"; do
     [[ "$value" =~ $number ]] || { echo "CAMPAIGN_PRICE_INVALID: $value" >&2; exit 2; }
 done
@@ -86,9 +101,19 @@ fi
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "CAMPAIGN_COMMIT_REQUIRED (40 hex)" >&2; exit 2; }
 repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
+images="-"
+if [ "$mode" = release ]; then
+    images=""
+    for version in ${release//,/ }; do
+        image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/vllm_release_profiles.json" \
+            | jq -er --arg v "$version" '[.profiles[] | select(.version == $v)] | if length == 1 then .[0].images[0] else error("ambiguous") end')
+        [[ "$image" =~ ^docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}$ ]] || { echo "CAMPAIGN_RELEASE_IMAGE_UNPINNED: $version" >&2; exit 2; }
+        images="${images:+$images,}$image"
+    done
+fi
 
 id=$(openssl rand -hex 6)
-campaign="$mode-$id"  # A pre-boot or re-qualification gets its own run root; the campaign never reuses it.
+campaign="$mode-$id"  # A pre-boot, re-qualification or release check gets its own run root; the campaign never reuses it.
 out=${out:-"$HOME/.byul/runs/$campaign"}
 mkdir -p "$out"
 receipt() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" | tee -a "$out/milestones.log"; }
@@ -220,11 +245,16 @@ receipt SOURCE_UPLOADED
 
 # Same limits as before: the pre-boot is two short boots and teardowns (60m), the campaign the full
 # one-boot run (190m). The re-qualification is two boots with the fixed cases plus the host-side
-# controls (100m). The unit itself ends at most 15 minutes after that (systemd RuntimeMaxSec), and
-# this Mac stops waiting 10 minutes after the unit's own end.
+# controls (100m). A release check is one boot per release (60m each, bounded inside release.sh) plus
+# at most 20m per release for its image pull; the unit bounds the whole sequence. The unit itself ends
+# at most 15 minutes after that (systemd RuntimeMaxSec), and this Mac stops waiting 10 minutes after
+# the unit's own end.
+release_count=0
+[ "$mode" = release ] && release_count=$(awk -F, '{print NF}' <<<"$release")
 case "$mode" in
     preboot) limit_minutes=60 session_minutes=70;;
     requalify) limit_minutes=100 session_minutes=110;;
+    release) limit_minutes=$((release_count * 80)) session_minutes=$((release_count * 80 + 10));;
     *) limit_minutes=190 session_minutes=200;;
 esac
 runtime_max=$(( (limit_minutes + 15) * 60 ))
@@ -234,10 +264,10 @@ unit="byul-$campaign"
 prepare_status=1
 for attempt in 1 2 3; do
     prepare_status=0
-    "${remote[@]}" bash -s -- "$stage" "$campaign" >>"$out/prepare.stdout" 2>>"$out/prepare.stderr" <<'REMOTE' || prepare_status=$?
+    "${remote[@]}" bash -s -- "$stage" "$campaign" "$mode" >>"$out/prepare.stdout" 2>>"$out/prepare.stderr" <<'REMOTE' || prepare_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2
+stage=$1 campaign=$2 mode=$3
 cd "$stage"
 # A retry after a dropped connection waits for any earlier preparation still running, then starts over.
 exec 9>"$stage/prepare.lock"
@@ -247,7 +277,8 @@ mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree
 uv=$(command -v uv || echo "$HOME/.local/bin/uv")
 timeout 900 env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
-sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
+# A release check makes one root per release itself (`<run>-rN`, release.sh); every other mode uses `<run>`.
+[ "$mode" = release ] || sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
 REMOTE
     [ "$prepare_status" -ne 255 ] && break
     [ "$attempt" -lt 3 ] && { receipt "SSH_RETRY prepare $attempt"; sleep 10; }
@@ -262,11 +293,11 @@ start_status=1
 for attempt in 1 2 3; do
     start_status=0
     "${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" \
-        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" \
+        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:--}" "$images" \
         >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9
+stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9 releases=${10} images=${11}
 # Idempotent: a start retried after a dropped connection never starts a second workload.
 if [ -e "$stage/workload.once" ] || [ -e "$stage/workload.started" ] || [ -e "$stage/workload.exit" ] \
         || systemctl is-active --quiet "$unit" \
@@ -277,6 +308,74 @@ fi
 extra=()
 [ "$mode" = preboot ] && extra=(--preboot)
 [ "$mode" = requalify ] && extra=(--requalify)
+if [ "$mode" = release ]; then
+    cat >"$stage/release.sh" <<'RELEASE'
+# Supported-release boot checks one after another on the same node (root, inside the transient unit).
+# The exact catalog image (linux/amd64 manifest digest) is pulled, checked and, if it was not resident
+# before, removed again so the next release has room for its unpacked layers. Each release has its own
+# root `<run>-rN`, its own 60m limit and session deadline. One SIGTERM stops the current check (its own
+# namespace cleanup) and starts no further release.
+set -u
+stage=$1 campaign=$2 model=$3 releases=$4 images=$5
+IFS=, read -r -a versions <<<"$releases"
+IFS=, read -r -a refs <<<"$images"
+if [ "${#versions[@]}" -eq 0 ] || [ "${#versions[@]}" -ne "${#refs[@]}" ]; then
+    echo "RELEASE_IMAGE_LIST_MISMATCH" >&2; exit 2
+fi
+child="" stopping=0 status=0
+trap 'stopping=1; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM
+run_child() {  # run "$@" in the background so one SIGTERM reaches it; returns its exit status
+    local rc=0
+    "$@" &
+    child=$!
+    wait "$child" || rc=$?
+    while kill -0 "$child" 2>/dev/null; do
+        rc=0
+        wait "$child" || rc=$?
+    done
+    child=""
+    return "$rc"
+}
+for index in "${!versions[@]}"; do
+    if [ "$stopping" -ne 0 ]; then status=143; break; fi
+    version=${versions[$index]} image=${refs[$index]} root="$campaign-r$((index + 1))"
+    resident=false
+    listed=$(ctr -n k8s.io images ls -q "name==$image") || { echo "RELEASE_IMAGE_LIST_FAILED $version" >&2; status=5; continue; }
+    grep -qxF "$image" <<<"$listed" && resident=true
+    if [ "$resident" = false ]; then
+        avail=$(df --output=avail -B1G /var/lib/containerd | tail -n 1 | tr -d " ")
+        if ! [[ "$avail" =~ ^[0-9]+$ ]] || [ "$avail" -lt 40 ]; then
+            echo "RELEASE_IMAGE_DISK_INSUFFICIENT $version ${avail}G" >&2; status=5; continue
+        fi
+        if ! run_child timeout --signal=TERM 20m ctr -n k8s.io images pull --platform linux/amd64 "$image" >/dev/null; then
+            echo "RELEASE_IMAGE_PULL_FAILED $version" >&2; status=5
+            # A partial pull of an image that was not resident is removed again.
+            ctr -n k8s.io images rm "$image" >/dev/null 2>&1 || true
+            continue
+        fi
+    fi
+    install -d -m 0700 "/srv/byul-a/$root"
+    echo "RELEASE_CHECK_START $version $root"
+    rc=0
+    run_child env BYUL_SESSION_DEADLINE="$(date -u -d '+70 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
+        timeout --signal=TERM --kill-after=210s 60m "$stage/tree/update/.venv/bin/python" -B \
+        "$stage/tree/.github/scripts/gpu63/release_boot_check.py" --version "$version" --root "/srv/byul-a/$root" \
+        --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model" || rc=$?
+    echo "RELEASE_CHECK_EXIT $version $rc"
+    [ "$rc" -eq 0 ] || status=$rc
+    if [ "$resident" = false ]; then
+        ctr -n k8s.io images rm "$image" >/dev/null || echo "RELEASE_IMAGE_REMOVE_FAILED $version" >&2
+    fi
+done
+exit "$status"
+RELEASE
+    workload=(/bin/bash "$stage/release.sh" "$stage" "$campaign" "$model" "$releases" "$images")
+else
+    workload=("$stage/tree/update/.venv/bin/python" -B
+        "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign"
+        --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model"
+        ${extra[@]+"${extra[@]}"})
+fi
 cat >"$stage/unit.sh" <<'UNIT'
 # Main process of the transient unit (root): run the workload, forward one SIGTERM, record its exit status.
 stage=$1
@@ -317,10 +416,7 @@ sudo -n systemd-run --unit="$unit" --collect --quiet --description="byul $campai
     --setenv=BYUL_EXPECTED_CONTEXT_SHA256="$context" --setenv=BYUL_VERIFIED_RESIDENT_MODEL="$model" \
     --setenv=PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
     /bin/bash "$stage/unit.sh" "$stage" \
-    timeout --signal=TERM --kill-after=210s "${limit}m" "$stage/tree/update/.venv/bin/python" -B \
-    "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign" \
-    --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model" \
-    ${extra[@]+"${extra[@]}"}
+    timeout --signal=TERM --kill-after=210s "${limit}m" "${workload[@]}"
 # unit.sh writes workload.started itself (as root, before the workload starts); touching it here
 # would race that write and fail with EACCES on the root-owned 0600 marker.
 echo started
@@ -424,6 +520,21 @@ if [ "$mode" = requalify ]; then
             receipt REQUALIFY_REPORT_FETCH_FAILED
         fi
     fi
+    exit "$runner_status"
+fi
+if [ "$mode" = release ]; then
+    # Boot-check exports only (not a comparison, not a registration): one export-rN.tar.gz per release root.
+    receipt "RELEASE_EXIT_$runner_status"
+    for index in $(seq 1 "$release_count"); do
+        root="$campaign-r$index"
+        if remote_status "sudo -n test -d /srv/byul-a/$root/export"; then
+            if fetch "$out/export-r$index.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$root --ignore-failed-read export store update"; then
+                receipt "EXPORT_RECEIVED $root"
+            else
+                receipt "EXPORT_FETCH_FAILED $root"
+            fi
+        fi
+    done
     exit "$runner_status"
 fi
 receipt "FRONT_STEP_EXIT_$runner_status"

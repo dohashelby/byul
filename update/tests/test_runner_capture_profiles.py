@@ -16,7 +16,7 @@ def env(name="vllm", version="0.31.0", image=None):
 
 
 @pytest.mark.parametrize("name,version,image", [
-    ("vllm", "0.32.0", None), ("sglang", "0.5.22", None),
+    ("vllm", "0.99.0", None), ("sglang", "0.5.22", None),
     ("vllm", "0.31.0", "EXAMPLE/wrong-image"),
 ])
 def test_unsupported_capture_rejected_before_tool_or_native_io(monkeypatch, name, version, image):

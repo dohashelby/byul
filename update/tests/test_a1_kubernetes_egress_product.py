@@ -93,7 +93,7 @@ def test_explicit_config_has_no_default_actor_receiver_or_larger_scope(tmp_path,
     if bad=='duration':cfg['max_duration_seconds']=True
     if bad=='unknown-config':cfg['worker_only']=True
     if bad=='lab':ctx.target['lab']=False
-    if bad=='version':ctx.env=ctx.env.model_copy(deep=True);ctx.env.engine.version='0.32.0';ctx.env=ctx.env.seal()
+    if bad=='version':ctx.env=ctx.env.model_copy(deep=True);ctx.env.engine.version='0.99.0';ctx.env=ctx.env.seal()
     (tmp_path/'target.json').write_bytes(canonical_json(ctx.target));(tmp_path/'receiver.json').write_bytes(canonical_json(receiver))
     calls=[]
     def forbidden(*a,**kw):calls.append(True);raise AssertionError('no external I/O')

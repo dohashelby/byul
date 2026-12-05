@@ -101,7 +101,7 @@ class World(StateWorld):
 
 def inputs(tmp_path,group,native_target,monkeypatch,mode):
     if mode=='version032':
-        env=group.env.model_copy(deep=True);env.engine.version='0.32.0';group.env=env.seal()
+        env=group.env.model_copy(deep=True);env.engine.version='0.99.0';group.env=env.seal()
         native_target=deepcopy(native_target);native_target['environment_ref']=group.env.ref().model_dump(mode='json')
     world,values,_,_=state_inputs(tmp_path,group,native_target,monkeypatch,mode)
     if mode=='actual-lab-false':world.target['lab']=False

@@ -23,6 +23,7 @@ from . import vllm_worker_initialization_sensor as joint_sensor
 from . import vllm_worker_startup_sensor as startup_sensor,vllm_worker_startup_contract as startup_contract
 from . import vllm_weight_iteration_sensor as weight_sensor
 from . import vllm_lifecycle_release_sensor as release_sensor
+from . import vllm_lifecycle_release_catalog as release_rows
 from . import vllm_lifecycle_catalog as configured
 from . import vllm_initialization_release_sensor as init_release
 from . import vllm_release_observation_sensor as release_observation
@@ -56,6 +57,8 @@ def _add_profile_schemas(target, rows):
 _add_profile_schemas(SCHEMAS, ((profile, row['schema']) for profile, row in configured.ROWS.items()))
 _add_profile_schemas(SCHEMAS, release_observation.PROFILES.values())
 _add_profile_schemas(SCHEMAS, campaign.PROFILES.items())
+_add_profile_schemas(SCHEMAS, ((profile, release_rows.schema(profile)) for profile in sorted(release_rows.PROFILES)))
+_add_profile_schemas(SCHEMAS, ((profile, release_rows.composite_schema(profile)) for profile in sorted(release_rows.COMPOSITE_PROFILES)))
 # Exact previously shipped LF/CRLF source spellings; no normalization on input.
 LEGACY_ASSETS = {
     (31143, "50143b5cf54aa8f5bbcfef769c286f65c971e0acd2caa111c625583f4baec3de"),
@@ -412,6 +415,8 @@ V7_FUNCTION_POINTS = {'vllm.model_executor.model_loader.weight_utils': ('safeten
 
 
 def public_commit(profile):
+    if release_rows.contains(profile):return release_rows.commit(profile)
+    if release_rows.is_composite(profile):return release_rows.commit(release_rows.composite_release(profile))
     if profile==campaign.CAMPAIGN_030_PROFILE:return release_sensor.COMMIT
     if profile in campaign.PROFILES:return termination_sensor.COMMIT
     if configured.contains(profile):return configured.row(profile)['commit']
@@ -422,6 +427,8 @@ def public_commit(profile):
 
 
 def asset_supported(profile, raw, *, request_key_sha256=None, model_read_scope_sha256=None):
+    if release_rows.contains(profile):return raw == release_rows.render_source(profile)
+    if release_rows.is_composite(profile):return raw == release_rows.render_campaign(profile)
     if profile in campaign.PROFILES:return raw == campaign.render_source(profile)
     for variant, (selected, _) in release_observation.PROFILES.items():
         if profile == selected:return raw == release_observation.render_source(variant, request_key_sha256=request_key_sha256)
@@ -477,6 +484,8 @@ def asset_supported(profile, raw, *, request_key_sha256=None, model_read_scope_s
 
 
 def source_hashes(profile):
+    if release_rows.contains(profile):return release_rows.source_rows(profile, sensor.SOURCE_SHA)
+    if release_rows.is_composite(profile):return release_rows.campaign_source_rows(profile, sensor.SOURCE_SHA)
     if profile==campaign.CAMPAIGN_030_PROFILE:
         return {**release_sensor.source_rows(sensor.SOURCE_SHA),**campaign.RELEASE030_INITIALIZATION_ROWS,**campaign.RELEASE030_PROFILER_ROWS}
     if profile in campaign.PROFILES:
@@ -532,6 +541,7 @@ def source_hashes(profile):
 
 def points(profile):
     if profile in campaign.PROFILES:return sensor.POINTS
+    if release_rows.is_composite(profile):return sensor.POINTS
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return sensor.POINTS
     if configured.contains(profile):return {module: row['classes'] for module, row in configured.row(profile)['sources'].items()}
     if profile==fault_sensor.PROFILE:return sensor.POINTS
@@ -558,7 +568,7 @@ def points(profile):
         return online.points(sensor)
     if profile == V7_PROFILE:
         return V7_POINTS
-    if profile in {sensor.PROFILE, release_sensor.PROFILE, init_release.PROFILE}:
+    if profile in {sensor.PROFILE, release_sensor.PROFILE, init_release.PROFILE} or release_rows.contains(profile):
         return sensor.POINTS
     if profile == V3_PROFILE:
         return V3_POINTS
@@ -692,6 +702,7 @@ def request_selection_observation(row):
 
 
 def point_sources(profile):
+    if release_rows.contains(profile) or release_rows.is_composite(profile):return point_sources(release_sensor.PROFILE)
     if profile==campaign.CAMPAIGN_030_PROFILE:return point_sources(release_sensor.PROFILE)
     if profile in campaign.PROFILES:return point_sources(termination_sensor.PROFILE)
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return point_sources(release_sensor.PROFILE)
@@ -711,6 +722,7 @@ def point_sources(profile):
 
 
 def valid_call_frame(frame,profile):
+    if release_rows.contains(profile) or release_rows.is_composite(profile):return valid_call_frame(frame,release_sensor.PROFILE)
     if profile==campaign.CAMPAIGN_030_PROFILE:return valid_call_frame(frame,release_sensor.PROFILE)
     if profile in campaign.PROFILES:return valid_call_frame(frame,termination_sensor.PROFILE)
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return valid_call_frame(frame,release_sensor.PROFILE)

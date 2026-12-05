@@ -10,8 +10,17 @@ from . import vllm_termination_sensor as sensor,vllm_termination_metadata as met
 from .vllm_lifecycle_links import assignment,asgi_assignment
 from .vllm_request_termination import SCOPES,clock,digest
 from .vllm_campaign_lifecycle_sensor import CAMPAIGN_031_PROFILE
-# Profiles whose recordings carry the native23 termination rows (/38 stacks /23 unchanged).
-TERMINATION_PROFILES=frozenset({sensor.PROFILE,CAMPAIGN_031_PROFILE})
+from . import vllm_lifecycle_release_catalog as release_catalog
+# Profiles whose recordings carry the native23 termination rows (/38 stacks /23 unchanged;
+# catalog variants /41·/42 stack /23 over one release's rows).
+TERMINATION_PROFILES=frozenset({sensor.PROFILE,CAMPAIGN_031_PROFILE,*release_catalog.CAMPAIGN_PROFILES})
+
+
+def termination_sources(profile):
+    """Termination module rows of the recording profile (/23 rows unless a catalog release)."""
+    if release_catalog.is_campaign(profile):
+        return release_catalog.row(release_catalog.campaign_release(profile))['termination_rows']
+    return None
 
 MAX_EVENTS=4096
 PATHS={hashlib.sha256(p).hexdigest()for p in (b'/v1/completions',b'/v1/chat/completions')}
@@ -194,7 +203,7 @@ def _project(packet,external,limit_ms,required,result,checkpoint=False):
                 # Assignment immediately precedes selection; retain its exact row.
                 if not (row['event']=='NATIVE' and asgi_assignment(row)==external):continue
             if len(records)>=MAX_EVENTS:raise ValueError
-            if row['event']=='TERMINATION':metadata.validate_sample(row['payload'])
+            if row['event']=='TERMINATION':metadata.validate_sample(row['payload'],sources=termination_sources(header.get('profile')))
             records.append((index,context,physical,row))
     # Selection RETURN has a live HTTP invocation; a repeated header is not a
     # unique request, and native suffix guessing is never used.

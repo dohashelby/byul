@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import hashlib
 import re
@@ -30,6 +31,7 @@ CHAT_REVIEWED_IMAGE = "vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed2
 # and config digest. Consumer source bytes were inspected in the OCI layers.
 REQUEST_BINDING_GPU_IMAGE = "vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b"
 REQUEST_BINDING_GPU_032_IMAGE = "vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9"
+GPU_033_IMAGE = "vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3"
 TYPE_TEMPLATE_PROFILE = "guard-type-boundary-v1"
 TYPE_TEMPLATE_SHA256 = "38110f6e668d55f240ecfde0d38f5fecc7c11a742d76823ffd9d0918abb9fe36"
 TYPE_TEMPLATE_PATH = "/guard-assets/chat/guard-type-boundary-v1.jinja"
@@ -166,12 +168,26 @@ _INPUT_REJECTION_REVIEWS = {
         "exception": ("vllm/exceptions.py", "22fe819c7ef10438f740c251d81af204871a04c3aa3eb1fd0e68604dc4c2146f", "28-58"),
     },
     "0.32.0": {
+        # The GPU image installs the same five reviewed files as the CPU image (equal SHA-256).
         "image": SAFE_PROBE_REVIEWED_IMAGES["0.32.0"], "length_format": "input-only",
+        "images": (SAFE_PROBE_REVIEWED_IMAGES["0.32.0"], REQUEST_BINDING_GPU_032_IMAGE,
+                   "docker.io/" + REQUEST_BINDING_GPU_032_IMAGE),
         "token": [("vllm/v1/engine/input_processor.py", "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6", "430-433,646-647"),
                   ("vllm/renderers/base.py", "ec2fe84538bb30ad7ed1e10833081c8c389e6a2f8fda1dcef50005b9db75a1a7", "420-455")],
         "length": [("vllm/renderers/params.py", "5113461cd308266727d9ced82900cbe65ae50245a2f3cb16224f6689574570a9", "515-540,555-572")],
         "error": ("vllm/entrypoints/serve/exception_handling/error_response.py", "f83f3571e84fed1a471d090ed5f3a64702af21a36700c1e703c84478e6286fd5", "38-48,93-100"),
         "exception": ("vllm/exceptions.py", "1c70ea415fe05a7be2c8312877894b2b30e96228461d83a2394922d06d006342", "28-58"),
+    },
+    "0.33.0": {
+        # validate_token_ids now also bounds ids without a tokenizer; the message, parameter and
+        # 400 BadRequestError envelope are the same (docs/dev-1/vllm-032-033-pin-compare.md).
+        "image": GPU_033_IMAGE, "length_format": "input-only",
+        "images": (GPU_033_IMAGE, "docker.io/" + GPU_033_IMAGE),
+        "token": [("vllm/v1/engine/input_processor.py", "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6", "430-433,646-647"),
+                  ("vllm/renderers/base.py", "949a5f1030650aea39f45ef58a1b0b71a490500e789dfad28fb664c8020b709f", "453-490")],
+        "length": [("vllm/renderers/params.py", "632cea1af43494c0361b0eed13171ae9b1fd1502cacb76696e2c882d56798c0e", "531-556,584-603")],
+        "error": ("vllm/entrypoints/serve/exception_handling/error_response.py", "66f9eee71606efaf478aca09e271abeefe952f94f3c2d71dd5d697b121831481", "40-50,98-105"),
+        "exception": ("vllm/exceptions.py", "b7289dc5d796a40f7a40cd74060035475b54c8e65b57c467d644509b50689c71", "28-58"),
     },
 }
 _LENGTH_ERROR_031 = re.compile(
@@ -199,7 +215,7 @@ def _input_rejection_proof(*, engine_version, engine_image_digest, case, method,
                            request_body, response_status, response_body, context=None) -> dict:
     proof = {"state": "unverified", "reason": "REJECTION_CAUSE_UNVERIFIED", "sources": []}
     review = _INPUT_REJECTION_REVIEWS.get(engine_version)
-    if review is None or engine_image_digest != review["image"]:
+    if review is None or engine_image_digest not in review.get("images", (review["image"],)):
         from .vllm_release_profiles import http_profile
         candidate = http_profile(engine_version, engine_image_digest)
         if candidate is not None and candidate['pin_status'] == 'candidate_pin':
@@ -287,6 +303,35 @@ def fixed_native_log_profile(profile: str) -> dict:
                 {"path": "vllm/logger.py", "sha256": "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010", "lines": "27-33,64-103"},
                 {"path": "vllm/logging_utils/formatter.py", "sha256": "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5", "lines": "60-73"},
                 {"path": "vllm/entrypoints/serve/utils/request_logger.py", "sha256": "e7839742189c6f336f7d9fa3355cd78ccb1b1d63a8a24361b8b13a7f7cd0e83d", "lines": "36-66"}]}
+
+
+# Native INFO logging sources of later releases (installed linux/amd64 image bytes; tag
+# sources are equal). Reviewed against the 0.31.0 ranges: the text format string, the
+# default handler/logger levels refreshed from the environment at configure time, the
+# NewLineFormatter body and the request logger INFO call are the same; only the line
+# positions moved (docs/dev-1/vllm-032-033-pin-compare.md).
+_LOGGER_032 = "316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad"
+_FORMATTER_032 = "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6"
+NATIVE_LOG_RELEASES = {
+    "0.32.0": {"images": (REQUEST_BINDING_GPU_032_IMAGE, "docker.io/" + REQUEST_BINDING_GPU_032_IMAGE),
+               "request_logger_line": 65, "logger_sha256": _LOGGER_032, "formatter_sha256": _FORMATTER_032,
+               "sources": [
+                   {"path": "vllm/logger.py", "sha256": _LOGGER_032, "lines": "28-34,63-102"},
+                   {"path": "vllm/logging_utils/formatter.py", "sha256": _FORMATTER_032, "lines": "64-77"},
+                   {"path": "vllm/entrypoints/serve/utils/request_logger.py",
+                    "sha256": "68baa96b4c55e84ea106ed5862c826f609eb51c3e5ef75b8e8438bc84512c261", "lines": "36-66"}]},
+    "0.33.0": {"images": (GPU_033_IMAGE, "docker.io/" + GPU_033_IMAGE),
+               "request_logger_line": 66, "logger_sha256": _LOGGER_032, "formatter_sha256": _FORMATTER_032,
+               "sources": [
+                   {"path": "vllm/logger.py", "sha256": _LOGGER_032, "lines": "28-34,63-102"},
+                   {"path": "vllm/logging_utils/formatter.py", "sha256": _FORMATTER_032, "lines": "64-77"},
+                   {"path": "vllm/entrypoints/serve/utils/request_logger.py",
+                    "sha256": "9be6a0c0351839ca8cbe61e758cb9f966ab57440e47eed3660996c41ed977fdc", "lines": "37-67"}]},
+}
+NATIVE_LOG_SOURCE_PINS = frozenset(
+    {("4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010",
+      "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5")}
+    | {(row["logger_sha256"], row["formatter_sha256"]) for row in NATIVE_LOG_RELEASES.values()})
 
 
 def fixed_chat_template(profile: str) -> tuple[Mount, dict]:
@@ -520,6 +565,14 @@ class VllmAdapter:
                     {"path": "vllm/entrypoints/openai/chat_completion/protocol.py", "sha256": "4bdc71f668e4820d8ae5bae2a153fed0296b430cd6353ace8c0c27cfb982ebc1", "lines": "391-400,416-423,446-452"}])}
 
     def native_log_contract(self, image_digest: str, engine_version: str) -> dict | None:
+        release = NATIVE_LOG_RELEASES.get(engine_version)
+        if release is not None:
+            if image_digest not in release["images"]:
+                return None
+            contract = fixed_native_log_profile("request-info-v1")
+            contract.update({key: deepcopy(release[key]) for key in
+                             ("logger_sha256", "formatter_sha256", "sources", "request_logger_line")})
+            return contract
         # 2026-11-05 L4에서 linux/amd64 manifest(a4a4)와 logger/formatter/request_logger 소스3개를 대조했다.
         # 부모 index(c1c9)와 config(c76d)는 이 계약의 이미지 신원으로 받지 않는다.
         if image_digest not in (CHAT_REVIEWED_IMAGE, REQUEST_BINDING_GPU_IMAGE) or engine_version != "0.31.0":

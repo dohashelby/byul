@@ -179,9 +179,9 @@ def test_engine_extension_runs_actual_common_select_run_judge_report_without_cor
 
 def test_catalog_alone_cannot_dispatch_a_new_native_implementation(monkeypatch):
     monkeypatch.setattr(engine_profiles, 'PROFILES', (*engine_profiles.PROFILES,
-        engine_profiles.EngineProfile('EXAMPLE-new-native', 'vllm', ('0.32.0',), frozenset({'native_lifecycle'}))))
-    assert engine_profiles.resolve('vllm', '0.32.0', 'native_lifecycle').available
-    assert registry.resolve_executor('initialization', 'kubernetes', engine='vllm', version='0.32.0') is None
+        engine_profiles.EngineProfile('EXAMPLE-new-native', 'vllm', ('0.99.0',), frozenset({'native_lifecycle'}))))
+    assert engine_profiles.resolve('vllm', '0.99.0', 'native_lifecycle').available
+    assert registry.resolve_executor('initialization', 'kubernetes', engine='vllm', version='0.99.0') is None
 
 
 def test_continuous_example_releases_preserve_prior_evidence_and_results(tmp_path, monkeypatch):

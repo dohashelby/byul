@@ -3,6 +3,7 @@ from __future__ import annotations
 from guard.collectors.file import load_bounded_json
 from guard.configuration import RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION
 from guard.executors.record_time import parse_record_time as _time
+from guard.adapters.vllm_lifecycle_release_catalog import PROFILES as _RELEASE_ROW_PROFILES, CAMPAIGN_PROFILES as _RELEASE_CAMPAIGN_PROFILES
 import re
 import time
 import uuid
@@ -119,7 +120,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     requires_roles=False;requires_route_scope=False;functional_via="engine"
     check_id="LIF-10";collection_profile=PROFILE;policy_prefix="termination"
     policy_normalizer=staticmethod(normalize_policy);transport_profile=TERMINATION_PROFILE
-    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})
+    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})|_RELEASE_ROW_PROFILES|_RELEASE_CAMPAIGN_PROFILES
     configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
     # `prepared` names the side's own lifecycle-prepared folder (run identity, 14th run LIF-10
     # NOT_COMPARABLE). Only its declaration is a condition: the path held nothing else, and the
@@ -216,7 +217,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "kubernetes":{"context":ctx.cprobe.binding["context"],"engine":ctx.cprobe.binding["engine"]}}
         reader=None;packet=None;replies={};token=uuid.uuid4().hex
         request_sha=None;request_hmac=None;sealed=False;seal_attempted=False
-        modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"}
+        modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"} or ctx._termination_prepared["profile"] in _RELEASE_CAMPAIGN_PROFILES
         overlay=None
         try:
             # A stock target reads its sensor records only under its exact declared overlay (2026-12-03 D1).
@@ -311,7 +312,8 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                         "diagnostic_codes":list(r.get("diagnostic_codes") or []),
                         "capture_failure_code":r.get("capture_failure_code")}
                         for r in packet["recordings"]] if packet else []}
-        if shared and ctx._termination_prepared["profile"]=="vllm-native-lifecycle-metadata/38":
+        if shared and (ctx._termination_prepared["profile"]=="vllm-native-lifecycle-metadata/38"
+                       or ctx._termination_prepared["profile"] in _RELEASE_CAMPAIGN_PROFILES):
             # Shared session (decision A): live checkpoint coverage instead of a seal.
             from guard.adapters.vllm_termination_projection import project_checkpoint
             projected=project_checkpoint(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"])

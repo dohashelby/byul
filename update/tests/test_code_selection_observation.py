@@ -37,7 +37,7 @@ def inv(*revisions, present=True, complete=True, marker_revisions=None):
 
 @pytest.mark.parametrize("version,feature,available", [
     ("0.7.0", "native_input", True), ("0.30.0", "native_input", True), ("0.31.0", "native_input", True),
-    ("0.32.0", "native_input", False), ("0.30.0", "online_input", False), ("0.31.0", "online_input", True)])
+    ("0.99.0", "native_input", False), ("0.30.0", "online_input", False), ("0.31.0", "online_input", True)])
 def test_catalog_adds_only_input_validation_for_older_releases(version, feature, available):
     assert engine_profiles.supports("vllm", version, feature) is available
 

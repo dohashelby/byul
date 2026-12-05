@@ -75,7 +75,7 @@ def run(tmp_path, monkeypatch, world=None, values=None, extra=None):
     monkeypatch.setitem(registry.EXECUTORS, "unix_ipc:sim",
         lambda _: UnixIPCExecutor(cfg, docker=world, container_probe=world.probe))
     store, pack = Store(tmp_path / "store"), baseline_pack()
-    env = environment(id=new_id("ENV"), engine={"name": "vllm", "version": "0.32.0", "image_digest": PIN}, model={"id": "EXAMPLE-model"})
+    env = environment(id=new_id("ENV"), engine={"name": "vllm", "version": "0.99.0", "image_digest": PIN}, model={"id": "EXAMPLE-model"})
     pol = policy(pack.ref(), id=new_id("POL"), scope={"include": ["PLT-02"], "exclude": []},
                  values={"PLT-02": deepcopy(VALUES if values is None else values)})
     store.put_many([env, pol])
@@ -312,7 +312,7 @@ def test_dynamic_endpoint_identity_is_never_carried_over_from_declared_inputs(tm
 def test_static_support_requires_explicit_probe_configuration_without_querying_docker(monkeypatch):
     from guard.readiness_support import assess_check_support
     pack = baseline_pack()
-    env = environment(engine={"name": "vllm", "version": "0.32.0", "image_digest": PIN})
+    env = environment(engine={"name": "vllm", "version": "0.99.0", "image_digest": PIN})
     pol = policy(pack.ref(), values={"PLT-02": VALUES}, scope={"include": ["PLT-02"], "exclude": []})
     cfg = {"adapter": {"name": "vllm"}, "executors": {"unix_ipc": "real"}}
     row, = assess_check_support(pack, env, pol, cfg, selected_check_ids=["PLT-02"])

@@ -6,12 +6,13 @@ import pytest
 from guard.core.select import select
 from guard.models import Mode, canonical_json, load_pack, sha256_hex
 from guard.store import Store
+from guard_sglang import obs02_startup_control
 from guard_sglang.obs02_startup_control import prepare_selected_startup
 from test_native_c_role_execution import example
 from tests.builders import policy
 
 
-def test_startup_trial_uses_current_owned_target_and_approved_arguments(tmp_path):
+def test_startup_trial_uses_current_owned_target_and_approved_arguments(tmp_path, monkeypatch):
     pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE")
     envs, targets = [], []
     for version in ("0.5.22", "0.5.23"):
@@ -29,6 +30,10 @@ def test_startup_trial_uses_current_owned_target_and_approved_arguments(tmp_path
     plan = select(pack, envs, selected, mode=Mode.update)
     store = Store(tmp_path)
     store.put_many([*envs, selected, plan])
+    def armed(*args, **kwargs):
+        return kwargs["approved_control"]()
+
+    monkeypatch.setattr(obs02_startup_control, "collect_armed_exit", armed)
     for env, owned in zip(envs, targets, strict=True):
         arguments = ["--config", "/protected/original.yml"]
         approval = {"plan": plan.ref().model_dump(mode="json"), "environment": env.ref().model_dump(mode="json"),
@@ -40,6 +45,20 @@ def test_startup_trial_uses_current_owned_target_and_approved_arguments(tmp_path
         assert [row["case"] for row in prepared["cases"]] == [
             "normal_start", "configuration_parse_rejection", "approved_normal_stop"]
         assert prepared["installed_support_verified"] is False
+        scope = ("version", "environment_sha256", "target_sha256", "binding_sha256", "attempt_sha256")
+        watch = {k: prepared[k] for k in scope}
+        actions = []
+        options = {"selected": prepared, "normal_arguments": arguments, "normal_launch": approval,
+                   "attempt_id": "ATTEMPT-OBS02-EXAMPLE", "directory": tmp_path / env.id,
+                   "approved_control": lambda: actions.append("owned-stop")}
+        for bind in ({**watch, "attempt_sha256": "0" * 64}, watch):
+            args = (store, plan.ref(), env, owned, {}, {"watch": bind}, {})
+            if bind == watch:
+                obs02_startup_control.execute_selected_normal_stop(*args, **options)
+            else:
+                with pytest.raises(ValueError, match="STOP_ATTEMPT_CHANGED"):
+                    obs02_startup_control.execute_selected_normal_stop(*args, **options)
+        assert actions == ["owned-stop"]
         with pytest.raises(ValueError, match="APPROVED_SCOPE_REQUIRED"):
             prepare_selected_startup(store, plan.ref(), env, owned, normal_arguments=arguments + ["--other"],
                                      attempt_id="ATTEMPT-OBS02-EXAMPLE", normal_launch=approval)

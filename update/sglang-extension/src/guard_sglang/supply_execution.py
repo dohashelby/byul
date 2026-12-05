@@ -156,7 +156,12 @@ class SupplyExecution:
             if comparison is not None and source_review is not None:
                 consumption_result, modules = source_review
                 links = link_record_source_execution(comparison, consumption_result, inventory, modules)
-                output.append(("active-record-source-links.json", canonical_json(links)))
+                artifact = canonical_json(links)
+                output.append(("active-record-source-links.json", artifact))
+                draft.config.update(active_record_source_links_sha256=sha256_hex(artifact),
+                                    active_record_linked_module_count=len({row["module"] for row in links["links"]}),
+                                    active_record_unlinked_module_count=len(links["unlinked_approved_modules"]),
+                                    active_dependency_load_scope_complete=False)
         challenges = {entry.step: entry for entry in draft.challenges}
         if changed is not None:
             step = check.challenge_steps[1]

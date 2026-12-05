@@ -6,6 +6,7 @@ from guard.models import DataOrigin, Mode, canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesHTTP
 
 from .native_b.startup_inputs import prepare_startup_trial_inputs
+from .obs02_armed_collection import collect_armed_exit
 
 
 def prepare_selected_startup(store, plan_ref, env, target, *, normal_arguments, attempt_id, normal_launch):
@@ -30,3 +31,17 @@ def prepare_selected_startup(store, plan_ref, env, target, *, normal_arguments, 
         attempt_sha256=sha256_hex(attempt_id.encode()), policy_sha256=plan.inputs.policy.sha256,
         normal_launch_plan_sha256=sha256_hex(canonical_json(normal_launch)),
     )
+
+
+def execute_selected_normal_stop(store, plan_ref, env, target, observer, config, receipt, *, selected,
+                                 normal_arguments, normal_launch, attempt_id, directory, approved_control,
+                                 runner=None, popen=None):
+    """Use the existing normal-stop action only after the selected trial and ARM checks."""
+    approved = prepare_selected_startup(store, plan_ref, env, target, normal_arguments=normal_arguments,
+                                        attempt_id=attempt_id, normal_launch=normal_launch)
+    keys = ("version", "environment_sha256", "target_sha256", "binding_sha256", "attempt_sha256")
+    watch = config.get("watch") if type(config) is dict else None
+    if (selected != approved or type(watch) is not dict or any(watch.get(key) != approved[key] for key in keys)):
+        raise ValueError("SGLANG_OBS02_SELECTED_STOP_ATTEMPT_CHANGED")
+    return collect_armed_exit(store, plan_ref, env, target, observer, config, receipt, attempt_id=attempt_id,
+                              directory=directory, approved_control=approved_control, runner=runner, popen=popen)

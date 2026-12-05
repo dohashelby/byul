@@ -143,11 +143,26 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         failed = [] if summary is None else [call for call in summary['calls']
             if call['source_pair_verified'] and call['phase'] == 'RAISE'
             and call['process_operation'] in role_operations]
-        workers.append({'context': deepcopy(context), 'original_sha256': retained['facts']['original_recording_sha256'],
+        worker_fact={'context': deepcopy(context), 'original_sha256': retained['facts']['original_recording_sha256'],
             'receipt_sha256': cfg['receipt_sha256'], 'retained_collection': retained,
             'source_worker_roles': roles, 'same_clock_domain_as_cli': same_clock,
             'eligible_source_worker_role_observed': qualified, 'source_stage_raises': failed,
-            'parent_cli_rejection_proves_worker_failure': False, 'failure_cause_link_verified': False})
+            'parent_cli_rejection_proves_worker_failure': False, 'failure_cause_link_verified': False}
+        if case=='normal_start':
+            from . import initialization,historical_cause
+            if receipt['schema']==initialization.CAUSE_SCHEMA:
+                # Recompute the existing source-pair/HMAC/retained-prefix
+                # consumer. No raw messages/key or supplied review is needed.
+                cause=historical_cause.review_historical_startup_cause(envelope,config=cfg,receipt=receipt)
+                missing.update(cause['missing'])
+                worker_fact['historical_caught_failure']=cause
+                worker_fact['caught_failure_same_trial_worker_role_qualified']=bool(qualified and cause['historical_collection']['collection_usable'])
+                worker_fact['source_process_returned_after_caught_failure_formatting']=any(
+                    end['eligible_historical_source_pair'] and end['observed_return_meaning']=='returned_after_caught_exception_formatting'
+                    for end in cause['source_function_exits'])
+                worker_fact['process_function_return_proves_normal_boot']=False
+                worker_fact['formatted_exception_proves_actual_log_sink_or_exit_cause']=False
+        workers.append(worker_fact)
     terms = []; seen = set()
     for bundle in termination_bundles:
         cfg, receipt, envelope = _same_scope(bundle, preparation, cli['data_origin'])

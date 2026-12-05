@@ -119,6 +119,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_response_case_report": (".native_c.response_report", "review_response_report"),
     "sglang_owned_req13_run_preparation": (".req13_run", "prepare_req13_run"),
     "sglang_owned_req13_run": (".req13_run", "execute_req13_run"),
+    "sglang_owned_req13_native_launch": (".native_c.response_native", "prepare_native_response_launch"),
+    "sglang_owned_req13_native_report": (".native_c.response_native_review", "review_native_response_report"),
     "sglang_owned_obs02_selected_normal_originals": (".obs02_startup_control", "retain_selected_normal_originals"),
     "sglang_owned_obs02_selected_rejection_originals": (".obs02_rejection_originals", "retain_selected_rejection_originals"),
     "sglang_observed_response_content_factory": (".native_c.response_wire", "observed_response_factory"),
@@ -249,7 +251,8 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
-        if (implementation == "sglang-owned-req13-field-v1" and executor == "response_content"
+        if (implementation in ("sglang-owned-req13-field-v1", "sglang-owned-req13-native-field-v1")
+                and executor == "response_content"
                 and version in RELEASES.values()):
             from .req13_run import req13_field_factory
 
@@ -348,9 +351,9 @@ class SGLangProvider(EngineProvider):
         if getattr(factory, "__module__", None) == __package__ + ".req13_run":
             from .native_c.response_installation import recipe_files
             from .native_c.response_loading import recipe_files as loading_recipe_files
-            from .native_c.response_wire_report import recipe_files as wire_recipe_files
+            from .native_c.response_native_execution import recipe_files as native_recipe_files
 
-            files |= recipe_files() | loading_recipe_files() | wire_recipe_files()
+            files |= recipe_files() | loading_recipe_files() | native_recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".req03_campaign":
             from .native_c.gateway_auth_launch import recipe_files
 

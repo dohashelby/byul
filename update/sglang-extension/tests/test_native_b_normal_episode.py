@@ -27,7 +27,16 @@ def example(tmp_path,monkeypatch,version='0.5.23',components=True):
     cli=envelope(recipe,probe,actor,prep)
     kwargs={'preparation':prep}
     if components:
-        kwargs.update(worker_bundles=[worker_bundle(tmp_path/'worker',monkeypatch,prep)],
+        worker=worker_bundle(tmp_path/'worker',monkeypatch,prep)
+        # These are explicit synthetic kernel-watch times, not engine/OS
+        # observations. Place the exit window after the actual own journal's
+        # last event, with deterministic margins (not wall-clock scheduling).
+        packet=worker['envelope']['packet'];watch=packet['watch_packet']
+        exit_lower=max(watch['watch_started_ns']+1,packet['read_started_ns']-3)
+        exit_upper=max(exit_lower+1,packet['read_started_ns']-2)
+        watch.update(exit_between_monotonic_ns=[exit_lower,exit_upper],watch_finished_ns=exit_upper+1)
+        packet.update(read_started_ns=exit_upper+2,read_finished_ns=exit_upper+4,finished_ns=exit_upper+5)
+        kwargs.update(worker_bundles=[worker],
             termination_bundles=[termination_bundle(tmp_path/'term',monkeypatch,prep)])
     result=archive.normal_startup_evidence_files(cli,**kwargs)
     files={archive.RECEIPT:result['receipt_raw'],**result['private_files']}

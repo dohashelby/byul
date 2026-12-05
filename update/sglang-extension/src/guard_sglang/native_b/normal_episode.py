@@ -14,7 +14,8 @@ SCHEMA='guard-sglang-normal-startup-episode-evidence/1'
 
 
 def implementation_pins():
-    names=(*parser_evidence.IMPLEMENTATIONS,'normal_episode.py','episode_files.py','episode_executor.py','normal_episode_executor.py')
+    names=(*parser_evidence.IMPLEMENTATIONS,'normal_episode.py','episode_files.py','episode_executor.py','normal_episode_executor.py',
+        'historical_cause.py','startup_cause.py','startup_cause_sensor.py','initialization_analysis.py')
     return {name:sha256_hex(files(__package__).joinpath(name).read_bytes()) for name in names}
 
 

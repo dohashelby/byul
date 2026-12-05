@@ -128,6 +128,32 @@ def test_field_factory_rejects_serialized_authority():
         req08_run.req08_field_factory({"input_validation": {"qualified": True}})
 
 
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_worker_bootstrap_uses_exact_selected_assets_and_keeps_key_separate(recorded_plan, side):
+    from guard.runtime.bounded import strict_json
+    from guard_sglang import req08_field
+
+    store, plan, _ = recorded_plan
+    _, private, observer = req08_field.prepare_req08_observation(store, plan.ref(), side,
+        target_sha256="a" * 64, binding_sha256="b" * 64, source_manifest_sha256="c" * 64,
+        context_sha256="d" * 64, attempt_id=ATTEMPT, window_ns={"start_ns": 1, "end_ns": 2})
+    assets, receipt = get_provider("sglang").evidence_contract(
+        "sglang_owned_req08_worker_assets", store, plan.ref(), side, observer)
+    settings = assets[receipt["settings"]]
+    decoded = strict_json(settings)
+    assert receipt["settings_sha256"] == sha256_hex(settings)
+    assert receipt["private_key_file"] in private and receipt["private_key_file"] not in assets
+    assert private[receipt["private_key_file"]] not in settings
+    assert decoded["scopes"] == observer["cohort_selection_scopes"]
+    assert decoded["http_source_bytes"] > 0 and not receipt["field_installation"]
+    assert all(pin == {"sha256": sha256_hex(assets[name]), "bytes": len(assets[name])}
+               for name, pin in decoded["assets"].items())
+    compile(assets[receipt["installer"]], receipt["installer"], "exec")
+    with pytest.raises(ValueError, match="FIELD_SCOPE_INVALID"):
+        req08_field.prepare_req08_worker_assets(store, plan.ref(),
+                                               "candidate" if side == "baseline" else "baseline", observer)
+
+
 def test_bound_pod_reader_seals_once_and_keeps_absent_case_uncollected(recorded_plan, monkeypatch):
     from types import SimpleNamespace
 

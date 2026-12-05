@@ -1,5 +1,7 @@
 """Owner-selected REQ-08 input observers and the bounded pod collection path."""
 
+from pathlib import Path
+
 from guard.adapters.engine_provider import get_provider
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
@@ -7,6 +9,7 @@ from guard.store.packs import get_pack
 
 from .field_preparation import prepared_scope
 from .native_a.sglang_reuse_a_field_review import GATEWAY_CATALOG_SHA256
+from .native_a.sglang_reuse_a_field_inputs import source_release
 from .native_a.sglang_reuse_a_gateway_case_binding import (
     HEADER, SglangOwnedGatewayCaseBinding, signed_gateway_case_header,
 )
@@ -15,7 +18,7 @@ from .native_a.sglang_reuse_a_gateway_permits import (
     SglangOwnedPermitRecords, UPSTREAM_APP_SHA256, make_gateway_app_class,
 )
 from .native_a.sglang_reuse_a_input_consumer import validate_policy
-from .native_a.sglang_reuse_a_input_preparation import candidate_session, prepare_reused_cohort
+from .native_a.sglang_reuse_a_input_preparation import candidate_session, prepare_reused_cohort, validate_session
 from .native_a.sglang_reuse_a_reused_collection import (
     SglangReuseACohortNativeOriginal, SglangReuseAPrivateFieldRequest,
 )
@@ -72,6 +75,31 @@ def prepare_req08_observation(store, plan_ref, side, *, target_sha256, binding_s
     }
     prepared = prepare_reused_cohort(session, check, policy.values["REQ-08"], scope)
     return assets, private, prepared
+
+
+def prepare_req08_worker_assets(store, plan_ref, side, prepared):
+    """Build the private worker bootstrap files without copying the session key."""
+    env, scopes = bound_req08_observation(store, plan_ref, side, prepared)
+    assets = validate_session(prepared)
+    installer = "owned_a/req08_worker_install.py"
+    assets[installer] = Path(__file__).with_name("req08_worker_install.py").read_bytes()
+    pins = {name: {"sha256": sha256_hex(raw), "bytes": len(raw)} for name, raw in assets.items()}
+    source = source_release(env.engine.version)["sources"]["sglang/srt/entrypoints/http_server.py"]
+    key_file, = prepared["private_files"]
+    settings = "req08-worker-bootstrap.json"
+    assets[settings] = canonical_json({
+        "schema": "guard-sglang-req08-worker-bootstrap/1", "version": env.engine.version,
+        "session": prepared["session"], "scopes": scopes, "assets": pins,
+        "key_sha256": prepared["private_files"][key_file]["sha256"],
+        "http_source_sha256": source["sha256"], "http_source_bytes": source["size"],
+    })
+    return assets, {
+        "schema": "guard-sglang-req08-worker-installation/1",
+        "installer": installer, "installer_sha256": pins[installer]["sha256"],
+        "settings": settings, "settings_sha256": sha256_hex(assets[settings]),
+        "private_key_file": key_file, "private_key_sha256": prepared["private_files"][key_file]["sha256"],
+        "mount": "/guard-lifecycle", "field_installation": False,
+    }
 
 
 def prepare_req08_gateway(store, plan_ref, side, prepared, *, gateway_class, private_key_file,

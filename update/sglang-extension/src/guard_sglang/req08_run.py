@@ -43,6 +43,27 @@ class Req08Target:
     preserve_native: Callable = field(repr=False)
     violation_captures: tuple = field(default=(), repr=False)
 
+    @classmethod
+    def from_kubernetes(cls, store, plan_ref, side, *, target, observer, expected,
+                        engine_window, private_key_file, inference_authorization, journal_authorization,
+                        qualify_gateway, qualify_tokenizer, verify_normal, verify_path,
+                        preserve_http, preserve_native, violation_captures=()):
+        """Use the original verified target and this extension's exact wire transport."""
+        from .req08_transport import prepare_req08_transport
+
+        transport = prepare_req08_transport(
+            store, plan_ref, side, target, observer, expected=expected, engine_window=engine_window,
+            inference_authorization=inference_authorization,
+            journal_authorization=journal_authorization, qualify_gateway=qualify_gateway,
+            qualify_tokenizer=qualify_tokenizer, preserve=preserve_http,
+        )
+        return cls(
+            target=target, observer=observer, expected=expected, model_alias=transport.model_alias,
+            engine_window=engine_window, private_key_file=private_key_file, dispatch_case=transport.dispatch_case,
+            send_tokenizer_control=transport.send_tokenizer_control, verify_normal=verify_normal,
+            verify_path=verify_path, preserve_native=preserve_native, violation_captures=violation_captures,
+        )
+
 
 def _selection(store, plan_ref):
     plan, pol, baseline, check = _scope(store, plan_ref, "baseline")

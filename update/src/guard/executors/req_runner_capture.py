@@ -25,7 +25,7 @@ def _profile(env):
     if not supports(env.engine.name, env.engine.version, "runner_capture"):
         raise ValueError("B_REQ_CAPTURE_SCOPE_INVALID")
     profile = get_provider(env.engine.name).evidence_contract("runner_capture_profile", env.engine.version)
-    if profile is None or env.engine.image_digest != profile.image:
+    if profile is None or not profile.accepts_image(env.engine.image_digest):
         raise ValueError("B_REQ_CAPTURE_SCOPE_INVALID")
     return profile
 
@@ -66,6 +66,16 @@ class Capture:
         self.calls = []
         self.profile = _profile(ctx.env)
         spec = cfg["runner_capture"]
+        if ctx.target.get("lab") is not True and ctx.check.id in {"REQ-08", "REQ-09", "REQ-10"}:
+            # Stock target (2026-12-04, third branch): this lab path needs an engine env change
+            # (request ID randomization disabled), which is not a sensor overlay. A registered stock
+            # target uses its own path instead: REQ-10 `sampling_limits_join` (`sampling_limits_link`,
+            # prompt-digest join), REQ-08·09 `native_input_capture` (`native_input_link`).
+            from .stock_producer_registration import registration_gap
+            engine = ctx.target.get("engine") if type(ctx.target.get("engine")) is dict else {}
+            if registration_gap(ctx.check.id, engine.get("image_digest")) is not None:
+                raise ValueError("B_REQ_STOCK_PRODUCER_UNREGISTERED")
+            raise ValueError("B_REQ_STOCK_RUNNER_CAPTURE_LAB_ONLY")
         if (type(spec) is not dict or set(spec) != {"environment", "prepared_dir", "prepared_sha256", self.profile.source_root_key}
                 or "runner_input" in cfg or ctx.check.id not in self.profile.response_rules or ctx.target.get("lab") is not True):
             raise ValueError("B_REQ_CAPTURE_SCOPE_INVALID")
@@ -129,7 +139,7 @@ class Capture:
                 env[row["name"]] = row.get("value", "")
         if (any(env.get(key) != value for key, value in self.profile.required_environment.items())
                 or self.profile.callback_root not in env.get("PYTHONPATH", "").split(":")
-                or container.get("image") != self.profile.image):
+                or not self.profile.accepts_image(container.get("image"))):
             raise ValueError("B_REQ_VERIFIED_LAB_V1_ENV_REQUIRED")
         mounts = [row for row in container.get("volumeMounts", [])
                   if self.profile.callback_root == row.get("mountPath") or self.profile.callback_root.startswith(str(row.get("mountPath", "!")) + "/")]

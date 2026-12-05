@@ -28,6 +28,7 @@ from guard.store.bundle import export_bundle
 from guard.store.packs import put_pack
 from guard.update_validation import _plain_path
 from tools.j02_run_config import _row, dumps_toml
+from tools.campaign_config import decision_chain_reaches
 from tools.mvp_live_readiness import audit as live_audit, SCHEMA as INDEX_SCHEMA
 
 import stock_capture as stock
@@ -51,7 +52,9 @@ def policy(pack, deadline, *, requested=None):
     base, amendment = [json.loads(path.read_bytes()) for path in paths]
     if (base["status"] != amendment["status"] or amendment["status"] != "CONFIRMED"
             or amendment["base_document"]["file_sha256"] != sha256(paths[0].read_bytes()).hexdigest()
-            or amendment["pack_ref"] != pack.ref().model_dump(mode="json")):
+            # The amendment names the pack it was decided against; later amendments of the
+            # confirmed chain carry it onto the current pack (2026-12-04 PACK-BASELINE@40).
+            or not decision_chain_reaches(pack.ref().model_dump(mode="json"))):
         raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
     selected = set(scope(pack))
     runtime_keys = {(item["check_id"], item["key"]) for item in base["runtime_materialization_required"]}
@@ -173,9 +176,9 @@ def run_side(root, folder, side, captured, pack, pol, *, supply_configs=(), supp
         verify_generation()
     as_of = utcnow()
     judged = judge_plan(store, pack, plan, as_of, attempt_id=rc.attempt_id,
-                        evidence=evidence, binary_security=True)
+                        evidence=evidence, verdict_mode="binary-v2")
     rpt = build_report(store, pack, plan, as_of, attempt_id=rc.attempt_id,
-                       evidence=evidence, judged=judged, binary_security=True)
+                       evidence=evidence, judged=judged, verdict_mode="binary-v2")
     store.put(rpt)
     rows = {item.check_id: {"check_id": item.check_id, "execution_status": item.execution.status.value,
             "abort_reason": item.execution.abort_reason, "origin": item.data_origin.value,

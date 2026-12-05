@@ -23,7 +23,7 @@ from guard.runtime.docker import CmdResult
 from guard.store import Store
 from guard.store.packs import get_pack, put_pack
 from tests.run_binding_support import run_table, split
-from tests.builders import assert_unconfirmed_security_failure, completion_response, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, completion_response, environment, policy
 
 ROOT = Path(__file__).resolve().parents[1]
 from tests.published_pack38 import original as published_pack38
@@ -120,7 +120,8 @@ def test_req08_reused_tokens_are_decided_by_consumed_ids(tmp_path, challenge, al
         assert_unconfirmed_security_failure(result)
     else:
         assert result.verdicts.security.value == security
-        assert result.verdicts.functional.value == "PASS"
+        assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is (security == "FAIL")
+        assert_security_only(result)
 
 
 def test_req08_failed_control_sends_no_challenge_and_stays_unknown(tmp_path):
@@ -132,7 +133,7 @@ def test_req08_failed_control_sends_no_challenge_and_stays_unknown(tmp_path):
                            {**REQ08, "reused_token_allowed": False}, extra_cfg=CFG08)
     assert len(calls) == 1 and evd.observations["reused_input_state"].collected is False
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional.value == "FAIL"
+    assert_security_only(result)
 
 
 def test_req08_requires_fixture_inside_vocabulary_before_any_request(tmp_path):

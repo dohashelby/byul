@@ -18,7 +18,7 @@ from guard.models import ExecStatus, Verdict, canonical_json
 from guard.models.checkdef import FunctionalProbe
 from guard.runtime.docker import CmdResult
 from guard.store import Store
-from tests.builders import T0, baseline_pack, completion_response, environment, evidence, policy
+from tests.builders import T0, assert_security_only, baseline_pack, completion_response, environment, evidence, policy
 from tests.test_credential_mount_semantics import FakeDocker, IMAGE, RUN, context
 
 
@@ -258,7 +258,7 @@ def test_registered_consumer_cli_preserves_original_refs_and_partial_fact_verdic
     assert evd.execution.status == (ExecStatus.ABORTED if attachment_failure else ExecStatus.COMPLETED)
     assert res.verdicts.security == Verdict.FAIL
     assert ("CONFIRMED_VIOLATION" in res.security_failure_tags) is known_violation
-    assert res.verdicts.functional == Verdict.UNKNOWN
+    assert_security_only(res)
     assert PRIVATE not in canonical_json(evd.to_dict()).decode()
     assert evd.observations["process_scan_complete"].value is False
     objects = [obj for kind in ("ENV", "POL", "PLAN", "EVD", "RES", "RPT") for obj in original_store.iter_kind(kind)]

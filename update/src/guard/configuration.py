@@ -45,6 +45,9 @@ INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR = "INSTALLED_PLUGIN_INVENTORY_EXECUTION_S
 NORMAL_STREAM_OPTION = "normal_stream_only"
 NORMAL_SAMPLING_OPTION = "normal_sampling_only"
 NORMAL_TOKEN_INPUT_OPTION = "normal_token_input_only"
+# REQ-08 reviewed normal path on the stock target (2026-12-04 decision "lab 전용 점검을 기본 대상에서 연다").
+NORMAL_REUSED_TOKEN_OPTION = "normal_reused_token_only"
+NORMAL_REUSED_TOKEN_SCOPE_ERROR = "NORMAL_REUSED_TOKEN_EXECUTION_SCOPE_INVALID"
 NORMAL_REQUEST_LATENCY_OPTION = "normal_request_latency_only"
 NORMAL_REQUEST_LATENCY_SCOPE_ERROR = "NORMAL_REQUEST_LATENCY_EXECUTION_SCOPE_INVALID"
 NORMAL_COMPILE_CACHE_OPTION = "normal_compile_cache_only"
@@ -57,6 +60,9 @@ BOOT_IDENTITY_SCOPE_ERROR = "NORMAL_BOOT_IDENTITY_EXECUTION_SCOPE_INVALID"
 SUP05_PREPARATION_RECEIPT = "preparation_receipt"
 NORMAL_GRAPH_CAPTURE_OPTION = "normal_graph_capture_only"
 NORMAL_GRAPH_CAPTURE_SCOPE_ERROR = "NORMAL_GRAPH_CAPTURE_EXECUTION_SCOPE_INVALID"
+# REQ-19 reviewed normal path on the stock target (2026-12-04 decision "lab 전용 점검을 기본 대상에서 연다").
+NORMAL_KERNEL_SHAPE_OPTION = "normal_kernel_shape_only"
+NORMAL_KERNEL_SHAPE_SCOPE_ERROR = "NORMAL_KERNEL_SHAPE_EXECUTION_SCOPE_INVALID"
 NORMAL_SAFETENSORS_READER_OPTION = "normal_safetensors_reader_only"
 NORMAL_SAFETENSORS_READER_SCOPE_ERROR = "NORMAL_SAFETENSORS_READER_EXECUTION_SCOPE_INVALID"
 NORMAL_SERVING_READINESS_OPTION = "normal_serving_readiness_only"
@@ -69,8 +75,10 @@ _NORMAL_ONLY_CASES = {
     "LIF-04": ("stream_buffer", NORMAL_STREAM_OPTION, "NORMAL_STREAM_EXECUTION_SCOPE_INVALID"),
     "OBS-02": ("observation_state", NORMAL_SERVING_READINESS_OPTION, NORMAL_SERVING_READINESS_SCOPE_ERROR),
     "PLT-07": ("boundary_egress", CILIUM_EGRESS_STATUS_OPTION, CILIUM_EGRESS_STATUS_SCOPE_ERROR),
+    "REQ-08": ("input_validation", NORMAL_REUSED_TOKEN_OPTION, NORMAL_REUSED_TOKEN_SCOPE_ERROR),
     "REQ-09": ("input_validation", NORMAL_TOKEN_INPUT_OPTION, "NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID"),
     "REQ-10": ("sampling_validation", NORMAL_SAMPLING_OPTION, "NORMAL_SAMPLING_EXECUTION_SCOPE_INVALID"),
+    "REQ-19": ("engine_sensor", NORMAL_KERNEL_SHAPE_OPTION, NORMAL_KERNEL_SHAPE_SCOPE_ERROR),
     "REQ-20": ("engine_sensor", NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR),
     "SUP-05": ("supply_boot", NORMAL_FILE_READS_OPTION, NORMAL_FILE_READS_SCOPE_ERROR),
     "SUP-07": ("supply_boot", NORMAL_COMPILE_CACHE_OPTION, NORMAL_COMPILE_CACHE_SCOPE_ERROR),
@@ -110,6 +118,9 @@ REVIEWED_NORMAL_OPTION = "reviewed_normal_campaign"
 REVIEW_ALL_SELECTED = "review_all_selected_checks"
 REVIEWED_NORMAL_PATH_UNAVAILABLE = "REVIEWED_NORMAL_PATH_UNAVAILABLE"
 REVIEWED_PREPARED_CASES = {"LIF-10": "request_termination"}
+# Exact optional settings a reviewed entry may also carry. LIF-10 may ask its lifecycle reader for the
+# read-only node image proof (`executors.node_image_proof.PROFILE`), which only adds a verification.
+REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1"}}
 REVIEWED_RECORD_CASES = {
     "OBS-01": ("required_event_record", RECORD_SNAPSHOT_OPTIONS["OBS-01"]),
     "OBS-11": ("log_integrity", COLLECTION_STATUS_SNAPSHOT_OPTION),
@@ -124,7 +135,7 @@ REVIEWED_RECORD_FILES = {"PLT-12": "copy_inventory"}
 REVIEWED_NORMAL_CASES = {
     check: (executor, SUP05_CONFIG_PARSER_OPTION if check == "SUP-05" else option)
     for check, (executor, option, _) in _NORMAL_ONLY_CASES.items()
-    if check in {"LIF-01", "LIF-03", "LIF-04", "OBS-02", "PLT-07", "REQ-09", "REQ-10", "REQ-20",
+    if check in {"LIF-01", "LIF-03", "LIF-04", "OBS-02", "PLT-07", "REQ-08", "REQ-09", "REQ-10", "REQ-19", "REQ-20",
                  "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}
 }
 REVIEWED_NORMAL_CASES.update({
@@ -136,7 +147,10 @@ REVIEWED_NORMAL_CASES.update({
     "PLT-06": ("unix_ipc", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-06"]),
     "PLT-08": ("api_transport", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-08"]),
     "REQ-07": ("template_validation", "req07_normal_only"),
-    "REQ-11": ("request_binding", "normal_request_binding_only"),
+    # REQ-11 runs its full JSON/SSE case set (12th campaign triage): the two generated pairs alone
+    # can never complete the collection. The executor needs no role key (requires_roles=False) and
+    # keeps its own 120-second request timeout, so the reviewed entry carries the target only.
+    "REQ-11": ("request_binding", None),
     "SUP-03": ("template_validation", None),
     "SUP-04": ("container_config", "node_image_verification"),
 })
@@ -209,8 +223,114 @@ def reviewed_entry_scope(raw, declared_checks):
                 optional.update(cid for cid, (name, option) in REVIEWED_RECORD_CASES.items()
                                 if implementations.get(name) == "kubernetes"
                                 and type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
-        return frozenset(declared_checks) & (REVIEWED_NORMAL_CASES.keys() | optional)
+        # A supply-window check runs its paired roles on the ordinary path, never a normal-only entry.
+        return frozenset(declared_checks) & (REVIEWED_NORMAL_CASES.keys() | optional) - supply_window_checks(raw)
     return declared_checks
+
+
+# Supply window (2026-12-04 user decision "공급 대조 추가 기동 허용"): after one version's main
+# dispatch the operator front step boots that version's changed-supply role Pods, publishes
+# their role files, and guard dispatches the window checks of that side within the same
+# attempt. The role files are written after guard starts, so the recipe binds their paths
+# and defers their bytes (`owned-supply-window/1`); guard pins the bytes the front step
+# announces before the window dispatch. Off unless `update.supply_window` is requested.
+SUPPLY_WINDOW_OPTION = "supply_window"
+SUPPLY_WINDOW_MODE = "after_main"
+SUPPLY_WINDOW_BINDING = "owned-supply-window/1"
+SUPPLY_WINDOW_ERROR = "SUPPLY_WINDOW_CONFIGURATION_INVALID"
+# Checks with an implemented window path. Other decided supply checks wait for their own
+# producers or decisions (SUP-08 model). SUP-09 (2026-12-04): GPU-less
+# role Pods run the installed config loaders over the harmless marker module. SUP-10 (2026-12-04):
+# GPU-less role Pods run the installed plugin loaders over harmless entry points in an isolated site.
+# SUP-11 (2026-12-04): GPU-less role Pods run the SUP-09 loader matrix per Python mode (normal/-O/-OO).
+# SUP-12 (2026-12-04): GPU-less role Pods feed inert fixtures to the installed default weight loader.
+# LIF-01 and SUP-07 (2026-12-04): one window GPU Pod per version (after the main Pod released the GPU)
+# runs real engine boots: LIF-01 stage costs including the GPU load; SUP-07 an owned compile cache
+# (cold, warm, same-uid harmless comment, reboot). Both role targets are the same owned Pod.
+# SUP-03 and SUP-04 (2026-12-04 decision "남은 PASS 경로 세 갈래를 연다"): GPU-less role Pods
+# replace the original new boot and test copy, but their verdict also needs the running main
+# engine, so they run in a before-main phase: after the side's engine is ready and before any
+# main check, the front step boots their role Pods (never mounting the main /models), guard
+# pins the announced files, dispatches these checks with the main target and only then the
+# main checks. Their role Pods are gone before the main dispatch starts.
+SUPPLY_WINDOW_BEFORE_MAIN_CHECKS = frozenset({"SUP-03", "SUP-04"})
+SUPPLY_WINDOW_SUPPORTED_CHECKS = frozenset({"LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}
+                                           | SUPPLY_WINDOW_BEFORE_MAIN_CHECKS)
+# `mode`: "after_main" names after-main checks only (unchanged); "phased" is required as soon as a
+# before-main check is named, so an older request never changes its order silently.
+SUPPLY_WINDOW_PHASED_MODE = "phased"
+# Settings a before-main check keeps next to its role files in `[check_config.<CHECK>]`:
+# exact values, or None for one path string (SUP-03's engine-callback manifest).
+SUPPLY_WINDOW_EXTRA_SETTINGS = {"SUP-03": {"callback_prepared": None},
+                                "SUP-04": {"node_image_verification": "local-containerd-v1"}}
+SUPPLY_WINDOW_ROLES = ("normal", "challenge")
+SUPPLY_WINDOW_ROLE_FILES = ("target", "prepared")
+# Raw-byte pins one window check receives: each role's prepared and target file, and the
+# record producer whose identity the role records must carry.
+SUPPLY_WINDOW_DIGEST_KEYS = frozenset({"normal", "challenge", "normal_target", "challenge_target", "record_producer"})
+SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS = 2700
+SUPPLY_WINDOW_MAX_WAIT_SECONDS = 3600
+
+
+def supply_window_settings(raw):
+    """`{"checks": frozenset, "wait_seconds": int}` of a requested window, or None when off.
+
+    Only an explicit external review campaign can request it. Any other shape is refused,
+    so a malformed request never silently falls back to the one-boot flow.
+    """
+    options = raw.get("update", {}) if type(raw) is dict else None
+    if type(options) is not dict or SUPPLY_WINDOW_OPTION not in options:
+        return None
+    value = options[SUPPLY_WINDOW_OPTION]
+    allowed = options.get("allowed_checks")
+    if (type(value) is not dict or not {"mode", "checks"} <= set(value) <= {"mode", "checks", "wait_seconds"}
+            or value["mode"] not in {SUPPLY_WINDOW_MODE, SUPPLY_WINDOW_PHASED_MODE}
+            or type(value["checks"]) is not list or not value["checks"]
+            or any(type(cid) is not str or cid not in SUPPLY_WINDOW_SUPPORTED_CHECKS for cid in value["checks"])
+            or len(set(value["checks"])) != len(value["checks"])
+            or (value["mode"] == SUPPLY_WINDOW_PHASED_MODE) != bool(set(value["checks"]) & SUPPLY_WINDOW_BEFORE_MAIN_CHECKS)
+            or type(allowed) is not list or not set(value["checks"]) <= set(allowed)
+            or options.get(REVIEWED_NORMAL_OPTION) is not True or options.get("mode", "external") != "external"):
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    wait = value.get("wait_seconds", SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS)
+    if type(wait) is not int or not 1 <= wait <= SUPPLY_WINDOW_MAX_WAIT_SECONDS:
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    return {"checks": frozenset(value["checks"]), "wait_seconds": wait}
+
+
+def supply_window_checks(raw):
+    settings = supply_window_settings(raw)
+    return settings["checks"] if settings is not None else frozenset()
+
+
+def supply_window_roles(side_raw, check_id):
+    """`{role: {"target": path, "prepared": path}}` of one side's window check, validated.
+
+    Only the two role files go in `[check_config.<CHECK>]`; a normal-only option of the
+    check would select another path and is refused with the window.
+    """
+    overlays = side_raw.get(CHECK_CONFIG) if type(side_raw) is dict else None
+    entry = overlays.get(check_id) if type(overlays) is dict else None
+    extra = SUPPLY_WINDOW_EXTRA_SETTINGS.get(check_id, {})
+    if (type(entry) is not dict or not set(SUPPLY_WINDOW_ROLES) <= set(entry)
+            or set(entry) - set(SUPPLY_WINDOW_ROLES) - set(extra)
+            or any(entry[key] != value if value is not None else type(entry[key]) is not str or not entry[key]
+                   for key, value in extra.items() if key in entry)):
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    roles, paths = {}, []
+    for role in SUPPLY_WINDOW_ROLES:
+        section = entry[role]
+        if (type(section) is not dict or set(section) != set(SUPPLY_WINDOW_ROLE_FILES)
+                or any(type(section[name]) is not str or not section[name] for name in SUPPLY_WINDOW_ROLE_FILES)):
+            raise ValueError(SUPPLY_WINDOW_ERROR)
+        roles[role] = {name: section[name] for name in SUPPLY_WINDOW_ROLE_FILES}
+        paths.extend(Path(section[name]) for name in SUPPLY_WINDOW_ROLE_FILES)
+    bindings = side_raw.get("run_binding")
+    binding = bindings.get(check_id) if type(bindings) is dict else None
+    if (len(set(paths)) != len(paths) or type(binding) is not dict or set(binding) != {"record_producer"}
+            or type(binding["record_producer"]) is not str or not binding["record_producer"]):
+        raise ValueError(SUPPLY_WINDOW_ERROR)
+    return roles
 
 
 REVIEWED_OPTION_SHARED_WITH_SIBLING = "REVIEWED_NORMAL_OPTION_SHARED_WITH_SIBLING"
@@ -270,10 +390,12 @@ def _allowed_check_ids(check_ids, pack, error):
 _INPUT_FILES = frozenset({
     "target", "gateway_target", "route_target", "receiver_target", "sink_target", "identity_target",
     "profiler_target", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared", "manifest",
-    "copy_inventory", "retry_scope", "subjects", "selection", "scenario", "phase_generation",
+    "copy_inventory", "retry_scope", "retry_subjects", "subjects", "selection", "scenario", "phase_generation",
     "api_binding", "egress_binding", "issuer_event", "record_producer", "engine_producer", "gateway_producer",
+    "callback_prepared",
 })
-_MANIFEST_FILES = frozenset({"manifest", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared"})
+_MANIFEST_FILES = frozenset({"manifest", "prepared", "worker_prepared", "identity_prepared", "profiler_prepared",
+                             "callback_prepared"})
 _RECORD_INPUTS = frozenset({
     "b_common_input", "common_inputs", "cpu_support_input", "worker_shard_input", "supply_reads_input",
     "record_attestation", "runner_consumption", "runner_input",
@@ -334,6 +456,7 @@ def requested_input_paths(config, *, base_dir=None):
     """Yield approved local input paths and whether discovery is deferred."""
     validate_requested_config(config)
     normal_file_reads = normal_file_reads_requested(config)
+    window_checks = supply_window_checks(config)
     deferred_paths = set()
     staged_observers = set()
     staged_candidate = config.get("update", {}).get("kubernetes_candidate_binding") == "after_baseline"
@@ -380,15 +503,31 @@ def requested_input_paths(config, *, base_dir=None):
                 if isinstance(item, (str, Path)):
                     normal_reference = (normal_file_reads and key == "reference_manifest"
                                         and location[-2:] in {("supply_boot", "normal"), ("SUP-05", "normal")})
-                    if (key in _INPUT_FILES or normal_reference or key == "path" and records
+                    # `callback_prepared` (SUP-03 window, 2026-12-04) is bound as an executor input only:
+                    # the SUP-06 worker-shard record input keeps its existing recipe.
+                    if ((key in _INPUT_FILES and not (key == "callback_prepared" and records))
+                            or normal_reference or key == "path" and records
                             or key == "environment" and "generations" in location):
                         path = Path(item)
                         deferred = (key == "target" and location[:2] == ("sides", "candidate")
                                     and (path in deferred_paths or len(location) == 3 and location[2] in staged_observers))
+                        # A candidate route target that names the section's own deferred target is the same
+                        # file published after baseline; it is bound with that target, not at selection
+                        # (11th campaign stopped with EXECUTION_RECIPE_CHANGED_RESELECT_REQUIRED, 2026-12-04).
+                        if (key == "route_target" and location[:2] == ("sides", "candidate") and len(location) == 3
+                                and location[2] in staged_observers and isinstance(value.get("target"), (str, Path))
+                                and Path(value["target"]) == path):
+                            deferred = True
                         # A candidate engine-sensor manifest names the running candidate Pod, so it is
                         # written after that Pod is up; its hash is bound when the check runs (2026-11-30).
                         deferred = deferred or (staged_candidate and key == "manifest" and location[:2] == ("sides", "candidate")
                                                 and ("engine_sensor" in location or location[2:3] == ("check_config",)))
+                        # Supply-window role files are published after the side's main dispatch; the
+                        # recipe binds their paths and guard pins the announced bytes (2026-12-04).
+                        if (key in SUPPLY_WINDOW_ROLE_FILES and len(location) >= 3
+                                and location[-3] == CHECK_CONFIG and location[-2] in window_checks
+                                and location[-1] in SUPPLY_WINDOW_ROLES):
+                            deferred = SUPPLY_WINDOW_BINDING
                         yield field, path, deferred
                         if key in _MANIFEST_FILES and not deferred:
                             for asset in manifest_assets(path):
@@ -447,6 +586,11 @@ def normal_token_input_requested(raw):
     overlays = raw.get(CHECK_CONFIG)
     settings = (raw.get("input_validation"), *(overlays.values() if type(overlays) is dict else ()))
     return any(type(section) is dict and NORMAL_TOKEN_INPUT_OPTION in section for section in settings)
+
+
+def normal_reused_token_requested(raw):
+    """Detect the REQ-08 normal option anywhere before validating its placement or scope."""
+    return next(_option_occurrences(raw, NORMAL_REUSED_TOKEN_OPTION), None) is not None
 
 
 def _option_occurrences(value, option, path=()):
@@ -527,6 +671,10 @@ def normal_graph_capture_requested(raw):
     return next(_option_occurrences(raw, NORMAL_GRAPH_CAPTURE_OPTION), None) is not None
 
 
+def normal_kernel_shape_requested(raw):
+    return next(_option_occurrences(raw, NORMAL_KERNEL_SHAPE_OPTION), None) is not None
+
+
 def normal_safetensors_reader_requested(raw):
     return next(_option_occurrences(raw, NORMAL_SAFETENSORS_READER_OPTION), None) is not None
 
@@ -604,6 +752,9 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
         _validate_normal_option_placement(raw, NORMAL_GRAPH_CAPTURE_OPTION, {
             (CHECK_CONFIG, "REQ-20", NORMAL_GRAPH_CAPTURE_OPTION),
         }, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+        _validate_normal_option_placement(raw, NORMAL_KERNEL_SHAPE_OPTION, {
+            (CHECK_CONFIG, "REQ-19", NORMAL_KERNEL_SHAPE_OPTION),
+        }, NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
         _validate_normal_option_placement(raw, NORMAL_SAFETENSORS_READER_OPTION, {
             (CHECK_CONFIG, "SUP-12", NORMAL_SAFETENSORS_READER_OPTION),
         }, NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
@@ -617,6 +768,11 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                 check_id != "REQ-09" and type(section) is dict and NORMAL_TOKEN_INPUT_OPTION in section
                 for check_id, section in overlays.items()):
             raise ValueError("NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID")
+        # The REQ-08 normal entry lives only in its own overlay: the shared input_validation
+        # section would also reach REQ-09 and SUP-08.
+        _validate_normal_option_placement(raw, NORMAL_REUSED_TOKEN_OPTION, {
+            (CHECK_CONFIG, "REQ-08", NORMAL_REUSED_TOKEN_OPTION),
+        }, NORMAL_REUSED_TOKEN_SCOPE_ERROR)
         for check_id, option in RECORD_SNAPSHOT_OPTIONS.items():
             overlay = overlays.get(check_id) if type(overlays) is dict else None
             sections = (raw.get(name), overlay)
@@ -689,29 +845,37 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                 raise ValueError(status_error)
             scoped["OBS-11"] = (settings, status_binding)
         stream_cases = {}
+        input_cases = {}
+        sensor_cases = {}
         for check_id, (executor, option, scope_error) in _NORMAL_ONLY_CASES.items():
             overlay = overlays.get(check_id) if type(overlays) is dict else None
             if not any(type(settings) is dict and option in settings for settings in (raw.get(executor), overlay)):
                 continue
             settings = for_check(raw, executor, check_id).get(executor, {})
             if (settings[option] is not True or allowed_checks is None
-                    or (executor not in {"stream_buffer", "boundary_egress", "supply_boot"}
+                    or (executor not in {"stream_buffer", "boundary_egress", "supply_boot", "input_validation", "engine_sensor"}
                         and {cid for cid in allowed_checks if pack.checks[cid].executor == executor} != {check_id})
                     or raw.get("executors", {}).get(executor) != "kubernetes"
                     or raw.get("update", {}).get("mode", "external") != "external"
                     or raw.get("lab_activation")
-                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-09", "REQ-10", "REQ-20",
+                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-08", "REQ-09", "REQ-10", "REQ-19", "REQ-20",
                                      "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and raw.get("record_attestation"))
-                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
+                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and "run_binding" in raw
                         and (type(bindings) is not dict or check_id in bindings))
                     or (check_id in {"LIF-01", "PLT-07", "REQ-20", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
-                        and set(settings) - {option, "target", "kubectl_binary", "max_duration_seconds"})):
+                        and set(settings) - {option, "target", "kubectl_binary", "max_duration_seconds"})
+                    or (check_id == "REQ-19" and set(settings) - {
+                        option, "target", "kubectl_binary", "request_timeout", "max_duration_seconds"})):
                 raise ValueError(scope_error)
             scoped[check_id] = (settings, None)
             if executor == "stream_buffer":
                 stream_cases[check_id] = settings
+            if executor == "input_validation":
+                input_cases[check_id] = settings
+            if executor == "engine_sensor":
+                sensor_cases[check_id] = settings
         if stream_cases:
             stream_error = (NORMAL_REQUEST_LATENCY_SCOPE_ERROR if "LIF-03" in stream_cases
                             else _NORMAL_ONLY_CASES["LIF-04"][2])
@@ -728,6 +892,36 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                                for settings in stream_cases.values())
                         or ("run_binding" in raw and (type(bindings) is not dict or set(stream_cases) & bindings.keys()))):
                     raise ValueError(stream_error)
+        if input_cases:
+            # REQ-08 and REQ-09 normal entries may share one campaign: together they must be every
+            # scoped input_validation check, read the same target and carry only their own option.
+            input_error = (NORMAL_REUSED_TOKEN_SCOPE_ERROR if "REQ-08" in input_cases
+                           else _NORMAL_ONLY_CASES["REQ-09"][2])
+            if set(input_cases) != {cid for cid in allowed_checks if pack.checks[cid].executor == "input_validation"}:
+                raise ValueError(input_error)
+            if len(input_cases) > 1:
+                target = raw.get("input_validation", {}).get("target")
+                options = {cid: _NORMAL_ONLY_CASES[cid][1] for cid in input_cases}
+                if (type(target) is not str or not target
+                        or any(settings.get("target") != target or {"prepared", "common_inputs"} & settings.keys()
+                               or any(other in settings for cid2, other in options.items() if cid2 != cid)
+                               for cid, settings in input_cases.items())):
+                    raise ValueError(input_error)
+        if sensor_cases:
+            # REQ-19 and REQ-20 normal entries may share one campaign: together they must be every
+            # scoped engine_sensor check, read the same target and carry only their own option.
+            sensor_error = (NORMAL_KERNEL_SHAPE_SCOPE_ERROR if "REQ-19" in sensor_cases
+                            else NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+            if set(sensor_cases) != {cid for cid in allowed_checks if pack.checks[cid].executor == "engine_sensor"}:
+                raise ValueError(sensor_error)
+            if len(sensor_cases) > 1:
+                target = raw.get("engine_sensor", {}).get("target")
+                options = {cid: _NORMAL_ONLY_CASES[cid][1] for cid in sensor_cases}
+                if (type(target) is not str or not target
+                        or any(settings.get("target") != target
+                               or any(other in settings for cid2, other in options.items() if cid2 != cid)
+                               for cid, settings in sensor_cases.items())):
+                    raise ValueError(sensor_error)
         supply_cases = {cid: scoped[cid][0] for cid in ("LIF-01", "SUP-07", "SUP-12", "SUP-10", *BOOT_IDENTITY_OPTIONS)
                         if cid in scoped}
         if parser_mode:

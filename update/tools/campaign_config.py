@@ -35,6 +35,8 @@ import tomllib
 
 from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
                                  RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
+                                 SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MODE,
+                                 SUPPLY_WINDOW_OPTION, SUPPLY_WINDOW_PHASED_MODE, SUPPLY_WINDOW_SUPPORTED_CHECKS,
                                  reviewed_check_settings)
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
 from tools.j02_run_config import SIDES, dumps_toml
@@ -55,46 +57,104 @@ SUPPLY_REBOOT_CHECKS = frozenset({"LIF-02", "PLT-03", "PLT-05", "SUP-13", "SUP-1
 # live credential-copy inventory (2026-12-01 user decision).
 RUNTIME_OWNED_CHECKS = frozenset({"OBS-01", "OBS-06", "PLT-10", "PLT-11", "PLT-12", "REQ-04", "REQ-05", "REQ-15"})
 UPDATE_SCOPE_EXCLUDED = RESTART_REQUIRED_CHECKS | SUPPLY_REBOOT_CHECKS | RUNTIME_OWNED_CHECKS
+# In-scope supply-comparison checks allowed an extra boot per version (2026-12-04 user
+# decision, an exception to the one-boot rule above). Only these may use a later owned
+# supply window; every other check keeps the single boot. `build(..., supply_window=...)`
+# turns the window on explicitly; only checks with an implemented window path
+# (`guard.configuration.SUPPLY_WINDOW_SUPPORTED_CHECKS`, SUP-05 first) can be named.
+SUPPLY_WINDOW_CHECKS = frozenset({"LIF-01", "SUP-03", "SUP-04", "SUP-05", "SUP-07", "SUP-08", "SUP-09",
+                                  "SUP-10", "SUP-11", "SUP-12"})
+if SUPPLY_WINDOW_CHECKS & UPDATE_SCOPE_EXCLUDED:
+    raise RuntimeError("SUPPLY_WINDOW_SCOPE_OVERLAPS_EXCLUDED_CHECKS")
+if not SUPPLY_WINDOW_SUPPORTED_CHECKS <= SUPPLY_WINDOW_CHECKS:
+    raise RuntimeError("SUPPLY_WINDOW_SUPPORT_OUTSIDE_DECISION")
 # Need two GPUs (TP2). They stay in scope and run when the one-boot campaign
 # itself starts on a multi-GPU engine; a single L4 campaign leaves them out.
 SINGLE_GPU_EXCLUDED = frozenset({"REQ-14", "REQ-16"})
 # Executors that bind per-generation inputs instead of one owned workload target.
 PER_GENERATION_EXECUTORS = frozenset({"lifecycle_transition"})
 CANDIDATE_BINDINGS = frozenset({"after_baseline", "prebound"})
+ROOT = Path(__file__).resolve().parents[1]
+# LIF-12 automatic-retry subjects outside the engine (2026-12-04 user decision "남은 PASS 경로 세
+# 갈래를 연다"): the fictional enterprise VE-NURI declares Gateway, SDK and app retries FORBIDDEN by
+# its policy (4.1 auto_retry forbidden); DECLARED, never "not applicable". The executor setting
+# `retry_subjects` is a requested input file, so its bytes are part of the execution recipe hash.
+RETRY_SUBJECT_DECLARATION = ROOT / "examples/virtual-enterprise-ve-nuri/retry-subject-declaration.json"
 # LIF-12 runs on the engine path of the one boot: engine request assignments per
 # client call (2026-11-30 user decision). Its session is the per-version shared one.
-ENGINE_PATH_CHECK_CONFIG = {"LIF-12": {RETRY_NONOCCURRENCE_OPTION: True}}
+ENGINE_PATH_OPTIONS = {"LIF-12": RETRY_NONOCCURRENCE_OPTION}
+ENGINE_PATH_CHECK_CONFIG = {"LIF-12": {RETRY_NONOCCURRENCE_OPTION: True,
+                                       "retry_subjects": str(RETRY_SUBJECT_DECLARATION)}}
 # One lifecycle session per version, read without sealing by every member but the last (decision A).
 SHARED_MEMBER_CHECK_CONFIG = {cid: {SHARED_LIFECYCLE_OPTION: True} for cid in SHARED_LIFECYCLE_SESSION_ORDER[:-1]}
+# The campaign guard runs as root on the GPU node itself (campaign_local_run.sh systemd unit), the
+# same place SUP-04 already proves the running image through the node runtime (`sudo -n ctr`, the
+# pinned grpcurl from 03-campaign-node.sh). The lifecycle readers of these shared-session members
+# use the same read-only proof so their captures can carry `image_digest_verified`; the proof
+# receipt of a `lab: false` target stays DECLARED. LIF-07 (initialization) keeps its lab-only rule.
+# LIF-14 (profiler_control, the last shared-session member) reads the same session with its own
+# lifecycle reader and takes the same proof (14th campaign ABORTED analysis A3): without it every
+# recording stays `image_digest_verified: false` and its exit-closed coverage can never hold.
+NODE_IMAGE_PROOF_PROFILE = "local-containerd-v1"
+NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE}
+                                 for cid in ("LIF-10", "LIF-12", "REQ-12", "LIF-14")}
 
 # Checks whose run binding asks only for this run's own label: the session names the
 # objects that run creates (REQ-06 owned Responses) and is kept as a hash. No external
 # producer exists or is needed, so each campaign side gets a fresh one unless declared.
 RUN_LABEL_SESSION_CHECKS = frozenset({"REQ-06"})
 
-ROOT = Path(__file__).resolve().parents[1]
 ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261118.json",
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261130.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261130.json",
+                        # Fictional test enterprise VE-NURI (user instruction 2026-12-02; not a real
+                        # customer decision). Inputs: examples/virtual-enterprise-ve-nuri/.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261202.json",
+                        # PACK-BASELINE@40 (2026-12-04 user decision: supply record authentication is
+                        # not a PASS condition). No value changes; carries the chain onto the new pack.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204.json",
+                        # PACK-BASELINE@41 (2026-12-04 user decision "남은 PASS 경로 세 갈래를 연다"): SUP-03
+                        # approved_supply_files and SUP-04 approved_launch, read from the existing VE-NURI 2.1 values.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json")
+
+
+def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):
+    """True when the confirmed decision chain is intact and ends on `pack_ref` (a JSON Ref).
+
+    Each amendment names the exact bytes of the document before it and the pack its
+    decisions were made against. An amendment keeps the previous amendment's pack, or
+    moves the chain to a newer pack by naming the previous amendment's pack as
+    `previous_pack_ref`; earlier documents are never rewritten. The last amendment must
+    name the current pack.
+    """
+    from hashlib import sha256
+    documents = [json.loads(Path(path).read_bytes()) for path in paths]
+    if len(documents) < 2 or any(document.get("status") != "CONFIRMED" for document in documents):
+        return False
+    for previous, amendment in zip(paths, documents[1:]):
+        if amendment["base_document"]["file_sha256"] != sha256(Path(previous).read_bytes()).hexdigest():
+            return False
+    amendments = documents[1:]
+    for earlier, later in zip(amendments, amendments[1:]):
+        if later["pack_ref"] != earlier["pack_ref"] and later.get("previous_pack_ref") != earlier["pack_ref"]:
+            return False
+    return amendments[-1]["pack_ref"] == pack_ref
 
 
 def enterprise_policy_values(pack, checks):
     """Policy values from the confirmed enterprise decision chain (base + amendments, in order).
 
-    Each amendment must name the exact bytes of the document before it and the
-    current pack. Later decisions replace earlier ones for the same key.
+    Each amendment must name the exact bytes of the document before it, and the chain
+    must reach the current pack (`decision_chain_reaches`). Later decisions replace
+    earlier ones for the same key.
     Runtime materialization rules are not scalar policy values, so they stay
     absent and are reported by the product. Returns (values, source_document_sha256).
     """
     from hashlib import sha256
     from guard.models import canonical_json
     documents = [json.loads(path.read_bytes()) for path in ENTERPRISE_DECISIONS]
-    if any(document.get("status") != "CONFIRMED" for document in documents):
+    if not decision_chain_reaches(pack.ref().model_dump(mode="json")):
         raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
-    for previous, amendment in zip(ENTERPRISE_DECISIONS, documents[1:]):
-        if (amendment["base_document"]["file_sha256"] != sha256(previous.read_bytes()).hexdigest()
-                or amendment["pack_ref"] != pack.ref().model_dump(mode="json")):
-            raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
     selected = set(checks)
     runtime_keys = {(item["check_id"], item["key"]) for item in documents[0]["runtime_materialization_required"]}
     values = {}
@@ -133,8 +193,16 @@ def kubernetes_selection(pack, environments, checks):
                                              version=env.engine.version) is not None for env in environments)}
 
 
-def build(pack, environments, checks, targets, *, sides=None, binding="after_baseline", store=".guard-campaign"):
-    """guard.toml content (dict) for one all-selected campaign over `checks`."""
+def build(pack, environments, checks, targets, *, sides=None, binding="after_baseline", store=".guard-campaign",
+          supply_window=None):
+    """guard.toml content (dict) for one all-selected campaign over `checks`.
+
+    `supply_window` (`{"checks": [...], "wait_seconds": N}`, off when None) asks for the
+    per-version supply window (2026-12-04 user decision). Its checks lose their normal-only
+    entry and run their paired roles; the per-side role files (`[check_config.<CHECK>]`
+    normal/challenge target and prepared) and `[run_binding.<CHECK>].record_producer` come
+    in `sides`, so the operator decides where the front step publishes them.
+    """
     if len(environments) != len(SIDES) or set(targets) != set(SIDES):
         raise ValueError("CAMPAIGN_TWO_SIDES_REQUIRED")
     if binding not in CANDIDATE_BINDINGS:
@@ -142,6 +210,14 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
     checks = sorted(checks)
     if not checks or len(set(checks)) != len(checks) or any(cid not in pack.checks for cid in checks):
         raise ValueError("CAMPAIGN_CHECKS_INVALID")
+    window_checks = []
+    if supply_window is not None:
+        if (type(supply_window) is not dict or set(supply_window) - {"checks", "wait_seconds"}
+                or type(supply_window.get("checks")) is not list or not supply_window["checks"]
+                or len(set(supply_window["checks"])) != len(supply_window["checks"])
+                or not set(supply_window["checks"]) <= SUPPLY_WINDOW_SUPPORTED_CHECKS & SUPPLY_WINDOW_CHECKS & set(checks)):
+            raise ValueError("CAMPAIGN_SUPPLY_WINDOW_INVALID")
+        window_checks = sorted(supply_window["checks"])
     executors = kubernetes_selection(pack, environments, checks)
     config = {
         "store": store,
@@ -152,11 +228,18 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
                    # The one-boot handoff removes the baseline Pod and loads the candidate model.
                    "transition_timeout": MAX_TRANSITION_SECONDS},
         "check_config": {cid: settings for cid in checks
-                         if cid in REVIEWED_NORMAL_CASES and (settings := reviewed_check_settings(cid))}
+                         if cid in REVIEWED_NORMAL_CASES and cid not in window_checks
+                         and (settings := reviewed_check_settings(cid))}
                          | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},
         "sides": {},
     }
-    for cid, settings in SHARED_MEMBER_CHECK_CONFIG.items():
+    if window_checks:
+        config["update"][SUPPLY_WINDOW_OPTION] = {
+            # A before-main check (SUP-03, SUP-04) needs the phased window (2026-12-04).
+            "mode": SUPPLY_WINDOW_PHASED_MODE if set(window_checks) & SUPPLY_WINDOW_BEFORE_MAIN_CHECKS else SUPPLY_WINDOW_MODE,
+            "checks": window_checks,
+            "wait_seconds": supply_window.get("wait_seconds", SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS)}
+    for cid, settings in (*SHARED_MEMBER_CHECK_CONFIG.items(), *NODE_IMAGE_PROOF_CHECK_CONFIG.items()):
         if cid in checks:
             config["check_config"].setdefault(cid, {}).update(settings)
     for side in SIDES:
@@ -181,7 +264,7 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
 
 
 def _engine_path(check_id, settings):
-    option = next(iter(ENGINE_PATH_CHECK_CONFIG.get(check_id, {})), None)
+    option = ENGINE_PATH_OPTIONS.get(check_id)
     return option is not None and type(settings) is dict and settings.get(option) is True
 
 

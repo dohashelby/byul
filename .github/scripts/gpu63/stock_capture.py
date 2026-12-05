@@ -19,7 +19,9 @@ from guard.adapters.model_inventory import inventory
 from guard.adapters.vllm_release_profiles import usage_report_profile
 from guard.adapters.vllm_startup_load import (compile_cache_profile, graph_capture_profile,
                                               safetensors_reader_profile, source_profile)
+from guard.executors.execution_scope import SENSOR_MOUNTS_SCHEMA
 from guard.executors.kubernetes_normal_startup_load import capture_startup_log_prefix
+from guard.executors.sensor_overlay_target import stock_container_record
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import capture_pipes, strict_json
 from guard.runtime.kubernetes_binding import verify_owned_pod
@@ -294,7 +296,29 @@ def strip_sensor_overlay(pod, overlay):
     return pod
 
 
-def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_environment=None, overlay=None):
+def sensor_mounts_declaration(overlay):
+    """The overlay's mounts as a separate target key: SUP-04 compares them with the running Pod.
+
+    The `guard-sensor-overlay/1` declaration LIF-01 reads stays unchanged.
+    """
+    return {"schema": SENSOR_MOUNTS_SCHEMA, "mounts": deepcopy(overlay["mounts"]),
+            "volumes": deepcopy(overlay["volumes"])}
+
+
+def _approved_template(args, container, volumes, chat_template):
+    """The enterprise-approved chat template launch (`v2-template`): one exact file, read-only."""
+    if chat_template is None:
+        return "--chat-template" not in args
+    path = chat_template["container_path"]
+    mounts = [mount for mount in container["volumeMounts"] if mount.get("mountPath") == path]
+    return (args.count("--chat-template") == 1 and args[args.index("--chat-template") + 1] == path
+            and len(mounts) == 1 and mounts[0].get("readOnly") is True
+            and not any(mounts[0].get(key) for key in ("subPath", "subPathExpr", "mountPropagation"))
+            and volumes.get(mounts[0]["name"], {}).get("hostPath") == {"path": chat_template["host_file"], "type": "File"})
+
+
+def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_environment=None, overlay=None,
+                    chat_template=None):
     if role == "engine":
         pod = strip_sensor_overlay(pod, overlay)
     spec = pod["spec"]
@@ -328,16 +352,19 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
     resources = container["resources"]
     if (container["name"] != "engine" or launch is None or container.get("command") != ENGINE_ENTRYPOINT
             or launch["command"] != ENGINE_ENTRYPOINT
-            or args != launch["argv"] or FORBIDDEN_ARGS & {argument.split("=", 1)[0] for argument in args}
+            or args != launch["argv"]
+            or (FORBIDDEN_ARGS - ({"--chat-template"} if chat_template else set())) & {argument.split("=", 1)[0] for argument in args}
+            or not _approved_template(args, container, volumes, chat_template)
             or [value for key, value in zip(args, args[1:]) if key == "--tensor-parallel-size"] != ["1"]
             or args[0] != "/models"
             or any(resources.get(kind, {}).get("nvidia.com/gpu") != "1" for kind in ("limits", "requests"))
-            or environment != expected_environment
+            or _env_rows(environment) != expected_environment
             or any([entry for entry in environment if entry.get("name") == key] != [{"name": key, "value": value}]
                    for key, value in (OFFLINE_ENV | {"VLLM_USE_V2_MODEL_RUNNER": "0"}).items())
             or any(entry.get("name") in {"PYTHONPATH", "VLLM_SERVER_DEV_MODE", "BYUL_CODE_MARKER_ROOT"}
                    for entry in environment)
-            or {mount.get("mountPath") for mount in container["volumeMounts"]} != {"/models", "/cache", "/dev/shm"}
+            or {mount.get("mountPath") for mount in container["volumeMounts"]}
+            != {"/models", "/cache", "/dev/shm", *([chat_template["container_path"]] if chat_template else [])}
             or model_mount.get("readOnly") is not True
             or any(model_mount.get(key) for key in ("subPath", "subPathExpr", "mountPropagation"))
             or model_volume.get("hostPath") != {"path": str(model), "type": "Directory"}
@@ -347,12 +374,60 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
         raise ValueError("MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED")
 
 
-def render_side(host_root, run, release, model, *, collection_probe=False):
+REQUEST_LOGGING_SCHEMA = "guard-request-logging/1"
+REQUEST_LOGGING_PROFILE = "request-info-v1"
+REQUEST_LOGGING_ENABLE_ARGS = ["--enable-log-requests"]
+
+
+def request_logging_declaration():
+    """The campaign-only request logging launch (2026-12-04 user decision, OBS-09 "로그 켜고 측정").
+
+    The same arguments and environment on both versions, taken from the reviewed native INFO
+    fixture (`fixed_native_log_profile`), not written here. It declares only what the launch
+    adds; it claims no log contract for any release (OBS-09 still looks that up per image).
+    """
+    from guard.adapters.vllm import fixed_native_log_profile
+    profile = fixed_native_log_profile(REQUEST_LOGGING_PROFILE)
+    return {"schema": REQUEST_LOGGING_SCHEMA, "profile": REQUEST_LOGGING_PROFILE,
+            "args": [*REQUEST_LOGGING_ENABLE_ARGS, "--max-log-len", str(profile["max_log_len"])],
+            "environment": dict(profile["environment"])}
+
+
+def _request_logging_release(release):
+    """The release spells request logging on as `--enable-log-requests` (or records no other spelling)."""
+    from guard.adapters.vllm_release_profiles import release_profile
+    row = release_profile(release["version"])
+    if row is None or release["image"] not in row["images"]:
+        raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    recorded = row["launch"].get("request_logging_enable_args", REQUEST_LOGGING_ENABLE_ARGS)
+    if recorded != REQUEST_LOGGING_ENABLE_ARGS:
+        raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+
+
+def _env_rows(rows):
+    """Environment rows as rendered: the API server stores an empty literal value without `value`."""
+    return [{**row, "value": ""} if type(row) is dict and "value" not in row and "valueFrom" not in row else row
+            for row in rows]
+
+
+def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
+                request_logging=False):
+    # `approved_template`: launch with the enterprise-approved guard chat template (render generation
+    # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
+    # `request_logging`: the campaign-only request logging launch (2026-12-04), appended to the rendered
+    # argv and the stock environment, so it is part of the recorded stock launch on both versions.
+    if type(request_logging) is not bool:
+        raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    logging = None
+    if request_logging:
+        _request_logging_release(release)
+        logging = request_logging_declaration()
     raw, probe_raw, metadata = lab.render(
-        UPDATE / "tests/fixtures/aws-handoff-20261026", generation="v2-default", profile="reference",
+        UPDATE / "tests/fixtures/aws-handoff-20261026", generation="v2-template" if approved_template else "v2-default",
+        profile="reference",
         run_id=run, engine_image=release["image"], engine_version=release["version"],
         model_revision=REVISION, model_id=MODEL, model_host_snapshot=str(model), host_root=str(host_root),
-        release_launch=True, max_model_len=4096,
+        release_launch=True, max_model_len=4096, extra_engine_args=logging["args"] if logging else (),
     )
     deployment, service = yaml.safe_load_all(raw)
     probe = yaml.safe_load(probe_raw)
@@ -375,6 +450,14 @@ def render_side(host_root, run, release, model, *, collection_probe=False):
     # LIF-01 source contract selects its ordinary V1 CUDA log on both releases.
     engine["command"] = list(ENGINE_ENTRYPOINT)
     engine["env"].append({"name": "VLLM_USE_V2_MODEL_RUNNER", "value": "0"})
+    if logging is not None:
+        if (metadata["launch"]["argv"][-len(logging["args"]):] != logging["args"]
+                or engine["args"] != metadata["launch"]["argv"]):
+            raise ValueError("MAIN_REQUEST_LOGGING_LAUNCH_CHANGED")
+        if {row["name"] for row in engine["env"]} & set(logging["environment"]):
+            raise ValueError("MAIN_REQUEST_LOGGING_ENV_CONFLICT")
+        engine["env"] += [{"name": name, "value": value} for name, value in logging["environment"].items()]
+        metadata["request_logging"] = deepcopy(logging)
     metadata["launch"].update(command=list(ENGINE_ENTRYPOINT), runner="v1")
     metadata["generation"] = STARTUP_GENERATION
     cache_volume, = [volume for volume in template["spec"]["volumes"] if volume["name"] == "cache"]
@@ -384,7 +467,8 @@ def render_side(host_root, run, release, model, *, collection_probe=False):
     metadata["outputs_sha256"] = {"engine.yaml": sha256_hex(canonical_json(deployment)),
                                  "probe.yaml": sha256_hex(canonical_json(probe))}
     _check_pod_spec(template, "engine", run, model, metadata["launch"],
-                    cache=cache, expected_environment=metadata["stock_environment"])
+                    cache=cache, expected_environment=metadata["stock_environment"],
+                    chat_template=metadata.get("chat_template"))
     _check_pod_spec(probe, "probe", run, model)
     return metadata, deployment, probe, cache
 
@@ -483,7 +567,8 @@ def ready_snapshot(kubeconfig, run, namespace_uid, metadata, probe_name):
     probe, = [pod for pod in pods if pod["metadata"]["name"] == probe_name]
     _check_pod_spec(engine, "engine", run, metadata["model_host_snapshot"], metadata["launch"],
                     cache=metadata["cache_path"], expected_environment=metadata["stock_environment"],
-                    overlay=metadata.get("sensor_overlay"))
+                    overlay=metadata.get("sensor_overlay"),
+                    chat_template=metadata.get("chat_template"))
     _check_pod_spec(probe, "probe", run, metadata["model_host_snapshot"])
     bindings = {role: inputs._binding(pod, namespace, role, ROLE_LABELS[role])
                 for role, pod in (("engine", engine), ("probe", probe))}
@@ -557,6 +642,32 @@ def same_environment(declared, observed):
             == observed.model_dump(mode="json", exclude=ENVIRONMENT_IDENTITY_FIELDS))
 
 
+def comparison_launch(metadata):
+    """The target's `comparison_config.launch` for one rendered stock engine.
+
+    `profile` names the stock Kubernetes reference launch only when the rendered launch is that
+    launch (the non-root wrapper entrypoint and the V1 runner); `_check_pod_spec` has already
+    compared the running Pod with it. Anything else carries no launch profile.
+    """
+    from guard.adapters import vllm
+    launch = {"argv": metadata["launch"]["argv"].copy(), "max_model_len": metadata["max_model_len"],
+              "offline_env": OFFLINE_ENV.copy()}
+    if metadata["launch"].get("command") == ENGINE_ENTRYPOINT and metadata["launch"].get("runner") == "v1":
+        launch["profile"] = vllm.KUBERNETES_REFERENCE_LAUNCH_PROFILE
+    if metadata.get("chat_template") is not None:
+        # REQ-07·SUP-03 bind the approved template the launch selects (path and bytes hash).
+        # The full declared identity the vLLM adapter supports (profile contract), read back by the executors.
+        launch["chat_template"] = {
+            "profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": metadata["chat_template"]["sha256"],
+            "container_path": metadata["chat_template"]["container_path"], "content_format": "string",
+            "request_overrides": False}
+    if metadata.get("request_logging") is not None:
+        # The same release-neutral declaration on both versions (the comparison hash includes the
+        # launch); OBS-09 admits it only when it equals the reviewed contract of the exact image.
+        launch["request_logging"] = deepcopy(metadata["request_logging"])
+    return launch
+
+
 def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
     _, _, _, bindings, before = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     args = ("-n", run, "exec", bindings["engine"]["pod"], "-c", "engine", "--")
@@ -584,11 +695,14 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
     if target["lab"] is not False:
         raise ValueError("MAIN_STOCK_TARGET_UNVERIFIED")
     target["engine"]["command"] = metadata["launch"]["command"].copy()
-    target["comparison_config"]["launch"] = {
-        "argv": metadata["launch"]["argv"].copy(), "max_model_len": metadata["max_model_len"],
-        "offline_env": OFFLINE_ENV.copy()}
+    target["comparison_config"]["launch"] = comparison_launch(metadata)
     if metadata.get("sensor_overlay") is not None:
         target["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
+        target["guard_sensor_mounts"] = sensor_mounts_declaration(metadata["sensor_overlay"])
+        # The original container under the overlay (2026-12-03 D5): mounts, volumes and environment
+        # names with value SHA-256 only. The sensor record readers admit this stock target only when
+        # the running Pod minus the declared overlay is exactly this.
+        target["guard_stock_container"] = stock_container_record(stock_engine, "engine")
     try:
         target["startup_log_prefix"] = capture_startup_log_prefix(target, env)
     except ValueError as error:

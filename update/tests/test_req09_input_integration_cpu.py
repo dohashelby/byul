@@ -126,7 +126,7 @@ def test_original_req09_definition_scope_and_public_cli_roundtrip(case):
     result = pipeline.run_req09_pipeline(**case['args'])
     assert result['pack'] == pipeline.REQ09_PACK_REF and result['capture_invocations'] == 1
     assert result['confirmed_input_violations'] == [] and result['checks']['REQ-09']['verdicts'] == {
-        'security': 'FAIL', 'functional': 'UNKNOWN', 'performance': 'UNKNOWN'}
+        'security': 'FAIL'}  # binary-v2: security axis only
     saved_result, = Store.read_only(case['args']['output_root'] / 'store').iter_kind('RES')
     assert 'CONFIRMED_VIOLATION' not in saved_result.security_failure_tags
     assert len(case['captures']) == 1 and len(case['gates']) == 2
@@ -156,7 +156,7 @@ def test_only_actual_bad_mask_or_offset_admission_is_independent_fail(case, case
     result = pipeline.run_req09_pipeline(**case['args'])
     assert result['confirmed_input_violations'] == [case_id]
     assert result['checks']['REQ-09']['verdicts']['security'] == 'FAIL'
-    assert result['checks']['REQ-09']['verdicts']['functional'] == 'UNKNOWN'
+    assert 'functional' not in result['checks']['REQ-09']['verdicts']  # binary-v2: security axis only
     assert evd(case).observations['input_endpoints_tested'].value is None
 
 

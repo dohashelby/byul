@@ -19,7 +19,9 @@ from guard.models.objects import Challenge, Observation
 SCHEMA = 'byul-signed-record/1'
 SUPPLY = (('supply_boot_record_authenticated',), None)
 # 점검별 (서명으로 받는 사실, 그 사실이 모두 참일 때만 켜는 범위 사실).
-ATTESTED = {check: SUPPLY for check in ('LIF-01', 'LIF-02', 'PLT-03', 'PLT-05', 'SUP-07', 'SUP-09', 'SUP-10', 'SUP-11', 'SUP-12', 'SUP-15')}
+# SUP-07·09·10·11·12·LIF-01은 2026-12-04 사용자 결정("빼고 DECLARED PASS", PACK-BASELINE@40)으로
+# PASS 규칙에서 기록 인증을 뺐다. 관측은 계속 수집하지만 서명이 판정을 좌우하지 않으므로 여기서 받지 않는다.
+ATTESTED = {check: SUPPLY for check in ('LIF-02', 'PLT-03', 'PLT-05', 'SUP-15')}
 ATTESTED.update({
     'OBS-01': (('required_event_producer_authenticated', 'required_event_independent_trigger_verified'), 'required_event_scope_complete'),
     'PLT-10': (('revocation_issuer_event_verified', 'revocation_provider_propagation_verified',

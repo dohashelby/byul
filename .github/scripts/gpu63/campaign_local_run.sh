@@ -6,23 +6,44 @@
 # commit, run `campaign_update.py` as root on the node, fetch `export/`, then always
 # stop the instance and remove the SSH rule this script added.
 #
+# Since 2026-12-03 the workload runs detached on the node as a transient systemd unit
+# (`byul-<run>`): this Mac only makes short, retried SSH calls (upload, start, a poll every
+# 30 s, fetch), so a dropped connection or a sleeping Mac no longer ends the workload.
+#
 # Account-specific values live outside the public repository in a private env file
 # (default ~/.byul/aws-campaign.env, mode 0600):
 #   BYUL_AWS_PROFILE BYUL_AWS_REGION BYUL_AWS_ACCOUNT BYUL_INSTANCE BYUL_INSTANCE_TYPE
 #   BYUL_SECURITY_GROUP BYUL_SSH_KEY BYUL_KNOWN_HOSTS BYUL_HOST_KEY_ALIAS
 #   BYUL_CONTEXT_SHA256 BYUL_RESIDENT_MODEL BYUL_MODEL_REFERENCE
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
+#   optional: BYUL_PREBOOT_EXPECTED_HOURS (estimate hours of a --preboot run; default BYUL_EXPECTED_HOURS)
+#   optional: BYUL_REQUALIFY_EXPECTED_HOURS (estimate hours of a --requalify run; default BYUL_EXPECTED_HOURS)
+#   optional: BYUL_RELEASE_EXPECTED_HOURS (estimate hours of a --release run; default BYUL_EXPECTED_HOURS)
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--release V[,V...]]
-#        --release V[,V...]: instead of the campaign, supported-release boot checks one after
-#        another in the same instance start (release_boot_check.py; each exact catalog image
-#        is pulled on the node first and removed again if it was not resident).
-#        campaign_local_run.sh --estimate [--config FILE]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify|--release V[,V...]]
+#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify|--release V[,V...]]
+#
+# The three mode flags are mutually exclusive; each mode has its own run root, estimate and fetch.
+#
+# --preboot: the GPU pre-boot before a campaign (`campaign_update.py --preboot`). Each version boots
+# with the campaign render and sensor overlay, is checked for readiness and torn down. No guard
+# update runs and nothing is evidence; only the `preboot/` readiness reports are fetched.
+#
+# --requalify: the producer re-qualification run (`campaign_update.py --requalify`, 2026-12-04 decision).
+# Each version boots once with the stock target and the declared re-qualification overlay, receives the
+# fixed cases and is torn down; the node then runs the negative controls and writes one bundle per
+# producer key. No guard update, no RES/EVD/RPT, no store; only `requalify/` is fetched, and the
+# candidate rows are made off the node (`update/tools/producer_requalification.py review`).
+#
+# --release V[,V...]: instead of the campaign, supported-release boot checks one after another in the
+# same instance start (release_boot_check.py; each exact catalog image is pulled on the node first and
+# removed again if it was not resident). Each release has its own root `<run>-rN`; only their
+# `export/` folders are fetched (export-rN.tar.gz). Not a comparison, not a registration.
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false release=""
+commit="" confirmed="" out="" estimate_only=false mode=campaign release=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -30,7 +51,11 @@ while [ $# -gt 0 ]; do
         --confirm-estimate) confirmed=$2; shift 2;;
         --out) out=$2; shift 2;;
         --estimate) estimate_only=true; shift;;
-        --release) release=$2; shift 2;;
+        --preboot) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }; mode=preboot; shift;;
+        --requalify) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }; mode=requalify; shift;;
+        --release) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }
+            [ $# -ge 2 ] || { echo "CAMPAIGN_RELEASE_INVALID: missing value" >&2; exit 2; }
+            mode=release; release=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
@@ -46,7 +71,14 @@ done
 
 # Same rule as the platform and the workflow: hourly x hours, rounded up to a cent, within the budget.
 number='^[0-9]+(\.[0-9]+)?$'
-for value in "$BYUL_HOURLY_USD" "$BYUL_EXPECTED_HOURS" "$BYUL_BUDGET_USD"; do
+hours=$BYUL_EXPECTED_HOURS
+[ "$mode" = preboot ] && hours=${BYUL_PREBOOT_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
+[ "$mode" = requalify ] && hours=${BYUL_REQUALIFY_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
+[ "$mode" = release ] && hours=${BYUL_RELEASE_EXPECTED_HOURS:-$BYUL_EXPECTED_HOURS}
+if [ "$mode" = release ]; then
+    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+(,[0-9]+\.[0-9]+\.[0-9]+)*$ ]] || { echo "CAMPAIGN_RELEASE_INVALID: $release" >&2; exit 2; }
+fi
+for value in "$BYUL_HOURLY_USD" "$hours" "$BYUL_BUDGET_USD"; do
     [[ "$value" =~ $number ]] || { echo "CAMPAIGN_PRICE_INVALID: $value" >&2; exit 2; }
 done
 cents_up() {  # ceil(value * 100) for a non-negative decimal
@@ -57,12 +89,12 @@ cents_up() {  # ceil(value * 100) for a non-negative decimal
     [[ "$fraction" =~ [1-9] ]] && whole=$((whole + 1))
     echo "$whole"
 }
-cents=$(cents_up "$BYUL_HOURLY_USD * $BYUL_EXPECTED_HOURS")
+cents=$(cents_up "$BYUL_HOURLY_USD * $hours")
 budget=$(echo "scale=0; ($BYUL_BUDGET_USD * 100) / 1" | bc)
 [ "$cents" -gt 0 ] && [ "$cents" -le "$budget" ] || { echo "CAMPAIGN_ESTIMATE_OVER_BUDGET" >&2; exit 2; }
 estimate=$(printf '%d.%02d' $((cents / 100)) $((cents % 100)))
 if [ "$estimate_only" = true ]; then
-    echo "estimate_usd=$estimate hourly_usd=$BYUL_HOURLY_USD hours=$BYUL_EXPECTED_HOURS budget_usd=$BYUL_BUDGET_USD"
+    echo "mode=$mode estimate_usd=$estimate hourly_usd=$BYUL_HOURLY_USD hours=$hours budget_usd=$BYUL_BUDGET_USD"
     exit 0
 fi
 [ "$confirmed" = "$estimate" ] || { echo "CAMPAIGN_ESTIMATE_NOT_CONFIRMED: estimate is $estimate" >&2; exit 2; }
@@ -70,8 +102,7 @@ fi
 repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
 images="-"
-if [ -n "$release" ]; then
-    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+(,[0-9]+\.[0-9]+\.[0-9]+)*$ ]] || { echo "CAMPAIGN_RELEASE_INVALID: $release" >&2; exit 2; }
+if [ "$mode" = release ]; then
     images=""
     for version in ${release//,/ }; do
         image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/vllm_release_profiles.json" \
@@ -82,7 +113,7 @@ if [ -n "$release" ]; then
 fi
 
 id=$(openssl rand -hex 6)
-campaign="campaign-$id"
+campaign="$mode-$id"  # A pre-boot, re-qualification or release check gets its own run root; the campaign never reuses it.
 out=${out:-"$HOME/.byul/runs/$campaign"}
 mkdir -p "$out"
 receipt() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" | tee -a "$out/milestones.log"; }
@@ -93,13 +124,19 @@ cloud() {
 describe() { cloud ec2 describe-instances --instance-ids "$BYUL_INSTANCE" | jq -er '.Reservations[0].Instances[0]'; }
 state() { describe | jq -er '.State.Name'; }
 description="byul-$campaign"
-source_cidr="" rule_id="" start_attempted=0
+source_cidr="" rule_id="" start_attempted=0 workload_running=0 unit=""
 
 cleanup() {
     rc=$?
     trap - EXIT
     trap '' INT TERM
     set +e
+    if [ "$workload_running" -eq 1 ] && [ -n "$unit" ]; then
+        # Interrupted here or unreachable: stop the detached unit first (its own namespace cleanup runs);
+        # if the node cannot be reached, the instance stop below shuts the unit down with the OS.
+        "${remote[@]}" "sudo -n systemctl stop $unit" </dev/null >>"$out/ssh.stdout" 2>>"$out/ssh.stderr" \
+            && receipt WORKLOAD_STOPPED
+    fi
     if [ "$start_attempted" -eq 1 ]; then
         [ "$(state)" != stopped ] && cloud ec2 stop-instances --instance-ids "$BYUL_INSTANCE" >"$out/stop.json"
         cloud ec2 wait instance-stopped --instance-ids "$BYUL_INSTANCE"
@@ -160,76 +197,353 @@ receipt HOST_KEY_AND_SUDO_VERIFIED
 
 stage="/var/tmp/byul-$campaign"
 git -C "$repo" archive --format=tar.gz "$commit" >"$out/source.tar.gz"
-"${remote[@]}" "mkdir -m 700 $stage" </dev/null
-"${remote[@]}" "cat > $stage/source.tar.gz" <"$out/source.tar.gz"
-"${remote[@]}" "cat > $stage/model-reference.json" <"$BYUL_MODEL_REFERENCE"
-test "$("${remote[@]}" "sha256sum $stage/source.tar.gz" </dev/null | cut -d ' ' -f 1)" = "$(shasum -a 256 "$out/source.tar.gz" | cut -d ' ' -f 1)"
+
+# Short SSH calls only from here on (2026-12-03: an operator network drop in one long session killed
+# the workload mid-boot). Each call retries a dropped connection (ssh exit 255) a few times.
+remote_status() {  # one short remote command; returns its status, retrying only ssh failures
+    local attempt status
+    for attempt in 1 2 3 4 5; do
+        status=0
+        "${remote[@]}" "$1" </dev/null >>"$out/ssh.stdout" 2>>"$out/ssh.stderr" || status=$?
+        [ "$status" -ne 255 ] && return "$status"
+        [ "$attempt" -lt 5 ] && { receipt "SSH_RETRY $attempt"; sleep 10; }
+    done
+    return 255
+}
+upload() {  # local file -> remote path, verified by SHA-256, a few attempts
+    local want got attempt
+    want=$(shasum -a 256 "$1" | cut -d ' ' -f 1)
+    for attempt in 1 2 3 4; do
+        if "${remote[@]}" "cat > $2" <"$1" 2>>"$out/ssh.stderr"; then
+            got=$("${remote[@]}" "sha256sum $2" </dev/null 2>>"$out/ssh.stderr" | cut -d ' ' -f 1) || got=""
+            [ "$got" = "$want" ] && return 0
+        fi
+        [ "$attempt" -lt 4 ] && { receipt "UPLOAD_RETRY ${2##*/} $attempt"; sleep 10; }
+    done
+    return 1
+}
+fetch() {  # remote command output -> local file (whole or nothing); $2 gzip also checks the archive
+    local file=$1 check=$2 attempt
+    for attempt in 1 2 3 4 5; do
+        if "${remote[@]}" "$3" </dev/null >"$file.part" 2>>"$out/ssh.stderr" \
+                && { [ "$check" != gzip ] || gzip -t "$file.part" 2>/dev/null; }; then
+            mv -f "$file.part" "$file"
+            return 0
+        fi
+        [ "$attempt" -lt 5 ] && { receipt "FETCH_RETRY ${file##*/} $attempt"; sleep 10; }
+    done
+    rm -f "$file.part"
+    return 1
+}
+
+# A fresh stage (never an existing one someone else made); a retried mkdir accepts only its own directory.
+remote_status "mkdir -m 700 $stage 2>/dev/null || { test -d $stage && test ! -L $stage && test -O $stage; }" \
+    || { receipt UPLOAD_FAILED; exit 3; }
+upload "$out/source.tar.gz" "$stage/source.tar.gz" || { receipt UPLOAD_FAILED; exit 3; }
+upload "$BYUL_MODEL_REFERENCE" "$stage/model-reference.json" || { receipt UPLOAD_FAILED; exit 3; }
 receipt SOURCE_UPLOADED
 
-runner_status=0
-"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "${release:--}" "$images" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
+# Same limits as before: the pre-boot is two short boots and teardowns (60m), the campaign the full
+# one-boot run (190m). The re-qualification is two boots with the fixed cases plus the host-side
+# controls (100m). A release check is one boot per release (60m each, bounded inside release.sh) plus
+# at most 20m per release for its image pull and the check's 3.5m kill-after (85m per release); the
+# unit bounds the whole sequence. The unit itself ends
+# at most 15 minutes after that (systemd RuntimeMaxSec), and this Mac stops waiting 10 minutes after
+# the unit's own end.
+release_count=0
+[ "$mode" = release ] && release_count=$(awk -F, '{print NF}' <<<"$release")
+case "$mode" in
+    preboot) limit_minutes=60 session_minutes=70;;
+    requalify) limit_minutes=100 session_minutes=110;;
+    release) limit_minutes=$((release_count * 85)) session_minutes=$((release_count * 85 + 10));;
+    *) limit_minutes=190 session_minutes=200;;
+esac
+runtime_max=$(( (limit_minutes + 15) * 60 ))
+unit="byul-$campaign"
+
+# Preparation (as the SSH user, short and repeatable): extract the source and sync the offline venv.
+prepare_status=1
+for attempt in 1 2 3; do
+    prepare_status=0
+    "${remote[@]}" bash -s -- "$stage" "$campaign" "$mode" >>"$out/prepare.stdout" 2>>"$out/prepare.stderr" <<'REMOTE' || prepare_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2 context=$3 model=$4 releases=$5 images=$6
+stage=$1 campaign=$2 mode=$3
 cd "$stage"
+# A retry after a dropped connection waits for any earlier preparation still running, then starts over.
+exec 9>"$stage/prepare.lock"
+flock 9
+rm -rf tree
 mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree
 uv=$(command -v uv || echo "$HOME/.local/bin/uv")
-env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
-cd tree/update
-front() {  # root, front-step script and its own arguments
-    local root=$1; shift
-    sudo -n install -d -m 0700 "/srv/byul-a/$root"
-    sudo -n env PYTHONDONTWRITEBYTECODE=1 KUBECONFIG=/etc/kubernetes/admin.conf \
-        BYUL_SESSION_DEADLINE="$(date -u -d '+200 minutes' +%Y-%m-%dT%H:%M:%SZ)" BYUL_GPU63_RUN_ROOT=/srv/byul-a \
-        BYUL_EXPECTED_CONTEXT_SHA256="$context" BYUL_VERIFIED_RESIDENT_MODEL="$model" \
-        PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
-        timeout --signal=TERM --kill-after=210s 190m "$stage/tree/update/.venv/bin/python" -B \
-        "$stage/tree/.github/scripts/gpu63/$1" "${@:2}" --root "/srv/byul-a/$root" \
-        --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model"
-}
-if [ "$releases" = - ]; then
-    front "$campaign" campaign_update.py
+timeout 900 env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
+# A release check makes one root per release itself (`<run>-rN`, release.sh); every other mode uses `<run>`.
+[ "$mode" = release ] || sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
+REMOTE
+    [ "$prepare_status" -ne 255 ] && break
+    [ "$attempt" -lt 3 ] && { receipt "SSH_RETRY prepare $attempt"; sleep 10; }
+done
+[ "$prepare_status" -eq 0 ] || { receipt "WORKLOAD_PREPARE_FAILED $prepare_status"; exit 3; }
+receipt WORKLOAD_PREPARED
+
+# Detached start: the workload runs on the node as a transient systemd unit, so an SSH drop or a
+# sleeping Mac no longer ends it. The unit's main process forwards one SIGTERM (KillMode=mixed) to
+# `timeout`, which passes it to the front step (its own namespace cleanup), and records the exit status.
+start_status=1
+for attempt in 1 2 3; do
+    start_status=0
+    "${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" \
+        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:--}" "$images" \
+        >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
+set -euo pipefail
+umask 077
+stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9 releases=${10} images=${11}
+# Idempotent: a start retried after a dropped connection never starts a second workload.
+if [ -e "$stage/workload.once" ] || [ -e "$stage/workload.started" ] || [ -e "$stage/workload.exit" ] \
+        || systemctl is-active --quiet "$unit" \
+        || [ "$(systemctl show -p LoadState --value "$unit" 2>/dev/null)" = loaded ]; then
+    echo already-started
     exit 0
 fi
-# Supported-release boot checks, one after another on the same node: the exact catalog
-# image (linux/amd64 manifest digest) is pulled, checked and, if it was not resident
-# before, removed again so the next release has room for its unpacked layers.
+extra=()
+[ "$mode" = preboot ] && extra=(--preboot)
+[ "$mode" = requalify ] && extra=(--requalify)
+if [ "$mode" = release ]; then
+    cat >"$stage/release.sh" <<'RELEASE'
+# Supported-release boot checks one after another on the same node (root, inside the transient unit).
+# The exact catalog image (linux/amd64 manifest digest) is pulled, checked and, if it was not resident
+# before, removed again so the next release has room for its unpacked layers. Each release has its own
+# root `<run>-rN`, its own 60m limit and session deadline. One SIGTERM stops the current check (its own
+# namespace cleanup) and starts no further release.
+set -u
+stage=$1 campaign=$2 model=$3 releases=$4 images=$5
 IFS=, read -r -a versions <<<"$releases"
 IFS=, read -r -a refs <<<"$images"
-status=0
+if [ "${#versions[@]}" -eq 0 ] || [ "${#versions[@]}" -ne "${#refs[@]}" ]; then
+    echo "RELEASE_IMAGE_LIST_MISMATCH" >&2; exit 2
+fi
+child="" stopping=0 status=0
+trap 'stopping=1; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM
+run_child() {  # run "$@" in the background so one SIGTERM reaches it; returns its exit status
+    local rc=0
+    "$@" &
+    child=$!
+    wait "$child" || rc=$?
+    while kill -0 "$child" 2>/dev/null; do
+        rc=0
+        wait "$child" || rc=$?
+    done
+    child=""
+    return "$rc"
+}
 for index in "${!versions[@]}"; do
+    if [ "$stopping" -ne 0 ]; then status=143; break; fi
     version=${versions[$index]} image=${refs[$index]} root="$campaign-r$((index + 1))"
     resident=false
-    sudo -n ctr -n k8s.io images ls -q "name==$image" | grep -qx "$image" && resident=true
+    listed=$(ctr -n k8s.io images ls -q "name==$image") || { echo "RELEASE_IMAGE_LIST_FAILED $version" >&2; status=5; continue; }
+    grep -qxF "$image" <<<"$listed" && resident=true
     if [ "$resident" = false ]; then
         avail=$(df --output=avail -B1G /var/lib/containerd | tail -n 1 | tr -d " ")
-        if [ "$avail" -lt 40 ]; then
+        if ! [[ "$avail" =~ ^[0-9]+$ ]] || [ "$avail" -lt 40 ]; then
             echo "RELEASE_IMAGE_DISK_INSUFFICIENT $version ${avail}G" >&2; status=5; continue
         fi
-        sudo -n ctr -n k8s.io images pull --platform linux/amd64 "$image" >/dev/null || { echo "RELEASE_IMAGE_PULL_FAILED $version" >&2; status=5; continue; }
+        if ! run_child timeout --signal=TERM 20m ctr -n k8s.io images pull --platform linux/amd64 "$image" >/dev/null; then
+            echo "RELEASE_IMAGE_PULL_FAILED $version" >&2; status=5
+            # A partial pull of an image that was not resident is removed again.
+            ctr -n k8s.io images rm "$image" >/dev/null 2>&1 || true
+            continue
+        fi
     fi
+    install -d -m 0700 "/srv/byul-a/$root"
     echo "RELEASE_CHECK_START $version $root"
     rc=0
-    front "$root" release_boot_check.py --version "$version" || rc=$?
+    run_child env BYUL_SESSION_DEADLINE="$(date -u -d '+70 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
+        timeout --signal=TERM --kill-after=210s 60m "$stage/tree/update/.venv/bin/python" -B \
+        "$stage/tree/.github/scripts/gpu63/release_boot_check.py" --version "$version" --root "/srv/byul-a/$root" \
+        --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model" || rc=$?
     echo "RELEASE_CHECK_EXIT $version $rc"
     [ "$rc" -eq 0 ] || status=$rc
     if [ "$resident" = false ]; then
-        sudo -n ctr -n k8s.io images rm "$image" >/dev/null || echo "RELEASE_IMAGE_REMOVE_FAILED $version" >&2
+        ctr -n k8s.io images rm "$image" >/dev/null || echo "RELEASE_IMAGE_REMOVE_FAILED $version" >&2
     fi
 done
 exit "$status"
-REMOTE
-printf '%s\n' "$runner_status" >"$out/workload.exit"
-receipt "FRONT_STEP_EXIT_$runner_status"
-roots=("$campaign")
-[ -n "$release" ] && { roots=(); n=$(awk -F, '{print NF}' <<<"$release"); for i in $(seq 1 "$n"); do roots+=("$campaign-r$i"); done; }
-for root in "${roots[@]}"; do
-    if "${remote[@]}" "sudo -n test -d /srv/byul-a/$root/export" </dev/null; then
-        name=export.tar.gz
-        [ "$root" = "$campaign" ] || name="export-${root##*-}.tar.gz"
-        "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$root --ignore-failed-read export store update" </dev/null >"$out/$name"
-        receipt "EXPORT_RECEIVED $root"
-    fi
+RELEASE
+    workload=(/bin/bash "$stage/release.sh" "$stage" "$campaign" "$model" "$releases" "$images")
+else
+    workload=("$stage/tree/update/.venv/bin/python" -B
+        "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign"
+        --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model"
+        ${extra[@]+"${extra[@]}"})
+fi
+cat >"$stage/unit.sh" <<'UNIT'
+# Main process of the transient unit (root): run the workload, forward one SIGTERM, record its exit status.
+stage=$1
+shift
+# Run the workload once per run root. A restart of this unit from outside (14th campaign, 2026-12-04:
+# the same unit was stopped and started again on the node) must not run the front step a second time
+# over the first run's export, nor erase its output. mkdir is the atomic once-marker.
+if ! mkdir "$stage/workload.once" 2>/dev/null; then
+    printf '%s REFUSED_SECOND_START invocation=%s\n' "$(date -u +%FT%TZ)" "${INVOCATION_ID:-unknown}" >>"$stage/workload.starts"
+    exit 0
+fi
+exec >>"$stage/workload.stdout" 2>>"$stage/workload.stderr" </dev/null
+printf '%s START pid=%s invocation=%s\n' "$(date -u +%FT%TZ)" "$$" "${INVOCATION_ID:-unknown}" >>"$stage/workload.starts"
+: >"$stage/workload.started"
+"$@" &
+child=$!
+trap 'printf "%s SIGTERM_RECEIVED\n" "$(date -u +%FT%TZ)" >>"$stage/workload.starts"; kill -TERM "$child" 2>/dev/null || true' TERM
+status=0
+wait "$child" || status=$?
+while kill -0 "$child" 2>/dev/null; do
+    status=0
+    wait "$child" || status=$?
 done
+printf '%s EXIT status=%s\n' "$(date -u +%FT%TZ)" "$status" >>"$stage/workload.starts"
+printf '%s\n' "$status" >"$stage/workload.exit.part"
+mv -f "$stage/workload.exit.part" "$stage/workload.exit"
+UNIT
+# The same environment, limit and command as the earlier `sudo -n env ... timeout ...` call.
+# UMask 0022 as under sudo: the engine (uid 2000) must read the sensor chain and lifecycle assets the
+# front step writes; private journal folders are set to 0700 for uid 2000 explicitly (2026-12-04 pre-boot).
+sudo -n systemd-run --unit="$unit" --collect --quiet --description="byul $campaign" \
+    -p RuntimeMaxSec="$runtime_max" -p KillMode=mixed -p TimeoutStopSec=330 -p UMask=0022 \
+    -p WorkingDirectory="$stage/tree/update" \
+    --setenv=HOME=/root --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
+    --setenv=PYTHONDONTWRITEBYTECODE=1 --setenv=KUBECONFIG=/etc/kubernetes/admin.conf \
+    --setenv=BYUL_SESSION_DEADLINE="$(date -u -d "+$session minutes" +%Y-%m-%dT%H:%M:%SZ)" \
+    --setenv=BYUL_GPU63_RUN_ROOT=/srv/byul-a \
+    --setenv=BYUL_EXPECTED_CONTEXT_SHA256="$context" --setenv=BYUL_VERIFIED_RESIDENT_MODEL="$model" \
+    --setenv=PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
+    /bin/bash "$stage/unit.sh" "$stage" \
+    timeout --signal=TERM --kill-after=210s "${limit}m" "${workload[@]}"
+# unit.sh writes workload.started itself (as root, before the workload starts); touching it here
+# would race that write and fail with EACCES on the root-owned 0600 marker.
+echo started
+REMOTE
+    [ "$start_status" -ne 255 ] && break
+    [ "$attempt" -lt 3 ] && { receipt "SSH_RETRY start $attempt"; sleep 10; }
+done
+[ "$start_status" -eq 0 ] || { receipt "WORKLOAD_START_FAILED $start_status"; exit 3; }
+workload_running=1
+started_epoch=$(date +%s)
+receipt WORKLOAD_STARTED_DETACHED
+
+# Poll with short SSH calls. One failed poll is never a workload failure: the Mac may be offline.
+poll() {  # prints "<exit status|none> <unit state>"
+    local line
+    line=$("${remote[@]}" "s=\$(sudo -n cat $stage/workload.exit 2>/dev/null || echo none); a=\$(systemctl is-active $unit 2>/dev/null); echo \"\$s \${a:-unknown}\"" \
+        </dev/null 2>>"$out/ssh.stderr") || return 1
+    [[ "$line" =~ ^([0-9]+|none)\ [a-z-]+$ ]] || return 1
+    printf '%s\n' "$line"
+}
+stop_workload() {  # systemctl stop waits for the unit (TERM -> front-step cleanup, at most TimeoutStopSec)
+    local attempt
+    for attempt in 1 2 3; do
+        if "${remote[@]}" "sudo -n systemctl stop $unit" </dev/null >>"$out/ssh.stdout" 2>>"$out/ssh.stderr"; then
+            receipt WORKLOAD_STOPPED
+            return 0
+        fi
+        [ "$attempt" -lt 3 ] && sleep 10
+    done
+    receipt WORKLOAD_STOP_UNVERIFIED
+    return 1
+}
+runner_status="" failures=0 gone=0
+local_deadline=$(( $(date +%s) + runtime_max + 600 ))
+while :; do
+    if line=$(poll); then
+        [ "$failures" -gt 0 ] && receipt "POLL_RESUMED after $failures"
+        failures=0
+        read -r seen unit_state <<<"$line"
+        if [ "$seen" != none ]; then
+            runner_status=$seen
+            receipt WORKLOAD_FINISHED
+            break
+        fi
+        case "$unit_state" in
+            active|activating|deactivating|reloading) gone=0;;
+            *)  # The unit ended without a recorded status (killed hard): confirm once more first.
+                gone=$((gone + 1))
+                if [ "$gone" -ge 2 ]; then runner_status=125; receipt WORKLOAD_EXIT_UNRECORDED; break; fi;;
+        esac
+        if [ "$(date +%s)" -ge "$local_deadline" ]; then
+            receipt WORKLOAD_DEADLINE_PASSED
+            stop_workload || true
+            line=$(poll) && read -r seen unit_state <<<"$line" || seen=none
+            if [ "$seen" != none ]; then runner_status=$seen; else runner_status=124; fi
+            break
+        fi
+    else
+        failures=$((failures + 1))
+        if [ "$failures" -eq 1 ] || [ $((failures % 10)) -eq 0 ]; then receipt "POLL_RETRY $failures"; fi
+        # Unreachable well past the deadline: stop waiting; the cleanup stops the instance (and the unit).
+        if [ "$(date +%s)" -ge $((local_deadline + 600)) ]; then
+            runner_status=255
+            receipt WORKLOAD_UNREACHABLE
+            break
+        fi
+    fi
+    sleep 30
+done
+workload_running=0
+[ "$runner_status" = 255 ] && workload_running=1  # still possibly running: the cleanup tries a stop
+fetch "$out/workload.stdout" plain "sudo -n cat $stage/workload.stdout" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE stdout"
+fetch "$out/workload.stderr" plain "sudo -n cat $stage/workload.stderr" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE stderr"
+# Who started or stopped the unit (14th campaign: an outside restart ran the front step twice). Reads only.
+fetch "$out/workload.starts" plain "sudo -n cat $stage/workload.starts" || receipt "WORKLOAD_OUTPUT_UNAVAILABLE starts"
+fetch "$out/node-journal.txt" plain "sudo -n journalctl -o short-iso --no-pager --since @$((started_epoch - 120)) -u $unit -u apt-daily.service -u apt-daily-upgrade.service -u unattended-upgrades.service -u kubelet -u containerd 2>&1 | tail -n 400; echo '--- sudo'; sudo -n journalctl -o short-iso --no-pager --since @$((started_epoch - 120)) _COMM=sudo 2>&1 | tail -n 200; echo '--- needrestart'; sudo -n journalctl -o short-iso --no-pager --since @$((started_epoch - 120)) 2>&1 | grep -iE 'needrestart|unattended|dpkg' | tail -n 100" \
+    || receipt "NODE_JOURNAL_UNAVAILABLE"
+starts=$(grep -c ' START ' "$out/workload.starts" 2>/dev/null) || true; starts=${starts:-0}
+refused=$(grep -c REFUSED_SECOND_START "$out/workload.starts" 2>/dev/null) || true; refused=${refused:-0}
+if [ "$starts" -gt 1 ] || [ "$refused" -gt 0 ]; then receipt "WORKLOAD_RESTART_DETECTED starts=$starts refused=$refused"; fi
+printf '%s\n' "$runner_status" >"$out/workload.exit"
+if [ "$mode" = preboot ]; then
+    # Readiness reports only (not evidence, not a run): preboot.json and preboot-<version>.json.
+    receipt "PREBOOT_EXIT_$runner_status"
+    if remote_status "sudo -n test -d /srv/byul-a/$campaign/preboot"; then
+        if fetch "$out/preboot.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$campaign preboot"; then
+            receipt PREBOOT_REPORT_RECEIVED
+        else
+            receipt PREBOOT_REPORT_FETCH_FAILED
+        fi
+    fi
+    exit "$runner_status"
+fi
+if [ "$mode" = requalify ]; then
+    # Qualification bundles only (no RES/EVD/RPT, no store, not a run): requalify.json and per version bundles.
+    receipt "REQUALIFY_EXIT_$runner_status"
+    if remote_status "sudo -n test -d /srv/byul-a/$campaign/requalify"; then
+        if fetch "$out/requalify.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$campaign requalify"; then
+            receipt REQUALIFY_REPORT_RECEIVED
+        else
+            receipt REQUALIFY_REPORT_FETCH_FAILED
+        fi
+    fi
+    exit "$runner_status"
+fi
+if [ "$mode" = release ]; then
+    # Boot-check exports only (not a comparison, not a registration): one export-rN.tar.gz per release root.
+    receipt "RELEASE_EXIT_$runner_status"
+    for index in $(seq 1 "$release_count"); do
+        root="$campaign-r$index"
+        if remote_status "sudo -n test -d /srv/byul-a/$root/export"; then
+            if fetch "$out/export-r$index.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$root --ignore-failed-read export store update"; then
+                receipt "EXPORT_RECEIVED $root"
+            else
+                receipt "EXPORT_FETCH_FAILED $root"
+            fi
+        fi
+    done
+    exit "$runner_status"
+fi
+receipt "FRONT_STEP_EXIT_$runner_status"
+if remote_status "sudo -n test -d /srv/byul-a/$campaign/export"; then
+    if fetch "$out/export.tar.gz" gzip "sudo -n tar -czf - -C /srv/byul-a/$campaign --ignore-failed-read export store update"; then
+        receipt EXPORT_RECEIVED
+    else
+        receipt EXPORT_FETCH_FAILED
+    fi
+fi
 exit "$runner_status"

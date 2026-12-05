@@ -47,8 +47,11 @@ def test_native23_seals_after_idle_window_before_normal_control_and_emits_origin
  assert events==['snapshot','before','disconnect',('wait',.001),'seal','after','capture']
  assert normal['succeeded']and summary['post_disconnect_observation_wait_ms']==1
  assert {'activation_steps','activation_violations','activation_missing','activation_scope_complete'}<=observations.keys()
- expected=damage=='none';assert observations['activation_scope_complete']['value']is expected and observations['termination_scope_complete']['value']is expected
- if not expected:assert observations['activation_missing']['value']
+ expected=damage=='none';assert observations['termination_scope_complete']['value']is expected
+ # The cancel case is not sent (pinned transport), so the activation scope never completes here.
+ assert observations['activation_scope_complete']['value']is False
+ assert observations['activation_missing']['value'][-1]==executor.CANCEL_MISSING
+ if not expected:assert observations['activation_missing']['value'][:-1]
  assert not observations['activation_violations']['value']
 
 
@@ -73,3 +76,42 @@ def test_termination_observation_abort_has_a_specific_diagnostic(monkeypatch, ga
     result = executor.KubernetesRequestTerminationExecutor({})._finish(ctx)
     assert result.status == (ExecStatus.ABORTED if gap else ExecStatus.COMPLETED)
     assert result.abort_reason == expected
+
+
+def test_lif10_challenges_follow_the_pack_steps_and_never_claim_the_unsent_cancel():
+ from pathlib import Path
+ from guard.models import load_pack
+ steps=load_pack(Path(__file__).resolve().parents[1]/'packs/PACK-BASELINE').checks['LIF-10'].challenge_steps
+ replies={'disconnect':{'attempted':True,'expected_client_close':True},'after':{'attempted':True,'outcome':200}}
+ rows=executor.termination_challenges(steps,replies,captured=True)
+ assert [r['step'] for r in rows]==list(steps)
+ # The cancel stand-in is not admitted by the pinned transport: step 1 is never attempted.
+ assert [r['attempted'] for r in rows]==[False,True,True]
+ assert rows[0]['observations']['cancel_sent'] is False and rows[0]['observations']['connection_close_applied'] is True
+ assert [r['attempted'] for r in executor.termination_challenges(steps,replies,captured=False)]==[False,False,True]
+ unclosed={**replies,'disconnect':{'attempted':True,'expected_client_close':False}}
+ assert [r['attempted'] for r in executor.termination_challenges(steps,unclosed,captured=True)]==[False,False,True]
+ assert [r['attempted'] for r in executor.termination_challenges(steps,{},captured=True)]==[False,False,False]
+ assert executor.termination_challenges((),replies,captured=True)==[]
+
+
+def test_lif10_exit_anchor_is_the_requests_earliest_own_row_not_the_disconnect():
+ # EXAMPLE rows: the request's ASGI start (100) and native rows in another process (150)
+ # come before the disconnect row (500); the exit path must be anchored at 100 and the
+ # process holding the native row is owned (never takes the exit path).
+ native,asgi='n'*64,'a'*64
+ def rec(*rows):return {'capture':{'records':[{'event':'START','monotonic_ns':1,'payload':{}},*rows]}}
+ packet={'recordings':[
+  rec({'event':'ASGI','monotonic_ns':100,'payload':{'request_sha256':asgi,'phase':'REQUEST'}},
+      {'event':'ASGI','monotonic_ns':500,'payload':{'request_sha256':asgi,'phase':'DISCONNECT_RECEIVED'}}),
+  rec({'event':'NATIVE','monotonic_ns':150,'payload':{'point':'Scheduler.schedule','phase':'RETURN',
+       'requests':[{'request_sha256':native}]}}),
+  rec({'event':'NATIVE','monotonic_ns':90,'payload':{'point':'Scheduler.schedule','phase':'RETURN',
+       'requests':[{'request_sha256':'o'*64}]}})]}
+ anchor={'recording':0,'monotonic_ns':500,'native_request_sha256':native,'asgi_request_sha256':asgi}
+ assert executor.exit_own_rows(packet,anchor)==(100,{0,1})
+ # Unknown or unreadable anchors give no exit path at all.
+ assert executor.exit_own_rows(packet,{})==(None,set())
+ assert executor.exit_own_rows(packet,{**anchor,'monotonic_ns':None})==(None,set())
+ broken={'recordings':[rec({'event':'ASGI','monotonic_ns':'x','payload':{'request_sha256':asgi}})]}
+ assert executor.exit_own_rows(broken,anchor)==(None,set())

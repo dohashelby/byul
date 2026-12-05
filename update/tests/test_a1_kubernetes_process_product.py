@@ -16,7 +16,7 @@ from guard.executors.kubernetes_credential_exposure import KubernetesCredentialE
 from guard.models import canonical_json, sha256_hex
 from guard.runtime import kubernetes_http, kubernetes_process, kubernetes_process_mounts
 from guard.store import Store
-from tests.builders import baseline_pack, policy, T0
+from tests.builders import assert_security_only, baseline_pack, policy, T0
 from tests.test_kubernetes_process_consumers import (ProcessWorld, PERMISSION_VALUES, CREDENTIAL_VALUES, PRIVATE)
 from tests.test_model_preparation_integration import full_inputs
 
@@ -97,8 +97,7 @@ def test_registered_process_cli_preserves_origin_facts_failures_and_exact_refs(
     assert evd.normal_control.attempted and evd.normal_control.succeeded is (normal_mode is None)
     assert res.verdicts.security.value == 'FAIL'
     assert ('CONFIRMED_VIOLATION' in res.security_failure_tags) == (check_id == 'PLT-01' and kind != 'normal')
-    assert res.verdicts.functional.value==('FAIL' if normal_mode=='denied' else 'UNKNOWN')
-    assert res.verdicts.performance.value=='UNKNOWN'
+    assert_security_only(res)
     assert evd.observations['process_scan_complete'].value is False
     if check_id=='PLT-01':
         assert evd.observations['permission_scan_complete'].value is False

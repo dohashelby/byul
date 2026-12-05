@@ -511,3 +511,126 @@ def test_report_view_served_with_detail(tmp_path):
         report = c.get(f"/api/update/results/{rid}").json()["report"]
         assert report["overall"] == "UNKNOWN" and report["counts"]["manual_required"] == 76
         assert report["checks"][0]["question"]
+
+
+# --- binary-v2 보고서 화면(2026-12-04 결정: 보안 PASS/FAIL만, FAIL마다 사유) --------------------
+
+
+def _binary_v2_rpt() -> dict:
+    """합성 update RPT를 binary-v2 모양으로 줄인다. 행 4개: 위반 확인 회귀, 미입증 FAIL(위조 REGRESSED 표기),
+    미입증 비교 불가, 후보 쪽 판정 없음."""
+    rpt = load_json(FIXTURES / "update" / "synthetic-update-mode.rpt.json")
+    rpt["security_verdict_version"] = "binary-v1"
+    rpt["verdict_version"] = "binary-v2"
+    rows = copy.deepcopy(rpt["by_check"][:4])
+    for row in rows:
+        row["selected"] = True
+        row["comparison_reasons"] = []
+        for side in ("baseline", "candidate"):
+            if isinstance(row.get(side), dict):
+                row[side]["security"] = "PASS"
+                row[side].pop("security_failure_tags", None)
+                # 이전 판정 값이 남아 있어도 v2 화면은 기능·성능을 보이지 않아야 한다.
+                row[side]["functional"] = "PASS"
+                row[side]["performance"] = "FAIL"
+        row["functional_comparison"] = "NO_CHANGE"
+    confirmed, unverified, not_comparable, missing = rows
+    confirmed["candidate"].update(security="FAIL", security_failure_tags=["CONFIRMED_VIOLATION"])
+    confirmed["comparison"] = "REGRESSED"
+    unverified["candidate"].update(security="FAIL", security_failure_tags=["NOT_RUN", "INSUFFICIENT_EVIDENCE"])
+    unverified["comparison"] = "REGRESSED"  # guard v2는 내지 않지만, 화면이 미입증 FAIL을 회귀로 세지 않는지 본다
+    not_comparable["candidate"].update(security="FAIL", security_failure_tags=["ABORTED", "CONDITIONS_UNMET"])
+    not_comparable["comparison"] = "NOT_COMPARABLE"
+    not_comparable["comparison_reasons"] = ["CANDIDATE_SECURITY_UNVERIFIED"]
+    missing.pop("candidate")
+    missing["comparison"] = "NOT_COMPARABLE"
+    missing["comparison_reasons"] = ["EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT"]
+    rpt["by_check"] = rows
+    rpt["content_sha256"] = report_content_sha256(rpt)
+    return rpt
+
+
+def test_binary_v2_report_view_splits_failures_without_unknown(contracts):
+    from byul_platform.sources.update import ReportEntry
+
+    rpt = _binary_v2_rpt()
+    vr = rpt_to_verification_result(rpt)
+    assert contracts.errors("verification-result", vr) == []
+    # 계약에는 verdict_version 필드가 없다(제안만). 계약 문서로 옮기지 않는다.
+    assert "verdict_version" not in vr and vr["security_verdict_version"] == "binary-v1"
+    ids = [row["check_id"] for row in rpt["by_check"]]
+    raw = {row["check_id"]: row for row in rpt["by_check"]}
+    view = report_view(vr, ReportEntry(vr, raw, None, verdict_version="binary-v2"))
+
+    assert view["verdict_version"] == "binary-v2"
+    heads = {c["check_id"]: c["headline"] for c in view["checks"]}
+    # 판정이 없는 쪽을 UNKNOWN으로 채우지 않는다
+    assert heads == {ids[0]: "FAIL", ids[1]: "FAIL", ids[2]: "FAIL", ids[3]: None}
+    assert "UNKNOWN" not in heads.values()
+    assert view["counts"]["unknown"] == 0 and view["focus"]["unknown"] == []
+    assert view["counts"]["fail"] == 3
+    # 미입증 FAIL은 REGRESSED 표기가 있어도 회귀로 세지 않는다
+    assert view["focus"]["regressed"] == [ids[0]] and view["counts"]["regressed"] == 1
+    assert view["focus"]["fail"] == []
+    assert view["failures"] == {
+        "confirmed": [ids[0]],
+        "unverified": [ids[1], ids[2]],
+        # 대표 사유: 위반 확인 → 증거 부족 → 판정 기준 부재 → 조건 미충족 → 미실행 → 실행 실패 순서의 첫 태그
+        "unverified_by_reason": {"INSUFFICIENT_EVIDENCE": [ids[1]], "CONDITIONS_UNMET": [ids[2]]},
+    }
+    # 기능·성능은 판정하지 않으므로 화면 자료에서 뺀다. 태그와 비교 사유는 그대로 둔다.
+    for check in view["checks"]:
+        assert check["functional_comparison"] is None
+        for side in ("baseline", "candidate"):
+            if check[side] is not None:
+                assert check[side]["functional"] is None and check[side]["performance"] is None
+    by_id = {c["check_id"]: c for c in view["checks"]}
+    assert by_id[ids[2]]["candidate"]["security_failure_tags"] == ["ABORTED", "CONDITIONS_UNMET"]
+    assert by_id[ids[2]]["comparison_reasons"] == ["CANDIDATE_SECURITY_UNVERIFIED"]
+    assert by_id[ids[1]]["comparison"] == "REGRESSED"  # 원본 값은 바꾸지 않는다(계산만 따로)
+
+
+def test_v1_report_view_keeps_previous_rules_with_same_rows(contracts):
+    """같은 행이라도 v1 보고서(entry 없음 또는 판본 없음)는 이전 규칙 그대로 보인다."""
+    from byul_platform.sources.update import ReportEntry
+
+    rpt = _binary_v2_rpt()
+    rpt.pop("verdict_version")
+    rpt["content_sha256"] = report_content_sha256(rpt)
+    vr = rpt_to_verification_result(rpt)
+    assert contracts.errors("verification-result", vr) == []
+    ids = [row["check_id"] for row in rpt["by_check"]]
+    for entry in (None, ReportEntry(vr, None, None)):
+        view = report_view(vr, entry)
+        assert view["verdict_version"] is None
+        heads = {c["check_id"]: c["headline"] for c in view["checks"]}
+        assert heads[ids[3]] == "UNKNOWN"
+        assert view["focus"]["regressed"] == [ids[0], ids[1]]
+        assert view["focus"]["fail"] == [ids[2]]
+        assert view["focus"]["unknown"] == [ids[3]]
+        assert view["counts"]["unknown"] == 1 and view["counts"]["regressed"] == 2
+        assert view["checks"][0]["functional_comparison"] == "NO_CHANGE"
+        assert view["checks"][0]["candidate"]["functional"] == "PASS"
+        # 나눔 자료는 같이 내지만(태그 규칙 동일) 화면의 v1 표시는 바꾸지 않는다
+        assert view["failures"]["confirmed"] == [ids[0]]
+
+
+def test_binary_v2_report_served_with_verdict_version(tmp_path):
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    rpt = _binary_v2_rpt()
+    (reports / "RPT-v2.json").write_text(json.dumps(rpt, ensure_ascii=False), encoding="utf-8")
+    from byul_platform.sources.update import ReportDirUpdateSource
+
+    [entry] = ReportDirUpdateSource(reports).reports()
+    assert entry.verdict_version == "binary-v2"
+    app = create_app(Settings(update_reports_dir=reports, web_dist=tmp_path / "x"))
+    with TestClient(app) as c:
+        item = c.get("/api/update/results").json()["items"][0]
+        assert "verdict_version" not in item
+        report = c.get(f"/api/update/results/{item['report_ref']['id']}").json()["report"]
+        assert report["verdict_version"] == "binary-v2"
+        assert report["counts"]["unknown"] == 0 and report["counts"]["regressed"] == 1
+        assert len(report["failures"]["unverified"]) == 2
+        assert set(report["failures"]["unverified_by_reason"]) == {"INSUFFICIENT_EVIDENCE", "CONDITIONS_UNMET"}
+        assert all(ch["headline"] in ("PASS", "FAIL", None) for ch in report["checks"])

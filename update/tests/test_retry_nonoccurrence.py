@@ -12,7 +12,7 @@ import pytest
 from guard.adapters.vllm_request_attempts import project_attempts
 from guard.configuration import RETRY_NONOCCURRENCE_OPTION, RETRY_RECORD_SNAPSHOT_OPTION, bounded_metadata_scopes
 from guard.executors import kubernetes_retry_nonoccurrence as nonoccurrence
-from guard.executors import run_binding
+from guard.executors import retry_subjects, run_binding
 from guard.executors.kubernetes_request_attempts import KubernetesRequestAttemptsExecutor
 from guard.executors.kubernetes_request_termination import KubernetesRequestTerminationExecutor
 from guard.executors.kubernetes_retry_records import KubernetesRetryRecordExecutor
@@ -25,6 +25,18 @@ CHECK = PACK.checks["LIF-12"]
 LIMITS = {"max_attempts": 1, "max_overlap_ms": 0, "max_remaining_ms": 1000, "remaining_anchor": "RETRY_DECISION",
           "max_return_ms": 5000, "return_anchor": "CALL_START", "max_cost": None}
 NORMAL, SHARED, AFTER = ("1" * 64, "2" * 64, "3" * 64)
+# VE-NURI-shaped declaration (EXAMPLE values): Gateway, SDK and app retries declared absent.
+DECLARATION = {"schema": retry_subjects.SCHEMA, "declared_by": "EXAMPLE-VE-NURI", "policy_document_sha256": "d" * 64,
+               "measured_path": retry_subjects.MEASURED_PATH,
+               "subjects": [{"subject": "gateway", "automatic_retry": "FORBIDDEN"},
+                            {"subject": "sdk", "automatic_retry": "NOT_CONFIGURED"},
+                            {"subject": "app", "automatic_retry": "FORBIDDEN"}]}
+MODULES = {"verified": [{"module": "EXAMPLE.engine.input", "source_sha256": "e" * 64, "code_sha256": "f" * 64}],
+           "unverified": []}
+
+
+def subjects(declaration=DECLARATION, modules=MODULES):
+    return retry_subjects.subject_step(None if declaration is None else retry_subjects.validate(declaration), modules)
 
 
 def trials(*, skip=()):
@@ -51,19 +63,21 @@ def policy(**changes):
 
 
 def test_one_engine_assignment_per_client_call_completes_the_scope():
-    result = nonoccurrence.judge_inputs(trials(), rows(), mode="FORBID", limits=LIMITS, gap=False)
+    result = nonoccurrence.judge_inputs(trials(), rows(), mode="FORBID", limits=LIMITS, gap=False, subjects=subjects())
     assert result["activation_violations"] == [] and result["activation_missing"] == []
     assert result["activation_scope_complete"] is True
-    assert [(s["client_calls"], s["engine_assignments"]) for s in result["activation_steps"]] == [(2, 2), (2, 2), (1, 1)]
+    assert [(s["client_calls"], s["engine_assignments"]) for s in result["activation_steps"]
+            if "client_calls" in s] == [(2, 2), (2, 2), (1, 1)]
+    assert result["activation_steps"][-1]["kind"] == "RETRY_SUBJECTS"
 
 
 def test_extra_engine_assignment_under_forbid_is_a_violation():
     extra = rows(**{"req12-disconnect": [[0, 9], [0, 12], [0, 14]], "req12-replacement": [[0, 9], [0, 12], [0, 14]]})
-    result = nonoccurrence.judge_inputs(trials(), extra, mode="FORBID", limits=LIMITS, gap=False)
+    result = nonoccurrence.judge_inputs(trials(), extra, mode="FORBID", limits=LIMITS, gap=False, subjects=subjects())
     assert [v["kind"] for v in result["activation_violations"]] == ["ENGINE_ASSIGNMENTS_EXCEED_CLIENT_CALLS"]
     assert result["activation_violations"][0]["external_request_sha256"] == SHARED
     # A violation is observed even when other evidence is incomplete.
-    gapped = nonoccurrence.judge_inputs(trials(), extra, mode="FORBID", limits=LIMITS, gap=True)
+    gapped = nonoccurrence.judge_inputs(trials(), extra, mode="FORBID", limits=LIMITS, gap=True, subjects=subjects())
     assert gapped["activation_violations"] and gapped["activation_scope_complete"] is False
 
 
@@ -77,13 +91,13 @@ def test_extra_engine_assignment_under_forbid_is_a_violation():
 def test_unobserved_or_unresolved_branches_stay_incomplete(kwargs, kind):
     options = {"trials": trials(), "match_rows": rows(), "mode": "FORBID", "gap": False, **kwargs}
     result = nonoccurrence.judge_inputs(options["trials"], options["match_rows"], mode=options["mode"],
-                                        limits=LIMITS, gap=options["gap"])
+                                        limits=LIMITS, gap=options["gap"], subjects=subjects())
     assert kind in {m["kind"] for m in result["activation_missing"]}
     assert result["activation_scope_complete"] is False and result["activation_violations"] == []
 
 
 def test_pack_judge_reads_only_the_produced_observations():
-    produced = nonoccurrence.judge_inputs(trials(), rows(), mode="FORBID", limits=LIMITS, gap=False)
+    produced = nonoccurrence.judge_inputs(trials(), rows(), mode="FORBID", limits=LIMITS, gap=False, subjects=subjects())
     assert {o.key for o in CHECK.required_observations} == set(produced)
 
 
@@ -122,18 +136,21 @@ def test_dispatch_selects_the_engine_path_only_with_the_option():
     engine.prepared_retry_records(CHECK, environment(), policy())
 
 
-def test_collect_maps_the_req12_procedure_onto_activation_observations(monkeypatch):
+def test_collect_maps_the_req12_procedure_onto_activation_observations(monkeypatch, tmp_path):
     seen = {}
+    declared = tmp_path / "retry-subjects.json"
+    declared.write_text(json.dumps(DECLARATION))
 
     def procedure(self, ctx):
         seen["values"] = dict(ctx.policy_values)
         ctx._termination_gap = False
         observed = {"request_attempt_trials": {"value": trials(), "collected": True}}
-        return observed, {"attempted": True, "succeeded": True}, [], {"native_projection": {"match_rows": rows()},
-                                                                      "profile": "other"}
+        return observed, {"attempted": True, "succeeded": True}, [], {
+            "native_projection": {"match_rows": rows(), "source_modules": MODULES}, "profile": "other", "captured": True}
 
     monkeypatch.setattr(KubernetesRequestAttemptsExecutor, "collect", procedure)
-    executor = nonoccurrence.KubernetesRetryNonoccurrenceExecutor({"target": "t.json", RETRY_NONOCCURRENCE_OPTION: True})
+    executor = nonoccurrence.KubernetesRetryNonoccurrenceExecutor(
+        {"target": "t.json", RETRY_NONOCCURRENCE_OPTION: True, nonoccurrence.SUBJECTS_KEY: str(declared)})
     values = policy()
     ctx = SimpleNamespace(policy_values=values)
     observations, normal, _, summary = executor.collect(ctx)
@@ -181,7 +198,9 @@ def test_campaign_selects_the_engine_path_and_asks_only_for_its_own_session(tmp_
     checks = ["LIF-12", "REQ-12"]
     targets = {side: tmp_path / f"{side}.json" for side in ("baseline", "candidate")}
     config = campaign.build(PACK, envs, checks, targets)
-    assert config["check_config"]["LIF-12"] == {RETRY_NONOCCURRENCE_OPTION: True, "shared_lifecycle_session": True}
+    assert config["check_config"]["LIF-12"] == {RETRY_NONOCCURRENCE_OPTION: True, "shared_lifecycle_session": True,
+                                                nonoccurrence.SUBJECTS_KEY: str(campaign.RETRY_SUBJECT_DECLARATION),
+                                                "node_image_verification": "local-containerd-v1"}
     row = campaign.operator_declarations(PACK, config)["LIF-12"]
     assert row["required"] == [] and row["missing"] == {}
     assert row["executor_files"] == ["prepared"]
@@ -189,3 +208,71 @@ def test_campaign_selects_the_engine_path_and_asks_only_for_its_own_session(tmp_
     campaign.merge_fragments(config, PACK, [("baseline", {"request_termination": {"prepared": "/b/lif12.json"}}, "LIF-12")])
     after = campaign.operator_declarations(PACK, config)["LIF-12"]
     assert after["executor_files_missing"] == {"candidate": ["prepared"]}
+
+
+@pytest.mark.parametrize("declaration,modules,kind", [
+    (None, MODULES, "RETRY_SUBJECT_DECLARATION_UNAVAILABLE"),
+    ({**DECLARATION, "subjects": [{"subject": "gateway", "automatic_retry": "ALLOWED"}, *DECLARATION["subjects"][1:]]},
+     MODULES, "RETRY_SUBJECT_OUTSIDE_ENGINE_UNOBSERVED"),
+    (DECLARATION, {"verified": [], "unverified": ["EXAMPLE.engine.input"]}, "ENGINE_RETRY_SOURCE_BASIS_UNAVAILABLE"),
+])
+def test_retry_subjects_leave_the_scope_incomplete_without_declaration_or_source_basis(declaration, modules, kind):
+    result = nonoccurrence.judge_inputs(trials(), rows(), mode="FORBID", limits=LIMITS, gap=False,
+                                        subjects=subjects(declaration, modules))
+    assert kind in {m["kind"] for m in result["activation_missing"]}
+    assert result["activation_scope_complete"] is False and result["activation_violations"] == []
+    step = result["activation_steps"][-1]
+    # The engine subject is observed; the others stay a declaration (DECLARED), never "not applicable".
+    assert step["engine"]["automatic_retry"] == "OBSERVED" and step["engine"]["origin_ceiling"] == "DECLARED"
+    assert step["declared"] is None or step["declared"]["origin"] == "DECLARED"
+
+
+@pytest.mark.parametrize("change", [
+    {"schema": "other"}, {"measured_path": "gateway"}, {"policy_document_sha256": "x"},
+    {"subjects": DECLARATION["subjects"][:2]},
+    {"subjects": [*DECLARATION["subjects"][:2], {"subject": "app", "automatic_retry": "NOT_APPLICABLE"}]},
+    {"subjects": [*DECLARATION["subjects"][:2], {"subject": "gateway", "automatic_retry": "FORBIDDEN"}]},
+    {"extra": True},
+])
+def test_retry_subject_declaration_is_closed(change):
+    with pytest.raises(ValueError, match="^RETRY_SUBJECT_DECLARATION_INVALID$"):
+        retry_subjects.validate({**DECLARATION, **change})
+    assert retry_subjects.validate(DECLARATION)["subjects"] == DECLARATION["subjects"]
+
+
+def test_missing_or_invalid_declaration_file_is_reported_not_guessed(tmp_path):
+    absent = nonoccurrence.KubernetesRetryNonoccurrenceExecutor({"target": "t.json", RETRY_NONOCCURRENCE_OPTION: True})
+    assert absent._declaration() == (None, None, "RETRY_SUBJECT_DECLARATION_UNAVAILABLE")
+    broken = tmp_path / "subjects.json"
+    broken.write_text(json.dumps({**DECLARATION, "measured_path": "app"}))
+    invalid = nonoccurrence.KubernetesRetryNonoccurrenceExecutor(
+        {"target": "t.json", RETRY_NONOCCURRENCE_OPTION: True, nonoccurrence.SUBJECTS_KEY: str(broken)})
+    assert invalid._declaration() == (None, None, "RETRY_SUBJECT_DECLARATION_INVALID")
+
+
+def _answered(**changes):
+    rows = {row["case_id"]: {**row, "outcome": 200, "expected_client_close": row["case_id"] == "req12-disconnect"}
+            for row in trials()}
+    for case, values in changes.items():
+        rows["req12-" + case].update(values)
+    return list(rows.values())
+
+
+def test_challenges_follow_the_pack_steps_and_only_what_was_sent_and_read():
+    steps = CHECK.challenge_steps
+    full = nonoccurrence.retry_challenges(steps, _answered(), captured=True, declared=True)
+    assert [c["step"] for c in full] == list(steps) and all(c["attempted"] for c in full)
+    # No engine records read: the baseline and linking steps are not attempted.
+    unread = nonoccurrence.retry_challenges(steps, _answered(), captured=False, declared=True)
+    assert [c["attempted"] for c in unread] == [False, True, False]
+    # No subject declaration: the subject/injection step is not attempted.
+    undeclared = nonoccurrence.retry_challenges(steps, _answered(), captured=True, declared=False)
+    assert [c["attempted"] for c in undeclared] == [True, False, True]
+    # The client close not observed: neither the injection nor the linking step was done.
+    unclosed = nonoccurrence.retry_challenges(steps, _answered(disconnect={"expected_client_close": False}),
+                                              captured=True, declared=True)
+    assert [c["attempted"] for c in unclosed] == [True, False, False]
+    unsent = nonoccurrence.retry_challenges(steps, _answered(**{"normal-repeat": {"attempted": False}}),
+                                            captured=True, declared=True)
+    assert unsent[0]["attempted"] is False
+    assert nonoccurrence.retry_challenges(steps[:2], _answered(), captured=True, declared=True) == []

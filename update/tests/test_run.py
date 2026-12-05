@@ -272,3 +272,62 @@ def test_base_exception_is_not_swallowed_by_executor_or_artifact_error_boundarie
         case.invoke()
     assert caught.value is failure
     assert list(case.store.iter_kind("EVD")) == []
+
+
+def _two_check_update(case, monkeypatch):
+    first, second = "REQ-01", "REQ-03"
+    candidate_env = environment(case.env.facts, id="ENV-EXAMPLE-CANDIDATE-PASSES")
+    envs = [case.env, candidate_env]
+    pol = policy(case.pack.ref(), id="POL-EXAMPLE-DISPATCH-PASSES",
+                 scope={"include": [first, second], "exclude": []},
+                 values={first: {"allowed_callers": ["allowed"]},
+                         second: {"general_allowed_kinds": ["inference"]}})
+    executors = {"direct_route": "unit", "role_route": "unit"}
+    raw = {"executors": executors, "update": {"allowed_checks": [first, second]}}
+    cfg = RunConfig(executors=executors, raw=raw, side_configs={
+        side.value: RunConfig(executors=executors) for side in (Side.baseline, Side.candidate)})
+    calls = []
+
+    def record_call(check, env, *_):
+        calls.append((check.id, env.id))
+        return case.draft
+
+    monkeypatch.setattr(case.executor, "run", record_call)
+    monkeypatch.setitem(registry.EXECUTORS, "role_route:unit", lambda _: case.executor)
+    plan = bind_recipe(select(case.pack, envs, pol, mode="update"), raw, envs)
+    case.store.put_many([candidate_env, pol, plan])
+    return plan, cfg, calls, (first, second)
+
+
+def _locked(case, plan, cfg, **kwargs):
+    from guard.core.execution_recipe import execution_lock
+    with execution_lock(case.store.root, plan.id):
+        return module.run_plan_locked(case.store, case.pack, plan, cfg, **kwargs)
+
+
+def test_check_subset_dispatches_one_side_in_two_passes_of_one_attempt(case, monkeypatch):
+    plan, cfg, calls, (first, second) = _two_check_update(case, monkeypatch)
+    main = _locked(case, plan, cfg, only_side=Side.baseline, check_ids=frozenset({first}))
+    assert [evd.check_id for evd in main] == [first] and calls == [(first, case.env.id)]
+    window = _locked(case, plan, cfg, only_side=Side.baseline, check_ids=frozenset({second}))
+    assert [evd.check_id for evd in window] == [second] and calls[1:] == [(second, case.env.id)]
+    assert {evd.execution.attempt_id for evd in main + window} == {cfg.attempt_id}
+    assert all(evd.side == Side.baseline and evd.execution.status == ExecStatus.COMPLETED for evd in main + window)
+    # Without a subset the pass dispatches every selected check, as before.
+    calls.clear()
+    whole = _locked(case, plan, cfg, only_side=Side.candidate)
+    assert sorted(evd.check_id for evd in whole) == sorted([first, second]) and len(calls) == 2
+
+
+@pytest.mark.parametrize("subset", [frozenset(), {"REQ-01"}, ["REQ-01"], frozenset({"REQ-02"}),
+                                    frozenset({"REQ-04"}), frozenset({1})])
+def test_check_subset_must_name_selected_plan_items(case, monkeypatch, subset):
+    plan, cfg, calls, _ = _two_check_update(case, monkeypatch)
+    with pytest.raises(ValueError, match="DISPATCH_CHECK_SUBSET_INVALID"):
+        _locked(case, plan, cfg, only_side=Side.baseline, check_ids=subset)
+    assert calls == [] and not list(case.store.iter_kind("EVD"))
+
+
+def test_check_subset_is_an_update_coordinator_option_only(case):
+    with pytest.raises(ValueError, match="DISPATCH_CHECK_SUBSET_INVALID"):
+        _locked(case, case.plan, RunConfig(executors={"direct_route": "unit"}), check_ids=frozenset({"REQ-01"}))

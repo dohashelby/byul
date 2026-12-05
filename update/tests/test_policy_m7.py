@@ -354,7 +354,7 @@ def test_v3_cli_report_integrity_idempotence_and_meaningful_hash(tmp_path,pack):
     ok(['report','--plan',plan.id,'--json',str(tmp_path/'r.json'),*common])
     data=json.loads((tmp_path/'r.json').read_text(encoding='utf-8'))
     obs=next(r for r in data['by_check'] if r['check_id']=='OBS-11')
-    assert obs['single']['security']=='PASS' and obs['single']['functional']=='UNKNOWN' and not data['official']
+    assert obs['single']['security']=='PASS' and obs['single']['functional'] is None and not data['official']
     assert 'AUDIT_COLLECTION:' in (tmp_path/'r.json').read_text(encoding='utf-8')
     assert 'EXAMPLE complete event-correlated query' not in (tmp_path/'r.json').read_text(encoding='utf-8')
     assert all(e.execution.executor.version=='0.5.0' and e.data_origin=='DECLARED' for e in st.iter_kind('EVD'))

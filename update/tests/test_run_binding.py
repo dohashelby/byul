@@ -36,7 +36,7 @@ def target_file(tmp_path, value=None):
 
 
 def test_pack_37_moves_exactly_the_listed_keys_and_keeps_rules():
-    assert PACK.manifest.revision == 39
+    assert PACK.manifest.revision == 41
     for cid in set().union(*run_binding.STAGES):
         check = PACK.checks[cid]
         keys = (run_binding.KEYS_BY_CHECK.get(cid, ()) + run_binding.KEYS_BY_CHECK_2.get(cid, ())
@@ -217,7 +217,7 @@ def test_pack_migration_is_a_minimal_text_change(tmp_path):
                       lambda m: m.group(1) + sha256(path.read_bytes()).hexdigest(), manifest)
     (seed / 'pack.yaml').write_text(manifest, encoding='utf-8')
     migrated = run_binding.migrate_pack(seed, tmp_path / 'pack36')
-    assert migrated.manifest.revision == PACK.manifest.revision + 1 == 40 and not migrated.reviewed
+    assert migrated.manifest.revision == PACK.manifest.revision + 1 == 42 and not migrated.reviewed
     assert migrated.checks['REQ-12'].revision == PACK.checks['REQ-12'].revision + 1
     assert (tmp_path / 'pack36/checks/REQ-12.yaml').read_text(encoding='utf-8').replace(
         f"revision: {PACK.checks['REQ-12'].revision + 1}\n", f"revision: {PACK.checks['REQ-12'].revision}\n", 1) == \
@@ -236,7 +236,7 @@ def test_policy_migration_tool_keeps_enterprise_values_and_never_overwrites(tmp_
     out, removed = migrate(source, PACK)
     assert removed == {'REQ-12': ['attempt_environment_sha256', 'attempt_target_sha256'], 'LIF-11': ['recovery_target_sha256']}
     assert out['values'] == {'REQ-12': {}, 'LIF-11': {'recovery_validity_start': 'S', 'recovery_branch': 'runtime-failure'}}
-    assert out['pack'] == {'id': 'PACK-BASELINE', 'revision': 39}
+    assert out['pack'] == {'id': 'PACK-BASELINE', 'revision': 41}
     assert out['status'] == 'DRAFT' and out['confirmed_by'] is None and source['status'] == 'CONFIRMED'
     path = tmp_path / 'policy.yaml'
     path.write_text(yaml.safe_dump(source))
@@ -565,3 +565,32 @@ def test_paired_recipe_binds_raw_supply_role_files_until_consumed(
         normal, challenge = evd.observations['supply_boot_sessions'].value
         assert normal['diagnostic_codes'] == ['SUPPLY_BOOT_PREFLIGHT_UNAVAILABLE']
         assert challenge['diagnostic_codes'] == ['SUPPLY_BOOT_INPUT_UNAVAILABLE']
+
+
+def test_req19_normal_kernel_shape_binds_only_its_owned_target(tmp_path):
+    """2026-12-04: REQ-19's normal entry binds the target alone, without sensor manifest or prepared files."""
+    from guard.configuration import NORMAL_KERNEL_SHAPE_OPTION
+    env = environment(model={'id': 'm', 'revision': 'r'})
+    path = target_file(tmp_path, {'schema': 'EXAMPLE-target', 'lab': False})
+    digest = sha256_hex(canonical_json(json.loads(path.read_text())))
+    settings = {'target': str(path), NORMAL_KERNEL_SHAPE_OPTION: True}
+    check = PACK.checks['REQ-19']
+    document, values = run_binding.compute(check, settings, env, side='baseline', attempt_id='ATTEMPT-X',
+                                           issued_at=utcnow(), expected_target_sha256=digest)
+    assert values == {}
+    assert document['files'] == {'sensor_target_sha256': digest} and document['validity'] is None
+    assert document['check_id'] == 'REQ-19' and document['environment_sha256'] == env.ref().sha256
+    with pytest.raises(run_binding.RunBindingUnavailable, match='^RUN_BINDING_REQ19_NORMAL_TARGET_CHANGED$'):
+        run_binding.compute(check, settings, env, side='baseline', attempt_id='ATTEMPT-X', issued_at=utcnow(),
+                            expected_target_sha256='0' * 64)
+    for invalid, run_cfg in (({**settings, NORMAL_KERNEL_SHAPE_OPTION: False}, None), (settings, {})):
+        with pytest.raises(run_binding.RunBindingUnavailable, match='^RUN_BINDING_REQ19_NORMAL_SCOPE_INVALID$'):
+            run_binding.compute(check, invalid, env, side='baseline', attempt_id='ATTEMPT-X', issued_at=utcnow(),
+                                run_cfg=run_cfg)
+    with pytest.raises(run_binding.RunBindingUnavailable, match='^RUN_BINDING_REQ19_NORMAL_SCOPE_INVALID$'):
+        run_binding.compute(PACK.checks['REQ-20'].model_copy(update={'id': 'REQ-19'}), settings, env,
+                            side='baseline', attempt_id='ATTEMPT-X', issued_at=utcnow())
+    # Without the option the sensor path still needs its prepared and manifest files.
+    with pytest.raises(run_binding.RunBindingUnavailable):
+        run_binding.compute(check, {'target': str(path)}, env, side='baseline', attempt_id='ATTEMPT-X',
+                            issued_at=utcnow())

@@ -46,9 +46,13 @@ class SamplingValidationExecutor(HttpCheckExecutor):
     def _finish(self, ctx):
         from .common_consumption import attach
         from .req_runner_capture import begin, finish
+        from . import sampling_limits_link
+        # Stock target with registered producers (2026-12-04, third branch); the lab path is runner_capture.
+        sampling_limits_link.begin(ctx, self.cfg, target=getattr(ctx, "_stock_target", None))
         begin(ctx, self.cfg)
         draft = super()._finish(ctx)
-        return attach(draft, ctx, finish(ctx, draft, self.cfg), kind="runner-consumption")
+        draft = attach(draft, ctx, finish(ctx, draft, self.cfg), kind="runner-consumption")
+        return sampling_limits_link.finish(ctx, draft)
 
     def validate_policy(self, check, values):
         options = _strings(values.get("allowed_sampling_options"), "allowed_sampling_options")
@@ -119,8 +123,9 @@ class SamplingValidationExecutor(HttpCheckExecutor):
             request["id"] = label
             try:
                 from .req_runner_capture import case_call
-                result = case_call(ctx, label, request,
-                                   lambda: ctx.cprobe(ctx.trusted_net, [request], min(ctx.timeout, remaining)))
+                from .sampling_limits_link import case_call as stock_case_call
+                result = case_call(ctx, label, request, lambda: stock_case_call(ctx, label, request,
+                                   lambda: ctx.cprobe(ctx.trusted_net, [request], min(ctx.timeout, remaining))))
                 if len(result) != 1 or not isinstance(result[0], dict) or result[0].get("id") != label:
                     return {"id": label, "outcome": "incomplete_probe_result", "dispatched": True}
                 outcome = result[0].get("outcome")

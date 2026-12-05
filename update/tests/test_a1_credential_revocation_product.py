@@ -14,7 +14,7 @@ from guard.runtime.kubernetes_credential_revocation import KubernetesCredentialR
 from guard.runtime.bounded import capture_pipes
 from guard.store import Store
 from tests.run_binding_support import for_pack, run_table_toml
-from tests.builders import baseline_pack,policy,T0
+from tests.builders import assert_security_only,baseline_pack,policy,T0
 from tests.test_a1_kubernetes_model_authorization_product import World as BaseWorld
 from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_lifecycle_capture import case,external,revised
@@ -145,9 +145,10 @@ def test_registered_cli_auth_samples_absolute_constraint_and_exact_refs(tmp_path
     cli(['judge','--plan',plan.id,'--as-of',T0.isoformat(),*common]);cli(['report','--plan',plan.id,'--as-of',T0.isoformat(),'--json',tmp_path/'report.json',*common]);cli(['verify',*common])
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     fail=mode in {'accepted','seal-failure','native-one-missing','attachment','after-timeout','http-cleanup','late-protocol'}
-    assert e.data_origin.value=='EXAMPLE' and res.verdicts.functional.value==('FAIL' if fail else 'UNKNOWN')
+    assert e.data_origin.value=='EXAMPLE'
+    assert_security_only(res)
     assert res.verdicts.security.value == 'FAIL' and 'CONFIRMED_VIOLATION' not in res.security_failure_tags
-    assert res.verdicts.performance.value == 'UNKNOWN' and e.normal_control.succeeded is None
+    assert e.normal_control.succeeded is None
     if mode in {'actual-lab-false','version032','missing-credential','same-credential'}:
         assert not world.sent and e.observations['revocation_absolute_denial_constraint_violated'].value is None
     else:

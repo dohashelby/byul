@@ -135,11 +135,16 @@ def project_owned_snapshot(pod, namespace, expected, run_id, *, require_ready=Tr
                 ("name", "uid", "deletionTimestamp"))}}
 
 
-def validate_capture_target(target, env, *, require_lab=True):
+def validate_capture_target(target, env, *, require_lab=True, overlay_qualified=False):
+    # `overlay_qualified`: the caller qualified this stock (`lab: false`) target's declared guard
+    # sensor overlay against the running Pod (executors/sensor_overlay_target, 2026-12-03 D1).
+    # It admits sensor record reads only and is refused together with a lab target.
     try:
         if (type(target) is not dict or set(target) != {"schema","run_id","environment_ref","lab","kubernetes"}
                 or target["schema"] != "guard-kubernetes-lifecycle-target/1"
-                or type(target["lab"]) is not bool or (require_lab and not target["lab"])
+                or type(target["lab"]) is not bool or type(overlay_qualified) is not bool
+                or (overlay_qualified and target["lab"] is not False)
+                or (require_lab and not target["lab"] and not overlay_qualified)
                 or not env.hash_ok() or target["environment_ref"] != env.ref().model_dump(mode="json")
                 or type(target["run_id"]) is not str or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",target["run_id"])):
             raise ValueError

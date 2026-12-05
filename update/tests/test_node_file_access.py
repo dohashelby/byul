@@ -115,7 +115,12 @@ def test_each_standalone_dependency_is_pinned(monkeypatch, name):
 
 def test_new_file_access_path_leaves_registered_native_sdk_identity_unchanged():
     from guard.collectors.native_input import producer
-    assert producer()['source_sha256'] == '5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6'
+    from guard.collectors import native_input_qualification
+    # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
+    # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
+    assert producer()['source_sha256'] == '8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    historical_image = 'docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40'
+    assert native_input_qualification.status('vllm', '0.30.0', historical_image)['registered'] is False
 
 
 @pytest.mark.parametrize('mode', ['normal', 'owner-replaced', 'node-replaced', 'root-mount-replaced',

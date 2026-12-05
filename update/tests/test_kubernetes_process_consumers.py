@@ -20,7 +20,7 @@ from guard.models import ExecStatus, Verdict, canonical_json, load_pack, sha256_
 from guard.runtime.kubernetes_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
 from guard.runtime.kubernetes_process import SCHEMA, SOURCE_SHA256
 from guard.store import Store
-from tests.builders import T0, baseline_pack, evidence, policy
+from tests.builders import T0, assert_security_only, baseline_pack, evidence, policy
 from tests.test_model_preparation_integration import FullWorld, full_inputs
 
 
@@ -350,10 +350,7 @@ def test_proposed_registry_cli_keeps_metadata_scope_unknown_and_original_refs(tm
     assert evd.normal_control.succeeded is (mode is None)
     assert evd.observations["functional_probe_results"].value == {
         "POST /v1/completions": "pass" if mode is None else "no_response"}
-    assert res.verdicts.functional == Verdict.UNKNOWN
-    if mode is None:
-        assert any("functional: PASS withheld" in reason for reason in res.reasons)
-    assert res.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(res)
     if not attachment_failure:
         artifact, = [a for a in evd.artifacts if a.name == "probe_log.jsonl"]
         summary = json.loads((tmp_path / "store" / artifact.path).read_text(encoding="utf-8").splitlines()[-1])

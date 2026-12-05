@@ -38,6 +38,21 @@ INFORMATIONAL_GAPS = frozenset({'CACHE_CALLBACK_WEAK_OBJECT_IDENTITY_UNAVAILABLE
 CALLBACK_CHECKS = frozenset({'LIF-13', 'REQ-14', 'REQ-15', 'REQ-16', 'REQ-17', 'REQ-18', 'REQ-19', 'REQ-20', 'REQ-21'})
 
 
+# The page reader's per-row cap (runtime/assets/callback_page.py.txt MAX_ROW).
+CALLBACK_ROW_MARGIN = 256 * 1024
+
+
+def callback_file_limit_reached(read):
+    """A callback file that ended within one reader row of the sensor's file cap may have lost rows.
+
+    The sensor refuses rows past its cap and can no longer write a gap row into that file,
+    so the read alone looks complete (run 9: REQ-18 read no rows and reported no slot reuse).
+    """
+    from guard.adapters.vllm_engine_callback_sensor import MAX_FILE_BYTES
+    cursor = read.get('next_cursor') if type(read) is dict else None
+    return type(cursor) is dict and any(type(end) is int and end > MAX_FILE_BYTES - CALLBACK_ROW_MARGIN for end in cursor.values())
+
+
 def _callback_elapsed_ms(row):
     """Use the probe's request clock, never the enclosing kubectl wall time."""
     if row.get('outcome') != 200 or row.get('capture_complete') is not True:
@@ -206,6 +221,8 @@ class EngineSensorExecutor:
         self.implementation = implementation
         self.expected_target = expected_target_sha256
         self.transport = None
+        # REQ-19·20 stock path only: the owned input transport that sends the tagged token prompts.
+        self.completion_transport = None
 
     def support(self, check_id, collection_profile, env=None):
         if self.implementation == 'source-cpu':
@@ -435,6 +452,13 @@ class EngineSensorExecutor:
                 or manifest.get('target_sha256') != values['sensor_target_sha256']
                 or manifest.get('environment_ref') != env.ref().model_dump(mode='json')):
             raise ValueError('ENGINE_SENSOR_CALLBACK_MANIFEST_BINDING_MISMATCH')
+        if check.id in ('REQ-19', 'REQ-20') and target.get('lab') is not True:
+            # Stock target (2026-12-04, third branch): only the registered V1 runner observer, its
+            # tagged token prompts and the V1 projection (`engine_callback_v1_stock`). It refuses on
+            # its own without the prepared observer, a registration row or the admitted overlay.
+            from . import engine_callback_v1_stock
+            return engine_callback_v1_stock.run(self, check, env, values, target, prepared, manifest, duration,
+                                                began, workdir)
         cases = manifest.get('cases'); projection.validate_cases(check.id, cases)
         # Independent graph-on/off controls must send identical input bytes.
         # The optional comparison nonce is part of the policy-bound manifest;
@@ -446,7 +470,7 @@ class EngineSensorExecutor:
         if nonce is None:
             nonce = uuid.uuid4().hex
         # REQ-19 대조는 엔진 안에서 GPU 동기화와 복사를 한다. 소유 lab 엔진과 명시한 준비 자산에서만 돈다.
-        if check.id in ('REQ-19', 'REQ-20') and (target.get('lab') is not True or prepared.get('lab_kernel_checks') is not True):
+        if check.id in ('REQ-19', 'REQ-20') and prepared.get('lab_kernel_checks') is not True:
             raise ValueError('ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB')
         references = projection.validate_reference_outputs(cases, manifest.get('reference_outputs')) if check.id == 'REQ-20' else None
         lab = manifest.get('lab_contexts')
@@ -552,7 +576,7 @@ class EngineSensorExecutor:
             else:
                 events = read['events'] if any('principal' in case for case in cases) else projection.window(
                     read['events'], engine_callbacks.load_secret(self.cfg['prepared']), barrier)
-            if read['truncated']:
+            if read['truncated'] or callback_file_limit_reached(read):
                 cleanup.append('ENGINE_SENSOR_CALLBACK_EVENTS_TRUNCATED')
         except KubernetesBindingError:
             events = []; cleanup.append('ENGINE_SENSOR_CALLBACK_EVENTS_UNAVAILABLE')

@@ -10,7 +10,7 @@ from guard.cli import app
 from guard.models import canonical_json,load_pack,sha256_hex
 from guard.runtime import kubernetes_http as http,gpu_process_source
 from guard.store import Store
-from tests.builders import policy,T0
+from tests.builders import assert_security_only,policy,T0
 from tests.test_a1_resource_recovery_product import inputs
 from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_lifecycle_capture import case,external
@@ -99,7 +99,8 @@ def test_optional_node_gpu_references_survive_product_artifacts_without_full_gpu
     invoke(['run','--plan',plan.id,'--pack',pack.path]);invoke(['judge','--plan',plan.id,'--as-of',T0.isoformat()])
     invoke(['report','--plan',plan.id,'--as-of',T0.isoformat()]);invoke(['verify'])
     store=Store.read_only(tmp_path/'store');evidence,=store.iter_kind('EVD');result,=store.iter_kind('RES')
-    assert evidence.data_origin.value=='EXAMPLE'and result.verdicts.functional.value=='UNKNOWN'
+    assert evidence.data_origin.value=='EXAMPLE'
+    assert_security_only(result)
     assert evidence.observations['recovery_selected_absence_observed'].value is True
     assert evidence.observations['recovery_global_resources_released'].value is False
     artifact,=evidence.artifacts;summary=json.loads((tmp_path/'store'/artifact.path).read_text().splitlines()[-1])

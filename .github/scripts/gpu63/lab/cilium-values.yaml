@@ -1,0 +1,14 @@
+# kubeadm retains kube-proxy. Pod CIDR is assigned by Kubernetes, not AWS ENI IPAM.
+kubeProxyReplacement: false
+routingMode: tunnel
+tunnelProtocol: vxlan
+ipam:
+  mode: kubernetes
+operator:
+  replicas: 1
+hubble:
+  enabled: true
+  relay:
+    enabled: true
+  ui:
+    enabled: false

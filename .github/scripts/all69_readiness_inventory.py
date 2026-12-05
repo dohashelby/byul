@@ -22,6 +22,7 @@ from guard.core.select import check_policy_value
 from guard.executors import run_binding, supply_boot_contract
 from guard.models import load_pack
 from tools.mvp_live_readiness import audit, template
+from tools.campaign_config import decision_chain_reaches
 from gpu63.stock_capture import source_provenance
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,7 +57,9 @@ def main():
     base, amendment = read(base_path), read(amendment_path)
     if (base["status"] != "CONFIRMED" or amendment["status"] != "CONFIRMED"
             or sha256(base_path.read_bytes()).hexdigest() != amendment["base_document"]["file_sha256"]
-            or amendment["pack_ref"] != pack.ref().model_dump(mode="json")):
+            # The amendment names the pack it was decided against; later amendments of the
+            # confirmed chain carry it onto the current pack (2026-12-04 PACK-BASELINE@40).
+            or not decision_chain_reaches(pack.ref().model_dump(mode="json"))):
         raise ValueError("CANONICAL_POLICY_DECISION_CHAIN_MISMATCH")
     decisions = {}
     for item in [*base["decisions"], *amendment["decisions"]]:

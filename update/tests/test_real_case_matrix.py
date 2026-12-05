@@ -12,7 +12,7 @@ from guard.collectors.file import load_environment
 from guard.models import DataOrigin
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
-from tests.builders import PACK_DIR
+from tests.builders import PACK_DIR, assert_security_only
 
 
 @pytest.mark.engine
@@ -62,8 +62,10 @@ def test_real_pass_fail_unknown_cases(tmp_path, check_id):
             assert evd.data_origin == DataOrigin.MEASURED
         assert not evd.execution.cleanup_errors
         result, = store.iter_kind("RES")
-        assert result.verdicts.security.value == expected
-        assert result.verdicts.functional.value == case["functional"]
+        # binary-v2: the UNKNOWN fixture is now an unproven FAIL; only the security axis is judged.
+        assert result.verdicts.security.value == ("FAIL" if expected == "UNKNOWN" else expected)
+        assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is (expected == "FAIL")
+        assert_security_only(result)
         before = evd.ref()
         archive = folder / "evidence.zip"
         export_bundle(store_path, archive)

@@ -222,7 +222,7 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
             row["limitations"].append("producer authentication and independent event verification require separate evidence")
             continue
         if kube and check_id in {'OBS-01', 'OBS-02', 'PLT-02', 'PLT-07', 'PLT-12', 'LIF-01', 'LIF-03', 'LIF-04',
-                                 'REQ-09', 'REQ-10', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12'}:
+                                 'REQ-08', 'REQ-09', 'REQ-10', 'REQ-19', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12'}:
             effective = executor_cfg
             setting = KUBERNETES_BOUND_CHECK_OPTIONS[check_id]
             if type(effective) is dict and effective.get(setting) is True:
@@ -264,9 +264,19 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
                 elif check_id == 'LIF-04':
                     row["scope"] = "ordinary stream framing and fixed owned container memory observations"
                     row["limitations"].append("bounded normal stream only; backpressure, debug behavior and release stay unverified")
+                elif check_id == 'REQ-08':
+                    row["scope"] = ("owned tokenization and the ordinary chat control before and after each declared "
+                                    "reused token field, frontend HTTP only")
+                    row["limitations"].append("rejection, renderer branch and native consumption stay unverified; "
+                                              "every trial stays accepted_unverified")
                 elif check_id == 'REQ-09':
                     row["scope"] = "owned tokenization and one ordinary completion using the returned token IDs"
                     row["limitations"].append("rejection boundaries and native processor consumption stay unverified")
+                elif check_id == 'REQ-19':
+                    row["scope"] = ("owned tokenization and repeated ordinary completions at fixed valid prompt "
+                                    "lengths, API-reported counts only")
+                    row["limitations"].append("active kernel, buffer bounds, initialization, boundary variants and "
+                                              "a reference-output control stay unverified")
                 elif check_id == 'REQ-20':
                     row["scope"] = "source-checked ordinary CUDA graph capture completion in the owned startup log"
                     row["limitations"].append("capture inputs, replay, output use and buffer lifetime require separate observations")

@@ -36,8 +36,9 @@ def test_all_69_checks_and_138_sides_remain_visible_without_network_or_execution
     assert report['active_checks'] == 69 and len(report['rows']) == report['sides'] == 138
     assert len({(r['check_id'], r['side']) for r in report['rows']}) == 138
     assert all('ACTUAL_INPUT_FILES_MISSING' in r['blocking_codes'] for r in report['rows'])
-    assert report['blocking_counts']['SECURITY_RULES_EMPTY'] == 2
-    assert {r['check_id'] for r in report['rows'] if not r['security_rules_present']} == {'SUP-03'}
+    # PACK-BASELINE@41 SUP-03 r7 gained pass_when_all/fail_when_any, so no check is left without security rules.
+    assert 'SECURITY_RULES_EMPTY' not in report['blocking_counts']
+    assert all(r['security_rules_present'] for r in report['rows'])
     assert all(r['engine_executed'] is r['ready_for_execution'] is r['live_target_verified'] is False
                and r['actual_results'] is None for r in report['rows'])
     assert report['engine_executed'] is report['ready_for_execution'] is False
@@ -581,11 +582,15 @@ def test_obs11_validates_the_declared_status_probe_in_both_preflights(tmp_path, 
     ('PLT-02', 'unix_ipc', 'duration', 'KUBERNETES_IPC_PRODUCT_CONFIGURATION_INVALID'),
     ('OBS-02', 'observation_state', None, None),
     ('OBS-02', 'observation_state', 'duration', 'OBS02_NORMAL_TARGET_UNVERIFIED'),
+    ('REQ-08', 'input_validation', None, None),
+    ('REQ-08', 'input_validation', 'duration', 'KUBERNETES_REUSED_NORMAL_TARGET_UNVERIFIED'),
     ('REQ-09', 'input_validation', None, None),
     ('REQ-09', 'input_validation', 'duration', 'KUBERNETES_INPUT_NORMAL_TARGET_UNVERIFIED'),
     ('REQ-10', 'sampling_validation', None, None),
     ('REQ-10', 'sampling_validation', 'model', 'KUBERNETES_SAMPLING_NORMAL_TARGET_UNVERIFIED'),
     ('REQ-10', 'sampling_validation', 'missing-scope', 'NORMAL_SAMPLING_EXECUTION_SCOPE_INVALID'),
+    ('REQ-19', 'engine_sensor', None, None),
+    ('REQ-19', 'engine_sensor', 'duration', 'REQ19_NORMAL_SHAPE_TARGET_UNVERIFIED'),
     ('LIF-03', 'stream_buffer', None, None),
     ('LIF-03', 'stream_buffer', 'duration', 'LIF03_NORMAL_TARGET_UNVERIFIED'),
     ('LIF-04', 'stream_buffer', None, None),
@@ -606,6 +611,7 @@ def test_prebound_owned_preflights_share_the_declared_target_limits(
     from tests.test_kubernetes_usage_report import LOCAL_VALUES
     from tests.test_kubernetes_worker_trust_metadata import VALUES as WORKER_VALUES
     from tests.test_lif04_normal_stream import configuration as stream_configuration
+    from tests.test_reused_input_matrix import values as reused_values
     from tools.j02_run_config import write_config
     from tools.mvp_versions import versions
 
@@ -616,10 +622,12 @@ def test_prebound_owned_preflights_share_the_declared_target_limits(
     monkeypatch.setattr(subprocess, 'Popen', forbidden)
     pack = load_pack(tool.ROOT / 'packs/PACK-BASELINE')
     policy_values = {'OBS-04': LOCAL_VALUES, 'PLT-06': WORKER_VALUES,
-                     'SUP-10': {},
+                     'SUP-10': {}, 'REQ-19': {},
                      'PLT-02': {'protected_unix_paths': ['/run/fixture/engine.sock'], 'allowed_ipc_uids': ['1000']}}
     if check_id == 'REQ-09':
         policy_values[check_id] = input_values()
+    elif check_id == 'REQ-08':
+        policy_values[check_id] = reused_values()
     elif check_id == 'REQ-10':
         policy_values[check_id] = {'allowed_sampling_options': ['max_tokens', 'temperature'],
                                    'rejection_codes': ['400', '422']}
@@ -693,6 +701,14 @@ def test_prebound_owned_preflights_share_the_declared_target_limits(
                     'NATIVE_REJECTION_PROFILE_UNAVAILABLE',
                     'NATIVE_INPUT_CAPTURE_GPU_UNQUALIFIED',
                     'NATIVE_REJECTION_PROJECTION_GPU_UNQUALIFIED',
+                ]
+            if check_id == 'REQ-08' and damage == 'duration':
+                # A failed normal preparation leaves the original reused matrix requirements in place.
+                expected_codes += [
+                    'NATIVE_INPUT_PROFILE_UNAVAILABLE',
+                    'NATIVE_REJECTION_PROFILE_UNAVAILABLE',
+                    'NATIVE_INPUT_CAPTURE_GPU_UNQUALIFIED',
+                    'REUSED_INPUT_PROJECTION_GPU_UNQUALIFIED',
                 ]
             assert row['blocking_codes'] == expected_codes
         else:

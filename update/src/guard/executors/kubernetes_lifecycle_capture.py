@@ -45,9 +45,9 @@ from .session_seal import SESSION_SEALER,LARGE_SESSION_SEALER
 PROFILE = "kubernetes-owned-lifecycle-read-v1"
 
 
-def validate_target(target,env,*,require_lab=True):
+def validate_target(target,env,*,require_lab=True,overlay_qualified=False):
     """Keep runtime binding access inside the executor boundary, including dry runs."""
-    return validate_capture_target(target,env,require_lab=require_lab)
+    return validate_capture_target(target,env,require_lab=require_lab,overlay_qualified=overlay_qualified)
 
 
 class KubernetesCaptureFailureKind(StrEnum):
@@ -98,8 +98,16 @@ def supervised_source(source):
 
 class KubernetesLifecycleReader:
     def __init__(self,target,env,prepared,*,binary="kubectl",duration=180,runner=None,node_image_verification=None,
-                 read_only=False):
+                 read_only=False,overlay_qualification=None):
         if node_image_verification not in (None,"local-containerd-v1"):raise KubernetesCaptureError()
+        # A stock target qualified by its exact declared sensor overlay (2026-12-03 D1): sensor record
+        # reads only. It never combines with the generation/endpoint read_only path and never seals (D3).
+        if overlay_qualification is not None:
+            from .sensor_overlay_target import valid_qualification
+            engine=target.get("kubernetes",{}).get("engine") if type(target.get("kubernetes")) is dict else None
+            if (read_only or target.get("lab") is not False or type(engine) is not dict
+                    or not valid_qualification(overlay_qualification,engine.get("pod_uid"))):
+                raise KubernetesCaptureError()
         if read_only and (target.get("lab") is not False or node_image_verification is not None
                 or prepared.get("profile") not in {generation_sensor.PROFILE, endpoint_sensor.PROFILE}):
             raise KubernetesCaptureError()
@@ -113,12 +121,15 @@ class KubernetesLifecycleReader:
             raise KubernetesCaptureError()
         from guard.collectors.model_read_scope import validate_binding
         validate_binding(prepared,env,target)
-        self._initialize(validate_target(target,env,require_lab=not read_only),target,prepared,
-                         binary=binary,duration=duration,runner=runner,read_only=read_only)
+        self._initialize(validate_target(target,env,require_lab=not read_only,
+                                         overlay_qualified=overlay_qualification is not None),target,prepared,
+                         binary=binary,duration=duration,runner=runner,read_only=read_only,
+                         overlay_qualification=overlay_qualification)
 
-    def _initialize(self,binding,target,prepared,*,binary,duration,runner,read_only=False):
+    def _initialize(self,binding,target,prepared,*,binary,duration,runner,read_only=False,overlay_qualification=None):
         # Internal reuse only: callers must supply their profile's validated binding.
         self.binding=binding
+        self.overlay_qualification=overlay_qualification
         if (type(binary) is not str or not binary.strip() or type(duration) not in (int,float)
                 or not math.isfinite(duration) or not 0<duration<=300
                 or type(prepared.get("session")) is not str or re.fullmatch(r"[0-9a-f]{32}",prepared["session"]) is None):
@@ -220,7 +231,9 @@ class KubernetesLifecycleReader:
             return "inventory"
         if argv[2]==ROLLING_INVENTORY_READER and len(argv)==4 and max_bytes==131072 and argv[3]==self.session:
             return "inventory_rolling"
-        if (argv[2]==self.programs["seal"] and not self.read_only and len(argv)==5 and max_bytes==4096 and argv[3]==self.session
+        # Sealing writes the session control file: a state change, refused on a stock target (D3).
+        if (argv[2]==self.programs["seal"] and not self.read_only and getattr(self,"overlay_qualification",None) is None
+                and len(argv)==5 and max_bytes==4096 and argv[3]==self.session
                 and argv[4]==str(self.file_read_limit)):
             return "seal"
         raise KubernetesCaptureError()
@@ -341,4 +354,7 @@ class KubernetesLifecycleReader:
             "reads":self.rows,"collection_gap":self.gap,"node_image_failure_codes":sorted(getattr(self,"node_image_failure_codes",set())),"node_runtime_image_verified":bool(getattr(self,"node_image_receipts",[])and not getattr(self,"node_image_proof_failures",0)),
             **({"node_image_proofs":self.node_image_receipts}if getattr(self,"node_image_receipts",[])else{}),
             **({"parent_cleanup_unverified":True} if self._parent_cleanup_failures else {}),
+            **({"target_class":"stock_sensor_overlay",
+                "overlay_qualification_sha256":sha256_hex(canonical_json(self.overlay_qualification))}
+               if getattr(self,"overlay_qualification",None) is not None else {}),
             "producer_authenticated":False,"engine_started":False,"injected_runner":self.injected}

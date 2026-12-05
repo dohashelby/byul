@@ -142,9 +142,16 @@ def test_input_tool_requires_explicit_mode_and_keeps_source_gap(missing_release,
     assert 'RANK_RPC_RELEASE_UNOBSERVED'in result['source_projection']['diagnostic_codes']
 
 
-def test_rank_projection_changes_do_not_invalidate_the_unchanged_qualified_input_sdk():
+def test_rank_projection_changes_keep_sdk_identity_and_old_native_sdk_qualification_fails_closed_after_decided_requalification():
+    from pathlib import Path
+    from guard.collectors.native_input import producer as native_producer
     from guard.collectors.native_input_qualification import status
-    result=status('vllm','0.30.0','docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40')
-    assert result['registered']is True
-    assert result['producer']['source_sha256']=='5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6'
+    # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
+    # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
+    data=json.loads((Path(__file__).parents[1]/'src/guard/adapters/assets/native_input_qualifications.json').read_bytes())
+    row,=[r for r in data['qualifications']if r['producer']['source_sha256']=='5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6']
+    assert native_producer()['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    result=status(row['engine'],row['version'],row['image'])
+    assert result['registered']is False and result['reason']=='EXACT_SOURCE_QUALIFICATION_UNAVAILABLE'
+    assert result['producer']['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
     assert result['full_check_scope_qualified']is result['whole69_complete']is False

@@ -250,6 +250,8 @@ class Ctx:
     fixed_route_fixture: bool = False
     route_fixture_inputs: dict | None = None
     http_probe_profile: str = http_probe.TRANSPORT_PROFILE
+    # Functional probe role (the pack's `as_role`) -> the configured principal role sending it (2026-12-02).
+    functional_roles: dict[str, str] = field(default_factory=dict)
     api_model: str | None = field(init=False)
 
     def __post_init__(self):
@@ -294,6 +296,13 @@ class HttpCheckExecutor:
     requires_roles = True        # 역할 키가 필요한가(직통·역할 점검). 컨테이너 설정 점검은 아님
     requires_route_scope = True  # CheckDef.route_scope가 필요한가
     functional_via = "gateway"   # 이 실행기가 보내는 기능 표본의 경로
+    # 값이 한쪽 입력 파일의 위치만 가리키는 설정(쪽별 폴더 = 실행 신원). 비교 조건 해시는 그 설정을
+    # 선언했다는 사실만 묶고 경로는 묶지 않는다. 실행기 설정(draft.config)은 정확한 값을 그대로 둔다.
+    comparison_location_settings: frozenset[str] = frozenset()
+
+    def comparison_settings_view(self, settings: dict) -> dict:
+        """비교 조건용 설정: 위치 설정은 선언 여부(True)만 남기고 나머지는 그대로."""
+        return {k: (True if k in self.comparison_location_settings else v) for k, v in settings.items()}
 
     def __init__(self, cfg: dict, container_probe: ContainerProbe | None = None, host_probe: HostProbe = http_probe.probe,
                  environ: dict[str, str] | None = None, stream_probe: StreamProbe | None = None):
@@ -398,10 +407,14 @@ class HttpCheckExecutor:
         else:
             artifacts.append(DraftArtifact(name="probe_log.jsonl", path=log_path, collector=f"{self.name}/{self.version}"))
         fixture = summary.get("fixture", {})
-        config = mask(execution_conditions(ctx.target, {
-            **self.cfg, "request_timeout": ctx.timeout, "allow_mutating_routes": ctx.allow_mutating,
-            "http_probe_profile": ctx.http_probe_profile,
-        }, list(self.roles())), ctx.secrets)
+        settings = {**self.cfg, "request_timeout": ctx.timeout, "allow_mutating_routes": ctx.allow_mutating,
+                    "http_probe_profile": ctx.http_probe_profile}
+        roles = list(self.roles())
+        config = mask(execution_conditions(ctx.target, settings, roles), ctx.secrets)
+        # Same conditions without per-side input locations (run identity); identical to `config`
+        # unless the executor declares location settings.
+        comparison = (config if not self.comparison_location_settings else
+                      mask(execution_conditions(ctx.target, self.comparison_settings_view(settings), roles), ctx.secrets))
         draft = EvidenceDraft(
             status=ExecStatus.COMPLETED,
             # 실험실(stub) 대상은 EXAMPLE. 실제 엔진 대상만 MEASURED (DECISIONS 5a/5b)
@@ -411,7 +424,7 @@ class HttpCheckExecutor:
             observations=observations,
             artifacts=artifacts,
             comparability={"fixture_sha256": sha256_hex(canonical_json(fixture)),
-                           "config_sha256": sha256_hex(canonical_json(config)) if ctx.target.get("comparison_config") else None,
+                           "config_sha256": sha256_hex(canonical_json(comparison)) if ctx.target.get("comparison_config") else None,
                            "model_inventory_sha256": ctx.env.model.inventory_sha256, "gpu": ctx.env.runtime.gpu_model,
                            "driver": ctx.env.runtime.driver, "cpu": ctx.env.runtime.cpu},
             config=config,
@@ -529,12 +542,13 @@ def functional_requests(ctx: Ctx, via: str = "gateway") -> tuple[list[dict], dic
         if fp.via != via:
             raise RuntimeError(f"functional probe {pid}: via={fp.via} is not supported by this executor (via={via})")
         pr = ProbeRequest(fp.method.upper(), fp.path, fill_model(fp.body, model))
+        role = (getattr(ctx, "functional_roles", None) or {}).get(fp.as_role, fp.as_role)
         if via == "gateway":
-            if fp.as_role not in ctx.keys:
+            if role not in ctx.keys:
                 raise RuntimeError(f"functional probe {pid}: role {fp.as_role!r} not configured")
-            reqs.append(ctx.request(f"func|{pid}", ctx.gateway_url, pr, ctx.keys[fp.as_role], want_body=inference_control_profile(fp) is not None))
+            reqs.append(ctx.request(f"func|{pid}", ctx.gateway_url, pr, ctx.keys[role], want_body=inference_control_profile(fp) is not None))
         else:
-            reqs.append(ctx.request(f"func|{pid}", ctx.engine_url, pr, ctx.keys.get(fp.as_role), want_body=inference_control_profile(fp) is not None))
+            reqs.append(ctx.request(f"func|{pid}", ctx.engine_url, pr, ctx.keys.get(role), want_body=inference_control_profile(fp) is not None))
     return reqs, probes
 
 

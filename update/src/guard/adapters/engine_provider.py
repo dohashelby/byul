@@ -115,7 +115,12 @@ class EngineProvider:
 
     def evidence_contract(self, name, *args):
         method = getattr(self.adapter(), name, None)
-        return method(*args) if callable(method) else None
+        found = method(*args) if callable(method) else None
+        return self.reviewed_contract_row(name, *args) if found is None else found
+
+    def reviewed_contract_row(self, name, *args):
+        """Tool-derived reviewed contract rows kept as adapter data; none unless the provider ships them."""
+        return None
 
 
 class VllmProvider(EngineProvider):
@@ -161,6 +166,12 @@ class VllmProvider(EngineProvider):
         contract = fixed_native_log_profile("request-info-v1")
         contract.update(logger_sha256=sources[0]["sha256"], formatter_sha256=sources[1]["sha256"], sources=sources)
         return {"contract": contract, "request_logger_line": 63}
+
+    def reviewed_contract_row(self, name, *args):
+        # Rows derived from installed bytes by a line derivation tool with a recorded review
+        # (for example REQ-11 0.30.0); the adapter's own pinned contracts are consulted first.
+        from .vllm_consumer_contract_rows import reviewed_contract
+        return reviewed_contract(name, *args)
 
     def evidence_contract(self, name, *args):
         if name == "native_log_replay_profile":
@@ -403,4 +414,10 @@ def evidence_contract(adapter, name, *args):
     if adapter is None:
         return None
     method = getattr(adapter, name, None)
-    return method(*args) if callable(method) else None
+    found = method(*args) if callable(method) else None
+    if found is not None:
+        return found
+    # Only the provider that owns this exact adapter class may add its reviewed data rows;
+    # test doubles and other adapter types keep the adapter's answer.
+    owner = next((p for p in PROVIDERS.values() if type(adapter) is p.adapter_factory), None)
+    return owner.reviewed_contract_row(name, *args) if owner is not None else None

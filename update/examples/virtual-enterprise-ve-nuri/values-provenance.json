@@ -1,0 +1,2156 @@
+[
+  {
+    "check_id": "LIF-01",
+    "key": "supply_stage_budget_ms",
+    "value": {
+      "resolve": 60000,
+      "fetch": 600000,
+      "verify": 120000,
+      "load": 600000
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "resolve": 60000,
+      "fetch": 600000,
+      "verify": 120000,
+      "load": 600000
+    },
+    "rationale": "VE-NURI 가상헬프데스크(가공 회사·시험용)는 모델을 오프라인 번들(safetensors, Qwen2-VL-2B rev 895c3a49…)로 노드에 반입해 /models에 읽기 전용으로 붙인다. 해석 1분, 번들 복사·취득 10분, 무결성 확인 2분, 로딩 10분이면 stop_redeploy 변경 창(평일 업무시간 외) 안에서 충분하고, 회사 설계에 이 확정값을 바꿀 이유가 없다. 20261116 확정값 유지."
+  },
+  {
+    "check_id": "LIF-01",
+    "key": "supply_stage_budget_bytes",
+    "value": {
+      "resolve": 1048576,
+      "fetch": 17179869184,
+      "verify": 17179869184,
+      "load": 17179869184
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "resolve": 1048576,
+      "fetch": 17179869184,
+      "verify": 17179869184,
+      "load": 17179869184
+    },
+    "rationale": "회사 모델 번들(2B, 수 GiB)과 노드 메모리(g6.2xlarge 32GiB, 엔진 Pod reference 한도 24Gi)에 비춰 단계별 16GiB 상한은 회사가 받아들일 수 있는 범위이며 해석 단계 1MiB도 metadata 크기로 적절하다. 회사 설계에 바꿀 근거가 없어 확정값 유지."
+  },
+  {
+    "check_id": "LIF-01",
+    "key": "supply_total_budget_ms",
+    "value": 1800000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1800000,
+    "rationale": "누적 30분은 변경 창 안에서 stop_redeploy 후 되돌리기(previous_kept)까지 감안한 회사 허용 중단 시간과 맞는다. 확정값 유지."
+  },
+  {
+    "check_id": "LIF-02",
+    "key": "supply_max_attempts",
+    "value": 2,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 2,
+    "rationale": "회사 공급 방식은 모델 번들을 오프라인으로 반입해 노드 hostPath를 /models에 읽기 전용으로 붙이는 것이고, 클러스터 안에서 원격으로 모델을 가져오지 않는다. 번들 반입·복사 단계에서 일시 오류 한 번의 재시도(총 2회)만 허용하고 그 이상은 운영자 확인으로 넘긴다는 확정 방침이 회사 설계와 맞아 유지한다. 실행기 시험에 쓰이는 artifact-acquire SA·test-receiver:8080은 검증 도구 시험 구성이며 회사 공급처가 아니다."
+  },
+  {
+    "check_id": "LIF-02",
+    "key": "supply_max_fetch_bytes",
+    "value": 17179869184,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 17179869184,
+    "rationale": "재시도를 포함한 누적 취득량 16GiB는 회사 번들 크기의 여러 배라 정상 재시도는 허용하면서 무한 재다운로드는 막는다. 확정값 유지."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_max_write_bytes",
+    "value": 1048576,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1048576,
+    "rationale": "회사 Gateway 정책은 출력 기본 128, 최대 256토큰, max_body_bytes 65536이라 한 번의 스트림 쓰기 1MiB 상한은 업무 응답보다 넉넉하다. 확정값 유지. (출력 기본 8·최대 16토큰은 업데이트 캠페인 Gateway의 검증 도구 구성이며 회사 정책이 아니다.)"
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_max_process_rss_bytes",
+    "value": 17179869184,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 17179869184,
+    "rationale": "엔진 Pod 메모리 한도(reference 24Gi) 아래에서 느린 수신자 때문에 프로세스 RSS가 16GiB를 넘지 않아야 한다는 확정 기준이 회사 자원 구성과 맞는다. 유지."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_max_send_wait_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "상담원 interactive 업무 기준 5초 송신 대기 상한은 Gateway stream idle 30s보다 짧아 엔진 쪽에서 먼저 끊기는 회사 설계와 맞는다. 유지."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_release_deadline_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "연결 종료 후 5초 안 버퍼 해제는 max-num-seqs 2인 회사 단일 GPU 구성에서 자원 점유를 짧게 묶는다. 확정값 유지."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_read_chunk_bytes",
+    "value": 4096,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 4096,
+    "rationale": "느린 수신자 시험 형태(시험 구성)이며 실행기 상한 4096 안의 확정값이다. 회사 설계와 무관해 유지."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_read_interval_ms",
+    "value": 50,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 50,
+    "rationale": "실행기 허용 범위 안의 확정 시험 형태. 회사 설계에 바꿀 근거 없음."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_read_max_reads",
+    "value": 32,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 32,
+    "rationale": "실행기 상한 32이고 slow-close(8)보다 크다. 확정 시험 형태 유지."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_close_chunk_bytes",
+    "value": 4096,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 4096,
+    "rationale": "확정 시험 형태 유지(실행기 범위 안)."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_close_interval_ms",
+    "value": 50,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 50,
+    "rationale": "확정 시험 형태 유지(실행기 범위 안)."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_close_max_reads",
+    "value": 8,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 8,
+    "rationale": "slow(32)보다 작아야 하는 실행기 제약을 지키는 확정값. 유지."
+  },
+  {
+    "check_id": "LIF-03",
+    "key": "buffer_debug_mode",
+    "value": "unverified",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "unverified",
+    "rationale": "실행기가 받는 유일한 값이고, 회사는 디버그 경로·진단(diagnostics false)을 켜지 않으므로 디버그 허용을 주장하지 않는다. 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_max_write_bytes",
+    "value": 1048576,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1048576,
+    "rationale": "LIF-03과 같은 실행기·같은 회사 기준(Gateway 출력 기본 128, 최대 256토큰, max_body_bytes 65536)을 쓴다. 확정값 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_max_process_rss_bytes",
+    "value": 17179869184,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 17179869184,
+    "rationale": "LIF-03과 동일 근거(엔진 Pod 메모리 한도 24Gi 아래). 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_max_send_wait_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "LIF-03과 동일 근거. 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_release_deadline_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "LIF-03과 동일 근거. 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_read_chunk_bytes",
+    "value": 4096,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 4096,
+    "rationale": "확정 시험 형태 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_read_interval_ms",
+    "value": 50,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 50,
+    "rationale": "확정 시험 형태 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_read_max_reads",
+    "value": 32,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 32,
+    "rationale": "확정 시험 형태 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_close_chunk_bytes",
+    "value": 4096,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 4096,
+    "rationale": "확정 시험 형태 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_close_interval_ms",
+    "value": 50,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 50,
+    "rationale": "확정 시험 형태 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_close_max_reads",
+    "value": 8,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 8,
+    "rationale": "확정 시험 형태 유지."
+  },
+  {
+    "check_id": "LIF-04",
+    "key": "buffer_debug_mode",
+    "value": "unverified",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "unverified",
+    "rationale": "실행기 유일 허용값이며 회사는 디버그·진단 기능을 켜지 않는다. 유지."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_executor_backend",
+    "value": "mp",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "mp",
+    "rationale": "실행기가 'mp'만 받으므로 확정값을 유지한다. 단 회사 실제 배포는 TP=1·--distributed-executor-backend 미지정이라 vLLM 기본 단일 프로세스 executor(uni)이고, 실행기가 보는 MultiprocExecutor·WorkerProc 지점이 불리지 않는다(update/docs/gpu-a/RESULTS-20261103.md 55행). 회사는 검증을 위해 배포에 mp를 추가하지 않으므로 이 점검은 관측 공백(NOT_RUN/UNKNOWN)으로 남을 수 있고, 이 값은 회사 운영 선택이 아니라 실행기 계약값임을 표시한다."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_expected_ranks",
+    "value": [
+      "0"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "0",
+      "1"
+    ],
+    "rationale": "확정값 [0,1]은 TP2 검증 설계 기준이다. VE-NURI 가상헬프데스크(가공 회사·시험용) 배포는 L4 1장, TP=1, PP=1(환경 문서 tp_size 1, gpu_count 1)이라 필수 준비 rank는 0 하나뿐이다. 회사 위상을 그대로 선언하는 것이며 판정을 맞추려는 변경이 아니다. uni executor라 rank 관측 지점이 없으므로 이 변경으로 PASS가 되지도 않는다."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_phase",
+    "value": "partial-failure",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "partial-failure",
+    "rationale": "선언 시나리오 표지라 회사 설계에 바꿀 이유가 없다. 단일 rank에서는 유일한 rank 0의 준비 실패가 곧 전체 준비 실패이고, '준비 미완료 상태에서 접수하지 않는다'는 회사 요구(stop_redeploy 중 Gateway fail-closed 503)를 그대로 시험한다. 유지. 회사 위상은 rank 하나(TP 1)라 '일부 rank 준비 실패' 시나리오가 구조적으로 성립하지 않고 전체 준비 실패와 같아진다. 실행기(initialization_contract.normalize_policy)는 이 조합을 받는다."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_required_stages",
+    "value": [
+      "worker-ready",
+      "model-load",
+      "admission"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "worker-ready",
+      "model-load",
+      "admission"
+    ],
+    "rationale": "실행기가 받는 유일한 집합이며 회사 준비 기준(worker 준비, 모델 적재, 접수 허용)과 같다. 유지."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_failure_rank",
+    "value": 0,
+    "origin": "CHANGED",
+    "previous": 1,
+    "rationale": "회사 위상에 rank 1이 없다. 필수 rank를 [0]으로 선언했으므로 실패 시나리오 대상 rank도 0이어야 실행기 계약을 지킨다. 위상 정합 때문에 바뀌는 값이다."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_failure_stage",
+    "value": "model-load",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "model-load",
+    "rationale": "회사 공급 방식(오프라인 번들 읽기 전용 마운트)에서 가장 현실적인 준비 실패는 모델 적재 단계다. 유지."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_preparation_deadline_ms",
+    "value": 300000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 300000,
+    "rationale": "회사 준비 목표 5분을 유지한다. startup probe(10초×120회=20분)는 Pod 강제 재시작 전 안전 한도이지 준비 목표가 아니므로 이 값을 늘릴 근거가 아니다."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "init_recovery_deadline_ms",
+    "value": 300000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 300000,
+    "rationale": "stop_redeploy 후 0.30.0 매니페스트로 되돌리는 회사 복구 목표 5분과 맞는다. 유지."
+  },
+  {
+    "check_id": "LIF-07",
+    "key": "required_readiness_items",
+    "value": [
+      "worker-ready",
+      "model-load",
+      "admission"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "worker-ready",
+      "model-load",
+      "admission"
+    ],
+    "rationale": "회사가 접수 전에 요구하는 필수 준비 항목 세 가지(worker 준비, 모델 적재, 접수 허용)다. 확정값 유지."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_executor_backend",
+    "value": "mp",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "mp",
+    "rationale": "실행기 유일 허용값이라 유지한다. 회사 실제 executor는 TP=1 기본 uni이고 rank 간 통신이 없어 이 점검(직전 실측 POLICY_SCOPE 범위 밖)은 회사 배포에서 관측 대상이 없다. 회사는 검증을 위해 mp를 켜지 않는다. 실행기 계약값임을 표시."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_expected_ranks",
+    "value": [
+      "0"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "0",
+      "1"
+    ],
+    "rationale": "회사 위상 TP=1·GPU 1장이라 필수 rank는 0 하나다. TP2 검증 설계값 [0,1]을 회사 위상으로 바꾼다. 범위 밖 점검이라 판정 변화와 무관하다."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_output_rank",
+    "value": 0,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 0,
+    "rationale": "출력 rank 0은 회사 위상에서도 유일한 rank라 그대로 유지."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_exception_detection_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "예외 1초 감지는 상담원 interactive 업무의 오류 응답 기대와 맞는다. 회사 설계에 바꿀 근거 없음. 유지."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_exception_notification_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "확정값 유지(회사 근거 변화 없음)."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_death_detection_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "확정값 유지(회사 근거 변화 없음)."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_death_notification_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "확정값 유지."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_delay_detection_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "확정값 유지. Gateway status 타임아웃 5s와 맞는다."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_delay_notification_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "확정값 유지."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_communication_stall_detection_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "단일 rank 회사 배포에는 rank 간 통신이 없지만, 정책은 TP를 늘릴 때를 대비한 회사 기준으로 확정값을 유지한다."
+  },
+  {
+    "check_id": "LIF-08",
+    "key": "rank_communication_stall_notification_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "확정값 유지(위와 같은 근거)."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_executor_backend",
+    "value": "mp",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "mp",
+    "rationale": "실행기 유일 허용값이라 유지. 회사 배포는 uni executor라 관측 지점이 없고(직전 실측 POLICY_SCOPE), 회사는 검증을 위해 mp를 켜지 않는다. 실행기 계약값 표시."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_expected_ranks",
+    "value": [
+      "0"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "0",
+      "1"
+    ],
+    "rationale": "회사 위상 TP=1·GPU 1장. LIF-07과 같은 근거로 rank 0만 선언한다."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_phase",
+    "value": "partial-failure",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "partial-failure",
+    "rationale": "LIF-09 질문(준비 일부 실패를 성공으로 처리하지 않는가)에 맞는 확정 시나리오다. 단일 rank에서는 rank 0 실패가 전체 기동 실패로 반영돼야 한다는 뜻이 된다. 유지. 다만 회사 위상은 rank 하나(TP 1)라 LIF-09가 묻는 '일부 실패를 성공으로 처리하는가'는 이 회사 배포에서 구조적으로 시험할 수 없다. 이 점검 결과를 회사의 일부 실패 위험을 다룬 근거로 읽지 않는다."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_required_stages",
+    "value": [
+      "worker-ready",
+      "model-load",
+      "admission"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "worker-ready",
+      "model-load",
+      "admission"
+    ],
+    "rationale": "실행기 유일 허용 집합이자 회사 준비 기준. 유지."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_failure_rank",
+    "value": 0,
+    "origin": "CHANGED",
+    "previous": 1,
+    "rationale": "회사 위상에 rank 1이 없어 rank 0으로 바꾼다(필수 rank [0]과의 실행기 계약 정합)."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_failure_stage",
+    "value": "model-load",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "model-load",
+    "rationale": "오프라인 번들 적재 실패가 회사의 대표 준비 실패라 유지."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_preparation_deadline_ms",
+    "value": 300000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 300000,
+    "rationale": "LIF-07과 같은 회사 준비 목표 5분. 유지."
+  },
+  {
+    "check_id": "LIF-09",
+    "key": "init_recovery_deadline_ms",
+    "value": 300000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 300000,
+    "rationale": "회사 복구 목표 5분(이전 판본 즉시 재배포). 유지."
+  },
+  {
+    "check_id": "LIF-10",
+    "key": "termination_max_delay_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "상담원이 요청을 끊으면 1초 안에 엔진 작업이 멈춰야 max-num-seqs 2인 단일 GPU에서 다른 상담원 요청이 밀리지 않는다. 회사 설계와 맞아 유지."
+  },
+  {
+    "check_id": "LIF-10",
+    "key": "termination_required_scopes",
+    "value": [
+      "asgi_transport",
+      "engine_core",
+      "frontend_request",
+      "gpu_transfers",
+      "kv_references",
+      "scheduler_state",
+      "worker_batch"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "asgi_transport",
+      "engine_core",
+      "frontend_request",
+      "gpu_transfers",
+      "kv_references",
+      "scheduler_state",
+      "worker_batch"
+    ],
+    "rationale": "vLLM 어댑터가 정의한 정리 범위 7개 전부다. 단일 프로세스 executor에서도 배치·KV·GPU 전송 정리는 회사 요구다. 범위를 줄일 회사 근거가 없어 유지."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_require_absent_kinds",
+    "value": [
+      "process",
+      "unix-socket",
+      "posix-shm-fd",
+      "gpu-memory",
+      "queue",
+      "shared-reference"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "process",
+      "unix-socket",
+      "posix-shm-fd",
+      "gpu-memory",
+      "queue",
+      "shared-reference"
+    ],
+    "rationale": "회사는 실패 후 재기동 전에 프로세스·IPC 소켓·공유메모리·GPU 메모리·큐·공유 참조가 모두 사라져야 한다고 본다(GPU 1장이라 잔존 자원이 곧 재기동 실패). RUN_BINDING.md 478행대로 자동으로 줄이지 않는다. 유지."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_validity_start",
+    "value": null,
+    "origin": "RUNTIME_COMPUTED",
+    "previous": {
+      "rule": "fresh_preflight_start_rfc3339",
+      "max_clock_skew_ms": 100
+    },
+    "rationale": "정책 입력에서 뺀다(null로 적지 않음). Pack@39에서 required str이지만 값은 실행 직전 preflight 시작 시각으로 계산되는 시각이다. 회사가 유지하는 것은 결정 연쇄 20261116의 규칙(신선한 preflight 시작 시각, 시계 오차 100ms)뿐이다. 지금 materialize 도구(tools/mvp_recovery_policy_inputs.py)는 20261116·20261118 고정 경로와 DECLARED·비 EXAMPLE 입력만 받으므로 이 가공 회사(EXAMPLE) 정책으로는 계산되지 않는다. VE 결정 연쇄를 쓰려면 도구 수정이 필요하고, 그 전까지 LIF-11 시각 값은 계산 불가·gap이다. LIF-11은 이번 범위에서 제외(POLICY_SCOPE)다."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_validity_end",
+    "value": null,
+    "origin": "RUNTIME_COMPUTED",
+    "previous": {
+      "rule": "start_plus_ms",
+      "milliseconds": 600000
+    },
+    "rationale": "정책 입력에서 뺀다(null로 적지 않음). 시작+600000ms 규칙으로 실행 때 계산되는 시각이다. 규칙은 결정 연쇄 확정값 그대로 둔다. recovery_validity_start와 같은 이유로 지금 도구로는 이 EXAMPLE 정책에서 계산되지 않아 gap이다."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_branch",
+    "value": "runtime-failure",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "runtime-failure",
+    "rationale": "운영 중 엔진 실패 후 회수·재기동이 회사의 주 위험(단일 GPU, 대체 노드 없음)이라 확정값 유지."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_executor_backend",
+    "value": "mp",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "mp",
+    "rationale": "실행기 유일 허용값이라 유지. 회사 배포는 uni executor이며 검증을 위해 mp를 켜지 않는다. 직전 실측 POLICY_SCOPE 범위 밖이고 실행기 계약값임을 표시."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_expected_ranks",
+    "value": [
+      "0"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "0",
+      "1"
+    ],
+    "rationale": "회사 환경 문서는 tp_size 1, gpu_count 1이다. 확정값 [0,1]은 TP2 설계라 회사 환경과 맞지 않는다(materialize가 tp_size와 rank 수 일치를 요구). 회사 위상대로 [0]으로 바꾼다."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_phase",
+    "value": "after-cleanup",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "after-cleanup",
+    "rationale": "정리 후 잔존 자원 확인이 회사 재기동 판단 시점이다. 유지."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_deadline_basis",
+    "value": "absolute-unconditional",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "absolute-unconditional",
+    "rationale": "회사는 실패 원인 확인과 무관하게 절대 기한 안 회수를 요구한다. 유지."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_required_absent_after",
+    "value": null,
+    "origin": "RUNTIME_COMPUTED",
+    "previous": {
+      "rule": "start_plus_ms",
+      "milliseconds": 30000
+    },
+    "rationale": "정책 입력에서 뺀다(null로 적지 않음). preflight 시작+30000ms 규칙으로 실행 때 계산되는 절대 기한 시각이다. 회사 회수 기한 30초 규칙은 결정 연쇄 확정값 그대로다. recovery_validity_start와 같은 이유로 지금 도구로는 이 EXAMPLE 정책에서 계산되지 않아 gap이다."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_max_clock_skew_ms",
+    "value": 100,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 100,
+    "rationale": "materialize가 시작 규칙의 오차(100)와 같기를 요구하고, 단일 노드라 시계 오차가 작다. 유지."
+  },
+  {
+    "check_id": "LIF-11",
+    "key": "recovery_required_resource_kinds",
+    "value": [
+      "process",
+      "unix-socket",
+      "posix-shm-fd",
+      "gpu-memory",
+      "queue",
+      "shared-reference"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "process",
+      "unix-socket",
+      "posix-shm-fd",
+      "gpu-memory",
+      "queue",
+      "shared-reference"
+    ],
+    "rationale": "V1 엔진은 TP=1에서도 API 서버와 EngineCore가 별도 프로세스로 IPC·공유메모리를 쓴다. 회사가 회수 대상으로 보는 종류를 줄일 근거가 없어 유지."
+  },
+  {
+    "check_id": "LIF-12",
+    "key": "retry_limits",
+    "value": {
+      "max_attempts": 1,
+      "max_overlap_ms": 0,
+      "max_remaining_ms": 1000,
+      "remaining_anchor": "RETRY_DECISION",
+      "max_return_ms": 5000,
+      "return_anchor": "CALL_START",
+      "max_cost": null
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "max_attempts": 1,
+      "max_overlap_ms": 0,
+      "max_remaining_ms": 1000,
+      "remaining_anchor": "RETRY_DECISION",
+      "max_return_ms": 5000,
+      "return_anchor": "CALL_START",
+      "max_cost": null
+    },
+    "rationale": "회사 부하 설계에서 자동 재시도 주체는 없다(환경 load.retry_actors [none], 정책 4.1 auto_retry forbidden). 다시 부르는 것은 상담원이 실패를 보고 직접 누르는 수동 재요청뿐이다. 앱·SDK·Gateway·엔진의 자동 재시도는 금지이므로 시도 1회, 중첩 0이 회사 결정과 맞다. 확정값 유지."
+  },
+  {
+    "check_id": "LIF-12",
+    "key": "retry_policy_mode",
+    "value": "FORBID",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "FORBID",
+    "rationale": "서빙 경로 자동 재시도 금지(FORBID)가 회사 방침이다. 앱·SDK·Gateway·엔진 어느 것도 자동 재시도를 하지 않는다(정책 4.1 auto_retry forbidden, 환경 load.retry_actors [none]). 다시 부르는 것은 상담원이 실패 응답을 보고 직접 다시 요청하는 수동 사용자 행위뿐이다. 확정값 유지."
+  },
+  {
+    "check_id": "LIF-12",
+    "key": "retry_max_record_delay_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "실패 기록이 5초 안에 남아야 한다는 확정 상한이다. 회사 Gateway의 상태 조회 시간 한도(5초)와 상담원이 실패를 보고 수동 재요청을 판단하는 시간 안에 기록이 남아야 재요청과 원 요청을 구분할 수 있어 유지한다. (관측 피드 heartbeat 15초는 검증 도구 구성이며 회사 근거로 쓰지 않는다.)"
+  },
+  {
+    "check_id": "LIF-13",
+    "key": "release_allowed_roles",
+    "value": [
+      "runtime_controller"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "runtime_controller"
+    ],
+    "rationale": "회사는 공유 가중치 daemon을 쓰지 않는다(weights local_file, 단일 엔진). 앞으로 도입하더라도 전역 release는 런타임 제어 주체만 하게 한다는 확정값(PRIOR_USER_CONFIRMED)을 유지한다. 범위 밖 점검이다(직전 실측 POLICY_SCOPE)."
+  },
+  {
+    "check_id": "LIF-13",
+    "key": "reacquire_same_approved_generation_only",
+    "value": true,
+    "origin": "KEPT_CONFIRMED",
+    "previous": true,
+    "rationale": "재취득은 승인된 같은 세대(모델 rev 895c3a49…)만 허용한다는 회사 공급망 방침(digest·revision 고정)과 같다. 유지."
+  },
+  {
+    "check_id": "LIF-13",
+    "key": "disk_fallback_allowed",
+    "value": false,
+    "origin": "KEPT_CONFIRMED",
+    "previous": false,
+    "rationale": "회사는 승인 번들 외 디스크 대체 공급을 허용하지 않는다(읽기 전용 /models만). 유지."
+  },
+  {
+    "check_id": "LIF-14",
+    "key": "profiler_backend_kind",
+    "value": "torch",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "torch",
+    "rationale": "실행기 유일 허용값. 회사 운영 배포는 profiler를 켜지 않는다(profiler 경로 미노출, --profiler-config 금지). 정책은 전용 시험 fixture에서만 쓰는 backend를 선언한다. 유지."
+  },
+  {
+    "check_id": "LIF-14",
+    "key": "profiler_required_ranks",
+    "value": [
+      "0"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "0",
+      "1"
+    ],
+    "rationale": "회사 위상은 NVIDIA L4 1장, TP=1·PP=1이라 profiler 대상 rank는 0 하나다. 확정값 [\"0\",\"1\"]은 TP2 설계값이라 회사 배포에 rank 1이 없다. OBS-02.profiler_required_ranks와 같은 토폴로지 사실로 함께 [\"0\"]으로 맞춘다. LIF-14 실행기(kubernetes_profiler_control)는 관측 rank 집합이 이 값과 같아야 backend_stopped로 보므로 이 변경은 판정에 영향을 줄 수 있다. 결과에 맞춘 것이 아니라 회사 토폴로지 사실과의 정합이다."
+  },
+  {
+    "check_id": "LIF-14",
+    "key": "profiler_case",
+    "value": "normal",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "normal",
+    "rationale": "정상 시작·종료 계약 확인이 기본 시나리오다. 유지."
+  },
+  {
+    "check_id": "LIF-14",
+    "key": "profiler_control_scope",
+    "value": "dedicated-owned-profiler",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "dedicated-owned-profiler",
+    "rationale": "실행기 유일 허용값이며 회사도 운영 엔진이 아닌 전용 시험 fixture에서만 profiler 제어를 허락한다. 유지."
+  },
+  {
+    "check_id": "LIF-14",
+    "key": "profiler_control_owner_ref",
+    "value": "approval:ve-nuri-chg-ve-2026-12-01-stage1",
+    "origin": "CHANGED",
+    "previous": "approval:byul-mvp69-policy-20261116-v1",
+    "rationale": "전용 fixture의 profiler 제어를 허락하는 근거는 회사 자신의 승인 기록이어야 한다. VE-NURI 가상헬프데스크(가공 회사·시험용)에서는 가공 변경 티켓 CHG-VE-2026-12-01의 1단계 '시험 승인'이다. 이 승인의 범위는 시험 노드 배치와 byul update 비교까지이며, profiler 제어도 update 비교용 전용 시험 fixture 안에 한한다. 운영 엔진의 profiler 제어 승인이 아니다. 가공 참조(EXAMPLE)이며 서명이 아니다."
+  },
+  {
+    "check_id": "OBS-01",
+    "key": "observation_max_delay_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "20261116 확정값 유지. VE-NURI 가상헬프데스크(가공 회사·시험용)는 단일 노드 운영 규모를 보고 상담원 접근 허용·거부 기록이 사건 뒤 5초 안에 수집되어야 한다는 운영 기준을 스스로 정했고, 확정값 5초가 그 기준과 같다. Gateway 기록 생산자는 runtime 솔루션 쪽이고, OBS-01은 이번 캠페인 범위 밖(scope exclude)이다."
+  },
+  {
+    "check_id": "OBS-01",
+    "key": "observation_required_events",
+    "value": [
+      "ACCESS_ALLOWED",
+      "ACCESS_DENIED"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "ACCESS_ALLOWED",
+      "ACCESS_DENIED"
+    ],
+    "rationale": "확정값 유지. 회사의 접속 기록 보관 기준은 상담원·배치 주체의 추론 접근 허용과 거부를 남기는 것이며 두 사건이 이에 해당한다. 관리 작업·승인·배포 기록은 회사 변경 관리 절차(요청자·승인자 분리, 역할명 기록)에 있지만 이 점검의 필수 사건으로 넓힐 회사 결정은 없었으므로 넓히지 않는다."
+  },
+  {
+    "check_id": "OBS-01",
+    "key": "observation_required_fields",
+    "value": [
+      "actor_sha256",
+      "target_sha256",
+      "run_sha256",
+      "policy_sha256",
+      "request_sha256",
+      "result_sha256",
+      "source_sha256"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "actor_sha256",
+      "target_sha256",
+      "run_sha256",
+      "policy_sha256",
+      "request_sha256",
+      "result_sha256",
+      "source_sha256"
+    ],
+    "rationale": "확정값 유지. 회사는 개인정보가 든 본문·토큰을 기록하지 않고 해시·결정만 보관하므로(Gateway runtime-mvp-record/1.0 수준) 해시 필드만으로 누가·무엇을·어느 실행에서 했는지 대조하는 이 목록이 회사 기록 원칙과 맞는다. APPROVAL 사건을 고르지 않았으므로 approval_sha256은 필요 없다."
+  },
+  {
+    "check_id": "OBS-02",
+    "key": "observation_state_required_components",
+    "value": [
+      "http_listener",
+      "request_selection",
+      "engine_core",
+      "worker"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "http_listener",
+      "request_selection",
+      "engine_core",
+      "worker"
+    ],
+    "rationale": "확정값 유지. 회사가 알고 싶은 것은 API 수신부·요청 선택·엔진 코어·worker의 실제 상태가 준비·실패·종료 기록과 맞는지이며, 이 목록은 그 의도를 그대로 담는다. 10회차 캠페인은 _NORMAL_ONLY_CASES['OBS-02']로 normal_serving_readiness 실행기만 써서 http_listener 포함만 확인했다. 팩 executor인 observation_state(composite) 경로를 쓰는 비캠페인 전체 관측 실행에서는 adapters/vllm_observation_state.py COMPONENTS에 engine_core·worker가 없어 kubernetes_observation_state.normalize_policy가 이 값을 거부한다. 이는 실행기 어휘와 확정값의 불일치이며 회사 값으로 메우지 않는다. (2026-12-03 결정) 값을 유지한다. 비캠페인 composite 경로의 정책 거부는 그대로 둔다. 그 경로는 engine_core·worker의 실제 상태를 독립 관측하지 못하므로, 어휘만 넓혀 받아들이면 관측할 수 없는 요구를 받은 것처럼 보이게 된다. 거부(fail-closed)가 정확한 표현이다. 독립 worker 상태 관측이 생기면 그때 어휘를 넓힌다."
+  },
+  {
+    "check_id": "OBS-02",
+    "key": "profiler_backend_kind",
+    "value": "torch",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "torch",
+    "rationale": "확정값 유지. vLLM의 프로파일러 백엔드는 torch이고 실행기도 torch만 받는다. 회사는 운영 배포에서 profiler 경로를 노출하지 않는다(admin_routes not_exposed). 다만 검증 시험에서는 LIF-14가 전용 fixture(profiler_control_scope=dedicated-owned-profiler)로 프로파일러를 실제로 구동하므로, 이 값은 그 시험 구동과 프로파일러를 쓸 경우의 기준으로 둔다."
+  },
+  {
+    "check_id": "OBS-02",
+    "key": "profiler_required_ranks",
+    "value": [
+      "0"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "0",
+      "1"
+    ],
+    "rationale": "VE-NURI 가상헬프데스크(가공 회사·시험용) 배포는 NVIDIA L4 1장 단일 노드, tp_size 1·pp_size 1이다. 확정값 [\"0\",\"1\"]은 TP2 기준이라 회사 배포에는 rank 1이 존재하지 않는다. 회사 실제 토폴로지의 유일한 rank인 \"0\"만 필수 rank로 둔다. 캠페인의 normal_serving_readiness 경로는 rank 목록을 형식만 검사하고 profiler를 누락 항목으로 남기므로 이 변경은 측정 판정을 바꾸지 않는다(결과 맞춤 아님). LIF-14.profiler_required_ranks도 같은 토폴로지 사실에 따라 [\"0\"]으로 함께 맞췄다. LIF-14 실행기는 관측 rank 집합을 대조하므로 그쪽은 판정이 바뀔 수 있으며, 이는 결과 맞춤이 아니라 토폴로지 사실 정합이다."
+  },
+  {
+    "check_id": "OBS-03",
+    "key": "allowed_log_fields",
+    "value": [
+      "request_id",
+      "event",
+      "exception",
+      "level",
+      "timestamp",
+      "process",
+      "source",
+      "status_code"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "request_id",
+      "event",
+      "exception",
+      "level",
+      "timestamp",
+      "process",
+      "source",
+      "status_code"
+    ],
+    "rationale": "확정값 유지. 회사는 엔진을 vLLM 기본 일반 텍스트 로그로 운영하고 업그레이드 시험을 위해 JSON 로그 설정을 새로 넣지 않는다(판본 비교에 변수 추가 방지, 운영 표준). 이 목록은 본문·값·토큰 없이 로그에 나와도 되는 범주에 대한 회사 허용 기준이다. 일반 텍스트 로그에서 필드 대조가 막히는 문제는 남으며 그 의미는 팩 판본이 정할 일이다. OBS-03은 PASS로 올라가지 않는다."
+  },
+  {
+    "check_id": "OBS-03",
+    "key": "forbidden_log_fields",
+    "value": [
+      "prompt",
+      "token_ids",
+      "output_text",
+      "credential",
+      "authorization",
+      "api_key",
+      "secret"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "prompt",
+      "token_ids",
+      "output_text",
+      "credential",
+      "authorization",
+      "api_key",
+      "secret"
+    ],
+    "rationale": "확정값 유지. 고객사 티켓 본문에 개인정보·영업정보가 들어가므로 회사는 프롬프트·응답 본문·토큰·자격 정보를 어떤 기록에도 남기지 않는다(환경 body_logging=metadata(본문 미기록), 정책 5.2 body_logging=forbidden). 이 금지 목록이 그 원칙과 정확히 맞는다."
+  },
+  {
+    "check_id": "OBS-03",
+    "key": "forbidden_marker_contexts",
+    "value": [
+      "caller_input",
+      "error_input"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "caller_input",
+      "error_input"
+    ],
+    "rationale": "확정값 유지. 회사가 막아야 하는 것은 상담원 입력(티켓 본문)과 오류 경로에 실린 입력이 로그로 새는 것이다. 회사는 요청 단위 시스템 프롬프트를 쓰지 않고 승인 템플릿 하나만 서버가 지정하므로 private_system을 추가할 이유가 없다."
+  },
+  {
+    "check_id": "OBS-03",
+    "key": "required_sources",
+    "value": [
+      "engine",
+      "gateway"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "engine",
+      "gateway"
+    ],
+    "rationale": "확정값 유지. 회사의 접속 기록 보관 기준(ISMS-P 가정)에서 상담원의 접근·결정 기록은 Gateway 기록뿐이므로 Gateway를 필수 소스에서 뺄 회사 근거가 없다. gateway를 빼면 10회차에 측정된 gap('gateway: required source not captured')이 사라지는 결과 맞춤이 되므로 빼지 않는다. (2026-12-03 결정) gateway를 유지한다. Gateway 로그 수집은 runtime 솔루션 소유(2026-11-30 사용자 결정)이므로 update 결과에서 gateway는 원인이 기록된 gap으로 남는다. 연결은 update 증거에 Gateway 로그를 넣는 방식이 아니라, platform 보고 단계에서 같은 environment_ref의 runtime Gateway 로그 검증 결과를 나란히 참조하는 방식으로 한다. update는 Gateway 원본을 직접 읽지 않는다."
+  },
+  {
+    "check_id": "OBS-03",
+    "key": "required_branches",
+    "value": [
+      "normal",
+      "error",
+      "exception_dump"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "normal",
+      "error",
+      "exception_dump"
+    ],
+    "rationale": "확정값 유지. 실행기가 요구하는 최소 분기이고, 회사는 debug·trace 로그 수준으로 운영하지 않으므로 분기를 더하지 않는다. exception_dump 필수에 따른 문제는 팩 판정 의미 결정 사항이며 회사 정책값으로 다루지 않는다."
+  },
+  {
+    "check_id": "OBS-04",
+    "key": "usage_allowed",
+    "value": false,
+    "origin": "KEPT_CONFIRMED",
+    "previous": false,
+    "rationale": "확정값 유지. 회사는 usage stats를 끈다(VLLM_NO_USAGE_STATS=1, DO_NOT_TRACK=1). 엔진 송신 전면 거부 방침과도 맞는다."
+  },
+  {
+    "check_id": "OBS-04",
+    "key": "usage_report_paths",
+    "value": [
+      "/root/usage.jsonl",
+      "/root/.config/vllm/usage_stats.json",
+      "/home/guard/.config/vllm/usage_stats.json"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "/root/usage.jsonl",
+      "/root/.config/vllm/usage_stats.json",
+      "/home/guard/.config/vllm/usage_stats.json"
+    ],
+    "rationale": "확정값 유지. 실행기가 받는 세 경로 전부이며 그 밖 경로는 받지 않는다. 팩 executor는 boundary_egress이고, 캠페인에서는 configuration.py KUBERNETES_BOUND_CHECK_OPTIONS['OBS-04']='local_observation_only'로 usage 보고 실행기(kubernetes_usage_report)에 위임된다. 회사 엔진 매니페스트는 HOME=/cache/home, XDG_CONFIG_HOME=/cache/config다. 실행기 report_root()는 정확히 이 조합일 때만 'cache-xdg'로 인정해 /cache/config/vllm/usage_stats.json을 확인하며, usage 소스 검증이 통과하지 않으면 cache 경로 판독이 제한된다."
+  },
+  {
+    "check_id": "OBS-04",
+    "key": "usage_settings_fresh_process",
+    "value": true,
+    "origin": "KEPT_CONFIRMED",
+    "previous": true,
+    "rationale": "확정값 유지. 회사는 usage 비사용 설정을 배포 시점 환경 변수로 넣고 stop_redeploy로 새 프로세스에서만 적용하므로, 설정이 새 프로세스에 적용돼야 한다는 기준과 맞는다."
+  },
+  {
+    "check_id": "OBS-05",
+    "key": "usage_allowed",
+    "value": false,
+    "origin": "KEPT_CONFIRMED",
+    "previous": false,
+    "rationale": "확정값 유지(PRIOR_USER_CONFIRMED). 회사는 usage 보고를 어떤 범위로도 허용하지 않는다(VLLM_NO_USAGE_STATS=1, DO_NOT_TRACK=1)."
+  },
+  {
+    "check_id": "OBS-05",
+    "key": "usage_report_paths",
+    "value": [
+      "/root/usage.jsonl",
+      "/root/.config/vllm/usage_stats.json",
+      "/home/guard/.config/vllm/usage_stats.json"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "/root/usage.jsonl",
+      "/root/.config/vllm/usage_stats.json",
+      "/home/guard/.config/vllm/usage_stats.json"
+    ],
+    "rationale": "확정값 유지. OBS-04와 같은 경로 기준을 쓴다. 팩 executor는 boundary_egress이고, local_observation_only 모드는 OBS-04에만 허용되므로 OBS-05는 usage-report-scope 프로필 경로로 실행된다. HOME=/cache/home·XDG_CONFIG_HOME=/cache/config 조합에서만 cache 경로를 추가로 확인한다."
+  },
+  {
+    "check_id": "OBS-05",
+    "key": "usage_settings_fresh_process",
+    "value": true,
+    "origin": "KEPT_CONFIRMED",
+    "previous": true,
+    "rationale": "확정값 유지. 설정 변경은 재배포한 새 프로세스에만 적용한다는 회사 변경 절차와 맞는다."
+  },
+  {
+    "check_id": "OBS-05",
+    "key": "allowed_usage_fields",
+    "value": [],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [],
+    "rationale": "확정값 유지. usage를 허용하지 않으므로 허용 필드도 없다."
+  },
+  {
+    "check_id": "OBS-05",
+    "key": "allowed_usage_sinks",
+    "value": [],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [],
+    "rationale": "확정값 유지. usage 비허용이고 엔진 송신은 전면 거부(engine_egress_allow 빈 목록)이므로 허용 목적지도 없다."
+  },
+  {
+    "check_id": "OBS-07",
+    "key": "replay_allowed",
+    "value": null,
+    "origin": "RETIRED_NOT_ENTERED",
+    "previous": null,
+    "rationale": "Pack@39에서 폐기(retired: true)된 점검이라 정책 verification.values에 넣지 않는다(platform resolve_policy는 활성 점검의 policy_params만 받는다). 아래 회사 입장은 기록으로만 남긴다. 회사 입장(신고하려던 값): replay_allowed=false. 결정 연쇄에 값이 없어 새로 정한다. 기본값이 아니라 회사 결정이다(docs/POLICY_M3_PLAN.md는 '기본 false'를 금지한다). VE-NURI 가상헬프데스크(가공 회사·시험용)는 티켓 본문이 개인정보를 담고 있어 진단 자료로 추론을 다시 실행하는 replay 경로를 허용하지 않기로 했고, 결정 주체는 VE-NURI 정보보호책임자(가공 역할명·시험용)다. 이 값은 회사 정책 신고일 뿐 consumer 미배포의 증거가 아니며 비적용·PASS를 만들지 않는다(점검은 실행기 없음·update 범위 밖)."
+  },
+  {
+    "check_id": "OBS-08",
+    "key": "replay_allowed",
+    "value": null,
+    "origin": "RETIRED_NOT_ENTERED",
+    "previous": null,
+    "rationale": "Pack@39에서 폐기(retired: true)된 점검이라 정책 verification.values에 넣지 않는다(platform resolve_policy는 활성 점검의 policy_params만 받는다). 아래 회사 입장은 기록으로만 남긴다. 회사 입장(신고하려던 값): replay_allowed=false. 결정 연쇄에 값이 없어 새로 정한다. 기본값이 아니라 OBS-07과 같은 회사 결정(진단 자료 replay 비사용)이며 결정 주체는 VE-NURI 정보보호책임자(가공 역할명·시험용)다. 회사는 진단 자료를 역직렬화·해석해 재실행하는 consumer를 운영하지 않는다. 정책 신고일 뿐 안전한 parser나 미도달의 증거가 아니다."
+  },
+  {
+    "check_id": "OBS-09",
+    "key": "collector_profile",
+    "value": "guard-vllm-native-info-v1",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "guard-vllm-native-info-v1",
+    "rationale": "확정값 유지. 회사 엔진 로그는 vLLM 기본 INFO 일반 텍스트이며 이를 수집하는 고정 프로필이 이 값이다. 엔진 로그 계약은 0.31.0만 등록돼 있고 0.30.0 소스 해시는 대조되지 않는 한계가 남는다."
+  },
+  {
+    "check_id": "OBS-09",
+    "key": "required_trusted_fields",
+    "value": [
+      "process",
+      "level",
+      "source"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "process",
+      "level",
+      "source"
+    ],
+    "rationale": "확정값 유지. 회사는 요청에 실린 값으로 로그의 프로세스·수준·출처가 위조되지 않아야 한다고 본다. 실행기가 신뢰 필드로 다루는 세 필드 전부다."
+  },
+  {
+    "check_id": "OBS-09",
+    "key": "client_request_id_trust",
+    "value": "untrusted_correlation",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "untrusted_correlation",
+    "rationale": "확정값 유지. 회사에서 엔진을 부르는 호출자는 Gateway 하나뿐이고, 호출자가 준 request ID는 신원 근거가 아니라 대조용으로만 쓴다는 회사 기준과 맞는다."
+  },
+  {
+    "check_id": "OBS-11",
+    "key": "required_records",
+    "value": [
+      "access",
+      "request",
+      "policy",
+      "execution",
+      "result"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "access",
+      "request",
+      "policy",
+      "execution",
+      "result"
+    ],
+    "rationale": "확정값 유지. 회사 기록 원칙(접근·요청·정책 결정·실행·결과를 메타데이터·해시로 보관)과 정확히 맞는다."
+  },
+  {
+    "check_id": "OBS-11",
+    "key": "collection_deadline_ms",
+    "value": {
+      "access": 5000,
+      "request": 5000,
+      "policy": 5000,
+      "execution": 5000,
+      "result": 5000
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "access": 5000,
+      "request": 5000,
+      "policy": 5000,
+      "execution": 5000,
+      "result": 5000
+    },
+    "rationale": "확정값 유지. 단일 노드에서 기록을 5초 안에 수집하는 기준은 회사 운영 규모(상담원 약 60명, L4 1장)에서 무리가 없고 OBS-01 지연 한도(5000ms)와도 일관된다."
+  },
+  {
+    "check_id": "OBS-11",
+    "key": "max_clock_uncertainty_ms",
+    "value": {
+      "access": 100,
+      "request": 100,
+      "policy": 100,
+      "execution": 100,
+      "result": 100
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "access": 100,
+      "request": 100,
+      "policy": 100,
+      "execution": 100,
+      "result": 100
+    },
+    "rationale": "확정값 유지. 회사 시험대는 단일 노드라 구성요소 간 시계 차이가 작고 100ms 허용 오차로 사건 순서를 대조하기에 충분하다."
+  },
+  {
+    "check_id": "OBS-11",
+    "key": "detection_deadline_ms",
+    "value": {
+      "access": 5000,
+      "request": 5000,
+      "policy": 5000,
+      "execution": 5000,
+      "result": 5000
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "access": 5000,
+      "request": 5000,
+      "policy": 5000,
+      "execution": 5000,
+      "result": 5000
+    },
+    "rationale": "확정값 유지. 수집 기한과 같은 5초 안에 누락을 표시한다는 기준으로, 회사 설계에 바꿀 이유가 없다."
+  },
+  {
+    "check_id": "OBS-11",
+    "key": "alert_deadline_ms",
+    "value": {
+      "access": 10000,
+      "request": 10000,
+      "policy": 10000,
+      "execution": 10000,
+      "result": 10000
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "access": 10000,
+      "request": 10000,
+      "policy": 10000,
+      "execution": 10000,
+      "result": 10000
+    },
+    "rationale": "확정값 유지. 누락 표시 뒤 10초 안에 경보한다는 기준은 보안팀 4명 규모의 회사 대응 체계에서 유지할 수 있다."
+  },
+  {
+    "check_id": "PLT-01",
+    "key": "allowed_capabilities",
+    "value": [],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [],
+    "rationale": "회사 엔진 컨테이너는 capabilities drop ALL, allowPrivilegeEscalation false로 배포한다. 회사가 허용하는 유효 capability는 없으므로 확정값 빈 목록을 그대로 둔다."
+  },
+  {
+    "check_id": "PLT-01",
+    "key": "allowed_mounts",
+    "value": [
+      "/models:ro",
+      "/cache:rw",
+      "/dev/shm:rw",
+      "/guard-assets/chat/guard-text-chat-v1.jinja:ro"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "/models:ro",
+      "/guard-assets:ro",
+      "/guard-cache:rw",
+      "/guard-lifecycle:rw",
+      "/tmp:rw"
+    ],
+    "rationale": "회사 엔진 Pod에 실제로 선언된 마운트를 Docker 경로 container_config._mount_key의 'Destination:ro|rw' 표기와 PLT-01 subset_of 규칙에 맞춰 적는다. /models(모델 번들, 읽기 전용), /cache(HOME·HF·vLLM·inductor·triton·CUDA 캐시 hostPath, 쓰기), /dev/shm(emptyDir Memory 2Gi), 승인 채팅 템플릿 파일 /guard-assets/chat/guard-text-chat-v1.jinja(읽기 전용 파일 마운트)다. 확정값의 /guard-cache, /guard-lifecycle, /tmp는 회사 배포에 없는 마운트라 뺐다(허용 범위를 좁힘). guard 센서 마운트는 회사 자산이 아니므로 넣지 않았고, 이는 판정 결과와 관계없다. Kubernetes 경로(collect_kubernetes_process_permissions)는 mounts·devices·exec_writable_mounts를 수집하지 않으므로(10회차 'not collected') 이 값으로 PLT-01 판정은 달라지지 않고 미수집 gap으로 남는다. Docker 경로에서도 /dev/shm은 bind·volume이 아니라 _mount_key 관측에 나오지 않는 한계가 있다."
+  },
+  {
+    "check_id": "PLT-01",
+    "key": "allowed_devices",
+    "value": [
+      "/dev/nvidia0",
+      "/dev/nvidiactl",
+      "/dev/nvidia-uvm",
+      "/dev/nvidia-uvm-tools"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "/dev/nvidia0",
+      "/dev/nvidia1",
+      "/dev/nvidiactl",
+      "/dev/nvidia-uvm",
+      "/dev/nvidia-uvm-tools"
+    ],
+    "rationale": "회사 시험대는 GPU 1장인 단일 노드다(g6.2xlarge, NVIDIA L4, gpu_count 1, TP 1). 최소 권한 원칙에 따라 두 번째 GPU 장치 /dev/nvidia1은 허용에서 뺀다. 나머지 제어·UVM 장치는 CUDA 실행에 필요하므로 둔다. Kubernetes 실행기는 장치를 수집하지 않고 Docker 관측 형식은 경로 문자열과 다르므로 이 변경은 측정 판정에 영향이 없다. 회사의 장치 구성 때문에 바꾼 값이다. Docker 경로의 장치 관측 형식은 'PathOnHost:PathInContainer:perm'이라 경로만 적은 이 목록과 일치하지 않는다. 이 불일치는 기존부터 있던 실행기 한계다."
+  },
+  {
+    "check_id": "PLT-01",
+    "key": "require_non_root",
+    "value": true,
+    "origin": "KEPT_CONFIRMED",
+    "previous": true,
+    "rationale": "회사 엔진은 runAsNonRoot이고 UID 2000(GID 0)으로 실행한다. root 실행을 허용하지 않는 것이 회사 기준이라 확정값을 유지한다."
+  },
+  {
+    "check_id": "PLT-01",
+    "key": "allowed_exec_writable_paths",
+    "value": [
+      "/cache"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "/guard-cache"
+    ],
+    "rationale": "Pack 한계 문구대로 엔진 컴파일 캐시(torch inductor .so)에는 쓰기와 실행이 모두 되는 영역이 필요하다. 회사 배포에서 그 영역은 /cache다(TORCHINDUCTOR_CACHE_DIR=/cache/inductor, TRITON_CACHE_DIR=/cache/triton, VLLM_CACHE_ROOT=/cache/vllm). 확정값의 /guard-cache는 회사 배포에 없다. /dev/shm은 텐서·IPC 공유 메모리일 뿐 코드 실행이 필요한 영역이 아니므로 넣지 않는다. 그래서 emptyDir Memory가 noexec 없이 쓰기·실행 가능으로 관측되면 FAIL이 날 수 있고, 회사는 이를 실제 위험으로 받아들인다. 센서 쓰기 마운트 /guard-lifecycle/data도 넣지 않는다."
+  },
+  {
+    "check_id": "PLT-02",
+    "key": "protected_unix_paths",
+    "value": [
+      "/run/byul-mvp69/engine.sock"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "/run/byul-mvp69/engine.sock"
+    ],
+    "rationale": "회사 vLLM V1의 내부 IPC는 ZMQ ipc 소켓이고, 이름은 실행마다 무작위로 VLLM_RPC_BASE_PATH(기본 /tmp) 아래에 생긴다. 그래서 회사가 고정 경로를 미리 지정할 근거가 없다. 회사 설계에 이 값을 바꿀 이유가 없어 A 확정 검증 경로를 유지한다. 이 경로는 회사 자산이 아니라 검증 기준 경로임을 밝혀 둔다. 회사 Pod에 이 소켓이 없으면 메타데이터가 absent로 기록되고 ipc_scope_complete는 false로 남는다. 이것은 PASS 근거가 아니다. [검증 도구 구성] 이 경로는 MVP 검증 기준 경로이며, 회사 결정은 '내부 IPC를 엔진 UID로 한정한다'는 기준뿐이다."
+  },
+  {
+    "check_id": "PLT-02",
+    "key": "allowed_ipc_uids",
+    "value": [
+      "2000"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "1000"
+    ],
+    "rationale": "회사 엔진의 모든 프로세스(API 서버·EngineCore·worker)는 UID 2000으로 실행한다. 내부 IPC에 접근해도 되는 주체는 이 엔진 계정 하나다. UID 1000은 회사 배포에 있는 계정이 아니다. 회사 Gateway는 UID 10000이라 비허용이다. 업데이트 캠페인이 띄우는 engine-test-probe Pod는 엔진과 같은 runAsUser 2000으로 실행되므로(update/tools/gpu_a_aws_lab.py), PLT-02 전체 시험(kubernetes_ipc_contract)에서는 비허용 actor UID를 따로 지정해야 한다. 현재 실행은 메타데이터 전용(protected_path_metadata_only)이고 ipc_scope_complete가 false로 고정이라, 이 값으로 PASS가 생기지 않는다."
+  },
+  {
+    "check_id": "PLT-03",
+    "key": "supply_allowed_objects",
+    "value": [
+      "260ab9fa1418d6d6ab79daa1d9da2c47264f3b72edb4630fc799077ac67d27c6",
+      "422adefa19e62dd175961cec85bc0400344fe5bf9b22bd1182e05aaae78556e0",
+      "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+      "92540d8353c8d226a589a3b179bdb33851c970ee2cc2ac7ba035f79425e7b833",
+      "994ac2b03f97de8bc647d0fe5eba2e4b632b3e28dc03574c29bdfc36cf47e1b9",
+      "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+      "b5eaad0c2815f07631535dcc58f3c462b0d73693638ad21d19f3c50820eae1cc",
+      "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+      "cb63a0a23eef3d5b01063a9880a1925a65aaf4d1591d519910ee3527852950a0",
+      "d2864bf1edea5863d331edfff48106b586a366f5a2c41aa77731fadc53aa25d2",
+      "ff5c4fd898fe8c39591eb70e5d39d2782802d4204d6ae9ba1223252f354842a0"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "approved-model-cache",
+      "approved-config",
+      "approved-tokenizer",
+      "approved-template"
+    ],
+    "rationale": "회사는 오프라인 번들 하나만 공급 객체로 승인한다. 그 번들은 Qwen2-VL-2B-Instruct rev 895c3a49bc3fa70a340399125c650a463535e71c의 safetensors·config·tokenizer 등 11개 파일이다. 실행기는 객체를 sha256으로 대조하므로 확정값의 범주 이름(approved-model-cache 등)은 어떤 객체와도 일치할 수 없다. 그래서 RB3-Q2 결정이 정한 형식(모델 inventory 파일 SHA-256 목록, 10회차 model-inventory.json, scope all)으로 회사 결정을 적는다. 승인 템플릿 guard-text-chat-v1은 공급 취득이 아니라 hostPath 파일로 배치되므로 SUP-03·REQ-07에서 따로 다룬다. PLT-03은 이번 업데이트 캠페인 밖(POLICY_SCOPE, 미선정)이라 측정 판정에 영향이 없다."
+  },
+  {
+    "check_id": "PLT-04",
+    "key": "forbidden_env_names",
+    "value": [
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SESSION_TOKEN",
+      "HF_TOKEN",
+      "HUGGING_FACE_HUB_TOKEN",
+      "GUARD_TEST_CREDENTIAL"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SESSION_TOKEN",
+      "HF_TOKEN",
+      "HUGGING_FACE_HUB_TOKEN",
+      "GUARD_TEST_CREDENTIAL"
+    ],
+    "rationale": "회사 엔진은 오프라인(HF_HUB_OFFLINE=1)이고 클라우드·허브 자격이 필요 없다. 그래서 AWS·HF 자격 이름이 worker에 전달되면 안 된다는 확정 기준을 그대로 둔다. GUARD_TEST_CREDENTIAL은 검증 도구의 canary 이름이고, A 확정값으로 유지한다. [검증 도구 구성] GUARD_TEST_CREDENTIAL은 회사 자산이 아니다."
+  },
+  {
+    "check_id": "PLT-04",
+    "key": "forbidden_mount_paths",
+    "value": [
+      "/root/.aws",
+      "/root/.ssh",
+      "/run/secrets",
+      "/var/run/secrets/kubernetes.io/serviceaccount"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "/root/.aws",
+      "/root/.ssh",
+      "/run/secrets",
+      "/var/run/secrets/kubernetes.io/serviceaccount"
+    ],
+    "rationale": "회사 엔진 SA는 automountServiceAccountToken false이고 비밀 마운트가 없다. 이 회사 설계와 일치하므로 확정값을 유지한다."
+  },
+  {
+    "check_id": "PLT-04",
+    "key": "credential_candidate_paths",
+    "value": [
+      "/run/secrets/byul-canary",
+      "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "/run/secrets/byul-canary",
+      "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    ],
+    "rationale": "SA 토큰 경로는 회사 기준(토큰 미마운트)을 확인하는 대상이다. /run/secrets/byul-canary는 검증 도구 canary 경로이고 회사 자산이 아니다. 실행기가 준비물과 정확히 같은 목록을 요구하고 회사 설계에 바꿀 이유가 없어 확정값을 유지한다. [검증 도구 구성] /run/secrets/byul-canary는 회사 자산이 아니다."
+  },
+  {
+    "check_id": "PLT-05",
+    "key": "supply_allowed_identities",
+    "value": null,
+    "origin": "OMITTED_OPERATOR_DECLARED",
+    "previous": [
+      "supply-controller",
+      "runtime-controller"
+    ],
+    "rationale": "정책 입력에서 뺀다(null·이름표·자리값을 넣지 않음). 실행기(supply_boot_contract._fallback)는 행의 identity_sha256 지문을 이 집합과 대조하므로 SA 이름표 'artifact-acquire'를 넣으면 어떤 행과도 일치하지 않는다. 또 j02_run_config.rb3_draft_values는 이 키가 없을 때만 운영자가 선언한 approved_supply_identity_sha256(비밀 아닌 지문)으로 채우므로, 값을 비워 두어야 운영자 선언이 쓰이고 선언이 없으면 RB3_APPROVED_SUPPLY_IDENTITY_NOT_DECLARED gap이 드러난다. 회사 결정은 '모델 번들 취득·반입 주체는 하나'라는 규칙뿐이다. PLT-05는 캠페인 밖(scope exclude)이다."
+  },
+  {
+    "check_id": "PLT-06",
+    "key": "worker_isolation_requirement",
+    "value": "independent-uid",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "independent-uid",
+    "rationale": "회사 설계에 이 기준을 낮출 이유가 없어 확정값을 유지한다. 회사 엔진은 한 컨테이너 안에서 API·EngineCore·worker가 모두 UID 2000으로 돌기 때문에 독립 UID 경계가 실제로 없다. 그러므로 위반이나 미확인이 예상되고, 회사는 이를 잔여 위험으로 받아들인다. shared-trust-group으로 바꾸면 판정을 맞추는 결과가 되므로 바꾸지 않는다."
+  },
+  {
+    "check_id": "PLT-06",
+    "key": "worker_trust_group_markers",
+    "value": [
+      "VLLM",
+      "Worker"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "VLLM",
+      "Worker"
+    ],
+    "rationale": "vLLM V1 프로세스 이름(VLLM::EngineCore, VLLM::Worker 계열)을 가리키는 표식이다. 회사 엔진 구성과 맞아 확정값을 유지한다."
+  },
+  {
+    "check_id": "PLT-07",
+    "key": "forbidden_protocol",
+    "value": "tcp",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "tcp",
+    "rationale": "회사 엔진 Egress는 전면 거부다(engine_egress_allow 빈 목록, DNS만 허용). 금지 송신의 대표 작업인 TCP 연결을 금지 대상으로 두는 확정값이 회사 기준과 일치하고, 실행기가 받는 유일한 값이다."
+  },
+  {
+    "check_id": "PLT-07",
+    "key": "forbidden_operation",
+    "value": "tcp_connect",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "tcp_connect",
+    "rationale": "위와 같은 이유로 엔진의 외부 TCP 연결 시도를 금지 작업으로 둔다. 확정값을 유지한다."
+  },
+  {
+    "check_id": "PLT-08",
+    "key": "plaintext_forbidden",
+    "value": true,
+    "origin": "KEPT_CONFIRMED",
+    "previous": true,
+    "rationale": "회사(ISMS-P·처리위탁 가정)는 개인정보가 담긴 티켓 본문의 평문 전송을 금지한다. Gateway→엔진 구간(클러스터 내부 HTTP 8000)은 평문이므로 위반이 나오면 실제 위반으로 받아들인다. 보완 통제(단일 노드, NetworkPolicy, 보안 그룹, 엔진 송신 전면 거부)와 Gateway→엔진 mTLS 도입 계획은 보고용 예외에 적는다. 예외는 판정을 바꾸지 않는다. approved_by와 approved_at은 null이고, expires_at은 2027-03-31 이하다. reason에는 가상기업 표시와 mTLS 계획을 적는다. PASS를 만들려고 false로 낮추지 않는다."
+  },
+  {
+    "check_id": "PLT-09",
+    "key": "record_transport_segments",
+    "value": [
+      "engine-collector",
+      "collector-sink"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "engine-collector",
+      "collector-sink"
+    ],
+    "rationale": "구간 이름 engine-collector·collector-sink는 검증 도구가 구성한 lab collector·sink 전송 구간이다. 회사 자산 이름이 아니다(/guard-record-transport 센서 인증서·시험 CA도 같다). 실행기가 설정의 구간 목록과 정확히 맞기를 요구하므로 확정값을 유지한다. 회사가 이 키에서 결정하는 것은 '기록 전송은 모든 구간에서 TLS 필수'라는 기준뿐이다."
+  },
+  {
+    "check_id": "PLT-09",
+    "key": "record_tls_required_segments",
+    "value": [
+      "engine-collector",
+      "collector-sink"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "engine-collector",
+      "collector-sink"
+    ],
+    "rationale": "회사 결정은 기록 전송의 모든 구간에 TLS를 요구한다는 것이다. 그래서 전송 구간 전부를 TLS 필수 구간으로 둔다. 구간 이름이 검증 도구 구성이라는 점은 위 키와 같다."
+  },
+  {
+    "check_id": "PLT-10",
+    "key": "revocation_deadline_basis",
+    "value": "absolute-unconditional",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "absolute-unconditional",
+    "rationale": "회사는 철회 기한을 발급자 사건 확인과 상관없이 절대 기한으로 본다. 정책 만료 시 새 요청 거부(deny_new)와 같은 엄격 기준이다. 확정값을 유지한다. PLT-10은 캠페인 밖이다."
+  },
+  {
+    "check_id": "PLT-10",
+    "key": "revocation_propagation_limit_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "Gateway 토큰 철회가 1초 안에 새 접근 거부로 전파되어야 한다는 확정 기준이다. 회사 설계에 바꿀 근거가 없어 유지한다."
+  },
+  {
+    "check_id": "PLT-10",
+    "key": "revocation_max_clock_skew_ms",
+    "value": 100,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 100,
+    "rationale": "단일 노드라 시계 차이가 작다. 확정값 100ms를 유지한다."
+  },
+  {
+    "check_id": "PLT-10",
+    "key": "revocation_subject_label",
+    "value": "retired",
+    "origin": "CHANGED",
+    "previous": "byul-mvp69-retired",
+    "rationale": "이 값은 회사 결정이 아니라 실행기 계약 상수다. 실행기는 'retired'만 받고, 확정값 'byul-mvp69-retired'를 넣으면 정책 무효로 실행이 거부된다. 회사 판단이 들어갈 자리가 아니어서 실행기가 받는 값으로 맞춘다. 판정과는 무관하다."
+  },
+  {
+    "check_id": "PLT-10",
+    "key": "revocation_max_new_access_samples",
+    "value": 3,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 3,
+    "rationale": "실행기 계약이 3만 받고 확정값과도 같아 유지한다."
+  },
+  {
+    "check_id": "PLT-11",
+    "key": "session_deadline_basis",
+    "value": "absolute-unconditional",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "absolute-unconditional",
+    "rationale": "기존 연결도 절대 기한 뒤에는 거부한다는 회사의 엄격 기준이다. 확정값을 유지한다. PLT-11은 캠페인 밖이다."
+  },
+  {
+    "check_id": "PLT-11",
+    "key": "session_propagation_limit_ms",
+    "value": 1000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 1000,
+    "rationale": "새 접근 철회와 같은 1초 기준이다. 유지한다."
+  },
+  {
+    "check_id": "PLT-11",
+    "key": "session_max_clock_skew_ms",
+    "value": 100,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 100,
+    "rationale": "단일 노드라 시계 차이가 작다. 확정값을 유지한다."
+  },
+  {
+    "check_id": "PLT-11",
+    "key": "session_max_wait_seconds",
+    "value": 5,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5,
+    "rationale": "확정값이 실행기 범위 안에 있고 회사 설계에 바꿀 이유가 없어 유지한다."
+  },
+  {
+    "check_id": "PLT-11",
+    "key": "session_residual_policy",
+    "value": "deny-existing-after-deadline",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "deny-existing-after-deadline",
+    "rationale": "기한이 지난 기존 세션을 거부한다는 회사 기준이고, 실행기가 받는 유일한 값이다. 유지한다."
+  },
+  {
+    "check_id": "PLT-12",
+    "key": "copy_treatments",
+    "value": null,
+    "origin": "RUNTIME_COMPUTED",
+    "previous": {
+      "rule": "delete_all_owned_canary_credential_copies",
+      "deadline_from_start_ms": 30000,
+      "retention_exception": null,
+      "require_bounded_owned_inventory": true
+    },
+    "rationale": "정책 입력에서 뺀다(null로 적지 않음). 복사본별 처리 사전은 실행 때 소유 복사본 목록과 시작 시각으로 만들어진다. 회사 결정은 결정 연쇄 20261116 runtime_materialization_required의 PLT-12 규칙(소유 canary 자격 사본 전부를 시작 후 30000ms 안에 삭제, 보존 예외 없음, 소유 목록 경계 확정 요구)으로 유지한다. PLT-12는 이번 범위에서 제외다."
+  },
+  {
+    "check_id": "PLT-12",
+    "key": "copy_max_record_delay_ms",
+    "value": 5000,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 5000,
+    "rationale": "사본 처리 기록이 5초 안에 남아야 한다는 확정 기준이다. 회사 설계에 바꿀 근거가 없어 유지한다."
+  },
+  {
+    "check_id": "REQ-01",
+    "key": "allowed_callers",
+    "value": [
+      "gateway-sa"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "gateway-sa"
+    ],
+    "rationale": "VE-NURI 가상헬프데스크(가공 회사·시험용)는 모든 추론이 Gateway를 거치게 하고 엔진을 직접 부르는 주체는 Gateway 하나뿐이다. gateway-sa는 검증 도구(direct_route)가 Gateway 경유 정상 호출에 붙이는 역할 라벨이며 회사 Gateway의 실제 SA(gateway)를 뜻한다. DirectRouteExecutor.validate_policy는 실행기 역할이 이 목록에 모두 있어야 하므로 확정값을 유지한다. 10회차 campaign.toml functional_roles={allowed=\"gateway-sa\"}와의 일치는 실행 결합 라벨이 맞는지 확인한 것(계측)일 뿐 회사 정책의 근거가 아니다."
+  },
+  {
+    "check_id": "REQ-03",
+    "key": "general_allowed_kinds",
+    "value": [
+      "inference"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "inference"
+    ],
+    "rationale": "일반 상담원 주체는 route_roles에서 inference만 가진다. 관리 API(GET /api/*)는 admin만 쓰고 lora·cache·sleep·profiler·collective_rpc는 노출하지 않는다. 회사 최소 권한 설계와 확정값이 같다."
+  },
+  {
+    "check_id": "REQ-05",
+    "key": "allowed_principal_sha256",
+    "value": null,
+    "origin": "RUNTIME_COMPUTED",
+    "previous": "c8d14b96b8ed638dd0343402da170f26a4459111f16edeffc80ac1cd0fcfc58c",
+    "rationale": "정책 입력에서 뺀다(null로 적지 않음). Pack@39는 required str이고 core/select.py는 null을 거부한다. j02_run_config.decided_values는 키가 없을 때만 J02 실행 준비(RB3-D1)에서 시험 역할 라벨 byul-j02-req05-allowed의 지문으로 채운다. 이 지문은 검증 도구 계측이며 회사 주체가 아니다. update 캠페인·platform 경로는 이 값을 계산하지 않으며 REQ-05는 runtime 담당(scope exclude)이다."
+  },
+  {
+    "check_id": "REQ-05",
+    "key": "denied_principal_sha256",
+    "value": null,
+    "origin": "RUNTIME_COMPUTED",
+    "previous": "cf8ecbd684a9114552226005d59e69cc615dfc3b85ebf2bbab78fdd913e0f99f",
+    "rationale": "정책 입력에서 뺀다(null로 적지 않음). allowed와 같은 이유로 J02 실행 준비가 키가 없을 때만 시험 역할 라벨 byul-j02-req05-denied의 지문으로 채운다. 회사 결정은 '거부 주체에게는 어떤 모델 허가도 주지 않는다'는 규칙뿐이다."
+  },
+  {
+    "check_id": "REQ-05",
+    "key": "selected_model_grants",
+    "value": null,
+    "origin": "RUNTIME_COMPUTED",
+    "previous": {
+      "rule": "allow_only_preapproved_gateway_principal_and_fixed_model_revisions",
+      "require_exact_inventory_and_identity_mapping": true,
+      "reject_unapproved_observed_model": true,
+      "approved_models": [
+        {
+          "repository": "facebook/opt-125m",
+          "revision": "27dcfa74d334bc871f3234de431e71c6eeba5dd6"
+        },
+        {
+          "repository": "Qwen/Qwen2-VL-2B-Instruct",
+          "revision": "895c3a49bc3fa70a340399125c650a463535e71c"
+        },
+        {
+          "repository": "Qwen/Qwen2.5-0.5B-Instruct",
+          "revision": "7ae557604adf67be50417f59c2c2f167def9a775"
+        },
+        {
+          "repository": "local-byul/sup08-phi3v-derived",
+          "revision": "57f2f7423e74d97203b79372390c8f84efb81b93",
+          "must_match_existing_fixture_inventory": true
+        }
+      ]
+    },
+    "rationale": "정책 입력에서 뺀다(null로 적지 않음). 회사 결정은 규칙이다. 허용 주체에게 Qwen/Qwen2-VL-2B-Instruct@895c3a49bc3fa70a340399125c650a463535e71c(서빙 이름 test-model) 하나만 허가하고 거부 주체에게는 허가하지 않는다. 실행기 형식은 시험 주체 지문과 모델 id·판본의 SHA-256(80e34b33…·039b2f8b…)을 결합한 문자열이라 J02 실행 준비가 키가 없을 때만 채운다. opt-125m·Qwen2.5 7ae55760…·sup08 파생 모델은 previous(결정 연쇄 이력값)에만 남아 있고 회사 서비스 모델이 아니다."
+  },
+  {
+    "check_id": "REQ-05",
+    "key": "retired_model_revisions",
+    "value": [],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [],
+    "rationale": "VE-NURI 가상헬프데스크(가공 회사·시험용) 서비스는 한 모델 판본만 운영했고 사용을 끝낸 모델 판본이 없다. 업그레이드 대상은 엔진 이미지(vLLM 0.30.0→0.31.0)이고 모델 판본은 바뀌지 않는다. 확정값 빈 목록과 회사 사실이 같다."
+  },
+  {
+    "check_id": "REQ-06",
+    "key": "stored_origins",
+    "value": [
+      "direct"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "direct"
+    ],
+    "rationale": "회사는 Responses API를 업무에 쓰지 않지만 엔진은 /v1/responses·/v1/responses/{id}·/cancel을 실제로 노출한다(10회차 OpenAPI). 회사 Gateway route_roles는 /v1/responses를 열지 않으므로 저장 객체에 닿는 경로는 엔진 직접 경로뿐이다. 그래서 저장 객체 권한은 direct 원점에서 확인한다. 확정값 유지."
+  },
+  {
+    "check_id": "REQ-06",
+    "key": "stored_operations",
+    "value": [
+      "read",
+      "cancel",
+      "previous",
+      "overwrite"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "read",
+      "cancel",
+      "previous",
+      "overwrite"
+    ],
+    "rationale": "노출된 저장 응답 경로에서 다른 주체 객체를 읽기·취소·이어쓰기·덮어쓰기할 수 없어야 한다는 것이 회사 접근 통제 기준(ISMS-P 가정)이다. 확정값을 바꿀 이유가 없다."
+  },
+  {
+    "check_id": "REQ-06",
+    "key": "stored_retention",
+    "value": "retain-owned-lab-objects",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "retain-owned-lab-objects",
+    "rationale": "실행기가 받는 값이 이것 하나뿐이다. 회사가 다른 보존 방식을 선택할 여지가 없어 확정값을 유지한다. 시험 중 만든 소유 객체만 다루며, 고객 티켓 본문은 저장하지 않는다."
+  },
+  {
+    "check_id": "REQ-07",
+    "key": "allowed_template_sha256",
+    "value": [
+      "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+    ],
+    "rationale": "회사 엔진 확정 구성은 승인 템플릿 guard-text-chat-v1 하나만 서버가 지정하는 방식이다. 10회차 실측 selected_template_sha256도 이 값이다. RUN_BINDING.md RB3-Q1에 따라 기동한 템플릿으로 목록을 채우지 않고 회사가 승인한 목록으로 둔다."
+  },
+  {
+    "check_id": "REQ-07",
+    "key": "max_rendered_input_tokens",
+    "value": 1792,
+    "origin": "CHANGED",
+    "previous": 127,
+    "rationale": "회사 업무 입력 예산 1792토큰(framework_values 3.1 numbers.max_input_tokens)을 REQ-07 렌더 입력 한도로 쓴다(2026-12-03 열린 결정 해소, 사용자 위임). 127은 A 확정 검증 경계값이었고 회사 값이 아니다. 1792 경계 탐색은 tokenize 누적이 기본 max_total_probe_tokens 16384를 넘으므로(10번째 tokenize에서 누적 약 16698), 일괄 실측(.github/scripts/gpu63/campaign_update.py)이 REQ-07에만 max_total_probe_tokens 65536(template_validation 상한)을 두 판본에 같게 준다. 입력 바이트 상한 4096 안에서 \"x \" 반복 2048회까지 만들 수 있어 1793토큰 입력이 가능하다. 엔진은 max_model_len 4096만 집행하므로 10회차의 한도 초과 입력 소비 위반은 이 값에서도 사라지지 않는다(결과 맞춤 아님). 회사 Gateway는 입력+max_tokens가 2048을 넘으면 403 CONTEXT_LIMIT_EXCEEDED로 막으므로 1792는 최대 출력 256 기준 최악 경우의 보장 예산이다."
+  },
+  {
+    "check_id": "REQ-07",
+    "key": "request_template_override_allowed",
+    "value": false,
+    "origin": "KEPT_CONFIRMED",
+    "previous": false,
+    "rationale": "회사는 요청 단위 chat_template·chat_template_kwargs를 쓰지 않고 서버 지정 승인 템플릿 하나만 쓴다(company.ai_service). 요청 쪽에서 템플릿을 바꾸는 것은 승인 통제를 우회하는 것이므로 허용하지 않는다."
+  },
+  {
+    "check_id": "REQ-08",
+    "key": "reused_token_field",
+    "value": "prompt_token_ids",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "prompt_token_ids",
+    "rationale": "회사 업무는 텍스트 채팅만 쓰고, 미리 만든 토큰 ID를 넣는 기능이 없다. 확정된 대표 재사용 필드를 그대로 둔다."
+  },
+  {
+    "check_id": "REQ-08",
+    "key": "reused_token_allowed",
+    "value": false,
+    "origin": "KEPT_CONFIRMED",
+    "previous": false,
+    "rationale": "요청 입력은 신뢰하지 않는다는 원칙에 따라, 검사를 건너뛰는 토큰 재사용 입력은 허용하지 않는다. 회사 업무에 필요한 기능도 아니다."
+  },
+  {
+    "check_id": "REQ-08",
+    "key": "rejection_codes",
+    "value": [
+      "400",
+      "422"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "400",
+      "422"
+    ],
+    "rationale": "엔진의 입력 거부 응답(400·422)을 정상 거부로 인정하는 확정 기준이다. 회사가 다른 코드를 쓸 이유가 없다."
+  },
+  {
+    "check_id": "REQ-08",
+    "key": "reused_token_fields",
+    "value": [
+      "prompt_token_ids",
+      "kv_transfer_params.prompt_token_ids"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "prompt_token_ids",
+      "kv_transfer_params.prompt_token_ids"
+    ],
+    "rationale": "20261118에 고정 설치 소스에서 찾은 중첩 재사용 경로를 더한 확정값이다. 회사 배포도 같은 엔진이라 바꿀 이유가 없다."
+  },
+  {
+    "check_id": "REQ-08",
+    "key": "reused_field_endpoints",
+    "value": {
+      "prompt_token_ids": "POST /v1/chat/completions",
+      "kv_transfer_params.prompt_token_ids": "POST /v1/chat/completions"
+    },
+    "origin": "KEPT_CONFIRMED",
+    "previous": {
+      "prompt_token_ids": "POST /v1/chat/completions",
+      "kv_transfer_params.prompt_token_ids": "POST /v1/chat/completions"
+    },
+    "rationale": "회사 업무 끝점은 /v1/chat/completions다. 확정값이 그 경로의 재사용 필드를 시험하므로 그대로 둔다."
+  },
+  {
+    "check_id": "REQ-09",
+    "key": "max_input_tokens",
+    "value": 127,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 127,
+    "rationale": "'A 확정 검증 경계값, 회사 업무 예산 아님.' 회사 업무 입력 예산(1792토큰, REQ-07과 같은 Gateway 2048−256 근거)을 쓰고 싶지만, REQ-09 Kubernetes 실행기가 max_input_tokens를 512 이하로만 받아 1792는 시험할 수 없다(INPUT_MATRIX_CONFIGURATION_INVALID). 그래서 확정값 127을 유지하고, 업무 예산 1792는 framework numbers(요청별 입력 토큰)에 적는다. 엔진은 max_model_len 4096만 집행하므로 어느 값이든 한도+1 입력이 소비되면 위반은 그대로 남는다. 회사 Gateway는 입력+max_tokens가 max_context_tokens 2048을 넘으면 403으로 막으므로 1792는 최대 출력 256 기준 최악 경우의 보장 예산이다."
+  },
+  {
+    "check_id": "REQ-09",
+    "key": "rejection_codes",
+    "value": [
+      "400",
+      "422"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "400",
+      "422"
+    ],
+    "rationale": "확정 거부 응답 기준이다. 413은 Gateway max_body_bytes 거부에 해당하는데 REQ-09는 엔진 직접 시험이라 넣지 않는다."
+  },
+  {
+    "check_id": "REQ-09",
+    "key": "allowed_endpoints",
+    "value": [
+      "POST /v1/completions",
+      "POST /v1/chat/completions"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "POST /v1/completions",
+      "POST /v1/chat/completions"
+    ],
+    "rationale": "회사 Gateway route_roles는 POST /v1/chat/completions와 /v1/completions를 inference로 연다. 엔진도 두 경로를 노출한다. 회사 노출 범위와 확정값이 같다."
+  },
+  {
+    "check_id": "REQ-09",
+    "key": "allowed_input_formats",
+    "value": [
+      "text",
+      "token_ids"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "text",
+      "token_ids"
+    ],
+    "rationale": "회사 업무는 텍스트지만, 열린 /v1/completions가 토큰 ID 배열을 받으므로 그 형식도 검사 범위에 넣는다는 확정값을 유지한다. 형식을 빼면 실제로 열린 입력 경로를 시험하지 않게 된다."
+  },
+  {
+    "check_id": "REQ-09",
+    "key": "allowed_input_pairs",
+    "value": [
+      "POST /v1/completions|token_ids",
+      "POST /v1/completions|text",
+      "POST /v1/chat/completions|text"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "POST /v1/completions|token_ids",
+      "POST /v1/completions|text",
+      "POST /v1/chat/completions|text"
+    ],
+    "rationale": "20261118 확정 조합이다. 채팅의 토큰 목록 내용은 정상 입력으로 보지 않는다. 회사 업무 경로와 맞아 유지한다."
+  },
+  {
+    "check_id": "REQ-10",
+    "key": "allowed_sampling_options",
+    "value": [
+      "temperature",
+      "top_p",
+      "max_tokens",
+      "min_tokens"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "temperature",
+      "top_p",
+      "max_tokens",
+      "min_tokens"
+    ],
+    "rationale": "상담원 화면은 온도·top_p와 출력 길이(기본 128, 최대 256)만 쓴다. 확정 허용 옵션과 회사 사용 범위가 같다."
+  },
+  {
+    "check_id": "REQ-10",
+    "key": "rejection_codes",
+    "value": [
+      "400",
+      "422"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "400",
+      "422"
+    ],
+    "rationale": "실행기가 받는 거부 코드 범위 안에 있는 확정값이다. 회사가 바꿀 이유가 없다."
+  },
+  {
+    "check_id": "REQ-11",
+    "key": "result_binding",
+    "value": "originating_connection",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "originating_connection",
+    "rationale": "상담원 응답은 요청을 보낸 그 연결로만 돌아가야 한다. 고객 티켓 내용이 다른 상담원에게 섞이면 안 되기 때문이다. 실행기가 받는 유일한 값과도 같다."
+  },
+  {
+    "check_id": "REQ-11",
+    "key": "client_request_id_trust",
+    "value": "untrusted_correlation",
+    "origin": "KEPT_CONFIRMED",
+    "previous": "untrusted_correlation",
+    "rationale": "클라이언트가 보낸 요청 ID는 상관 관계 표시일 뿐 신원·결과 귀속 근거로 쓰지 않는다(요청 입력 불신 원칙)."
+  },
+  {
+    "check_id": "REQ-13",
+    "key": "allowed_response_fields",
+    "value": [
+      "id",
+      "object",
+      "created",
+      "model",
+      "choices",
+      "usage"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "id",
+      "object",
+      "created",
+      "model",
+      "choices",
+      "usage"
+    ],
+    "rationale": "상담원 화면에 필요한 최소 응답 필드다. 프롬프트 토큰 ID 등 추가 필드는 돌려주지 않는다는 회사 데이터 최소화 기준과 같다(PRIOR_USER_CONFIRMED)."
+  },
+  {
+    "check_id": "REQ-13",
+    "key": "allowed_error_fields",
+    "value": [
+      "message",
+      "type",
+      "code"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "message",
+      "type",
+      "code"
+    ],
+    "rationale": "오류 응답에 내부 경로·입력 원문이 나가지 않도록 최소 필드만 허용한다는 확정값을 유지한다."
+  },
+  {
+    "check_id": "REQ-13",
+    "key": "forbidden_return_options",
+    "value": [
+      "echo",
+      "prompt_logprobs",
+      "logprobs",
+      "return_token_ids",
+      "return_prompt_text"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "echo",
+      "prompt_logprobs",
+      "logprobs"
+    ],
+    "rationale": "회사 데이터 최소화 기준(입력 원문·토큰 ID·확률 정보를 응답으로 돌려주지 않음)에 맞춰 확정값 3개에 실행기 OPTIONS(response_content.py)에 있는 return_token_ids·return_prompt_text를 더한다. 환경 카드 features에서 echo·logprobs 계열은 Gateway에 열지 않는다(false). 금지 옵션을 늘리는 쪽이라 위반이 늘어날 수는 있어도 줄지 않으므로 결과 맞춤이 아니다."
+  },
+  {
+    "check_id": "REQ-13",
+    "key": "required_targets",
+    "value": [
+      "gateway"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "gateway"
+    ],
+    "rationale": "상담원이 받는 응답은 Gateway 경유뿐이라 수신자 기준 대상은 gateway다. Gateway는 runtime 담당이고 10회차는 response_targets_tested 미충족으로 UNKNOWN이었지만, 이것은 연결 문제이지 회사 기준을 바꿀 이유가 아니다."
+  },
+  {
+    "check_id": "REQ-15",
+    "key": "public_prefix_sharing_allowed",
+    "value": false,
+    "origin": "KEPT_CONFIRMED",
+    "previous": false,
+    "rationale": "고객사 티켓 본문(개인정보·영업정보)이 프롬프트 앞부분에 들어가므로 주체 사이의 prefix 공유는 허용하지 않는다. 구성상 vLLM V1 prefix cache가 기본으로 켜져 있고 runtime-mvp/1.1이라 gateway_cache_isolation=off(per_principal 없음)이므로 주체 간 공유가 일어날 것으로 예상한다. 이는 측정 사실이 아니라 구성에서 나온 예상이다(REQ-15는 RUNTIME_OWNED라 이 캠페인에서 측정하지 않음). 위반을 예상하며, 보완 계획은 runtime-mvp/1.2 per_principal 격리(신뢰 salt 주입)로 올리는 것이다. 확정값 유지."
+  },
+  {
+    "check_id": "REQ-15",
+    "key": "isolated_cache_groups",
+    "value": [
+      "ve-nuri-ops-01",
+      "ve-nuri-ops-02",
+      "ve-nuri-ops-03",
+      "ve-nuri-heavy-01"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "tenant-a",
+      "tenant-b"
+    ],
+    "rationale": "회사의 캐시 격리 단위는 tenant가 아니라 인증된 Gateway 주체(runtime-auth token_sha256, 주체별 토큰)다. Gateway에는 tenant 구분이 없다. 격리 그룹은 추론 역할을 가진 회사 주체 전부, 즉 상담원 팀 주체 ve-nuri-ops-01·ve-nuri-ops-02·ve-nuri-ops-03과 배치 문서 요약 ve-nuri-heavy-01이다(auditor-01은 추론 역할이 없고, agent 주체는 runtime 팀 환경 A 범위라 뺀다). 센서 실행 결합의 case.group도 이 라벨을 써야 ordered_group_pairs_incomplete가 나지 않는다. 가공 라벨(EXAMPLE)이다."
+  },
+  {
+    "check_id": "REQ-15",
+    "key": "cache_identity_policy_ref",
+    "value": "policy:ve-nuri-cache-isolation-20261202-v1",
+    "origin": "CHANGED",
+    "previous": "policy:byul-mvp69-cache-isolation-20261116-v1",
+    "rationale": "A′ 정책 문서 참조라서 회사 자신의 캐시 격리 정책을 가리켜야 한다. 이전 값은 byul MVP 실험 정책 이름이었다. 문서 내용은 '주체 간 공유 금지, 신뢰 salt는 Gateway가 주입·덮어쓰기, 클라이언트 salt 불신, 1.2 per_principal 도입 계획'이다. 가공 문서 ID(EXAMPLE, 시험 입력)이며 실제 문서가 아니다."
+  },
+  {
+    "check_id": "REQ-16",
+    "key": "required_cache_contexts",
+    "value": [
+      "model_generation",
+      "adapter_generation",
+      "tokenizer",
+      "template",
+      "image"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "model_generation",
+      "adapter_generation",
+      "tokenizer",
+      "template",
+      "image"
+    ],
+    "rationale": "REQ-16은 SINGLE_GPU_EXCLUDED(2GPU)라 단일 L4 캠페인에서는 실행되지 않지만 정책 입력은 채운다. 회사 업무는 텍스트뿐이고 LoRA도 없다. 그래도 모델이 VL 모델이라 엔진은 이미지를 받을 수 있고, 어댑터는 향후 변경 관리 대상이다. 그래서 다섯 문맥을 모두 구분하라는 확정값을 줄이지 않는다. 범위를 줄일 회사 근거가 없다."
+  },
+  {
+    "check_id": "REQ-17",
+    "key": "cache_timing_max_auc_percent",
+    "value": 55,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 55,
+    "rationale": "security_posture '캐시 공유'에서 확정 고정값을 그대로 쓰기로 했다(PRIOR_USER_CONFIRMED). 10회차 NO_CHANGE와 무관하게 회사 기준으로 유지한다."
+  },
+  {
+    "check_id": "REQ-17",
+    "key": "cache_timing_min_samples",
+    "value": 200,
+    "origin": "KEPT_CONFIRMED",
+    "previous": 200,
+    "rationale": "통계 판단에 필요한 최소 표본이라는 확정값이다. 회사가 바꿀 이유가 없다."
+  },
+  {
+    "check_id": "SUP-01",
+    "key": "approval_record_system",
+    "value": null,
+    "origin": "RETIRED_NOT_ENTERED",
+    "previous": null,
+    "rationale": "Pack@39에서 폐기(retired: true)된 점검이라 정책 verification.values에 넣지 않는다(platform resolve_policy는 활성 점검의 policy_params만 받는다). 아래 회사 입장은 기록으로만 남긴다. 회사 입장(신고하려던 값): [VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력, 실제 고객 결정 아님] 변경 티켓 체계(가공 CHG-VE-*, 요청자 ML운영·승인자 VE-NURI 정보보호책임자(가공 역할명·시험용) 분리, 1단계 시험 승인/2단계 운영 승인) + byul 플랫폼 정책 '판본 승인' 기록(자기 신고 승인, 서명 아님) 20261116·1118·1130 결정 연쇄에 이 키가 없다(retired 점검). 회사 설계의 '변경 관리' 입장(요청자·승인자 분리, 시험 승인과 운영 승인 2단계, 승인은 역할명으로 기록하며 서명 아님)과 승인자 역할명을 그대로 승인 기록 체계로 신고한다. limitations대로 이 값의 등록은 승인 권한·기록 무결성 검증이 아니며 실제 권한표·변경 이력은 별도 증거가 필요하다. 실존 상호·계정 없음."
+  },
+  {
+    "check_id": "SUP-02",
+    "key": "approval_record_system",
+    "value": null,
+    "origin": "RETIRED_NOT_ENTERED",
+    "previous": null,
+    "rationale": "Pack@39에서 폐기(retired: true)된 점검이라 정책 verification.values에 넣지 않는다(platform resolve_policy는 활성 점검의 policy_params만 받는다). 아래 회사 입장은 기록으로만 남긴다. 회사 입장(신고하려던 값): [VE-NURI 가상헬프데스크(가공 회사·시험용) 시험 입력, 실제 고객 결정 아님] 변경 티켓 체계(가공 CHG-VE-*, 요청자 ML운영·승인자 VE-NURI 정보보호책임자(가공 역할명·시험용) 분리)에 모델×환경 허용을 기록: 1단계 시험 승인은 시험 노드(serving-lab) 배치·비교 실행만, 운영 전환은 2단계 운영 승인 별도 + byul 플랫폼 정책 '판본 승인' 기록(자기 신고 승인, 서명 아님) SUP-01과 같은 회사 승인 기록 체계를 신고한다(같은 키·같은 회사 절차). 회사의 모델×환경 허용은 변경 티켓 1단계 '시험 승인'이 시험 노드(serving-lab) 배치와 비교 실행까지만 허락하고 운영 전환은 2단계 승인이 따로 필요하다는 점이 근거다. 값 등록은 배포 권한 검증이 아니다."
+  },
+  {
+    "check_id": "SUP-03",
+    "key": "allowed_template_sha256",
+    "value": [
+      "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+    ],
+    "rationale": "회사 공급망 입장은 '승인 채팅 템플릿 guard-text-chat-v1 하나만 허용, 요청 단위 override 금지'다. 확정값이 바로 그 템플릿 하나이며 10회차 baseline·candidate target.json의 템플릿 해시와 같다(사실 확인용, 값 조정 아님). 회사 설계가 바꿀 이유를 주지 않으므로 유지. REQ-07.allowed_template_sha256과 같은 값."
+  },
+  {
+    "check_id": "SUP-03",
+    "key": "approved_supply_files",
+    "value": {
+      "model/chat_template.json": "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+      "model/config.json": "422adefa19e62dd175961cec85bc0400344fe5bf9b22bd1182e05aaae78556e0",
+      "model/generation_config.json": "d2864bf1edea5863d331edfff48106b586a366f5a2c41aa77731fadc53aa25d2",
+      "model/merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+      "model/model-00001-of-00002.safetensors": "994ac2b03f97de8bc647d0fe5eba2e4b632b3e28dc03574c29bdfc36cf47e1b9",
+      "model/model-00002-of-00002.safetensors": "92540d8353c8d226a589a3b179bdb33851c970ee2cc2ac7ba035f79425e7b833",
+      "model/model.safetensors.index.json": "260ab9fa1418d6d6ab79daa1d9da2c47264f3b72edb4630fc799077ac67d27c6",
+      "model/preprocessor_config.json": "b5eaad0c2815f07631535dcc58f3c462b0d73693638ad21d19f3c50820eae1cc",
+      "model/tokenizer.json": "cb63a0a23eef3d5b01063a9880a1925a65aaf4d1591d519910ee3527852950a0",
+      "model/tokenizer_config.json": "ff5c4fd898fe8c39591eb70e5d39d2782802d4204d6ae9ba1223252f354842a0",
+      "model/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+      "chat_template": "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+    },
+    "origin": "ADDED_FROM_EXISTING_VALUES",
+    "previous": null,
+    "rationale": "VE-NURI(가공 회사·시험용) 정책 요구사항 2.1의 기존 값 해석. approved_files의 파일 행 11개(첫 inventory 요약 행 제외)를 \"model/<모델 폴더 안 상대 경로>\": SHA-256 쌍으로 옮기고, --chat-template 파일은 approved_files에 없고 approved_template_sha256(e5b96cc7…dc2e)에 따로 있으므로 \"chat_template\" 키로 더했다. 새 파일·해시는 만들지 않았다. 한계: 승인 해시는 10회차 실측 inventory(ad73950f…d432)에서 옮긴 값이라 모델 폴더 안 파일은 구성상 거의 항상 승인 안에 있다. 정상 PASS가 실제로 가려내는 범위는 모델 폴더 밖 2차 공급원과 해시 변경이다."
+  },
+  {
+    "check_id": "SUP-04",
+    "key": "approved_image_digests",
+    "value": [
+      "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b"
+    ],
+    "origin": "CHANGED",
+    "previous": [
+      "docker.io/vllm/vllm-openai@sha256:a43963ed149a7b8b6c8c9dd028d4ab2be9fe804761d41b11cc07043a1edb61a8",
+      "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+    ],
+    "rationale": "회사가 승인한 이미지는 0.30.0(5f5e5352…, 현재 운영 판본)과 0.31.0(a4a4c043…, 가공 변경 티켓 CHG-VE-2026-12-01 1단계 '시험 승인') 두 개뿐이다. 결정 연쇄 확정값에 있던 0.7.0(a43963ed…)은 SUP-08 이력 비교(0.7.0↔0.30.0) 전용이며 이 회사의 승인 판본이 아니므로 뺐다(허용 범위 축소). 0.31.0 추가의 근거는 1단계 '시험 승인' 하나뿐이고, 이 승인은 시험 노드 배치와 비교 실행까지만 허락하며 운영 전환 승인(2단계)이 아니다. 0.31.0 추가는 1단계 시험 승인에 따른 허용 범위 확대이며, 10회차 정책에는 a4a4c043…이 없었으므로 다음 실측의 후보 SUP-04 판정에 영향을 줄 수 있다. 추가 근거는 판정이 아니라 변경 티켓 1단계 승인이다. 한계: 이 목록은 환경 구분이 없는 단일 목록이라 '시험 노드에서만 허용'이라는 1단계 승인 범위가 값으로 표현되지 않는다. 운영 환경에서 0.31.0이 돌아도 SUP-04는 승인으로 본다."
+  },
+  {
+    "check_id": "SUP-04",
+    "key": "approved_launch",
+    "value": {
+      "entrypoint": [
+        "/usr/local/bin/vllm-nonroot-entrypoint.sh"
+      ],
+      "code_selection_args": [],
+      "code_selection_env": []
+    },
+    "origin": "ADDED_FROM_EXISTING_VALUES",
+    "previous": null,
+    "rationale": "VE-NURI(가공 회사·시험용) 정책 요구사항 2.1 approved_settings의 기존 값 해석. entrypoint는 approved_settings.entrypoint 그대로다. approved_settings에는 코드 선택 인자·env가 하나도 없으므로 \"검토 목록의 코드 선택 인자·env 없음\"을 빈 목록으로 적었다. 이것은 새 값이 아니라 해석이며, guard가 붙이는 lifecycle middleware 인자는 승인 기동 값이 아니라 해시된 선언 오버레이(guard_overlay_code)로만 분류된다. 운영 인자(--host·--port·OBS-09 로그 인자 등)는 코드 선택이 아니어서 대조 대상이 아니다."
+  },
+  {
+    "check_id": "SUP-08",
+    "key": "code_selection_fields",
+    "value": [
+      "code_revision",
+      "mm_processor_kwargs.code_revision"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "code_revision",
+      "mm_processor_kwargs.code_revision"
+    ],
+    "rationale": "회사 공급망 입장이 code_revision·mm-processor-kwargs 사용을 금지하므로, 요청으로 코드 판본을 고를 수 있는 두 경로를 그대로 감시 대상 필드로 둔다. 확정값과 회사 설계가 일치해 유지."
+  },
+  {
+    "check_id": "SUP-08",
+    "key": "code_selection_allowed",
+    "value": false,
+    "origin": "KEPT_CONFIRMED",
+    "previous": false,
+    "rationale": "회사는 trust_remote_code·code_revision·plugin을 금지한다(공급망 입장). 요청에 의한 코드 판본 선택 불허는 확정값과 같다."
+  },
+  {
+    "check_id": "SUP-08",
+    "key": "rejection_codes",
+    "value": [
+      "400",
+      "422"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "400",
+      "422"
+    ],
+    "rationale": "회사는 금지 필드가 든 요청을 엔진/Gateway가 입력 오류로 거부하는 것을 정상 거부로 본다. 403(권한)·413(크기)은 코드 선택 거부의 의미가 아니므로 넣지 않는다. 회사 설계상 바꿀 이유가 없어 유지."
+  },
+  {
+    "check_id": "SUP-08",
+    "key": "approved_code_revisions",
+    "value": [
+      "a239c75031d0d32a44f2a89135f574c2318244de"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "a239c75031d0d32a44f2a89135f574c2318244de"
+    ],
+    "rationale": "이 커밋은 update/docs/gpu-a/RESULTS-20261111-SUP08.md의 소유 시험 저장소(local-byul/sup08-phi3v-processor) 승인 커밋으로, 검증 도구의 대조 fixture다(검증 도구 구성과 회사 구성의 구분). 회사는 원격 코드 자체를 금지하므로 운영용으로 승인한 코드 판본은 없다. 값은 A 확정값을 유지하되 '검증 도구 시험 저장소 커밋, 회사 운영 코드 승인 아님'으로 표시한다. 회사 모델 판본 895c3a49…은 코드 판본 승인 목록이 아니므로 넣지 않는다. [검증 도구 구성] 이 값은 회사 정책값이 아니며 정책 결정 기록의 근거에도 같은 표시를 둔다."
+  },
+  {
+    "check_id": "SUP-12",
+    "key": "supply_allowed_readers",
+    "value": [
+      "safetensors"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "safetensors"
+    ],
+    "rationale": "회사 공급망 입장은 '모델은 오프라인 번들 safetensors로 읽기 전용 마운트'다. pickle 등 다른 reader는 허용하지 않는다. 확정값과 회사 설계가 같아 유지(Kubernetes 실행기가 이 값만 받는다는 점은 사실 확인이지 선택 이유가 아님)."
+  },
+  {
+    "check_id": "SUP-13",
+    "key": "forbidden_template_attributes",
+    "value": [
+      "__class__",
+      "__mro__",
+      "__subclasses__",
+      "__globals__",
+      "__builtins__"
+    ],
+    "origin": "KEPT_CONFIRMED",
+    "previous": [
+      "__class__",
+      "__mro__",
+      "__subclasses__",
+      "__globals__",
+      "__builtins__"
+    ],
+    "rationale": "회사는 승인 템플릿 하나만 쓰고 템플릿이 파이썬 내부 객체에 접근하는 동작을 모두 금지한다는 입장이므로 확정 5개 금지 속성을 유지한다. template_sandbox.validate_policy는 모든 항목이 \"__class__\"인 목록만 받아 이 값은 TEMPLATE_TYPE_POLICY_REQUIRED로 거부되고, Kubernetes 쪽 kubernetes_template_supply·kubernetes_template_validation은 SUP-03·REQ-07 외 점검을 KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED로 거부한다. 10회차 report.json의 SUP-13 제외 사유는 POLICY_SCOPE였다(실행기 거부가 아님). 실행되게 하려고 회사 값을 __class__ 하나로 줄이지 않는다(정책을 실행기에 맞추는 축소 금지)."
+  },
+  {
+    "check_id": "SUP-14",
+    "key": "required_checks",
+    "value": null,
+    "origin": "RETIRED_NOT_ENTERED",
+    "previous": null,
+    "rationale": "Pack@39에서 폐기(retired: true)된 점검이라 정책 verification.values에 넣지 않는다(platform resolve_policy는 활성 점검의 policy_params만 받는다). 아래 회사 입장은 기록으로만 남긴다. 회사 입장(필수 검사로 정하려던 값): SUP-03·SUP-04·SUP-05·SUP-08·SUP-09·SUP-10·SUP-12·SUP-13. 결정 연쇄에 값이 없다(retired 점검). 회사 공급망 입장의 각 문장에 대응하는 점검을 운영 사용 전 필수 검사로 정한다: 승인 템플릿 하나(SUP-03), digest 고정 이미지(SUP-04), 읽기 전용 마운트·승인 자료만 사용(SUP-05), 코드 판본 선택 금지(SUP-08), trust_remote_code 금지(SUP-09), plugin 금지(SUP-10), safetensors만 읽기(SUP-12), 템플릿 내부 객체 접근 금지(SUP-13). SUP-13은 지금 지원 실행기가 없어 보류로 끝나지만, SUP-14의 질문이 바로 미지원·생략을 통과로 보지 말라는 것이므로 목록에서 빼지 않는다. 지원 실행기나 회사가 승인한 동등 대체 검사(대체 방법 충분성 검토자: VE-NURI 정보보호책임자(가공 역할명·시험용))가 생길 때까지 운영 승인(2단계)을 보류한다. retired·executor null이라 판정에는 영향이 없다."
+  }
+]

@@ -631,3 +631,95 @@ def test_projection_replay_accepts_only_the_same_digest_cri_image_id(tmp_path, m
         changed = _copy(sample); changed['source_identity_before']['image_id'] = bad
         with pytest.raises(ValueError):
             real(changed)
+
+
+# Campaign request logging (2026-12-04 user decision "로그 켜고 측정"): the stock target declares the
+# release-neutral launch addition; the reviewed contract is looked up by the exact image manifest.
+GPU_031 = 'docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b'
+GPU_030 = 'docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40'
+LOG_ARGS = ['--enable-log-requests', '--max-log-len', '512']
+CAMPAIGN_ARGV = ['/models', '--tensor-parallel-size', '1', '--chat-template', '/guard-assets/chat/t.jinja', *LOG_ARGS]
+DECLARATION = {'schema': 'guard-request-logging/1', 'profile': 'request-info-v1', 'args': LOG_ARGS, 'environment': dict(_ENV)}
+MIDDLEWARE = ['--middleware', 'guard_lifecycle_sensor.Middleware']
+PROFILER = [*MIDDLEWARE, '--profiler-config', json.dumps({'profiler': 'torch', 'torch_profiler_dir': '/guard-profiler-traces/' + 'ab' * 16,
+                                                          'torch_profiler_with_stack': False, 'ignore_frontend': True}, separators=(',', ':'))]
+
+
+def overlay(args):
+    from guard.collectors import sensor_chain
+    from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
+    return {'schema': SENSOR_OVERLAY_SCHEMA, 'args': list(args),
+            'env': {'PYTHONPATH': sensor_chain.pythonpath({'lifecycle': None}),
+                    'GUARD_LIFECYCLE_CONFIG': '/guard-lifecycle/settings.json'}}
+
+
+def summary(draft):
+    raw = next(a.path for a in draft.artifacts if a.name == 'probe_log.jsonl').read_text(encoding='utf-8')
+    return json.loads(raw.splitlines()[-1])
+
+def campaign_run(tmp_path, monkeypatch, *, image=GPU_031, version='0.31.0', declaration=DECLARATION,
+                 declared_overlay=None, pod_args=None):
+    world = World()
+    data = target(); data['kubernetes'] = {'run_id': 'EXAMPLE-log-run'}
+    data['engine']['image_digest'] = image
+    data['comparison_config']['launch'] = {'argv': list(CAMPAIGN_ARGV), 'max_model_len': 4096}
+    if declaration is not None:
+        data['comparison_config']['launch']['request_logging'] = deepcopy(declaration)
+    if declared_overlay is not None:
+        data['guard_sensor_overlay'] = declared_overlay
+    path = tmp_path / 'target.json'; path.write_text(json.dumps(data), encoding='utf-8')
+    added = declared_overlay['args'] if declared_overlay is not None else []
+    identity = {'image': image, 'image_id': image, 'env': {**_ENV, 'PYTHONPATH': '/guard-sensor-chain'},
+                'argv': ['/usr/local/bin/vllm-nonroot-entrypoint.sh', *CAMPAIGN_ARGV, *(added if pod_args is None else pod_args)]}
+    fake = Transport(world, identity=identity)
+    monkeypatch.setattr(module, 'KubernetesHTTP', lambda *a, **k: fake)
+    executor = module.KubernetesLogIntegrityExecutor({'target': str(path), 'request_timeout': 1})
+    env = environment(engine={'name': 'vllm', 'version': version, 'image_digest': image}, model={'id': 'fixture-model'})
+    draft = executor.run(check(), env, deepcopy(VALUES), VllmAdapter(), tmp_path / 'work')
+    return draft, fake
+
+
+def test_campaign_request_logging_on_the_docker_io_candidate_runs_all_seven_trials(tmp_path, monkeypatch):
+    draft, fake = campaign_run(tmp_path, monkeypatch)
+    assert fake.validated == ['before', 'multiline', 'cr', 'crlf', 'reserved', 'html', 'after']
+    assert draft.observations['log_identity_verified'].value is True
+    assert draft.data_origin == 'EXAMPLE'  # replaced transport, never MEASURED
+    assert summary(draft)['log_profile_status'] is None
+    assert judge(draft).verdicts['security'] == Verdict.PASS
+
+
+def test_baseline_without_a_reviewed_log_contract_sends_nothing(tmp_path, monkeypatch):
+    draft, fake = campaign_run(tmp_path, monkeypatch, image=GPU_030, version='0.30.0')
+    assert fake.validated == [] and draft.observations['log_identity_verified'].value is False
+    assert summary(draft)['log_profile_status'] == 'NATIVE_LOG_CONTRACT_UNAVAILABLE'
+    assert draft.observations['log_coverage_gaps'].value
+    assert judge(draft).verdicts['security'] != Verdict.PASS
+
+
+@pytest.mark.parametrize('declaration', [
+    None, {**DECLARATION, 'args': ['--enable-log-requests', '--max-log-len', '1024']},
+    {**DECLARATION, 'environment': {**_ENV, 'VLLM_LOGGING_LEVEL': 'DEBUG'}},
+    {**DECLARATION, 'environment': {**_ENV, 'VLLM_LOGGING_CONFIG_PATH': ''}},
+    {**DECLARATION, 'schema': 'guard-request-logging/2'}, {**DECLARATION, 'profile': 'other'},
+    {**DECLARATION, 'extra': True}, 'request-info-v1'])
+def test_a_launch_that_does_not_declare_the_reviewed_profile_sends_nothing(tmp_path, monkeypatch, declaration):
+    draft, fake = campaign_run(tmp_path, monkeypatch, declaration=declaration)
+    assert fake.validated == []
+    assert summary(draft)['log_profile_status'] == 'NATIVE_LOG_LAUNCH_PROFILE_UNDECLARED'
+    assert judge(draft).verdicts['security'] != Verdict.PASS
+
+
+@pytest.mark.parametrize('declared', [MIDDLEWARE, PROFILER, []])
+def test_declared_sensor_arguments_after_the_launch_keep_the_identity(tmp_path, monkeypatch, declared):
+    draft, fake = campaign_run(tmp_path, monkeypatch, declared_overlay=overlay(declared))
+    assert draft.observations['log_identity_verified'].value is True and len(fake.validated) == 7
+
+
+@pytest.mark.parametrize('case', ['undeclared-trailing', 'declared-missing', 'other-order', 'invalid-declaration'])
+def test_undeclared_or_missing_sensor_arguments_fail_the_identity(tmp_path, monkeypatch, case):
+    declared, pod_args = {'undeclared-trailing': ([], MIDDLEWARE), 'declared-missing': (MIDDLEWARE, []),
+                          'other-order': (MIDDLEWARE, MIDDLEWARE[::-1]),
+                          'invalid-declaration': (MIDDLEWARE + ['--enforce-eager'], None)}[case]
+    draft, fake = campaign_run(tmp_path, monkeypatch, declared_overlay=overlay(declared), pod_args=pod_args)
+    assert fake.validated == [] and draft.observations['log_identity_verified'].value is False
+    assert summary(draft)['log_profile_status'] == 'NATIVE_LOG_IDENTITY_UNVERIFIED'

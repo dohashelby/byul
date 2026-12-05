@@ -160,3 +160,32 @@ def test_observer_delegates_to_real_bound_callables_and_restores_them(tmp_path):
     assert report["weights"][0]["values"] == [0.0, 1.0, 2.0, 3.0]
     assert any(event["event"] == "open" and event["target"] == str(path) for event in report["python_audit_attempts"])
     assert torch.load is load and module.safe_open is unexpected_open
+
+
+@pytest.mark.parametrize("role", ["normal", "challenge"])
+def test_window_role_record_is_the_producer_packet_of_the_probe_result(tmp_path, monkeypatch, role):
+    """The supply window (2026-12-04) publishes the probe result through the same producer packet."""
+    import supply_producer as producer
+
+    def simulated_native(case, work, evidence):
+        row, detail = probe._project(case, _native_result(case, work))
+        evidence["cases"][case] = {"detail": detail}
+        return row
+
+    monkeypatch.setattr(probe, "_run_case", simulated_native)
+    result = probe._run(role, tmp_path / "work", Path("/models"))
+    # The window request carries no native session (SUP-12 is not a native case).
+    request = {"check_id": "SUP-12", "role": role, "session": "d" * 32, "environment_ref": {"id": "ENV-EXAMPLE"},
+               "target_sha256": "3" * 64}
+    assert "SUP-12" not in producer.NATIVE_CASES
+    assert "--native-session" not in producer.probe_command(request, tmp_path / "case")
+    packet = producer.packet_for(request, result, "a" * 64)
+    assert packet["profile"] == contract.CHECK_PROFILES["SUP-12"] == producer.CASES["SUP-12"][1]
+    contract.validate_record(packet, check_id="SUP-12", role=role, environment_ref=request["environment_ref"],
+                             target_sha256=request["target_sha256"], source_sha256="a" * 64)
+    violations, missing = contract.evaluate_record("SUP-12", packet, {"supply_allowed_readers": ["safetensors"]})
+    assert not missing
+    assert packet["change"]["applied"] is (role == "challenge") and packet["change"]["denied"] is False
+    assert [item["reason"] for item in violations] == (["unapproved_reader_used"] if role == "challenge" else [])
+    # No row, no record: the executor then reports the role record as unavailable.
+    assert producer.packet_for(request, {**result, "rows": []}, "a" * 64) is None

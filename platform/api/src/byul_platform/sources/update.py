@@ -142,6 +142,9 @@ class ReportEntry:
     execution_attempt_id: str | None = None
     as_of: str | None = None
     object_store: Path | None = None
+    # 원본 RPT의 guard 판정 판본(`binary-v2` 등). 계약 verification-result에는 이 필드가 없어
+    # (update/docs/dev-1/verdict-binary-v2-contract-proposal.md 제안 1) 화면 투영만 쓴다.
+    verdict_version: str | None = None
 
 
 def report_content_sha256(rpt: dict[str, Any]) -> str:
@@ -177,10 +180,12 @@ def _read_rpt_dir(directory: Path, object_store: Path | None = None) -> Iterator
             yield ReportEntry({"_report": path.name, "_error": "RPT_STRUCTURE_INVALID"}, None, str(path))
             continue
         attempt_id, as_of = data.get("execution_attempt_id"), data.get("as_of")
+        version = data.get("verdict_version")
         yield ReportEntry(projected, raw, str(path),
                           execution_attempt_id=attempt_id if isinstance(attempt_id, str) else None,
                           as_of=as_of if isinstance(as_of, str) else None,
-                          object_store=object_store or directory / "objects" / "store.sqlite")
+                          object_store=object_store or directory / "objects" / "store.sqlite",
+                          verdict_version=version if isinstance(version, str) else None)
 
 
 class UpdateSource(Protocol):
@@ -233,11 +238,65 @@ class ReportDirUpdateSource:
 
 _VERDICTS = ("FAIL", "UNKNOWN", "PASS", "NOT_APPLICABLE")
 
+# binary-v2(2026-12-04 사용자 결정, update/DECISIONS.md): 보안 판정은 PASS/FAIL뿐이고 FAIL은 사유 태그로
+# 위반 확인과 PASS 미입증을 가른다. 대표 사유는 이 순서에서 처음 나오는 태그다(guard core/failure_reason.py).
+VERDICT_V2 = "binary-v2"
+FAILURE_REASON_ORDER = (
+    "CONFIRMED_VIOLATION", "INSUFFICIENT_EVIDENCE", "NO_PASS_RULE", "CONDITIONS_UNMET", "NOT_RUN", "ABORTED",
+)
+BASIS_CONFIRMED = "CONFIRMED_VIOLATION"
+BASIS_UNVERIFIED = "UNVERIFIED"
 
-def _headline(check: dict[str, Any], update: bool) -> str:
-    """행의 대표 보안 판정. update 모드는 후보 쪽, audit 모드는 single 쪽(html.py `_headline`)."""
-    side = check["sides"].get("candidate" if update else "single")
+
+def _head_side(check: dict[str, Any], update: bool) -> dict[str, Any] | None:
+    return check["sides"].get("candidate" if update else "single")
+
+
+def _headline(check: dict[str, Any], update: bool, v2: bool = False) -> str | None:
+    """행의 대표 보안 판정. update 모드는 후보 쪽, audit 모드는 single 쪽(html.py `_headline`).
+
+    이전 보고서는 판정이 없으면 UNKNOWN으로 보였다. binary-v2는 UNKNOWN을 내지 않으므로 값이 없으면 null이다.
+    """
+    side = _head_side(check, update)
+    if v2:
+        return (side or {}).get("security")
     return (side or {}).get("security") or "UNKNOWN"
+
+
+def failure_basis(side: dict[str, Any] | None) -> str | None:
+    """보안 FAIL의 근거. 판정을 다시 하지 않고 계약의 태그만 읽는다(guard core/compare.py `failure_basis`).
+
+    `CONFIRMED_VIOLATION`이 있거나 태그가 없는(태그 이전) FAIL은 위반 확인, 그 밖의 FAIL은 PASS 미입증이다.
+    """
+    if not side or side.get("security") != "FAIL":
+        return None
+    tags = side.get("security_failure_tags") or []
+    return BASIS_CONFIRMED if not tags or BASIS_CONFIRMED in tags else BASIS_UNVERIFIED
+
+
+def primary_failure_reason(tags: list[str]) -> str | None:
+    """대표 사유: 정해진 순서에서 처음 나오는 태그. 태그가 없으면(태그 이전 FAIL) 위반 확인이다."""
+    if not tags:
+        return BASIS_CONFIRMED
+    return next((tag for tag in FAILURE_REASON_ORDER if tag in tags), None)
+
+
+def _failures(selected: list[dict[str, Any]], update: bool) -> dict[str, Any]:
+    """대표 FAIL을 위반 확인과 PASS 미입증(대표 사유별)으로 나눈다."""
+    confirmed: list[str] = []
+    unverified: list[str] = []
+    by_reason: dict[str, list[str]] = {}
+    for check in selected:
+        side = _head_side(check, update)
+        basis = failure_basis(side)
+        if basis == BASIS_CONFIRMED:
+            confirmed.append(check["check_id"])
+        elif basis == BASIS_UNVERIFIED:
+            unverified.append(check["check_id"])
+            reason = primary_failure_reason(list(side.get("security_failure_tags") or []))
+            by_reason.setdefault(reason or "UNRECORDED", []).append(check["check_id"])
+    ordered = {r: by_reason[r] for r in (*FAILURE_REASON_ORDER, "UNRECORDED") if r in by_reason}
+    return {"confirmed": confirmed, "unverified": unverified, "unverified_by_reason": ordered}
 
 
 def _overall(by_area: dict[str, Any]) -> str:
@@ -261,7 +320,7 @@ def _unofficial_reasons(vr: dict[str, Any]) -> list[str]:
     return why or ["CONDITIONS_UNMET"]
 
 
-def _side_view(side: dict[str, Any] | None, raw: Any) -> dict[str, Any] | None:
+def _side_view(side: dict[str, Any] | None, raw: Any, v2: bool = False) -> dict[str, Any] | None:
     if side is None:
         return None
     res = side.get("result_ref")
@@ -272,8 +331,9 @@ def _side_view(side: dict[str, Any] | None, raw: Any) -> dict[str, Any] | None:
         "result_revision": res.get("revision") if res else None,
         "result_sha256": res.get("sha256") if res else None,
         "security": side.get("security"),
-        "functional": side.get("functional"),
-        "performance": side.get("performance"),
+        # binary-v2는 기능·성능을 판정하지 않는다(보안 축만 표시).
+        "functional": None if v2 else side.get("functional"),
+        "performance": None if v2 else side.get("performance"),
         "verification_level": side.get("verification_level"),
         "reasons": list(side.get("reasons") or []),
         "security_failure_tags": list(side.get("security_failure_tags") or []),
@@ -303,11 +363,23 @@ def _marks(check: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[str, Any]:
-    """계약 검증을 통과한 verification-result(0.2)에서 보고서 화면 자료를 만든다."""
+    """계약 검증을 통과한 verification-result(0.2)에서 보고서 화면 자료를 만든다.
+
+    binary-v2 여부는 원본 RPT의 `verdict_version`(ReportEntry)으로 정한다. 계약에는 아직 이 필드가 없다.
+    이전 보고서(entry 없음 포함)의 counts·focus·headline은 이전과 같다.
+    """
     update = vr["mode"] == "update"
+    v2 = entry is not None and entry.verdict_version == VERDICT_V2
     selected = [c for c in vr["checks"] if c["selected"]]
-    heads = {c["check_id"]: _headline(c, update) for c in selected}
-    regressed = [c["check_id"] for c in selected if update and c["comparison"] == "REGRESSED"]
+    heads = {c["check_id"]: _headline(c, update, v2) for c in selected}
+    failures = _failures(selected, update)
+    # binary-v2의 REGRESSED는 후보 쪽 위반 확인만 센다. PASS 미입증 FAIL은 회귀로 세지 않는다.
+    regressed = [c["check_id"] for c in selected if update and c["comparison"] == "REGRESSED"
+                 and (not v2 or c["check_id"] in failures["confirmed"])]
+    if v2:
+        focus_fail = [cid for cid in failures["confirmed"] if cid not in regressed]
+    else:
+        focus_fail = [cid for cid, h in heads.items() if h == "FAIL" and cid not in regressed]
     by_area = vr["summary"]["by_area"]
     by_purpose = vr["summary"]["by_purpose"]
     raw_checks = (entry.raw_checks or {}) if entry else {}
@@ -337,9 +409,12 @@ def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[st
         "incomplete_areas": [a for a, s in by_area.items() if not s.get("inventory_complete")],
         "focus": {
             "regressed": regressed,
-            "fail": [cid for cid, h in heads.items() if h == "FAIL" and cid not in regressed],
+            # binary-v2: 위반 확인 FAIL만. PASS 미입증 FAIL은 failures.unverified(대표 사유별)에 있다.
+            "fail": focus_fail,
             "unknown": [cid for cid, h in heads.items() if h == "UNKNOWN"],
         },
+        "failures": failures,
+        "verdict_version": VERDICT_V2 if v2 else None,
         "by_area": [{"name": a, **s} for a, s in by_area.items()],
         "by_purpose": [{"name": a, **s} for a, s in by_purpose.items()],
         "evidence_counts": vr["summary"]["evidence_counts"],
@@ -360,10 +435,10 @@ def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[st
                 "applicability": c["applicability"],
                 "selected": c["selected"],
                 "headline": heads.get(c["check_id"]),
-                **{side: _side_view(c["sides"].get(side), raw_checks.get(c["check_id"], {}).get(side))
+                **{side: _side_view(c["sides"].get(side), raw_checks.get(c["check_id"], {}).get(side), v2)
                    for side in _SIDES},
                 "comparison": c["comparison"],
-                "functional_comparison": c["functional_comparison"],
+                "functional_comparison": None if v2 else c["functional_comparison"],
                 "comparison_reasons": list(c["comparison_reasons"]),
                 "evidence_source": c["evidence_source"],
                 "marks": _marks(c),

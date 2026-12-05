@@ -1,7 +1,7 @@
 """REQ12 procedure through the existing request_termination Kubernetes plugin."""
 from __future__ import annotations
 import uuid
-from guard.adapters.vllm_request_attempts import project_attempts
+from guard.adapters.vllm_request_attempts import own_row_causes,project_activation,project_attempts
 from guard.adapters import vllm_attempt_sensor as attempt_sensor
 from guard.adapters import vllm_request_output_sensor as output_sensor
 from guard.models import canonical_json,sha256_hex,utcnow
@@ -10,6 +10,7 @@ from guard.runtime.kubernetes_http import REQUEST_ATTEMPTS_PROFILE
 from .kubernetes_request_termination import KubernetesRequestTerminationExecutor,_time
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from . import sensor_overlay_target
 from guard.configuration import SHARED_LIFECYCLE_OPTION
 
 
@@ -17,7 +18,10 @@ def shared_checkpoint_covered(packet,match_rows):
     """Live checkpoint coverage of a shared session past this check's last own engine row.
 
     No seal: every recording must end in a checkpoint written after the latest row
-    matched to this check's calls, with a stable census (decision A, 2026-11-30).
+    matched to this check's calls, with a stable census (decision A, 2026-11-30). A
+    recording its process closed by exiting before this check's earliest matched row,
+    and holding none of them, counts only under `lifecycle_checkpoint.exit_closed`
+    (2026-12-04 user decision).
     """
     from . import shared_session
     try:
@@ -26,8 +30,31 @@ def shared_checkpoint_covered(packet,match_rows):
             for row in (item.get("capture") or {}).get("records") or []}
         own=[rows[(index,seq)] for matches in match_rows.values() for index,seq in matches if (index,seq) in rows]
         if not own:return False
-        return shared_session.covered(packet,max(own))
+        anchor,owned=shared_session.exit_anchor(packet,match_rows)
+        return shared_session.covered(packet,max(own),exit_anchor=anchor,owned=owned)
     except (KeyError,TypeError,ValueError):return False
+
+def attempt_challenges(steps,trials,*,captured):
+    """REQ-12 challenge records, in the pack's own step wording.
+
+    A step is attempted only when its requests were actually sent (and, for the close,
+    the client close was observed) and, for the comparison, the engine records were
+    actually read. Incomplete observation stays in activation_missing, not here.
+    """
+    steps=tuple(steps or ())
+    if len(steps)!=3:return []
+    bycase={t["case_id"]:t for t in trials}
+    a,b=bycase.get("req12-disconnect",{}),bycase.get("req12-replacement",{})
+    closed=bool(a.get("attempted") and a.get("expected_client_close") is True)
+    sent_b=bool(b.get("attempted") and b.get("outcome") is not None)
+    return [
+        {"step":steps[0],"attempted":closed,"observations":{"case_id":"req12-disconnect","applied":"connection_close",
+            "note":"the engine has no cancel API; a client close during streaming generation takes the disconnect path"}},
+        {"step":steps[1],"attempted":bool(closed and sent_b),"observations":{"case_id":"req12-replacement"}},
+        {"step":steps[2],"attempted":bool(closed and sent_b and captured),
+            "observations":{"engine_records_read":bool(captured),"basis":"original engine records; client receipt is supporting only"}},
+    ]
+
 
 PROFILE="kubernetes-request-attempt-observation-v1"
 POLICY_TYPES={"attempt_environment_sha256":"str","attempt_target_sha256":"str","attempt_validity_start":"str","attempt_validity_end":"str"}
@@ -35,7 +62,8 @@ OBSERVATIONS={"request_attempt_trials":"list","request_attempt_native_bindings":
     "request_attempt_conflict_candidates":"list","request_attempt_unbound_asgi_events":"list","native_attempt_binding_observed":"bool",
     "late_delivery_verified":"bool","automatic_retry_verified":"bool","request_attempt_scope_complete":"bool",
     "request_attempt_asgi_events":"list","asgi_invocation_binding_observed":"bool",
-    "request_attempt_output_events":"list","request_attempt_output_links":"list","native_output_collector_binding_observed":"bool"}
+    "request_attempt_output_events":"list","request_attempt_output_links":"list","native_output_collector_binding_observed":"bool",
+    "activation_steps":"list","activation_violations":"list","activation_missing":"list","activation_scope_complete":"bool"}
 CASES=("normal-first","normal-repeat","disconnect","replacement","after")
 
 def normalize_policy(values):
@@ -64,10 +92,13 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
         target={"schema":"guard-kubernetes-lifecycle-target/1","lab":ctx.target["lab"],"run_id":ctx.cprobe.binding["run_id"],
             "environment_ref":ctx.env.ref().model_dump(mode="json"),
             "kubernetes":{"context":ctx.cprobe.binding["context"],"engine":ctx.cprobe.binding["engine"]}}
-        reader=None;packet=None;bycase={};sealed=False;binding_hashes={}
+        reader=None;packet=None;bycase={};sealed=False;binding_hashes={};overlay=None
         try:
+            # A stock target reads its sensor records only under its exact declared overlay (2026-12-03 D1).
+            overlay=sensor_overlay_target.for_reader(ctx.target,ctx.cprobe,summary)
             reader=KubernetesLifecycleReader(target,ctx.env,ctx._termination_prepared,runner=self.runner,
-                binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120))
+                binary=self.cfg.get("kubectl_binary","kubectl"),duration=self.cfg.get("max_duration_seconds",120),
+                node_image_verification=self.cfg.get("node_image_verification"),overlay_qualification=overlay)
             reader.snapshot()
             for case in CASES:
                 if case in {"disconnect","replacement"} and not all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]):continue
@@ -132,14 +163,23 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                     packet=capture_session(reader,target,container=engine["container"],image=engine["image"],prepared=ctx._termination_prepared,
                         owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                 except Exception:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CAPTURE_UNAVAILABLE")
+                sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,summary)
                 summary["native"]={"sealed":sealed,"session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),
                     "recorded_files_covered":bool(packet and packet["recorded_files_covered"]),"transport":reader.report(),
-                    "capture_sha256":[r["capture"]["provenance"]["capture_sha256"] for r in packet["recordings"] if r["capture"]] if packet else []}
+                    "capture_sha256":[r["capture"]["provenance"]["capture_sha256"] for r in packet["recordings"] if r["capture"]] if packet else [],
+                    # Why a recording was unread or left uncovered; a record only, never a verdict or gap input.
+                    "recordings":[{"pid":r.get("pid"),"start_ticks":r.get("start_ticks"),"captured":r.get("capture") is not None,
+                        "image_digest_verified":bool(r.get("capture") and r["capture"].get("image_digest_verified") is True),
+                        "diagnostic_codes":list(r.get("diagnostic_codes") or []),
+                        "capture_failure_code":r.get("capture_failure_code")}
+                        for r in packet["recordings"]] if packet else []}
         projected=project_attempts(packet,summary["trials"],binding_hashes=binding_hashes);summary["native_projection"]=projected
         if shared:
             summary["native"]=summary["native"] and {**summary["native"],"closure_basis":"live_checkpoint"}
             if not shared_checkpoint_covered(packet,projected["match_rows"]):
                 summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED")
+                # Cause only: the coverage code above is already the gap; these name why no own row anchored it.
+                summary["diagnostic_codes"].extend(own_row_causes(projected,summary["trials"]))
         summary["diagnostic_codes"].extend(projected["diagnostic_codes"]);summary["http_transport"]=ctx.cprobe.report()
         summary["diagnostic_codes"]=sorted(set(summary["diagnostic_codes"]))
         incomplete=bool(packet is None or not packet["recorded_files_covered"])
@@ -147,7 +187,8 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "REQUEST_ATTEMPT_POLICY_WINDOW_UNVERIFIED","REQUEST_ATTEMPT_NATIVE_PREFLIGHT_UNAVAILABLE","REQUEST_ATTEMPT_SEAL_UNVERIFIED","REQUEST_ATTEMPT_CAPTURE_UNAVAILABLE",
             "REQUEST_ATTEMPT_OUTPUT_CAPTURE_INCOMPLETE","REQUEST_ATTEMPT_OUTPUT_LINK_UNAVAILABLE",
             "REQUEST_ATTEMPT_EVENT_BOUND_REACHED","REQUEST_ATTEMPT_INVOCATION_CAPTURE_INCOMPLETE","REQUEST_ATTEMPT_BODY_CALLBACK_UNAVAILABLE",
-            "REQUEST_ATTEMPT_BINDING_KEY_UNAVAILABLE","REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED"}
+            "REQUEST_ATTEMPT_BINDING_KEY_UNAVAILABLE","REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED",
+            sensor_overlay_target.RECHECK_UNVERIFIED}
         ctx._termination_gap=bool(incomplete or gaps.intersection(summary["diagnostic_codes"]) or summary["http_transport"]["collection_gap"])
         ctx._termination_cleanup=list(summary["http_transport"]["cleanup_errors"])
         if reader is not None and reader.report().get("parent_cleanup_unverified"):
@@ -159,7 +200,11 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "request_attempt_output_events":projected["output_events"],"request_attempt_output_links":projected["output_links"],
             "native_output_collector_binding_observed":projected["native_output_collector_binding_observed"],
             "late_delivery_verified":False,"automatic_retry_verified":False,"request_attempt_scope_complete":False}
+        # REQ-12 activation_* from the original engine records (2026-12-04 user decision).
+        values.update(project_activation(projected,summary["trials"],gap=bool(ctx._termination_gap)))
+        summary["captured"]=packet is not None
         normal={"attempted":bool(bycase.get("normal-first",{}).get("attempted")),
             "succeeded":all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]) if bycase else None,
             "detail":"Two explicit noncancelled requests share an external ID; no late delivery or worker reclaim proof."}
-        return {k:{"value":v,"collected":True} for k,v in values.items()},normal,[],summary
+        challenges=attempt_challenges(getattr(getattr(ctx,"check",None),"challenge_steps",()),summary["trials"],captured=packet is not None)
+        return {k:{"value":v,"collected":True} for k,v in values.items()},normal,challenges,summary

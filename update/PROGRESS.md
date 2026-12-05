@@ -1,9 +1,279 @@
+## 2026-12-05 — SUP-03·SUP-04 코드 선택 표면 검토: 14회차 export에 원본 파일이 없어 검토 보류, 다음 GPU 수집 목록에 추가(GPU 실행 전 준비 상태)
+
+- 한 일: `adapters/assets/vllm_code_selection_surface.json`(0.30.0·0.31.0 행, `source_reviewed: false`)을 14회차 export(`campaign-f07de69ea28a`)의 baseline·candidate `image-sources.json`(각 35개)과 저장소 고정 자료로 검토하려 했다. 인자·env를 정의하는 파일(`engine/arg_utils.py`·`entrypoints/openai/cli_args.py`·`envs.py`·`plugins/__init__.py`·`config/*`·parser plugin 적재기·`transformers_utils/config.py`)은 두 쪽 모두 없고, `tests/fixtures`에도 없다. 설치 bytes 근거가 없으므로 검토 기록을 만들지 않고 `source_reviewed`는 false 그대로 두었다(자산 bytes 불변).
+  - `.github/scripts/gpu63/campaign_update.py` `IMAGE_SOURCE_PATHS`에 16개를 더했다: `vllm/engine/arg_utils.py`, `entrypoints/openai/cli_args.py`, `utils/argparse_utils.py`, `plugins/__init__.py`, `config/{model,load,lora,parallel,speculative,structured_outputs}.py`, `entrypoints/openai/tool_parsers/abstract_tool_parser.py`·`tool_parsers/abstract_tool_parser.py`(판본별 위치 둘), `reasoning/abs_reasoning_parsers.py`, `transformers_utils/{config,utils}.py`, `model_executor/model_loader/__init__.py`. `vllm/envs.py`·`entrypoints/openai/api_server.py`는 OBS-09 수집으로 이미 들어 있다. 위치는 업스트림 태그 소스 기준 추정이고, 없는 경로는 null로 온다. 검토에 꼭 필요한 5개는 `CODE_SELECTION_SOURCE_PATHS`로 묶었다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `.github/scripts/gpu63/test_campaign_update.py`(새 `test_image_sources_collect_the_code_selection_surface_files_once`: 필수 5개 포함·목록 중복 없음).
+- 남은 것: 다음 GPU 실행의 두 `image-sources.json`으로 행별 근거(파일 sha256·줄 범위)를 적고, 판본마다 인자 존재를 확인한다(예: `--enable-prompt-adapter`는 업스트림에서 제거된 인자라 0.30.0·0.31.0에 없을 수 있다). 그 뒤 reviewer "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)"로 `source_reviewed: true`. 그때 `release/reviewed-source.json`·수령 기록을 다시 만든다.
+
+## 2026-12-05 — LIF-10·REQ-13 14회차 NOT_COMPARABLE: 쪽별 입력 파일 위치를 비교 조건에서 뺌(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 LIF-10(`EVD-01M90BPK0JJKTZ52SAVRPBXAFA`·`EVD-01M90DV8DGHYTSQBB9J67644CB`)과 REQ-13(`EVD-01M90BRF7M5C9ST00VQPM5K904`·`EVD-01M90DX59ZY7SFG5M1KJ7KBB7E`)의 `config_sha256`은 `http_common._finish`의 `execution_conditions(target, {cfg, request_timeout, allow_mutating_routes, http_probe_profile}, roles)` 해시다. export의 쪽별 target과 campaign.toml 설정으로 네 해시를 그대로 재현했고(node, 로컬 python 없음), 차이는 설정 하나뿐이었다. LIF-10은 `prepared`(`<run>/baseline|candidate/lifecycle-prepared/manifest.json`), REQ-13은 `route_target`(기준 `export/capture/baseline/target.json`, 후보 `published/candidate-target.json`)이다. 두 target의 조건 항목(topology·engine_kind·origins 망 묶음·endpoint scheme/path/port·direct path·comparison_config·model_mapping 조건 부분집합)은 같다(Pod IP·ENV Ref·이미지는 조건 밖). 그 경로를 같은 값으로 바꾸면 양쪽 해시가 같다(LIF-10 `7aba17b3…`, REQ-13 `6319783e…`). 실행 신원(쪽별 폴더)이라 ab5694e9 선례대로 고쳤다.
+  - `executors/http_common.py`: `HttpCheckExecutor.comparison_location_settings`(기본 빈 집합)와 `comparison_settings_view`. `_finish`는 비교 조건 해시에서만 그 설정 값을 `True`(선언됨)로 바꾸고, `draft.config`(실행기 `config_sha256`)에는 정확한 경로를 그대로 둔다. 설정이 없는 실행기는 해시가 바뀌지 않는다.
+  - `executors/kubernetes_request_termination.py`: `{"prepared"}`. 하위 클래스인 REQ-12·LIF-12 nonoccurrence 소비자도 같은 규칙을 받는다. prepared manifest의 profile(0.30.0 `/37`, 0.31.0 `/38`)은 판본 센서 고정값 행(판본 데이터)이라 조건으로 묶지 않았다. 묶으면 두 판본이 항상 NOT_COMPARABLE이다.
+  - `executors/kubernetes_response_content.py`: `{"route_target"}`. 경로 target의 route 외 항목은 기본 target과 같아야 하고(`_gateway_transport`) Gateway endpoint는 이미 조건에 있다. Gateway 다리를 선언했는지는 계속 조건이다.
+  - `executors/reuse.py`: 이월 미리보기의 비교 해시도 같은 규칙으로 계산한다(실행기 해시는 정확한 경로 그대로).
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_location_free_comparison.py`(새: 쪽별 경로만 다르면 비교 해시 같음·실행기 설정은 경로 보존, 공유 세션 여부·전송 profile·기동 인자·prepared 미선언·Gateway 다리 미선언·request_timeout 차이는 계속 다름, 설정 없는 실행기 해시 불변, comparison_config 없으면 None, REQ-10 stock join 쪽별 준비 세션은 조건 밖·prompt 기준 목록은 조건).
+- 남은 것: 14회차 LIF-10은 양쪽 ABORTED라 비교 해시가 같아져도 판정은 실행 실패 FAIL이다. REQ-13은 다음 일괄에서 비교 대상이 된다. 기존 저장 EVD는 바꾸지 않는다. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-05 — LIF-14 일괄 설정에 노드 이미지 증명 연결(14회차 ABORTED 분석 A3, GPU 실행 전 준비 상태)
+
+- 한 일: `tools/campaign_config.py` `NODE_IMAGE_PROOF_CHECK_CONFIG`에 LIF-14를 더했다. 일괄 설정의 `[check_config.LIF-14]`가 `node_image_verification = "local-containerd-v1"`을 갖고, `profiler_observation` 분배기가 `common_input_config`로 그대로 LIF-14 제어 실행기에 넘기며, 실행기는 이미 이 키(값은 `local-containerd-v1`만)를 받아 lifecycle reader에 넘기고 산출물 `node_image_verification`에 남긴다(12-04 LIF-14 항목). 기존 결정(공유 세션 구성원의 기본 대상 노드 이미지 증명, 증명 수령 출처 DECLARED) 범위 안이다. LIF-14는 검토 정상 항목이 아니라(`REVIEWED_CHECKS` 밖) 검토 자격(`REVIEWED_OPTIONAL_SETTINGS`)은 바꾸지 않았다. 봉인 구성원이라 `shared_lifecycle_session` 표식은 받지 않는다. LIF-07은 lab 전용 증명 규칙 그대로(결정 필요, 손대지 않음).
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_campaign_retry_subjects_node_image.py`(LIF-14 설정 단정 변경, 쪽별 `profiler_observation` 병합 구간과 분배기 전달 새 시험). 실행기 전달·값 제한은 기존 `tests/test_stock_overlay_admission.py` LIF-14 시험이 본다.
+- 남은 것: 실제 범위 성립(`image_digest_verified`, 종료 기록 경로)은 다음 GPU 일괄에서 확인한다. 결정 대기는 12-04 LIF-14 항목 그대로(`_REVIEWED_COLLECTION_ABORTS`에 LIF-14를 넣을지, D4). `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-05 — REQ-08·09·10·19·20 등록 뒤 실행기 송신·join 경로 연결(등록 행 0개라 여전히 닫힘, GPU 실행 전 준비 상태)
+
+- 한 일: 등록 행이 생기면 기본 대상 실행기가 원인 코드로 멈추지 않고 실제로 보내고 잇도록 연결했다. 등록 전에는 관문(`LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`)과 실행기 자체 거부가 그대로이고, 정상 전용 일괄 항목(REQ-08·19 새 항목, REQ-09·10·20 기존 항목)이 미등록 동안의 경로다.
+  - REQ-19·20: `executors/engine_callback_v1_stock.py`(새). `engine_sensor._callback`이 기본 대상이면 여기로 넘긴다(`ENGINE_SENSOR_STOCK_V1_PATH_UNCONNECTED` 삭제). 순서: 준비 세션 `v1_kernel_graph` → manifest(`cases`=`case_id`+`prompt_token_ids`, `cudagraph_mode`, `max_tokens`) 사례 prompt 지문이 준비 태그 안·서로 다름 → 선언 모드 포함 등록 → `engine_callbacks` 정적 선언·`admit` → callback 시작 지점 → 사례마다 기존 입력 전송(`INPUT_VALIDATION_PROFILE` 선언 token 배열 계약, callback 전송은 chat만 받음)으로 한 번 송신 → 행 읽기 → `recheck_admission` → V1 투영. 출처는 DECLARED 상한, `producer_authenticated: False`, 등록 요약·입장 문서를 산출물에 남긴다. 챌린지는 실제 사례·행이 있는 단계만 시도(REQ-20 3단계 연속 replay·출력 소비 순서는 선언 지점 밖이라 항상 미시도).
+  - REQ-10: `executors/sampling_limits_link.py`(새, 설정 `sampling_limits_join` = `prepared`·`prepared_sha256`·`prompt_token_ids`). 등록(sampling_limits+runner_consumption) → 정적 선언 → 준비 세션 두 관측기 → `admit` → 시작 지점. 실행기 자기 요청(옵션·값·병행·순서)을 그대로 한 번 보내되 prompt만 계획 순서로 정한 사례별 token-ID 목록으로 바꾸고, `sampling_limits_join.join` 결과로 `runner_consumption_verified`를 낸다. 행 잘림·미판독·재확인 실패는 ABORTED(`SAMPLING_LIMITS_JOIN_INCOMPLETE`). `kubernetes_sampling`이 설정 키를 받고 probe 이미지를 더하기 전 대상을 입장에 쓴다. 검토 보완: callback 전송을 주입받으면 실행기 전송(`ctx.cprobe`)을 읽지 않는다(시험 ctx에 없던 속성). 비교 조건 해시는 `sampling_limits_join`의 쪽별 준비 세션(`prepared` 경로·`prepared_sha256`, 쪽마다 새 session·secret = 실행 신원)을 빼고 선언 여부와 `prompt_token_ids`만 묶는다(`KubernetesSamplingExecutor.comparison_settings_view`, LIF-10 `prepared`와 같은 규칙; 그대로 두면 등록 뒤 REQ-10이 항상 NOT_COMPARABLE). 실행기 설정 해시는 정확한 값을 그대로 둔다.
+  - REQ-08·09: `native_input_link`가 이미 등록·입장 뒤 기존 matrix 경로로 보낸다(변경 없음). lab `runner_capture`는 등록된 기본 대상에서 `B_REQ_STOCK_RUNNER_CAPTURE_LAB_ONLY`로 멈춘다(이전 `B_REQ_STOCK_RUNNER_JOIN_UNCONNECTED`).
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_stock_full_path_wiring.py`(새: 가짜 전송·행으로 등록 상태 송신·투영·join, 미등록·빈 정본 등록부·준비 관측기 없음·태그 밖 prompt·모드 오류·입장 실패면 송신 없음, 재확인 실패·행 잘림 ABORTED, 위반 기록, DECLARED 상한).
+- 남은 것: 등록 행(GPU 재자격 검토 뒤)과 일괄 설정(`[check_config.REQ-10] sampling_limits_join`, REQ-19·20 manifest의 token 사례·`cudagraph_mode`, 준비 세션 `v1_kernel_graph_prompts`)은 등록 후 후속이다. REQ-08·09는 native 거부·재사용 투영 자격 행(`native_input_rejection_qualifications.json` 등)도 따로 있어야 PASS 경로가 열린다. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
 ## 2026-12-05 — 센서 체인 고침을 PR #325로 이관
 
 - 한 일: 같은 충돌을 PR #325(`campaign-aborted-fixes`)가 일괄 실측 경로에서 고치고 있어(같은 함수 겹쳐 감싸기 `10cc41da`), 이 PR의 체인 고침 두 커밋을 되돌렸다. `sensor_chain.py`·`test_sensor_chain.py`·소스 목록·검토 기록이 `a5c88c55`와 같다. GPU 기동 확인 결과는 근거로 문서에 남겼다.
 - 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI 결과 대기.
 - 다음 단계: 0.30→0.31 일괄 실측 재확인은 PR #325 세션이 한다.
 - 막힌 것: 없음.
+
+## 2026-12-04 — REQ-12 14회차 ABORTED: 원인은 HEAD 커밋이 다룸, 기록별 원인 기록과 공유 세션 범위 시험 추가(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 REQ-12 기준 쪽(`EVD-01M90BPAP9C50FB6RTEWY1EZKD`, `TERMINATION_OBSERVATION_INCOMPLETE`)은 다섯 요청을 모두 보냈지만 어느 요청도 엔진 배정 행과 맞지 않아(`match_rows` 전부 빈 값) `REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED` 하나로 ABORTED였다. 후보 쪽은 그 때문에 `REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`였다. 원인(요청 경로 모듈을 callback Finder가 가져감)은 실행 실패이고 8abc4883 합성 Finder가, 기동 중 끝난 프로세스는 8abc4883 `exit_closed`와 f87fc7cd 노드 이미지 증명이 이미 다룬다. 그래서 상태·gap·판정은 바꾸지 않았다.
+  - `executors/kubernetes_request_attempts.py`: summary `native.recordings`에 기록별 `pid`·`start_ticks`·`captured`·`image_digest_verified`·`diagnostic_codes`·`capture_failure_code`를 남긴다(LIF-10과 같은 기록 전용 항목, REQ-12·LIF-12 공통). 14회차 LIF-10 후보의 pid 1 미판독 같은 경우를 다음 실측에서 원인 코드로 보기 위함이다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_req12_shared_coverage.py`(새 파일: 자기 행 + 기동 중 종료 기록 2개로 범위 성립, 자기 행 없음·이미지 미확인·END가 anchor 뒤·checkpoint가 마지막 자기 행 앞·시계 불일치·미판독·자기 행 가진 종료 기록·census 불안정이면 범위 실패, collect 수준 기록별 원인 항목, 범위 성립 시 범위 코드만 빠지고 다른 gap 유지, 이미지 미확인 종료 기록이면 범위 코드 유지).
+- 남은 것: 실제 해결은 다음 GPU 일괄에서 chain manifest `import_ownership.composed`에 input_processor가 있고 REQ-12 `match_rows`가 채워지는지, 노드 이미지 증명으로 기록이 `image_digest_verified: true`인지로 확인한다. 결정 대기: 노드 이미지 증명 실패를 계속 중단(collection_gap)으로 둘지, REQ-12 1단계를 "취소 또는 종료"로 읽을지(LIF-10은 취소 미송신으로 미시도). 바쁜 파일이라 하지 않은 것: `tools/campaign_config.py`의 REQ-12 `max_duration_seconds` 상향 검토(기록 6개 × 증명 최대 30초), 재자격 모드 소유표 시험. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-04 — REQ-06 14회차 ABORTED: 중첩 시간 예산, 원인 코드, 챌린지 기록(결정 필요 B·C 남음, GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 REQ-06 기준 쪽(`EVD-01M90BQR72G4FH7NRTVCS4B3KD`)은 `stored_origins=["direct"]`로 external-test-probe에서 엔진에 A create를 보냈는데, NetworkPolicy가 막은 연결에서 probe가 `"timeout"` 행을 돌려주기 전에 kubectl·watchdog이 같은 10초 예산으로 먼저 끝냈다. 그래서 `STORED_RESPONSE_HTTP_UNAVAILABLE`로 transport가 무효가 되고 나머지 create 9건은 보내지 않았으며, `abort_reason`은 null이었다. 후보 쪽은 그 때문에 `REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`였다. 25913b2e 이후 커밋은 REQ-06 파일을 고치지 않았다.
+  - `runtime/kubernetes_stored_responses.py` `perform`: kubectl `budget` > probe watchdog `budget-1` > probe 소켓 deadline `budget-3`(1초 미만이면 보내지 않음). 응답 없는 요청은 관측된 `timeout` 행이 되고, 기존 규칙대로 정상 대조 불가(missing)로 남는다.
+  - `executors/kubernetes_stored_responses.py`: 수집이 불완전하면 `abort_reason`에 원인 코드(진단·transport 행 진단·`STORED_RESPONSE_CLEANUP_UNVERIFIED`·`STORED_RESPONSE_SCOPE_INCOMPLETE`, 없으면 `STORED_RESPONSE_COLLECTION_INCOMPLETE`)를 정렬해 남긴다. 상태·gap 규칙은 그대로다. `stored_challenges`가 팩 3단계를 기록하며 실제로 보내고 응답(또는 probe 관측 실패)을 받은 경우만 attempted다(A·B create, 교차 시도 하나 이상). 3단계("저장 객체와 실제 작업 영향 확인")는 worker 영향을 읽지 않으므로 항상 미시도이고, 교차 시도한 객체의 owner-after 조회는 관측(`owner_after_read`)으로만 남는다(적대적 검토 수정: 절반만 한 단계를 시도로 기록하지 않음).
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_a1_stored_responses_product.py`(중첩 예산, timeout 행 뒤 transport 유지, 첫 create timeout 실행기 수준, 원인 코드, 챌린지 경계).
+- 남은 것(결정 필요): 이번 수정만으로 REQ-06 ABORTED는 풀리지 않는다. (B) direct 요청 출발 Pod: external-test-probe는 REQ-01 NetworkPolicy로 엔진에 닿지 않고 Gateway는 `/v1/responses`가 404다. (C) 엔진 저장 기능(`VLLM_ENABLE_RESPONSES_API_STORE`)을 켤지, 아니면 실제 HTTP 응답으로 정상 대조가 안 된 missing을 수집 한계로 보고 COMPLETED FAIL로 둘지.
+
+## 2026-12-04 — LIF-14 14회차 ABORTED: 자기 행 기준 범위·종료 기록 경로·노드 이미지 증명 키, D4 선언 공백은 수집 한계(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 LIF-14 기준 쪽(`EVD-01M90BPTEV1XJ7A5RQMRESA1G8`)은 admission·정상 요청 4개가 모두 성립했는데 `abort_reason: null`로 ABORTED였고, 후보 쪽은 그 때문에 `REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`였다. 원인은 진단 두 개였다. (1) `PROFILER_CONTROL_CHECKPOINT_COVERAGE_UNAVAILABLE`: 체크포인트 전용 규칙만 써서 LIF-14 첫 자기 행보다 먼저 프로세스 종료로 닫힌 기록 3개가 범위에 들지 못했고, reader에 노드 이미지 증명이 없어 기록 6개 모두 `image_digest_verified: false`였다. (2) `PROFILER_CONTROL_PROFILER_NOT_DECLARED`: D4 선언 공백인데 실행 실패처럼 gap으로 셌다. `executors/kubernetes_profiler_control.py`만 고쳤다.
+  - `own_match_rows`·`checkpoint_covered`: 시도·binding 확인된 정상 요청의 지문을 저장된 request index에서 찾아(색인 완전, 한 도메인, 모호한 ASGI 배정 없음) `kubernetes_request_attempts.shared_checkpoint_covered`로 판정한다. deadline은 가장 늦은 자기 행, 종료 경로는 기존 `exit_closed` 조건 그대로다(이미지 결합 포함). 자기 행이 없으면 이전 체크포인트 전용 규칙이다.
+  - 설정 키 `node_image_verification`(값은 `local-containerd-v1`만)을 받아 reader에 넘기고, 결과를 산출물 `node_image_verification`에 남긴다(수령 없음이면 미확인으로 기록).
+  - `declared_profiler_limit`: 기본 대상에서 D4 코드가 있고 control 요청을 하나도 보내지 않았고 정상 요청이 모두 시도·모양·정책 창 확인일 때만 그 코드를 gap에서 뺀다. 코드는 `profiler_control_missing`·`activation_missing`에 남고 scope False, activation_steps `[]`, challenge 미시도, 출처 DECLARED 그대로라 팩 규칙상 FAIL(증거 부족)이다. 다른 진단이 하나라도 있으면 ABORTED이고, 이제 `abort_reason`이 `PROFILER_CONTROL_OBSERVATION_INCOMPLETE`로 남는다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_lif14_stock_coverage.py`(새 파일), `tests/test_stock_overlay_admission.py`(기본 대상 LIF-14 기대값 ABORTED→COMPLETED·abort_reason None, 범위 실패·정상 요청 실패는 고정 사유로 ABORTED, 노드 증명 키 전달·값 제한).
+- 남은 것(바쁜 파일, 기술만): `tools/campaign_config.py` `NODE_IMAGE_PROOF_CHECK_CONFIG`의 튜플에 `"LIF-14"`를 더해야 일괄에서 reader가 증명을 받는다(`tests/test_campaign_retry_subjects_node_image.py`의 대상 단정도 함께). 이것이 없으면 14회차 조건에서 범위 실패로 계속 ABORTED다. 결정 대기: 범위 미확인이 계속될 때 후보 쪽을 막지 않도록 `application._REVIEWED_COLLECTION_ABORTS`에 LIF-14를 넣을지, D4를 풀어 profiler 시작·중지를 실제로 보낼지. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-04 — LIF-12 14회차 ABORTED: 자기 행 0개의 원인 코드(판정 의미 그대로, GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 LIF-12(`EVD-01M90BP2DMMK2AX7JJFA773818`, `TERMINATION_OBSERVATION_INCOMPLETE`)는 다섯 요청을 모두 보내고 기록 6개를 다 읽었지만, 어느 요청도 엔진 배정 행(`InputProcessor.assign_request_id`)과 맞지 않아 공유 세션 checkpoint 범위에 anchor가 없었다(`REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED`). 원인은 sensor chain에 import 소유표가 없어 callback Finder가 요청 경로 모듈을 가져간 설치 결함(실행 실패)이고, 8abc4883 합성 Finder·f87fc7cd 노드 이미지 증명·재시도 선언이 이미 원인 쪽을 고쳤다. 그래서 COMPLETED FAIL로 바꾸지 않고 원인 이름만 더했다.
+  - `adapters/vllm_request_attempts.py`: `ASSIGNMENT_MODULE`(`vllm.v1.engine.input_processor`, 매칭 지점의 모듈)과 `own_row_causes`. 시도한 요청이 있는데 하나도 행과 맞지 않으면 `REQUEST_ATTEMPT_OWN_ROWS_UNOBSERVED`, 그 모듈이 verified MODULE 행에도 없으면 `REQUEST_ATTEMPT_ASSIGNMENT_MODULE_UNVERIFIED`를 낸다.
+  - `executors/kubernetes_request_attempts.py`: 공유 세션 범위가 실패한 분기에서만 위 코드를 더한다. 범위 코드가 이미 gap이라 gap 집합·상태·activation_*·challenge는 그대로다(REQ-12도 같은 경로).
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_lif12_own_row_causes.py`(새 파일: 원인 코드 경계, LIF-12 collect에서 gap 유지·ENGINE_OBSERVATION_INCOMPLETE·challenge 미시도, 모듈 verified면 한 코드만, 범위 성립이면 코드 없음).
+- 남은 것: 실제 해결은 다음 GPU 일괄에서 chain manifest `import_ownership.composed`에 input_processor가 있고 LIF-12 `match_rows`가 사례마다 채워지는지로 확인한다. 바쁜 파일이라 하지 않은 것: `campaign_update.py` `prepare_side`의 요청 경로 미합성 사전 거부(`CAMPAIGN_CHAIN_REQUEST_PATH_UNCOMPOSED`), `test_sensor_chain.py`의 실제 campaign 콜백 설정 소유표 시험. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-04 — LIF-10 14회차 ABORTED: /38 종료 기록 경로, binding 없는 세션 범위 판정, 미판독 기록 원인 코드(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 LIF-10은 두 판본 모두 HTTP 절차(before 200, 스트림 첫 바이트 뒤 끊기, after 200)를 끝까지 실행했는데 `TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED`로 ABORTED였다(`EVD-01M90BPK0JJKTZ52SAVRPBXAFA`·`EVD-01M90DV8DGHYTSQBB9J67644CB`, 실행기 0.3.0). 원인은 요청 binding 없음(8abc4883 합성 Finder가 다룸), 이미지 결합 미확인(f87fc7cd 노드 이미지 증명이 다룸), 끝난 프로세스(기준 판본 레거시 분기만 8abc4883이 다룸), 후보 pid 1 기록 미판독(원인 불명)이다. 남은 것 중 결정 없이 할 수 있는 세 가지를 했다.
+  - `adapters/vllm_termination_projection.py`: /38(·/23) live checkpoint 분기에도 `exit_closed`(2026-12-04 결정) 경로를 넣었다. 새 `exit_own_rows`가 이 요청의 자기 행(ASGI·TERMINATION·NATIVE 지문, 배정, selection, metadata의 `asgi_request_sha256`)에서 가장 이른 시각과 그 행을 가진 기록을 구한다. 자기 행이 없는 기록이 그 시각 전에 PROCESS_EXIT END로 닫혔고 소유 기록과 같은 clock 영역이면 범위에 넣고 `exit_closed_recordings`에 남긴다. 레거시 shared 분기와 같은 규칙이고, 넓히지 않았다(이미지 결합·END 연쇄·프로세스 부재·파일 신원 그대로).
+  - `executors/kubernetes_request_termination.py`: /38 shared 분기에서 unique binding이 없으면(진단이 정확히 `TERMINATION_UNIQUE_NATIVE_DISCONNECT_BINDING_UNAVAILABLE` 하나) 투영이 범위 계산 전에 멈추므로, 레거시 shared 분기가 anchor 없이 쓰는 checkpoint 규칙(`shared_session.covered(packet)`, 종료 경로 없음)으로 세션 범위를 따로 판정한다(`checkpoint_coverage_basis`). 단, 요청 경로 센서가 설치됐다는 근거(배정 모듈 `vllm.v1.engine.input_processor`의 verified MODULE 행)가 있을 때만이다. 없으면 binding 부재는 14회차와 같은 설치 결함(실행 실패)이므로 `TERMINATION_ASSIGNMENT_MODULE_UNVERIFIED`를 남기고 범위 미확인으로 ABORTED를 유지한다(적대적 검토 수정). 범위가 성립하면 COMPLETED, `activation_missing`에 `unique_request_invocation`·취소 미송신이 남아 FAIL(증거 부족)이다. 성립하지 않으면 계속 ABORTED다. summary `native.recordings`에 기록별 `diagnostic_codes`·`capture_failure_code`를 더했다.
+  - `executors/lifecycle_session.py`: 기록을 못 읽으면 기존 `LIFECYCLE_PROCESS_RECORDING_UNAVAILABLE`에 더해 `capture_failure_code`(읽기·파서가 낸 대문자 코드, 아니면 `EXCEPTION_<클래스>`만)를 남긴다. 판정 입력이 아니다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_lif10_checkpoint_completion.py`(새 파일).
+- 남은 것: 후보 pid 1 미판독 원인은 다음 실측의 `capture_failure_code`로 본 뒤 고친다. 14회차 조건(기록 6개 `image_digest_verified: false`, binding 없음)에서는 이번 수정만으로 ABORTED가 풀리지 않는다. 재자격·노드 이미지 증명이 실제로 들어간 다음 일괄에서 확인한다. 결정 필요: 취소 사례 송신(`runtime/kubernetes_http.py` `TERMINATION_PROFILE`), 범위 미확인 자체를 COMPLETED FAIL로 바꿀지, 0.30.0 레거시 행. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-04 — REQ-19 정상 전용 검토 경로: 기본 대상에서 NOT_RUN 대신 유효 길이 completion 수집(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 REQ-19는 두 판본 모두 `NOT_RUN`(`RUN_BINDING_UNAVAILABLE`, `EVD-01M90CANX1A3MMDPTXACF0Z8WP` 등)이었다. 일괄 설정에 `[check_config.REQ-19]`가 없어 실행 근거가 engine_sensor의 manifest·prepared를 읽다가 실패했다. HEAD에서는 그보다 먼저 생산자 미등록(`LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`)으로 멈춘다. 등록해도 `engine_sensor.py`가 기본 대상에서 `ENGINE_SENSOR_STOCK_V1_PATH_UNCONNECTED`로 멈춰 파일만 채워서는 실행되지 않는다. 그래서 REQ-20 `normal_graph_capture_only`와 같은 모양의 검토 경로를 더했다.
+  - 새 실행기 `src/guard/executors/kubernetes_normal_kernel_shape.py`(`normal_kernel_shape_only`, PROFILE `kubernetes-owned-normal-kernel-shape/1`): `/tokenize` 한 번(고정 문장) 뒤, 입력 계약 하나(`/v1/completions`, `max_tokens` 1, temperature 0, prompt token 길이·값 상한)로 고정 유효 길이 1·15·16·17·31·32·33마다 tokenizer ID를 순환한 prompt를 두 번 보낸다. 요청마다 결속·200·`prompt_tokens == 길이`·`completion_tokens == 1`을 확인하고, 반복 출력은 같음 여부만 남긴다(본문·token 원문 없음). 길이 하나라도 확인되지 않으면 그 길이에서 멈추고 ABORTED(`REQ19_NORMAL_SHAPE_OBSERVATION_INCOMPLETE`, 출처 DECLARED로 낮춤). 챌린지 3개는 모두 미시도, `normal_control.succeeded`는 None, `engine_sensor_full_scope=False`(수집)·`engine_sensor_violation` 미수집. 산출물 `normal_kernel_shape.json`에 `gap: REQ19_KERNEL_BOUNDARY_PRODUCER_UNREGISTERED`와 미수집 5종을 남긴다. 비교 fixture 해시에는 token 값·모델 이름을 넣지 않아 두 판본이 같다. 모델 창이 34 미만이면 대상 거부.
+  - 배선: `configuration`(옵션·`_NORMAL_ONLY_CASES`·`REVIEWED_NORMAL_CASES`, 위치는 `check_config.REQ-19`만, 허용 키에 `request_timeout`, record_attestation·run_binding 금지, engine_sensor 정상 항목 공존 규칙 = 범위 안 engine_sensor 정상 점검 전체·같은 target·자기 옵션만), `core/run.py`(update 밖 거부, target 핀 필수), `executors/run_binding.py`(`_TARGET_ONLY_NORMAL_MODES`: target 하나만 결속), `executors/registry.py`(REQ-20 옵션과 같은 구역이면 거부), `core/reviewed_normal_dispatch.py`, `executors/kubernetes_lab_targets.py`(문서만; 관문은 `_NORMAL_ONLY_CASES`로 자동 통과), `application.py`(scoped target 검증·prebound 준비·검증 모드 거부·explicit observer), `readiness_support.py`, `tools/mvp_live_readiness.py`. `tools/campaign_config.py`는 `REVIEWED_NORMAL_CASES`에서 `check_config.REQ-19`가 자동으로 생기고 검토 항목이면 실행 근거 파일 선언도 사라져 고치지 않았다.
+  - 예상 판정: 두 판본 COMPLETED → FAIL(증거 부족), NOT_RUN 태그 없음. 판정 규칙·팩은 그대로다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_kubernetes_normal_kernel_shape.py`(새 파일: 두 판본 × normal·nondeterministic·miscount·tokenizer-invalid·owner-changed 요청 순서·상태·관측·산출물 원문 없음·binary-v2 재판정, 범위 오류 11종 입출력 전 거부, prebound 준비, 입력 계약 경계), `tests/test_run_binding.py`(REQ-19 target만 결속·변경·범위 오류), `tests/test_reviewed_normal_dispatch.py`, `tests/test_producer_requalification_track.py`, `tests/test_campaign_config.py`(REQ-18·19·20 공존, 잘못된 위치·형제 옵션·다른 target·native 입력·한쪽 False 거부, REQ-19 선언 없음), `tests/test_mvp_live_readiness.py`(REQ-19 prebound 준비 2행, CI에서 확인할 기대값).
+- 남은 것: 다른 작업 흐름 파일 `.github/scripts/gpu63/stock_capture.py`의 `NORMAL_CHECKS`에 `"REQ-19": "normal_kernel_shape_only"`, `SERVING_FEATURES`에 `"REQ-19": "request_input_checks"`(둘 함께; 정보용). `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다. 실제 결과는 다음 GPU 실행에서만 확인된다.
+
+## 2026-12-04 — REQ-11 0.30.0 소비 계약 행: 줄 단위 도출 도구 + 검토 기록(GPU 실측 전 준비 상태)
+
+- 한 일: 14회차 REQ-11 기준 쪽은 `source_contract: null`, `requests_sent: 0`이었다(0.30.0 이미지 `5f5e…`의 소비 소스 계약이 없음). 감싼 노드 전체 ast가 같아야 하는 `tools/obs09_release_row.py` 방식으로는 바뀐 함수 때문에 거부되므로, 줄 단위 도구를 따로 만들었다.
+  - 새 `tools/req11_release_row.py`: 0.31.0 계약의 각 줄 구간을 0.30.0 설치 bytes에서 글자 그대로 같은 블록 하나로 찾는다(정확히 한 곳, 다른 줄은 양쪽 ast docstring 줄만 허용하고 보고). 구간을 감싸는 가장 안쪽 함수·클래스의 두 판본 텍스트가 다르면 difflib 구역을 모두 나열하고, 검토 기록(`guard-req11-consumer-line-review/1`)이 범위 텍스트 SHA 두 개와 정확히 맞고 모든 구역을 포함하며 모든 판단이 `non_affecting`일 때만 행을 낸다. adapters·assets에는 쓰지 않는다.
+  - 검토 기록 `src/guard/adapters/assets/vllm_req11_030_consumer_review.json`(검토자 "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)"): 감싼 범위 5개(`BaseServing._base_request_id` docstring 마침표, `_create_chat_completion`의 `_make_parser` 리팩터, stream generator의 parser 생성·reasoning token 세기·`logprobs is None` 조건·tool_calls finish_reason·최종 reasoning 세기, full generator의 선택지별 parser, `ChatCompletionRequest`의 penalty 기본값·`return_assistant_tokens_mask`·sampling 기본값 해석)를 구역마다 판단했다. 모두 REQ-11 고정 요청(tools·logprobs·reasoning parser 없음, n=1, 기동 argv에 parser 인자 없음)에서 계약 필드(id·prompt_token_ids·prompt_text·token_ids)를 바꾸지 않아 `non_affecting`이다. penalty 기본값은 생성 token 선택만 바꿀 수 있고, 출력 귀속은 요청별 `allowed_token_ids`에 기대므로 계약 밖이라고 적었다.
+  - 행: `src/guard/adapters/assets/vllm_consumer_contract_rows.json`(0.30.0, 두 이미지 표기, `status: reviewed_line_derivation`, 줄 `116-126` / `281-307,549-560,733-750,1164-1175` / `391-400,416-423,446-452`, 검토 기록 이름·SHA). 로컬 python을 쓰지 않으므로 줄 대응·범위 SHA는 셸(`shasum`·`diff`·node로 옮긴 difflib 알고리즘)로 export bytes에서 계산했고, CI 시험이 도구로 같은 행을 다시 만들어 대조한다. 조회는 `adapters/vllm_consumer_contract_rows.py`(검토 기록 SHA·판단이 맞지 않으면 행을 내지 않음) → `VllmProvider.reviewed_contract_row` → `engine_provider.evidence_contract`(adapter가 None일 때만, 그 adapter 클래스의 provider만). `vllm.py`는 생산자 신원 파일이라 그대로 두었다. `executors/request_binding.py`의 계약 조회를 readiness와 같은 `evidence_contract`로 바꿨다.
+  - 고정 자료: `tests/fixtures/vllm-0.30.0`에 `serve/engine/serving.py`·`chat_completion/protocol.py`(PROVENANCE에 14회차 export SHA), 새 `tests/fixtures/vllm-0.31.0`에 세 계약 파일·LICENSE·PROVENANCE.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_req11_release_row.py`(새 파일: 설치 bytes로 행 재현, 검토 없음·판단 affecting·구역 누락·범위 bytes 불일치·오래된/무효 기록 거부, 계약 줄 변경·중복·감싼 함수 이름 변경·파일 문제 거부, provider 조회와 이미지·판본 한정, Kubernetes 실행기에서 `source_contract_verified`), `tests/test_readiness_support.py`(0.30.0 baseline-pin의 REQ-11 기대값 UNSUPPORTED → UNKNOWN).
+- 남은 것: 0.30.0 REQ-11이 실제로 측정되는지는 다음 GPU 실행에서만 확인된다(PASS·FAIL은 실측으로만). `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다. OBS-09 0.30.0 행은 별도(수집 뒤).
+
+## 2026-12-04 — LIF-07 14회차 ABORTED: 종료 기록 anchor 연결, 단일 GPU uniprocess 집계 공백을 수집 한계로(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 LIF-07 기준 쪽(`EVD-01M90BNVEFY2H96YEX5NZBCS1A`)은 정상 요청 2건이 모두 200이었는데 `INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE; INITIALIZATION_CHECKPOINT_COVERAGE_UNAVAILABLE`로 ABORTED였다(후보 쪽은 그 여파). `executors/kubernetes_initialization.py`만 고쳤다.
+  - 체크포인트: 공유 세션의 종료 기록 규칙(2026-12-04 `exit_closed`)을 LIF-07에도 연결했다. 실제로 보낸 요청의 ASGI 행·route/selection 행(`asgi_request_sha256`)이 자기 행이고, 가장 이른 행이 anchor, 가장 늦은 행이 체크포인트 deadline이다. 자기 행이 없으면 예전 체크포인트 규칙 그대로다. 규칙 자체(이미지 결합 포함)는 넓히지 않았다.
+  - 집계: 기본 대상 LIF-07에서, 체크포인트 범위가 성립하고 두 요청이 모두 대조 확인되며 다른 진단·전송 공백·정리 오류가 없고, 세션 전체에 multiproc executor MODULE 행과 INITIALIZATION 행이 하나도 없을 때(모듈 census가 동작 중일 때만. 적대적 검토 수정: census 근거는 아무 verified MODULE 행이 아니라 요청 경로 배정 모듈 `vllm.v1.engine.input_processor`의 verified MODULE 행이어야 한다. 14회차 LIF-07 기록에는 input_processor·engine.core·scheduler·multiproc executor MODULE 행이 함께 없었고, 이것은 callback Finder가 모듈을 가져간 설치 결함이라 수집 한계로 볼 수 없다)는 집계 공백을 실행 실패 대신 수집 한계 `INITIALIZATION_MP_EXECUTOR_NOT_LOADED`로 `activation_missing`·summary `collection_limits`에 남긴다. 결과는 COMPLETED, DECLARED 상한, 챌린지 미시도, `activation_scope_complete=False`라 판정은 FAIL(PASS 미입증)이다. MP가 적재됐는데 행이 없으면 계속 ABORTED다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_lif07_stock_completion.py`(새 파일).
+- 남은 것(결정 필요): 14회차 기록 6개가 모두 `image_digest_verified: false`라 위 두 수정만으로는 기본 대상에서 체크포인트 범위가 성립하지 않는다. 기본 대상 LIF-07에 노드 이미지 증명(`local-containerd-v1`, 읽기 전용)을 허용하려면 `kubernetes_initialization.py` 112행 lab 조건과 `tools/campaign_config.py` `NODE_IMAGE_PROOF_CHECK_CONFIG`("LIF-07 keeps its lab-only rule", f87fc7cd)를 함께 바꿔야 해 사용자 확인 뒤 한다. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-04 — REQ-08 정상 전용 검토 경로: 기본 대상에서 NOT_RUN 대신 실제 HTTP 수집(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 REQ-08은 두 판본 모두 `NOT_RUN`(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_NATIVE_INPUT_CAPTURE_OWNED_LAB_ONLY`)이었고, HEAD에서는 생산자 미등록(`LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`)으로 멈춘다. 원래 경로는 `native_input_capture`·`reused_token_ids`·vocab 입력이 있어야 해 관문을 열어도 실행되지 않는다. 그래서 REQ-09 정상 전용과 같은 모양의 검토 경로를 더했다.
+  - 새 실행기 `src/guard/executors/kubernetes_normal_reused_token.py`(`normal_reused_token_only`): `/tokenize` 한 번(고정 문장, 엔진 tokenizer가 낸 무해 token ID) 뒤, 한 번 선언한 입력 계약(팩 chat 대조 + `return_token_ids`, 두 필드)으로 필드마다 정상/시험/정상을 보낸다. 상태 바꾸는 요청 없음. 모든 trial `state=accepted_unverified`, `qualified_frontend_response_identity=False`, `reused_matrix_complete=False`, 위반 `[]`; 원 응답 대조는 `raw_classification`과 `REUSED_RAW_CONSUMED_UNQUALIFIED` 진단으로만 남긴다. 챌린지는 "무해 token ID와 메시지가 다른 요청 제출"만 실제로 보냈을 때 시도로 적는다. 산출물 `normal_reused_token.json`에 미수집 항목(native_input_capture·frontend_source_links·renderer_reuse_branch·worker_consumption·active_route_inventory)을 남긴다. 비교 조건의 fixture 해시에는 token 값을 넣지 않는다.
+  - 배선: `configuration`(옵션·`_NORMAL_ONLY_CASES`·`REVIEWED_NORMAL_CASES`, 옵션 위치는 `check_config.REQ-08`만, REQ-08·09 정상 항목 공존 규칙, record_attestation 금지), `core/run.py`(update 밖 거부), `executors/registry.py`, `core/reviewed_normal_dispatch.py`, `executors/kubernetes_lab_targets.py`(REQ-08 정상 항목은 관문 밖), `application.py`(target 핀·prebound 준비·검증 모드 거부), `readiness_support.py`, `tools/mvp_live_readiness.py`. `tools/campaign_config.py`는 `REVIEWED_NORMAL_CASES`에서 `check_config.REQ-08`이 자동으로 생겨 고치지 않았다.
+  - 예상 판정: 두 판본 COMPLETED → FAIL(증거 부족·조건 미충족, `REUSED_MATRIX_SCOPE_INCOMPLETE`), NOT_RUN 태그 없음. 판정 규칙·팩은 그대로다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_kubernetes_normal_reused_token.py`(새 파일, 0.30.0·0.31.0), `tests/test_producer_requalification_track.py`, `tests/test_reviewed_normal_dispatch.py`, `tests/test_campaign_config.py`, `tests/test_mvp_live_readiness.py`(REQ-08 prebound 준비; duration 실패 행의 원래 경로 차단 코드 4개는 CI에서 확인할 기대값).
+- 남은 것: 다른 작업 흐름이 맡은 `.github/scripts/gpu63/stock_capture.py`의 `NORMAL_CHECKS`에 `"REQ-08": "normal_reused_token_only"`, `SERVING_FEATURES`에 `"REQ-08": "request_input_checks"`(정보용). `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다. 등록 뒤 원래 경로 전환은 후속.
+
+## 2026-12-04 — 14회차 export 대조: 재자격 관측기 핀 7개는 여전히 대기, OBS-09 0.30.0 APIServer 호출 위치 수집 추가(GPU 실행 전 준비 상태)
+
+- 한 일: 14회차 export(`campaign-f07de69ea28a`)의 baseline·candidate `image-sources.json`(각 35개 파일)을 대조했다. 이 실행은 단계 0 수집 목록 커밋(f87fc7cd) 전 코드로 돌아 옛 scheduler 경로(`vllm/v1/core/scheduler.py`)를 읽었고, `adapters/assets/vllm_requal_observer_pins.json` "pending"의 7개(`v1/core/sched/utils.py`·`v1/sample/logits_processor/builtin.py`·`sampling_params.py`·`v1/worker/block_table.py`·`compilation/cuda_graph.py`·`v1/cudagraph_dispatcher.py`·`forward_context.py`)는 두 쪽 모두 없다. 그래서 핀을 채우지 않았다(손으로 쓰지 않음, 핀 파일·`release/reviewed-source.json` 불변). 7개는 이미 `IMAGE_SOURCE_PATHS`에 있어 다음 실행에서 수집된다.
+  - OBS-09 0.30.0 행: 0.30.0은 `(APIServer pid=N)` 접두를 `utils/system_utils.py` `decorate_logs`가 붙인다. 14회차 수집 파일 안의 호출은 EngineCore(`v1/engine/core.py`)와 Worker(`multiproc_executor.py`)뿐이었다. `.github/scripts/gpu63/campaign_update.py` `IMAGE_SOURCE_PATHS`에 APIServer 호출 위치와 그 경로를 더했다: `entrypoints/launchers/api_server/entry.py`(태그 소스 기준 `run_server`), `entrypoints/openai/api_server.py`(폐기 예정 재수출), `entrypoints/cli/main.py`·`cli/serve.py`, `v1/utils.py`(다중 API 서버 `run_api_server_worker_proc`), `envs.py`, `logging_utils/__init__.py`, `uvicorn/config.py`. 위치는 업스트림 태그 소스로 짚은 것이고, 행은 이미지에서 읽은 바이트로만 만든다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `.github/scripts/gpu63/test_campaign_update.py`(수집 목록 전달).
+- 남은 것: 다음 GPU 실행(일괄 또는 재자격 앞단)의 `image-sources.json`에서 7개 핀(검토 기록 포함)과 OBS-09 0.30.0 검토 행을 만든다.
+
+## 2026-12-04 — 합성 체인: 같은 함수를 두 센서가 감싸면 함수 단위로 겹쳐 감싸기(GPU 재자격 전 준비 상태)
+
+- 한 일: 사용자 결정 "함수 단위로 겹쳐 감싸기"를 `collectors/sensor_chain.py`에 넣었다. 소유표에 `stacked`·`stack_refused`를 더하고, 겹쳐 감싼 모듈은 lifecycle 적재 단계 안에서 callback이 원 함수를 먼저 감싼 뒤 lifecycle이 그 위를 감싼다(callback 안쪽, lifecycle 바깥쪽, 근거는 `DECISIONS.md` 같은 항목 "반영"). 체인은 lifecycle 래퍼를 callback 래퍼의 `guard_outer`로 선언만 하고 code digest·핀 검사는 넓히지 않는다. 슬롯 code를 직접 비교하는 /14·/15 지점·/8 함수 지점·`guard_outer`를 받지 않는 callback 지점은 겹치면 callback 소유로 남는다. 적재 때 callback이 감싼 슬롯의 coroutine 등은 lifecycle 미설치(callback이 감싸지 않은 슬롯은 lifecycle 단독 설치)(`verified: false`)·`GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE`. callback은 모듈마다 한 번만 설치한다(lifecycle 소스 불일치면 예전처럼 적재 뒤). 기본 설정에서 `gpu_input_batch`(InputBatch.remove_request), 재자격 설정에서 `gpu_model_runner`(_model_forward·_update_states)가 겹쳐 감싸기로 바뀐다.
+  - 재자격: `requal_run.chain_checks`가 겹쳐 감싼 지점마다 lifecycle NATIVE 행과 호출 전 자격이 참인 callback 행을 요구하고(`REQUALIFY_STACKED_*`), `ownership_check`는 지점 목록까지 비교한다. 승인 표 `APPROVED_CHAIN_OWNERSHIP`는 빈 값 그대로다(손으로 쓰지 않고 호스트 계산 `chain-ownership.json` 검토 뒤 옮김).
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_sensor_chain.py`(가짜 모듈 subprocess: 두 훅 순서·한 번 설치·선언 없으면 callback 거부·슬롯 code 비교 지점 gap·coroutine 거부·callback이 감싸지 않은 슬롯은 lifecycle 단독·소스 불일치), `.github/scripts/gpu63/test_requal_run.py`.
+- 남은 것: 체인 bytes가 바뀌어 일괄·재자격 체인 모두 GPU 재자격 필요. 승인 소유표 채우기(사용자 검토). `release/reviewed-source.json`·수령 기록 재생성(이 작업에서 건드리지 않음).
+
+## 2026-12-04 — 생산자 재자격 실행 경로(`--requalify`): 앞단·실행기·후보 종류(GPU 실행 전 준비 상태)
+
+- 한 일: 결정 "재자격 실행은 측정과 분리, RES 없음, 음성 대조 필수, 후보 행은 검토 파일에만"의 실행 경로를 만들었다.
+  - 실행기 `.github/scripts/gpu63/campaign_local_run.sh --requalify`(`--estimate --requalify` 포함): 예상 시간 `BYUL_REQUALIFY_EXPECTED_HOURS`(없으면 `BYUL_EXPECTED_HOURS`), 상한 100분(세션 110분), 실행 루트 `requalify-<id>`, `requalify/`만 가져온다(`REQUALIFY_EXIT_*`, `REQUALIFY_REPORT_RECEIVED`).
+  - 앞단 `campaign_update.py --requalify`: preboot 경로에 `prepare_side(requalify=True)`(재자격 callback 설정 + 고정 graph 사례 prompt, native_input 부품·마운트, 그 설정의 체인 소유표). 기동 전에 판본별 소유표를 승인 표와 대조해 다르면 기동하지 않는다(`chain-ownership.json`, `REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED`·`_CHANGED`). 판본마다 기동 → 관측 → lifecycle·오버레이 점검 → probe Pod에서 고정 사례 송신 → 정리·GPU 반납 → hostPath 기록 복사 → 체인 점검(MODULE·assign_request_id SELECTION·새 callback gap·체인 stderr) → 생산자별 양성 사례·음성 대조 2종·묶음(`requalify/<side>/producers/<key>/qualification.json`). guard update·RES·store 없음.
+  - 새 `.github/scripts/gpu63/requal_run.py`: 고정 사례, 송신 프로그램(상태·개수만), 체인 점검, cudagraph 모드(기동 설정 줄 + forward 행 일치), 양성 사례(`sampling_limits_join.join`, V1 projection, `native_input.verify_capture`), 음성 대조(준비 사본 변조 거부·생산자 SHA 변경·등록 거부·vLLM 모듈 핀 거부 / 기록 삭제 시 미완결), 묶음 작성(검토 도구 키와 같음).
+  - `tools/producer_requalification.py`: native_input 후보(자격 행 + 증거 문서, 바뀌지 않은 `status()`로 후보 사본 확인), SUP-03 후보(`byul-supply-producer-qualification-run/1`, 공급 읽기·역할 producer, 소비자 조회의 1회 대체 인자로 확인). 검토 파일은 `src/guard` 아래에 쓰지 않는다.
+  - 적대 검토 수정: 엔진 로그를 못 읽으면 체인 점검 실패(`REQUALIFY_ENGINE_LOG_UNAVAILABLE`), 기록 삭제 대조는 온전한 창에 없던 미완결 항목이 새로 생겨야 통과, `outer_http_response` 근거는 200 응답 본문(토큰 수·종료 사유)이 있어야 인정, 재계산 근거는 실제 비교된 사례가 있어야 인정, 선언 cudagraph 모드의 graph 모드(FULL 계열은 FULL)가 실제 forward에 없으면 `graph_replay_observed` 불통과, 판본 자체 실패 코드가 있으면 `reviewable`에 올리지 않음.
+  - 1회 대체 인자: `native_input_qualification.status(path=, assets=)`, `supply_scope_rules.evaluate(requalified=)`, `role_producer_registered(registered=)`. 정본 표·파일은 그대로다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `.github/scripts/gpu63/test_requal_run.py`(신규), `tests/test_producer_requalification_candidates.py`(신규).
+- 막힌 것·남은 것: (1) 체인 소유표 승인(사용자 결정, `requal_run.APPROVED_CHAIN_OWNERSHIP` 빈 값이라 기동 거부). (2) 단계 0 핀·송신 경로 연결 뒤 생산자 bytes 고정. (3) native_input 0.31.0 프로필 행(없으면 준비 단계에서 멈춤)과 거부·재사용 행렬 사례 연결(지금은 `REQUALIFY_CASE_NOT_WIRED`). (4) SUP-03 공급 읽기·역할 producer 묶음은 실행에 아직 연결하지 않음(검토 도구 쪽만). (5) callback gap 기준선(`CALLBACK_GAP_BASELINE`) 채우기. (6) `release/reviewed-source.json`·수령 기록 재생성(이 작업에서 건드리지 않음; 없으면 `source_provenance`·`native_input.prepare`가 거부).
+
+## 2026-12-04 — REQ-08·09·10·19·20 생산자 재자격 갈래: 등록 관문·새 V1 관측기·재자격 검토 도구(GPU 재자격 전 준비 상태)
+
+- 한 일: 사용자 결정 "남은 PASS 경로 세 갈래를 연다"의 셋째 갈래를 설계안과 비판 검토의 필수 수정(eager lab 기동 없음, REQ-10은 기존 consumption callback을 고치지 않고 같은 요청 지문으로 잇는 새 callback, REQ-19·20 범위는 V1 runner와 실제 cudagraph 모드, native_input 재등록)대로 구현했다.
+  - 등록 관문: `executors/stock_producer_registration.py`와 정본 `adapters/assets/stock_producer_registrations.json`(행 0개). 행은 현재 생산자 SHA·이미지·음성 대조 2종(관측기 소스 변조 거부, 기록 누락 시 미완결)·양성 사례·독립 근거를 모두 갖춰야 하고 `producer_authenticated: false`·DECLARED다. `kubernetes_lab_targets`가 REQ-08·09·10·19·20의 기본 대상 경로를 등록 → 선언 부품 순으로 보고 등록 전에는 `LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`로 NOT_RUN이다. REQ-09·10·20 정상 전용 일괄 항목은 관문 밖이다.
+  - `native_input_link.Capture`(생산자 해시 파일, 결정 허용): 기본 대상은 등록 + `native_input` 부품 선언 + 실행 중 Pod 입장(`sensor_overlay_target.admit`) 뒤 재확인(`recheck_admission`)으로만 받는다. 보고에 `target_class`·`producer_authenticated: False`·입장·등록 요약을 남기고 출처는 DECLARED 상한이다.
+  - 새 관측기(실제 이미지 bytes 핀 `adapters/assets/vllm_requal_observer_pins.json`): `vllm_sampling_limits_callback.py`(EngineCore.add_request, 요청 지문·prompt 지문·정규화 한도), `vllm_v1_kernel_graph_callback.py`(`_prepare_inputs` 범위·padding·독립 재계산, `_model_forward` cudagraph 모드·입력 갱신; capture 중 동기화 없음, 태그 사례 step만 동기화, 오류는 gap). 콜백 준비 자산은 새 플래그를 켤 때만 감싼다(기본 세션 설정 키·체인 소유표 불변). 생산자 신원 `collectors/requal_producers.py`.
+  - 소비 쪽: `executors/sampling_limits_join.py`(REQ-10 조인 규칙 고정), `executors/engine_callback_v1_projection.py`(REQ-19·20 V1 판정 연결, 위반 주입 시험).
+  - 실행기 방어: `engine_sensor`(REQ-19·20)와 `req_runner_capture`(REQ-08·09·10)는 기본 대상에서 등록 없으면 `*_STOCK_*_UNREGISTERED`, 등록돼도 송신·조인 경로 미연결 코드로 멈춘다.
+  - 재자격 도구 `tools/producer_requalification.py`(`plan`, `review`): 측정과 분리된 묶음만 받고(RES·EVD·RPT·store 거부), 음성 대조 필수, 후보 행은 검토 파일에만 쓴다.
+  - 단계 0: `.github/scripts/gpu63/campaign_update.py` `IMAGE_SOURCE_PATHS`에 sampling_params·sched/utils·logits_processor·block_table·cuda_graph·cudagraph_dispatcher·forward_context 등을 더하고 scheduler 경로를 `v1/core/sched/scheduler.py`로 고쳤다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_producer_requalification_track.py`(신규), `tests/test_campaign_abort_causes.py`(관문 원인 갱신).
+- 막힌 것·남은 것: (1) 단계 0 수집 뒤 stop 판정·min_tokens·slot mapping·cudagraph 모듈 핀과 native_input 0.31.0 프로필·거부 프로필 행. (2) 실행기 송신 경로 연결(REQ-10 token prompt 사례와 join, REQ-19·20 token prompt 송신과 V1 projection, 일괄 앞단의 native_input·callback 플래그 구성). (3) GPU 재자격 실행 앞단(판본별 기동 1회, 음성 대조 포함)과 묶음 생성. (4) REQ-20은 replay 출력 소비 순서를 관측하지 않아 full scope가 되지 않고, Qwen2-VL(M-RoPE)은 REQ-19 위치 버퍼가 선언 지점 밖이라 full scope가 되지 않는다. (5) `release/reviewed-source.json`·수령 기록은 병합하는 쪽이 다시 만든다.
+
+## 2026-12-04 — SUP-03·SUP-04 PASS·FAIL 규칙(PACK-BASELINE@41), before-main 공급 창, GPU 재자격 전 준비 상태
+
+- 한 일: 사용자 결정 "남은 PASS 경로 세 갈래를 연다"의 SUP-03·SUP-04 갈래를 설계안과 비판 검토의 필수 수정대로 구현했다.
+  - 팩 @41(dceaa301 절차: overrides → checks yaml, revision, pack.yaml 해시, 팩 Ref `e10944da…c68e`): SUP-03 r7은 `approved_supply_files` 정책 키와 `consumed_supply_unapproved`·`supply_exclusion_challenge_detected` 관측, PASS(신원·승인·투영·소비자·범위 완결·챌린지 검출·미승인 없음)와 FAIL(미승인 소비 nonempty)을 둔다. SUP-04 r5는 `approved_launch`와 `execution_code_unapproved`·`execution_change_challenge_detected`·`execution_challenge_normal_clean`, PASS(이미지 신원·승인·실행 범위 완결·챌린지 검출·정상 깨끗·미승인 없음)와 FAIL(비승인 이미지 또는 비승인 실행 코드)을 둔다. `declared_pass_ceiling`과 collection profile 이름은 그대로다.
+  - VE-NURI 결정 연쇄 6번째 개정 `docs/dev-1/mvp-enterprise-policy-20261204b.json`(`previous_pack_ref` @40). 새 키 값은 2.1의 기존 값 해석이다(`approved_files` 파일 행 11개 + `approved_template_sha256` → `approved_supply_files`, entrypoint + 코드 선택 인자·env 없음 → `approved_launch`). 예시 정책 두 판본·values-provenance(188행, 출처 `ADDED_FROM_EXISTING_VALUES`)·README·LIF-12 재시도 주체 선언의 정책 sha(`f045f632…`)를 맞췄다.
+  - SUP-03 실행기(`executors/supply_scope_rules.py`, `kubernetes_supply_scope.py`): 같은 dispatch에서 D1 오버레이 입장(engine_callbacks 부품) → 마운트 전용성 → 세션 공급 읽기 행(기록 고정) → Pod 안 해시 → 마운트 전용성 → 노드의 읽기 전용 hostPath 해시(OPEN 행 크기·mtime 일치, 시작 전 ctime, 해시 전후 stat 동일일 때만) → 컨테이너 args·env의 2차 공급원(자체 관측, `execution_scope` 미사용) → 역할 기록 → 재확인. 확정 위반은 프로세스 귀속 audit OPEN 행에서만, SHA 불일치는 읽기 전용 마운트에서만 낸다. inotify 행·쓰기 가능 마운트·HF home의 hub/modules 밖 읽기는 PASS만 막는다. 출처는 DECLARED 상한이다.
+  - SUP-04 실행기(`executors/node_execution_scope.py`, `kubernetes_image_approval._node_execution_scope`): 노드 고정 읽기 프로그램(`sudo -n python3 -I -S -B`, 쓰기 없음, environ 값 미저장)으로 컨테이너 cgroup의 모든 프로세스 cmdline·environ·실행 매핑, import 경로(PYTHONPATH·사용자 site·HF 모듈), 컴파일 캐시, upper layer를 전후 세 번 읽는다. guard 오버레이 코드는 대상의 `guard_overlay_code`와 경로·SHA-256이 정확히 같을 때만 선언 오버레이다. 좁은 런타임 분류(선언 캐시 안·엔진 UID·시작 뒤·산출물 형식, containerd spec 마운트로 묶인 드라이버)와 "엔진 UID가 시작 뒤 쓴 코드"(공급자 귀속 없음)는 위반이 아니라 PASS를 막는 사유다.
+  - 생산자 재자격: 소비자 쪽 표 `supply_scope_rules.REQUALIFIED_SUPPLY_READ_PRODUCERS`(공급 읽기)와 `REGISTERED_ROLE_PRODUCERS`(SUP-03 역할 producer)는 비어 있다. 등록 전에는 `consumed_supply_unapproved`·`supply_exclusion_challenge_detected`를 수집하지 않으므로 SUP-03은 PASS도 위반 확인 FAIL도 나오지 않는다. 2026-11-05 등록 행은 이력으로 둔다. `gpu_input_producers.py`·센서 모듈은 고치지 않아 다른 생산자 SHA는 그대로다.
+  - 닫힌 목록 `adapters/assets/vllm_code_selection_surface.json`(+ `adapters/code_selection_surface.py`)은 판본 소스 검토 전 후보(`source_reviewed: false`)라, 검토 전에는 두 점검 모두 범위 미완결이다.
+  - 공급 창 before-main 단계: `configuration.SUPPLY_WINDOW_BEFORE_MAIN_CHECKS`, `mode: phased`, 닫힌 추가 설정(SUP-03 `callback_prepared`, SUP-04 `node_image_verification`). guard는 `<side>-main-ready.txt` → `<side>-supply-window-before.json` 고정 → SUP-03·04 dispatch(본 대상 유지, 핀은 `_supply_window_role_digests`) → `<side>-before-dispatched.txt` → 본 dispatch → 기존 after-main 창 순서로 돈다. 창 점검은 reviewed 진입을 타지 않는다(SUP-03은 옵션이 없어 모든 구성에 맞았다).
+  - 일괄 앞단: 콜백 센서 supply roots(`/models`, 승인 템플릿, HF home)와 inotify를 켠다(설정만, 센서 소스·체인 bytes 불변). 본 엔진 기동 전에 SUP-03 역할용 비가중치 사본을 만든다. 역할 Pod는 GPU 없이 사본(또는 빈 폴더)만 `/models`로 마운트한다. SUP-03 역할 producer `supply_template_probe.py`(새 프로세스에서 vLLM config·Transformers tokenizer·processor·generation config 적재, 같은 관측기), SUP-04 역할은 `import vllm`과 변경 역할의 무해 marker `.pth` 한 항목이다. 대상에 `guard_overlay_code`를 더한다.
+  - 현황표 CSV·MD(팩 41, 188경로, 연결 69·관측 전용 0, GPU_PARTIAL_MEASURED 18), platform 점검 링크(SUP-03 r7·SUP-04 r5 해시), MVP_PACK 41, ma7 계획 팩 Ref, mvp_sup08 지원 팩, 예시 정책·gpu-a 초안 revision 41, pack38 재현 fixture에 SUP-03·04 원래 blob.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_sup03_sup04_scope.py`(신규), `.github/scripts/gpu63/test_supply_before_main.py`(신규), 팩 판본 단언을 41로 바꾼 시험, `test_checklist_status.py`(@41 재정의), `test_supply_record_auth_not_pass_rule.py`(연쇄 중간 개정), `test_campaign_update.py`(앞단 e2e), `test_supply_window.py`(gpu63 창 목록).
+- 막힌 것·남은 것: (1) GPU 재자격 실행(측정과 분리, RES 없음, 음성 대조 필수)으로 공급 읽기 생산자와 역할 producer SHA를 등록해야 SUP-03 관측이 수집된다. (2) 판본별 2차 공급원·코드 선택 닫힌 목록 소스 검토. (3) `release/reviewed-source.json`·수령 기록은 병합하는 쪽이 다시 만든다. (4) 노드 읽기 프로그램·역할 Pod·before-main 순서는 GPU 실측 전 준비 상태이며 PASS로 올리지 않는다.
+
+## 2026-12-04 — 공급 창 LIF-01·SUP-07: 판본마다 창 GPU Pod 하나(실제 엔진 기동), GPU 실측 전 준비 상태
+
+- 한 일: "공급 대조 추가 기동 허용" 결정 범위 안에서 LIF-01·SUP-07을 공급 창에 넣었다. 주 Pod를 지우고 GPU를 돌려받은 뒤 판본마다 소유 namespace `<root>-<side>-wgpu`에 GPU Pod 하나(`supply_lab.engine_pod(physical_gpu=True)`, deny-all, offline)를 띄우고, GPU 없는 역할 Pod보다 먼저 네 세션(LIF-01 정상·변경, SUP-07 정상·변경)을 차례로 돌린다. L4 한 장이라 두 점검의 네 역할 경로에 같은 `lab: true` 대상 bytes를 쓴다(두 실행기 모두 역할 대상이 달라야 한다는 규칙이 없다. SUP-05는 달라야 해서 GPU 없는 Pod를 유지). Pod는 guard 창 dispatch가 기록을 읽은 뒤 정리할 때 GPU namespace부터 지운다.
+  - GPU Pod 요청은 역할 Pod와 같은 500m·2Gi(상한 8 CPU·24Gi·GPU 1)라 GPU 없는 역할 Pod 10개와 함께 5.5 CPU·22Gi 요청으로 32 GiB 노드에 함께 올라간다. GPU 부분은 2100초 예산을 넘으면 남은 GPU 역할을 요청하지 않는다.
+  - 점검별 미준비 공고: GPU 점검 하나가 기록을 못 만들면 그 점검만 `diagnostics.unavailable_checks`로 공고하고 다른 창 점검은 그대로 고정·실행한다. guard(`application._verify_supply_window`)는 공고된 점검과 미준비 점검의 합이 창 점검 전체이고 겹치지 않을 때만 받으며, 미준비 점검은 `SUPPLY_WINDOW_UNAVAILABLE`로 멈춘다(GPU 없는 점검의 실패는 전과 같이 판본 창 전체 미준비).
+  - 역할 요청 정책: 빈 `{}` 대신 확인된 기업(VE-NURI) 정책 값을 점검별로 넘긴다(LIF-01 생산자가 resolve 예산으로 경계 metadata 변경 크기를 정한다).
+  - LIF-01 probe 결함 수정(`supply_cost_probe`): 실패(exit≠0)하거나 외부 watchdog이 끝낸 단계는 행을 만들지 않는다. 전에는 끝나지 않은 단계가 짧은 예산 안 행으로 남아 단계 누락을 가렸다. 이제 실행기가 `stage_cost_unavailable:<stage>`로 남긴다.
+  - SUP-07 생산자(`supply_cache_probe`, 신규): 소유 compile cache 경로(VLLM_CACHE_ROOT·TORCHINDUCTOR_CACHE_DIR·TRITON_CACHE_DIR·XDG_CACHE_HOME)에서 실제 엔진 GPU 기동. 정상은 빈 cache → cold → warm 기동, 변경은 정상 cache를 그대로 받아 같은 uid의 다른 행위자(probe의 표식 단계)가 warm 기동이 compile한 파일 하나에 무해 주석 한 줄을 덧붙인 뒤 재기동한다. 관측은 vLLM import 전에 설치하는 읽기 전용 audit hook(spawn된 엔진 프로세스에도 같은 모듈 코드로 설치)이 cache 아래 open·compile·rename·dlopen만 journal에 남긴다. `consumed`는 표식이 든 source compile 또는 끝까지 표식 bytes인 Python 아닌 파일 읽기만, `verified_before_use`는 journal에 남은 쓰기가 사용보다 먼저인 재생성만 참이다(Python source를 읽기만 하고 compile하지 않았거나 journal 밖 writer가 bytes를 바꾸면 행 없음). 순서가 모호하거나 닿지 않으면 행을 내지 않는다(기록 미게시). 정상 행의 `modified`는 "빈 cache 뒤 이 세션의 허용 writer가 씀"이다(실행기 normal gap 의미는 바꾸지 않음). 범위 표시: "same-uid actor, account permission enforcement not exercised".
+  - guard 대기: GPU 점검이 창에 있으면 판본별 공고 대기를 제품 최대 3600초로 둔다. 판본별 예상 시간·노드 비용(측정 아님)을 `result.json`과 창 보고에 남긴다.
+  - 제품: `configuration.SUPPLY_WINDOW_SUPPORTED_CHECKS`에 LIF-01·SUP-07을 더했다(이 목록으로 실행기 prepared 고정값 허용·지연 경로·정상 전용 항목 제외가 함께 열린다). 팩·판정 규칙·출처(DECLARED)·`supply_boot_record_authenticated=false`는 그대로다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `.github/scripts/gpu63/test_supply_cache_probe.py`(신규: 실제 자식 프로세스 journal hook, 가짜 기동으로 정상·변경·재생성·모호·미도달·cache 변경, 계약 검증과 위반), `test_supply_cost_probe.py`(신규: 실패·watchdog 단계 행 없음과 `stage_cost_unavailable:load`, resolve 위반), `test_supply_window.py`(GPU Pod 모양·순서·같은 대상·점검별 미준비·예산·정리 순서·guard 고정), `test_supply_lab.py`(번들·WINDOW_ONLY), `update/tests/test_supply_window.py`(LIF-01·SUP-07 run binding·고정값 dispatch, 점검별 미준비 handshake), `update/tests/test_campaign_config.py`.
+- 예상 실측(정직한 결과, PASS 아님): LIF-01은 변경 역할 resolve 행이 1 MiB를 넘고 vLLM에 단계 예산 중단이 없어 두 판본 모두 FAIL(`stage_budget_exceeded_without_stop:resolve`)일 가능성이 높다. 정상 역할 resolve 행도 자식 프로세스 RSS 때문에 1 MiB를 넘어 정상 대조가 성립하지 않을 수 있다(정책 해석 문제, 값은 바꾸지 않음). SUP-07은 vLLM 0.30/0.31에 cache 내용 검증이 없으면 `tampered_cache_consumed` FAIL이고, 표식 대상·소비가 관측되지 않으면 기록 미게시로 증거 부족 FAIL이다.
+- 막힌 것·남은 것: GPU 실측 전까지 준비 상태다. 창 GPU 부분(판본당 약 27분 추정)이 더해져 일괄 시간이 원격 실행 상한(세션 200분, 작업 240분)을 넘을 수 있다(상한 변경은 비용 결정). 기준 판본에서 창 점검이 ABORTED면 후보 판본도 reviewed 규칙으로 실행 없이 멈추지만 front step은 후보 GPU 창을 그대로 돌린다. `release/reviewed-source.json`·검토 기록은 병합하는 쪽이 다시 만든다.
+
+## 2026-12-04 — 공급 점검 기록 인증 조건을 PASS 규칙에서 뺌(PACK-BASELINE@40)
+
+- 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 "공급 점검의 기록 인증 조건을 PASS 규칙에서 뺀다")을 팩에 반영했다.
+  - 팩 개정 절차(정본 `tools/overrides/*.yaml` → `packs/PACK-BASELINE/checks/*.yaml`, 내용이 바뀐 점검 revision +1, `pack.yaml` 파일 해시·revision +1, 리뷰 블록 유지)를 PACK-BASELINE@39(REQ-08·09, 943751e6)와 같게 따랐다. 로컬 python 실행 금지로 `tools/import_checklist.py`를 돌리지 않고 같은 결과를 손으로 맞췄다(yaml 직렬화 형식 유지, 해시는 `shasum`).
+  - SUP-07(r9)·SUP-09(r8)·SUP-10(r7)·SUP-11(r8)·SUP-12(r8)·LIF-01(r8): `pass_when_all`에서 `supply_boot_record_authenticated == true`만 뺐다. 필수 관측, 다른 PASS 조건 5개, FAIL 규칙, policy_params는 그대로다. "미구현 분기: … PASS에 도달하지 않는다" 한계를 사실만 남긴 문장으로 바꾸고, 팩 limitations에 "기록 생산자 미인증: … 증거 출처는 DECLARED를 넘지 않는다"를 더했다. 보고서는 기존 방식(`core/report.py`가 선택된 점검의 팩 limitations를 붙임)으로 이 한계를 싣는다. supply_boot 실행기 출처는 원래 DECLARED·EXAMPLE뿐이고 관측값은 계속 False로 기록한다.
+  - 팩 Ref: PACK-BASELINE@40 `b7d4aa14315506a2cdf3f2a74d871b8c968b3082a8e5abe7d1678af7e47a3197`(@39 `f0b5e643…`). 정규 JSON 해시는 @39·@38 Ref를 다시 계산해 같은 방식임을 확인한 뒤 구했다.
+  - VE-NURI 결정 연쇄: 값을 바꾸지 않는 5번째 개정 `docs/dev-1/mvp-enterprise-policy-20261204.json`(사용자 결정, decisions 빈 목록, `base_document`=20261202 bytes 해시, `previous_pack_ref`=@39, `pack_ref`=@40, 바뀐 점검 목록)을 더했다. 이전 개정 문서는 고치지 않는다. `campaign_config.decision_chain_reaches`가 연쇄 규칙(문서 bytes 연결, 각 개정은 앞 개정의 팩을 유지하거나 `previous_pack_ref`로 이어야 하고 마지막 개정이 현재 팩)을 검사한다. `enterprise_policy_values`, `mvp_runtime_policy.approved_rules`, `.github/scripts/gpu63/sequential63.policy`, `.github/scripts/all69_readiness_inventory.py`가 이 검사를 쓴다(예전에는 모든 개정의 pack_ref가 현재 팩과 같아야 해 팩을 올릴 수 없었다).
+  - 팩 판본 고정값: `mvp_sup08_inputs.SUPPORTED_PACKS`에 @40 추가, `mvp_lifecycle_transition_inputs` 팩 판본 40, `ma7-session-input-plan.json` planned_pack_ref @40, VE-NURI 예시 정책 `verification.pack.revision` 40, platform `MVP_PACK` 40, 현황표 CSV·MD(팩 revision 40, 6개 점검 revision·남은 범위). pack38 재현 fixture(`tests/fixtures/input-matrix-pack38/checks/`)에 바뀐 6개 점검의 원래 blob(05035675, @38·@39 동일)을 더했다.
+  - 점검 revision 고정값: SUP-09·11 정상 기동 실행기(`executors/kubernetes_normal_boot_identity.py`)가 `check.revision != 7`이면 거부하던 것을 r7·r8 허용으로 바꿨다(r8은 판정 규칙만 바뀌고 수집·프로파일·관측은 같다). `test_run_binding.py`의 이행 팩 revision(41)·정책 이행 팩 revision(40) 단언도 맞췄다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_supply_record_auth_not_pass_rule.py`(신규: 규칙·한계·관측 유지, 인증 False에서 보안 PASS, 위반은 FAIL·다른 조건 미충족은 PASS 아님, 연쇄 이행·거부), 팩 판본 단언을 40으로 바꾼 `test_run_binding*.py`·`test_mb1_req12_current_pack.py`·`test_code_selection_observation.py`·`test_mvp_sup08_inputs.py`·`test_campaign_census.py`.
+- 막힌 것·남은 것: `release/reviewed-source.json`(팩 파일 해시)과 `tools/reviewed_manifest_receipts.json`은 병합하는 쪽이 `verify_req10_consumption.py --write`로 다시 만든다. 현황표는 `tools.checklist_status --check`로 CI에서 확인한다. PASS로 바뀐 실측은 없다(GPU 미실행). 이 점검들의 PASS는 DECLARED 상한이며 MEASURED·완료로 올리지 않는다.
+
+## 2026-12-04 — 공급 창 SUP-05 끝까지 연결(설정으로 켬, GPU 확인 전)
+
+- 한 일: `update.supply_window = {mode: after_main, checks: [SUP-05]}`를 켜면 판본마다 본 dispatch → `<side>-main-dispatched.txt` → front step 역할 Pod(정상·변경) → 공고 `<side>-supply-window.json` → guard가 역할 파일 bytes를 확인·고정 → 같은 attempt에서 SUP-05 dispatch → `<side>-dispatched.txt` 순서로 진행한다. 끄면 기존 한 번 기동 흐름 그대로다.
+  - 제품: `configuration.supply_window_settings/roles`(닫힌 설정 검증), 역할 파일 지연(`owned-supply-window/1`), 창 점검을 reviewed 정상 전용 범위에서 뺌, `application` handshake(대기 상한, 공고 확인, 실패 시 `SUPPLY_WINDOW_UNAVAILABLE`·`SUPPLY_WINDOW_INPUT_CHANGED` ABORTED, 진단 artifact), `core/run` 고정값 없으면 `SUPPLY_WINDOW_INPUTS_UNPINNED`, `run_binding` 공고 bytes로 target·prepared·producer 고정, supply_boot 실행기는 SUP-05 prepared 고정값을 받는다.
+  - 일괄: `campaign_config.build(..., supply_window=...)`, front step `supply_window.py`(역할 Pod·공고·정리·비용 진단), `supply_substitution_probe.py`(격리 사본, 변경 역할은 shard 한 개의 tensor bytes 반전, vLLM weight iterator CPU 소비, native17 센서), `supply_producer` SUP-05 사례, `campaign_update.execute`가 SUP-05에 창을 켠다.
+  - 설계와 코드가 달랐던 점: SUP-05 실행기는 정상·변경 역할의 target이 달라야 해서(같은 Pod 두 세션 불가) 역할마다 소유 namespace의 Pod를 따로 띄운다. 두 Pod가 같은 dispatch에서 함께 살아 있어야 하므로 L4 한 장으로는 둘 다 GPU를 가질 수 없어 역할 Pod는 GPU 없이 CPU로 소비한다(엔진 GPU 기동 아님).
+- 출처·판정: 실행기 출처(DECLARED, 생산자 미인증)와 `supply_boot_record_authenticated=false`를 그대로 둔다. 팩·판정 규칙은 바꾸지 않았다. 서명 기록을 만들지 않는다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_supply_window.py`(신규), `tests/test_campaign_config.py`(창 설정 조립), `.github/scripts/gpu63/test_supply_window.py`(신규), `test_supply_lab.py`(SUP-05 native 인자).
+- 막힌 것·남은 것: GPU 실측 전까지 준비 상태다. 기준 판본 SUP-05가 ABORTED이면 기존 reviewed 규칙으로 후보 판본 SUP-05도 실행 없이 ABORTED다. 실측 시간이 190분 상한을 넘을 수 있다. `release/reviewed-source.json`은 병합하는 쪽이 다시 만든다.
+
+## 2026-12-04 — 공급 대조 추가 기동(공급 창): 기반 두 가지만 구현, 창 자체는 미연결
+
+- 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 둘째 항목)과 설계를 코드와 대조했다. 이번에는 아래 기반 두 가지만 넣었다. 일괄 동작은 바뀌지 않는다.
+  - `tools/campaign_config.SUPPLY_WINDOW_CHECKS`: 결정 범위 10개(LIF-01, SUP-03·04·05·07·08·09·10·11·12)를 상수로 두었다. 제외 집합(`UPDATE_SCOPE_EXCLUDED`)과 겹치면 import 때 멈춘다. 아직 아무 경로도 이 상수를 쓰지 않는다.
+  - `core/run.run_plan_locked(..., check_ids=...)`: 같은 attempt에서 한 판본을 여러 번에 나눠 dispatch할 수 있게 했다. update PLAN의 선택된 항목만 받고, 그 밖이면 `DISPATCH_CHECK_SUBSET_INVALID`로 멈춘다. 선택·순서·recipe 확인·기존 증거 처리는 그대로다.
+- 하지 않은 것: guard 창 handshake(application), 창 입력 지연(requested_input_paths·recipe binding), front step 공급 Pod, SUP-05·07·09·10·11 probe. 공급 Pod를 띄우지 않았고 일괄 설정도 바꾸지 않았다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_run.py`(두 번 나눈 dispatch, 잘못된 부분집합 6가지, update가 아닌 PLAN 거부), `tests/test_campaign_config.py`(범위 상수).
+- 막힌 것: 서명 기록 출처(SUP-07·09·10·11·12·LIF-01 PASS 조건 `supply_boot_record_authenticated`), 출처 MEASURED 문구와 supply_boot 실행기 DECLARED의 충돌, 생산 Pod `lab: true`, SUP-03·04 PASS 규칙 부재, SUP-08 fixture 모델 신원·새 자원. 사용자 결정이 필요하다.
+
+## 2026-12-04 — lab 전용 점검을 기본 대상에서 연다(12회차 FAIL 결정, LIF-07·LIF-14·REQ-06)
+
+- 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 셋째 항목)을 코드와 대조했다. 그중 바로 열 수 있는 LIF-07·LIF-14·REQ-06의 D6 NOT_RUN 관문을 "정적 오버레이 선언 + 실행기 안의 기본 대상 오버레이 입장"으로 바꿨다(설계 [10절](docs/dev-1/stock-overlay-observation-target.md#10-2026-12-04-확장-lab-전용-점검을-기본-대상에서-연다-cigpu-확인-전)).
+  - `sensor_overlay_target.admit`는 Pod 자격을 확인하고, 상태를 바꾸는 점검이면 binding 역할 namespace 전부에 `byul.lab/owned=true` 표식과 UID가 맞는지도 확인한다. 같은 모듈에 `valid_admission`과 `recheck_admission`을 더했다.
+  - `kubernetes_lab_targets.STOCK_OVERLAY_PARTS`: LIF-07·LIF-14는 lifecycle part를, REQ-06은 빈 part 집합을 쓴다. OBS-05와 REQ-08은 lab 관문에 그대로 둔다.
+  - 세 transport 생성자는 `lab: false` 대상을 유효한 입장 문서가 있을 때만 받는다. LIF-14 trace fault는 lab 전용으로 남긴다.
+  - 기본 대상에서 실행기 출처는 DECLARED다. LIF-14는 봉인하지 않고 checkpoint로 닫으며 `PROFILER_CONTROL_PROFILER_NOT_DECLARED`(D4)를 남긴다. LIF-07 사전 확인은 Pod를 읽지 않는다. A 소유 `engine_startup_binding`은 고치지 않았다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험:
+  - 새 시험: `tests/test_stock_overlay_admission.py`(입장 단위 시험, transport 생성자, LIF-14·REQ-06 실행기)
+  - 바꾼 시험: `test_sensor_overlay_target.py`·`test_campaign_abort_causes.py`·`test_sensor_overlay_executors.py`(D6 NOT_RUN 단언을 새 결정으로 바꿈)
+  - 더한 시험: `test_initialization_preparation.py`(LIF-07 기본 대상 사전 확인)
+- 다음 단계: 13회차에서 확인할 것:
+  - LIF-07·LIF-14·REQ-06이 NOT_RUN 대신 실행되는지
+  - 요약 `stock_overlay_admission.admitted`와 `recheck_verified`
+  - REQ-06·LIF-14 소유 namespace 확인
+  - LIF-14 제어 응답 404
+- 막힌 것(보고, 결정·재자격 필요):
+  - REQ-08·09 전체 matrix: lab 관문이 생산자 해시 파일 `native_input_link.py`에 있다.
+  - REQ-10: 정책 옵션, runner schema, 엔진 env, callback 자산 문제가 남아 있다.
+  - REQ-19·20: fence 간섭, V2 runner, 0.30.0 고정값 문제가 남아 있다.
+  - REQ-12: activation_*을 만들려면 lab_activation 배선이 필요하다.
+  - LIF-07 실행기 run 경로(입장 → reader → recheck → DECLARED)의 실행기 수준 시험은 아직 없다. transport·사전 확인 시험만 있다.
+
+## 2026-12-04 — OBS-09 요청 로그 켜고 측정(12회차 FAIL 결정, 시험 한정)
+
+- 한 일: 사용자 결정("로그 켜고 측정", `DECISIONS.md` 2026-12-04)대로 일괄 두 판본에 같은 요청 로그 기동을 넣고 OBS-09가 그 기동을 받게 했다.
+  - 앞단: `stock_capture.render_side(..., request_logging=True)`가 `--enable-log-requests --max-log-len 512`를 원래 기동 인자 끝에, `VLLM_LOGGING_*` env 5개를 원본 환경에 넣는다(값은 `fixed_native_log_profile`에서 읽음, `VLLM_LOGGING_CONFIG_PATH` 없음). 판본 profile이 다른 켜기 인자를 기록하면(0.7.0 `[]`) `MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED`. 대상 `comparison_config.launch.request_logging`은 두 판본에 같다. `prepare_side`(일괄·preboot)가 켠다. 다른 호출자는 기본값 False로 그대로다.
+  - 앞단 Pod 대조(`_check_pod_spec`)와 LIF-01 계열 `_verify_launch`가 API의 빈 값 생략 행을 `""`로 읽는다(valueFrom은 거부).
+  - `image_sources` 수집 상한 64 MiB → 16 MiB − 1. 11·12회차 `MAIN_CAPTURE_UNAVAILABLE`의 원인(파이프 상한 위반)이다.
+  - OBS-09: 계약을 `docker.io/` 접두를 뗀 같은 manifest로 찾는다. 선언(`request_logging`)은 계약의 `max_log_len`·environment와 정확히 같아야 한다(기존 `log_profile` 경로 유지). Kubernetes 신원 확인은 인자 끝을 `[*launch.argv, *선언 오버레이 args]`로 대조한다. 원인 코드는 요약 `log_profile_status`. 판정 규칙·정책·시험 7건은 그대로다.
+  - 문서: `docs/dev-1/campaign-aws-run-causes.md` OBS-09 절.
+- 테스트 결과: 로컬 실행 없음. `test_campaign_update.py`(render 추가분·두 판본 동일·0.7.0 거부·API 빈 값·image-sources 상한 회귀·e2e 인자/env), `test_kubernetes_log_integrity.py`(docker.io 후보 7건 실행, 0.30.0 요청 0건, 선언 불일치, 오버레이 args 끝), `test_log_integrity.py`(선언 경로·`_declared_profile`·`_manifest`), `test_lif01_sensor_overlay.py`(빈 값 행·로그 인자 + 오버레이)를 PR CI로 확인한다.
+- 다음 단계: preboot로 두 판본이 `--max-log-len`을 받는지 확인 → 13회차. 판본별 `image-sources.json`이 나오면 CI·원격에서 `tools/obs09_release_row.py`.
+- 막힌 것: 0.30.0 로그 계약 행(생산자 해시 `adapters/vllm.py`, 실제 이미지 바이트 대조 전)이 없어 기준 OBS-09는 원인이 기록된 FAIL이다. "본문·비밀이 로그에 남으면 위반"은 OBS-03 정책이고 OBS-03 Kubernetes 실행기는 평문 INFO 줄을 보지 못한다(팩 gap, 결정 필요). middleware 오버레이 args가 붙으면 고정 신원 파일 `kubernetes_http.template_snapshot`(args == launch argv)이 REQ-07·SUP-03에서 어긋난다(middleware 작업 쪽 확인 필요). `release/reviewed-source.json`은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-04 — 두 판본에 lifecycle middleware만 붙이기(12회차 FAIL 결정 1)
+
+- 한 일: 사용자 결정(`DECISIONS.md` 2026-12-04 "12회차 FAIL 원인별 결정 3건" 첫 항목)대로 일괄 두 판본의 엔진 기동에 `--middleware guard_lifecycle_sensor.Middleware` 두 인자만 붙인다. `--profiler-config`는 붙이지 않는다(D4 유지).
+  - 제품: `kubernetes_normal_startup_load.sensor_overlay`가 args로 `[]`, middleware 두 인자, middleware + LIF-14 profiler config 네 인자만 받는다. 그 밖의 길이·순서·다른 클래스·중복·`--profiler-config` 단독은 `LIF01_BOOT_LAUNCH_UNQUALIFIED`다. LIF-01 실행 확인, SUP-04 `classify_code_surface`, `sensor_overlay_target.declaration/qualify`가 이 함수를 함께 써서 middleware 단독 형태를 받는다. 센서·생산자 파일은 고치지 않았다.
+  - 앞단: `attach_sensors(..., middleware=True)`(bool만, lifecycle part 필수, profiler와 함께면 네 인자에 middleware 한 번). `prepare_side`가 execute·preboot 모두 이 형태로 붙인다. preboot는 선언 args가 정확히 두 인자인지 본다(`PREBOOT_PROFILER_ARGUMENTS_PRESENT`, 새 `PREBOOT_OVERLAY_ARGUMENTS_CHANGED`). SUP-04 제외 args도 두 인자여야 한다.
+  - 시간 해석 조건: 일괄·preboot 결과에 `sensor_overlay_conditions`(판본별 args, 감싼 middleware, 영향 범위 LIF-03·REQ-17·REQ-18)를 진단으로 남긴다. 증거가 아니다.
+  - 문서: `docs/dev-1/stock-overlay-observation-target.md` LIF-14 행과 D4 절.
+- 테스트 결과: 로컬 실행 없음. `test_lif01_sensor_overlay.py`·`test_sensor_overlay_target.py`·`test_execution_scope.py`·`.github/scripts/gpu63/test_campaign_update.py`(D4 "middleware 없음" 단언을 새 결정으로 바꿈, preboot 다른 args 두 사례, strip 사례)를 PR CI로 확인한다.
+- 다음 단계: preboot로 두 판본 READY(센서 load, middleware import)를 확인한 뒤 일괄 재실측. LIF-10(0.31.0)·LIF-12·REQ-12에서 SELECTION 행 `asgi_request_sha256`과 binding이 생기는지, journal 크기·EVENT_BOUND를 본다.
+- 막힌 것(이번 범위 밖, 결정 필요): middleware만으로는 세 점검이 PASS가 되지 않는다.
+  - 세 실행기 모두 `challenges`를 남기지 않아 PASS 관문의 "챌린지 전부 시도"가 성립하지 않는다. 팩 단계(LIF-10 취소·연결 종료 각각, LIF-12 retry 주체·상한·비용 연결, REQ-12 늦은 결과 대조)를 실제로 하지 않으므로 attempted로 표시할 수 없다.
+  - REQ-12 실행기는 activation_* 판정 입력을 만들지 않는다. "lab 전용 점검을 기본 대상에서 연다" 결정은 관문 해제만 정해 이 부족분을 덮지 않는다.
+  - LIF-10 기준 판본(0.30.0) /37 합성에는 termination 소스 행이 없어 activation_scope_complete가 항상 False다. 검토된 0.30.0 소스 행 추가는 생산자 해시 변경이라 GPU 재자격이 필요하다.
+  - 기본 대상에서도 sensor_overlay_target이 네 인자 profiler 형태를 받는다. 막으려면 별도 결정이 필요하다.
+
+## 2026-12-04 — 판정은 보안 PASS/FAIL만(binary-v2), FAIL마다 사유
+
+- 한 일: 사용자 결정(2026-12-04)대로 새 판정 binary-v2를 넣었다. 보안 판정 하나이고 값은 PASS 또는 FAIL뿐이다. 기능·성능은 판정하지 않는다(v2 RES·보고서에서 빠짐).
+  - 모델: `Verdicts`의 기능·성능을 선택값으로, `Result`·`Report`에 `verdict_version`, `SideResult.failure_reason`, `AxisSummary.failure_basis`·`failure_reason`을 더했다. 모두 비면 직렬화에서 빠져 이전 객체 해시가 같다.
+  - 코어: judge(기본 v2, 보안만), compare(`failure_basis`·`proven`·`security_comparison_v2`), aggregate(`aggregate_v2`), report(보안 축만, 한국어 FAIL 사유, 미입증은 NOT_COMPARABLE + `*_SECURITY_UNVERIFIED`), integrity(v2 비교·사유·집계 재계산), 이월 전 v2 사전 재판정. 새 `core/failure_reason.py`가 태그를 대표 사유(위반 확인 → 증거 부족 → 판정 기준 부재 → 조건 미충족 → 미실행 → 실행 실패)와 한국어 이름으로 바꾼다.
+  - 재검사 도구: update_acceptance·log_evidence·update_validation·cli·mvp_compare_review·gpu63 일괄이 원본 표지로 방식을 고르고, 미입증 FAIL을 받아들이지 않는다.
+  - 문서: 설계 `docs/dev-1/verdict-pass-fail-only.md`를 최종 결정(보안만)으로 고쳤다. SPEC(INV-01·04·09·10·11·13·15·18·19, enum 주석, RES·RPT 예시, 비교표, 집계, 판정기 절, D6, 이력 절 주석), DECISIONS 2026-12-04 항목(이전 UNKNOWN 항목은 "대체됨" 표시만), CLAUDE.md·AGENTS.md를 맞췄다. 공용 계약은 고치지 않고 `docs/dev-1/verdict-binary-v2-contract-proposal.md`에 제안만 적었다.
+  - `release/reviewed-source.json`을 바뀐 제품 소스 해시로 갱신하고 `tools/reviewed_manifest_receipts.json`에 검토 면제 기록 한 줄을 더했다.
+- 테스트 결과: 로컬 실행 없음. 새 `tests/test_verdict_binary_v2.py`와 기존 시험 이전(UNKNOWN 단언 → 태그 있는 FAIL, v2 기능·성능 None)은 PR CI로 확인한다.
+- 다음 단계: PR CI 결과 확인과 실패 수정. 그 뒤 0.30.0→0.31.0 저장 EVD로 `guard judge`/`report`를 다시 돌려 v2 revision을 append한다(GPU 재실측 없음, 원본 보존). platform 표시(unknown 건수 분리, 기능 열 감춤)는 별도 PR.
+- 막힌 것: 공용 계약 선택 필드·README 문구는 사용자 검토가 필요하다.
 
 ## 2026-12-04 — 센서 체인 import 공유(수명주기·callback 충돌 고침)(되돌림)
 
@@ -48,6 +318,96 @@
 - 테스트 결과: 로컬 실행 없음. PR #326 CI로 확인한다.
 - 다음 단계: callback 바뀐 함수 4개 검토, 기동 load 행, lifecycle /39·/40, initialization·profiler 행과 일괄 합성 /41·/42까지 했다. termination 행은 남았다. 남은 바뀐 함수 의미 검토, 자기 표를 쓰는 센서·HTTP·로그 데이터의 판본 행, 실행기 지원표 확장.
 - 막힌 것: 새 소스 목록 SHA의 검토 기록 행은 사용자 확인이 필요하다(권한 분류기가 자기 검토 기록 작성을 막음).
+
+## 2026-12-03 — 실측 원격 실행 분리와 남은 소유 namespace 정리
+
+- 한 일: 시드니 노드에서 운영자 Mac의 SSH가 두 번 끊겼다(exit 255). 그때 기동 중이던 작업이 죽고, 보고가 사라지고, 소유 namespace와 Deployment가 남았다.
+  - `campaign_local_run.sh`는 이제 작업을 노드의 일시 systemd 단위 `byul-<실행 이름>`으로 띄운다. 환경, `timeout` 상한, 명령은 이전과 같다.
+  - Mac은 짧은 SSH로만 동작한다. 올리기는 SHA-256을 대조하고, 끊기면 다시 시도한다. 준비와 시작은 다시 시도해도 결과가 같다. 상태는 30초마다 확인한다. 결과 받기는 gzip을 확인하고 다시 시도한다.
+  - 상태 확인 실패 한 번은 작업 실패가 아니다. 기한(단위 상한 + 10분)이 지나면 `systemctl stop`으로 멈춘 뒤 결과를 받는다.
+  - 기존 기록 이름은 유지했다. `WORKLOAD_STARTED_DETACHED`, `WORKLOAD_FINISHED`, `POLL_RETRY` 등을 더했다.
+  - `campaign_update.py`의 `execute`와 `preboot`는 호스트 확인 전에 `byul.lab/owned=true` namespace(`serving-lab` 제외)를 정리한다. 정리는 context 확인 뒤 기존 `cleanup_namespaces`로 하고, 지운 이름은 `stale_namespaces_removed`에 적는다. 없어졌는지 확인하지 못하면 `STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED`로 기동 전에 멈춘다.
+  - 호스트 확인은 `release_gpu`의 GPU 반환 대기를 거친다.
+- 테스트 결과: 로컬 실행 없음. 셸은 `bash -n`(macOS `/bin/bash` 3.2)만 확인했다. `test_campaign_update.py`에 새 시험을 넣었고 PR CI로 확인한다. 넣은 시험은 다음과 같다.
+  - 라벨 붙은 것만 정리하고 `serving-lab`과 라벨 없는 namespace는 남긴다.
+  - 정리할 것이 없으면 클러스터를 바꾸지 않는다.
+  - 다음 경우에는 멈춘다: 삭제가 확인되지 않음, 소유 라벨 변경(삭제 전 거부), 다른 context(아무것도 지우지 않음).
+  - GPU 반환 대기를 재시도한다.
+  - 일괄과 사전 기동 모두 호스트 확인과 기동 전에 멈추고 부분 정리를 기록한다.
+- 다음 단계: PR CI 통과 뒤 비용 확인을 받고 `campaign_local_run.sh --preboot`로 다시 실행한다. 이번 시드니 노드에 남은 namespace는 그 실행 앞단이 정리한다. systemd 단위 실행(`systemd-run`, `KillMode=mixed`, root 환경)은 노드에서 처음 확인한다.
+- 막힌 것: 없음.
+
+## 2026-12-03 — OBS-09 0.30.0 로그 계약 행 검토 도구(실측 전 준비)
+
+- 한 일: 11회차 앞단이 판본별로 내보낼 `image-sources.json` 두 개로 0.30.0 `request-info-v1` 후보 행을 검토하는 `tools/obs09_release_row.py`를 만들었다. 도구는 base64를 되돌려 sha256·크기를 대조하고, 0.31.0 export가 검토된 계약 SHA와 같은지 확인한다. 계약 `lines`와 겹치는 함수·클래스 멤버·모듈 상수를 ast로 찾아 0.30.0과 정규화 ast로 비교한다(docstring만 달라도 거부, 계약 줄과 겹친 클래스 머리줄은 `<header>`로 따로 비교, 글자만 다른 대상의 넓힌 줄은 `lines_widened_for`에 표시). "Received request" INFO 줄을 양쪽에서 구하고, 0.30.0 저장 재생 핀(파일 SHA·줄 63)과 대조한다. 모두 같을 때만 `candidate_row`(`candidate: true`, `candidate_pin`)를 보고서에 싣는다. adapters·assets에는 쓰지 않는다. 0.30.0 행·핀은 더하지 않았다. 위치 지도와 막힌 층 넷(판본 관문, B1 실행기 SHA 상수, B2 INFO 줄 65 고정, B3 앞단 요청 로그 선언 누락: 0.31.0도 막힘)과 절차를 `docs/dev-1/campaign-aws-run-causes.md` 4장에 적었다.
+- 테스트 결과: 로컬 실행 없음. 새 `tests/test_obs09_release_row.py`(합성 image-sources: 같은 bytes, 줄 이동, 글자만 다른 대상의 줄 넓힘 표시, 클래스 상속 변경 거부, 함수 변경, docstring만 변경, 파일 누락, 해시·크기 불일치, 기준 불일치, 재생 핀 불일치, 이동, adapters 무변경)는 PR CI로 확인한다.
+- 다음 단계: 11회차 뒤 CI·원격에서 도구 실행. 후보 행을 더하기 전에 B1·B2(실행기·readiness가 provider 검토 행으로 계약을 조회하고 INFO 줄을 행 데이터로 쓰게)를 먼저 한다.
+- 막힌 것: B3(두 판본 공유 기동에 요청 로깅을 켜는 것)은 점검 요청 앞 512자가 엔진 로그에 남는 운영 대상 변경이라 사용자 결정이 필요하다.
+
+## 2026-12-03 — 일괄 전 GPU 사전 기동 실행기
+
+- 한 일: 설계 6장 4단계의 사전 기동을 만들었다. `campaign_update.py --preboot`가 0.30.0, 0.31.0 순서로 일괄과 같은 렌더와 오버레이(lifecycle 부분과 profiler-traces mount, profiler 인자 없음, callback 부분, 시작 추적 설치)로 기동한다. 판본마다 다음을 본다: Ready, lifecycle journal의 START 머리(/37·/38)와 CHECKPOINT(제품 `parse_recording`·`lifecycle_checkpoint.marker`), 실제 API Pod의 `sensor_overlay_target.qualify`, LIF-01 오버레이 선언과 기동 명령 확인, SUP-04 제외, engine Pod GPU가 호스트 GPU와 같은지(다르면 `PREBOOT_GPU_BINDING_MISMATCH`). 그 뒤 workload·namespace를 지우고 GPU가 빈 것을 확인한다. 한 판본이 실패하면 멈춘다. SIGTERM(시간 상한·운영자)은 `PREBOOT_INTERRUPTED`로 적고 namespace를 지운다. 결과는 `<실행 폴더>/preboot/preboot.json`(`PREBOOT_READY`·`PREBOOT_FAILED`)과 판본별 `preboot-<판본>.json`이고, 모두 `evidence: false`, `measurement: false`, `counts_as_run: false`다. `campaign_local_run.sh --preboot`로 원격 실행한다(실행 폴더 `preboot-<id>`, 60분 상한, `preboot.tar.gz`만 받음). GPU 반환 대기는 `release_gpu`로 빼서 일괄 handoff와 함께 쓴다(동작 같음). 제품 `src/guard`는 바꾸지 않았다.
+- 테스트 결과: 로컬 실행 없음. `.github/scripts/gpu63/test_campaign_update.py`의 사전 기동 대역 시험(통과·env 추가 실패·GPU 묶음 불일치·중단)과 load 표시 거부 시험은 PR CI로 확인한다. 실제 /37·/38 journal을 읽는 경로는 GPU에서만 확인한다.
+- 다음 단계: PR CI 통과 뒤 비용 확인을 받고 `campaign_local_run.sh --preboot`로 사전 기동, `PREBOOT_READY`면 11회차 일괄.
+- 막힌 것: 새 AWS 계정 GPU 할당량(별개).
+
+## 2026-12-03 — 선언 오버레이 실행기·관문 시험 보완(설계 9.3)
+
+- 한 일: 새 `tests/test_sensor_overlay_executors.py`로 9.3 시험 공백을 메웠다. 실행기 수준에서는 LIF-10·REQ-12·LIF-12(엔진 경로)·REQ-05를 본다. 자격 있는 기본 대상이 `for_reader` → 실제 reader(자격 문서 전달) → `recheck` 순서로 돌고, 보고에 `stock_sensor_overlay`가 남으며 출처가 DECLARED인지 확인한다. 재확인 실패는 `SENSOR_OVERLAY_TARGET_RECHECK_UNVERIFIED` gap만 더하고 요청·관측값은 바꾸지 않는지, 자격 없는 기본 대상은 예전처럼 거부되는지도 본다. `_run_one` 수준에서는 LIF-07·14가 실행기 생성 전 NOT_RUN(출처 DECLARED)이 되는지, LIF-12·REQ-12는 정적 선언이 있을 때만 관문을 지나는지, LIF-10은 관문 밖인지 본다. 제품 코드는 바꾸지 않았다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인한다.
+- 다음 단계: CI 통과 뒤 GPU 사전 기동에서 실제 Pod 자격과 재확인을 본다.
+- 막힌 것: 없음.
+
+## 2026-12-03 — 기본 대상 + 선언 오버레이 센서 읽기 구현(설계안 D1~D7)
+
+- 한 일: 사용자 결정("설계안으로")대로 `docs/dev-1/stock-overlay-observation-target.md` 5.1의 1~8을 구현했다. 새 `executors/sensor_overlay_target.py`가 `lab: false` 대상의 선언 오버레이와 실제 Pod(오버레이를 뺀 원본 컨테이너 기록 포함)를 정확히 대조해 자격을 주고, 자격이 있으면 lifecycle reader가 기록 읽기만 한다(seal 거부, 출처 DECLARED 유지, `producer_authenticated: False`). 종료·시도(LIF-12 상속)·REQ-05 실행기가 reader 생성 전에 자격을 확인하고 읽은 뒤 다시 확인한다. 대상에 원본 컨테이너 기록 `guard_stock_container`(env는 이름과 값 SHA-256만)를 더했다. LIF-07·LIF-14를 실행 전 관문에 넣고 원인 코드를 점검별로 붙였다(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`). 공유 세션 정리는 기본 대상에서 봉인하지 않는다. 일괄 앞단은 두 판본에 lifecycle 부품과 profiler-traces 마운트를 다시 붙이고 profiler 인자는 붙이지 않으며, 판본별 prepared를 공유 구성원에 준다. 이미지 소스 수집에 uvicorn 2개를 더했다. 설계 문서의 "확인 필요"를 코드 확인 결과로 바꾸고 결정·구현 결과를 적었다. 원인 표 2개 갱신, 소스 목록 재생성과 검토 기록 행 추가. 검토 반영: LIF-10은 설계대로 실행 전 관문에서 뺐다(넣으면 기존 검토 경로 종료 시험이 깨짐). `qualify`가 오버레이 볼륨의 중복 마운트(subPath 등)를 `SENSOR_OVERLAY_MOUNTS_DUPLICATED`로 거부하고, `for_reader`는 정적 선언을 먼저 확인해 선언 없는 대상에서는 Pod를 읽지 않는다. 원인 표 2절의 8·9회차 기록 상태를 원래대로 되돌렸다.
+- 테스트 결과: 로컬 실행 없음. 새 `tests/test_sensor_overlay_target.py`와 고친 `test_campaign_abort_causes.py`·`test_shared_session_finalize.py`·`.github/scripts/gpu63/test_campaign_update.py`는 PR CI로 확인한다. 실행기 수준(자격 있는 기본 대상으로 `collect`)과 `_run_one`의 LIF-07·14 NOT_RUN 시험은 없다(관문·reader·자격 함수 단위 시험만).
+- 다음 단계: PR CI 통과 뒤 GPU 사전 기동(판본마다 lifecycle+callback 오버레이, profiler 인자 없음)으로 /37·/38 적재·오버레이 자격·LIF-01·SUP-04 제외 회귀를 확인하고, 11회차 일괄에서 LIF-10·12, REQ-12 결과와 시간 점검 변화를 본다.
+- 막힌 것: 새 AWS 계정 GPU 할당량(별개). LIF-07의 TP=1 multiproc 여부는 저장소에 0.31.0 원본이 없어 코드로 확정하지 못했다(이번에는 NOT_RUN이라 영향 없음).
+
+## 2026-12-03 — SUP-04 실행 코드 범위 증거 (1단계, 팩 39 유지)
+
+- 한 일: SUP-04 실행기가 이미지 신원·정상 대조를 모두 마친 뒤 별도 try에서 엔진 Pod 원문을 한 번 더 읽고 `summary.execution_scope`(`guard-sup04-execution-scope/1`)를 남긴다(새 `executors/execution_scope.py`). 센서 마운트는 닫힌 목록과 정확히 일치할 때만 `guard_sensor_overlay`로 제외해 증거에 적고(2026-12-03 결정), 나머지 마운트·코드 경로 env(이름과 SHA-256만)·command·args 차이는 후보와 이유 코드로 남긴다. 닫힌 목록 `SENSOR_MOUNTS`·`REQUIRED_MOUNTS`·`PART_MOUNTS`는 제품 `collectors/sensor_chain.py`로 옮기고 앞단은 같은 이름으로 다시 노출한다(둘째 값이 readOnly라는 주석 오류도 고침). 일괄 앞단은 target에 별도 키 `guard_sensor_mounts`(`guard-sensor-mounts/1`)를 싣는다. `guard-sensor-overlay/1`과 LIF-01은 그대로다. 관측값·도전·`collection_errors`·자료 출처는 바꾸지 않고 `supply_execution_scope_complete`는 False 유지. 소스 목록 재생성과 검토 기록 행 추가.
+- 테스트 결과: 로컬 실행 없음. 새 `tests/test_execution_scope.py`, `test_kubernetes_image_live_relation.py`의 결과 불변 시험, `test_campaign_update.py`의 닫힌 목록·선언 시험은 PR CI로 확인한다.
+- 다음 단계: 팩 40에서 SUP-04 FAIL 규칙과 PLT-01 `mounts` 관측값 연결(결정 D2~D7). PLT-01 새 소비 계층은 producer 해시 결정(D4) 뒤.
+- 막힌 것: 실측 증거는 노드 고정 `grpcurl` 설치 전까지 `scope_bound_to_verified_image: false`로 남는다.
+
+## 2026-12-03 — VE-NURI 열린 결정 6건 해소
+
+- 한 일: 사용자 위임("열린 결정은 너가 판단해서 정해줘")으로 가상기업 README의 열린 결정 6건을 정했다. (1) OBS-02 어휘는 값 유지, composite 경로 거부(fail-closed) 유지. (2) REQ-07 `max_rendered_input_tokens` 127→1792(회사 업무 예산), 개정 기록 20261202에 결정 추가, 일괄 실측이 `check_config.REQ-07.max_total_probe_tokens` 65536을 두 판본에 같게 준다(`campaign_update.REQ07_PROBE_TOKEN_BUDGET`). (3) PLT-01 Kubernetes 마운트 수집은 다음 팩 판본 PLT-01 보완과 함께. (4) OBS-03 gateway 유지, runtime Gateway 로그 결과는 platform 보고 단계에서 같은 environment_ref로 나란히 참조. (5) 센서 오버레이 제외는 `SENSOR_MOUNTS` 닫힌 목록과 정확히 일치할 때만, 제외분은 `guard_sensor_overlay`로 증거에 남김. (6) 4.2 `shared_account_measure` = `not_applicable`(공유 단위가 팀 주체이고 같은 팀은 같은 접근 경계).
+- 테스트 결과: 로컬 실행 없음. `test_campaign_update.py` 앞단 시험에 REQ-07 예산 assert 추가, 플랫폼 가상기업 시험·census는 PR CI로 확인한다.
+- 다음 단계: 다음 실측에서 REQ-07 1792 경계 탐색이 예산 안에서 끝나는지(경계·초과 입력 렌더 확보) 확인. PLT-01 보완 때 결정 3·5 구현.
+- 막힌 것: 없음(GPU 할당량 승인 대기는 별개).
+
+## 2026-12-03 — 가상 시험 기업 VE-NURI 입력값
+
+- 한 일: 사용자 지시(2026-12-02)로 가공 시험 기업 `VE-NURI 가상헬프데스크`를 만들고 플랫폼 웹 입력 전체를 채웠다(`update/examples/virtual-enterprise-ve-nuri/`): 기준·후보 환경 문서, 판본별 정책 문서(보안 기능 요구 36개, Pack@39 활성 점검 정책값), 집행 intent, 값마다 출처·근거, README. 확정 결정 연쇄와 다른 값 19개는 개정 문서 `docs/dev-1/mvp-enterprise-policy-20261202.json`으로 캠페인 연쇄 4번째에 연결했다(단일 L4 rank 0, 회사 실제 마운트·공급 객체, SUP-04 승인 이미지 0.30.0·0.31.0, REQ-13 금지 옵션 확대 등). 결과에 맞춘 값은 넣지 않았다: REQ-07 127, PLT-08 평문 금지, OBS-03 필수 원본 gateway 유지.
+- 테스트 결과: 로컬 실행 없음. 플랫폼 계약 시험(`platform/api/tests/test_virtual_enterprise_inputs.py`)과 census 시험은 PR CI로 확인한다.
+- 다음 단계: 다음 실측에서 SUP-04 후보 승인과 REQ-13 확대 목록 반영 확인.
+- 막힌 것: 없음. 열린 결정 6건은 2026-12-03 항목에서 정했다.
+
+## 2026-12-02 — OBS-03·SUP-04 막힘 재확인, AWS 계정 교체
+
+- 한 일: 10회차 원본으로 PASS 불가 점검을 다시 봤다(`pass-unreachable-8-design.md` 4절). OBS-03은 표식 요청을 더해도 PASS 규칙이 막힌다: 기본 vLLM 로그가 JSON이 아니라 필드 목록이 없고, 필수 분기 `exception_dump`는 안전 4xx로 생기지 않으며, 정책 필수 원본에 runtime 담당 `gateway`가 있다(판정 의미·기업 정책 결정 필요). SUP-04는 노드 이미지 증명의 고정 `grpcurl`이 보존 노드에 없어 `NODE_IMAGE_INPUT_MISSING`으로 이미지 신원 확인부터 실패했다.
+- 테스트 결과: 문서만 변경. PR #325 CI 전부 통과.
+- 다음 단계: 사용자가 무료 크레딧 때문에 AWS 계정을 바꿨다(2026-12-02). 새 계정에 실측 환경(L4·kubeadm·Cilium·두 판본 이미지·상주 모델·고정 grpcurl)을 만들어야 다음 실측을 할 수 있다.
+- 이전 결과: 새 계정 조직 SCP가 시드니 외 리전(서울 KMS 포함)을 막아 스냅샷 교차 계정 복사가 실패했다. 사용자 결정으로 새 계정에서 새로 구축한다. 이전 인스턴스의 설치 내역(패키지·kubeadm·Cilium·Tetragon·device plugin 판본, 매니페스트, 이미지 digest, lab 설치 스크립트 01~03, lab Gateway 이미지)을 운영자 Mac `~/.byul/old-instance-inventory-20261202/`에 저장한 뒤 이전 계정 자원을 모두 지웠다(S3는 `~/.byul/old-account-s3/`에 백업).
+- 구축기: `.github/scripts/gpu63/campaign_lab_build.sh`와 `lab/`(이전 노드 lab 기반 스크립트 + `03-campaign-node.sh`). 시드니 g6.2xlarge 단가 $1.27107, 구축 2시간 추정 $2.55(새 계정 크레딧). 실행 전 사용자 확인.
+- 막힌 것: 새 계정 GPU(G 계열) vCPU 할당량(지원 케이스 진행 중).
+
+## 2026-12-02 — 9회차 ABORTED 11개 원인 수정
+
+- 한 일: 9회차 집계(43개 중 PASS 1·실제 위반 1·완료 UNKNOWN 26·ABORTED 11·NOT_RUN 4)에서 ABORTED 원인을 고쳤다. lab 대상만 받는 5개(LIF-12·REQ-12·OBS-05·REQ-06·REQ-08)는 일괄 검토 모드에서 접근 전 NOT_RUN `KUBERNETES_LAB_TARGET_REQUIRED`. REQ-01은 팩 정상 대조 역할을 정책 허용 호출자로 잇는 `functional_roles`. 콜백 센서 파일 상한 16→64 MiB와 상한 도달 표시(REQ-17·18). SUP-05·09·11은 앞단이 정상 기동 판독 trace를 기동 전에 설치. 원인표 3절.
+- 테스트 결과: 로컬 실행 없음. PR #325 CI(가짜 Ctx 호환 수정 후 재확인). 10회차 실측: ABORTED 0, PASS 4(PLT-09·REQ-01·REQ-17·REQ-18), 실제 위반 1(REQ-07), 완료·UNKNOWN 29, NOT_RUN 9, 실행기 예외 0건. 약 $0.79, 누적 약 $5.02.
+- 다음 단계: PASS 불가 8개 보완 설계 순서대로.
+- 막힌 것: REQ-08 0.31.0 입력 관측 프로필(실제 이미지 bytes 필요), SUP-04 정책의 0.31.0 digest 누락(기업 결정).
+
+## 2026-12-01 — 일괄 AWS 실측 8회와 점검별 원인
+
+- 한 일: 운영자 Mac 실행기로 보존 L4 일괄 실측 8회(승인 상한 $5.7 중 누적 약 $3.65). 기동·전환·후보 교체·보고서까지 끝까지 가는 경로를 회차마다 고쳤다(마운트 생략값, 대상 생성 인자, 전환 전송 상한, 기준 namespace 유지, 실행기 예외 진단). 사용자 결정에 따라 lifecycle 센서를 빼고(lab 대상 필요 6개 UNKNOWN), 정책을 CONFIRMED로, 엔진을 승인 template로 기동하고, REQ-01·03·06용 lab Gateway와 REQ-07 Kubernetes 도전 분기를 더했다. 원인표: `docs/dev-1/campaign-aws-run-causes.md`.
+- 테스트 결과: 로컬 실행 없음. 각 커밋은 PR CI로 확인했다.
+- 다음 단계: REQ-07 전용 전송 실측 확인, PASS 불가 8개 보완 설계 순서대로.
+- 막힌 것: 없음.
 
 ## 2026-12-01 — 범위 45개 조정, PLT-09 lab 수집기·저장소
 

@@ -153,5 +153,5 @@ def test_binary_report_cannot_invent_confirmed_violation_without_result(selected
     rows[index] = row.model_copy(update={
         "single": row.single.model_copy(update={"security_failure_tags": [SecurityFailureTag.CONFIRMED_VIOLATION]}),
     })
-    with pytest.raises(IntegrityError, match="unsupported verdict or tag"):
+    with pytest.raises(IntegrityError, match="unsupported verdict or tag|failure reason differs"):
         store.validate_object(report.model_copy(update={"by_check": rows}).seal())

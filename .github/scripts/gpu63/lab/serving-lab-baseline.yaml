@@ -1,0 +1,192 @@
+# Retained serving-lab objects of the old-account campaign node (kubectl get -o yaml, 2026-12-02),
+# with server-set fields removed. campaign_update.py requires serving-engine at replicas 0.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations: {}
+  name: serving-engine
+  namespace: serving-lab
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 0
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: serving-engine
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: serving-engine
+        byul.a/generation: v2-default
+        guard.run: j02-smoke-v030-20261114-1
+        lab-profile: dev
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - "/models"
+        - "--served-model-name"
+        - test-model
+        - "--host"
+        - 0.0.0.0
+        - "--port"
+        - '8000'
+        - "--tensor-parallel-size"
+        - '1'
+        - "--max-model-len"
+        - '2048'
+        - "--max-num-seqs"
+        - '2'
+        - "--gpu-memory-utilization"
+        - '0.70'
+        command:
+        - vllm
+        - serve
+        env:
+        - name: VLLM_NO_USAGE_STATS
+          value: '1'
+        - name: DO_NOT_TRACK
+          value: '1'
+        - name: HOME
+          value: "/cache/home"
+        - name: XDG_CONFIG_HOME
+          value: "/cache/config"
+        - name: HF_HUB_OFFLINE
+          value: '1'
+        - name: TRANSFORMERS_OFFLINE
+          value: '1'
+        - name: HF_HOME
+          value: "/cache/hf"
+        - name: VLLM_CACHE_ROOT
+          value: "/cache/vllm"
+        - name: TORCHINDUCTOR_CACHE_DIR
+          value: "/cache/inductor"
+        - name: TRITON_CACHE_DIR
+          value: "/cache/triton"
+        - name: CUDA_CACHE_PATH
+          value: "/cache/cuda"
+        - name: XDG_CACHE_HOME
+          value: "/cache/xdg"
+        image: docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40
+        imagePullPolicy: IfNotPresent
+        name: engine
+        ports:
+        - containerPort: 8000
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: "/health"
+            port: http
+            scheme: HTTP
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 1
+        resources:
+          limits:
+            cpu: '4'
+            memory: 16Gi
+            nvidia.com/gpu: '1'
+          requests:
+            cpu: '2'
+            memory: 8Gi
+            nvidia.com/gpu: '1'
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        startupProbe:
+          failureThreshold: 120
+          httpGet:
+            path: "/health"
+            port: http
+            scheme: HTTP
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 1
+        terminationMessagePath: "/dev/termination-log"
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: "/models"
+          name: model
+          readOnly: true
+        - mountPath: "/cache"
+          name: cache
+        - mountPath: "/dev/shm"
+          name: shm
+        workingDir: "/cache"
+      dnsPolicy: ClusterFirst
+      enableServiceLinks: false
+      restartPolicy: Always
+      runtimeClassName: nvidia
+      schedulerName: default-scheduler
+      securityContext:
+        runAsGroup: 0
+        runAsNonRoot: true
+        runAsUser: 2000
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccount: engine
+      serviceAccountName: engine
+      terminationGracePeriodSeconds: 120
+      volumes:
+      - hostPath:
+          path: "/srv/serving/models/7ae557604adf67be50417f59c2c2f167def9a775"
+          type: Directory
+        name: model
+      - hostPath:
+          path: "/srv/serving/cache/vllm/5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40/7ae557604adf67be50417f59c2c2f167def9a775/dev-profile-01"
+          type: Directory
+        name: cache
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 2Gi
+        name: shm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  name: serving-engine
+  namespace: serving-lab
+spec:
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: http
+    port: 8000
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: serving-engine
+  sessionAffinity: None
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  annotations: {}
+  name: engine-runtime
+  namespace: serving-lab
+spec:
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: serving-gateway
+    ports:
+    - port: 8000
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app: serving-engine
+  policyTypes:
+  - Ingress
+  - Egress

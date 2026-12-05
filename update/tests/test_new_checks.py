@@ -9,7 +9,7 @@ from guard.core.run import run_plan, RunConfig
 from guard.core.judge import judge_plan
 from guard.runtime.docker import CmdResult
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
 from tests.response_semantics_support import with_legacy_check
 from tests.test_credential_mount_semantics import FakeDocker as CredentialFixture, IMAGE as CREDENTIAL_IMAGE, RUN as CREDENTIAL_RUN
 
@@ -112,7 +112,7 @@ def test_req09_http_200_error_body_does_not_establish_normal_inference(tmp_path,
                            {"max_input_tokens": 8, "rejection_codes": ["400"]})
     assert evd.execution.status.value == "COMPLETED" and evd.normal_control.succeeded is False
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional.value == "UNKNOWN"
+    assert_security_only(result)
     assert len(sent) == 1
 
 
@@ -128,4 +128,5 @@ def test_req09_confirmed_boundary_acceptance_survives_later_probe_exception(tmp_
                            {"max_input_tokens": 8, "rejection_codes": ["400"]})
     assert evd.execution.status.value == "COMPLETED"
     assert result.verdicts.security.value == "FAIL"
+    assert "CONFIRMED_VIOLATION" in result.security_failure_tags
     assert "private transport details" not in evd.model_dump_json()

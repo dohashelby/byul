@@ -18,7 +18,8 @@ from tests.test_kubernetes_request_binding import env as example_env, target as 
 from tools import b_lif07_readiness as tool
 
 PRIVATE = 'EXAMPLE_PRIVATE_PROMPT_RID_TOKEN_NOT_PERSISTED'
-UNVERIFIED_VERDICTS = {'security': 'FAIL', 'functional': 'UNKNOWN', 'performance': 'UNKNOWN'}
+# binary-v2: only the security axis is judged and serialized.
+UNVERIFIED_VERDICTS = {'security': 'FAIL'}
 
 @pytest.fixture
 def case(request):

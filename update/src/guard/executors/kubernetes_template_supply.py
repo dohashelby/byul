@@ -17,7 +17,8 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
     requires_route_scope = False
     functional_via = "engine"
 
-    def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None):
+    def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None,
+                 supply_window_role_digests=None):
         self.b_cpu_support_input = deepcopy(cfg.get('cpu_support_input'))
         super().__init__({k: v for k, v in cfg.items() if k != 'cpu_support_input'}, environ=environ)
         if expected_target_sha256 is not None and (type(expected_target_sha256) is not str
@@ -26,12 +27,26 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
             raise ValueError("KUBERNETES_TEMPLATE_CONFIGURATION_INVALID")
         self._kubectl_runner = runner
         self._expected_target_sha256 = expected_target_sha256
+        # SUP-03 before-main window role files (2026-12-04): only the coordinator's pins are read.
+        self._supply_window_role_digests = deepcopy(supply_window_role_digests)
+
+    def _full_req07(self, check):
+        """REQ-07 without the normal-only option runs the fixed-template challenge (2026-12-01)."""
+        if (check.id != "REQ-07" or "req07_normal_only" in self.cfg or "supply_reads_input" in self.cfg
+                or getattr(check, "collection_profile", None) is not None or self.b_cpu_support_input is not None):
+            return None
+        from .kubernetes_template_validation import KubernetesTemplateValidationExecutor
+        return KubernetesTemplateValidationExecutor(self.cfg, runner=self._kubectl_runner, environ=self._environ,
+                                                    expected_target_sha256=self._expected_target_sha256)
 
     def preview_reuse_inputs(self, check, env, values, adapter):
         # Static declarations never prove the current selected file/Pod state.
         return None
 
     def validate_policy(self, check, values):
+        if self._full_req07(check):
+            self._full_req07(check).validate_policy(check, values)
+            return
         if check.id == "REQ-07" and self.cfg.get("req07_normal_only") is True:
             if (getattr(check, "collection_profile", None) is not None or self.b_cpu_support_input is not None
                     or "supply_reads_input" in self.cfg
@@ -46,13 +61,25 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
         if "req07_normal_only" in self.cfg:
             raise ValueError("KUBERNETES_TEMPLATE_NORMAL_CONFIGURATION_INVALID")
         supply.validate_policy(check, values, self.cfg)
+        from . import kubernetes_supply_scope as scope
+        if scope.scope_mode(check):
+            # Pack @41: the enterprise-approved supply file list (2026-12-04 decision chain).
+            scope.rules.validate_approved_files(values.get(scope.rules.POLICY_KEY))
+        elif "callback_prepared" in self.cfg or "normal" in self.cfg or "challenge" in self.cfg:
+            raise ValueError("KUBERNETES_TEMPLATE_SCOPE_CONFIGURATION_INVALID")
 
     def run(self, check, env, policy_values, adapter, workdir):
+        full = self._full_req07(check)
+        if full:
+            draft = full.run(check, env, policy_values, adapter, workdir)
+            self.version = full.version
+            return draft
         self.validate_policy(check, policy_values)
         self.version = "0.1.0+k8s-normal" if check.id == "REQ-07" else "0.1.0"
         try:
             allowed = {"target", "kubectl_binary", "request_timeout", "endpoint", "tokenize_endpoint",
-                       "supply_reads_input", "req07_normal_only", *supply.DEFAULTS}
+                       "supply_reads_input", "req07_normal_only", "callback_prepared", "normal", "challenge",
+                       *supply.DEFAULTS}
             if type(self.cfg) is not dict or set(self.cfg) - allowed or adapter is None:
                 raise ValueError
             target = load_bounded_json(self.cfg["target"])
@@ -69,6 +96,11 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
         draft.cleanup_errors.extend(transport.report()["cleanup_errors"])
         if transport.injected:
             draft.data_origin = DataOrigin.EXAMPLE
+        elif check.id == "SUP-03" and target.get("lab") is not True and draft.data_origin == DataOrigin.MEASURED:
+            # Overlay-sensor and role-record evidence on a stock target stays DECLARED (D2).
+            from . import kubernetes_supply_scope as scope
+            if scope.scope_mode(check):
+                draft.data_origin = DataOrigin.DECLARED
         return draft
 
     def _finish(self, ctx):
@@ -83,7 +115,25 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
 
     def collect(self, ctx):
         if ctx.check.id != "REQ-07":
-            return supply.collect(self, ctx, kubernetes=True)
+            from . import kubernetes_supply_scope as scope
+            if ctx.check.id != "SUP-03" or not scope.scope_mode(ctx.check):
+                if "callback_prepared" in self.cfg or "normal" in self.cfg or "challenge" in self.cfg:
+                    raise ValueError("KUBERNETES_TEMPLATE_SCOPE_CONFIGURATION_INVALID")
+                return supply.collect(self, ctx, kubernetes=True)
+            original, normal, _, summary = supply.collect(self, ctx, kubernetes=True)
+            verified = original["template_identity_verified"]["value"] is True
+            identity = ctx.target["comparison_config"]["launch"]["chat_template"]
+            extra, rows, scope_summary = scope.collect_scope(
+                self, ctx, template_sha256=original["selected_template_sha256"]["value"] if verified else None,
+                template_path=identity.get("container_path") if type(identity) is dict else None,
+                role_pins=self._supply_window_role_digests)
+            observations = {**original, **extra}
+            challenges = [{**row, "step": step} for row, step in zip(rows, ctx.check.challenge_steps)]
+            summary["supply_scope"] = scope_summary
+            summary["not_exercised"] = [item for item in summary["not_exercised"]
+                                        if item not in {"all_secondary_sources", "unapproved_supply_restart_challenge"}]
+            summary["limitations"] = [*summary["limitations"], *scope_summary["limitations"]]
+            return observations, normal, challenges, summary
 
         original, normal, challenges, summary = supply.collect(
             self, ctx, kubernetes=True, normal_input_limit=ctx.policy_values["max_rendered_input_tokens"])

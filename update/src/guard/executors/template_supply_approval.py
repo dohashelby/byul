@@ -122,7 +122,11 @@ def _snapshot(executor, ctx, target, deadline, *, expected_path=None, kubernetes
             return None
         if kubernetes:
             from .engine_identity import _READ_TEMPLATE
-            snap = ctx.cprobe.template_snapshot(identity, launch["argv"], ctx.target["engine"].get("command"), _READ_TEMPLATE)
+            from .kubernetes_normal_startup_load import sensor_overlay
+            # The declared guard sensor arguments follow the launch argv exactly (LIF-01 closed values,
+            # 2026-12-04 lifecycle middleware); an invalid declaration fails the identity.
+            argv = [*launch["argv"], *sensor_overlay(ctx.target)[1]]
+            snap = ctx.cprobe.template_snapshot(identity, argv, ctx.target["engine"].get("command"), _READ_TEMPLATE)
             if (type(snap) is not dict or snap.get("sha256") != identity["sha256"]
                     or snap.get("selected_path") != identity["container_path"] or snap.get("readonly") is not True):
                 return None

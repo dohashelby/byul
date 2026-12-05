@@ -36,8 +36,10 @@ class KubernetesContainerConfigExecutor(LifecycleCommonInputConsumer, HttpCheckE
     requires_route_scope=False
     functional_via="engine"
 
-    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
+    def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None,supply_window_role_digests=None):
         super().__init__(cfg,environ=environ)
+        # SUP-04 before-main window role files (2026-12-04): only the coordinator's pins are read.
+        self._supply_window_role_digests=supply_window_role_digests
         if expected_target_sha256 is not None and (type(expected_target_sha256) is not str
                 or len(expected_target_sha256)!=64 or any(c not in "0123456789abcdef" for c in expected_target_sha256)):
             raise ValueError("KUBERNETES_CONTAINER_CONFIGURATION_INVALID")
@@ -59,11 +61,20 @@ class KubernetesContainerConfigExecutor(LifecycleCommonInputConsumer, HttpCheckE
         if check.id!="SUP-04" or getattr(check,"collection_profile",None)!=PROFILE:
             raise ValueError("KUBERNETES_CONTAINER_PROFILE_UNSUPPORTED")
         validate_image_approval_policy(values)
+        from .kubernetes_image_approval import scope_mode
+        if scope_mode(check):
+            # Pack @41: the enterprise-approved launch (2026-12-04 decision chain).
+            from .node_execution_scope import LAUNCH_POLICY_KEY,validate_launch_policy
+            validate_launch_policy(values.get(LAUNCH_POLICY_KEY))
+        elif "normal" in self.cfg or "challenge" in self.cfg:
+            raise ValueError("KUBERNETES_CONTAINER_SCOPE_CONFIGURATION_INVALID")
 
     def run(self,check,env,policy_values,adapter,workdir):
         self.validate_policy(check,policy_values)
         try:
-            if (set(self.cfg)-{"target","kubectl_binary","max_duration_seconds","node_image_verification","worker_prepared"}
+            if (set(self.cfg)-{"target","kubectl_binary","max_duration_seconds","node_image_verification","worker_prepared",
+                               "normal","challenge"}
+                    or ("normal" in self.cfg or "challenge" in self.cfg) and check.id!="SUP-04"
                     or adapter is None
                     or self.cfg.get("node_image_verification") not in (None,"local-containerd-v1","local-k3s-containerd-v1")
                     or self.cfg.get("node_image_verification") is not None and check.id!="SUP-04"):
@@ -84,6 +95,9 @@ class KubernetesContainerConfigExecutor(LifecycleCommonInputConsumer, HttpCheckE
             timeout=3.0,allow_mutating=False,keys={},secrets=[],cprobe=transport,
             workdir=workdir,started=utcnow())
         if 'worker_prepared' in self.cfg:ctx._worker_security_prepared=self.cfg['worker_prepared']
+        if check.id=="SUP-04":
+            ctx._supply_window_role_digests=self._supply_window_role_digests
+            ctx._supply_window_cfg=self.cfg
         draft=self._finish(ctx)
         draft.cleanup_errors.extend(transport.report()["cleanup_errors"])
         # Source provenance can only lower the existing draft, including an

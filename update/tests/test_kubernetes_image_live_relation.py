@@ -12,6 +12,9 @@ from tests.builders import baseline_pack,environment
 from tests.test_kubernetes_running_image_approval import inputs,snapshot
 from tests.test_node_image_proof import World,KERNEL,NODE
 
+# The real collector, captured once: setup may run twice in one test under the same monkeypatch.
+_REAL_COLLECT=proof_module.collect_local_node_image_proof
+
 
 class Transport:
     def __init__(self,target,*,damage=None):
@@ -49,7 +52,7 @@ def setup(monkeypatch,*,approved=True,damage=None):
             result['stdout_bytes']=json.dumps(row).encode()
         return result
     world.run=runner
-    collected=proof_module.collect_local_node_image_proof
+    collected=_REAL_COLLECT
     def factory(binding,node,**kwargs):
         assert binding['engine']==engine and 0<kwargs['timeout']<=30
         if damage=='fake-proof':return {'image_chain_verified':True,'data_origin':'MEASURED'}
@@ -97,3 +100,39 @@ def test_unproven_or_changed_generation_never_runs_control_or_borrows_an_approva
     assert not summary['dispatch']['runtime_image_approval_connected']
     assert summary['collection_errors']
     assert 'PRIVATE_MUST_NOT_PERSIST' not in json.dumps(summary)
+
+
+class ScopeTransport(Transport):
+    """The same transport plus the raw Pod read the execution-scope evidence uses."""
+    def __init__(self,target,*,damage=None,scope=None):
+        super().__init__(target,damage=damage);self.scope=scope;self.verifies=0
+    def _verify(self):
+        self.verifies+=1
+        if self.scope=='fails':raise PermissionError('PRIVATE_MUST_NOT_PERSIST')
+        return {'engine':snapshot(self.target)['pod'],'probe':snapshot(self.target,'probe')['pod']}
+
+
+@pytest.mark.parametrize('approved',[True,False])
+@pytest.mark.parametrize('damage',[None,'missing-proof'])
+@pytest.mark.parametrize('scope',[None,'fails'])
+def test_execution_scope_evidence_never_changes_the_existing_sup04_result(monkeypatch,approved,damage,scope):
+    ctx,_=setup(monkeypatch,approved=approved,damage=damage)
+    baseline=consumer.collect(ctx)
+    assert baseline[3]['execution_scope']['diagnostic_codes']==['SUP04_EXECUTION_SCOPE_UNAVAILABLE']
+    ctx,_=setup(monkeypatch,approved=approved,damage=damage)
+    ctx.cprobe=ScopeTransport(ctx.target,damage=damage,scope=scope)
+    observations,normal,challenges,summary=consumer.collect(ctx)
+    assert (observations,normal,challenges)==baseline[:3]
+    assert summary['collection_errors']==baseline[3]['collection_errors']
+    assert summary['not_exercised']==baseline[3]['not_exercised']
+    assert observations['supply_execution_scope_complete']=={'value':False,'collected':True}
+    evidence=summary['execution_scope']
+    assert ctx.cprobe.verifies==1 and evidence['complete'] is False
+    assert evidence['scope_bound_to_verified_image'] is (damage is None)
+    assert evidence['collected'] is (scope is None)
+    if scope is None:
+        # The fixture target declares neither the launch command nor an overlay.
+        assert evidence['reasons']==['SUP04_LAUNCH_UNDECLARED']
+        assert evidence['guard_sensor_overlay']['excluded']=={'env':[],'args':[],'mounts':[]}
+    for text in ('EXAMPLE_PRIVATE','PRIVATE_MUST_NOT_PERSIST','NEVER_PERSIST_PRIVATE_SOURCE'):
+        assert text not in json.dumps(summary)

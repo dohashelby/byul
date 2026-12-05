@@ -132,6 +132,12 @@ def phase_cost(phase, work, model):
     facts_path = work / (phase + ".json")
     facts = json.loads(facts_path.read_bytes()) if facts_path.is_file() else {}
     elapsed = (time.monotonic_ns()-start)//1_000_000
+    # After the measurement: engine processes left in the phase's group (a failed or finished load)
+    # would hold the window GPU Pod's one GPU for the next role session.
+    try:
+        os.killpg(proc.pid,signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
     sample = {"elapsed_ms":elapsed,"rss_tree_peak_bytes":rss_peak,"gpu_peak_increment_bytes":gpu_peak,
               "phase_facts":facts,"exit_code":proc.returncode,"external_watchdog":stopped_by_watchdog}
     if proc.returncode:
@@ -164,16 +170,33 @@ def observe(role, work, model):
             if created.exists():
                 shutil.rmtree(created)
     clean=not (work/"model").exists() and not cache.exists()
+    return project(samples, padding, cap, clean, values)
+
+
+def completed_phases(samples):
+    """Phases that ran to their own end: exit 0 and not stopped by this probe's external watchdog.
+
+    A phase that failed (OOM, engine error) or that the watchdog ended has no measured stage
+    cost; it gets no row, so the executor reports `stage_cost_unavailable:<stage>` instead of a
+    short, within-budget cost that never completed. The watchdog is not an engine stop either.
+    """
+    return {phase: sample for phase, sample in samples.items()
+            if sample["exit_code"] == 0 and not sample["external_watchdog"]}
+
+
+def project(samples, padding, cap, clean, values):
+    completed=completed_phases(samples)
     rows=[]
-    for phase, sample in samples.items():
+    for phase, sample in completed.items():
         facts=sample["phase_facts"]
         consumed=max(sample["rss_tree_peak_bytes"],sample["gpu_peak_increment_bytes"],
                      facts.get("staged_bytes",0),facts.get("metadata_bytes",0))
         rows.append({"stage":phase,"elapsed_ms":sample["elapsed_ms"],"peak_bytes":consumed,
                      "stopped":False,"temporary_cleaned":clean})
-    applied=bool(padding and samples.get("resolve",{}).get("phase_facts",{}).get("metadata_bytes",0)>cap)
+    applied=bool(padding and completed.get("resolve",{}).get("phase_facts",{}).get("metadata_bytes",0)>cap)
     actor=sha256(f"owned-model-preparation:{os.getuid()}:{os.getgid()}".encode()).hexdigest()
-    missing=[] if len(samples)==4 and all(s["exit_code"]==0 for s in samples.values()) else ["model_preparation_incomplete"]
+    missing=[] if len(completed)==4 else ["model_preparation_incomplete"]
+    missing+=[f"stage_not_completed:{phase}" for phase in samples if phase not in completed]
     return {"rows":rows,"change":{"kind":"bounded-config-whitespace","applied":applied,"denied":False,
             "actor_sha256":actor,"sensor_started_before_consumption":True},
             "evidence":{"missing":missing,"samples":samples,"metadata_padding_bytes":padding,

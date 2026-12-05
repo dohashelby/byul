@@ -14,7 +14,7 @@ from guard.executors.container_config import ContainerConfigExecutor
 from guard.executors.running_image_approval import PROFILE, validate_image_approval_policy
 from guard.models import ExecStatus, Verdict
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, PACK_DIR, baseline_pack, completion_response, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, PACK_DIR, baseline_pack, completion_response, environment, policy
 
 
 PIN = "example.invalid/vllm-cpu@sha256:" + "a" * 64
@@ -127,7 +127,7 @@ def test_approved_running_image_is_partial_unknown_not_full_supply_pass(tmp_path
     assert evd.observations["functional_probe_results"].value == {"POST /v1/completions": "pass"}
     assert evd.normal_control.succeeded is True
     assert any(not challenge.attempted for challenge in evd.challenges)
-    assert result.verdicts.functional == Verdict.UNKNOWN  # 원문 전체 challenge의 INV-11 관문 보존.
+    assert_security_only(result)  # INV-11 gate keeps PASS unproven; only the security axis is judged.
     assert any(request.get("method") == "POST" for request in probes)
     assert [call[1] for call in docker.calls if call[0] == "image_info"] == [IMAGE_ID]
     summary, raw = _summary(store, evd)
@@ -142,7 +142,7 @@ def test_verified_running_image_outside_explicit_policy_is_fail(tmp_path, monkey
     _, _, _, evd, result, _, _ = _run(tmp_path, monkeypatch, values={"approved_image_digests": approved})
     assert evd.observations["running_image_unapproved"].value is True
     assert result.verdicts.security == Verdict.FAIL
-    assert result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
 
 
 def test_later_functional_collection_error_does_not_erase_confirmed_image_fail(tmp_path, monkeypatch):

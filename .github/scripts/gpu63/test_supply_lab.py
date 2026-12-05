@@ -107,7 +107,38 @@ class ProducerTests(unittest.TestCase):
                 raw = sources["supply_" + name + "_probe.py"].decode()
                 for flag in [value for value in cmd if value.startswith("--")]:
                     self.assertIn('"' + flag + '"', raw, (cid, flag))
-                self.assertEqual("--native-session" in cmd, cid == "SUP-16")
+                self.assertEqual("--native-session" in cmd, cid in producer.NATIVE_CASES)
+            # The supply-window case never runs without its native role session.
+            with self.assertRaisesRegex(ValueError, "NATIVE_SESSION_REQUIRED"):
+                producer.probe_command({"check_id": "SUP-05", "role": "normal", "session": "b" * 32,
+                                        "target_sha256": "2" * 64}, root / "case")
+            self.assertEqual(producer.WINDOW_ONLY, {"SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11"})
+            self.assertIn("supply_substitution_probe.py", sources)
+            # SUP-07: the window GPU Pod runs its cache probe from the same bundle.
+            self.assertIn("supply_cache_probe.py", sources)
+            # SUP-09: the probe, the pinned harmless fixture and the product's cases travel in the bundle.
+            self.assertIn("supply_model_code_probe.py", sources)
+            for name in ("model-code-cases.json", *supply_lab.MODEL_CODE_ASSETS.values()):
+                self.assertIn(name, sources)
+                with zipfile.ZipFile(archive) as bundle:
+                    self.assertEqual(bundle.read(name), sources[name])
+            # SUP-10: the probe, the pinned plugin fixture with its project file and the product's cases.
+            self.assertIn("supply_plugin_probe.py", sources)
+            for name in ("plugin-cases.json", supply_lab.PLUGIN_PROJECT_ASSET, *supply_lab.PLUGIN_ASSETS.values()):
+                self.assertIn(name, sources)
+                self.assertEqual(Path(name).name, name)
+                with zipfile.ZipFile(archive) as bundle:
+                    self.assertEqual(bundle.read(name), sources[name])
+            # SUP-11: its probe runs the SUP-09 children over the same bundled cases; no model root.
+            self.assertIn("supply_mode_probe.py", sources)
+            self.assertNotIn("--model-root", producer.probe_command(
+                {"check_id": "SUP-11", "role": "challenge", "session": "b" * 32}, root / "case"))
+            # SUP-12: the window sends its role request without a native session; the lab keeps the case too.
+            self.assertNotIn("SUP-12", producer.WINDOW_ONLY)
+            self.assertEqual(producer.probe_command(
+                {"check_id": "SUP-12", "role": "challenge", "session": "b" * 32}, root / "case")[3:], [
+                str(producer.TOOLS / "supply_reader_probe.py"), "--role", "challenge",
+                "--work-dir", str(root / "case"), "--model-root", "/models"])
             (tools / "supply_reader_probe.py").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 producer.verify_bundle(archive, tools)
@@ -169,3 +200,17 @@ class ProducerTests(unittest.TestCase):
         self.assertNotIn("nvidia.com/gpu", container["resources"]["limits"])
         self.assertNotIn("nvidia.com/gpu", container["resources"]["requests"])
         self.assertIn({"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"}, container["env"])
+
+    def test_plugin_pins_are_read_from_source_without_importing_the_collector(self):
+        # The node venv has no dev dependencies; tools.b1_plugin_cpu imports a pytest chain (14th campaign).
+        from tools import b1_plugin_cpu as b1
+        from guard.executors.plugin_loading import GROUPS
+        names = {"FIXTURE_SCOPE", "FIXTURE_SHA256", "FIXTURE_PROJECT_SHA256", "FIXTURE_DIST", "FIXTURE_ENTRYPOINTS"}
+        origin, values = supply_lab._tool_constants("b1_plugin_cpu", names, {"GROUPS": GROUPS})
+        self.assertEqual(origin.resolve(), Path(b1.__file__).resolve())
+        self.assertEqual(values, {name: getattr(b1, name) for name in names})
+        with self.assertRaisesRegex(ValueError, "TOOL_CONSTANTS_UNAVAILABLE"):
+            supply_lab._tool_constants("b1_plugin_cpu", {"FIXTURE_SCOPE", "NO_SUCH_CONSTANT"})
+        with patch.dict("sys.modules", {"tools.lif14_profiler_cpu": None}):  # the pytest chain is unavailable
+            assets = supply_lab.plugin_assets()
+        self.assertIn("plugin-cases.json", assets)

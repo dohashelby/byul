@@ -29,13 +29,16 @@ from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks
                                  NORMAL_COMPILE_CACHE_SCOPE_ERROR, normal_compile_cache_requested,
                                  NORMAL_FILE_READS_SCOPE_ERROR, normal_file_reads_requested,
                                  NORMAL_GRAPH_CAPTURE_SCOPE_ERROR, normal_graph_capture_requested,
+                                 NORMAL_KERNEL_SHAPE_SCOPE_ERROR, normal_kernel_shape_requested,
                                  NORMAL_REQUEST_LATENCY_SCOPE_ERROR, installed_plugin_inventory_requested,
                                  NORMAL_SAFETENSORS_READER_SCOPE_ERROR, normal_safetensors_reader_requested,
                                  NORMAL_SERVING_READINESS_SCOPE_ERROR, normal_request_latency_requested,
                                  NORMAL_STARTUP_LOAD_SCOPE_ERROR, normal_startup_load_requested,
                                  RETRY_RECORD_SNAPSHOT_SCOPE_ERROR, UPDATE_CHECK_OUTSIDE_SCOPE,
+                                 SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_DIGEST_KEYS, supply_window_checks,
                                  bounded_metadata_scopes, collection_status_snapshot_requested, merge_config,
                                  normal_serving_readiness_requested,
+                                 NORMAL_REUSED_TOKEN_SCOPE_ERROR, normal_reused_token_requested,
                                  normal_token_input_requested, retry_record_snapshot_requested, staged_observer_executors,
                                  update_allowed_checks)
 from guard.models import (
@@ -75,6 +78,9 @@ class RunConfig:
     kubernetes_target_pins: dict[str, str] | None = None
     check_abort_reasons: dict[str, str] = field(default_factory=dict)  # Runtime preflight failures for this side.
     normal_file_read_sha256: dict[str, str | None] = field(default_factory=dict)  # Private PLAN input snapshots.
+    # Supply-window role-file pins per window check (raw-byte SHA-256). The coordinator sets them
+    # only after it verified the front step's announcement for this side (2026-12-04).
+    supply_window_digests: dict[str, dict[str, str]] = field(default_factory=dict)
     lif05_stage: Any = field(default=None, repr=False)  # Internal live coordinator handoff.
 
 
@@ -155,9 +161,23 @@ def run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *, only_side:
         return run_plan_locked(store, pack, plan, cfg, only_side=only_side)
 
 
+DISPATCH_SUBSET_INVALID = "DISPATCH_CHECK_SUBSET_INVALID"
+
+
 def run_plan_locked(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *,
-                    only_side: Side | None = None) -> list[Evidence]:
-    """Dispatch under the PLAN lock held by the caller across lifecycle transitions."""
+                    only_side: Side | None = None, check_ids: frozenset[str] | None = None) -> list[Evidence]:
+    """Dispatch under the PLAN lock held by the caller across lifecycle transitions.
+
+    `check_ids` lets an update coordinator dispatch one side in more than one pass
+    within the same attempt (e.g. checks that need a later owned supply window). It
+    only narrows which selected PLAN items are dispatched in this call; selection,
+    dispatch order, the recipe check and existing-evidence handling are unchanged.
+    """
+    if check_ids is not None:
+        selected = {item.check_id for item in plan.items if item.selected}
+        if (plan.mode != Mode.update or type(check_ids) is not frozenset or not check_ids
+                or any(type(cid) is not str for cid in check_ids) or not check_ids <= selected):
+            raise ValueError(DISPATCH_SUBSET_INVALID)
     from .execution_recipe import configuration_sha256, validate_policy_time
     requested = cfg.requested if cfg.requested is not None else cfg.raw
     if plan.mode != Mode.update:
@@ -183,10 +203,14 @@ def run_plan_locked(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *,
             raise ValueError(BOOT_IDENTITY_SCOPE_ERROR)
         if any(normal_graph_capture_requested(config) for config in configurations):
             raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+        if any(normal_kernel_shape_requested(config) for config in configurations):
+            raise ValueError(NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
         if any(normal_safetensors_reader_requested(config) for config in configurations):
             raise ValueError(NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
         if any(normal_token_input_requested(config) for config in configurations):
             raise ValueError("NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID")
+        if any(normal_reused_token_requested(config) for config in configurations):
+            raise ValueError(NORMAL_REUSED_TOKEN_SCOPE_ERROR)
         if any(retry_record_snapshot_requested(config) for config in configurations):
             raise ValueError(RETRY_RECORD_SNAPSHOT_SCOPE_ERROR)
         if any(collection_status_snapshot_requested(config) for config in configurations):
@@ -208,7 +232,8 @@ def run_plan_locked(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *,
 
     verify_recipe()
     cfg.attempt_id = cfg.attempt_id or new_id('ATTEMPT')
-    return _run_plan(store, pack, plan, cfg, environments, policy, verify_recipe=verify_recipe, only_side=only_side)
+    return _run_plan(store, pack, plan, cfg, environments, policy, verify_recipe=verify_recipe, only_side=only_side,
+                     check_ids=check_ids)
 
 
 def recover_pending_locked(store: Store, plan: Plan, attempt_id: str) -> list[Evidence]:
@@ -230,7 +255,8 @@ def recover_pending_locked(store: Store, plan: Plan, attempt_id: str) -> list[Ev
 
 
 def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[Environment], policy: Policy, *,
-              verify_recipe: Callable[..., None], only_side: Side | None = None) -> list[Evidence]:
+              verify_recipe: Callable[..., None], only_side: Side | None = None,
+              check_ids: frozenset[str] | None = None) -> list[Evidence]:
     if plan.inputs.pack != pack.ref():
         raise ValueError("plan was made with a different pack revision")
     requested = cfg.requested if cfg.requested is not None else cfg.raw
@@ -298,6 +324,8 @@ def _run_plan(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, envs: list[E
     for item in sorted(plan.items, key=dispatch_order):
         if not item.selected:
             continue  # INV-10
+        if check_ids is not None and item.check_id not in check_ids:
+            continue  # dispatched in another pass of the same attempt
         check = pack.checks[item.check_id]
         for side, env in _sides(plan, envs):
             if only_side is not None and side != only_side:
@@ -417,6 +445,27 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         return stopped(ExecStatus.NOT_RUN, "CHECK_CONFIG_INVALID")
     check_hashes = (raw or {}).get("_kubernetes_target_sha256_by_check")
     section = (raw or {}).get(item.executor)
+    try:
+        window_checks = supply_window_checks(cfg.raw)
+    except ValueError as exc:
+        return stopped(ExecStatus.NOT_RUN, str(exc))
+    window_pins = None
+    if check.id in window_checks:
+        # Supply window (2026-12-04): only role files whose bytes the coordinator pinned from the
+        # front step's announcement are read. The roles carry their own owned lab targets, so the
+        # main workload target is not an input of this check.
+        window_pins = cfg.supply_window_digests.get(check.id)
+        if (impl_name != "kubernetes" or type(section) is not dict or type(window_pins) is not dict
+                or set(window_pins) != SUPPLY_WINDOW_DIGEST_KEYS):
+            return stopped(ExecStatus.NOT_RUN, "SUPPLY_WINDOW_INPUTS_UNPINNED")
+        if check.id in SUPPLY_WINDOW_BEFORE_MAIN_CHECKS:
+            # Before-main window (SUP-03, SUP-04): the main workload target stays this check's
+            # input; the role files are read only through the announced pins.
+            raw = {**raw, "_supply_window_role_digests": dict(window_pins)}
+        else:
+            section = {key: value for key, value in section.items() if key != "target"}
+            raw = {**raw, item.executor: section,
+                   "_supply_prepared_sha256_by_role": {role: window_pins[role] for role in ("normal", "challenge")}}
     option = kubernetes_bound_option(check.id, section)
     from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
     reviewed_record = (check.id in {"OBS-01", "PLT-12"} and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
@@ -435,6 +484,12 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         elif (type(policy_values.get('required_targets')) is list
                 and 'gateway' in policy_values['required_targets']):
             return stopped(ExecStatus.NOT_RUN, GATEWAY_TARGET_REQUIRED)
+    # The all-selected review campaign runs on the stock target; lab-only readers stop before access.
+    if cfg.executors[item.executor] == 'kubernetes' and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
+        from guard.executors.kubernetes_lab_targets import lab_target_gap
+        lab_gap = lab_target_gap(check.id, item.executor, section)
+        if lab_gap is not None:
+            return stopped(ExecStatus.NOT_RUN, lab_gap)
     retry_target = None
     locked_record_target = check.id in {"LIF-12", "OBS-11"} and type(section) is dict and section.get(option) is True
     staged_collection_status = (locked_record_target and check.id == "OBS-11"
@@ -542,7 +597,7 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         # Per-run technical binding (guard-run-binding/1, /2): computed by guard, never a policy value.
         try:
             target_options = {}
-            if (check.id in {'LIF-01', 'LIF-03', 'OBS-02', 'PLT-07', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12', *BOOT_IDENTITY_OPTIONS}
+            if (check.id in {'LIF-01', 'LIF-03', 'OBS-02', 'PLT-07', 'REQ-19', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12', *BOOT_IDENTITY_OPTIONS}
                     and type(section) is dict and option in section):
                 if expected_target is None:
                     check_label = check.id.replace('-', '')
@@ -580,6 +635,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
                     raise run_binding.RunBindingUnavailable('RUN_BINDING_SUPPLY_RECORD_FILES_UNAVAILABLE')
                 target_options['expected_supply_record_digests'] = expected
                 raw = {**raw, '_supply_prepared_sha256_by_role': {role: expected[role] for role in ('normal', 'challenge')}}
+            if window_pins is not None:
+                target_options['expected_supply_record_digests'] = dict(window_pins)
             if (record_access_digests is not None and cfg.executors[item.executor] == 'kubernetes'
                     and run_binding.is_record_access_binding(check)
                     and item.check_revision >= run_binding.OBS06_STAGE4_MIN_CHECK_REVISION):
@@ -641,7 +698,9 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         info_stub = ExecutorInfo(name=executor.name, version=executor.version, config_sha256=sha256_hex(b""))
         workdir = Path(store.root) / "work" / plan.id / cfg.attempt_id / check.id / str(common["side"])
         from guard.core import reviewed_normal_dispatch
-        if (raw.get("update", {}).get(REVIEWED_NORMAL_OPTION) is True
+        # A supply-window check runs its paired roles on its ordinary path (SUP-03 has no option of
+        # its own, so its reviewed entry would otherwise match every section).
+        if (raw.get("update", {}).get(REVIEWED_NORMAL_OPTION) is True and check.id not in window_checks
                 and reviewed_normal_dispatch.uses_reviewed_entry(check.id, raw.get(item.executor))):
             # Checks with a reviewed normal entry keep its pinned call receipt.
             # Every other selected check uses its ordinary executor path.

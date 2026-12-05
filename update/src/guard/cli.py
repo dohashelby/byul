@@ -22,7 +22,7 @@ from guard.collectors.manual import ManualEvidenceError, build_template, dump_te
 from guard.collectors.policy_template import write_policy_template
 from guard.configuration import validate_requested_config
 from guard.core.execution_recipe import execution_lock, validate_policy_time
-from guard.core.judge import judge_plan
+from guard.core.judge import VERDICT_V2, judge_plan, verdict_mode_of
 from guard.core.report import build_report
 from guard.core.run import recover_pending_locked, run_plan
 from guard.core.select import select as select_plan
@@ -308,9 +308,10 @@ def judge(
     st = _store(store, cfg)
     pl, pk = _plan_and_pack(st, plan, pack, allow_snapshot=True)
     attempt, judgment_time, evds, original = _replay_inputs(st, pl, from_report, attempt, as_of)
-    binary_security = original is None or original.security_verdict_version == "binary-v1"
+    # A stored original report is replayed with its own verdict version; new judgments use binary-v2.
+    mode = VERDICT_V2 if original is None else verdict_mode_of(original)
     results = judge_plan(st, pk, pl, judgment_time or utcnow(), attempt_id=attempt, evidence=evds,
-                         binary_security=binary_security)
+                         verdict_mode=mode)
     counts: dict[str, int] = {}
     for r in results:
         counts[r.verdicts.security.value] = counts.get(r.verdicts.security.value, 0) + 1
@@ -318,8 +319,9 @@ def judge(
     for r in results:
         if r.judge.name != "none" or r.security_failure_tags:
             tags = f" security_failure_tags={','.join(r.security_failure_tags)}" if r.security_failure_tags else ""
-            typer.echo(f"  {r.check_id} {r.id}@{r.revision} security={r.verdicts.security.value} "
-                       f"functional={r.verdicts.functional.value} level={r.verification_level}{tags}")
+            functional = (f" functional={r.verdicts.functional.value}" if r.verdicts.functional is not None else "")
+            typer.echo(f"  {r.check_id} {r.id}@{r.revision} security={r.verdicts.security.value}"
+                       f"{functional} level={r.verification_level}{tags}")
 
 
 @app.command()
@@ -345,9 +347,9 @@ def report(
             for side in (row.single, row.baseline, row.candidate)
             if side is not None and side.result is not None
         ]
-        binary_security = original is None or original.security_verdict_version == "binary-v1"
+        mode = VERDICT_V2 if original is None else verdict_mode_of(original)
         rpt = build_report(st, pk, pl, judgment_time, attempt_id=attempt, evidence=evds, judged=judged,
-                           binary_security=binary_security, original_report=original)
+                           verdict_mode=mode, original_report=original)
         st.put(rpt)
     _publish_report(json_out, rpt)
     typer.echo(f"{rpt.id}@{rpt.revision} official={rpt.official} → {json_out}")

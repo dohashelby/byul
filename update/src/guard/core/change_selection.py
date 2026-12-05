@@ -261,13 +261,20 @@ def _eligible(store, previous, oldpack, pack, cid, env, policy, cfg, as_of, read
         return None, "JUDGE_UNAVAILABLE", None
     if (result.judge.name, result.judge.params_sha256) != (signature[0], signature[2]):
         return None, "JUDGE_CONTRACT_CHANGED", None
-    if result.judge.version != signature[1]:
+    # A prior result from an older verdict version is re-judged as binary-v2 before carry-over
+    # (INV-19 pre-rejudgment), the same way as a changed judge version.
+    from .judge import VERDICT_V2
+    if result.judge.version == signature[1] and result.verdict_version != VERDICT_V2 \
+            and result.verdicts.security != Verdict.PASS:
+        # Only a prior security PASS is carried; a sealed older non-PASS is never upgraded by re-judging.
+        return None, "PRIOR_SECURITY_NOT_PASS", None
+    if result.judge.version != signature[1] or result.verdict_version != VERDICT_V2:
         if read_only:
             return None, "READ_ONLY_REJUDGMENT_PENDING", None
         from .judge import judge_evidence
         result = judge_evidence(check, evidence, policy, as_of,
                                 condition_origins=[condition.origin for condition in olditem.conditions],
-                                plan=previous, carryover=True)
+                                plan=previous, carryover=True, verdict_mode=VERDICT_V2)
         previous_evaluation = store.find_latest("RES", lambda r: r.evidence.id == evidence.id
             and r.evaluation_mode == "carryover" and policy.ref() in r.refs)
         if previous_evaluation:

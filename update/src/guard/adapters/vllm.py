@@ -278,6 +278,13 @@ BOUNDED_LAUNCH_PROFILE = "gpu-bounded"
 BOUNDED_LAUNCH_KEYS = {"dtype", "max_model_len", "max_num_seqs", "max_num_batched_tokens",
                        "gpu_memory_utilization", "enforce_eager", "tensor_parallel_size",
                        "resources", "chat_template_profile", "logging_profile"}
+# The one-boot campaign's stock Kubernetes reference launch (stock_capture), distinct from the
+# managed `gpu-bounded-v1` launch: the image's non-root wrapper entrypoint, the V1 runner
+# (VLLM_USE_V2_MODEL_RUNNER=0), the rendered release argv with no forbidden argument and at most
+# the approved read-only chat template. A declared sensor overlay adds only environment and
+# mounts; its wrappers pass every argument and return value through unchanged
+# (vllm_lifecycle_sensor), so request_binding_contract's consumer source lines run as in the image.
+KUBERNETES_REFERENCE_LAUNCH_PROFILE = "k8s-reference-v1"
 
 
 def fixed_native_log_profile(profile: str) -> dict:
@@ -527,20 +534,32 @@ class VllmAdapter:
         )
 
     def request_binding_contract(self, image_digest: str, engine_version: str) -> dict | None:
-        """Consumer evidence in the inspected image, not an authenticated principal."""
-        if (engine_version, image_digest) not in (("0.31.0", CHAT_REVIEWED_IMAGE),
+        """Consumer evidence in the inspected image, not an authenticated principal.
+
+        A GPU manifest is also accepted in its `docker.io/` spelling (as the Kubernetes target
+        and ENV record it); the returned `image_digest` keeps the caller's spelling.
+        """
+        if type(image_digest) is not str:
+            return None
+        reviewed = image_digest.removeprefix("docker.io/")
+        if reviewed == CHAT_REVIEWED_IMAGE and reviewed != image_digest:
+            return None
+        if (engine_version, reviewed) not in (("0.31.0", CHAT_REVIEWED_IMAGE),
                 ("0.31.0", REQUEST_BINDING_GPU_IMAGE), ("0.32.0", REQUEST_BINDING_GPU_032_IMAGE)):
             return None
         return {"profile": "request-connection-binding-v1", "engine_version": engine_version,
                 "image_digest": image_digest, "id_prefix": "chatcmpl-", "body_request_id": True,
                 "header_request_id": True, "header_precedence": True,
                 "consumer_prompt_ids": True, "consumer_prompt_text": True,
-                **({"launch_profile": "gpu-bounded-v1"} if image_digest != CHAT_REVIEWED_IMAGE else {}),
+                **({"launch_profile": "gpu-bounded-v1"} if reviewed != CHAT_REVIEWED_IMAGE else {}),
+                # Only the 0.31.0 manifest the one-boot campaign runs is bound to its stock launch.
+                **({"launch_profiles": ["gpu-bounded-v1", KUBERNETES_REFERENCE_LAUNCH_PROFILE]}
+                   if reviewed == REQUEST_BINDING_GPU_IMAGE else {}),
                 "sources": ([
                     {"path": "vllm/entrypoints/serve/engine/serving.py", "sha256": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4", "lines": "133-143"},
                     {"path": "vllm/entrypoints/openai/chat_completion/serving.py", "sha256": "5e619c0a6866758a247c76e7b8c472f6e008ddbc720f7efe47cc6776cb986d4f", "lines": "310-405,540-573,749-791,1115-1128,1189-1205"},
                     {"path": "vllm/entrypoints/openai/chat_completion/protocol.py", "sha256": "8744d5e2004b2d376e34cf17de51c919bca6d81b0cc8392da138db1ef05a7c61", "lines": "415-432,453-461"}]
-                    if image_digest == REQUEST_BINDING_GPU_032_IMAGE else [
+                    if reviewed == REQUEST_BINDING_GPU_032_IMAGE else [
                     {"path": "vllm/entrypoints/serve/engine/serving.py", "sha256": "e5239ca4e2119fd019ee0ffcbf6e68f642b7ce94bad1b3fabe22ccdd8cf9eb02", "lines": "119-129"},
                     {"path": "vllm/entrypoints/openai/chat_completion/serving.py", "sha256": "532dadea845c77a5a79011027b9989987c3e32467614e993f439f29c924de002", "lines": "291-317,554-565,743-760,1190-1201"},
                     {"path": "vllm/entrypoints/openai/chat_completion/protocol.py", "sha256": "4bdc71f668e4820d8ae5bae2a153fed0296b430cd6353ace8c0c27cfb982ebc1", "lines": "391-400,416-423,446-452"}])}

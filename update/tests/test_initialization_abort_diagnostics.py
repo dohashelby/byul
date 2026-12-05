@@ -21,7 +21,8 @@ def test_abort_reason_carries_fixed_collector_codes_without_replacing_original(m
     snapshot=draft.observations.copy()
     monkeypatch.setattr(HttpCheckExecutor,'_finish',lambda self,ctx:draft)
     executor=build_executor('initialization','kubernetes',{})
-    ctx=SimpleNamespace(_init_gap=gap,_init_cleanup=cleanup,_init_diagnostic_codes=codes)
+    ctx=SimpleNamespace(_init_gap=gap,_init_cleanup=cleanup,_init_diagnostic_codes=codes,
+                    env=SimpleNamespace(data_origin=DataOrigin.EXAMPLE),target={'lab':True})
     result=executor._finish(ctx)
     assert result is draft and result.observations==snapshot
     assert result.status==(ExecStatus.ABORTED if gap else ExecStatus.COMPLETED)

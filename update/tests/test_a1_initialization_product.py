@@ -18,7 +18,7 @@ from guard.executors.registry import build_executor
 from guard.models import Evidence,canonical_json,load_pack,sha256_hex,utcnow
 from guard.runtime import kubernetes_http as http
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, dummy_ref, policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, dummy_ref, policy,T0
 from tests.test_a1_kubernetes_model_authorization_product import World as BaseWorld
 from tests.test_a1_initialization_sensor import make_world,invoke,REPO
 from tests.test_kubernetes_lifecycle import group,target as native_target
@@ -137,7 +137,7 @@ def test_registered_cli_preparation_and_aggregate_claims_exact_refs(tmp_path,gro
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert e.normal_control.succeeded is None
     flags=('init_producer_authenticated','init_all_preparation_verified','init_service_gate_verified','init_cross_phase_lineage_verified','init_scope_complete')
     if mode in {'actual-lab-false','version032'}:

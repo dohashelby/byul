@@ -358,3 +358,29 @@ def test_split_batch_with_repeated_ids_is_unavailable_before_any_dispatch():
     rows=transport(EXTERNAL,requests,1)
     assert {r['outcome'] for r in rows}=={'probe_unavailable'} and world.packets==[]
     assert transport.report()['collection_gap'] is True
+
+
+def test_policy_named_principal_sends_the_pack_normal_control(tmp_path):
+    """REQ-01: the pack's `allowed` normal control goes as the policy's one allowed caller (2026-12-02)."""
+    env,t,world,cfg,values,keys=configured(tmp_path)
+    cfg.update(roles={'gateway-sa':'KA'},functional_roles={'allowed':'gateway-sa'})
+    values={'allowed_callers':['gateway-sa']}
+    draft=KubernetesDirectRouteExecutor(cfg,runner=world.runner,environ=keys).run(
+        baseline_pack().checks['REQ-01'],env,values,VllmAdapter(),tmp_path/'work')
+    results=draft.observations['functional_probe_results'].value
+    assert results and set(results.values())=={'pass'}
+    # Without the mapping the pack role has no configured key (the run 9 failure).
+    del cfg['functional_roles']
+    with pytest.raises(RuntimeError,match="role 'allowed' not configured"):
+        KubernetesDirectRouteExecutor(cfg,runner=world.runner,environ=keys).run(
+            baseline_pack().checks['REQ-01'],env,values,VllmAdapter(),tmp_path/'work2')
+
+
+@pytest.mark.parametrize('mapping',[{'allowed':'not-a-role'},{'allowed':3},['allowed']])
+def test_functional_role_must_name_a_configured_principal(tmp_path,mapping):
+    env,t,world,cfg,values,keys=configured(tmp_path)
+    cfg.update(roles={'gateway-sa':'KA'},functional_roles=mapping)
+    def forbidden(*a,**k):pytest.fail('invalid input must be rejected before kubectl/HTTP')
+    with pytest.raises(ValueError,match='^KUBERNETES_ROUTE_CONFIGURATION_INVALID$'):
+        KubernetesDirectRouteExecutor(cfg,runner=forbidden,environ=keys).run(
+            baseline_pack().checks['REQ-01'],env,{'allowed_callers':['gateway-sa']},VllmAdapter(),tmp_path/'work')

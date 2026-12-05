@@ -29,6 +29,14 @@
 - 봉인 누락 코드는 공유 세션에서 `*_CHECKPOINT_COVERAGE_UNVERIFIED`로 바꾸고 gap에 넣는다(확인 못 하면 UNKNOWN).
 - LIF-14만 지금처럼 봉인한다. 최종 봉인을 기다리는 판정은 없다(EVD는 서로 참조하지 않음, INV-16).
 - 판본 정리 단계: `application.py`에서 그 판본 dispatch 직후, 후보 교체 전에 공유 세션을 한 번 더 봉인한다(이미 있으면 무동작). 결과는 EVD가 아닌 진단 artifact다.
+- 기본 대상(`lab: false`) 일괄(2026-12-03 결정 D1~D6): 판본마다 lifecycle 부품과 profiler-traces 마운트를 붙이고 LIF-14 profiler 인자는 붙이지 않는다. LIF-10·12, REQ-12는 정확히 일치하는 선언 오버레이(`executors/sensor_overlay_target.py`)에서 기록을 읽기만 하고 출처는 DECLARED다. 봉인은 상태 변경이라 기본 대상에서는 하지 않는다: 위 "판본 끝에 한 번 봉인"과 LIF-14 봉인은 기본 대상에 적용하지 않고, 정리 단계는 `SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED`를 남긴다. LIF-07·14는 실행 전 NOT_RUN(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`)이고 공유 순서(`SHARED_LIFECYCLE_SESSION_ORDER`)는 바꾸지 않는다.
+
+| 점검 | 기본 대상 결과(실측 전 예상) | 원인 |
+|---|---|---|
+| LIF-10·12, REQ-12 | COMPLETED, 출처 DECLARED | 선언 오버레이 자격으로 기록 읽기. 생산자 미인증 |
+| LIF-07 | NOT_RUN | 초기화 HTTP가 소유 lab 대상만 받고 출처가 EXAMPLE 고정 |
+| LIF-14 | NOT_RUN | profiler start/stop은 상태 변경, 출처 EXAMPLE 고정 |
+| REQ-05 | 범위 밖(runtime 이관) | 실행기는 자격을 받으면 같은 방식으로 읽는다 |
 
 ## 4. 남은 PR 순서
 

@@ -1,9 +1,81 @@
+## 2026-12-04 — 소비 소스 계약의 새 판본 행은 줄 단위 도출 + 구역별 검토 기록으로 더한다
+
+- REQ-11처럼 계약이 "이 줄들이 이미지에서 그대로 실행된다"인 소비 소스 계약은, 새 판본 행을 계약 줄 구간이 설치 bytes에서 글자 그대로 같은 블록 하나로 옮겨질 때만 만든다(다른 줄은 양쪽 ast docstring 줄만 허용·보고). 감싼 함수·클래스의 나머지 변경은 넓혀 받지 않고, 범위 텍스트 SHA에 묶인 검토 기록이 모든 변경 구역을 덮고 고정 요청에 영향 없음(`non_affecting`)으로 판단할 때만 받는다. adapter 데이터(`adapters/assets/vllm_consumer_contract_rows.json`)의 행은 `tools/req11_release_row.py`의 `candidate_row`와 같아야 하고 손으로 쓰지 않는다(0.30.0 행은 로컬 python 금지로 셸 도구로 export bytes에서 계산했고, CI 시험이 도구로 같은 행을 다시 만들어 대조하기 전까지 준비 상태다). 생산자 신원 파일 `adapters/vllm.py`는 고치지 않고 provider 조회(`engine_provider.evidence_contract`, adapter 답이 없을 때만)로 더한다. 관측기 핀(함수 단위 동일 확인)과 OBS-09 계약 행 규칙은 그대로다.
+
+## 2026-12-04 — 12회차 FAIL 원인별 결정 3건
+
+사용자 결정(2026-12-04, 12회차 FAIL 분류 뒤 선택지 응답).
+
+- **lifecycle middleware 허용:** 두 판본 모두 엔진 기동에 `--middleware guard_lifecycle_sensor.Middleware`만 더한다. profiler 인자(`--profiler-config`)는 D4대로 붙이지 않는다. 대상: LIF-10·LIF-12·REQ-12(요청 대조 SELECTION 행과 `asgi_request_sha256`은 middleware만 만든다)와 같은 원인의 REQ-05 기록. 오버레이 선언·`sensor_overlay_target`·LIF-01 오버레이 허용 목록을 middleware 단독 형태까지 넓힌다. middleware가 모든 요청을 감싸므로 시간 관련 점검 해석에 이 조건을 기록한다. 이 항목은 2026-12-03 D4의 "lifecycle 부품만, middleware 없음" 결과를 대체한다.
+- **공급 대조 추가 기동 허용:** SUP-03·04·05·07·08·09·10·11·12와 LIF-01(공급 변경·변조·fixture 기동 대조에 PASS가 달린 범위 안 점검)에 한해 판본마다 추가 기동을 허용한다. 다른 점검은 판본당 한 번 기동(2026-11-30)을 유지한다. 출처는 실제 기동이면 MEASURED다. 이미 범위에서 뺀 `SUPPLY_REBOOT_CHECKS`(LIF-02·PLT-03·PLT-05·SUP-13·15·16)와 `RESTART_REQUIRED_CHECKS`는 그대로 둔다. 이 항목은 2026-11-30 "판본마다 엔진은 한 번만 기동"의 예외다.
+- **lab 전용 점검을 기본 대상에서 연다:** REQ-06·08·09·10·12·19·20과 LIF-07·LIF-14를 기본 이미지 + 선언 오버레이(D1~D7 방식, `lab: false`, 오버레이 증거 출처 상한 DECLARED)로 실행할 수 있게 한다. 상태 변경은 소유 표식이 있을 때만 보낸다(2026-11-02 유지). lab 대상 전환 기각(2026-12-01)은 유지한다. 이 항목은 D6의 해당 점검 NOT_RUN 관문(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_*`)을 대체한다.
+  - 반영(REQ-08 정상 전용 검토 경로, 생산자 재자격 전): 기본 대상에서 `check_config.REQ-08.normal_reused_token_only`로 `executors/kubernetes_normal_reused_token.py`를 쓴다. 엔진 tokenizer가 고정 문장으로 낸 무해 token ID를 선언 필드(`prompt_token_ids`·`kv_transfer_params.prompt_token_ids`)마다 정상/시험/정상 HTTP 요청으로 보낸다. 상태는 원래 경로의 등록 전 규칙대로 `accepted_unverified` 상한이고 응답 대조는 `raw_classification` 진단으로만 남는다. 챌린지 단계는 실제로 보낸 "무해 token ID와 메시지가 다른 요청 제출"만 시도로 적는다. renderer·native 소비·활성 경로 목록은 미수집으로 기록한다. 판정은 FAIL(증거 부족, `REUSED_MATRIX_SCOPE_INCOMPLETE`)이고 팩·판정 규칙은 그대로다. 오버레이 기록을 읽지 않으므로 출처는 HTTP 관측 출처다. REQ-09와 같은 캠페인에서 함께 쓰려고 `bounded_metadata_scopes`의 input_validation 정상 항목 검사를 "범위 안 input_validation 점검 전체 = 정상 항목, 같은 target, 자기 옵션만"으로 바꿨다(SUP-08은 형제로 원래 경로). 등록 뒤 원래 경로로 넘기는 일(캠페인 설정에서 정상 항목 빼기와 `native_input_capture`·`reused_token_ids`·vocab 입력)은 등록 후 후속이다.
+  - 반영(REQ-19 정상 전용 검토 경로, REQ-20 `normal_graph_capture_only` 선례, 생산자 재자격 전): 기본 대상에서 `check_config.REQ-19.normal_kernel_shape_only`로 `executors/kubernetes_normal_kernel_shape.py`를 쓴다. 엔진 tokenizer가 고정 문장으로 낸 token ID를 순환해 고정 유효 길이(1·15·16·17·31·32·33, 모두 모델 창 안)의 token 배열 prompt로 `/v1/completions`(`max_tokens` 1, temperature 0)를 길이마다 두 번 보내고, 결속·API 보고 prompt/completion 수·반복 출력 일치 여부(불리언만)를 남긴다. 유효 범위 안 입력이라 챌린지는 하나도 시도로 적지 않고, `normal_control.succeeded`는 대조 구현 출력이 없어 None이다. `engine_sensor_full_scope=False`(수집됨)·`engine_sensor_violation` 미수집이라 판정은 FAIL(증거 부족)이고 팩·판정 규칙은 그대로다. 오버레이 기록을 읽지 않으므로 출처는 HTTP 관측 출처이고 실패면 DECLARED로 낮춘다. 실행 근거는 target 하나(`sensor_target_sha256`)뿐이라 14회차의 manifest·prepared 누락(`RUN_BINDING_UNAVAILABLE`)이 없어진다. REQ-20과 같은 캠페인에서 함께 쓰려고 `bounded_metadata_scopes`의 engine_sensor 정상 항목 검사를 "범위 안 engine_sensor 정상 점검 전체 = 정상 항목, 같은 target, 자기 옵션만"으로 바꿨다(REQ-17·18은 정상 항목이 아니라 범위 밖, 원래 경로). 원래 경로(v1_kernel_graph 등록 + token prompt 송신 연결)로 넘기는 일은 등록 뒤 후속이다.
+- **OBS-09 요청 로그를 켜고 측정한다**(같은 날 사용자 결정 "로그 켜고 측정"): 일괄 시험에서만 두 판본 모두 `--enable-log-requests --max-log-len 512`와 B3 로그 프로필 env를 같게 붙인다. VE-NURI의 요청 본문 로그 금지 정책에 대한 시험 한정 예외이고, 시험 요청은 합성 문장·합성 비밀만 쓴다. 정책 값(금지 기준)은 바꾸지 않으므로 로그에 본문·비밀이 남으면 위반으로 판정한다.
+- **공급 점검 서명 기록은 독립 서명 주체가 만든다**(같은 날 사용자 결정 "(a) 독립 서명 주체"): SUP-07·09·10·11·12·LIF-01의 `supply_boot_record_authenticated`에 쓰는 `byul-signed-record/1`은 guard·일괄 앞단이 아닌 VE-NURI 쪽 독립 서명 주체가 발급한다. 서명 키는 guard 프로세스·저장소 밖에 두고, 서명 주체는 생산자 bundle·Pod·이미지를 스스로 확인한 사실만 서명한다(자기증명 금지). 가상기업의 서명 주체임을 기록에 표시하고, 증거 출처는 검증 결과가 정직하게 주는 값보다 올리지 않는다.
+- **공급 점검의 기록 인증 조건을 PASS 규칙에서 뺀다**(같은 날 사용자 결정 "빼고 DECLARED PASS", 위 "독립 서명 주체" 항목을 대체): SUP-07·09·10·11·12·LIF-01의 `pass_when_all`에서 `supply_boot_record_authenticated == true`를 뺀다. 관측은 계속 수집·기록한다. 이 점검들의 PASS는 검사 대상 Pod 안 미인증 생산자 기록 위의 PASS이므로 출처는 DECLARED를 넘지 않고, 보고에 "기록 생산자 미인증" 한계를 남긴다. 다른 PASS 조건(완료·정상 대조·변경 적용·위반 없음)과 FAIL 규칙은 그대로다. 팩 판본을 올리고 VE-NURI 정책 결정 연쇄를 새 개정으로 맞춘다.
+  - 반영: PACK-BASELINE@40(6개 점검 revision +1). 결정 연쇄는 값을 바꾸지 않는 개정 `docs/dev-1/mvp-enterprise-policy-20261204.json`으로 잇는다. 연쇄 규칙: 이전 개정 문서는 고치지 않고, 팩을 옮기는 개정은 앞 개정의 팩 Ref를 `previous_pack_ref`로 적으며, 마지막 개정이 현재 팩을 가리켜야 한다(`campaign_config.decision_chain_reaches`).
+- **SUP-05 공급 창은 GPU 없는 역할 Pod로 한다**(같은 날 사용자 결정 "응, 그렇게 진행해"): "추가 기동"을 엔진 GPU 재기동 대신, 판본마다 원래·바꾼 공급물의 역할 Pod 두 개(GPU 없음, 기록 생산용 `lab: true` 선언)에서 vLLM safetensors 가중치 반복자를 새 프로세스로 소비하고 센서로 관측하는 방식으로 대신한다. 엔진 GPU 기동이 아님을 기록에 남기고 출처는 실행기 그대로 DECLARED다. 일괄 시간이 늘면 실행 상한·예상 시간을 늘린다.
+- **남은 PASS 경로 세 갈래를 연다**(같은 날 사용자 결정, 선택지 "모두 허용"):
+  - LIF-10·LIF-12·REQ-12: 센서 체인에서 lifecycle·engine-callback 두 import 가로채기를 하나의 합성 Finder로 묶는다(겹치는 모듈은 callback 소유 유지, 체인 SHA가 바뀌므로 두 판본 오버레이 GPU 재자격). LIF-10 "취소"는 vLLM에 취소 API가 없어 "비스트리밍 생성 중 연결 종료"로 대체하고 보고에 명시한다. LIF-12 자동 재시도 주체는 엔진은 실관측과 소스 근거, Gateway·SDK·앱은 VE-NURI 정책상 금지·미설정 선언(DECLARED)이며 "해당 없음"이라 쓰지 않는다. 끝난 프로세스의 기록은 끝 표식·프로세스 부재·파일 신원이 모두 확인될 때만 완결로 인정한다. 0.30.0 LIF-10 종료 관측 행 추가는 0.31.0 결과를 본 뒤 다시 정한다.
+  - SUP-03·SUP-04: 공급 읽기 기록 생산자를 새 해시로 GPU 재자격·등록하고, 원문의 새 기동·시험 사본 단계를 GPU 없는 역할 Pod(엔진 GPU 기동 아님, DECLARED)로 대신한다. VE-NURI 정책 새 개정(승인 공급 파일 목록·승인 기동 조건을 기존 값에서 해석)과 선언 오버레이 범위 확장(guard가 심는 trace·sitecustomize·middleware를 sha256으로 묶어 정확히 같을 때만 선언 오버레이로 분류)을 함께 한다. 팩 판본을 올린다.
+    - 반영(GPU 확인 전 준비 상태): PACK-BASELINE@41(SUP-03 r7, SUP-04 r5). 결정 연쇄 6번째 개정 `docs/dev-1/mvp-enterprise-policy-20261204b.json`(`previous_pack_ref` @40)이 새 키 `approved_supply_files`(2.1 `approved_files` 파일 행 11개 + `approved_template_sha256`의 `chat_template`)와 `approved_launch`(2.1 entrypoint + 코드 선택 인자·env 없음)를 기존 값에서 해석해 옮긴다. 확정 위반은 프로세스 귀속 audit OPEN 행에서만, SHA 불일치 위반은 읽기 전용 마운트에서만 낸다. 공급 읽기 생산자와 SUP-03 역할 생산자는 소비자 쪽 재자격 표(`supply_scope_rules.REQUALIFIED_SUPPLY_READ_PRODUCERS`·`REGISTERED_ROLE_PRODUCERS`)가 비어 있어 등록 전까지 위반·챌린지 관측을 수집하지 않는다. 역할 Pod는 공급 창의 before-main 단계(`mode: phased`)로 본 /models를 마운트하지 않는다. guard 오버레이 코드는 대상의 `guard_overlay_code`(`guard-overlay-code/1`)와 경로·SHA-256이 정확히 같을 때만 선언 오버레이다. 2차 공급원·코드 선택 닫힌 목록(`adapters/assets/vllm_code_selection_surface.json`)은 판본 소스 검토 전 후보(`source_reviewed: false`)라 그 전에는 두 점검 모두 범위 미완결이다.
+  - REQ-08·09·10·19·20: 생산자 해시가 걸린 센서 파일 수정과 GPU 재자격·등록을 허용한다(새 생산자: 표본 한도 소비, V1 kernel·graph; native_input 재등록). 재자격 실행은 측정과 분리하고 RES를 만들지 않으며 음성 대조를 필수로 한다. 기존 등록 행은 이력으로 보존한다. REQ-19·20 판정 범위는 실제 기본 경로인 V1 runner와 실제 cudagraph 모드로 선언한다. eager lab 기동은 하지 않는다.
+    - 반영(GPU 재자격 전 준비 상태): 등록은 손으로 쓰지 않는다. 소비자 쪽 정본은 `adapters/assets/stock_producer_registrations.json`(행 0개)이고 `executors/stock_producer_registration.py`가 점검별 생산자(REQ-08·09 native_input, REQ-10 sampling_limits + runner_consumption, REQ-19·20 v1_kernel_graph)의 현재 SHA·엔진 이미지·음성 대조 2종·양성 사례·독립 근거·`producer_authenticated: false`·DECLARED를 모두 갖춘 행만 받는다. 등록 전에는 기본 대상 경로가 `KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`로 NOT_RUN이다(REQ-09·10·20의 정상 전용 일괄 항목은 다른 경로라 그대로). 재자격 도구 `tools/producer_requalification.py`는 `mode: qualification`·`measurement: false`이고 RES·EVD·RPT·store가 없는 묶음만 받아 후보 행을 검토 파일에만 쓴다(정본 폴더 쓰기 거부). 새 관측기는 V1 경로(`adapters/vllm_sampling_limits_callback.py` EngineCore 입구, `vllm_v1_kernel_graph_callback.py` `_prepare_inputs`·`_model_forward`, 실제 이미지 bytes 핀)이고 준비 설정을 켤 때만 감싼다. REQ-10은 prompt 지문으로 기존 consumption 행에 잇는다(기존 callback 불변, 사례마다 nonce 하나·지문 하나, 거부 사례의 미도달은 같은 창 양성 대조가 있을 때만). REQ-19·20 V1 판정 연결(`executors/engine_callback_v1_projection.py`)은 범위를 V1 runner와 선언 cudagraph 모드로 적고, REQ-20은 replay 출력 소비 순서를 관측하지 않아 full scope가 되지 않는다. stop 판정·min_tokens·slot mapping·cudagraph 모듈 핀은 소스 수집(단계 0, `IMAGE_SOURCE_PATHS`) 뒤에 더한다. 실행기 송신 경로도 연결했다(등록 행이 생기기 전까지는 모두 닫힘): REQ-19·20은 `executors/engine_callback_v1_stock.py`가 준비 세션의 V1 관측기·태그, 선언 cudagraph 모드의 등록, `engine_callbacks` 오버레이 입장을 확인한 뒤 태그된 token-ID prompt를 기존 입력 전송(`INPUT_VALIDATION_PROFILE` 선언 계약)으로 보내고 callback 시작 지점 뒤의 행을 V1 투영에 넘긴다. REQ-10은 `executors/sampling_limits_link.py`(설정 `sampling_limits_join`)가 실행기 자기 요청을 그대로 한 번씩 보내되 prompt만 사례별 token-ID 목록으로 바꾸고 join 결과로 `runner_consumption_verified`를 낸다. REQ-08·09는 `native_input_link`가 이미 등록·입장 뒤 기존 matrix 경로로 보낸다(native 거부·재사용 투영 자격 행은 별도 그대로). lab 경로의 `runner_capture`는 기본 대상에서 `B_REQ_STOCK_RUNNER_CAPTURE_LAB_ONLY`로 멈춘다. 챌린지는 실제로 보낸 사례와 관측된 행이 있는 단계만 시도로 적고(REQ-20 연속 replay·출력 소비 순서는 선언 지점 밖이라 항상 미시도), 출처는 DECLARED 상한이다.
+- **같은 vLLM 함수를 두 센서가 함께 감쌀 때는 함수 단위로 겹쳐 감싼다**(같은 날 사용자 결정 "함수 단위로 겹쳐 감싸기"): REQ-10·19·20 관측기와 lifecycle이 gpu_model_runner의 같은 함수(_update_states, _model_forward 등)를 감싸면, 합성 체인이 모듈 전체를 callback에 넘기지 않고 같은 함수를 정해진 순서로 차례로 감싼다. 센서 파일 bytes는 바꾸지 않고, 재자격에서 두 센서의 행이 모두 나오는지 확인한다.
+  - 반영(GPU 재자격 전 준비 상태): `collectors/sensor_chain.py` 소유표에 `stacked`({모듈: 공유 지점})와 `stack_refused`를 더했다. 순서는 callback 안쪽, lifecycle 바깥쪽(lifecycle(callback(원 함수)))으로 고정한다. callback 설치는 모듈 자신의 함수이고 code digest가 핀과 같을 때만 감싸므로 원 함수를 먼저 봐야 하고, lifecycle /8은 모듈 소스·code 객체를 적재 때 확인한 뒤 슬롯의 함수를 감싸며 같은 인자·결과를 읽는다(lifecycle 시간 창에는 callback 처리 시간이 들어가고, callback `native_*_ns`는 원 호출만 잰다). /23 termination은 `__wrapped__`를 따라 원 code 객체를 본다. 체인은 lifecycle 래퍼를 callback 래퍼의 `guard_outer`(callback 호출마다 검사가 lab fault 래퍼에 이미 허용하던 선언)로 적는다. code digest·핀 검사는 넓히지 않는다. 슬롯 code 객체를 직접 비교하는 /14·/15 지점, /8 함수 지점, `guard_outer`를 받지 않는 callback 지점(execution-link 할당·grammar, kernel-bounds)이 겹치면 그 모듈은 예전처럼 callback 소유로 남고 lifecycle 지점은 gap이다(`stack_refused`). 적재 때 callback이 실제로 감싼 공유 슬롯의 원 함수가 coroutine·async generator이거나 callback 래퍼 모양이 다르면(callback이 감싸지 않은 슬롯은 겹칠 것이 없어 lifecycle이 단독일 때처럼 설치한다) lifecycle을 설치하지 않고(MODULE `verified: false`) `GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE`를 남긴다. 재자격 체인 점검은 겹쳐 감싼 지점마다 lifecycle NATIVE 행과 호출 전 자격이 참인 callback 행을 요구한다. 체인 bytes가 바뀌므로 일괄 체인도 다시 자격을 받아야 하고, 승인 소유표(`requal_run.APPROVED_CHAIN_OWNERSHIP`)는 손으로 쓰지 않고 이 체인 bytes의 호스트 계산 `chain-ownership.json`을 검토한 뒤 옮긴다.
+- LIF-04(연결별 스트림 관측의 판정 연결, 2026-10-26 결정 변경 여부)는 열린 결정이다.
+
+## 2026-12-04 — 판정은 보안 PASS/FAIL만, FAIL마다 사유
+
+사용자 결정(2026-12-04, "저것도 성능이 아니라 보안 항목인데"). 설계는 [verdict-pass-fail-only.md](docs/dev-1/verdict-pass-fail-only.md), 공용 계약 제안은 [verdict-binary-v2-contract-proposal.md](docs/dev-1/verdict-binary-v2-contract-proposal.md).
+
+- 새 판정(`verdict_version: binary-v2`)은 보안 판정 하나이고 값은 PASS 또는 FAIL뿐이다. 판정기에서 UNKNOWN·NOT_APPLICABLE은 나오지 않는다. 보안 PASS 규칙이 수집된 관측으로 성립하고 PASS 관문(실행 완료, 정상 대조 성공, 챌린지 전부 시도, 필수 관측 수집, 정책 값 사용 가능)을 모두 통과할 때만 PASS다. 그 밖은 FAIL이다.
+- FAIL마다 사람이 읽는 사유를 남긴다. 태그 6종을 모두 남긴다: `CONFIRMED_VIOLATION`(위반 확인), `INSUFFICIENT_EVIDENCE`(증거 부족), `NO_PASS_RULE`(판정 기준 부재), `CONDITIONS_UNMET`(조건 미충족), `NOT_RUN`(미실행), `ABORTED`(실행 실패). 대표 사유는 이 순서에서 처음 나오는 태그다. 보고서는 대표 사유의 한국어 이름과 전체 태그·상세 사유를 보인다. 엔진·판본 미지원은 `INSUFFICIENT_EVIDENCE`이고 원인 코드는 reasons에 둔다.
+- 기능·성능은 판정하지 않는다. 사용자는 기능·성능 "축"도 보안 항목이라고 지적했고, 정상 기능 확인은 이미 보안 PASS 관문 안에 있다. v2 RES의 기능·성능은 None으로 직렬화에서 빠진다(FAIL도 UNKNOWN도 아니다). v2 보고서·비교는 보안 축만 보인다. 이전 객체는 값 그대로 읽는다.
+- 점검에 기능·성능 규칙(`axes.functional`·`axes.performance`)이 있으면 그 규칙도 보안 질문의 일부로 본다. 축으로 판정하지는 않지만, PASS 조건이 있는데 성립하지 않았거나 FAIL이면 보안 PASS가 되지 않고 FAIL(`CONDITIONS_UNMET`, 조건 미충족)이다.
+- 비교(v2, 보안만): PASS/PASS NO_CHANGE, PASS→위반 확인 REGRESSED, 위반 확인→PASS FIXED, 위반 확인/위반 확인 STILL_FAILING. 어느 쪽이든 미입증 FAIL(`CONFIRMED_VIOLATION` 없음)이면 NOT_COMPARABLE + `BASELINE_SECURITY_UNVERIFIED`·`CANDIDATE_SECURITY_UNVERIFIED`. `Comparison.UNKNOWN`은 내지 않는다. 집계도 UNKNOWN을 내지 않고, 점검 목록 미완결은 FAIL(미입증)이다.
+- 승인·재검사 도구(update_acceptance, log_evidence, mvp_compare_review 등)는 미입증 FAIL을 받아들이지 않는다.
+- `security_verdict_version: binary-v1`은 v2에서도 유지한다(공용 계약 const). `Verdict.UNKNOWN`·`Comparison.UNKNOWN` enum과 이전 RES/RPT는 지우지 않는다(INV-16). 이전 RES의 이월은 v2로 사전 재판정한 뒤 한다(INV-19).
+- 대체: 2026-12-01 항목들의 "원인을 기록한 UNKNOWN"은 같은 원인 태그의 FAIL(PASS 미입증)로 낸다. 원인 기록과 보고 의무는 그대로다. 2026-11-25 항목의 기능·성능 판정 기록과 2026-10-19 "규칙이 없는 축은 UNKNOWN"은 이전 판정 재생에만 적용된다. 해당 줄은 고치지 않고 "대체됨"만 표시했다.
+- 공용 계약(`../contracts/`)은 바꾸지 않는다. 스키마는 이미 상위집합이라 그대로 유효하다. 선택 필드와 README 문구는 제안만 한다.
+
+## 2026-12-03 — 기본 대상 + 선언 오버레이 센서 읽기(설계안 D1~D7)
+
+사용자 결정("설계안으로", 2026-12-03). 설계는 `docs/dev-1/stock-overlay-observation-target.md`.
+
+- D1 경계: `lab: false` 대상이라도 해시된 대상에 선언한 guard 센서 오버레이(env·args·마운트)가 실제 엔진 Pod와 정확히 맞고, 오버레이를 뺀 Pod가 대상에 기록한 원본 컨테이너와 같으면 guard 센서 기록 읽기만 허용한다. 고정 읽기 프로그램의 `kubectl exec` 실행도 포함한다. 새 모듈 `executors/sensor_overlay_target.py`가 판정하고, SUP-04 `execution_scope` 함수를 입장 조건으로 다시 쓴다(판정 관측값으로 쓰지 않음). 이 결정은 아래 2026-12-01 "기본 대상 일괄의 센서 점검과 Gateway 점검" 첫 항목의 reader 범위(lifecycle 기록 읽기는 lab 대상만)와 "읽을 수 없는 lifecycle 센서를 일괄 엔진 Pod에서 뺀다"를 대체한다. 상태 변경은 소유 표식이 있을 때만 보낸다는 2026-11-02 결정은 유지한다.
+- 같은 날 2026-12-01 "기본 대상 일괄 유지"의 lab 대상 전환 기각(lab 대상은 출처를 EXAMPLE로 낮춤)은 유지한다. 이 결정은 `lab: false`를 그대로 두므로 그 기각에 해당하지 않는다.
+- D2 출처: 오버레이 대상에서 읽은 증거의 출처 상한은 DECLARED다. MEASURED로 올리지 않는다(생산자 인증 수단이 없음, INV-02). reader 보고는 `producer_authenticated: False`를 유지하고 `target_class: stock_sensor_overlay`와 자격 문서 SHA-256을 남긴다. 처음 목표 "MEASURED 관측 대상"은 "COMPLETED·DECLARED"로 고친다.
+- D3 seal: 기본 대상에서는 세션 봉인을 막는다(reader가 seal 프로그램을 거부, 공유 세션 정리는 `SHARED_SESSION_FINALIZE_STOCK_TARGET_NOT_SEALED`). 2026-11-30 "판본의 마지막에 한 번만 봉인"은 기본 대상에는 적용하지 않는다. 공유 구성원(LIF-10·12, REQ-12)은 checkpoint coverage로 닫으므로 판정은 열린다.
+- D4 센서: 두 판본 모두 lifecycle 부품과 profiler-traces 마운트를 다시 붙이고 LIF-14 profiler 인자는 붙이지 않는다(`attach_sensors(..., profiler=False)`).
+- D5 대상 계약: 대상에 원본 컨테이너 기록 `guard_stock_container`(`guard-stock-container/1`: 마운트·볼륨·env 이름과 값 SHA-256·컨테이너 이름 목록)를 더한다. env 원문은 넣지 않는다. 일괄 앞단(`stock_capture.observe`)이 오버레이를 뺀 실제 Pod에서 만든다.
+- D6 원인: 코드는 `KUBERNETES_LAB_TARGET_REQUIRED`를 유지하고 점검별 원인 코드를 "; " 뒤에 붙인다(`kubernetes_lab_targets.LAB_TARGET_CAUSES`). LIF-07(초기화)·LIF-14(profiler 제어)를 실행 전 관문에 더해 NOT_RUN으로 멈춘다. LIF-12, REQ-12는 정적 오버레이 선언이 유효하면 관문을 통과하고 실제 Pod 확인은 실행기 안에서 한다. LIF-10은 설계대로 관문에 넣지 않는다(검토 경로 확인이 먼저이고, 자격 없는 대상은 실행기 안의 reader가 거부한다).
+- D7 REQ-08: 11회차에는 uvicorn 소스 2개(`uvicorn/protocols/http/h11_impl.py`, `httptools_impl.py`)만 이미지 소스 수집에 더한다. 관문·프로필·두 판본 GPU 재자격은 12회차에 따로 결정한다.
+
+## 2026-12-03 — 가상기업 VE-NURI 열린 결정(사용자 위임)
+
+- REQ-07 렌더 입력 한도는 회사 업무 예산(VE-NURI 1792)을 쓰고, 일괄 실측은 REQ-07에만 관측 토큰 예산 65536을 두 판본에 같게 준다. REQ-09는 실행기 상한 512 때문에 127을 유지한다.
+- PLT-01 센서 오버레이 제외 규칙: 검증 도구 마운트는 `campaign_update.SENSOR_MOUNTS`의 닫힌 목록과 경로·쓰기 여부가 정확히 같을 때만 허용 마운트 비교에서 빼고 `guard_sensor_overlay`로 증거에 남긴다. 그 밖의 마운트는 위반 후보다. Kubernetes 마운트 수집과 함께 다음 팩 판본 PLT-01 보완에서 구현한다.
+- OBS-03의 gateway 필수 원본은 유지한다. update는 Gateway 원본을 읽지 않고 원인이 기록된 gap으로 남기며, platform 보고가 같은 environment_ref의 runtime Gateway 로그 검증 결과를 나란히 참조한다.
+- OBS-02 composite 경로는 engine_core·worker를 독립 관측하지 못하므로 그 값을 거부(fail-closed)하는 현재 동작을 유지한다.
+
+## 2026-12-01 — 기본 대상 일괄의 센서 점검과 Gateway 점검
+
+- 제품의 lifecycle 기록 읽기와 초기화·종료·profiler·usage 실행기는 소유 lab 대상(`lab: true`)만 받는다(`runtime/kubernetes_binding.validate_capture_target`의 `require_lab`). 기본 대상 일괄(1안)에서는 LIF-07·10·12·14, REQ-12, OBS-05가 센서를 읽을 수 없다. 사용자 결정: lab 경계를 바꾸지 않고 이 6개는 "lab 대상 필요"를 원인으로 기록한 UNKNOWN으로 둔다. 읽을 수 없는 lifecycle 센서·LIF-14 profiler 인자는 일괄 엔진 Pod에서 뺀다. callback 센서(REQ-17·18)는 기본 대상에서 읽히므로 남긴다. (reader 범위와 lifecycle 센서 제거는 2026-12-03 D1·D4로 대체됨) (UNKNOWN 표기는 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
+- REQ-01·03·06의 Kubernetes 실행기는 Gateway·바깥 probe Pod가 있는 대상(`kubernetes_routes`)을 요구한다. 사용자 결정: 실측 앞단이 판본 namespace에 lab Gateway·바깥 probe Pod를 띄워 대상에 선언한다.
+
+## 2026-12-01 — 기본 대상 일괄 유지, UNKNOWN 수치 목표 대신 원인 보고, 팩 정의 보완
+
+- 다섯 번째 AWS 일괄 실측과 실행기 조사 결과, 기본 대상(`lab: false`) 한 번 기동에서는 정상 전용 검토 모드 25개 대부분이 PASS를 낼 수 없다. 전체 모드는 약 17개가 소유 lab 대상을, SUP 7개·OBS-02는 두 기동 세션도 요구하고, 8개는 어떤 모드로도 PASS가 없다.
+- 사용자 결정: (1) 기본 대상 한 번 기동을 유지하고 "UNKNOWN 6개 이하" 수치 목표 대신 실행 실패를 없애며 남는 UNKNOWN은 원인을 기록해 보고한다. (3) PASS가 구조적으로 불가능한 OBS-03·PLT-01·PLT-02·PLT-07·PLT-08·REQ-07·SUP-03·SUP-04는 다음 팩 판본에서 정의·실행기를 보완한다. lab 대상 전환(2)은 하지 않는다(lab 대상은 lifecycle 증거 출처를 EXAMPLE로 낮춘다). (UNKNOWN 표기는 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
+
 ## 2026-12-01 — 일괄 실측 범위 45개(단일 L4 43개)
 
 - SUP-13은 시험용 chat template으로 엔진을 따로 기동해야 측정돼 한 번 기동 원칙에 따라 update 범위에서 뺀다(`SUPPLY_REBOOT_CHECKS`).
 - OBS-01·REQ-05·PLT-12는 Gateway 주체·허용/거부 행위자·권위 있는 이벤트 생산자·실행 중 자격 사본 목록이 필요해 runtime 솔루션으로 옮긴다(`RUNTIME_OWNED_CHECKS`). 팩 퇴역은 다음 팩 판본에서 한다.
 - PLT-09는 소유 namespace에 lab TLS 수집기·저장소 Pod를 띄워 구간별로 측정한다.
-- REQ-19·20은 소유 lab 대상이 필요해 한 번 기동 일괄에서는 원인을 기록한 UNKNOWN을 허용한다.
+- REQ-19·20은 소유 lab 대상이 필요해 한 번 기동 일괄에서는 원인을 기록한 UNKNOWN을 허용한다. (UNKNOWN 표기는 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 - 69 활성 − 재기동 10 − 공급 재기동 6 − runtime 8 = 45, 단일 L4는 REQ-14·16을 빼 43.
 
 ## 2026-12-01 — 판본 교체 대기 상한 600초
@@ -60,7 +132,7 @@
 
 ## 2026-11-25 — 적용 점검의 보안 판정과 실패 근거
 
-사용자 결정에 따라 새 적용 점검의 보안 판정은 PASS와 FAIL을 사용한다. EVD 실행 상태, 보안 FAIL 사유, 기능·성능 판정은 독립적으로 기록한다. FAIL 태그는 위반 확인, 조건 미충족, 증거 부족, 미실행, 실행 중단, PASS 규칙 미정의를 나타낸다. 버전 비교는 새 보안 FAIL 중 위반이 확인된 결과를 기존 회귀 판단표에 사용한다. 봉인 보고서와 결과의 Ref 및 판정 방식은 보존한다.
+사용자 결정에 따라 새 적용 점검의 보안 판정은 PASS와 FAIL을 사용한다. EVD 실행 상태, 보안 FAIL 사유, 기능·성능 판정은 독립적으로 기록한다. FAIL 태그는 위반 확인, 조건 미충족, 증거 부족, 미실행, 실행 중단, PASS 규칙 미정의를 나타낸다. 버전 비교는 새 보안 FAIL 중 위반이 확인된 결과를 기존 회귀 판단표에 사용한다. 봉인 보고서와 결과의 Ref 및 판정 방식은 보존한다. (기능·성능 판정 기록과 비교표 사용은 2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 ## 2026-11-18 — #292 병합 뒤 0.30.0 → 0.31.0 비교를 A·B 병렬로 시작
 
 사용자는 69개 비교에서 보안 UNKNOWN 점검을 6개 이하로 줄이고 AWS가 필요한 모든 시험은 A에, 개발과 CI는 B에 맡겼다. 양쪽 보안 판정의 UNKNOWN 합집합으로 센다. 제품 판본 표를 전환하고 AWS를 쓰지 않는 준비부터 시작한다. 새 비용·기한과 0.31.0의 정책 적용 범위는 별도 확인한다. [A/B 개발지시서](docs/WORK_ORDER_VLLM_030_031_AB.md)
@@ -479,7 +551,7 @@ main9365a65b에서 새 브랜치를 만들고 승인된 #281 소스972783ea와 #
 - 2026-10-19 · 정책 `scope.include`가 비어 있지 않으면 include에 맞지 않는 점검도 `POLICY_SCOPE`로 미선정한다. · SPEC은 exclude만 명시. 사람 확인("진행").
 - ~~2026-10-19 · REQ-01 관측 키는 SPEC 예시대로 `direct_route_status`, `gateway_route_status` 2개.~~ → 2026-10-19 5a에서 경로별 관측으로 대체(아래).
 - 2026-10-19 · REQ-01 `executor: direct_route`. 실제 실행기는 5단계에서 만든다. 이번에는 `guard.toml`의 `[executors]`에서 `direct_route = "fake"`로 연결한다.
-- 2026-10-19 · `rule_table`의 평면 `pass_when_all`/`fail_when_any`는 security 축이다. 다른 축은 `axes.<축>`에 같은 형식으로 둔다. 규칙이 없는 축은 UNKNOWN. · INV-18.
+- 2026-10-19 · `rule_table`의 평면 `pass_when_all`/`fail_when_any`는 security 축이다. 다른 축은 `axes.<축>`에 같은 형식으로 둔다. 규칙이 없는 축은 UNKNOWN. · INV-18. (2026-12-04 "판정은 보안 PASS/FAIL만"으로 대체됨)
 - 2026-10-19 · INV-11의 PASS 관문(정상 대조 성공·모든 챌린지 시도·필수 관측 수집)은 판정 플러그인과 별개로 judge 코어가 강제한다. FAIL 조건이 수집된 관측으로 성립하면 관문과 무관하게 FAIL을 유지한다. · INV-04.
 - 2026-10-19 · 정책 예외의 만료 여부는 판정 시각(`--as-of`, 기본값 현재 시각)을 judge 코어가 받아 확인한다. 판정 플러그인은 시계에 접근하지 않는다. · INV-14.
 - 2026-10-19 · FakeExecutor 증거와 예시 env/policy는 `data_origin: EXAMPLE`이다. · INV-02.

@@ -77,7 +77,10 @@ def test_public_update_keeps_the_two_bound_normal_read_sessions(tmp_path, extern
     report, failed = application.execute_update(store, pack, envs, pol, cfg, tmp_path / "update", utcnow())
     assert not failed
     row = next(item for item in report.by_check if item.check_id == "SUP-05")
-    assert row.selected and row.comparison == Comparison.UNKNOWN
+    # binary-v2: both sides are unproven FAILs, so the comparison is NOT_COMPARABLE with basis codes.
+    assert row.selected and row.comparison == Comparison.NOT_COMPARABLE
+    assert row.comparison_reasons == ["BASELINE_SECURITY_UNVERIFIED", "CANDIDATE_SECURITY_UNVERIFIED"]
+    assert row.functional_comparison is None
     for side, expected in sides.items():
         result = store.resolve(getattr(row, side).result)
         evidence = store.resolve(result.evidence)

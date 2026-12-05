@@ -29,8 +29,50 @@ _NORMAL_BINDING_KEYS = {"supply_environment_sha256", "supply_normal_target_sha25
                         "supply_validity_start", "supply_validity_end"}
 
 
+CONDITIONS_SCHEMA = "supply-boot-conditions/1"
+# Prepared assets whose bytes carry the per-run session (or a per-run secret derived from it).
+# Only their names are conditions; every other asset digest is bound unchanged.
+_SESSION_ASSETS = frozenset({"settings.json", "request-binding-key.json", "model-read-scope.json",
+                             "fault-control-settings.json"})
+# Model read scope fields that name the side ENV and the run's own target rather than what was read.
+_SCOPE_RUN_IDENTITY = frozenset({"environment_ref", "target_sha256"})
+
+
 def record_path(session):
     return RECORD_DIRECTORY + session + "/boot-record.json"
+
+
+def role_conditions(target, prepared, section):
+    """What one role session ran, without its run identity.
+
+    Run identity (run id, side ENV Ref, Kubernetes context and Pod/container identity, the
+    prepared session and the bytes that embed it) differs on every run and is evidence, not a
+    condition. Everything else in the prepared manifest stays bound, so a changed sensor asset,
+    profile, public commit, source pin or model read scope still makes the two sides differ.
+    """
+    projected = {key: value for key, value in prepared.items() if key not in {"session", "assets", "model_read_scope"}}
+    projected["assets"] = {name: ({"session_bound": True} if name in _SESSION_ASSETS
+                                  else {"sha256": item["sha256"], "bytes": item["bytes"]})
+                           for name, item in sorted(prepared["assets"].items())}
+    if "model_read_scope" in prepared:
+        projected["model_read_scope"] = {key: value for key, value in prepared["model_read_scope"].items()
+                                         if key not in _SCOPE_RUN_IDENTITY}
+    return {"target": {"schema": target.get("schema"), "lab": target.get("lab")}, "prepared": projected,
+            "worker_shard_input": "worker_shard_input" in section}
+
+
+def _environment_conditions(env):
+    """Shape of the serving deployment. Engine version, commit and image are the declared per-version difference.
+
+    The guard adapter version and the declared runtime platform (engine flags such as runner and eager)
+    are not per-version declarations, so they stay bound. GPU model, driver and CPU are compared separately.
+    """
+    runtime = env.runtime
+    return {"engine": env.engine.name, "runtime_kind": env.engine.runtime_kind, "frontend": env.engine.frontend,
+            "adapter": ({"name": env.adapter.name, "version": env.adapter.version}
+                        if env.adapter is not None else None),
+            "runtime": {key: getattr(runtime, key) for key in ("nodes", "tp_groups", "gpu_count", "tp_size",
+                                                                "pp_size", "dp_size", "platform")}}
 
 
 def _record_location(role_input, env):
@@ -175,7 +217,9 @@ class KubernetesSupplyBootExecutor:
     def validate_policy(self, check, values):
         if check.id not in contract.CHECK_PROFILES or getattr(check, "collection_profile", None) != contract.CHECK_PROFILES[check.id]:
             raise ValueError("SUPPLY_BOOT_PROFILE_UNSUPPORTED")
-        if self.expected_prepared_sha256_by_role and check.id not in {'SUP-15', 'SUP-16'}:
+        # Supply-window checks receive the same byte pins from the window announcement (2026-12-04).
+        from guard.configuration import SUPPLY_WINDOW_SUPPORTED_CHECKS
+        if self.expected_prepared_sha256_by_role and check.id not in {'SUP-15', 'SUP-16', *SUPPLY_WINDOW_SUPPORTED_CHECKS}:
             raise ValueError('SUPPLY_BOOT_PREPARED_PINS_INVALID')
         if NORMAL_FILE_READS_OPTION in self.cfg:
             self.validate_configuration(check)
@@ -343,6 +387,11 @@ class KubernetesSupplyBootExecutor:
             row["diagnostic_codes"].append("SUPPLY_BOOT_INPUT_UNAVAILABLE")
             return result
         target, prepared, digest = loaded
+        try:
+            result["conditions"] = role_conditions(target, prepared, self.cfg[role])
+        except (KeyError, TypeError, AttributeError):
+            # Unprojectable inputs leave the comparison condition unknown (never comparable).
+            result["conditions"] = None
         if "worker_shard_input" in self.cfg[role]:
             try:
                 if check.id != "SUP-06":
@@ -665,6 +714,19 @@ class KubernetesSupplyBootExecutor:
                        for part in collected.values())
         return violations, sorted(set(missing)), native_rows, normal_ok, complete, change
 
+    def conditions_sha256(self, check, env, values, collected):
+        """Comparison condition of a paired session; None unless both roles' inputs were loaded."""
+        roles = {role: (collected.get(role) or {}).get("conditions") for role in contract.ROLES}
+        source = values.get("supply_record_source_sha256") if type(values) is dict else None
+        extra = contract.EXTRA_POLICY.get(check.id, {})
+        if any(value is None for value in roles.values()) or type(source) is not str or set(extra) - set(values):
+            return None
+        return sha256_hex(canonical_json({
+            "schema": CONDITIONS_SCHEMA, "executor": f"{self.name}/{self.version}",
+            "profile": check.collection_profile, "roles": roles, "environment": _environment_conditions(env),
+            "record_source_sha256": source, "policy": {key: values[key] for key in sorted(extra)},
+            "max_duration_seconds": self.cfg.get("max_duration_seconds", 120)}))
+
     def _draft(self, check, env, values, workdir, started, collected):
         violations, missing, native_rows, normal_ok, complete, change = self._project(check, collected)
         b3 = check.id in {'SUP-15', 'SUP-16'}
@@ -722,6 +784,7 @@ class KubernetesSupplyBootExecutor:
             normal_control=normal, challenges=[{"step": step, "attempted": bool(change and change["applied"])} for step in check.challenge_steps],
             observations=observations, artifacts=artifacts,
             comparability={"fixture_sha256": sha256_hex(canonical_json({"profile": check.collection_profile})),
+                           "config_sha256": self.conditions_sha256(check, env, values, collected),
                            "model_inventory_sha256": env.model.inventory_sha256, "gpu": env.runtime.gpu_model,
                            "driver": env.runtime.driver, "cpu": env.runtime.cpu},
             config={"profile": check.collection_profile, "roles": list(contract.ROLES)}, started_at=started, finished_at=utcnow(),

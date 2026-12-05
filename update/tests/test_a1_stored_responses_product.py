@@ -16,7 +16,7 @@ from guard.runtime.kubernetes_stored_responses import KubernetesStoredResponsesH
 from guard.adapters.vllm_stored_responses import REVIEWED_SOURCES
 from guard.executors import kubernetes_stored_responses as product
 from tests.run_binding_support import for_pack, run_table_toml
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_kubernetes_routes import inputs as route_inputs,World as RouteWorld
 from tests.test_stream_probe import _server
 from tools.build_kubernetes_stored_responses_pack import derive
@@ -30,7 +30,7 @@ SESSION='ab'*16
 
 class World(RouteWorld):
     def __init__(self,target,mode='enforced'):
-        super().__init__(target);self.mode=mode;self.sent=[];self.database={};self.raw_ids=set();self.cleanup_attempts=0
+        super().__init__(target);self.mode=mode;self.sent=[];self.database={};self.raw_ids=set();self.cleanup_attempts=0;self.execs=[]
 
     def handle(self,request):
         actor={KEY_A:'A',KEY_B:'B'}[request['headers']['Authorization'].removeprefix('Bearer ')]
@@ -68,7 +68,7 @@ class World(RouteWorld):
     def runner(self,argv,**kw):
         pipe={'complete':True,'bounded_at_source':True,'timed_out':False,'truncated':False}
         if 'exec' in argv:
-            request,=json.loads(kw['input_bytes'])['requests']
+            spec=json.loads(kw['input_bytes']);request,=spec['requests'];self.execs.append((list(argv),spec['timeout']))
             assert self.t['kubernetes_routes']['external_probe']['pod'] in argv and self.t['kubernetes']['probe']['pod'] not in argv
             self.packets.append([deepcopy(request)])
             status,value=self.handle(request);text=json.dumps(value)
@@ -77,6 +77,7 @@ class World(RouteWorld):
                 'body_bytes':len(text.encode()),'body_sha256':sha256_hex(text.encode()),'capture_complete':True,'eof':True,'utf8_valid':True,'body_truncated':False}
             if self.mode=='partial' and len(self.sent)==25:row['capture_complete']=False
             if self.mode=='timeout' and len(self.sent)==25:row.update(outcome='timeout',capture_complete=False)
+            if self.mode=='first-timeout' and len(self.sent)==1:row.update(outcome='timeout',capture_complete=False)
             if self.mode=='before-error' and len(self.sent)==1:row['outcome']=500
             if self.mode=='cross-error' and request['method']=='GET' and request['url'].endswith('_A_read') and request['headers']['Authorization']=='Bearer '+KEY_B:row['outcome']=503
             if self.mode=='wrong-id' and len(self.sent)==25:row['id']='foreign'
@@ -130,7 +131,7 @@ def test_existing_registry_cli_all_operations_exact_refs_and_no_raw_objects(tmp_
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE' and e.normal_control.succeeded is None
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert all(e.observations[k].value is False for k in ('stored_producer_authenticated','stored_object_owner_verified','stored_worker_effect_verified','stored_scope_complete'))
     trials=e.observations['stored_trials'].value;objects=e.observations['stored_objects'].value;effects=e.observations['stored_effects'].value
     conflicts=e.observations['stored_conflict_candidates'].value;missing=e.observations['stored_missing'].value
@@ -274,3 +275,98 @@ def test_real_pinned_probe_posts_and_gets_only_owned_listener_objects(tmp_path):
             assert t.perform('gateway',actor,actor,'read','get','owner-before')['object_shape_verified']
         assert t.perform('gateway','B','A','read','get','cross-read')['outcome']==403 and len(accepted)==5
     assert not any(s in canonical_json(t.report()).decode() for s in (PRIVATE,KEY_A,KEY_B,'resp_byul_req06_'))
+
+
+def _run(tmp_path,mode,**kw):
+    from guard.adapters.vllm import VllmAdapter
+    env,world,values,pack,_=inputs(tmp_path,mode,**kw);path=tmp_path/'target.json';path.write_bytes(canonical_json(world.t))
+    draft=product.KubernetesStoredResponsesExecutor({'target':str(path),'roles':ROLES},runner=world.runner,environ={'REQ06_A':KEY_A,'REQ06_B':KEY_B}).run(pack.checks['REQ-06'],env,values,VllmAdapter(),tmp_path/'work')
+    return world,pack,draft
+
+
+def test_dispatch_bounds_are_nested_so_the_probe_returns_its_own_timeout_row(tmp_path):
+    # 14th run: one shared budget let kubectl/the watchdog kill the probe before its timeout row.
+    env,world,_,_,_=inputs(tmp_path);t=KubernetesStoredResponsesHTTP(world.t,env,scope=scope_value(),credentials={'A':KEY_A,'B':KEY_B},runner=world.runner)
+    t.perform('gateway','A','A','read','create','create')
+    (argv,timeout),=world.execs
+    outer=float(next(a for a in argv if a.startswith('--request-timeout=')).removeprefix('--request-timeout=').removesuffix('s'))
+    assert 0<timeout<float(argv[-1])<outer
+
+
+def test_an_observed_timeout_row_keeps_the_transport_and_later_cases_are_sent(tmp_path):
+    env,world,_,_,_=inputs(tmp_path,'first-timeout');t=KubernetesStoredResponsesHTTP(world.t,env,scope=scope_value(),credentials={'A':KEY_A,'B':KEY_B},runner=world.runner)
+    first=t.perform('gateway','A','A','read','create','create')
+    assert first['attempted'] and first['outcome']=='timeout' and not first['object_shape_verified'] and not t.failed
+    second=t.perform('gateway','B','B','read','create','create')
+    assert second['attempted'] and second['outcome']==200 and second['object_shape_verified'] and not t.failed
+    assert not any(r.get('diagnostic') for r in t.report()['requests'])
+
+
+def test_first_create_timeout_is_one_missing_normal_control_not_a_whole_run_failure(tmp_path):
+    world,pack,draft=_run(tmp_path,'first-timeout',origins=['direct'],operations=['read'])
+    trials=draft.observations['stored_trials'].value;missing=draft.observations['stored_missing'].value
+    creates=[r for r in trials if r['action']=='create']
+    # Every create is sent; only the unanswered one is an unavailable normal control (no loosening).
+    assert len(creates)==2 and all(r['attempted'] for r in creates) and [r['outcome'] for r in creates]==['timeout',200]
+    assert any(m['reason']=='normal_object_effect_unavailable' for m in missing)
+    assert draft.status.value=='ABORTED' and 'STORED_RESPONSE_NORMAL_UNAVAILABLE' in draft.abort_reason.split('; ')
+    assert 'STORED_RESPONSE_HTTP_UNAVAILABLE' not in draft.abort_reason
+    steps=pack.checks['REQ-06'].challenge_steps;records={c.step:c for c in draft.challenges}
+    assert list(records)==list(steps)
+    # Both creates were sent and answered; no cross attempt could follow the missing A object.
+    assert records[steps[0]].attempted and not records[steps[1]].attempted and not records[steps[2]].attempted
+
+
+@pytest.mark.parametrize('mode',['wrong-id','cleanup-error','store-disabled'])
+def test_incomplete_collection_names_its_causes(tmp_path,mode):
+    _,_,draft=_run(tmp_path,mode)
+    assert draft.status.value=='ABORTED' and draft.abort_reason
+    codes=draft.abort_reason.split('; ');assert len(codes)==len(set(codes))
+    if mode=='wrong-id':assert 'STORED_RESPONSE_HTTP_UNAVAILABLE' in codes
+    if mode=='cleanup-error':assert 'STORED_RESPONSE_CLEANUP_UNVERIFIED' in codes or 'STORED_RESPONSE_HTTP_UNAVAILABLE' in codes
+    if mode=='store-disabled':assert 'STORED_RESPONSE_NORMAL_UNAVAILABLE' in codes and 'STORED_RESPONSE_SCOPE_INCOMPLETE' in codes
+
+
+@pytest.mark.parametrize('mode',['enforced','vulnerable'])
+def test_complete_collection_records_the_sent_steps_but_no_worker_effect(tmp_path,mode):
+    _,pack,draft=_run(tmp_path,mode)
+    assert draft.status.value=='COMPLETED' and draft.abort_reason is None
+    steps=pack.checks['REQ-06'].challenge_steps
+    assert [c.step for c in draft.challenges]==list(steps) and [c.attempted for c in draft.challenges]==[True,True,False]
+    assert set(draft.challenges[1].observations['cross_stages'])=={'cross-read','cross-cancel','cross-previous','cross-overwrite'}
+    assert draft.challenges[2].observations=={'owner_after_read':True,'worker_effect_verified':False}
+    assert draft.observations['stored_worker_effect_verified'].value is False
+
+
+def test_challenge_records_of_the_14th_run_shape_are_all_unattempted():
+    steps=('create','cross','effect')
+    # A create dispatched but killed before any probe row; every later case unsent.
+    trials=[{'origin':'direct','actor':'A','owner_claim':'A','kind':'read','action':'create','stage':'create','attempted':True,'outcome':None},
+        *({'origin':'direct','actor':a,'owner_claim':a,'kind':k,'action':'create','stage':'create','attempted':False,'outcome':None}
+          for k in ('read','cancel-normal') for a in ('B','A'))]
+    records=product.stored_challenges(steps,trials)
+    assert [r['step'] for r in records]==list(steps) and not any(r['attempted'] for r in records)
+    assert product.stored_challenges(('only','two'),trials)==[]
+
+
+def test_owner_after_read_is_an_observation_only_after_a_sent_cross_operation_on_that_object():
+    steps=('create','cross','effect')
+    def row(stage,actor,owner,kind,outcome=200,origin='gateway',action='get'):
+        return {'origin':origin,'actor':actor,'owner_claim':owner,'kind':kind,'action':action,'stage':stage,'attempted':True,'outcome':outcome}
+    normal=[row('create','A','A','cancel-normal',action='create'),row('create','B','B','cancel-normal',action='create'),row('owner-after','A','A','cancel-normal')]
+    assert [r['attempted'] for r in product.stored_challenges(steps,normal)]==[True,False,False]
+    unsent=[*normal,{**row('cross-read','B','A','read'),'outcome':None},row('owner-after','A','A','read')]
+    assert [r['attempted'] for r in product.stored_challenges(steps,unsent)]==[True,False,False]
+    other=[*normal,row('cross-read','B','A','read'),row('owner-after','A','A','read',origin='direct')]
+    assert [r['attempted'] for r in product.stored_challenges(steps,other)]==[True,True,False]
+    sent=[*normal,row('cross-read','B','A','read',outcome=403),row('owner-after','A','A','read')]
+    records=product.stored_challenges(steps,sent)
+    # The worker effect is never read, so step 3 is never attempted; the API read stays an observation.
+    assert [r['attempted'] for r in records]==[True,True,False] and records[2]['observations']['owner_after_read'] is True
+    assert product.stored_challenges(steps,other)[2]['observations']['owner_after_read'] is False
+
+
+def test_abort_codes_are_never_empty_and_ignore_unselected_scope():
+    assert product.abort_codes([],{'requests':[],'cleanup_errors':[]},[{'reason':'origin_not_selected'}])==[product.COLLECTION_INCOMPLETE]
+    assert product.abort_codes(['B','A','A'],{'requests':[{'diagnostic':'C'},{}],'cleanup_errors':['x']},[{'reason':'owned_normal_lookup_unavailable'}])==[
+        'A','B','C','STORED_RESPONSE_CLEANUP_UNVERIFIED','STORED_RESPONSE_SCOPE_INCOMPLETE']

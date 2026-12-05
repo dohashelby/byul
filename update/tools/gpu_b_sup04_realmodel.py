@@ -165,7 +165,8 @@ def run(args):
             case.update(bundle_sha256=hashlib.sha256(bundle.read_bytes()).hexdigest(), exact_refs_restored_and_rejudged=True)
             if (evd.execution.status.value != "COMPLETED" or not evd.observations["running_image_identity_verified"].value
                     or evd.observations["running_image_unapproved"].value is not (label == "empty")
-                    or result.verdicts.security.value != ("FAIL" if label == "empty" else "UNKNOWN")):
+                    or result.verdicts.security.value != "FAIL"
+                    or ("CONFIRMED_VIOLATION" in result.security_failure_tags) is not (label == "empty")):
                 raise ValueError("SUP04_SCOPED_IMAGE_CONTRACT_NOT_REACHED")
     except BaseException as error:
         record.update(error_type=type(error).__name__, error_message=str(error)[:2000])

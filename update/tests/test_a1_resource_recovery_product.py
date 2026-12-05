@@ -12,7 +12,7 @@ from guard.models import canonical_json,load_pack,sha256_hex
 from guard.runtime import kubernetes_http as http
 from guard.runtime.kubernetes_resource_recovery import source as census_source
 from guard.store import Store
-from tests.builders import baseline_pack,policy,T0
+from tests.builders import assert_security_only,baseline_pack,policy,T0
 from tests.test_a1_kubernetes_model_authorization_product import World as BaseWorld
 from tests.test_a1_initialization_sensor import make_world as init_world,invoke as init_invoke,REPO
 from tests.test_a1_rank_failure_sensor import make_world as rank_world,invoke as rank_invoke
@@ -131,9 +131,10 @@ def test_both_registered_cli_branches_independent_fail_unknown_and_exact_refs(tm
     cli(['judge','--plan',plan.id,'--as-of',T0.isoformat(),*common]);cli(['report','--plan',plan.id,'--as-of',T0.isoformat(),'--json',tmp_path/'report.json',*common]);cli(['verify',*common])
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     fail=mode in {'retained','seal-failure','native-one-missing','native-partial','attachment','http-cleanup','retained-http-failure'}
-    assert e.data_origin.value=='EXAMPLE' and res.verdicts.functional.value==('FAIL' if fail else 'UNKNOWN')
+    assert e.data_origin.value=='EXAMPLE'
+    assert_security_only(res)
     assert res.verdicts.security.value == 'FAIL' and 'CONFIRMED_VIOLATION' not in res.security_failure_tags
-    assert res.verdicts.performance.value == 'UNKNOWN' and e.normal_control.succeeded is None
+    assert e.normal_control.succeeded is None
     if mode in {'actual-lab-false','version032'}:
         assert not world.sent and not world.census_count
         assert e.observations['recovery_absolute_deadline_violated'].value is None

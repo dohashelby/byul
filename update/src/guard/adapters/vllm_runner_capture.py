@@ -41,6 +41,11 @@ class CaptureProfile:
         observer.secret = secret
         return observer
 
+    def accepts_image(self, image):
+        """The reviewed manifest, also in its `docker.io/` spelling (as the Kubernetes target, the
+        ENV record and the Pod spec name it). A different repository or digest is never accepted."""
+        return type(image) is str and image.removeprefix("docker.io/") == self.image.removeprefix("docker.io/")
+
     def request_id(self, check_id, response_id):
         _, prefix, suffix = self.response_rules[check_id]
         if (type(response_id) is str and response_id.startswith(prefix)

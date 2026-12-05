@@ -1,4 +1,14 @@
-"""Fresh controlled request IDs joined to a passive, still unregistered capture."""
+"""Fresh controlled request IDs joined to a passive, still unregistered capture.
+
+A lab target is admitted as before. A stock target (`lab: false`, 2026-12-04 user decision
+"남은 PASS 경로 세 갈래를 연다") is admitted only when (1) the live stock-producer registry
+names this producer's current source SHA-256 for the target's engine image
+(`stock_producer_registration`, empty until a reviewed GPU qualification run), (2) the
+hashed target declares the `native_input` sensor overlay part, and (3) the running engine
+Pod qualifies against that declaration (`sensor_overlay_target.admit`); after the reads the
+same Pod must still qualify (`recheck_admission`). Evidence read there stays DECLARED at
+most and the report keeps `producer_authenticated: False`.
+"""
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -10,6 +20,8 @@ import secrets
 from guard.collectors import native_input
 from guard.runtime.kubernetes_native_input import KubernetesNativeInputHTTP,LABELS
 from .content_common import sample_artifact,append_artifact
+
+STOCK_PARTS=frozenset({'native_input'})
 
 
 def _received(value,manifest):
@@ -41,8 +53,16 @@ def _received(value,manifest):
 class Capture:
     def __init__(self,ctx,spec):
         if(type(spec)is not dict or set(spec)-{'prepared_dir','prepared_sha256','prepared_uid'}or not {'prepared_dir','prepared_sha256'}<=set(spec)
-                or ctx.check.id not in{'REQ-08','REQ-09'}or ctx.target.get('lab')is not True):
+                or ctx.check.id not in{'REQ-08','REQ-09'}):
             raise ValueError('NATIVE_INPUT_CAPTURE_SETTINGS_INVALID')
+        self.lab=ctx.target.get('lab')is True;self.registration=None;self.admission=None
+        self.overlay={'diagnostic_codes':[]}
+        if not self.lab:
+            from . import sensor_overlay_target,stock_producer_registration
+            self.registration=stock_producer_registration.registration(ctx.check.id,ctx.env.engine.image_digest)
+            if(not self.registration['registered']
+                    or not sensor_overlay_target.statically_declared(ctx.target,STOCK_PARTS)):
+                raise ValueError('NATIVE_INPUT_CAPTURE_SETTINGS_INVALID')
         self.ctx=ctx;self.prepared=Path(spec['prepared_dir']).absolute()
         self.prepared_uid=spec.get('prepared_uid',os.geteuid())
         self.manifest,self.settings,self.profile=native_input.load_prepared(self.prepared,expected_uid=self.prepared_uid)
@@ -50,6 +70,10 @@ class Capture:
                 or self.manifest['image']!=ctx.env.engine.image_digest):raise ValueError('NATIVE_INPUT_CAPTURE_BINDING_CHANGED')
         self.transport=getattr(ctx.cprobe,'transport',ctx.cprobe)
         if not isinstance(self.transport,KubernetesNativeInputHTTP):raise ValueError('NATIVE_INPUT_OWNED_TRANSPORT_REQUIRED')
+        if not self.lab:
+            from .sensor_overlay_target import admit
+            self.admission=admit(ctx.target,self.transport,self.overlay,parts=STOCK_PARTS)
+            if self.admission is None:raise ValueError('NATIVE_INPUT_STOCK_OVERLAY_UNQUALIFIED')
         self.binding=deepcopy(self.transport.binding)
         self.before=_received(self.transport.native_input_records(self.manifest),self.manifest)
         if self.before['reader_context']['uid']!=self.prepared_uid:raise ValueError('NATIVE_INPUT_TARGET_UID_MISMATCH')
@@ -73,6 +97,10 @@ class Capture:
         after=_received(self.transport.native_input_records(self.manifest),self.manifest)
         if after['reader_context']['uid']!=self.prepared_uid:raise ValueError('NATIVE_INPUT_TARGET_UID_MISMATCH')
         if self.binding!=self.transport.binding:raise ValueError('NATIVE_INPUT_TARGET_GENERATION_CHANGED')
+        if not self.lab:
+            from .sensor_overlay_target import recheck_admission
+            if not recheck_admission(self.admission,self.ctx.target,self.transport,self.overlay):
+                raise ValueError('NATIVE_INPUT_TARGET_GENERATION_CHANGED')
         before=self.before;fields=('boot_sha256','pid_namespace','time_namespace','time_offsets_sha256')
         if(any(before['reader_context'][k]!=after['reader_context'][k]for k in fields)
                 or before['finished_ns']>after['started_ns']
@@ -91,7 +119,16 @@ class Capture:
             with os.fdopen(fd,'wb')as stream:stream.write(bytes.fromhex(item['raw_hex']))
         return {'schema':'guard-native-input-current-link/1','cases':self.cases,'target_generation_stable':True,
             'source_capture':reviewed,'capture_origin':'EXAMPLE'if self.transport.injected else'LIVE_COMPONENT',
-            'runtime_qualified':False,'producer_registered':False,'scope_complete':False}
+            'runtime_qualified':False,'producer_registered':False,'scope_complete':False,**self.target_facts()}
+
+    def target_facts(self):
+        """Target class and, for a stock target, the admission and registration it ran under."""
+        if self.lab:return {'target_class':'lab','producer_authenticated':False}
+        from .stock_producer_registration import registration_summary
+        from .sensor_overlay_target import TARGET_CLASS
+        return {'target_class':TARGET_CLASS,'producer_authenticated':False,
+            'stock_overlay_admission':deepcopy(self.overlay.get('stock_overlay_admission')),
+            'producer_registration':registration_summary(self.registration)}
 
 
 def begin(ctx,cfg):
@@ -109,9 +146,14 @@ def finish(ctx,draft):
     try:summary=capture.finish()
     except Exception:
         summary={'schema':'guard-native-input-current-link/1','cases':capture.cases,
-            'diagnostic':'NATIVE_INPUT_CAPTURE_INCOMPLETE','runtime_qualified':False,'producer_registered':False,'scope_complete':False}
+            'diagnostic':'NATIVE_INPUT_CAPTURE_INCOMPLETE','runtime_qualified':False,'producer_registered':False,'scope_complete':False,
+            **(capture.target_facts() if hasattr(capture,'target_facts') else {})}
         draft.cleanup_errors.append('NATIVE_INPUT_CAPTURE_INCOMPLETE')
         from .http_common import incomplete_artifact_capture
         draft=incomplete_artifact_capture(draft)
+    if getattr(capture,'lab',None) is False and draft.data_origin.value not in('EXAMPLE','DECLARED'):
+        # Overlay evidence on a stock target: DECLARED at most (2026-12-03 D2), never MEASURED.
+        from guard.models import DataOrigin
+        draft=draft.model_copy(update={'data_origin':DataOrigin.DECLARED})
     sample_artifact(ctx,'native_input_capture.json',summary)
     return append_artifact(draft,ctx,'native_input_capture.json','native-input-candidate/1')

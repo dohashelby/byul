@@ -20,7 +20,7 @@ from .base import EvidenceDraft
 from .owned_helper import run_helper
 
 PROFILE = "record-transport-segments-v1"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _TLS_VERSION = re.compile(r"TLSv[0-9]+(?:\.[0-9]+)?")
 _NONCE = re.compile(r"[0-9a-f]{32}")
@@ -191,7 +191,15 @@ def run(check, env, values, cfg, *, docker=None):
         "record_transport_sender_verified": {"value": sender_verified, "collected": True}}
     detail = ("송신자 인증서로 시험 기록 한 줄의 전달·확인과 인증서 없는 송신자 거부를 대조했다."
               if lab_senders else "핸드셰이크 대조만 수행했다. 승인 기록의 실제 전달은 확인하지 않았다.")
+    # Same trial plan on both sides of an update: everything but each run's receiver address
+    # (lab Pods get new IPs per release). Outcomes never enter the hash.
+    plan = sha256_hex(canonical_json({"profile": PROFILE, "timeout": timeout,
+        "required": sorted(values["record_tls_required_segments"]),
+        "segments": [{k: v for k, v in row.items() if k != "host"} for row in segments]}))
+    comparability = {"fixture_sha256": plan, "config_sha256": plan, "model_inventory_sha256": env.model.inventory_sha256,
+                     "gpu": env.runtime.gpu_model, "driver": env.runtime.driver, "cpu": env.runtime.cpu}
     return EvidenceDraft(
+        comparability={} if diagnostics else comparability,
         status=ExecStatus.ABORTED if diagnostics else ExecStatus.COMPLETED,
         data_origin=DataOrigin.EXAMPLE if env.data_origin == DataOrigin.EXAMPLE else DataOrigin.DECLARED,
         normal_control={"attempted": bool(rows), "succeeded": normal, "detail": detail},

@@ -377,3 +377,30 @@ def test_gateway_pin_is_checked_before_parsing_substituted_bytes(tmp_path):
     path.write_bytes(b'{')
     with pytest.raises(ValueError, match=f'^{module.ROUTE_TARGET_CHANGED}$'):
         executor.prepared_gateway(envs[1])
+
+
+@pytest.mark.parametrize('base', ['plain', 'carries-routes', 'other-gateway'])
+def test_campaign_target_carrying_its_own_routes_is_its_route_target(tmp_path, monkeypatch, base):
+    # The one-boot campaign writes one target per version with the lab Gateway route already in it (2026-12-02).
+    monkeypatch.setattr(subprocess, 'Popen', _no_kubectl)
+    monkeypatch.setattr(socket, 'socket', _no_kubectl)
+    monkeypatch.setattr(KubernetesHTTP, '__call__', _no_kubectl)
+    monkeypatch.setattr(module.KubernetesRoutesHTTP, '__call__', _no_kubectl)
+    _, envs, _, cfg = _paired_gateway_inputs(tmp_path)
+    settings = dict(cfg['sides']['baseline']['response_content'])
+    routes = json.loads(Path(settings['route_target']).read_bytes())
+    if base != 'plain':
+        merged = dict(routes)
+        if base == 'other-gateway':
+            merged['gateway'] = {'url': 'http://192.0.2.1:8080'}
+        path = tmp_path / 'campaign-target.json'
+        path.write_bytes(canonical_json(merged))
+        settings['target'] = str(path)
+        if base == 'carries-routes':
+            settings['route_target'] = str(path)
+    executor = module.KubernetesResponseContentExecutor(settings, runner=_no_kubectl, environ={})
+    if base == 'other-gateway':
+        with pytest.raises(ValueError, match=f'^{module.CONFIGURATION_INVALID}$'):
+            executor.prepared_gateway(envs[0])
+    else:
+        executor.prepared_gateway(envs[0])

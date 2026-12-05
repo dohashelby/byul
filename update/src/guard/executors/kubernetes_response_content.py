@@ -21,6 +21,7 @@ from .response_content import ResponseContentExecutor
 
 _SETTINGS = {"target", "endpoint", "kubectl_binary", "request_timeout", "max_duration_seconds", "route_target", "allowed_key_env"}
 _TARGET_BYTE_LIMIT = 262144
+_ROUTE_KEYS = frozenset({'kubernetes_routes', 'gateway', 'origins', 'direct_targets'})
 CONFIGURATION_INVALID = "KUBERNETES_RESPONSE_CONTENT_CONFIGURATION_INVALID"
 GATEWAY_TARGET_REQUIRED = "KUBERNETES_RESPONSE_CONTENT_GATEWAY_TARGET_REQUIRED"
 ROUTE_TARGET_CHANGED = "KUBERNETES_RESPONSE_CONTENT_ROUTE_TARGET_CHANGED"
@@ -66,7 +67,11 @@ class _Legs:
 
 
 class KubernetesResponseContentExecutor(ResponseContentExecutor):
-    version = "0.2.1+k8s.1"
+    version = "0.2.2+k8s.1"
+    # `route_target` names the side's own target file (run identity, 14th run REQ-13 NOT_COMPARABLE).
+    # Its route content must equal the base target (`_gateway_transport`), whose conditions and the
+    # Gateway endpoint are already bound; only whether the Gateway leg was declared is a condition.
+    comparison_location_settings = frozenset({"route_target"})
 
     def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None, expected_route_target_sha256=None):
         super().__init__(cfg, environ=environ)
@@ -100,9 +105,11 @@ class KubernetesResponseContentExecutor(ResponseContentExecutor):
             routes = strict_json(raw, limit=_TARGET_BYTE_LIMIT) if bounded else json.loads(raw.decode('utf-8'))
         except ValueError:
             raise ValueError(CONFIGURATION_INVALID) from None
-        if (type(routes) is not dict or {k: v for k, v in routes.items()
-                if k not in {'kubernetes_routes', 'gateway', 'origins', 'direct_targets'}}
-                != {k: v for k, v in target.items() if k != 'origins'}):
+        # The base target may itself carry the same route declaration (one campaign target
+        # file for every executor, 2026-12-02); its route keys must then equal the route file's.
+        if (type(routes) is not dict or {k: v for k, v in routes.items() if k not in _ROUTE_KEYS}
+                != {k: v for k, v in target.items() if k not in _ROUTE_KEYS}
+                or any(k in target and target[k] != routes.get(k) for k in _ROUTE_KEYS - {'origins'})):
             raise ValueError(CONFIGURATION_INVALID)
         return routes, KubernetesRoutesHTTP(routes, env, duration=self.cfg.get('max_duration_seconds', 120),
             binary=self.cfg.get('kubectl_binary', 'kubectl'), runner=self._kubectl_runner)

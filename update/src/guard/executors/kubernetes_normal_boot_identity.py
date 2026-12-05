@@ -205,7 +205,9 @@ class KubernetesNormalBootIdentityExecutor(KubernetesNormalConfigParserExecutor)
     limit = 256 * 1024
 
     def validate_policy(self, check, values):
-        if (check.id not in MODES or check.revision != 7 or check.executor != self.name
+        # SUP-09·11 r8 (PACK-BASELINE@40) only dropped the record-authentication PASS rule;
+        # collection, profile and observations are the same as r7.
+        if (check.id not in MODES or check.revision not in (7, 8) or check.executor != self.name
                 or type(values) is not dict or values or type(self.cfg) is not dict):
             raise ValueError(BOOT_IDENTITY_SCOPE_ERROR)
         self.option = BOOT_IDENTITY_OPTIONS[check.id]

@@ -113,7 +113,8 @@ def execute_prepared_supply_run(store_path, receipt):
                  "artifacts": {artifact.name: artifact.sha256 for artifact in item.artifacts if artifact.name in {
                      "installation-approval-review.json", "native-scope-review.json",
                      "deployment-admission-review.json", "changed-copy-review.json",
-                     "installed-source-consumption.json", "record-set-review.json", "probe_log.jsonl",
+                     "installed-source-consumption.json", "record-set-review.json", "active-record-source-links.json",
+                     "probe_log.jsonl",
                  }}}
                 for item in evidence
             ]}

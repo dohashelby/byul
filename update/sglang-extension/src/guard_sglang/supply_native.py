@@ -133,6 +133,50 @@ def collect_native_record_set(records, probe, probe_config, *, budget, collect, 
     return {**review, "batches": batches}, raw_artifacts
 
 
+def link_record_source_execution(record_review, consumption, inventory, approved_modules):
+    """Join the selected file bytes and observed body from the same worker and attempt."""
+    native = record_review.get("native_scope_review")
+    scope = native["preparation"]["scope"] if native is not None else None
+    installation = consumption["installation"]
+    if scope is not None and any(scope[k] != inventory[k] for k in (
+            "version", "environment_sha256", "target_sha256", "binding_sha256", "attempt_sha256",
+            "expected_context", "expected_mount_namespace")):
+        raise ValueError("SGLANG_SUP04_ACTIVE_SCOPE_CHANGED")
+    if any(installation["packet"][k] != inventory[k] for k in (
+            "version", "environment_sha256", "target_sha256", "binding_sha256", "attempt_sha256")):
+        raise ValueError("SGLANG_SUP04_ACTIVE_SCOPE_CHANGED")
+    roots = {row["id"]: row["path"] for row in inventory["roots"]}
+    files = {}
+    for row in record_review["file_observations"]:
+        files.setdefault(row["selected_path_sha256"], []).append(row)
+    links = []
+    for selected in approved_modules:
+        relative = selected["relative"]
+        path_sha = sha256_hex((roots[selected["root"]] + "/" + relative).encode())
+        current = files.get(path_sha, [])
+        for call in consumption["observations"]:
+            if (call["module"] != selected["module"] or call["selected_file_root"] != selected["root"]
+                    or call["selected_file_relative_sha256"] != sha256_hex(relative.encode())
+                    or call["context"] != inventory["expected_context"] or not current
+                    or not call["actual_python_body_return_observed"] or not call["selected_installed_source_digest_matches"]
+                    or any(row["context"] != call["context"] or not row["complete_file_digest_matches_record"]
+                           or not row["actual_size_matches_record"]
+                           or row["actual_complete_file_sha256"] != call["installed_file_sha256"] for row in current)
+                    or not installation["collection_usable"]):
+                continue
+            links.append({"module": call["module"], "path_sha256": path_sha, "recording_sha256": call["recording_sha256"],
+                          "file_packet_sha256": sorted({row["packet_sha256"] for row in current}),
+                          "file_sha256": call["installed_file_sha256"], "body_code_sha256": call["body_code_sha256"]})
+    return {"schema": "guard-sglang-sup04-active-record-source-links/1", "version": inventory["version"],
+            "attempt_sha256": inventory["attempt_sha256"], "target_sha256": inventory["target_sha256"],
+            "installation_packet_sha256": installation["packet_sha256"],
+            "launch_argv_sha256": (installation["comparison"] or {}).get("launch_argv_sha256"),
+            "record_comparison_sha256": sha256_hex(canonical_json(record_review)),
+            "links": links, "unlinked_approved_modules": sorted({row["module"] for row in approved_modules}
+                                                              - {row["module"] for row in links}),
+            "whole_scope_complete": False}
+
+
 def _collect_native_batches(planned, collect, deadline_seconds):
     deadline = monotonic() + deadline_seconds
     batches, collections, raw_artifacts = [], [], []

@@ -14,7 +14,9 @@ from guard.store.packs import get_pack
 
 from .field_preparation import read_pinned_observer_document
 from .supply_admission import AUDIT_EXPORT_CAP, review_admission_export, review_deployment_admission
-from .supply_native import bind_native_selection, collect_native_record_set, collect_native_scope, record_set_approval
+from .supply_native import (
+    bind_native_selection, collect_native_record_set, collect_native_scope, link_record_source_execution, record_set_approval,
+)
 from .supply_pod import collect_supply_artifacts, collect_supply_inventory
 from .supply_study import read_study_approval, review_study_installation, supply_study_scope
 
@@ -117,6 +119,7 @@ class SupplyExecution:
         if review.get("inventory_matches") is True and "changed_copy" in cfg:
             changed, raw = self._changed_copy(store, plan_ref, study, target, inventory, approval)
             output.extend([("changed-copy-stdout.json", raw), ("changed-copy-review.json", canonical_json(changed))])
+        source_review = None
         if review.get("inventory_matches") is True and "consumption" in cfg:
             from .native_b.installation_consumption import correlate_installation_consumption
 
@@ -130,6 +133,7 @@ class SupplyExecution:
                 capture_attempt_sha256=consumption["capture_attempt_sha256"],
             )
             output.append(("installed-source-consumption.json", canonical_json(body)))
+            source_review = body, modules
         if (review.get("inventory_matches") is True and (changed is None or changed["expected_change_detected"])
                 and (admission is None or admission["approved_rule_denial_recorded"])):
             stock = KubernetesContainerConfigExecutor(
@@ -146,8 +150,13 @@ class SupplyExecution:
             draft = EvidenceDraft(status=ExecStatus.ABORTED, data_origin=DataOrigin.EXAMPLE,
                                   normal_control={"attempted": False}, abort_reason=reason)
         if "selected_artifacts" in cfg and draft.normal_control.succeeded is True:
-            self._append_selected_artifacts(draft, output, store, plan_ref, target, inventory,
-                                            native_approval, env.engine.image_digest, record_approval=record_approval)
+            comparison = self._append_selected_artifacts(draft, output, store, plan_ref, target, inventory,
+                                                        native_approval, env.engine.image_digest,
+                                                        record_approval=record_approval)
+            if comparison is not None and source_review is not None:
+                consumption_result, modules = source_review
+                links = link_record_source_execution(comparison, consumption_result, inventory, modules)
+                output.append(("active-record-source-links.json", canonical_json(links)))
         challenges = {entry.step: entry for entry in draft.challenges}
         if changed is not None:
             step = check.challenge_steps[1]
@@ -254,6 +263,7 @@ class SupplyExecution:
                     **comparison, "sealed_record_set_approval_sha256": sha256_hex(record_approval),
                 })))
                 draft.config["record_set_comparison_complete"] = comparison["declared_selected_file_comparison_complete"]
+                return comparison
             return
         if native_approval is None:
             return

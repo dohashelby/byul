@@ -98,6 +98,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_req08_transport_preparation": (".req08_transport", "prepare_req08_transport"),
     "sglang_owned_startup_exit_preparation": (".native_b.startup_exit", "prepare_startup_exit_collection"),
     "sglang_owned_startup_exit_recipe": (".native_b.startup_exit", "startup_exit_collection_contract"),
+    "sglang_owned_obs02_surviving_exit_collection": (".obs02_exit_collection", "collect_obs02_exit"),
     "sglang_owned_startup_fixture_prepare": (".native_b.startup_trial_analysis", "prepare_startup_fixture"),
     "sglang_owned_startup_source_fixture": (".native_b.startup_trial_analysis", "startup_fixture_contract"),
     "sglang_owned_startup_fixture_replay": (".native_b.startup_trial_analysis", "replay_startup_fixture_files"),
@@ -114,6 +115,10 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_gateway_auth_launch_preparation": (".native_c.gateway_auth_launch", "prepare_launch"),
     "sglang_owned_gateway_auth_launch_begin": (".native_c.gateway_auth_launch", "begin_launch"),
     "sglang_owned_req03_strict_gateway_launch": (".req03_gateway_launch", "prepare_runtime_launch"),
+    "sglang_owned_req03_run_preparation": (".req03_campaign", "prepare_req03_campaign"),
+    "sglang_owned_req03_study_preparation": (".req03_campaign", "prepare_req03_study"),
+    "sglang_owned_req03_current_target": (".req03_campaign", "open_req03_current_target"),
+    "sglang_owned_req03_run": (".req03_campaign", "execute_req03_campaign"),
     "sglang_owned_auth_subject_inputs": (".native_c.auth_subject_inputs", "prepare_subject_inputs"),
     "sglang_owned_role_authorization_check": (".native_c.role_authorization", "propose_check"),
     "sglang_owned_role_source_report_review": (".native_c.role_report", "review_role_report"),
@@ -191,6 +196,11 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-req03-field-v1" and executor == "role_route"
+                and version in RELEASES.values()):
+            from .req03_campaign import req03_field_factory
+
+            return req03_field_factory
         if (implementation == "sglang-owned-req08-field-v1" and executor == "input_validation"
                 and version in RELEASES.values()):
             from .req08_run import req08_field_factory
@@ -267,6 +277,10 @@ class SGLangProvider(EngineProvider):
             from .native_c.role_probe_execution import observed_role_route_recipe_files
 
             files |= observed_role_route_recipe_files()
+        if getattr(factory, "__module__", None) == __package__ + ".req03_campaign":
+            from .native_c.gateway_auth_launch import recipe_files
+
+            files |= recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".native_c.usage_activity_execution":
             from .native_c.usage_activity_execution import file_activity_recipe_files
 

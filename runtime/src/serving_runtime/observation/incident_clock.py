@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from serving_runtime.enforcement.attribution import (
-    CLOCK_MAX_DRIFT_PPM, read_identities, resolve_clock_sample, timestamp,
+    CLOCK_MAX_DRIFT_PPM, resolve_clock_sample, timestamp,
 )
+from serving_runtime.enforcement.clock_history import clock_evidence_for_session, read_clock_snapshot
 from serving_runtime.observation.window_reader import read_observation_window
 
 
@@ -59,13 +60,11 @@ def load_incident_clock_index(
     snapshot_path: str | Path | None = None,
     context: str | None = None,
 ) -> dict:
-    if not session:
-        return {}
     if snapshot_path is not None:
         if not context:
             raise ValueError("--clock-context is required with --clock-snapshot")
-        return read_identities(snapshot_path, context=context, archived=True)
-    if observation_path is None:
+        return read_clock_snapshot(snapshot_path, context=context, archived=True)
+    if not session or observation_path is None:
         return {}
     rows, _ = read_observation_window(
         observation_path, start_dt=start_dt, end_dt=end_dt, margin_s=60, max_read_bytes=8 * 1024 * 1024,
@@ -120,6 +119,7 @@ def resolve_incident_clock_window(
     if scope is None:
         return None
     node, session = scope
+    index = clock_evidence_for_session(index, session)
     samples = index.get("clock_samples")
     if not isinstance(samples, list) or len(samples) > 256:
         return None

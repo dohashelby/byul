@@ -18,10 +18,12 @@ from serving_runtime.enforcement.attribution import (
     snapshot_clock_resolver,
 )
 from serving_runtime.observation.query import QueryService
+from tools.tetragon_identities import IdentityCollector
 from serving_runtime.observation.request_attribution import (
     _PARTIAL,
     _attribution,
     _request_intervals,
+    attribute_incident_window,
     project_request_attribution,
 )
 from serving_runtime.observation.store import JsonlStore
@@ -236,6 +238,77 @@ class LateClockTests(GatewayJournalCase):
         self.assertEqual(result["clock_resolution"]["derivation"], "bridged")
         without = self.attribution(unbound)
         self.assertEqual((without["state"], without["reason"]), ("unknown", "clock_sample_missing"))
+
+    def test_gateway_and_incident_keep_the_prior_session_after_collector_restart(self):
+        self.append("a" * 32)
+        _, previous = identity_sample()
+        previous["clock_samples"] = [
+            clock(AT - timedelta(seconds=3), AT - timedelta(seconds=2), -10, 10, "1"),
+            clock(AT + timedelta(seconds=3), AT + timedelta(seconds=4), -12, 8, "2"),
+        ]
+        path = self.directory / "identities.json"
+        path.write_text(json.dumps(previous))
+        observations = self.directory / "observations.jsonl"
+        event = self.event(samples=()) | {"event_key": "d" * 64}
+        JsonlStore(observations).append(event)
+
+        def unavailable(*args, **kwargs):
+            raise OSError("API unavailable during the first cycle after reboot")
+
+        collector = IdentityCollector("kind-test", "serving", "app=engine", path, runner=unavailable)
+        self.assertEqual(collector.collect()["state"], "error")
+
+        incident = attribute_incident_window(
+            gateway_records_path=self.directory / "gateway_records.jsonl",
+            engine_audit_path=None,
+            observation_records_path=observations,
+            start_at=iso(AT - timedelta(seconds=1)),
+            end_at=iso(AT + timedelta(seconds=1)),
+            clock_snapshot_path=path,
+            clock_context="kind-test",
+        )
+        resolver = snapshot_clock_resolver(path, lambda: "kind-test")
+        gateway = self.attribution(event, late_clock=resolver)
+        cli = incident["events"][0]["request_attribution"]["request"]
+        for result in (gateway, cli):
+            self.assertEqual(result.get("clock_derivation"), "bridged")
+            self.assertEqual(result["clock"]["gateway_observation_session_id"], _SESSION)
+            self.assertEqual([row["request_id"] for row in result["candidates"]], ["a" * 32])
+        archive = path.with_name(path.name + ".prev")
+        self.assertEqual(archive.stat().st_mode & 0o777, 0o640)
+        before = archive.read_bytes()
+        collector.collect()
+        self.assertEqual(archive.read_bytes(), before)
+
+        new_session = "f" * 32
+        replacement = dict(previous, generated_at=datetime.now(timezone.utc).isoformat(), clock_samples=[
+            clock(AT + timedelta(minutes=1), AT + timedelta(minutes=1, seconds=1), 0, 10, "3", session=new_session)
+        ])
+        restarted = IdentityCollector(
+            "kind-test", "serving", "app=engine", path, gateway_pod="gateway", gateway_session=new_session,
+        )
+        restarted._publish(replacement)
+        new_resolver = snapshot_clock_resolver(path, lambda: "kind-test")
+        self.assertEqual(new_resolver("node", AT)[1]["derivation"], "bridged")
+        self.assertEqual(new_resolver("node", AT + timedelta(minutes=1))[1]["derivation"], "direct")
+        self.assertIsNone(new_resolver("another-node", AT)[0])
+        self.assertIsNone(snapshot_clock_resolver(path, lambda: "other")("node", AT)[0])
+
+    def test_late_clock_cannot_mix_or_choose_overlapping_sessions(self):
+        from serving_runtime.enforcement.clock_history import resolve_snapshot_clock
+
+        old = clock(AT - timedelta(seconds=3), AT - timedelta(seconds=2), 0, 10, "1")
+        other_session = "f" * 32
+        after = clock(AT + timedelta(seconds=2), AT + timedelta(seconds=3), 0, 10, "2", session=other_session)
+        archive = {"clock_samples": [after], "clock_history": {_SESSION: [old]}}
+        self.assertIsNone(resolve_snapshot_clock(archive, node="node", at=AT)[0])
+
+        old_direct = clock(AT, AT + timedelta(seconds=1), 0, 10, "3")
+        current_direct = clock(AT, AT + timedelta(seconds=1), 0, 10, "4", session=other_session)
+        archive = {"clock_samples": [current_direct], "clock_history": {_SESSION: [old_direct]}}
+        sample, resolution = resolve_snapshot_clock(archive, node="node", at=AT)
+        self.assertIsNone(sample)
+        self.assertEqual(resolution["reason"], "gateway_session_ambiguous")
 
     def test_snapshot_resolver_reports_an_unavailable_snapshot(self):
         resolver = snapshot_clock_resolver(self.directory / "missing.json", lambda: "kind-test")

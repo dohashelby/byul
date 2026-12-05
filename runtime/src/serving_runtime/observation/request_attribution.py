@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import re
 
-from serving_runtime.enforcement.attribution import clock_sample_window, resolve_clock_sample, timestamp
+from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
+from serving_runtime.enforcement.clock_history import resolve_snapshot_clock
 from serving_runtime.enforcement.events import EventError, UnsupportedTetragonEvent, parse_tetragon
 from serving_runtime.observation.engine_receipts import REQUEST_ID
 from serving_runtime.observation.incident_clock import (
@@ -751,7 +752,11 @@ def attribute_incident_window(
     projected = project_request_attribution(
         obs_rows,
         gw_adapter,
-        late_clock=(lambda node, at: resolve_clock_sample(clock_index, node=node, at=at, session=session)) if session else None,
+        late_clock=(
+            lambda node, at: resolve_snapshot_clock(
+                clock_index, node=node, at=at, session=session if clock_snapshot_path is None else None
+            )
+        ) if session or clock_snapshot_path is not None else None,
         engine_audit_path=engine_audit_path,
         audit_bundle=audit_bundle,
     )

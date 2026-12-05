@@ -11,6 +11,7 @@ import re
 import time
 
 from serving_runtime.enforcement.attribution import KERNEL_DATA, SCHEMA
+from serving_runtime.enforcement.clock_history import history_path, retire_clock_snapshot
 from serving_runtime.enforcement.tetragon import comparable_spec
 from tools.tetragon_trial import atomic_json, run
 from tools.k8s_observation_feed import check_reader_group
@@ -130,6 +131,8 @@ class IdentityCollector:
         # Recent clock samples kept across snapshots so an event that falls
         # between two short measurement brackets can still be bounded.
         self._clock_history = []
+        self._published_clock_session = None
+        self._has_published = False
         if (gateway_pod is None) != (gateway_session is None) or (
             gateway_session is not None and not re.fullmatch(r"[0-9a-f]{32}", gateway_session)
         ):
@@ -429,8 +432,18 @@ class IdentityCollector:
             for coverage in result["node_coverage"]:
                 coverage["clock_sample"] = False
         result["generated_at"] = datetime.now(timezone.utc).isoformat()
-        atomic_json(self.output, result, mode=0o640, reader_gid=self.reader_gid)
+        self._publish(result)
         return result
+
+    def _publish(self, result):
+        session = self.gateway_session if result.get("clock_samples") else None
+        if not self._has_published or session != self._published_clock_session:
+            retired = retire_clock_snapshot(self.output, context=self.context)
+            if retired is not None:
+                atomic_json(history_path(self.output), retired, mode=0o640, reader_gid=self.reader_gid)
+        atomic_json(self.output, result, mode=0o640, reader_gid=self.reader_gid)
+        self._published_clock_session = session
+        self._has_published = True
 
 
 def main():

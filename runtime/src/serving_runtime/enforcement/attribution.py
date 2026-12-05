@@ -107,6 +107,14 @@ def _derived_reference(kind, samples):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def qualified_direct_clock_sample(sample):
+    """Check the direct sample and its original measurement digest before archiving."""
+    if not isinstance(sample, dict) or sample.get("derivation") not in (None, "direct"):
+        return False
+    window, _ = clock_sample_check(sample, node=sample.get("node"), at=timestamp(sample.get("sampled_at")))
+    return window is not None and _clock_sample_digest_matches(sample)
+
+
 def _well_formed_for_node(sample, node):
     """True when a sample is valid for its own bracket (ignoring the event time)."""
     if not isinstance(sample, dict):
@@ -154,6 +162,15 @@ def _bridge(before, after, at):
     """Bound the offset at ``at`` from the nearest samples on each side."""
     if before["gateway_observation_session_id"] != after["gateway_observation_session_id"]:
         return None, "session_conflict"
+    before_measurement, after_measurement = before.get("measurement"), after.get("measurement")
+    if isinstance(before_measurement, dict) and isinstance(after_measurement, dict):
+        if any(before_measurement.get(key) != after_measurement.get(key) for key in ("gateway", "tetragon_pod_uid")):
+            return None, "clock_source_changed"
+        before_first = before_measurement.get("first")
+        after_first = after_measurement.get("first")
+        if isinstance(before_first, dict) and isinstance(after_first, dict):
+            if before_first.get("node_boot_sha256") != after_first.get("node_boot_sha256"):
+                return None, "clock_source_changed"
     gap_start, gap_end = timestamp(before["valid_until"]), timestamp(after["valid_from"])
     if gap_end - gap_start > CLOCK_MAX_BRIDGE:
         return None, "bridge_gap_too_long"
@@ -257,6 +274,8 @@ def snapshot_clock_resolver(path, context_supplier, *, cache_s=1.0, monotonic=No
     import threading
     import time
 
+    from .clock_history import read_clock_snapshot, resolve_snapshot_clock
+
     monotonic = monotonic or time.monotonic
     lock = threading.Lock()
     cache = {"read_at": None, "index": None, "context": None}
@@ -268,11 +287,11 @@ def snapshot_clock_resolver(path, context_supplier, *, cache_s=1.0, monotonic=No
         with lock:
             now = monotonic()
             if cache["read_at"] is None or now - cache["read_at"] > cache_s or cache["context"] != context:
-                cache.update(read_at=now, index=read_identities(path, context=context, archived=archived), context=context)
+                cache.update(read_at=now, index=read_clock_snapshot(path, context=context, archived=archived), context=context)
             index = cache["index"]
-        if not isinstance(index, dict) or index.get("state") != "ok":
+        if index.get("state") != "ok" and not index.get("clock_history"):
             return None, {"node_samples": 0, "derivation": None, "reason": "identity_snapshot_unavailable", "rejections": {}}
-        return resolve_clock_sample(index, node=node, at=at, session=session)
+        return resolve_snapshot_clock(index, node=node, at=at, session=session)
 
     return resolve
 

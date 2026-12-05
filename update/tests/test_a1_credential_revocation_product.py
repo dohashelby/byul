@@ -101,7 +101,7 @@ class World(BaseWorld):
 
 def inputs(tmp_path,group,target,mode,factory,patch,loop):
     environment=group.env.model_copy(deep=True);environment.model.id='EXAMPLE-model';environment.model.revision='EXAMPLE-revision';environment.model.inventory_sha256='b'*64
-    if mode=='version032':environment.engine.version='0.32.0'
+    if mode=='version032':environment.engine.version='0.99.0'
     group.env=environment.seal();target=deepcopy(target);target['environment_ref']=group.env.ref().model_dump(mode='json')
     world=World(group,target,mode,factory,patch,loop);derive(baseline_pack().path,tmp_path/'pack');pack=load_pack(tmp_path/'pack');now=utcnow()
     deadline=now+timedelta(seconds=30) if mode=='before-deadline' else now-timedelta(seconds=30)

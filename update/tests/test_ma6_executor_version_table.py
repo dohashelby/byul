@@ -20,7 +20,7 @@ def test_every_engine_bound_executor_has_a_catalog_feature_and_the_reference_rel
         assert resolve_executor(executor, 'kubernetes', engine='vllm', version='0.31.0') is not None
 
 
-@pytest.mark.parametrize('version', ['0.7.0', '0.30.0'])
+@pytest.mark.parametrize('version', ['0.7.0', '0.30.0', '0.32.0', '0.33.0'])
 def test_external_observation_executors_open_on_both_mvp_releases(version):
     for executor in sorted(EXTERNAL):
         assert resolve_executor(executor, 'kubernetes', engine='vllm', version=version) is not None, executor
@@ -28,7 +28,7 @@ def test_external_observation_executors_open_on_both_mvp_releases(version):
         assert support.profile == 'vllm-external-observation/1' and not support.runtime_qualified
 
 
-@pytest.mark.parametrize('version', ['0.7.0', '0.30.0'])
+@pytest.mark.parametrize('version', ['0.7.0', '0.30.0', '0.32.0', '0.33.0'])
 def test_each_closed_engine_bound_executor_records_its_cause(version):
     provider = get_provider('vllm')
     closed = [e for e in ENGINE_BOUND if resolve_executor(e, 'kubernetes', engine='vllm', version=version) is None]

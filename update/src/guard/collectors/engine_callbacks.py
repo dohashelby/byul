@@ -22,6 +22,7 @@ def _sources():
     root = Path(sensor.__file__).parent
     values = {f'{PACKAGE}/{name}.py': (root / f'{name}.py').read_bytes() for name in MODULES}
     values[f'{PACKAGE}/assets/vllm_observer_pin_rows.json'] = (root / 'assets/vllm_observer_pin_rows.json').read_bytes()
+    values[f'{PACKAGE}/assets/vllm_observer_release_rows.json'] = (root / 'assets/vllm_observer_release_rows.json').read_bytes()
     values[f'{PACKAGE}/__init__.py'] = b''
     values['sitecustomize.py'] = SITECUSTOMIZE.encode()
     return values

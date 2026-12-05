@@ -34,6 +34,8 @@ from guard.store.packs import get_pack, put_pack
 from tools import lif14_profiler_cpu as component_gate
 
 PROFILE = 'byul-req13-error-kubernetes-producer/1'
+# Same release list as guard.adapters.kubernetes_response_error (docs/dev-1/vllm-032-033-pin-compare.md).
+SUPPORTED_ENGINE_VERSIONS = ('0.31.0', '0.32.0', '0.33.0')
 CAPTURE_SCHEMA = 'byul-req13-error-kubernetes-capture/1'
 CAPTURE_PROFILE = 'kubernetes-owned-validation-error-http-v1'
 SOURCE_PROFILE = 'vllm-031-validation-error'
@@ -215,7 +217,7 @@ def _project(record, env, target, api_model, allowed_fields):
     safe['cleanup']['error_sha256'] = sorted({h for h in cleanup.get('error_sha256', []) if _sha(h)}) if isinstance(cleanup.get('error_sha256'), list) else []
     observation = record.get('error_observation')
     primary = requests.get('req13-error-primary', {})
-    if (record.get('api_model_sha256') == alias_hash and env.engine.version == '0.31.0' and record['attempted_requests'] >= 2 and primary.get('attempted') is True
+    if (record.get('api_model_sha256') == alias_hash and env.engine.version in SUPPORTED_ENGINE_VERSIONS and record['attempted_requests'] >= 2 and primary.get('attempted') is True
             and primary.get('binding_verified') is True and _sha(primary.get('raw_response_bytes_sha256'))
             and isinstance(observation, dict) and type(observation.get('outcome')) is int and 400 <= observation['outcome'] <= 599):
         fields = observation.get('field_path_sha256')

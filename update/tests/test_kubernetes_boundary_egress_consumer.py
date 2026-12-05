@@ -199,7 +199,7 @@ def test_unsupported_scope_or_input_has_no_external_operation(monkeypatch, damag
     ctx, receiver, world = context(monkeypatch, "normal")
     args = {"receiver_target": receiver, "actor_spec": deepcopy(ACTOR), "connect_timeout": .1, "total_timeout": 10}
     if damage == "lab": ctx.cprobe.lab = False
-    elif damage == "engine": ctx.cprobe.engine_version = "0.32.0"
+    elif damage == "engine": ctx.cprobe.engine_version = "0.99.0"
     elif damage == "profile": ctx.cprobe.profile = "other"
     elif damage == "target": ctx.cprobe.target_sha256 = "0" * 64
     elif damage == "check": ctx.check = baseline_pack().checks["PLT-07"]

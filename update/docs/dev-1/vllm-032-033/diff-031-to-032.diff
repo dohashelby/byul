@@ -1,0 +1,1664 @@
+--- reference/vllm.distributed.device_communicators.custom_all_reduce:CustomAllreduce.__init__
++++ side/vllm.distributed.device_communicators.custom_all_reduce:CustomAllreduce.__init__
+@@ -12,4 +12,6 @@
+         ),
+         symm_mem_enabled=False,
++        *,
++        register_graph_buffers: bool = True,
+     ) -> None:
+         """Args:
+@@ -18,4 +20,5 @@
+             device: the device to bind the CustomAllreduce to. If None,
+                 it will be bound to f"cuda:{local_rank}".
++            register_graph_buffers: whether graph capture IPC-registers its buffers.
+         It is the caller's responsibility to make sure each communicator
+         is bind to a unique device, and all communicators in this group
+@@ -24,4 +27,5 @@
+         """
+         self._IS_CAPTURING = False
++        self._capture_registered = register_graph_buffers
+         self._ptr = 0
+         self.disabled = True
+@@ -45,4 +49,5 @@
+         self.mnnvl_multimem_rs_multicast_ptr = 0
+         self.mnnvl_only = False
++        self.batch_invariant = envs.VLLM_BATCH_INVARIANT
+ 
+         if not custom_ar:
+
+--- reference/vllm.distributed.device_communicators.custom_all_reduce:CustomAllreduce.all_reduce
++++ side/vllm.distributed.device_communicators.custom_all_reduce:CustomAllreduce.all_reduce
+@@ -10,9 +10,13 @@
+         if out is None:
+             out = torch.empty_like(inp)
+-        if registered:
+-            ops.all_reduce(self._ptr, inp, out, 0, 0)
+-        else:
+-            ops.all_reduce(
+-                self._ptr, inp, out, self.buffer_ptrs[self.rank], self.max_size
+-            )
++        chunk_numel = self.max_size // inp.element_size()
++        if inp.numel() <= chunk_numel:
++            self._all_reduce_chunk(inp, out, registered)
++            return out
++        # Storage-order views: the gate only admits one contiguous block.
++        flat_inp = inp.as_strided((inp.numel(),), (1,), inp.storage_offset())
++        flat_out = out.as_strided((out.numel(),), (1,), out.storage_offset())
++        for start in range(0, flat_inp.numel(), chunk_numel):
++            end = start + chunk_numel
++            self._all_reduce_chunk(flat_inp[start:end], flat_out[start:end], registered)
+         return out
+--- reference/vllm.model_executor.model_loader.base_loader:BaseModelLoader.load_model
++++ side/vllm.model_executor.model_loader.base_loader:BaseModelLoader.load_model
+@@ -11,4 +11,5 @@
+         with set_default_torch_dtype(model_config.dtype):
+             with target_device:
++                time_before_load = time.perf_counter()
+                 model = self.create_model(
+                     vllm_config=vllm_config,
+@@ -16,7 +17,17 @@
+                     prefix=prefix,
+                 )
++                time_after_load = time.perf_counter()
++                logger.info_once(
++                    "Initializing model took %.6f seconds",
++                    time_after_load - time_before_load,
++                )
+ 
+             logger.debug("Loading weights on %s ...", load_device)
+             self.load_weights(model, model_config)
++
++            # Release transient tensors held by PyTorch's caching allocator
++            # before weight post-processing and raw CUDA driver allocations.
++            gc.collect()
++            torch.accelerator.empty_cache()
+ 
+             # Log peak GPU memory after loading weights. This is needed
+@@ -35,4 +46,8 @@
+ 
+             process_weights_after_loading(model, model_config, target_device)
++            log_online_quantization_time(vllm_config)
++
++            gc.collect()
++            torch.accelerator.empty_cache()
+ 
+         return model.eval()
+--- reference/vllm.model_executor.model_loader.default_loader:DefaultModelLoader._get_weights_iterator
++++ side/vllm.model_executor.model_loader.default_loader:DefaultModelLoader._get_weights_iterator
+@@ -31,4 +31,8 @@
+                     f"{self._encoder_only_lm_prefixes}"
+                 )
++        if source.is_unused_weight is not None and use_safetensors:
++            hf_weights_files = filter_safetensors_files_by_weight_name(
++                hf_weights_files, source.is_unused_weight
++            )
+         if self.load_config.load_format == "npcache":
+             # Currently np_cache only support *.bin checkpoints
+@@ -51,4 +55,5 @@
+                     hf_weights_files,
+                     self.load_config.use_tqdm_on_load,
++                    local_expert_ids=self.local_expert_ids,
+                 )
+             else:
+
+--- reference/vllm.model_executor.model_loader.default_loader:DefaultModelLoader._prepare_weights
++++ side/vllm.model_executor.model_loader.default_loader:DefaultModelLoader._prepare_weights
+@@ -102,7 +102,9 @@
+                     revision=revision,
+                 )
+-            hf_weights_files = filter_duplicate_safetensors_files(
+-                hf_weights_files, hf_folder, index_file
+-            )
++            # only filter the weights from index without explicit allow patterns
++            if allow_patterns_overrides is None:
++                hf_weights_files = filter_duplicate_safetensors_files(
++                    hf_weights_files, hf_folder, index_file
++                )
+         else:
+             hf_weights_files = filter_files_not_needed_for_inference(hf_weights_files)
+
+--- reference/vllm.model_executor.model_loader.default_loader:DefaultModelLoader.get_all_weights
++++ side/vllm.model_executor.model_loader.default_loader:DefaultModelLoader.get_all_weights
+@@ -10,4 +10,5 @@
+             fall_back_to_pt=getattr(model, "fall_back_to_pt_during_load", True),
+             allow_patterns_overrides=getattr(model, "allow_patterns_overrides", None),
++            is_unused_weight=getattr(model, "is_unused_checkpoint_weight", None),
+         )
+         yield from self._get_weights_iterator(primary_weights)
+
+--- reference/vllm.model_executor.model_loader.default_loader:DefaultModelLoader.load_weights
++++ side/vllm.model_executor.model_loader.default_loader:DefaultModelLoader.load_weights
+@@ -30,3 +30,5 @@
+         )
+         if enable_weights_track:
+-            self.track_weights_loading(model, loaded_weights)+            self.track_weights_loading(
++                model, loaded_weights, quantized=model_config.quantization is not None
++            )
+--- reference/vllm.model_executor.model_loader.default_loader:DefaultModelLoader.track_weights_loading
++++ side/vllm.model_executor.model_loader.default_loader:DefaultModelLoader.track_weights_loading
+@@ -1,4 +1,7 @@
+     def track_weights_loading(
+-        self, model: nn.Module, loaded_weights: set[str] | None
++        self,
++        model: nn.Module,
++        loaded_weights: set[str] | None,
++        quantized: bool = False,
+     ) -> None:
+         weights_to_load = {name for name, _ in model.named_parameters()}
+@@ -14,5 +17,26 @@
+                 # which can be missing in checkpoints
+                 if has_online_quant or has_postprocess_quant:
+-                    for param_name, _ in module.named_parameters():
++                    for param_name, param in module.named_parameters():
++                        # On a quantized model, every parameter has to come from
++                        # the checkpoint except those a checkpoint cannot carry:
++                        # - online quantization (uses_meta_device) quantizes the
++                        #   weights while loading, so its parameters do not map
++                        #   to checkpoint tensors;
++                        # - KV-cache quantization parameters (BaseKVCacheMethod)
++                        #   fall back to defaults when a checkpoint has none;
++                        # - empty placeholders hold no data, e.g. the qzeros
++                        #   moe_wna16 registers for symmetric GPTQ;
++                        # - _CONFIG_BUILT_PARAMS come from the quantization config.
++                        # Unquantized models, where this check runs by default,
++                        # keep the module-wide exemption.
++                        if (
++                            quantized
++                            and not has_online_quant
++                            and not isinstance(quant_method, BaseKVCacheMethod)
++                            and param.numel() > 0
++                            and param_name.rsplit(".", 1)[-1]
++                            not in _CONFIG_BUILT_PARAMS
++                        ):
++                            continue
+                         full_name = f"{name}.{param_name}" if name else param_name
+                         loaded_weights.add(full_name)
+
+--- reference/vllm.model_executor.model_loader.weight_utils:instanttensor_weights_iterator
++++ side/vllm.model_executor.model_loader.weight_utils:instanttensor_weights_iterator
+@@ -2,4 +2,5 @@
+     hf_weights_files: list[str],
+     use_tqdm_on_load: bool,
++    local_expert_ids: set[int] | None = None,
+ ) -> Generator[tuple[str, torch.Tensor], None, None]:
+     """Iterate over the weights in the model safetensor files
+@@ -25,4 +26,21 @@
+     device = current_platform.current_device()
+ 
++    extra_kwargs: dict[str, Any] = {}
++    if local_expert_ids is not None:
++        checkpoint_names: list[str] = []
++        for path in hf_weights_files:
++            with safe_open(path, framework="pt") as metadata:
++                checkpoint_names.extend(metadata.keys())  # noqa: SIM118
++        # Every rank must make the same decision about collective loading.
++        empty_expert_ids: set[int] = set()
++        if any(should_skip_weight(name, empty_expert_ids) for name in checkpoint_names):
++            process_group = None
++            extra_kwargs["tensor_filter"] = [
++                name
++                for name in checkpoint_names
++                if not should_skip_weight(name, local_expert_ids)
++            ]
++            extra_kwargs["tensor_name_match_mode"] = "exact"
++
+     # copy=True yields tensors that own their memory, staying valid after the
+     # context exits or InstantTensor reuses its buffer.
+@@ -33,4 +51,5 @@
+         process_group=process_group,
+         copy=True,
++        **extra_kwargs,
+     ) as f:
+         # Track bytes so the bar reports load throughput (GB/s).
+
+--- reference/vllm.model_executor.models.utils:AutoWeightsLoader._load_param
++++ side/vllm.model_executor.models.utils:AutoWeightsLoader._load_param
+@@ -24,4 +24,20 @@
+                 )
+ 
++            if param.dtype != weight_data.dtype:
++                # An exact widening -- an fp32 accumulator reading a bf16
++                # table, say -- keeps every stored value, so it is a debug
++                # line. Every other mismatch still warns.
++                exact_widening = weight_data.dtype in (
++                    torch.float16,
++                    torch.bfloat16,
++                    torch.float32,
++                ) and param.dtype in (torch.float32, torch.float64)
++                (logger.debug if exact_widening else logger.warning)(
++                    "Attempted to load weight %s with dtype %s into "
++                    "parameter with dtype %s",
++                    weight_qualname,
++                    weight_data.dtype,
++                    param.dtype,
++                )
+             weight_loader = getattr(param, "weight_loader", default_weight_loader)
+             weight_loader(param, weight_data)
+
+--- reference/vllm.profiler.wrapper:TorchProfilerWrapper._stop
++++ side/vllm.profiler.wrapper:TorchProfilerWrapper._stop
+@@ -5,5 +5,5 @@
+         if self.dump_device_time_total:
+             table = self._build_profiler_table(sort_key="self_device_time_total")
+-            self._write_profiler_table(rank, table)
++            self._write_profiler_table(table)
+ 
+             # only print profiler results on rank 0
+@@ -15,5 +15,5 @@
+                 sort_key="self_cpu_time_total", row_limit=50
+             )
+-            self._write_profiler_table(rank, table)
++            self._write_profiler_table(table)
+ 
+             # only print profiler results on rank 0
+
+--- reference/vllm.profiler.wrapper:WorkerProfiler.start
++++ side/vllm.profiler.wrapper:WorkerProfiler.start
+@@ -1,11 +1,26 @@
+-    def start(self) -> None:
++    def start(
++        self,
++        *,
++        delay_iterations: int | None = None,
++        max_iterations: int | None = None,
++    ) -> None:
+         """Attempt to start the profiler, accounting for delayed starts."""
+-        if self._active:
+-            logger.debug(
+-                "start_profile received when profiler is already active. "
+-                "Ignoring request."
++        with self._lifecycle_lock:
++            if self._active:
++                logger.debug(
++                    "start_profile received when profiler is already active. "
++                    "Ignoring request."
++                )
++                return
++            validate_profile_iteration_bounds(delay_iterations, max_iterations)
++            self._delay_iters = (
++                self._default_delay_iters
++                if delay_iterations is None
++                else delay_iterations
+             )
+-            return
+-        self._active = True
+-        if self._delay_iters == 0:
+-            self._call_start()+            self._max_iters = (
++                self._default_max_iters if max_iterations is None else max_iterations
++            )
++            self._active = True
++            if self._delay_iters == 0:
++                self._call_start()
+--- reference/vllm.profiler.wrapper:WorkerProfiler.stop
++++ side/vllm.profiler.wrapper:WorkerProfiler.stop
+@@ -1,13 +1,15 @@
+     def stop(self) -> None:
+         """Attempt to stop the profiler, accounting for overlapped calls."""
+-        if not self._active:
+-            logger.debug(
+-                "stop_profile received when profiler is not active. Ignoring request."
+-            )
+-            return
+-        self._active = False
+-        self._active_iteration_count = 0
+-        self._profiling_for_iters = 0
++        with self._lifecycle_lock:
++            if not self._active:
++                logger.debug(
++                    "stop_profile received when profiler is not active. "
++                    "Ignoring request."
++                )
++                return
++            self._active = False
++            self._active_iteration_count = 0
++            self._profiling_for_iters = 0
+ 
+-        if self._running:
+-            self._call_stop()+            if self._running:
++                self._call_stop()
+--- reference/vllm.renderers.online_renderer:OnlineRenderer.preprocess_chat
++++ side/vllm.renderers.online_renderer:OnlineRenderer.preprocess_chat
+@@ -40,5 +40,5 @@
+         )
+ 
+-        reuse_ids = _reused_prompt_token_ids(request)
++        reuse_ids = _reused_prompt_token_ids(request, renderer, messages)
+         if reuse_ids:
+             # Decode-side token reuse: feed the forwarded ids straight to the
+@@ -81,5 +81,6 @@
+             )
+             should_adjust_request = (
+-                parser.reasoning_parser_cls is not None
++                parser.always_adjust_request
++                or parser.reasoning_parser_cls is not None
+                 or tool_choice != "none"
+                 or is_mistral_grammar_eligible
+
+--- reference/vllm.renderers.online_renderer:_reused_prompt_token_ids
++++ side/vllm.renderers.online_renderer:_reused_prompt_token_ids
+@@ -1,3 +1,5 @@
+-def _reused_prompt_token_ids(request: Any) -> list[int] | None:
++def _reused_prompt_token_ids(
++    request: Any, renderer: BaseRenderer, messages: list[Any] | None = None
++) -> list[int] | None:
+     """Pop prompt token ids forwarded for decode-side reuse, if any.
+ 
+@@ -5,7 +7,40 @@
+     ``kv_transfer_params`` so the decode stage can skip re-tokenizing. Removing
+     the key keeps the id list out of the engine's sampling metadata.
++
++    Returns None without checking the ids when ``echo`` is set or ``messages``
++    has non-text content, since both need ``messages`` to be rendered.
++    Otherwise raises VLLMValidationError if the ids are malformed or out of
++    vocabulary.
+     """
+     kv = getattr(request, "kv_transfer_params", None)
+     if not isinstance(kv, dict):
+         return None
+-    return kv.pop("prompt_token_ids", None) or None+    ids = kv.pop("prompt_token_ids", None)
++    if ids is None:
++        return None
++    if getattr(request, "echo", False):
++        logger.debug(
++            "Ignoring kv_transfer_params['prompt_token_ids']: "
++            "echo is set, so messages are rendered instead."
++        )
++        return None
++    if has_non_text_content(messages):
++        logger.debug(
++            "Ignoring kv_transfer_params['prompt_token_ids']: "
++            "messages have non-text content and are rendered instead."
++        )
++        return None
++    # bool is an int subclass, hence the exact type check.
++    if (
++        not isinstance(ids, list)
++        or not ids
++        or any(type(x) is not int or x < 0 for x in ids)
++    ):
++        raise VLLMValidationError(
++            "`kv_transfer_params['prompt_token_ids']` must be a non-empty list "
++            "of non-negative integers.",
++            parameter="kv_transfer_params.prompt_token_ids",
++        )
++    # The engine checks this too, but only after a streamed response starts.
++    renderer.validate_token_ids(ids, parameter="kv_transfer_params.prompt_token_ids")
++    return ids
+--- reference/vllm.v1.attention.backends.flash_attn:FlashAttentionImpl.forward
++++ side/vllm.v1.attention.backends.flash_attn:FlashAttentionImpl.forward
+@@ -98,182 +98,152 @@
+             value_cache = value_cache.view(current_platform.fp8_dtype())
+ 
+-        if not attn_metadata.use_cascade:
+-            cu_seqlens_q = attn_metadata.query_start_loc
+-            seqused_k = attn_metadata.seq_lens
+-            max_seqlen_q = attn_metadata.max_query_len
+-            max_seqlen_k = attn_metadata.max_seq_len
+-            block_table = attn_metadata.block_table
+-            scheduler_metadata = attn_metadata.scheduler_metadata
+-
+-            descale_shape = (cu_seqlens_q.shape[0] - 1, self.num_kv_heads)
+-
+-            q_descale = (
+-                layer._q_scale.expand(descale_shape)
+-                if self.supports_quant_query_input
+-                else None
+-            )
+-            k_descale = layer._k_scale.expand(descale_shape)
+-            v_descale = layer._v_scale.expand(descale_shape)
+-
+-            if self.dcp_world_size > 1:
+-                self._forward_with_dcp(
+-                    query[:num_actual_tokens],
+-                    key[:num_actual_tokens],
+-                    value[:num_actual_tokens],
+-                    key_cache,
+-                    value_cache,
+-                    output[:num_actual_tokens],
+-                    attn_metadata,
+-                    q_descale=q_descale,
+-                    k_descale=k_descale,
+-                    v_descale=v_descale,
++        cu_seqlens_q = attn_metadata.query_start_loc
++        seqused_k = attn_metadata.seq_lens
++        max_seqlen_q = attn_metadata.max_query_len
++        max_seqlen_k = attn_metadata.max_seq_len
++        block_table = attn_metadata.block_table
++        scheduler_metadata = attn_metadata.scheduler_metadata
++
++        descale_shape = (cu_seqlens_q.shape[0] - 1, self.num_kv_heads)
++
++        q_descale = (
++            layer._q_scale.expand(descale_shape)
++            if self.supports_quant_query_input
++            else None
++        )
++        k_descale = layer._k_scale.expand(descale_shape)
++        v_descale = layer._v_scale.expand(descale_shape)
++
++        if self.dcp_world_size > 1:
++            self._forward_with_dcp(
++                query[:num_actual_tokens],
++                key[:num_actual_tokens],
++                value[:num_actual_tokens],
++                key_cache,
++                value_cache,
++                output[:num_actual_tokens],
++                attn_metadata,
++                q_descale=q_descale,
++                k_descale=k_descale,
++                v_descale=v_descale,
++            )
++            return output
++        else:
++            causal = attn_metadata.causal
++            is_dynamic_causal = isinstance(causal, torch.Tensor)
++
++            # The layer's own window wins over the group's: one KV cache
++            # group can hold both windowed and global layers (e.g. Gemma-3
++            # with the hybrid KV cache manager disabled), and the group spec
++            # cannot describe both.
++            window = _maybe_symmetrize_window(self.sliding_window, causal)
++            sliding_window_size: list[int] | None = (
++                list(window) if window is not None else None
++            )
++
++            mm_prefix_query_ranges = attn_metadata.mm_prefix_query_range_tensor
++            mm_mask_mod = None
++            mm_aux = None
++            if (
++                mm_prefix_query_ranges is not None
++                and not is_dynamic_causal
++                and causal is True
++                and self.vllm_flash_attn_version == 4
++            ):
++                # Triton convention: 1 + window_size[0]. Global layers store
++                # (-1, -1) → sw stays None.
++                layer_window = self.sliding_window
++                sw_val = (
++                    1 + layer_window[0]
++                    if layer_window is not None and layer_window[0] >= 0
++                    else None
+                 )
+-                return output
+-            else:
+-                causal = attn_metadata.causal
+-                is_dynamic_causal = isinstance(causal, torch.Tensor)
+-
+-                # The layer's own window wins over the group's: one KV cache
+-                # group can hold both windowed and global layers (e.g. Gemma-3
+-                # with the hybrid KV cache manager disabled), and the group spec
+-                # cannot describe both.
+-                window = _maybe_symmetrize_window(self.sliding_window, causal)
+-                sliding_window_size: list[int] | None = (
+-                    list(window) if window is not None else None
++                # Gemma4: also clamp the bidirectional block to the
++                # sliding window when the layer opts in
++                # (mm_prefix_clamp_sliding_window flag from PR #47217).
++                mm_clamp_sw = 0
++                if (
++                    getattr(layer, "mm_prefix_clamp_sliding_window", False)
++                    and sw_val is not None
++                ):
++                    mm_clamp_sw = sw_val
++                mm_mask_mod = _make_mm_prefix_mask_mod(
++                    sliding_window=mm_clamp_sw,
++                    sliding_window_left=sw_val,
+                 )
+-
+-                mm_prefix_query_ranges = attn_metadata.mm_prefix_query_range_tensor
+-                mm_mask_mod = None
+-                mm_aux = None
+-                if (
+-                    mm_prefix_query_ranges is not None
+-                    and not is_dynamic_causal
+-                    and causal is True
+-                    and self.vllm_flash_attn_version == 4
+-                ):
+-                    # Triton convention: 1 + window_size[0]. Global layers store
+-                    # (-1, -1) → sw stays None.
+-                    layer_window = self.sliding_window
+-                    sw_val = (
+-                        1 + layer_window[0]
+-                        if layer_window is not None and layer_window[0] >= 0
+-                        else None
++                mm_aux = [mm_prefix_query_ranges, attn_metadata.query_start_loc]
++                # mm_prefix is (causal ∧ window) ∨ bidirectional-range —
++                # not ⊆ causal. FA #155 stopped auto-clearing causal/local
++                # when mask_mod is set, so the caller must disable them or
++                # the built-in causal path shorts out / clips the mask_mod.
++                causal = False
++                sliding_window_size = None
++
++            # R-SWA: use CuTE-DSL mask_mod on FA4 for exact token-level
++            # mask without block-size approximation.  The mask_mod encodes
++            # "causal AND (kv < prefix_len OR q - kv < rswa_window)", which
++            # supersedes any FA-layer sliding_window_size parameter.
++            rswa_mask_mod_fn = None
++            rswa_aux = None
++            if (
++                attn_metadata.rswa_prefix_lens is not None
++                and self.vllm_flash_attn_version == 4
++                and not is_dynamic_causal
++            ):
++                rswa_mask_mod_fn = _make_rswa_mask_mod()
++                rswa_aux = [
++                    attn_metadata.rswa_prefix_lens.to(torch.int32),
++                    attn_metadata.rswa_window_tensor,  # pre-allocated CUDA tensor
++                ]
++                # mask_mod fully expresses R-SWA; disable FA's own window.
++                sliding_window_size = None
++
++            dynamic_causal = None
++            if isinstance(causal, torch.Tensor):
++                if self.vllm_flash_attn_version != 4:
++                    raise NotImplementedError(
++                        "Per-sequence causal requires FA4. Current version: "
++                        f"FA{self.vllm_flash_attn_version}"
+                     )
+-                    # Gemma4: also clamp the bidirectional block to the
+-                    # sliding window when the layer opts in
+-                    # (mm_prefix_clamp_sliding_window flag from PR #47217).
+-                    mm_clamp_sw = 0
+-                    if (
+-                        getattr(layer, "mm_prefix_clamp_sliding_window", False)
+-                        and sw_val is not None
+-                    ):
+-                        mm_clamp_sw = sw_val
+-                    mm_mask_mod = _make_mm_prefix_mask_mod(
+-                        sliding_window=mm_clamp_sw,
+-                        sliding_window_left=sw_val,
+-                    )
+-                    mm_aux = [mm_prefix_query_ranges, attn_metadata.query_start_loc]
+-                    # mm_prefix is (causal ∧ window) ∨ bidirectional-range —
+-                    # not ⊆ causal. FA #155 stopped auto-clearing causal/local
+-                    # when mask_mod is set, so the caller must disable them or
+-                    # the built-in causal path shorts out / clips the mask_mod.
+-                    causal = False
+-                    sliding_window_size = None
+-
+-                # R-SWA: use CuTE-DSL mask_mod on FA4 for exact token-level
+-                # mask without block-size approximation.  The mask_mod encodes
+-                # "causal AND (kv < prefix_len OR q - kv < rswa_window)", which
+-                # supersedes any FA-layer sliding_window_size parameter.
+-                rswa_mask_mod_fn = None
+-                rswa_aux = None
+-                if (
+-                    attn_metadata.rswa_prefix_lens is not None
+-                    and self.vllm_flash_attn_version == 4
+-                    and not is_dynamic_causal
+-                ):
+-                    rswa_mask_mod_fn = _make_rswa_mask_mod()
+-                    rswa_aux = [
+-                        attn_metadata.rswa_prefix_lens.to(torch.int32),
+-                        attn_metadata.rswa_window_tensor,  # pre-allocated CUDA tensor
+-                    ]
+-                    # mask_mod fully expresses R-SWA; disable FA's own window.
+-                    sliding_window_size = None
+-
+-                dynamic_causal = None
+-                if isinstance(causal, torch.Tensor):
+-                    if self.vllm_flash_attn_version != 4:
+-                        raise NotImplementedError(
+-                            "Per-sequence causal requires FA4. Current version: "
+-                            f"FA{self.vllm_flash_attn_version}"
+-                        )
+-                    dynamic_causal = causal
+-                    has_window = (
+-                        sliding_window_size is not None and sliding_window_size[1] >= 0
+-                    )
+-                    causal = not has_window
+-
+-                num_splits = attn_metadata.max_num_splits
+-                if self.fa4_hd256:
+-                    # hd256 requires page-aligned lengths, exact-width block
+-                    # tables, and no SplitKV.
+-                    num_pages = cdiv(max_seqlen_k, FA4_HD256_PAGE_SIZE)
+-                    max_seqlen_k = num_pages * FA4_HD256_PAGE_SIZE
+-                    block_table = block_table[:, :num_pages]
+-                    num_splits = 1
+-
+-                _FA4_DENSE_ATTENTION_KERNEL(
+-                    q=query[:num_actual_tokens],
+-                    k=key_cache,
+-                    v=value_cache,
+-                    out=output[:num_actual_tokens],
+-                    cu_seqlens_q=cu_seqlens_q,
+-                    max_seqlen_q=max_seqlen_q,
+-                    seqused_k=seqused_k,
+-                    max_seqlen_k=max_seqlen_k,
+-                    softmax_scale=self.scale,
+-                    causal=causal,
+-                    alibi_slopes=self.alibi_slopes,
+-                    window_size=sliding_window_size,
+-                    block_table=block_table,
+-                    softcap=self.logits_soft_cap,
+-                    scheduler_metadata=scheduler_metadata,
+-                    fa_version=self.vllm_flash_attn_version,
+-                    q_descale=q_descale,
+-                    k_descale=k_descale,
+-                    v_descale=v_descale,
+-                    dynamic_causal=dynamic_causal,
+-                    num_splits=num_splits,
+-                    s_aux=self.sinks,
+-                    mask_mod=rswa_mask_mod_fn or mm_mask_mod,
+-                    aux_tensors=rswa_aux or mm_aux,
++                dynamic_causal = causal
++                has_window = (
++                    sliding_window_size is not None and sliding_window_size[1] >= 0
+                 )
+-                return output
+-
+-        # Cascade attention (rare case).
+-        cascade_attention(
+-            output[:num_actual_tokens],
+-            query[:num_actual_tokens],
+-            key_cache,
+-            value_cache,
+-            cu_query_lens=attn_metadata.query_start_loc,
+-            max_query_len=attn_metadata.max_query_len,
+-            cu_prefix_query_lens=attn_metadata.cu_prefix_query_lens,
+-            prefix_kv_lens=attn_metadata.prefix_kv_lens,
+-            suffix_kv_lens=attn_metadata.suffix_kv_lens,
+-            max_kv_len=attn_metadata.max_seq_len,
+-            softmax_scale=self.scale,
+-            alibi_slopes=self.alibi_slopes,
+-            sliding_window=self.sliding_window,
+-            logits_soft_cap=self.logits_soft_cap,
+-            block_table=attn_metadata.block_table,
+-            common_prefix_len=attn_metadata.common_prefix_len,
+-            max_num_splits=attn_metadata.max_num_splits,
+-            fa_version=self.vllm_flash_attn_version,
+-            prefix_scheduler_metadata=attn_metadata.prefix_scheduler_metadata,
+-            suffix_scheduler_metadata=attn_metadata.scheduler_metadata,
+-            q_descale=layer._q_scale,
+-            k_descale=layer._k_scale,
+-            v_descale=layer._v_scale,
+-            s_aux=self.sinks,
+-        )
+-        return output+                causal = not has_window
++
++            num_splits = attn_metadata.max_num_splits
++            if self.fa4_hd256:
++                # hd256 requires page-aligned lengths, exact-width block
++                # tables, and no SplitKV.
++                num_pages = cdiv(max_seqlen_k, FA4_HD256_PAGE_SIZE)
++                max_seqlen_k = num_pages * FA4_HD256_PAGE_SIZE
++                block_table = block_table[:, :num_pages]
++                num_splits = 1
++
++            _FA4_DENSE_ATTENTION_KERNEL(
++                q=query[:num_actual_tokens],
++                k=key_cache,
++                v=value_cache,
++                out=output[:num_actual_tokens],
++                cu_seqlens_q=cu_seqlens_q,
++                max_seqlen_q=max_seqlen_q,
++                seqused_k=seqused_k,
++                max_seqlen_k=max_seqlen_k,
++                softmax_scale=self.scale,
++                causal=causal,
++                alibi_slopes=self.alibi_slopes,
++                window_size=sliding_window_size,
++                block_table=block_table,
++                softcap=self.logits_soft_cap,
++                scheduler_metadata=scheduler_metadata,
++                fa_version=self.vllm_flash_attn_version,
++                q_descale=q_descale,
++                k_descale=k_descale,
++                v_descale=v_descale,
++                dynamic_causal=dynamic_causal,
++                num_splits=num_splits,
++                s_aux=self.sinks,
++                mask_mod=rswa_mask_mod_fn or mm_mask_mod,
++                aux_tensors=rswa_aux or mm_aux,
++            )
++            return output
+--- reference/vllm.v1.core.kv_cache_manager:KVCacheManager.allocate_slots
++++ side/vllm.v1.core.kv_cache_manager:KVCacheManager.allocate_slots
+@@ -12,4 +12,5 @@
+         reserved_blocks: int = 0,
+         has_scheduled_reqs: bool = True,
++        skip_zeroing_group_ids: tuple[int, ...] = (),
+     ) -> KVCacheBlocks | None:
+         """Add slots for a request with new tokens to append.
+@@ -44,4 +45,6 @@
+             has_scheduled_reqs: Whether any requests are already scheduled to run
+                 this step, controls whether watermark is applied.
++            skip_zeroing_group_ids: Groups whose external-token blocks will be
++                written by an async load and must not be zeroed concurrently.
+ 
+         Blocks layout:
+@@ -217,4 +220,5 @@
+                 num_local_computed_tokens=num_local_computed_tokens,
+                 num_external_computed_tokens=num_external_computed_tokens,
++                skip_zeroing_group_ids=skip_zeroing_group_ids,
+             )
+ 
+
+--- reference/vllm.v1.core.sched.scheduler:Scheduler._free_request
++++ side/vllm.v1.core.sched.scheduler:Scheduler._free_request
+@@ -7,4 +7,5 @@
+             self.aux_output_connector.request_finished(request)
+         self._inflight_prefills.discard(request)
++        self._set_kv_fetch_stage(request, None)
+         connector_delay_free_blocks, kv_xfer_params = self._connector_finished(request)
+ 
+
+--- reference/vllm.v1.core.sched.scheduler:Scheduler.add_request
++++ side/vllm.v1.core.sched.scheduler:Scheduler.add_request
+@@ -24,4 +24,9 @@
+             if self.connector is not None:
+                 self.connector.on_new_request(request)
++                kv_transfer_params = request.kv_transfer_params
++                if kv_transfer_params and kv_transfer_params.get("do_remote_prefill"):
++                    # Count P/D requests on arrival: connector matching is
++                    # skipped while all run slots are taken.
++                    self._set_kv_fetch_stage(request, KV_FETCH_WAITING_TO_START)
+             if self.log_stats:
+                 request.record_event(EngineCoreEventType.QUEUED)
+--- reference/vllm.v1.core.sched.scheduler:Scheduler.schedule
++++ side/vllm.v1.core.sched.scheduler:Scheduler.schedule
+@@ -140,4 +140,5 @@
+             encoder_inputs_to_schedule = None
+             external_load_encoder_input: list[int] = []
++            duplicate_encoder_inputs: list[int] = []
+             new_encoder_compute_budget = encoder_compute_budget
+             if request.has_encoder_inputs:
+@@ -147,4 +148,5 @@
+                     new_encoder_compute_budget,
+                     external_load_encoder_input,
++                    duplicate_encoder_inputs,
+                 ) = self._try_schedule_encoder_inputs(
+                     request,
+@@ -287,15 +289,11 @@
+             if encoder_inputs_to_schedule:
+                 scheduled_encoder_inputs[request_id] = encoder_inputs_to_schedule
+-                # Allocate the encoder cache.
+-                for i in encoder_inputs_to_schedule:
+-                    self.encoder_cache_manager.allocate(request, i)
+-                    if self.ec_connector is not None:
+-                        self.ec_connector.update_state_after_alloc(request, i)
+                 encoder_compute_budget = new_encoder_compute_budget
+-            if external_load_encoder_input:
+-                for i in external_load_encoder_input:
+-                    self.encoder_cache_manager.allocate(request, i)
+-                    if self.ec_connector is not None:
+-                        self.ec_connector.update_state_after_alloc(request, i)
++            if encoder_inputs_to_schedule or external_load_encoder_input:
++                self._allocate_encoder_inputs(
++                    request,
++                    (encoder_inputs_to_schedule or []) + external_load_encoder_input,
++                    duplicate_encoder_inputs,
++                )
+ 
+         # Record the LoRAs in scheduled_running_reqs
+@@ -310,5 +308,5 @@
+ 
+         # Next, schedule the WAITING requests.
+-        if not preempted_reqs and self._pause_state == PauseState.UNPAUSED:
++        if not preempted_reqs and self._pause_state != PauseState.PAUSED_ALL:
+             step_skipped_waiting: deque[Request] = deque()
+             step_skipped_kv_holding: deque[Request] = deque()
+@@ -323,6 +321,9 @@
+ 
+             while token_budget > 0:
+-                # Requests holding KV blocks are always drained first.
+-                request_queue = self.kv_holding_waiting or self.waiting
++                # Requests holding KV blocks are always drained first, and are
++                # the only ones admitted under PAUSED_NEW (e.g. async KV loads).
++                request_queue = self.kv_holding_waiting
++                if not request_queue and self._pause_state == PauseState.UNPAUSED:
++                    request_queue = self.waiting
+                 if not request_queue or input_budget <= draft_slots:
+                     break
+@@ -400,6 +401,8 @@
+                             continue
+ 
+-                        if self.prefix_replay_tokens:
+-                            # SWA bounded replay recomputes the hit's last
++                        if self.prefix_replay_tokens and not (
++                            ext_tokens and self._load_restores_replay_window(request)
++                        ):
++                            # DSV41 SWA bounded replay recomputes the hit's last
+                             # window, from the block holding its first
+                             # token; the sliding-window groups retire
+@@ -407,5 +410,6 @@
+                             # next token. Hits end on a block boundary, or
+                             # a hit ending one token short of one would
+-                            # retire the block the replay starts in.
++                            # retire the block the replay starts in. A load
++                            # that carries the window replays nothing.
+                             ext_tokens -= ext_tokens % self.block_size
+                             load_kv_async = load_kv_async and ext_tokens > 0
+@@ -453,7 +457,15 @@
+                     )
+                     assert num_computed_tokens <= request.num_tokens
+-                    if 0 < num_computed_tokens <= self.prefix_replay_tokens:
+-                        # SWA bounded replay: a hit no longer than the replayed
+-                        # window would be recomputed in full and save nothing.
++                    # DSV41 SWA bounded replay: a KV load that carries the
++                    # window is taken as is; any other hit no longer than the
++                    # replayed window would be recomputed in full and save
++                    # nothing.
++                    window_loaded = bool(
++                        num_external_computed_tokens
++                    ) and self._load_restores_replay_window(request)
++                    if (
++                        not window_loaded
++                        and 0 < num_computed_tokens <= self.prefix_replay_tokens
++                    ):
+                         new_computed_blocks = (
+                             self.kv_cache_manager.empty_kv_cache_blocks
+@@ -478,4 +490,7 @@
+                             num_external_cached_tokens=num_external_computed_tokens,
+                         )
++                    self._set_kv_fetch_stage(
++                        request, KV_FETCH_WAITING_TO_START if load_kv_async else None
++                    )
+                 else:
+                     # KVTransfer: WAITING reqs have num_computed_tokens > 0
+@@ -493,4 +508,5 @@
+                 encoder_inputs_to_schedule = None
+                 external_load_encoder_input = []
++                duplicate_encoder_inputs = []
+                 new_encoder_compute_budget = encoder_compute_budget
+                 pad_spec_decode = False
+@@ -514,5 +530,5 @@
+                         # Fresh admission: local and/or sync external hit.
+                         num_replay_tokens = self._mark_prefix_replay(
+-                            request, num_computed_tokens
++                            request, num_computed_tokens, window_loaded
+                         )
+                         num_computed_tokens -= num_replay_tokens
+@@ -555,4 +571,5 @@
+                         not self.scheduler_config.enable_chunked_prefill
+                         and num_new_tokens > request_token_budget
++                        and not self.is_mm_encoder_only
+                     ):
+                         # If chunked_prefill is disabled,
+@@ -593,4 +610,5 @@
+                             new_encoder_compute_budget,
+                             external_load_encoder_input,
++                            duplicate_encoder_inputs,
+                         ) = self._try_schedule_encoder_inputs(
+                             request,
+@@ -640,5 +658,5 @@
+                     reserved_blocks = (
+                         self._inflight_prefill_reserved_blocks()
+-                        + self._spec_decode_step_blocks()
++                        + self._spec_decode_step_blocks
+                     )
+ 
+@@ -654,4 +672,9 @@
+                     num_external_computed_tokens=num_external_computed_tokens,
+                     delay_cache_blocks=load_kv_async,
++                    skip_zeroing_group_ids=(
++                        self.connector.get_loaded_kv_cache_group_ids(request)
++                        if load_kv_async and self.connector is not None
++                        else ()
++                    ),
+                     num_encoder_tokens=num_encoder_tokens,
+                     full_sequence_must_fit=self.scheduler_reserve_full_isl,
+@@ -683,8 +706,18 @@
+                         and connector_prefix_cache_queries != 0
+                     ):
++                        preempted = request.num_preemptions > 0
+                         self.connector_prefix_cache_stats.record(
+                             num_tokens=connector_prefix_cache_queries,
+                             num_hits=connector_prefix_cache_hits,
+-                            preempted=request.num_preemptions > 0,
++                            preempted=preempted,
++                            # The connector knows the tier only after the load
++                            # plan above exists.
++                            hits_by_source=(
++                                self.connector.get_external_cache_hit_sources(
++                                    request, connector_prefix_cache_hits
++                                )
++                                if connector_prefix_cache_hits and not preempted
++                                else None
++                            ),
+                         )
+ 
+@@ -714,14 +747,5 @@
+                     request.num_computed_tokens = num_computed_tokens
+                     self._inflight_prefills.add(request)
+-                    if self.needs_kv_cache_zeroing:
+-                        # Skip zeroing of the blocks the async load will
+-                        # overwrite; the zeroing could race the write.
+-                        self._skip_zero_block_ids.update(
+-                            self.kv_cache_manager.get_zeroing_block_ids_in_range(
+-                                request_id,
+-                                num_new_local_computed_tokens,
+-                                num_computed_tokens,
+-                            )
+-                        )
++                    self._set_kv_fetch_stage(request, KV_FETCH_IN_PROGRESS)
+                     skip_request(request_queue)
+                     continue
+@@ -754,4 +778,5 @@
+                 request.status = RequestStatus.RUNNING
+                 request.num_computed_tokens = num_computed_tokens
++                self._set_kv_fetch_stage(request, None)
+                 if pad_spec_decode:
+                     assert num_new_tokens == 1 + self.num_spec_tokens
+@@ -765,16 +790,12 @@
+                 if encoder_inputs_to_schedule:
+                     scheduled_encoder_inputs[request_id] = encoder_inputs_to_schedule
+-                    # Allocate the encoder cache.
+-                    for i in encoder_inputs_to_schedule:
+-                        self.encoder_cache_manager.allocate(request, i)
+-                        if self.ec_connector is not None:
+-                            self.ec_connector.update_state_after_alloc(request, i)
+                     encoder_compute_budget = new_encoder_compute_budget
+-                # Allocate for external load encoder cache
+-                if external_load_encoder_input:
+-                    for i in external_load_encoder_input:
+-                        self.encoder_cache_manager.allocate(request, i)
+-                        if self.ec_connector is not None:
+-                            self.ec_connector.update_state_after_alloc(request, i)
++                if encoder_inputs_to_schedule or external_load_encoder_input:
++                    self._allocate_encoder_inputs(
++                        request,
++                        (encoder_inputs_to_schedule or [])
++                        + external_load_encoder_input,
++                        duplicate_encoder_inputs,
++                    )
+ 
+             # re-queue requests skipped in this pass ahead of older skipped items.
+@@ -803,14 +824,4 @@
+             scheduled_running_reqs
+         ) <= len(self.running)
+-
+-        # Get the longest common prefix among all requests in the running queue.
+-        # This can be potentially used for cascade attention.
+-        num_common_prefix_blocks = [0] * len(self.kv_cache_config.kv_cache_groups)
+-        with record_function_or_nullcontext("schedule: get_num_common_prefix_blocks"):
+-            if self.running:
+-                any_request_id = self.running[0].request_id
+-                num_common_prefix_blocks = (
+-                    self.kv_cache_manager.get_num_common_prefix_blocks(any_request_id)
+-                )
+ 
+         # Construct the scheduler output.
+@@ -906,5 +917,4 @@
+             scheduled_encoder_inputs=scheduled_encoder_inputs,
+             scheduled_encoder_input_stats=scheduled_encoder_input_stats,
+-            num_common_prefix_blocks=num_common_prefix_blocks,
+             preempted_req_ids=self.reset_preempted_req_ids,
+             # finished_req_ids is an existing state in the scheduler,
+
+--- reference/vllm.v1.engine.async_llm:AsyncLLM.start_profile
++++ side/vllm.v1.engine.async_llm:AsyncLLM.start_profile
+@@ -1,5 +1,34 @@
+-    async def start_profile(self, profile_prefix: str | None = None) -> None:
+-        coros = [self.engine_core.profile_async(True, profile_prefix)]
+-        if self.profiler is not None:
+-            coros.append(asyncio.to_thread(self.profiler.start))
+-        await asyncio.gather(*coros)+    async def start_profile(
++        self,
++        profile_prefix: str | None = None,
++        *,
++        delay_iterations: int | None = None,
++        max_iterations: int | None = None,
++    ) -> None:
++        async with self._profile_lock:
++            if self._profile_session_guard_enabled and self._profile_session_active:
++                raise ProfilerAlreadyActiveError()
++            validate_profile_prefix(profile_prefix)
++            validate_profile_iteration_bounds(delay_iterations, max_iterations)
++
++            if self._profile_session_guard_enabled:
++                self._profile_session_active = True
++            # A cancelled start may still take effect, so only a reported
++            # engine failure clears the session; otherwise /stop_profile is needed.
++            try:
++                await self.engine_core.profile_async(
++                    True,
++                    profile_prefix,
++                    delay_iterations,
++                    max_iterations,
++                )
++            except Exception:
++                self._profile_session_active = False
++                raise
++            if self.profiler is not None:
++                if not self._frontend_profiler_injected:
++                    worker_name = self._frontend_profiler_worker_name
++                    if profile_prefix is not None:
++                        worker_name = f"{profile_prefix}_{worker_name}"
++                    self.profiler.set_output_name(worker_name)
++                await asyncio.to_thread(self.profiler.start)
+--- reference/vllm.v1.engine.async_llm:AsyncLLM.stop_profile
++++ side/vllm.v1.engine.async_llm:AsyncLLM.stop_profile
+@@ -1,5 +1,7 @@
+     async def stop_profile(self) -> None:
+-        coros = [self.engine_core.profile_async(False)]
+-        if self.profiler is not None:
+-            coros.append(asyncio.to_thread(self.profiler.stop))
+-        await asyncio.gather(*coros)+        async with self._profile_lock:
++            coros = [self.engine_core.profile_async(False)]
++            if self.profiler is not None:
++                coros.append(asyncio.to_thread(self.profiler.stop))
++            await asyncio.gather(*coros)
++            self._profile_session_active = False
+--- reference/vllm.v1.engine.core:EngineCore.profile
++++ side/vllm.v1.engine.core:EngineCore.profile
+@@ -1,2 +1,13 @@
+-    def profile(self, is_start: bool = True, profile_prefix: str | None = None):
+-        self.model_executor.profile(is_start, profile_prefix)+    def profile(
++        self,
++        is_start: bool = True,
++        profile_prefix: str | None = None,
++        delay_iterations: int | None = None,
++        max_iterations: int | None = None,
++    ):
++        self.model_executor.profile(
++            is_start,
++            profile_prefix,
++            delay_iterations=delay_iterations,
++            max_iterations=max_iterations,
++        )
+--- reference/vllm.v1.engine.input_processor:InputProcessor._validate_model_input
++++ side/vllm.v1.engine.input_processor:InputProcessor._validate_model_input
+@@ -4,7 +4,4 @@
+         prompt_type: Literal["encoder", "decoder"],
+     ) -> None:
+-        model_config = self.model_config
+-        tokenizer = self.tokenizer
+-
+         prompt_ids = (
+             None
+@@ -43,30 +40,5 @@
+                         )
+ 
+-        if prompt_ids and tokenizer is not None:
+-            max_input_id = max(prompt_ids, default=0)
+-            min_input_id = min(prompt_ids, default=0)
+-
+-            # NOTE: tokenizer.max_token_id is the tokenizer’s vocab size while
+-            # self.model_config.get_vocab_size() is the model’s vocab size.
+-            # For Qwen3 models, the language model has extra tokens that do
+-            # not exist in the tokenizer, and vice versa for multimodal
+-            # placeholder tokens in some multimodal models.
+-            # See https://github.com/QwenLM/Qwen3/issues/29#issuecomment-1933720399 # noqa: E501
+-            # and https://github.com/vllm-project/vllm/pull/22471#discussion_r2312251421 # noqa: E501
+-
+-            # Here we take the max of the two to determine if a token id is
+-            # truly out-of-vocabulary.
+-            model_vocab_size = model_config.get_vocab_size()
+-            # A negative id is out of vocabulary just like an over-large one,
+-            # but is not caught by the upper-bound check below. Reject it here
+-            # so it is not used as an embedding index downstream. This
+-            # validation path is shared by generate, embedding and pooling
+-            # requests, so the check covers all three.
+-            if min_input_id < 0:
+-                raise VLLMValidationError(
+-                    f"Token id {min_input_id} is out of vocabulary"
+-                )
+-            if max_input_id > max(tokenizer.max_token_id, model_vocab_size - 1):
+-                raise VLLMValidationError(
+-                    f"Token id {max_input_id} is out of vocabulary"
+-                )+        # Shared by generate, embedding and pooling requests.
++        if prompt_ids:
++            self.renderer.validate_token_ids(prompt_ids)
+--- reference/vllm.v1.engine.input_processor:InputProcessor._validate_params
++++ side/vllm.v1.engine.input_processor:InputProcessor._validate_params
+@@ -3,6 +3,12 @@
+         params: SamplingParams | PoolingParams,
+         supported_tasks: tuple[SupportedTask, ...],
+-    ) -> None:
+-        """Raise `ValueError` if SamplingParams or PoolingParams is not valid."""
++    ) -> bool | None:
++        """Raise `ValueError` if SamplingParams or PoolingParams is not valid.
++
++        Returns the resolved `watermarking` value for `SamplingParams` (`None`
++        for `PoolingParams`). The caller applies it to its private copy of the
++        params so that a caller-owned params object is never mutated.
++        """
++        watermarking: bool | None = None
+         if isinstance(params, SamplingParams):
+             supported_generation_tasks = [
+@@ -45,5 +51,4 @@
+                     ),
+                     vocab_size=self.model_config.get_vocab_size(),
+-                    async_scheduling=self.vllm_config.scheduler_config.async_scheduling,
+                 )
+ 
+@@ -77,4 +82,7 @@
+                     "to use it."
+                 )
++            # Resolved last so that feature gates above report the missing
++            # feature rather than its incompatibility with watermarking.
++            watermarking = self.resolve_watermarking(params)
+         elif isinstance(params, PoolingParams):
+             supported_pooling_tasks = [
+@@ -103,3 +111,5 @@
+                 f"params must be either SamplingParams or PoolingParams, "
+                 f"but got {type(params).__name__}"
+-            )+            )
++
++        return watermarking
+--- reference/vllm.v1.engine.input_processor:InputProcessor.process_inputs
++++ side/vllm.v1.engine.input_processor:InputProcessor.process_inputs
+@@ -15,5 +15,5 @@
+         kv_hints: KvHintsEnvelope | None = None,
+     ) -> EngineCoreRequest:
+-        self._validate_params(params, supported_tasks)
++        watermarking = self._validate_params(params, supported_tasks)
+         self._validate_lora(lora_request)
+ 
+@@ -76,4 +76,8 @@
+             # TODO: can we avoid cloning here in multiproc case?
+             sampling_params = params.clone()
++            # Resolve on the request-local copy: `params` may be shared across
++            # prompts, requests and even engines by the caller.
++            assert watermarking is not None
++            self.apply_watermarking(sampling_params, watermarking)
+             prompt_len = length_from_prompt_token_ids_or_embeds(
+                 prompt_token_ids, prompt_embeds
+@@ -86,4 +90,16 @@
+                     value=sampling_params.routed_experts_prompt_start,
+                 )
++            rows = sampling_params.prompt_logprob_token_ids
++            if rows is not None:
++                start = sampling_params.prompt_logprob_start or 0
++                num_rows = max(prompt_len - 1 - start, 0)
++                if len(rows) != num_rows:
++                    raise VLLMValidationError(
++                        f"prompt_logprob_token_ids has {len(rows)} rows, but the "
++                        f"prompt has {num_rows} scored rows "
++                        f"(prompt_len - 1 - prompt_logprob_start).",
++                        parameter="prompt_logprob_token_ids",
++                        value=len(rows),
++                    )
+             # If unset max tokens, then generate up to the max_model_len.
+             if sampling_params.max_tokens is None:
+
+--- reference/vllm.v1.worker.gpu.async_utils:AsyncOutput.get_output
++++ side/vllm.v1.worker.gpu.async_utils:AsyncOutput.get_output
+@@ -14,5 +14,5 @@
+         if self.sampling_mask_tensors is not None:
+             self.model_runner_output.sampling_masks = (
+-                self.sampling_mask_tensors.tolists()
++                self.sampling_mask_tensors.tolists(self.num_sampled_tokens_np)
+             )
+ 
+
+--- reference/vllm.v1.worker.gpu.model_runner:GPUModelRunner.execute_model
++++ side/vllm.v1.worker.gpu.model_runner:GPUModelRunner.execute_model
+@@ -63,5 +63,5 @@
+             skip_compiled = True
+ 
+-        batch_desc, dp_sync = dispatch_cg_and_sync_dp(
++        batch_desc, dp_sync_state = dispatch_cg_and_sync_dp(
+             self.cudagraph_manager,
+             num_reqs,
+@@ -186,7 +186,9 @@
+             assert block_tables is not None
+             attn_groups = self.attn_groups
+-            if dummy_run and is_profile:
++            if dummy_run and is_profile and not valid_dummy_state_slots:
+                 # Mamba layers take a cheap warmup path with no metadata;
+                 # attention metadata is still built so those kernels tune.
++                # valid_dummy_state_slots runs the real Mamba kernels on distinct
++                # state slots; the caller must restore that state afterwards.
+                 attn_groups = [
+                     [g for g in groups if not isinstance(g.kv_cache_spec, MambaSpec)]
+@@ -275,11 +277,4 @@
+         self.step_timing.forward_start()
+ 
+-        connector_kwargs = dict(
+-            scheduler_output=scheduler_output,
+-            request_state_indices=input_batch.idx_mapping,
+-            request_ids=input_batch.req_ids,
+-            num_tokens=input_batch.num_tokens,
+-        )
+-
+         # Run model.
+         if batch_desc.cg_mode == CUDAGraphMode.FULL:
+@@ -289,5 +284,5 @@
+             assert self.cudagraph_manager is not None
+             self.kv_connector.pre_forward(
+-                **connector_kwargs, attn_metadata=attn_metadata
++                scheduler_output, input_batch, attn_metadata=attn_metadata
+             )
+             model_output = self.cudagraph_manager.run_fullgraph(batch_desc)
+@@ -305,7 +300,6 @@
+                 num_tokens=input_batch.num_tokens_after_padding,
+                 cudagraph_runtime_mode=batch_desc.cg_mode,
+-                num_tokens_across_dp=(
+-                    dp_sync.num_tokens_across_dp if dp_sync is not None else None
+-                ),
++                num_tokens_across_dp=dp_sync_state
++                and dp_sync_state.num_tokens_across_dp,
+                 batch_descriptor=batch_descriptor,
+                 ubatch_slices=ubatch_slices,
+@@ -314,5 +308,5 @@
+                 is_padding=input_batch.is_padding,
+             ):
+-                self.kv_connector.pre_forward(**connector_kwargs)
++                self.kv_connector.pre_forward(scheduler_output, input_batch)
+                 if ubatch_state is not None:
+                     assert self.ubatch_runner is not None
+@@ -356,8 +350,9 @@
+             hidden_states=hidden_states,
+             aux_hidden_states=aux_hidden_states,
+-            dp_sync=dp_sync,
++            dp_sync_state=dp_sync_state,
+             finished_req_ids=finished_req_ids,
+             ec_connector_output=ec_connector_output,
+             cudagraph_stats=cudagraph_stats,
++            num_spec_tokens_to_schedule=scheduler_output.num_spec_tokens_to_schedule,
+         )
+ 
+
+--- reference/vllm.v1.worker.gpu.model_runner:GPUModelRunner.sample
++++ side/vllm.v1.worker.gpu.model_runner:GPUModelRunner.sample
+@@ -24,4 +24,5 @@
+             logits = self.model.compute_logits(sample_hidden_states)
+ 
++        invalid_drafts = None
+         # A diffusion prefill has no logit rows even when a bitmask row
+         # arrived for it.
+@@ -34,4 +35,9 @@
+                 grammar_output.structured_output_request_ids,
+                 grammar_output.grammar_bitmask,
++            )
++            invalid_drafts = grammar_invalid_drafts(
++                input_batch,
++                grammar_output.structured_output_request_ids,
++                grammar_output.num_acceptable_drafts,
+             )
+ 
+@@ -53,4 +59,5 @@
+                 # Draft logits are needed for probabilistic rejection sampling.
+                 self.speculator.draft_logits,
++                invalid_drafts,
+             )
+ 
+
+--- reference/vllm.v1.worker.gpu.model_runner:GPUModelRunner.sample_tokens
++++ side/vllm.v1.worker.gpu.model_runner:GPUModelRunner.sample_tokens
+@@ -11,8 +11,9 @@
+         hidden_states = self.execute_model_state.hidden_states
+         aux_hidden_states = self.execute_model_state.aux_hidden_states
+-        dp_sync = self.execute_model_state.dp_sync
++        dp_sync_state = self.execute_model_state.dp_sync_state
+         finished_req_ids = self.execute_model_state.finished_req_ids
+         ec_connector_output = self.execute_model_state.ec_connector_output
+         cudagraph_stats = self.execute_model_state.cudagraph_stats
++        num_spec_tokens = self.execute_model_state.num_spec_tokens_to_schedule
+         self.execute_model_state = None
+ 
+@@ -21,4 +22,6 @@
+             # IntermediateTensors instead of final hidden states. Receive the
+             # sampled tokens broadcast from the last rank and update local state.
++            if self.pcp_manager is not None:
++                input_batch = self.pcp_manager.global_batch
+             assert self.pp_handler is not None
+             all_decode_next = self.pp_handler.receive(input_batch)
+@@ -139,16 +142,10 @@
+                     input_batch.idx_mapping, num_sampled, num_rejected
+                 )
+-            # Let the target override the hidden state fed to the drafter
+-            # (e.g. DeepSeek V4 MTP needs the pre-hc_head residual). The
+-            # target returns a persistent buffer sized at max_num_batched_tokens;
+-            # slice to the active token count that propose() expects.
+-            spec_hidden_states = draft_hidden_states
+-            if hasattr(self.model, "get_mtp_target_hidden_states"):
+-                pre_hc_hidden_states = self.model.get_mtp_target_hidden_states()
+-                spec_hidden_states = pre_hc_hidden_states[: draft_hidden_states.size(0)]
++            spec_hidden_states = get_drafter_hidden_states(
++                self.model, draft_hidden_states
++            )
+             if isinstance(self.sampler, GPUWatermarkSampler):
+                 self.speculator.prepare_watermarking(
+-                    self.sampler._get_contexts(input_batch.idx_mapping),
+-                    self.sampler.watermarking.gpu[input_batch.idx_mapping],
++                    self.sampler, input_batch.idx_mapping
+                 )
+             with use_workspace_lane(self._draft_workspace_lane):
+@@ -165,7 +162,10 @@
+                     self.sampler.sampling_states.temperature.gpu,
+                     self.sampler.sampling_states.seeds.gpu,
+-                    dp_sync=dp_sync,
++                    num_speculative_tokens=num_spec_tokens,
++                    dp_sync_state=dp_sync_state,
+                     mm_inputs=mm_inputs,
+                 )
++            if num_spec_tokens < self.num_speculative_steps:
++                draft_tokens[:, num_spec_tokens:] = -1
+             self.req_states.draft_tokens[input_batch.idx_mapping] = draft_tokens
+             if self.adaptive_verification is not None:
+@@ -179,5 +179,5 @@
+             self.draft_tokens_handler.set_draft_tokens(
+                 input_batch,
+-                self.req_states.draft_tokens[input_batch.idx_mapping],
++                self.req_states.draft_tokens[input_batch.idx_mapping, :num_spec_tokens],
+             )
+             if self.pp_handler is not None:
+
+--- reference/vllm.v1.worker.gpu.sample.sampler:Sampler.__call__
++++ side/vllm.v1.worker.gpu.sample.sampler:Sampler.__call__
+@@ -71,5 +71,8 @@
+             max_num_kept = int(np.max(self.sampling_states.top_k.np[idx_mapping_np]))
+             sampling_mask_tensors = SamplingMaskTensors.from_logits(
+-                processed_logits, num_sampled, max_num_kept
++                processed_logits,
++                input_batch.cu_num_logits,
++                num_sampled,
++                max_num_kept,
+             )
+ 
+
+--- reference/vllm.v1.worker.gpu_model_runner:GPUModelRunner._prepare_inputs
++++ side/vllm.v1.worker.gpu_model_runner:GPUModelRunner._prepare_inputs
+@@ -178,13 +178,4 @@
+             self.num_accepted_tokens.gpu.fill_(1)
+ 
+-        if self.mamba_prev_last_scheduled_idx is not None:
+-            mamba_utils.preprocess_mamba_all_specdec(
+-                scheduler_output,
+-                self.input_batch,
+-                self.mamba_state_idx,
+-                num_reqs,
+-                self.mamba_prev_last_scheduled_idx,
+-            )
+-
+         # Update num_computed_tokens on GPU. In async spec decode,
+         # CPU values are optimistic (all drafts accepted). The kernel
+@@ -272,5 +263,5 @@
+             self.mrope_positions.gpu[:, :total_num_scheduled_tokens] += drift
+ 
+-        use_spec_decode = len(scheduler_output.scheduled_spec_decode_tokens) > 0
++        use_spec_decode = self.speculative_config is not None
+         if not use_spec_decode:
+             # NOTE(woosuk): Due to chunked prefills, the batch may contain
+@@ -299,4 +290,16 @@
+                 if num_scheduled_tokens[req_idx] == draft_len + 1:
+                     num_decode_draft_tokens[req_idx] = draft_len
++            # Some recurrent backends may read the previous step's state at an
++            # offset that only the speculative path applies. So a decode step
++            # that got no drafts must still count as a speculative row with
++            # zero drafts, not as a plain decode. Prompt chunks are left out:
++            # their tokens are prompt tokens and carry no such offset.
++            zero_draft_decode_mask = (
++                self.input_batch.num_computed_tokens_cpu[:num_reqs]
++                >= self.input_batch.num_prompt_tokens[:num_reqs]
++            ) & (num_scheduled_tokens[:num_reqs] == 1)
++            num_decode_draft_tokens[
++                (num_decode_draft_tokens < 0) & zero_draft_decode_mask
++            ] = 0
+             spec_decode_metadata = self._calc_spec_decode_metadata(
+                 num_draft_tokens, cu_num_tokens
+
+--- reference/vllm.v1.worker.gpu_model_runner:GPUModelRunner.execute_model
++++ side/vllm.v1.worker.gpu_model_runner:GPUModelRunner.execute_model
+@@ -84,14 +84,4 @@
+             )
+ 
+-            cascade_attn_prefix_lens = None
+-            # Disable cascade attention when using microbatching (DBO)
+-            if self.cascade_attn_enabled and not self.parallel_config.use_ubatching:
+-                # Pre-compute cascade attention prefix lengths
+-                cascade_attn_prefix_lens = self._compute_cascade_attn_prefix_lens(
+-                    num_scheduled_tokens_np,
+-                    self.input_batch.num_computed_tokens_cpu[:num_reqs],
+-                    scheduler_output.num_common_prefix_blocks,
+-                )
+-
+             (
+                 cudagraph_mode,
+@@ -105,5 +95,5 @@
+                 num_scheduled_tokens_np=num_scheduled_tokens_np,
+                 max_num_scheduled_tokens=max_num_scheduled_tokens,
+-                use_cascade_attn=cascade_attn_prefix_lens is not None,
++                use_cascade_attn=False,
+                 num_encoder_reqs=len(scheduler_output.scheduled_encoder_inputs),
+                 allow_microbatching=self._allow_microbatching(
+@@ -196,5 +186,5 @@
+                     )
+ 
+-            use_spec_decode = len(scheduler_output.scheduled_spec_decode_tokens) > 0
++            use_spec_decode = self.speculative_config is not None
+             ubatch_slices_attn = ubatch_slices_padded if pad_attn else ubatch_slices
+ 
+@@ -222,5 +212,4 @@
+                     use_spec_decode=use_spec_decode,
+                     num_scheduled_tokens=scheduler_output.num_scheduled_tokens,
+-                    cascade_attn_prefix_lens=cascade_attn_prefix_lens,
+                     slot_mappings=slot_mappings_by_group,
+                 )
+@@ -319,13 +308,7 @@
+                 sample_hidden_states = hidden_states[logits_indices]
+                 if not get_pp_group().is_last_rank:
+-                    all_gather_tensors = {
+-                        "residual": not is_residual_scattered_for_sp(
+-                            self.vllm_config, num_tokens_padded
+-                        )
+-                    }
+                     get_pp_group().send_tensor_dict(
+                         hidden_states.tensors,
+                         all_gather_group=get_tp_group(),
+-                        all_gather_tensors=all_gather_tensors,
+                     )
+                     logits = None
+
+--- reference/vllm.v1.worker.gpu_model_runner:GPUModelRunner.load_model
++++ side/vllm.v1.worker.gpu_model_runner:GPUModelRunner.load_model
+@@ -1,5 +1,11 @@
+-    def load_model(self, load_dummy_weights: bool = False) -> None:
++    def load_model(
++        self,
++        load_dummy_weights: bool = False,
++        *,
++        model: nn.Module | None = None,
++    ) -> None:
+         """Args:
+         load_dummy_weights: load dummy weights instead of real weights.
++        model: a pre-loaded model to skip the model loader.
+ 
+         """
+@@ -17,11 +23,12 @@
+             with DeviceMemoryProfiler() as m:
+                 time_before_load = time.perf_counter()
+-                if load_dummy_weights:
++                if model is None and load_dummy_weights:
+                     self.load_config.load_format = "dummy"
+                 model_loader = get_model_loader(self.load_config)
+                 # Capture warmup providers selected while constructing the model.
+                 with self.jit_warmup_registry.activate():  # type: ignore[attr-defined]
+-                    self.model = model_loader.load_model(
+-                        vllm_config=self.vllm_config, model_config=self.model_config
++                    self.model = model or model_loader.load_model(
++                        vllm_config=self.vllm_config,
++                        model_config=self.model_config,
+                     )
+                 lookback_depth = getattr(self.model, "token_lookback_depth", 0)
+@@ -38,13 +45,21 @@
+                     if hasattr(self.drafter, "load_model"):
+                         self.drafter.load_model(self.model)
++                    drafter_moe_model = None
++                    if self.parallel_config.enable_eplb and hasattr(
++                        self.drafter, "model"
++                    ):
++                        drafter_moe_model = get_mixture_of_experts_model(
++                            self.drafter.model
++                        )
++                        if not draft_model_supports_eplb(
++                            self.vllm_config.speculative_config,
++                            drafter_moe_model,
++                        ):
++                            drafter_moe_model = None
++
+                     if (
+                         self.parallel_config.enable_eplb
+                         and hasattr(self.drafter, "model")
+-                        and (
+-                            drafter_moe_model := get_mixture_of_experts_model(
+-                                self.drafter.model
+-                            )
+-                        )
+-                        is not None
++                        and drafter_moe_model is not None
+                     ):
+                         assert not self.parallel_config.enable_elastic_ep, (
+@@ -53,8 +68,9 @@
+                         spec_config = self.vllm_config.speculative_config
+                         assert spec_config is not None
+-                        assert spec_config.draft_model_config is not None
++                        draft_model_config = spec_config.draft_model_config
++                        assert draft_model_config is not None
+                         logger.info_once(
+                             "EPLB is enabled for MoE part of drafter model %s.",
+-                            spec_config.draft_model_config.model,
++                            draft_model_config.model,
+                         )
+                         if self.eplb_state is None:
+@@ -64,5 +80,6 @@
+                         self.eplb_state.add_model(
+                             drafter_moe_model,
+-                            spec_config.draft_model_config,
++                            draft_model_config,
++                            model_name=eplb_draft_model_name(draft_model_config),
+                         )
+                         assert hasattr(self.drafter, "set_eplb_state")
+
+--- reference/vllm.v1.worker.gpu_model_runner:GPUModelRunner.reload_weights
++++ side/vllm.v1.worker.gpu_model_runner:GPUModelRunner.reload_weights
+@@ -5,85 +5,14 @@
+         is_checkpoint_format: bool = True,
+     ) -> None:
+-        """Reload weights from a weights iterator or from disk
+-
+-        Args:
+-            weights_iterator: weights to load into model
+-            weights_path: path to load weights from if weights_iterator is not
+-                provided. Use path of original model if neither is provided.
+-            is_checkpoint_format: set to False if weights have already been
+-                processed into kernel format (repacking, renaming, etc.)
+-
+-        """
+-        # TODO(@kylesayrs): generalize to all runners and loaders
+-        # argument validation
+-        if weights_iterator is None and not is_checkpoint_format:
+-            logger.warning(
+-                "Reloading from disk means that weights will be in checkpoint format. "
+-                "Please use `is_checkpoint_format=True` "
+-                "to avoid weight reloading errors"
+-            )
+-
+-        model = self.get_model()
+-        weights_to_load = {
+-            name.replace(".base_layer.", ".") if self.lora_config else name
+-            for name, _ in model.named_parameters()
+-        }
+-        counter_before_reloading = time.perf_counter()
+-
+-        # load weights from disk if none are provided
+-        if weights_iterator is None:
+-            model_loader = get_model_loader(self.load_config)
+-            if not hasattr(model_loader, "get_all_weights"):
+-                raise NotImplementedError(
+-                    f"Model reloading with `{self.load_config.load_format}` format"
+-                )
+-
+-            if weights_path is not None:
+-                # The revision belongs to the model we are reloading away from,
+-                # so it must not be carried over to the new path.
+-                self.model_config.model = weights_path
+-                self.model_config.revision = None
+-            weights_iterator = model_loader.get_all_weights(self.model_config, model)
+-            weights_iterator = cast(
+-                Iterable[tuple[str, torch.Tensor]], weights_iterator
+-            )
+-
+-        # begin loading weights
+-        logger.info_once("Reloading weights inplace...")
+-        if is_checkpoint_format:
+-            # load weights from checkpoint/ original model format
+-            initialize_layerwise_reload(model)
+-            loaded_weights = model.load_weights(weights_iterator)
+-            finalize_layerwise_reload(model, self.model_config)
+-
+-        else:
+-            # load weights from kernel format
+-            logger.warning_once(
+-                "Reloading with `is_checkpoint_format=True` requires that "
+-                "weights be in kernel format and already sharded",
+-            )
+-            loaded_weights = set()
+-            for name, loaded_weight in weights_iterator:
+-                param = _get_parameter_for_reload(model, name)  # TODO: buffers?
+-                param.copy_(loaded_weight)
+-                loaded_weights.add(name)
+-
++        """Reload weights in place; see `reload_weights` in
++        `vllm.model_executor.model_loader.reload.inplace` for details."""
++        reload_weights(
++            self.vllm_config,
++            self.get_model(),
++            weights_iterator=weights_iterator,
++            weights_path=weights_path,
++            is_checkpoint_format=is_checkpoint_format,
++        )
+         self.reset_lora_state()
+-
+-        # logging and validation
+-        counter_after_reloading = time.perf_counter()
+-        diff_seconds = counter_after_reloading - counter_before_reloading
+-        logger.info_once(
+-            "Reloading and processing weights took %.2f seconds",
+-            diff_seconds,
+-        )
+-        if self.model_config.quantization is None and loaded_weights is not None:
+-            weights_not_loaded = weights_to_load - loaded_weights
+-            if weights_not_loaded:
+-                logger.warning(
+-                    "Following weights were not loaded from checkpoint: %s",
+-                    weights_not_loaded,
+-                )
+-
+         self.reset_encoder_cache()
+         self.reset_mm_cache()
+--- reference/vllm.v1.worker.gpu_worker:Worker.profile
++++ side/vllm.v1.worker.gpu_worker:Worker.profile
+@@ -1,3 +1,10 @@
+-    def profile(self, is_start: bool = True, profile_prefix: str | None = None):
++    def profile(
++        self,
++        is_start: bool = True,
++        profile_prefix: str | None = None,
++        *,
++        delay_iterations: int | None = None,
++        max_iterations: int | None = None,
++    ):
+         # Check if profiling is enabled
+         if self.profiler_config is None or self.profiler_config.profiler is None:
+@@ -10,4 +17,6 @@
+ 
+         if is_start:
++            validate_profile_prefix(profile_prefix)
++
+             # Generate the trace name by combining prefix with comprehensive rank suffix
+             from vllm.distributed.utils import get_worker_rank_suffix
+@@ -21,7 +30,4 @@
+                 trace_name = rank_suffix
+ 
+-            if self.profiler_config.profiler == "proton" and self.profiler is not None:
+-                self.profiler.set_output_name(trace_name)
+-
+             # Create the profiler wrapper only on the first start call
+             if self.profiler is None:
+@@ -32,5 +38,9 @@
+                 )
+ 
+-            self.profiler.start()
++            self.profiler.set_output_name(trace_name)
++            self.profiler.start(
++                delay_iterations=delay_iterations,
++                max_iterations=max_iterations,
++            )
+         else:
+             if self.profiler is None:

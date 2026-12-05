@@ -8,6 +8,7 @@ from copy import deepcopy
 
 from guard.adapters import vllm_lifecycle_sensor as sensor
 from guard.adapters import vllm_lifecycle_release_sensor as release_sensor
+from guard.adapters import vllm_lifecycle_release_catalog as release_rows
 from guard.adapters import vllm_initialization_release_sensor as init_release
 from guard.adapters import sglang_request_termination_sensor as sglang_sensor
 from guard.adapters import vllm_safe_open_mapping_sensor as mapping_sensor
@@ -122,13 +123,13 @@ def parse_recording(raw, prepared):
     is_baseline_startup = profiles.configured.startup_observation(prepared['profile'])
     is_direct_profiler = profiles.configured.profiler_observation(prepared['profile'])
     is_fault=prepared["profile"]==fault_sensor.PROFILE
-    is_campaign=prepared["profile"] in campaign_sensor.PROFILES
+    is_campaign=prepared["profile"] in campaign_sensor.PROFILES or release_rows.is_campaign(prepared["profile"])
     is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE} or is_campaign
     is_endpoint = prepared["profile"] == endpoint_sensor.PROFILE
     is_generation = prepared["profile"] in {generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_online = prepared["profile"] == online.PROFILE
     is_output = prepared["profile"] == output_sensor.PROFILE
-    is_stream = prepared["profile"] in {stream_sensor.PROFILE,release_observation.STREAM_PROFILE,baseline_stream.PROFILE}
+    is_stream = prepared["profile"] in {stream_sensor.PROFILE,release_observation.STREAM_PROFILE,baseline_stream.PROFILE} or release_rows.is_stream(prepared["profile"])
     is_rank = prepared["profile"]in {fault_sensor.PROFILE,rank_sensor.PROFILE,release_observation.RANK_PROFILE}
     is_read = prepared["profile"] == read_sensor.PROFILE
     is_approved_read = profiles.configured.approved_file_read(prepared["profile"])
@@ -136,7 +137,9 @@ def parse_recording(raw, prepared):
     is_mapping = prepared["profile"] in {mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_weight = prepared["profile"] in {weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_profiler = prepared["profile"] in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE} or is_campaign
+    # A catalog release-rows profile (/39, /40) records exactly as /25: the same /8 base with exact rows.
     base_profile = (release_sensor.PROFILE if prepared['profile'] == campaign_sensor.CAMPAIGN_030_PROFILE
+        or release_rows.contains(prepared['profile']) or release_rows.is_composite(prepared['profile'])
         else termination_sensor.PROFILE if prepared['profile'] == campaign_sensor.CAMPAIGN_031_PROFILE
         else release_sensor.PROFILE if prepared['profile'] in {release_observation.STREAM_PROFILE,
         release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE} else baseline_stream.BASE_PROFILE
@@ -178,8 +181,14 @@ def parse_recording(raw, prepared):
     if profiles.configured.contains(prepared['profile']):
         words = words | {profiles.public_commit(prepared['profile']),
             *profiles.source_hashes(prepared['profile']), *profiles.point_sources(prepared['profile'])}
-    if base_profile in {release_sensor.PROFILE, init_release.PROFILE}:
+    if release_rows.contains(prepared['profile']) or release_rows.is_composite(prepared['profile']):
+        words = words | {profiles.public_commit(prepared['profile'])}
+    elif base_profile in {release_sensor.PROFILE, init_release.PROFILE}:
         words = words | {release_sensor.COMMIT}
+    if release_rows.is_campaign(prepared['profile']):
+        selected_release = release_rows.row(release_rows.campaign_release(prepared['profile']))
+        words = words | {*selected_release['profiler_rows'].values(), *selected_release['initialization_rows'].values(),
+                         *selected_release['termination_rows'].values()}
     if is_termination:
         keys=keys|termination_metadata.FIELDS|termination_metadata.STATE_FIELDS|termination_metadata.SCHEDULER_FIELDS
         words=words|{'TERMINATION',termination_sensor.EVENT_SCHEMA,*termination_metadata.PHASES,*termination_metadata.POINT_MODULES,*termination_metadata.POINT_MODULES.values(),*termination_sensor.SOURCE_ADDITIONS,*termination_sensor.RUNTIME_CODE_CONTRACTS,'main','copy','native-exception','observer-bound','stream-unavailable'}
@@ -372,7 +381,9 @@ def parse_recording(raw, prepared):
                     or payload['finished_ns'] is not None and payload['finished_ns'] > row['monotonic_ns']):
                 raise ValueError('BASELINE_STARTUP_CLOCK_INVALID')
         if row['event']=='TERMINATION':
-            termination_metadata.validate_sample(payload)
+            termination_metadata.validate_sample(payload, sources=(
+                release_rows.row(release_rows.campaign_release(prepared['profile']))['termination_rows']
+                if release_rows.is_campaign(prepared['profile']) else None))
             if termination_runtime is not None and termination_runtime!=payload['observer_runtime']:raise ValueError('TERMINATION_OBSERVER_RUNTIME_MISMATCH')
             termination_runtime=payload['observer_runtime'];termination_events+=1
             if not is_termination:raise ValueError('TERMINATION_PROFILE_INVALID')
@@ -529,7 +540,9 @@ def parse_recording(raw, prepared):
             weight_events.append(row)
         if row['event']=='PROFILER':
             profiler_metadata.validate_sample(payload,sources=(release_observation.PROFILER_ROWS
-                if prepared['profile']==release_observation.PROFILER_PROFILE else None))
+                if prepared['profile']==release_observation.PROFILER_PROFILE
+                else release_rows.row(release_rows.campaign_release(prepared['profile']))['profiler_rows']
+                if release_rows.is_campaign(prepared['profile']) else None))
             if payload['source_module'] not in ready:raise ValueError('PROFILER_SOURCE_MODULE_UNAVAILABLE')
             if profiler_runtime is not None and payload['observer_runtime']!=profiler_runtime:raise ValueError('PROFILER_OBSERVER_RUNTIME_MISMATCH')
             profiler_runtime=payload['observer_runtime'];profiler_events+=1
@@ -678,11 +691,11 @@ def capture(docker, target, *, source, prepared, read_file=None, image_check=Non
     read = _read_owned_file if read_file is None else read_file
     is_sglang=prepared["profile"]==sglang_sensor.PROFILE
     is_fault=prepared["profile"]==fault_sensor.PROFILE
-    is_campaign=prepared["profile"] in campaign_sensor.PROFILES
+    is_campaign=prepared["profile"] in campaign_sensor.PROFILES or release_rows.is_campaign(prepared["profile"])
     is_termination=prepared["profile"]in {fault_sensor.PROFILE,termination_sensor.PROFILE} or is_campaign
     is_online = prepared["profile"] == online.PROFILE
     is_attempt=prepared["profile"] in {attempt.PROFILE,output_sensor.PROFILE}
-    is_stream=prepared["profile"] in {stream_sensor.PROFILE,release_observation.STREAM_PROFILE,baseline_stream.PROFILE}
+    is_stream=prepared["profile"] in {stream_sensor.PROFILE,release_observation.STREAM_PROFILE,baseline_stream.PROFILE} or release_rows.is_stream(prepared["profile"])
     is_rank=prepared["profile"]==rank_sensor.PROFILE
     is_weight=prepared["profile"] in {weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
     is_approved_read=profiles.configured.approved_file_read(prepared["profile"])

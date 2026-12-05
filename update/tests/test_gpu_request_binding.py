@@ -111,7 +111,9 @@ def test_cpu_contract_and_other_gpu_gates_are_unchanged():
     assert gpu["launch_profile"] == "gpu-bounded-v1"
     # 실제 L4에서 정확 amd64 manifest와 로그 소스3개를 검토한 뒤 이 한 조합만 더했다.
     assert adapter.native_log_contract(REQUEST_BINDING_GPU_IMAGE, "0.31.0") == adapter.native_log_contract(CHAT_REVIEWED_IMAGE, "0.31.0")
-    assert adapter.native_log_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.32.0") is None
+    # 0.32.0 has its own reviewed logging sources; the 0.31.0 version never borrows them.
+    assert adapter.native_log_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.32.0")["request_logger_line"] == 65
+    assert adapter.native_log_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.31.0") is None
 def test_reviewed_gpu_log_contract_keeps_index_config_and_other_versions_unsupported():
     adapter = VllmAdapter()
     assert adapter.native_log_contract(REQUEST_BINDING_GPU_IMAGE, '0.31.0') == adapter.native_log_contract(CHAT_REVIEWED_IMAGE, '0.31.0')

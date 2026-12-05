@@ -25,7 +25,10 @@ from guard.executors.log_analysis_contract import strict_json_loads
 PROFILE = 'byul-req13-error-kubernetes-capture/1'
 VALIDATION_ERROR_PROFILE = 'kubernetes-owned-validation-error-http-v1'
 SOURCE_PROFILE = 'vllm-031-validation-error'
-SUPPORTED_ENGINE_VERSION = '0.31.0'
+# Releases whose validation-error path was reviewed as the same: request validation handler
+# (api_server.py, serve/exception_handling/utils.py), ErrorResponse model (serve/engine/protocol.py),
+# chat max_tokens type and the /tokenize response (docs/dev-1/vllm-032-033-pin-compare.md).
+SUPPORTED_ENGINE_VERSIONS = ('0.31.0', '0.32.0', '0.33.0')
 # Reviewed A profile/source must be fixed before real network use. Never learn
 # an approval from runtime bytes, target JSON, an environment or a test adapter.
 A_HTTP_SOURCE_SHA256 = '3da64c61ccceda9899e57d022b3ff7afaee3a85906d118a9309f368dd8f38566'
@@ -185,7 +188,7 @@ def capture_validation_error(env,target,*,duration=60,timeout=10,binary='kubectl
         finally:
             if request_summary['attempted']:request_summary['finished_at']=datetime.now(timezone.utc).isoformat()
     try:
-        if env.engine.version!=SUPPORTED_ENGINE_VERSION:
+        if env.engine.version not in SUPPORTED_ENGINE_VERSIONS:
             gaps.add('UNSUPPORTED_ENGINE_VERSION');return record
         verify_product_helpers()
         if _transport_factory is None:
@@ -356,7 +359,7 @@ def project_error_capture(record, env, target, api_model, allowed_fields):
     safe['cleanup']['error_sha256'] = sorted({h for h in cleanup.get('error_sha256', []) if _sha(h)}) if isinstance(cleanup.get('error_sha256'), list) else []
     observation = record.get('error_observation')
     primary = requests.get('req13-error-primary', {})
-    if (record.get('api_model_sha256') == alias_hash and env.engine.version == '0.31.0' and record['attempted_requests'] >= 2 and primary.get('attempted') is True
+    if (record.get('api_model_sha256') == alias_hash and env.engine.version in SUPPORTED_ENGINE_VERSIONS and record['attempted_requests'] >= 2 and primary.get('attempted') is True
             and primary.get('binding_verified') is True and _sha(primary.get('raw_response_bytes_sha256'))
             and isinstance(observation, dict) and type(observation.get('outcome')) is int and 400 <= observation['outcome'] <= 599):
         fields = observation.get('field_path_sha256')

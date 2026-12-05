@@ -61,7 +61,7 @@ class World(AuthWorld):
 
 def inputs(tmp_path,group,target,mode,factory,patch,loop):
     env=group.env.model_copy(deep=True);env.model.id='EXAMPLE-model';env.model.revision='EXAMPLE-revision';env.model.inventory_sha256='b'*64
-    if mode=='version032':env.engine.version='0.32.0'
+    if mode=='version032':env.engine.version='0.99.0'
     group.env=env.seal();target=deepcopy(target);target['environment_ref']=group.env.ref().model_dump(mode='json')
     world=World(group,target,mode,factory,patch,loop);derive(baseline_pack().path,tmp_path/'pack');pack=load_pack(tmp_path/'pack');now=utcnow()
     values={'session_environment_sha256':group.env.ref().sha256,'session_target_sha256':sha256_hex(canonical_json(world.target)),

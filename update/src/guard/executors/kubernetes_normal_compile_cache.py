@@ -115,7 +115,9 @@ def _compile_profile(adapter, env):
     method = getattr(adapter, "compile_cache_source", None)
     source = (method(env) if callable(method) else
               get_provider(env.engine.name).evidence_contract("compile_cache_source", env))
-    if (type(source) is not dict or source.keys() - {"aot"} != _SOURCE_KEYS
+    if (type(source) is not dict or source.keys() - {"aot", "log_prefix"} != _SOURCE_KEYS
+            or "log_prefix" in source and (type(source["log_prefix"]) is not str
+                or not re.fullmatch(r"\[[A-Za-z0-9_]{1,40}\] ", source["log_prefix"]))
             or type(source["file_sha256"]) is not dict or source["file_sha256"].keys() != _SOURCE_FILES
             or any(type(value) is not str or not _SHA.fullmatch(value) for value in source["file_sha256"].values())
             or any(type(source[key]) is not int or not 1 <= source[key] <= 99999
@@ -202,12 +204,17 @@ def _compile_observation(raw, window, profile):
         if not started <= instant <= ready:
             continue
         location = (row["source"], int(row["line"]))
+        # Releases that tag compile logs per model write "[<tag>] " before the same messages.
+        prefix = profile.get("log_prefix", "").encode("ascii")
+        body = row["body"][len(prefix):] if row["body"].startswith(prefix) else None
+        if body is None:
+            continue
         if location == (b"backends", profile["directory_call_linenumber"]):
-            directory = _DIRECTORY.fullmatch(row["body"])
+            directory = _DIRECTORY.fullmatch(body)
             if directory:
                 directories.append((instant, row["process"], directory[1].decode("ascii")))
         elif location == (b"monitor", profile["completion_call_linenumber"]):
-            completion = _COMPLETION.fullmatch(row["body"])
+            completion = _COMPLETION.fullmatch(body)
             if completion:
                 completions.append((instant, row["process"], int(Decimal(completion[1].decode("ascii")) * 1000)))
 

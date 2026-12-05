@@ -13,13 +13,16 @@
 #   BYUL_CONTEXT_SHA256 BYUL_RESIDENT_MODEL BYUL_MODEL_REFERENCE
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--release V[,V...]]
+#        --release V[,V...]: instead of the campaign, supported-release boot checks one after
+#        another in the same instance start (release_boot_check.py; each exact catalog image
+#        is pulled on the node first and removed again if it was not resident).
 #        campaign_local_run.sh --estimate [--config FILE]
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false
+commit="" confirmed="" out="" estimate_only=false release=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -27,6 +30,7 @@ while [ $# -gt 0 ]; do
         --confirm-estimate) confirmed=$2; shift 2;;
         --out) out=$2; shift 2;;
         --estimate) estimate_only=true; shift;;
+        --release) release=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
@@ -65,6 +69,17 @@ fi
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "CAMPAIGN_COMMIT_REQUIRED (40 hex)" >&2; exit 2; }
 repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
+images="-"
+if [ -n "$release" ]; then
+    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+(,[0-9]+\.[0-9]+\.[0-9]+)*$ ]] || { echo "CAMPAIGN_RELEASE_INVALID: $release" >&2; exit 2; }
+    images=""
+    for version in ${release//,/ }; do
+        image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/vllm_release_profiles.json" \
+            | jq -er --arg v "$version" '[.profiles[] | select(.version == $v)] | if length == 1 then .[0].images[0] else error("ambiguous") end')
+        [[ "$image" =~ ^docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}$ ]] || { echo "CAMPAIGN_RELEASE_IMAGE_UNPINNED: $version" >&2; exit 2; }
+        images="${images:+$images,}$image"
+    done
+fi
 
 id=$(openssl rand -hex 6)
 campaign="campaign-$id"
@@ -152,29 +167,69 @@ test "$("${remote[@]}" "sha256sum $stage/source.tar.gz" </dev/null | cut -d ' ' 
 receipt SOURCE_UPLOADED
 
 runner_status=0
-"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
+"${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "${release:--}" "$images" >"$out/workload.stdout" 2>"$out/workload.stderr" <<'REMOTE' || runner_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2 context=$3 model=$4
+stage=$1 campaign=$2 context=$3 model=$4 releases=$5 images=$6
 cd "$stage"
 mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree
 uv=$(command -v uv || echo "$HOME/.local/bin/uv")
 env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
-sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
 cd tree/update
-sudo -n env PYTHONDONTWRITEBYTECODE=1 KUBECONFIG=/etc/kubernetes/admin.conf \
-    BYUL_SESSION_DEADLINE="$(date -u -d '+200 minutes' +%Y-%m-%dT%H:%M:%SZ)" BYUL_GPU63_RUN_ROOT=/srv/byul-a \
-    BYUL_EXPECTED_CONTEXT_SHA256="$context" BYUL_VERIFIED_RESIDENT_MODEL="$model" \
-    PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
-    timeout --signal=TERM --kill-after=210s 190m "$stage/tree/update/.venv/bin/python" -B \
-    "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign" \
-    --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model"
+front() {  # root, front-step script and its own arguments
+    local root=$1; shift
+    sudo -n install -d -m 0700 "/srv/byul-a/$root"
+    sudo -n env PYTHONDONTWRITEBYTECODE=1 KUBECONFIG=/etc/kubernetes/admin.conf \
+        BYUL_SESSION_DEADLINE="$(date -u -d '+200 minutes' +%Y-%m-%dT%H:%M:%SZ)" BYUL_GPU63_RUN_ROOT=/srv/byul-a \
+        BYUL_EXPECTED_CONTEXT_SHA256="$context" BYUL_VERIFIED_RESIDENT_MODEL="$model" \
+        PYTHONPATH="$stage/tree/update/src:$stage/tree/update:$stage/tree/runtime/src:$stage/tree/.github/scripts/gpu63" \
+        timeout --signal=TERM --kill-after=210s 190m "$stage/tree/update/.venv/bin/python" -B \
+        "$stage/tree/.github/scripts/gpu63/$1" "${@:2}" --root "/srv/byul-a/$root" \
+        --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model"
+}
+if [ "$releases" = - ]; then
+    front "$campaign" campaign_update.py
+    exit 0
+fi
+# Supported-release boot checks, one after another on the same node: the exact catalog
+# image (linux/amd64 manifest digest) is pulled, checked and, if it was not resident
+# before, removed again so the next release has room for its unpacked layers.
+IFS=, read -r -a versions <<<"$releases"
+IFS=, read -r -a refs <<<"$images"
+status=0
+for index in "${!versions[@]}"; do
+    version=${versions[$index]} image=${refs[$index]} root="$campaign-r$((index + 1))"
+    resident=false
+    sudo -n ctr -n k8s.io images ls -q "name==$image" | grep -qx "$image" && resident=true
+    if [ "$resident" = false ]; then
+        avail=$(df --output=avail -B1G /var/lib/containerd | tail -n 1 | tr -d " ")
+        if [ "$avail" -lt 40 ]; then
+            echo "RELEASE_IMAGE_DISK_INSUFFICIENT $version ${avail}G" >&2; status=5; continue
+        fi
+        sudo -n ctr -n k8s.io images pull --platform linux/amd64 "$image" >/dev/null || { echo "RELEASE_IMAGE_PULL_FAILED $version" >&2; status=5; continue; }
+    fi
+    echo "RELEASE_CHECK_START $version $root"
+    rc=0
+    front "$root" release_boot_check.py --version "$version" || rc=$?
+    echo "RELEASE_CHECK_EXIT $version $rc"
+    [ "$rc" -eq 0 ] || status=$rc
+    if [ "$resident" = false ]; then
+        sudo -n ctr -n k8s.io images rm "$image" >/dev/null || echo "RELEASE_IMAGE_REMOVE_FAILED $version" >&2
+    fi
+done
+exit "$status"
 REMOTE
 printf '%s\n' "$runner_status" >"$out/workload.exit"
 receipt "FRONT_STEP_EXIT_$runner_status"
-if "${remote[@]}" "sudo -n test -d /srv/byul-a/$campaign/export" </dev/null; then
-    "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$campaign --ignore-failed-read export store update" </dev/null >"$out/export.tar.gz"
-    receipt EXPORT_RECEIVED
-fi
+roots=("$campaign")
+[ -n "$release" ] && { roots=(); n=$(awk -F, '{print NF}' <<<"$release"); for i in $(seq 1 "$n"); do roots+=("$campaign-r$i"); done; }
+for root in "${roots[@]}"; do
+    if "${remote[@]}" "sudo -n test -d /srv/byul-a/$root/export" </dev/null; then
+        name=export.tar.gz
+        [ "$root" = "$campaign" ] || name="export-${root##*-}.tar.gz"
+        "${remote[@]}" "sudo -n tar -czf - -C /srv/byul-a/$root --ignore-failed-read export store update" </dev/null >"$out/$name"
+        receipt "EXPORT_RECEIVED $root"
+    fi
+done
 exit "$runner_status"

@@ -29,7 +29,7 @@ def _source_dependencies(paths):
     # 관측기를 고르는 새 데이터도 생산자 신원에 포함한다. 등록은 GPU 확인 뒤에만 한다.
     root = Path(attempt_callback.__file__).parent
     return (*paths, root / 'vllm_cache_callback.py', root / 'vllm_observer_pin_rows.py',
-            root / 'assets/vllm_observer_pin_rows.json')
+            root / 'assets/vllm_observer_pin_rows.json', root / 'assets/vllm_observer_release_rows.json')
 
 
 def attempt_producer():

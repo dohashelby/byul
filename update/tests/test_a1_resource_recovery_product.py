@@ -82,7 +82,7 @@ class World(BaseWorld):
 
 def inputs(tmp_path,group,target,mode,branch):
     environment=group.env.model_copy(deep=True);environment.model.id='EXAMPLE-model';environment.model.revision='EXAMPLE-revision';environment.model.inventory_sha256='b'*64
-    if mode=='version032':environment.engine.version='0.32.0'
+    if mode=='version032':environment.engine.version='0.99.0'
     group.env=environment.seal();target=deepcopy(target);target['environment_ref']=group.env.ref().model_dump(mode='json')
     sensor=rank if branch=='runtime-failure' else initialization
     folder=group.root/'recovery-prepared';group.prepared=lifecycle.prepare_assets(folder,REPO,profile=sensor.PROFILE);group.manifest_path=folder/'manifest.json'

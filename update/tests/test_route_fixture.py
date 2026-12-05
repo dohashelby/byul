@@ -130,7 +130,7 @@ def test_parameterized_paths_remain_registered_templates_not_fabricated_ids():
 
 
 def test_manifest_is_independent_of_side_observations_clock_source_and_registration_difference():
-    first, second = context(), context(version="0.32.0")
+    first, second = context(), context(version="0.99.0")
     second.target["run_id"] = "EXAMPLE-other-owned-run"
     fixed = ["GET /v1/models", "POST /v1/completions"]
     a = resolved_manifest(first, discovered(first), fixed)

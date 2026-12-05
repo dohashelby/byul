@@ -1,5 +1,7 @@
 """Source pins for stock CUDA V1 startup observations."""
 
+import re
+
 from .vllm import REQUEST_BINDING_GPU_IMAGE
 
 
@@ -68,6 +70,69 @@ _SOURCE_PROFILES = {
             "logging_utils/formatter.py": "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5",
         },
     },
+    # 0.32.0·0.33.0: 이미지 설치 bytes(태그 원본과 같음). 로그 호출 줄은 0.31.0 행과 문구·인자 블록이 같은
+    # 호출로 옮겼고 weight_utils 판단 구간은 세 판본이 같다(docs/dev-1/vllm-032-033-pin-compare.md).
+    # compile 로그는 0.32.0부터 모델 tag 접두("[backbone] ")가 붙는다(디렉터리·완료·AOT 저장·적재 모두).
+    "0.32.0": {
+        "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+        "commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+        # SUP-05: vLLM get_config·HFConfigParser.parse(Qwen2 경로)와 transformers 5.19.0
+        # PreTrainedConfig._dict_from_json_file이 0.31.0과 같은 흐름이다.
+        "config_parser_sha256": "4bba67c5f85e1fc0b956e6bb9f09f27dbcb4a8683ab0e4c3eb2a4de0150228cc",
+        "config_filesystem_sha256": "2f85c43a79770f43dfb98acb1f47e6fb35657c5dbe86325e21672640413d5f84",
+        "line": 5149,
+        "graph_capture_line": 6581,
+        "compile_backend": ("938d729926fe0681a2f9c0fff72428520e1099eeb38a0d62756dccb47596a065", 1104),
+        "compile_monitor": ("c0afa328d44b4a0afff4195c94c613675b174c06d97a47325d30f27718bb445b", 62, "[backbone] "),
+        "compile_aot": ("605fb8b1df7503dc17743e336d1a398a79c698fd05513d4bb2e462b3a1aa9fd7", 743, 319),
+        "safetensors_reader": {
+            "file_sha256": {
+                "model_executor/model_loader/weight_utils.py":
+                    "a8fd6c258774406b4611474a351c1e64ac320cda21d9e8f10d648ebaf621f7b8",
+                "model_executor/model_loader/default_loader.py":
+                    "3101d49e14d78321ad9aa2aa5fb1a8d478d1c8a57511d12433afa5a174a53615",
+            },
+            "filesystem_call_linenumber": 1108,
+            "default_strategy_call_linenumber": 1131,
+            "loader_completion_call_linenumber": 501,
+        },
+        "files": {
+            "v1/worker/gpu_model_runner.py": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81",
+            "utils/mem_utils.py": "8b21755c8cae378b64d2d5c72c901135820072764218808191f266a65cf3aad5",
+            "platforms/cuda.py": "18ae1dfc34848afcade72821892db50fd3a2e3a57b48829521cc263e3f877caa",
+            "logger.py": "316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
+            "logging_utils/formatter.py": "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6",
+        },
+    },
+    "0.33.0": {
+        "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+        "commit": "4ba787ec9959e566d3b587a796dff07673324da5",
+        "config_parser_sha256": "db2a6f8d292b6e4e545c51df3e7e0756ff5377ca1b2879be204d04f06d854ff7",
+        "config_filesystem_sha256": "9b27e37bfcfa33fdcca8389ddac6bcd87285057aa64fbb1205d380909525c736",
+        "line": 5088,
+        "graph_capture_line": 6516,
+        "compile_backend": ("5b860bbb94374d83bdc9a4a050d33faaf44384b9c44193741b0e75009c1145c1", 1125),
+        "compile_monitor": ("c0afa328d44b4a0afff4195c94c613675b174c06d97a47325d30f27718bb445b", 62, "[backbone] "),
+        "compile_aot": ("cec7c84bb2d4c36349a25048ee546fb6f8104215ad8c72f263ff28537e19247e", 752, 326),
+        "safetensors_reader": {
+            "file_sha256": {
+                "model_executor/model_loader/weight_utils.py":
+                    "d601523002f2f40a5467a7e68ad3c25625cda82bf5bdd888d6ef0ffcee5b1ec7",
+                "model_executor/model_loader/default_loader.py":
+                    "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+            },
+            "filesystem_call_linenumber": 1144,
+            "default_strategy_call_linenumber": 1167,
+            "loader_completion_call_linenumber": 506,
+        },
+        "files": {
+            "v1/worker/gpu_model_runner.py": "3ba41733f7062b9b70801025ee263979a0b11b8c0cea418d5d18caa26de6524d",
+            "utils/mem_utils.py": "8b21755c8cae378b64d2d5c72c901135820072764218808191f266a65cf3aad5",
+            "platforms/cuda.py": "0cfa80cce99aae194689d822edef808e5c78454eec696fb1c2ded7d17dfe71bb",
+            "logger.py": "316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
+            "logging_utils/formatter.py": "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6",
+        },
+    },
 }
 
 
@@ -110,14 +175,16 @@ def source_profile(env):
 def config_parser_profile(env):
     """Select the installed config parser and the stock process journal contract."""
     profile = _reviewed_profile(env)
-    if profile is None:
+    if profile is None or "config_parser_sha256" not in profile:
         raise ValueError("SUP05_CONFIG_PARSER_SOURCE_UNQUALIFIED")
     engine_parser = _SOURCE_ROOT + "/transformers_utils/config.py"
     filesystem_parser = _SOURCE_ROOT.rsplit("/", 1)[0] + "/transformers/configuration_utils.py"
     return {
         "source_pins": {
             engine_parser: profile["config_parser_sha256"],
-            filesystem_parser: "02826ac9e987487b645135d8f1d747f60a7e567d1b8f72327de8514d02b6f15d",
+            # The image's installed transformers parser; rows without this key keep the reviewed constant.
+            filesystem_parser: profile.get(
+                "config_filesystem_sha256", "02826ac9e987487b645135d8f1d747f60a7e567d1b8f72327de8514d02b6f15d"),
         },
         "argv_tokens": ("/usr/local/bin/vllm", "/models"),
         "actor": "stock-vllm-cli",
@@ -132,28 +199,32 @@ def config_parser_profile(env):
 def compile_cache_profile(env):
     """Select the compile log call sites and known cache layout for the same GPU image."""
     profile = _reviewed_profile(env)
-    if profile is None:
+    if profile is None or "compile_backend" not in profile:
         raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
     backend_sha256, directory_line = profile["compile_backend"]
+    monitor_sha256, completion_line, log_prefix = profile.get(
+        "compile_monitor", ("43b24c5cb1bc4d32dc979f3222596905c7b3acc58415328a234402e6edc76abf", 53, ""))
     source = {
         "file_sha256": {
             "compilation/backends.py": backend_sha256,
-            "compilation/monitor.py": "43b24c5cb1bc4d32dc979f3222596905c7b3acc58415328a234402e6edc76abf",
+            "compilation/monitor.py": monitor_sha256,
         },
         "directory_call_linenumber": directory_line,
-        "completion_call_linenumber": 53,
+        "completion_call_linenumber": completion_line,
         "cache_env": "VLLM_CACHE_ROOT",
         "cache_root": "/cache/vllm",
         "relative_directory_pattern": "torch_compile_cache/[0-9a-f]{10}/rank_0_0/backbone",
         "artifact_name": "vllm_compile_cache.py",
     }
+    if log_prefix:
+        source["log_prefix"] = log_prefix
     if aot := profile.get("compile_aot"):
         source_sha256, save_line, load_line = aot
         source["aot"] = {
             "file_sha256": {"compilation/decorators.py": source_sha256},
             "save_call_linenumber": save_line,
             "load_call_linenumber": load_line,
-            "log_pattern": _AOT_LOG_PATTERN,
+            "log_pattern": _AOT_LOG_PATTERN.replace(r"(?:saved AOT", re.escape(log_prefix) + r"(?:saved AOT", 1),
         }
     return source
 

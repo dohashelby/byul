@@ -307,7 +307,7 @@ def test_unsupported_capability_keeps_zero_request_metadata_without_api_identity
 
 def test_unsupported_engine_version_cannot_promote_error_facts(tmp_path, inputs):
     args = list(inputs)
-    engine = args[0].engine.model_copy(update={'version': '0.32.0'})
+    engine = args[0].engine.model_copy(update={'version': '0.99.0'})
     args[0] = args[0].model_copy(update={'engine': engine}).seal()
     args[3] = target(args[0])
     _, _, _, evidence, result = run(tmp_path, args, error_record(args, violation=True))

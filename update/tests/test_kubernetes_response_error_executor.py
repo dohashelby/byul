@@ -181,7 +181,7 @@ def test_unsupported_a_source_is_zero_requests(context):
     assert 'REQ13_CAPTURE_UNAVAILABLE' in draft.config['diagnostic_codes']
 
 
-@pytest.mark.parametrize('version',['0.32.0','source-db9527a',''])
+@pytest.mark.parametrize('version',['0.99.0','source-db9527a',''])
 def test_selected_source_version_only(context,version):
     c=context;e=c.environment.model_copy(update={'engine':c.environment.engine.model_copy(update={'version':version})}).seal()
     draft=run(c,env=e)

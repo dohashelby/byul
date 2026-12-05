@@ -1480,6 +1480,51 @@
       "manifest_sha256": "e14bba8a8bb57f3f48f079fa38f7681944555a1f229d5888498b71cd9cbb9dfe",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-01T10:41:54+00:00"
+    },
+    {
+      "manifest_sha256": "c1285e66c2b92003c958a47a85392b9f75dca1edd0e6f4b984eb7ec812a2099c",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T05:07:11+00:00"
+    },
+    {
+      "manifest_sha256": "754b9fe44468e5edd7fd4940c2c4071c6f81290fe56cf3a309e3f231ec2d0392",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T05:15:45+00:00"
+    },
+    {
+      "manifest_sha256": "28eaec581292b87d52a8d9f5b856e401b0bd9aee34b441040660a4413f83dcef",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T05:23:44+00:00"
+    },
+    {
+      "manifest_sha256": "5fe89af0bf2d336543c23997122f65f9daa59a5cd7178a1972d9b7c0aad9efa0",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T05:35:37+00:00"
+    },
+    {
+      "manifest_sha256": "b0a7465954cccc9d5c9f30ce88095eddae891df21b4d52628c46ed6aef38d841",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T05:39:47+00:00"
+    },
+    {
+      "manifest_sha256": "d6f0f440a19a3a98c10e237d9f5b6c50a035b7b0695f9be4e50e5cba1dd83d27",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T06:01:20+00:00"
+    },
+    {
+      "manifest_sha256": "a1258fe6ce15df62b23aa23d0201cd187323424c37c8fbdc1c9022c09806d931",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T06:16:28+00:00"
+    },
+    {
+      "manifest_sha256": "4fae137d427331c43b30a536c19c292d310f3cd81f924901bd1a14e1dc3ac8e5",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T06:32:23+00:00"
+    },
+    {
+      "manifest_sha256": "6c266c7d39d459d41f2bdf3aba3dbbbb1610d8d74f64750350c7d1022ad4e24c",
+      "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-04T06:40:06+00:00"
     }
   ]
 }

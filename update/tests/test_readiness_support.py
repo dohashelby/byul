@@ -116,7 +116,7 @@ def test_kubernetes_template_guidance_uses_the_scoped_collector(pack, monkeypatc
 def test_pinned_source_contracts_do_not_trust_version_alone(pack, change):
     def mutate(env, pol, cfg):
         engine = env.engine.model_copy(update={"image_digest": "image@sha256:" + "f" * 64} if change == "other-digest"
-                                       else {"version": "0.32.0"})
+                                       else {"version": "0.99.0"})
         return env.model_copy(update={"engine": engine}), pol, cfg
     rows = support(pack, mutate=mutate)
     assert {row["status"] for row in rows} == {"UNSUPPORTED"}

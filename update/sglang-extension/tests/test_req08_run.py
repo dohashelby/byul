@@ -85,11 +85,16 @@ def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tm
                 assert bool(headers.get("X-Byul-Guard-Case")) == (not spec.case_id.endswith("-challenge"))
                 return callbacks.send_case(spec)
 
+            def verify_normal(*, original_reference, **details):
+                assert len(original_reference["gateway_native_identity_binding_sha256"]) == 64
+                if not missing:
+                    return callbacks.verify_normal(original_reference=original_reference, **details)
+
             yield req08_run.Req08Target(
                 target=target, observer=callbacks.prepared, expected=callbacks.expected,
                 model_alias="owned-model", engine_window=512, private_key_file=private_key, dispatch_case=dispatch,
                 send_tokenizer_control=lambda request: controlled_result(request, a_plan.scope),
-                verify_normal=(lambda **_: None) if missing else callbacks.verify_normal,
+                verify_normal=verify_normal,
                 verify_path=lambda _: exe.path_capture, preserve_native=lambda original: retained.append(original))
             assert events.count("seal-once") == 1
         opened.append(("closed", side.value))

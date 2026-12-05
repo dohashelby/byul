@@ -176,7 +176,8 @@ def setup(tmp_path,monkeypatch,version,*,scope_updates=None):
             kw['candidate_sha256'],kw['source_original_sha256'],plan.scope['source_manifest_sha256'],
             expected['runtime_policy_sha256'],expected['principal_sha256'],'e'*64)
     collector=evidence_contract('sglang_owned_reused_trial_collector',prepared,check('REQ-08'),values('REQ-08'),
-        expected=expected,send_case=send,capture_native=capture,verify_normal=qualify)
+        expected=expected,send_case=send,capture_native=capture,verify_normal=qualify,
+        private_session_original=private[keyfile])
     collector.unit_holder=holder
     ex=evidence_contract('sglang_owned_strict_reused_executor',plan.scope,policy_values_sha256=plan.policy_sha,
         model_alias='owned-model',expected=expected,collector=collector,token_fixture=plan.fixture,

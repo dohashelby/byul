@@ -103,6 +103,7 @@ def _executor(store, plan, side, check, values, target, attempt_id):
         target.observer, check, values, expected=target.expected,
         send_case=req08_case_sender(target.observer, cases, target.private_key_file, target.dispatch_case),
         capture_native=capture_native, verify_normal=target.verify_normal,
+        private_session_original=target.private_key_file,
     )
     fixture = owned_token_fixture_preparer(base, model_alias=target.model_alias,
                                            expected_engine_window=target.engine_window,

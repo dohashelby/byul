@@ -106,6 +106,7 @@ def factory(executor,config):
                 or type(selected['collector']) is not SglangReuseAReusedTrialCollector
                 or not callable(selected['token_fixture_preparer']) or not callable(selected['path_capture'])
                 or not callable(selected['collector'].verify_normal)
+                or type(selected['collector'].private_session_original) is not bytes
                 or type(selected['local_example']) is not bool):
             raise ValueError('SGLANG_REUSED_LIVE_CONFIGURATION_INVALID')
         collector=selected['collector']

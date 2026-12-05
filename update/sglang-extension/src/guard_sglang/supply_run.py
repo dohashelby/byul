@@ -16,6 +16,7 @@ from guard.store.packs import get_pack
 from .catalog import RELEASES
 from .field_preparation import read_pinned_observer_document
 from .supply_execution import IMPLEMENTATION, prepare_consumption_mount, supply_execution_factory
+from .supply_live_admission import ROLES as ACTUAL_ADMISSION_ROLES
 from .supply_study import read_study_approval, supply_study_scope
 
 
@@ -143,8 +144,11 @@ def _config(root, data, study, study_sha256, store_path, side):
             keys = (*keys, "body_file_receipt")
             if "source_launch" in source:
                 keys = (*keys, "source_launch")
-        if section == "admission" and type(source) is dict and "export" in source:
-            keys = ("export",)
+        if section == "admission" and type(source) is dict:
+            if source.get("mode") == "non-dry-run":
+                keys = ACTUAL_ADMISSION_ROLES
+            elif "export" in source:
+                keys = ("export",)
         if type(source) is not dict or any(type(source.get(key)) is not str or not source[key] for key in keys):
             raise ValueError("SGLANG_SUP04_RUN_CONFIG_INVALID")
         config[section] = {**source, **{key: str(root / source[key]) for key in keys}}

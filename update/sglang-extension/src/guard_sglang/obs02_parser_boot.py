@@ -4,11 +4,12 @@ from importlib import import_module
 import os
 from pathlib import Path
 import runpy
+import select
 import stat
 import sys
 
 
-def run_selected(argv, *, config, directory, finder, finder_type, profiler, sources):
+def run_selected(argv, *, config, directory, finder, finder_type, profiler, sources, require_release=False):
     """Keep the benign rejection case on the native parser path only."""
     modules = {}
     for slot in ("probe", "process", "loader"):
@@ -20,6 +21,8 @@ def run_selected(argv, *, config, directory, finder, finder_type, profiler, sour
             or case not in ("normal_start", "configuration_parse_rejection")
             or finder not in sys.meta_path or any(name in sys.modules for name in config["sources"])):
         raise RuntimeError("SGLANG_OBS02_PARSER_PHASE_UNVERIFIED")
+    if require_release:
+        wait_for_release(config["preparation_sha256"])
     journal = _journal(directory)
     original_argv = sys.argv
     probe = selected = None
@@ -65,6 +68,42 @@ def run_selected(argv, *, config, directory, finder, finder_type, profiler, sour
             os.fsync(journal.fileno())
         finally:
             journal.close()
+
+
+def wait_for_release(preparation_sha256):
+    """Accept a one-use release token on the selected child's private pipe."""
+    value = os.environ.pop("GUARD_SGLANG_OBS02_RELEASE_FD", "")
+    if (sys.platform != "linux" or not value.isascii() or not value.isdecimal() or len(value) > 9
+            or int(value) < 3 or type(preparation_sha256) is not str or len(preparation_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in preparation_sha256)):
+        raise RuntimeError("SGLANG_OBS02_RELEASE_PIPE_UNVERIFIED")
+    fd = int(value)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISFIFO(info.st_mode) or info.st_uid != os.geteuid():
+            raise RuntimeError("SGLANG_OBS02_RELEASE_PIPE_UNVERIFIED")
+        os.set_inheritable(fd, False)
+        expected = preparation_sha256.encode("ascii") + b"\n"
+        poll = select.poll()
+        poll.register(fd, select.POLLIN | select.POLLHUP)
+        buffer = bytearray()
+        from time import monotonic
+
+        deadline = monotonic() + 10
+        while True:
+            remaining = int((deadline - monotonic()) * 1000)
+            if remaining <= 0 or not poll.poll(remaining):
+                raise RuntimeError("SGLANG_OBS02_RELEASE_TIMEOUT")
+            fragment = os.read(fd, len(expected) + 1 - len(buffer))
+            if not fragment:
+                if buffer != expected:
+                    raise RuntimeError("SGLANG_OBS02_RELEASE_TOKEN_CHANGED")
+                return
+            buffer.extend(fragment)
+            if not expected.startswith(buffer):
+                raise RuntimeError("SGLANG_OBS02_RELEASE_TOKEN_CHANGED")
+    finally:
+        os.close(fd)
 
 
 def _journal(directory):

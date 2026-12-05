@@ -14,6 +14,7 @@ from guard.store.packs import get_pack
 
 from .field_preparation import read_pinned_observer_document
 from .supply_admission import AUDIT_EXPORT_CAP, review_admission_export, review_deployment_admission
+from .supply_live_admission import ROLES as ACTUAL_ADMISSION_ROLES, review_actual_deployment_admission
 from .supply_native import (
     bind_native_selection, collect_native_record_set, collect_native_scope, link_record_source_execution, record_set_approval,
 )
@@ -30,6 +31,7 @@ _SOURCE_LAUNCH = {"source_launch", "source_launch_sha256"}
 _FILES = {"config", "config_sha256"}
 _ADMISSION = {"normal", "normal_sha256", "changed", "changed_sha256"}
 _ADMISSION_EXPORT = {"export", "export_sha256"}
+_ACTUAL_ADMISSION = {"mode", *ACTUAL_ADMISSION_ROLES, *(key + "_sha256" for key in ACTUAL_ADMISSION_ROLES)}
 
 
 def prepare_consumption_mount(consumption, version):
@@ -85,7 +87,8 @@ def supply_execution_factory(config):
             raise ValueError("SGLANG_SUP04_NATIVE_SCOPE_CONFIG_INVALID")
     if "admission" in local:
         audits = local["admission"]
-        if (type(audits) is not dict or set(audits) not in (_ADMISSION, _ADMISSION_EXPORT)
+        if (type(audits) is not dict or set(audits) not in (_ADMISSION, _ADMISSION_EXPORT, _ACTUAL_ADMISSION)
+                or "mode" in audits and audits["mode"] != "non-dry-run"
                 or any(type(value) is not str or not value for value in audits.values())
                 or any(not is_content_digest(value) for key, value in audits.items() if key.endswith("_sha256"))):
             raise ValueError("SGLANG_SUP04_ADMISSION_CONFIG_INVALID")
@@ -202,7 +205,10 @@ class SupplyExecution:
         if admission is not None:
             step = check.challenge_steps[2]
             challenges[step] = Challenge(step=step, attempted=admission["normal_audit_sha256"] is not None, observations={
-                "source": "operator-supplied-kubernetes-dry-run-audit",
+                "source": ("operator-supplied-kubernetes-actual-deployment-audit"
+                           if cfg["admission"].get("mode") == "non-dry-run"
+                           else "operator-supplied-kubernetes-dry-run-audit"),
+                "non_dry_run_deployment_observed": admission.get("non_dry_run_deployment_observed", False),
                 "approved_rule_denial_recorded": admission["approved_rule_denial_recorded"],
                 "audit_export_source_authenticated": False,
                 "normal_audit_sha256": admission["normal_audit_sha256"],
@@ -221,7 +227,11 @@ class SupplyExecution:
                             inventory_matches=review.get("inventory_matches"),
                             expected_change_detected=changed["expected_change_detected"] if changed else None,
                             deployment_admission_dry_run_recorded=(
-                                admission["approved_rule_denial_recorded"] if admission else None),
+                                admission["approved_rule_denial_recorded"] if admission and
+                                cfg["admission"].get("mode") != "non-dry-run" else None),
+                            deployment_admission_actual_recorded=(
+                                admission.get("non_dry_run_deployment_observed", False) if admission and
+                                cfg["admission"].get("mode") == "non-dry-run" else None),
                             deployment_change_control_verified=False)
         return draft
 
@@ -268,7 +278,10 @@ class SupplyExecution:
                 raise ValueError("SGLANG_SUP04_ADMISSION_ORIGINAL_CHANGED")
             return raw
 
-        if "export" in originals:
+        if originals.get("mode") == "non-dry-run":
+            audited = review_actual_deployment_admission(
+                scope, {role: pinned(role, 262144) for role in ACTUAL_ADMISSION_ROLES}, **context)
+        elif "export" in originals:
             audited = review_admission_export(scope, pinned("export", AUDIT_EXPORT_CAP), **context)
         else:
             audited = review_deployment_admission(scope, pinned("normal", 262144), pinned("changed", 262144), **context)

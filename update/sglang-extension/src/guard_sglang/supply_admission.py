@@ -133,7 +133,7 @@ def review_admission_export(approved, export, *, attempt_sha256, approved_launch
     return {**review, "audit_export_sha256": sha256_hex(export)}
 
 
-def _event(raw, approved, attempt, approved_image):
+def _event(raw, approved, attempt, approved_image, *, dry_run=True):
     event = strict_json(raw, limit=_LIMIT)
     if (type(event) is not dict or event.get("apiVersion") != "audit.k8s.io/v1" or event.get("kind") != "Event"
             or event.get("stage") != "ResponseComplete" or event.get("level") not in ("Request", "RequestResponse")
@@ -144,7 +144,7 @@ def _event(raw, approved, attempt, approved_image):
         started = datetime.fromisoformat(event["requestReceivedTimestamp"].replace("Z", "+00:00"))
         finished = datetime.fromisoformat(event["stageTimestamp"].replace("Z", "+00:00"))
         url = urlsplit(event["requestURI"])
-        query = parse_qs(url.query, strict_parsing=True, max_num_fields=3)
+        query = parse_qs(url.query, keep_blank_values=not dry_run, strict_parsing=True, max_num_fields=3)
         ref = event["objectRef"]
         pod = event["requestObject"]
         meta = pod["metadata"]
@@ -153,7 +153,8 @@ def _event(raw, approved, attempt, approved_image):
         username = event["user"]["username"]
         if (started.utcoffset() is None or finished.utcoffset() is None or started > finished
                 or url.scheme or url.netloc or url.fragment or url.path != f"/api/v1/namespaces/{approved['namespace']}/pods"
-                or query.get("dryRun") != ["All"] or not query.keys() <= {"dryRun", "fieldManager", "fieldValidation"}
+                or (query.get("dryRun") != ["All"] if dry_run else "dryRun" in query)
+                or not query.keys() <= {"dryRun", "fieldManager", "fieldValidation"}
                 or ref["resource"] != "pods" or ref["namespace"] != approved["namespace"]
                 or ref.get("name", approved["name"]) != approved["name"]
                 or pod.get("apiVersion") != "v1" or pod.get("kind") != "Pod"

@@ -14,7 +14,9 @@ from .obs02_termination_launch import prepare_obs02_termination_launch
 
 
 def prepare_selected_parser_launch(store, plan_ref, env, target, *, combined, termination=None, case,
-                                   normal_arguments, normal_launch, attempt_id):
+                                   normal_arguments, normal_launch, attempt_id, require_release=False):
+    if type(require_release) is not bool:
+        raise ValueError("SGLANG_OBS02_PARSER_RELEASE_SELECTION_INVALID")
     prepared = prepare_selected_startup(
         store, plan_ref, env, target, normal_arguments=normal_arguments, attempt_id=attempt_id,
         normal_launch=normal_launch)
@@ -43,7 +45,8 @@ def prepare_selected_parser_launch(store, plan_ref, env, target, *, combined, te
     pins = {name: sha256_hex(raw) for name, raw in added.items()}
     code = assets["combined-bootstrap.py"].decode()
     anchor = "    install()\n    import runpy\n"
-    selected_entry = "    install()\n" + _RUN.format(pins=pins, config=recipe["config"], directory=directory)
+    selected_entry = "    install()\n" + _RUN.format(
+        pins=pins, config=recipe["config"], directory=directory, require_release=require_release)
     prefix, present, _ = code.partition(anchor)
     if not present or code.count(anchor) != 1:
         raise ValueError("SGLANG_OBS02_PARSER_BOOTSTRAP_CHANGED")
@@ -62,6 +65,7 @@ def prepare_selected_parser_launch(store, plan_ref, env, target, *, combined, te
         "termination_sha256": sha256_hex(canonical_json(termination)) if termination is not None else None,
         "private_files": combined["private_files"], "launch_command": combined["launch_command"],
         "required_environment": combined["required_environment"],
+        "requires_owned_release_pipe": require_release,
         "installed": False, "control_issued": False, "whole_check_verified": False,
     }
     return assets, receipt, arguments
@@ -72,5 +76,5 @@ _RUN = """    profiler = _profiler()
     agent = profiler._private_module('_guard_sglang_obs02_parser_agent',
         'obs02-parser-agent.py', selected['obs02-parser-agent.py'])
     return agent.run_selected(argv, config={config!r}, directory={directory!r}, finder=_FINDER,
-        finder_type=SharedFinder, profiler=profiler, sources=selected)
+        finder_type=SharedFinder, profiler=profiler, sources=selected, require_release={require_release!r})
 """

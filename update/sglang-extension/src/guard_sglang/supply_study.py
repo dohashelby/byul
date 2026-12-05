@@ -14,6 +14,7 @@ from guard.store.packs import get_pack, put_pack
 from .catalog import RELEASES, validate_pack_scope
 from .native_c.trial_scope import _scope
 from .supply_admission import validate_admission_approval
+from .supply_live_admission import SCHEMA as ACTUAL_ADMISSION_SCHEMA, validate_actual_admission_approval
 from .supply_native import record_set_approval, validate_native_approval
 from .supply_installation import review_supply_installation, validate_approval_inventory
 from .supply_pack import _PACK_ID, stage_supply_pack
@@ -140,7 +141,11 @@ def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
                 gate = stream.read(65537)
             if len(gate) > 65536 or sha256_hex(gate) != row["admission_approval_sha256"]:
                 raise ValueError("SGLANG_SUP04_ADMISSION_APPROVAL_PIN_MISMATCH")
-            validate_admission_approval(strict_json(gate, limit=65536), version)
+            admission = strict_json(gate, limit=65536)
+            validator = (validate_actual_admission_approval
+                         if type(admission) is dict and admission.get("schema") == ACTUAL_ADMISSION_SCHEMA
+                         else validate_admission_approval)
+            validator(admission, version)
             approval_originals[side + "_admission"] = gate
             approved[side]["admission_approval_sha256"] = row["admission_approval_sha256"]
         if "native_approval" in row:

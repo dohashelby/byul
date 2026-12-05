@@ -1,4 +1,11 @@
-## 2026-12-04 — 센서 체인 import 공유(수명주기·callback 충돌 고침)
+## 2026-12-05 — 센서 체인 고침을 PR #325로 이관
+
+- 한 일: 같은 충돌을 PR #325(`campaign-aborted-fixes`)가 일괄 실측 경로에서 고치고 있어(같은 함수 겹쳐 감싸기 `10cc41da`), 이 PR의 체인 고침 두 커밋을 되돌렸다. `sensor_chain.py`·`test_sensor_chain.py`·소스 목록·검토 기록이 `a5c88c55`와 같다. GPU 기동 확인 결과는 근거로 문서에 남겼다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI 결과 대기.
+- 다음 단계: 0.30→0.31 일괄 실측 재확인은 PR #325 세션이 한다.
+- 막힌 것: 없음.
+
+## 2026-12-04 — 센서 체인 import 공유(수명주기·callback 충돌 고침)(되돌림)
 
 - 한 일: 일괄 실측 체인에서 callback `Finder`가 맨 앞에서 대상 모듈 전체를 가져가 수명주기 센서가 scheduler·engine core·input processor 등을 대조·기록하지 못하던 문제를 고쳤다. 체인 bootstrap이 두 센서의 Finder를 공유 Finder로 묶는다. 수명주기 대조·실행 뒤 callback이 원 함수에, 수명주기가 그 위에 감싸고, 같은 지점이면 callback의 `guard_outer`에 수명주기 wrapper를 적는다. 센서 파일·생산자 신원 bytes는 바꾸지 않았다. 실제 두 센서 Finder로 import 순서를, stand-in으로 같은 지점 공유를 보는 시험을 더했다.
 - 테스트 결과: 1차 고침(`199d225c`) CI 4개 통과. GPU 0.31.0 기동 확인에서 수명주기 verified 21→36, SELECTION 0→4. 1차는 같은 지점(`InputBatch.remove_request`)에서 callback 감싸기가 빠져 2차 고침을 했다. 비용 약 $0.27.

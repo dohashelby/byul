@@ -400,6 +400,55 @@ def sglang_reuse_b_profile_parent_correspondence(capture, reader_capture, target
         'constructor_count':eligible,'joined_constructor_count':len(rows),'whole_scope_complete':False,
         'native_producer_registered':False,'gpu_completion_verified':False}
 
+def _config_derived_lineages(summary,call,reference_matches,startup_links,recording_sha256,*,approved_config):
+    """Exact getter/copy/object lineage; optional approval filter is explicit.
+
+    None preserves observed non-approved file facts. It does not approve them.
+    Public consumers must retain their independent approval qualification.
+    """
+    derived = []
+    derivation = call.get('config_derivation') or {}
+    if (call['owned_model_input'] and derivation.get('dependencies_verified') is True
+            and derivation.get('deepcopy_calls') == derivation.get('deepcopy_returns') == 1
+            and derivation.get('deepcopy_output_reference') is not None
+            and derivation['deepcopy_output_reference'] == derivation.get('assigned_hf_config_reference')):
+        origins = []
+        for origin in summary.get('consumption_calls', []):
+            source = origin.get('config_derivation') or {}
+            approved = origin.get('file_after')
+            if (origin['point'] == 'ModelConfig.__init__' and origin['source_pair_verified']
+                    and origin['actual_body_execution_observed'] and origin['file_bytes_consumed_verified']
+                    and approved and (approved_config is None or (approved['sha256'] == approved_config['sha256']
+                                and approved['identity'][4] == approved_config['bytes']))
+                    and source.get('dependencies_verified') is True
+                    and source.get('get_config_calls') == source.get('get_config_returns') == 1
+                    and source.get('file_parses_in_get_config',0) > 0
+                    and source.get('get_config_result_reference') is not None
+                    and source['get_config_result_reference'] == derivation.get('deepcopy_input_reference')
+                    and (origin['operation'] == call['operation'] or origin['return_seq'] < call['call_seq'])):
+                origins.append(origin)
+        if len(origins) == 1:
+            for worker in reference_matches:
+                if (worker.get('hf_config_reference_before') == worker.get('hf_config_reference_after')
+                        == derivation['assigned_hf_config_reference'] and worker.get('config_fields_after') is not None):
+                    derived.append({'origin_operation':origins[0]['operation'],
+                        'origin_file':origins[0]['file_after'], 'destination_operation':call['operation'],
+                        'worker_operation':worker['operation'], 'recording_sha256':recording_sha256,
+                        'cached_base_reference':derivation['deepcopy_input_reference'],
+                        'assigned_hf_config_reference':derivation['assigned_hf_config_reference'],
+                        'approved_getter_policy':(origins[0].get('config_derivation') or {}).get('get_config_policy'),
+                        'worker_config_fields_before':worker['config_fields_before'],
+                        'worker_config_fields_after':worker['config_fields_after'],
+                        'model_constructor_field_consumption':sglang_reuse_b_model_field_correspondence(
+                            summary,worker,derivation['assigned_hf_config_reference']),
+                        'model_class_selection':sglang_reuse_b_class_selection_correspondence(
+                            summary,worker,derivation['assigned_hf_config_reference']),
+                        'startup_load_return_correspondence':[link for link in startup_links
+                            if link['worker_reference_operation'] == worker['operation']],
+                        'field_enforcement_verified':False,'gpu_completion_verified':False})
+    return derived
+
+
 def sglang_reuse_b_analyze_consumption(capture, target_sha256, *, environment_ref, check_id, reader_capture=None):
     """Exact-source consumer facts; no automatic security or GPU promotion."""
     if type(check_id) is not str:raise ValueError('SGLANG_CONSUMPTION_CHECK_UNSUPPORTED')
@@ -462,45 +511,8 @@ def sglang_reuse_b_analyze_consumption(capture, target_sha256, *, environment_re
                 startup_links = [link for link in startup_links if sum(
                     other['startup_recording_sha256'] == link['startup_recording_sha256']
                     and other['startup_operation'] == link['startup_operation'] for other in startup_links) == 1]
-                derived = []
-                derivation = call.get('config_derivation') or {}
-                if (call['owned_model_input'] and derivation.get('dependencies_verified') is True
-                        and derivation.get('deepcopy_calls') == derivation.get('deepcopy_returns') == 1
-                        and derivation.get('deepcopy_output_reference') is not None
-                        and derivation['deepcopy_output_reference'] == derivation.get('assigned_hf_config_reference')):
-                    origins = []
-                    for origin in summary.get('consumption_calls', []):
-                        source = origin.get('config_derivation') or {}
-                        approved = origin.get('file_after')
-                        if (origin['point'] == 'ModelConfig.__init__' and origin['source_pair_verified']
-                                and origin['actual_body_execution_observed'] and origin['file_bytes_consumed_verified']
-                                and approved and approved['sha256'] == CONFIG['sha256'] and approved['identity'][4] == CONFIG['bytes']
-                                and source.get('dependencies_verified') is True
-                                and source.get('get_config_calls') == source.get('get_config_returns') == 1
-                                and source.get('file_parses_in_get_config',0) > 0
-                                and source.get('get_config_result_reference') is not None
-                                and source['get_config_result_reference'] == derivation.get('deepcopy_input_reference')
-                                and (origin['operation'] == call['operation'] or origin['return_seq'] < call['call_seq'])):
-                            origins.append(origin)
-                    if len(origins) == 1:
-                        for worker in reference_matches:
-                            if (worker.get('hf_config_reference_before') == worker.get('hf_config_reference_after')
-                                    == derivation['assigned_hf_config_reference'] and worker.get('config_fields_after') is not None):
-                                derived.append({'origin_operation':origins[0]['operation'],
-                                    'origin_file':origins[0]['file_after'], 'destination_operation':call['operation'],
-                                    'worker_operation':worker['operation'], 'recording_sha256':record['sha256'],
-                                    'cached_base_reference':derivation['deepcopy_input_reference'],
-                                    'assigned_hf_config_reference':derivation['assigned_hf_config_reference'],
-                                    'approved_getter_policy':(origins[0].get('config_derivation') or {}).get('get_config_policy'),
-                                    'worker_config_fields_before':worker['config_fields_before'],
-                                    'worker_config_fields_after':worker['config_fields_after'],
-                                    'model_constructor_field_consumption':sglang_reuse_b_model_field_correspondence(
-                                        summary,worker,derivation['assigned_hf_config_reference']),
-                                    'model_class_selection':sglang_reuse_b_class_selection_correspondence(
-                                        summary,worker,derivation['assigned_hf_config_reference']),
-                                    'startup_load_return_correspondence':[link for link in startup_links
-                                        if link['worker_reference_operation'] == worker['operation']],
-                                    'field_enforcement_verified':False,'gpu_completion_verified':False})
+                derived = _config_derived_lineages(summary,call,reference_matches,startup_links,record['sha256'],
+                    approved_config=CONFIG)
                 item.update(config_reference_hmac_sha256=reference,
                     approved_config_derived_worker_reference_observed=bool(derived),
                     approved_config_derived_startup_worker_correspondence_observed=any(

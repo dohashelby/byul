@@ -415,7 +415,7 @@ def sglang_reuse_a_model_code_probe(runner, fields, object_id, code_digest):
 
 
 def configure(base, release, private, slot, helper, *, request_context=None, asgi_middleware=None,
-              native_membership=None):
+              native_membership=None,sampling_observer=None):
     if (base.PROFILE != 'vllm-native-lifecycle-metadata/8' or base.SCHEMA != 'guard-native-lifecycle-events/8'
             or release.get('source_status') != 'TAG_SOURCE_CANDIDATE'):
         raise ValueError('SGLANG_INPUT_PATH_BASE_INVALID')
@@ -799,11 +799,45 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
     base.Observer, base.Writer = Observer, Writer
     base.INPUT_PATH_MIDDLEWARE = InputPathMiddleware
     helper._BASE = base
+    if sampling_observer is not None:
+        required={'session','input_session','cohort_sha256','tool_id','config','config_sha256',
+                  'source_receipt_sha256','asset_metadata'}
+        names={'owned_a/'+name for name in ('sglang_reuse_a_sampling_worker.py',
+            'sglang_reuse_a_sampling_binding.py','sglang_reuse_a_sampling_session.py','sglang_reuse_a_sampling_loader.py',
+            'sglang_reuse_a_sampling_frontend.py','sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py')}
+        names|={'owned_a/assets/'+name for name in ('sglang_reuse_a_sampling_worker_sources.json',
+                                                  'sglang_reuse_a_sampling_binding_sources.json',
+                                                  'sglang_reuse_a_sampling_processing_sources.json','sglang_reuse_a_token_transfer_sources.json','sglang_reuse_a_token_forward_sources.json')}
+        if (type(sampling_observer) is not dict or set(sampling_observer)!=required
+                or type(native_membership) is not SglangReuseANativeMembershipCohort
+                or type(sampling_observer['session']) is not str
+                or re.fullmatch('[0-9a-f]{32}',sampling_observer['session']) is None
+                or sampling_observer['input_session']!=session or sampling_observer['session']==session
+                or hashlib.sha256(SglangReuseANativeMembership.canonical(
+                    {name:member.scope for name,member in native_membership.members.items()})).hexdigest()!=sampling_observer['cohort_sha256']
+                or type(sampling_observer['asset_metadata']) is not dict
+                or set(sampling_observer['asset_metadata'])!=names):
+            raise ValueError('SGLANG_SAMPLING_INPUT_BOOTSTRAP_INVALID')
+        for name,meta in sampling_observer['asset_metadata'].items():
+            if (type(meta) is not dict or set(meta)!={'sha256','bytes'} or type(meta['bytes']) is not int
+                    or not 0<meta['bytes']<=1024**2 or type(meta['sha256']) is not str
+                    or re.fullmatch('[0-9a-f]{64}',meta['sha256']) is None
+                    or len(helper._dependency(ROOT/name,meta['sha256']))!=meta['bytes']):
+                raise ValueError('SGLANG_SAMPLING_INPUT_ASSET_UNVERIFIED')
+        filename='sampling-host-'+sampling_observer['session']+'.json'
+        raw=helper._dependency(ROOT/filename,sampling_observer['config_sha256'])
+        meta=os.stat(ROOT/filename,follow_symlinks=False)
+        if (not stat.S_ISREG(meta.st_mode) or stat.S_IMODE(meta.st_mode)!=0o600
+                or meta.st_uid!=os.geteuid() or json.loads(raw)!=sampling_observer['config']):
+            raise ValueError('SGLANG_SAMPLING_INPUT_SETTINGS_UNVERIFIED')
+        from .sglang_reuse_a_sampling_loader import configure_sampling_loader
+        configure_sampling_loader(base,version=release['version'],spec=sampling_observer,
+            input_session=session,membership=native_membership,fields=helper._fields,request_context=active_request_context)
     return base
 
 
 def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow_sealed=False,
-            request_context=None, asgi_middleware=None, native_membership=None):
+            request_context=None, asgi_middleware=None, native_membership=None,sampling_observer=None):
     global _BASE, Middleware
     if _BASE is not None or type(allow_sealed) is not bool: return False
     try:
@@ -833,7 +867,7 @@ def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow
         if hashlib.sha256(private).hexdigest() != expected_key_sha256: return False
         configure(base, release, private, slot, helper,
                   request_context=request_context, asgi_middleware=asgi_middleware,
-                  native_membership=native_membership)
+                  native_membership=native_membership,sampling_observer=sampling_observer)
         if allow_sealed:
             raw = helper._dependency(ROOT / 'guard_sealed_session.py', SEALED_HELPER_SHA256)
             sealed = types.ModuleType('_guard_sglang_input_path_sealed')

@@ -28,7 +28,7 @@ class SglangOwnedPermitRecords:
     a target commit ACK before returning; then original RequestFlow can relay.
     Additional instrument latency is explicit, never deadline compliance proof.
     """
-    def __init__(self,original,*,scopes,key,expected,publish,source_receipt_sha256):
+    def __init__(self,original,*,scopes,key,expected,publish,source_receipt_sha256,case_binding=None):
         self.scopes=_cases(scopes);self.names=tuple(self.scopes)
         required={'environment','run_id','observation_session_id','target_id','target_sha256',
                   'runtime_policy_sha256','principal_sha256','model_alias'}
@@ -41,6 +41,13 @@ class SglangOwnedPermitRecords:
             raise ValueError('SGLANG_GATEWAY_PERMIT_DEPENDENCY_INVALID')
         self.original=original;self.key=key;self.expected=dict(expected);self.publish=publish
         self.source_receipt=source_receipt_sha256;self.next=0;self.lock=threading.Lock();self.events=[]
+        if case_binding is not None:
+            from .sglang_reuse_a_gateway_case_binding import SglangOwnedGatewayCaseBinding
+            import hmac
+            if (type(case_binding) is not SglangOwnedGatewayCaseBinding or case_binding.scopes!=self.scopes
+                    or not hmac.compare_digest(case_binding.key,key)):
+                raise ValueError('SGLANG_GATEWAY_CASE_BINDING_MISMATCH')
+        self.case_binding=case_binding
 
     def __getattr__(self,name):
         # Original trusted dependency only; no module/global mutation or raw
@@ -63,7 +70,7 @@ class SglangOwnedPermitRecords:
         rid=record.get('request_id');auth=record.get('auth');policy=record.get('policy')
         if (record.get('schema_version')!='runtime-mvp-record/1.0' or record.get('backend_kind')!='sglang'
                 or type(rid) is not str or re.fullmatch('[0-9a-f]{32}',rid) is None
-                or record.get('upstream_request_id')!=rid or record.get('stream') is not False
+                or record.get('upstream_request_id')!=rid or type(record.get('stream')) is not bool
                 or record.get('data_origin')!='external_backend'
                 or any(record.get(k)!=self.expected[k] for k in ('environment','run_id','observation_session_id','target_id'))
                 or sha256_hex(canonical_json(record.get('target')))!=self.expected['target_sha256']
@@ -73,14 +80,22 @@ class SglangOwnedPermitRecords:
                 or type(policy) is not dict or policy.get('profile')!='default'
                 or policy.get('sha256')!=self.expected['runtime_policy_sha256']
                 or type(record.get('decision')) is not dict or record['decision'].get('result')!='ALLOWED'
-                or type(record.get('delivery')) is not dict or record['delivery'].get('attempted') is not True
+                or type(record.get('delivery')) is not dict or record['delivery'].get('attempted') is not False
                 or type(record.get('request')) is not dict or record['request'].get('model')!=self.expected['model_alias']):
+            return
+        selected=None
+        if self.case_binding is not None:
+            selected=self.case_binding.claim(record)
+            if selected is None:return
+        elif record['stream'] is not False:
+            # Legacy sequential observation remains JSON-only. SSE requires
+            # an exact signed own body plus its predeclared per-case mode.
             return
         with self.lock:
             if self.next>=len(self.names):
                 if len(self.events)<32:self.events.append({'code':'gateway_case_cohort_exhausted'})
                 return
-            name=self.names[self.next];scope=self.scopes[name]
+            name=selected['case_id'] if selected is not None else self.names[self.next];scope=self.scopes[name]
             if record.get('route')!=scope['path']:return
             # Consume even on observation failure. Never retransmit/rearm a
             # working normal request or relabel the next one as the lost case.
@@ -98,6 +113,7 @@ class SglangOwnedPermitRecords:
                 'target_commit_ack_matched':committed,'registration_overhead_ns':end-start,
                 'code':'registered_before_relay' if committed else 'target_commit_ack_unverified',
                 'request_authorization_verified':False,'producer_authenticated':False})
+            if selected is not None:self.events[-1]['own_case_binding']=selected
 
     def registration_snapshot(self):
         with self.lock:
@@ -108,7 +124,22 @@ class SglangOwnedPermitRecords:
                 'producer_authenticated':False,'whole_scope_complete':False}
 
 
-def make_gateway_app_class(base_class,*,wrap_records,expected_source_sha256):
+def _checked_source_file(path,expected_source_sha256):
+    path=Path(path);fd=None
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        before=os.fstat(fd);raw=os.read(fd,1024**2+1);after=os.fstat(fd)
+        if (not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=1024**2
+                or (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)
+                != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns)
+                or len(raw)!=before.st_size or hashlib.sha256(raw).hexdigest()!=expected_source_sha256):
+            raise ValueError('SGLANG_GATEWAY_APP_SOURCE_INVALID')
+        return raw
+    finally:
+        if fd is not None:os.close(fd)
+
+
+def make_gateway_app_class(base_class,*,wrap_records,expected_source_sha256,case_binding=None):
     """Existing protected constructor hook; explicit new SGLang app class only.
 
     Main's source-qualified launcher supplies the original upstream GatewayApp
@@ -120,23 +151,17 @@ def make_gateway_app_class(base_class,*,wrap_records,expected_source_sha256):
             or base_class.__module__!='serving_runtime.gateway.app' or not callable(wrap_records)
             or expected_source_sha256!=UPSTREAM_APP_SHA256):
         raise ValueError('SGLANG_GATEWAY_APP_SOURCE_INVALID')
-    path=Path(vars(module)['__file__']);fd=None
-    try:
-        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-        before=os.fstat(fd);raw=os.read(fd,1024**2+1);after=os.fstat(fd)
-        if (not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=1024**2
-                or (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)
-                != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns)
-                or len(raw)!=before.st_size or hashlib.sha256(raw).hexdigest()!=expected_source_sha256):
-            raise ValueError('SGLANG_GATEWAY_APP_SOURCE_INVALID')
-    finally:
-        if fd is not None:os.close(fd)
+    _checked_source_file(vars(module)['__file__'],expected_source_sha256)
     class OwnedSglangGatewayApp(base_class):
         def _init_request_flow_and_retention(self,config):
             if self.backend.kind!='sglang':raise ValueError('SGLANG_GATEWAY_APP_BACKEND_UNSUPPORTED')
             original=self._records;wrapped=wrap_records(original)
             if type(wrapped) is not SglangOwnedPermitRecords or wrapped.original is not original:
                 raise ValueError('SGLANG_GATEWAY_RECORD_DEPENDENCY_INVALID')
+            if wrapped.case_binding is not case_binding:
+                raise ValueError('SGLANG_GATEWAY_CASE_BINDING_MISMATCH')
             self._records=wrapped
-            return super()._init_request_flow_and_retention(config)
+            result=super()._init_request_flow_and_retention(config)
+            if case_binding is not None:self._request_flow=case_binding.wrap_flow(self._request_flow)
+            return result
     return OwnedSglangGatewayApp

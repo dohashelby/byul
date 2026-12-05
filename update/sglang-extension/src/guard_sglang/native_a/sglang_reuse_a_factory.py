@@ -67,6 +67,14 @@ def factory(executor, config):
 def executor_factory(executor, implementation, version=None):
     """Existing provider selector hook. None means use the caller's fallback."""
     from functools import partial
+    if (executor=='template_validation' and implementation=='sglang-owned-template-trials'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_template_trials import factory as template_factory
+        return partial(template_factory,executor)
+    if (executor=='sampling_validation' and implementation=='sglang-owned-sampling-trials'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_sampling_trials import factory as sampling_factory
+        return partial(sampling_factory,executor)
     if (executor=='input_validation' and implementation=='sglang-owned-strict-reused-input'
             and type(version) is str and version in VERSIONS):
         from .sglang_reuse_a_reused_executor import factory as reused_factory
@@ -84,12 +92,86 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_strict_reused_executor':
+    if name=='sglang_owned_identity_route_probe':
+        from .sglang_reuse_a_identity_trials import identity_route_probe as selected
+    elif name=='sglang_owned_identity_trial_plan':
+        from .sglang_reuse_a_identity_trials import SglangReuseAIdentityPlan as selected
+    elif name=='sglang_owned_sampling_route_probe':
+        from .sglang_reuse_a_sampling_trials import sampling_route_probe as selected
+    elif name=='sglang_owned_template_route_probe':
+        from .sglang_reuse_a_template_trials import template_route_probe as selected
+    elif name=='sglang_owned_template_trial_plan':
+        from .sglang_reuse_a_template_trials import SglangReuseATemplatePlan as selected
+    elif name=='sglang_owned_template_trial_cohort':
+        from .sglang_reuse_a_template_trials import prepare_template_cohort as selected
+    elif name=='sglang_owned_template_trial_collector':
+        from .sglang_reuse_a_template_trials import SglangReuseATemplateTrialCollector as selected
+    elif name=='sglang_owned_template_trials_executor':
+        from .sglang_reuse_a_template_trials import SglangReuseATemplateTrialsExecutor as selected
+    elif name=='sglang_owned_template_case_review':
+        from .sglang_reuse_a_template_trials import review_template_original as selected
+    elif name=='sglang_owned_template_native_review':
+        from .sglang_reuse_a_template_trials import review_template_native_originals as selected
+    elif name=='sglang_owned_sampling_trial_plan':
+        from .sglang_reuse_a_sampling_trials import SglangReuseASamplingPlan as selected
+    elif name=='sglang_owned_sampling_trial_collector':
+        from .sglang_reuse_a_sampling_trials import SglangReuseASamplingTrialCollector as selected
+    elif name=='sglang_owned_sampling_trial_cohort':
+        from .sglang_reuse_a_sampling_trials import prepare_strict_sampling_cohort as selected
+    elif name=='sglang_owned_sampling_trials_executor':
+        from .sglang_reuse_a_sampling_trials import SglangReuseASamplingTrialsExecutor as selected
+    elif name=='sglang_owned_sampling_case_review':
+        from .sglang_reuse_a_sampling_trials import review_sampling_case as selected
+    elif name=='sglang_owned_sampling_trial_native_review':
+        from .sglang_reuse_a_sampling_trial_native import review_sampling_native_original as selected
+    elif name=='sglang_owned_sampling_health_request':
+        from .sglang_reuse_a_sampling_health import sampling_health_request as selected
+    elif name=='sglang_owned_sampling_health_original':
+        from .sglang_reuse_a_sampling_health import sampling_health_original as selected
+    elif name=='sglang_owned_sampling_health_review':
+        from .sglang_reuse_a_sampling_health import review_sampling_health as selected
+    elif name=='sglang_owned_sampling_processing_site':
+        from .sglang_reuse_a_sampling_processing import prepare_processing_site as selected
+    elif name=='sglang_owned_sampling_processing_review':
+        from .sglang_reuse_a_sampling_processing import review_processing_events as selected
+    elif name=='sglang_owned_template_count_preflight':
+        from .sglang_reuse_a_template_count import template_count_source_preflight as selected
+    elif name=='sglang_owned_template_count_probe':
+        from .sglang_reuse_a_template_count import SglangReuseARenderLengthProbe as selected
+    elif name=='sglang_owned_template_count_inputs':
+        from .sglang_reuse_a_template_count import prepare_template_inputs_with_count_api as selected
+    elif name=='sglang_owned_template_count_projection':
+        from .sglang_reuse_a_tokenize_count_stream import project_tokenize_count as selected
+    elif name=='sglang_owned_renderer_review':
+        from .sglang_reuse_a_renderer_recording import review_renderer_events as selected
+    elif name=='sglang_owned_renderer_input_candidates':
+        from .sglang_reuse_a_renderer_recording import renderer_input_candidates as selected
+    elif name=='sglang_owned_renderer_originals':
+        from .sglang_reuse_a_renderer_recording import renderer_original_candidates as selected
+    elif name=='sglang_owned_strict_reused_executor':
         from .sglang_reuse_a_reused_executor import SglangReuseAStrictReusedInputExecutor as selected
     elif name=='sglang_owned_reused_trial_collector':
         from .sglang_reuse_a_reused_collection import SglangReuseAReusedTrialCollector as selected
     elif name=='sglang_owned_reused_normal_originals':
         from .sglang_reuse_a_reused_collection import normal_receipts_from_originals as selected
+    elif name=='sglang_owned_sampling_worker_bootstrap':
+        from .sglang_reuse_a_sampling_preparation import sampling_worker_bootstrap as selected
+    elif name=='sglang_owned_sampling_worker_site':
+        from .sglang_reuse_a_sampling_worker import prepare_sampling_site as selected
+    elif name=='sglang_owned_sampling_host_review':
+        from .sglang_reuse_a_sampling_worker import review_sampling_host_calls as selected
+    elif name=='sglang_owned_sampling_session_prepare':
+        from .sglang_reuse_a_sampling_preparation import prepare_sampling_session as selected
+    elif name=='sglang_owned_sampling_install_spec':
+        from .sglang_reuse_a_sampling_preparation import sampling_install_spec as selected
+    elif name=='sglang_owned_sampling_capture':
+        from .sglang_reuse_a_sampling_collection import sampling_capture_contract as selected
+    elif name=='sglang_owned_sampling_parse':
+        from .sglang_reuse_a_sampling_collection import parse_sampling_recording as selected
+    elif name=='sglang_owned_sampling_frontend_review':
+        from .sglang_reuse_a_sampling_normalized import review_sampling_frontend as selected
+    elif name=='sglang_owned_sampling_normalized_host':
+        from .sglang_reuse_a_sampling_normalized import compare_normalized_host_arguments as selected
     elif name=='sglang_owned_reused_trials':
         from .sglang_reuse_a_reused_executor import review_reused_trials as selected
     elif name=='sglang_owned_normal_input_receipt':
@@ -98,6 +180,24 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_reused_executor import owned_token_fixture_preparer as selected
     elif name=='sglang_owned_gateway_permit_records':
         from .sglang_reuse_a_gateway_permits import SglangOwnedPermitRecords as selected
+    elif name=='sglang_owned_gateway_case_binding':
+        from .sglang_reuse_a_gateway_case_binding import SglangOwnedGatewayCaseBinding as selected
+    elif name=='sglang_owned_token_witness_review':
+        from .sglang_reuse_a_token_witness import review_token_witness_events as selected
+    elif name=='sglang_owned_token_transfer_sources':
+        from .sglang_reuse_a_token_transfer import transfer_source_release as selected
+    elif name=='sglang_owned_token_transfer_review':
+        from .sglang_reuse_a_token_transfer import review_transfer_events as selected
+    elif name=='sglang_owned_token_transfer_candidates':
+        from .sglang_reuse_a_token_transfer import frontend_transfer_candidates as selected
+    elif name=='sglang_owned_token_forward_sources':
+        from .sglang_reuse_a_token_forward import forward_source_release as selected
+    elif name=='sglang_owned_token_forward_review':
+        from .sglang_reuse_a_token_forward import review_forward_events as selected
+    elif name=='sglang_owned_token_forward_model_candidates':
+        from .sglang_reuse_a_token_forward import staged_forward_model_candidates as selected
+    elif name=='sglang_owned_gateway_case_header':
+        from .sglang_reuse_a_gateway_case_binding import signed_gateway_case_header as selected
     elif name=='sglang_owned_gateway_app_class':
         from .sglang_reuse_a_gateway_permits import make_gateway_app_class as selected
     elif name=='sglang_owned_case_pipe_publisher':

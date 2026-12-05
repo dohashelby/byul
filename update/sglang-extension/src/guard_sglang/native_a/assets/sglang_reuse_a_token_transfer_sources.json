@@ -1,0 +1,43 @@
+{
+  "schema": "guard-sglang-token-transfer-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "modules": {
+        "sglang.srt.managers.schedule_batch": {
+          "module": "sglang.srt.managers.schedule_batch",
+          "path": "sglang/srt/managers/schedule_batch.py",
+          "bytes": 169255,
+          "sha256": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96"
+        },
+        "sglang.srt.utils.common": {
+          "module": "sglang.srt.utils.common",
+          "path": "sglang/srt/utils/common.py",
+          "bytes": 177323,
+          "sha256": "5423d1bb153e72852306934ab56ee0b3eccab8b3ec6395dc9da0fea79f7e74da"
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "modules": {
+        "sglang.srt.managers.schedule_batch": {
+          "module": "sglang.srt.managers.schedule_batch",
+          "path": "sglang/srt/managers/schedule_batch.py",
+          "bytes": 178701,
+          "sha256": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7"
+        },
+        "sglang.srt.utils.common": {
+          "module": "sglang.srt.utils.common",
+          "path": "sglang/srt/utils/common.py",
+          "bytes": 177485,
+          "sha256": "60c3b514fcaba47dce2b1f7b74484db809c0d635ba646d94554552170cf01d73"
+        }
+      }
+    }
+  ]
+}

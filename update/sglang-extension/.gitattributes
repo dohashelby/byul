@@ -1,0 +1,6 @@
+# Preserve the reviewed Gateway launch asset and fixture bytes used by source pins.
+src/guard_sglang/native_c/gateway_auth.py -text
+src/guard_sglang/native_c/gateway_auth_launch.py -text
+src/guard_sglang/native_c/gateway_auth_launch_agent.py -text
+src/guard_sglang/native_c/gateway_auth_wire.py -text
+tests/fixtures/native_c_gateway_wire_golden.json -text

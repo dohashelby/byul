@@ -33,9 +33,76 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_normal_code_candidates", "sglang_owned_approved_normal_code",
     "sglang_owned_strict_reused_executor", "sglang_owned_reused_trials", "sglang_owned_normal_input_receipt",
     "sglang_owned_reused_trial_collector", "sglang_owned_reused_normal_originals",
+    "sglang_owned_gateway_case_binding",
+    "sglang_owned_gateway_case_header",
+    "sglang_owned_identity_route_probe",
+    "sglang_owned_identity_trial_plan",
+    "sglang_owned_renderer_input_candidates",
+    "sglang_owned_renderer_originals",
+    "sglang_owned_renderer_review",
+    "sglang_owned_sampling_capture",
+    "sglang_owned_sampling_case_review",
+    "sglang_owned_sampling_frontend_review",
+    "sglang_owned_sampling_health_original",
+    "sglang_owned_sampling_health_request",
+    "sglang_owned_sampling_health_review",
+    "sglang_owned_sampling_host_review",
+    "sglang_owned_sampling_install_spec",
+    "sglang_owned_sampling_normalized_host",
+    "sglang_owned_sampling_parse",
+    "sglang_owned_sampling_processing_review",
+    "sglang_owned_sampling_processing_site",
+    "sglang_owned_sampling_route_probe",
+    "sglang_owned_sampling_session_prepare",
+    "sglang_owned_sampling_trial_cohort",
+    "sglang_owned_sampling_trial_collector",
+    "sglang_owned_sampling_trial_native_review",
+    "sglang_owned_sampling_trial_plan",
+    "sglang_owned_sampling_trials_executor",
+    "sglang_owned_sampling_worker_bootstrap",
+    "sglang_owned_sampling_worker_site",
+    "sglang_owned_template_case_review",
+    "sglang_owned_template_count_inputs",
+    "sglang_owned_template_count_preflight",
+    "sglang_owned_template_count_probe",
+    "sglang_owned_template_count_projection",
+    "sglang_owned_template_native_review",
+    "sglang_owned_template_route_probe",
+    "sglang_owned_template_trial_cohort",
+    "sglang_owned_template_trial_collector",
+    "sglang_owned_template_trial_plan",
+    "sglang_owned_template_trials_executor",
+    "sglang_owned_token_forward_model_candidates",
+    "sglang_owned_token_forward_review",
+    "sglang_owned_token_forward_sources",
+    "sglang_owned_token_transfer_candidates",
+    "sglang_owned_token_transfer_review",
+    "sglang_owned_token_transfer_sources",
+    "sglang_owned_token_witness_review",
 })
 
 _OBSERVATION_CONTRACTS = {
+    "sglang_owned_config_use_review": (".native_b.config_use", "review_config_use"),
+    "sglang_owned_config_use_evidence_inputs": (".native_b.config_use", "config_use_evidence_inputs"),
+    "sglang_owned_record_artifact_preparation": (".native_b.record_selection", "prepare_record_selection"),
+    "sglang_owned_record_artifact_review": (".native_b.record_selection", "review_record_selection"),
+    "sglang_owned_gateway_auth_preparation": (".native_c.gateway_auth", "prepare_gateway_auth"),
+    "sglang_owned_gateway_auth_collection": (".native_c.gateway_auth_collection", "capture_gateway"),
+    "sglang_owned_gateway_auth_read_arrivals": (".native_c.gateway_auth_arrival", "review_gateway_arrivals"),
+    "sglang_owned_gateway_auth_launch_preparation": (".native_c.gateway_auth_launch", "prepare_launch"),
+    "sglang_owned_gateway_auth_launch_begin": (".native_c.gateway_auth_launch", "begin_launch"),
+    "sglang_owned_auth_subject_inputs": (".native_c.auth_subject_inputs", "prepare_subject_inputs"),
+    "sglang_owned_role_authorization_check": (".native_c.role_authorization", "propose_check"),
+    "sglang_owned_role_source_report_review": (".native_c.role_report", "review_role_report"),
+    "sglang_owned_role_gateway_auth_join": (".native_c.role_probe", "join_role_gateway_auth"),
+    "sglang_owned_usage_activity_preparation": (".native_c.usage_activity", "prepare_usage_activity"),
+    "sglang_owned_usage_activity_recording": (".native_c.usage_activity", "parse_usage_activity"),
+    "sglang_owned_usage_activity_collection": (".native_c.usage_activity_collection", "activity_reader"),
+    "sglang_owned_usage_activity_packet": (".native_c.usage_activity_collection", "project_activity_packet"),
+    "sglang_owned_observed_auth_http_preparation": (".native_c.auth_http_observed", "prepare_observed_auth_http"),
+    "sglang_owned_observed_auth_http_assets": (".native_c.auth_http_observed", "observed_auth_http_assets"),
+    "sglang_owned_observed_auth_http_recording": (".native_c.auth_http_observed", "read_observed_auth_http"),
+    "sglang_owned_observed_native_auth_http_join": (".native_c.auth_http_observed", "join_observed_native_auth_http"),
     "sglang_owned_selected_native_pod_collection": (".native_pod_collection", "collect_selected_native"),
     "sglang_owned_selected_model_pod_collection": (".native_pod_collection", "collect_selected_model_inputs"),
     "sglang_owned_selected_log_pod_collection": (".log_native_pod", "collect_selected_log"),
@@ -101,6 +168,16 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-role-route-response-receipts-v1" and executor == "role_route"
+                and version in RELEASES.values()):
+            from .native_c.role_probe_execution import observed_role_route_factory
+
+            return observed_role_route_factory
+        if (implementation == "sglang-owned-file-export-activity-originals-v1" and executor == "boundary_egress"
+                and version in RELEASES.values()):
+            from .native_c.usage_activity_execution import file_activity_factory
+
+            return file_activity_factory
         if (implementation == "sglang-owned-upstream-role-route-v1" and executor == "role_route"
                 and version in RELEASES.values()):
             from .native_c.role_route_execution import role_route_factory
@@ -121,7 +198,9 @@ class SGLangProvider(EngineProvider):
             return partial(_saved_gateway, executor)
         if (version in RELEASES.values() and (executor, implementation) in (
                 ("stream_buffer", OWNED_COHORT_BUDGET_IMPL), ("input_validation", "sglang-owned-strict-code-selection"),
-                ("input_validation", "sglang-owned-strict-reused-input"))):
+                ("input_validation", "sglang-owned-strict-reused-input"),
+                ("sampling_validation", "sglang-owned-sampling-trials"),
+                ("template_validation", "sglang-owned-template-trials"))):
             from .native_a.sglang_reuse_a_factory import executor_factory
 
             return executor_factory(executor, implementation, version)
@@ -156,6 +235,14 @@ class SGLangProvider(EngineProvider):
             from .native_c.role_route_execution import role_route_recipe_files
 
             files |= role_route_recipe_files()
+        if getattr(factory, "__module__", None) == __package__ + ".native_c.role_probe_execution":
+            from .native_c.role_probe_execution import observed_role_route_recipe_files
+
+            files |= observed_role_route_recipe_files()
+        if getattr(factory, "__module__", None) == __package__ + ".native_c.usage_activity_execution":
+            from .native_c.usage_activity_execution import file_activity_recipe_files
+
+            files |= file_activity_recipe_files()
         return files
 
     def evidence_contract(self, name, *args, **kwargs):

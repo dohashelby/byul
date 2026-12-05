@@ -50,7 +50,7 @@ def trial(tmp_path,version='0.5.23',*,scope=None):
         recorder.set_auth({'state':'authenticated','principal_id':'EXAMPLE-owned-actor','roles':['EXAMPLE']})
         rows=[]
         if phase!='challenge':
-            rows.append(recorder.build('started',rid,decision,attempted=True,backend_receipt='not_available',
+            rows.append(recorder.build('started',rid,decision,attempted=False,backend_receipt='not_available',
                                        response='none',error_code=None))
         rows.append(recorder.build('final',rid,decision,attempted=phase!='challenge',backend_receipt='not_available',
             response='none' if phase=='challenge' else 'completed',error_code=None,http_start_status=decision.http_status,

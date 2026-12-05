@@ -42,7 +42,7 @@ def test_actual_persisted_runtime_start_publishes_exact_case_hash_before_relay_w
         return publish_case_permit(directory,name,raw)
     proxy=SglangOwnedPermitRecords(Original(),scopes=scopes,key=key,
         expected={**expected,'model_alias':'owned-model'},publish=publish,source_receipt_sha256='a'*64)
-    first=next(iter(scopes));start=json.loads(originals['0-before'].splitlines()[0]);raw=canonical_json(start)
+    first=next(iter(scopes));start=json.loads(originals['0-before'].splitlines()[0]);start['delivery']['attempted']=False;raw=canonical_json(start)
     assert proxy.append(start) is True
     order.append('original-flow-may-relay')
     assert order==['original-persisted','private-target-commit','original-flow-may-relay']
@@ -68,6 +68,7 @@ def test_failed_observation_keeps_original_append_and_cannot_rearm_a_working_req
     proxy=SglangOwnedPermitRecords(Original(),scopes=scope_set(plan.scope),key=b'x'*32,
         expected={**expected,'model_alias':'owned-model'},publish=unavailable,source_receipt_sha256='a'*64)
     start=json.loads(originals['0-before'].splitlines()[0])
+    start['delivery']['attempted']=False  # Exact pre-relay RequestFlow._start_request contract.
     assert proxy.append(start) is True
     assert proxy.registration_snapshot()['consumed_case_slots']==1
     assert 'PRIVATE-NEVER' not in json.dumps(proxy.registration_snapshot())

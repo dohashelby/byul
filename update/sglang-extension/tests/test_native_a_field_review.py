@@ -40,7 +40,7 @@ def trial(version='0.5.23'):
             record.update(decision=dict(result='ALLOWED', source='gateway',http_status=200),
                 delivery=dict(attempted=True,response='completed',backend_receipt='not_observed'),
                 http_start_status=200,final_outcome='completed')
-            start = deepcopy(record);start['phase']='started'
+            start = deepcopy(record);start['phase']='started';start['delivery'].update(attempted=False,response='none')
             rows = [start, record]
         raw = b'\n'.join(canonical_json(row) for row in rows)
         originals[name] = raw

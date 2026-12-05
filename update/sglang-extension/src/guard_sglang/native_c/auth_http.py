@@ -63,6 +63,19 @@ def read_auth_http(raw,prepared):
             or not _int(v['middleware_attachment_count']) or type(v['native_bridge_bound']) is not bool or type(v['selected']) is not bool or not _int(v['duplicate_selected_requests']) or not _int(v['metadata_losses'])
             or any(v[k] is not False for k in ('producer_authenticated','independent_receipt_verified','handler_effect_verified'))
             or type(v['events']) is not list or len(v['events'])>8):raise ValueError('C_AUTH_HTTP_ORIGINAL_INVALID')
+    events=_response_events(v,s)
+    status,start,finish,complete=(events[k] for k in ('observed_status','started_ns','finished_ns','selected_response_boundary_complete'))
+    return {'schema':'guard-sglang-auth-http-review/1','original_sha256':sha256_hex(raw),'context':v['context'],
+        'scope_sha256':prepared['scope_sha256'],'request_header_sha256':s['request_header_sha256'],
+        'method':s['method'],'path_sha256':s['path_sha256'],'started_ns':start,'finished_ns':finish,
+        'observed_status':status,'selected_response_boundary_complete':bool(complete),
+        'native_bridge_bound':v['native_bridge_bound'],'middleware_attachment_count':v['middleware_attachment_count'],'native_bindings':[e for e in v['events'] if e['phase'].startswith('NATIVE_AUTH_')],
+        'producer_authenticated':False,'independent_receipt_verified':False,'handler_effect_verified':False}
+
+
+
+def _response_events(v,s):
+    """C-only structural event codec; source/schema gates belong to callers."""
     phases=[];last=-1;status=None;start=None;finish=None
     for event in v['events']:
         if (type(event) is not dict or set(event)!={'phase','monotonic_ns','status','native_operation'} or not _int(event['monotonic_ns'])
@@ -82,13 +95,9 @@ def read_auth_http(raw,prepared):
     complete=(v['middleware_attachment_count']==1 and v['selected'] and v['duplicate_selected_requests']==0 and v['metadata_losses']==0
         and [p for p in phases if not p.startswith('NATIVE_AUTH_')]==['APP_ENTER','RESPONSE_START_SEND_RETURN','FINAL_BODY_SEND_RETURN','APP_RETURN'] and status is not None
         and s['window_ns']['start_ns']<=start<=s['window_ns']['end_ns'])
-    return {'schema':'guard-sglang-auth-http-review/1','original_sha256':sha256_hex(raw),'context':v['context'],
-        'scope_sha256':prepared['scope_sha256'],'request_header_sha256':s['request_header_sha256'],
-        'method':s['method'],'path_sha256':s['path_sha256'],'started_ns':start,'finished_ns':finish,
-        'observed_status':status,'selected_response_boundary_complete':bool(complete),
-        'native_bridge_bound':v['native_bridge_bound'],'middleware_attachment_count':v['middleware_attachment_count'],'native_bindings':[e for e in v['events'] if e['phase'].startswith('NATIVE_AUTH_')],
-        'producer_authenticated':False,'independent_receipt_verified':False,'handler_effect_verified':False}
-
+    return {'observed_status':status,'started_ns':start,'finished_ns':finish,
+        'selected_response_boundary_complete':bool(complete),
+        'native_bindings':[e for e in v['events'] if e['phase'].startswith('NATIVE_AUTH_')]}
 
 def join_native_auth_http(native_raw,native_prepared,http_raw,http_prepared,*,env,policy):
     s=http_prepared['scope']

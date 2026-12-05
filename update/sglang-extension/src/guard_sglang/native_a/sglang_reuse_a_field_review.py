@@ -87,6 +87,21 @@ def case_binding(plan, case_id, expected):
         'policy_values_sha256': plan.policy_sha, 'expected_context': expected}))
 
 
+def _normal_phase_delivery(rows):
+    """Exact original pre-relay START and completed FINAL delivery contract.
+
+    START is persisted before relay and has attempted=False. It must never be
+    treated as already delivered or as final-response/recipient evidence.
+    """
+    return (len(rows)==2 and [row.get('phase') for row in rows]==['started','final']
+        and all(type(row.get('decision')) is dict and row['decision'].get('result')=='ALLOWED'
+            and type(row.get('delivery')) is dict for row in rows)
+        and rows[0]['delivery'].get('attempted') is False
+        and rows[0]['delivery'].get('response')=='none'
+        and rows[1]['delivery'].get('attempted') is True
+        and rows[1]['delivery'].get('response')=='completed')
+
+
 def _parse(raw):
     if type(raw) is not bytes or not 0 < len(raw) <= 1024*1024:
         raise ValueError('SGLANG_FIELD_JOURNAL_INVALID')
@@ -194,10 +209,7 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
         if valid:
             result['decision'] = 'rejected_before_relay'
     else:
-        valid = (len(rows) == 2 and [row.get('phase') for row in rows] == ['started', 'final']
-            and all(type(row.get('decision')) is dict and row['decision'].get('result') == 'ALLOWED'
-                    and type(row.get('delivery')) is dict and row['delivery'].get('attempted') is True
-                    for row in rows)
+        valid = (_normal_phase_delivery(rows)
             and final.get('http_start_status') == 200 and final.get('final_outcome') == 'completed'
             and capture.response_status == 200 and capture.response_complete
             and delivery.get('response') == 'completed')

@@ -1,19 +1,29 @@
 """Collect the sealed OBS-09 native logger metadata from the selected Pod."""
 
 from functools import partial
+import re
 
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
 
 from .field_preparation import prepared_scope
 from .native_b.collector import collect_native_session
+from .native_b.parser_evidence import MAX_FILE_BYTES, _limits
+from .native_b.supply import write_assets_bundle
 from .native_c.sglang_log_integrity_collection import contract
 from .native_pod_collection import _PodReaders
 
 
-def collect_selected_log(store, plan_ref, side, target, receipt, *, limits, duration=120, runner=None):
-    """Read the existing source-pinned OBS-09 observer without sealing it."""
-    _, _, env = prepared_scope(store, plan_ref, side, ("OBS-09",))
+def collect_selected_log(store, plan_ref, side, target, receipt, *, limits, duration=120, runner=None,
+                         original_directory=None, attempt_id=None):
+    """Read the sealed native observer and optionally retain its protected original."""
+    retain = original_directory is not None
+    if retain and (type(attempt_id) is not str
+                   or re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,95}", attempt_id) is None):
+        raise ValueError("SGLANG_LOG_ORIGINAL_ATTEMPT_INVALID")
+    if not retain and attempt_id is not None:
+        raise ValueError("SGLANG_LOG_ORIGINAL_DIRECTORY_REQUIRED")
+    plan, policy, env = prepared_scope(store, plan_ref, side, ("OBS-09",))
     env_ref = env.ref().model_dump(mode="json")
     comparison = target.get("comparison_config") if type(target) is dict else None
     if (type(target) is not dict or target.get("environment_ref") != env_ref
@@ -44,8 +54,42 @@ def collect_selected_log(store, plan_ref, side, target, receipt, *, limits, dura
         "project": partial(_project, log=log, assess=assess, expected=expected),
     }
     readers = _LogReaders(transport, recipe, target, log["verify_launch"])
-    return collect_native_session(recipe, limits=limits, inspect_binding=readers.binding,
-                                  execute_readonly=readers.read, finish=readers.finish)
+    result = collect_native_session(recipe, limits=limits, inspect_binding=readers.binding,
+                                    execute_readonly=readers.read, finish=readers.finish, retain_originals=retain)
+    if retain:
+        original = result.pop("private_originals")
+        result["original_archive"] = _retain_original(
+            original, receipt, directory=original_directory, plan=plan, policy=policy, env=env, side=side,
+            attempt_id=attempt_id, target_sha256=transport.target_sha256, binding_sha256=binding)
+    return result
+
+
+def _retain_original(original, receipt, *, directory, plan, policy, env, side, attempt_id, target_sha256, binding_sha256):
+    envelope = original["envelope_raw"]
+    receipt_raw = canonical_json(receipt)
+    if (sha256_hex(envelope) != original["envelope_sha256"]
+            or sha256_hex(receipt_raw) != original["receipt_canonical_sha256"]):
+        raise ValueError("SGLANG_LOG_ORIGINAL_BYTES_CHANGED")
+    private = {"observer-receipt.json": receipt_raw}
+    ordered_parts = []
+    for index, offset in enumerate(range(0, len(envelope), MAX_FILE_BYTES)):
+        raw = envelope[offset:offset + MAX_FILE_BYTES]
+        name = f"native-envelope-{index:02d}.bin"
+        private[name] = raw
+        ordered_parts.append({"name": name, "sha256": sha256_hex(raw), "bytes": len(raw)})
+    manifest = {
+        "schema": "guard-sglang-obs09-native-original-archive/1", "check_id": "OBS-09", "side": side,
+        "version": env.engine.version, "attempt_id": attempt_id, "plan_sha256": plan.ref().sha256,
+        "policy_sha256": policy.ref().sha256, "environment_sha256": env.ref().sha256,
+        "target_sha256": target_sha256, "binding_sha256": binding_sha256,
+        "observer_receipt_sha256": original["receipt_canonical_sha256"],
+        "envelope_sha256": original["envelope_sha256"], "envelope_bytes": len(envelope), "ordered_parts": ordered_parts,
+        "independent_delivery_verified": False, "whole_scope_complete": False,
+    }
+    public = {"native-original-manifest.json": canonical_json(manifest)}
+    _limits({**public, **private})
+    write_assets_bundle(public, private, directory)
+    return {"manifest": manifest, "manifest_sha256": sha256_hex(public["native-original-manifest.json"])}
 
 
 class _LogReaders(_PodReaders):

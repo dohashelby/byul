@@ -21,10 +21,11 @@ from test_obs09_native_recording import packets, wire
 from tests.builders import environment, policy
 
 
-@pytest.mark.parametrize(("side", "damage"), [
-    ("baseline", None), ("candidate", None), ("candidate", "mount"), ("candidate", "launch"),
+@pytest.mark.parametrize(("side", "damage", "retain"), [
+    ("baseline", None, False), ("candidate", None, False), ("candidate", "mount", False),
+    ("candidate", "launch", False), ("baseline", None, True), ("candidate", "launch", True),
 ])
-def test_owned_normal_logger_collection_preserves_independent_gaps(tmp_path, monkeypatch, side, damage):
+def test_owned_normal_logger_collection_preserves_independent_gaps(tmp_path, monkeypatch, side, damage, retain):
     pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE")
     rule = policy(pack.ref(), scope={"include": ["OBS-09"]}, values={"OBS-09": {
         "collector_profile": "example", "required_trusted_fields": ["logger"],
@@ -90,9 +91,28 @@ def test_owned_normal_logger_collection_preserves_independent_gaps(tmp_path, mon
                                 _verify=lambda: {"engine": {"spec": {"containers": [container]}}},
                                 report=lambda: {"collection_gap": False})
     monkeypatch.setattr(log_native_pod, "KubernetesHTTP", lambda *args, **kwargs: transport)
+    written = {}
+    def archive(public, private, directory):
+        assert directory == tmp_path / "protected"
+        written.update(public=public, private=private)
+    monkeypatch.setattr(log_native_pod, "write_assets_bundle", archive)
+    options = {"original_directory": tmp_path / "protected", "attempt_id": "ATTEMPT-EXAMPLE-NATIVE"} if retain else {}
     result = get_provider("sglang").evidence_contract(
         "sglang_owned_selected_log_pod_collection", store, plan.ref(), side, target, prepared,
-        limits={"reader_timeout_ms": 1000, "metadata_bytes": 65536, "recording_bytes": 65536})
+        limits={"reader_timeout_ms": 1000, "metadata_bytes": 65536, "recording_bytes": 65536}, **options)
+    assert "private_originals" not in result
+    if retain:
+        manifest = result["original_archive"]["manifest"]
+        assert manifest["plan_sha256"] == plan.ref().sha256 and manifest["policy_sha256"] == rule.ref().sha256
+        assert manifest["attempt_id"] == options["attempt_id"] and manifest["version"] == env.engine.version
+        assert written["private"]["observer-receipt.json"] == canonical_json(prepared)
+        envelope = b"".join(written["private"][p["name"]] for p in manifest["ordered_parts"])
+        assert sha256_hex(envelope) == manifest["envelope_sha256"]
+        assert json.loads(envelope)["packet"] == (packet if damage is None else None)
+        assert not manifest["independent_delivery_verified"]
+        assert sha256_hex(written["public"]["native-original-manifest.json"]) == result["original_archive"]["manifest_sha256"]
+    else:
+        assert not written and "original_archive" not in result
     candidate = result["candidate"]
     assert candidate["native_collection_usable"] is (damage is None)
     assert not candidate["producer_authenticated"] and not candidate["whole_scope_complete"]

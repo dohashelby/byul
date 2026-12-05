@@ -113,6 +113,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_config_use_original_executor": (".native_b.config_executor", "ConfigUseReplayExecutor"),
     "sglang_owned_obs02_parser_launch": (".obs02_parser_launch", "prepare_selected_parser_launch"),
     "sglang_owned_response_source_probe_preparation": (".native_c.response_installation", "prepare_response_source_probe"),
+    "sglang_owned_response_source_collect": (".response_source_collection", "collect_selected_response_sources"),
     "sglang_owned_response_source_probe_review": (".native_c.response_installation", "review_response_source_probe"),
     "sglang_owned_response_case_inputs": (".native_c.response_preparation", "response_case_inputs"),
     "sglang_owned_response_case_report": (".native_c.response_report", "review_response_report"),

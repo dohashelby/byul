@@ -63,6 +63,15 @@ def main(argv=None):
     log_review.add_argument("--store", required=True, type=Path)
     log_review.add_argument("--evidence-ref", required=True, type=Path)
     log_review.add_argument("--out", required=True, type=Path)
+    saved_log = commands.add_parser("review-saved-log", help="Verify a saved OBS-03 projection against its Guard report")
+    field_originals = commands.add_parser("review-field-originals", help="Verify saved OBS-03 or REQ-13 originals against a Guard report")
+    for command in (saved_log, field_originals):
+        command.add_argument("--store", required=True, type=Path)
+        command.add_argument("--report-ref", required=True, type=Path)
+        command.add_argument("--out", required=True, type=Path)
+    saved_log.add_argument("--evidence-ref", required=True, type=Path)
+    saved_log.add_argument("--artifact", default="log_samples.json")
+    field_originals.add_argument("--inputs", required=True, type=Path)
     log_chain = commands.add_parser("review-obs09-chain", help="Compare the saved OBS-09 metadata stages")
     log_chain.add_argument("--manifest", required=True, type=Path)
     log_chain.add_argument("--manifest-sha256", required=True)
@@ -179,6 +188,22 @@ def main(argv=None):
         else:
             from .obs09_review import review_evidence
             payload = review_evidence(store, Ref.model_validate(load_bounded_json(args.evidence_ref)))
+    elif args.command in {"review-saved-log", "review-field-originals"}:
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .provider import SGLangProvider
+
+        provider = SGLangProvider()
+        store = Store.read_only(args.store)
+        report_ref = Ref.model_validate(load_bounded_json(args.report_ref))
+        if args.command == "review-saved-log":
+            evidence_ref = Ref.model_validate(load_bounded_json(args.evidence_ref))
+            payload = provider.evidence_contract("sglang_owned_saved_log_report_review", store, report_ref,
+                                                 evidence_ref, original_name=args.artifact)
+        else:
+            payload = provider.evidence_contract("sglang_owned_field_source_report_review", store, report_ref,
+                                                 load_bounded_json(args.inputs))
     elif args.command == "prepare-sup04-pack":
         from .supply_pack import stage_supply_pack
 

@@ -76,6 +76,8 @@ class SavedObserverExecutor:
         from .native_c.asset_sources import asset_bytes
 
         cfg = self.settings
+        if type(cfg) is dict and "episode_directory" in cfg:
+            return self._configuration_episode(check, env, cfg)
         historical_exit = type(cfg) is dict and "watch" in cfg
         armed_exit = type(cfg) is dict and "armed_watch" in cfg
         fields = {"receipt", "receipt_sha256", "envelope", "envelope_sha256", "target_sha256", "binding_sha256"}
@@ -138,6 +140,21 @@ class SavedObserverExecutor:
             check.id, startup_state_evidence_inputs
         )
         return projector(capture, **scope), True
+
+    def _configuration_episode(self, check, env, cfg):
+        from .obs02_episode_archive import review_episode_archive
+
+        hashes = {"episode_receipt_sha256", "target_sha256", "binding_sha256", "attempt_sha256"}
+        if (check.id != "OBS-02" or check.executor != self.name or not env.hash_ok()
+                or env.engine.name != "sglang" or env.engine.version not in RELEASES.values()
+                or set(cfg) != hashes | {"episode_directory"}
+                or any(type(cfg[key]) is not str or not _HASH.fullmatch(cfg[key]) for key in hashes)
+                or type(cfg["episode_directory"]) is not str or not cfg["episode_directory"]):
+            raise ValueError("SGLANG_OBS02_EPISODE_SELECTION_INVALID")
+        replay = review_episode_archive(cfg["episode_directory"], cfg["episode_receipt_sha256"],
+            environment_sha256=env.ref().sha256, version=env.engine.version, target_sha256=cfg["target_sha256"],
+            binding_sha256=cfg["binding_sha256"], attempt_sha256=cfg["attempt_sha256"])
+        return replay, replay["original_files_verified"]
 
     def _historical_exit(self, env, receipt, envelope):
         from .native_b.initialization import CAUSE_SCHEMA
@@ -255,10 +272,12 @@ def replay_observers(pack, inputs, store_path):
         raw, run_binding = {CHECK_CONFIG: {}}, {}
         for check in sorted(selected):
             settings = sections[side][check]
-            if type(settings) is not dict or not {"receipt", "envelope"} <= settings.keys():
+            if type(settings) is not dict or not (
+                    {"receipt", "envelope"} <= settings.keys() or "episode_directory" in settings):
                 raise ValueError("SGLANG_OBSERVER_ARCHIVE_SECTION_INVALID")
             section = {key: value for key, value in settings.items() if key != "guard_binding"}
-            files = (_ARMED_EXIT_FILES if "armed_watch" in settings else
+            files = ({"episode_directory"} if "episode_directory" in settings else
+                     _ARMED_EXIT_FILES if "armed_watch" in settings else
                      _HISTORICAL_EXIT_FILES if "watch" in settings else _ARCHIVE_FILES)
             if any(type(settings.get(key)) is not str or not settings[key] for key in files):
                 raise ValueError("SGLANG_OBSERVER_ARCHIVE_SECTION_INVALID")
@@ -269,7 +288,8 @@ def replay_observers(pack, inputs, store_path):
             )
             supplemental.append({
                 "check_id": check, "side": side, "version": env.engine.version,
-                "receipt_sha256": section["receipt_sha256"], "envelope_sha256": section["envelope_sha256"],
+                "receipt_sha256": section.get("receipt_sha256", section.get("episode_receipt_sha256")),
+                "envelope_sha256": section.get("envelope_sha256"),
                 "usable_candidate_projection": qualified, "analysis": analysis,
                 "data_origin": DataOrigin.EXAMPLE.value, "new_live_execution": False,
             })

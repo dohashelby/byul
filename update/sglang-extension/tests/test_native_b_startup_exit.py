@@ -1,6 +1,7 @@
 """Own wire/examples; historical collection never becomes a live capture."""
 import base64
 from copy import deepcopy
+from itertools import count
 import json
 import stat
 import pytest
@@ -12,7 +13,8 @@ from test_native_b_startup_cause import produce
 
 
 def example(tmp_path,monkeypatch,version='0.5.23',closed=False):
-    receipt,_,_,raw,_,_,_,_=produce(tmp_path,monkeypatch,version=version)
+    clock=count(start=1000,step=100)
+    receipt,_,_,raw,_,_,_,_=produce(tmp_path,monkeypatch,version=version,clock=lambda:next(clock))
     if not closed:raw=b''.join(raw.splitlines(keepends=True)[:-1])
     _,process_envelope,watch=world_process()
     process_packet=process_envelope['packet'];identity=process_packet['observed_identity']

@@ -37,6 +37,14 @@ def _pinned_read(path, sha256):
         raise ValueError("OBS09_CHAIN_ORIGINAL_UNVERIFIED") from None
 
 
+def _archive_path(root, value):
+    relative = Path(value)
+    if (relative.anchor or ".." in relative.parts
+            or not (root / relative).resolve().is_relative_to(root)):
+        raise ValueError("OBS09_CHAIN_REFERENCE_OUTSIDE_ARCHIVE")
+    return root / relative
+
+
 def _scope_sha(scope):
     if (type(scope) is not dict or set(scope) != _SCOPE_HASHES | {"side", "version", "attempt_id"}
             or type(scope["side"]) is not str or scope["side"] not in RELEASES
@@ -59,7 +67,7 @@ def _read_stages(refs, root, scope_sha):
         if (type(ref) is not dict or set(ref) != {"path", "sha256", "source_sha256"}
                 or type(ref["path"]) is not str or not ref["path"] or not _hash(ref["source_sha256"])):
             raise ValueError("OBS09_CHAIN_STAGE_REFERENCE_INVALID")
-        raw = _pinned_read(root / ref["path"], ref["sha256"])
+        raw = _pinned_read(_archive_path(root, ref["path"]), ref["sha256"])
         if (type(raw) is not dict
                 or set(raw) != {"schema", "scope_sha256", "stage", "source_sha256", "records"}
                 or raw["schema"] != "guard-sglang-obs09-chain-stage/1"
@@ -104,8 +112,9 @@ def _verify_display(root, manifest_ref, display_rows):
     if (type(manifest_ref) is not dict or set(manifest_ref) != {"path", "sha256"}
             or type(manifest_ref["path"]) is not str or not manifest_ref["path"] or not _hash(manifest_ref["sha256"])):
         raise ValueError("OBS09_CHAIN_DISPLAY_REFERENCE_INVALID")
+    path = _archive_path(root, manifest_ref["path"])
     try:
-        raw = dependency(root / manifest_ref["path"], manifest_ref["sha256"])
+        raw = dependency(path, manifest_ref["sha256"])
     except (OSError, ValueError, TypeError):
         raise ValueError("OBS09_CHAIN_DISPLAY_ORIGINAL_UNVERIFIED") from None
     rows = [row for case in CASES for row in display_rows.get(case, ())]

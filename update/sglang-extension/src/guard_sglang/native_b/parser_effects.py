@@ -1,0 +1,176 @@
+"""Same-attempt CLI/error/worker/exit facts, without inventing causality.
+
+Recompute the source and retained-file consumers; no caller-supplied parsed
+summary or cleanup boolean is accepted. Error bytes stay in the protected
+input/archive. Only a fixed benign parser diagnostic correspondence is output.
+An absent worker journal never means no worker existed. Kernel exit and a
+release function RETURN remain distinct from resource reclamation.
+"""
+from copy import deepcopy
+from bisect import bisect_right
+from guard.models import canonical_json, sha256_hex
+from . import parser_support, parser_support_probe, startup_inputs, startup_exit, armed_exit
+from .collection import _context
+
+SCOPE = ('environment_sha256', 'target_sha256', 'binding_sha256', 'attempt_sha256')
+MAX_ERROR_BYTES = 262144
+MAX_ORDER_DETAILS = 64
+
+
+def _integer(value):
+    return type(value) is int and 0 <= value < 2**63
+
+
+def _ordered_effect_pairs(raises, releases):
+    ordered = sorted(raises, key=lambda call: call['finished_ns'])
+    finished = [call['finished_ns'] for call in ordered]
+    total = 0; details = []
+    for release in releases:
+        count = bisect_right(finished, release['started_ns']); total += count
+        for failure in ordered[:min(count, MAX_ORDER_DETAILS-len(details))]:
+            details.append({'raise_operation': failure['operation'], 'release_operation': release['operation']})
+    return details, total
+
+
+def _same_scope(bundle, preparation, origin):
+    if type(bundle) is not dict or set(bundle) != {'envelope', 'config', 'receipt'}:
+        raise ValueError('SGLANG_CLI_EPISODE_BUNDLE_UNVERIFIED')
+    config, receipt, envelope = bundle['config'], bundle['receipt'], bundle['envelope']
+    if (type(config) is not dict or type(config.get('watch')) is not dict
+            or type(receipt) is not dict or type(envelope) is not dict
+            or receipt.get('version') != preparation['version']
+            or envelope.get('data_origin') != origin
+            or any(config['watch'].get(key) != preparation[key] for key in SCOPE)):
+        raise ValueError('SGLANG_CLI_EPISODE_SCOPE_UNVERIFIED')
+    return config, receipt, envelope
+
+
+def _error_correspondence(error, preparation, context, cli, rows):
+    keys = {'schema', 'version', *startup_inputs.BINDINGS, 'arguments_sha256', 'context', 'raw', 'raw_sha256',
+        'observed_started_ns', 'observed_finished_ns', 'capture_complete', 'data_origin'}
+    if (type(error) is not dict or set(error) != keys
+            or error['schema'] != 'guard-sglang-protected-cli-stderr/1'
+            or error['version'] != preparation['version']
+            or any(error[key] != preparation[key] for key in startup_inputs.BINDINGS)
+            or error['arguments_sha256'] != preparation['configuration_rejection_arguments_sha256']
+            or error['data_origin'] != cli['data_origin'] or error['context'] != context
+            or type(error['raw']) is not bytes or not 0 < len(error['raw']) <= MAX_ERROR_BYTES
+            or sha256_hex(error['raw']) != error['raw_sha256'] or type(error['capture_complete']) is not bool
+            or not _integer(error['observed_started_ns']) or not _integer(error['observed_finished_ns'])
+            or error['observed_started_ns'] > error['observed_finished_ns']):
+        raise ValueError('SGLANG_CLI_EPISODE_ERROR_ORIGINAL_UNVERIFIED')
+    suffix = b'unrecognized arguments: ' + parser_support_probe.REJECTION.encode('ascii') + b'=1'
+    # Do not decode/output the usage block, option values, error message or argv.
+    matches = [index for index, line in enumerate(error['raw'].splitlines()) if line.endswith(suffix)]
+    rejected = [entry['prepare'] for entry in cli['facts']['input_support']
+        if entry['native_configuration_rejection_observed']]
+    bounded = bool(error['capture_complete'] and error['observed_started_ns'] <= rows[0]['monotonic_ns']
+        and error['observed_finished_ns'] >= rows[-1]['monotonic_ns'])
+    return {'original_sha256': error['raw_sha256'], 'original_bytes': len(error['raw']),
+        'matching_record_indices': matches, 'selected_native_rejection_operations': [call['operation'] for call in rejected],
+        'same_actor_attempt_fixed_diagnostic_correspondence': bool(cli['collection_usable'] and bounded
+            and len(matches) == 1 and len(rejected) == 1),
+        'capture_window_brackets_support_original': bounded,
+        'read_interval_is_not_emission_time': True, 'log_writer_and_sink_authenticated': False,
+        'unbroken_error_propagation_verified': False}
+
+
+def review_configuration_episode(cli_envelope, *, preparation, error_original=None,
+        worker_bundles=(), termination_bundles=(), exit_bundle=None):
+    """Partial OBS02 EVD fields for one selected configuration rejection trial.
+
+    Independent observer envelopes and raw records are input, not review dicts.
+    Existing transport, source, actor, permission, prefix and clock gates apply.
+    This never authorizes a trial, sends a signal, reads a live path or judges
+    the full component policy. Main owns approved control and protected IO.
+    """
+    cli = parser_support.project_parser_support(cli_envelope, preparation=preparation,
+        case='configuration_parse_rejection', exit_bundle=exit_bundle)
+    config = parser_support.prepare_parser_support_input(preparation, 'configuration_parse_rejection')
+    rows, _, _, _, _ = parser_support._rows(cli_envelope['records_raw'], config)
+    parent_context = rows[0]['payload']['context']
+    if (type(worker_bundles) not in (list, tuple) or len(worker_bundles) > 64
+            or type(termination_bundles) not in (list, tuple) or len(termination_bundles) > 64):
+        raise ValueError('SGLANG_CLI_EPISODE_COMPONENT_BOUND')
+    missing = set(cli['missing'])
+    error = _error_correspondence(error_original, preparation, parent_context, cli, rows) if error_original is not None else None
+    if error is not None and error['same_actor_attempt_fixed_diagnostic_correspondence']:
+        missing.discard('independent_protected_same_cause_error_original')
+    missing.add('actual_error_writer_sink_and_parent_worker_cause_link')
+    workers = []; seen = set()
+    for bundle in worker_bundles:
+        cfg, receipt, envelope = _same_scope(bundle, preparation, cli['data_origin'])
+        retained = startup_exit.project_startup_exit(envelope, config=cfg, receipt=receipt)
+        summary = retained['facts']['historical_recording_summary']
+        context = cfg['watch']['expected']['source_process_context']
+        identity = canonical_json(context)
+        if identity in seen: raise ValueError('SGLANG_CLI_EPISODE_DUPLICATE_WORKER')
+        seen.add(identity)
+        same_clock = bool(_context(context) and all(context[key] == parent_context[key] for key in
+            ('boot_sha256', 'time_namespace', 'time_offsets_sha256')))
+        roles = [] if summary is None else [role for role in summary['process_contexts']
+            if role['source_verified'] and role['source_module'] in summary['source_modules_observed']
+            and summary['observer_installations'].get(role['source_module']) is True
+            and role['tp_rank'] is not None and role['pp_rank'] is not None
+            and 'scheduler_rank_context_unverified' not in summary['gaps']]
+        qualified = bool(retained['collection_usable'] and same_clock and roles)
+        role_operations = {role['operation'] for role in roles}
+        failed = [] if summary is None else [call for call in summary['calls']
+            if call['source_pair_verified'] and call['phase'] == 'RAISE'
+            and call['process_operation'] in role_operations]
+        workers.append({'context': deepcopy(context), 'original_sha256': retained['facts']['original_recording_sha256'],
+            'receipt_sha256': cfg['receipt_sha256'], 'retained_collection': retained,
+            'source_worker_roles': roles, 'same_clock_domain_as_cli': same_clock,
+            'eligible_source_worker_role_observed': qualified, 'source_stage_raises': failed,
+            'parent_cli_rejection_proves_worker_failure': False, 'failure_cause_link_verified': False})
+    terms = []; seen = set()
+    for bundle in termination_bundles:
+        cfg, receipt, envelope = _same_scope(bundle, preparation, cli['data_origin'])
+        retained = armed_exit.project_armed_exit(envelope, config=cfg, receipt=receipt)
+        context = cfg['watch']['expected']['source_process_context']; identity = canonical_json(context)
+        if identity in seen: raise ValueError('SGLANG_CLI_EPISODE_DUPLICATE_TERMINATION')
+        seen.add(identity)
+        role_matches = [worker for worker in workers if worker['context'] == context
+            and worker['eligible_source_worker_role_observed']]
+        summary = retained['facts']['historical_summary']
+        release = [] if summary is None else [call for call in summary['calls']
+            if call['point'] == 'Scheduler.release_host_resources' and call['phase'] == 'RETURN'
+            and call['source_pair_verified'] and call['owner_class_qualified']]
+        eligible = bool(retained['collection_usable'] and len(role_matches) == 1)
+        interval = retained['facts']['exit_between_monotonic_ns']
+        ordered = [call for call in release if interval and call['finished_ns'] <= interval[1]]
+        raises = role_matches[0]['source_stage_raises'] if len(role_matches) == 1 else []
+        failure_order, order_total = _ordered_effect_pairs(raises, ordered)
+        terms.append({'context': deepcopy(context), 'original_sha256': retained['facts']['original_recording_sha256'],
+            'retained_collection': retained, 'same_source_worker_generation_observed': eligible,
+            'source_release_returns': release, 'source_release_before_exit_upper': ordered,
+            'stage_raise_then_release_pairs': failure_order,
+            'stage_raise_then_release_pair_total': order_total,
+            'stage_raise_then_release_pair_details_omitted': order_total-len(failure_order),
+            'same_worker_source_release_and_kernel_exit_observed': bool(eligible and ordered
+                and retained['facts']['actual_OS_exit_interval_observed']),
+            'temporal_order_is_not_cause': True, 'resource_reclamation_verified': False,
+            'device_completion_verified': False, 'release_return_is_not_cleanup_effect': True})
+    if not workers: missing.add('actual_source_worker_inventory_or_independent_absence_probe')
+    if workers and not all(worker['eligible_source_worker_role_observed'] for worker in workers):
+        missing.add('actual_worker_source_role_or_retained_collection_unverified')
+    if not terms: missing.add('same_worker_armed_exit_and_release_originals_where_claimed')
+    if terms and not all(term['same_worker_source_release_and_kernel_exit_observed'] for term in terms):
+        missing.add('same_worker_source_release_and_exit_link_unverified')
+    missing.update({'original_OBS02_component_policy_and_Guard_result_consumer',
+        'independent_worker_receipt_to_selected_PLAN_policy_binding',
+        'independent_resource_effect_only_where_component_claims_cleanup'})
+    facts = {'cli': cli, 'error_correspondence': error, 'worker_states': workers, 'termination_states': terms,
+        'absent_worker_record_is_not_worker_absence': True, 'whole_component_scope_complete': False}
+    steps = [{'component': 'actual_source_cli_support', 'observations': cli['facts']}]
+    for component, value in (('fixed_cli_error_correspondence', error), ('same_attempt_worker_states', workers),
+            ('same_worker_release_exit', terms)):
+        if value: steps.append({'component': component, 'observations': value})
+    return {'schema': 'guard-sglang-configuration-episode-review/1', 'version': preparation['version'],
+        'data_origin': cli['data_origin'], **{key: preparation[key] for key in startup_inputs.BINDINGS},
+        'preparation_sha256': sha256_hex(canonical_json(preparation)), 'facts': facts, 'missing': sorted(missing),
+        'observations': {'activation_steps': {'value': steps, 'collected': True},
+            'activation_missing': {'value': sorted(missing), 'collected': True},
+            'activation_violations': {'value': None, 'collected': False},
+            'activation_scope_complete': {'value': False, 'collected': True}},
+        'producer_authenticated': False, 'whole_check_verified': False}

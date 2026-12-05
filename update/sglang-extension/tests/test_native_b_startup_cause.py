@@ -18,7 +18,7 @@ from test_native_b_initialization import CONTEXT
 from test_native_b_live import ENV
 
 
-def produce(tmp_path,monkeypatch,version='0.5.23',kind='caught',repeats=1,record_error=False):
+def produce(tmp_path,monkeypatch,version='0.5.23',kind='caught',repeats=1,record_error=False,*,clock=time.monotonic_ns):
     assets,private,receipt=prep.prepare_initialization_session(version,cause_identity=True)
     legacy_path=Path(__import__('guard.adapters',fromlist=['__file__']).__file__).parent/'vllm_lifecycle_sensor.py'
     base=types.ModuleType('_EXAMPLE_cause_base');base.__file__=str(legacy_path)
@@ -36,7 +36,7 @@ def produce(tmp_path,monkeypatch,version='0.5.23',kind='caught',repeats=1,record
     base=module.configure(base,profile,helper,key)
     observer=base.Observer({'session':receipt['session']},'b'*64);events=[]
     class Sink:
-        def write(self,event,payload):events.append((event,payload,time.monotonic_ns()))
+        def write(self,event,payload):events.append((event,payload,clock()))
     observer._writer=lambda:Sink()
     if record_error:
         original_record=observer.record
@@ -88,8 +88,8 @@ def run_scheduler_process(server_args,port_args,gpu_id,tp_rank,pp_rank,dp_rank):
         'settings_sha256':receipt['assets']['initialization-settings.json']['sha256'],
         'sensor_sha256':receipt['assets']['guard_initialization_cause_sensor.py']['sha256'],
         'context':CONTEXT,'producer_authenticated':False}
-    raw=b'';previous='0'*64;start=events[0][2]-1 if events else time.monotonic_ns()
-    frames=[('START',header,start),*events,('END',{'reason':'SEALED'},time.monotonic_ns())]
+    raw=b'';previous='0'*64;start=events[0][2]-1 if events else clock()
+    frames=[('START',header,start),*events,('END',{'reason':'SEALED'},clock())]
     for seq,(event,payload,stamp) in enumerate(frames):
         line=canonical_json({'seq':seq,'event':event,'payload':payload,'monotonic_ns':stamp,'previous_sha256':previous})+b'\n'
         raw+=line;previous=sha256_hex(line)

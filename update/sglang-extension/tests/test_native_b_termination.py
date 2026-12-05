@@ -6,7 +6,7 @@ import hashlib
 import importlib.machinery
 import json
 import stat
-import time
+from itertools import count
 import types
 import weakref
 import pytest
@@ -59,7 +59,9 @@ class TokenizerManager:
     fields=types.SimpleNamespace(_artifact=dependency_bytes,_fields=graph_sensor._fields)
     configured=sensor.configure(base,release,fields_reader=fields,file_reader=types.SimpleNamespace(read_file=read_file))
     observer=configured.Observer({'session':receipt['session']},'a'*64)
-    observer.emit=lambda event,payload:events.append((event,deepcopy(payload),time.monotonic_ns()))
+    # The fixture leaves room for modeled observer actions between records.
+    fixture_clock=count(start=10000,step=100)
+    observer.emit=lambda event,payload:events.append((event,deepcopy(payload),next(fixture_clock)))
     if record_error:
         original_emit=observer.emit
         def observing_error(event,payload):
@@ -96,9 +98,9 @@ class TokenizerManager:
     header={'schema':sensor.SCHEMA,'profile':sensor.PROFILE,'commit':release['source_commit'],'session':receipt['session'],
         'settings_sha256':receipt['assets']['termination-settings.json']['sha256'],
         'sensor_sha256':receipt['assets']['guard_termination_sensor.py']['sha256'],'context':CONTEXT,'producer_authenticated':False}
-    start=events[0][2]-1 if events else time.monotonic_ns()
+    start=events[0][2]-1 if events else next(fixture_clock)
     raw=b'';previous='0'*64
-    for seq,(event,payload,stamp) in enumerate([('START',header,start),*events,('END',{'reason':'SEALED'},time.monotonic_ns())]):
+    for seq,(event,payload,stamp) in enumerate([('START',header,start),*events,('END',{'reason':'SEALED'},next(fixture_clock))]):
         line=parser.canonical({'seq':seq,'event':event,'payload':payload,'monotonic_ns':stamp,'previous_sha256':previous});raw+=line;previous=sha256_hex(line)
     return receipt,raw,events,reads,property_reads,scheduler,foreign_callable
 

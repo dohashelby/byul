@@ -103,7 +103,11 @@ os.close(fd)
                     rows=[json.loads(line) for line in raw.splitlines()]
                     assert (rows[-1]['event']=='END')==(mode=='closed')
                     assert not packet['current_actor_binding_after_exit_verified'] and not packet['writer_of_all_bytes_authenticated']
-                elif mode=='timeout':assert packet['gaps']==['source_actor_exit_unobserved'] and packet['recording_base64'] is None
+                elif mode=='timeout':
+                    assert packet['gaps']==['source_actor_exit_unobserved']
+                    raw=base64.b64decode(packet['recording_base64'])
+                    assert raw==Path(temp,config['filename']).read_bytes()
+                    assert json.loads(raw.splitlines()[-1])['event']!='END'
                 else:assert packet['gaps']==['source_actor_identity_unverified'] and packet['watch_packet'] is None
                 results.append({'mode':mode,'config':selected,'packet':packet,'input_origin':'EXAMPLE',
                     'observer_before':observer_before,'observer_after':observer_after})

@@ -16,6 +16,7 @@ import time
 import types
 
 PROCESS_SHA256='1c88c6ebf93cdd451c5c17c3145d3181ab5f8f721b748ecc18826923342193b1'
+SCHEMA='guard-sglang-startup-exit-recording/2'
 MAX_BYTES=2*1024**2
 GAPS=('journal_open_or_read_unverified','journal_generation_or_permissions_changed',
     'journal_prefix_changed','journal_header_unverified','journal_bound_exceeded',
@@ -123,7 +124,7 @@ def _header(raw,config):
 def observe_in_directory(config,process,directory):
     """Internal FD primitive; public observe() enforces the fixed session path."""
     validate_input(config,process)
-    result={'schema':'guard-sglang-startup-exit-recording/1','input_sha256':_sha(_canonical(config)),
+    result={'schema':SCHEMA,'input_sha256':_sha(_canonical(config)),
         'receipt_sha256':config['receipt_sha256'],'started_ns':time.monotonic_ns(),'finished_ns':None,
         'last_stage':'actor_before_open','actor_before':None,'actor_after_open':None,'watch_packet':None,
         'directory_identity_before':None,'directory_identity_after':None,'file_identity_before':None,
@@ -156,8 +157,11 @@ def observe_in_directory(config,process,directory):
         packet=process.watch_process(config['watch']);result['watch_packet']=packet
         if (not packet['pidfd_generation_bound'] or not packet['first_check_not_exited']
                 or not packet['pidfd_readable_observed'] or packet['exit_between_monotonic_ns'] is None or packet['gaps']):
-            raise ValueError('source_actor_exit_unobserved')
-        result['last_stage']='read_retained_file_after_exit';result['read_started_ns']=time.monotonic_ns()
+            result['gaps'].append('source_actor_exit_unobserved')
+        # Preserve independently readable original bytes even if the optional
+        # exit observation timed out/raced. Its gap still blocks qualification.
+        # Never close the source writer or invent its END to obtain a snapshot.
+        result['last_stage']='read_retained_file_after_watch';result['read_started_ns']=time.monotonic_ns()
         before=os.fstat(fd);raw=_read_exact(fd,before.st_size);final=os.fstat(fd)
         path_final=os.stat(config['filename'],dir_fd=directory,follow_symlinks=False)
         result.update(file_identity_after=_stamp(final),directory_identity_after=_stamp(os.fstat(directory)),

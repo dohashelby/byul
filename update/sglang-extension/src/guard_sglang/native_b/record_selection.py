@@ -7,6 +7,7 @@ import base64
 import binascii
 import csv
 import io
+import re
 from collections import Counter
 from . import artifact_observation as reader, artifacts, native_scope
 
@@ -79,7 +80,7 @@ def prepare_record_selection(config,approved_record_raw):
             missing.append({'relative_sha256':reader.sha(name.encode()),'reason':reason});continue
         role=config['role_overrides'].get(name)
         if role is None:
-            role='native_dependency' if name.endswith('.so') else 'path_configuration' if name.endswith('.pth') else 'source'
+            role='native_dependency' if re.search(r'\.so(?:\.[0-9]+)*$',name) is not None else 'path_configuration' if name.endswith('.pth') else 'source'
         item={'root':config['root_id'],'relative':path,'role':role,'sha256':digest,
             'max_bytes':max(1,size),'require_executable_mapping':False}
         reader.validate_input({**dummy,'artifacts':[item]})
@@ -122,28 +123,9 @@ def review_record_selection(config,approved_record_raw,*,probe_envelope,probe_co
     sources=[(probe_config,probe)]
     # Native scope review preserves the exact supplied/planned order.
     sources.extend((item['config'],fact) for item,fact in zip(collections,scope['collections']))
-    seen=set();identities={}
-    for source_config,fact in sources:
-        if not fact['collection_usable']:continue
-        for chosen,row in zip(source_config['artifacts'],fact['packet']['artifacts']):
-            path_hash=reader.sha((source_config['roots'][chosen['root']]+'/'+chosen['relative']).encode())
-            if path_hash not in selected or row['file'] is None:continue
-            item,declaration=selected[path_hash];file=row['file'];seen.add(path_hash)
-            identity=(tuple(file['identity']),file['sha256'])
-            if path_hash in identities and identities[path_hash]!=identity:
-                result['missing'].append('record_selected_file_identity_or_bytes_changed_between_reads')
-            identities[path_hash]=identity
-            observed={'selected_path_sha256':path_hash,'packet_sha256':fact['packet_sha256'],
-                'context':fact['packet']['actor_before'],
-                'observation_started_ns':fact['packet']['started_ns'],'observation_finished_ns':fact['packet']['finished_ns'],
-                'observed_file_identity':file['identity'],'actual_complete_file_sha256':file['sha256'],
-                'actual_bytes_hashed':file['bytes_hashed'],'record_declared_sha256':item['sha256'],
-                'record_declared_bytes':declaration['declared_bytes'],
-                'complete_file_digest_matches_record':file['sha256']==item['sha256'],
-                'actual_size_matches_record':file['bytes_hashed']==declaration['declared_bytes']}
-            result['file_observations'].append(observed)
-            if not observed['complete_file_digest_matches_record'] or not observed['actual_size_matches_record']:
-                result['byte_or_size_deviations'].append(observed)
+    observations,deviations,seen,changed=_record_file_observations(selected,sources)
+    result['file_observations']=observations;result['byte_or_size_deviations']=deviations
+    if changed:result['missing'].extend(changed)
     if seen!=set(selected):result['missing'].append('record_selected_actual_file_unobserved')
     # Unknown OTHER native paths are preserved in native_scope_review, not
     # mislabeled as absent bytes for this explicitly selected finite list.
@@ -154,3 +136,30 @@ def review_record_selection(config,approved_record_raw,*,probe_envelope,probe_co
     result['declared_selected_file_comparison_complete']=not result['missing']
     result['selected_actual_bytes_and_sizes_match_record']=not result['missing'] and not result['byte_or_size_deviations']
     return result
+
+
+def _record_file_observations(selected,sources):
+    """Common B-only comparison, after the exact existing collector gates."""
+    seen=set();identities={};observations=[];deviations=[];changed=[]
+    for source_config,fact in sources:
+        if not fact['collection_usable']:continue
+        for chosen,row in zip(source_config['artifacts'],fact['packet']['artifacts']):
+            path_hash=reader.sha((source_config['roots'][chosen['root']]+'/'+chosen['relative']).encode())
+            if path_hash not in selected or row['file'] is None:continue
+            item,declaration=selected[path_hash];file=row['file'];seen.add(path_hash)
+            identity=(tuple(file['identity']),file['sha256'])
+            if path_hash in identities and identities[path_hash]!=identity:
+                changed.append('record_selected_file_identity_or_bytes_changed_between_reads')
+            identities[path_hash]=identity
+            observed={'selected_path_sha256':path_hash,'packet_sha256':fact['packet_sha256'],
+                'context':fact['packet']['actor_before'],
+                'observation_started_ns':fact['packet']['started_ns'],'observation_finished_ns':fact['packet']['finished_ns'],
+                'observed_file_identity':file['identity'],'actual_complete_file_sha256':file['sha256'],
+                'actual_bytes_hashed':file['bytes_hashed'],'record_declared_sha256':item['sha256'],
+                'record_declared_bytes':declaration['declared_bytes'],
+                'complete_file_digest_matches_record':file['sha256']==item['sha256'],
+                'actual_size_matches_record':file['bytes_hashed']==declaration['declared_bytes']}
+            observations.append(observed)
+            if not observed['complete_file_digest_matches_record'] or not observed['actual_size_matches_record']:
+                deviations.append(observed)
+    return observations,deviations,seen,changed

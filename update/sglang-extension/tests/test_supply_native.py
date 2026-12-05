@@ -4,10 +4,13 @@ from copy import deepcopy
 
 import pytest
 
+from guard.adapters.engine_provider import get_provider
 from guard.models import canonical_json, sha256_hex
 from guard_sglang.native_b.artifacts import canonical
 from guard_sglang.supply_native import bind_native_selection, collect_native_scope
+from test_native_b_artifacts import world as artifact_world
 from test_native_b_native_scope import batch_collection, setup, source_collection
+from test_native_b_record_set import package
 
 
 @pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])
@@ -63,3 +66,37 @@ def test_sup04_joins_only_sealed_dependencies_and_keeps_the_original(version, ou
         assert not originals
     with pytest.raises(ValueError, match="NATIVE_IMAGE_PROOF_INVALID"):
         bind_native_selection(approved, version=version, image_digest=image, proof={**proof, "root_digest": "sha256:" + "0" * 64})
+
+
+@pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])
+@pytest.mark.parametrize("available", [True, False])
+def test_record_set_provider_keeps_the_finite_collection_and_its_original(version, available):
+    records = [package(version), package(version, "other", "other.so", digest="a" * 64)]
+    config, _, packet, envelope = artifact_world(version)
+    config["artifacts"][0]["relative"] = "lib/native.so"
+    packet["artifacts"][0]["relative_sha256"] = sha256_hex(b"lib/native.so")
+    packet["unselected_executable_files"][0]["path_sha256"] = sha256_hex(b"/EXAMPLE/approved/lib/other.so")
+    envelope["stdin_sha256"] = sha256_hex(canonical(config))
+    originals = []
+
+    def collect(planned, *, duration):
+        assert 1 <= duration <= 120 and planned["attempt_sha256"] == config["attempt_sha256"]
+        if not available:
+            raise OSError("EXAMPLE reader unavailable")
+        selected = batch_collection(planned)["envelope"]
+        selected["packet"]["unselected_executable_files"][0]["path_sha256"] = sha256_hex(b"/EXAMPLE/approved/lib/native.so")
+        raw = canonical(selected["packet"])
+        originals.append(raw)
+        return {"status": "COLLECTED", "raw_stdout": raw, "artifact_envelope": selected}
+
+    result, files = get_provider("sglang").evidence_contract(
+        "sglang_owned_record_set_collection", records, envelope, config, budget=100, collect=collect,
+    )
+    assert result["declared_selected_file_comparison_complete"] is available
+    assert result["selected_actual_bytes_and_sizes_match_record"] is available
+    assert not result["actual_deployment_approval_verified"] and not result["whole_scope_complete"]
+    if available:
+        assert files == [("native-scope-batch-0001.json", originals[0])]
+        assert result["batches"][0]["stdout_sha256"] == sha256_hex(originals[0])
+    else:
+        assert not files and result["batches"] == [{"batch": 1, "status": "BATCH_COLLECTION_UNVERIFIED"}]

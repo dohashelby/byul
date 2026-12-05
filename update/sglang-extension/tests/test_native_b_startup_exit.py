@@ -28,7 +28,7 @@ def example(tmp_path,monkeypatch,version='0.5.23',closed=False):
     prefix=raw.splitlines(keepends=True)[0]
     inode=[1,2,identity['context']['uid'],stat.S_IFREG|0o600,1,len(prefix),1,1]
     final=[*inode[:5],len(raw),2,2];directory=[1,3,identity['context']['uid'],stat.S_IFDIR|0o700,2,0,1,1]
-    packet={'schema':'guard-sglang-startup-exit-recording/1','input_sha256':sha256_hex(canonical_json(config)),
+    packet={'schema':reader.SCHEMA,'input_sha256':sha256_hex(canonical_json(config)),
         'receipt_sha256':config['receipt_sha256'],'started_ns':first-5,'finished_ns':last+7,'last_stage':'retained_file_read',
         'actor_before':deepcopy(identity),'actor_after_open':deepcopy(identity),'watch_packet':process_packet,
         'directory_identity_before':directory,'directory_identity_after':deepcopy(directory),
@@ -146,3 +146,28 @@ def test_producer_reported_generation_mismatch_keeps_only_unqualified_diagnostic
     assert not result['collection_usable'] and result['facts']['historical_recording_summary'] is None
     assert 'historical_actor_before_exit_unverified' in result['collection_gaps']
     assert not result['observations']['activation_steps']['collected']
+
+
+def test_unobserved_exit_keeps_original_bytes_and_end_gap_without_qualification(tmp_path,monkeypatch):
+    config,receipt,env,raw=example(tmp_path,monkeypatch);p=env['packet'];watch=p['watch_packet']
+    watch.update(pidfd_readable_observed=False,exit_between_monotonic_ns=None)
+    p['gaps']=['source_actor_exit_unobserved']
+    result=consumer.project_startup_exit(env,config=config,receipt=receipt)
+    assert not result['collection_usable'] and result['facts']['historical_recording_summary']
+    assert result['facts']['original_recording_sha256']==sha256_hex(raw)
+    assert 'recording_end_unobserved' in result['facts']['original_gaps']
+    assert not result['observations']['activation_scope_complete']['value']
+
+
+def test_every_pre_watch_prefix_event_must_precede_actual_prefix_read(tmp_path,monkeypatch):
+    config,receipt,env,raw=example(tmp_path,monkeypatch);p=env['packet']
+    p['prefix_bytes']=len(raw);p['prefix_sha256']=sha256_hex(raw);p['file_identity_before'][5]=len(raw)
+    result=consumer.project_startup_exit(env,config=config,receipt=receipt)
+    assert not result['collection_usable'] and result['facts']['historical_recording_summary']
+    assert 'historical_prefix_event_after_capture_cutoff' in result['collection_gaps']
+
+
+def test_old_source_output_requires_its_exact_archived_recipe(tmp_path,monkeypatch):
+    config,receipt,env,_=example(tmp_path,monkeypatch)
+    env['packet']['schema']='guard-sglang-startup-exit-recording/1'
+    with pytest.raises(ValueError,match='PACKET_UNVERIFIED'):consumer.project_startup_exit(env,config=config,receipt=receipt)

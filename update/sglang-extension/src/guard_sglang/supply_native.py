@@ -9,6 +9,7 @@ from guard.runtime.kubernetes_http import KubernetesBindingError
 
 from .native_b.artifact_observation import validate_input
 from .native_b.native_scope import prepare_native_scope, review_native_scope
+from .native_b.record_set import prepare_record_set, review_record_set
 
 
 _VERSIONED_KEYS = {"schema", "version", "image_digest", "roots", "artifacts"}
@@ -62,6 +63,45 @@ def collect_native_scope(probe, probe_config, selection, *, approval_sha256, bud
               "approved_sha256": sha256_hex(selection), "batch_total_file_bytes": budget,
               "collection_scope": "approved_selection"}
     planned = prepare_native_scope(probe, **common)
+    batches, collections, raw_artifacts = _collect_native_batches(planned, collect, deadline_seconds)
+    result = review_native_scope(probe, **common, collections=collections)
+    return {
+        "schema": "guard-sglang-sup04-native-scope/1",
+        "scope": planned["scope"], "independent_approval_sha256": approval_sha256,
+        "bound_selection_sha256": sha256_hex(selection), "probe_packet_sha256": planned["probe_packet_sha256"],
+        "sampled_executable_files": len(planned["sampled_executable_file_identities"]),
+        "reused_probe_files": planned["reused_probe_files"], "unresolved": planned["unresolved"],
+        "sampled_executable_file_details_omitted": planned["sampled_executable_file_details_omitted"],
+        "planned_batches": len(planned["planned_configs"]), "batches": batches,
+        "collection_scope": planned["collection_scope"],
+        "approved_selection_file_count": planned["approved_selection_file_count"],
+        "missing": result["missing"], "byte_mismatches": result["byte_mismatches"],
+        "approved_selection_comparison_complete": result["approved_selection_comparison_complete"],
+        "approved_selection_complete_file_bytes_match": result["approved_selection_complete_file_bytes_match"],
+        "approval_origin_authenticated": False, "whole_scope_complete": False,
+    }, raw_artifacts
+
+
+def collect_native_record_set(records, probe, probe_config, *, budget, collect, deadline_seconds=300):
+    """Collect the finite RECORD selection with the existing bound native reader."""
+    prepared = prepare_record_set(records)
+    selection = prepared["approved_selection_utf8"]
+    if selection is None:
+        review = review_record_set(records, probe_envelope=probe, probe_config=probe_config,
+                                   batch_total_file_bytes=budget, collections=[])
+        return {**review, "batches": []}, []
+    planned = prepare_native_scope(
+        probe, probe_config=probe_config, approved_raw=selection.encode(),
+        approved_sha256=prepared["approved_selection_sha256"], batch_total_file_bytes=budget,
+        collection_scope="approved_selection",
+    )
+    batches, collections, raw_artifacts = _collect_native_batches(planned, collect, deadline_seconds)
+    review = review_record_set(records, probe_envelope=probe, probe_config=probe_config,
+                               batch_total_file_bytes=budget, collections=collections)
+    return {**review, "batches": batches}, raw_artifacts
+
+
+def _collect_native_batches(planned, collect, deadline_seconds):
     deadline = monotonic() + deadline_seconds
     batches, collections, raw_artifacts = [], [], []
     for number, config in enumerate(planned["planned_configs"], start=1):
@@ -81,19 +121,4 @@ def collect_native_scope(probe, probe_config, selection, *, approval_sha256, bud
                         "artifact": name})
         if collected["artifact_envelope"] is not None:
             collections.append({"config": config, "envelope": collected["artifact_envelope"]})
-    result = review_native_scope(probe, **common, collections=collections)
-    return {
-        "schema": "guard-sglang-sup04-native-scope/1",
-        "scope": planned["scope"], "independent_approval_sha256": approval_sha256,
-        "bound_selection_sha256": sha256_hex(selection), "probe_packet_sha256": planned["probe_packet_sha256"],
-        "sampled_executable_files": len(planned["sampled_executable_file_identities"]),
-        "reused_probe_files": planned["reused_probe_files"], "unresolved": planned["unresolved"],
-        "sampled_executable_file_details_omitted": planned["sampled_executable_file_details_omitted"],
-        "planned_batches": len(planned["planned_configs"]), "batches": batches,
-        "collection_scope": planned["collection_scope"],
-        "approved_selection_file_count": planned["approved_selection_file_count"],
-        "missing": result["missing"], "byte_mismatches": result["byte_mismatches"],
-        "approved_selection_comparison_complete": result["approved_selection_comparison_complete"],
-        "approved_selection_complete_file_bytes_match": result["approved_selection_complete_file_bytes_match"],
-        "approval_origin_authenticated": False, "whole_scope_complete": False,
-    }, raw_artifacts
+    return batches, collections, raw_artifacts

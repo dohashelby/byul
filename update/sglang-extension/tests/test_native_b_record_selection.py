@@ -128,3 +128,15 @@ def test_empty_record_selection_remains_missing_not_success():
         batch_total_file_bytes=100,collections=[])
     assert result['missing']==['record_declared_selection_incomplete'] and not result['file_observations']
     assert not result['declared_selected_file_comparison_complete'] and not result['selected_actual_bytes_and_sizes_match_record']
+
+
+@pytest.mark.parametrize('name,native',[('libcudart.so.12',True),('libstdc++.so.6.0.33',True),
+    ('library.so',True),('library.so.backup',False),('library.so.1/config.py',False),('library.so.12.stub',False)])
+def test_versioned_shared_library_paths_remain_declared_native_hints_only(name,native):
+    config,raw,rows=world();rows[1][0]=name;config['selected_relatives']=[name]
+    raw=rows_raw(rows);config['approved_record_sha256']=selection.reader.sha(raw)
+    result=selection.prepare_record_selection(config,raw);item,=result['artifacts']
+    assert (item['role']=='native_dependency')==native
+    assert not item['require_executable_mapping']
+    assert not result['active_dependency_use_verified'] and not result['current_installed_file_bytes_verified']
+    assert not result['actual_approved_image_file_bytes_verified']

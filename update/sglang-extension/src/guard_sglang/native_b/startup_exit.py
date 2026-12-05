@@ -13,7 +13,7 @@ from guard.models import canonical_json,sha256_hex
 from . import initialization,initialization_recording,initialization_sensor
 from . import process_observation,process_analysis,startup_exit_observation as reader
 
-SOURCE_SHA256='10ed7caa947cfc511053cd00e740d59f5e2f2b71dc5c316f7b5dd9dd59e4e506'
+SOURCE_SHA256='256aafa16cd2873cbb59afef76dac34851a3fc3056cdf13fa06df58bec9c49f3'
 
 
 def prepare_startup_exit_collection(identity,receipt,*,environment_sha256,target_sha256,binding_sha256,attempt_sha256,timeout_ms):
@@ -85,10 +85,10 @@ def project_startup_exit(envelope,*,config,receipt):
         'prefix_sha256','prefix_bytes','prefix_read_finished_ns','recording_sha256','recording_bytes','recording_base64',
         'read_started_ns','read_finished_ns','gaps','current_actor_binding_after_exit_verified',
         'writer_of_all_bytes_authenticated','exit_cause_verified','cleanup_verified','whole_scope_complete'}
-    if (type(packet) is not dict or set(packet)!=keys or packet['schema']!='guard-sglang-startup-exit-recording/1'
+    if (type(packet) is not dict or set(packet)!=keys or packet['schema']!=reader.SCHEMA
             or packet['input_sha256']!=contract['stdin_sha256'] or packet['receipt_sha256']!=config['receipt_sha256']
             or type(packet['last_stage']) is not str or packet['last_stage'] not in ('actor_before_open','retained_file_open',
-                'pidfd_exit_watch','read_retained_file_after_exit','retained_file_read')
+                'pidfd_exit_watch','read_retained_file_after_watch','retained_file_read')
             or any(packet[k] is not False for k in ('current_actor_binding_after_exit_verified','writer_of_all_bytes_authenticated',
                 'exit_cause_verified','cleanup_verified','whole_scope_complete'))
             or not reader._integer(packet['started_ns']) or not reader._integer(packet['finished_ns'])
@@ -163,6 +163,8 @@ def project_startup_exit(envelope,*,config,receipt):
             if (not raw[:packet['prefix_bytes']].endswith(b'\n') or summary['context']!=expected['source_process_context'] or rows[0]['monotonic_ns']>times[1]
                     or rows[-1]['monotonic_ns']>times[3]):raise ValueError
             original_gaps=list(summary['gaps'])
+            if rows[raw[:packet['prefix_bytes']].count(b'\n')-1]['monotonic_ns']>times[1]:
+                gaps.add('historical_prefix_event_after_capture_cutoff')
             if process is not None and process['pidfd_exit_interval_observed'] and rows[-1]['monotonic_ns']>process['packet']['exit_between_monotonic_ns'][1]:
                 gaps.add('historical_record_event_after_exit_upper_bound')
         except ValueError:

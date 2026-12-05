@@ -22,12 +22,13 @@ MAX_MODEL_EVENTS = 256
 def failure_code(error):
     """The reason one recording could not be read, for the record only (never a verdict input).
 
-    The reader and parser raise their own upper-case codes (`LIFECYCLE_RECORDING_ROW_BOUND`,
-    `LIFECYCLE_RECORDING_CONTEXT_INVALID`, ...); any other message is not copied, only the
-    exception class name, so no row content or path leaves the reader.
+    The lifecycle reader and parser raise their own `LIFECYCLE_` codes (`LIFECYCLE_RECORDING_ROW_BOUND`,
+    `LIFECYCLE_RECORDING_CONTEXT_INVALID`, ...); only those are copied. Any other message, even one
+    shaped like a code (a private marker can be), is not copied: only the exception class name is, so no
+    row content, marker or path leaves the reader.
     """
     message = str(error) if type(error) in (ValueError, RuntimeError) else ''
-    if re.fullmatch(r'[A-Z][A-Z0-9_]{2,95}', message):
+    if re.fullmatch(r'LIFECYCLE_[A-Z0-9_]{2,86}', message):
         return message
     return 'EXCEPTION_' + type(error).__name__
 

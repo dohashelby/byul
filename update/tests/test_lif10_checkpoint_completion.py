@@ -223,6 +223,9 @@ def test_no_binding_without_complete_session_stays_aborted(monkeypatch, fault):
     (ValueError('LIFECYCLE_RECORDING_ROW_BOUND'), 'LIFECYCLE_RECORDING_ROW_BOUND'),
     (RuntimeError('LIFECYCLE_RECORDING_CONTEXT_INVALID'), 'LIFECYCLE_RECORDING_CONTEXT_INVALID'),
     (ValueError('row 3 has /secret/path'), 'EXCEPTION_ValueError'),
+    # A private marker can look like a code; only the reader's own LIFECYCLE_ codes are copied.
+    (ValueError('EXAMPLE_LIFECYCLE_PRIVATE_6FB53A'), 'EXCEPTION_ValueError'),
+    (RuntimeError('REQUEST_PRIVATE_MARKER_ABC'), 'EXCEPTION_RuntimeError'),
     (KeyError('LIFECYCLE_X'), 'EXCEPTION_KeyError'),
     (OSError('LIFECYCLE_Y'), 'EXCEPTION_OSError'),
 ])

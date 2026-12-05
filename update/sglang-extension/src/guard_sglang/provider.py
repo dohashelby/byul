@@ -82,6 +82,11 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
 })
 
 _OBSERVATION_CONTRACTS = {
+    "sglang_owned_req08_observation_preparation": (".req08_field", "prepare_req08_observation"),
+    "sglang_owned_req08_gateway_preparation": (".req08_field", "prepare_req08_gateway"),
+    "sglang_owned_req08_native_collection": (".req08_field", "collect_req08_native"),
+    "sglang_owned_req08_run_preparation": (".req08_run", "prepare_req08_run"),
+    "sglang_owned_req08_run": (".req08_run", "execute_req08_run"),
     "sglang_owned_config_use_review": (".native_b.config_use", "review_config_use"),
     "sglang_owned_config_use_evidence_inputs": (".native_b.config_use", "config_use_evidence_inputs"),
     "sglang_owned_record_artifact_preparation": (".native_b.record_selection", "prepare_record_selection"),
@@ -168,6 +173,11 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-req08-field-v1" and executor == "input_validation"
+                and version in RELEASES.values()):
+            from .req08_run import req08_field_factory
+
+            return req08_field_factory
         if (implementation == "sglang-owned-role-route-response-receipts-v1" and executor == "role_route"
                 and version in RELEASES.values()):
             from .native_c.role_probe_execution import observed_role_route_factory

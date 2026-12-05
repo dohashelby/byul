@@ -20,6 +20,10 @@ def main(argv=None):
     supply_study.add_argument("--directory", required=True, type=Path)
     supply_study.add_argument("--store", required=True, type=Path)
     supply_study.add_argument("--out", required=True, type=Path)
+    req08_run = commands.add_parser("prepare-req08-run", help="Seal the existing REQ-08 selection for the two-release SGLang field path")
+    req08_run.add_argument("--store", required=True, type=Path)
+    req08_run.add_argument("--plan-ref", required=True, type=Path)
+    req08_run.add_argument("--out", required=True, type=Path)
     supply_run = commands.add_parser("prepare-sup04-run", help="Seal both SUP-04 execution settings without running")
     supply_run.add_argument("--study", required=True, type=Path)
     supply_run.add_argument("--inputs", required=True, type=Path)
@@ -175,6 +179,12 @@ def main(argv=None):
         from .supply_study import prepare_supply_study
 
         payload = prepare_supply_study(args.baseline_pack, args.inputs, args.directory, args.store)
+    elif args.command == "prepare-req08-run":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from .req08_run import prepare_req08_run
+
+        payload = prepare_req08_run(args.store, Ref.model_validate(load_bounded_json(args.plan_ref)))
     elif args.command == "prepare-sup04-run":
         from .supply_run import prepare_supply_run
 

@@ -88,9 +88,35 @@ class SglangReuseAReusedViolationCapture:
 
 
 def factory(executor,config):
-    """Pinned saved originals only. No JSON flag can supply source authority."""
+    """Pinned originals or explicitly injected protected live dependencies.
+
+    The live key is a Python contribution, never a JSON authority shortcut.
+    Normal/source qualification remains the independently issued capture.
+    """
     from guard.adapters.vllm_file_read_sensor import dependency
     from .sglang_reuse_a_field_inputs import token_fixture_from_original
+    live='sglang_owned_strict_reused_live'
+    if type(config) is dict and set(config)=={live}:
+        from .sglang_reuse_a_reused_collection import SglangReuseAReusedTrialCollector,_check_cohort
+        selected=config[live]
+        required={'scope','policy_values_sha256','model_alias','expected','collector',
+                  'token_fixture_preparer','path_capture','local_example'}
+        if (executor!='input_validation' or type(selected) is not dict
+                or set(selected) not in (required,required|{'violation_captures'})
+                or type(selected['collector']) is not SglangReuseAReusedTrialCollector
+                or not callable(selected['token_fixture_preparer']) or not callable(selected['path_capture'])
+                or not callable(selected['collector'].verify_normal)
+                or type(selected['local_example']) is not bool):
+            raise ValueError('SGLANG_REUSED_LIVE_CONFIGURATION_INVALID')
+        collector=selected['collector']
+        result=SglangReuseAStrictReusedInputExecutor(**selected,verify_capture=collector.verify_capture)
+        # Fail before tokenizer/sender callbacks when the live contribution
+        # belongs to another source cohort, policy or authenticated actor.
+        if (collector.expected!=result.expected or sha256_hex(canonical_json(collector.values))!=result.policy_sha):
+            raise ValueError('SGLANG_REUSED_LIVE_COHORT_BINDING_INVALID')
+        unprepared=prepare_field_inputs(collector.check,collector.values,result.scope,model_alias=result.model)
+        _check_cohort(unprepared,collector.prepared)
+        return result
     key='sglang_owned_strict_reused_input'
     if (executor!='input_validation' or type(config) is not dict or set(config)!={key}
             or type(config[key]) is not dict or set(config[key])!={'scope','policy_values_sha256',

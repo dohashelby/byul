@@ -29,11 +29,13 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, CILIUM_EGRESS_STAT
                                  NORMAL_COMPILE_CACHE_OPTION, NORMAL_COMPILE_CACHE_SCOPE_ERROR,
                                  NORMAL_FILE_READS_OPTION, NORMAL_FILE_READS_SCOPE_ERROR,
                                  NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
+                                 NORMAL_KERNEL_SHAPE_OPTION, NORMAL_KERNEL_SHAPE_SCOPE_ERROR,
                                  NORMAL_REQUEST_LATENCY_OPTION, NORMAL_REQUEST_LATENCY_SCOPE_ERROR,
                                  NORMAL_SAFETENSORS_READER_OPTION, NORMAL_SAFETENSORS_READER_SCOPE_ERROR,
                                  NORMAL_SERVING_READINESS_OPTION, NORMAL_SERVING_READINESS_SCOPE_ERROR,
                                  NORMAL_STARTUP_LOAD_OPTION, NORMAL_STARTUP_LOAD_SCOPE_ERROR,
-                                 NORMAL_STREAM_OPTION, NORMAL_TOKEN_INPUT_OPTION, SUP05_CONFIG_PARSER_OPTION)
+                                 NORMAL_STREAM_OPTION, NORMAL_TOKEN_INPUT_OPTION, SUP05_CONFIG_PARSER_OPTION,
+                                 NORMAL_REUSED_TOKEN_OPTION, NORMAL_REUSED_TOKEN_SCOPE_ERROR)
 
 from .base import Executor
 from .container_config import ContainerConfigExecutor
@@ -54,6 +56,7 @@ from .kubernetes_installed_plugin_inventory import KubernetesInstalledPluginInve
 from .kubernetes_normal_request_latency import KubernetesNormalRequestLatencyExecutor
 from .kubernetes_normal_serving_readiness import KubernetesNormalServingReadinessExecutor
 from .kubernetes_normal_token_input import KubernetesNormalTokenInputExecutor
+from .kubernetes_normal_reused_token import KubernetesNormalReusedTokenExecutor
 from .response_content import ResponseContentExecutor
 from .kubernetes_response_content import KubernetesResponseContentExecutor
 from .log_analysis import LogAnalysisExecutor
@@ -94,6 +97,7 @@ from .kubernetes_normal_compile_cache import KubernetesNormalCompileCacheExecuto
 from .kubernetes_normal_config_parser import KubernetesNormalConfigParserExecutor
 from .kubernetes_normal_boot_identity import KubernetesNormalBootIdentityExecutor
 from .kubernetes_normal_graph_capture import KubernetesNormalGraphCaptureExecutor
+from .kubernetes_normal_kernel_shape import KubernetesNormalKernelShapeExecutor
 from .kubernetes_normal_safetensors_reader import KubernetesNormalSafetensorsReaderExecutor
 from .kubernetes_normal_startup_load import KubernetesNormalStartupLoadExecutor
 from .structured_tools_cpu import StructuredToolsCPUExecutor, StructuredToolsTarget031CPUExecutor
@@ -272,6 +276,12 @@ def build_executor(
                 settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
     if executor == "input_validation":
         settings = cfg.get(executor)
+        if type(settings) is dict and NORMAL_REUSED_TOKEN_OPTION in settings:
+            if (impl != "kubernetes" or NORMAL_TOKEN_INPUT_OPTION in settings
+                    or cfg.get("lab_activation") or cfg.get("record_attestation")):
+                raise ValueError(NORMAL_REUSED_TOKEN_SCOPE_ERROR)
+            return KubernetesNormalReusedTokenExecutor(
+                settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
         if type(settings) is dict and NORMAL_TOKEN_INPUT_OPTION in settings:
             if impl != "kubernetes" or cfg.get("lab_activation") or cfg.get("record_attestation"):
                 raise ValueError("NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID")
@@ -279,6 +289,12 @@ def build_executor(
                 settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
     if executor == "engine_sensor":
         settings = cfg.get(executor)
+        if type(settings) is dict and NORMAL_KERNEL_SHAPE_OPTION in settings:
+            if (impl != "kubernetes" or NORMAL_GRAPH_CAPTURE_OPTION in settings
+                    or cfg.get("lab_activation") or cfg.get("record_attestation")):
+                raise ValueError(NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
+            return KubernetesNormalKernelShapeExecutor(
+                settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
         if type(settings) is dict and NORMAL_GRAPH_CAPTURE_OPTION in settings:
             if impl != "kubernetes" or cfg.get("lab_activation") or cfg.get("record_attestation"):
                 raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)

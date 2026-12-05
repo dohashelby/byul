@@ -10,7 +10,9 @@ live stock-producer registry (`stock_producer_registration`) names each producer
 current source SHA-256 for the target's engine image, and the hashed target declares
 the sensor part the check reads. Until a reviewed GPU qualification run adds those rows
 the path stops as NOT_RUN with `LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`. The normal-only
-campaign entries of REQ-09·10·20 (`*_only` options) are a different path and not gated.
+campaign entries of REQ-08·09·10·19·20 (`*_only` options) are a different path and not gated:
+they read no producer record, REQ-08's entry keeps every state `accepted_unverified`, and
+REQ-19's entry sends valid-length completions only and never claims full scope.
 
 The lifecycle sensor record readers gated here (LIF-12, REQ-12) also accept a stock target
 whose hashed declaration names the exact guard sensor overlay (2026-12-03 user decision
@@ -77,10 +79,10 @@ REGISTERED_PRODUCER_CHECKS = frozenset({("REQ-08", "input_validation"), ("REQ-09
 
 
 def _normal_only(check_id, section):
-    """The reviewed normal-only entry of REQ-09·10·20 (`configuration._NORMAL_ONLY_CASES`) is not this path."""
+    """The reviewed normal-only entry of REQ-08·09·10·19·20 (`configuration._NORMAL_ONLY_CASES`) is not this path."""
     from guard.configuration import KUBERNETES_BOUND_CHECK_OPTIONS
     option = KUBERNETES_BOUND_CHECK_OPTIONS.get(check_id)
-    return check_id != "REQ-08" and option is not None and section.get(option) is True
+    return option is not None and section.get(option) is True
 
 
 def lab_target_gap(check_id, executor, section):

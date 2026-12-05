@@ -45,6 +45,9 @@ INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR = "INSTALLED_PLUGIN_INVENTORY_EXECUTION_S
 NORMAL_STREAM_OPTION = "normal_stream_only"
 NORMAL_SAMPLING_OPTION = "normal_sampling_only"
 NORMAL_TOKEN_INPUT_OPTION = "normal_token_input_only"
+# REQ-08 reviewed normal path on the stock target (2026-12-04 decision "lab 전용 점검을 기본 대상에서 연다").
+NORMAL_REUSED_TOKEN_OPTION = "normal_reused_token_only"
+NORMAL_REUSED_TOKEN_SCOPE_ERROR = "NORMAL_REUSED_TOKEN_EXECUTION_SCOPE_INVALID"
 NORMAL_REQUEST_LATENCY_OPTION = "normal_request_latency_only"
 NORMAL_REQUEST_LATENCY_SCOPE_ERROR = "NORMAL_REQUEST_LATENCY_EXECUTION_SCOPE_INVALID"
 NORMAL_COMPILE_CACHE_OPTION = "normal_compile_cache_only"
@@ -57,6 +60,9 @@ BOOT_IDENTITY_SCOPE_ERROR = "NORMAL_BOOT_IDENTITY_EXECUTION_SCOPE_INVALID"
 SUP05_PREPARATION_RECEIPT = "preparation_receipt"
 NORMAL_GRAPH_CAPTURE_OPTION = "normal_graph_capture_only"
 NORMAL_GRAPH_CAPTURE_SCOPE_ERROR = "NORMAL_GRAPH_CAPTURE_EXECUTION_SCOPE_INVALID"
+# REQ-19 reviewed normal path on the stock target (2026-12-04 decision "lab 전용 점검을 기본 대상에서 연다").
+NORMAL_KERNEL_SHAPE_OPTION = "normal_kernel_shape_only"
+NORMAL_KERNEL_SHAPE_SCOPE_ERROR = "NORMAL_KERNEL_SHAPE_EXECUTION_SCOPE_INVALID"
 NORMAL_SAFETENSORS_READER_OPTION = "normal_safetensors_reader_only"
 NORMAL_SAFETENSORS_READER_SCOPE_ERROR = "NORMAL_SAFETENSORS_READER_EXECUTION_SCOPE_INVALID"
 NORMAL_SERVING_READINESS_OPTION = "normal_serving_readiness_only"
@@ -69,8 +75,10 @@ _NORMAL_ONLY_CASES = {
     "LIF-04": ("stream_buffer", NORMAL_STREAM_OPTION, "NORMAL_STREAM_EXECUTION_SCOPE_INVALID"),
     "OBS-02": ("observation_state", NORMAL_SERVING_READINESS_OPTION, NORMAL_SERVING_READINESS_SCOPE_ERROR),
     "PLT-07": ("boundary_egress", CILIUM_EGRESS_STATUS_OPTION, CILIUM_EGRESS_STATUS_SCOPE_ERROR),
+    "REQ-08": ("input_validation", NORMAL_REUSED_TOKEN_OPTION, NORMAL_REUSED_TOKEN_SCOPE_ERROR),
     "REQ-09": ("input_validation", NORMAL_TOKEN_INPUT_OPTION, "NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID"),
     "REQ-10": ("sampling_validation", NORMAL_SAMPLING_OPTION, "NORMAL_SAMPLING_EXECUTION_SCOPE_INVALID"),
+    "REQ-19": ("engine_sensor", NORMAL_KERNEL_SHAPE_OPTION, NORMAL_KERNEL_SHAPE_SCOPE_ERROR),
     "REQ-20": ("engine_sensor", NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR),
     "SUP-05": ("supply_boot", NORMAL_FILE_READS_OPTION, NORMAL_FILE_READS_SCOPE_ERROR),
     "SUP-07": ("supply_boot", NORMAL_COMPILE_CACHE_OPTION, NORMAL_COMPILE_CACHE_SCOPE_ERROR),
@@ -127,7 +135,7 @@ REVIEWED_RECORD_FILES = {"PLT-12": "copy_inventory"}
 REVIEWED_NORMAL_CASES = {
     check: (executor, SUP05_CONFIG_PARSER_OPTION if check == "SUP-05" else option)
     for check, (executor, option, _) in _NORMAL_ONLY_CASES.items()
-    if check in {"LIF-01", "LIF-03", "LIF-04", "OBS-02", "PLT-07", "REQ-09", "REQ-10", "REQ-20",
+    if check in {"LIF-01", "LIF-03", "LIF-04", "OBS-02", "PLT-07", "REQ-08", "REQ-09", "REQ-10", "REQ-19", "REQ-20",
                  "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}
 }
 REVIEWED_NORMAL_CASES.update({
@@ -580,6 +588,11 @@ def normal_token_input_requested(raw):
     return any(type(section) is dict and NORMAL_TOKEN_INPUT_OPTION in section for section in settings)
 
 
+def normal_reused_token_requested(raw):
+    """Detect the REQ-08 normal option anywhere before validating its placement or scope."""
+    return next(_option_occurrences(raw, NORMAL_REUSED_TOKEN_OPTION), None) is not None
+
+
 def _option_occurrences(value, option, path=()):
     if type(value) is dict:
         for key, child in value.items():
@@ -656,6 +669,10 @@ def kubernetes_bound_option(check_id, settings):
 
 def normal_graph_capture_requested(raw):
     return next(_option_occurrences(raw, NORMAL_GRAPH_CAPTURE_OPTION), None) is not None
+
+
+def normal_kernel_shape_requested(raw):
+    return next(_option_occurrences(raw, NORMAL_KERNEL_SHAPE_OPTION), None) is not None
 
 
 def normal_safetensors_reader_requested(raw):
@@ -735,6 +752,9 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
         _validate_normal_option_placement(raw, NORMAL_GRAPH_CAPTURE_OPTION, {
             (CHECK_CONFIG, "REQ-20", NORMAL_GRAPH_CAPTURE_OPTION),
         }, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+        _validate_normal_option_placement(raw, NORMAL_KERNEL_SHAPE_OPTION, {
+            (CHECK_CONFIG, "REQ-19", NORMAL_KERNEL_SHAPE_OPTION),
+        }, NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
         _validate_normal_option_placement(raw, NORMAL_SAFETENSORS_READER_OPTION, {
             (CHECK_CONFIG, "SUP-12", NORMAL_SAFETENSORS_READER_OPTION),
         }, NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
@@ -748,6 +768,11 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                 check_id != "REQ-09" and type(section) is dict and NORMAL_TOKEN_INPUT_OPTION in section
                 for check_id, section in overlays.items()):
             raise ValueError("NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID")
+        # The REQ-08 normal entry lives only in its own overlay: the shared input_validation
+        # section would also reach REQ-09 and SUP-08.
+        _validate_normal_option_placement(raw, NORMAL_REUSED_TOKEN_OPTION, {
+            (CHECK_CONFIG, "REQ-08", NORMAL_REUSED_TOKEN_OPTION),
+        }, NORMAL_REUSED_TOKEN_SCOPE_ERROR)
         for check_id, option in RECORD_SNAPSHOT_OPTIONS.items():
             overlay = overlays.get(check_id) if type(overlays) is dict else None
             sections = (raw.get(name), overlay)
@@ -820,29 +845,37 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                 raise ValueError(status_error)
             scoped["OBS-11"] = (settings, status_binding)
         stream_cases = {}
+        input_cases = {}
+        sensor_cases = {}
         for check_id, (executor, option, scope_error) in _NORMAL_ONLY_CASES.items():
             overlay = overlays.get(check_id) if type(overlays) is dict else None
             if not any(type(settings) is dict and option in settings for settings in (raw.get(executor), overlay)):
                 continue
             settings = for_check(raw, executor, check_id).get(executor, {})
             if (settings[option] is not True or allowed_checks is None
-                    or (executor not in {"stream_buffer", "boundary_egress", "supply_boot"}
+                    or (executor not in {"stream_buffer", "boundary_egress", "supply_boot", "input_validation", "engine_sensor"}
                         and {cid for cid in allowed_checks if pack.checks[cid].executor == executor} != {check_id})
                     or raw.get("executors", {}).get(executor) != "kubernetes"
                     or raw.get("update", {}).get("mode", "external") != "external"
                     or raw.get("lab_activation")
-                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-09", "REQ-10", "REQ-20",
+                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-08", "REQ-09", "REQ-10", "REQ-19", "REQ-20",
                                      "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and raw.get("record_attestation"))
-                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
+                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and "run_binding" in raw
                         and (type(bindings) is not dict or check_id in bindings))
                     or (check_id in {"LIF-01", "PLT-07", "REQ-20", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
-                        and set(settings) - {option, "target", "kubectl_binary", "max_duration_seconds"})):
+                        and set(settings) - {option, "target", "kubectl_binary", "max_duration_seconds"})
+                    or (check_id == "REQ-19" and set(settings) - {
+                        option, "target", "kubectl_binary", "request_timeout", "max_duration_seconds"})):
                 raise ValueError(scope_error)
             scoped[check_id] = (settings, None)
             if executor == "stream_buffer":
                 stream_cases[check_id] = settings
+            if executor == "input_validation":
+                input_cases[check_id] = settings
+            if executor == "engine_sensor":
+                sensor_cases[check_id] = settings
         if stream_cases:
             stream_error = (NORMAL_REQUEST_LATENCY_SCOPE_ERROR if "LIF-03" in stream_cases
                             else _NORMAL_ONLY_CASES["LIF-04"][2])
@@ -859,6 +892,36 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                                for settings in stream_cases.values())
                         or ("run_binding" in raw and (type(bindings) is not dict or set(stream_cases) & bindings.keys()))):
                     raise ValueError(stream_error)
+        if input_cases:
+            # REQ-08 and REQ-09 normal entries may share one campaign: together they must be every
+            # scoped input_validation check, read the same target and carry only their own option.
+            input_error = (NORMAL_REUSED_TOKEN_SCOPE_ERROR if "REQ-08" in input_cases
+                           else _NORMAL_ONLY_CASES["REQ-09"][2])
+            if set(input_cases) != {cid for cid in allowed_checks if pack.checks[cid].executor == "input_validation"}:
+                raise ValueError(input_error)
+            if len(input_cases) > 1:
+                target = raw.get("input_validation", {}).get("target")
+                options = {cid: _NORMAL_ONLY_CASES[cid][1] for cid in input_cases}
+                if (type(target) is not str or not target
+                        or any(settings.get("target") != target or {"prepared", "common_inputs"} & settings.keys()
+                               or any(other in settings for cid2, other in options.items() if cid2 != cid)
+                               for cid, settings in input_cases.items())):
+                    raise ValueError(input_error)
+        if sensor_cases:
+            # REQ-19 and REQ-20 normal entries may share one campaign: together they must be every
+            # scoped engine_sensor check, read the same target and carry only their own option.
+            sensor_error = (NORMAL_KERNEL_SHAPE_SCOPE_ERROR if "REQ-19" in sensor_cases
+                            else NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+            if set(sensor_cases) != {cid for cid in allowed_checks if pack.checks[cid].executor == "engine_sensor"}:
+                raise ValueError(sensor_error)
+            if len(sensor_cases) > 1:
+                target = raw.get("engine_sensor", {}).get("target")
+                options = {cid: _NORMAL_ONLY_CASES[cid][1] for cid in sensor_cases}
+                if (type(target) is not str or not target
+                        or any(settings.get("target") != target
+                               or any(other in settings for cid2, other in options.items() if cid2 != cid)
+                               for cid, settings in sensor_cases.items())):
+                    raise ValueError(sensor_error)
         supply_cases = {cid: scoped[cid][0] for cid in ("LIF-01", "SUP-07", "SUP-12", "SUP-10", *BOOT_IDENTITY_OPTIONS)
                         if cid in scoped}
         if parser_mode:

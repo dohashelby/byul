@@ -23,6 +23,7 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_ST
                                  KUBERNETES_BOUND_CHECK_OPTIONS,
                                  NORMAL_COMPILE_CACHE_SCOPE_ERROR, NORMAL_FILE_READS_SCOPE_ERROR,
                                  NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
+                                 NORMAL_KERNEL_SHAPE_SCOPE_ERROR,
                                  NORMAL_REQUEST_LATENCY_SCOPE_ERROR, NORMAL_SERVING_READINESS_SCOPE_ERROR,
                                  NORMAL_SAFETENSORS_READER_SCOPE_ERROR,
                                  NORMAL_STARTUP_LOAD_SCOPE_ERROR,
@@ -35,10 +36,12 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_ST
                                  normal_compile_cache_requested,
                                  normal_file_reads_requested,
                                  normal_graph_capture_requested,
+                                 normal_kernel_shape_requested,
                                  normal_request_latency_requested,
                                  normal_safetensors_reader_requested,
                                  normal_serving_readiness_requested,
                                  normal_startup_load_requested,
+                                 NORMAL_REUSED_TOKEN_SCOPE_ERROR, normal_reused_token_requested,
                                  normal_token_input_requested, retry_record_snapshot_requested, update_allowed_checks)
 from guard.core.judge import judge_plan_locked
 from guard.core.report import build_report
@@ -140,7 +143,7 @@ def _kubernetes_transition_configurations(side_cfgs):
     if len(side_cfgs) == 2 and all(staged_observer_executors(c) == {"observation_state"}
                                   for c in side_cfgs.values()):
         return side_cfgs, ("observation_state",)
-    if any(normal_token_input_requested(c) for c in side_cfgs.values()):
+    if any(normal_token_input_requested(c) or normal_reused_token_requested(c) for c in side_cfgs.values()):
         # Even an invalid request must reach the scope validator without
         # implicitly activating legacy input validation.
         side_cfgs = {side: {**c, "executors": {name: impl for name, impl in c.get("executors", {}).items()
@@ -221,11 +224,13 @@ def _validate_requested_normal_scopes(cfg, pack, allowed_checks):
             or boot_identity_requested(cfg)
             or normal_file_reads_requested(cfg)
             or normal_graph_capture_requested(cfg)
+            or normal_kernel_shape_requested(cfg)
             or normal_request_latency_requested(cfg)
             or normal_safetensors_reader_requested(cfg)
             or normal_serving_readiness_requested(cfg)
             or normal_startup_load_requested(cfg)
             or normal_token_input_requested(cfg)
+            or normal_reused_token_requested(cfg)
             or retry_record_snapshot_requested(cfg)
             or any(normal_token_input_requested(raw) for raw in sides.values())):
         bounded_metadata_scopes((merge_config(cfg, sides.get(side, {})) for side in ("baseline", "candidate")),
@@ -298,9 +303,15 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
             elif scoped_check == "PLT-07":
                 from guard.executors.kubernetes_passive_egress_policy import passive_egress_policy_transport
                 passive_egress_policy_transport(target, env, duration=1)
-            elif scoped_check == "REQ-09":
+            elif scoped_check in {"REQ-08", "REQ-09"}:
                 from guard.executors.kubernetes_normal_token_input import normal_input_transports
                 normal_input_transports(target, env, duration=1)
+            elif scoped_check == "REQ-19":
+                from guard.executors.kubernetes_normal_kernel_shape import LENGTHS
+                from guard.executors.kubernetes_normal_token_input import normal_input_transports
+                model_window, _, _ = normal_input_transports(target, env, duration=1)
+                if max(LENGTHS) + 1 > model_window:
+                    raise ValueError("REQ19_NORMAL_SHAPE_TARGET_UNVERIFIED")
             elif scoped_check == "REQ-20":
                 from guard.executors.kubernetes_normal_graph_capture import normal_graph_capture_transport
                 if get_provider(env.engine.name).evidence_contract("graph_capture_source", env) is None:
@@ -995,6 +1006,8 @@ def _validation_inputs(env, cfg: dict):
         raise ValueError(BOOT_IDENTITY_SCOPE_ERROR)
     if normal_graph_capture_requested(cfg):
         raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+    if normal_kernel_shape_requested(cfg):
+        raise ValueError(NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
     if normal_safetensors_reader_requested(cfg):
         raise ValueError(NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
     if normal_request_latency_requested(cfg):
@@ -1005,6 +1018,8 @@ def _validation_inputs(env, cfg: dict):
         raise ValueError(NORMAL_STARTUP_LOAD_SCOPE_ERROR)
     if normal_token_input_requested(cfg):
         raise ValueError("NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID")
+    if normal_reused_token_requested(cfg):
+        raise ValueError(NORMAL_REUSED_TOKEN_SCOPE_ERROR)
     effective = deepcopy(cfg)
     options = effective.get("validation", {})
     if type(options) is not dict or type(options.get("credential_canary", False)) is not bool:
@@ -1105,11 +1120,13 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
     from guard.executors.kubernetes_log_integrity import KubernetesLogIntegrityExecutor
     from guard.executors.kubernetes_normal_compile_cache import KubernetesNormalCompileCacheExecutor
     from guard.executors.kubernetes_normal_graph_capture import KubernetesNormalGraphCaptureExecutor
+    from guard.executors.kubernetes_normal_kernel_shape import KubernetesNormalKernelShapeExecutor
     from guard.executors.kubernetes_normal_request_latency import KubernetesNormalRequestLatencyExecutor
     from guard.executors.kubernetes_normal_safetensors_reader import KubernetesNormalSafetensorsReaderExecutor
     from guard.executors.kubernetes_normal_serving_readiness import KubernetesNormalServingReadinessExecutor
     from guard.executors.kubernetes_normal_startup_load import KubernetesNormalStartupLoadExecutor
     from guard.executors.kubernetes_normal_token_input import KubernetesNormalTokenInputExecutor
+    from guard.executors.kubernetes_normal_reused_token import KubernetesNormalReusedTokenExecutor
     from guard.executors.kubernetes_observation import KubernetesRequiredEventExecutor
     from guard.executors.kubernetes_passive_egress_policy import KubernetesPassiveEgressPolicyExecutor
     from guard.executors.kubernetes_record_access_product import KubernetesRecordAccessExecutor
@@ -1287,8 +1304,8 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                         binding_options["expected_supply_record_digests"] = digests
                         c = {**c, "_supply_prepared_sha256_by_role": {role: digests[role] for role in ("normal", "challenge")}}
                     option = kubernetes_bound_option(item.check_id, settings)
-                    explicit_observer = (item.check_id in {"LIF-01", "LIF-03", "OBS-02", "OBS-04", "PLT-06", "PLT-07", "REQ-09",
-                                                           "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
+                    explicit_observer = (item.check_id in {"LIF-01", "LIF-03", "OBS-02", "OBS-04", "PLT-06", "PLT-07", "REQ-08", "REQ-09",
+                                                           "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                                          and type(settings) is dict
                                          and option in settings)
                     config_parser = explicit_observer and option == SUP05_CONFIG_PARSER_OPTION
@@ -1357,6 +1374,10 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     and isinstance(executor, KubernetesNormalTokenInputExecutor)):
                                 executor.prepared_normal_token_input(check_def, selected_env, values,
                                                                      expected_target_sha256=expected_target)
+                            if (prebound and item.check_id == "REQ-08"
+                                    and isinstance(executor, KubernetesNormalReusedTokenExecutor)):
+                                executor.prepared_normal_reused_token(check_def, selected_env, values,
+                                                                      expected_target_sha256=expected_target)
                             if (prebound and item.check_id == "REQ-10"
                                     and getattr(check_def, "collection_profile", None) is None
                                     and isinstance(executor, KubernetesSamplingExecutor)):
@@ -1396,6 +1417,10 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     and isinstance(executor, KubernetesNormalSafetensorsReaderExecutor)):
                                 executor.prepared_normal_reader(check_def, selected_env, values,
                                                                 expected_target_sha256=expected_target)
+                            if (prebound and item.check_id == "REQ-19"
+                                    and isinstance(executor, KubernetesNormalKernelShapeExecutor)):
+                                executor.prepared_normal_kernel_shape(check_def, selected_env, values,
+                                                                      expected_target_sha256=expected_target)
                             if (prebound and item.check_id == "REQ-20"
                                     and isinstance(executor, KubernetesNormalGraphCaptureExecutor)):
                                 executor.prepared_normal_graph_capture(check_def, selected_env, values,

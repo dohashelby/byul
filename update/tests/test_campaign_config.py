@@ -293,3 +293,87 @@ def test_supply_window_is_off_unless_asked_and_then_drops_only_its_normal_entry(
             campaign.build(PACK, envs, checks, targets, supply_window=window)
     with pytest.raises(ValueError, match="^CAMPAIGN_SUPPLY_WINDOW_INVALID$"):
         campaign.build(PACK, envs, ["SUP-07", "PLT-01"], targets, supply_window={"checks": ["SUP-05"]})
+
+
+def test_req08_and_req09_normal_entries_share_the_input_validation_campaign():
+    """2026-12-04: REQ-08's normal entry joins REQ-09's; SUP-08 keeps its ordinary path."""
+    from guard.configuration import (NORMAL_REUSED_TOKEN_OPTION, NORMAL_REUSED_TOKEN_SCOPE_ERROR,
+                                     bounded_metadata_scopes, for_side)
+    from tests.builders import environment
+    envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
+    targets = {side: Path(f"/owned/{side}-target.json") for side in ("baseline", "candidate")}
+    checks = ["REQ-08", "REQ-09", "SUP-08"]
+    config = campaign.build(PACK, envs, checks, targets)
+    assert config["executors"]["input_validation"] == "kubernetes"
+    assert config["check_config"]["REQ-08"] == {NORMAL_REUSED_TOKEN_OPTION: True}
+    assert config["check_config"]["REQ-09"] == {"normal_token_input_only": True}
+    assert "SUP-08" not in config["check_config"]
+
+    def scopes(value):
+        return bounded_metadata_scopes([for_side(value, side) for side in ("baseline", "candidate")],
+                                       PACK, frozenset(checks))
+
+    for scoped in scopes(config):
+        assert {"REQ-08", "REQ-09"} <= set(scoped) and "SUP-08" not in scoped
+    in_base = deepcopy(config)
+    for side in ("baseline", "candidate"):
+        in_base["sides"][side]["input_validation"][NORMAL_REUSED_TOKEN_OPTION] = True
+    on_sibling = deepcopy(config)
+    on_sibling["check_config"]["REQ-09"][NORMAL_REUSED_TOKEN_OPTION] = True
+    other_target = deepcopy(config)
+    other_target["check_config"]["REQ-08"]["target"] = "/owned/other-target.json"
+    for invalid in (in_base, on_sibling, other_target):
+        with pytest.raises(ValueError, match=f"^{NORMAL_REUSED_TOKEN_SCOPE_ERROR}$"):
+            scopes(invalid)
+    one_side = deepcopy(config)
+    one_side["sides"]["candidate"]["check_config"] = {"REQ-08": {NORMAL_REUSED_TOKEN_OPTION: False}}
+    with pytest.raises(ValueError, match=f"^{NORMAL_REUSED_TOKEN_SCOPE_ERROR}$"):
+        scopes(one_side)
+
+
+def test_req19_and_req20_normal_entries_share_the_engine_sensor_campaign():
+    """2026-12-04: REQ-19's normal entry joins REQ-20's; REQ-18 keeps its ordinary path."""
+    from guard.configuration import (NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
+                                     NORMAL_KERNEL_SHAPE_OPTION, NORMAL_KERNEL_SHAPE_SCOPE_ERROR,
+                                     bounded_metadata_scopes, for_side)
+    from tests.builders import environment
+    envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
+    targets = {side: Path(f"/owned/{side}-target.json") for side in ("baseline", "candidate")}
+    checks = ["REQ-18", "REQ-19", "REQ-20"]
+    config = campaign.build(PACK, envs, checks, targets)
+    assert config["executors"]["engine_sensor"] == "kubernetes"
+    assert config["check_config"]["REQ-19"] == {NORMAL_KERNEL_SHAPE_OPTION: True}
+    assert config["check_config"]["REQ-20"] == {NORMAL_GRAPH_CAPTURE_OPTION: True}
+    assert "REQ-18" not in config["check_config"]
+    # The reviewed entry binds only the owned target: no manifest or prepared file is declared for REQ-19.
+    declarations = campaign.operator_declarations(PACK, config)
+    assert "REQ-19" not in declarations
+    assert {"manifest", "prepared"} <= set(declarations["REQ-18"]["executor_files"])
+
+    def scopes(value):
+        return bounded_metadata_scopes([for_side(value, side) for side in ("baseline", "candidate")],
+                                       PACK, frozenset(checks))
+
+    for scoped in scopes(config):
+        assert {"REQ-19", "REQ-20"} <= set(scoped) and "REQ-18" not in scoped
+    in_base = deepcopy(config)
+    for side in ("baseline", "candidate"):
+        in_base["sides"][side]["engine_sensor"][NORMAL_KERNEL_SHAPE_OPTION] = True
+    on_sibling = deepcopy(config)
+    on_sibling["check_config"]["REQ-20"][NORMAL_KERNEL_SHAPE_OPTION] = True
+    other_target = deepcopy(config)
+    other_target["check_config"]["REQ-19"]["target"] = "/owned/other-target.json"
+    native_inputs = deepcopy(config)
+    native_inputs["check_config"]["REQ-19"]["manifest"] = "/owned/manifest.json"
+    for invalid in (in_base, on_sibling, other_target, native_inputs):
+        with pytest.raises(ValueError, match=f"^{NORMAL_KERNEL_SHAPE_SCOPE_ERROR}$"):
+            scopes(invalid)
+    one_side = deepcopy(config)
+    one_side["sides"]["candidate"]["check_config"] = {"REQ-19": {NORMAL_KERNEL_SHAPE_OPTION: False}}
+    with pytest.raises(ValueError, match=f"^{NORMAL_KERNEL_SHAPE_SCOPE_ERROR}$"):
+        scopes(one_side)
+    # Without REQ-19's option the REQ-20 entry still refuses its unscoped engine_sensor sibling.
+    req20_only = deepcopy(config)
+    req20_only["check_config"].pop("REQ-19")
+    with pytest.raises(ValueError, match=f"^{NORMAL_GRAPH_CAPTURE_SCOPE_ERROR}$"):
+        scopes(req20_only)

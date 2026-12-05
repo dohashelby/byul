@@ -232,3 +232,56 @@ def test_req11_reviewed_entry_is_the_full_case_set_with_the_target_only():
     assert reviewed_check_settings("REQ-11") == {}
     assert uses_reviewed_entry("REQ-11", {"target": "target.json"})
     assert NORMAL_ONLY not in reviewed_check_settings("REQ-11")
+
+
+def test_req08_reviewed_entry_is_the_normal_reused_token_executor(pack):
+    """2026-12-04: REQ-08 opens on the stock target through its own normal entry, not a registered producer."""
+    from guard.configuration import NORMAL_REUSED_TOKEN_OPTION, NORMAL_REUSED_TOKEN_SCOPE_ERROR
+    from guard.core.reviewed_normal_dispatch import eligible, required_input_gap, uses_reviewed_entry
+    from guard.executors import registry
+    from guard.executors.kubernetes_normal_reused_token import KubernetesNormalReusedTokenExecutor
+
+    assert REVIEWED_NORMAL_CASES["REQ-08"] == ("input_validation", NORMAL_REUSED_TOKEN_OPTION)
+    settings = {"target": "target.json", NORMAL_REUSED_TOKEN_OPTION: True}
+    assert reviewed_check_settings("REQ-08") == {NORMAL_REUSED_TOKEN_OPTION: True}
+    assert uses_reviewed_entry("REQ-08", settings) and not uses_reviewed_entry("REQ-08", {"target": "target.json"})
+    check = pack.checks["REQ-08"]
+    executor = registry.build_executor("input_validation", "kubernetes", {"input_validation": settings},
+                                       engine="vllm", version="0.31.0")
+    assert type(executor) is KubernetesNormalReusedTokenExecutor
+    assert eligible(check, settings, executor)
+    assert not eligible(check, {**settings, "native_input_capture": {}}, executor)
+    assert required_input_gap(check, None, {}, executor, "0" * 64) is None
+    # The two normal options never meet in one section; neither may a lab or record attestation request.
+    for cfg in ({"input_validation": {**settings, "normal_token_input_only": True}},
+                {"input_validation": settings, "lab_activation": {"x": 1}},
+                {"input_validation": settings, "record_attestation": "x"}):
+        with pytest.raises(ValueError, match=f"^{NORMAL_REUSED_TOKEN_SCOPE_ERROR}$"):
+            registry.build_executor("input_validation", "kubernetes", cfg, engine="vllm", version="0.31.0")
+
+
+def test_req19_reviewed_entry_is_the_normal_kernel_shape_executor(pack):
+    """2026-12-04: REQ-19 opens on the stock target through its own normal entry (REQ-20 precedent)."""
+    from guard.configuration import (NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_KERNEL_SHAPE_OPTION,
+                                     NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
+    from guard.core.reviewed_normal_dispatch import eligible, required_input_gap, uses_reviewed_entry
+    from guard.executors import registry
+    from guard.executors.kubernetes_normal_kernel_shape import KubernetesNormalKernelShapeExecutor
+
+    assert REVIEWED_NORMAL_CASES["REQ-19"] == ("engine_sensor", NORMAL_KERNEL_SHAPE_OPTION)
+    settings = {"target": "target.json", NORMAL_KERNEL_SHAPE_OPTION: True}
+    assert reviewed_check_settings("REQ-19") == {NORMAL_KERNEL_SHAPE_OPTION: True}
+    assert uses_reviewed_entry("REQ-19", settings) and not uses_reviewed_entry("REQ-19", {"target": "target.json"})
+    check = pack.checks["REQ-19"]
+    executor = registry.build_executor("engine_sensor", "kubernetes", {"engine_sensor": settings},
+                                       engine="vllm", version="0.31.0")
+    assert type(executor) is KubernetesNormalKernelShapeExecutor
+    assert eligible(check, settings, executor)
+    assert not eligible(check, {**settings, "manifest": "manifest.json"}, executor)
+    assert required_input_gap(check, None, {}, executor, "0" * 64) is None
+    # The REQ-20 option never meets it in one section; neither may a lab or record attestation request.
+    for cfg in ({"engine_sensor": {**settings, NORMAL_GRAPH_CAPTURE_OPTION: True}},
+                {"engine_sensor": settings, "lab_activation": {"x": 1}},
+                {"engine_sensor": settings, "record_attestation": "x"}):
+        with pytest.raises(ValueError, match=f"^{NORMAL_KERNEL_SHAPE_SCOPE_ERROR}$"):
+            registry.build_executor("engine_sensor", "kubernetes", cfg, engine="vllm", version="0.31.0")

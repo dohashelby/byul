@@ -54,8 +54,10 @@ exec(compile(source,"guard-sglang-readonly","exec"),{"__name__":"__main__"})
 
 
 def collect_selected_native(store, plan_ref, side, check, target, receipt, *, limits,
-                            duration=120, runner=None):
-    """Use the existing owned-Pod identity checks and only packaged read recipes."""
+                            duration=120, runner=None, retain_originals=False):
+    """Read the selected Pod. SUP-05 callers may explicitly receive protected original bytes."""
+    if type(retain_originals) is not bool or retain_originals and check != "SUP-05":
+        raise ValueError("SGLANG_NATIVE_ORIGINAL_RETENTION_SELECTION_INVALID")
     _, _, env = prepared_scope(store, plan_ref, side, (check,), supported=_COMPONENTS)
     if (type(target) is not dict or target.get("environment_ref") != env.ref().model_dump(mode="json")
             or target.get("schema") != "guard-kubernetes-request-binding-target/1"
@@ -73,7 +75,8 @@ def collect_selected_native(store, plan_ref, side, check, target, receipt, *, li
         raise ValueError("SGLANG_NATIVE_POD_SELECTION_INVALID")
     readers = _PodReaders(transport, recipe)
     return collect_native_session(recipe, limits=limits, inspect_binding=readers.binding,
-                                  execute_readonly=readers.read, finish=readers.finish)
+                                  execute_readonly=readers.read, finish=readers.finish,
+                                  **({"retain_originals": True} if retain_originals else {}))
 
 
 def collect_selected_model_inputs(store, plan_ref, side, check, target, *, limits, declared_files=None,

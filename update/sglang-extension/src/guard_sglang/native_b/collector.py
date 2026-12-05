@@ -134,12 +134,13 @@ class _Run:
             'transport_report':deepcopy(report),'producer_authenticated':False,'whole_scope_complete':False}
 
 
-def collect_native_session(recipe,*,inspect_binding,execute_readonly,finish,limits):
+def collect_native_session(recipe,*,inspect_binding,execute_readonly,finish,limits,retain_originals=False):
     """Collect exactly one *already sealed* native session, never seal it here.
 
     A missing/failed final read is preserved as incomplete, never synthesized
     into a valid packet. Prior independently checked preflight facts survive.
     """
+    if type(retain_originals) is not bool:raise ValueError('SGLANG_NATIVE_ORIGINAL_RETENTION_SELECTION_INVALID')
     _recipe(recipe,'guard-sglang-live-native-capture-recipe/1')
     if not callable(recipe.get('preflight')) or recipe.get('frame',{}).get('action')!='read':
         raise ValueError('SGLANG_OWNED_COLLECTION_SEALED_READ_REQUIRED')
@@ -163,8 +164,15 @@ def collect_native_session(recipe,*,inspect_binding,execute_readonly,finish,limi
         'reader_source_sha256':recipe['frame']['reader_source_sha256'],
         'source_inventory_reader_sha256':expected['source_inventory_reader_sha256'],
         'asset_inventory_reader_sha256':expected['asset_inventory_reader_sha256'],**values,'transport_report':report}
-    return {'schema':'guard-sglang-owned-native-collection/1','candidate':recipe['project'](envelope),
+    # Snapshot before projection. This explicit opt-in contains private raw
+    # bytes, not a JSON logging payload or a replacement authenticated capture.
+    original_raw=json.dumps(envelope,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode() if retain_originals else None
+    result={'schema':'guard-sglang-owned-native-collection/1','candidate':recipe['project'](envelope),
         'preflight':preflight,'audit':run.audit(report),'whole_scope_complete':False}
+    if retain_originals:
+        result['private_originals']={'envelope_raw':original_raw,'envelope_sha256':_sha(original_raw),
+            'receipt_canonical_sha256':expected['receipt_sha256'],'requires_private_storage':True}
+    return result
 
 
 def collect_model_inputs(recipe,*,inspect_binding,inspect_model_mount,execute_readonly,finish,limits):

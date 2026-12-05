@@ -246,7 +246,8 @@ receipt SOURCE_UPLOADED
 # Same limits as before: the pre-boot is two short boots and teardowns (60m), the campaign the full
 # one-boot run (190m). The re-qualification is two boots with the fixed cases plus the host-side
 # controls (100m). A release check is one boot per release (60m each, bounded inside release.sh) plus
-# at most 20m per release for its image pull; the unit bounds the whole sequence. The unit itself ends
+# at most 20m per release for its image pull and the check's 3.5m kill-after (85m per release); the
+# unit bounds the whole sequence. The unit itself ends
 # at most 15 minutes after that (systemd RuntimeMaxSec), and this Mac stops waiting 10 minutes after
 # the unit's own end.
 release_count=0
@@ -254,7 +255,7 @@ release_count=0
 case "$mode" in
     preboot) limit_minutes=60 session_minutes=70;;
     requalify) limit_minutes=100 session_minutes=110;;
-    release) limit_minutes=$((release_count * 80)) session_minutes=$((release_count * 80 + 10));;
+    release) limit_minutes=$((release_count * 85)) session_minutes=$((release_count * 85 + 10));;
     *) limit_minutes=190 session_minutes=200;;
 esac
 runtime_max=$(( (limit_minutes + 15) * 60 ))

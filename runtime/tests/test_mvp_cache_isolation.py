@@ -74,15 +74,17 @@ class PolicyAndSaltTests(unittest.TestCase):
         path.write_text(json.dumps(document), encoding="utf-8")
         return load_policy(path)
 
-    def test_v12_defaults_off_and_accepts_per_principal(self) -> None:
-        default = policy_document()
-        default.pop("cache_isolation")
-        off = self.load(default)
-        enabled = self.load(policy_document())
-        self.assertTrue(off.ok, off.error_message)
-        self.assertEqual(off.policy.cache_isolation, "off")
-        self.assertTrue(enabled.ok, enabled.error_message)
-        self.assertEqual(enabled.policy.cache_isolation, "per_principal")
+    def test_current_policies_default_to_per_principal_and_allow_explicit_off(self) -> None:
+        for schema_version in ("runtime-mvp/1.2", "runtime-mvp/1.3"):
+            with self.subTest(schema_version=schema_version):
+                default = policy_document(schema_version=schema_version)
+                default.pop("cache_isolation")
+                active = self.load(default)
+                explicit_off = self.load(default | {"cache_isolation": "off"})
+                self.assertTrue(active.ok, active.error_message)
+                self.assertEqual(active.policy.cache_isolation, "per_principal")
+                self.assertTrue(explicit_off.ok, explicit_off.error_message)
+                self.assertEqual(explicit_off.policy.cache_isolation, "off")
 
         example = load_policy(EXAMPLE_POLICY)
         self.assertTrue(example.ok, example.error_message)
@@ -158,7 +160,9 @@ class CacheIsolationHttpTests(unittest.TestCase):
             self.skipTest(f"local sockets are unavailable: {error}")
         self.addCleanup(self.fake.stop)
         self.gateways: list[GatewayApp] = []
-        self.policy_path = self.write_json("policy.json", policy_document())
+        document = policy_document()
+        document.pop("cache_isolation")
+        self.policy_path = self.write_json("policy.json", document)
         self.auth_path = self.write_json(
             "auth.json",
             {

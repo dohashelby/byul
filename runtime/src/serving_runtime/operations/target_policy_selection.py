@@ -18,7 +18,7 @@ from serving_runtime.operations.bundle_tools import (
     _rename_new,
     _sha,
 )
-from serving_runtime.policy.policy import load_policy
+from serving_runtime.policy.policy import DEFAULT_CACHE_ISOLATION, load_policy
 from serving_runtime.target.target import _parse as parse_target
 
 
@@ -121,8 +121,8 @@ def _prepare_target(parent, row, profiles, common):
         raise ValueError(f"{target_id}: Gateway 정책 스키마가 필요합니다")
     if schema == "runtime-mvp/1.1" and set(gateway) & GATEWAY_12_FIELDS:
         raise ValueError(f"{target_id}: 선택한 Gateway 규칙은 스키마 1.2가 필요합니다")
-    if schema == "runtime-mvp/1.2" and deployment.get("gateway_cache_isolation") not in {"off", "per_principal"}:
-        raise ValueError(f"{target_id}: 1.2에는 환경의 Gateway 캐시 격리 설정이 필요합니다")
+    if schema == "runtime-mvp/1.2" and deployment.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {"off", "per_principal"}:
+        raise ValueError(f"{target_id}: Gateway 캐시 격리 설정은 off 또는 per_principal이어야 합니다")
     _check_no_replace(gateway, f"{target_id} Gateway 프로필")
     preview = _gateway_policy_document(draft, gateway, schema, deployment, approval_ref=None)
     prepared = {**draft, "runtime": {**runtime, "gateway": gateway}}

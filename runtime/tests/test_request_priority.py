@@ -191,6 +191,7 @@ class PriorityGatewayEndToEndTests(unittest.TestCase):
             json.dumps(
                 {
                     "schema_version": "runtime-mvp/1.2",
+                    "cache_isolation": "off",
                     "policy_id": "prio-policy",
                     "policy_version": "1",
                     "target_id": "t1",

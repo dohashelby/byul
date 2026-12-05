@@ -185,6 +185,7 @@ def test_gateway_rejects_v1_responses_route() -> None:
             json.dumps(
                 {
                     "schema_version": "runtime-mvp/1.3",
+                    "cache_isolation": "off",
                     "policy_id": "agent-route-pin",
                     "policy_version": "1.0",
                     "target_id": "target-agent",

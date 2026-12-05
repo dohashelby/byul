@@ -18,6 +18,8 @@ _AGENT_ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _AGENT_TOOL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SHA256_HEX_PATTERN = re.compile(r"[0-9a-f]{64}")
 
+DEFAULT_CACHE_ISOLATION = "per_principal"
+
 AGENT_MANAGED_REQUEST_FIELDS = frozenset(
     {"tools", "tool_choice", "parallel_tool_calls", "response_format", "structured_outputs"}
 )
@@ -87,7 +89,7 @@ class Policy:
     profile: str = "default"
     extra_fields: tuple[ExtraFieldRule, ...] = ()
     max_n: int = 1
-    cache_isolation: str = "off"
+    cache_isolation: str = DEFAULT_CACHE_ISOLATION
     # Non-dataclass optional field so dataclasses.asdict(Policy) keeps its
     # 1.0-1.2 contract intact when field_opening is unused.
     field_opening: ClassVar[FieldOpeningPolicy | None] = None
@@ -717,7 +719,7 @@ def parse_policy_bytes(raw: bytes, path_text: str, *, loaded_at: str | None = No
                 "profile must be default, zeroday-lab, agent, or multimodal",
                 digest,
             )
-        cache_isolation = document.get("cache_isolation", "off")
+        cache_isolation = document.get("cache_isolation", DEFAULT_CACHE_ISOLATION)
         if not isinstance(cache_isolation, str) or cache_isolation not in {"off", "per_principal"}:
             return _error(
                 path_text,

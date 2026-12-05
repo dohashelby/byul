@@ -598,7 +598,7 @@ class BundleToolsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "소유권·권한"):
                 _check_deployed_permissions(directory)
 
-    def test_gateway_12_requires_explicit_server_cache_value(self):
+    def test_gateway_12_defaults_to_per_principal_and_preserves_explicit_off(self):
         self._build("vllm")
         self.policy["runtime"]["gateway"]["profile"] = "default"
         self.policy_path.write_text(json.dumps(self.policy))
@@ -607,14 +607,17 @@ class BundleToolsTest(unittest.TestCase):
         server["gateway_schema_version"] = "runtime-mvp/1.2"
         self.server_path.write_text(json.dumps(server))
         intent_path = self.root / "vllm-intent.json"
-        with self.assertRaisesRegex(ValueError, "gateway_cache_isolation"):
-            build_bundle(str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out), "v12")
+        build_bundle(str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out), "v12-default")
+        default = json.loads((self.out / "v12-default/runtime-policy.json").read_text())
+        self.assertEqual(default["cache_isolation"], "per_principal")
         server["gateway_cache_isolation"] = "off"
         self.server_path.write_text(json.dumps(server))
         bundle = build_bundle(
             str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out), "v12"
         )
         self.assertEqual(bundle.files[0].schema_version, "runtime-mvp/1.2")
+        explicit_off = json.loads((self.out / "v12/runtime-policy.json").read_text())
+        self.assertEqual(explicit_off["cache_isolation"], "off")
 
     def test_multimodal_policy_13_builds_and_starts_through_product_serve(self):
         self._build("vllm")

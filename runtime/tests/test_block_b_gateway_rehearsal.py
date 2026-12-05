@@ -60,7 +60,7 @@ class BlockBHttpTests(AuthHttpBase):
     def test_04_request_bounds(self):
         self.policy_path = self.write_json(
             "limits.json", policy_document() | {
-                "schema_version": "runtime-mvp/1.3", "max_body_bytes": 1024, "max_context_tokens": 128,
+                "schema_version": "runtime-mvp/1.3", "cache_isolation": "off", "max_body_bytes": 1024, "max_context_tokens": 128,
             }
         )
         self.start(None)
@@ -82,6 +82,7 @@ class BlockBHttpTests(AuthHttpBase):
         self.policy_path = self.write_json(
             "image.json", policy_document() | {
                 "schema_version": "runtime-mvp/1.3",
+                "cache_isolation": "off",
                 "profile": "multimodal",
                 "field_opening": {"multimodal": {
                     "enabled": True, "max_images": 2, "max_image_bytes": 256, "max_total_bytes": 300,
@@ -129,7 +130,7 @@ class BlockBHttpTests(AuthHttpBase):
 
     def test_11_12_13_published_inputs(self):
         self.policy_path = self.write_json(
-            "image.json", policy_document() | {"schema_version": "runtime-mvp/1.3", "profile": "multimodal"}
+            "image.json", policy_document() | {"schema_version": "runtime-mvp/1.3", "profile": "multimodal", "cache_isolation": "off"}
         )
         self.start(None)
         cases = json.loads((DEPLOY / "block-b-requests.json").read_text())["cases"]

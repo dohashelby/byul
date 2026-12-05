@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, _strict_json, verify_policy_bundle
-from serving_runtime.policy.policy import load_policy
+from serving_runtime.policy.policy import DEFAULT_CACHE_ISOLATION, load_policy
 from serving_runtime.target.target import KubernetesSelector, _parse as _parse_target, load_target
 from serving_runtime.policy.approval import _parse_entries
 from serving_runtime.enforcement.intent import parse_intent
@@ -102,7 +102,7 @@ def _gateway_policy_document(policy, gateway, schema, server, approval_ref):
         for name in ("profile", "max_n", "extra_fields"):
             if name in gateway:
                 doc[name] = gateway[name]
-        doc["cache_isolation"] = server["gateway_cache_isolation"]
+        doc["cache_isolation"] = server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION)
     if schema == "runtime-mvp/1.3" and "field_opening" in gateway:
         doc["field_opening"] = gateway["field_opening"]
     return doc
@@ -175,10 +175,10 @@ def build_bundle(
         raise ValueError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
     if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
         raise ValueError("gateway_cache_isolation은 1.2 전용입니다")
-    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation") not in {
+    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {
         "off", "per_principal",
     }:
-        raise ValueError("1.2 이상에는 서버 값 gateway_cache_isolation(off/per_principal)이 필요합니다")
+        raise ValueError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
     target = _fields(
         server["target"],
         {"schema_version", "target_id", "engine", "model", "kubernetes"},

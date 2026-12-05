@@ -24,6 +24,7 @@ from serving_runtime.policy.policy import load_policy
 def _base_policy_doc(**overrides: object) -> dict[str, object]:
     doc: dict[str, object] = {
         "schema_version": "runtime-mvp/1.3",
+        "cache_isolation": "off",
         "policy_id": "agent-lab-policy",
         "policy_version": "1",
         "target_id": "mock-agent-target",

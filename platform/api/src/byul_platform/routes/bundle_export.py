@@ -85,8 +85,6 @@ def _missing(server: dict[str, Any], intent: Any) -> list[str]:
         ("/deployment/engine_labels", server["target"]["kubernetes"].get("selector")),
         ("/deployment/engine_container", server["target"]["kubernetes"].get("container")),
     ]
-    if server.get("gateway_schema_version") == "runtime-mvp/1.2":
-        required.append(("/deployment/gateway_cache_isolation", server.get("gateway_cache_isolation")))
     if intent is None:
         required.append(("/deployment/enforcement_intent", None))
     return [path for path, value in required if value is None or value == "" or value == {}]

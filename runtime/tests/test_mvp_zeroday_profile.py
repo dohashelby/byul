@@ -51,6 +51,7 @@ SECRET_VALUE = "zeroday-secret-value-7f3a"
 def v12_document(**updates: object) -> dict[str, object]:
     document: dict[str, object] = {
         "schema_version": "runtime-mvp/1.2",
+        "cache_isolation": "off",
         "policy_id": "zeroday-test",
         "policy_version": "1",
         "target_id": "mock-engine-001",

@@ -102,6 +102,19 @@ def test_export_real_runtime_golden_and_audit(store_client, tmp_path):
     assert len(list((tmp_path / "data/bundle_exports").glob("*.json"))) == 1
 
 
+@pytest.mark.parametrize("schema_version", ["runtime-mvp/1.2", "runtime-mvp/1.3"])
+def test_export_defaults_cache_isolation_without_an_environment_override(store_client, schema_version):
+    env, policy = _inputs()
+    env["deployment"]["gateway_schema_version"] = schema_version
+    policy["environment_ref"]["sha256"] = canonical_sha256(env)
+    _save(store_client, env, policy)
+    response = _request(store_client, policy)
+    assert response.status_code == 200, response.text
+    with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
+        published = json.load(archive.extractfile("bundle-test/runtime-policy.json"))
+    assert published["cache_isolation"] == "per_principal"
+
+
 def test_export_rejects_draft_hash_and_missing_fields(store_client):
     env, policy = _inputs()
     draft = copy.deepcopy(policy)

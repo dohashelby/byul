@@ -12,7 +12,7 @@ from .sglang_reuse_a_membership_collection import project_membership_capture
 from .sglang_reuse_a_reused_collection import _check_cohort
 
 
-def bind_gateway_native_identity(plan,prepared,case_id,journal,capture,membership_original,private_session_original,*,expected):
+def bind_gateway_native_identity(plan,prepared,case_id,journal,capture,membership_original,private_session_original,*,expected,target_identity=None):
     scopes=_check_cohort(plan,prepared);expected=_expected(expected)
     if case_id not in scopes or type(capture) is not SglangReuseAFieldCapture:
         raise ValueError('SGLANG_REUSED_IDENTITY_CASE_OR_CAPTURE_INVALID')
@@ -21,7 +21,7 @@ def bind_gateway_native_identity(plan,prepared,case_id,journal,capture,membershi
     if (session!=prepared['session'] or key_sha!=prepared['private_files'][filename]['sha256']
             or key_sha!=scopes[case_id]['identity_session_sha256']):
         raise ValueError('SGLANG_REUSED_IDENTITY_PRIVATE_SESSION_MISMATCH')
-    reviewed=review_field_case(plan,case_id,journal,expected=expected,capture=capture)
+    reviewed=review_field_case(plan,case_id,journal,expected=expected,capture=capture,target_identity=target_identity)
     result=dict(schema='guard-sglang-reused-gateway-native-identity/1',case_id=case_id,
         identity_consistent=False,case_binding_sha256=capture.case_binding_sha256,
         case_attempt_sha256=capture.case_attempt_sha256,journal_sha256=sha256_hex(journal),

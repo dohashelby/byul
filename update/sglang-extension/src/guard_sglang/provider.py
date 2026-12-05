@@ -29,6 +29,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_input_cohort_selection_bind", "sglang_owned_input_cohort_bootstrap",
     "sglang_owned_reused_input_cohort_prepare", "sglang_owned_token_fixture_preparer",
     "sglang_owned_gateway_permit_records", "sglang_owned_gateway_app_class",
+    "sglang_owned_live_target_identity",
     "sglang_owned_case_pipe_publisher", "sglang_owned_case_pipe_relay",
     "sglang_owned_normal_code_candidates", "sglang_owned_approved_normal_code",
     "sglang_owned_strict_reused_executor", "sglang_owned_reused_trials", "sglang_owned_normal_input_receipt",

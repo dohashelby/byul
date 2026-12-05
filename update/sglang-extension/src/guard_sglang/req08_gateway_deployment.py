@@ -1,6 +1,7 @@
 """Render and control the opt-in REQ-08 variant of the owned Gateway deployment."""
 
 import base64
+import math
 from pathlib import Path
 import re
 
@@ -71,7 +72,8 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
     session = engine_session["session"]
     assets = identity_source_bundle(include_sealed=False)["assets"]
     root = Path(__file__).parent
-    for filename in ("sglang_reuse_a_gateway_case_binding.py", "sglang_reuse_a_gateway_permits.py"):
+    for filename in ("sglang_reuse_a_gateway_case_binding.py", "sglang_reuse_a_gateway_permits.py",
+                     "sglang_reuse_a_live_target.py"):
         assets["owned_a/" + filename] = (root / "native_a" / filename).read_bytes()
     for filename in ("req08_gateway_launch.py", "req08_start_agent.py", "req08_start_control.py", "req08_permit_wire.py"):
         assets[filename] = (root / filename).read_bytes()
@@ -161,10 +163,19 @@ class Req08GatewayControl:
         raw = base64.b64decode(self._request("installed")["original"], validate=True)
         value = strict_json(raw, limit=16384)
         issuer = value["expected"]
-        if (value["schema"] != "guard-sglang-req08-gateway-installed/1" or value["release_sha256"] != self.config_sha256
+        confirmation = value["target_confirmation"]
+        max_age, source = confirmation["max_age_s"], confirmation["source"]
+        if (raw != canonical_json(value) or value["schema"] != "guard-sglang-req08-gateway-installed/1"
+                or value["release_sha256"] != self.config_sha256
                 or value["session"] != self.prepared["session"] or value["version"] != self.prepared["version"]
                 or value["context"] != self.standby_context
                 or value["runtime_sources_sha256"] != self.prepared["runtime_sources_sha256"]
+                or source not in {"host_snapshot", "kubernetes_api"}
+                or type(max_age) not in (int, float) or not math.isfinite(max_age) or max_age <= 0
+                or confirmation["runtime_setting"] != "collector_stale_after_s"
+                or confirmation["configuration_sha256"] != sha256_hex(canonical_json({
+                    "source": source, "max_age_s": max_age, "runtime_sources_sha256": value["runtime_sources_sha256"],
+                }))
                 or not re.fullmatch(r"[0-9a-f]{32}", issuer["observation_session_id"])
                 or issuer["target_sha256"] != sha256_hex(canonical_json(value["target"]))
                 or any(issuer.get(k) != v for k, v in self.expected.items())):

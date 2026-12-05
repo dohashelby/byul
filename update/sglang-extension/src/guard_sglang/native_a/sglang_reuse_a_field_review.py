@@ -117,7 +117,7 @@ def _parse(raw):
     return rows
 
 
-def review_field_case(plan, case_id, raw, *, expected, capture=None):
+def review_field_case(plan, case_id, raw, *, expected, capture=None, target_identity=None):
     """Re-read one exact own request; no absence-from-an-empty-log inference.
 
     Runtime final delivery.attempted=False alone is not sufficient. The exact
@@ -153,6 +153,7 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
                 and (type(capture.normal_tokenized_length) is not int or not 0 < capture.normal_tokenized_length < 2**31)):
         raise ValueError('SGLANG_FIELD_CAPTURE_BINDING_INVALID')
     times = []
+    from .sglang_reuse_a_live_target import target_matches,target_sequence_matches
     for row in rows:
         rid = row.get('request_id')
         policy, auth = row.get('policy'), row.get('auth')
@@ -165,7 +166,7 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
                 or row.get('stream') is not False
                 or any(row.get(k) != expected[k] for k in
                     ('environment', 'run_id', 'observation_session_id', 'target_id'))
-                or sha256_hex(canonical_json(row.get('target'))) != expected['target_sha256']
+                or target_identity is None and not target_matches(row.get('target'),expected['target_sha256'],row.get('recorded_at'))
                 or type(policy) is not dict or policy.get('sha256') != expected['runtime_policy_sha256']
                 or policy.get('profile') != 'default'
                 or type(auth) is not dict or auth.get('state') != 'authenticated'
@@ -184,6 +185,8 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None):
     if times != sorted(times):
         result['gaps'].append('field_original_phase_order_invalid')
         return result
+    if not target_sequence_matches(rows,expected['target_sha256'],live_target=target_identity):
+        result['gaps'].append('field_original_live_target_confirmation_order_invalid');return result
     final = rows[-1]
     decision, delivery = final.get('decision'), final.get('delivery')
     if type(decision) is not dict or type(delivery) is not dict:

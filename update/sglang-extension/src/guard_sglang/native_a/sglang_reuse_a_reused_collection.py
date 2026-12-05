@@ -59,7 +59,7 @@ def _check_cohort(plan,prepared):
 
 
 def normal_receipts_from_originals(plan,prepared,original,check,values,*,expected,
-                                  field_captures,verify_normal=None,field_originals=None,private_session_original=None):
+                                  field_captures,verify_normal=None,field_originals=None,private_session_original=None,target_identity=None):
     """Parse real reader framing and local HMAC witnesses before normal join.
 
     Consistent source/clock/FD metadata is still not channel authority. Only
@@ -95,7 +95,7 @@ def normal_receipts_from_originals(plan,prepared,original,check,values,*,expecte
         if private_session_original is not None:
             from .sglang_reuse_a_reused_identity import bind_gateway_native_identity
             identity=bind_gateway_native_identity(plan,prepared,name,field_originals.get(name),cap,raw,
-                private_session_original,expected=expected)
+                private_session_original,expected=expected,target_identity=target_identity)
             reference['gateway_native_identity_binding_sha256']=identity.get('binding_sha256')
             if not identity['identity_consistent']:
                 results[name]=dict(normal_input_receipt_sha256=None,normal_tokenized_length=None,
@@ -126,7 +126,7 @@ class SglangReuseAReusedTrialCollector:
     Failures preserve collected originals and expose bounded error codes only.
     """
     def __init__(self,prepared,check,values,*,expected,send_case,capture_native,verify_normal=None,
-                 private_session_original=None):
+                 private_session_original=None,target_identity=None):
         validate_session(prepared)
         if (check.id!='REQ-08' or not callable(send_case) or not callable(capture_native)
                 or verify_normal is not None and not callable(verify_normal)):
@@ -140,6 +140,8 @@ class SglangReuseAReusedTrialCollector:
             if (session!=prepared['session']
                     or digest!=prepared['private_files']['input-path-req08-key.json']['sha256']):
                 raise ValueError('SGLANG_REUSED_COLLECTION_PRIVATE_SESSION_MISMATCH')
+        from .sglang_reuse_a_live_target import checked_target_identity
+        self.target_identity=checked_target_identity(target_identity,self.expected['target_sha256'])
         self.private_session_original=private_session_original
         self.lock=threading.Lock();self.attempted=False;self.captures={};self.originals={};self.events=[]
         self.scope_sha=None
@@ -168,7 +170,7 @@ class SglangReuseAReusedTrialCollector:
                 if type(cap) is SglangReuseAFieldCapture:
                     cap=replace(cap,normal_code_receipt_sha256=None,
                                 normal_input_receipt_sha256=None,normal_tokenized_length=None)
-                reviewed=review_field_case(plan,name,returned.journal,expected=self.expected,capture=cap)
+                reviewed=review_field_case(plan,name,returned.journal,expected=self.expected,capture=cap,target_identity=self.target_identity)
                 if reviewed['qualified']:
                     self.captures[name]=cap
                     if phase!='challenge':normal.append(name)
@@ -181,7 +183,7 @@ class SglangReuseAReusedTrialCollector:
                 original=self.capture_native(plan,tuple(normal))
                 receipts=normal_receipts_from_originals(plan,self.prepared,original,self.check,self.values,
                     expected=self.expected,field_captures=self.captures,verify_normal=self.verify_normal,
-                    field_originals=self.originals,private_session_original=self.private_session_original)
+                    field_originals=self.originals,private_session_original=self.private_session_original,target_identity=self.target_identity)
                 for name,result in receipts.items():
                     if name not in self.captures:continue
                     self.captures[name]=replace(self.captures[name],
@@ -202,6 +204,7 @@ class SglangReuseAReusedTrialCollector:
     def snapshot(self):
         return {'schema':'guard-sglang-reused-trial-collection/1','scope_sha256':self.scope_sha,
             'gateway_native_identity_required':self.private_session_original is not None,
+            'live_target_identity':self.target_identity.descriptor() if self.target_identity is not None else None,
             'attempted':self.attempted,'events':deepcopy(self.events),'requests_retried':False,
             'originals_collected':len(self.originals),'producer_authenticated':False,
             'whole_scope_complete':False}

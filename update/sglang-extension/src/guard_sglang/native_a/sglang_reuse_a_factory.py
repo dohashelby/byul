@@ -180,6 +180,8 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_reused_executor import owned_token_fixture_preparer as selected
     elif name=='sglang_owned_gateway_permit_records':
         from .sglang_reuse_a_gateway_permits import SglangOwnedPermitRecords as selected
+    elif name=='sglang_owned_live_target_identity':
+        from .sglang_reuse_a_live_target import from_startup_confirmation as selected
     elif name=='sglang_owned_gateway_case_binding':
         from .sglang_reuse_a_gateway_case_binding import SglangOwnedGatewayCaseBinding as selected
     elif name=='sglang_owned_token_witness_review':

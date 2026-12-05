@@ -7,11 +7,13 @@ from .native_a.sglang_reuse_a_field_inputs import source_release
 from .native_a.sglang_reuse_a_field_review import GATEWAY_CATALOG_SHA256, _expected, _parse
 from .native_a.sglang_reuse_a_input_collection import project_input_capture
 from .native_a.sglang_reuse_a_input_sources import release as input_release
+from .native_a.sglang_reuse_a_live_target import from_startup_confirmation, target_sequence_matches
 from .native_a.sglang_reuse_a_reused_executor import (
     SglangReuseANormalInputCapture, SglangReuseAReusedPathCapture, reused_field_paths,
 )
 from .native_b.inventory import _source_subset_contract
 from .native_b.supply import release as supply_release
+from .req08_gateway_launch import target_reference_receipt
 
 
 MODEL_SOURCE = "sglang/srt/models/qwen2_5_vl.py"
@@ -55,11 +57,18 @@ class Req08Qualification:
         self.gateway, self.startup, self.observer, self.sources, self.preserve = gateway, startup, observer, sources, preserve
         installed, original = gateway.installed()
         self.expected = _expected(installed["expected"])
+        self.confirmation = installed["target_confirmation"]
         self.gateway_sha = sha256_hex(original)
+        self.target_identity = from_startup_confirmation(
+            canonical_json(installed["target"]), target_confirmation=self.confirmation,
+            installation_receipt_sha256=self.gateway_sha,
+            reference_verification_receipt_sha256=target_reference_receipt(installed, self.gateway_sha),
+        )
         self.source_sha = sha256_hex(canonical_json(sources))
         if any(scope["source_manifest_sha256"] != self.source_sha for scope in observer["cohort_selection_scopes"].values()):
             raise ValueError("SGLANG_REQ08_SELECTED_SOURCE_CHANGED")
         self.preserve("gateway-installed", original)
+        self.preserve("gateway-target-identity", canonical_json(self.target_identity.descriptor()))
         self.gateway_cases = {}
         self.native = None
 
@@ -75,20 +84,23 @@ class Req08Qualification:
                 or client_receipt.get("attempt_id") != journal_receipt.get("attempt_id")
                 or journal_receipt.get("journal_sha256") != sha256_hex(journal)):
             return None
+        if not target_sequence_matches(rows, self.expected["target_sha256"], live_target=self.target_identity):
+            return None
         for row in rows:
             principal = row.get("auth", {}).get("principal_id")
             if (type(row.get("request_id")) is not str or sha256_hex(row["request_id"].encode()) != request_sha
                     or row.get("route") != case.path or row.get("observation_session_id") != self.expected["observation_session_id"]
                     or row.get("policy", {}).get("sha256") != self.expected["runtime_policy_sha256"]
                     or row.get("auth", {}).get("state") != "authenticated" or type(principal) is not str
-                    or sha256_hex(principal.encode()) != self.expected["principal_sha256"]
-                    or sha256_hex(canonical_json(row.get("target"))) != self.expected["target_sha256"]):
+                    or sha256_hex(principal.encode()) != self.expected["principal_sha256"]):
                 return None
         receipt = {
             "gateway_installed_sha256": self.gateway_sha, "case_binding_sha256": case.case_binding_sha256,
             "client_sha256": sha256_hex(canonical_json(client_receipt)),
             "independent_readback_sha256": sha256_hex(canonical_json(journal_receipt)),
             "gateway_original_sha256": sha256_hex(journal),
+            "record_target_sha256": [sha256_hex(canonical_json(row["target"])) for row in rows],
+            "loaded_target_confirmation_sha256": self.confirmation["configuration_sha256"],
         }
         result = sha256_hex(canonical_json(receipt))
         self.preserve("qualified-gateway-" + case.case_id, canonical_json(receipt))

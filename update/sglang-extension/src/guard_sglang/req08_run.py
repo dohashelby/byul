@@ -16,6 +16,7 @@ from guard.store import Store
 from guard.store.packs import get_pack
 
 from .catalog import RELEASES
+from .native_a.sglang_reuse_a_live_target import SglangReuseALiveTargetIdentity
 from .native_a.sglang_reuse_a_reused_collection import SglangReuseAReusedTrialCollector
 from .native_a.sglang_reuse_a_reused_executor import (
     factory as owned_input_factory, owned_token_fixture_preparer,
@@ -43,13 +44,14 @@ class Req08Target:
     verify_path: Callable = field(repr=False)
     preserve_native: Callable = field(repr=False)
     violation_captures: tuple = field(default=(), repr=False)
+    target_identity: SglangReuseALiveTargetIdentity | None = field(default=None, repr=False)
 
     @classmethod
     def from_kubernetes(cls, store, plan_ref, side, *, target, observer, expected,
                         engine_window, private_key_file, inference_authorization, journal_authorization,
                         qualify_gateway, qualify_tokenizer, verify_normal, verify_path,
                         preserve_http, preserve_native, violation_captures=(), opened_gateway=None,
-                        authorize_start=None, permit_relay=None):
+                        authorize_start=None, permit_relay=None, target_identity=None):
         """Use the original verified target and this extension's exact wire transport."""
         from .req08_transport import prepare_req08_transport
 
@@ -64,6 +66,7 @@ class Req08Target:
             target=target, observer=observer, expected=expected, model_alias=transport.model_alias,
             engine_window=engine_window, private_key_file=private_key_file, dispatch_case=transport.dispatch_case,
             send_tokenizer_control=transport.send_tokenizer_control, verify_normal=verify_normal,
+            target_identity=target_identity,
             verify_path=verify_path, preserve_native=preserve_native, violation_captures=violation_captures,
         )
 
@@ -152,7 +155,7 @@ def _executor(store, plan, side, check, values, target, attempt_id):
         target.observer, check, values, expected=target.expected,
         send_case=req08_case_sender(target.observer, cases, target.private_key_file, target.dispatch_case),
         capture_native=capture_native, verify_normal=target.verify_normal,
-        private_session_original=target.private_key_file,
+        private_session_original=target.private_key_file, target_identity=target.target_identity,
     )
     fixture = owned_token_fixture_preparer(base, model_alias=target.model_alias,
                                            expected_engine_window=target.engine_window,
@@ -161,6 +164,7 @@ def _executor(store, plan, side, check, values, target, attempt_id):
         "scope": base, "policy_values_sha256": sha256_hex(canonical_json(values)), "model_alias": target.model_alias,
         "expected": target.expected, "collector": collector, "token_fixture_preparer": fixture,
         "path_capture": target.verify_path, "local_example": True, "violation_captures": target.violation_captures,
+        "target_identity": target.target_identity,
     }})
     executor.prepare(check, env, values)
     return executor

@@ -28,7 +28,7 @@ class SglangOwnedPermitRecords:
     a target commit ACK before returning; then original RequestFlow can relay.
     Additional instrument latency is explicit, never deadline compliance proof.
     """
-    def __init__(self,original,*,scopes,key,expected,publish,source_receipt_sha256,case_binding=None):
+    def __init__(self,original,*,scopes,key,expected,publish,source_receipt_sha256,case_binding=None,target_identity=None):
         self.scopes=_cases(scopes);self.names=tuple(self.scopes)
         required={'environment','run_id','observation_session_id','target_id','target_sha256',
                   'runtime_policy_sha256','principal_sha256','model_alias'}
@@ -41,6 +41,11 @@ class SglangOwnedPermitRecords:
             raise ValueError('SGLANG_GATEWAY_PERMIT_DEPENDENCY_INVALID')
         self.original=original;self.key=key;self.expected=dict(expected);self.publish=publish
         self.source_receipt=source_receipt_sha256;self.next=0;self.lock=threading.Lock();self.events=[]
+        from .sglang_reuse_a_live_target import SglangReuseALiveTargetIdentity
+        if target_identity is not None and (type(target_identity) is not SglangReuseALiveTargetIdentity
+                or target_identity.reference_sha256!=expected['target_sha256']):
+            raise ValueError('SGLANG_GATEWAY_LIVE_TARGET_REFERENCE_UNMATCHED')
+        self.target_identity=target_identity
         if case_binding is not None:
             from .sglang_reuse_a_gateway_case_binding import SglangOwnedGatewayCaseBinding
             import hmac
@@ -67,13 +72,14 @@ class SglangOwnedPermitRecords:
         return result
 
     def _register(self,record):
+        from .sglang_reuse_a_live_target import target_matches
         rid=record.get('request_id');auth=record.get('auth');policy=record.get('policy')
         if (record.get('schema_version')!='runtime-mvp-record/1.0' or record.get('backend_kind')!='sglang'
                 or type(rid) is not str or re.fullmatch('[0-9a-f]{32}',rid) is None
                 or record.get('upstream_request_id')!=rid or type(record.get('stream')) is not bool
                 or record.get('data_origin')!='external_backend'
                 or any(record.get(k)!=self.expected[k] for k in ('environment','run_id','observation_session_id','target_id'))
-                or sha256_hex(canonical_json(record.get('target')))!=self.expected['target_sha256']
+                or not target_matches(record.get('target'),self.expected['target_sha256'],record.get('recorded_at'),live_target=self.target_identity)
                 or type(auth) is not dict or auth.get('state')!='authenticated'
                 or type(auth.get('principal_id')) is not str
                 or sha256_hex(auth['principal_id'].encode())!=self.expected['principal_sha256']

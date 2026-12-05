@@ -1,6 +1,8 @@
 """Run the two-release REQ-08 product entry on controlled EXAMPLE callbacks."""
 
 from contextlib import contextmanager
+from dataclasses import replace
+import json
 from pathlib import Path
 
 import pytest
@@ -11,7 +13,8 @@ from guard.models import Mode, Ref, Side, canonical_json, load_pack, sha256_hex
 from guard.store import Store
 from guard.store.packs import put_pack
 from guard_sglang import req08_run
-from guard_sglang.native_a.sglang_reuse_a_field_review import GATEWAY_CATALOG_SHA256
+from guard_sglang.native_a.sglang_reuse_a_field_review import GATEWAY_CATALOG_SHA256, case_binding
+from guard_sglang.native_a.sglang_reuse_a_live_target import SglangReuseALiveTargetIdentity
 from guard_sglang.native_c.trial_scope import MODEL_ID, MODEL_REVISION
 from tests.builders import environment, policy
 from tests.test_kubernetes_request_binding import IMAGE
@@ -20,6 +23,15 @@ from test_native_a_field_inputs import values
 from test_native_a_reused_collection import setup
 
 ATTEMPT = "ATTEMPT-REUSEDINPUT-EXAMPLE"
+
+
+def healthy_gateway_target(last_confirmed_at):
+    return {
+        "registration": "ok", "target_id": "EXAMPLE-target", "instance_id": "owned",
+        "instance_state": "ok", "verification_state": "ok", "pod_uid": "current",
+        "container_id": "containerd://owned", "restart_count": 0, "image_digest": "sha256:" + "a" * 64,
+        "last_confirmed_at": last_confirmed_at,
+    }
 
 
 @pytest.fixture
@@ -60,10 +72,29 @@ def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tm
         cwd = tmp_path / side.value
         cwd.mkdir()
         with monkeypatch.context() as temporary:
+            import test_native_a_reused_collection as example_collection
             from guard_sglang.native_a import sglang_reuse_a_input_preparation as input_preparation
 
             original_session = input_preparation.candidate_session
+            original_trial = example_collection.trial
             private_inputs = {}
+            admitted_target = healthy_gateway_target("2026-12-05T04:30:15Z")
+            initial_target = healthy_gateway_target("2026-12-05T04:30:00Z")
+            target_identity = SglangReuseALiveTargetIdentity(canonical_json(initial_target), 15, "a" * 64, "b" * 64)
+
+            def confirmed_trial(*args, **kwargs):
+                plan, expected, originals, captures, path = original_trial(*args, **kwargs)
+                expected["target_sha256"] = target_identity.reference_sha256
+                for name, raw in originals.items():
+                    rows = [json.loads(line) for line in raw.splitlines()]
+                    for row in rows:
+                        row["target"] = admitted_target
+                        row["recorded_at"] = ("2026-12-05T04:31:00Z" if len(rows) == 2 and row["phase"] == "final"
+                                              else "2026-12-05T04:30:16Z")
+                    originals[name] = b"\n".join(map(canonical_json, rows))
+                    captures[name] = replace(captures[name], case_binding_sha256=case_binding(plan, name, expected),
+                                             journal_sha256=sha256_hex(originals[name]))
+                return plan, expected, originals, captures, path
 
             def capture_session(*args, **kwargs):
                 bundle = original_session(*args, **kwargs)
@@ -71,6 +102,7 @@ def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tm
                 return bundle
 
             temporary.setattr(input_preparation, "candidate_session", capture_session)
+            temporary.setattr(example_collection, "trial", confirmed_trial)
             a_plan, callbacks, exe, _, events = setup(cwd, temporary, store.resolve(env_ref).engine.version,
                 scope_updates={"plan_ref": plan.model_dump(mode="json"),
                     "policy_ref": approved.ref().model_dump(mode="json"),
@@ -96,7 +128,8 @@ def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tm
                 model_alias="owned-model", engine_window=512, private_key_file=private_key, dispatch_case=dispatch,
                 send_tokenizer_control=lambda request: controlled_result(request, a_plan.scope),
                 verify_normal=verify_normal,
-                verify_path=lambda _: exe.path_capture, preserve_native=lambda original: retained.append(original))
+                verify_path=lambda _: exe.path_capture, preserve_native=lambda original: retained.append(original),
+                target_identity=target_identity)
             assert events.count("seal-once") == 1
         opened.append(("closed", side.value))
 

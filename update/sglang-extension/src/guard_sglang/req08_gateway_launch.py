@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from hashlib import sha256
 import importlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,15 @@ def canonical(value):
 
 def digest(raw):
     return sha256(raw).hexdigest()
+
+
+def target_reference_receipt(installed, installation_sha256):
+    return digest(canonical({
+        "installation_sha256": installation_sha256,
+        "process": installed["context"],
+        "source_sha256": installed["runtime_sources_sha256"],
+        "target_sha256": installed["expected"]["target_sha256"],
+    }))
 
 
 def make_observed_gateway(base_class, scopes, key, expected, source_receipt, publisher, *, package):
@@ -117,6 +127,7 @@ def _approved_target(app, selected):
 def launch(pin, arguments, *, read, put, context, stopped):
     from serving_runtime.gateway.app import GatewayApp, load_policy
     from owned_a.sglang_reuse_a_identity_sensor import decode_key
+    from owned_a.sglang_reuse_a_live_target import from_startup_confirmation
     from req08_permit_wire import GatewayPermitPublisher
 
     initial = json.loads(read(MOUNT / LAUNCH, 65536, pin))
@@ -148,6 +159,11 @@ def launch(pin, arguments, *, read, put, context, stopped):
     with bundle.materialized_files() as role_paths:
         update, status = bundle.mvp_options(feeds, role_paths=role_paths)
         config = config_type(**{**options, **update, "policy_bundle": status})
+        target_source = ("host_snapshot" if config.target_pod_snapshot is not None
+                         else "kubernetes_api" if config.target_pod_status else None)
+        max_target_age = config.collector_stale_after_s
+        if target_source is None or not math.isfinite(max_target_age) or max_target_age <= 0:
+            raise ValueError("REQ08_GATEWAY_CONFIRMATION_CONFIG_CHANGED")
         expected = {**chosen["expected"], "target_sha256": "0" * 64}
         policy_state = load_policy(config.policy_path)
         if (policy_state.sha256 != expected["runtime_policy_sha256"] or not policy_state.ok
@@ -159,12 +175,23 @@ def launch(pin, arguments, *, read, put, context, stopped):
         with observed(config, policy_state) as app:
             record_target = _approved_target(app, chosen)
             app._records.expected["target_sha256"] = digest(canonical(record_target))
-            put(directory / "installed.json", {
+            installed = {
                 "schema": "guard-sglang-req08-gateway-installed/1", "session": session,
                 "version": initial["version"], "start_sha256": pin, "release_sha256": digest(raw),
                 "context": context(os.getpid()), "runtime_sources_sha256": source_sha,
+                "target_confirmation": {"source": target_source, "max_age_s": max_target_age,
+                    "runtime_setting": "collector_stale_after_s", "configuration_sha256": digest(canonical({
+                        "source": target_source, "max_age_s": max_target_age, "runtime_sources_sha256": source_sha,
+                    }))},
                 "target": record_target, "expected": {k: v for k, v in app._records.expected.items() if k != "model_alias"},
-            })
+            }
+            installation_sha256 = digest(canonical(installed))
+            app._records.target_identity = from_startup_confirmation(
+                canonical(record_target), target_confirmation=installed["target_confirmation"],
+                installation_receipt_sha256=installation_sha256,
+                reference_verification_receipt_sha256=target_reference_receipt(installed, installation_sha256),
+            )
+            put(directory / "installed.json", installed)
             stopped.wait()
 
 

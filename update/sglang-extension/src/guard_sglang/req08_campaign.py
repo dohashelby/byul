@@ -119,6 +119,7 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
                 inference_authorization=item.inference_authorization, journal_authorization=item.journal_authorization,
                 preserve_startup=preserve, preserve_http=preserve_http, preserve_native=verifier.retain_native,
                 qualify_gateway=verifier.qualify_gateway, verify_normal=verifier.verify_normal, verify_path=verifier.verify_path,
+                target_identity=verifier.target_identity,
             ) as running:
                 yield running
 

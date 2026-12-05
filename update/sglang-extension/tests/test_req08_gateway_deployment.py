@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 import os
 import socket
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -13,10 +14,11 @@ import pytest
 from guard.models import canonical_json, sha256_hex
 from guard_sglang import req08_campaign, req08_gateway_deployment, req08_gateway_launch, req08_start_agent
 from guard_sglang.req08_kubernetes_deployment import Req08KubernetesDeployments
+from guard_sglang.req08_qualification import MODEL_MODULE, MODEL_SOURCE, Req08Qualification
 from guard_sglang.native_a.sglang_reuse_a_field_review import gateway_source_candidates
 from test_native_a_exact_asgi import fixture as exact_scope
 from test_req08_env_s_startup import workload
-from test_req08_run import ATTEMPT, recorded_plan
+from test_req08_run import ATTEMPT, healthy_gateway_target, recorded_plan
 
 
 def gateway_original():
@@ -32,7 +34,7 @@ def gateway_original():
 
 
 @pytest.mark.parametrize("side", ["baseline", "candidate"])
-def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_session(recorded_plan, side):
+def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_session(recorded_plan, side, tmp_path):
     store, plan, _ = recorded_plan
     env = store.resolve(plan.inputs.environments[0 if side == "baseline" else 1])
     raw, engine_entry, _ = workload(env)
@@ -46,7 +48,19 @@ def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_se
     assert selected["command"][:3] == ["python3", "-S", "/guard-req08/launch-req08-gateway.py"]
     assert proof["session"] == engine["session"]["session"] and proof["version"] == env.engine.version
     assert private.keys().isdisjoint(assets)
+    assert "owned_a/sglang_reuse_a_live_target.py" in assets
     compile(assets["launch-req08-gateway.py"], "gateway-start", "exec")
+    for name, body in assets.items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(body)
+    subprocess.run([
+        sys.executable, "-I", "-S", "-c",
+        "import sys\nsys.path.insert(0, sys.argv[1])\n"
+        "from owned_a.sglang_reuse_a_live_target import from_startup_confirmation\n"
+        "assert 'guard' not in sys.modules and 'torch' not in sys.modules\n",
+        str(tmp_path),
+    ], check=True, timeout=10)
     with pytest.raises(ValueError, match="DEPLOYMENT_UNBOUND"):
         req08_gateway_deployment.prepare_req08_gateway_deployment(
             store, plan.ref(), side, engine, raw=gateway_raw, approved_sha256="b" * 64)
@@ -138,6 +152,82 @@ def test_owned_kubernetes_replacement_restores_and_does_not_overwrite_other_edit
     assert active["spec"]["template"]["spec"]["containers"][0]["args"][-1] == "--another-owner"
 
 
+def test_gateway_scope_uses_confirmation_at_admission_and_checks_both_originals():
+    actor, rid, case_id = "owned-example", "c" * 32, "0-before"
+    original_target = healthy_gateway_target("2026-12-05T04:30:00Z")
+    current_target = healthy_gateway_target("2026-12-05T04:30:15Z")
+    expected = {"environment": "S", "run_id": "owned", "observation_session_id": "f" * 32, "target_id": "owned",
+                "target_sha256": sha256_hex(canonical_json(original_target)), "runtime_policy_sha256": "a" * 64,
+                "principal_sha256": sha256_hex(actor.encode())}
+    installed = {"expected": expected, "target": original_target, "context": {"pid": 44},
+                 "runtime_sources_sha256": "e" * 64, "target_confirmation": {
+                     "source": "host_snapshot", "runtime_setting": "collector_stale_after_s",
+                     "max_age_s": 15, "configuration_sha256": "e" * 64}}
+    sources = {"target_sha256": "b" * 64}
+    scope = {"source_manifest_sha256": sha256_hex(canonical_json(sources))}
+    gateway = SimpleNamespace(installed=lambda: (installed, canonical_json(installed)))
+    qualifier = Req08Qualification(gateway, None, {"cohort_selection_scopes": {case_id: scope}}, sources, lambda *_: None)
+    case = SimpleNamespace(case_id=case_id, path="/v1/chat/completions", body_sha256="d" * 64,
+                           case_binding_sha256="1" * 64)
+    request_sha = sha256_hex(rid.encode())
+    common = {"case_id": case_id, "target_sha256": sources["target_sha256"], "attempt_id": "owned"}
+    client = {**common, "response_id_sha256": [request_sha], "request_body_sha256": case.body_sha256}
+    admission = {"phase": "started", "request_id": rid, "route": case.path, "target": current_target,
+                 "recorded_at": "2026-12-05T04:30:16Z", "observation_session_id": expected["observation_session_id"],
+                 "policy": {"sha256": expected["runtime_policy_sha256"]},
+                 "auth": {"state": "authenticated", "principal_id": actor}}
+    final = {**admission, "phase": "final", "recorded_at": "2026-12-05T04:31:00Z"}
+
+    def collect(after):
+        journal = b"\n".join(map(canonical_json, (admission, after)))
+        return qualifier.qualify_gateway(case=case, client_receipt=client, journal=journal,
+             journal_receipt={**common, "response_request_id_sha256": request_sha, "journal_sha256": sha256_hex(journal)})
+
+    assert len(collect(final)) == 64
+    assert collect({**final, "target": {**current_target, "pod_uid": "replaced"}}) is None
+    assert collect({**final, "target": {**current_target, "last_confirmed_at": "2026-12-05T04:30:21Z"}}) is None
+
+
+@pytest.mark.parametrize("changed", [None, "worker", "membership"])
+def test_native_qualifier_requires_the_bound_worker_and_same_original_membership(changed):
+    qualifier = object.__new__(Req08Qualification)
+    active_worker = {"pid": 32, "start_ticks": 11}
+    scope = exact_scope("0.5.23")[0].scope
+    packet, wire, source, candidate, recorded = b"sealed-fixture", b"member-fixture", "a" * 64, "b" * 64, "c" * 64
+    qualifier.native = (
+        SimpleNamespace(packet=packet, membership_wires={"0-before": wire}),
+        {"recordings": [{"id": "owned"}]},
+        {"files": [{"sha256": recorded, "context_before": active_worker, "context_after": active_worker,
+                    "same_executable_before": True, "same_executable_after": True}]},
+    )
+    qualifier.observer = {"version": "0.5.23", "cohort_selection_scopes": {"0-before": scope}}
+    qualifier.startup = SimpleNamespace(verified_installation=("d" * 64,))
+    qualifier.gateway_cases = {"0-before": "e" * 64}
+    qualifier.sources, qualifier.source_sha, qualifier.gateway_sha = {
+        "source_pins": {MODEL_SOURCE: {"sha256": source, "size": 10}}
+    }, "f" * 64, "1" * 64
+    qualifier.expected = {"runtime_policy_sha256": "2" * 64, "principal_sha256": "3" * 64}
+    retained = []
+    qualifier.preserve = lambda *args: retained.append(args)
+    reference = {"case_id": "0-before", "input_packet_sha256": sha256_hex(packet),
+                 "membership_capture_sha256": sha256_hex(wire), "gateway_native_identity_binding_sha256": "4" * 64}
+    selected = {"scope_sha256": sha256_hex(canonical_json(scope)), "cases": [{
+        "case_id": "0-before", "candidate_sha256": candidate,
+        "python_code_candidates": [{"module": MODEL_MODULE, "source_sha256": source, "source_bytes": 10,
+            "runner_source_reference": {"recording_sha256": recorded},
+            "process_context": {**active_worker, "pid": 99} if changed == "worker" else active_worker}],
+    }]}
+    result = qualifier.verify_normal(
+        candidates=selected, original_reference=reference,
+        membership={"original_capture_sha256": "5" * 64 if changed == "membership" else sha256_hex(wire)},
+        field_capture=SimpleNamespace(verification_receipt_sha256="e" * 64), case_id="0-before",
+        case_binding_sha256="6" * 64, candidate_sha256=candidate,
+        source_original_sha256=sha256_hex(canonical_json(reference)),
+    )
+    assert (result is None) is (changed is not None)
+    assert bool(retained) is (changed is None)
+
+
 def bind_campaign_fixture(recorded_plan, monkeypatch, open_selected):
     store, plan, _ = recorded_plan
     events = []
@@ -195,6 +285,7 @@ def bind_campaign_fixture(recorded_plan, monkeypatch, open_selected):
 
     class Verifier:
         expected = {}
+        target_identity = None
         qualify_gateway = verify_normal = verify_path = retain_native = lambda *a, **k: None
 
         def __init__(self, gateway, startup, *args):

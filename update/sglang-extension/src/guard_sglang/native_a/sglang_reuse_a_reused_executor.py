@@ -102,7 +102,7 @@ def factory(executor,config):
         required={'scope','policy_values_sha256','model_alias','expected','collector',
                   'token_fixture_preparer','path_capture','local_example'}
         if (executor!='input_validation' or type(selected) is not dict
-                or set(selected) not in (required,required|{'violation_captures'})
+                or not required<=set(selected) or not set(selected)<=required|{'violation_captures','target_identity'}
                 or type(selected['collector']) is not SglangReuseAReusedTrialCollector
                 or not callable(selected['token_fixture_preparer']) or not callable(selected['path_capture'])
                 or not callable(selected['collector'].verify_normal)
@@ -113,7 +113,8 @@ def factory(executor,config):
         result=SglangReuseAStrictReusedInputExecutor(**selected,verify_capture=collector.verify_capture)
         # Fail before tokenizer/sender callbacks when the live contribution
         # belongs to another source cohort, policy or authenticated actor.
-        if (collector.expected!=result.expected or sha256_hex(canonical_json(collector.values))!=result.policy_sha):
+        if (collector.expected!=result.expected or collector.target_identity!=result.target_identity
+                or sha256_hex(canonical_json(collector.values))!=result.policy_sha):
             raise ValueError('SGLANG_REUSED_LIVE_COHORT_BINDING_INVALID')
         unprepared=prepare_field_inputs(collector.check,collector.values,result.scope,model_alias=result.model)
         _check_cohort(unprepared,collector.prepared)
@@ -211,7 +212,7 @@ def reused_field_paths(plan):
         'native_support':'not inferred from Gateway rejection', 'policy_allows_reuse':False}
 
 
-def review_reused_trials(plan, originals, *, expected, verify_capture=None, path_capture=None):
+def review_reused_trials(plan, originals, *, expected, verify_capture=None, path_capture=None,target_identity=None):
     expected=_expected(expected)
     if (plan.check_id!='REQ-08' or type(originals) is not dict or not set(originals)<=set(plan.cases)
             or verify_capture is not None and not callable(verify_capture)):
@@ -241,7 +242,7 @@ def review_reused_trials(plan, originals, *, expected, verify_capture=None, path
                 cap=verify_capture(case_id=name,case_binding_sha256=case_binding(plan,name,expected),
                                    original_sha256=sha256_hex(raw))
             except Exception:pass
-        trials.append(review_field_case(plan,name,raw,expected=expected,capture=cap))
+        trials.append(review_field_case(plan,name,raw,expected=expected,capture=cap,target_identity=target_identity))
     for key in ('case_attempt_sha256','request_id_sha256','verification_receipt_sha256'):
         selected=[row[key] for row in trials if row['qualified']]
         if len(selected)!=len(set(selected)):raise ValueError('SGLANG_REUSED_TRIAL_REPLAY_OR_COLLISION')
@@ -277,7 +278,7 @@ class SglangReuseAStrictReusedInputExecutor:
 
     def __init__(self,scope,*,policy_values_sha256,model_alias,expected,collector,
                  token_fixture=None,token_fixture_preparer=None,verify_capture=None,path_capture=None,
-                 violation_captures=(),local_example=False):
+                 violation_captures=(),local_example=False,target_identity=None):
         from .sglang_reuse_a_options_preparation import _scope
         self.scope,self.scope_sha=_scope(scope)
         if (not _hash(policy_values_sha256) or not callable(collector)
@@ -286,6 +287,8 @@ class SglangReuseAStrictReusedInputExecutor:
                 or type(local_example) is not bool):
             raise ValueError('SGLANG_REUSED_EXECUTOR_DEPENDENCY_INVALID')
         self.policy_sha=policy_values_sha256;self.model=model_alias;self.expected=_expected(expected)
+        from .sglang_reuse_a_live_target import checked_target_identity
+        self.target_identity=checked_target_identity(target_identity,self.expected['target_sha256'])
         self.collector=collector;self.fixture=token_fixture;self.verify_capture=verify_capture
         self.path_capture=path_capture;self.local_example=local_example
         self.token_fixture_preparer=token_fixture_preparer;self.fixture_preparation_attempted=False
@@ -329,7 +332,7 @@ class SglangReuseAStrictReusedInputExecutor:
         try:
             path_capture=self.path_capture(plan) if callable(self.path_capture) else self.path_capture
             result=review_reused_trials(plan,originals,expected=self.expected,
-                verify_capture=self.verify_capture,path_capture=path_capture)
+                verify_capture=self.verify_capture,path_capture=path_capture,target_identity=self.target_identity)
         except Exception:
             return self._aborted(check,env,workdir,started,violations,'SGLANG_REUSED_ORIGINAL_OR_SCOPE_INVALID')
         result['confirmed_violations']=violations

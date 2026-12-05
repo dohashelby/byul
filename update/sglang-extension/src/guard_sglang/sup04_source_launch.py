@@ -1,6 +1,11 @@
 """Opt in to active Python source evidence on the selected SUP-04 boot."""
 
+from functools import partial
+
 from guard.models import canonical_json, sha256_hex
+
+from .native_b.live import ASSET_SCHEMA, ASSET_TEMPLATE_SHA256, _assets
+from .native_c.asset_sources import asset_bytes
 
 from .native_b.supply import validate_supply_receipt
 from .native_c.sglang_combined_preparation import validate_session
@@ -49,6 +54,26 @@ def prepare_source_launch(combined, supply):
         "data_directory": supply["data_directory"], "launch_command": combined["launch_command"],
         "required_environment": combined["required_environment"], "installed": False,
     }
+
+
+def source_launch_mount_profile(combined, supply):
+    """Compare the exact selected public boot and observer bytes on a read-only mount."""
+    assets, receipt = prepare_source_launch(combined, supply)
+    names = ("combined-bootstrap.py", "combined-launch.py", "sitecustomize.py",
+             "guard_source_provenance.py", "guard_supply_sensor.py", "guard_model_selection_sensor.py")
+    expected = {name: {"bytes": len(assets[name]), "sha256": receipt["assets"][name]} for name in names}
+    template = asset_bytes("assets/sglang_profiler_asset_inventory_v1.py.txt")
+    if sha256_hex(template) != ASSET_TEMPLATE_SHA256:
+        raise ValueError("SGLANG_SUP04_SOURCE_MOUNT_READER_CHANGED")
+    reader = template.decode()
+    for key, value in (("__GUARD_FILES__", names), ("__GUARD_PRIVATE_FILES__", ()),
+                       ("__GUARD_INVENTORY_SCHEMA__", ASSET_SCHEMA)):
+        if reader.count(key) != 1:
+            raise ValueError("SGLANG_SUP04_SOURCE_MOUNT_READER_CHANGED")
+        reader = reader.replace(key, repr(value))
+    return {"source": reader.encode(), "assess": partial(_assets, expected=expected),
+            "launch_receipt_sha256": sha256_hex(canonical_json(receipt)),
+            "supply_receipt_sha256": receipt["supply_sha256"]}
 
 
 _INSTALL = """    if _MODEL_SENSOR is None:

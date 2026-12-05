@@ -109,6 +109,10 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_armed_exit_review": (".native_b.armed_exit", "project_armed_exit"),
     "sglang_owned_obs02_armed_exit_collection": (".obs02_armed_collection", "collect_armed_exit"),
     "sglang_owned_historical_startup_cause_evidence": (".native_b.historical_cause", "historical_startup_cause_evidence_inputs"),
+    "sglang_owned_obs02_parser_launch": (".obs02_parser_launch", "prepare_selected_parser_launch"),
+    "sglang_owned_response_case_inputs": (".native_c.response_preparation", "response_case_inputs"),
+    "sglang_owned_response_case_report": (".native_c.response_report", "review_response_report"),
+    "sglang_owned_response_case_factory": (".native_c.response_execution", "response_content_factory"),
     "sglang_owned_obs02_parser_recipe": (".native_b.parser_support", "parser_support_contract"),
     "sglang_owned_obs02_configuration_episode": (".native_b.parser_effects", "review_configuration_episode"),
     "sglang_owned_obs02_archive_episode": (".native_b.parser_evidence", "configuration_episode_evidence_files"),
@@ -276,6 +280,11 @@ class SGLangProvider(EngineProvider):
             from .native_c.usage_review import usage_factory
 
             return usage_factory
+        if (implementation == "sglang-owned-configuration-episode-archive-v1" and executor == "observation_state"
+                and version in RELEASES.values()):
+            from .native_b.episode_executor import configuration_episode_factory
+
+            return configuration_episode_factory
         if implementation == "sglang-owned-observer-archive-v1" and version in RELEASES.values():
             from .observer_replay import EXECUTORS, saved_observer_factory
 

@@ -15,7 +15,7 @@ from guard.store.packs import get_pack
 
 from .catalog import RELEASES
 from .field_preparation import read_pinned_observer_document
-from .supply_execution import IMPLEMENTATION, supply_execution_factory
+from .supply_execution import IMPLEMENTATION, prepare_consumption_mount, supply_execution_factory
 from .supply_study import read_study_approval, supply_study_scope
 
 
@@ -48,6 +48,7 @@ def prepare_supply_run(store_path, study_path, inputs_path):
                 or inventory.get("version") != env.engine.version):
             raise ValueError("SGLANG_SUP04_RUN_TARGET_SCOPE_INVALID")
         supply_execution_factory({"container_config": config})
+        prepare_consumption_mount(config.get("consumption"), env.engine.version)
         if "admission" in config:
             read_study_approval(read_store, policy, study, side, admission=True)
         if "native_scope_budget" in config:
@@ -114,7 +115,7 @@ def execute_prepared_supply_run(store_path, receipt):
                      "installation-approval-review.json", "native-scope-review.json",
                      "deployment-admission-review.json", "changed-copy-review.json",
                      "installed-source-consumption.json", "record-set-review.json", "active-record-source-links.json",
-                     "worker-body-file-correspondence.json",
+                     "worker-body-file-correspondence.json", "source-launch-mount.json",
                      "probe_log.jsonl",
                  }}}
                 for item in evidence
@@ -140,6 +141,8 @@ def _config(root, data, study, study_sha256, store_path, side):
         source = config[section]
         if section == "consumption" and type(source) is dict and "body_file_receipt" in source:
             keys = (*keys, "body_file_receipt")
+            if "source_launch" in source:
+                keys = (*keys, "source_launch")
         if section == "admission" and type(source) is dict and "export" in source:
             keys = ("export",)
         if type(source) is not dict or any(type(source.get(key)) is not str or not source[key] for key in keys):

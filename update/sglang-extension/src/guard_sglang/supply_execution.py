@@ -26,9 +26,26 @@ _SETTINGS = {"store", "side", "target", "target_sha256", "study", "study_sha256"
 _TRIAL = {"target", "target_sha256", "inventory", "inventory_sha256", "expected_changed"}
 _CONSUMPTION = {"capture", "capture_sha256", "capture_attempt_sha256", "approved_sources", "approved_sources_sha256"}
 _BODY_RECEIPT = {"body_file_receipt", "body_file_receipt_sha256"}
+_SOURCE_LAUNCH = {"source_launch", "source_launch_sha256"}
 _FILES = {"config", "config_sha256"}
 _ADMISSION = {"normal", "normal_sha256", "changed", "changed_sha256"}
 _ADMISSION_EXPORT = {"export", "export_sha256"}
+
+
+def prepare_consumption_mount(consumption, version):
+    if consumption is None or "source_launch" not in consumption:
+        return None
+    from .sup04_source_launch import source_launch_mount_profile
+
+    launch = read_pinned_observer_document(consumption["source_launch"], consumption["source_launch_sha256"], 262144)
+    supply = read_pinned_observer_document(consumption["body_file_receipt"],
+                                          consumption["body_file_receipt_sha256"], 262144)
+    if (type(launch) is not dict or set(launch) != {"schema", "combined"}
+            or launch["schema"] != "guard-sglang-sup04-source-deployment-input/1"
+            or type(launch["combined"]) is not dict or launch["combined"].get("version") != version
+            or type(supply) is not dict or supply.get("version") != version):
+        raise ValueError("SGLANG_SUP04_SOURCE_LAUNCH_SCOPE_INVALID")
+    return source_launch_mount_profile(launch["combined"], supply)
 
 
 def supply_execution_factory(config):
@@ -48,9 +65,11 @@ def supply_execution_factory(config):
             raise ValueError("SGLANG_SUP04_CHANGED_COPY_CONFIG_INVALID")
     if "consumption" in local:
         source = local["consumption"]
-        if (type(source) is not dict or set(source) not in (_CONSUMPTION, _CONSUMPTION | _BODY_RECEIPT)
+        if (type(source) is not dict or set(source) not in (_CONSUMPTION, _CONSUMPTION | _BODY_RECEIPT,
+                                                             _CONSUMPTION | _BODY_RECEIPT | _SOURCE_LAUNCH)
                 or any(type(value) is not str or not value for value in source.values())
                 or not is_content_digest(source["capture_attempt_sha256"])
+                or "source_launch" in source and not is_content_digest(source["source_launch_sha256"])
                 or "body_file_receipt" in source and ("record_set_budget" not in local
                     or not is_content_digest(source["body_file_receipt_sha256"]))):
             raise ValueError("SGLANG_SUP04_CONSUMPTION_CONFIG_INVALID")
@@ -94,13 +113,17 @@ class SupplyExecution:
                 or study["policy"] != policy.ref().model_dump(mode="json")
                 or target.get("environment_ref") != selected.ref().model_dump(mode="json")):
             raise ValueError("SGLANG_SUP04_EXECUTOR_SCOPE_INVALID")
-        collection = collect_supply_inventory(store, plan_ref, cfg["side"], target, inventory)
+        mount = prepare_consumption_mount(cfg.get("consumption"), env.engine.version)
+        kwargs = {"source_launch": mount} if mount is not None else {}
+        collection = collect_supply_inventory(store, plan_ref, cfg["side"], target, inventory, **kwargs)
         # The collector evaluates the selected Pod before the normal probe. An
         # incomplete or mismatched inventory never triggers the probe.
         approval = read_study_approval(store, policy, study, cfg["side"])
         review = review_study_installation(store, plan_ref, cfg["side"], study, collection, approval)
         output = [("installation-stdout.json", collection["raw_stdout"]),
                   ("installation-approval-review.json", canonical_json(review))]
+        if mount is not None:
+            output.append(("source-launch-mount.json", canonical_json(collection["source_launch_mount"])))
         changed = None
         native_approval = (read_study_approval(store, policy, study, cfg["side"], native=True)
                            if "native_scope_budget" in cfg else None)

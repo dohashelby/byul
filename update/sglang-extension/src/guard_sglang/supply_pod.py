@@ -72,19 +72,43 @@ def collect_supply_artifacts(store, plan_ref, side, target, config, *, duration=
     }
 
 
-def collect_supply_inventory(store, plan_ref, side, target, config, *, duration=120, runner=None):
+def collect_supply_inventory(store, plan_ref, side, target, config, *, duration=120, runner=None, source_launch=None):
     """Return a bound candidate plus the exact bounded reader stdout."""
     plan, policy, env, transport, binding = _selected_target(store, plan_ref, side, target, config, duration, runner)
     recipe = installation_contract(config)
     readers = _SupplyReaders(transport, {"expected": {"binding_sha256": binding}})
     launch_before = readers.launch(target)
+    mount_before = _read_source_mount(readers, source_launch) if source_launch is not None else None
     digest_before = readers.helper_source(_PROCESS_ASSET)
     if digest_before != recipe["dependency_asset"]["sha256"]:
         raise ValueError("SGLANG_SUP04_PROCESS_SOURCE_CHANGED")
     raw_capture = readers._read_exact(recipe["source"], recipe["stdin"], 30000, recipe["stdout_byte_limit"])
     raw = _complete_stdout(raw_capture, recipe["source"], recipe["stdin"])
-    return _finish_inventory(readers, recipe, raw_capture, raw, digest_before, launch_before, target, config,
-                             plan, policy, env, transport, binding)
+    mount_after = _read_source_mount(readers, source_launch) if source_launch is not None else None
+    if mount_before != mount_after:
+        raise ValueError("SGLANG_SUP04_SOURCE_MOUNT_CHANGED")
+    result = _finish_inventory(readers, recipe, raw_capture, raw, digest_before, launch_before, target, config,
+                              plan, policy, env, transport, binding)
+    if source_launch is not None:
+        result["source_launch_mount"] = {
+            "schema": "guard-sglang-sup04-readonly-source-mount/1",
+            "launch_receipt_sha256": source_launch["launch_receipt_sha256"],
+            "supply_receipt_sha256": source_launch["supply_receipt_sha256"],
+            "version": config["version"], "attempt_sha256": config["attempt_sha256"], "binding_sha256": binding,
+            "target_sha256": transport.target_sha256, "before": mount_before, "after": mount_after,
+            "whole_scope_complete": False,
+        }
+    return result
+
+
+def _read_source_mount(readers, recipe):
+    source = recipe["source"]
+    result = readers._read_exact(source, b"", 5000, 16 * 1024)
+    raw = _complete_stdout(result, source, b"")
+    packet = strict_json(raw, limit=16 * 1024)
+    if recipe["assess"](packet)["asset_bytes_and_readonly_mount_match"] is not True:
+        raise ValueError("SGLANG_SUP04_SOURCE_MOUNT_CHANGED")
+    return packet
 
 
 def _selected_target(store, plan_ref, side, target, config, duration, runner):

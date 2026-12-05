@@ -117,6 +117,9 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_response_source_probe_review": (".native_c.response_installation", "review_response_source_probe"),
     "sglang_owned_response_case_inputs": (".native_c.response_preparation", "response_case_inputs"),
     "sglang_owned_response_case_report": (".native_c.response_report", "review_response_report"),
+    "sglang_owned_req13_run_preparation": (".req13_run", "prepare_req13_run"),
+    "sglang_owned_req13_run": (".req13_run", "execute_req13_run"),
+    "sglang_owned_obs02_selected_rejection_originals": (".obs02_rejection_originals", "retain_selected_rejection_originals"),
     "sglang_owned_response_case_factory": (".native_c.response_execution", "response_content_factory"),
     "sglang_owned_obs02_parser_recipe": (".native_b.parser_support", "parser_support_contract"),
     "sglang_owned_obs02_configuration_episode": (".native_b.parser_effects", "review_configuration_episode"),
@@ -231,6 +234,11 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-req13-field-v1" and executor == "response_content"
+                and version in RELEASES.values()):
+            from .req13_run import req13_field_factory
+
+            return req13_field_factory
         if (implementation == "sglang-owned-req03-field-v1" and executor == "role_route"
                 and version in RELEASES.values()):
             from .req03_campaign import req03_field_factory
@@ -317,6 +325,10 @@ class SGLangProvider(EngineProvider):
             from .native_c.role_probe_execution import observed_role_route_recipe_files
 
             files |= observed_role_route_recipe_files()
+        if getattr(factory, "__module__", None) == __package__ + ".req13_run":
+            from .native_c.response_installation import recipe_files
+
+            files |= recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".req03_campaign":
             from .native_c.gateway_auth_launch import recipe_files
 

@@ -231,14 +231,29 @@ def project_parser_support(envelope,*,preparation,case,exit_bundle=None):
         if after['process_state'] in ('Z','X','x') and exit_bundle is None:gaps.add('cli_actor_after_not_running_without_exit_receipt')
     elif exit_bundle is None:gaps.add('cli_actor_after_or_historical_exit_unverified')
     if exit_bundle is not None:
-        if type(exit_bundle) is not dict or set(exit_bundle)!={'envelope','config','receipt'}:raise ValueError('SGLANG_PARSER_SUPPORT_EXIT_UNVERIFIED')
-        historical=armed_exit.project_armed_exit(exit_bundle['envelope'],config=exit_bundle['config'],receipt=exit_bundle['receipt'])
-        w=exit_bundle['config']['watch']
+        if type(exit_bundle) is not dict:raise ValueError('SGLANG_PARSER_SUPPORT_EXIT_UNVERIFIED')
+        if set(exit_bundle)=={'envelope','config','receipt'}:
+            historical=armed_exit.project_armed_exit(exit_bundle['envelope'],config=exit_bundle['config'],receipt=exit_bundle['receipt'])
+            w=exit_bundle['config']['watch']; version=exit_bundle['receipt']['version']
+            interval=historical['facts']['exit_between_monotonic_ns']
+            observed=historical['facts']['actual_OS_exit_interval_observed']
+        elif set(exit_bundle)=={'envelope','config'}:
+            # A parent CLI can fail before a scheduler/termination journal
+            # exists. Use the original independent read-only process watcher;
+            # never fabricate a worker or termination START to read this exit.
+            w=exit_bundle['config']
+            if type(w) is not dict:raise ValueError('SGLANG_PARSER_SUPPORT_EXIT_UNVERIFIED')
+            version=w.get('version')
+            historical=process_analysis.process_watch_contract(w)['project'](exit_bundle['envelope'])
+            if any(before[k]!=v for k,v in w['expected'].items()):
+                raise ValueError('SGLANG_PARSER_SUPPORT_EXIT_UNVERIFIED')
+            interval=historical['packet']['exit_between_monotonic_ns']
+            observed=historical['pidfd_exit_interval_observed']
+        else:raise ValueError('SGLANG_PARSER_SUPPORT_EXIT_UNVERIFIED')
         if (any(w[k]!=preparation[k] for k in ('environment_sha256','target_sha256','binding_sha256','attempt_sha256'))
-                or w['expected']['source_process_context']!=context or exit_bundle['receipt']['version']!=config['version']):
+                or w['expected']['source_process_context']!=context or version!=config['version']):
             raise ValueError('SGLANG_PARSER_SUPPORT_EXIT_UNVERIFIED')
-        interval=historical['facts']['exit_between_monotonic_ns']
-        if not historical['facts']['actual_OS_exit_interval_observed']:gaps.add('cli_independent_exit_unverified')
+        if not observed:gaps.add('cli_independent_exit_unverified')
         if interval and rows[-1]['monotonic_ns']>interval[1]:gaps.add('cli_record_after_independent_exit_upper')
     matched=[]
     for call in pairs:

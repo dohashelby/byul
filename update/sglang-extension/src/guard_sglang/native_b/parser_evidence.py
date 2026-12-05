@@ -48,7 +48,9 @@ def _json(raw):
 def _pack_bundle(bundle, name, payloads):
     saved = deepcopy(bundle)
     originals = {}
-    recording = saved['envelope']['packet']['recording_base64']
+    # The generic process-exit packet has no journal bytes. Its full pinned
+    # envelope is retained below; do not manufacture a termination journal.
+    recording = saved['envelope']['packet'].get('recording_base64')
     if recording is not None:
         raw = base64.b64decode(recording, validate=True)
         filename = name+'-journal.jsonl'; payloads[filename] = raw

@@ -234,7 +234,7 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None, target_iden
     return result
 
 
-def review_field_trials(plan, originals, *, expected, verify_capture=None):
+def review_field_trials(plan, originals, *, expected, verify_capture=None,target_identity=None):
     """Closed normal/challenge/after collection; verifier is never file-loaded."""
     if (plan.check_id != 'SUP-08' or type(originals) is not dict
             or not set(originals) <= set(plan.cases)
@@ -255,7 +255,7 @@ def review_field_trials(plan, originals, *, expected, verify_capture=None):
             except Exception:
                 # Never serialize a verifier's private original or exception.
                 capture = None
-        trials.append(review_field_case(plan, name, raw, expected=expected, capture=capture))
+        trials.append(review_field_case(plan, name, raw, expected=expected, capture=capture,target_identity=target_identity))
     # A replayed request or a reused case attempt cannot fill another slot.
     for key in ('case_attempt_sha256', 'verification_receipt_sha256', 'request_id_sha256'):
         selected = [row[key] for row in trials if row['qualified']]

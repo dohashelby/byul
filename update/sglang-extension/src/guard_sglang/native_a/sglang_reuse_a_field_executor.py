@@ -20,6 +20,26 @@ def factory(executor, config):
     """
     from guard.adapters.vllm_file_read_sensor import dependency
     from .sglang_reuse_a_send_wait import _hash
+    live='sglang_owned_strict_code_live'
+    if type(config) is dict and set(config)=={live}:
+        from .sglang_reuse_a_code_collection import SglangReuseACodeTrialCollector,check_code_cohort
+        selected=config[live]
+        required={'scope','policy_values_sha256','model_alias','expected','collector','path_capture','local_example'}
+        if (executor!='input_validation' or type(selected) is not dict
+                or not required<=set(selected) or not set(selected)<=required|{'target_identity','runtime_probe'}
+                or type(selected['collector']) is not SglangReuseACodeTrialCollector
+                or not callable(selected['path_capture']) or type(selected['local_example']) is not bool):
+            raise ValueError('SGLANG_CODE_LIVE_CONFIGURATION_INVALID')
+        collector=selected['collector']
+        if not callable(collector.verify_normal) or type(collector.private_session_original) is not bytes:
+            raise ValueError('SGLANG_CODE_LIVE_SOURCE_DEPENDENCY_INVALID')
+        result=SglangReuseAStrictCodeSelectionExecutor(**selected,verify_capture=collector.verify_capture)
+        if (collector.expected!=result.expected or collector.target_identity!=result.target_identity
+                or sha256_hex(canonical_json(collector.values))!=result.policy_sha):
+            raise ValueError('SGLANG_CODE_LIVE_BINDING_UNMATCHED')
+        plan=prepare_field_inputs(collector.check,collector.values,result.scope,model_alias=result.model_alias)
+        check_code_cohort(plan,collector.prepared)
+        return result
     key = 'sglang_owned_strict_code_selection'
     if (executor != 'input_validation' or type(config) is not dict or set(config) != {key}
             or type(config[key]) is not dict
@@ -48,12 +68,14 @@ class SglangReuseAStrictCodeSelectionExecutor:
     version = '0.1.0+sglang-owned-strict-code-selection'
 
     def __init__(self, scope, *, policy_values_sha256, model_alias, expected,
-                 collector, verify_capture=None, local_example=False):
+                 collector, verify_capture=None, local_example=False,path_capture=None,target_identity=None,runtime_probe=None):
         from .sglang_reuse_a_options_preparation import _scope
         from .sglang_reuse_a_send_wait import _hash
         self.scope, self.scope_sha = _scope(scope)
         if (not _hash(policy_values_sha256) or not callable(collector)
                 or verify_capture is not None and not callable(verify_capture)
+                or path_capture is not None and not callable(path_capture)
+                or runtime_probe is not None and not callable(runtime_probe)
                 or type(local_example) is not bool):
             raise ValueError('SGLANG_FIELD_EXECUTOR_DEPENDENCY_INVALID')
         self.policy_sha = policy_values_sha256
@@ -61,6 +83,10 @@ class SglangReuseAStrictCodeSelectionExecutor:
         self.expected = _expected(expected)
         self.collector, self.verify_capture = collector, verify_capture
         self.local_example = local_example
+        from .sglang_reuse_a_live_target import checked_target_identity
+        self.target_identity=checked_target_identity(target_identity,self.expected['target_sha256'])
+        self.path_capture=path_capture
+        self.runtime_probe=runtime_probe
 
     def prepare(self, check, env, values):
         if (check.id != 'SUP-08' or check.executor != self.name
@@ -73,12 +99,38 @@ class SglangReuseAStrictCodeSelectionExecutor:
     def run(self, check, env, values, adapter, workdir):
         started = utcnow()
         plan = self.prepare(check, env, values)
+        probe_review=None
+        if self.runtime_probe is not None:
+            from .sglang_reuse_a_code_runtime import review_code_runtime_probe
+            try:probe_review=review_code_runtime_probe(plan,self.runtime_probe(plan),expected=self.expected)
+            except Exception:
+                raise ValueError('SGLANG_CODE_RUNTIME_PROBE_UNQUALIFIED') from None
+        path_receipt=None
+        if self.path_capture is not None:
+            from .sglang_reuse_a_code_collection import code_path_verified,SglangReuseACodeTrialCollector
+            if type(self.collector) is not SglangReuseACodeTrialCollector:
+                raise ValueError('SGLANG_CODE_LIVE_COLLECTOR_REQUIRED')
+            try:
+                path_receipt=self.path_capture(plan)
+                if not code_path_verified(plan,path_receipt,expected=self.expected,image_sha256=self.collector.image_sha256):
+                    raise ValueError()
+            except Exception:
+                raise ValueError('SGLANG_CODE_LIVE_PATH_UNQUALIFIED') from None
         try:
             originals = self.collector(plan)
         except Exception:
             raise ValueError('SGLANG_FIELD_ORIGINAL_COLLECTION_UNAVAILABLE') from None
         review = review_field_trials(plan, originals, expected=self.expected,
-                                     verify_capture=self.verify_capture)
+                                     verify_capture=self.verify_capture,target_identity=self.target_identity)
+        if probe_review is not None:review['runtime_input_preflight']=probe_review
+        if self.path_capture is not None:
+            review['installed_source_path_receipt_sha256']=sha256_hex(canonical_json(vars(path_receipt)))
+            review['collection']=self.collector.snapshot()
+            review['strict_scope_closed']=len(review['resolved_fields'])==len(plan.fields)
+            review['conditional_allowed_profile']={
+                'current_policy_allows_request_selection':False,'allowed_profile_tested':False,
+                'basis':'current strict field decisions and approved normal-code receipts only',
+                'other_configuration_or_native_route_applicability_resolved':False}
         resolved = review['resolved_fields']
         qualified = [row for row in review['trials'] if row['qualified']]
         normals = [row for row in qualified if row['phase'] in {'before', 'after'}]

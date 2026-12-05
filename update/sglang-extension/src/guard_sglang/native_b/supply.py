@@ -25,7 +25,9 @@ PINS = {
     "sglang_request_identity_sensor.py.txt": "294bfef6e1a15c7b8d3fb3ebc786eaf919de738256229ef3020854ddd6ff231e",
     "sglang_sealed_session.py.txt": "8d278ced5f63e746efb6790e33e89490181be1e99f264b082d34f43fc82b0db1",
     "sglang_profiler_sensor.py.txt": "3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5",
-    "sglang_supply_sensor.py.txt": "40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219",
+    "sglang_supply_sensor.py.txt": "fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e",
+    "sglang_supply_sensor_53560a1c6818.py.txt": "53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2",
+    "sglang_supply_sensor_40da92270c24.py.txt": "40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219",
     "sglang_supply_sensor_00a021ee1024.py.txt": "00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596",
     "sglang_supply_sensor_bc6fcc017088.py.txt": "bc6fcc0170886d837919566914267ee16ab3e5e92904ddcbf08e7427e77f6de3",
     "sglang_supply_sensor_1364b0ba2ef0.py.txt": "1364b0ba2ef0aab02920fd481e820ff457cbd2825cc0612c6f0749a6217831f3",
@@ -65,6 +67,10 @@ def lifecycle_base():
 def _sensor_resource(expected_sha256=None):
     if expected_sha256 is None or expected_sha256==PINS['sglang_supply_sensor.py.txt']:
         return _resource('sglang_supply_sensor.py.txt')
+    if type(expected_sha256) is str and expected_sha256==PINS['sglang_supply_sensor_53560a1c6818.py.txt']:
+        return _resource('sglang_supply_sensor_53560a1c6818.py.txt')
+    if type(expected_sha256) is str and expected_sha256==PINS['sglang_supply_sensor_40da92270c24.py.txt']:
+        return _resource('sglang_supply_sensor_40da92270c24.py.txt')
     if expected_sha256==PINS['sglang_supply_sensor_00a021ee1024.py.txt']:
         return _resource('sglang_supply_sensor_00a021ee1024.py.txt')
     if type(expected_sha256) is str and expected_sha256==PINS['sglang_supply_sensor_bc6fcc017088.py.txt']:
@@ -91,13 +97,14 @@ def _assets(version, slot, session, *, sensor_sha256=None):
         "sglang_supply_sources.json": _resource("sglang_supply_sources.json"),
     }
     if slot=='supconsumption' and sha256_hex(result['guard_supply_sensor.py']) in (
-            PINS['sglang_supply_sensor.py.txt'],PINS['sglang_supply_sensor_b92ca5d89ec2.py.txt'],
+            PINS['sglang_supply_sensor.py.txt'],PINS['sglang_supply_sensor_53560a1c6818.py.txt'],PINS['sglang_supply_sensor_40da92270c24.py.txt'],PINS['sglang_supply_sensor_b92ca5d89ec2.py.txt'],
             PINS['sglang_supply_sensor_00a021ee1024.py.txt']):
         raw=files(__package__).joinpath('renderer_provenance.py').read_bytes()
         if sha256_hex(raw)!='d306fb5fbe04bffa9dc239b59f1c99832d2c61702558f1a34bbc6eaf9982bfb2':
             raise ValueError('SGLANG_RENDERER_PROVENANCE_ASSET_CHANGED')
         result['guard_renderer_provenance.py']=raw
-    if slot=='supconsumption' and sha256_hex(result['guard_supply_sensor.py'])==PINS['sglang_supply_sensor.py.txt']:
+    if slot=='supconsumption' and sha256_hex(result['guard_supply_sensor.py']) in (
+            PINS['sglang_supply_sensor.py.txt'],PINS['sglang_supply_sensor_53560a1c6818.py.txt'],PINS['sglang_supply_sensor_40da92270c24.py.txt']):
         raw=files(__package__).joinpath('source_provenance.py').read_bytes()
         if sha256_hex(raw)!='8e580a4c1e68f54a3c5b527ceaf8f1e54a51a76e80d91039a81cbd2034fc4f45':
             raise ValueError('SGLANG_SOURCE_PROVENANCE_ASSET_CHANGED')

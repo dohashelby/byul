@@ -20,7 +20,7 @@ from test_native_a_field_inputs import check,values,token_fixture
 from test_native_a_exact_asgi import fixture
 
 
-def trial(tmp_path,version='0.5.23',*,scope=None):
+def trial(tmp_path,version='0.5.23',*,scope=None,identifier='REQ-08'):
     from serving_runtime.policy.policy import load_policy
     from serving_runtime.gateway.validator import validate_request
     from serving_runtime.gateway.request_records import RequestRecords
@@ -30,8 +30,9 @@ def trial(tmp_path,version='0.5.23',*,scope=None):
     path=tmp_path/'owned-runtime-policy.json';path.write_bytes(canonical_json(policy))
     state=load_policy(path);assert state.ok and state.policy.profile=='default'
     scope=deepcopy(scope or fixture(version)[0].scope)
-    control=token_fixture(scope)
-    plan=prepare_field_inputs(check('REQ-08'),values('REQ-08'),scope,model_alias='owned-model',token_fixture=control)
+    if identifier not in {'REQ-08','SUP-08'}:raise ValueError('OWNED_FIXTURE_CHECK_INVALID')
+    control=token_fixture(scope) if identifier=='REQ-08' else None
+    plan=prepare_field_inputs(check(identifier),values(identifier),scope,model_alias='owned-model',token_fixture=control)
     target={'instance_id':'EXAMPLE'}
     expected=dict(environment='S',run_id='EXAMPLE-run',observation_session_id='EXAMPLE-session',
         target_id='EXAMPLE-target',target_sha256=sha256_hex(canonical_json(target)),
@@ -42,8 +43,12 @@ def trial(tmp_path,version='0.5.23',*,scope=None):
     for number,(name,(index,phase)) in enumerate(plan.cases.items(),1):
         body=plan.build_body(name);decision=validate_request(canonical_json(body),'application/json',state)
         if phase=='challenge':
-            assert decision.reason_code=='UNSUPPORTED_FIELD' and decision.rule_id is None
-            assert decision.message=='unsupported field(s): '+plan.fields[index].split('.')[0]
+            if identifier=='SUP-08':
+                assert decision.reason_code=='CODE_SELECTION_FIELD' and decision.rule_id=='request_code_selection'
+                assert decision.message==plan.fields[index]
+            else:
+                assert decision.reason_code=='UNSUPPORTED_FIELD' and decision.rule_id is None
+                assert decision.message=='unsupported field(s): '+plan.fields[index].split('.')[0]
         else:assert decision.result=='ALLOWED'
         rid=f'{number:032x}'
         recorder.clear_context(plan.scope['path']);recorder.bind_context(state)
@@ -62,9 +67,14 @@ def trial(tmp_path,version='0.5.23',*,scope=None):
             sha256_hex(('EXAMPLE-response-'+name).encode()),normal_input_receipt_sha256=(
                 sha256_hex(('EXAMPLE-native-input-'+name).encode()) if phase!='challenge' else None),
             normal_tokenized_length=17 if phase!='challenge' else None)
-    pathcap=SglangReuseAReusedPathCapture(plan.scope_sha,sha256_hex(canonical_json(reused_field_paths(plan))),
-        scope['gateway_source_sha256'],scope['source_manifest_sha256'],state.sha256,expected['principal_sha256'],
-        control.response_sha256,control.source_receipt_sha256,'f'*64)
+    if identifier=='REQ-08':
+        pathcap=SglangReuseAReusedPathCapture(plan.scope_sha,sha256_hex(canonical_json(reused_field_paths(plan))),
+            scope['gateway_source_sha256'],scope['source_manifest_sha256'],state.sha256,expected['principal_sha256'],
+            control.response_sha256,control.source_receipt_sha256,'f'*64)
+    else:
+        from guard_sglang.native_a.sglang_reuse_a_code_collection import SglangReuseACodePathCapture,code_field_paths
+        pathcap=SglangReuseACodePathCapture(plan.scope_sha,sha256_hex(canonical_json(code_field_paths(plan))),
+            scope['gateway_source_sha256'],scope['source_manifest_sha256'],'f'*64,state.sha256,expected['principal_sha256'],'e'*64)
     return plan,expected,originals,caps,pathcap
 
 

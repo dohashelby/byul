@@ -236,6 +236,7 @@ class SupplyExecution:
         return draft
 
     def _body_file_collector(self, consumption, capture, env, collection, output):
+        from .native_b.dependency_diagnostics import review_dependency_diagnostics
         from .native_b.source_consumption import correlate_worker_body_files
         from .native_b.supply import validate_supply_receipt
 
@@ -243,6 +244,15 @@ class SupplyExecution:
                                                consumption["body_file_receipt_sha256"], 262144)
         if "guard_source_provenance.py" not in validate_supply_receipt(receipt):
             raise ValueError("SGLANG_SUP04_BODY_FILE_OBSERVER_REQUIRED")
+
+        try:
+            diagnostics = review_dependency_diagnostics(
+                capture, receipt, environment_ref=env.ref().model_dump(mode="json"),
+                target_sha256=collection["target_sha256"])
+        except (KeyError, TypeError, ValueError):
+            diagnostics = {"schema": "guard-sglang-bound-dependency-diagnostics/1",
+                           "status": "DEPENDENCY_DIAGNOSTIC_ORIGINAL_UNVERIFIED", "whole_check_verified": False}
+        output.append(("dependency-callback-diagnostics.json", canonical_json(diagnostics)))
 
         def collected(records, probe, probe_config, batches):
             try:

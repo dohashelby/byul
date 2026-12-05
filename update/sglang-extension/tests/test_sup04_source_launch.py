@@ -58,5 +58,9 @@ def test_supply_executor_consumes_same_batches_without_changing_original(monkeyp
     consume(records, probe, config, batches)
     assert archive == [
         ("source-original.json", b"original"),
+        ("dependency-callback-diagnostics.json", canonical_json({
+            "schema": "guard-sglang-bound-dependency-diagnostics/1",
+            "status": "DEPENDENCY_DIAGNOSTIC_ORIGINAL_UNVERIFIED", "whole_check_verified": False,
+        })),
         ("worker-body-file-correspondence.json", canonical_json({"whole_scope_complete": False})),
     ]

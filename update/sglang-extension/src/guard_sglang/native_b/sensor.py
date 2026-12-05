@@ -27,6 +27,7 @@ PROFILE = 'sglang-source-bound-supply-candidate-v1'
 DISPATCH_HELPER_SHA256 = '3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'
 RENDERER_PROBE_SHA256 = 'd306fb5fbe04bffa9dc239b59f1c99832d2c61702558f1a34bbc6eaf9982bfb2'
 SOURCE_FILE_PROBE_SHA256 = '8e580a4c1e68f54a3c5b527ceaf8f1e54a51a76e80d91039a81cbd2034fc4f45'
+WORKER_DEPENDENCY_PROBE_SHA256 = 'fb4c1339254f57ad527068403895a1b80fa469e77cfd0763b34d1cefaf31fa3a'
 SCHEMA = 'guard-sglang-supply-candidate-recording/1'
 SLOTS = ('sup07', 'sup12', 'supconsumption')
 CACHE = 'sglang.kernels.jit.utils.compile.cache'
@@ -804,11 +805,73 @@ def sglang_reuse_b_source_file_probe(module,file_reader,expected_sha256,helper,b
     return probe
 
 
+def sglang_reuse_b_worker_dependency_probe(module,expected_sha256,config,sink,helper,base):
+    if all(value is None for value in (module,expected_sha256,config,sink)):return None
+    if (type(module) is not types.ModuleType or expected_sha256!=WORKER_DEPENDENCY_PROBE_SHA256
+            or not callable(sink) or type(config) is not dict):
+        raise ValueError('SGLANG_SUPPLY_WORKER_DEPENDENCY_PROBE_UNVERIFIED')
+    if type(vars(module).get('__file__')) is not str:
+        raise ValueError('SGLANG_SUPPLY_WORKER_DEPENDENCY_PROBE_UNVERIFIED')
+    source=helper._dependency(vars(module)['__file__'],expected_sha256)
+    compiled=compile(source,vars(module)['__file__'],'exec',dont_inherit=True,optimize=0)
+    definitions={code.co_name:code for code in compiled.co_consts if type(code) is types.CodeType}
+    functions=[]
+    for name in ('canonical','sha','dependencies','stamp','_snapshot','observe','create_current_worker_collector'):
+        function=vars(module).get(name);expected=definitions.get(name)
+        if (type(function) is not types.FunctionType or function.__globals__ is not vars(module) or expected is None
+                or base.code_digest(function.__code__)!=base.code_digest(expected)):
+            raise ValueError('SGLANG_SUPPLY_WORKER_DEPENDENCY_PROBE_UNVERIFIED')
+        functions.append((name,function,function.__code__))
+    collector=module.create_current_worker_collector(config,sink)
+    def collect(trigger):
+        if any(vars(module).get(name) is not function or function.__code__ is not code
+                or function.__globals__ is not vars(module) for name,function,code in functions):
+            collector.status['gap']='dependency_probe_callback_changed'
+            return None
+        return collector(trigger)
+    collect.status=collector.status
+    return collect
+
+
+def sglang_reuse_b_dependency_status(probe,*,positive_body,invoked,result,raised):
+    status=getattr(probe,'status',None)
+    allowed=('dependency_collection_or_private_export_unconfirmed','inherited_dependency_collector_inactive',
+        'dependency_probe_callback_changed','dependency_probe_status_unverified')
+    valid=bool(type(status) is dict and set(status)=={'attempted','export_callback_returned','gap'}
+        and all(type(status[k]) is bool for k in ('attempted','export_callback_returned'))
+        and (status['gap'] is None or type(status['gap']) is str and status['gap'] in allowed))
+    gap=status['gap'] if valid else 'dependency_probe_status_unverified'
+    exported=bool(not raised and type(result) is dict)
+    if not positive_body:decision='suppressed_native_body_return_unverified'
+    elif raised:decision='callback_raised'
+    elif exported:decision='export_callback_returned'
+    elif gap=='dependency_probe_callback_changed':decision='source_callback_changed'
+    elif gap=='inherited_dependency_collector_inactive':decision='inherited_inactive'
+    elif valid and status['attempted']:decision='already_attempted_or_in_progress'
+    else:decision='callback_return_unconfirmed'
+    return {'positive_python_body_return':positive_body,'invocation_requested':invoked,'callback_raised':raised,
+        'export_for_this_call':exported,'export_packet_has_gaps':bool(result.get('gaps')) if exported else None,
+        'collector_attempted':status['attempted'] if valid else None,
+        'export_callback_returned_cumulative':status['export_callback_returned'] if valid else None,
+        'collector_gap':gap,'decision':decision,'collector_source_sha256':WORKER_DEPENDENCY_PROBE_SHA256}
+
+
 def configure(base, release, private, helper, slot, *, dispatch_probe=None, profile_registry=None,
               model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
               reader_dependency_inventory=False,renderer_probe_module=None,expected_renderer_probe_sha256=None,
               expected_renderer_source_sha256=None,reader_task_result_monitor=False,
-              source_file_probe_module=None,source_file_reader_module=None,expected_source_file_probe_sha256=None):
+              source_file_probe_module=None,source_file_reader_module=None,expected_source_file_probe_sha256=None,
+              worker_dependency_module=None,expected_worker_dependency_sha256=None,worker_dependency_config=None,worker_dependency_sink=None):
+    dependency_requested=any(value is not None for value in
+        (worker_dependency_module,expected_worker_dependency_sha256,worker_dependency_config,worker_dependency_sink))
+    if dependency_requested and (slot!='supconsumption' or model_load_probe_module is None):
+        raise ValueError('SGLANG_SUPPLY_WORKER_DEPENDENCY_SLOT_OR_BODY_PROBE_INVALID')
+    if dependency_requested and (type(worker_dependency_config) is not dict
+            or type(worker_dependency_config.get('artifact_config')) is not dict
+            or worker_dependency_config['artifact_config'].get('version')!=release['version']):
+        raise ValueError('SGLANG_SUPPLY_WORKER_DEPENDENCY_VERSION_INVALID')
+    dependency_probe=sglang_reuse_b_worker_dependency_probe(worker_dependency_module,expected_worker_dependency_sha256,
+        worker_dependency_config,worker_dependency_sink,helper,base)
     if slot!='supconsumption' and any(v is not None for v in
             (source_file_probe_module,source_file_reader_module,expected_source_file_probe_sha256)):
         raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PROBE_SLOT_INVALID')
@@ -1107,6 +1170,22 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                                 **({'python_load_body_boundary':body_receipt,'python_load_body_runtime_support':runtime_support} if load_probe is not None else {})})
                         except Exception:
                             pass
+                    if dependency_probe is not None and metadata is not None and metadata['source_verified']:
+                        # Separate private sidecar, never inflate this journal
+                        # or replace a foreign profiler/callback. Collection
+                        # failure cannot change the native return/exception.
+                        positive=bool(phase=='RETURN' and body_receipt is not None and body_receipt['python_body_return_observed'])
+                        exported=None;raised=False
+                        if positive:
+                            try:exported=dependency_probe({'point':point,'source_module':module,'operation':metadata['operation'],
+                                'source_sha256':source[module],'body_code_sha256':metadata['body_code_sha256'],
+                                'source_context':base._context(),'python_load_body_boundary':body_receipt})
+                            except Exception:raised=True
+                        try:observer.emit('SG_SUPPLY_DEPENDENCY_STATUS',{
+                            'point':point,'source_module':module,'operation':metadata['operation'],
+                            'source_sha256':source[module],'body_code_sha256':metadata['body_code_sha256'],'native_phase':phase,
+                            **sglang_reuse_b_dependency_status(dependency_probe,positive_body=positive,invoked=positive,result=exported,raised=raised)})
+                        except Exception:pass
             return observed
 
         def sglang_reuse_b_consumption_wrapper(self, module, point, original):
@@ -1447,7 +1526,8 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             expected_helper_sha256, expected_sealed_sha256, allow_sealed=False, profile_registry=None,
             model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False,
             reader_dependency_inventory=False,expected_renderer_source_sha256=None,
-            expected_renderer_probe_sha256=None,reader_task_result_monitor=False,source_file_provenance=False):
+            expected_renderer_probe_sha256=None,reader_task_result_monitor=False,source_file_provenance=False,
+            worker_dependency_module=None,expected_worker_dependency_sha256=None,worker_dependency_config=None,worker_dependency_sink=None):
     global _BASE
     if (_BASE is not None or type(allow_sealed) is not bool or type(source_file_provenance) is not bool
             or source_file_provenance and slot!='supconsumption'):
@@ -1491,7 +1571,9 @@ def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
             renderer_probe_module=renderer_module,expected_renderer_probe_sha256=expected_renderer_probe_sha256,
             expected_renderer_source_sha256=expected_renderer_source_sha256,reader_task_result_monitor=reader_task_result_monitor,
             source_file_probe_module=source_file_module,source_file_reader_module=source_file_reader,
-            expected_source_file_probe_sha256=SOURCE_FILE_PROBE_SHA256 if source_file_provenance else None)
+            expected_source_file_probe_sha256=SOURCE_FILE_PROBE_SHA256 if source_file_provenance else None,
+            worker_dependency_module=worker_dependency_module,expected_worker_dependency_sha256=expected_worker_dependency_sha256,
+            worker_dependency_config=worker_dependency_config,worker_dependency_sink=worker_dependency_sink)
         if allow_sealed:
             filename = ROOT/'guard_sealed_session.py'
             sealed = types.ModuleType('_guard_sglang_supply_sealed_'+slot)

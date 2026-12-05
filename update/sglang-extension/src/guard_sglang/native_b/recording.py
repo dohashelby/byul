@@ -11,7 +11,7 @@ from .backend_records import sglang_reuse_b_backend
 from .renderer_consumption import valid_provenance
 from .reader_parent_results import valid_monitor as valid_parent_monitor,valid_event as valid_parent_event
 
-PARENT_RESULT_SENSORS=frozenset({'00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596',
+PARENT_RESULT_SENSORS=frozenset({'fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2','00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596',
     '40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219'})
 
 FLAGS = {'gpu_completion_verified', 'whole_scope_complete'}
@@ -276,6 +276,7 @@ def parse_recording(raw, prepared):
     task_active,loader_tasks={},[]
     parent_results=[];consumed_tasks=set()
     worker_active,worker_configs={},[]
+    dependency_status=[]
     for index, line in enumerate(lines):
         item = strict_json(line, limit=16384)
         if (type(item) is not dict or set(item) != {'seq', 'event', 'payload', 'monotonic_ns', 'previous_sha256'}
@@ -549,7 +550,7 @@ def parse_recording(raw, prepared):
             model_fields = MODEL_FIELDS <= set(p)
             provenance_fields={'source_body_file_before','source_body_file_after'}
             provenance=provenance_fields<=set(p)
-            if provenance and (prepared['assets']['guard_supply_sensor.py']['sha256']!='40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219'
+            if provenance and (prepared['assets']['guard_supply_sensor.py']['sha256'] not in ('40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2','fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e')
                     or prepared['assets'].get('guard_source_provenance.py',{}).get('sha256')!=sensor.SOURCE_FILE_PROBE_SHA256):
                 raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PRODUCER_UNSUPPORTED')
             if (slot != 'supconsumption' or set(p) not in [fields|receipt|extra for fields in (WORKER_CONFIG_FIELDS,
@@ -607,6 +608,44 @@ def parse_recording(raw, prepared):
                 elif p['config_reference_after'] != p['config_reference_before']:
                     gaps.add('supply_worker_config_reference_not_stable')
             if not qualified: gaps.add('supply_worker_config_source_unverified')
+        elif event=='SG_SUPPLY_DEPENDENCY_STATUS':
+            fields={'point','source_module','operation','source_sha256','body_code_sha256','native_phase',
+                'positive_python_body_return','invocation_requested','callback_raised','export_for_this_call','export_packet_has_gaps',
+                'collector_attempted','export_callback_returned_cumulative','collector_gap','decision','collector_source_sha256'}
+            boolean=('positive_python_body_return','invocation_requested','callback_raised','export_for_this_call')
+            nullable=('export_packet_has_gaps','collector_attempted','export_callback_returned_cumulative')
+            decisions=('suppressed_native_body_return_unverified','callback_raised','export_callback_returned',
+                'source_callback_changed','inherited_inactive','already_attempted_or_in_progress','callback_return_unconfirmed')
+            allowed_gaps=('dependency_collection_or_private_export_unconfirmed','inherited_dependency_collector_inactive',
+                'dependency_probe_callback_changed','dependency_probe_status_unverified')
+            if (prepared['assets']['guard_supply_sensor.py']['sha256']!='fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e'
+                    or slot!='supconsumption' or set(p)!=fields or p['point']!='ModelRunner.load_model'
+                    or p['source_module']!=sensor.MODEL_RUNNER or not _integer(p['operation'],1)
+                    or p['source_sha256']!=sources[sensor.MODEL_RUNNER] or not _hash(p['body_code_sha256'])
+                    or type(p['native_phase']) is not str or p['native_phase'] not in ('RETURN','RAISE')
+                    or any(type(p[k]) is not bool for k in boolean)
+                    or any(p[k] is not None and type(p[k]) is not bool for k in nullable)
+                    or p['collector_gap'] is not None and (type(p['collector_gap']) is not str or p['collector_gap'] not in allowed_gaps)
+                    or type(p['decision']) is not str or p['decision'] not in decisions
+                    or p['collector_source_sha256']!=sensor.WORKER_DEPENDENCY_PROBE_SHA256):
+                raise ValueError('SGLANG_SUPPLY_DEPENDENCY_STATUS_INVALID')
+            matches=[call for call in worker_configs if call['operation']==p['operation']
+                and call['phase']==p['native_phase'] and all(call[k]==p[k] for k in ('point','source_module','source_sha256','body_code_sha256'))]
+            if len(matches)!=1:raise ValueError('SGLANG_SUPPLY_DEPENDENCY_STATUS_PAIR_INVALID')
+            call=matches[0];positive=bool(call['phase']=='RETURN' and call.get('python_load_body_boundary') is not None)
+            if any(previous['operation']==p['operation'] for previous in dependency_status):
+                raise ValueError('SGLANG_SUPPLY_DEPENDENCY_STATUS_DUPLICATE')
+            if (p['positive_python_body_return']!=positive or p['invocation_requested']!=positive
+                    or p['callback_raised'] and (not positive or p['export_for_this_call'])
+                    or p['export_for_this_call'] and (not positive or type(p['export_packet_has_gaps']) is not bool)
+                    or not p['export_for_this_call'] and p['export_packet_has_gaps'] is not None
+                    or not positive and p['decision']!='suppressed_native_body_return_unverified'
+                    or p['callback_raised'] and p['decision']!='callback_raised'
+                    or p['export_for_this_call'] and p['decision']!='export_callback_returned'):
+                raise ValueError('SGLANG_SUPPLY_DEPENDENCY_STATUS_ACCOUNTING_INVALID')
+            dependency_status.append({**p,'observed_ns':stamp,'record_seq':index,
+                'source_pair_verified':call['source_pair_verified'],'native_return_seq':call['return_seq'],
+                'private_file_durability_verified':False,'actual_device_completion_verified':False})
         elif event=='SG_SUPPLY_READER_SCOPE':
             monitor=p.get('native_reader_monitor')
             if (type(monitor) is dict and 'parent_results' in monitor
@@ -722,6 +761,7 @@ def parse_recording(raw, prepared):
         **({'reader_native_calls':native_calls} if any('native_reader_monitor' in s for s in reader_scopes)
             or any('native_reader_monitor' in s[0] for s in reader_active.values()) else {}),
         'worker_config_references':worker_configs,
+        **({'worker_dependency_status':dependency_status} if dependency_status else {}),
         'source_modules_observed': sorted(ready),
         'observer_installations': dict(sorted(installations.items())),
         'source_modules_rejected': sorted(rejected),

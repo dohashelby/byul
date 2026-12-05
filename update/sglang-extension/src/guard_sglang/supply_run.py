@@ -117,6 +117,7 @@ def execute_prepared_supply_run(store_path, receipt):
                      "deployment-admission-review.json", "changed-copy-review.json",
                      "installed-source-consumption.json", "record-set-review.json", "active-record-source-links.json",
                      "worker-body-file-correspondence.json", "source-launch-mount.json",
+                     "dependency-callback-diagnostics.json",
                      "probe_log.jsonl",
                  }}}
                 for item in evidence

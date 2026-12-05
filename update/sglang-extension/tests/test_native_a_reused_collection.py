@@ -33,17 +33,22 @@ from test_native_a_input_eager import load
 import test_native_a_input_path as inputs
 
 
-def setup(tmp_path,monkeypatch,version,*,scope_updates=None):
+def setup(tmp_path,monkeypatch,version,*,scope_updates=None,identifier='REQ-08'):
     sensor=inputs.sensor
-    assets,private,prepared=evidence_contract('sglang_owned_input_session',version,slot='req08')
+    slot='req08' if identifier=='REQ-08' else 'sup08'
+    assets,private,prepared=evidence_contract('sglang_owned_input_session',version,slot=slot)
     context=immutable_base._context()
-    scope=deepcopy(exact_fixture(version)[0].scope);keyfile=sensor.session_paths('req08')[1]
+    scope=deepcopy(exact_fixture(version)[0].scope);keyfile=sensor.session_paths(slot)[1]
     scope.update(scope_updates or {})
     scope.update(identity_session_sha256=prepared['private_files'][keyfile]['sha256'],
                  context_sha256=sha256_hex(canonical_json(context)))
-    plan,expected,originals,caps,pathcap=trial(tmp_path,version,scope=scope)
-    prepared=evidence_contract('sglang_owned_reused_input_cohort_prepare',prepared,
-        check('REQ-08'),values('REQ-08'),scope)
+    plan,expected,originals,caps,pathcap=trial(tmp_path,version,scope=scope,identifier=identifier)
+    if identifier=='REQ-08':
+        prepared=evidence_contract('sglang_owned_reused_input_cohort_prepare',prepared,
+            check('REQ-08'),values('REQ-08'),scope)
+    else:
+        from guard_sglang.native_a.sglang_reuse_a_code_collection import prepare_code_cohort
+        prepared=prepare_code_cohort(prepared,check(identifier),values(identifier),scope)
     recipe=evidence_contract('sglang_owned_input_cohort_bootstrap',prepared)
     _,key,_=decode_key(private[keyfile]);permits=tmp_path/'permits';permits.mkdir(mode=0o700)
     members=tmp_path/'members';members.mkdir(mode=0o700)
@@ -57,7 +62,7 @@ def setup(tmp_path,monkeypatch,version,*,scope_updates=None):
     monkeypatch.setattr(inputs,'TM_SOURCE',inputs.TM_SOURCE.replace(
         b'async def _send_one_request(self, tokenized_obj): return None',
         b'async def _send_one_request(self, tokenized_obj):\n        return self.on_original_send(tokenized_obj)'))
-    assets,private,prepared,base,helper,observer,writer,modules=inputs.fixture(tmp_path,monkeypatch,version,
+    assets,private,prepared,base,helper,observer,writer,modules=inputs.fixture(tmp_path,monkeypatch,version,slot=slot,
         bundle=(assets,private,prepared),configure_kwargs=dict(request_context=registry.request_context,
             asgi_middleware=middleware,native_membership=bridge))
     writer.context=context
@@ -160,7 +165,7 @@ def setup(tmp_path,monkeypatch,version,*,scope_updates=None):
                 identity=[1,3+index,ctx['uid'],stat.S_IFREG|0o600,len(raw),1,1],wire_b64=base64.b64encode(raw).decode(),
                 context_before=ctx,context_after=ctx,same_executable_before=True,same_executable_after=True)
         packet=dict(schema=SCHEMA,session=prepared['session'],
-            settings_sha256=prepared['assets']['input-path-req08-settings.json']['sha256'],action='seal',
+            settings_sha256=prepared['assets'][Path(sensor.session_paths(slot)[0]).name]['sha256'],action='seal',
             sealed_marker_verified=True,directory_identity=[1,2,ctx['uid'],stat.S_IFDIR|0o700,0,1,1],
             reader_context={**ctx,'pid':ctx['pid']+100},started_ns=now,finished_ns=now+1,producer_authenticated=False,
             files=[packet_file(r,c,i) for i,(r,c) in enumerate([(raw,ctx),*child_records])])
@@ -172,9 +177,27 @@ def setup(tmp_path,monkeypatch,version,*,scope_updates=None):
     def qualify(**kw):
         candidates=kw['candidates'];member=kw['membership']['capture'];row=candidates['cases'][0]
         assert row['native_membership_binding']['record_sha256']==member['record_sha256']
+        if identifier=='SUP-08':
+            from guard_sglang.native_a.sglang_reuse_a_normal_code import SglangReuseAApprovedCodeCapture
+            assert len(row['python_code_candidates'])==1
+            return SglangReuseAApprovedCodeCapture(version,kw['case_binding_sha256'],candidates['scope_sha256'],
+                kw['candidate_sha256'],kw['source_original_sha256'],'f'*64,expected['runtime_policy_sha256'],
+                expected['principal_sha256'],row['python_code_candidates'][0]['source_sha256'],'e'*64)
         return SglangReuseANormalInputCapture(version,kw['case_binding_sha256'],candidates['scope_sha256'],
             kw['candidate_sha256'],kw['source_original_sha256'],plan.scope['source_manifest_sha256'],
             expected['runtime_policy_sha256'],expected['principal_sha256'],'e'*64)
+    if identifier=='SUP-08':
+        from guard_sglang.native_a.sglang_reuse_a_code_collection import SglangReuseACodeTrialCollector
+        from guard_sglang.native_a.sglang_reuse_a_factory import executor_factory
+        collector=SglangReuseACodeTrialCollector(prepared,check(identifier),values(identifier),expected=expected,
+            image_sha256='f'*64,send_case=send,capture_native=capture,verify_normal=qualify,private_session_original=private[keyfile])
+        collector.unit_holder=holder
+        ex=executor_factory('input_validation','sglang-owned-strict-code-selection',version)({
+            'sglang_owned_strict_code_live':dict(scope=scope,policy_values_sha256=plan.policy_sha,model_alias='owned-model',
+                expected=expected,collector=collector,path_capture=lambda actual:pathcap,local_example=True)})
+        env=types.SimpleNamespace(engine=types.SimpleNamespace(name='sglang',version=version),data_origin=DataOrigin.EXAMPLE,
+            ref=lambda:Ref.model_validate(plan.scope['environment_ref']))
+        return plan,collector,ex,env,events
     collector=evidence_contract('sglang_owned_reused_trial_collector',prepared,check('REQ-08'),values('REQ-08'),
         expected=expected,send_case=send,capture_native=capture,verify_normal=qualify,
         private_session_original=private[keyfile])

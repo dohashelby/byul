@@ -56,8 +56,8 @@ on every call, and only the slot identity accepts that one declared wrapper.
 A shared point stays out of stacking (the module stays callback-owned) when
 stacking would break a check instead of preserving it:
 
-- the /14 initialization and /15 profiler members compare the slot's own code
-  object with their pins (no unwrap), and base function points (module-level
+- the /14 initialization, /15 profiler and /12 stream members compare the slot's
+  own code object with their pins (no unwrap), and base function points (module-level
   functions, route handler registration identity) bind the exact function;
 - the execution-link assignment/grammar wrappers and the kernel-bounds wrappers
   accept only the native function or themselves in the slot (no outer wrapper);
@@ -71,6 +71,13 @@ stacking would break a check instead of preserving it:
 
 The callback instruments a stacked module exactly once: inside the lifecycle step
 when the lifecycle source check passed, otherwise after the native load as before.
+
+Composed lifecycle profiles (`lifecycle_members`): the /37·/38 campaign composites
+and, when the source tree carries `guard.adapters.vllm_lifecycle_release_catalog`,
+its release composites (campaign /41·/42: initialization, profiler and termination
+over the /8 release rows; stream /43·/44: /12 over the /8 release rows). The
+points and claimed modules of each profile come from its members' own tables.
+Without that catalog only /37·/38 compose; any other profile keeps the Finders.
 
 Sensor files are unchanged; the chain bytes (and so its SHA-256) carry the table.
 """
@@ -320,36 +327,113 @@ def render(parts, *, roots=None, composed=(), stacked=None):
     return (header + _TEMPLATE).encode()
 
 
-def lifecycle_wrap_points():
-    """{module: points} whose attributes the campaign lifecycle members replace (/8 base, /14 initialization,
-    /15 profiler). The /23 termination member observes its targets through PEP 669 code events and
-    replaces no attribute, so a callback wrapper installed after it does not disturb it. /25 and the
-    0.30.0 release rows change source pins only."""
-    from guard.adapters import vllm_initialization_sensor as initialization
+# Members the /37·/38 composites configure over the /8 base (`vllm_campaign_lifecycle_sensor`).
+CAMPAIGN_MEMBERS = ('initialization', 'profiler', 'termination')
+# Adapter module of each lifecycle member file (installed unchanged; its point tables are read here).
+MEMBER_ADAPTERS = {'initialization': 'vllm_initialization_sensor', 'profiler': 'vllm_profiler_sensor',
+                   'termination': 'vllm_termination_sensor', 'stream': 'vllm_stream_buffer_sensor'}
+# Release composites after 0.31.0 (campaign /41·/42, stream /43·/44): optional until that catalog ships.
+RELEASE_CATALOG = 'guard.adapters.vllm_lifecycle_release_catalog'
+
+
+def release_catalog():
+    """The release composite catalog module, or None when this source tree does not carry it.
+
+    Only the catalog module's own absence is tolerated; any other import failure propagates.
+    """
+    import importlib
+    try:
+        return importlib.import_module(RELEASE_CATALOG)
+    except ModuleNotFoundError as error:
+        if error.name != RELEASE_CATALOG:
+            raise
+        return None
+
+
+def lifecycle_members(profile=None):
+    """Members a composed lifecycle profile configures over the /8 base, or None when the chain does
+    not compose that profile.
+
+    `None` (the default tables) and /37·/38 carry initialization, profiler and termination. A release
+    composite carries its catalog members (campaign: the same three with the release rows; stream:
+    /12 alone); release rows change source pins only, never points.
+    """
+    from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
+    if profile is None:
+        return CAMPAIGN_MEMBERS
+    if type(profile) is not str:
+        return None
+    if profile in campaign.PROFILES:
+        return CAMPAIGN_MEMBERS
+    catalog = release_catalog()
+    if catalog is None or profile not in catalog.COMPOSITE_PROFILES:
+        return None
+    members = tuple(catalog.composite_members(profile))
+    if not members or len(set(members)) != len(members) or set(members) - set(MEMBER_ADAPTERS):
+        raise ValueError('SENSOR_CHAIN_LIFECYCLE_MEMBERS_UNKNOWN')
+    return members
+
+
+def _members(profile):
+    members = lifecycle_members(profile)
+    if members is None:
+        raise ValueError('SENSOR_CHAIN_LIFECYCLE_PROFILE_UNAVAILABLE')
+    return members
+
+
+def _member_sensor(member):
+    import importlib
+    return importlib.import_module('guard.adapters.' + MEMBER_ADAPTERS[member])
+
+
+def _class_points(targets):
+    return {module: {owner + '.' + method for owner, methods in classes.items() for method in methods}
+            for module, classes in targets.items()}
+
+
+def _member_points(member):
+    """{module: points} whose attributes a member replaces. Every member compares the slot's own code
+    object with its pins (no unwrap). The /23 termination member observes its targets through PEP 669
+    code events and replaces no attribute."""
+    sensor = _member_sensor(member)
+    if member == 'initialization':
+        return {sensor.MP: set(sensor.POINTS)}
+    if member == 'profiler':
+        points = _class_points(sensor.TARGETS)
+        points.setdefault(sensor.ROUTER, set()).update((*sensor.API_POINTS, *sensor.API_POINTS.values()))
+        return points
+    if member == 'stream':
+        return _class_points(sensor.TARGETS)
+    return {}
+
+
+def lifecycle_wrap_points(profile=None):
+    """{module: points} whose attributes the lifecycle profile replaces: /8 base, then each member
+    (/14 initialization, /15 profiler, /12 stream). The /23 termination member replaces no attribute,
+    so a callback wrapper installed after it does not disturb it. /25, the 0.30.0 rows and the release
+    catalog rows change source pins only. `profile` None: the /37·/38 tables."""
     from guard.adapters import vllm_lifecycle_sensor as base
-    from guard.adapters import vllm_profiler_sensor as profiler
+    members = _members(profile)
     points = {}
     def add(module, values):
         points.setdefault(module, set()).update(values)
-    for module, classes in base.POINTS.items():
-        add(module, (owner + '.' + method for owner, methods in classes.items() for method in methods))
+    for module, values in _class_points(base.POINTS).items():
+        add(module, values)
     for module, names in base.FUNCTION_POINTS.items():
         add(module, names)
-    add(initialization.MP, initialization.POINTS)
-    for module, classes in profiler.TARGETS.items():
-        add(module, (owner + '.' + method for owner, methods in classes.items() for method in methods))
-    add(profiler.ROUTER, (*profiler.API_POINTS, *profiler.API_POINTS.values()))
+    for member in members:
+        for module, values in _member_points(member).items():
+            add(module, values)
     return {module: frozenset(values) for module, values in points.items()}
 
 
-def lifecycle_modules():
-    """Every module the campaign lifecycle Finder claims (its source pin table, all members)."""
-    from guard.adapters import vllm_initialization_sensor as initialization
+def lifecycle_modules(profile=None):
+    """Every module the lifecycle profile's Finder claims (its source pin table: /8 and each member)."""
     from guard.adapters import vllm_lifecycle_sensor as base
-    from guard.adapters import vllm_profiler_sensor as profiler
-    from guard.adapters import vllm_termination_sensor as termination
-    return frozenset({*base.SOURCE_SHA, *initialization.SOURCE_ADDITIONS, *profiler.SOURCE_ADDITIONS,
-                      *termination.SOURCE_ADDITIONS})
+    modules = set(base.SOURCE_SHA)
+    for member in _members(profile):
+        modules.update(_member_sensor(member).SOURCE_ADDITIONS)
+    return frozenset(modules)
 
 
 def callback_points(settings):
@@ -388,21 +472,19 @@ def callback_points(settings):
     return result
 
 
-def lifecycle_stackable_points():
+def lifecycle_stackable_points(profile=None):
     """{module: lifecycle points that may sit over a callback wrapper}: the /8 base class-method points.
 
-    Left out: /14 initialization and /15 profiler points (their install compares the slot's own code
-    object with their pins, without unwrapping) and /8 function points (module functions; the route
-    handler registration binds the exact function)."""
-    from guard.adapters import vllm_initialization_sensor as initialization
+    Left out: every member point of the profile (/14 initialization, /15 profiler and /12 stream
+    installs compare the slot's own code object with their pins, without unwrapping) and /8 function
+    points (module functions; the route handler registration binds the exact function)."""
     from guard.adapters import vllm_lifecycle_sensor as base
-    from guard.adapters import vllm_profiler_sensor as profiler
-    checked = {initialization.MP: set(initialization.POINTS),
-               profiler.ROUTER: {*profiler.API_POINTS, *profiler.API_POINTS.values()}}
-    for module, classes in profiler.TARGETS.items():
-        checked.setdefault(module, set()).update(owner + '.' + method for owner, methods in classes.items() for method in methods)
-    return {module: frozenset(owner + '.' + method for owner, methods in classes.items() for method in methods)
-            - checked.get(module, set()) for module, classes in base.POINTS.items()}
+    checked = {}
+    for member in _members(profile):
+        for module, values in _member_points(member).items():
+            checked.setdefault(module, set()).update(values)
+    return {module: frozenset(values) - checked.get(module, set())
+            for module, values in _class_points(base.POINTS).items()}
 
 
 def callback_strict_points():
@@ -419,8 +501,9 @@ def callback_strict_points():
     return {module: frozenset(points) for module, points in strict.items()}
 
 
-def ownership(callback_settings):
-    """The import ownership table for a campaign lifecycle part next to the callback part.
+def ownership(callback_settings, profile=None):
+    """The import ownership table for a composed lifecycle part (`profile`; None: /37·/38) next to the
+    callback part.
 
     Returns, over the modules both Finders claim, {'composed': [...], 'stacked': {module: [points]},
     'callback_owned': [...], 'stack_refused': {module: [points]}}. `stacked` lists the shared points
@@ -428,10 +511,10 @@ def ownership(callback_settings):
     the lifecycle points the callback part takes from the lifecycle part (the blocking shared points,
     or every lifecycle point of a module the callback changes as a whole).
     """
-    lifecycle = lifecycle_wrap_points()
-    stackable = lifecycle_stackable_points()
+    lifecycle = lifecycle_wrap_points(profile)
+    stackable = lifecycle_stackable_points(profile)
     strict = callback_strict_points()
-    claimed = lifecycle_modules()
+    claimed = lifecycle_modules(profile)
     composed, stacked, owned, refused = [], {}, [], {}
     for module, points in sorted(callback_points(callback_settings).items()):
         if module not in claimed:
@@ -467,17 +550,20 @@ def _prepared_manifest(directory):
 def prepared_ownership(prepared_dirs):
     """The table for prepared parts, or None when the chain keeps the parts' own Finders.
 
-    Composition needs both parts, a campaign lifecycle profile (its members' points are the
-    ones `lifecycle_wrap_points` knows) and the callback manifest's options.
+    Composition needs both parts, a composed lifecycle profile (`lifecycle_members`: the /37·/38
+    campaign composites, and the release catalog's campaign and stream composites when that catalog
+    is present) and the callback manifest's options.
     """
     if not set(COMPOSED_PARTS) <= set(prepared_dirs):
         return None
-    from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
     lifecycle = _prepared_manifest(prepared_dirs['lifecycle'])
     callbacks = _prepared_manifest(prepared_dirs['engine_callbacks'])
-    if lifecycle is None or callbacks is None or lifecycle.get('profile') not in campaign.PROFILES:
+    if lifecycle is None or callbacks is None:
         return None
-    return ownership(callbacks)
+    profile = lifecycle.get('profile')
+    if type(profile) is not str or lifecycle_members(profile) is None:
+        return None
+    return ownership(callbacks, profile)
 
 
 def pythonpath(parts, *, roots=None):

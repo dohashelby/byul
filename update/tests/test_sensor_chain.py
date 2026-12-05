@@ -457,9 +457,9 @@ def _defaults():
             if parameter.default is not inspect.Parameter.empty}
 
 
-def _table_is_consistent(table, settings):
-    lifecycle = sensor_chain.lifecycle_wrap_points()
-    stackable = sensor_chain.lifecycle_stackable_points()
+def _table_is_consistent(table, settings, profile=None):
+    lifecycle = sensor_chain.lifecycle_wrap_points(profile)
+    stackable = sensor_chain.lifecycle_stackable_points(profile)
     strict = sensor_chain.callback_strict_points()
     callback = sensor_chain.callback_points(settings)
     groups = (set(table['composed']), set(table['stacked']), set(table['callback_owned']))
@@ -571,3 +571,108 @@ def test_prepare_fixes_the_table_from_a_campaign_lifecycle_and_the_callback_opti
     assert 'import_ownership' not in other
     assert b'COMPOSED = frozenset(())' in (tmp_path / 'other' / 'sitecustomize.py').read_bytes()
     assert b'STACKED = {}\n' in (tmp_path / 'other' / 'sitecustomize.py').read_bytes()
+
+
+# Release composites after 0.31.0 (PR #326 catalog `vllm_lifecycle_release_catalog`): a stand-in catalog with
+# the same names gives one campaign-like and one stream-like composite; without the catalog nothing changes.
+RELEASE_CAMPAIGN = 'vllm-native-lifecycle-metadata/41'
+RELEASE_STREAM = 'vllm-native-lifecycle-metadata/43'
+
+
+def _release_catalog(monkeypatch):
+    import types
+    catalog = types.ModuleType(sensor_chain.RELEASE_CATALOG)
+    members = {RELEASE_CAMPAIGN: ('initialization', 'profiler', 'termination'), RELEASE_STREAM: ('stream',)}
+    catalog.COMPOSITE_PROFILES = frozenset(members)
+    catalog.composite_members = lambda profile: members[profile] if profile in members else ()
+    monkeypatch.setitem(sys.modules, sensor_chain.RELEASE_CATALOG, catalog)
+    return catalog
+
+
+def _prepare_with(tmp_path, profile, name):
+    roots = _roots(tmp_path / name)
+    for part in ('lifecycle', 'engine_callbacks'):
+        _sensor(roots[part], MARK.format(name=part))
+    (tmp_path / name / 'lifecycle' / 'manifest.json').write_text(json.dumps({'profile': profile}))
+    (tmp_path / name / 'engine_callbacks' / 'manifest.json').write_text(json.dumps(_defaults()))
+    dirs = {part: roots[part] for part in ('lifecycle', 'engine_callbacks')}
+    return sensor_chain.prepared_ownership(dirs), sensor_chain.prepare(tmp_path / name / 'out', dirs)
+
+
+def test_a_release_campaign_composite_composes_with_the_campaign_member_points(monkeypatch, tmp_path):
+    _release_catalog(monkeypatch)
+    assert sensor_chain.lifecycle_members(RELEASE_CAMPAIGN) == sensor_chain.CAMPAIGN_MEMBERS
+    # Release rows change source pins only: /8, /14 and /15 points and the /23 modules are the /38 ones.
+    assert sensor_chain.lifecycle_wrap_points(RELEASE_CAMPAIGN) == sensor_chain.lifecycle_wrap_points()
+    assert sensor_chain.lifecycle_modules(RELEASE_CAMPAIGN) == sensor_chain.lifecycle_modules()
+    table = sensor_chain.ownership(_defaults(), RELEASE_CAMPAIGN)
+    assert table == sensor_chain.ownership(_defaults())
+    assert table['stacked'][CALLBACK_OWNED] == ['InputBatch.remove_request']
+    _table_is_consistent(table, _defaults(), RELEASE_CAMPAIGN)
+    prepared, manifest = _prepare_with(tmp_path, RELEASE_CAMPAIGN, 'campaign')
+    assert prepared == table and manifest['import_ownership'] == table
+    raw = (tmp_path / 'campaign' / 'out' / 'sitecustomize.py').read_bytes()
+    stacked = {module: tuple(points) for module, points in sorted(table['stacked'].items())}
+    assert f"STACKED = {stacked!r}\n".encode() in raw
+
+
+def test_a_release_stream_composite_composes_with_the_stream_member_points(monkeypatch, tmp_path):
+    from guard.adapters import vllm_initialization_sensor as initialization
+    from guard.adapters import vllm_lifecycle_sensor as base
+    from guard.adapters import vllm_profiler_sensor as profiler
+    from guard.adapters import vllm_stream_buffer_sensor as stream
+    from guard.adapters import vllm_termination_sensor as termination
+    _release_catalog(monkeypatch)
+    assert sensor_chain.lifecycle_members(RELEASE_STREAM) == ('stream',)
+    lifecycle = sensor_chain.lifecycle_wrap_points(RELEASE_STREAM)
+    for module, classes in stream.TARGETS.items():
+        assert lifecycle[module] == {owner + '.' + method for owner, methods in classes.items() for method in methods}
+    assert 'RequestResponseCycle.send' in lifecycle['uvicorn.protocols.http.h11_impl']
+    # /8 base points stay; the /14 and /15 members are not part of a stream composite.
+    assert set(base.POINTS) <= set(lifecycle)
+    own = {module: {owner + '.' + method for owner, methods in classes.items() for method in methods}
+           for module, classes in base.POINTS.items()}
+    assert not (set(initialization.POINTS) - own.get(initialization.MP, set())) & lifecycle.get(initialization.MP, frozenset())
+    for module, classes in profiler.TARGETS.items():
+        points = {owner + '.' + method for owner, methods in classes.items() for method in methods}
+        assert not (points - own.get(module, set())) & lifecycle.get(module, frozenset()), module
+    modules = sensor_chain.lifecycle_modules(RELEASE_STREAM)
+    assert set(stream.SOURCE_ADDITIONS) <= modules and set(base.SOURCE_SHA) <= modules
+    assert not ((set(termination.SOURCE_ADDITIONS) | set(initialization.SOURCE_ADDITIONS)) - set(base.SOURCE_SHA)) & modules
+    # The /12 install compares the slot's own code object: its points never sit over a callback wrapper.
+    stackable = sensor_chain.lifecycle_stackable_points(RELEASE_STREAM)
+    for module, classes in stream.TARGETS.items():
+        assert not stackable.get(module, frozenset()) & lifecycle[module], module
+    table = sensor_chain.ownership(_defaults(), RELEASE_STREAM)
+    assert table['stacked'][CALLBACK_OWNED] == ['InputBatch.remove_request']
+    assert 'vllm.v1.engine.input_processor' in table['composed']
+    _table_is_consistent(table, _defaults(), RELEASE_STREAM)
+    prepared, manifest = _prepare_with(tmp_path, RELEASE_STREAM, 'stream')
+    assert prepared == table and manifest['import_ownership'] == table
+
+
+def test_without_the_release_catalog_only_the_campaign_composites_compose(monkeypatch, tmp_path):
+    from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
+    before = sensor_chain.ownership(_defaults())
+    monkeypatch.setitem(sys.modules, sensor_chain.RELEASE_CATALOG, None)  # import of the catalog fails as absent
+    assert sensor_chain.release_catalog() is None
+    for profile in (RELEASE_CAMPAIGN, RELEASE_STREAM):
+        assert sensor_chain.lifecycle_members(profile) is None
+        with pytest.raises(ValueError, match='^SENSOR_CHAIN_LIFECYCLE_PROFILE_UNAVAILABLE$'):
+            sensor_chain.lifecycle_wrap_points(profile)
+        prepared, manifest = _prepare_with(tmp_path, profile, profile.rpartition('/')[2])
+        assert prepared is None and 'import_ownership' not in manifest
+    assert sensor_chain.ownership(_defaults()) == before
+    for profile in campaign.PROFILES:
+        assert sensor_chain.ownership(_defaults(), profile) == before
+        prepared, manifest = _prepare_with(tmp_path, profile, 'campaign-' + profile.rpartition('/')[2])
+        assert prepared == before and manifest['import_ownership'] == before
+
+
+def test_a_release_composite_with_an_unknown_member_is_refused(monkeypatch):
+    catalog = _release_catalog(monkeypatch)
+    catalog.composite_members = lambda profile: ('stream', 'unknown')
+    with pytest.raises(ValueError, match='^SENSOR_CHAIN_LIFECYCLE_MEMBERS_UNKNOWN$'):
+        sensor_chain.lifecycle_members(RELEASE_STREAM)
+    # A profile the catalog does not list still keeps the parts' own Finders.
+    assert sensor_chain.lifecycle_members('vllm-native-lifecycle-metadata/8') is None

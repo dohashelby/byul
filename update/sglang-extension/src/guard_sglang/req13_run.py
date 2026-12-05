@@ -17,7 +17,8 @@ from guard.store.packs import get_pack
 
 from .catalog import RELEASES
 from .field_preparation import prepared_scope
-from .native_c.response_execution import OwnedResponseContentExecutor, PROFILE
+from .native_c.response_execution import PROFILE
+from .native_c.response_wire import ObservedResponseContentExecutor
 from .response_source_collection import collect_selected_response_sources
 
 
@@ -105,7 +106,7 @@ def _bind_target(chosen, env, plan, policy, attempt_id, temporary):
     return config
 
 
-class _SelectedResponseExecutor(OwnedResponseContentExecutor):
+class _SelectedResponseExecutor(ObservedResponseContentExecutor):
     def __init__(self, config, chosen, collect, expected_capture):
         super().__init__(config, runner=chosen.runner, environ=chosen.environ)
         self.chosen = chosen

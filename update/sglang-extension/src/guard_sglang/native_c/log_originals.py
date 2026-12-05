@@ -10,6 +10,7 @@ from guard.executors.log_projection import MAX_ARTIFACT_BYTES,PROFILE,PUBLIC_MAR
 from guard.executors.log_analysis_contract import STRICT_JSON_PROFILE,analyze_log_captures
 from .trial_scope import _scope
 from .field_originals import _original,_report_graph,_reader_for_report,_result_for_report
+from .log_source_projection import SGLANG_PROFILE,validate_source_projection
 
 
 def review_saved_log_projection(store,evidence_ref,*,original_name='log_samples.json'):
@@ -21,12 +22,13 @@ def review_saved_log_projection(store,evidence_ref,*,original_name='log_samples.
     raw,artifact=_original(store,evidence,original_name,MAX_ARTIFACT_BYTES)
     document=strict_json(raw,limit=MAX_ARTIFACT_BYTES)
     if (type(document) is not dict or set(document)!={'capture','encoding','redaction'}
-            or document['redaction']!=PROFILE or document['encoding']!='UTF-8 predicate projection; original values omitted'
+            or document['redaction'] not in {PROFILE,SGLANG_PROFILE} or document['encoding']!='UTF-8 predicate projection; original values omitted'
             or type(document['capture']) is not dict or document['capture'].get('schema')!='guard-log-analysis-capture/4'):
         raise ValueError('C_SAVED_LOG_PROJECTION_PROFILE_UNSUPPORTED')
     sample=document['capture'];values=policy.values.get('OBS-03')
     if not isinstance(values,dict) or sample.get('policy_values')!=values:raise ValueError('C_SAVED_LOG_POLICY_CHANGED')
-    validate_projection(sample,values)
+    if sample.get('projection_profile')!=document['redaction']:raise ValueError('C_SAVED_LOG_PROJECTION_PROFILE_UNSUPPORTED')
+    validate_source_projection(sample,values)
     replayed=analyze_log_captures(sample['captures'],values,PUBLIC_MARKERS,sample['correlation'],
         initial_gaps=sample['initial_gaps'],profile=STRICT_JSON_PROFILE)
     if sample['analysis']!=replayed or sample['coverage_gaps']!=replayed['log_coverage_gaps']:
@@ -44,7 +46,7 @@ def review_saved_log_projection(store,evidence_ref,*,original_name='log_samples.
         'policy_reported_data_origin':policy.data_origin.value,'analysis_scope':'saved protected projection only',
         'side':evidence.side.value,'attempt_id':evidence.execution.attempt_id,
         'original':{'name':artifact.name,'sha256':sha256_hex(raw),'bytes':len(raw)},
-        'projection_profile':PROFILE,'analysis_profile':STRICT_JSON_PROFILE,'analysis':replayed,
+        'projection_profile':document['redaction'],'analysis_profile':STRICT_JSON_PROFILE,'analysis':replayed,
         'projection_grammar_verified':True,'projection_analysis_recomputed':True,
         'original_collected_observations_agree':not missing,'original_uncollected_observations':sorted(missing),
         'raw_log_values_returned':False,'raw_source_replayed':False,'actual_source_authority_verified':False,
@@ -68,5 +70,5 @@ def review_saved_log_report(store,report_ref,reader_evd_ref,*,original_name='log
 def recipe_files():
     from pathlib import Path
     from guard.executors import log_projection,log_analysis_contract
-    from . import field_originals
-    return field_originals.recipe_files()|{Path(__file__),Path(log_projection.__file__),Path(log_analysis_contract.__file__)}
+    from . import field_originals,log_source_projection
+    return field_originals.recipe_files()|{Path(__file__),Path(log_source_projection.__file__),Path(log_projection.__file__),Path(log_analysis_contract.__file__)}

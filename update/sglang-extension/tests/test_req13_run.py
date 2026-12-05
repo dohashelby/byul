@@ -12,7 +12,8 @@ from guard.models import Mode, Ref, canonical_json, load_pack, sha256_hex
 from guard.store import Store
 from guard.store.packs import put_pack
 from guard_sglang import req13_run
-from guard_sglang.native_c.response_report import review_response_report
+from guard_sglang.native_c.response_wire import ARTIFACT as WIRE_ARTIFACT
+from guard_sglang.native_c.response_wire_report import review_response_wire_report
 from test_native_c_response_execution import example
 from tests.builders import policy as example_policy
 
@@ -80,8 +81,10 @@ def test_selected_guard_run_uses_the_same_plan_and_attempt_in_both_versions(tmp_
             assert not worlds[side].calls and "sglang-response-installed-source-metadata.json" not in artifacts
         else:
             assert worlds[side].calls and "sglang-response-installed-source-metadata.json" in artifacts
-            view = review_response_report(store, Ref.model_validate(result["report"]), evd.ref())
-            assert not view["whole_check_verified"]
+            assert WIRE_ARTIFACT in artifacts
+            view = review_response_wire_report(store, Ref.model_validate(result["report"]), evd.ref())
+            assert view["wire_cases_correlated_to_original_samples"]
+            assert not view["native_option_consumption_verified"] and not view["whole_check_verified"]
     with pytest.raises(FileExistsError):
         provider.evidence_contract("sglang_owned_req13_run", store.root, plan_ref,
                                    attempt_id=attempt, open_target=open_target)

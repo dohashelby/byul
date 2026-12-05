@@ -120,6 +120,13 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_req13_run_preparation": (".req13_run", "prepare_req13_run"),
     "sglang_owned_req13_run": (".req13_run", "execute_req13_run"),
     "sglang_owned_obs02_selected_rejection_originals": (".obs02_rejection_originals", "retain_selected_rejection_originals"),
+    "sglang_observed_response_content_factory": (".native_c.response_wire", "observed_response_factory"),
+    "sglang_response_wire_report": (".native_c.response_wire_report", "review_response_wire_report"),
+    "sglang_loaded_response_handler": (".native_c.response_loading", "inspect_loaded_response_handler"),
+    "sglang_loaded_response_pair": (".native_c.response_loading", "review_loaded_response_pair"),
+    "sglang_log_collection_preparation": (".native_c.log_collection", "prepare_log_collection"),
+    "sglang_log_original_collection": (".native_c.log_collection", "collect_log_originals"),
+    "sglang_collected_log_report": (".native_c.log_collection_report", "review_collected_log_report"),
     "sglang_owned_response_case_factory": (".native_c.response_execution", "response_content_factory"),
     "sglang_owned_obs02_parser_recipe": (".native_b.parser_support", "parser_support_contract"),
     "sglang_owned_obs02_configuration_episode": (".native_b.parser_effects", "review_configuration_episode"),
@@ -327,8 +334,10 @@ class SGLangProvider(EngineProvider):
             files |= observed_role_route_recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".req13_run":
             from .native_c.response_installation import recipe_files
+            from .native_c.response_loading import recipe_files as loading_recipe_files
+            from .native_c.response_wire_report import recipe_files as wire_recipe_files
 
-            files |= recipe_files()
+            files |= recipe_files() | loading_recipe_files() | wire_recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".req03_campaign":
             from .native_c.gateway_auth_launch import recipe_files
 

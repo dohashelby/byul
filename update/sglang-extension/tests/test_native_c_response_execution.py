@@ -34,7 +34,7 @@ def example(tmp_path, version, state='complete', endpoint='/v1/chat/completions'
         'served_model_name': MODEL_ID, 'host_snapshot': '/EXAMPLE-owned-snapshot', 'container_mount': '/models',
         'inventory_sha256': env.model.inventory_sha256}
     world = World(full, 'REQ-03')
-    probe = response_probe(option_outcome=200 if state == 'ignored' else 400,
+    probe = response_probe(option_outcome=200 if state in {'ignored','effect'} else 400,
                            truncated=state == 'truncated')
     class Backend:
         def handle(self, origin, request):
@@ -42,6 +42,8 @@ def example(tmp_path, version, state='complete', endpoint='/v1/chat/completions'
             value = json.loads(result['body'])
             if 'model' in value:
                 value['model'] = MODEL_ID
+            if state == 'effect' and request['body'].get('return_token_ids') is True:
+                value['token_ids'] = [0]  # owned inert EXAMPLE response fixture
             result.update(body=json.dumps(value), id=request['id'])
             if state != 'truncated':
                 result['body_bytes'] = len(result['body'].encode())
@@ -69,9 +71,10 @@ def example(tmp_path, version, state='complete', endpoint='/v1/chat/completions'
     return env, pol, plan, pack, world, config
 
 
-def produce(tmp_path, version, state='complete', endpoint='/v1/chat/completions', sample_damage=None):
+def produce(tmp_path, version, state='complete', endpoint='/v1/chat/completions', sample_damage=None,
+            executor_class=OwnedResponseContentExecutor, artifact_transform=None):
     env, pol, plan, pack, world, config = example(tmp_path, version, state, endpoint)
-    executor = OwnedResponseContentExecutor(config, runner=world.runner, environ={})
+    executor = executor_class(config, runner=world.runner, environ={})
     parent, _, _, prepared, _ = executor.prepare(pack.checks['REQ-13'], env, pol.values['REQ-13'])
     assert not world.calls  # actual constructor/preflight is command-free
     draft = executor.run(pack.checks['REQ-13'], env, pol.values['REQ-13'], SGLangAdapter(), tmp_path / 'work')
@@ -84,6 +87,9 @@ def produce(tmp_path, version, state='complete', endpoint='/v1/chat/completions'
         if sample_damage == 'missing-source' and a.name == 'sglang-response-protocol-source.py':
             continue
         body = a.path.read_bytes()
+        if artifact_transform is not None:
+            body = artifact_transform(a.name,body)
+            if body is None:continue
         if sample_damage and a.name == 'response_samples.json':
             # New malformed EXAMPLE artifact; never rewrite a retained source,
             # the collector's file, or an already sealed EVD/RES/RPT.

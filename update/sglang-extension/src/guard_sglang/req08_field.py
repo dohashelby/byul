@@ -115,7 +115,7 @@ def prepare_req08_worker_assets(store, plan_ref, side, prepared):
 
 
 def prepare_req08_gateway(store, plan_ref, side, prepared, *, gateway_class, private_key_file,
-                          expected, publish, source_receipt_sha256, publisher_factory=None):
+                          expected, publish, source_receipt_sha256):
     """Attach one scoped case binder to the existing opt-in Gateway constructor."""
     _, scopes = bound_req08_observation(store, plan_ref, side, prepared)
     key = _key(prepared, private_key_file)
@@ -124,7 +124,7 @@ def prepare_req08_gateway(store, plan_ref, side, prepared, *, gateway_class, pri
     def wrap_records(original):
         return SglangOwnedPermitRecords(
             original, scopes=scopes, key=key, expected=expected,
-            publish=publisher_factory() if publisher_factory is not None else publish,
+            publish=publish,
             source_receipt_sha256=source_receipt_sha256, case_binding=binding,
         )
 
@@ -135,12 +135,14 @@ def prepare_req08_gateway(store, plan_ref, side, prepared, *, gateway_class, pri
 def prepare_req08_env_s_gateway_observer(store, plan_ref, side, prepared, *, gateway_class,
                                       private_key_file, expected, source_receipt_sha256):
     """Install the publisher in the selected original Gateway constructor's process."""
+    from .req08_gateway_launch import make_observed_gateway
     from .req08_permit_wire import GatewayPermitPublisher
 
-    return prepare_req08_gateway(store, plan_ref, side, prepared, gateway_class=gateway_class,
-                                 private_key_file=private_key_file, expected=expected,
-                                 publish=None, source_receipt_sha256=source_receipt_sha256,
-                                 publisher_factory=lambda: GatewayPermitPublisher(prepared["session"]))
+    _, scopes = bound_req08_observation(store, plan_ref, side, prepared)
+    return make_observed_gateway(
+        gateway_class, scopes, _key(prepared, private_key_file), expected, source_receipt_sha256,
+        lambda: GatewayPermitPublisher(prepared["session"]), package=__package__ + ".native_a",
+    )
 
 
 def _key(prepared, private_key_file):

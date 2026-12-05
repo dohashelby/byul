@@ -12,6 +12,8 @@ import sys
 
 ROOT = Path("/guard-lifecycle/data")
 CONFIG = "req08-worker-bootstrap.json"
+GATEWAY_ROOT = Path("/srv/serving/runtime/data")
+GATEWAY_CONFIG = "req08-gateway-release.json"
 LIMIT = 128 * 1024
 
 
@@ -46,7 +48,11 @@ def run(spec):
     session, operation = spec["session"], spec["operation"]
     if not re.fullmatch(r"[0-9a-f]{32}", session) or operation not in {"standby", "release", "installed"}:
         raise ValueError
-    path = ROOT / ("req08-startup-" + session)
+    role = spec.get("role", "engine")
+    if role not in {"engine", "gateway"}:
+        raise ValueError
+    root, config = (GATEWAY_ROOT, GATEWAY_CONFIG) if role == "gateway" else (ROOT, CONFIG)
+    path = root / ("req08-startup-" + session)
     if any(item.is_symlink() for item in (path, *path.parents)):
         raise ValueError
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -72,7 +78,7 @@ def run(spec):
             stream.flush()
             os.fsync(stream.fileno())
         try:
-            os.link(temporary, CONFIG, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+            os.link(temporary, config, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
         finally:
             os.unlink(temporary, dir_fd=fd)
         return {"settings_sha256": sha256(settings).hexdigest(), "standby_sha256": sha256(raw).hexdigest()}

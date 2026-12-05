@@ -7,7 +7,7 @@ import pytest
 
 from guard.adapters.engine_provider import get_provider
 from guard.core.select import select
-from guard.models import Mode, Ref, canonical_json, load_pack, sha256_hex
+from guard.models import Mode, Ref, Side, canonical_json, load_pack, sha256_hex
 from guard.store import Store
 from guard.store.packs import put_pack
 from guard_sglang import req08_run
@@ -100,8 +100,21 @@ def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tm
             assert events.count("seal-once") == 1
         opened.append(("closed", side.value))
 
-    report = provider.evidence_contract("sglang_owned_req08_run", store.root, plan_ref,
-                                        attempt_id=ATTEMPT, open_target=open_target)
+    if missing:
+        report = provider.evidence_contract("sglang_owned_req08_run", store.root, plan_ref,
+                                            attempt_id=ATTEMPT, open_target=open_target)
+    else:
+        from test_req08_gateway_deployment import bind_campaign_fixture
+
+        def open_selected(_, ref, side, _target):
+            return open_target(Side(side), ref, ATTEMPT)
+
+        selections, deployer, operations = bind_campaign_fixture((store, original, approved), monkeypatch, open_selected)
+        report = provider.evidence_contract("sglang_owned_req08_env_s_campaign", store.root, plan_ref,
+                                            attempt_id=ATTEMPT, sides=selections, deployer=deployer)
+        assert [entry for entry in operations if entry[1] in ("open", "restore")] == [
+            ("candidate", "open"), ("candidate", "restore"), ("baseline", "open"), ("baseline", "restore"),
+        ]
     assert opened == [("open", "candidate"), ("closed", "candidate"),
                       ("open", "baseline"), ("closed", "baseline")]
     assert len(retained) == 2

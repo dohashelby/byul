@@ -1,0 +1,172 @@
+"""Render and control the opt-in REQ-08 variant of the owned Gateway deployment."""
+
+import base64
+from pathlib import Path
+import re
+
+import yaml
+from guard.models import canonical_json, sha256_hex
+from guard.runtime.bounded import strict_json
+from guard.runtime.kubernetes_http import KubernetesBindingError
+
+from .native_a.sglang_reuse_a_field_review import gateway_source_candidates
+from .native_a.sglang_reuse_a_source_bundle import identity_source_bundle
+from .req08_field import _scope, bound_req08_observation
+
+
+_ROOT = "/guard-req08"
+_DATA = "/srv/serving/runtime/data"
+_EXPECTED = {"environment", "run_id", "target_id", "runtime_policy_sha256", "principal_sha256", "model_alias"}
+_HASH = re.compile(r"[a-f0-9]{64}")
+
+
+def _gateway_entry(pins):
+    return (r"""import hashlib, os, sys
+from pathlib import Path
+root = Path('/guard-req08')
+try:
+    for name, expected in __PINS__.items():
+        path = root / name
+        if any(parent.is_symlink() for parent in (path, *path.parents)):
+            raise ValueError
+        with path.open('rb') as stream:
+            raw = stream.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024 or hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError
+    sys.path.insert(0, str(root))
+    from req08_gateway_launch import main
+    main(sys.argv[1], sys.argv[2:])
+except Exception:
+    os.write(2, b'SGLANG_REQ08_GATEWAY_START_UNAVAILABLE\n')
+    sys.exit(78)
+""".replace("__PINS__", repr(pins))).encode()
+
+
+def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, *, raw, approved_sha256):
+    """Keep the original Gateway image, flags, namespace and private runtime data volume."""
+    plan, _, env, _ = _scope(store, plan_ref, side)
+    engine_session = engine_preparation["session"]
+    if (engine_preparation["side"] != side or engine_preparation["plan"] != plan.ref().model_dump(mode="json")
+            or engine_session["version"] != env.engine.version or engine_session["slot"] != "req08"
+            or type(raw) is not bytes or not 0 < len(raw) <= 131072 or sha256_hex(raw) != approved_sha256):
+        raise ValueError("SGLANG_REQ08_GATEWAY_DEPLOYMENT_UNBOUND")
+    workload = yaml.safe_load(raw)
+    try:
+        pod = workload["spec"]["template"]["spec"]
+        gateway, = [item for item in pod["containers"] if item["name"] == "gateway"]
+        mounts = {item["mountPath"]: item for item in gateway["volumeMounts"]}
+        args = gateway["args"]
+        if (workload["kind"] != "Deployment" or workload["metadata"]["name"] != "serving-gateway"
+                or workload["metadata"]["namespace"] != "serving-lab" or workload["spec"]["replicas"] != 1
+                or workload["spec"]["strategy"]["type"] != "Recreate"
+                or pod["serviceAccountName"] != "gateway" or pod["automountServiceAccountToken"] is not False
+                or pod["securityContext"]["runAsUser"] != 10000
+                or gateway.get("command") not in (None, ["python", "-m", "serving_runtime"])
+                or mounts[_DATA]["name"] != "runtime-data" or mounts[_DATA].get("readOnly") is True
+                or _ROOT in mounts or args[0] != "mvp" or args[args.index("--backend") + 1] != "sglang"
+                or args[args.index("--data-dir") + 1] != _DATA or "--policy-bundle" not in args):
+            raise ValueError
+    except (TypeError, KeyError, ValueError, IndexError, AttributeError):
+        raise ValueError("SGLANG_REQ08_GATEWAY_DEPLOYMENT_UNBOUND") from None
+    session = engine_session["session"]
+    assets = identity_source_bundle(include_sealed=False)["assets"]
+    root = Path(__file__).parent
+    for filename in ("sglang_reuse_a_gateway_case_binding.py", "sglang_reuse_a_gateway_permits.py"):
+        assets["owned_a/" + filename] = (root / "native_a" / filename).read_bytes()
+    for filename in ("req08_gateway_launch.py", "req08_start_agent.py", "req08_start_control.py", "req08_permit_wire.py"):
+        assets[filename] = (root / filename).read_bytes()
+    meta = {
+        "schema": "guard-sglang-req08-gateway-start/1", "session": session, "version": env.engine.version,
+        "argv_sha256": sha256_hex(canonical_json(args)), "runtime_sources": gateway_source_candidates()["sources"],
+        "key_sha256": engine_session["private_files"]["input-path-req08-key.json"]["sha256"],
+    }
+    assets["gateway-start.json"] = canonical_json(meta)
+    pins = {name: sha256_hex(body) for name, body in assets.items()}
+    entry = "launch-req08-gateway.py"
+    assets[entry] = _gateway_entry(pins)
+    subpath = "req08-assets-" + session
+    gateway["command"] = ["python3", "-S", f"{_ROOT}/{entry}", pins["gateway-start.json"]]
+    gateway["volumeMounts"].append({"name": "runtime-data", "mountPath": _ROOT, "subPath": subpath, "readOnly": True})
+    return workload, assets, {
+        "schema": "guard-sglang-req08-gateway-deployment/1", "side": side, "session": session, "version": env.engine.version,
+        "plan": engine_preparation["plan"], "start_sha256": pins["gateway-start.json"], "source_deployment_sha256": approved_sha256,
+        "deployment_sha256": sha256_hex(canonical_json(workload)), "gateway_assets_subpath": subpath,
+        "gateway_startup_subpath": "req08-startup-" + session,
+        "runtime_sources_sha256": sha256_hex(canonical_json(meta["runtime_sources"])),
+        "asset_sha256": {name: sha256_hex(body) for name, body in assets.items()},
+        "key_sha256": meta["key_sha256"],
+    }
+
+
+class Req08GatewayControl:
+    """Obtain startup and installed receipts from the current selected Gateway Pod."""
+
+    def __init__(self, routes, prepared):
+        self.routes, self.prepared = routes, prepared
+        self.source = Path(__file__).with_name("req08_start_control.py").read_text(encoding="utf-8")
+        self.config_sha256 = None
+
+    def _request(self, operation, **specific):
+        ready = operation == "installed"
+        self.routes._verify(require_ready=ready)
+        pod = self.routes.binding["gateway"]
+        payload = canonical_json({
+            "role": "gateway", "operation": operation, "session": self.prepared["session"],
+            "startup_sha256": self.prepared["start_sha256"], **specific,
+        })
+        try:
+            return self.routes.base._call([
+                "--namespace=" + pod["namespace"], "exec", "-i", pod["pod"], "--container=" + pod["container"],
+                "--", "python3", "-I", "-S", "-c", self.source,
+            ], payload=payload, cap=256 * 1024, budget=15)
+        finally:
+            self.routes._verify(require_ready=ready)
+
+    def release(self, store, plan_ref, side, observer, *, expected, preserve):
+        env, scopes = bound_req08_observation(store, plan_ref, side, observer)
+        if (self.config_sha256 is not None or self.prepared["side"] != side or self.prepared["session"] != observer["session"]
+                or self.prepared["version"] != env.engine.version or self.prepared["plan"] != plan_ref.model_dump(mode="json")
+                or any(scope["target_sha256"] != self.routes.target_sha256 for scope in scopes.values())
+                or type(expected) is not dict or set(expected) != _EXPECTED
+                or any(type(v) is not str or not v for v in expected.values())
+                or expected["model_alias"] != self.routes.api_model
+                or any(not _HASH.fullmatch(expected[name]) for name in ("runtime_policy_sha256", "principal_sha256"))):
+            raise ValueError("SGLANG_REQ08_GATEWAY_RELEASE_INVALID")
+        standby_raw = base64.b64decode(self._request("standby")["original"], validate=True)
+        standby = strict_json(standby_raw, limit=16384)
+        if (standby["schema"] != "guard-sglang-req08-gateway-standby/1" or standby["session"] != observer["session"]
+                or standby["version"] != env.engine.version or standby["start_sha256"] != self.prepared["start_sha256"]):
+            raise ValueError("SGLANG_REQ08_GATEWAY_STANDBY_CHANGED")
+        engine = self.routes.binding["engine"]
+        config = canonical_json({
+            "schema": "guard-sglang-req08-gateway-release/1", "session": observer["session"], "version": env.engine.version,
+            "scopes": scopes, "start_sha256": self.prepared["start_sha256"], "expected": expected,
+            "standby_sha256": sha256_hex(standby_raw),
+            "engine_target": {"pod_uid": engine["pod_uid"], "container_id": engine["container_id"],
+                              "restart_count": engine["restart_count"]},
+        })
+        acknowledgement = self._request("release", standby_sha256=sha256_hex(standby_raw),
+                                        settings=base64.b64encode(config).decode())
+        config_sha = sha256_hex(config)
+        if acknowledgement != {"settings_sha256": config_sha, "standby_sha256": sha256_hex(standby_raw)}:
+            raise KubernetesBindingError()
+        self.config_sha256 = config_sha
+        self.standby_context = standby["context"]
+        self.expected = {k: v for k, v in expected.items() if k != "model_alias"}
+        preserve("gateway-standby", standby_raw)
+
+    def installed(self):
+        if self.config_sha256 is None:
+            raise ValueError("SGLANG_REQ08_GATEWAY_NOT_RELEASED")
+        raw = base64.b64decode(self._request("installed")["original"], validate=True)
+        value = strict_json(raw, limit=16384)
+        issuer = value["expected"]
+        if (value["schema"] != "guard-sglang-req08-gateway-installed/1" or value["release_sha256"] != self.config_sha256
+                or value["session"] != self.prepared["session"] or value["version"] != self.prepared["version"]
+                or value["context"] != self.standby_context
+                or value["runtime_sources_sha256"] != self.prepared["runtime_sources_sha256"]
+                or not re.fullmatch(r"[0-9a-f]{32}", issuer["observation_session_id"])
+                or issuer["target_sha256"] != sha256_hex(canonical_json(value["target"]))
+                or any(issuer.get(k) != v for k, v in self.expected.items())):
+            raise ValueError("SGLANG_REQ08_GATEWAY_INSTALLATION_CHANGED")
+        return value, raw

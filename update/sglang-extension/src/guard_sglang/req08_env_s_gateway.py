@@ -82,8 +82,8 @@ class Req08EnvironmentSGateway:
         self.binding["gateway"] = expected
         self._child = None
 
-    def _verify(self):
-        self.base._verify()
+    def _verify(self, *, require_ready=True):
+        self.base._verify(require_ready=require_ready)
         gateway = self.binding["gateway"]
         namespace = self.base._call(["get", "namespace", gateway["namespace"], "-o", "json"])
         pod = self.base._call(["--namespace=" + gateway["namespace"], "get", "pod", gateway["pod"], "-o", "json"])
@@ -91,7 +91,7 @@ class Req08EnvironmentSGateway:
                 or pod.get("kind") != "Pod" or pod["spec"].get("serviceAccountName") != "gateway"
                 or pod["spec"].get("automountServiceAccountToken") is not False):
             raise KubernetesBindingError()
-        verify_owned_pod(pod, namespace["metadata"], gateway, self.run_label)
+        verify_owned_pod(pod, namespace["metadata"], gateway, self.run_label, require_ready=require_ready)
 
     @contextmanager
     def open(self):

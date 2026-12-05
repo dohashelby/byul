@@ -171,6 +171,7 @@ class Req08StartupControl:
         _, _, env, _ = _scope(store, plan_ref, side)
         self.store, self.plan_ref, self.side, self.target = store, plan_ref, side, target
         self.preparation = preparation
+        self.env, self.runner = env, runner
         self.transport = KubernetesHTTP(target, env, profile=REQUEST_BINDING_PROFILE, duration=300, runner=runner)
         if self.transport.binding["run_id"] != preparation["run_id"] or target.get("lab") is not True:
             raise ValueError("SGLANG_REQ08_STARTUP_TARGET_CHANGED")
@@ -180,19 +181,22 @@ class Req08StartupControl:
 
     def _request(self, operation, **inputs):
         require_ready = operation == "installed"
-        self.transport._verify(require_ready=require_ready)
-        pod = self.transport.binding["engine"]
+        transport = KubernetesHTTP(self.target, self.env, profile=REQUEST_BINDING_PROFILE, duration=30, runner=self.runner)
+        if transport.binding != self.transport.binding or transport.target_sha256 != self.transport.target_sha256:
+            raise KubernetesBindingError()
+        transport._verify(require_ready=require_ready)
+        pod = transport.binding["engine"]
         payload = canonical_json({
             "session": self.preparation["session"]["session"], "operation": operation,
             "startup_sha256": self.preparation["startup_sha256"], **inputs,
         })
         try:
-            response = self.transport._call([
+            response = transport._call([
                 "--namespace=" + pod["namespace"], "exec", "-i", pod["pod"],
                 "--container=" + pod["container"], "--", "python3", "-I", "-S", "-c", self.source,
             ], payload=payload, cap=256 * 1024, budget=15)
         finally:
-            self.transport._verify(require_ready=require_ready)
+            transport._verify(require_ready=require_ready)
         return response
 
     def release(self, *, private, source_manifest_sha256, attempt_id, window_ns, preserve):
@@ -209,6 +213,16 @@ class Req08StartupControl:
         self.release_receipt = (observer, settings, strict_json(standby, limit=16384))
         preserve("standby", standby)
         return observer
+
+    def standby_monotonic(self):
+        raw = base64.b64decode(self._request("standby")["original"], validate=True)
+        value = strict_json(raw, limit=16384)
+        stamp = value.get("monotonic_ns")
+        if (value.get("schema") != "guard-sglang-req08-start-standby/1"
+                or value.get("start_sha256") != self.preparation["startup_sha256"]
+                or type(stamp) is not int or stamp <= 0):
+            raise ValueError("SGLANG_REQ08_STARTUP_STANDBY_INVALID")
+        return stamp
 
     def authorize(self, routes, gateway_ready_sha256, *, permit_ready, preserve):
         self.verified_installation = None

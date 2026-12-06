@@ -232,8 +232,16 @@ def project_armed_exit(envelope,*,config,receipt):
         gaps.add('historical_original_unavailable')
     missing=sorted(gaps|set(summary['gaps'] if summary else [])|{'independent_same_cause_control_log_and_termination_policy',
         'actual_cleanup_effect_where_required','writer_of_all_bytes_provenance'})
+    # Only the host's termination-journal parser failure is independent of
+    # the already validated ARM/pidfd witness. Never drop a reader-reported
+    # gap, source/target/transport/cleanup/permissions or clock failure.
+    # Existing aggregate and source-method qualifications stay unchanged.
+    pidfd_gaps=gaps-{'historical_termination_parser_rejected'}
     facts={'original_recording_sha256':p['recording_sha256'],'historical_summary':summary,'arm_sha256':p['arm_sha256'],
         'exit_between_monotonic_ns':interval,'actual_OS_exit_interval_observed':bool(interval and not gaps),
+        'independent_pidfd_exit_observed':bool(arm and interval and not pidfd_gaps),
+        'independent_pidfd_exit_collection_gaps':sorted(pidfd_gaps),
+        'termination_journal_parser_accepted':summary is not None,
         'current_actor_binding_after_exit_verified':False,'writer_of_all_bytes_authenticated':False,
         'exit_cause_verified':False,'cleanup_verified':False}
     return {'schema':'guard-sglang-historical-termination-review/1','version':receipt['version'],'data_origin':envelope['data_origin'],

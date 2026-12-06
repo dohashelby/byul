@@ -15,13 +15,14 @@ SCHEMA='guard-sglang-normal-startup-episode-evidence/1'
 
 def implementation_pins():
     names=(*parser_evidence.IMPLEMENTATIONS,'normal_episode.py','episode_files.py','episode_executor.py','normal_episode_executor.py',
-        'historical_cause.py','startup_cause.py','startup_cause_sensor.py','initialization_analysis.py')
+        'historical_cause.py','startup_cause.py','startup_cause_sensor.py','initialization_analysis.py',
+        'process_tree.py','process_tree_observation.py')
     return {name:sha256_hex(files(__package__).joinpath(name).read_bytes()) for name in names}
 
 
-def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None):
+def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None):
     review=parser_effects.review_normal_startup_episode(cli_envelope,preparation=preparation,
-        worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
+        worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,process_tree_bundle=process_tree_bundle)
     cli=deepcopy(cli_envelope);payloads={'normal-cli-original.jsonl':cli.pop('records_raw'),
         'normal-cli-envelope.json':canonical_json(cli)}
     for prefix,bundles in (('worker',worker_bundles),('termination',termination_bundles)):
@@ -29,6 +30,10 @@ def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),t
     if exit_bundle is not None:parser_evidence._pack_bundle(exit_bundle,'cli-exit',payloads)
     selection={'schema':'guard-sglang-normal-startup-episode-input/1','preparation':deepcopy(preparation),
         'worker_count':len(worker_bundles),'termination_count':len(termination_bundles),'has_exit':exit_bundle is not None}
+    if process_tree_bundle is not None:
+        selection['has_process_tree']=True
+        payloads['process-tree-config.json']=canonical_json(process_tree_bundle['config'])
+        payloads['process-tree-envelope.json']=canonical_json(process_tree_bundle['envelope'])
     payloads['normal-episode-input.json']=canonical_json(selection)
     payloads['normal-episode-review.json']=canonical_json(review)
     receipt={'schema':SCHEMA,'version':preparation['version'],'data_origin':cli_envelope['data_origin'],
@@ -54,7 +59,9 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
             if (type(pin) is not dict or set(pin)!={'bytes','sha256'} or type(pin['bytes']) is not int
                     or pin['bytes']!=len(payloads[name]) or pin['sha256']!=sha256_hex(payloads[name])):raise ValueError
         selected=parser_evidence._json(payloads['normal-episode-input.json'])
-        if (type(selected) is not dict or set(selected)!={'schema','preparation','worker_count','termination_count','has_exit'}
+        base_keys={'schema','preparation','worker_count','termination_count','has_exit'}
+        if (type(selected) is not dict or set(selected) not in (base_keys,base_keys|{'has_process_tree'})
+                or 'has_process_tree' in selected and selected['has_process_tree'] is not True
                 or selected['schema']!='guard-sglang-normal-startup-episode-input/1' or type(selected['has_exit']) is not bool
                 or any(type(selected[k]) is not int or not 0<=selected[k]<=64 for k in ('worker_count','termination_count'))):raise ValueError
         preparation=selected['preparation']
@@ -66,9 +73,14 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
         worker=[parser_evidence._unpack_bundle(payloads,f'worker-{i:03d}',used) for i in range(selected['worker_count'])]
         termination=[parser_evidence._unpack_bundle(payloads,f'termination-{i:03d}',used) for i in range(selected['termination_count'])]
         exit_bundle=parser_evidence._unpack_bundle(payloads,'cli-exit',used) if selected['has_exit'] else None
+        process_tree_bundle=None
+        if selected.get('has_process_tree') is True:
+            process_tree_bundle={'config':parser_evidence._json(payloads['process-tree-config.json']),
+                'envelope':parser_evidence._json(payloads['process-tree-envelope.json'])}
+            used.update({'process-tree-config.json','process-tree-envelope.json'})
         if used!=set(payloads):raise ValueError
         review=parser_effects.review_normal_startup_episode(cli,preparation=preparation,
-            worker_bundles=worker,termination_bundles=termination,exit_bundle=exit_bundle)
+            worker_bundles=worker,termination_bundles=termination,exit_bundle=exit_bundle,process_tree_bundle=process_tree_bundle)
         if canonical_json(review)!=payloads['normal-episode-review.json']:raise ValueError
     except (ValueError,KeyError,TypeError,IndexError,RecursionError):
         raise ValueError('SGLANG_NORMAL_EPISODE_ARCHIVE_UNVERIFIED') from None

@@ -88,17 +88,17 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
         error_original=error_original,worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
 
 
-def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None):
+def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None):
     """Normal parser + independent worker/stop originals, without raw logs.
 
     This is not an inference normal-control result or worker/backend readiness.
     The existing worker role, source, retained FD, pidfd and clock gates apply.
     """
     return _review_episode(cli_envelope,preparation=preparation,case='normal_start',error_original=None,
-        worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
+        worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,process_tree_bundle=process_tree_bundle)
 
 
-def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle):
+def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle,process_tree_bundle=None):
     cli = parser_support.project_parser_support(cli_envelope, preparation=preparation,
         case=case, exit_bundle=exit_bundle)
     if case=='normal_start':
@@ -167,6 +167,7 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
     for bundle in termination_bundles:
         cfg, receipt, envelope = _same_scope(bundle, preparation, cli['data_origin'])
         retained = armed_exit.project_armed_exit(envelope, config=cfg, receipt=receipt)
+        if case=='normal_start':missing.update(retained['missing'])
         context = cfg['watch']['expected']['source_process_context']; identity = canonical_json(context)
         if identity in seen: raise ValueError('SGLANG_CLI_EPISODE_DUPLICATE_TERMINATION')
         seen.add(identity)
@@ -187,6 +188,8 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
             'stage_raise_then_release_pairs': failure_order,
             'stage_raise_then_release_pair_total': order_total,
             'stage_raise_then_release_pair_details_omitted': order_total-len(failure_order),
+            'independent_same_source_worker_kernel_exit_observed':bool(len(role_matches)==1
+                and retained['facts']['independent_pidfd_exit_observed']),
             'same_worker_source_release_and_kernel_exit_observed': bool(eligible and ordered
                 and retained['facts']['actual_OS_exit_interval_observed']),
             'temporal_order_is_not_cause': True, 'resource_reclamation_verified': False,
@@ -204,12 +207,51 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         'independent_resource_effect_only_where_component_claims_cleanup'})
     facts = {'cli': cli, 'error_correspondence': error, 'worker_states': workers, 'termination_states': terms,
         'absent_worker_record_is_not_worker_absence': True, 'whole_component_scope_complete': False}
+    if process_tree_bundle is not None:
+        from .process_tree import project_process_tree
+        if (case!='normal_start' or type(process_tree_bundle) is not dict or set(process_tree_bundle)!={'config','envelope'}):
+            raise ValueError('SGLANG_NORMAL_PROCESS_TREE_BUNDLE_UNVERIFIED')
+        tree_config,tree_envelope=process_tree_bundle['config'],process_tree_bundle['envelope']
+        tree=project_process_tree(tree_envelope,config=tree_config)
+        if (tree['data_origin']!=cli['data_origin'] or tree['version']!=preparation['version']
+                or any(tree[key]!=preparation[key] for key in SCOPE)
+                or tree_config['watch']['expected']['source_process_context']!=parent_context):
+            raise ValueError('SGLANG_NORMAL_PROCESS_TREE_SCOPE_UNVERIFIED')
+        matches=[]
+        for row in tree['observed_descendants']:
+            context=row['identity']['source_process_context']
+            role_matches=[worker for worker in workers if worker['context']==context and worker['eligible_source_worker_role_observed']]
+            term_matches=[term for term in terms if term['context']==context
+                and term['same_worker_source_release_and_kernel_exit_observed']]
+            process_exits=[term for term in terms if term['context']==context
+                and term['independent_same_source_worker_kernel_exit_observed']]
+            snapshot_end=row['identity']['observed_finished_ns']
+            ordered_releases=[]
+            if len(term_matches)==1:
+                interval=term_matches[0]['retained_collection']['facts']['exit_between_monotonic_ns']
+                if interval and snapshot_end<=interval[0]:
+                    ordered_releases=[call['operation'] for call in term_matches[0]['source_release_before_exit_upper']
+                        if snapshot_end<=call['started_ns']]
+            same_worker=bool(row['eligible_same_parent_snapshot_fact'] and len(role_matches)==1)
+            snapshot_then_exit=bool(same_worker and len(process_exits)==1 and snapshot_end<=
+                process_exits[0]['retained_collection']['facts']['exit_between_monotonic_ns'][0])
+            matches.append({'context':deepcopy(context),'same_source_worker_role_and_parent_snapshot_observed':
+                same_worker,'process_state':row['identity']['process_state'],
+                'same_generation_snapshot_then_kernel_exit_observed':snapshot_then_exit,
+                'same_generation_snapshot_then_source_release_and_kernel_exit_observed':bool(same_worker and ordered_releases),
+                'source_release_operations_after_snapshot':ordered_releases,
+                'snapshot_state_is_not_readiness_or_exit':True,'control_cause_or_resource_reclamation_verified':False})
+        facts['independent_process_tree']={'review':tree,'source_worker_correspondences':matches,
+            'empty_snapshot_does_not_exempt_missing_worker_originals':True}
+        missing.update(tree['missing'])
     if case=='normal_start':facts.update(normal_parser_return_is_not_worker_ready=True,
         independent_exit_is_not_device_cleanup=True,normal_inference_control_verified=False)
     steps = [{'component': 'actual_source_cli_support', 'observations': cli['facts']}]
     for component, value in (('fixed_cli_error_correspondence', error), ('same_attempt_worker_states', workers),
             ('same_worker_release_exit', terms)):
         if value: steps.append({'component': component, 'observations': value})
+    if 'independent_process_tree' in facts:
+        steps.append({'component':'independent_selected_parent_process_snapshot','observations':facts['independent_process_tree']})
     return {'schema': ('guard-sglang-configuration-episode-review/1' if case=='configuration_parse_rejection'
             else 'guard-sglang-normal-startup-episode-review/1'), 'version': preparation['version'],
         'data_origin': cli['data_origin'], **{key: preparation[key] for key in startup_inputs.BINDINGS},

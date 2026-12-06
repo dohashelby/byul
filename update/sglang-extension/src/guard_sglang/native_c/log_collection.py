@@ -21,6 +21,13 @@ from .trial_scope import _scope
 ARTIFACT = 'sglang-log-source-receipts.json'
 
 
+def _source_container(target,source):
+    if source.get('kind')=='kubernetes_pod_logs' and type(target.get('kubernetes')) is dict:
+        engine=target['kubernetes'].get('engine')
+        return engine.get('container') if type(engine) is dict else None
+    return target.get('engine',{}).get('container')
+
+
 def prepare_log_collection(*, check, env, policy, plan, attempt_id, sources, trial, target):
     """Bind an already executed, owned trial; this function performs no I/O."""
     _scope(env)
@@ -38,14 +45,14 @@ def prepare_log_collection(*, check, env, policy, plan, attempt_id, sources, tri
             or set(values['required_branches'])-{'normal','error','exception_dump','debug','trace'}
             or set(values['forbidden_marker_contexts'])-{'caller_input','private_system','error_input'}
             or type(target) is not dict or target.get('environment_ref')!=env.ref().model_dump(mode='json')
-            or type(target.get('engine')) is not dict or type(target['engine'].get('container')) is not str
+            or type(target.get('engine')) is not dict
             or type(attempt_id) is not str or re.fullmatch('[A-Za-z0-9_.:-]{1,128}',attempt_id) is None):
         raise ValueError('C_LOG_COLLECTION_SELECTED_SCOPE_REQUIRED')
     if (type(sources) is not list or not 1<=len(sources)<=16 or any(type(s) is not dict
             or set(s)-{'id','kind','role','container','path'} or not {'id','kind','role'}<=set(s)
             or type(s['id']) is not str or re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',s['id']) is None
             or any(type(v) is not str or not 0<len(v)<=512 for v in s.values())
-            or s['role']=='engine' and s.get('container')!=target['engine']['container']
+            or s['role']=='engine' and (type(_source_container(target,s)) is not str or s.get('container')!=_source_container(target,s))
             or s['kind'] not in {'docker_logs','container_file','kubernetes_pod_logs','system_journal'} or s['role'] not in {'engine','copy'}
             or any(type(v) is not str or not 0<len(v)<=512 for v in s.values()) for s in sources)
             or len({s['id'] for s in sources})!=len(sources)

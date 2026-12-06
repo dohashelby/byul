@@ -11,7 +11,7 @@ bytes (one row per release image, `assets/vllm_requal_observer_pins.json`):
   recomputation from the CPU arrays the step read, and the padding regions
   (`seq_lens` beyond the batch is zero, `query_start_loc` beyond the batch is the total).
   This recomputes the same inputs; it is not a hardware memory checker, and the slot
-  mapping kernel (`block_table.py`, not collected yet), attention and sampler kernels are
+  mapping kernel (`block_table.py`, pinned but not wrapped), attention and sampler kernels are
   outside the declared points.
 - `GPUModelRunner._model_forward` (REQ-20): the actual cudagraph runtime mode and padded
   token count of each forward, and whether the positions buffer the forward reads holds

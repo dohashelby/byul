@@ -1,34 +1,3489 @@
 {
   "schema": "guard-code-selection-surface/1",
-  "note": "SUP-03 secondary supply sources and SUP-04 code-selection launch items of the vLLM OpenAI server. Candidate lists from the upstream CLI/env documentation, not yet reviewed against each version's installed arg_utils/envs bytes: source_reviewed stays false until that review, so SUP-03 supply scope and SUP-04 execution scope stay incomplete (no PASS) for these rows.",
+  "note": "SUP-03 secondary supply sources and SUP-04 code-selection launch items of the vLLM OpenAI server. The consumer lists (args, env, secondary_args, secondary_env) are unchanged candidates. Each row's `review` records, per name, the installed-image bytes that back it (file SHA-256, 1-based line range, SHA-256 of those lines joined by \"\\n\", the token they must contain, or a checked absence). `source_reviewed` stays false: the review is not closed (see `review.closure_blockers`), so SUP-03 supply scope and SUP-04 execution scope stay incomplete (no PASS) for these rows.",
   "rows": [
     {
       "engine": "vllm",
       "version": "0.30.0",
       "source_reviewed": false,
-      "args": ["--middleware", "--worker-cls", "--worker-extension-cls", "--tool-parser-plugin",
-               "--reasoning-parser-plugin", "--logits-processors", "--trust-remote-code", "--model-impl",
-               "--load-format", "--model-loader-extra-config", "--enable-lora", "--lora-modules",
-               "--enable-prompt-adapter", "--speculative-config", "--hf-overrides", "--code-revision"],
-      "env": ["VLLM_PLUGINS", "VLLM_ALLOW_RUNTIME_LORA_UPDATING", "VLLM_USE_MODELSCOPE"],
-      "secondary_args": ["--tokenizer", "--tokenizer-revision", "--revision", "--hf-config-path",
-                         "--generation-config", "--override-generation-config", "--hf-overrides",
-                         "--speculative-config", "--enable-lora", "--lora-modules", "--download-dir"],
-      "secondary_env": ["VLLM_MODEL_REDIRECT_PATH", "VLLM_USE_MODELSCOPE", "HF_ENDPOINT"]
+      "args": [
+        "--middleware",
+        "--worker-cls",
+        "--worker-extension-cls",
+        "--tool-parser-plugin",
+        "--reasoning-parser-plugin",
+        "--logits-processors",
+        "--trust-remote-code",
+        "--model-impl",
+        "--load-format",
+        "--model-loader-extra-config",
+        "--enable-lora",
+        "--lora-modules",
+        "--enable-prompt-adapter",
+        "--speculative-config",
+        "--hf-overrides",
+        "--code-revision"
+      ],
+      "env": [
+        "VLLM_PLUGINS",
+        "VLLM_ALLOW_RUNTIME_LORA_UPDATING",
+        "VLLM_USE_MODELSCOPE"
+      ],
+      "secondary_args": [
+        "--tokenizer",
+        "--tokenizer-revision",
+        "--revision",
+        "--hf-config-path",
+        "--generation-config",
+        "--override-generation-config",
+        "--hf-overrides",
+        "--speculative-config",
+        "--enable-lora",
+        "--lora-modules",
+        "--download-dir"
+      ],
+      "secondary_env": [
+        "VLLM_MODEL_REDIRECT_PATH",
+        "VLLM_USE_MODELSCOPE",
+        "HF_ENDPOINT"
+      ],
+      "review": {
+        "files": [
+          {
+            "path": "vllm/config/load.py",
+            "sha256": "bd6431c22e078362d749a56a2c84145432ebf2605d8bcfa2ac679182d18ed630",
+            "bytes": 7090
+          },
+          {
+            "path": "vllm/config/model.py",
+            "sha256": "f4168b67cc93ce72ff2a6d4c66974223e32fd0f1fab4c05e44bd68a275e18d69",
+            "bytes": 106536
+          },
+          {
+            "path": "vllm/config/parallel.py",
+            "sha256": "f012ace89e3fb730a467f729f602679bc145c49f0d10721811c9d818570e7b2b",
+            "bytes": 47830
+          },
+          {
+            "path": "vllm/config/speculative.py",
+            "sha256": "9c642a87264339c0dbc1d0b57330572149df0f9d5e16c6893b9895e50a619e19",
+            "bytes": 87011
+          },
+          {
+            "path": "vllm/engine/arg_utils.py",
+            "sha256": "ead004ca266419cd25f54a7aefc0e20e1eb046f363b7f5cc977e14f52ee44bb1",
+            "bytes": 130770
+          },
+          {
+            "path": "vllm/entrypoints/cli/serve.py",
+            "sha256": "c182c88347f1eb3440a816986f1c2025a2ab2a13236cd68b0ad0146250d031ff",
+            "bytes": 16188
+          },
+          {
+            "path": "vllm/entrypoints/launchers/api_server/entry.py",
+            "sha256": "db689f8486e5d2c9eb59d347e03a27ce837d014f8d3d7f84d55a0e382813ca84",
+            "bytes": 7748
+          },
+          {
+            "path": "vllm/entrypoints/serve/engine/serving.py",
+            "sha256": "70143311acc2230b925e7f3603b8b9314f029ff5e98d5af990b3bdca691331f1",
+            "bytes": 7253
+          },
+          {
+            "path": "vllm/envs.py",
+            "sha256": "fbd370b2f56ff798d373e85705c9e044ccae893ef974f2800eec4ef6f2b4fb7f",
+            "bytes": 113452
+          },
+          {
+            "path": "vllm/logger.py",
+            "sha256": "17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+            "bytes": 11786
+          },
+          {
+            "path": "vllm/model_executor/model_loader/__init__.py",
+            "sha256": "ef52616c4e844152cc6b3d347e56340eecf6dfd529d83ae7e2977d6c4d22be76",
+            "bytes": 5109
+          },
+          {
+            "path": "vllm/plugins/__init__.py",
+            "sha256": "fb6e6ee432c5a4ae207aaffe4b546aca9381f56ee8498b0a3e0d9af2d289d023",
+            "bytes": 5943
+          },
+          {
+            "path": "vllm/reasoning/abs_reasoning_parsers.py",
+            "sha256": "8370b7f76cb597b01a76b3842d345c5b387f86aca631dcd5897af27a4e6ebcba",
+            "bytes": 12903
+          },
+          {
+            "path": "vllm/tool_parsers/abstract_tool_parser.py",
+            "sha256": "c5f1629e58a7d6db7f6f403782c0be60628c53c791d321d8c1dc508fd6e40b02",
+            "bytes": 13363
+          },
+          {
+            "path": "vllm/transformers_utils/config.py",
+            "sha256": "aaaf215c9166f85656b7491fca3c1abd48d395d084973e7ca8c3e73188b6b2e8",
+            "bytes": 50502
+          },
+          {
+            "path": "vllm/transformers_utils/utils.py",
+            "sha256": "c8fbb1dcd871f867ef1e937cc291d7105917091d2bf3ec76a5cdc5b2de70fef7",
+            "bytes": 3462
+          },
+          {
+            "path": "vllm/utils/argparse_utils.py",
+            "sha256": "3c99367eb8a5462d3cfd1c5f41732279ca977bbb57bd6b50d7f337e849b0941e",
+            "bytes": 23517
+          },
+          {
+            "path": "vllm/v1/executor/abstract.py",
+            "sha256": "97791426b549e4447c967f8b8e668c2e376c6a75fa7091fd9df11bc9dafb65f7",
+            "bytes": 15468
+          },
+          {
+            "path": "vllm/v1/sample/logits_processor/__init__.py",
+            "sha256": "1f9b02dae8cf6d44484638037123d3a2dec6b7b9a2bcc9afceef1a9bf3eaedec",
+            "bytes": 12570
+          },
+          {
+            "path": "vllm/v1/worker/worker_base.py",
+            "sha256": "4a1a5266b912fe97991d8dc89d92b923990da9f6cb4b817d00d52e9c0d26dd7c",
+            "bytes": 14284
+          }
+        ],
+        "entries": [
+          {
+            "name": "--middleware",
+            "lists": [
+              "args"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py",
+              "vllm/entrypoints/launchers/app.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--middleware\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  210,
+                  213
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  14,
+                  17
+                ],
+                "span_sha256": "3a5886094d65717fe35ced673322f03d799220d4f98944eb7f95e6a4d188b2d5",
+                "token": "make_arg_parser",
+                "shows": "`vllm serve` builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py (not in either export)"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  24,
+                  24
+                ],
+                "span_sha256": "3734bbf5ca55de93998b3dd1d08f2ef4a01c5d69403176973aeddc536433fad4",
+                "token": "build_app",
+                "shows": "the app (where middleware would be applied) comes from vllm/entrypoints/launchers/app.py (not in either export)"
+              }
+            ],
+            "reasoning": "Not registered in engine/arg_utils.py. The frontend parser and the FastAPI app that would import middleware live in launchers/cli_args.py and launchers/app.py, which neither export holds (vllm/entrypoints/openai/cli_args.py read null in both images). Kept as a candidate; not byte-backed."
+          },
+          {
+            "name": "--worker-cls",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1251,
+                  1251
+                ],
+                "span_sha256": "27f0fe1c24aa311c69f65414fffd60d688d8d204cbe73b59a412fc5c2f4d1c4e",
+                "token": "\"--worker-cls\"",
+                "shows": "--worker-cls is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/parallel.py",
+                "lines": [
+                  270,
+                  272
+                ],
+                "span_sha256": "c6f7496051bb25f104ddef29c3cbece42f84598e9a9873ec4abc72fedde8cae9",
+                "token": "worker_cls",
+                "shows": "field doc: full name of the worker class"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/worker/worker_base.py",
+                "lines": [
+                  274,
+                  277
+                ],
+                "span_sha256": "ef1e01281c1aef7acf422e815571784d3ae9baf4e20ee645425d82c66ac1818f",
+                "token": "resolve_obj_by_qualname(",
+                "shows": "the qualname is imported"
+              }
+            ],
+            "reasoning": "Registered from ParallelConfig.worker_cls (\"full name of the worker class\"); WorkerWrapperBase resolves the string with resolve_obj_by_qualname, so any importable class is loaded in every worker."
+          },
+          {
+            "name": "--worker-extension-cls",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1253,
+                  1253
+                ],
+                "span_sha256": "206d7303e171e7ba56e69e37e6159dc5d697b28bee0f1fbbcd506852da27aa80",
+                "token": "\"--worker-extension-cls\"",
+                "shows": "--worker-extension-cls is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/parallel.py",
+                "lines": [
+                  276,
+                  280
+                ],
+                "span_sha256": "d0f436f9d662760294e0b5cfe1cdb529cb9d48ab22f6a32afc4a3d852a34af06",
+                "token": "worker_extension_cls",
+                "shows": "field doc: class dynamically inherited by the worker class"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/worker/worker_base.py",
+                "lines": [
+                  285,
+                  288
+                ],
+                "span_sha256": "b4148c804839f2e17c60858578bd2f72eeae14babffd8acfe76332b72cb0984a",
+                "token": "resolve_obj_by_qualname(",
+                "shows": "the qualname is imported"
+              }
+            ],
+            "reasoning": "Registered from ParallelConfig.worker_extension_cls; resolved by qualname and mixed into the worker class."
+          },
+          {
+            "name": "--tool-parser-plugin",
+            "lists": [
+              "args"
+            ],
+            "status": "use_only",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py"
+            ],
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (import_plugin body)"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--tool-parser-plugin\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  210,
+                  213
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  184,
+                  185
+                ],
+                "span_sha256": "a3bc20c36cc8a66ccd330ecc0e800b77176e9bbbbd1e4d25ae280cb1b7764402",
+                "token": "import_tool_parser(args.tool_parser_plugin)",
+                "shows": "API server worker imports the plugin path"
+              },
+              {
+                "role": "use",
+                "file": "vllm/tool_parsers/abstract_tool_parser.py",
+                "lines": [
+                  368,
+                  370
+                ],
+                "span_sha256": "7bbb6fcdf55f5eee9a56c764e32bbcbe1ae38fdc65a9c20973d0f581816ad137",
+                "token": "import_plugin(plugin_path)",
+                "shows": "import_tool_parser imports the user-defined parser file"
+              }
+            ],
+            "reasoning": "Not an engine argument (absent from arg_utils.py); its registration is in the uncaptured frontend parser. The use is captured: run_server_worker passes the value to ToolParserManager.import_tool_parser, which calls import_plugin(plugin_path)."
+          },
+          {
+            "name": "--reasoning-parser-plugin",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (import_plugin body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1042,
+                  1042
+                ],
+                "span_sha256": "3e8f26739cb2366944d26ba78bf7a7803ce9c4e1c4a536f68825e29ba099558a",
+                "token": "\"--reasoning-parser-plugin\"",
+                "shows": "--reasoning-parser-plugin is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  187,
+                  188
+                ],
+                "span_sha256": "0d50e6aad0b76fd8b6aa4b513d74ee99a067a7decff7bd6bd5df7481ee298a22",
+                "token": "import_reasoning_parser(args.reasoning_parser_plugin)",
+                "shows": "API server worker imports the plugin path"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  183,
+                  184
+                ],
+                "span_sha256": "0d50e6aad0b76fd8b6aa4b513d74ee99a067a7decff7bd6bd5df7481ee298a22",
+                "token": "import_reasoning_parser(args.reasoning_parser_plugin)",
+                "shows": "`vllm serve` imports the plugin path"
+              },
+              {
+                "role": "use",
+                "file": "vllm/reasoning/abs_reasoning_parsers.py",
+                "lines": [
+                  360,
+                  362
+                ],
+                "span_sha256": "4e41e3caec6937cd6e4c06be71c8b8551488bd95a06cf5775c72810949c08ed2",
+                "token": "import_plugin(plugin_path)",
+                "shows": "import_reasoning_parser imports the user-defined parser file"
+              }
+            ],
+            "reasoning": "Registered from StructuredOutputsConfig.reasoning_parser_plugin; both the api_server worker and `vllm serve` pass it to ReasoningParserManager.import_reasoning_parser -> import_plugin."
+          },
+          {
+            "name": "--logits-processors",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  963,
+                  963
+                ],
+                "span_sha256": "5fb11a57611b6cf109f767c6cff45e581bca9b70f63ba1153c3631ecab1652c9",
+                "token": "\"--logits-processors\"",
+                "shows": "--logits-processors is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  370,
+                  372
+                ],
+                "span_sha256": "f3fbcadff1f138a97637fdb870dc000baf5a92e50a3068a7f229660c9e668280",
+                "token": "logits_processors",
+                "shows": "field doc: logits processor FQCNs"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/sample/logits_processor/__init__.py",
+                "lines": [
+                  129,
+                  134
+                ],
+                "span_sha256": "fa56853ccf821934e9136e4c4a82b4d2da3e355f64a9495935f2267f738f36f4",
+                "token": "importlib.import_module(module_path)",
+                "shows": "the FQCN module is imported"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.logits_processors; a \"<module>:<type>\" string is loaded with importlib.import_module."
+          },
+          {
+            "name": "--trust-remote-code",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "transformers AutoConfig.from_pretrained (remote code execution lives in transformers)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  883,
+                  883
+                ],
+                "span_sha256": "43e76c0280d8ee487a66216b73e90de5c0403d9bb34f166b1b84b3d4f0b370d9",
+                "token": "\"--trust-remote-code\"",
+                "shows": "--trust-remote-code is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  167,
+                  169
+                ],
+                "span_sha256": "858f0fb2b7d88f51ce2052e9dc93b00258e4d27db5802cb45d9e4a3426d91382",
+                "token": "trust_remote_code",
+                "shows": "field doc: trust remote code from huggingface"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  339,
+                  344
+                ],
+                "span_sha256": "697f5305c2beecb910e843a50b2870f2c9a9b42ef80feeccea60c6fb887fa9d5",
+                "token": "trust_remote_code=trust_remote_code",
+                "shows": "value reaches AutoConfig.from_pretrained"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.trust_remote_code; HFConfigParser.parse passes it to AutoConfig.from_pretrained, which then may execute repository code."
+          },
+          {
+            "name": "--model-impl",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  961,
+                  961
+                ],
+                "span_sha256": "403d633582ac6e31ecf2e9abb005d13877278f62e21bcb20e1aecf4cc720a4d5",
+                "token": "\"--model-impl\"",
+                "shows": "--model-impl is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  361,
+                  369
+                ],
+                "span_sha256": "33b1a2f8eb32f0095f5fc2b55127a8af47321505cd3a2e586ce162d9f1698e3f",
+                "token": "model_impl",
+                "shows": "field doc: which model implementation to use"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.model_impl; selects which in-image model implementation (vllm / transformers / terratorch) builds the model. Selects code inside the image; kept as a launch item."
+          },
+          {
+            "name": "--load-format",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  979,
+                  979
+                ],
+                "span_sha256": "fda0a330ed9f3828b1188cfb67a692d8fe1bd64dcca0104c8f773d294f5209d7",
+                "token": "\"--load-format\"",
+                "shows": "--load-format is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/load.py",
+                "lines": [
+                  30,
+                  62
+                ],
+                "span_sha256": "8712109a68103057d556ad12f57ba52c2a137de7db446932720b30e1c04b52ed",
+                "token": "load_format",
+                "shows": "field doc: format of the model weights to load"
+              },
+              {
+                "role": "use",
+                "file": "vllm/model_executor/model_loader/__init__.py",
+                "lines": [
+                  122,
+                  127
+                ],
+                "span_sha256": "1ee45b476b63aa935f877d6d17f730d856debf27ea055b02c8e64b8a58f81ab6",
+                "token": "_LOAD_FORMAT_TO_MODEL_LOADER[load_format](load_config)",
+                "shows": "load format selects the loader class"
+              }
+            ],
+            "reasoning": "Registered from LoadConfig.load_format; get_model_loader picks the loader class from the registered loader table (register_model_loader lets plugins add formats)."
+          },
+          {
+            "name": "--model-loader-extra-config",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  993,
+                  993
+                ],
+                "span_sha256": "aed9a78e0486a68e5ab6a37da5d7b4a0125fc1bb2205a57d7f9b81fe6bf934df",
+                "token": "\"--model-loader-extra-config\"",
+                "shows": "--model-loader-extra-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/load.py",
+                "lines": [
+                  97,
+                  99
+                ],
+                "span_sha256": "5fe86d3ce81b17501493863b6cbd0e052ccaa203da1d8cf932a7b86765cd7bee",
+                "token": "model_loader_extra_config",
+                "shows": "field doc: extra config for the model loader"
+              }
+            ],
+            "reasoning": "Registered from LoadConfig.model_loader_extra_config (loader-specific, including tensorizer config); changes how the selected loader reads model files."
+          },
+          {
+            "name": "--enable-lora",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1480,
+                  1480
+                ],
+                "span_sha256": "51b0753d4ef6e04f215972ebbb2b2ca3c7a9f7291b76e303910d1dea10bfc24a",
+                "token": "\"--enable-lora\"",
+                "shows": "--enable-lora is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  2474,
+                  2474
+                ],
+                "span_sha256": "2967fe3bd519dbcfe8bef7d04e7c2c7a955879cd8f630c0dcc4af51be575c93b",
+                "token": "self.enable_lora",
+                "shows": "LoRAConfig exists only with --enable-lora"
+              }
+            ],
+            "reasoning": "Engine argument; LoRAConfig is built only when it is set, which enables loading adapter files from outside the approved model."
+          },
+          {
+            "name": "--lora-modules",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--lora-modules\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  210,
+                  213
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  14,
+                  17
+                ],
+                "span_sha256": "3a5886094d65717fe35ced673322f03d799220d4f98944eb7f95e6a4d188b2d5",
+                "token": "make_arg_parser",
+                "shows": "`vllm serve` builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py (not in either export)"
+              }
+            ],
+            "reasoning": "Not registered in engine/arg_utils.py; a frontend argument whose parser is not in either export. Kept as a candidate; not byte-backed."
+          },
+          {
+            "name": "--enable-prompt-adapter",
+            "lists": [
+              "args"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--enable-prompt-adapter\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  210,
+                  213
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  14,
+                  17
+                ],
+                "span_sha256": "3a5886094d65717fe35ced673322f03d799220d4f98944eb7f95e6a4d188b2d5",
+                "token": "make_arg_parser",
+                "shows": "`vllm serve` builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py (not in either export)"
+              }
+            ],
+            "reasoning": "Not registered in engine/arg_utils.py of either release. Whether the frontend parser still has it cannot be told without launchers/cli_args.py; kept (fail-closed) until that file is read."
+          },
+          {
+            "name": "--speculative-config",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1698,
+                  1698
+                ],
+                "span_sha256": "51ead8d1576c9671e50e084f482aaf9410a979db89b88813b1ff23f1698f89e5",
+                "token": "\"--speculative-config\"",
+                "shows": "--speculative-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/config/speculative.py",
+                "lines": [
+                  1278,
+                  1284
+                ],
+                "span_sha256": "44eae7bc81ac196b9b557240a28d37b8a5941e00aa34506ffe679b2d18318750",
+                "token": "code_revision=self.code_revision",
+                "shows": "draft model config carries trust_remote_code and code_revision"
+              }
+            ],
+            "reasoning": "VllmConfig JSON argument; the draft ModelConfig inherits trust_remote_code from the target and takes its own revision/code_revision, so it loads a second model (and possibly its remote code)."
+          },
+          {
+            "name": "--hf-overrides",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  940,
+                  940
+                ],
+                "span_sha256": "9407b44b266f6bb11e428025815c0dcd04f93f0dc5ba8835eee7b6e44dd37939",
+                "token": "\"--hf-overrides\"",
+                "shows": "--hf-overrides is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  291,
+                  294
+                ],
+                "span_sha256": "f4ac310092c0d31f4ff607c3fd9f922790fad6589c8815da35deae4fa96c422e",
+                "token": "model_type = hf_overrides[\"model_type\"]",
+                "shows": "override changes model_type before class selection"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.hf_overrides; can override model_type/architectures before the config class is chosen, which changes the model class selected."
+          },
+          {
+            "name": "--code-revision",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  895,
+                  895
+                ],
+                "span_sha256": "101c88cefa24b9cf5c57a70982a553370dab0a6da5c5095e709608009c3362a2",
+                "token": "\"--code-revision\"",
+                "shows": "--code-revision is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  207,
+                  210
+                ],
+                "span_sha256": "d9f9ba67748007b681e8c686b343c7f03e17a041eaa73f235db679e40e916449",
+                "token": "code_revision",
+                "shows": "field doc: revision of the model code on the Hub"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  339,
+                  344
+                ],
+                "span_sha256": "697f5305c2beecb910e843a50b2870f2c9a9b42ef80feeccea60c6fb887fa9d5",
+                "token": "code_revision=code_revision",
+                "shows": "value reaches AutoConfig.from_pretrained"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.code_revision; the revision of remote code handed to AutoConfig.from_pretrained."
+          },
+          {
+            "name": "VLLM_PLUGINS",
+            "lists": [
+              "env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1146,
+                  1150
+                ],
+                "span_sha256": "d39f6d48debc3167ef8d558364d0445081fe65727e40428cabfdcf710921879f",
+                "token": "\"VLLM_PLUGINS\"",
+                "shows": "VLLM_PLUGINS is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/plugins/__init__.py",
+                "lines": [
+                  63,
+                  69
+                ],
+                "span_sha256": "38dcdbf0a16ac578862c59e3594fa175dcfbeb3b771e7900541f7109b519d472",
+                "token": "func = plugin.load()",
+                "shows": "allowed plugins are loaded"
+              }
+            ],
+            "reasoning": "Allow-list of entry-point plugin names; load_plugins_by_group loads every discovered plugin when unset, only the named ones when set. Selects which installed entry points run."
+          },
+          {
+            "name": "VLLM_ALLOW_RUNTIME_LORA_UPDATING",
+            "lists": [
+              "env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1175,
+                  1177
+                ],
+                "span_sha256": "68ea1307820745cc4d448877403771568842a9e5a2338430668f5dd44194b71c",
+                "token": "\"VLLM_ALLOW_RUNTIME_LORA_UPDATING\"",
+                "shows": "VLLM_ALLOW_RUNTIME_LORA_UPDATING is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/serve/engine/serving.py",
+                "lines": [
+                  51,
+                  53
+                ],
+                "span_sha256": "92695fea30c7708d7d5aca5799f8314653bf1c6c9a0c5c4de8bec3fd6bcc4236",
+                "token": "resolve_lora(request.model)",
+                "shows": "request-time LoRA resolution"
+              }
+            ],
+            "reasoning": "Allows resolving/loading LoRA adapters at request time (serving layer), i.e. adapter files not fixed at launch."
+          },
+          {
+            "name": "VLLM_USE_MODELSCOPE",
+            "lists": [
+              "env",
+              "secondary_env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  717,
+                  719
+                ],
+                "span_sha256": "9d11e706cfe1fe879d1a6e05d6289b0dd9c4309d2a479cecc0260cd45539b22e",
+                "token": "\"VLLM_USE_MODELSCOPE\"",
+                "shows": "VLLM_USE_MODELSCOPE is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  47,
+                  50
+                ],
+                "span_sha256": "a08e513a86b889ec4467e1f18734fb892c3ab905d80a2466c5b1a74c059bc025",
+                "token": "from modelscope import AutoConfig",
+                "shows": "AutoConfig comes from modelscope"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/utils.py",
+                "lines": [
+                  118,
+                  125
+                ],
+                "span_sha256": "59affeb362868a25057f120e19a97bdf5b43bbf9db06ff8957d9b58684f61f51",
+                "token": "get_model_cache_root",
+                "shows": "model path resolved in the ModelScope cache"
+              }
+            ],
+            "reasoning": "Switches the AutoConfig import to modelscope and the model source to the ModelScope hub/cache."
+          },
+          {
+            "name": "--tokenizer",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  880,
+                  880
+                ],
+                "span_sha256": "d69ca511236e251ade2b70fa1fca100fcfd2cef123084376ae8f342de7ca6d2d",
+                "token": "\"--tokenizer\"",
+                "shows": "--tokenizer is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  142,
+                  144
+                ],
+                "span_sha256": "8626f708ba9b45e4e5337997d2d494174bdd1bfdb20397fc6f4f876eaef386fe",
+                "token": "tokenizer",
+                "shows": "field doc of tokenizer"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (tokenizer)."
+          },
+          {
+            "name": "--tokenizer-revision",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  897,
+                  897
+                ],
+                "span_sha256": "93cb7b6141cd61b1b50163aa596a3ffc31dd9bac36928840cd5c4692eb611cb9",
+                "token": "\"--tokenizer-revision\"",
+                "shows": "--tokenizer-revision is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  211,
+                  214
+                ],
+                "span_sha256": "b55e1949124462f5e8ceeee91c6de3c2f7b646b18d0bb2f0444faa8956973236",
+                "token": "tokenizer_revision",
+                "shows": "field doc of tokenizer_revision"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (tokenizer_revision)."
+          },
+          {
+            "name": "--revision",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  894,
+                  894
+                ],
+                "span_sha256": "a2c0b8102d6fa9f2bfc416cde333cca7a5441f11e80568639433036b9b40d2be",
+                "token": "\"--revision\"",
+                "shows": "--revision is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  204,
+                  206
+                ],
+                "span_sha256": "59918fe06bf3398577ccc16d61b97a97a80afac6a9f5c5afb0c8e3e3e9497b73",
+                "token": "revision",
+                "shows": "field doc of revision"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (revision)."
+          },
+          {
+            "name": "--hf-config-path",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  887,
+                  887
+                ],
+                "span_sha256": "ff660688b0dc64adc10dabe30ed58604cb696019afd01847caf2d5e892bf7032",
+                "token": "\"--hf-config-path\"",
+                "shows": "--hf-config-path is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  194,
+                  196
+                ],
+                "span_sha256": "2cd37a7dc188214298ae4a9f8cb93d09ca6c97ef2a58ce63e0fe5fe8d885f759",
+                "token": "hf_config_path",
+                "shows": "field doc of hf_config_path"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (hf_config_path)."
+          },
+          {
+            "name": "--generation-config",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  946,
+                  946
+                ],
+                "span_sha256": "9f3dbd8855d45b893c7aae5eb337a1587023ff90dcf2344ff2c0a96167c251be",
+                "token": "\"--generation-config\"",
+                "shows": "--generation-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  330,
+                  336
+                ],
+                "span_sha256": "54617f862259caa9aa3097cf570e583095fdddd9f75549d9852a21f379804acf",
+                "token": "generation_config",
+                "shows": "field doc of generation_config"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (generation_config)."
+          },
+          {
+            "name": "--override-generation-config",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  949,
+                  949
+                ],
+                "span_sha256": "72ea75ec199cefeecb1c6f154b8c7279d444952e491a7f9c92476709a1f035cd",
+                "token": "\"--override-generation-config\"",
+                "shows": "--override-generation-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  337,
+                  341
+                ],
+                "span_sha256": "ab2a7fe6c16e6ed7e4c0337f3eadf482dcc50e38d7f1f62889125b32e4459bac",
+                "token": "override_generation_config",
+                "shows": "field doc of override_generation_config"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (override_generation_config)."
+          },
+          {
+            "name": "--download-dir",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  980,
+                  980
+                ],
+                "span_sha256": "fefc0680045f22e91194a15a7b21020688aa938c77bc80e4810233d25bd2ec5a",
+                "token": "\"--download-dir\"",
+                "shows": "--download-dir is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/load.py",
+                "lines": [
+                  63,
+                  65
+                ],
+                "span_sha256": "ce228c0e04cdb2aba8a4b280fc70840147cbb662bcb29cdf969bcf89f068a63d",
+                "token": "download_dir",
+                "shows": "field doc of download_dir"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (download_dir)."
+          },
+          {
+            "name": "VLLM_MODEL_REDIRECT_PATH",
+            "lists": [
+              "secondary_env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1490,
+                  1492
+                ],
+                "span_sha256": "df1e6a3a20e5f9976ae647586eae69687b3ccbc8d69501aed5b7d8b1b0721bd8",
+                "token": "\"VLLM_MODEL_REDIRECT_PATH\"",
+                "shows": "VLLM_MODEL_REDIRECT_PATH is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/utils.py",
+                "lines": [
+                  82,
+                  106
+                ],
+                "span_sha256": "b537715a7817e41af9f9bb7a4a2610ad1935874bb037d8efacf6f07e36f7fdd2",
+                "token": "return redirect_model",
+                "shows": "names are redirected"
+              },
+              {
+                "role": "use",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  558,
+                  567
+                ],
+                "span_sha256": "7af1f0efb1652a785bb1ced5df63e3474a439527e4f63f4ba00588e5e393e887",
+                "token": "maybe_model_redirect(self.hf_config_path)",
+                "shows": "model, tokenizer and hf_config_path pass the redirect"
+              }
+            ],
+            "reasoning": "A redirect file maps model/tokenizer/hf_config_path names to other locations before loading."
+          },
+          {
+            "name": "HF_ENDPOINT",
+            "lists": [
+              "secondary_env"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "huggingface_hub/constants.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/envs.py",
+                "token": "HF_ENDPOINT",
+                "shows": "not read by vllm/envs.py"
+              }
+            ],
+            "reasoning": "Not read by any captured vLLM file; it is a huggingface_hub setting. Kept as a candidate; not byte-backed."
+          }
+        ],
+        "not_listed": [
+          {
+            "name": "--model-class-overrides",
+            "proposed_list": "args",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  942,
+                  942
+                ],
+                "span_sha256": "90029a0cf37c9c7f5fc739757d0f536fb9310ce8f2c6b485efd3676f793b15a3",
+                "token": "\"--model-class-overrides\"",
+                "shows": "--model-class-overrides is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  1066,
+                  1067
+                ],
+                "span_sha256": "79a48bd7423d1690935184bf12468317203f869be06b6e7534bd16b6d96fb18c",
+                "token": "ModelRegistry.register_model(arch, target)",
+                "shows": "override target registered as the model class"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.model_class_overrides; each (arch, target) is registered into ModelRegistry, so a target class name replaces the model class."
+          },
+          {
+            "name": "--distributed-executor-backend",
+            "proposed_list": "args",
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1053,
+                  1053
+                ],
+                "span_sha256": "27e4ec5f1caf64bc748609b0547d1c428dd594aabcde2ac5ca35032261537a02",
+                "token": "\"--distributed-executor-backend\"",
+                "shows": "--distributed-executor-backend is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/executor/abstract.py",
+                "lines": [
+                  82,
+                  83
+                ],
+                "span_sha256": "77914e0f7da8bcbc653c89204da0cd945a40d86f9ff016bd8931e3e5c1825928",
+                "token": "resolve_obj_by_qualname(distributed_executor_backend)",
+                "shows": "qualname imported as executor"
+              }
+            ],
+            "reasoning": "Any string other than ray/mp/uni/external_launcher is resolved with resolve_obj_by_qualname as the executor class."
+          },
+          {
+            "name": "--io-processor-plugin",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/plugins/io_processors/__init__.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  966,
+                  966
+                ],
+                "span_sha256": "a81966d371b15c45007043a7c517117b9c30baf837366752ad74dff05bfb25a2",
+                "token": "\"--io-processor-plugin\"",
+                "shows": "--io-processor-plugin is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  373,
+                  374
+                ],
+                "span_sha256": "b0ceb15dfbfa83c0d70a4024933459f46ea88d50f5c871c9c14516f14d57ca5d",
+                "token": "io_processor_plugin",
+                "shows": "field doc: IOProcessor plugin name"
+              },
+              {
+                "role": "use",
+                "file": "vllm/plugins/__init__.py",
+                "lines": [
+                  20,
+                  20
+                ],
+                "span_sha256": "74c89409025b9916e1b7640c1a5535d344a79771c41b85f7e7fc163c5198df6a",
+                "token": "vllm.io_processor_plugins",
+                "shows": "entry-point group of IO processor plugins"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.io_processor_plugin (an entry point of group vllm.io_processor_plugins); the loader that consumes it is not in either export."
+          },
+          {
+            "name": "--scheduler-cls",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/config/scheduler.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1628,
+                  1628
+                ],
+                "span_sha256": "ab70b4cf43c8627e45a29fab60036c52596784b2a9870d0985c08bbefe843f0e",
+                "token": "\"--scheduler-cls\"",
+                "shows": "--scheduler-cls is an engine argument registered by EngineArgs.add_cli_args"
+              }
+            ],
+            "reasoning": "Registered from SchedulerConfig.scheduler_cls; the class resolution lives in config/scheduler.py, not in either export."
+          },
+          {
+            "name": "--kv-transfer-config",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/config/kv_transfer.py",
+              "vllm/distributed/kv_transfer/kv_connector/factory.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1713,
+                  1713
+                ],
+                "span_sha256": "0d09efb78fb905685fda049be57c22002d84944c39382e32788fb467f9752676",
+                "token": "\"--kv-transfer-config\"",
+                "shows": "--kv-transfer-config is an engine argument registered by EngineArgs.add_cli_args"
+              }
+            ],
+            "reasoning": "VllmConfig JSON argument; whether a connector module path is imported is decided in uncaptured files."
+          },
+          {
+            "name": "--ec-transfer-config",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/config/ec_transfer.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1717,
+                  1717
+                ],
+                "span_sha256": "d3609843a027511c27d4b5bd95f31962038882f39ffc0e72d85d414f990e620e",
+                "token": "\"--ec-transfer-config\"",
+                "shows": "--ec-transfer-config is an engine argument registered by EngineArgs.add_cli_args"
+              }
+            ],
+            "reasoning": "VllmConfig JSON argument; its connector loading is in uncaptured files."
+          },
+          {
+            "name": "--config",
+            "proposed_list": "args",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  317,
+                  318
+                ],
+                "span_sha256": "e9e6bae09ae4d295ffcf9a493f9a00147b076689fbbb9fdb402f8a82293217fe",
+                "token": "_pull_args_from_config(args)",
+                "shows": "arguments are pulled from the config file"
+              }
+            ],
+            "reasoning": "FlexibleArgumentParser inserts arguments from a YAML file, so any code-selection argument can arrive without appearing in argv."
+          },
+          {
+            "name": "--log-config-file",
+            "proposed_list": "args",
+            "status": "not_registered_in_version",
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--log-config-file\"",
+                "shows": "0.30.0: not registered"
+              }
+            ],
+            "reasoning": "0.30.0: the option is not registered in engine/arg_utils.py of this release (absence checked on the bytes). 0.31.0 only: a Python logging config file handed to logging.config.dictConfig, which can instantiate arbitrary classes."
+          },
+          {
+            "name": "--logging-config",
+            "proposed_list": "args",
+            "status": "not_registered_in_version",
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--logging-config\"",
+                "shows": "0.30.0: not registered"
+              }
+            ],
+            "reasoning": "0.30.0: the option is not registered in engine/arg_utils.py of this release (absence checked on the bytes). 0.31.0 only: LoggingConfig JSON; whether its pylogging_config_file subkey reaches dictConfig is decided by config/logging.py (not captured)."
+          },
+          {
+            "name": "VLLM_LOGGING_CONFIG_PATH",
+            "proposed_list": "env",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  832,
+                  832
+                ],
+                "span_sha256": "e75740d2db1f9027bd35b039655ec3e29fcbcbb9e00acc09539f186026852676",
+                "token": "\"VLLM_LOGGING_CONFIG_PATH\"",
+                "shows": "VLLM_LOGGING_CONFIG_PATH is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/logger.py",
+                "lines": [
+                  201,
+                  202
+                ],
+                "span_sha256": "f9fc24cd9e51389cf43cc21d97ca02ab4ba3d46793be2245d7d340504281fa85",
+                "token": "json.loads(file.read())",
+                "shows": "config file is read"
+              },
+              {
+                "role": "use",
+                "file": "vllm/logger.py",
+                "lines": [
+                  217,
+                  217
+                ],
+                "span_sha256": "1269c9fc2aed6c78daf3414bd4dcbeff4d5f2dc843d2b9cb7f1589d11c6fac89",
+                "token": "dictConfig(logging_config)",
+                "shows": "dictConfig applied"
+              }
+            ],
+            "reasoning": "A logging config file loaded with json and passed to logging.config.dictConfig (can instantiate classes)."
+          },
+          {
+            "name": "VLLM_RUST_FRONTEND_PATH",
+            "proposed_list": "env",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  565,
+                  597
+                ],
+                "span_sha256": "e2132375dbefb1f2d3c5b6759624181aeb0a8bf317688d37751ede10c58433ad",
+                "token": "VLLM_RUST_FRONTEND_PATH",
+                "shows": "path resolution"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  63,
+                  65
+                ],
+                "span_sha256": "b7aea0cd7d6e80468f7c66415102bec2948206ef8b0370099fbbb3d34bacc01d",
+                "token": "envs.VLLM_RUST_FRONTEND_PATH if envs.VLLM_USE_RUST_FRONTEND else None",
+                "shows": "`vllm serve` takes the binary path"
+              }
+            ],
+            "reasoning": "With VLLM_USE_RUST_FRONTEND=1 a binary path (default the packaged vllm-rs) is used as the frontend by `vllm serve`."
+          },
+          {
+            "name": "VLLM_USE_RUST_FRONTEND",
+            "proposed_list": "env",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1394,
+                  1396
+                ],
+                "span_sha256": "59db1e03936899fc17db3ed738d9739a4d9a62651d4737c1071833512a6aabea",
+                "token": "\"VLLM_USE_RUST_FRONTEND\"",
+                "shows": "VLLM_USE_RUST_FRONTEND is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  63,
+                  65
+                ],
+                "span_sha256": "b7aea0cd7d6e80468f7c66415102bec2948206ef8b0370099fbbb3d34bacc01d",
+                "token": "envs.VLLM_USE_RUST_FRONTEND",
+                "shows": "`vllm serve` switch"
+              }
+            ],
+            "reasoning": "Read in vllm/envs.py environment_variables; `vllm serve` uses VLLM_RUST_FRONTEND_PATH (the binary above) as the frontend only when it is set."
+          },
+          {
+            "name": "VLLM_NCCL_SO_PATH",
+            "proposed_list": "env",
+            "status": "registration_only",
+            "missing": [
+              "vllm/distributed/device_communicators/pynccl_wrapper.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  735,
+                  735
+                ],
+                "span_sha256": "1c19a35f373e6720aa4f1ad6bf90e39b0ee3fa88e6e96caad16b14951622b8c3",
+                "token": "\"VLLM_NCCL_SO_PATH\"",
+                "shows": "VLLM_NCCL_SO_PATH is read in vllm/envs.py environment_variables"
+              }
+            ],
+            "reasoning": "Path of a shared library; the loader is not in either export."
+          },
+          {
+            "name": "VLLM_CUDART_SO_PATH",
+            "proposed_list": "env",
+            "status": "registration_only",
+            "missing": [
+              "vllm/distributed/device_communicators/cuda_wrapper.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1432,
+                  1432
+                ],
+                "span_sha256": "e929f7d80eadc92900f355c2aed99588352a8e49122aba1163ecc1c9399b3c35",
+                "token": "\"VLLM_CUDART_SO_PATH\"",
+                "shows": "VLLM_CUDART_SO_PATH is read in vllm/envs.py environment_variables"
+              }
+            ],
+            "reasoning": "Path of a shared library; the loader is not in either export."
+          }
+        ],
+        "parser_forms": [
+          {
+            "name": "underscore_spelling",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  325,
+                  325
+                ],
+                "span_sha256": "77ab65cff7727683ba65f039251ade05e88dbfa92540b5633fd0cd625d107889",
+                "token": "(?<=--)",
+                "shows": "names normalized between -- and the first dot"
+              }
+            ],
+            "reasoning": "Option names are rewritten \"_\" -> \"-\" before parsing (`--worker_cls` == `--worker-cls`); consumers compare argv names exactly."
+          },
+          {
+            "name": "dotted_json_keys",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  408,
+                  408
+                ],
+                "span_sha256": "6428ae0a47970a2952b05530af5bb06612eb7c7858a2deda2bae59a15047491a",
+                "token": "\".\" in processed_arg",
+                "shows": "dotted options become a JSON argument"
+              }
+            ],
+            "reasoning": "`--speculative-config.model x` (and `key+`) is folded into the JSON argument; consumers take the name before \"=\" only."
+          },
+          {
+            "name": "short_alias",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1698,
+                  1698
+                ],
+                "span_sha256": "51ead8d1576c9671e50e084f482aaf9410a979db89b88813b1ff23f1698f89e5",
+                "token": "\"-sc\"",
+                "shows": "short alias of a listed code-selection argument"
+              }
+            ],
+            "reasoning": "`-sc` is a registered alias of --speculative-config (also -cc/-ac for the compilation/attention JSON arguments); consumers look at options starting with \"--\" only."
+          },
+          {
+            "name": "config_file",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  317,
+                  318
+                ],
+                "span_sha256": "e9e6bae09ae4d295ffcf9a493f9a00147b076689fbbb9fdb402f8a82293217fe",
+                "token": "_pull_args_from_config(args)",
+                "shows": "config file arguments"
+              }
+            ],
+            "reasoning": "`--config FILE` inserts arguments that never appear in argv (see --config above)."
+          },
+          {
+            "name": "prefix_abbreviation",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  128,
+                  135
+                ],
+                "span_sha256": "899f5f62b552d0994b55e19292f4e60dc52c7584aceedfdd96b49ebf9dff6cb2",
+                "token": "super().__init__(*args, **kwargs)",
+                "shows": "no allow_abbrev argument"
+              }
+            ],
+            "reasoning": "FlexibleArgumentParser.__init__ does not pass allow_abbrev=False (stdlib argparse default is True), so a unique prefix such as `--worker-ext` selects `--worker-extension-cls`. The stdlib default is not in the export; the absence of the kwarg is."
+          }
+        ]
+      }
     },
     {
       "engine": "vllm",
       "version": "0.31.0",
       "source_reviewed": false,
-      "args": ["--middleware", "--worker-cls", "--worker-extension-cls", "--tool-parser-plugin",
-               "--reasoning-parser-plugin", "--logits-processors", "--trust-remote-code", "--model-impl",
-               "--load-format", "--model-loader-extra-config", "--enable-lora", "--lora-modules",
-               "--enable-prompt-adapter", "--speculative-config", "--hf-overrides", "--code-revision"],
-      "env": ["VLLM_PLUGINS", "VLLM_ALLOW_RUNTIME_LORA_UPDATING", "VLLM_USE_MODELSCOPE"],
-      "secondary_args": ["--tokenizer", "--tokenizer-revision", "--revision", "--hf-config-path",
-                         "--generation-config", "--override-generation-config", "--hf-overrides",
-                         "--speculative-config", "--enable-lora", "--lora-modules", "--download-dir"],
-      "secondary_env": ["VLLM_MODEL_REDIRECT_PATH", "VLLM_USE_MODELSCOPE", "HF_ENDPOINT"]
+      "args": [
+        "--middleware",
+        "--worker-cls",
+        "--worker-extension-cls",
+        "--tool-parser-plugin",
+        "--reasoning-parser-plugin",
+        "--logits-processors",
+        "--trust-remote-code",
+        "--model-impl",
+        "--load-format",
+        "--model-loader-extra-config",
+        "--enable-lora",
+        "--lora-modules",
+        "--enable-prompt-adapter",
+        "--speculative-config",
+        "--hf-overrides",
+        "--code-revision"
+      ],
+      "env": [
+        "VLLM_PLUGINS",
+        "VLLM_ALLOW_RUNTIME_LORA_UPDATING",
+        "VLLM_USE_MODELSCOPE"
+      ],
+      "secondary_args": [
+        "--tokenizer",
+        "--tokenizer-revision",
+        "--revision",
+        "--hf-config-path",
+        "--generation-config",
+        "--override-generation-config",
+        "--hf-overrides",
+        "--speculative-config",
+        "--enable-lora",
+        "--lora-modules",
+        "--download-dir"
+      ],
+      "secondary_env": [
+        "VLLM_MODEL_REDIRECT_PATH",
+        "VLLM_USE_MODELSCOPE",
+        "HF_ENDPOINT"
+      ],
+      "review": {
+        "files": [
+          {
+            "path": "vllm/config/load.py",
+            "sha256": "3285128aded04c3f52975e183166e85b7e9d1e55bf2f21f313ccb6dc909166fb",
+            "bytes": 7028
+          },
+          {
+            "path": "vllm/config/model.py",
+            "sha256": "e33d28deab39c42b1c209116296dcb6e98c6da8b4e42ee0dbca0e8bf098c534c",
+            "bytes": 109951
+          },
+          {
+            "path": "vllm/config/parallel.py",
+            "sha256": "eee9418488deb7945562c3127106109bac632471a2c1a08a58169a48cd15684c",
+            "bytes": 49130
+          },
+          {
+            "path": "vllm/config/speculative.py",
+            "sha256": "88cec427b52bb1cb56842f9034a4d49a915d05302b92b0249227feaf4d81f3e1",
+            "bytes": 88471
+          },
+          {
+            "path": "vllm/engine/arg_utils.py",
+            "sha256": "95be1adb96f55933f6a52260c8cb2181d04707401ca21d97c33108c5ab58f3ac",
+            "bytes": 136087
+          },
+          {
+            "path": "vllm/entrypoints/cli/serve.py",
+            "sha256": "c182c88347f1eb3440a816986f1c2025a2ab2a13236cd68b0ad0146250d031ff",
+            "bytes": 16188
+          },
+          {
+            "path": "vllm/entrypoints/launchers/api_server/entry.py",
+            "sha256": "4f60dee4693159b79016c6a84f016eb0ade024433807ff393ea782a31bb9f7e4",
+            "bytes": 7806
+          },
+          {
+            "path": "vllm/entrypoints/serve/engine/serving.py",
+            "sha256": "e5239ca4e2119fd019ee0ffcbf6e68f642b7ce94bad1b3fabe22ccdd8cf9eb02",
+            "bytes": 7357
+          },
+          {
+            "path": "vllm/envs.py",
+            "sha256": "1d7101800f67b803a700fbf7489292cf1f0022b570085166ad407e6b1513dc15",
+            "bytes": 115599
+          },
+          {
+            "path": "vllm/logger.py",
+            "sha256": "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010",
+            "bytes": 14971
+          },
+          {
+            "path": "vllm/model_executor/model_loader/__init__.py",
+            "sha256": "dc3b882166685d1ac1b06c605ecbb6fdfb8f04470172bf665c60956ecb63bf85",
+            "bytes": 5110
+          },
+          {
+            "path": "vllm/plugins/__init__.py",
+            "sha256": "06942d64e526c2c7407265e1903d625c4d2118d8d7fc39c616b1cc6aa6fc2c8f",
+            "bytes": 5944
+          },
+          {
+            "path": "vllm/reasoning/abs_reasoning_parsers.py",
+            "sha256": "c2d0c6c7db4ea80db184452b657f8b59ba783b597a90fca92a578ca5e6dae621",
+            "bytes": 12904
+          },
+          {
+            "path": "vllm/tool_parsers/abstract_tool_parser.py",
+            "sha256": "a92db0ab4363a94a856c4468d486c2ed13f28171b8955f4a614a962f08b9ab2d",
+            "bytes": 13474
+          },
+          {
+            "path": "vllm/transformers_utils/config.py",
+            "sha256": "bfa2d8ed9fc0971694e7873351a06dc9d5948775984f120148ad8a8e38a5acbc",
+            "bytes": 54776
+          },
+          {
+            "path": "vllm/transformers_utils/utils.py",
+            "sha256": "fb2ca92951ff48f1be04aec5d5f22e3e7a1c6b84adc76c46c196a4711dabf432",
+            "bytes": 3457
+          },
+          {
+            "path": "vllm/utils/argparse_utils.py",
+            "sha256": "fe7abd5c4478091935779b9a9a57f929f8f64cdf51ddf024e198ad5b34ee0b59",
+            "bytes": 24369
+          },
+          {
+            "path": "vllm/v1/executor/abstract.py",
+            "sha256": "f3c2de3eb4d8686e6d625ebd42f0fe4339d7f5e8888d38f853d7e3f34f3a1341",
+            "bytes": 16290
+          },
+          {
+            "path": "vllm/v1/sample/logits_processor/__init__.py",
+            "sha256": "bc421904ee33d8ed787092b0456f6761fdec284d405e425a3acff97d7a70b81a",
+            "bytes": 12784
+          },
+          {
+            "path": "vllm/v1/worker/worker_base.py",
+            "sha256": "41cdc6fb72d5cb2352093de7fdf35bf829fbb9e097dc6113d4597cd9a88a46aa",
+            "bytes": 13941
+          }
+        ],
+        "entries": [
+          {
+            "name": "--middleware",
+            "lists": [
+              "args"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py",
+              "vllm/entrypoints/launchers/app.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--middleware\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  205,
+                  208
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  14,
+                  17
+                ],
+                "span_sha256": "3a5886094d65717fe35ced673322f03d799220d4f98944eb7f95e6a4d188b2d5",
+                "token": "make_arg_parser",
+                "shows": "`vllm serve` builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py (not in either export)"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  24,
+                  24
+                ],
+                "span_sha256": "3734bbf5ca55de93998b3dd1d08f2ef4a01c5d69403176973aeddc536433fad4",
+                "token": "build_app",
+                "shows": "the app (where middleware would be applied) comes from vllm/entrypoints/launchers/app.py (not in either export)"
+              }
+            ],
+            "reasoning": "Not registered in engine/arg_utils.py. The frontend parser and the FastAPI app that would import middleware live in launchers/cli_args.py and launchers/app.py, which neither export holds (vllm/entrypoints/openai/cli_args.py read null in both images). Kept as a candidate; not byte-backed."
+          },
+          {
+            "name": "--worker-cls",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1307,
+                  1307
+                ],
+                "span_sha256": "27f0fe1c24aa311c69f65414fffd60d688d8d204cbe73b59a412fc5c2f4d1c4e",
+                "token": "\"--worker-cls\"",
+                "shows": "--worker-cls is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/parallel.py",
+                "lines": [
+                  276,
+                  278
+                ],
+                "span_sha256": "c6f7496051bb25f104ddef29c3cbece42f84598e9a9873ec4abc72fedde8cae9",
+                "token": "worker_cls",
+                "shows": "field doc: full name of the worker class"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/worker/worker_base.py",
+                "lines": [
+                  278,
+                  281
+                ],
+                "span_sha256": "ef1e01281c1aef7acf422e815571784d3ae9baf4e20ee645425d82c66ac1818f",
+                "token": "resolve_obj_by_qualname(",
+                "shows": "the qualname is imported"
+              }
+            ],
+            "reasoning": "Registered from ParallelConfig.worker_cls (\"full name of the worker class\"); WorkerWrapperBase resolves the string with resolve_obj_by_qualname, so any importable class is loaded in every worker."
+          },
+          {
+            "name": "--worker-extension-cls",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1309,
+                  1309
+                ],
+                "span_sha256": "206d7303e171e7ba56e69e37e6159dc5d697b28bee0f1fbbcd506852da27aa80",
+                "token": "\"--worker-extension-cls\"",
+                "shows": "--worker-extension-cls is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/parallel.py",
+                "lines": [
+                  282,
+                  286
+                ],
+                "span_sha256": "d0f436f9d662760294e0b5cfe1cdb529cb9d48ab22f6a32afc4a3d852a34af06",
+                "token": "worker_extension_cls",
+                "shows": "field doc: class dynamically inherited by the worker class"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/worker/worker_base.py",
+                "lines": [
+                  289,
+                  292
+                ],
+                "span_sha256": "b4148c804839f2e17c60858578bd2f72eeae14babffd8acfe76332b72cb0984a",
+                "token": "resolve_obj_by_qualname(",
+                "shows": "the qualname is imported"
+              }
+            ],
+            "reasoning": "Registered from ParallelConfig.worker_extension_cls; resolved by qualname and mixed into the worker class."
+          },
+          {
+            "name": "--tool-parser-plugin",
+            "lists": [
+              "args"
+            ],
+            "status": "use_only",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py"
+            ],
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (import_plugin body)"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--tool-parser-plugin\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  205,
+                  208
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  179,
+                  180
+                ],
+                "span_sha256": "a3bc20c36cc8a66ccd330ecc0e800b77176e9bbbbd1e4d25ae280cb1b7764402",
+                "token": "import_tool_parser(args.tool_parser_plugin)",
+                "shows": "API server worker imports the plugin path"
+              },
+              {
+                "role": "use",
+                "file": "vllm/tool_parsers/abstract_tool_parser.py",
+                "lines": [
+                  365,
+                  367
+                ],
+                "span_sha256": "7bbb6fcdf55f5eee9a56c764e32bbcbe1ae38fdc65a9c20973d0f581816ad137",
+                "token": "import_plugin(plugin_path)",
+                "shows": "import_tool_parser imports the user-defined parser file"
+              }
+            ],
+            "reasoning": "Not an engine argument (absent from arg_utils.py); its registration is in the uncaptured frontend parser. The use is captured: run_server_worker passes the value to ToolParserManager.import_tool_parser, which calls import_plugin(plugin_path)."
+          },
+          {
+            "name": "--reasoning-parser-plugin",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (import_plugin body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1098,
+                  1098
+                ],
+                "span_sha256": "3e8f26739cb2366944d26ba78bf7a7803ce9c4e1c4a536f68825e29ba099558a",
+                "token": "\"--reasoning-parser-plugin\"",
+                "shows": "--reasoning-parser-plugin is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  182,
+                  183
+                ],
+                "span_sha256": "0d50e6aad0b76fd8b6aa4b513d74ee99a067a7decff7bd6bd5df7481ee298a22",
+                "token": "import_reasoning_parser(args.reasoning_parser_plugin)",
+                "shows": "API server worker imports the plugin path"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  183,
+                  184
+                ],
+                "span_sha256": "0d50e6aad0b76fd8b6aa4b513d74ee99a067a7decff7bd6bd5df7481ee298a22",
+                "token": "import_reasoning_parser(args.reasoning_parser_plugin)",
+                "shows": "`vllm serve` imports the plugin path"
+              },
+              {
+                "role": "use",
+                "file": "vllm/reasoning/abs_reasoning_parsers.py",
+                "lines": [
+                  362,
+                  364
+                ],
+                "span_sha256": "4e41e3caec6937cd6e4c06be71c8b8551488bd95a06cf5775c72810949c08ed2",
+                "token": "import_plugin(plugin_path)",
+                "shows": "import_reasoning_parser imports the user-defined parser file"
+              }
+            ],
+            "reasoning": "Registered from StructuredOutputsConfig.reasoning_parser_plugin; both the api_server worker and `vllm serve` pass it to ReasoningParserManager.import_reasoning_parser -> import_plugin."
+          },
+          {
+            "name": "--logits-processors",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1019,
+                  1019
+                ],
+                "span_sha256": "5fb11a57611b6cf109f767c6cff45e581bca9b70f63ba1153c3631ecab1652c9",
+                "token": "\"--logits-processors\"",
+                "shows": "--logits-processors is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  373,
+                  375
+                ],
+                "span_sha256": "f3fbcadff1f138a97637fdb870dc000baf5a92e50a3068a7f229660c9e668280",
+                "token": "logits_processors",
+                "shows": "field doc: logits processor FQCNs"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/sample/logits_processor/__init__.py",
+                "lines": [
+                  128,
+                  139
+                ],
+                "span_sha256": "b71c8713b705e37e06944825a5bc7fc29f1bc4b6b48b8b3ea94a1837c8ae147c",
+                "token": "importlib.import_module(module_path)",
+                "shows": "the FQCN module is imported"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.logits_processors; a \"<module>:<type>\" string is loaded with importlib.import_module."
+          },
+          {
+            "name": "--trust-remote-code",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "uncaptured_callees": [
+              "transformers AutoConfig.from_pretrained (remote code execution lives in transformers)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  935,
+                  935
+                ],
+                "span_sha256": "43e76c0280d8ee487a66216b73e90de5c0403d9bb34f166b1b84b3d4f0b370d9",
+                "token": "\"--trust-remote-code\"",
+                "shows": "--trust-remote-code is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  165,
+                  167
+                ],
+                "span_sha256": "858f0fb2b7d88f51ce2052e9dc93b00258e4d27db5802cb45d9e4a3426d91382",
+                "token": "trust_remote_code",
+                "shows": "field doc: trust remote code from huggingface"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  432,
+                  437
+                ],
+                "span_sha256": "697f5305c2beecb910e843a50b2870f2c9a9b42ef80feeccea60c6fb887fa9d5",
+                "token": "trust_remote_code=trust_remote_code",
+                "shows": "value reaches AutoConfig.from_pretrained"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.trust_remote_code; HFConfigParser.parse passes it to AutoConfig.from_pretrained, which then may execute repository code."
+          },
+          {
+            "name": "--model-impl",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1017,
+                  1017
+                ],
+                "span_sha256": "403d633582ac6e31ecf2e9abb005d13877278f62e21bcb20e1aecf4cc720a4d5",
+                "token": "\"--model-impl\"",
+                "shows": "--model-impl is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  364,
+                  372
+                ],
+                "span_sha256": "33b1a2f8eb32f0095f5fc2b55127a8af47321505cd3a2e586ce162d9f1698e3f",
+                "token": "model_impl",
+                "shows": "field doc: which model implementation to use"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.model_impl; selects which in-image model implementation (vllm / transformers / terratorch) builds the model. Selects code inside the image; kept as a launch item."
+          },
+          {
+            "name": "--load-format",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1035,
+                  1035
+                ],
+                "span_sha256": "fda0a330ed9f3828b1188cfb67a692d8fe1bd64dcca0104c8f773d294f5209d7",
+                "token": "\"--load-format\"",
+                "shows": "--load-format is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/load.py",
+                "lines": [
+                  30,
+                  61
+                ],
+                "span_sha256": "6a47c29e04bda32bb0951dbbae7db0fcec2045a3a2f506d37aa9fbb5b3ad6a2e",
+                "token": "load_format",
+                "shows": "field doc: format of the model weights to load"
+              },
+              {
+                "role": "use",
+                "file": "vllm/model_executor/model_loader/__init__.py",
+                "lines": [
+                  123,
+                  128
+                ],
+                "span_sha256": "1ee45b476b63aa935f877d6d17f730d856debf27ea055b02c8e64b8a58f81ab6",
+                "token": "_LOAD_FORMAT_TO_MODEL_LOADER[load_format](load_config)",
+                "shows": "load format selects the loader class"
+              }
+            ],
+            "reasoning": "Registered from LoadConfig.load_format; get_model_loader picks the loader class from the registered loader table (register_model_loader lets plugins add formats)."
+          },
+          {
+            "name": "--model-loader-extra-config",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1049,
+                  1049
+                ],
+                "span_sha256": "aed9a78e0486a68e5ab6a37da5d7b4a0125fc1bb2205a57d7f9b81fe6bf934df",
+                "token": "\"--model-loader-extra-config\"",
+                "shows": "--model-loader-extra-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/load.py",
+                "lines": [
+                  96,
+                  98
+                ],
+                "span_sha256": "5fe86d3ce81b17501493863b6cbd0e052ccaa203da1d8cf932a7b86765cd7bee",
+                "token": "model_loader_extra_config",
+                "shows": "field doc: extra config for the model loader"
+              }
+            ],
+            "reasoning": "Registered from LoadConfig.model_loader_extra_config (loader-specific, including tensorizer config); changes how the selected loader reads model files."
+          },
+          {
+            "name": "--enable-lora",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1542,
+                  1542
+                ],
+                "span_sha256": "51b0753d4ef6e04f215972ebbb2b2ca3c7a9f7291b76e303910d1dea10bfc24a",
+                "token": "\"--enable-lora\"",
+                "shows": "--enable-lora is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  2600,
+                  2600
+                ],
+                "span_sha256": "2967fe3bd519dbcfe8bef7d04e7c2c7a955879cd8f630c0dcc4af51be575c93b",
+                "token": "self.enable_lora",
+                "shows": "LoRAConfig exists only with --enable-lora"
+              }
+            ],
+            "reasoning": "Engine argument; LoRAConfig is built only when it is set, which enables loading adapter files from outside the approved model."
+          },
+          {
+            "name": "--lora-modules",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--lora-modules\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  205,
+                  208
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  14,
+                  17
+                ],
+                "span_sha256": "3a5886094d65717fe35ced673322f03d799220d4f98944eb7f95e6a4d188b2d5",
+                "token": "make_arg_parser",
+                "shows": "`vllm serve` builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py (not in either export)"
+              }
+            ],
+            "reasoning": "Not registered in engine/arg_utils.py; a frontend argument whose parser is not in either export. Kept as a candidate; not byte-backed."
+          },
+          {
+            "name": "--enable-prompt-adapter",
+            "lists": [
+              "args"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "vllm/entrypoints/launchers/cli_args.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/engine/arg_utils.py",
+                "token": "\"--enable-prompt-adapter\"",
+                "shows": "not an engine argument"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/launchers/api_server/entry.py",
+                "lines": [
+                  205,
+                  208
+                ],
+                "span_sha256": "2840ce0638f5cbb6fa978d1e96e7adec6035502b6b2a17ac8103ec7d3ef33aa6",
+                "token": "make_arg_parser",
+                "shows": "the api_server entry builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py"
+              },
+              {
+                "role": "parser_location",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  14,
+                  17
+                ],
+                "span_sha256": "3a5886094d65717fe35ced673322f03d799220d4f98944eb7f95e6a4d188b2d5",
+                "token": "make_arg_parser",
+                "shows": "`vllm serve` builds its parser with make_arg_parser from vllm/entrypoints/launchers/cli_args.py (not in either export)"
+              }
+            ],
+            "reasoning": "Not registered in engine/arg_utils.py of either release. Whether the frontend parser still has it cannot be told without launchers/cli_args.py; kept (fail-closed) until that file is read."
+          },
+          {
+            "name": "--speculative-config",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1793,
+                  1793
+                ],
+                "span_sha256": "51ead8d1576c9671e50e084f482aaf9410a979db89b88813b1ff23f1698f89e5",
+                "token": "\"--speculative-config\"",
+                "shows": "--speculative-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/config/speculative.py",
+                "lines": [
+                  1292,
+                  1298
+                ],
+                "span_sha256": "44eae7bc81ac196b9b557240a28d37b8a5941e00aa34506ffe679b2d18318750",
+                "token": "code_revision=self.code_revision",
+                "shows": "draft model config carries trust_remote_code and code_revision"
+              }
+            ],
+            "reasoning": "VllmConfig JSON argument; the draft ModelConfig inherits trust_remote_code from the target and takes its own revision/code_revision, so it loads a second model (and possibly its remote code)."
+          },
+          {
+            "name": "--hf-overrides",
+            "lists": [
+              "args",
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  992,
+                  992
+                ],
+                "span_sha256": "9407b44b266f6bb11e428025815c0dcd04f93f0dc5ba8835eee7b6e44dd37939",
+                "token": "\"--hf-overrides\"",
+                "shows": "--hf-overrides is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  368,
+                  371
+                ],
+                "span_sha256": "f4ac310092c0d31f4ff607c3fd9f922790fad6589c8815da35deae4fa96c422e",
+                "token": "model_type = hf_overrides[\"model_type\"]",
+                "shows": "override changes model_type before class selection"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.hf_overrides; can override model_type/architectures before the config class is chosen, which changes the model class selected."
+          },
+          {
+            "name": "--code-revision",
+            "lists": [
+              "args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  947,
+                  947
+                ],
+                "span_sha256": "101c88cefa24b9cf5c57a70982a553370dab0a6da5c5095e709608009c3362a2",
+                "token": "\"--code-revision\"",
+                "shows": "--code-revision is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  209,
+                  212
+                ],
+                "span_sha256": "d9f9ba67748007b681e8c686b343c7f03e17a041eaa73f235db679e40e916449",
+                "token": "code_revision",
+                "shows": "field doc: revision of the model code on the Hub"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  432,
+                  437
+                ],
+                "span_sha256": "697f5305c2beecb910e843a50b2870f2c9a9b42ef80feeccea60c6fb887fa9d5",
+                "token": "code_revision=code_revision",
+                "shows": "value reaches AutoConfig.from_pretrained"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.code_revision; the revision of remote code handed to AutoConfig.from_pretrained."
+          },
+          {
+            "name": "VLLM_PLUGINS",
+            "lists": [
+              "env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1166,
+                  1170
+                ],
+                "span_sha256": "d39f6d48debc3167ef8d558364d0445081fe65727e40428cabfdcf710921879f",
+                "token": "\"VLLM_PLUGINS\"",
+                "shows": "VLLM_PLUGINS is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/plugins/__init__.py",
+                "lines": [
+                  63,
+                  69
+                ],
+                "span_sha256": "38dcdbf0a16ac578862c59e3594fa175dcfbeb3b771e7900541f7109b519d472",
+                "token": "func = plugin.load()",
+                "shows": "allowed plugins are loaded"
+              }
+            ],
+            "reasoning": "Allow-list of entry-point plugin names; load_plugins_by_group loads every discovered plugin when unset, only the named ones when set. Selects which installed entry points run."
+          },
+          {
+            "name": "VLLM_ALLOW_RUNTIME_LORA_UPDATING",
+            "lists": [
+              "env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1200,
+                  1202
+                ],
+                "span_sha256": "68ea1307820745cc4d448877403771568842a9e5a2338430668f5dd44194b71c",
+                "token": "\"VLLM_ALLOW_RUNTIME_LORA_UPDATING\"",
+                "shows": "VLLM_ALLOW_RUNTIME_LORA_UPDATING is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/serve/engine/serving.py",
+                "lines": [
+                  54,
+                  56
+                ],
+                "span_sha256": "92695fea30c7708d7d5aca5799f8314653bf1c6c9a0c5c4de8bec3fd6bcc4236",
+                "token": "resolve_lora(request.model)",
+                "shows": "request-time LoRA resolution"
+              }
+            ],
+            "reasoning": "Allows resolving/loading LoRA adapters at request time (serving layer), i.e. adapter files not fixed at launch."
+          },
+          {
+            "name": "VLLM_USE_MODELSCOPE",
+            "lists": [
+              "env",
+              "secondary_env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  729,
+                  731
+                ],
+                "span_sha256": "9d11e706cfe1fe879d1a6e05d6289b0dd9c4309d2a479cecc0260cd45539b22e",
+                "token": "\"VLLM_USE_MODELSCOPE\"",
+                "shows": "VLLM_USE_MODELSCOPE is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/config.py",
+                "lines": [
+                  48,
+                  51
+                ],
+                "span_sha256": "a08e513a86b889ec4467e1f18734fb892c3ab905d80a2466c5b1a74c059bc025",
+                "token": "from modelscope import AutoConfig",
+                "shows": "AutoConfig comes from modelscope"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/utils.py",
+                "lines": [
+                  117,
+                  124
+                ],
+                "span_sha256": "59affeb362868a25057f120e19a97bdf5b43bbf9db06ff8957d9b58684f61f51",
+                "token": "get_model_cache_root",
+                "shows": "model path resolved in the ModelScope cache"
+              }
+            ],
+            "reasoning": "Switches the AutoConfig import to modelscope and the model source to the ModelScope hub/cache."
+          },
+          {
+            "name": "--tokenizer",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  932,
+                  932
+                ],
+                "span_sha256": "d69ca511236e251ade2b70fa1fca100fcfd2cef123084376ae8f342de7ca6d2d",
+                "token": "\"--tokenizer\"",
+                "shows": "--tokenizer is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  141,
+                  143
+                ],
+                "span_sha256": "8626f708ba9b45e4e5337997d2d494174bdd1bfdb20397fc6f4f876eaef386fe",
+                "token": "tokenizer",
+                "shows": "field doc of tokenizer"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (tokenizer)."
+          },
+          {
+            "name": "--tokenizer-revision",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  949,
+                  949
+                ],
+                "span_sha256": "93cb7b6141cd61b1b50163aa596a3ffc31dd9bac36928840cd5c4692eb611cb9",
+                "token": "\"--tokenizer-revision\"",
+                "shows": "--tokenizer-revision is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  213,
+                  216
+                ],
+                "span_sha256": "b55e1949124462f5e8ceeee91c6de3c2f7b646b18d0bb2f0444faa8956973236",
+                "token": "tokenizer_revision",
+                "shows": "field doc of tokenizer_revision"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (tokenizer_revision)."
+          },
+          {
+            "name": "--revision",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  946,
+                  946
+                ],
+                "span_sha256": "a2c0b8102d6fa9f2bfc416cde333cca7a5441f11e80568639433036b9b40d2be",
+                "token": "\"--revision\"",
+                "shows": "--revision is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  206,
+                  208
+                ],
+                "span_sha256": "59918fe06bf3398577ccc16d61b97a97a80afac6a9f5c5afb0c8e3e3e9497b73",
+                "token": "revision",
+                "shows": "field doc of revision"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (revision)."
+          },
+          {
+            "name": "--hf-config-path",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  939,
+                  939
+                ],
+                "span_sha256": "ff660688b0dc64adc10dabe30ed58604cb696019afd01847caf2d5e892bf7032",
+                "token": "\"--hf-config-path\"",
+                "shows": "--hf-config-path is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  196,
+                  198
+                ],
+                "span_sha256": "2cd37a7dc188214298ae4a9f8cb93d09ca6c97ef2a58ce63e0fe5fe8d885f759",
+                "token": "hf_config_path",
+                "shows": "field doc of hf_config_path"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (hf_config_path)."
+          },
+          {
+            "name": "--generation-config",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  998,
+                  998
+                ],
+                "span_sha256": "9f3dbd8855d45b893c7aae5eb337a1587023ff90dcf2344ff2c0a96167c251be",
+                "token": "\"--generation-config\"",
+                "shows": "--generation-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  330,
+                  336
+                ],
+                "span_sha256": "54617f862259caa9aa3097cf570e583095fdddd9f75549d9852a21f379804acf",
+                "token": "generation_config",
+                "shows": "field doc of generation_config"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (generation_config)."
+          },
+          {
+            "name": "--override-generation-config",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1001,
+                  1001
+                ],
+                "span_sha256": "72ea75ec199cefeecb1c6f154b8c7279d444952e491a7f9c92476709a1f035cd",
+                "token": "\"--override-generation-config\"",
+                "shows": "--override-generation-config is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  337,
+                  341
+                ],
+                "span_sha256": "ab2a7fe6c16e6ed7e4c0337f3eadf482dcc50e38d7f1f62889125b32e4459bac",
+                "token": "override_generation_config",
+                "shows": "field doc of override_generation_config"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (override_generation_config)."
+          },
+          {
+            "name": "--download-dir",
+            "lists": [
+              "secondary_args"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1036,
+                  1036
+                ],
+                "span_sha256": "fefc0680045f22e91194a15a7b21020688aa938c77bc80e4810233d25bd2ec5a",
+                "token": "\"--download-dir\"",
+                "shows": "--download-dir is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/load.py",
+                "lines": [
+                  62,
+                  64
+                ],
+                "span_sha256": "ce228c0e04cdb2aba8a4b280fc70840147cbb662bcb29cdf969bcf89f068a63d",
+                "token": "download_dir",
+                "shows": "field doc of download_dir"
+              }
+            ],
+            "reasoning": "Engine argument naming a supply source other than the approved model path (download_dir)."
+          },
+          {
+            "name": "VLLM_MODEL_REDIRECT_PATH",
+            "lists": [
+              "secondary_env"
+            ],
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1537,
+                  1539
+                ],
+                "span_sha256": "df1e6a3a20e5f9976ae647586eae69687b3ccbc8d69501aed5b7d8b1b0721bd8",
+                "token": "\"VLLM_MODEL_REDIRECT_PATH\"",
+                "shows": "VLLM_MODEL_REDIRECT_PATH is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/transformers_utils/utils.py",
+                "lines": [
+                  82,
+                  105
+                ],
+                "span_sha256": "aff0c22199af161cdb6482455d4cd9ae0d8341890fd199ef41ca62e3a86ac969",
+                "token": "return redirect_model",
+                "shows": "names are redirected"
+              },
+              {
+                "role": "use",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  560,
+                  569
+                ],
+                "span_sha256": "7af1f0efb1652a785bb1ced5df63e3474a439527e4f63f4ba00588e5e393e887",
+                "token": "maybe_model_redirect(self.hf_config_path)",
+                "shows": "model, tokenizer and hf_config_path pass the redirect"
+              }
+            ],
+            "reasoning": "A redirect file maps model/tokenizer/hf_config_path names to other locations before loading."
+          },
+          {
+            "name": "HF_ENDPOINT",
+            "lists": [
+              "secondary_env"
+            ],
+            "status": "not_found_in_capture",
+            "missing": [
+              "huggingface_hub/constants.py"
+            ],
+            "evidence": [
+              {
+                "role": "absent",
+                "file": "vllm/envs.py",
+                "token": "HF_ENDPOINT",
+                "shows": "not read by vllm/envs.py"
+              }
+            ],
+            "reasoning": "Not read by any captured vLLM file; it is a huggingface_hub setting. Kept as a candidate; not byte-backed."
+          }
+        ],
+        "not_listed": [
+          {
+            "name": "--model-class-overrides",
+            "proposed_list": "args",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  994,
+                  994
+                ],
+                "span_sha256": "90029a0cf37c9c7f5fc739757d0f536fb9310ce8f2c6b485efd3676f793b15a3",
+                "token": "\"--model-class-overrides\"",
+                "shows": "--model-class-overrides is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  1144,
+                  1145
+                ],
+                "span_sha256": "79a48bd7423d1690935184bf12468317203f869be06b6e7534bd16b6d96fb18c",
+                "token": "ModelRegistry.register_model(arch, target)",
+                "shows": "override target registered as the model class"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.model_class_overrides; each (arch, target) is registered into ModelRegistry, so a target class name replaces the model class."
+          },
+          {
+            "name": "--distributed-executor-backend",
+            "proposed_list": "args",
+            "status": "backed",
+            "uncaptured_callees": [
+              "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1109,
+                  1109
+                ],
+                "span_sha256": "27e4ec5f1caf64bc748609b0547d1c428dd594aabcde2ac5ca35032261537a02",
+                "token": "\"--distributed-executor-backend\"",
+                "shows": "--distributed-executor-backend is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/v1/executor/abstract.py",
+                "lines": [
+                  85,
+                  86
+                ],
+                "span_sha256": "77914e0f7da8bcbc653c89204da0cd945a40d86f9ff016bd8931e3e5c1825928",
+                "token": "resolve_obj_by_qualname(distributed_executor_backend)",
+                "shows": "qualname imported as executor"
+              }
+            ],
+            "reasoning": "Any string other than ray/mp/uni/external_launcher is resolved with resolve_obj_by_qualname as the executor class."
+          },
+          {
+            "name": "--io-processor-plugin",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/plugins/io_processors/__init__.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1022,
+                  1022
+                ],
+                "span_sha256": "a81966d371b15c45007043a7c517117b9c30baf837366752ad74dff05bfb25a2",
+                "token": "\"--io-processor-plugin\"",
+                "shows": "--io-processor-plugin is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "config_field",
+                "file": "vllm/config/model.py",
+                "lines": [
+                  376,
+                  377
+                ],
+                "span_sha256": "b0ceb15dfbfa83c0d70a4024933459f46ea88d50f5c871c9c14516f14d57ca5d",
+                "token": "io_processor_plugin",
+                "shows": "field doc: IOProcessor plugin name"
+              },
+              {
+                "role": "use",
+                "file": "vllm/plugins/__init__.py",
+                "lines": [
+                  20,
+                  20
+                ],
+                "span_sha256": "74c89409025b9916e1b7640c1a5535d344a79771c41b85f7e7fc163c5198df6a",
+                "token": "vllm.io_processor_plugins",
+                "shows": "entry-point group of IO processor plugins"
+              }
+            ],
+            "reasoning": "Registered from ModelConfig.io_processor_plugin (an entry point of group vllm.io_processor_plugins); the loader that consumes it is not in either export."
+          },
+          {
+            "name": "--scheduler-cls",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/config/scheduler.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1723,
+                  1723
+                ],
+                "span_sha256": "ab70b4cf43c8627e45a29fab60036c52596784b2a9870d0985c08bbefe843f0e",
+                "token": "\"--scheduler-cls\"",
+                "shows": "--scheduler-cls is an engine argument registered by EngineArgs.add_cli_args"
+              }
+            ],
+            "reasoning": "Registered from SchedulerConfig.scheduler_cls; the class resolution lives in config/scheduler.py, not in either export."
+          },
+          {
+            "name": "--kv-transfer-config",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/config/kv_transfer.py",
+              "vllm/distributed/kv_transfer/kv_connector/factory.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1808,
+                  1808
+                ],
+                "span_sha256": "0d09efb78fb905685fda049be57c22002d84944c39382e32788fb467f9752676",
+                "token": "\"--kv-transfer-config\"",
+                "shows": "--kv-transfer-config is an engine argument registered by EngineArgs.add_cli_args"
+              }
+            ],
+            "reasoning": "VllmConfig JSON argument; whether a connector module path is imported is decided in uncaptured files."
+          },
+          {
+            "name": "--ec-transfer-config",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/config/ec_transfer.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1812,
+                  1812
+                ],
+                "span_sha256": "d3609843a027511c27d4b5bd95f31962038882f39ffc0e72d85d414f990e620e",
+                "token": "\"--ec-transfer-config\"",
+                "shows": "--ec-transfer-config is an engine argument registered by EngineArgs.add_cli_args"
+              }
+            ],
+            "reasoning": "VllmConfig JSON argument; its connector loading is in uncaptured files."
+          },
+          {
+            "name": "--config",
+            "proposed_list": "args",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  329,
+                  330
+                ],
+                "span_sha256": "e9e6bae09ae4d295ffcf9a493f9a00147b076689fbbb9fdb402f8a82293217fe",
+                "token": "_pull_args_from_config(args)",
+                "shows": "arguments are pulled from the config file"
+              }
+            ],
+            "reasoning": "FlexibleArgumentParser inserts arguments from a YAML file, so any code-selection argument can arrive without appearing in argv."
+          },
+          {
+            "name": "--log-config-file",
+            "proposed_list": "args",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1598,
+                  1598
+                ],
+                "span_sha256": "f25c4bf5ea6e73f86742673224749993449761706d95b2b048288e14b37fabd6",
+                "token": "\"--log-config-file\"",
+                "shows": "--log-config-file is an engine argument registered by EngineArgs.add_cli_args"
+              },
+              {
+                "role": "use",
+                "file": "vllm/logger.py",
+                "lines": [
+                  217,
+                  265
+                ],
+                "span_sha256": "24f09e565ee594b3eeaefeaad7022187faa9b9510160300dee4b29e83c693d22",
+                "token": "dictConfig(logging_config)",
+                "shows": "file content goes to dictConfig"
+              }
+            ],
+            "reasoning": "0.31.0 only: a Python logging config file handed to logging.config.dictConfig, which can instantiate arbitrary classes."
+          },
+          {
+            "name": "--logging-config",
+            "proposed_list": "args",
+            "status": "registration_only",
+            "missing": [
+              "vllm/config/logging.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1587,
+                  1587
+                ],
+                "span_sha256": "59ef4bd95cae29c29d2749350edeb3f6dd14da3cbbfcdfad381d3e71a459627f",
+                "token": "\"--logging-config\"",
+                "shows": "--logging-config is an engine argument registered by EngineArgs.add_cli_args"
+              }
+            ],
+            "reasoning": "0.31.0 only: LoggingConfig JSON; whether its pylogging_config_file subkey reaches dictConfig is decided by config/logging.py (not captured)."
+          },
+          {
+            "name": "VLLM_LOGGING_CONFIG_PATH",
+            "proposed_list": "env",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  844,
+                  844
+                ],
+                "span_sha256": "e75740d2db1f9027bd35b039655ec3e29fcbcbb9e00acc09539f186026852676",
+                "token": "\"VLLM_LOGGING_CONFIG_PATH\"",
+                "shows": "VLLM_LOGGING_CONFIG_PATH is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/logger.py",
+                "lines": [
+                  213,
+                  213
+                ],
+                "span_sha256": "5bfb20b58e0163e3113e2fadf1c5af307b85a58073c60a02c767d658c71291bc",
+                "token": "VLLM_LOGGING_CONFIG_PATH",
+                "shows": "0.31.0: the env value becomes log_config_file"
+              },
+              {
+                "role": "use",
+                "file": "vllm/logger.py",
+                "lines": [
+                  249,
+                  250
+                ],
+                "span_sha256": "09deb827bf22f1e986af5ec7f4425bbad0134de0c00796eb5397d0301c17f346",
+                "token": "json.loads(file.read())",
+                "shows": "config file is read"
+              },
+              {
+                "role": "use",
+                "file": "vllm/logger.py",
+                "lines": [
+                  265,
+                  265
+                ],
+                "span_sha256": "1269c9fc2aed6c78daf3414bd4dcbeff4d5f2dc843d2b9cb7f1589d11c6fac89",
+                "token": "dictConfig(logging_config)",
+                "shows": "dictConfig applied"
+              }
+            ],
+            "reasoning": "A logging config file loaded with json and passed to logging.config.dictConfig (can instantiate classes)."
+          },
+          {
+            "name": "VLLM_RUST_FRONTEND_PATH",
+            "proposed_list": "env",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  577,
+                  609
+                ],
+                "span_sha256": "e2132375dbefb1f2d3c5b6759624181aeb0a8bf317688d37751ede10c58433ad",
+                "token": "VLLM_RUST_FRONTEND_PATH",
+                "shows": "path resolution"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  63,
+                  65
+                ],
+                "span_sha256": "b7aea0cd7d6e80468f7c66415102bec2948206ef8b0370099fbbb3d34bacc01d",
+                "token": "envs.VLLM_RUST_FRONTEND_PATH if envs.VLLM_USE_RUST_FRONTEND else None",
+                "shows": "`vllm serve` takes the binary path"
+              }
+            ],
+            "reasoning": "With VLLM_USE_RUST_FRONTEND=1 a binary path (default the packaged vllm-rs) is used as the frontend by `vllm serve`."
+          },
+          {
+            "name": "VLLM_USE_RUST_FRONTEND",
+            "proposed_list": "env",
+            "status": "backed",
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1441,
+                  1443
+                ],
+                "span_sha256": "59db1e03936899fc17db3ed738d9739a4d9a62651d4737c1071833512a6aabea",
+                "token": "\"VLLM_USE_RUST_FRONTEND\"",
+                "shows": "VLLM_USE_RUST_FRONTEND is read in vllm/envs.py environment_variables"
+              },
+              {
+                "role": "use",
+                "file": "vllm/entrypoints/cli/serve.py",
+                "lines": [
+                  63,
+                  65
+                ],
+                "span_sha256": "b7aea0cd7d6e80468f7c66415102bec2948206ef8b0370099fbbb3d34bacc01d",
+                "token": "envs.VLLM_USE_RUST_FRONTEND",
+                "shows": "`vllm serve` switch"
+              }
+            ],
+            "reasoning": "Read in vllm/envs.py environment_variables; `vllm serve` uses VLLM_RUST_FRONTEND_PATH (the binary above) as the frontend only when it is set."
+          },
+          {
+            "name": "VLLM_NCCL_SO_PATH",
+            "proposed_list": "env",
+            "status": "registration_only",
+            "missing": [
+              "vllm/distributed/device_communicators/pynccl_wrapper.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  747,
+                  747
+                ],
+                "span_sha256": "1c19a35f373e6720aa4f1ad6bf90e39b0ee3fa88e6e96caad16b14951622b8c3",
+                "token": "\"VLLM_NCCL_SO_PATH\"",
+                "shows": "VLLM_NCCL_SO_PATH is read in vllm/envs.py environment_variables"
+              }
+            ],
+            "reasoning": "Path of a shared library; the loader is not in either export."
+          },
+          {
+            "name": "VLLM_CUDART_SO_PATH",
+            "proposed_list": "env",
+            "status": "registration_only",
+            "missing": [
+              "vllm/distributed/device_communicators/cuda_wrapper.py"
+            ],
+            "evidence": [
+              {
+                "role": "registration",
+                "file": "vllm/envs.py",
+                "lines": [
+                  1479,
+                  1479
+                ],
+                "span_sha256": "e929f7d80eadc92900f355c2aed99588352a8e49122aba1163ecc1c9399b3c35",
+                "token": "\"VLLM_CUDART_SO_PATH\"",
+                "shows": "VLLM_CUDART_SO_PATH is read in vllm/envs.py environment_variables"
+              }
+            ],
+            "reasoning": "Path of a shared library; the loader is not in either export."
+          }
+        ],
+        "parser_forms": [
+          {
+            "name": "underscore_spelling",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  337,
+                  337
+                ],
+                "span_sha256": "77ab65cff7727683ba65f039251ade05e88dbfa92540b5633fd0cd625d107889",
+                "token": "(?<=--)",
+                "shows": "names normalized between -- and the first dot"
+              }
+            ],
+            "reasoning": "Option names are rewritten \"_\" -> \"-\" before parsing (`--worker_cls` == `--worker-cls`); consumers compare argv names exactly."
+          },
+          {
+            "name": "dotted_json_keys",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  420,
+                  420
+                ],
+                "span_sha256": "6428ae0a47970a2952b05530af5bb06612eb7c7858a2deda2bae59a15047491a",
+                "token": "\".\" in processed_arg",
+                "shows": "dotted options become a JSON argument"
+              }
+            ],
+            "reasoning": "`--speculative-config.model x` (and `key+`) is folded into the JSON argument; consumers take the name before \"=\" only."
+          },
+          {
+            "name": "short_alias",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/engine/arg_utils.py",
+                "lines": [
+                  1793,
+                  1793
+                ],
+                "span_sha256": "51ead8d1576c9671e50e084f482aaf9410a979db89b88813b1ff23f1698f89e5",
+                "token": "\"-sc\"",
+                "shows": "short alias of a listed code-selection argument"
+              }
+            ],
+            "reasoning": "`-sc` is a registered alias of --speculative-config (also -cc/-ac for the compilation/attention JSON arguments); consumers look at options starting with \"--\" only."
+          },
+          {
+            "name": "config_file",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  329,
+                  330
+                ],
+                "span_sha256": "e9e6bae09ae4d295ffcf9a493f9a00147b076689fbbb9fdb402f8a82293217fe",
+                "token": "_pull_args_from_config(args)",
+                "shows": "config file arguments"
+              }
+            ],
+            "reasoning": "`--config FILE` inserts arguments that never appear in argv (see --config above)."
+          },
+          {
+            "name": "prefix_abbreviation",
+            "evidence": [
+              {
+                "role": "parser_form",
+                "file": "vllm/utils/argparse_utils.py",
+                "lines": [
+                  134,
+                  141
+                ],
+                "span_sha256": "899f5f62b552d0994b55e19292f4e60dc52c7584aceedfdd96b49ebf9dff6cb2",
+                "token": "super().__init__(*args, **kwargs)",
+                "shows": "no allow_abbrev argument"
+              }
+            ],
+            "reasoning": "FlexibleArgumentParser.__init__ does not pass allow_abbrev=False (stdlib argparse default is True), so a unique prefix such as `--worker-ext` selects `--worker-extension-cls`. The stdlib default is not in the export; the absence of the kwarg is."
+          }
+        ]
+      }
     }
-  ]
+  ],
+  "review": {
+    "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+    "reviewed_on": "2026-12-05",
+    "sources": {
+      "0.30.0": {
+        "export": "preboot-512ccf67a06e baseline/image-sources.json (byul-image-sources/1, read-only probe Pod python3 -I -B read under /usr/local/lib/python3.12/dist-packages; not a run, not evidence)",
+        "export_sha256": "263e3f69c7d65672ad1d3a81d547d3a8c516264f361af904b9fb78d4622570dc",
+        "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+      },
+      "0.31.0": {
+        "export": "preboot-512ccf67a06e candidate/image-sources.json (byul-image-sources/1, read-only probe Pod python3 -I -B read under /usr/local/lib/python3.12/dist-packages; not a run, not evidence)",
+        "export_sha256": "acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a",
+        "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b"
+      }
+    },
+    "method": "Each file was decoded from the export base64 and its SHA-256 and size recomputed and compared with the export record. Code-selecting names were looked up in the decoded bytes: argument registrations in EngineArgs.add_cli_args, env reads in vllm/envs.py environment_variables, the config field each lands in, and the place the value reaches an importer (resolve_obj_by_qualname, import_plugin, importlib.import_module, entry_point load, AutoConfig.from_pretrained, dictConfig). Line ranges and span hashes were computed from the bytes, not written by hand; the same files are kept under tests/fixtures/vllm-<version>/ and tests/test_code_selection_surface_review.py recomputes every value.",
+    "status_values": {
+      "backed": "the registration (or the env read) is in the captured bytes, together with either the code that hands the value to an importer/loader (role use) or the config field documentation that states what it selects (role config_field); loaders named in uncaptured_callees are outside the exports",
+      "use_only": "the use is captured; the registration lives in an uncaptured file",
+      "registration_only": "the registration is captured; the use lives in an uncaptured file",
+      "not_found_in_capture": "neither is in the captured bytes; kept as a fail-closed candidate",
+      "not_registered_in_version": "checked absent from this release's engine argument parser"
+    },
+    "outcome": "source_reviewed stays false for both rows: the closure blockers below cannot be resolved from the two exports. Nothing here was turned into PASS-capable data.",
+    "closure_blockers": [
+      {
+        "code": "FRONTEND_PARSER_UNCAPTURED",
+        "files": [
+          "vllm/entrypoints/launchers/cli_args.py",
+          "vllm/entrypoints/launchers/app.py"
+        ],
+        "reason": "Both `vllm serve` and the api_server entry build their parser with make_arg_parser from launchers/cli_args.py and the app from launchers/app.py (see the parser_location evidence). Neither file is in either export (vllm/entrypoints/openai/cli_args.py, the path the collector asked for, read null in both images). --middleware, --lora-modules, --enable-prompt-adapter and the --tool-parser-plugin registration, and any other frontend argument, cannot be closed."
+      },
+      {
+        "code": "CONFIG_CLASSES_UNCAPTURED",
+        "classes": [
+          "AttentionConfig",
+          "CacheConfig",
+          "CompilationConfig",
+          "DeviceConfig",
+          "DiffusionConfig",
+          "ECTransferConfig",
+          "EncoderCacheManagerConfig",
+          "EngramConfig",
+          "EPLBConfig",
+          "FaultToleranceConfig",
+          "KernelConfig",
+          "KVEventsConfig",
+          "KVTransferConfig",
+          "MambaConfig",
+          "MultiModalConfig",
+          "ObservabilityConfig",
+          "OffloadConfig",
+          "PoolerConfig",
+          "PrefetchOffloadConfig",
+          "ProfilerConfig",
+          "ReasoningConfig",
+          "SchedulerConfig",
+          "UVAOffloadConfig",
+          "VllmConfig",
+          "WeightTransferConfig"
+        ],
+        "reason": "add_cli_args also registers the fields of these config classes; only Load, LoRA, Model, Parallel, Speculative and StructuredOutputs config modules are in the exports. Their fields (e.g. SchedulerConfig.scheduler_cls, KVTransferConfig, CompilationConfig, 0.31.0 LoggingConfig) can select code; the list is not closed without them."
+      },
+      {
+        "code": "LOADER_BODIES_UNCAPTURED",
+        "files": [
+          "vllm/utils/import_utils.py",
+          "vllm/plugins/io_processors/__init__.py",
+          "vllm/config/scheduler.py",
+          "vllm/distributed/kv_transfer/kv_connector/factory.py",
+          "vllm/distributed/device_communicators/pynccl_wrapper.py",
+          "vllm/distributed/device_communicators/cuda_wrapper.py"
+        ],
+        "reason": "resolve_obj_by_qualname and import_plugin are called with the option value in the captured bytes, but their bodies (and the loaders named per entry in `missing`) are not captured."
+      },
+      {
+        "code": "ENV_REVIEW_NOT_EXHAUSTIVE",
+        "reason": "vllm/envs.py defines about 300 entries in environment_variables (both releases). The names reviewed here were found by searching for plugin, path, class, module, logging-config and frontend switches and following their reads in captured files; the remaining entries were not each read to their use, and many uses are in uncaptured files."
+      },
+      {
+        "code": "CANDIDATES_NOT_IN_CONSUMER_LISTS",
+        "reason": "The bytes show code-selecting names that the consumer lists do not hold yet (each row's `review.not_listed`). They were not added in this change, so consumer behaviour is unchanged; they must be added (and reviewed) before source_reviewed can turn true."
+      },
+      {
+        "code": "PARSER_FORMS_NOT_MATCHED_BY_CONSUMERS",
+        "reason": "FlexibleArgumentParser accepts spellings that node_execution_scope.classify and supply_scope_rules.secondary_sources do not match (they compare the text before \"=\" of argv items starting with \"--\" against the list): underscore spellings, dotted JSON keys, the -sc short alias, a --config YAML file, and argparse prefix abbreviation (each row's `review.parser_forms`). With source_reviewed true these forms would bypass the list."
+      }
+    ]
+  }
 }

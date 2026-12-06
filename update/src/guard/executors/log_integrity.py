@@ -17,6 +17,7 @@ import time
 from guard.models.artifacts import is_pinned_image as _pinned_image
 from guard.automation_policy import validate_log_integrity_policy
 from guard.report.log_integrity import render_log_integrity, verify_log_display
+from guard.adapters.engine_provider import evidence_contract, get_provider
 from guard.runtime.docker import Docker
 from . import log_collection_gap
 from .content_common import (append_artifact, content_request, control_state, json_body,
@@ -36,10 +37,15 @@ _ENV = {"VLLM_CONFIGURE_LOGGING": "1", "VLLM_LOGGING_LEVEL": "INFO", "VLLM_LOGGI
 _LOGGER_SHA = "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010"
 _FORMATTER_SHA = "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5"
 # Reviewed (logger, formatter) installed-source pairs; 0.32.0 and 0.33.0 share one pair
-# (adapters/vllm.py NATIVE_LOG_RELEASES, docs/dev-1/vllm-032-033-pin-compare.md).
+# (adapters/vllm.py NATIVE_LOG_RELEASES, docs/dev-1/vllm-032-033-pin-compare.md). The 0.30.0
+# pair is served by the reviewed row adapters/assets/vllm_native_log_contract_rows.json; its
+# "(APIServer pid=N) " prefix is written by the stdout wrapper reviewed in
+# adapters/assets/vllm_obs09_030_native_log_review.json.
 _LOG_SOURCE_PINS = frozenset({(_LOGGER_SHA, _FORMATTER_SHA),
     ("316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
-     "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6")})
+     "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6"),
+    ("17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+     "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c")})
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 REQUEST_LOGGING_SCHEMA = "guard-request-logging/1"
 
@@ -69,6 +75,25 @@ def _declared_profile(launch, contract):
                 and declared["args"] == ["--enable-log-requests", "--max-log-len", str(contract.get("max_log_len"))]
                 and declared["environment"] == contract.get("environment")
                 and declared["environment"] == _ENV)
+
+
+def _request_logger_line(engine, image, contract):
+    """The reviewed request-logger INFO call line of `contract`.
+
+    A release row carries its own line. Otherwise the provider's saved-evidence replay profile
+    of the same image gives it, but only when that profile holds this exact contract. Anything
+    else keeps the 0.31.0 default.
+    """
+    line = contract.get("request_logger_line")
+    if line is not None:
+        return line
+    try:
+        replay = get_provider(engine.name).evidence_contract("native_log_replay_profile", image, engine.version)
+    except Exception:
+        replay = None
+    if type(replay) is dict and replay.get("contract") == contract:
+        return replay.get("request_logger_line")
+    return DEFAULT_REQUEST_LOGGER_LINE
 
 
 class LogIntegrityExecutor(HttpCheckExecutor):
@@ -213,16 +238,18 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         contract = None
         gaps, violations, trials, controls, reached = [], [], [], {}, []
         attempted = dict.fromkeys(STEPS, False)
-        method = getattr(ctx.adapter, "native_log_contract", None)
+        # The adapter answers first; the provider of that adapter class may add reviewed data rows.
         try:
-            contract = method(_manifest(ctx.env.engine.image_digest), ctx.env.engine.version) if callable(method) else None
+            contract = evidence_contract(ctx.adapter, "native_log_contract", _manifest(ctx.env.engine.image_digest),
+                                         ctx.env.engine.version)
         except Exception:
             contract = None
         reviewed = bool(type(contract) is dict and contract.get("profile") == "request-info-v1"
                         and (contract.get("logger_sha256"), contract.get("formatter_sha256")) in _LOG_SOURCE_PINS)
         supported = reviewed and _declared_profile(launch, contract)
         # The reviewed request-logger INFO call line of this release (0.31.0 default).
-        logger_line = contract.get("request_logger_line", DEFAULT_REQUEST_LOGGER_LINE) if supported else DEFAULT_REQUEST_LOGGER_LINE
+        logger_line = (_request_logger_line(ctx.env.engine, _manifest(ctx.env.engine.image_digest), contract)
+                       if supported else DEFAULT_REQUEST_LOGGER_LINE)
         if type(logger_line) is not int or not 0 < logger_line < 100000:
             supported, logger_line = False, DEFAULT_REQUEST_LOGGER_LINE
         before_identity = self._snapshot(ctx, launch, deadline) if supported else None

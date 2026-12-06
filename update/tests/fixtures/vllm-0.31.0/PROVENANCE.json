@@ -22,7 +22,245 @@
       "bytes": 47050,
       "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
       "provenance": "14th campaign export (campaign-f07de69ea28a) export/capture/candidate/image-sources.json byul-image-sources/1, probe Pod python3 -I -B read of the installed file; export SHA256 82c63ad50fc6cee01e859316a558b551d475a76eebbc5f626891d8fc0b3589db"
+    },
+    "vllm/v1/core/sched/utils.py.txt": {
+      "source": "vllm/v1/core/sched/utils.py",
+      "sha256": "b6583424b6da15000545cd926ec887ee591bae8a56e6734b8ddf8f9e8f90cc4b",
+      "bytes": 4355,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/sample/logits_processor/builtin.py.txt": {
+      "source": "vllm/v1/sample/logits_processor/builtin.py",
+      "sha256": "dd563972a8dc6a068b43fe9048790db4d76f41e6e86b896b7f26692bf4455029",
+      "bytes": 15527,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/sampling_params.py.txt": {
+      "source": "vllm/sampling_params.py",
+      "sha256": "3c37c655a0a60851e3d96d946eb10d1cbb347dee6cd143f38a7fc18c6f66dd8b",
+      "bytes": 60998,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/worker/block_table.py.txt": {
+      "source": "vllm/v1/worker/block_table.py",
+      "sha256": "a700a5c511326c8a6272954635ebadd29043deef91f5d4327e40a5bca9ba612c",
+      "bytes": 20501,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/compilation/cuda_graph.py.txt": {
+      "source": "vllm/compilation/cuda_graph.py",
+      "sha256": "e09f694f4f50cda891b2db09d48993a9248f5a1318795b3798cd5478c268ca84",
+      "bytes": 14295,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/cudagraph_dispatcher.py.txt": {
+      "source": "vllm/v1/cudagraph_dispatcher.py",
+      "sha256": "4129d3852bedaafa48c346ccc9646e818fc8bc62197ecbba0cbb1be455fcdc35",
+      "bytes": 15464,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/forward_context.py.txt": {
+      "source": "vllm/forward_context.py",
+      "sha256": "8dab5a4dee60e46c4e52821667321c9f05c793578af49cddbdb204cf9324c403",
+      "bytes": 14900,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/engine/core.py.txt": {
+      "source": "vllm/v1/engine/core.py",
+      "sha256": "f116962c35d9d312b20b0b76c34a8cdaa6d3f1d31f2036db4e123957d2d1555b",
+      "bytes": 109767,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/worker/gpu_model_runner.py.txt": {
+      "source": "vllm/v1/worker/gpu_model_runner.py",
+      "sha256": "bb903dffcb5a6e5b8a477daf0854b3812e135349d61fc20c6133f91cd3c9752a",
+      "bytes": 335342,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/config/load.py.txt": {
+      "source": "vllm/config/load.py",
+      "sha256": "3285128aded04c3f52975e183166e85b7e9d1e55bf2f21f313ccb6dc909166fb",
+      "bytes": 7028,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/config/model.py.txt": {
+      "source": "vllm/config/model.py",
+      "sha256": "e33d28deab39c42b1c209116296dcb6e98c6da8b4e42ee0dbca0e8bf098c534c",
+      "bytes": 109951,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/config/parallel.py.txt": {
+      "source": "vllm/config/parallel.py",
+      "sha256": "eee9418488deb7945562c3127106109bac632471a2c1a08a58169a48cd15684c",
+      "bytes": 49130,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/config/speculative.py.txt": {
+      "source": "vllm/config/speculative.py",
+      "sha256": "88cec427b52bb1cb56842f9034a4d49a915d05302b92b0249227feaf4d81f3e1",
+      "bytes": 88471,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/engine/arg_utils.py.txt": {
+      "source": "vllm/engine/arg_utils.py",
+      "sha256": "95be1adb96f55933f6a52260c8cb2181d04707401ca21d97c33108c5ab58f3ac",
+      "bytes": 136087,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/entrypoints/cli/serve.py.txt": {
+      "source": "vllm/entrypoints/cli/serve.py",
+      "sha256": "c182c88347f1eb3440a816986f1c2025a2ab2a13236cd68b0ad0146250d031ff",
+      "bytes": 16188,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/entrypoints/launchers/api_server/entry.py.txt": {
+      "source": "vllm/entrypoints/launchers/api_server/entry.py",
+      "sha256": "4f60dee4693159b79016c6a84f016eb0ade024433807ff393ea782a31bb9f7e4",
+      "bytes": 7806,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/envs.py.txt": {
+      "source": "vllm/envs.py",
+      "sha256": "1d7101800f67b803a700fbf7489292cf1f0022b570085166ad407e6b1513dc15",
+      "bytes": 115599,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/logger.py.txt": {
+      "source": "vllm/logger.py",
+      "sha256": "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010",
+      "bytes": 14971,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/model_executor/model_loader/__init__.py.txt": {
+      "source": "vllm/model_executor/model_loader/__init__.py",
+      "sha256": "dc3b882166685d1ac1b06c605ecbb6fdfb8f04470172bf665c60956ecb63bf85",
+      "bytes": 5110,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/plugins/__init__.py.txt": {
+      "source": "vllm/plugins/__init__.py",
+      "sha256": "06942d64e526c2c7407265e1903d625c4d2118d8d7fc39c616b1cc6aa6fc2c8f",
+      "bytes": 5944,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/reasoning/abs_reasoning_parsers.py.txt": {
+      "source": "vllm/reasoning/abs_reasoning_parsers.py",
+      "sha256": "c2d0c6c7db4ea80db184452b657f8b59ba783b597a90fca92a578ca5e6dae621",
+      "bytes": 12904,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/tool_parsers/abstract_tool_parser.py.txt": {
+      "source": "vllm/tool_parsers/abstract_tool_parser.py",
+      "sha256": "a92db0ab4363a94a856c4468d486c2ed13f28171b8955f4a614a962f08b9ab2d",
+      "bytes": 13474,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/transformers_utils/config.py.txt": {
+      "source": "vllm/transformers_utils/config.py",
+      "sha256": "bfa2d8ed9fc0971694e7873351a06dc9d5948775984f120148ad8a8e38a5acbc",
+      "bytes": 54776,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/transformers_utils/utils.py.txt": {
+      "source": "vllm/transformers_utils/utils.py",
+      "sha256": "fb2ca92951ff48f1be04aec5d5f22e3e7a1c6b84adc76c46c196a4711dabf432",
+      "bytes": 3457,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/utils/argparse_utils.py.txt": {
+      "source": "vllm/utils/argparse_utils.py",
+      "sha256": "fe7abd5c4478091935779b9a9a57f929f8f64cdf51ddf024e198ad5b34ee0b59",
+      "bytes": 24369,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/executor/abstract.py.txt": {
+      "source": "vllm/v1/executor/abstract.py",
+      "sha256": "f3c2de3eb4d8686e6d625ebd42f0fe4339d7f5e8888d38f853d7e3f34f3a1341",
+      "bytes": 16290,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/sample/logits_processor/__init__.py.txt": {
+      "source": "vllm/v1/sample/logits_processor/__init__.py",
+      "sha256": "bc421904ee33d8ed787092b0456f6761fdec284d405e425a3acff97d7a70b81a",
+      "bytes": 12784,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/worker/worker_base.py.txt": {
+      "source": "vllm/v1/worker/worker_base.py",
+      "sha256": "41cdc6fb72d5cb2352093de7fdf35bf829fbb9e097dc6113d4597cd9a88a46aa",
+      "bytes": 13941,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/logging_utils/formatter.py.txt": {
+      "source": "vllm/logging_utils/formatter.py",
+      "sha256": "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5",
+      "bytes": 4964,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/entrypoints/serve/utils/request_logger.py.txt": {
+      "source": "vllm/entrypoints/serve/utils/request_logger.py",
+      "sha256": "e7839742189c6f336f7d9fa3355cd78ccb1b1d63a8a24361b8b13a7f7cd0e83d",
+      "bytes": 3980,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/utils/system_utils.py.txt": {
+      "source": "vllm/utils/system_utils.py",
+      "sha256": "9be361854412a4d58cc9eef6b999346c606ab11d388e2644fc47fb454546255d",
+      "bytes": 8873,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/utils.py.txt": {
+      "source": "vllm/v1/utils.py",
+      "sha256": "6d8d703e2918686bfe791936fc0e5e196cb77e4724e05f0da340ae783b12cb73",
+      "bytes": 32005,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/core/sched/scheduler.py.txt": {
+      "source": "vllm/v1/core/sched/scheduler.py",
+      "sha256": "f820bee4f42b878b262a30f3728a97d7413477b2a277748e20f2528ac2ec2f2a",
+      "bytes": 159016,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/v1/engine/input_processor.py.txt": {
+      "source": "vllm/v1/engine/input_processor.py",
+      "sha256": "d79601e4a053a7bacb0d6a23e273348435e4ab70c6a315dcccb2d428ed57d96b",
+      "bytes": 27744,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
     }
   },
-  "pin_status": "installed image bytes; these three files are the reviewed 0.31.0 REQ-11 consumer contract sources"
+  "pin_status": "installed image bytes; vllm/entrypoints/openai/chat_completion/protocol.py, vllm/entrypoints/openai/chat_completion/serving.py and vllm/entrypoints/serve/engine/serving.py are the reviewed 0.31.0 REQ-11 consumer contract sources; the files named in adapters/assets/vllm_code_selection_surface.json review.files back the SUP-03/SUP-04 code-selection surface review (serving.py serves both); the files named in adapters/assets/vllm_obs09_030_native_log_review.json files are the 0.31.0 reference side of the OBS-09 0.30.0 native log review; the other files are the sources of adapters/assets/vllm_requal_observer_pins.json"
 }

@@ -155,7 +155,7 @@ def wire(preparation,packet,*,case='option:return_token_ids'):
     return {'schema':'guard-sglang-response-wire-receipts/1','preparation_sha256':sha256_hex(canonical_json(preparation)),
         'attempt_id':preparation['attempt_id'],'source_sha256':SOURCE_SHA256,'rows':[{'target':'engine','case':case,
         'request_fixture_sha256':row['request_fixture_sha256'],'probe_body_utf8_sha256':row['probe_body_utf8_sha256'],
-        'outcome':row['status'],'option_field_effect_observed':True}]}
+        'outcome':row['status'],'probe_body_utf8_bytes':row['response_bytes'],'option_field_effect_observed':True}]}
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])

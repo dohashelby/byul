@@ -129,6 +129,7 @@ def review_native_response_recording(raw,*,prepared,wire_packet):
         complete=bool(complete and row['asgi_returned'] and row['request_message_complete'] and row['response_message_complete']
             and not row['packet_loss_or_bound'] and row['response_start_count']==1 and row['receive_calls']>0
             and row['request_fixture_sha256'] is not None and row['probe_body_utf8_sha256'] is not None
+            and row['request_bytes']>0 and row['response_bytes']>0 and row['response_bytes_sha256'] is not None
             and p['start_ns']<=row['started_ns']<=row['finished_ns']<=p['end_ns'])
         native.append((row,complete,returns))
     cases=[]
@@ -139,7 +140,15 @@ def review_native_response_recording(raw,*,prepared,wire_packet):
         matches=[x for x in native if (x[0]['request_fixture_sha256'],x[0]['probe_body_utf8_sha256'],x[0]['status'])==key]
         same_wire=[w for w in wire_packet['rows'] if (w.get('request_fixture_sha256'),w.get('probe_body_utf8_sha256'),w.get('outcome'))==key]
         unique=len(matches)==len(same_wire)==1;state='UNIQUE_HASH_PAIR' if unique else 'ORIGINAL_PAIR_MISSING' if not matches else 'ORIGINAL_PAIR_AMBIGUOUS'
-        good=unique and matches[0][1] and not gaps;parsed=False;applied=False;output=False
+        # The client receipt is UTF-8 re-encoded probe text, not socket bytes.
+        # Its hash can equal a native replacement-decoded hash even when the
+        # original native bytes differ. Require the unchanged native byte hash
+        # and both byte counts before correlating the final response.
+        body_pair=bool(unique and _hash(matches[0][0]['response_bytes_sha256'])
+            and matches[0][0]['response_bytes_sha256']==matches[0][0]['probe_body_utf8_sha256']
+            and type(wire.get('probe_body_utf8_bytes')) is int
+            and 0<wire['probe_body_utf8_bytes']==matches[0][0]['response_bytes'])
+        good=unique and matches[0][1] and body_pair and not gaps;parsed=False;applied=False;output=False
         option=wire['case'][7:] if wire['case'].startswith('option:') else None
         if good and option is not None:
             row,_,returns=matches[0];value=returns['convert']['parsed_options'][option]
@@ -149,7 +158,7 @@ def review_native_response_recording(raw,*,prepared,wire_packet):
             if option=='return_token_ids':applied=parsed and flags['return_prompt_token_ids']=='TRUE';output=bool(out&{'token_ids','output_token_ids','prompt_token_ids','response_token_ids'})
             elif option=='logprobs':applied=parsed and flags['return_logprob']=='TRUE';output='logprobs' in out
             elif option=='echo':applied=parsed and row['echo_prefix_line_observed'] and returns['builder']['bounded_nonempty_choices'];output=wire.get('option_field_effect_observed') is True
-        cases.append({'target':wire['target'],'case':wire['case'],'pair_state':state,'native_handler_conversion_builder_complete':good,
+        cases.append({'target':wire['target'],'case':wire['case'],'pair_state':state,'native_body_and_probe_utf8_bytes_correlated':body_pair,'native_handler_conversion_builder_complete':good,
             'option_present_in_parsed_request':parsed,'scoped_internal_option_application_observed':applied,
             'native_option_output_field_observed':output,'wire_option_field_effect_observed':wire.get('option_field_effect_observed') is True})
     return {'schema':'guard-sglang-response-native-review/1','version':p['version'],'attempt_id':p['attempt_id'],

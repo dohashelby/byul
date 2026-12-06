@@ -114,7 +114,7 @@ def collect_log_originals(*, check, env, policy, plan, attempt_id, sources, tria
                 candidate=readers[sid](deepcopy(source),deepcopy(trial['window']),timeout=(deadline-begin)/10**9)
                 if (type(candidate) is not dict or candidate.get('source')!=source or candidate.get('window')!=trial['window']
                         or type(candidate.get('text')) is not str or any(type(candidate[k]) is not str
-                            or len(candidate[k].encode('utf-8','surrogatepass'))>MAX_SAMPLE_BYTES for k in ('text','stderr_text') if k in candidate)):
+                            or len(candidate[k].encode('utf-8'))>MAX_SAMPLE_BYTES for k in ('text','stderr_text') if k in candidate)):
                     raise ValueError
                 # No mutation of the actual callback's original return object.
                 capture=deepcopy(candidate);state='READ_RETURNED'

@@ -800,6 +800,60 @@ def passive_resource_boundaries(rows):
         'client_termination_deadline_verified': False, 'producer_authenticated': False,
         'added_device_query': False, 'added_synchronization': False, 'whole_scope_complete': False}
 
+def _termination_activation_inputs(physical,case_ids):
+    """Original LIF10 observations from the CURRENT private analysis only.
+
+    This is not a saved-JSON/source issuer API. The enclosing analysis has
+    already called the supplied current source capture verifier and joined its
+    original request, attempt, packet and physical worker lineage. It cannot
+    establish complete seven-scope coverage or admit a native producer.
+    """
+    required={'asgi_transport','engine_core','frontend_request','gpu_transfers',
+        'kv_references','scheduler_state','worker_batch'}
+    conditions={'all_device_work_completed_within_delay','exclusive_resources_returned_within_delay'}
+    result=dict(activation_steps=[],activation_violations=[],activation_missing=[],activation_scope_complete=False)
+    if (type(physical) is not dict or type(case_ids) is not list
+            or any(type(case) is not str or not 0<len(case)<=128 for case in case_ids)
+            or len(set(case_ids))!=len(case_ids)):
+        raise ValueError('SGLANG_TERMINATION_ACTIVATION_CASES_INVALID')
+    if not case_ids:result['activation_missing'].append(dict(reason='termination_trial_original_unprovided'))
+    hashed=lambda v:type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not None
+    for case in case_ids:
+        if type(case) is not str or not 0<len(case)<=128:raise ValueError('SGLANG_TERMINATION_ACTIVATION_CASES_INVALID')
+        review=physical.get(case)
+        if review is None:
+            result['activation_missing'].append(dict(case_id=case,reason='independent_termination_receipts_unprovided'));continue
+        if type(review) is not dict:raise ValueError('SGLANG_TERMINATION_ACTIVATION_REVIEW_INVALID')
+        qualified=(review.get('source_qualified') is True and review.get('existing_request_worker_lineage_matched') is True
+            and hashed(review.get('scope_sha256')) and type(review.get('verified_capture_receipts')) is dict
+            and set(review['verified_capture_receipts'])=={'anchor','provider'}
+            and all(hashed(v) for v in review['verified_capture_receipts'].values()))
+        values=review.get('qualified_conditions')
+        valid=(type(values) is dict and set(values)==conditions and all(v is None or type(v) is bool for v in values.values()))
+        step=dict(case_id=case,stage='independent_request_termination',source_and_lineage_qualified=qualified,
+            condition_projection_valid=valid,
+            scope_sha256=review.get('scope_sha256') if hashed(review.get('scope_sha256')) else None,
+            conditions={k:values[k] if qualified and valid else None for k in sorted(conditions)})
+        result['activation_steps'].append(step)
+        if not qualified:
+            result['activation_missing'].append(dict(case_id=case,reason='termination_current_source_or_worker_lineage_unverified'))
+        elif not valid:
+            result['activation_missing'].append(dict(case_id=case,reason='termination_condition_projection_invalid'))
+        else:
+            for condition,value in values.items():
+                if value is False:
+                    result['activation_violations'].append(dict(case_id=case,condition=condition,
+                        reason='independent_terminal_boundary_lower_bound_exceeds_limit',scope_sha256=review['scope_sha256'],
+                        verified_capture_receipts=dict(review['verified_capture_receipts'])))
+                elif value is None:
+                    result['activation_missing'].append(dict(case_id=case,condition=condition,reason='independent_physical_condition_unverified'))
+        # These scopes are not supplied by a device/lease receipt alone.
+        # Complete/admitted/whole flags stay false in the current schema.
+        for name in sorted(required):
+            result['activation_missing'].append(dict(case_id=case,scope=name,reason='per_scope_termination_unverified'))
+    return result
+
+
 def analyze(prepared, native, trials, slot, client_close_input=None, termination_provider_inputs=None):
     identity = prepared['request_identity'][slot]
     if identity.get('native_scheduler_flow_enabled') is not True:
@@ -943,4 +997,11 @@ def analyze(prepared, native, trials, slot, client_close_input=None, termination
                 review['request_lifetime_evidence'] = lifetime
             physical[case] = review
         analysis['independent_termination_evidence'] = physical
+    if slot=='lif10':
+        analysis['independent_termination_activation']=_termination_activation_inputs(
+            analysis.get('independent_termination_evidence',{}),list(result))
+        analysis['independent_termination_activation_observations']={
+            key:dict(value=(None if key=='activation_scope_complete' and value is False else value),
+                collected=not (key=='activation_scope_complete' and value is False))
+            for key,value in analysis['independent_termination_activation'].items()}
     return analysis

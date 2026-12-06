@@ -179,7 +179,8 @@ function pod(ns: string | null, name: string | null) {
 
 function tetragonKind(e: RuntimeEvent) {
   const o = e.observation!;
-  let kind = o.kind === "process_exec" ? "프로세스" : `파일 ${o.access ?? "other"}`;
+  let kind = o.kind === "process_exit" ? "프로세스 종료"
+    : o.kind === "process_exec" ? "프로세스 실행" : `파일 ${o.access ?? ""}`.trim();
   if (o.cache_generation) kind += ` · ${CACHE_GENERATION[o.cache_generation] ?? o.cache_generation}`;
   const attr = [];
   if (o.pod_attribution === "unavailable") attr.push("pod 미확인");

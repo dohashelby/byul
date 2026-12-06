@@ -81,7 +81,7 @@ function TimelinePlot({ data, events }: { data: PhaseTimelineResponse; events: R
     <div className={s.phaseAxis}><span>{formatTime(new Date(start).toISOString())}</span><span>{formatTime(new Date(end).toISOString())}</span></div>
     <Legend items={LEGEND} />
     {unbound > 0 && <p className="small muted">동일 실행 세대 확인 필요 {unbound}건 · <Link to="/runtime/observe/tetragon">별도 이벤트 보기</Link></p>}
-    {points.length === 0 && <p className="small muted">해당 구간 프로세스 이벤트 없음. <Link to="/runtime/observe/tetragon">프로세스·파일 이벤트 보기</Link></p>}
+    {inWindow.length === 0 && <p className="small muted">해당 구간 프로세스 이벤트 없음. <Link to="/runtime/observe/tetragon">프로세스·파일 이벤트 보기</Link></p>}
   </>;
 }
 

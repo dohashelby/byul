@@ -66,6 +66,10 @@ def _is_evidence_exporter(request: Request) -> bool:
     return isinstance(account, dict) and account.get("role") == EVIDENCE_EXPORTER_ROLE
 
 
+def _export_protected(state: AppState) -> bool:
+    return bool(state.settings.runtime_base_url or state.settings.protect_evidence_export)
+
+
 @router.get("/requests/{request_id}", response_model=RequestDetail)
 def request_detail(request_id: str, request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     try:
@@ -91,7 +95,7 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
         "detail": detail,
         "detail_invalid": detail_invalid,
         "evidence": evidence_for_refs(state, {f"req:{request_id}"}),
-        "can_export_evidence": not state.settings.protect_evidence_export or (
+        "can_export_evidence": not _export_protected(state) or (
             state.settings.evidence_export_configured and _is_evidence_exporter(request)
         ),
         "source": state.source("runtime"),
@@ -105,7 +109,7 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
 )
 def request_evidence(request_id: str, request: Request, state: AppState = Depends(get_state)) -> Response:
     """runtime의 요청 증거 JSON을 내려받는다. 내용은 runtime이 만든 그대로다(본문·자격정보 없음)."""
-    protected = state.settings.protect_evidence_export
+    protected = _export_protected(state)
     if protected:
         if not state.settings.login_enabled:
             raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})

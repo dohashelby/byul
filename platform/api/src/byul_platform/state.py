@@ -71,12 +71,12 @@ def build_state(settings: Settings) -> AppState:
         client = RuntimeClient(settings.runtime_base_url, settings.runtime_viewer_token)
         cleanup.append(client.close)
         evidence_client = None
-        if settings.protect_evidence_export and settings.evidence_export_configured:
+        if settings.evidence_export_configured:
             evidence_client = RuntimeClient(settings.runtime_base_url, settings.runtime_evidence_export_token)
             cleanup.append(evidence_client.close)
         runtime: RuntimeSource = LiveRuntimeSource(
             client, settings.runtime_base_url, evidence_client=evidence_client,
-            protect_evidence_export=settings.protect_evidence_export,
+            protect_evidence_export=True,
         )
     else:
         runtime = ExampleRuntimeSource(examples)

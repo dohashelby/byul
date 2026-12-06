@@ -490,6 +490,20 @@ IMAGE_SOURCE_PATHS = (
     # is what a reviewed per-function pin row needs first. Collection only; an absent path reads null.
     "vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
     "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py", "vllm/model_executor/models/qwen2.py",
+    # SUP-03·SUP-04 surface closure blockers (vllm_code_selection_surface.json, 2026-12-07): the frontend parser
+    # and app, the config class modules add_cli_args registers, and the loaders the option values reach.
+    # Module names are the upstream layout; a module absent in an image reads null (not a review result).
+    "vllm/entrypoints/launchers/cli_args.py", "vllm/entrypoints/launchers/app.py", "vllm/config/__init__.py",
+    "vllm/config/vllm.py", "vllm/config/attention.py", "vllm/config/cache.py", "vllm/config/compilation.py",
+    "vllm/config/device.py", "vllm/config/ec_transfer.py", "vllm/config/eplb.py", "vllm/config/kernel.py",
+    "vllm/config/kv_events.py", "vllm/config/kv_transfer.py", "vllm/config/multimodal.py",
+    "vllm/config/observability.py", "vllm/config/offload.py", "vllm/config/pooler.py", "vllm/config/profiler.py",
+    "vllm/config/reasoning.py", "vllm/config/scheduler.py", "vllm/config/mamba.py", "vllm/config/diffusion.py",
+    "vllm/config/fault_tolerance.py", "vllm/config/weight_transfer.py", "vllm/config/logging.py",
+    "vllm/utils/import_utils.py", "vllm/plugins/io_processors/__init__.py",
+    "vllm/distributed/kv_transfer/kv_connector/factory.py",
+    "vllm/distributed/device_communicators/pynccl_wrapper.py",
+    "vllm/distributed/device_communicators/cuda_wrapper.py",
 )
 # The SUP-03·SUP-04 surface review reads these from both releases before `source_reviewed` may turn true.
 CODE_SELECTION_SOURCE_PATHS = (

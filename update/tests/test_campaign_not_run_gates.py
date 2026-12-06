@@ -19,7 +19,10 @@ test drives exactly those gates, offline, on the campaign the front step assembl
 
 Only the executors' `run` is replaced (no engine I/O); sockets and subprocesses are blocked.
 Every gate before `run` therefore runs as in the campaign, and every NOT_RUN it writes shows
-up here with its exact cause.
+up here with its exact cause. The targets carry the read-only additions the front step pins from
+the cluster that a gate reads (PLT-07 Cilium agent pin), declared in the same shape. PLT-08 is
+dispatched as a projection of the PLT-01 run artifact; with PLT-01's run replaced it stops at
+that artifact read, which is accepted only as `RUN_STAND_IN_NOT_RUN` describes.
 
 The supply window is switched on in the campaign TOML as the front step does (role files
 named, role producer present). Its checks (front step `SUPPLY_WINDOW_CHECKS`) are dispatched
@@ -56,6 +59,7 @@ from guard.executors.base import EvidenceDraft
 from guard.executors.kubernetes_lab_targets import (LAB_TARGET_CAUSES, LAB_TARGET_CHECKS, LAB_TARGET_REQUIRED,
                                                     REGISTERED_PRODUCER_CHECKS, SENSOR_OVERLAY_CHECKS,
                                                     STOCK_OVERLAY_PARTS)
+from guard.executors.kubernetes_passive_egress_policy import CILIUM_AGENT_IMAGE, CILIUM_AGENT_IMAGE_ID
 from guard.executors.sensor_overlay_target import statically_declared, stock_container_record
 from guard.models import DataOrigin, Environment, ExecStatus, Mode, Side, canonical_json, sha256_hex, utcnow
 from guard.store import Store
@@ -74,9 +78,16 @@ EXPECTED_NOT_RUN = {
     # 기본 대상에서 연다", opened REQ-06·08·09·10·12·19·20 and LIF-07·14 on the stock target and left OBS-05
     # out; the lab boundary itself (DECISIONS.md "lab 대상 필요" entry, D6 cause codes 2026-12-03) is unchanged.
     # Its executor needs a usage sink Pod and engine env, and VE-NURI declares usage_allowed=false
-    # (docs/dev-1/stock-overlay-observation-target.md). Opening it needs a new user decision.
+    # (design note stock-overlay-observation-target.md under dev-1). Opening it needs a new user decision.
     "OBS-05": f"{LAB_TARGET_REQUIRED}; LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV",
 }
+# check -> NOT_RUN cause raised inside the check's own dispatch (not a pre-dispatch gate) because the
+# census replaced another check's run. PLT-08 has no executor `run`: run.py dispatches it as the
+# passive projection of the same attempt's PLT-01 run artifact (`probe_log.jsonl`, written by the real
+# container_config run the census replaces). The projection verifies the source scope, policy, target
+# pin and target binding first and then reads that artifact; the stand-in PLT-01 evidence carries none.
+# Accepted only when the census recorded that read for the side (see `_campaign_dispatch`).
+RUN_STAND_IN_NOT_RUN = {"PLT-08": "PASSIVE_API_HOP_ARTIFACT_UNVERIFIED"}
 # Stock launch argv of the minimal Deployment the overlay is attached to (the overlay args follow it).
 ARGV = ["serve", "/models"]
 
@@ -110,6 +121,15 @@ def _overlay_target(front, original, folder):
                                      "mounts": deepcopy(metadata["sensor_overlay"]["mounts"]),
                                      "volumes": deepcopy(metadata["sensor_overlay"]["volumes"])}
     target["guard_stock_container"] = stock_container_record(stock_pod, "engine")
+    # PLT-07: the front step (`campaign_update.cilium_agent_pin`) reads the Cilium agent Pod on the
+    # engine's node and pins it into the target before publishing it. The census cannot read a cluster;
+    # it declares a pin of the same shape (`_agent_readback`), as it declares the stock target itself.
+    target["cilium_agent"] = {
+        "namespace_uid": "11111111-1111-1111-1111-111111111111",
+        "daemonset_uid": "22222222-2222-2222-2222-222222222222", "pod": "cilium-census-agent",
+        "pod_uid": "33333333-3333-3333-3333-333333333333", "container_id": "containerd://" + "3" * 64,
+        "image": CILIUM_AGENT_IMAGE, "image_id": CILIUM_AGENT_IMAGE_ID, "node": target["kubernetes"]["engine"]["node"],
+        "restart_count": 0, "started_at": "2026-11-01T00:00:00Z"}
     return target
 
 
@@ -192,6 +212,16 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sources):  # noqa: F811
         return executor
 
     monkeypatch.setattr(registry, "build_executor", no_io)
+    # PLT-08 (`RUN_STAND_IN_NOT_RUN`): record each side whose passive projection reached the read of the
+    # PLT-01 run artifact, i.e. verified the source scope, policy, target pin and target binding before it.
+    read_summary = passive_api_hop._read_summary
+    artifact_reads = {}
+
+    def recorded_read(store, source):
+        artifact_reads[source.side.value] = source.ref()
+        return read_summary(store, source)
+
+    monkeypatch.setattr(passive_api_hop, "_read_summary", recorded_read)
 
     # `guard update` (application.execute_update) up to the side dispatch.
     requested = deepcopy(config)
@@ -226,14 +256,25 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sources):  # noqa: F811
             pytest.fail(f"{side.value} main dispatch stopped before any check: {exc}")
         rows.update({(e.check_id, e.side.value): e for e in evidence})
     assert set(rows) == {(cid, side) for cid in main for side in SIDES}
-    return pack, checks, window, rows
+    return pack, checks, window, rows, artifact_reads
 
 
 def test_campaign_has_no_not_run_beyond_pending_decisions(tmp_path, monkeypatch, front, sources):  # noqa: F811
-    pack, checks, window, rows = _campaign_dispatch(tmp_path, monkeypatch, front, sources)
+    pack, checks, window, rows, artifact_reads = _campaign_dispatch(tmp_path, monkeypatch, front, sources)
     assert len(checks) == 43
     actual = {key: evd.execution.abort_reason for key, evd in rows.items()
               if evd.execution.status == ExecStatus.NOT_RUN}
+    # A stand-in NOT_RUN counts as dispatched only when its projection read the stand-in PLT-01 evidence
+    # of the same side (COMPLETED, no `probe_log.jsonl`): every gate before the read passed.
+    for cid, cause in RUN_STAND_IN_NOT_RUN.items():
+        for side in SIDES:
+            if actual.get((cid, side)) != cause:
+                continue
+            source = rows[(passive_api_hop.SOURCE_CHECK, side)]
+            assert source.execution.status == ExecStatus.COMPLETED
+            assert not [item for item in source.artifacts if item.name == "probe_log.jsonl"]
+            assert artifact_reads.get(side) == source.ref(), (cid, side, artifact_reads)
+            del actual[(cid, side)]
     expected = {(cid, side): cause for cid, cause in EXPECTED_NOT_RUN.items() for side in SIDES}
     unexpected = {key: reason for key, reason in actual.items() if expected.get(key) != reason}
     resolved = {key: cause for key, cause in expected.items() if key not in actual}

@@ -79,6 +79,34 @@ def test_a_bootstrap_that_runs_the_next_sitecustomize_does_not_loop(tmp_path):
     lines, result = _start(tmp_path, roots, parts)
     assert lines == ['lifecycle']  # started once; the chain's second entry returns at once
     assert 'RANK_IPC_OBSERVER_UNAVAILABLE' in result.stderr  # no runtime package in this stand-in
+    # The bootstrap swallows its install failure; no Finder was added, so the chain reports the part.
+    assert 'GUARD_SENSOR_CHAIN_NATIVE_INPUT_UNAVAILABLE' in result.stderr
+
+
+def test_the_native_input_bootstrap_whose_install_fails_is_reported_by_the_chain(tmp_path):
+    # The prepared native-input bootstrap (`native_input.BOOTSTRAP`) writes its own code and swallows the
+    # error; requal's CHAIN_STDERR pattern must still see the part as unavailable.
+    from guard.collectors import native_input
+    roots = _roots(tmp_path)
+    parts = {'lifecycle': _sensor(roots['lifecycle'], MARK.format(name='lifecycle')),
+             'native_input': _sensor(roots['native_input'], native_input.BOOTSTRAP.decode())}
+    lines, result = _start(tmp_path, roots, parts)
+    assert lines == ['lifecycle']
+    assert 'NATIVE_INPUT_OBSERVER_UNAVAILABLE' in result.stderr
+    assert result.stderr.count('GUARD_SENSOR_CHAIN_NATIVE_INPUT_UNAVAILABLE') == 1
+
+
+def test_a_callback_bootstrap_that_installs_no_finder_is_reported(tmp_path):
+    # `vllm_engine_callback_sensor.install()` returns False on any failure without writing anything.
+    roots = _roots(tmp_path)
+    parts = {'engine_callbacks': _sensor(roots['engine_callbacks'], 'result = False\n')}
+    _, result = _start(tmp_path, roots, parts)
+    assert result.stderr.count('GUARD_SENSOR_CHAIN_ENGINE_CALLBACKS_UNAVAILABLE') == 1
+    # A part whose bootstrap raised is reported once, not twice.
+    parts = {'engine_callbacks': _sensor(roots['engine_callbacks'], 'raise RuntimeError\n')}
+    (tmp_path / 'chain').rename(tmp_path / 'chain-before')
+    _, result = _start(tmp_path, roots, parts)
+    assert result.stderr.count('GUARD_SENSOR_CHAIN_ENGINE_CALLBACKS_UNAVAILABLE') == 1
 
 
 @pytest.mark.parametrize('parts', [{}, {'other': 'a' * 64}, {'lifecycle': 'x'}])
@@ -136,9 +164,9 @@ sys.meta_path.insert(0, sensor.Finder(Callbacks()))
 '''
 
 
-def _fake_engine(tmp_path):
+def _fake_engine(tmp_path, modules=FAKE_MODULES):
     root = tmp_path / 'fake-engine'
-    for name in FAKE_MODULES:
+    for name in modules:
         parts = name.split('.')
         for depth in range(1, len(parts)):
             package = root.joinpath(*parts[:depth])
@@ -541,7 +569,7 @@ def test_render_refuses_an_ownership_table_without_both_parts():
     with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
         sensor_chain.render({'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64}, composed=('x', 'x'))
     raw = sensor_chain.render({'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64}, composed=('b.m', 'a.m'))
-    assert b"COMPOSED = frozenset(('a.m', 'b.m'))" in raw and b'STACKED = {}\n' in raw
+    assert b"COMPOSED = frozenset(('a.m', 'b.m'))" in raw and b'\nSTACKED = {}\n' in raw
     both = {'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64}
     raw = sensor_chain.render(both, stacked={'s.m': ['C.g', 'C.f']})
     assert b"STACKED = {'s.m': ('C.f', 'C.g')}\n" in raw
@@ -570,7 +598,7 @@ def test_prepare_fixes_the_table_from_a_campaign_lifecycle_and_the_callback_opti
     other = sensor_chain.prepare(tmp_path / 'other', {name: roots[name] for name in ('lifecycle', 'engine_callbacks')})
     assert 'import_ownership' not in other
     assert b'COMPOSED = frozenset(())' in (tmp_path / 'other' / 'sitecustomize.py').read_bytes()
-    assert b'STACKED = {}\n' in (tmp_path / 'other' / 'sitecustomize.py').read_bytes()
+    assert b'\nSTACKED = {}\n' in (tmp_path / 'other' / 'sitecustomize.py').read_bytes()
 
 
 # Release composites after 0.31.0 (PR #326 catalog `vllm_lifecycle_release_catalog`): a stand-in catalog with
@@ -676,3 +704,462 @@ def test_a_release_composite_with_an_unknown_member_is_refused(monkeypatch):
         sensor_chain.lifecycle_members(RELEASE_STREAM)
     # A profile the catalog does not list still keeps the parts' own Finders.
     assert sensor_chain.lifecycle_members('vllm-native-lifecycle-metadata/8') is None
+
+
+# --- Native-input part next to the composite Finder ---
+# The native Finder (`vllm_native_input_runtime.SourceFinder`, installed last at the head of meta_path)
+# wraps only a spec whose loader is a plain SourceFileLoader. The stand-in uses the real SourceFinder and
+# SourceLoader classes with a logging observer in place of `NativeInputObserver`.
+
+NATIVE_LIFECYCLE = 'vllm.entrypoints.openai.completion.serving'  # lifecycle claims it (no point), callback not
+NATIVE_INPUT = 'vllm.v1.engine.input_processor'                  # both claim it; shares points with native
+NATIVE_ONLY = 'vllm.renderers.params'                             # no other part claims it
+NATIVE_FAKE = (COMPOSED_MODULE, NATIVE_LIFECYCLE, NATIVE_INPUT, NATIVE_ONLY)
+NATIVE_STANDIN = r'''import json, os, sys
+from guard.adapters import vllm_native_input_runtime as runtime
+OUT = os.environ["CHAIN_OUT"]
+def log(*row):
+    with open(OUT, "a") as stream:
+        stream.write(json.dumps(list(row)) + "\n")
+class Observer:
+    profile = {"sources": {name: {} for name in json.loads(os.environ["NATIVE_MODULES"])}}
+    def attach(self, module):
+        log("native-attach", module.__name__)
+def writer(payload):
+    log("native-gap", payload.get("diagnostic"))
+sys.meta_path.insert(0, runtime.SourceFinder(Observer(), writer))
+'''
+# The prepared bootstrap's failure path: its own code on stderr, the exception swallowed, no Finder.
+NATIVE_FAILED = 'import sys\nsys.stderr.write("NATIVE_INPUT_OBSERVER_UNAVAILABLE\\n")\n'
+NATIVE_TABLE = {'native_composed': (COMPOSED_MODULE, NATIVE_LIFECYCLE),
+                'native_refused': {NATIVE_INPUT: ['InputProcessor.process_inputs']}}
+
+
+def _start_native(tmp_path, native_body=NATIVE_STANDIN, **table):
+    roots = _roots(tmp_path)
+    parts = {'lifecycle': _sensor(roots['lifecycle'], LIFECYCLE_STANDIN.format(modules=NATIVE_FAKE)),
+             'engine_callbacks': _sensor(roots['engine_callbacks'], CALLBACK_STANDIN),
+             'native_input': _sensor(roots['native_input'], native_body)}
+    chain = tmp_path / 'chain'
+    chain.mkdir()
+    (chain / 'sitecustomize.py').write_bytes(
+        sensor_chain.render(parts, roots=roots, composed=(COMPOSED_MODULE, NATIVE_INPUT), **table))
+    out = tmp_path / 'hooks.jsonl'
+    fake = _fake_engine(tmp_path, NATIVE_FAKE)
+    guard_src = str(__import__('pathlib').Path(sensor_chain.__file__).resolve().parents[2])
+    path = sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain))
+    env = {'PYTHONPATH': ':'.join([path, guard_src, str(fake)]), 'CHAIN_OUT': str(out), 'FAKE_ROOT': str(fake),
+           'NATIVE_MODULES': json.dumps(NATIVE_FAKE)}
+    program = ('import importlib, json, sys\n'
+               + ''.join(f'importlib.import_module({name!r})\n' for name in NATIVE_FAKE)
+               + f'print(json.dumps({{name: type(sys.modules[name].__loader__).__name__ for name in {NATIVE_FAKE!r}}}))\n')
+    result = subprocess.run([sys.executable, '-c', program], env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    rows = [json.loads(line) for line in out.read_text().splitlines()] if out.exists() else []
+    by_module = {name: [row[0] for row in rows if row[1] == name] for name in NATIVE_FAKE}
+    codes = set(__import__('re').findall(r'GUARD_SENSOR_CHAIN_[A-Z_]+_UNAVAILABLE', result.stderr))
+    return by_module, json.loads(result.stdout.splitlines()[-1]), codes, rows
+
+
+def test_without_native_composition_the_native_part_silently_skips_modules_the_composite_loads(tmp_path):
+    # The defect this table closes: the native Finder gets the composite spec (no SourceFileLoader) and
+    # returns it unwrapped, with no gap row and no stderr code.
+    by_module, loaders, codes, rows = _start_native(tmp_path)
+    assert by_module[COMPOSED_MODULE] == ['lifecycle-hook', 'lifecycle-MODULE', 'callback-hook']
+    assert by_module[NATIVE_LIFECYCLE] == ['lifecycle-hook', 'lifecycle-MODULE']
+    assert by_module[NATIVE_INPUT] == ['lifecycle-hook', 'lifecycle-MODULE', 'callback-hook']
+    assert by_module[NATIVE_ONLY] == ['native-attach']
+    assert not [row for row in rows if row[0] == 'native-gap'] and codes == set()
+    assert loaders == {COMPOSED_MODULE: '_Loader', NATIVE_LIFECYCLE: 'CheckedLoader', NATIVE_INPUT: '_Loader',
+                       NATIVE_ONLY: 'SourceLoader'}
+
+
+def test_a_native_composed_module_attaches_the_native_loader_after_the_lifecycle_and_callback_hooks(tmp_path):
+    by_module, loaders, codes, rows = _start_native(tmp_path, **NATIVE_TABLE)
+    # Lifecycle check, execution and hooks, then the callback instrument, then the native attach.
+    assert by_module[COMPOSED_MODULE] == ['lifecycle-hook', 'lifecycle-MODULE', 'callback-hook', 'native-attach']
+    assert by_module[NATIVE_LIFECYCLE] == ['lifecycle-hook', 'lifecycle-MODULE', 'native-attach']
+    # The native Finder keeps its own SourceFileLoader path for a module no other part claims.
+    assert by_module[NATIVE_ONLY] == ['native-attach']
+    assert loaders[COMPOSED_MODULE] == loaders[NATIVE_LIFECYCLE] == loaders[NATIVE_ONLY] == 'SourceLoader'
+    assert not [row for row in rows if row[0] == 'native-gap']
+    # A module sharing a point with another part keeps that part's wrappers, is not wrapped by the native
+    # loader and is reported, never passed silently.
+    assert by_module[NATIVE_INPUT] == ['lifecycle-hook', 'lifecycle-MODULE', 'callback-hook']
+    assert loaders[NATIVE_INPUT] == '_Loader'
+    assert codes == {'GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE'}
+
+
+def test_a_native_part_that_installs_no_finder_is_reported_and_composition_says_so(tmp_path):
+    by_module, loaders, codes, _ = _start_native(tmp_path, NATIVE_FAILED, **NATIVE_TABLE)
+    assert codes == {'GUARD_SENSOR_CHAIN_NATIVE_INPUT_UNAVAILABLE', 'GUARD_SENSOR_CHAIN_NATIVE_COMPOSE_UNAVAILABLE',
+                     'GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE'}
+    # The other parts are unchanged.
+    assert by_module[COMPOSED_MODULE] == ['lifecycle-hook', 'lifecycle-MODULE', 'callback-hook']
+    assert by_module[NATIVE_LIFECYCLE] == ['lifecycle-hook', 'lifecycle-MODULE']
+    assert by_module[NATIVE_ONLY] == []
+    assert loaders[COMPOSED_MODULE] == '_Loader' and loaders[NATIVE_ONLY] == 'SourceFileLoader'
+
+
+REQUAL_FLAGS = {'runner_consumption': True, 'sampling_limits': True, 'v1_kernel_graph': True}
+
+
+def _native_profile(image=None):
+    from guard.adapters import vllm_native_input_profiles as profiles
+    rows = [row for row in json.loads(profiles.PROFILES.read_bytes())['profiles']
+            if row['runtime'] == sensor_chain.NATIVE_RUNTIME]
+    image = rows[0]['image'] if image is None else image
+    return image, profiles.select(image, runtime=sensor_chain.NATIVE_RUNTIME)
+
+
+def _native_table_is_consistent(table, native, settings, profile=None):
+    lifecycle = sensor_chain.lifecycle_wrap_points(profile)
+    claimed = sensor_chain.lifecycle_modules(profile)
+    callback = sensor_chain.callback_points(settings)
+    strict = sensor_chain.callback_strict_points()
+    stacked = sensor_chain.ownership(settings, profile)['stacked']
+    keys = ('native_composed', 'native_stacked', 'native_refused')
+    assert set(table) == set(keys)
+    for first in keys:
+        for second in keys:
+            assert first == second or not set(table[first]) & set(table[second]), (first, second)
+    for module, pin in native['sources'].items():
+        listed = module in claimed or module in callback
+        assert listed is any(module in table[key] for key in keys), module
+        if module in table['native_composed']:
+            assert callback.get(module, frozenset()) is not None, module
+            assert not set(pin['functions']) & (lifecycle.get(module, frozenset()) | callback.get(module, frozenset()))
+        if module in table['native_stacked']:
+            # Only callback points whose check accepts a declared outer wrapper, never a lifecycle point,
+            # an HTTP handler hook or a module whose lifecycle and callback wrappers stack already.
+            shared = set(table['native_stacked'][module])
+            assert shared and shared == set(pin['functions']) & callback[module], module
+            assert not shared & (lifecycle.get(module, frozenset()) | strict.get(module, frozenset()))
+            assert module not in stacked
+            assert all(pin.get('hooks', {}).get(point, {}).get('kind', 'input-validator') == 'input-validator'
+                       for point in shared)
+        if module in table['native_refused']:
+            assert table['native_refused'][module] and set(table['native_refused'][module]) <= set(pin['functions'])
+
+
+@pytest.mark.parametrize('row', [0, 1])
+def test_native_ownership_on_the_requalify_settings_stacks_the_shared_input_processor(row):
+    # Runner consumption wraps InputProcessor.process_inputs and _validate_model_input, both native-listed
+    # functions. Both are `CacheCallbackObserver.wrap` points (their per-call check accepts a declared outer
+    # wrapper), neither is a lifecycle point, and _validate_model_input is an input-validator hook: they stack
+    # per function, callback innermost, native outermost. The completion handler module is claimed by the
+    # lifecycle part only (source pin, no point): the native loader composes.
+    from guard.adapters import vllm_native_input_profiles as profiles
+    rows = [value for value in json.loads(profiles.PROFILES.read_bytes())['profiles']
+            if value['runtime'] == sensor_chain.NATIVE_RUNTIME]
+    _, native = _native_profile(rows[row]['image'])
+    table = sensor_chain.native_ownership(native, REQUAL_FLAGS)
+    assert table == {'native_composed': [NATIVE_LIFECYCLE],
+                     'native_stacked': {NATIVE_INPUT: ['InputProcessor._validate_model_input',
+                                                       'InputProcessor.process_inputs']},
+                     'native_refused': {}}
+    _native_table_is_consistent(table, native, REQUAL_FLAGS)
+    # With the default callback settings no callback point is enabled there: both modules compose.
+    defaults = sensor_chain.native_ownership(native, _defaults())
+    assert defaults == {'native_composed': [NATIVE_LIFECYCLE, NATIVE_INPUT], 'native_stacked': {}, 'native_refused': {}}
+    _native_table_is_consistent(defaults, native, _defaults())
+
+
+def _synthetic_native(module, functions, hooks=None):
+    return {'sources': {module: {'functions': list(functions), 'hooks': dict(hooks or {})}}}
+
+
+def test_native_ownership_refuses_every_shared_point_that_cannot_stack(monkeypatch):
+    # The execution-link assignment is a lifecycle point and a strict callback point (no declared outer
+    # accepted): it blocks the module, and the other shared point is not stacked either.
+    native = _synthetic_native(NATIVE_INPUT, ['InputProcessor.assign_request_id', 'InputProcessor.process_inputs'])
+    links = {**REQUAL_FLAGS, 'execution_links': True}
+    table = sensor_chain.native_ownership(native, links)
+    assert table['native_refused'] == {NATIVE_INPUT: ['InputProcessor.assign_request_id']}
+    assert table['native_stacked'] == {}
+    # A lifecycle point blocks it too (the lifecycle base wraps assign_request_id), even with no callback point.
+    table = sensor_chain.native_ownership(native, _defaults())
+    assert table['native_refused'] == {NATIVE_INPUT: ['InputProcessor.assign_request_id']}
+    # An HTTP handler hook is never stacked over a callback wrapper (its own wrapper binds the exact function).
+    native = _synthetic_native(NATIVE_INPUT, ['InputProcessor.process_inputs'],
+                               {'InputProcessor.process_inputs': {'kind': 'http-handler'}})
+    assert sensor_chain.native_ownership(native, REQUAL_FLAGS)['native_refused'] == {
+        NATIVE_INPUT: ['InputProcessor.process_inputs']}
+    # A module whose lifecycle and callback wrappers already stack is refused, not stacked a third time.
+    monkeypatch.setattr(sensor_chain, 'ownership', lambda settings, profile=None: {'stacked': {NATIVE_INPUT: ['x']}})
+    native = _synthetic_native(NATIVE_INPUT, ['InputProcessor.process_inputs'])
+    assert sensor_chain.native_ownership(native, REQUAL_FLAGS)['native_refused'] == {
+        NATIVE_INPUT: ['InputProcessor.process_inputs']}
+    monkeypatch.undo()
+    # A module the callback changes as a whole: every listed function blocks it.
+    monkeypatch.setattr(sensor_chain, 'callback_points', lambda settings: {NATIVE_INPUT: None})
+    assert sensor_chain.native_ownership(native, REQUAL_FLAGS)['native_refused'] == {
+        NATIVE_INPUT: ['InputProcessor.process_inputs']}
+
+
+def test_prepare_adds_the_native_table_for_the_native_manifest_image(tmp_path):
+    from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
+    image, native = _native_profile()
+    roots = _roots(tmp_path)
+    for name in sensor_chain.ORDER:
+        _sensor(roots[name], MARK.format(name=name))
+    (tmp_path / 'lifecycle' / 'manifest.json').write_text(json.dumps({'profile': campaign.CAMPAIGN_031_PROFILE}))
+    (tmp_path / 'engine_callbacks' / 'manifest.json').write_text(json.dumps(REQUAL_FLAGS))
+    (tmp_path / 'native_input' / 'manifest.json').write_text(json.dumps({'image': image}))
+    manifest = sensor_chain.prepare(tmp_path / 'out', dict(roots))
+    expected = {**sensor_chain.ownership(REQUAL_FLAGS, campaign.CAMPAIGN_031_PROFILE),
+                **sensor_chain.native_ownership(native, REQUAL_FLAGS, campaign.CAMPAIGN_031_PROFILE)}
+    assert manifest['import_ownership'] == expected
+    assert expected['native_composed'] == [NATIVE_LIFECYCLE] and expected['native_refused'] == {}
+    assert set(expected['native_stacked']) == {NATIVE_INPUT}
+    raw = (tmp_path / 'out' / 'sitecustomize.py').read_bytes()
+    assert f"NATIVE_COMPOSED = frozenset({(NATIVE_LIFECYCLE,)!r})\n".encode() in raw
+    native_stacked = {NATIVE_INPUT: tuple(expected['native_stacked'][NATIVE_INPUT])}
+    assert f"NATIVE_STACKED = {native_stacked!r}\n".encode() in raw
+    assert b"NATIVE_REFUSED = frozenset(())\n" in raw
+    # An image without a native profile row: refused, never a chain that silently skips native composition.
+    (tmp_path / 'native_input' / 'manifest.json').write_text(json.dumps({'image': image.replace('5', '6')}))
+    with pytest.raises(ValueError, match='^SENSOR_CHAIN_NATIVE_PROFILE_UNAVAILABLE$'):
+        sensor_chain.prepare(tmp_path / 'other', dict(roots))
+    (tmp_path / 'native_input' / 'manifest.json').unlink()
+    with pytest.raises(ValueError, match='^SENSOR_CHAIN_NATIVE_PROFILE_UNAVAILABLE$'):
+        sensor_chain.prepare(tmp_path / 'missing', dict(roots))
+    # Without the native part the table keeps its four keys and the header names no native module.
+    two = sensor_chain.prepare(tmp_path / 'two', {name: roots[name] for name in sensor_chain.COMPOSED_PARTS})
+    assert set(two['import_ownership']) == {'composed', 'stacked', 'callback_owned', 'stack_refused'}
+    raw = (tmp_path / 'two' / 'sitecustomize.py').read_bytes()
+    assert b'NATIVE_COMPOSED = frozenset(())\n' in raw and b'NATIVE_REFUSED = frozenset(())\n' in raw
+    assert b'NATIVE_STACKED = {}\n' in raw
+
+
+def test_render_refuses_a_native_table_without_the_native_and_composed_parts():
+    all_parts = {'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64, 'native_input': 'c' * 64}
+    raw = sensor_chain.render(all_parts, native_composed=('b.m', 'a.m'), native_refused={'c.m': ['f', 'C.g']},
+                              native_stacked={'d.m': ['C.g', 'C.f']})
+    assert b"NATIVE_COMPOSED = frozenset(('a.m', 'b.m'))\n" in raw and b"NATIVE_REFUSED = frozenset(('c.m',))\n" in raw
+    assert b"NATIVE_STACKED = {'d.m': ('C.f', 'C.g')}\n" in raw
+    assert b"FINDER_PARTS = frozenset(('engine_callbacks', 'native_input'))\n" in raw
+    for parts in ({'lifecycle': 'a' * 64, 'engine_callbacks': 'b' * 64},
+                  {'lifecycle': 'a' * 64, 'native_input': 'c' * 64}):
+        with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
+            sensor_chain.render(parts, native_composed=('a.m',))
+        with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
+            sensor_chain.render(parts, native_refused={'a.m': ['f']})
+        with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
+            sensor_chain.render(parts, native_stacked={'a.m': ['f']})
+    for table in ({'native_composed': ('a.m', 'a.m')}, {'native_composed': 'a.m'},
+                  {'native_composed': ('a.m',), 'native_refused': {'a.m': ['f']}},
+                  {'native_refused': {'a.m': []}}, {'native_refused': {'a.m': ['f', 'f']}},
+                  {'native_refused': {'a.m': ['C.f.g']}}, {'native_refused': ['a.m']},
+                  {'native_stacked': {'a.m': []}}, {'native_stacked': ['a.m']}, {'native_stacked': {'a.m': ['C.f.g']}},
+                  {'native_composed': ('a.m',), 'native_stacked': {'a.m': ['f']}},
+                  {'native_refused': {'a.m': ['f']}, 'native_stacked': {'a.m': ['f']}},
+                  # A module whose lifecycle and callback wrappers stack already is never native-stacked.
+                  {'stacked': {'a.m': ['C.f']}, 'native_stacked': {'a.m': ['C.f']}}):
+        with pytest.raises(ValueError, match='^SENSOR_CHAIN_OWNERSHIP_INVALID$'):
+            sensor_chain.render(all_parts, **table)
+
+
+# --- Native-input stacked over the callback part, per function (callback innermost, native outermost) ---
+# Real `NativeInputObserver` and `SourceFinder` (profile pins computed from the stand-in module's bytes),
+# the real callback wrapper (`CacheCallbackObserver.wrap`, STACK_CALLBACK) and the chain.
+
+NATIVE_STACK_SOURCE = '''import json, os
+
+
+def _log(*row):
+    with open(os.environ["CHAIN_OUT"], "a") as stream:
+        stream.write(json.dumps(list(row)) + "\\n")
+
+
+class NativeError(ValueError):
+    pass
+
+
+class InputProcessor:
+    def process_inputs(self, value):
+        _log("native", "InputProcessor.process_inputs")
+        return self._validate_model_input(value)
+
+    def _validate_model_input(self, value):
+        _log("native", "InputProcessor._validate_model_input")
+        if value < 0:
+            raise NativeError("EXAMPLE negative")
+        return value
+
+
+class Handler:
+    async def handle(self, request, raw_request):
+        return InputProcessor().process_inputs(request)
+'''
+PROCESS, VALIDATE, HANDLE = 'InputProcessor.process_inputs', 'InputProcessor._validate_model_input', 'Handler.handle'
+NATIVE_STACK_PART = r'''import hashlib, json, os, sys
+from guard.adapters import vllm_native_input_observer as native
+from guard.adapters import vllm_native_input_runtime as runtime
+from guard.adapters import vllm_rank_ipc_sources as sources
+OUT, ROOT = os.environ["CHAIN_OUT"], os.environ["FAKE_ROOT"]
+CONFIG = json.loads(os.environ["STACK_CONFIG"])
+def log(*row):
+    with open(OUT, "a") as stream:
+        stream.write(json.dumps(list(row)) + "\n")
+NAME = CONFIG["native_module"]
+RELATIVE = NAME.replace(".", "/") + ".py"
+RAW = open(os.path.join(ROOT, RELATIVE), "rb").read()
+CODES = sources._codes(compile(RAW, RELATIVE, "exec", dont_inherit=True, optimize=0))
+POINTS = CONFIG["native_functions"]
+PIN = {"path": RELATIVE, "bytes": len(RAW), "sha256": hashlib.sha256(RAW).hexdigest(), "functions": POINTS,
+       "body_code_sha256": {p: sources.code_digest(sources.relative_code(CODES[p], RELATIVE)) for p in POINTS},
+       "hooks": CONFIG["native_hooks"]}
+PROFILE = {"runtime": sys.implementation.name + "-" + ".".join(map(str, sys.version_info[:3])),
+           "sources": {NAME: PIN}, "validation_exception": {"module": NAME, "class": "NativeError"}}
+def writer(payload):
+    if payload.get("schema") == "guard-native-input-hook-candidate/1":
+        log("native-" + payload["event"], payload["point"], payload.get("exception_kind"))
+    else:
+        log("native-gap", payload.get("diagnostic"))
+sys.meta_path.insert(0, runtime.SourceFinder(native.NativeInputObserver(PROFILE, b"K" * 32, writer), writer))
+'''
+NATIVE_STACK_PROGRAM = '''import asyncio, sys
+import vllm.v1.engine.input_processor as m
+class Raw:
+    pass
+def raw():
+    value = Raw()
+    value.scope = {"type": "http", "method": "POST", "path": "/v1/completions",
+                   "headers": [(b"x-request-id", b"EXAMPLE-1")]}
+    return value
+assert asyncio.run(m.Handler().handle(3, raw())) == 3
+try:
+    asyncio.run(m.Handler().handle(-1, raw()))
+except m.NativeError:
+    pass
+else:
+    raise AssertionError("native error missing")
+finder = next(f for f in sys.meta_path if type(f).__name__ == "SourceFinder")
+def stack(point):
+    owner, method = point.split(".")
+    slot = vars(vars(m)[owner])[method]
+    inner = finder.observer.inner.get((m.__name__, point))
+    name = lambda value: value.__code__.co_filename.rsplit("/", 1)[-1]
+    return {"slot": name(slot), "inner": None if inner is None else name(inner),
+            "inner_wraps_native": inner is not None and vars(inner)["__wrapped__"].__code__.co_filename == m.__file__,
+            "declared_outer": None if inner is None else vars(inner).get("guard_outer") is slot,
+            "slot_is_inner": slot is inner}
+print(json.dumps({"process": stack("InputProcessor.process_inputs"),
+                  "validate": stack("InputProcessor._validate_model_input")}))
+'''
+NATIVE_STACK_CONFIG = {
+    'native_module': NATIVE_INPUT, 'native_functions': [PROCESS, VALIDATE, HANDLE],
+    'native_hooks': {VALIDATE: {'kind': 'input-validator'},
+                     HANDLE: {'kind': 'http-handler', 'raw_request_argument': 'raw_request',
+                              'paths': ['/v1/completions']}},
+    'pinned': [], 'lifecycle': {}, 'check_code': [], 'callback': {NATIVE_INPUT: [PROCESS, VALIDATE]}}
+
+
+def _start_native_stacked(tmp_path, program=NATIVE_STACK_PROGRAM, callback_source=STACK_CALLBACK, **table):
+    roots = _roots(tmp_path)
+    parts = {'lifecycle': _sensor(roots['lifecycle'], STACK_LIFECYCLE),
+             'engine_callbacks': _sensor(roots['engine_callbacks'], callback_source),
+             'native_input': _sensor(roots['native_input'], NATIVE_STACK_PART)}
+    chain = tmp_path / 'chain'
+    chain.mkdir()
+    (chain / 'sitecustomize.py').write_bytes(sensor_chain.render(parts, roots=roots, **table))
+    fake = tmp_path / 'fake-engine'
+    parts_of = NATIVE_INPUT.split('.')
+    for depth in range(1, len(parts_of)):
+        package = fake.joinpath(*parts_of[:depth])
+        package.mkdir(parents=True, exist_ok=True)
+        (package / '__init__.py').touch()
+    fake.joinpath(*parts_of[:-1], parts_of[-1] + '.py').write_text(NATIVE_STACK_SOURCE)
+    out = tmp_path / 'stack.jsonl'
+    guard_src = str(__import__('pathlib').Path(sensor_chain.__file__).resolve().parents[2])
+    path = sensor_chain.pythonpath(parts, roots=roots).replace(sensor_chain.CHAIN_ROOT, str(chain))
+    env = {'PYTHONPATH': ':'.join([path, guard_src, str(fake)]), 'CHAIN_OUT': str(out), 'FAKE_ROOT': str(fake),
+           'STACK_CONFIG': json.dumps(NATIVE_STACK_CONFIG)}
+    result = subprocess.run([sys.executable, '-c', 'import json\n' + program], env=env, capture_output=True,
+                            text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    rows = [json.loads(line) for line in out.read_text().splitlines()] if out.exists() else []
+    return rows, json.loads(result.stdout.splitlines()[-1]), result.stderr
+
+
+def _request_rows(rows):
+    return [row for row in rows if not row[0].endswith('-hook')]
+
+
+def test_a_native_stacked_module_carries_the_native_hook_over_the_callback_wrapper(tmp_path):
+    rows, report, stderr = _start_native_stacked(tmp_path, native_stacked={NATIVE_INPUT: [PROCESS, VALIDATE]})
+    assert 'GUARD_SENSOR_CHAIN' not in stderr
+    # Served request: the native handler root, the callback rows of both shared points qualified before and
+    # after (the native validator wrapper is the callback wrapper's declared outer), the native validator rows,
+    # each native function once. Rejected request: the same order with RAISE and the native error kind.
+    served = [['native-CALL', HANDLE, None],
+              ['callback-CALL', PROCESS, True, None], ['native', PROCESS],
+              ['native-CALL', VALIDATE, None],
+              ['callback-CALL', VALIDATE, True, None], ['native', VALIDATE], ['callback-RETURN', VALIDATE, True, True],
+              ['native-RETURN', VALIDATE, None],
+              ['callback-RETURN', PROCESS, True, True],
+              ['native-RETURN', HANDLE, None]]
+    rejected = [['native-CALL', HANDLE, None],
+                ['callback-CALL', PROCESS, True, None], ['native', PROCESS],
+                ['native-CALL', VALIDATE, None],
+                ['callback-CALL', VALIDATE, True, None], ['native', VALIDATE], ['callback-RAISE', VALIDATE, True, True],
+                ['native-RAISE', VALIDATE, 'native-validation-error'],
+                ['callback-RAISE', PROCESS, True, True],
+                ['native-RAISE', HANDLE, None]]
+    assert _request_rows(rows) == served + rejected
+    # The hook point: native wrapper in the slot over the declared callback wrapper of the native function.
+    assert report['validate'] == {'slot': 'vllm_native_input_observer.py', 'inner': 'vllm_cache_callback.py',
+                                  'inner_wraps_native': True, 'declared_outer': True, 'slot_is_inner': False}
+    # The checked point without a native hook: the callback wrapper stays in the slot, no outer declared.
+    assert report['process'] == {'slot': 'vllm_cache_callback.py', 'inner': 'vllm_cache_callback.py',
+                                 'inner_wraps_native': True, 'declared_outer': False, 'slot_is_inner': True}
+
+
+def test_without_the_outer_declaration_the_callback_refuses_the_native_stacked_slot(tmp_path):
+    # Control: the declaration is what the callback check accepts; nothing else was widened. The native
+    # part's own checks (pinned function, slot identity, the inner wrapper still wrapping it) do not depend
+    # on it: its rows stay; the callback rows of the hook point become unqualified.
+    program = NATIVE_STACK_PROGRAM.replace('assert asyncio.run(', '''inner = next(f for f in sys.meta_path
+    if type(f).__name__ == "SourceFinder").observer.inner[(m.__name__, "InputProcessor._validate_model_input")]
+del vars(inner)["guard_outer"]
+assert asyncio.run(''', 1)
+    assert program != NATIVE_STACK_PROGRAM
+    rows, _, stderr = _start_native_stacked(tmp_path, program, native_stacked={NATIVE_INPUT: [PROCESS, VALIDATE]})
+    assert 'GUARD_SENSOR_CHAIN' not in stderr
+    assert _request_rows(rows)[:10] == [
+        ['native-CALL', HANDLE, None],
+        ['callback-CALL', PROCESS, True, None], ['native', PROCESS],
+        ['native-CALL', VALIDATE, None],
+        ['callback-CALL', VALIDATE, False, None], ['native', VALIDATE], ['callback-RETURN', VALIDATE, False, False],
+        ['native-RETURN', VALIDATE, None],
+        ['callback-RETURN', PROCESS, True, True],
+        ['native-RETURN', HANDLE, None]]
+
+
+def test_a_callback_wrapper_the_chain_did_not_declare_is_never_accepted_by_the_native_part(tmp_path):
+    # The same module given to the native loader without the stacked table (native_composed): the native
+    # attach sees the callback wrappers in place of its pinned functions and refuses the whole module.
+    rows, report, stderr = _start_native_stacked(tmp_path, native_composed=(NATIVE_INPUT,))
+    assert 'GUARD_SENSOR_CHAIN' not in stderr
+    assert ['native-gap', 'NATIVE_INPUT_SOURCE_UNAVAILABLE'] in rows
+    assert not [row for row in rows if row[0] in ('native-CALL', 'native-RETURN', 'native-RAISE')]
+    # The callback part keeps its own wrappers and checks.
+    assert ['callback-CALL', VALIDATE, True, None] in rows and ['callback-CALL', PROCESS, True, None] in rows
+    assert report['validate']['slot'] == report['process']['slot'] == 'vllm_cache_callback.py'
+    assert report['validate']['inner'] is None and report['process']['inner'] is None
+
+
+def test_a_native_stacked_slot_with_an_undeclared_outer_wrapper_is_lost_loudly(tmp_path):
+    # A callback wrapper that already declares an outer wrapper (another part over it) is not stacked again:
+    # the chain reports it and the native part does not attach this module.
+    program = NATIVE_STACK_PROGRAM
+    source = STACK_CALLBACK.replace('            setattr(owner, method, wrapped)\n',
+                                    '            wrapped.guard_outer = lambda *a, **k: None\n'
+                                    '            setattr(owner, method, wrapped)\n')
+    assert source != STACK_CALLBACK
+    rows, report, stderr = _start_native_stacked(tmp_path, program, source,
+                                                 native_stacked={NATIVE_INPUT: [PROCESS, VALIDATE]})
+    assert 'GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE' in stderr
+    assert not [row for row in rows if row[0].startswith('native-')]
+    assert report['validate']['inner'] is None and report['validate']['slot'] == 'vllm_cache_callback.py'

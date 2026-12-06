@@ -6,6 +6,7 @@ import threading
 import pytest
 
 from guard.adapters import vllm_cache_callback as cache
+from guard.adapters import vllm_consumption_callback as consumption
 from guard.adapters import vllm_engine_callback_sensor as sensor
 from guard.adapters import vllm_distributed_callback as distributed
 from guard.adapters import vllm_scoped_consumption_callback as scoped
@@ -20,7 +21,9 @@ FIXTURES = Path(__file__).parent / 'fixtures/vllm-0.30.0'
 OBSERVERS = (cache.CacheCallbackObserver, distributed.DistributedCallbackObserver,
     scoped.ScopedConsumptionObserver, scoped.ScopedConsumptionV2Observer,
     sensor.SlotObserver, sensor.SlotV2Observer, kernel.KernelBoundsObserver,
-    graph.GraphReplayObserver, weights.WeightsLifetimeObserver)
+    graph.GraphReplayObserver, weights.WeightsLifetimeObserver,
+    # The runner-consumption classes the engine-callback sensor installs (not only the standalone one).
+    consumption.ConsumptionObserver, sensor.ConsumptionObserver, sensor.ScopedConsumptionObserver)
 CASES = [(observer, name) for observer in OBSERVERS for name in observer.targets if name in ROWS]
 
 
@@ -124,3 +127,15 @@ def test_baseline_only_slot_targets_never_expand_candidate_target_contract(tmp_p
             observer.wrap(module, point)
     assert observer.targets == sensor.SLOT_TARGETS
     assert sensor.SlotObserver.targets == sensor.SLOT_TARGETS
+
+
+def test_engine_callback_consumption_classes_carry_the_reviewed_0300_rows():
+    # The prepared sensor installs `sensor.ConsumptionObserver` or `sensor.ScopedConsumptionObserver`; both
+    # inherit `consumption.ConsumptionObserver.sources`. They carry the reviewed 0.30.0 image rows of the API
+    # (input_processor) and runner modules next to the 0.31.0 pins, exactly as the standalone scoped class.
+    for observer in (consumption.ConsumptionObserver, sensor.ConsumptionObserver, sensor.ScopedConsumptionObserver):
+        for name in (consumption.INPUT, consumption.RUNNER):
+            pins = observer.sources[name]
+            assert type(pins) is tuple and ROWS[name]['sha256'] in pins, (observer, name)
+            assert cache.base.SOURCE_SHA[name] in pins, (observer, name)
+            assert pins == scoped.ScopedConsumptionObserver.sources[name], (observer, name)

@@ -16,6 +16,7 @@ import campaign_update as front
 import requal_run as rq
 import stock_capture as stock
 from guard.adapters import vllm_consumption_callback as consumption
+from guard.adapters import vllm_native_input_profiles as native_profiles
 from guard.adapters import vllm_sampling_limits_callback as limits_callback
 from guard.adapters import vllm_v1_kernel_graph_callback as v1
 from guard.collectors import engine_callbacks, sensor_chain
@@ -115,6 +116,60 @@ def _selection(phase):
 
 OWNERSHIP = {"composed": ["m.composed"], "callback_owned": ["m.owned"]}
 CLAIMED = frozenset({"m.composed", "m.owned", "m.kept", "m.stacked"})
+# The native-input profile rows and their table under the re-qualification settings: runner consumption and
+# the native part share InputProcessor points, stacked per function (callback innermost, native outermost).
+NATIVE_PROFILE_IMAGE = json.loads(native_profiles.PROFILES.read_bytes())["profiles"][0]["image"]
+NATIVE_STACKED = {"vllm.v1.engine.input_processor": ["InputProcessor._validate_model_input",
+                                                     "InputProcessor.process_inputs"]}
+
+
+@pytest.mark.parametrize("row", [0, 1])
+def test_requalify_settings_stack_the_native_input_processor_and_compose_the_completion_handler(row):
+    image = json.loads(native_profiles.PROFILES.read_bytes())["profiles"][row]["image"]
+    native = native_profiles.select(image, runtime=sensor_chain.NATIVE_RUNTIME)
+    assert sensor_chain.native_ownership(native, dict(rq.CALLBACK_FLAGS)) == {
+        "native_composed": ["vllm.entrypoints.openai.completion.serving"], "native_stacked": NATIVE_STACKED,
+        "native_refused": {}}
+
+
+def _callback(point, phase, before=True, after=True):
+    return {"point": point, "phase": phase, "entry_qualified_before": before,
+            **({} if phase == "CALL" else {"entry_qualified_after": after})}
+
+
+def test_chain_checks_need_qualified_callback_rows_of_every_native_stacked_point():
+    rows = [_module("m.composed"), _module("m.kept"), _selection("CALL"), _selection("RETURN")]
+    outcomes = {"a": {"sent": True, "status": 200}}
+    table = {**OWNERSHIP, "native_stacked": {"m.input": ["C.g", "C.f"]}}
+    good = [_callback(point, phase) for point in ("C.f", "C.g") for phase in ("CALL", "RETURN")]
+    checks = rq.chain_checks("0.30.0", table, rows, good, "", outcomes, claimed=CLAIMED)
+    assert checks["passed"] is True and checks["native_stacked"] == {"m.input": ["C.f", "C.g"]}
+    # No rows of a stacked point, or an unqualified row (a refused outer declaration): the run fails.
+    missing = rq.chain_checks("0.30.0", table, rows, good[:2], "", outcomes, claimed=CLAIMED)
+    assert missing["codes"] == ["REQUALIFY_NATIVE_STACKED_CALLBACK_ROWS_MISSING:m.input:C.g"]
+    unqualified = rq.chain_checks("0.30.0", table, rows, [*good, _callback("C.g", "RETURN", True, False)], "",
+                                  outcomes, claimed=CLAIMED)
+    assert unqualified["codes"] == ["REQUALIFY_NATIVE_STACKED_CALLBACK_UNQUALIFIED:m.input:C.g"]
+
+
+def test_chain_checks_refuse_a_native_module_the_native_part_loses():
+    rows = [_module("m.composed"), _module("m.kept"), _selection("CALL"), _selection("RETURN")]
+    outcomes = {"a": {"sent": True, "status": 200}}
+    table = {**OWNERSHIP, "native_composed": ["m.native"], "native_refused": {"m.shared": ["C.g", "C.f"]}}
+    checks = rq.chain_checks("0.30.0", table, rows, [], "", outcomes, claimed=CLAIMED)
+    assert checks["passed"] is False
+    assert checks["codes"] == ["REQUALIFY_NATIVE_REFUSED:m.shared:C.f", "REQUALIFY_NATIVE_REFUSED:m.shared:C.g"]
+    assert checks["native_composed"] == ["m.native"] and checks["native_refused"] == {"m.shared": ["C.f", "C.g"]}
+    # Composed native modules alone add no code; a table without native keys is unchanged.
+    assert rq.chain_checks("0.30.0", {**OWNERSHIP, "native_composed": ["m.native"], "native_refused": {}}, rows, [],
+                           "", outcomes, claimed=CLAIMED)["passed"] is True
+    plain = rq.chain_checks("0.30.0", OWNERSHIP, rows, [], "", outcomes, claimed=CLAIMED)
+    assert plain["passed"] is True and plain["native_composed"] == [] and plain["native_refused"] == {}
+    # The chain's own stderr codes for the native part are chain failures.
+    log = "GUARD_SENSOR_CHAIN_NATIVE_INPUT_UNAVAILABLE GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE"
+    stderr = rq.chain_checks("0.30.0", OWNERSHIP, rows, [], log, outcomes, claimed=CLAIMED)
+    assert stderr["codes"] == ["REQUALIFY_CHAIN_STDERR:GUARD_SENSOR_CHAIN_NATIVE_INPUT_UNAVAILABLE",
+                               "REQUALIFY_CHAIN_STDERR:GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE"]
 
 
 def test_chain_checks_read_module_selection_gap_and_stderr_facts():
@@ -427,11 +482,14 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
 
     def fake_native(stock_module, folder, release):
         # The native-input part needs a profile row per image (design 0.3); the shape is enough here.
+        # The chain reads the native table from the manifest image's profile row and refuses an image
+        # without one, as the real `native_input.prepare` does before any boot. Both stand-in sides name
+        # the 0.30.0 profile row's image, so both chains carry the same native table explicitly.
         session = "c" * 32
         assets = folder / "native-input"
         (assets / "data" / session).mkdir(parents=True)
         (assets / "sitecustomize.py").write_text("# native-input bootstrap stand-in\n")
-        manifest = {"image": release["image"], "session": session, "source_manifest_sha256": "e" * 64}
+        manifest = {"image": NATIVE_PROFILE_IMAGE, "session": session, "source_manifest_sha256": "e" * 64}
         (assets / "manifest.json").write_text(json.dumps(manifest))
         data = folder / "native-input-data"
         (data / session).mkdir(parents=True)
@@ -525,6 +583,9 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
         assert row["parts"] == ["lifecycle", "engine_callbacks", "native_input"]
         assert row["import_ownership"]["stacked"]["vllm.v1.worker.gpu_model_runner"] == [
             "GPUModelRunner._model_forward", "GPUModelRunner._update_states"]
+        assert row["import_ownership"]["native_composed"] == ["vllm.entrypoints.openai.completion.serving"]
+        assert row["import_ownership"]["native_stacked"] == NATIVE_STACKED
+        assert row["import_ownership"]["native_refused"] == {}
     if not approved:
         # Refused before any boot: no Deployment, no namespace, nothing sent.
         assert result["phase"] == "chain-ownership" and not created and not sent and not removed
@@ -554,6 +615,10 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
         assert report["cudagraph_mode"] == {"declared": "FULL_AND_PIECEWISE", "codes": []}
         # Empty journals: the chain checks fail and every bundle is refused by the review.
         assert "REQUALIFY_SELECTION_ROWS_MISMATCH" in report["chain_checks"]["codes"]
+        # Empty journals: no callback rows of the native-stacked points; no native module is refused.
+        assert {"REQUALIFY_NATIVE_STACKED_CALLBACK_ROWS_MISSING:vllm.v1.engine.input_processor:" + point
+                for point in NATIVE_STACKED["vllm.v1.engine.input_processor"]} <= set(report["chain_checks"]["codes"])
+        assert not [code for code in report["chain_checks"]["codes"] if code.startswith("REQUALIFY_NATIVE_REFUSED:")]
         assert set(report["producers"]) == set(registry.PRODUCER_KEYS)
         for key, row in report["producers"].items():
             assert row["bundle"] == key and row["review_codes"], row
@@ -625,12 +690,16 @@ def test_real_native_input_preparation_of_the_baseline_image():
     assert {"manifest.json", "settings.json", "sitecustomize.py", "data"} <= set(out["files"])
 
 
-def test_real_native_input_preparation_refuses_the_candidate_image_without_a_profile_row():
-    # Only the 0.30.0 row exists. A 0.31.0 row from the captured installed bytes changes a pinned
-    # product file (reviewed-source.json and a new receipt): open decision, so the refusal stays coded.
+def test_real_native_input_preparation_of_the_candidate_image():
+    # The 0.31.0 row is derived from the captured installed bytes (`tools/native_input_profile_row.py`,
+    # `test_native_input_profile_row.py` checks it against the fixtures): the candidate side now prepares.
+    from guard.adapters import vllm_native_input_profiles as profiles
+    from tools.mvp_versions import versions
     out = _native_input("with-pytest", "candidate")
-    assert out["error_type"] == "ValueError" and out["diagnostic"] == "NATIVE_INPUT_PROFILE_UNAVAILABLE"
-    assert [frame["function"] for frame in out["exception_frames"]][-1] == "select"
+    assert "error_type" not in out, out
+    profile = profiles.select(versions()["candidate"]["image"], runtime="cpython-3.12.3")
+    assert out["image"] == versions()["candidate"]["image"] and out["profile"] == profile["id"]
+    assert {"manifest.json", "settings.json", "sitecustomize.py", "data"} <= set(out["files"])
 
 
 # ------------------------------------------------------------------ failure records of the front steps

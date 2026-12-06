@@ -172,6 +172,186 @@
         "module": "vllm.exceptions",
         "class": "VLLMValidationError"
       }
+    },
+    {
+      "id": "vllm-native-input-observation/1",
+      "runtime": "cpython-3.12.3",
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "source_capture": {
+        "schema": "byul-image-sources/1",
+        "export_sha256": [
+          "82c63ad50fc6cee01e859316a558b551d475a76eebbc5f626891d8fc0b3589db",
+          "acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a",
+          "eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399"
+        ],
+        "archive": null
+      },
+      "runtime_qualified": false,
+      "producer_registered": false,
+      "sources": {
+        "vllm.entrypoints.openai.completion.serving": {
+          "path": "vllm/entrypoints/openai/completion/serving.py",
+          "bytes": 30339,
+          "sha256": "aac889978efb034b95ab81ec59695d83ba7c879ab48cd5be2448c980f109a3bd",
+          "functions": [
+            "OpenAIServingCompletion.create_completion",
+            "OpenAIServingCompletion.render_completion_request"
+          ],
+          "body_code_sha256": {
+            "OpenAIServingCompletion.create_completion": "3f862772d450c4c38ac3f1bf5e66d3def43da9cf750ad0d14dce3390503a6130",
+            "OpenAIServingCompletion.render_completion_request": "024c9a76a94ecb9a75fe4e312b6665555233f5343d0e47db1a52d1e858a6d358"
+          },
+          "hooks": {
+            "OpenAIServingCompletion.create_completion": {
+              "kind": "http-handler",
+              "raw_request_argument": "raw_request",
+              "paths": [
+                "/v1/completions"
+              ]
+            }
+          }
+        },
+        "vllm.entrypoints.openai.chat_completion.serving": {
+          "path": "vllm/entrypoints/openai/chat_completion/serving.py",
+          "bytes": 57487,
+          "sha256": "532dadea845c77a5a79011027b9989987c3e32467614e993f439f29c924de002",
+          "functions": [
+            "OpenAIServingChat.create_chat_completion",
+            "OpenAIServingChat.render_chat_request"
+          ],
+          "body_code_sha256": {
+            "OpenAIServingChat.create_chat_completion": "4a9715d0328c540b8bc3fa1eb896f6626a05f2621a74141ff3c2016e329bf4d4",
+            "OpenAIServingChat.render_chat_request": "5b59b462059b3e6c7d600badcd6b9f566afda4ccd400d7ebbbf70cb54a056707"
+          },
+          "hooks": {
+            "OpenAIServingChat.create_chat_completion": {
+              "kind": "http-handler",
+              "raw_request_argument": "raw_request",
+              "paths": [
+                "/v1/chat/completions"
+              ]
+            }
+          }
+        },
+        "vllm.renderers.params": {
+          "path": "vllm/renderers/params.py",
+          "bytes": 20933,
+          "sha256": "ad38852674ebc5bbe69aa9df91602847d518382cc2ceb0a25aac1d07be66b504",
+          "functions": [
+            "TokenizeParams._token_len_check",
+            "TokenizeParams._validate_tokens"
+          ],
+          "body_code_sha256": {
+            "TokenizeParams._token_len_check": "5939fef6f22adbfc98d57f032ca8b29633472472c1a3add2f9a9b234846b1c59",
+            "TokenizeParams._validate_tokens": "2853bc5717684e84af967e9ba4a0eac97f015bf7416c982ea9f788d6c3650a60"
+          },
+          "hooks": {
+            "TokenizeParams._token_len_check": {
+              "kind": "input-validator"
+            },
+            "TokenizeParams._validate_tokens": {
+              "kind": "input-validator"
+            }
+          }
+        },
+        "vllm.renderers.online_renderer": {
+          "path": "vllm/renderers/online_renderer.py",
+          "bytes": 32191,
+          "sha256": "1ada26191425fd9d56c3525949f999826dad9f2c82df94ad586a1cf6f67b089e",
+          "functions": [
+            "_reused_prompt_token_ids",
+            "OnlineRenderer.render_completion",
+            "OnlineRenderer.render_chat"
+          ],
+          "body_code_sha256": {
+            "_reused_prompt_token_ids": "14f7fbe2beb7e1227751a2eccc7cc424b3464a46124f91f552ab3f5991ec0830",
+            "OnlineRenderer.render_completion": "c20beb8200bc3b90f0f9d3a834d1f3594604b7020a53907e27941ad4a350bdb8",
+            "OnlineRenderer.render_chat": "e3dceceaf9209a7cb35a1665adcfc633d7dc3f73d3786dab4a67fcf02b6364f5"
+          },
+          "hooks": {}
+        },
+        "vllm.v1.engine.input_processor": {
+          "path": "vllm/v1/engine/input_processor.py",
+          "bytes": 27744,
+          "sha256": "d79601e4a053a7bacb0d6a23e273348435e4ab70c6a315dcccb2d428ed57d96b",
+          "functions": [
+            "InputProcessor.process_inputs",
+            "InputProcessor._validate_model_input",
+            "InputProcessor._validate_prompt_len"
+          ],
+          "body_code_sha256": {
+            "InputProcessor.process_inputs": "336ac2d4cf2aa135bfe76766ccf05de1e15cf1a78b35710f861dff6cba34c9c1",
+            "InputProcessor._validate_model_input": "63b07fe66433d2d4462fc57dbbc53d65a30ca0bc1c347937e052b0ea54ca5fe1",
+            "InputProcessor._validate_prompt_len": "9b5e805454a645106f9ecef9c3a2d6ff5205158f28668c1d676e2a70ca57faae"
+          },
+          "hooks": {
+            "InputProcessor._validate_model_input": {
+              "kind": "input-validator"
+            },
+            "InputProcessor._validate_prompt_len": {
+              "kind": "input-validator"
+            }
+          }
+        },
+        "vllm.exceptions": {
+          "path": "vllm/exceptions.py",
+          "bytes": 5316,
+          "sha256": "22fe819c7ef10438f740c251d81af204871a04c3aa3eb1fd0e68604dc4c2146f",
+          "functions": [
+            "VLLMValidationError.__init__"
+          ],
+          "body_code_sha256": {
+            "VLLMValidationError.__init__": "2a1c149168a97c1199faa77721bbf268695a006198328beefa94a598713c5b6b"
+          },
+          "hooks": {}
+        },
+        "uvicorn.protocols.http.h11_impl": {
+          "path": "uvicorn/protocols/http/h11_impl.py",
+          "bytes": 20886,
+          "sha256": "a3154a6c2cfaaaebe19ac7aa255dfe9b6b7b490de1da95274c033aa093e8c322",
+          "functions": [
+            "RequestResponseCycle.run_asgi"
+          ],
+          "body_code_sha256": {
+            "RequestResponseCycle.run_asgi": "15783f925f2afc405a64fe338739925bd6a76b97a0bf160fbeb21e859fdd3192"
+          },
+          "hooks": {
+            "RequestResponseCycle.run_asgi": {
+              "kind": "http-handler",
+              "scope_owner_argument": "self",
+              "paths": [
+                "/v1/completions",
+                "/v1/chat/completions"
+              ]
+            }
+          }
+        },
+        "uvicorn.protocols.http.httptools_impl": {
+          "path": "uvicorn/protocols/http/httptools_impl.py",
+          "bytes": 22564,
+          "sha256": "1d4e1c579df4168433a61a01f10c628b31c1790e72dd9769d2b8633b22214033",
+          "functions": [
+            "RequestResponseCycle.run_asgi"
+          ],
+          "body_code_sha256": {
+            "RequestResponseCycle.run_asgi": "2a72e2e0b2138c8637f27606405453b8a9aed9c1703213030f71fb23a418f33f"
+          },
+          "hooks": {
+            "RequestResponseCycle.run_asgi": {
+              "kind": "http-handler",
+              "scope_owner_argument": "self",
+              "paths": [
+                "/v1/completions",
+                "/v1/chat/completions"
+              ]
+            }
+          }
+        }
+      },
+      "validation_exception": {
+        "module": "vllm.exceptions",
+        "class": "VLLMValidationError"
+      }
     }
   ]
 }

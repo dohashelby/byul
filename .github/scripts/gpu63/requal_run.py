@@ -280,6 +280,8 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
     - every stacked point (both sensors wrap it, callback innermost) has a lifecycle NATIVE row and
       a callback CALL row qualified before the call, and no callback row of it is unqualified
       (a refused declaration of the outer wrapper shows up there);
+    - every native-stacked point (callback innermost, native attach over it) has qualified callback rows
+      only; no native-input module the native part loses to the lifecycle or callback part (`native_refused`);
     - one `assign_request_id` SELECTION CALL and RETURN row per served request;
     - no callback GAP code outside the version's baseline, no chain code in the engine log.
     """
@@ -318,6 +320,22 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
                 codes.append("REQUALIFY_STACKED_CALLBACK_ROWS_MISSING:" + name + ":" + point)
             elif False in calls[point]:
                 codes.append("REQUALIFY_STACKED_CALLBACK_UNQUALIFIED:" + name + ":" + point)
+    # A native-input module whose shared points carry the callback wrapper innermost and the native attach
+    # over it (`native_stacked`): the callback rows of those points must exist and stay qualified (the
+    # declared native outer wrapper is accepted; a refused declaration shows up as unqualified rows).
+    native_stacked = {module: sorted(points) for module, points in (ownership.get("native_stacked") or {}).items()}
+    for name, points in sorted(native_stacked.items()):
+        for point in points:
+            if True not in calls.get(point, set()):
+                codes.append("REQUALIFY_NATIVE_STACKED_CALLBACK_ROWS_MISSING:" + name + ":" + point)
+            elif False in calls[point]:
+                codes.append("REQUALIFY_NATIVE_STACKED_CALLBACK_UNQUALIFIED:" + name + ":" + point)
+    # A native-input module that shares a point with the lifecycle or callback part (`native_refused`):
+    # the native part does not observe it on this boot. Which part owns it is a user decision; until then
+    # the run is refused instead of passing without those native hooks.
+    refused = {module: sorted(points) for module, points in (ownership.get("native_refused") or {}).items()}
+    codes += ["REQUALIFY_NATIVE_REFUSED:" + name + ":" + point
+              for name, points in sorted(refused.items()) for point in points]
     phases = {"CALL": 0, "RETURN": 0}
     for row in rows:
         payload = row.get("payload") if type(row.get("payload")) is dict else {}
@@ -337,7 +355,10 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
     codes += ["REQUALIFY_CHAIN_STDERR:" + code for code in stderr]
     return {"schema": CHAIN_CHECKS_SCHEMA, "version": version, "passed": not codes, "codes": codes,
             "lifecycle_modules": {name: sorted(states) for name, states in sorted(modules.items())},
-            "composed": sorted(composed), "stacked": stacked, "callback_owned": sorted(owned), "selection_rows": phases,
+            "composed": sorted(composed), "stacked": stacked, "callback_owned": sorted(owned),
+            "native_composed": sorted(ownership.get("native_composed") or ()), "native_stacked": native_stacked,
+            "native_refused": refused,
+            "selection_rows": phases,
             "served_requests": served, "callback_gaps": gaps, "gap_baseline": sorted(base), "chain_stderr": stderr}
 
 

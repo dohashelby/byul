@@ -79,6 +79,34 @@ over the /8 release rows; stream /43·/44: /12 over the /8 release rows). The
 points and claimed modules of each profile come from its members' own tables.
 Without that catalog only /37·/38 compose; any other profile keeps the Finders.
 
+The native-input part (its own Finder, installed last at the head of `sys.meta_path`) wraps only a
+spec whose loader is a plain SourceFileLoader, so a module the composite Finder loads (a lifecycle
+`CheckedLoader` or a callback loader) was silently left unobserved. `native_ownership` splits the
+native modules the composite Finder claims:
+
+- `native_composed`: no listed native function is a lifecycle or callback point. The composite
+  Finder wraps that spec's loader in the native part's own `SourceLoader` (outermost): lifecycle
+  check, execution and hooks, then the callback instrument, then the native attach with its own
+  unchanged source, digest and slot checks;
+- `native_stacked`: listed native functions the callback part also wraps, stacked per function the
+  way lifecycle and callback stack (2026-12-04 "함수 단위로 겹쳐 감싸기"): callback innermost, native
+  outermost. The chain records each slot before the callback instrument; after it, a changed slot is
+  accepted only as the callback's own wrapper (a plain synchronous function whose `__wrapped__` is the
+  slot's previous plain function of the module, no declared outer). The native attach takes those as
+  declared inner wrappers (`NativeInputObserver.attach(inner=...)`): it checks the wrapped function
+  against its own pins, a hook wraps and calls the inner wrapper, a non-hook slot must keep holding
+  it; and the chain declares the native hook as the callback wrapper's `guard_outer`, the one outer
+  wrapper the callback's per-call check accepts. Only callback points whose check accepts a declared
+  outer (`callback_strict_points` left out), only input-validator hooks or non-hook functions, and
+  never a module whose lifecycle and callback wrappers already stack;
+- `native_refused`: any other shared point (a lifecycle point, a strict callback point, an HTTP
+  handler hook, a module the callback changes as a whole or one in `stacked`). No wrap order keeps
+  every check, so the module stays with the other parts and its load writes
+  GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE. Which part owns it is a user decision.
+
+A part whose bootstrap swallows its own install failure (`FINDER_PARTS`: native-input, engine
+callbacks) and adds no Finder is reported as GUARD_SENSOR_CHAIN_<PART>_UNAVAILABLE.
+
 Sensor files are unchanged; the chain bytes (and so its SHA-256) carry the table.
 """
 from __future__ import annotations
@@ -130,9 +158,17 @@ PART_MOUNTS = {'lifecycle': {'lifecycle-assets', 'lifecycle-data', 'profiler-tra
 MOUNT_DECLARED_PARTS = frozenset({'native_input', 'worker_security'})
 # The two parts whose import Finders the chain composes.
 COMPOSED_PARTS = ('lifecycle', 'engine_callbacks')
+# Parts whose bootstrap inserts exactly one import Finder as its last install step and swallows its own
+# install failure (native-input: NATIVE_INPUT_OBSERVER_UNAVAILABLE; engine callbacks: `install()` False).
+# No new Finder after such a part ran means its install failed; the chain reports it under its own code.
+FINDER_PARTS = frozenset({'native_input', 'engine_callbacks'})
+# Interpreter of the native-input profile rows (`native_input.prepare` selects with the same value).
+NATIVE_RUNTIME = 'cpython-3.12.3'
 MODULE_NAME = r'[A-Za-z_][\w.]*'
 # A stacked point is a method of a class of the module (`Class.method`).
 POINT_NAME = r'[A-Za-z_]\w*\.[A-Za-z_]\w*'
+# A native-refused point: a method (`Class.method`) or a module function (`name`).
+NATIVE_POINT_NAME = r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
 # Engine-callback observer attribute -> prepared settings that create it (`EngineCallbacks.__init__`).
 CALLBACK_OPTIONS = {'link': ('execution_links',), 'attempt': ('request_attempts',),
                     'transition': ('generation_transitions',), 'health': ('health_causal',),
@@ -157,6 +193,7 @@ def _guard_sensor_chain():
     added = {}
     for name, root, digest in PARTS:
         before = list(sys.meta_path)
+        reported = False
         try:
             path = root + '/sitecustomize.py'
             with open(path, 'rb') as stream:
@@ -180,9 +217,13 @@ def _guard_sensor_chain():
                 else:
                     sys.modules['sitecustomize'] = previous
         except Exception:
+            reported = True
             sys.stderr.write('GUARD_SENSOR_CHAIN_' + name.upper() + '_UNAVAILABLE\\n')
         added[name] = [finder for finder in sys.meta_path if not any(finder is old for old in before)]
-    if COMPOSED or STACKED:
+        # A part whose bootstrap swallows its own install failure inserts no Finder: report it here.
+        if name in FINDER_PARTS and not added[name] and not reported:
+            sys.stderr.write('GUARD_SENSOR_CHAIN_' + name.upper() + '_UNAVAILABLE\\n')
+    if COMPOSED or STACKED or NATIVE_COMPOSED or NATIVE_STACKED or NATIVE_REFUSED:
         try:
             _guard_sensor_chain_compose(sys, added)
         except Exception:
@@ -194,16 +235,36 @@ def _guard_sensor_chain_compose(sys, added):
     import importlib.abc
     import importlib.machinery
     lifecycle, callbacks = added.get('lifecycle', []), added.get('engine_callbacks', [])
-    if not lifecycle and not callbacks:
-        return
     if len(lifecycle) != 1 or len(callbacks) != 1:
-        # A part that did not install has nothing to compose; anything else is unexpected.
+        # A part that did not install has nothing to compose; anything else is unexpected. The native
+        # part cannot be attached to modules the parts' own Finders keep: say so.
         if len(lifecycle) > 1 or len(callbacks) > 1:
             sys.stderr.write('GUARD_SENSOR_CHAIN_COMPOSE_UNAVAILABLE\\n')
+        if NATIVE_COMPOSED or NATIVE_STACKED or NATIVE_REFUSED:
+            sys.stderr.write('GUARD_SENSOR_CHAIN_NATIVE_COMPOSE_UNAVAILABLE\\n')
         return
     inner, outer = lifecycle[0], callbacks[0]
     import inspect
     import types
+
+    # The native-input part (`vllm_native_input_runtime.SourceFinder`) wraps only a spec whose loader is a
+    # plain SourceFileLoader, so it never sees a module this Finder loads. For each module of NATIVE_COMPOSED
+    # (no point shared with the lifecycle or callback part) the chain attaches the native loader outermost:
+    # lifecycle check, execution and hooks, then the callback instrument, then the native attach with its
+    # own unchanged checks. Its Finder keeps every other module (its own SourceFileLoader path).
+    native_loader = native_observer = native_writer = None
+    if NATIVE_COMPOSED or NATIVE_STACKED:
+        try:
+            found = added.get('native_input', [])
+            if len(found) != 1:
+                raise ValueError('GUARD_SENSOR_CHAIN_NATIVE_COMPOSE_UNAVAILABLE')
+            fields = vars(found[0])
+            loader = vars(sys.modules[type(found[0]).__module__])['SourceLoader']
+            if not isinstance(loader, type) or 'observer' not in fields or 'writer' not in fields:
+                raise ValueError('GUARD_SENSOR_CHAIN_NATIVE_COMPOSE_UNAVAILABLE')
+            native_loader, native_observer, native_writer = loader, fields['observer'], fields['writer']
+        except Exception:
+            sys.stderr.write('GUARD_SENSOR_CHAIN_NATIVE_COMPOSE_UNAVAILABLE\\n')
 
     def refuse():
         sys.stderr.write('GUARD_SENSOR_CHAIN_STACK_UNAVAILABLE\\n')
@@ -272,8 +333,103 @@ def _guard_sensor_chain_compose(sys, added):
                 return False
             return self.stack.callbacks.instrument(module)
 
+    class GuardSensorChainNative:
+        """The callback loader's installer of one native-stacked module load: callback innermost, then the
+        native attach over the callback wrappers it declares (NATIVE_STACKED: the shared points)."""
+        def __init__(self, points, callbacks):
+            self.points, self.callbacks = points, callbacks
+
+        def __getattr__(self, attribute):
+            return getattr(self.callbacks, attribute)
+
+        def lost(self):
+            # The native part does not observe this module on this boot. Never silently.
+            sys.stderr.write('GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE\\n')
+
+        def instrument(self, module):
+            try:
+                slots = []
+                for point in self.points:
+                    owner, _, attribute = point.rpartition('.')
+                    holder = vars(module).get(owner) if owner else module
+                    if not isinstance(holder, (type, types.ModuleType)):
+                        raise ValueError('GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE')
+                    slots.append((point, holder, attribute))
+                natives = [vars(holder).get(attribute) for _, holder, attribute in slots]
+            except Exception:
+                slots = None
+            result = self.callbacks.instrument(module)
+            if slots is None:
+                self.lost()
+                return result
+            declared = {}
+            for (point, holder, attribute), native in zip(slots, natives):
+                value = vars(holder).get(attribute)
+                if value is native:
+                    continue  # The callback left it: the native attach checks it as when alone.
+                if (type(native) is not types.FunctionType or native.__globals__ is not vars(module)
+                        or inspect.iscoroutinefunction(native) or inspect.isasyncgenfunction(native)
+                        or type(value) is not types.FunctionType or inspect.iscoroutinefunction(value)
+                        or vars(value).get('__wrapped__') is not native or 'guard_outer' in vars(value)):
+                    self.lost()
+                    return result
+                declared[point] = value
+            try:
+                native_observer.attach(module, declared)
+            except Exception:
+                # The native SourceLoader's own report of a failed attach.
+                try:
+                    native_writer({'schema': 'guard-native-input-hook-gap/1',
+                                   'diagnostic': 'NATIVE_INPUT_SOURCE_UNAVAILABLE', 'source_authenticated': False,
+                                   'producer_registered': False, 'scope_complete': False})
+                except Exception:
+                    pass
+                return result
+            installed = vars(native_observer).get('installed')
+            outers = []
+            for point, holder, attribute in slots:
+                if point not in declared:
+                    continue
+                current = vars(holder).get(attribute)
+                if current is declared[point]:
+                    continue  # A checked point the native part does not wrap: the callback wrapper stays.
+                if (type(installed) is not dict or type(current) is not types.FunctionType
+                        or installed.get((module.__name__, point)) is not current):
+                    # The native attach stays installed; the callback reports its replaced entries as gaps.
+                    sys.stderr.write('GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE\\n')
+                    return result
+                outers.append((declared[point], current))
+            for value, wrapper in outers:
+                value.guard_outer = wrapper
+            return result
+
     class GuardSensorChainFinder(importlib.abc.MetaPathFinder):
         def find_spec(self, name, path=None, target=None):
+            spec = self.compose(name, path, target)
+            if spec is None or spec.loader is None or target is not None:
+                return spec
+            if name in NATIVE_COMPOSED:
+                if native_loader is None:
+                    sys.stderr.write('GUARD_SENSOR_CHAIN_NATIVE_COMPOSE_UNAVAILABLE\\n')
+                else:
+                    spec.loader = native_loader(spec.loader, native_observer, native_writer)
+            elif name in NATIVE_STACKED:
+                # The callback loader keeps its installer in `callbacks`; the native attach follows it, over
+                # the callback wrappers of the shared points. A module whose lifecycle and callback wrappers
+                # stack already is never native-stacked (render refuses that table).
+                fields = getattr(spec.loader, '__dict__', None)
+                if (native_observer is None or name in STACKED or type(fields) is not dict
+                        or 'callbacks' not in fields or 'loader' not in fields):
+                    sys.stderr.write('GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE\\n')
+                else:
+                    fields['callbacks'] = GuardSensorChainNative(NATIVE_STACKED[name], fields['callbacks'])
+            elif name in NATIVE_REFUSED:
+                # A native module sharing a point with the lifecycle or callback part: no wrap order keeps
+                # every sensor's checks, so the native part loses it. Never silently.
+                sys.stderr.write('GUARD_SENSOR_CHAIN_NATIVE_STACK_UNAVAILABLE\\n')
+            return spec
+
+        def compose(self, name, path, target):
             spec = outer.find_spec(name, path, target)
             if spec is None:
                 return inner.find_spec(name, path, target)
@@ -310,18 +466,42 @@ def _sha(value):
     return type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None
 
 
-def render(parts, *, roots=None, composed=(), stacked=None):
+def render(parts, *, roots=None, composed=(), stacked=None, native_composed=(), native_refused=None,
+           native_stacked=None):
     """`parts`: {sensor name: SHA-256 of its sitecustomize.py}. Returns the chain bootstrap bytes.
 
     `composed`: modules whose lifecycle and callback loaders the chain composes (`ownership`).
     `stacked`: {module: shared points} whose functions carry both wrappers (`ownership`).
     Both empty keep the two Finders as each part installed them.
+    `native_composed`: native-input modules the composite Finder loads that share no point with the
+    lifecycle or callback part; the chain attaches the native loader outermost (`native_ownership`).
+    `native_stacked`: {module: shared points} native-input modules whose shared points carry the callback
+    wrapper innermost and the native attach over it (`native_ownership`); never a `stacked` module.
+    `native_refused`: {module: shared points} native-input modules that cannot carry the native wrappers
+    next to the others; their load is reported on stderr. All three need the native part and both composed parts.
     """
     roots = ROOTS if roots is None else roots
     stacked = {} if stacked is None else stacked
+    native_refused = {} if native_refused is None else native_refused
+    native_stacked = {} if native_stacked is None else native_stacked
     if (type(parts) is not dict or not parts or set(parts) - set(ORDER) or not all(_sha(v) for v in parts.values())
             or set(roots) != set(ROOTS) or not all(type(v) is str and v.startswith('/') for v in roots.values())):
         raise ValueError('SENSOR_CHAIN_PARTS_INVALID')
+
+    def native_table(value):
+        return type(value) is dict and all(
+            type(m) is str and re.fullmatch(MODULE_NAME, m) and type(p) in (tuple, list) and p
+            and len(set(p)) == len(p) and all(type(v) is str and re.fullmatch(NATIVE_POINT_NAME, v) for v in p)
+            for m, p in value.items())
+    if (type(native_composed) not in (tuple, list)
+            or not all(type(v) is str and re.fullmatch(MODULE_NAME, v) for v in native_composed)
+            or len(set(native_composed)) != len(native_composed)
+            or not native_table(native_refused) or not native_table(native_stacked)
+            or set(native_composed) & set(native_refused) or set(native_composed) & set(native_stacked)
+            or set(native_stacked) & set(native_refused) or (type(stacked) is dict and set(native_stacked) & set(stacked))
+            or ((native_composed or native_refused or native_stacked)
+                and not {'native_input', *COMPOSED_PARTS} <= set(parts))):
+        raise ValueError('SENSOR_CHAIN_OWNERSHIP_INVALID')
     if (type(composed) not in (tuple, list) or not all(type(v) is str and re.fullmatch(MODULE_NAME, v) for v in composed)
             or len(set(composed)) != len(composed) or type(stacked) is not dict
             or not all(type(m) is str and re.fullmatch(MODULE_NAME, m) and type(p) in (tuple, list) and p
@@ -332,9 +512,14 @@ def render(parts, *, roots=None, composed=(), stacked=None):
         raise ValueError('SENSOR_CHAIN_OWNERSHIP_INVALID')
     listed = tuple((name, roots[name], parts[name]) for name in ORDER if name in parts)
     table = {module: tuple(sorted(points)) for module, points in sorted(stacked.items())}
+    native = {module: tuple(sorted(points)) for module, points in sorted(native_stacked.items())}
     header = (f'PARTS = {listed!r}\nIMPORT_ROOTS = {tuple(sorted(IMPORT_ROOTS))!r}\n'
               f'COMPOSED = frozenset({tuple(sorted(composed))!r})\n'
-              f'STACKED = {table!r}\n')
+              f'STACKED = {table!r}\n'
+              f'FINDER_PARTS = frozenset({tuple(sorted(FINDER_PARTS))!r})\n'
+              f'NATIVE_COMPOSED = frozenset({tuple(sorted(native_composed))!r})\n'
+              f'NATIVE_STACKED = {native!r}\n'
+              f'NATIVE_REFUSED = frozenset({tuple(sorted(native_refused))!r})\n')
     return (header + _TEMPLATE).encode()
 
 
@@ -550,6 +735,60 @@ def ownership(callback_settings, profile=None):
     return {'composed': composed, 'stacked': stacked, 'callback_owned': owned, 'stack_refused': refused}
 
 
+def native_ownership(native_profile, callback_settings, profile=None):
+    """Native-input modules the composite Finder loads (claimed by the composed lifecycle `profile`, None:
+    /37·/38, or by the callback part with these settings), split by shared points.
+
+    `native_profile`: the native-input profile row (`vllm_native_input_profiles.select`). The native install
+    is all-or-nothing per module: every listed function (hooks and checked functions) must be the module's
+    own plain function with its pinned body digest, and on every call each slot must hold the native
+    function, the native wrapper, or the inner wrapper the chain declared at attach.
+
+    A listed function only the callback part also wraps stacks per function, callback innermost and native
+    outermost (`native_stacked`), when the callback's per-call check accepts a declared outer wrapper (not a
+    `callback_strict_points` point), the listed function is an input-validator hook or a checked function
+    without a hook (an HTTP handler hook binds the exact function), and the module's lifecycle and callback
+    wrappers do not stack already (`ownership` `stacked`). Every other shared function (a lifecycle point,
+    a module the callback changes as a whole) blocks the module (`native_refused`): no wrap order keeps
+    every check.
+
+    Returns {'native_composed': [modules], 'native_stacked': {module: [shared points]},
+    'native_refused': {module: [blocking points]}}.
+    """
+    if type(native_profile) is not dict or type(native_profile.get('sources')) is not dict:
+        raise ValueError('SENSOR_CHAIN_NATIVE_PROFILE_INVALID')
+    lifecycle = lifecycle_wrap_points(profile)
+    claimed = lifecycle_modules(profile)
+    callback = callback_points(callback_settings)
+    strict = callback_strict_points()
+    stacked = ownership(callback_settings, profile)['stacked']
+    composed, native_stacked, refused = [], {}, {}
+    for module, pin in sorted(native_profile['sources'].items()):
+        if module not in claimed and module not in callback:
+            continue  # The native Finder's own SourceFileLoader path keeps it.
+        functions = pin.get('functions') if type(pin) is dict else None
+        hooks = pin.get('hooks', {}) if type(pin) is dict else None
+        if (type(functions) is not list or not functions or not all(type(v) is str for v in functions)
+                or type(hooks) is not dict or not all(type(v) is dict for v in hooks.values())):
+            raise ValueError('SENSOR_CHAIN_NATIVE_PROFILE_INVALID')
+        if module in callback and callback[module] is None:
+            refused[module] = sorted(functions)
+            continue
+        mine = callback.get(module, frozenset())
+        blocking = set(functions) & lifecycle.get(module, frozenset())
+        shared = (set(functions) & mine) - blocking
+        blocking |= {point for point in shared
+                     if module in stacked or point in strict.get(module, frozenset())
+                     or (point in hooks and hooks[point].get('kind') != 'input-validator')}
+        if blocking:
+            refused[module] = sorted(blocking)
+        elif shared:
+            native_stacked[module] = sorted(shared)
+        else:
+            composed.append(module)
+    return {'native_composed': composed, 'native_stacked': native_stacked, 'native_refused': refused}
+
+
 def _prepared_manifest(directory):
     path = Path(directory) / 'manifest.json'
     if path.is_symlink() or not path.is_file():
@@ -563,7 +802,9 @@ def prepared_ownership(prepared_dirs):
 
     Composition needs both parts, a composed lifecycle profile (`lifecycle_members`: the /37·/38
     campaign composites, and the release catalog's campaign and stream composites when that catalog
-    is present) and the callback manifest's options.
+    is present) and the callback manifest's options. With a prepared native-input part the table also
+    carries `native_composed`, `native_stacked` and `native_refused` (`native_ownership`) for the profile row of the image
+    its manifest names; a native manifest without such a row is refused.
     """
     if not set(COMPOSED_PARTS) <= set(prepared_dirs):
         return None
@@ -574,7 +815,21 @@ def prepared_ownership(prepared_dirs):
     profile = lifecycle.get('profile')
     if type(profile) is not str or lifecycle_members(profile) is None:
         return None
-    return ownership(callbacks, profile)
+    table = ownership(callbacks, profile)
+    if 'native_input' in prepared_dirs:
+        # The native part's prepared manifest names its image; `native_input.prepare` refuses an image
+        # without a profile row, so a missing row here is an error, never a silent skip.
+        native = _prepared_manifest(prepared_dirs['native_input'])
+        image = native.get('image') if native is not None else None
+        if type(image) is not str:
+            raise ValueError('SENSOR_CHAIN_NATIVE_PROFILE_UNAVAILABLE')
+        from guard.adapters import vllm_native_input_profiles as native_profiles
+        try:
+            selected = native_profiles.select(image, runtime=NATIVE_RUNTIME)
+        except ValueError:
+            raise ValueError('SENSOR_CHAIN_NATIVE_PROFILE_UNAVAILABLE') from None
+        table.update(native_ownership(selected, callbacks, profile))
+    return table
 
 
 def pythonpath(parts, *, roots=None):
@@ -597,8 +852,11 @@ def prepare(output, prepared_dirs):
             raise ValueError('SENSOR_CHAIN_BOOTSTRAP_UNAVAILABLE')
         parts[name] = hashlib.sha256(source.read_bytes()).hexdigest()
     table = prepared_ownership(prepared_dirs)
-    bootstrap = render(parts, composed=tuple(table['composed']) if table is not None else (),
-                       stacked=table['stacked'] if table is not None else None)
+    table = {} if table is None else table
+    bootstrap = render(parts, composed=tuple(table.get('composed', ())), stacked=table.get('stacked'),
+                       native_composed=tuple(table.get('native_composed', ())),
+                       native_stacked=table.get('native_stacked'), native_refused=table.get('native_refused'))
+    table = table or None
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     (output / 'sitecustomize.py').write_bytes(bootstrap)

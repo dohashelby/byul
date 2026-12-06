@@ -155,7 +155,7 @@ def test_empty_qualification_does_not_borrow_native_capture_registration(tmp_pat
     assert result['registered']is result['native_gpu_token_consumption_qualified']is result['whole69_complete']is False
     # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
     # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
-    assert native.producer()['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    assert native.producer()['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
 
 
 @pytest.mark.parametrize('case',['ignored','consumed','rejected','same-fixture','changed-after','unregistered','tampered-summary'])

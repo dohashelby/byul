@@ -89,7 +89,8 @@ class Req08Qualification:
         for row in rows:
             principal = row.get("auth", {}).get("principal_id")
             if (type(row.get("request_id")) is not str or sha256_hex(row["request_id"].encode()) != request_sha
-                    or row.get("route") != case.path or row.get("observation_session_id") != self.expected["observation_session_id"]
+                    or row.get("route") != f"{case.method} {case.path}"
+                    or row.get("observation_session_id") != self.expected["observation_session_id"]
                     or row.get("policy", {}).get("sha256") != self.expected["runtime_policy_sha256"]
                     or row.get("auth", {}).get("state") != "authenticated" or type(principal) is not str
                     or sha256_hex(principal.encode()) != self.expected["principal_sha256"]):

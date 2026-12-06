@@ -385,12 +385,12 @@ def test_gateway_scope_uses_confirmation_at_admission_and_checks_both_originals(
     scope = {"source_manifest_sha256": sha256_hex(canonical_json(sources))}
     gateway = SimpleNamespace(installed=lambda: (installed, canonical_json(installed)))
     qualifier = Req08Qualification(gateway, None, {"cohort_selection_scopes": {case_id: scope}}, sources, lambda *_: None)
-    case = SimpleNamespace(case_id=case_id, path="/v1/chat/completions", body_sha256="d" * 64,
+    case = SimpleNamespace(case_id=case_id, method="POST", path="/v1/chat/completions", body_sha256="d" * 64,
                            case_binding_sha256="1" * 64)
     request_sha = sha256_hex(rid.encode())
     common = {"case_id": case_id, "target_sha256": sources["target_sha256"], "attempt_id": "owned"}
     client = {**common, "response_id_sha256": [request_sha], "request_body_sha256": case.body_sha256}
-    admission = {"phase": "started", "request_id": rid, "route": case.path, "target": current_target,
+    admission = {"phase": "started", "request_id": rid, "route": "POST /v1/chat/completions", "target": current_target,
                  "recorded_at": "2026-12-05T04:30:16Z", "observation_session_id": expected["observation_session_id"],
                  "policy": {"sha256": expected["runtime_policy_sha256"]},
                  "auth": {"state": "authenticated", "principal_id": actor}}
@@ -402,6 +402,7 @@ def test_gateway_scope_uses_confirmation_at_admission_and_checks_both_originals(
              journal_receipt={**common, "response_request_id_sha256": request_sha, "journal_sha256": sha256_hex(journal)})
 
     assert len(collect(final)) == 64
+    assert collect({**final, "route": "/v1/chat/completions"}) is None
     assert collect({**final, "target": {**current_target, "pod_uid": "replaced"}}) is None
     assert collect({**final, "target": {**current_target, "last_confirmed_at": "2026-12-05T04:30:21Z"}}) is None
 

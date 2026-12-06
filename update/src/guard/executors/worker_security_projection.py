@@ -2,13 +2,37 @@
 from guard.models import DataOrigin,ORIGIN_STRENGTH,canonical_json,sha256_hex
 
 
+PROFILE='kubernetes-owned-worker-security-v1'
+# The sensor records this reader reads on a stock target (`sensor_overlay_target.declaration`).
+OVERLAY_PARTS=frozenset({'worker_security'})
+
+
 def _capture(ctx,process_record):
     path=getattr(ctx,'_worker_security_prepared',None)
     if path is None:return None,[],False,None
     from guard.collectors.worker_security import load_prepared
+    from . import sensor_overlay_target
     prepared,cfg=load_prepared(path)
+    # A stock target is read only under its exact declared worker probe overlay (2026-12-03 D1),
+    # checked before the exec and again after it; a lab target keeps its own path.
+    stock=not (type(ctx.target) is dict and ctx.target.get('lab') is True)
+    overlay_summary={'diagnostic_codes':[]}
+    overlay=sensor_overlay_target.for_reader(ctx.target,ctx.cprobe,overlay_summary,parts=OVERLAY_PARTS)
+    if stock and overlay is None:
+        return {'profile':PROFILE,'available':False,'records':[],
+            'sensor_overlay_target':overlay_summary.get('sensor_overlay_target'),
+            'diagnostic_codes':list(overlay_summary['diagnostic_codes'])},[],False,cfg
     snapshot=ctx.cprobe.worker_security_snapshot(path)
-    if (type(snapshot) is not dict or snapshot.get('profile')!='kubernetes-owned-worker-security-v1'
+    rechecked=sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,overlay_summary,parts=OVERLAY_PARTS)
+    if stock and type(snapshot) is dict:
+        snapshot['sensor_overlay_target']=overlay_summary.get('sensor_overlay_target')
+        snapshot.setdefault('diagnostic_codes',[]).extend(overlay_summary['diagnostic_codes'])
+    if not rechecked:
+        # The summary snapshot is read again later (PLT-04 provider association reads
+        # `worker_security_probe`): records read without a verified recheck leave no usable copy.
+        if type(snapshot) is dict:snapshot.update(available=False,records=[])
+        return snapshot,[],False,cfg
+    if (type(snapshot) is not dict or snapshot.get('profile')!=PROFILE
             or snapshot.get('target_sha256')!=sha256_hex(canonical_json(ctx.target))
             or snapshot.get('prepared_sha256')!=sha256_hex(canonical_json(prepared))
             or snapshot.get('available') is not True or snapshot.get('qualified_registered') is not True):
@@ -28,15 +52,29 @@ def _capture(ctx,process_record):
         and len(selected)==len(cfg['expected_ranks']) and packet.get('pid_inventory_stable') is True
         and packet.get('process_metadata_complete') is True and process_record.get('binding_verified_before_after') is True)
     current=DataOrigin(getattr(ctx,'_kubernetes_process_data_origin',DataOrigin.EXAMPLE))
-    ctx._kubernetes_process_data_origin=min(current,DataOrigin(snapshot['data_origin']),key=lambda v:ORIGIN_STRENGTH[v])
+    # Overlay sensor evidence never rises above DECLARED (decision D2).
+    ctx._kubernetes_process_data_origin=min(current,DataOrigin(snapshot['data_origin']),DataOrigin.DECLARED,
+                                            key=lambda v:ORIGIN_STRENGTH[v])
     return snapshot,selected,complete,cfg
 
 
 def capture(ctx,process_record):
     try:return _capture(ctx,process_record)
     except Exception:
-        return {'profile':'kubernetes-owned-worker-security-v1','available':False,
+        return {'profile':PROFILE,'available':False,
             'diagnostic_codes':['WORKER_SECURITY_AUXILIARY_UNAVAILABLE']},[],False,None
+
+
+def _container_non_root(process_record):
+    try:
+        from .container_config import kubernetes_process_rows
+        packet=process_record.get('packet') or {}
+        rows=kubernetes_process_rows(process_record)
+        return (bool(rows) and len(rows)==len(packet.get('processes') or [])
+            and packet.get('pid_inventory_stable') is True and packet.get('process_metadata_complete') is True
+            and all(type(r.get('uid_effective')) is int and r['uid_effective']!=0 for r in rows))
+    except Exception:
+        return False
 
 
 def permissions(ctx,process_record,observations):
@@ -46,8 +84,24 @@ def permissions(ctx,process_record,observations):
         caps=sorted({c for row in records for c in decode_caps(row['context']['cap_eff'])})
         existing=observations['capabilities_effective']
         observations['capabilities_effective']={'value':sorted(set(existing['value'] or [])|set(caps)),'collected':True}
+        observations['process_scan_complete']={'value':complete,'collected':True}
         if any(r['context']['uid_effective']==0 for r in records):
             observations['root_uid_present']={'value':True,'collected':True}
+        elif complete and observations['root_uid_present']['value'] is not True and _container_non_root(process_record):
+            # Absence of root only on the whole stable process inventory of the bound container
+            # (its PID namespace) plus every selected worker; never from a partial sample.
+            observations['root_uid_present']={'value':False,'collected':True}
+        # The device scope itself is undefined (`DEVICE_SCOPE_UNDEFINED`): only a held device FD
+        # outside the policy allowlist is positive evidence; no list ever claims completeness.
+        allowed=(getattr(ctx,'policy_values',None) or {}).get('allowed_devices')
+        if type(allowed) is list and all(type(v) is str for v in allowed):
+            # Entries are documented as `host:container:permissions` (the Docker path) or plain
+            # container paths; a held FD path is allowed by either spelling, never a false violation.
+            permitted=set(allowed)|{v.split(':')[1] for v in allowed if v.count(':')==2}
+            outside={d for r in records for d in r['device_fds']}-permitted
+            if outside:
+                previous=(observations.get('devices') or {}).get('value') or []
+                observations['devices']={'value':sorted(outside|set(previous)),'collected':True}
         outcomes={}
         for path in cfg['sentinel_paths']:
             values=[r['sentinel_results'][path] for r in records]

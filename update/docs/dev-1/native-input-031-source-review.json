@@ -1,0 +1,231 @@
+{
+  "schema": "guard-native-input-source-review/1",
+  "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+  "reviewed_at": "2026-12-06",
+  "scope": "REQ-08 native-input observation profile: which installed functions are body-pinned and which are hooked, reviewed for the 0.31.0 GPU image against the committed 0.30.0 row. Review of source text only: no engine import, no run, not evidence, not a PASS. tools/native_input_profile_row.py derives every byte count, SHA-256 and body_code_sha256 from the fixture bytes; this record holds no digests.",
+  "versions": {
+    "0.30.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "fixtures": "tests/fixtures/vllm-0.30.0"
+    },
+    "0.31.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "fixtures": "tests/fixtures/vllm-0.31.0"
+    }
+  },
+  "profile": {
+    "id": "vllm-native-input-observation/1",
+    "runtime": "cpython-3.12.3",
+    "validation_exception": {
+      "module": "vllm.exceptions",
+      "class": "VLLMValidationError"
+    }
+  },
+  "spec": {
+    "vllm.entrypoints.openai.completion.serving": {
+      "path": "vllm/entrypoints/openai/completion/serving.py",
+      "functions": [
+        "OpenAIServingCompletion.create_completion",
+        "OpenAIServingCompletion.render_completion_request"
+      ],
+      "hooks": {
+        "OpenAIServingCompletion.create_completion": {
+          "kind": "http-handler",
+          "raw_request_argument": "raw_request",
+          "paths": [
+            "/v1/completions"
+          ]
+        }
+      }
+    },
+    "vllm.entrypoints.openai.chat_completion.serving": {
+      "path": "vllm/entrypoints/openai/chat_completion/serving.py",
+      "functions": [
+        "OpenAIServingChat.create_chat_completion",
+        "OpenAIServingChat.render_chat_request"
+      ],
+      "hooks": {
+        "OpenAIServingChat.create_chat_completion": {
+          "kind": "http-handler",
+          "raw_request_argument": "raw_request",
+          "paths": [
+            "/v1/chat/completions"
+          ]
+        }
+      }
+    },
+    "vllm.renderers.params": {
+      "path": "vllm/renderers/params.py",
+      "functions": [
+        "TokenizeParams._token_len_check",
+        "TokenizeParams._validate_tokens"
+      ],
+      "hooks": {
+        "TokenizeParams._token_len_check": {
+          "kind": "input-validator"
+        },
+        "TokenizeParams._validate_tokens": {
+          "kind": "input-validator"
+        }
+      }
+    },
+    "vllm.renderers.online_renderer": {
+      "path": "vllm/renderers/online_renderer.py",
+      "functions": [
+        "_reused_prompt_token_ids",
+        "OnlineRenderer.render_completion",
+        "OnlineRenderer.render_chat"
+      ],
+      "hooks": {}
+    },
+    "vllm.v1.engine.input_processor": {
+      "path": "vllm/v1/engine/input_processor.py",
+      "functions": [
+        "InputProcessor.process_inputs",
+        "InputProcessor._validate_model_input",
+        "InputProcessor._validate_prompt_len"
+      ],
+      "hooks": {
+        "InputProcessor._validate_model_input": {
+          "kind": "input-validator"
+        },
+        "InputProcessor._validate_prompt_len": {
+          "kind": "input-validator"
+        }
+      }
+    },
+    "vllm.exceptions": {
+      "path": "vllm/exceptions.py",
+      "functions": [
+        "VLLMValidationError.__init__"
+      ],
+      "hooks": {}
+    },
+    "uvicorn.protocols.http.h11_impl": {
+      "path": "uvicorn/protocols/http/h11_impl.py",
+      "functions": [
+        "RequestResponseCycle.run_asgi"
+      ],
+      "hooks": {
+        "RequestResponseCycle.run_asgi": {
+          "kind": "http-handler",
+          "scope_owner_argument": "self",
+          "paths": [
+            "/v1/completions",
+            "/v1/chat/completions"
+          ]
+        }
+      }
+    },
+    "uvicorn.protocols.http.httptools_impl": {
+      "path": "uvicorn/protocols/http/httptools_impl.py",
+      "functions": [
+        "RequestResponseCycle.run_asgi"
+      ],
+      "hooks": {
+        "RequestResponseCycle.run_asgi": {
+          "kind": "http-handler",
+          "scope_owner_argument": "self",
+          "paths": [
+            "/v1/completions",
+            "/v1/chat/completions"
+          ]
+        }
+      }
+    }
+  },
+  "archive_policy": "A row keeps archive_sha256 only when every pinned file was copied from one installed-source archive (0.30.0: the J00 archive its PROVENANCE records cite). No installed-source archive exists for 0.31.0: its files are single-file reads exported as byul-image-sources/1, so the derived row has no archive_sha256 and names those exports in source_capture instead. The consumer (adapters/vllm_native_input_profiles.select) does not read either field.",
+  "routes": "Hook paths are carried over from the 0.30.0 row. The 0.31.0 api_router files were not in the pre-boot export, so the route binding of create_completion / create_chat_completion is not re-derived from 0.31.0 source here; the observer still admits only these paths at run time.",
+  "functions": {
+    "vllm.entrypoints.openai.completion.serving:OpenAIServingCompletion.create_completion": {
+      "same_text": false,
+      "change": "docstring only: the NOTE about suffix now says suffix is supported by models with FIM rendering",
+      "observer_meaning_holds": true,
+      "reasoning": "Still `async def create_completion(self, request, raw_request=None)` returning `await self._with_kv_transfer_rejection_cleanup(self._create_completion(request, raw_request), request, raw_request)`; a coroutine (not an async generator) with the raw_request parameter the http-handler hook reads."
+    },
+    "vllm.entrypoints.openai.completion.serving:OpenAIServingCompletion.render_completion_request": {
+      "same_text": false,
+      "change": "docstring reflow (summary moved onto the opening quotes) and one blank line",
+      "observer_meaning_holds": true,
+      "reasoning": "Body pin only (no hook); executable statements are unchanged."
+    },
+    "vllm.entrypoints.openai.chat_completion.serving:OpenAIServingChat.create_chat_completion": {
+      "same_text": false,
+      "change": "docstring reflow only",
+      "observer_meaning_holds": true,
+      "reasoning": "Still `async def create_chat_completion(self, request, raw_request=None)` delegating to `_with_kv_transfer_rejection_cleanup(self._create_chat_completion(request, raw_request), request, raw_request)`; coroutine with raw_request."
+    },
+    "vllm.entrypoints.openai.chat_completion.serving:OpenAIServingChat.render_chat_request": {
+      "same_text": false,
+      "change": "docstring reflow and one blank line",
+      "observer_meaning_holds": true,
+      "reasoning": "Body pin only (no hook); executable statements are unchanged."
+    },
+    "vllm.renderers.params:TokenizeParams._token_len_check": {
+      "same_text": true,
+      "change": "",
+      "observer_meaning_holds": true,
+      "reasoning": "Same text; still a synchronous `(self, tokenizer, tokens)` validator that raises the module's VLLMValidationError."
+    },
+    "vllm.renderers.params:TokenizeParams._validate_tokens": {
+      "same_text": true,
+      "change": "",
+      "observer_meaning_holds": true,
+      "reasoning": "Same text; synchronous validator."
+    },
+    "vllm.renderers.online_renderer:_reused_prompt_token_ids": {
+      "same_text": true,
+      "change": "",
+      "observer_meaning_holds": true,
+      "reasoning": "Same text; body pin only."
+    },
+    "vllm.renderers.online_renderer:OnlineRenderer.render_completion": {
+      "same_text": false,
+      "change": "suffix requests: the 0.30.0 'suffix is not currently supported' error becomes FIM rendering through `self.renderer.render_completion_suffix` with new error responses (echo, prompt_embeds, truncate_prompt_tokens, non-FIM models, non-text prompts); the rendered `prompt_input` replaces `request.prompt`",
+      "observer_meaning_holds": true,
+      "reasoning": "Body pin only (no hook). The new branches return error responses and do not raise VLLMValidationError; requests without suffix take the same path as 0.30.0. The observer only pins this body."
+    },
+    "vllm.renderers.online_renderer:OnlineRenderer.render_chat": {
+      "same_text": false,
+      "change": "the inline harmony parser `adjust_request` call is replaced by `self.adjust_harmony_request(request)`",
+      "observer_meaning_holds": true,
+      "reasoning": "Body pin only (no hook); refactor of the harmony branch."
+    },
+    "vllm.v1.engine.input_processor:InputProcessor.process_inputs": {
+      "same_text": false,
+      "change": "new keyword parameter `kv_hints` passed through to the engine request; new `min_tokens > max_tokens` check raising VLLMValidationError",
+      "observer_meaning_holds": true,
+      "reasoning": "Body pin only (no hook). The new raise uses the same validation exception class the observer classifies; no hook is placed here."
+    },
+    "vllm.v1.engine.input_processor:InputProcessor._validate_model_input": {
+      "same_text": false,
+      "change": "new embeds-input check: `prompt_is_token_ids` length must equal the prompt length, else VLLMValidationError(parameter='prompt_is_token_ids')",
+      "observer_meaning_holds": true,
+      "reasoning": "Still synchronous `(self, prompt_input, prompt_type)` (input-validator hook). The added branch raises the same VLLMValidationError class, so a RAISE row is still a native validation rejection; token-type inputs reach the same vocab check as 0.30.0."
+    },
+    "vllm.v1.engine.input_processor:InputProcessor._validate_prompt_len": {
+      "same_text": true,
+      "change": "",
+      "observer_meaning_holds": true,
+      "reasoning": "Same text; synchronous `(self, prompt_len, prompt_type)` validator."
+    },
+    "vllm.exceptions:VLLMValidationError.__init__": {
+      "same_text": true,
+      "change": "",
+      "observer_meaning_holds": true,
+      "reasoning": "Same text; the module differs only by blank lines and a docstring period on VLLMNotFoundError. Module imports are still http and typing only."
+    },
+    "uvicorn.protocols.http.h11_impl:RequestResponseCycle.run_asgi": {
+      "same_text": true,
+      "change": "",
+      "observer_meaning_holds": true,
+      "reasoning": "Whole file byte-identical to 0.30.0 (uvicorn tag 0.54.0); `async def run_asgi(self, app)` keeps the scope on self."
+    },
+    "uvicorn.protocols.http.httptools_impl:RequestResponseCycle.run_asgi": {
+      "same_text": true,
+      "change": "",
+      "observer_meaning_holds": true,
+      "reasoning": "Whole file byte-identical to 0.30.0 (uvicorn tag 0.54.0)."
+    }
+  }
+}

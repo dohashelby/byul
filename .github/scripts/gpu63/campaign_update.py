@@ -443,8 +443,9 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/openai/serving_engine.py", "vllm/entrypoints/openai/chat_completion/serving.py",
     "vllm/entrypoints/openai/chat_completion/protocol.py", "vllm/entrypoints/openai/completion/serving.py",
     "vllm/entrypoints/generate/base/protocol.py", "vllm/entrypoints/serve/elastic_ep/api_router.py",
+    "vllm/entrypoints/serve/elastic_ep/middleware.py",
     # The reviewed elastic_ep safe probe also cites these two (REQ-01·REQ-03 fixed fixtures need the
-    # same probe on both releases; today only 0.31.0 is reviewed, so the fixtures differ).
+    # same probe on both releases; both GPU images are pinned since 2026-12-06).
     "vllm/entrypoints/serve/utils/api_utils.py", "vllm/entrypoints/serve/exception_handling/handlers/http.py",
     "vllm/tracing/__init__.py", "vllm/tracing/otel.py", "vllm/tracing/utils.py", "vllm/utils/system_utils.py",
     # REQ-08 native-input profiles also pin these two HTTP protocol sources (adapters/assets/
@@ -485,6 +486,13 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/openai/tool_parsers/abstract_tool_parser.py", "vllm/tool_parsers/abstract_tool_parser.py",
     "vllm/reasoning/abs_reasoning_parsers.py", "vllm/transformers_utils/config.py",
     "vllm/transformers_utils/utils.py", "vllm/model_executor/model_loader/__init__.py",
+    # requalify-e2a7f4b60bf7 (2026-12-07): modules the composite chain loads whose 0.30.0 bytes no export
+    # carried. The /8 pins of default_loader and kv_cache_coordinator are 0.31.0 bytes (verified=false on
+    # 0.30.0, no /25 row); the V2 runner and its states are what the runner-consumption V2 observer pins
+    # (0.30.0 install gap) and, with qwen2, what the /23 termination member claims on 0.31.0. Reading them
+    # is what a reviewed per-function pin row needs first. Collection only; an absent path reads null.
+    "vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
+    "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py", "vllm/model_executor/models/qwen2.py",
 )
 # The SUP-03·SUP-04 surface review reads these from both releases before `source_reviewed` may turn true.
 CODE_SELECTION_SOURCE_PATHS = (
@@ -724,6 +732,12 @@ def record_transport_assets(stock, folder):
     return dirs
 
 
+# A record receiver only relays a few TLS records: a small explicit request (with limits only, the
+# request defaults to the 200m limit). The two receivers stay up beside the main engine while
+# the before-main role Pods boot (supply_window.BEFORE_ROLE_RESOURCES: 6 CPU allocatable).
+RECORD_RESOURCES = {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}
+
+
 def record_pods(stock, run, image, dirs):
     pods = []
     for role, label in RECORD_ROLES.items():
@@ -736,7 +750,7 @@ def record_pods(stock, run, image, dirs):
                                                  str(RECORD_PORTS[role])],
                                      "securityContext": {"allowPrivilegeEscalation": False, "runAsNonRoot": True,
                                                          "runAsUser": ENGINE_UID, "runAsGroup": 0},
-                                     "resources": {"limits": {"cpu": "200m", "memory": "128Mi"}},
+                                     "resources": deepcopy(RECORD_RESOURCES),
                                      "volumeMounts": [{"name": "record-transport", "mountPath": RECORD_DIR,
                                                        "readOnly": True}]}],
                      "volumes": [{"name": "record-transport",
@@ -1253,6 +1267,24 @@ def collect_obs11(stock, kubeconfig, captured, folder, values, session, result):
         result.setdefault("obs11_errors", []).append(stock.diagnostic(error))
 
 
+def exception_record(error):
+    """Where a front step stopped: the exception type and its frames (file name, line, function).
+
+    `stock.diagnostic` keeps only an upper-case code, so a non-coded exception (for example the
+    re-qualification run's `ModuleNotFoundError` for pytest, 2026-12-06) became a bare
+    `MAIN_CAPTURE_UNAVAILABLE`. The message is never kept (paths or values could appear there);
+    a missing module's name is kept when it is a plain dotted identifier.
+    """
+    import traceback
+    record = {"error_type": type(error).__name__,
+              "exception_frames": [{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
+                                   for frame in traceback.extract_tb(error.__traceback__)]}
+    name = getattr(error, "name", None) if isinstance(error, ModuleNotFoundError) else None
+    if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}", name):
+        record["missing_module"] = name
+    return record
+
+
 def failure_code(error):
     """A front-step diagnostic for one executor exception: its type and a code-shaped message only.
 
@@ -1323,7 +1355,6 @@ class GuardRun:
 def execute(args):
     import secrets
     import signal
-    import traceback
     from datetime import datetime
     import stock_capture as stock
     from guard.models import canonical_json, load_pack
@@ -1537,9 +1568,7 @@ def execute(args):
                       run_dir=str(run_dir))
         (export / "report.json").write_bytes(canonical_json(guard.report.to_dict()))
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
-        result.update(error_type=type(error).__name__, diagnostic=stock.diagnostic(error),
-                      exception_frames=[{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
-                                        for frame in traceback.extract_tb(error.__traceback__)])
+        result.update(exception_record(error), diagnostic=stock.diagnostic(error))
         print(json.dumps({"phase": result["phase"], "diagnostic": result["diagnostic"]}), flush=True)
     finally:
         if namespaces:
@@ -1917,6 +1946,7 @@ def preboot(args):
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
         result["reason_codes"].append("PREBOOT_" + result["phase"].upper().replace("-", "_") + "_FAILED")
         result["diagnostic"] = stock.diagnostic(error)
+        result.update(exception_record(error))
     except KeyboardInterrupt:
         # SIGTERM (timeout or operator): the finally block still removes listed namespaces and writes the report.
         result["reason_codes"].append("PREBOOT_INTERRUPTED")
@@ -1935,7 +1965,8 @@ def preboot(args):
                 "PREBOOT_CLEANUP_UNVERIFIED" if result["phase"] == "done" else "PREBOOT_INCOMPLETE")
         result["verdict"] = "PREBOOT_READY" if ready else "PREBOOT_FAILED"
         stock.save(export, "preboot.json", result)
-        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"],
+                          **{key: result[key] for key in ("error_type", "missing_module") if key in result}}), flush=True)
     return result["verdict"] == "PREBOOT_READY"
 
 
@@ -2024,6 +2055,9 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
                 stock.add_network_policy(kubeconfig, state["run"], name, spec)
         stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
         target = captured["target"]
+        # The native-input matrix (REQ-08·09 producer cases) sizes its length challenges from the engine's
+        # own input window, read from the captured launch; a target without it stops before any send.
+        fixed = requal_run.cases(max_model_len=target["comparison_config"]["launch"]["max_model_len"])
         plan = requal_run.send_plan(fixed, target["model_mapping"]["served_model_name"], tag)
         outcomes = requal_run.send(stock, kubeconfig, target, plan)
         report["cases_sent"] = True
@@ -2065,7 +2099,10 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
             rows, row_codes = requal_run.lifecycle_rows(copies["lifecycle"], prepared)
             events = requal_run.callback_events(copies["callbacks"])
             ownership = state["chain"].get("import_ownership") or {"composed": [], "stacked": {}, "callback_owned": []}
-            checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes)
+            # The modules this version's own lifecycle composite claims (/37 has no termination member),
+            # never the version-agnostic default tables.
+            checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes,
+                                             claimed=sensor_chain.lifecycle_modules(campaign_profile(version)))
             checks["codes"] = row_codes + checks["codes"]
             checks["passed"] = not checks["codes"]
             report["chain_checks"] = checks
@@ -2179,6 +2216,7 @@ def requalify(args):
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
         result["reason_codes"].append("REQUALIFY_" + result["phase"].upper().replace("-", "_") + "_FAILED")
         result["diagnostic"] = stock.diagnostic(error)
+        result.update(exception_record(error))
     except KeyboardInterrupt:
         result["reason_codes"].append("REQUALIFY_INTERRUPTED")
         result["diagnostic"] = "interrupted during " + result["phase"]
@@ -2201,7 +2239,8 @@ def requalify(args):
         result["estimated_workload_usd"] = round(result["elapsed_seconds"] / 3600 * supply_window.NODE_HOURLY_USD, 2)
         result["verdict"] = "READY" if ready else "FAILED"
         stock.save(export, "requalify.json", result)
-        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"],
+                          **{key: result[key] for key in ("error_type", "missing_module") if key in result}}), flush=True)
     return result["verdict"] == "READY"
 
 

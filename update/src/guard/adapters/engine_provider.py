@@ -170,6 +170,11 @@ class VllmProvider(EngineProvider):
     def reviewed_contract_row(self, name, *args):
         # Rows derived from installed bytes by a line derivation tool with a recorded review
         # (for example REQ-11 0.30.0); the adapter's own pinned contracts are consulted first.
+        if name == "native_log_contract":
+            # OBS-09 rows reviewed from installed bytes (for example 0.30.0, review record
+            # assets/vllm_obs09_030_native_log_review.json).
+            from .vllm_native_log_rows import reviewed_contract as native_log_row
+            return native_log_row(name, *args)
         from .vllm_consumer_contract_rows import reviewed_contract
         return reviewed_contract(name, *args)
 

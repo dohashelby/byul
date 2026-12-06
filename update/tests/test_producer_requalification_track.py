@@ -329,9 +329,10 @@ def test_engine_callbacks_build_the_candidates_only_when_named():
     assert on.sampling_limits.fingerprint('cmpl-1') == on.consumption.fingerprint('cmpl-1')
 
 
-def test_pins_are_exact_image_rows_and_pending_sources_stay_unreviewed():
+def test_pins_are_exact_image_rows_and_stage0_sources_are_not_wrapped():
     pins = json.loads((Path(limits_callback.__file__).with_name('assets') / 'vllm_requal_observer_pins.json').read_bytes())
-    assert pins['pending']['source_reviewed'] is False
+    # Stage-0 modules are pinned bytes only (tests/test_requal_observer_pins.py recomputes them).
+    assert {m for m, e in pins['modules'].items() if e['observer_use'] == 'wrapped'} == {limits_callback.CORE, v1.RUNNER}
     for module, value in pins['modules'].items():
         assert {row['version'] for row in value['rows']} == {'0.30.0', '0.31.0'}
         assert {row['image'] for row in value['rows']} == {IMAGE_030, IMAGE_031}

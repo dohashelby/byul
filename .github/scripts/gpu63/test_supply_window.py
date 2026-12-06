@@ -182,12 +182,15 @@ def test_role_pods_carry_no_gpu_and_fit_together_on_the_node():
     assert "runtimeClassName" not in pod["spec"]
     assert container["resources"] == window.ROLE_RESOURCES
     # Every GPU-less window check's two role Pods of a side and the window GPU Pod are scheduled together
-    # on one g6.2xlarge (8 vCPU, 32 GiB) next to the node's own daemons: requests stay within 6 CPU and 24 GiB.
+    # on one g6.2xlarge (8 vCPU, 32 GiB): allocatable is 6 CPU after the kubelet reservations, and the
+    # kube-system Pods already request 0.86 of it (pair run 0.32→0.33: 0.86 + 0.5 + 10 x 0.5 = 6.36 left
+    # no room for the side's tenth role Pod).
     pods = [window.ROLE_RESOURCES["requests"]] * (
         len(set(window.WINDOW_CHECKS) - set(window.GPU_WINDOW_CHECKS)) * len(window.ROLES))
     pods.append(window.GPU_RESOURCES["requests"])
     assert all(row["cpu"].endswith("m") and row["memory"].endswith("Gi") for row in pods)
-    assert sum(int(row["cpu"][:-1]) for row in pods) <= 6000 and sum(int(row["memory"][:-2]) for row in pods) <= 24
+    cpu = window.SYSTEM_REQUEST_CPU_M + sum(window.cpu_millis(row["cpu"]) for row in pods)
+    assert cpu <= window.NODE_ALLOCATABLE_CPU_M and sum(int(row["memory"][:-2]) for row in pods) <= 24
     assert {"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"} in container["env"]
     assert container["command"][-1] == "--serve"
     with pytest.raises(ValueError, match="SUPPLY_WINDOW_ROLE_POD_GPU_ASSIGNED"):
@@ -441,7 +444,7 @@ def test_open_side_announces_gpu_checks_first_and_guard_pins_only_the_prepared_o
     win["roles"]["baseline"]["SUP-12"] = window.role_paths(tmp_path / "published", "baseline", "SUP-12")
     order = []
 
-    def open_role(stock_, kubeconfig, context, root, side, check_id, role, *rest):
+    def open_role(stock_, kubeconfig, context, root, side, check_id, role, *rest, track=None):
         order.append((check_id, role))
         for name, path in win["roles"][side][check_id][role].items():
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -494,3 +497,226 @@ def test_close_side_removes_the_gpu_namespace_first(tmp_path):
 def window_cache_name():
     import supply_cache_probe
     return supply_cache_probe.CACHE_NAME
+
+
+class _FailingStock(_Stock):
+    """A stock whose reads answer like kubectl for a Pending role Pod (diagnostic inputs only)."""
+
+    def read(self, kubeconfig, *args):
+        if args[-1] == "events":
+            return {"items": [{"type": "Warning", "reason": "FailedScheduling", "count": 3,
+                               "lastTimestamp": "2026-12-06T14:40:00Z", "involvedObject": {"name": "engine"},
+                               "message": "EXAMPLE 0/1 nodes are available: 1 Insufficient memory."}]}
+        return {"status": {"phase": "Pending", "conditions": [
+            {"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "EXAMPLE"}]}}
+
+    def kube(self, kubeconfig, *args, **kwargs):
+        return b"EXAMPLE log line\n"
+
+
+def _side_world(tmp_path, monkeypatch, checks, fail):
+    """open_side over GPU-less checks only; `fail(check_id, role, track)` may raise for one role."""
+    win = {"checks": list(checks), "sources": {}, "digest": {"baseline": "d" * 64}, "policy": {},
+           "roles": {"baseline": {cid: window.role_paths(tmp_path / "published", "baseline", cid) for cid in checks}}}
+    namespaces, order = {}, []
+
+    def open_role(stock_, kubeconfig, context, root, side, check_id, role, *rest, track=None):
+        order.append((check_id, role))
+        run = window.role_namespace(root.name, side, check_id, role)
+        track.update(run=run, stage="namespace")
+        namespaces[run] = "uid-" + run
+        fail(check_id, role, track)
+        for name, path in win["roles"][side][check_id][role].items():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text(json.dumps({"EXAMPLE": [check_id, role, name]}))
+        return {"published": True}
+
+    monkeypatch.setattr(window, "open_role", open_role)
+    written = {}
+
+    def publish(path, data):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(data)
+        written[Path(path).name] = data
+
+    stock = _FailingStock()
+    state = window.open_side(stock, "kubeconfig", "context", tmp_path / "campaign-x", "baseline", SimpleNamespace(),
+                             {"image": "img"}, win, tmp_path, "ATTEMPT-X", model_root=Path("/m"), reference=Path("/r"),
+                             namespaces=namespaces, publish=publish)
+    return win, state, order, written, namespaces
+
+
+def test_one_failed_gpu_less_role_aborts_only_its_own_check(tmp_path, monkeypatch):
+    """Pair run 0.32→0.33: SUP-12 normal unpublished took the side's other window checks down with it."""
+    from guard import application
+
+    def fail(check_id, role, track):
+        if (check_id, role) == ("SUP-12", "normal"):
+            track["stage"] = "producer"
+            raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
+
+    win, state, order, written, namespaces = _side_world(tmp_path, monkeypatch, ["SUP-09", "SUP-12", "SUP-10"], fail)
+    assert order == [("SUP-09", "normal"), ("SUP-09", "challenge"), ("SUP-12", "normal"),
+                     ("SUP-10", "normal"), ("SUP-10", "challenge")]  # no SUP-12 challenge after its normal failed
+    assert state["announced"] and "unavailable" not in state
+    assert state["unavailable_checks"] == {"SUP-12": "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"}
+    failed = state["roles"]["SUP-12-normal"]
+    assert failed["published"] is False and failed["stage"] == "producer" and failed["error_type"] == "ValueError"
+    assert failed["diagnostic"] == "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED" and failed["frames"]
+    assert failed["pod"]["phase"] == "Pending" and failed["pod"]["events"][0]["reason"] == "FailedScheduling"
+    assert "campaign-x-baseline-wsup12n" in state["namespaces"]  # still closed with the side
+    document = json.loads(written["baseline-supply-window.json"])
+    assert set(document["checks"]) == {"SUP-09", "SUP-10"}
+    assert document["diagnostics"] == {"unavailable_checks": {"SUP-12": "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"}}
+    producer = tmp_path / "producer.pyz"
+    producer.write_bytes(b"# EXAMPLE producer")
+    side_raw = {"run_binding": {cid: {"record_producer": str(producer)} for cid in win["checks"]}}
+    _, pins = application._verify_supply_window(written["baseline-supply-window.json"], "baseline", "ATTEMPT-X",
+                                                win["roles"]["baseline"], side_raw)
+    assert set(pins) == {"SUP-09", "SUP-10"}
+
+
+def test_the_side_is_unavailable_only_when_no_window_check_is_left(tmp_path, monkeypatch):
+    def fail(check_id, role, track):
+        raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
+
+    _, state, order, written, _ = _side_world(tmp_path, monkeypatch, ["SUP-09", "SUP-12"], fail)
+    assert order == [("SUP-09", "normal"), ("SUP-12", "normal")]
+    assert not state["announced"] and state["unavailable"] == "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"
+    assert json.loads(written["baseline-supply-window.json"])["diagnostics"] == {
+        "unavailable": "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"}
+
+
+def test_failure_details_keep_the_command_facts_and_free_text_out_of_the_code(tmp_path):
+    error = ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE")
+    error.facts = {"argv": ["kubectl", "--kubeconfig", "<kubeconfig>", "-n", "run", "wait"], "returncode": 1,
+                   "timed_out": False, "capture_complete": True, "stdout_over_limit": False,
+                   "stderr_tail": "EXAMPLE error: timed out waiting for the condition on pods/engine"}
+    out = window.failure_details(_FailingStock(), "kubeconfig", "run", error, {"run": "uid"}, {"stage": "pod_ready"})
+    assert out["stage"] == "pod_ready" and out["process"] == error.facts and "error_message" not in out
+    assert out["pod"]["log_tail"] == "EXAMPLE log line\n"
+    free = window.failure_details(_Stock(), "kubeconfig", None, KeyError("EXAMPLE uid"), {})
+    assert free["diagnostic"] == "MAIN_CAPTURE_UNAVAILABLE" and free["error_type"] == "KeyError"
+    assert free["error_message"] == "'EXAMPLE uid'" and "pod" not in free and "stage" not in free
+
+
+def test_window_step_and_before_step_report_the_check_codes(tmp_path):
+    state = {"announced": True, "roles": {}, "unavailable_checks": {"SUP-03": "MAIN_OWNED_PROCESS_UNAVAILABLE"}}
+    for step, marker in ((window.before_step, "baseline-main-ready.txt"), (window.window_step, "baseline-main-dispatched.txt")):
+        _attempt(tmp_path, marker)
+        done = "baseline-before-dispatched.txt" if step is window.before_step else "baseline-dispatched.txt"
+        (tmp_path / done).write_text("x\n")
+        report = step(tmp_path, "baseline", guard_alive=lambda: True, open_window=lambda attempt: state,
+                      close_window=lambda value: {}, deadline=10, clock=_Clock(), sleep=lambda s: None, poll=1)
+        assert report["unavailable_checks"] == {"SUP-03": "MAIN_OWNED_PROCESS_UNAVAILABLE"}
+
+
+def test_a_failed_command_keeps_its_facts_and_its_code(monkeypatch):
+    import stock_capture
+
+    def capture(argv, **kwargs):
+        return {"returncode": 1, "stdout_bytes": b"", "stderr_bytes": b"EXAMPLE " * 100 + b"tail",
+                "capture": {"timed_out": False, "complete": True}}
+
+    monkeypatch.setattr(stock_capture, "capture_pipes", capture)
+    with pytest.raises(ValueError) as caught:
+        stock_capture.kube("/secret/kubeconfig", "-n", "run", "wait", "pod/engine", timeout=30)
+    error = caught.value
+    assert type(error) is ValueError and str(error) == "MAIN_OWNED_PROCESS_UNAVAILABLE"
+    assert stock_capture.diagnostic(error) == "MAIN_OWNED_PROCESS_UNAVAILABLE"
+    assert error.facts["argv"][:3] == ["kubectl", "--kubeconfig", "<kubeconfig>"] and "wait" in error.facts["argv"]
+    assert error.facts["returncode"] == 1 and error.facts["stderr_tail"].endswith("tail")
+    assert len(error.facts["stderr_tail"]) == 600 and "/secret/kubeconfig" not in json.dumps(error.facts)
+
+
+def test_resource_quantities_read_like_kubernetes():
+    assert [window.cpu_millis(v) for v in ("500m", "4", "0.5", "", None, "1.0001")] == [500, 4000, 500, 0, 0, 1001]
+    assert window.memory_bytes("2Gi") == 2 << 30 and window.memory_bytes("128Mi") == 128 << 20
+    assert window.memory_bytes("26376344Ki") == 26376344 * 1024 and window.memory_bytes("1G") == 10 ** 9
+    assert window.memory_bytes("1024") == 1024 and window.memory_bytes("") == 0
+
+
+class _NodeStock(_Stock):
+    """kubectl answers for one node and its unfinished Pods (the jsonpath lines `node_room` asks for)."""
+
+    def __init__(self, lines, *, allocatable=None, nodes=1):
+        super().__init__()
+        self.lines, self.nodes, self.created = lines, nodes, []
+        self.allocatable = allocatable or {"cpu": "6", "memory": "26376344Ki"}
+
+    def read(self, kubeconfig, *args):
+        assert args == ("get", "nodes")
+        return {"items": [{"metadata": {"name": "node-a"}, "status": {"allocatable": self.allocatable}}] * self.nodes}
+
+    def kube(self, kubeconfig, *args, **kwargs):
+        assert args[:3] == ("get", "pods", "-A") and args[-1].startswith("jsonpath=")
+        return "".join(line + "\n" for line in self.lines).encode()
+
+
+def _row(pod, cpu, memory="128Mi", *, node="node-a", deleting="", init="", overhead=","):
+    return "\t".join((pod, node, deleting, f"{cpu},{memory};", init, overhead))
+
+
+def _before_pod_doc(tmp_path, check_id="SUP-03"):
+    dirs = [tmp_path / name for name in ("work", "assets", "journals")]
+    return window.before_role_pod("run-x", "img@sha256:" + "a" * 64, tmp_path / "copy", *dirs, check_id)
+
+
+# What the node held when the pair run 0.32→0.33 opened its before window (main engine and campaign Pods up).
+_MAIN_SIDE = [_row("kube-system/kube-apiserver", "250m", ""), _row("kube-system/kube-controller-manager", "200m", ""),
+              _row("kube-system/kube-scheduler", "100m", ""), _row("kube-system/etcd", "100m", "100Mi"),
+              _row("kube-system/coredns-1", "100m", "70Mi"), _row("kube-system/coredns-2", "100m", "70Mi"),
+              _row("kube-system/tetragon-operator", "10m", "64Mi"), _row("kube-system/cilium", "", ""),
+              _row("run/serving-engine", "4", "12Gi"), _row("run/engine-test-probe", "100m", "256Mi"),
+              _row("run/gateway", "100m", "128Mi"), _row("run/external-test-probe", "50m", "64Mi")]
+
+
+def test_node_fit_stops_a_before_role_pod_the_node_cannot_schedule(tmp_path):
+    pod = _before_pod_doc(tmp_path)
+    # The earlier shape: record Pods requesting their 200m limit, a 500m role request -> 6.03 CPU > 6.
+    old = window.role_pod(_before_pod_doc(tmp_path), {"requests": {"cpu": "500m", "memory": "2Gi"},
+                                                      "limits": {"cpu": "4", "memory": "20Gi"}})
+    stock = _NodeStock(_MAIN_SIDE + [_row("run/record-collector", "200m"), _row("run/record-sink", "200m")]
+                       + [_row("run/gateway-relay-part", "20m", "32Mi")])
+    track = {}
+    with pytest.raises(ValueError, match="SUPPLY_WINDOW_NODE_CPU_INSUFFICIENT"):
+        window.node_fit(stock, "kubeconfig", old, track)
+    room = track["node"]
+    assert room["allocatable_cpu_m"] == 6000 and room["requested_cpu_m"] == 5530 and room["need_cpu_m"] == 500
+    assert next(iter(room["largest_cpu_m"])) == "run/serving-engine"
+    failed = window.failure_details(stock, "kubeconfig", None, ValueError("SUPPLY_WINDOW_NODE_CPU_INSUFFICIENT"), {},
+                                    {"stage": "node_fit", **track})
+    assert failed["stage"] == "node_fit" and failed["node"]["requested_cpu_m"] == 5530
+    # Now: explicit 20m record requests and the 100m before request; all four before Pods fit.
+    lines = _MAIN_SIDE + [_row("run/record-collector", "20m"), _row("run/record-sink", "20m"),
+                          _row("run/gateway-relay-part", "20m", "32Mi")]
+    for index in range(len(window.BEFORE_MAIN_CHECKS) * len(window.ROLES)):
+        room = window.node_fit(_NodeStock(lines), "kubeconfig", pod)
+        assert room["need_cpu_m"] == 100 and room["need_memory_bytes"] == 2 << 30
+        lines = lines + [_row(f"before-{index}/engine", "100m", "2Gi")]
+    assert window.node_fit(_NodeStock(lines), "kubeconfig", pod)["requested_cpu_m"] == 5570
+
+
+def test_node_fit_leaves_the_decision_to_the_wait_when_it_cannot_tell(tmp_path):
+    pod = _before_pod_doc(tmp_path, "SUP-04")
+    full = [_row("run/serving-engine", "5950m")]
+    # Room held by a terminating Pod is not counted against the new Pod: the scheduler gets it back.
+    room = window.node_fit(_NodeStock([_row("old/engine", "5950m", deleting="2026-12-06T14:40:00Z")]),
+                           "kubeconfig", pod)
+    assert room["terminating_cpu_m"] == 5950
+    # Pending Pods hold nothing on the node; they are named for the diagnostic.
+    room = window.node_fit(_NodeStock([_row("other/engine", "4", node="")]), "kubeconfig", pod)
+    assert room["requested_cpu_m"] == 0 and room["unscheduled"] == ["other/engine"]
+    # Not one node, or an unreadable answer: a snapshot without a decision.
+    assert "requested_cpu_m" not in window.node_fit(_NodeStock(full, nodes=2), "kubeconfig", pod)
+    track = {}
+    window.node_fit(_NodeStock(["not a pod line"]), "kubeconfig", pod, track)
+    assert track["node"] == {"unavailable": "SUPPLY_WINDOW_NODE_REQUESTS_UNREADABLE"}
+    with pytest.raises(ValueError, match="SUPPLY_WINDOW_NODE_CPU_INSUFFICIENT"):
+        window.node_fit(_NodeStock(full), "kubeconfig", pod)
+    with pytest.raises(ValueError, match="SUPPLY_WINDOW_NODE_MEMORY_INSUFFICIENT"):
+        window.node_fit(_NodeStock([_row("run/serving-engine", "1", "25Gi")]), "kubeconfig", pod)
+    # Init containers count by the largest one, the overhead on top (as the scheduler sums them).
+    room = window.node_fit(_NodeStock([_row("run/a", "100m", init="1,1Gi;300m,1Gi;", overhead="50m,1Mi")]),
+                           "kubeconfig", pod)
+    assert room["requested_cpu_m"] == 1050

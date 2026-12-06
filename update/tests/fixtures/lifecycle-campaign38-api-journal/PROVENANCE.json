@@ -1,0 +1,13 @@
+{
+  "file": "pid-1-31434.jsonl",
+  "sha256": "19bdcd670b0c7a81379cf7c161635c1bae8769064b62e26a79e8f018016e09ea",
+  "bytes": 289671,
+  "origin": "GPU producer re-qualification run requalify-e2a7f4b60bf7 (2026-12-07), candidate side vLLM 0.31.0, records/lifecycle/pid-1-31434.jsonl; byte-exact copy, digest equals that side's requalify-0.31.0.json records manifest entry",
+  "profile": "vllm-native-lifecycle-metadata/38",
+  "process": "API server (pid 1): START, 177 CHECKPOINT, 24 MODULE (all verified), 156 NATIVE, 16 SELECTION (InputProcessor.assign_request_id CALL 8 / RETURN 8 for the 8 served requests), 20 ASGI, 20 TERMINATION (observer.asgi, source_sha256 = guard_lifecycle_termination.py member 1cc33dbf...), END PROCESS_EXIT",
+  "not_trimmed": "Every row carries previous_sha256 of the row before it, so only a prefix stays a valid journal; a prefix would drop END and the later SELECTION pairs this fixture exists to replay, so the whole journal is kept.",
+  "review": "No IP addresses, file paths, account ids, prompts or request ids: request and path values are session-keyed SHA-256 digests; the session value is the random 32-hex lifecycle session id of that finished run, already written in the journal's own START header and CHECKPOINT rows (a digest domain, not a secret); the request ids behind the digests were the run's fixed byul-rq test ids.",
+  "use": "tests/test_lifecycle_campaign38_termination_source.py: the product parser accepts the composite's observer.asgi TERMINATION rows only with the pinned member hash.",
+  "measurement": false,
+  "producer_authenticated": false
+}

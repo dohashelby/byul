@@ -695,9 +695,10 @@ def test_prebound_owned_preflights_share_the_declared_target_limits(
         assert row['actual_results'] is None
         if row['side'] in invalid_sides:
             expected_codes = [reason]
+            # The candidate (0.31.0) image has a native-input profile row (derived from the fixture bytes), so
+            # only the rejection profile and the GPU qualifications remain missing for it.
             if check_id == 'REQ-09' and damage == 'duration':
                 expected_codes += [
-                    'NATIVE_INPUT_PROFILE_UNAVAILABLE',
                     'NATIVE_REJECTION_PROFILE_UNAVAILABLE',
                     'NATIVE_INPUT_CAPTURE_GPU_UNQUALIFIED',
                     'NATIVE_REJECTION_PROJECTION_GPU_UNQUALIFIED',
@@ -705,7 +706,6 @@ def test_prebound_owned_preflights_share_the_declared_target_limits(
             if check_id == 'REQ-08' and damage == 'duration':
                 # A failed normal preparation leaves the original reused matrix requirements in place.
                 expected_codes += [
-                    'NATIVE_INPUT_PROFILE_UNAVAILABLE',
                     'NATIVE_REJECTION_PROFILE_UNAVAILABLE',
                     'NATIVE_INPUT_CAPTURE_GPU_UNQUALIFIED',
                     'REUSED_INPUT_PROJECTION_GPU_UNQUALIFIED',

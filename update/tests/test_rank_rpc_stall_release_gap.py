@@ -150,8 +150,8 @@ def test_rank_projection_changes_keep_sdk_identity_and_old_native_sdk_qualificat
     # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
     data=json.loads((Path(__file__).parents[1]/'src/guard/adapters/assets/native_input_qualifications.json').read_bytes())
     row,=[r for r in data['qualifications']if r['producer']['source_sha256']=='5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6']
-    assert native_producer()['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    assert native_producer()['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
     result=status(row['engine'],row['version'],row['image'])
     assert result['registered']is False and result['reason']=='EXACT_SOURCE_QUALIFICATION_UNAVAILABLE'
-    assert result['producer']['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    assert result['producer']['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
     assert result['full_check_scope_qualified']is result['whole69_complete']is False

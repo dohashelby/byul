@@ -100,10 +100,39 @@ def producer():
     return {'name':'guard-vllm-owned-worker-security','version':'1','source_sha256':digest.hexdigest()}
 
 
+# (engine source pin, observer runtime) -> fresh compilation of that pinned function body; no
+# engine import or GPU claim. A source pin without a reviewed body row (0.31.0 until its image
+# bytes are compiled on the image runtime) is never accepted.
 BODY_CODES={
-    'cpython-3.12.3':'6287f56ed63d404529e3e055330c3eb78a99d22b8c98022526981a9a2652315a',
-    'cpython-3.12.8':'eb036567c51d25e523f17cfb49bc7ce597d2986ec6a5e217e90edd366a885246',
-}  # Fresh compilation of the pinned function body; no engine import or GPU claim.
+    (sensor.SOURCES['0.30.0'],'cpython-3.12.3'):'6287f56ed63d404529e3e055330c3eb78a99d22b8c98022526981a9a2652315a',
+    (sensor.SOURCES['0.30.0'],'cpython-3.12.8'):'eb036567c51d25e523f17cfb49bc7ce597d2986ec6a5e217e90edd366a885246',
+}
+MAX_TENSOR_PARALLEL=4  # The observer's own `probe` roster bound.
+
+
+def expected_ranks(argv):
+    """The TP rank roster one engine launch argv selects, or ValueError (PP/DP other than 1, TP > 4).
+
+    Only the explicit launch flags count; an absent flag is the engine default of 1.
+    """
+    if type(argv) is not list or any(type(a) is not str for a in argv):raise ValueError('WORKER_SECURITY_LAUNCH_INVALID')
+    sizes={}
+    names={'--tensor-parallel-size':'tp','-tp':'tp','--pipeline-parallel-size':'pp','-pp':'pp',
+        '--data-parallel-size':'dp','-dp':'dp'}
+    for index,arg in enumerate(argv):
+        flag,_,inline=arg.partition('=')
+        # The engine parser also takes underscore spellings; any other parallel size flag
+        # (e.g. a local data-parallel size) is not a roster this probe supports.
+        flag=flag.replace('_','-') if flag.startswith('--') else flag
+        if flag not in names:
+            if 'parallel-size' in flag:raise ValueError('WORKER_SECURITY_GROUP_UNSUPPORTED')
+            continue
+        value=inline if '=' in arg else argv[index+1] if index+1<len(argv) else None
+        if (value is None or re.fullmatch('[1-9][0-9]{0,2}',value) is None
+                or sizes.setdefault(names[flag],int(value))!=int(value)):raise ValueError('WORKER_SECURITY_LAUNCH_INVALID')
+    if sizes.get('pp',1)!=1 or sizes.get('dp',1)!=1 or not 1<=sizes.get('tp',1)<=MAX_TENSOR_PARALLEL:
+        raise ValueError('WORKER_SECURITY_GROUP_UNSUPPORTED')
+    return list(range(sizes.get('tp',1)))
 QUALIFICATIONS=Path(sensor.__file__).parent/'assets/worker_security_qualifications.json'
 FIELDS=frozenset({'schema','profile','session','rank','source_module','source_sha256','body_code_sha256',
     'sensor_sha256','settings_sha256','observer_runtime','context','started_ns','finished_ns','environment_names',
@@ -119,11 +148,13 @@ def validate_record(row,prepared,cfg):
     try:
         if (type(row) is not dict or set(row)!=FIELDS or row['schema']!=sensor.SCHEMA or row['profile']!=sensor.PROFILE
                 or row['session']!=prepared['session'] or type(row['rank']) is not int or row['rank'] not in cfg['expected_ranks']
-                or row['source_module']!=sensor.MODULE or row['source_sha256']!=sensor.SOURCE_SHA256
+                or row['source_module']!=sensor.MODULE
+                or type(row['source_sha256']) is not str or row['source_sha256'] not in sensor.SOURCE_SHA256S
                 or row['source_verified'] is not True or row['producer_authenticated'] is not False
                 or row['scope']!='selected-owned-tp-worker-after-load-model'
-                or type(row['observer_runtime']) is not str or row['observer_runtime'] not in BODY_CODES
-                or row['body_code_sha256']!=BODY_CODES[row['observer_runtime']]
+                or type(row['observer_runtime']) is not str
+                or (row['source_sha256'],row['observer_runtime']) not in BODY_CODES
+                or row['body_code_sha256']!=BODY_CODES[(row['source_sha256'],row['observer_runtime'])]
                 or row['sensor_sha256']!=prepared['assets']['guard_worker_security.py']['sha256']
                 or row['settings_sha256']!=prepared['assets']['settings.json']['sha256']):raise ValueError()
         context=row['context']
@@ -183,6 +214,10 @@ def qualification(engine,version,image,records):
         and r.get('image')==image and r.get('producer')==expected]
     if len(matches)!=1:return False
     row=matches[0]
+    # The row's release selects exactly one engine source pin; a record of another release's
+    # gpu_worker bytes never inherits this row.
+    source=sensor.SOURCES.get(version) if type(version) is str else None
     return (row.get('actual_gpu_qualified') is True and row.get('normal_control_verified') is True
         and row.get('negative_and_missing_cases_verified') is True and fingerprint(row.get('evidence_sha256'))
-        and all(r['observer_runtime']==row.get('observer_runtime') for r in records))
+        and source is not None
+        and all(r['observer_runtime']==row.get('observer_runtime') and r['source_sha256']==source for r in records))

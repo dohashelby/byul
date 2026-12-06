@@ -1,5 +1,5 @@
 """EXAMPLE async lineage with content/property traps; no engine imports or network."""
-import asyncio,hashlib,importlib.util,json,sys,types
+import asyncio,functools,hashlib,importlib.util,json,sys,types
 from pathlib import Path
 import pytest
 from guard.adapters import vllm_rank_ipc_sources as sources
@@ -41,6 +41,14 @@ class Cycle:
 
 @pytest.fixture
 def setup(tmp_path,monkeypatch):
+    module,path,profile=_load(tmp_path,monkeypatch)
+    rows=[];observer=prototype.NativeInputObserver(profile,b'K'*32,rows.append);observer.attach(module)
+    module.validator=module.Validator();module.validator.error=None
+    handler=module.Handler();handler.thread=None
+    return module,handler,observer,rows,path,profile
+
+
+def _load(tmp_path,monkeypatch):
     name='EXAMPLE_owned_native_input';path=tmp_path/'input_fixture.py';path.write_bytes(RAW)
     module=types.ModuleType(name);module.__file__=str(path);exec(compile(RAW,str(path),'exec',dont_inherit=True,optimize=0),vars(module))
     monkeypatch.setitem(sys.modules,name,module)
@@ -53,10 +61,7 @@ def setup(tmp_path,monkeypatch):
             'Cycle.run_asgi':{'kind':'http-handler','scope_owner_argument':'self','paths':['/v1/completions','/v1/chat/completions']}}}
     profile={'runtime':sys.implementation.name+'-'+'.'.join(map(str,sys.version_info[:3])),
         'sources':{name:pin},'validation_exception':{'module':name,'class':'NativeError'}}
-    rows=[];observer=prototype.NativeInputObserver(profile,b'K'*32,rows.append);observer.attach(module)
-    module.validator=module.Validator();module.validator.error=None
-    handler=module.Handler();handler.thread=None
-    return module,handler,observer,rows,path,profile
+    return module,path,profile
 
 
 class ContentTrap:
@@ -190,3 +195,109 @@ def test_traceback_property_is_not_executed_by_rejection_site_observation(setup)
     except module.NativeError as caught:assert caught is error
     else:raise AssertionError('original exception missing')
     assert rows[2]['exception_site']['direct_raise']is True and 'PRIVATE'not in json.dumps(rows)
+
+
+# --- Declared inner wrappers (the sensor chain's callback-inner, native-outer stack) ---
+
+def _inner(original,seen):
+    # A callback-like wrapper: `functools.wraps` declares the wrapped function as `__wrapped__`.
+    @functools.wraps(original)
+    def inner(*args,**kwargs):
+        seen.append('inner');return original(*args,**kwargs)
+    return inner
+
+
+@pytest.fixture
+def stacked(tmp_path,monkeypatch):
+    module,path,profile=_load(tmp_path,monkeypatch);seen=[]
+    check,init=module.Validator.check,module.NativeError.__init__
+    inner={'Validator.check':_inner(check,seen),'NativeError.__init__':_inner(init,seen)}
+    module.Validator.check,module.NativeError.__init__=inner['Validator.check'],inner['NativeError.__init__']
+    rows=[];observer=prototype.NativeInputObserver(profile,b'K'*32,rows.append);observer.attach(module,dict(inner))
+    outer=module.Validator.check
+    inner['Validator.check'].guard_outer=outer  # the chain's declaration of the native outer wrapper
+    module.validator=module.Validator();module.validator.error=None
+    handler=module.Handler();handler.thread=None
+    return module,handler,observer,rows,inner,seen,(check,init)
+
+
+def test_a_declared_inner_wrapper_is_checked_through_and_called_by_the_native_hook(stacked):
+    module,handler,observer,rows,inner,seen,(check,init)=stacked;name=module.__name__;body=ContentTrap()
+    # The hook wraps the inner wrapper; a checked point without a hook keeps the inner wrapper in its slot.
+    outer=module.Validator.check
+    assert outer is observer.installed[name,'Validator.check']and outer is not inner['Validator.check']
+    assert vars(module.NativeError)['__init__']is inner['NativeError.__init__']
+    assert observer.originals[name,'Validator.check']is check and observer.originals[name,'NativeError.__init__']is init
+    assert asyncio.run(handler.handle(body,request()))is body
+    assert module.calls==['handler','validator']and seen==['inner']
+    assert [r['event']for r in rows]==['CALL','CALL','RETURN','RETURN']
+    assert all(r['schema']=='guard-native-input-hook-candidate/1'for r in rows)
+
+
+def test_a_native_validation_error_through_the_inner_wrapper_keeps_its_site(stacked):
+    module,handler,observer,rows,inner,seen,_=stacked;error=module.NativeError('PRIVATE');module.validator.error=error
+    with pytest.raises(module.NativeError)as caught:asyncio.run(handler.handle(ContentTrap(),request()))
+    assert caught.value is error and [r['event']for r in rows]==['CALL','CALL','RAISE','RAISE']
+    assert rows[2]['exception_kind']=='native-validation-error'and rows[2]['exception_site']['direct_raise']is True
+
+
+@pytest.mark.parametrize('damage',['outer-changed','wrapped-changed','slot-changed'])
+def test_a_changed_inner_declaration_after_attach_leaves_gaps_only(stacked,damage):
+    module,handler,observer,rows,inner,seen,(check,init)=stacked;body=ContentTrap()
+    if damage=='outer-changed':inner['Validator.check'].guard_outer=lambda *a,**k:None
+    elif damage=='wrapped-changed':inner['NativeError.__init__'].__wrapped__=check
+    else:module.NativeError.__init__=init  # the callback wrapper was removed from its slot
+    assert asyncio.run(handler.handle(body,request()))is body and module.calls==['handler','validator']
+    assert rows and all(r['schema']=='guard-native-input-hook-gap/1'for r in rows)
+
+
+def _slots(module,points):
+    return {p:vars(getattr(module,p.split('.')[0]))[p.split('.')[1]]for p in points}
+
+
+def _refused(tmp_path,monkeypatch,build):
+    tmp_path.mkdir();module,path,profile=_load(tmp_path,monkeypatch)
+    points=profile['sources'][module.__name__]['functions']
+    observer=prototype.NativeInputObserver(profile,b'K'*32,[].append)
+    inner=build(module);before=_slots(module,points)
+    with pytest.raises(ValueError)as caught:observer.attach(module,inner)
+    # Nothing is installed: every slot keeps what it held, and no inner declaration is kept.
+    assert _slots(module,points)==before and not observer.installed and not observer.inner
+    assert module.__name__ not in observer.modules
+    return str(caught.value)
+
+
+def _install(module,point,value):
+    setattr(getattr(module,point.split('.')[0]),point.split('.')[1],value);return {point:value}
+
+
+def test_an_undeclared_or_foreign_inner_wrapper_is_refused(tmp_path,monkeypatch):
+    def not_the_slot(module):
+        return {'Validator.check':_inner(module.Validator.check,[])}  # declared, never placed in the slot
+    def other_function(module):
+        return _install(module,'Validator.check',_inner(module.NativeError.__init__,[]))
+    def already_outer(module):
+        value=_inner(module.Validator.check,[]);value.guard_outer=lambda:None
+        return _install(module,'Validator.check',value)
+    def unlisted(module):
+        return {'Validator.other':_inner(module.Validator.check,[])}
+    def async_handler(module):
+        original=module.Handler.handle
+        @functools.wraps(original)
+        async def inner(*args,**kwargs):return await original(*args,**kwargs)
+        return _install(module,'Handler.handle',inner)
+    def not_a_dict(module):
+        return [('Validator.check',module.Validator.check)]
+    expected={'not_the_slot':'NATIVE_INPUT_INNER_UNAVAILABLE','other_function':'NATIVE_INPUT_SOURCE_UNAVAILABLE',
+              'already_outer':'NATIVE_INPUT_INNER_UNAVAILABLE','unlisted':'NATIVE_INPUT_INNER_UNAVAILABLE',
+              'async_handler':'NATIVE_INPUT_INNER_UNAVAILABLE','not_a_dict':'NATIVE_INPUT_INNER_UNAVAILABLE'}
+    for build in (not_the_slot,other_function,already_outer,unlisted,async_handler,not_a_dict):
+        assert _refused(tmp_path/build.__name__,monkeypatch,build)==expected[build.__name__],build.__name__
+
+
+def test_an_inner_wrapper_over_a_function_with_other_code_is_refused_by_the_pins(tmp_path,monkeypatch):
+    def changed(module):
+        def check(self,value):return value
+        rebound=types.FunctionType(check.__code__,vars(module),'check');rebound.__qualname__='Validator.check'
+        return _install(module,'Validator.check',_inner(rebound,[]))
+    assert _refused(tmp_path/'changed',monkeypatch,changed)=='NATIVE_INPUT_SOURCE_UNAVAILABLE'

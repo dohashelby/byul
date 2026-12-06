@@ -117,6 +117,9 @@ def test_role_pods_have_no_gpu_and_their_own_command(tmp_path):
         assert container["command"] == command
         assert "runtimeClassName" not in pod["spec"]
         assert not any("nvidia.com/gpu" in part for part in container["resources"].values())
+        # Booted beside the still-running main engine: its own small request, not the after-window one.
+        assert container["resources"] == window.BEFORE_ROLE_RESOURCES
+        assert window.pod_need(pod) == (100, 2 << 30)
         model, = [row for row in pod["spec"]["volumes"] if row["name"] == "model"]
         assert model["hostPath"]["path"] == str(tmp_path / "copy")  # never the main model root
         assert {"name": "model", "mountPath": "/models", "readOnly": True} in container["volumeMounts"]

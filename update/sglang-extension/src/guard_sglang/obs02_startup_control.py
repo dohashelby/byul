@@ -69,7 +69,7 @@ def execute_selected_normal_cohort_stop(
 def retain_selected_normal_originals(store, plan_ref, env, target, *, selected, normal_arguments, normal_launch,
                                      attempt_id, cli_envelope, directory, worker_bundles=(),
                                      termination_bundles=(), exit_bundle=None, process_tree_bundle=None,
-                                     worker_error_log_bundles=()):
+                                     worker_error_log_bundles=(), worker_exit_cohort_bundle=None):
     """Publish the selected normal-start archive and its matching observation executor inputs."""
     from .native_b.episode_executor import POLICY_KEYS, SCOPE_KEYS
     from .native_b.normal_episode import write_normal_startup_evidence
@@ -88,7 +88,7 @@ def retain_selected_normal_originals(store, plan_ref, env, target, *, selected, 
     receipt = write_normal_startup_evidence(
         cli_envelope, directory=directory, preparation=approved, worker_bundles=worker_bundles,
         termination_bundles=termination_bundles, exit_bundle=exit_bundle, process_tree_bundle=process_tree_bundle,
-        worker_error_log_bundles=worker_error_log_bundles,
+        worker_error_log_bundles=worker_error_log_bundles, worker_exit_cohort_bundle=worker_exit_cohort_bundle,
     )
     return {"observation_state": {"normal_startup_episode": {
         "directory": str(directory), "receipt_sha256": sha256_hex(canonical_json(receipt)),

@@ -119,7 +119,12 @@ def review_worker_exit_cohort(cohort,tree_bundle,receipt,envelopes):
                 ordered=bool(review['facts']['independent_pidfd_exit_observed'] and interval
                     and row['snapshot_finished_ns']<=interval[0])
                 fact.update(retained_collection=review,same_snapshot_then_independent_kernel_exit_observed=ordered)
-                bundles.append({'config':deepcopy(row['config']),'receipt':deepcopy(receipt),'envelope':deepcopy(envelope)})
+                # A supported result with no ARM is a useful missing-evidence
+                # original, but the legacy term archive requires ARM bytes.
+                # Keep the full envelope in the optional cohort archive,
+                # never manufacture a nonempty ARM or weaken that old limit.
+                if type(envelope.get('arm_raw')) is bytes and envelope['arm_raw']:
+                    bundles.append({'config':deepcopy(row['config']),'receipt':deepcopy(receipt),'envelope':deepcopy(envelope)})
                 if not ordered:missing.append('worker_exit_'+str(index)+'_independent_exit_unverified')
                 if review['missing']:missing.append('worker_exit_'+str(index)+'_retained_collection_has_gaps')
             except (KeyError,TypeError,ValueError,AttributeError):missing.append('worker_exit_'+str(index)+'_original_rejected')

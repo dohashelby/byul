@@ -88,7 +88,7 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
         error_original=error_original,worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
 
 
-def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None,worker_error_log_bundles=()):
+def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None):
     """Normal parser + independent worker/stop originals, without raw logs.
 
     This is not an inference normal-control result or worker/backend readiness.
@@ -96,10 +96,11 @@ def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),t
     """
     return _review_episode(cli_envelope,preparation=preparation,case='normal_start',error_original=None,
         worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,
-        process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles)
+        process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
+        worker_exit_cohort_bundle=worker_exit_cohort_bundle)
 
 
-def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle,process_tree_bundle=None,worker_error_log_bundles=()):
+def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle,process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None):
     cli = parser_support.project_parser_support(cli_envelope, preparation=preparation,
         case=case, exit_bundle=exit_bundle)
     if case=='normal_start':
@@ -245,6 +246,26 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         facts['independent_process_tree']={'review':tree,'source_worker_correspondences':matches,
             'empty_snapshot_does_not_exempt_missing_worker_originals':True}
         missing.update(tree['missing'])
+    if worker_exit_cohort_bundle is not None:
+        from . import worker_exit_cohort,worker_exit_cohort_evidence
+        if case!='normal_start' or process_tree_bundle is None:
+            raise ValueError('SGLANG_NORMAL_WORKER_EXIT_COHORT_TREE_REQUIRED')
+        worker_exit_cohort_evidence._check(worker_exit_cohort_bundle)
+        cohort=worker_exit_cohort_bundle['cohort']
+        review=worker_exit_cohort.review_worker_exit_cohort(cohort,process_tree_bundle,
+            worker_exit_cohort_bundle['receipt'],worker_exit_cohort_bundle['envelopes'])
+        if (review['version']!=preparation['version'] or review['data_origin']!=cli['data_origin']
+                or any(review[k]!=preparation[k] for k in SCOPE)):
+            raise ValueError('SGLANG_NORMAL_WORKER_EXIT_COHORT_SCOPE_UNVERIFIED')
+        # Private original bundles are archived separately. Observations carry
+        # only existing qualified summaries, hashes, explicit selection/gaps.
+        review.pop('termination_bundles')
+        for index,row in enumerate(review['facts']):
+            if row['retained_collection'] is not None and len([t for t in terms if t['context']==row['context']
+                    and t['retained_collection']==row['retained_collection']])!=1:
+                review['missing'].append('worker_exit_'+str(index)+'_original_not_in_episode_termination')
+        facts['worker_exit_cohort']=review
+        missing.update(review['missing'])
     if case=='normal_start':facts.update(normal_parser_return_is_not_worker_ready=True,
         independent_exit_is_not_device_cleanup=True,normal_inference_control_verified=False)
     if type(worker_error_log_bundles) not in (list,tuple) or len(worker_error_log_bundles)>16:
@@ -280,6 +301,8 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         steps.append({'component':'independent_selected_parent_process_snapshot','observations':facts['independent_process_tree']})
     if 'worker_error_log_observations' in facts:
         steps.append({'component':'source_worker_hash_only_error_log_records','observations':facts['worker_error_log_observations']})
+    if 'worker_exit_cohort' in facts:
+        steps.append({'component':'independent_selected_worker_exit_cohort','observations':facts['worker_exit_cohort']})
     return {'schema': ('guard-sglang-configuration-episode-review/1' if case=='configuration_parse_rejection'
             else 'guard-sglang-normal-startup-episode-review/1'), 'version': preparation['version'],
         'data_origin': cli['data_origin'], **{key: preparation[key] for key in startup_inputs.BINDINGS},

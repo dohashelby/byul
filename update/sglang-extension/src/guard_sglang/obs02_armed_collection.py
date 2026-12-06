@@ -13,7 +13,7 @@ from guard.models import DataOrigin, Mode, canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import AttachStream, KubernetesBindingError, KubernetesHTTP
 
-from .native_b import armed_exit, worker_exit_cohort
+from .native_b import armed_exit, worker_exit_cohort, worker_exit_cohort_evidence
 from .native_b.armed_exit_observation import PROCESS_SHA256
 from .obs02_exit_collection import verify_surviving_observer
 
@@ -199,8 +199,13 @@ def _capture_cohort(transport, observer, gate, cohort, tree_bundle, receipt, dir
             for peer in peers:
                 raw = _first_line(peer["stream"])
                 if raw is not None:
-                    peer["arm"] = raw
-                    peer["preserve"]("arm-original.jsonl", raw)
+                    try:
+                        frame = strict_json(raw, limit=65536)
+                    except ValueError:
+                        continue  # The exact stream is retained even if the frame cannot be classified.
+                    if type(frame) is dict and frame.get("schema") == peer["recipe"]["stream_first_line_schema"]:
+                        peer["arm"] = raw
+                        peer["preserve"]("arm-original.jsonl", raw)
 
             def fresh():
                 arms = []
@@ -241,18 +246,22 @@ def _capture_cohort(transport, observer, gate, cohort, tree_bundle, receipt, dir
             continue
         original = _review_capture(
             transport, observer, peer["path"], peer["recipe"], binding, peer["arm"],
-            status, approval, peer["captured"], peer["preserve"],
+            status, approval, peer["captured"], peer["preserve"], retain_unqualified=True,
         )["envelope"]
         if original is not None:
             envelopes[index] = {**original, "arm_raw": peer["arm"]}
     review = worker_exit_cohort.review_worker_exit_cohort(cohort, tree_bundle, receipt, envelopes)
     saved = {key: value for key, value in review.items() if key != "termination_bundles"}
+    archive = {"cohort": cohort, "receipt": receipt, "envelopes": envelopes}
+    preserve("worker-exit-cohort-originals.json", worker_exit_cohort_evidence.encode_cohort_bundle(archive))
     preserve("selected-cohort-review.json", canonical_json({"control_status": status, "review": saved}))
-    return {"control_status": status, "review": review, "original_directory": str(path)}
+    return {"control_status": status, "review": review, "original_directory": str(path),
+            "worker_exit_cohort_bundle": archive}
 
 
 
-def _review_capture(transport, observer, path, recipe, binding, arm_raw, status, review, captured, preserve):
+def _review_capture(transport, observer, path, recipe, binding, arm_raw, status, review, captured, preserve,
+                    *, retain_unqualified=False):
     flags = captured["capture"]
     pipe_complete = (captured["returncode"] == 0 and flags["ended_before_stop"] and flags["pipes_closed"]
                      and not flags["timed_out"] and not flags["truncated"] and not flags["read_errors"])
@@ -280,11 +289,17 @@ def _review_capture(transport, observer, path, recipe, binding, arm_raw, status,
                         "binding_after_sha256": after, "arm_raw": arm_raw, "packet": packet,
                         "transport_report": {"capture_complete": pipe_complete, "collection_gap": after is None,
                                              "cleanup_errors": flags["read_errors"]}, "data_origin": "EXAMPLE"}
+            if retain_unqualified:
+                if type(packet) is not dict or set(packet) != worker_exit_cohort_evidence.PACKET:
+                    raise ValueError("SGLANG_OBS02_COHORT_PACKET_UNSTRUCTURED")
+                result["envelope"] = {**envelope, "arm_raw": base64.b64encode(arm_raw).decode() if arm_raw is not None else None}
             result["review"] = recipe["project"](envelope)
-            result["envelope"] = {**envelope, "arm_raw": base64.b64encode(arm_raw).decode() if arm_raw else None}
-            preserve("armed-envelope.json", canonical_json(result["envelope"]))
+            if not retain_unqualified:
+                result["envelope"] = {**envelope, "arm_raw": base64.b64encode(arm_raw).decode() if arm_raw else None}
         except ValueError:
             result["capture_packet_unverified"] = True
+        if result["envelope"] is not None:
+            preserve("armed-envelope.json", canonical_json(result["envelope"]))
     preserve("termination-reader-review.json", canonical_json(result))
     return {**result, "original_path": str(path / "termination-reader-original.jsonl")}
 

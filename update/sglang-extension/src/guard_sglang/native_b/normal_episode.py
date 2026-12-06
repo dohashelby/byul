@@ -17,15 +17,17 @@ SCHEMA='guard-sglang-normal-startup-episode-evidence/1'
 def implementation_pins():
     names=(*parser_evidence.IMPLEMENTATIONS,'normal_episode.py','episode_files.py','episode_executor.py','normal_episode_executor.py',
         'historical_cause.py','startup_cause.py','startup_cause_sensor.py','initialization_analysis.py',
-        'process_tree.py','process_tree_observation.py','worker_error_log.py','worker_error_log_observation.py')
+        'process_tree.py','process_tree_observation.py','worker_error_log.py','worker_error_log_observation.py',
+        'worker_exit_cohort.py','worker_exit_cohort_evidence.py')
     return {name:sha256_hex(files(__package__).joinpath(name).read_bytes()) for name in names}
 
 
 def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,
-        process_tree_bundle=None,worker_error_log_bundles=()):
+        process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None):
     review=parser_effects.review_normal_startup_episode(cli_envelope,preparation=preparation,
         worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,
-        process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles)
+        process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
+        worker_exit_cohort_bundle=worker_exit_cohort_bundle)
     cli=deepcopy(cli_envelope);payloads={'normal-cli-original.jsonl':cli.pop('records_raw'),
         'normal-cli-envelope.json':canonical_json(cli)}
     for prefix,bundles in (('worker',worker_bundles),('termination',termination_bundles)):
@@ -47,6 +49,10 @@ def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),t
                 'bytes':len(raw),'sha256':sha256_hex(raw),'base64':base64.b64encode(raw).decode()})
             payloads[prefix+'-config.json']=canonical_json(bundle['config'])
             payloads[prefix+'-envelope.json']=canonical_json(env)
+    if worker_exit_cohort_bundle is not None:
+        from .worker_exit_cohort_evidence import encode_cohort_bundle
+        selection['has_worker_exit_cohort']=True
+        payloads['worker-exit-cohort-originals.json']=encode_cohort_bundle(worker_exit_cohort_bundle)
     payloads['normal-episode-input.json']=canonical_json(selection)
     payloads['normal-episode-review.json']=canonical_json(review)
     receipt={'schema':SCHEMA,'version':preparation['version'],'data_origin':cli_envelope['data_origin'],
@@ -74,8 +80,9 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
         selected=parser_evidence._json(payloads['normal-episode-input.json'])
         base_keys={'schema','preparation','worker_count','termination_count','has_exit'}
         if (type(selected) is not dict or not base_keys<=set(selected)
-                or set(selected)-base_keys-{'has_process_tree','worker_error_log_count'}
+                or set(selected)-base_keys-{'has_process_tree','worker_error_log_count','has_worker_exit_cohort'}
                 or 'has_process_tree' in selected and selected['has_process_tree'] is not True
+                or 'has_worker_exit_cohort' in selected and selected['has_worker_exit_cohort'] is not True
                 or 'worker_error_log_count' in selected and (type(selected['worker_error_log_count']) is not int or not 1<=selected['worker_error_log_count']<=16)
                 or selected['schema']!='guard-sglang-normal-startup-episode-input/1' or type(selected['has_exit']) is not bool
                 or any(type(selected[k]) is not int or not 0<=selected[k]<=64 for k in ('worker_count','termination_count'))):raise ValueError
@@ -108,10 +115,16 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
             env['records_raw']=raw
             worker_error_log_bundles.append({'config':parser_evidence._json(payloads[prefix+'-config.json']),'envelope':env})
             used.update({prefix+'-original-bytes.json',prefix+'-config.json',prefix+'-envelope.json'})
+        worker_exit_cohort_bundle=None
+        if selected.get('has_worker_exit_cohort') is True:
+            from .worker_exit_cohort_evidence import decode_cohort_bundle
+            worker_exit_cohort_bundle=decode_cohort_bundle(payloads['worker-exit-cohort-originals.json'])
+            used.add('worker-exit-cohort-originals.json')
         if used!=set(payloads):raise ValueError
         review=parser_effects.review_normal_startup_episode(cli,preparation=preparation,
             worker_bundles=worker,termination_bundles=termination,exit_bundle=exit_bundle,
-            process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles)
+            process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
+            worker_exit_cohort_bundle=worker_exit_cohort_bundle)
         if canonical_json(review)!=payloads['normal-episode-review.json']:raise ValueError
     except (ValueError,KeyError,TypeError,IndexError,RecursionError):
         raise ValueError('SGLANG_NORMAL_EPISODE_ARCHIVE_UNVERIFIED') from None

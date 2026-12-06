@@ -118,3 +118,15 @@ def test_runner_passes_the_variant_to_each_release_check():
     assert 'variant=${12}' in runner and 'images=$5 variant=$6' in runner
     assert '--version "$version" --variant "$variant"' in runner
     assert '"$releases" "$images" "$variant")' in runner
+
+
+def test_stream_variant_request_uses_the_one_request_id_form_the_stream_member_selects():
+    import os
+    from guard.adapters import vllm_stream_buffer_sensor as stream_sensor
+    assert '"byul-lif04-%s-normal" % os.urandom(16).hex()' in check.REQUEST_PROGRAM
+    assert 'if sys.argv[2:] == ["stream"]:' in check.REQUEST_PROGRAM
+    value = ("byul-lif04-%s-normal" % os.urandom(16).hex()).encode()
+    scope = {"type": "http", "path": "/v1/completions", "headers": [(b"x-request-id", value)]}
+    assert stream_sensor.request_hash(scope) is not None
+    plain = {"type": "http", "path": "/v1/completions", "headers": [(b"x-request-id", b"byul-release-boot-check-1")]}
+    assert stream_sensor.request_hash(plain) is None

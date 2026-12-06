@@ -44,6 +44,24 @@ print(json.dumps(out, sort_keys=True))
 """
 
 
+VARIANTS = ("campaign", "stream")
+
+
+def lifecycle_profile(version, variant="campaign"):
+    """The lifecycle profile of one boot: the version's campaign composite, or its stream variant.
+
+    Stream variants exist for catalog releases only (/43·/44 over /39·/40); the MVP pair has none here.
+    """
+    if variant == "campaign":
+        return front.campaign_profile(version)
+    if variant != "stream":
+        raise ValueError("RELEASE_BOOT_CHECK_VARIANT_UNSUPPORTED")
+    profile = release_catalog.stream_for_version(version)
+    if profile is None:
+        raise ValueError("RELEASE_BOOT_CHECK_STREAM_UNAVAILABLE")
+    return profile
+
+
 def catalog_release(version):
     """The exact release of one version with a campaign sensor chain: its first (fully qualified) image.
 
@@ -147,18 +165,20 @@ def execute(args):
     kubeconfig = args.kubeconfig
     export = front._owned_directory(root / "export", 0o700)
     capture = front._owned_directory(export / "capture", 0o700)
-    result = {"schema": RESULT_SCHEMA, **stock.source_provenance(), "version": args.version, "phase": "preflight",
+    result = {"schema": RESULT_SCHEMA, **stock.source_provenance(), "version": args.version, "variant": args.variant, "phase": "preflight",
               "namespace_cleanup": {}, "comparison": False, "producer_registration": False}
     namespaces = {}
     state = None
     try:
         release = catalog_release(args.version)
         result["release"] = release
+        profile = lifecycle_profile(args.version, args.variant)
         result["campaign_profile"] = front.campaign_profile(args.version)
+        result["lifecycle_profile"] = profile
         stock.save(export, "model-inventory.json", approved_model(stock, root, args.reference, args.model_root))
         context, devices = idle_host(stock, kubeconfig, release)
         result["phase"] = "prepare-sensors"
-        state = front.prepare_side(stock, root, SIDE, release, args.model_root)
+        state = front.prepare_side(stock, root, SIDE, release, args.model_root, profile=profile)
         stock.save(export, "sensor-chain.json", state["chain"])
         result["phase"] = "start-" + args.version
         front.boot(stock, kubeconfig, state, namespaces)
@@ -201,4 +221,5 @@ if __name__ == "__main__":
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--model-root", required=True, type=Path)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--variant", choices=VARIANTS, default="campaign")
     sys.exit(0 if execute(parser.parse_args()) else 1)

@@ -150,6 +150,17 @@ def run(trial, package, result, *, reuse=None, gateway_overlay=None):
             put(CONTROL, destination + ".verified", raw, purpose="stage corrected Gateway overlay")
             checked(CONTROL, [f"mv {destination}.verified {destination}"], "install corrected Gateway overlay")
             status["gateway_overlay_sha256"] = sha256(raw).hexdigest()
+        gpu_preflight = checked(CONTROL, [
+            "export KUBECONFIG=/etc/kubernetes/admin.conf",
+            "for count in $(seq 1 48); do "
+            "alloc=$(kubectl --request-timeout=4s get node byul-env-s-worker "
+            "-o 'jsonpath={.status.allocatable.nvidia\\.com/gpu}' 2>/dev/null) || alloc=; "
+            "ready=$(kubectl --request-timeout=4s get node byul-env-s-worker "
+            "-o 'jsonpath={.status.conditions[?(@.type==\"Ready\")].status}' 2>/dev/null) || ready=; "
+            "if [ \"$alloc\" = 1 ] && [ \"$ready\" = True ]; then echo 'byul-env-s-worker GPU=1 Ready=True'; exit 0; fi; "
+            "sleep 5; done; echo 'L4 registration did not finish' >&2; exit 1",
+        ], "wait for Kubernetes L4 registration", 460)
+        (result / "gpu-registration.txt").write_text(gpu_preflight)
         cert = checked(WORKER, [f"cd {root}", "openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 "
                                "-subj /CN=REQ08-local-stage -keyout transfer.key -out transfer.cert 2>/dev/null",
                                "base64 -w0 transfer.cert"], "prepare private staging certificate")

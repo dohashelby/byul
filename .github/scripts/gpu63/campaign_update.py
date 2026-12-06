@@ -440,6 +440,7 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/openai/serving_engine.py", "vllm/entrypoints/openai/chat_completion/serving.py",
     "vllm/entrypoints/openai/chat_completion/protocol.py", "vllm/entrypoints/openai/completion/serving.py",
     "vllm/entrypoints/generate/base/protocol.py", "vllm/entrypoints/serve/elastic_ep/api_router.py",
+    "vllm/entrypoints/serve/elastic_ep/middleware.py",
     # The reviewed elastic_ep safe probe also cites these two (REQ-01·REQ-03 fixed fixtures need the
     # same probe on both releases; today only 0.31.0 is reviewed, so the fixtures differ).
     "vllm/entrypoints/serve/utils/api_utils.py", "vllm/entrypoints/serve/exception_handling/handlers/http.py",

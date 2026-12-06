@@ -144,6 +144,27 @@ PINNED_SAFE_PROBES: dict[tuple[str, str, str, str], ProbeRequest] = {
     for key, probe in _reviewed_elastic_ep_probes(version, image).items()
 }
 
+# 0.30.0 GPU image, reviewed from its installed bytes (GPU pre-boot source capture
+# preboot-512ccf67a06e, 2026-12-05): the elastic-EP router is byte-identical to the reviewed
+# file above, the exception handler file too, and validate_json_request has the same body
+# in its own api_utils.py. Only the scale probe is opened: the status probe's getter file
+# (elastic_ep/middleware.py) was not captured for this image, so it stays untested (REQ-01).
+SAFE_PROBE_030_GPU_IMAGE = (
+    "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40")
+PINNED_SAFE_PROBES[("0.30.0", SAFE_PROBE_030_GPU_IMAGE, "POST", "/scale_elastic_ep")] = ProbeRequest(
+    "POST", "/scale_elastic_ep", body={}, headers=_JSON,
+    expected_handler_reached={"status": 400, "body_contains": "new_data_parallel_size is required"},
+    basis="safe_probe",
+    source=f"{SAFE_PROBE_030_GPU_IMAGE} (v0.30.0) {_ELASTIC_EP_ROUTER_SOURCE} L27-49: body {{}} → "
+           "new_data_parallel_size None → HTTPException 400; engine_client(L62)·client.scale_elastic_ep(L64) 미도달. "
+           "선행 Depends(validate_json_request): vllm/entrypoints/serve/utils/api_utils.py "
+           "(sha256 555b3a999237e1cd8d6313eb9aaa3f2f4ad8d040bf80563c01557da7a451d1ed) "
+           "L350-356 Content-Type만 검사(0.31.0 검토본과 함수 본문 동일). HTTPException 응답: "
+           "vllm/entrypoints/serve/exception_handling/handlers/http.py "
+           "(sha256 ae710c07f319f56e105a8d143300b0d1042ab4cdedc437da2c7dd88df21e5a18) "
+           "L16-31 상태 코드와 오류 문구 유지",
+)
+
 # REQ-09 response meanings reviewed from the two exact local CPU image sources.
 # These are rejection proofs only; neither a 2xx nor a generation-shaped body
 # establishes that the submitted invalid input was consumed or caused damage.

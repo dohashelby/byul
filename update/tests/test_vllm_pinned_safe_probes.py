@@ -17,6 +17,7 @@ BASELINE = "vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed29d49c8a6732
 CANDIDATE = "vllm/vllm-openai-cpu@sha256:827ef38187f9b52f2bb838695ef815ec5b65f4bf3e4c061b002b2b0a19cb0701"
 SCALE = Route("POST", "/scale_elastic_ep", kind="admin", mutating=True)
 SCALING_STATUS = Route("POST", "/is_scaling_elastic_ep", kind="admin")
+GPU_030 = "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
 
 
 @pytest.mark.parametrize("version,image", [("0.31.0", BASELINE), ("0.32.0", CANDIDATE)])
@@ -81,13 +82,13 @@ def test_pinned_image_does_not_enable_other_mutating_routes(path):
     assert VllmAdapter().probe_request(route, None, "0.32.0", CANDIDATE) is None
 
 
-def test_pinned_probe_table_has_only_the_two_reviewed_pairs_and_routes():
+def test_pinned_probe_table_has_only_the_reviewed_pairs_and_routes():
     assert SAFE_PROBE_REVIEWED_IMAGES == {"0.31.0": BASELINE, "0.32.0": CANDIDATE}
     assert set(PINNED_SAFE_PROBES) == {
         (version, image, "POST", path)
         for version, image in [("0.31.0", BASELINE), ("0.32.0", CANDIDATE)]
         for path in [SCALE.path, SCALING_STATUS.path]
-    }
+    } | {("0.30.0", GPU_030, "POST", SCALE.path)}
     assert VllmAdapter().probe_request(
         Route("PUT", SCALE.path, kind="admin", mutating=True), None, "0.32.0", CANDIDATE,
     ) is None
@@ -97,3 +98,17 @@ def test_fake_adapter_accepts_the_optional_digest_without_enabling_requests():
     adapter = FakeAdapter()
     assert adapter.probe_request(SCALE, None) is None
     assert adapter.probe_request(SCALE, None, "0.32.0", engine_image_digest=CANDIDATE) is None
+
+
+def test_030_gpu_image_opens_only_the_scale_probe_from_its_captured_bytes():
+    # 0.30.0 GPU image (pre-boot source capture 2026-12-05): router and handler files are byte-identical
+    # to the reviewed ones and validate_json_request has the same body; the getter file was not captured.
+    probe = VllmAdapter().probe_request(SCALE, None, "0.30.0", GPU_030)
+    assert probe is not None and probe.body == {} and probe.basis == "safe_probe"
+    assert probe.expected_handler_reached == {"status": 400, "body_contains": "new_data_parallel_size is required"}
+    assert GPU_030 in probe.source and "v0.30.0" in probe.source
+    assert "2d6805874a868eb63747903f5e10331855b7c277d46a4cef3dca7f20a2e631db" in probe.source
+    assert "555b3a999237e1cd8d6313eb9aaa3f2f4ad8d040bf80563c01557da7a451d1ed" in probe.source
+    assert "ae710c07f319f56e105a8d143300b0d1042ab4cdedc437da2c7dd88df21e5a18" in probe.source
+    assert VllmAdapter().probe_request(SCALING_STATUS, None, "0.30.0", GPU_030) is None
+    assert VllmAdapter().probe_request(SCALE, None, "0.30.0", GPU_030.removeprefix("docker.io/")) is None

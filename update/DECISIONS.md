@@ -1,3 +1,7 @@
+## 2026-12-06 — 항상 FAIL 점검과 열린 결정 목록
+
+- 현재 조건(PACK-BASELINE@41, VE-NURI, 12-04 결정)에서 PASS가 구조적으로 불가능한 점검 19개와 결정이 필요한 항목을 [always-fail-and-open-decisions-20261206.md](docs/dev-1/always-fail-and-open-decisions-20261206.md)에 정리했다(열린 질문). 코드·규칙 판독이며 실측 확정이 아니다.
+
 ## 2026-12-04 — 소비 소스 계약의 새 판본 행은 줄 단위 도출 + 구역별 검토 기록으로 더한다
 
 - REQ-11처럼 계약이 "이 줄들이 이미지에서 그대로 실행된다"인 소비 소스 계약은, 새 판본 행을 계약 줄 구간이 설치 bytes에서 글자 그대로 같은 블록 하나로 옮겨질 때만 만든다(다른 줄은 양쪽 ast docstring 줄만 허용·보고). 감싼 함수·클래스의 나머지 변경은 넓혀 받지 않고, 범위 텍스트 SHA에 묶인 검토 기록이 모든 변경 구역을 덮고 고정 요청에 영향 없음(`non_affecting`)으로 판단할 때만 받는다. adapter 데이터(`adapters/assets/vllm_consumer_contract_rows.json`)의 행은 `tools/req11_release_row.py`의 `candidate_row`와 같아야 하고 손으로 쓰지 않는다(0.30.0 행은 로컬 python 금지로 셸 도구로 export bytes에서 계산했고, CI 시험이 도구로 같은 행을 다시 만들어 대조하기 전까지 준비 상태다). 생산자 신원 파일 `adapters/vllm.py`는 고치지 않고 provider 조회(`engine_provider.evidence_contract`, adapter 답이 없을 때만)로 더한다. 관측기 핀(함수 단위 동일 확인)과 OBS-09 계약 행 규칙은 그대로다.

@@ -11,6 +11,7 @@ from typing import Any
 
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.enforcement.process_events import tetragon_event_category
+from serving_runtime.observation.audit_health import audit_drop_coverage
 from serving_runtime.observation.identity_scope import pod_matches_filter as pod_matches_filter
 from serving_runtime.observation.incident_clock import IncidentClockWindow, clock_gap_window
 from serving_runtime.observation.relay_gaps import (
@@ -21,7 +22,6 @@ from serving_runtime.observation.relay_gaps import (
 )
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
-    audit_drop_coverage,
     make_stage_latency_filter,
     read_engine_audit_window,
     read_gateway_candidates_window,

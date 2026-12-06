@@ -309,8 +309,9 @@ class RelayGapsTests(unittest.TestCase):
                 end_dt=base + timedelta(seconds=25.0),
                 margin_s=0.0,
             )
-            # Should read live, segment-2.1, segment-2 (3 files) and stop before segment-1, ignoring relay-gaps.jsonl!
-            self.assertEqual(cov["files_read"], 3)
+            # Scan every audit segment within budget. The separate gap journal is not an audit stream.
+            self.assertEqual(cov["files_read"], 4)
+            self.assertFalse(cov["truncated"])
             rids = {r["request_id"] for r in rows}
             self.assertIn("r-12", rids)
             self.assertIn("r-25", rids)

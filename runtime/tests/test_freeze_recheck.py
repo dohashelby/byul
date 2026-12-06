@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from serving_runtime.gateway.backend import _read_credential
 from serving_runtime.gateway.http_handler import Handler
@@ -95,3 +95,71 @@ class FreezeRecheckTests(unittest.TestCase):
         keep = make_stage_latency_filter(1e308, frozenset({"tokenize"}), lambda _: None)
         self.assertFalse(keep({"stage": "tokenize", "cpu_ns": 1_000_000}))
         self.assertTrue(keep({"record_kind": "audit_span_loss"}))
+
+    def test_audit_reader_checks_beyond_an_old_block_at_default_size(self):
+        from serving_runtime.observation.window_reader import DEFAULT_BLOCK_SIZE, read_engine_audit_window
+
+        now = datetime(2026, 12, 6, tzinfo=timezone.utc)
+
+        def line(offset, label):
+            return json.dumps({"wall": (now + timedelta(seconds=offset)).isoformat(), "sample": label}) + "\n"
+
+        with TemporaryDirectory() as root:
+            path = Path(root) / "engine_audit.api.pid1.jsonl"
+            old = line(-90, "outside_window")
+            path.write_text(line(20, "earlier_append") + old * (3 * DEFAULT_BLOCK_SIZE // len(old))
+                            + line(22, "later_append"), encoding="utf-8")
+            rows, coverage = read_engine_audit_window(
+                path, start_dt=now, end_dt=now + timedelta(seconds=30)
+            )
+            self.assertEqual([row["sample"] for row in rows], ["earlier_append", "later_append"])
+            self.assertTrue(coverage["nonmonotonic_timestamps"])
+            self.assertFalse(coverage["truncated"])
+
+    def test_audit_budget_marks_truncation_and_blocks_single_attribution(self):
+        from serving_runtime.observation.plugin_attribution import query_stage_latency_window
+        from serving_runtime.observation.window_reader import WindowReadOptions, read_engine_audit_window
+
+        now = datetime(2026, 12, 6, tzinfo=timezone.utc)
+        end = now + timedelta(seconds=30)
+        with TemporaryDirectory() as root:
+            path = Path(root) / "engine_audit.api.pid1.jsonl"
+            old = json.dumps({"wall": (now - timedelta(minutes=5)).isoformat(), "pad": "x" * 512}) + "\n"
+            fresh = json.dumps({"request_id": "native", "gateway_request_id": "a" * 32,
+                "stage": "tokenize", "start_wall": (now + timedelta(seconds=5)).isoformat(),
+                "end_wall": (now + timedelta(seconds=6)).isoformat(), "cpu_ns": 400_000_000}) + "\n"
+            path.write_text(old * 20 + fresh, encoding="utf-8")
+            gw = [
+                {"request_id": "a" * 32, "phase": "started", "recorded_at": now.isoformat()},
+                {"request_id": "a" * 32, "phase": "final", "recorded_at": end.isoformat(),
+                 "upstream_request_id": "native"},
+            ]
+            clock = {
+                "schema_version": "runtime-node-clock-sample/1.0", "node": "node-a",
+                "gateway_observation_session_id": "b" * 32, "evidence_sha256": "c" * 64,
+                "valid_from": now.isoformat(), "sampled_at": (now + timedelta(seconds=10)).isoformat(),
+                "valid_until": end.isoformat(), "offset_lower_ms": 0, "offset_upper_ms": 0,
+            }
+            params = dict(start_at=now.isoformat(), end_at=end.isoformat(), clock_sample=clock)
+            self.assertEqual(query_stage_latency_window(gw, path, **params)["verdict"], "sole")
+            capped = query_stage_latency_window(gw, path, read_options=WindowReadOptions(max_read_bytes=1024), **params)
+            with patch("serving_runtime.observation.window_reader.DEFAULT_MAX_AUDIT_ROWS", 2):
+                row_capped = query_stage_latency_window(gw, path, **params)
+            for result in (capped, row_capped):
+                self.assertTrue(result["coverage"]["truncated"])
+                self.assertEqual(result["verdict"], "candidate_set")
+                self.assertIsNone(result["sole_request"])
+            with patch("serving_runtime.observation.window_reader.DEFAULT_MAX_AUDIT_ROWS", 21):
+                rows, coverage = read_engine_audit_window(path, start_dt=now, end_dt=end)
+            self.assertEqual(len(rows), 1)
+            self.assertFalse(coverage["truncated"])
+
+    def test_request_list_rejects_non_ascii_and_unparseable_limits(self):
+        from serving_runtime.gateway.request_list_http import serve_requests_list
+
+        for limit in ("%C2%B2", "%D9%A2", "1" * 5000):
+            with self.subTest(limit=limit[:8]):
+                handler = Mock()
+                serve_requests_list(handler, f"include_records=1&limit={limit}")
+                self.assertEqual(handler._send_query_error.call_args.args[:2], (400, "INVALID_QUERY"))
+                handler.dependencies.queries.request_page.assert_not_called()

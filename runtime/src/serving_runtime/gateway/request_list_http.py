@@ -5,23 +5,27 @@ from serving_runtime.observation.query import QueryError
 
 
 def serve_requests_list(self, query: str) -> None:
-    params = parse_qs(query)
+    params = parse_qs(query, keep_blank_values=True)
     result = params.get("result", [None])[0] or None
     raw_limit = params.get("limit", ["200"])[0]
-    if not raw_limit.isdigit():
+    try:
+        if not raw_limit.isascii() or not raw_limit.isdigit():
+            raise ValueError("invalid decimal limit")
+        limit = int(raw_limit)
+    except ValueError:
         self._send_query_error(400, "INVALID_QUERY", "limit must be an integer")
         return
-    raw_records = parse_qs(query, keep_blank_values=True).get("include_records", ["0"])
+    raw_records = params.get("include_records", ["0"])
     if len(raw_records) != 1 or raw_records[0] not in {"0", "1"}:
         self._send_query_error(400, "INVALID_QUERY", "include_records must be 0 or 1")
         return
-    if raw_records[0] == "1" and int(raw_limit) > 200:
+    if raw_records[0] == "1" and limit > 200:
         self._send_query_error(400, "INVALID_QUERY", "include_records limit must not exceed 200")
         return
     include_records = raw_records[0] == "1" and self._can_export()
     try:
         payload = self.dependencies.queries.request_page(
-            result=result, limit=int(raw_limit), include_records=include_records
+            result=result, limit=limit, include_records=include_records
         )
     except QueryError as error:
         self._send_query_error(400, "INVALID_QUERY", str(error))

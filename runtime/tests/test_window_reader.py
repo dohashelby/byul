@@ -14,7 +14,7 @@ def _iso(base: datetime, offset_s: float) -> str:
 
 
 class WindowReaderTests(unittest.TestCase):
-    def test_reverse_window_reader_reads_rotated_files_until_window_start_and_stops_early(self) -> None:
+    def test_audit_reader_checks_all_rotated_files_for_window_rows(self) -> None:
         from serving_runtime.observation.window_reader import read_engine_audit_window
 
         base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
@@ -53,8 +53,7 @@ class WindowReaderTests(unittest.TestCase):
             )
             self.assertFalse(cov["truncated"])
             self.assertFalse(cov["byte_limit_hit"])
-            # Must have read live + .1 and stopped before .2!
-            self.assertEqual(cov["files_read"], 2)
+            self.assertEqual(cov["files_read"], 3)
             req_ids = {r["request_id"] for r in records}
             self.assertIn("chatcmpl-r150", req_ids)
             self.assertIn("chatcmpl-r180", req_ids)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -11,13 +11,14 @@ from pathlib import Path
 import re
 from typing import Any
 
-from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA
+from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, audit_drop_coverage
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
 
 
 DEFAULT_MAX_READ_BYTES = 128 * 1024 * 1024
 DEFAULT_BLOCK_SIZE = 512 * 1024
+DEFAULT_MAX_AUDIT_ROWS = 500_000
 DEFAULT_GATEWAY_MARGIN_S = float(MVPConfig.request_deadline_s)
 
 
@@ -199,10 +200,17 @@ def _scan_lines_reverse(
 ) -> tuple[bytes | None, bytes | None]:
     block_newest: bytes | None = None
     block_oldest: bytes | None = None
+    max_read_rows = state["max_read_rows"]
     for raw_line in reversed(lines):
         line = raw_line.strip()
         if not line:
             continue
+        if max_read_rows is not None:
+            if state["rows_read"] >= max_read_rows:
+                state["row_limit_hit"] = True
+                state["truncated"] = True
+                break
+            state["rows_read"] += 1
         line_min, line_max, has_time = _extract_line_time_bounds(line, time_re, state)
         if has_time and line_min is not None and line_max is not None:
             if block_newest is None or line_max > block_newest:
@@ -238,7 +246,7 @@ def _scan_file_reverse(
     row_filter: Callable[[dict[str, Any]], bool] | None,
     state: dict[str, Any],
 ) -> bool:
-    """Scan one file in reverse blocks. Return True if lower_bound was reached."""
+    """Scan one file in reverse blocks. Return True if the stream can stop early."""
     try:
         file_size = path.stat().st_size
     except OSError:
@@ -253,6 +261,7 @@ def _scan_file_reverse(
     pos = file_size
     tail = b""
     file_oldest: bytes | None = None
+    stop_at_lower_bound = state["stop_at_lower_bound"]
     state["files_read"] += 1
     try:
         with path.open("rb") as handle:
@@ -289,14 +298,30 @@ def _scan_file_reverse(
                 )
                 if b_oldest is not None and (file_oldest is None or b_oldest < file_oldest):
                     file_oldest = b_oldest
-                if state["byte_limit_hit"]:
+                if state["byte_limit_hit"] or state["row_limit_hit"]:
                     return False
-                if b_newest is not None and b_newest < lower_b and not state.get("nonmonotonic_timestamps"):
+                if (stop_at_lower_bound and b_newest is not None and b_newest < lower_b
+                        and not state.get("nonmonotonic_timestamps")):
                     return True
     except OSError:
         state["read_errors"] += 1
         return False
-    return file_oldest is not None and file_oldest < lower_b and not state.get("nonmonotonic_timestamps")
+    return (stop_at_lower_bound and file_oldest is not None and file_oldest < lower_b
+            and not state.get("nonmonotonic_timestamps"))
+
+
+@dataclass(frozen=True)
+class _ScanBudget:
+    max_bytes: int
+    block_size: int
+    max_rows: int | None = None
+    stop_at_lower_bound: bool = True
+
+    def __post_init__(self) -> None:
+        if self.max_bytes <= 0 or self.block_size <= 0:
+            raise ValueError("max_read_bytes and block_size must be positive")
+        if self.max_rows is not None and self.max_rows <= 0:
+            raise ValueError("max_read_rows must be positive")
 
 
 def read_jsonl_window(
@@ -310,11 +335,23 @@ def read_jsonl_window(
     block_size: int = DEFAULT_BLOCK_SIZE,
     row_filter: Callable[[dict[str, Any]], bool] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Read JSONL records overlapping [start_dt - margin_s, end_dt + margin_s] newest-first."""
-    if max_read_bytes <= 0:
-        raise ValueError("max_read_bytes must be positive")
-    if block_size <= 0:
-        raise ValueError("block_size must be positive")
+    """Read JSONL records overlapping the requested window."""
+    return _read_jsonl_window(
+        target, start_dt=start_dt, end_dt=end_dt, time_fields=time_fields, margin_s=margin_s,
+        budget=_ScanBudget(max_read_bytes, block_size), row_filter=row_filter,
+    )
+
+
+def _read_jsonl_window(
+    target: str | Path,
+    *,
+    start_dt: datetime,
+    end_dt: datetime,
+    time_fields: tuple[str, ...],
+    margin_s: float,
+    budget: _ScanBudget,
+    row_filter: Callable[[dict[str, Any]], bool] | None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     exact_lower_dt = (start_dt - timedelta(seconds=margin_s)).astimezone(timezone.utc)
     exact_upper_dt = (end_dt + timedelta(seconds=margin_s)).astimezone(timezone.utc)
     lower_dt = exact_lower_dt - timedelta(seconds=1.0)
@@ -327,8 +364,12 @@ def read_jsonl_window(
     state: dict[str, Any] = {
         "records": [],
         "bytes_read": 0,
-        "max_read_bytes": max_read_bytes,
-        "block_size": block_size,
+        "rows_read": 0,
+        "max_read_rows": budget.max_rows,
+        "row_limit_hit": False,
+        "stop_at_lower_bound": budget.stop_at_lower_bound,
+        "max_read_bytes": budget.max_bytes,
+        "block_size": budget.block_size,
         "byte_limit_hit": False,
         "truncated": False,
         "corrupt_lines": 0,
@@ -351,16 +392,16 @@ def read_jsonl_window(
                 row_filter=row_filter,
                 state=state,
             )
-            if covered or state["byte_limit_hit"]:
+            if covered or state["byte_limit_hit"] or state["row_limit_hit"]:
                 break
-        if state["byte_limit_hit"]:
+        if state["byte_limit_hit"] or state["row_limit_hit"]:
             break
 
     state["records"].reverse()
     oldest_b = state["oldest_b"]
     coverage = {
         "bytes_read": state["bytes_read"],
-        "max_read_bytes": max_read_bytes,
+        "max_read_bytes": budget.max_bytes,
         "byte_limit_hit": state["byte_limit_hit"],
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
@@ -371,27 +412,9 @@ def read_jsonl_window(
         "oldest_record_wall": f"{oldest_b.decode('ascii')}+00:00" if oldest_b is not None else None,
         "record_count": len(state["records"]),
     }
+    if budget.max_rows is not None:
+        coverage.update(rows_read=state["rows_read"], max_read_rows=budget.max_rows, row_limit_hit=state["row_limit_hit"])
     return state["records"], coverage
-
-
-def audit_drop_coverage(rows: Iterable[dict[str, Any]], start_dt: datetime, end_dt: datetime) -> dict[str, Any]:
-    hit = 0
-    for row in rows:
-        if row.get("record_kind") != AUDIT_SPAN_LOSS_KIND:
-            continue
-        try:
-            first = datetime.fromisoformat(row["start_wall"])
-            last = datetime.fromisoformat(row["end_wall"])
-            count = row["dropped_spans"]
-            if (row.get("schema_version") != AUDIT_SPAN_LOSS_SCHEMA or type(count) is not int
-                    or count <= 0 or not first.tzinfo or not last.tzinfo or first > last):
-                raise ValueError("invalid drop report")
-        except (KeyError, ValueError, TypeError):
-            # An invalid loss report cannot establish complete coverage.
-            hit += 1
-            continue
-        hit += first <= end_dt and start_dt <= last
-    return {"state": "degraded", "dropped_span_reports": hit} if hit else {}
 
 
 def read_engine_audit_window(
@@ -405,15 +428,14 @@ def read_engine_audit_window(
     row_filter: Callable[[dict[str, Any]], bool] | None = None,
     gap_window: tuple[datetime, datetime] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Read engine audit plugin records across rotated/segment files for [start_dt, end_dt]."""
-    rows, coverage = read_jsonl_window(
+    """Read retained audit streams within budget without assuming append-time order."""
+    rows, coverage = _read_jsonl_window(
         engine_audit_path,
         start_dt=start_dt,
         end_dt=end_dt,
         time_fields=_ENGINE_TIME_FIELDS,
         margin_s=margin_s,
-        max_read_bytes=max_read_bytes,
-        block_size=block_size,
+        budget=_ScanBudget(max_read_bytes, block_size, DEFAULT_MAX_AUDIT_ROWS, stop_at_lower_bound=False),
         row_filter=row_filter,
     )
     g_start, g_end = gap_window if gap_window is not None else (start_dt, end_dt)

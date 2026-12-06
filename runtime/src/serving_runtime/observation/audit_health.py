@@ -1,10 +1,12 @@
 """Bounded status snapshots for engine audit writers."""
 
+from collections.abc import Iterable
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import stat
+from typing import Any
 
 from serving_runtime.common.engine_dependencies import canonical_inventory, inventory_sha256, normalize_modules
 
@@ -93,3 +95,23 @@ def collect_audit_writer_health(directory: str | Path, *, now: datetime | None =
         "dropped_spans": sum(row["dropped_spans"] for row in writers) if writers else None,
         "stale_writers": stale, "invalid_heartbeats": invalid,
     }
+
+
+def audit_drop_coverage(rows: Iterable[dict[str, Any]], start_dt: datetime, end_dt: datetime) -> dict[str, Any]:
+    hit = 0
+    for row in rows:
+        if row.get("record_kind") != AUDIT_SPAN_LOSS_KIND:
+            continue
+        try:
+            first = datetime.fromisoformat(row["start_wall"])
+            last = datetime.fromisoformat(row["end_wall"])
+            count = row["dropped_spans"]
+            if (row.get("schema_version") != AUDIT_SPAN_LOSS_SCHEMA or type(count) is not int
+                    or count <= 0 or not first.tzinfo or not last.tzinfo or first > last):
+                raise ValueError("invalid drop report")
+        except (KeyError, ValueError, TypeError):
+            # An invalid loss report cannot establish complete coverage.
+            hit += 1
+            continue
+        hit += first <= end_dt and start_dt <= last
+    return {"state": "degraded", "dropped_span_reports": hit} if hit else {}

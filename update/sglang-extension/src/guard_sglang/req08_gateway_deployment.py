@@ -4,6 +4,7 @@ import base64
 import math
 from pathlib import Path, PurePosixPath
 import re
+import time
 
 import yaml
 from guard.models import canonical_json, sha256_hex
@@ -223,7 +224,7 @@ class Req08GatewayControl:
     def installed(self):
         if self.config_sha256 is None:
             raise ValueError("SGLANG_REQ08_GATEWAY_NOT_RELEASED")
-        raw = base64.b64decode(self._request("installed")["original"], validate=True)
+        raw = base64.b64decode(self._await_installed()["original"], validate=True)
         value = strict_json(raw, limit=16384)
         issuer = value["expected"]
         confirmation = value["target_confirmation"]
@@ -244,3 +245,20 @@ class Req08GatewayControl:
                 or any(issuer.get(k) != v for k, v in self.expected.items())):
             raise ValueError("SGLANG_REQ08_GATEWAY_INSTALLATION_CHANGED")
         return value, raw
+
+    def _await_installed(self, *, budget_s=45, clock=time.monotonic, pause=time.sleep):
+        """Allow the selected Gateway to seal its receipt after Pod readiness.
+
+        A transient missing receipt or kubectl exec failure is retried only within
+        this bounded startup window. The original receipt and target checks in
+        installed() still run after a successful read.
+        """
+        deadline = clock() + budget_s
+        while True:
+            try:
+                return self._request("installed")
+            except KubernetesBindingError:
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    raise
+                pause(min(0.5, remaining))

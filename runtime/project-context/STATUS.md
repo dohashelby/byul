@@ -989,3 +989,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 - `943dd308`: 관측 피드 시작 때 공유 `observations.jsonl` 전체를 dict 목록으로 적재하던 경로를 작은 `event_key`의 최근 10,000건 제한 스캔으로 교체했다. 기존판은 Linux/amd64 1Gi에서 합성 누적 저널 약 450MiB로 exit 137, 수정판은 기동 성공(RSS 최고 87,724KiB). 실제 블록 B 누적 파일 바이트와 시작 RSS는 현장에서 로컬 반출되지 않아 이 입력은 합성 재현이다.
 - `657c0d07`: `check-host`가 설치된 두 제한 토큰의 실제 만료 시각과 3시간 이상 잔여 수명을 점검하며 토큰 값을 출력하지 않는다. 부족할 때 기존 한정 자격을 갱신·재설치하는 절차를 적었다. macOS Python 3.14.6 전체 runtime 기준·수정 실패/오류 ID 각 141개 동일(신규 0), 수정 관련 직접 시험 18건, 품질 기준 통과. Linux 전체 runtime 회귀는 미실시다.
 - 블록 B 사용자의 최종 판정에 따라 17-3 외부 목적지와 17-2는 합격, 17-3 내부 목적지는 미시험이다. 12/9 수정 재확인은 OOM 1Gi 현장 기동과 주장 5 세 경로·원복·2번 재차단을 대상으로 계획했다. 해당 계획과 실서버 API 캡처 기반 부분 시연은 프로젝트 출력 폴더에 두었다. 최종 회차의 전체 피드·감사 원본이 없어 CLI 독립 재생은 대기한다. 이번 작업에서 AWS는 사용하지 않았다.
+
+## 2026-12-06 · SGLang 0.5.23 감사 플러그인 시제품, 독립 브랜치
+
+- `work/sglang-audit-plugin`은 `runtime-v3` `d73523c4`에서 분기했다. 공식 `sglang.srt.plugins` entry point·`HookRegistry`로 토크나이저 단일·배치 요청, 스케줄러 단일 요청·실행 배치를 감싼다. 프로세스별 기존 `sys.addaudithook` 수집기와 vLLM 호환 JSONL·slot writer를 사용한다. SGLang 자체 rid는 검증된 Gateway 응답 rid 별칭으로만 연결하며 배치·중복·충돌 ID는 단독 귀속하지 않는다. [설계·실행 근거](SGLANG_AUDIT_PLUGIN_DESIGN.md).
+- 모의 요청에서 실행·파일·소켓 기록과 Gateway 조회 함수·CLI의 표식 단독/정상 미지목 확인. 관련 시험 187 통과·5 건너뜀·20 하위 시험 통과(기준판 macOS 심볼릭 링크 실패 4건 제외), 품질 악화 없음. 로컬 제품 wheel SHA-256 `acdbe202a62c4f628bc85769910b109b74bc57f26e9558345537856ffe2727ba`. 실제 SGLang 0.5.23·GPU·AWS 적용은 미실시. 기존 환경 M은 0.5.22라 자동 적용하지 않는다. `runtime-v3`와 후보판에 병합하지 않는다.

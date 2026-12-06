@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.enforcement.process_events import tetragon_event_category
 from serving_runtime.observation.identity_scope import pod_matches_filter as pod_matches_filter
@@ -175,8 +176,10 @@ def _candidate_index(
         rid = cand.get("request_id")
         if isinstance(rid, str) and rid:
             exact.setdefault(rid, cand)
-        for field in ("request_id", "upstream_request_id", "x_request_id"):
-            for key in _id_variants(cand.get(field)):
+        identifiers = [cand.get(field) for field in ("request_id", "upstream_request_id", "x_request_id")]
+        identifiers.append(validated_sglang_response_rid(cand.get("sglang_response_rid")))
+        for identifier in identifiers:
+            for key in _id_variants(identifier):
                 bucket = aliases.setdefault(key, [])
                 if all(existing.get("request_id") != rid for existing in bucket):
                     bucket.append(cand)

@@ -51,7 +51,7 @@ class Req08KubernetesDeployments:
         doc = self._call(["get", "deployment", name, "-o", "json"])
         if (doc["kind"] != "Deployment" or doc["metadata"]["name"] != name
                 or doc["metadata"]["namespace"] != _NAMESPACE or doc["metadata"].get("deletionTimestamp")
-                or doc["spec"]["replicas"] != 1 or doc["spec"]["strategy"]["type"] != "Recreate"):
+                or doc["spec"]["replicas"] not in (0, 1) or doc["spec"]["strategy"]["type"] != "Recreate"):
             raise ValueError("SGLANG_REQ08_KUBERNETES_DEPLOYMENT_CHANGED")
         return doc
 
@@ -74,7 +74,8 @@ class Req08KubernetesDeployments:
         prior = self._deployment(role)
         if (requested["metadata"]["name"] != _DEPLOYMENTS[role]
                 or requested["metadata"]["namespace"] != _NAMESPACE
-                or requested["spec"]["selector"] != prior["spec"]["selector"]):
+                or requested["spec"]["selector"] != prior["spec"]["selector"]
+                or requested["spec"]["replicas"] != 1 or requested["spec"]["strategy"]["type"] != "Recreate"):
             raise ValueError("SGLANG_REQ08_KUBERNETES_DEPLOYMENT_NOT_OWNED")
         existing, = [c for c in prior["spec"]["template"]["spec"]["containers"] if c["name"] == role]
         chosen, = [c for c in requested["spec"]["template"]["spec"]["containers"] if c["name"] == role]
@@ -82,6 +83,7 @@ class Req08KubernetesDeployments:
                 or (role == "gateway" and chosen["image"] != existing["image"])):
             raise ValueError("SGLANG_REQ08_KUBERNETES_IMAGE_NOT_PINNED")
         replacement = deepcopy(prior)
+        replacement["spec"]["replicas"] = 1
         replacement["spec"]["template"] = requested["spec"]["template"]
         replacement["metadata"].setdefault("annotations", {})[_ANNOTATION] = staged["deployment_sha256"]
         applied = self._call(["replace", "-f", "-", "-o", "json"], value=replacement)

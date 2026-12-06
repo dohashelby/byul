@@ -119,28 +119,32 @@ def test_selected_publisher_is_installed_before_existing_gateway_starts(tmp_path
         assert app._server is None
 
 
-def test_owned_kubernetes_replacement_restores_and_does_not_overwrite_other_edits(monkeypatch):
+@pytest.mark.parametrize("initial_replicas", [0, 1])
+def test_owned_kubernetes_replacement_restores_and_does_not_overwrite_other_edits(monkeypatch, initial_replicas):
     import json
 
     gateway_raw, _ = gateway_original()
     existing = json.loads(gateway_raw)
     existing["metadata"].update(uid="owned-id", resourceVersion="1")
+    existing["spec"]["replicas"] = initial_replicas
     existing["spec"]["selector"] = {"matchLabels": {"app": "serving-gateway"}}
     active = deepcopy(existing)
     changed = deepcopy(existing)
+    changed["spec"]["replicas"] = 1
     changed["spec"]["template"]["spec"]["containers"][0]["command"] = ["python3", "/guard-req08/launch.py"]
     driver = Req08KubernetesDeployments(context="fixture", namespace_uid="fixture",
         seeds={"baseline": {}, "candidate": {}}, stage_node=lambda **_: None, preserve=lambda **_: None)
-    monkeypatch.setattr(driver, "_deployment", lambda role: deepcopy(active))
 
-    def replace_resource(command, *, value):
+    def kubernetes_call(command, *, value=None):
+        if command == ["get", "deployment", "serving-gateway", "-o", "json"]:
+            return deepcopy(active)
         assert command == ["replace", "-f", "-", "-o", "json"]
         assert value["metadata"]["resourceVersion"] == active["metadata"]["resourceVersion"]
         active.update(deepcopy(value))
         active["metadata"]["resourceVersion"] = str(int(active["metadata"]["resourceVersion"]) + 1)
         return deepcopy(active)
 
-    monkeypatch.setattr(driver, "_call", replace_resource)
+    monkeypatch.setattr(driver, "_call", kubernetes_call)
     seal = {"deployment_sha256": sha256_hex(canonical_json(changed))}
     with ExitStack() as owned:
         driver._apply("gateway", changed, seal, owned)

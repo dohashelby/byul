@@ -993,4 +993,4 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 ## 2026-12-06 · SGLang 0.5.23 감사 플러그인 시제품, 독립 브랜치
 
 - `work/sglang-audit-plugin`은 `runtime-v3` `d73523c4`에서 분기했다. 공식 `sglang.srt.plugins` entry point·`HookRegistry`로 토크나이저 단일·배치 요청, 스케줄러 단일 요청·실행 배치를 감싼다. 프로세스별 기존 `sys.addaudithook` 수집기와 vLLM 호환 JSONL·slot writer를 사용한다. SGLang 자체 rid는 검증된 Gateway 응답 rid 별칭으로만 연결하며 배치·중복·충돌 ID는 단독 귀속하지 않는다. [설계·실행 근거](SGLANG_AUDIT_PLUGIN_DESIGN.md).
-- 모의 요청에서 실행·파일·소켓 기록과 Gateway 조회 함수·CLI의 표식 단독/정상 미지목 확인. 관련 시험 187 통과·5 건너뜀·20 하위 시험 통과(기준판 macOS 심볼릭 링크 실패 4건 제외), 품질 악화 없음. 로컬 제품 wheel SHA-256 `acdbe202a62c4f628bc85769910b109b74bc57f26e9558345537856ffe2727ba`. 실제 SGLang 0.5.23·GPU·AWS 적용은 미실시. 기존 환경 M은 0.5.22라 자동 적용하지 않는다. `runtime-v3`와 후보판에 병합하지 않는다.
+- 모의 요청에서 실행·파일·소켓 기록과 Gateway 조회 함수·CLI의 표식 단독/정상 미지목 확인. 공식 0.5.23 `HookRegistry.apply_hooks()`를 가짜 엔진 표면에 적용해 네 훅과 요청·배치 범위를 재확인했다. 관련 시험 187 통과·5 건너뜀·20 하위 시험 통과(기준판 macOS 심볼릭 링크 실패 4건 제외), 품질 악화 없음. 로컬 제품 wheel SHA-256 `acdbe202a62c4f628bc85769910b109b74bc57f26e9558345537856ffe2727ba`. 실제 SGLang 0.5.23·GPU·AWS 적용은 미실시. 기존 환경 M은 0.5.22라 자동 적용하지 않는다. `runtime-v3`와 후보판에 병합하지 않는다.

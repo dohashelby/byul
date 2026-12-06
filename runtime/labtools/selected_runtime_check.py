@@ -553,15 +553,19 @@ def isolated(
     directory = Path(data_dir).expanduser().absolute()
     directory.mkdir(mode=0o700, parents=False, exist_ok=False)
     (directory / "OWNED-SELECTED-RUNTIME-TEST").write_text("synthetic fixture / isolated test stack only\n")
-    inference, viewer = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    inference, viewer, exporter = (secrets.token_urlsafe(32) for _ in range(3))
     auth = {
         "schema_version": "runtime-auth/1.0",
         "auth_ref": "ISOLATED-SYNTHETIC-AUTH",
         "principals": [
             {"principal_id": "isolated-inference", "roles": ["inference"], "token_sha256": token_digest(inference)},
             {"principal_id": "isolated-viewer", "roles": ["viewer"], "token_sha256": token_digest(viewer)},
+            {"principal_id": "isolated-exporter", "roles": ["evidence_exporter"], "token_sha256": token_digest(exporter)},
         ],
-        "route_roles": {"POST /v1/chat/completions": ["inference"], "GET /api/*": ["viewer"]},
+        "route_roles": {
+            "POST /v1/chat/completions": ["inference"], "GET /api/*": ["viewer"],
+            "GET /api/requests/*/evidence": ["evidence_exporter"],
+        },
     }
     policy = {
         "schema_version": "runtime-mvp/1.0",
@@ -738,7 +742,15 @@ def isolated(
                 )
             )
             public = platform_url + "/api/runtime/requests/" + ids[0]
-            pre = [request("GET", public + suffix, timeout=timeout).status for suffix in ("", "/evidence")]
+            evidence_url = gateway_url + "/api/requests/" + ids[0] + "/evidence"
+
+            def retention_readback():
+                return [
+                    request("GET", public, timeout=timeout).status,
+                    request("GET", evidence_url, token=exporter, timeout=timeout).status,
+                ]
+
+            pre = retention_readback()
             hold.write_text(json.dumps({"schema": HOLD_SCHEMA, "request_ids": [ids[1]], "run_ids": [held_run]}))
             managed = [Path(config.data_dir) / item.name for item in MANAGED_FILES]
             before_report = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in managed}
@@ -755,7 +767,7 @@ def isolated(
             report = RecordRetention(config.data_dir, **options).run(now=future)
             report_unchanged = before_report == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in managed}
             deleted = RecordRetention(config.data_dir, enforce=True, **options).run(now=future)
-            post = [request("GET", public + suffix, timeout=timeout).status for suffix in ("", "/evidence")]
+            post = retention_readback()
             events = document(request("GET", platform_url + "/api/runtime/events", timeout=timeout))
             held = request("GET", platform_url + "/api/runtime/requests/" + ids[1], timeout=timeout).status
             cases.append(
@@ -917,25 +929,27 @@ def isolated(
             port = gateway.address[1]
             gateway.stop()
             gateway = None
-            auth["principals"][1]["disabled"] = True
+            for principal in auth["principals"][1:]:
+                principal["disabled"] = True
             auth_path.write_text(json.dumps(auth))
             config = replace(config, gateway_port=port)
             gateway = start(config)
             denied_detail = request("GET", platform_url + "/api/runtime/requests/" + ids[1], timeout=timeout).status
             denied_list = request("GET", platform_url + "/api/runtime/events", timeout=timeout).status
             denied_evidence = request(
-                "GET", platform_url + "/api/runtime/requests/" + ids[1] + "/evidence", timeout=timeout
+                "GET", gateway_url + "/api/requests/" + ids[1] + "/evidence", token=exporter, timeout=timeout
             ).status
             gateway.stop()
             gateway = None
-            auth["principals"][1]["disabled"] = False
+            for principal in auth["principals"][1:]:
+                principal["disabled"] = False
             auth_path.write_text(json.dumps(auth))
             gateway = start(config)
             recovered = request("GET", platform_url + "/api/runtime/requests/" + ids[1], timeout=timeout).status
             cases.append(
                 fact(
                     "A4-AUTH-FRESH",
-                    [denied_detail, denied_list, denied_evidence, recovered] == [502, 502, 502, 200],
+                    [denied_detail, denied_list, denied_evidence, recovered] == [502, 502, 401, 200],
                     {
                         "disabled_detail": denied_detail,
                         "disabled_list": denied_list,

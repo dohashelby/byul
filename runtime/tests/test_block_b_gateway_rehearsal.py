@@ -215,14 +215,14 @@ class BlockBHttpTests(AuthHttpBase):
         route = "/api/observations"
         status, summary = observation(route, VIEWER_TOKEN)
         self.assertEqual(status, 200)
-        explained, = summary["observations"]
+        explained, = [row for row in summary["observations"] if row.get("event_key") == event_key]
         self.assertEqual(explained["event_key"], event_key)
         self.assertFalse({"process", "identity", "pod", "binary", "request_attribution"} & explained.keys())
         for token in (INFERENCE_TOKEN, VIEWER_TOKEN):
             self.assertEqual(observation(route + "/evidence", token)[0], 403)
         status, complete = observation(route + "/evidence", exporter)
         self.assertEqual(status, 200)
-        raw, = complete["observations"]
+        raw, = [row for row in complete["observations"] if row.get("event_key") == event_key]
         self.assertEqual((raw["event_key"], raw["process"]["pid"]), (event_key, 42))
 
         journal = (self.data_dir / "gateway_records.jsonl").read_bytes()

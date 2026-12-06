@@ -11,7 +11,9 @@ from unittest.mock import Mock
 from serving_runtime.gateway.backend import _read_credential
 from serving_runtime.gateway.http_handler import Handler
 from serving_runtime.gateway.request_flow import RequestFlow
-from serving_runtime.observation.window_reader import read_gateway_candidates_window, read_jsonl_window
+from serving_runtime.observation.window_reader import (
+    make_stage_latency_filter, read_gateway_candidates_window, read_jsonl_window,
+)
 from serving_runtime.target.target import _within_lookup_grace
 
 
@@ -88,3 +90,8 @@ class FreezeRecheckTests(unittest.TestCase):
         serve_incident_window(handler, "/api/incidents/stage-latency",
                               "start_at=a&end_at=b&min_stage_duration_ms=10.5")
         self.assertEqual(handler.dependencies.incident_query.call_args.kwargs["min_stage_duration_ms"], 10.5)
+
+    def test_large_finite_stage_threshold_keeps_loss_markers(self):
+        keep = make_stage_latency_filter(1e308, frozenset({"tokenize"}), lambda _: None)
+        self.assertFalse(keep({"stage": "tokenize", "cpu_ns": 1_000_000}))
+        self.assertTrue(keep({"record_kind": "audit_span_loss"}))

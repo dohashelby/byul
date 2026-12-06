@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+from math import isfinite
 from pathlib import Path
 import re
 from typing import Any
@@ -731,8 +732,8 @@ def query_stage_latency_window(
     gw_start, gw_end = timestamp(start_at), timestamp(end_at)
     if gw_start is None or gw_end is None or gw_start > gw_end:
         raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")
-    if min_stage_duration_ms < 0:
-        raise ValueError("min_stage_duration_ms must be non-negative")
+    if not isfinite(min_stage_duration_ms) or min_stage_duration_ms < 0:
+        raise ValueError("min_stage_duration_ms must be finite and non-negative")
 
     opts = read_options or WindowReadOptions()
     eng_start, eng_end, clock_state = widen_engine_window(gw_start, gw_end, clock_sample)

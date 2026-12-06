@@ -479,7 +479,8 @@ def make_stage_latency_filter(
     allowed_stages: frozenset[str],
     timestamp_fn: Callable[[object], datetime | None],
 ) -> Callable[[dict[str, Any]], bool]:
-    min_ns = int(min_stage_duration_ms * 1_000_000.0)
+    numerator, denominator = min_stage_duration_ms.as_integer_ratio()
+    min_ns = numerator * 1_000_000 // denominator
 
     def _raw_bytes_filter(line: bytes) -> bool:
         if b'"audit_span_loss"' in line:

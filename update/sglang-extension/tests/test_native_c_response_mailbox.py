@@ -84,6 +84,29 @@ def test_changed_control_cannot_close_or_replay_another_case(tmp_path):
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+@pytest.mark.parametrize('seal_present',[False,True])
+def test_existing_close_grace_bounds_an_inflight_example_even_after_seal_is_received(tmp_path,version,seal_present,monkeypatch):
+    p,boot,c,app,files,read,write,*_=setup(tmp_path,version)
+    with native.open_native_session(p,bootstrap=boot,read=read,write=write):
+        # State-machine calibration only: no request/handler event is invented.
+        c.monitor.active=1
+        if seal_present:
+            files[mailbox.SEAL]=canonical_json({'schema':'guard-sglang-response-native-control/1',
+                'bootstrap_sha256':c.boot_sha,'context':c.context,'action':'seal',
+                'arm_sha256':c.arm_sha,'scope_sha256':c.monitor.scope_sha256})
+        try:
+            c.poll_once();assert c.state=='ARMED' and mailbox.DONE not in files
+            original=mailbox.time
+            monkeypatch.setattr(mailbox,'time',types.SimpleNamespace(monotonic=original.monotonic,sleep=original.sleep,
+                monotonic_ns=lambda:c.monitor.prepared['end_ns']+31*10**9))
+            c.poll_once()
+            assert c.state=='FAILED' and c.monitor.closed
+            assert mailbox.ERROR in files and mailbox.DONE not in files and not c.monitor.rows
+            assert sys.monitoring.get_tool(5) is None
+        finally:c.monitor.active=0
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
 @pytest.mark.parametrize('field',['end_ns','max_requests'])
 def test_armed_original_must_keep_exact_selected_bootstrap_window_and_request_budget_before_dispatch(tmp_path,version,field):
     p,boot,c,app,files,read,write,*_=setup(tmp_path,version)

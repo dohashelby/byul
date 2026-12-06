@@ -25,8 +25,9 @@ def read_metadata(base,directory,name,*,limit=128*1024):
     """Bounded original private metadata read; not source-PID authentication.
 
     Caller must bind directory/name to its existing current target/session.
-    Only a genuinely absent file returns None. Ownership/replacement/read
-    failures remain exceptions; the helper never invents an absent event.
+    An absent or proven in-progress control publication returns None (not yet
+    committed). Ownership/replacement/read failures remain exceptions; this
+    control readiness result never proves that an audit event was absent.
     """
     _filename(name,limit);fd=base._open_directory(directory)
     try:
@@ -37,7 +38,20 @@ def read_metadata(base,directory,name,*,limit=128*1024):
         try:
             before=os.fstat(source)
             if (not stat.S_ISREG(before.st_mode) or before.st_uid!=os.geteuid() or stat.S_IMODE(before.st_mode)!=0o600
-                    or before.st_nlink!=1 or not 0<before.st_size<=limit):raise ValueError('private_control')
+                    or not 0<before.st_size<=limit):raise ValueError('private_control')
+            if before.st_nlink!=1:
+                if before.st_nlink!=2 or name not in {READY,ARM,ARMED,SEAL,ABORT,DONE,ERROR}:raise ValueError('private_control')
+                try:pending=os.stat('.'+name+'.pending',dir_fd=fd,follow_symlinks=False)
+                except FileNotFoundError:pending=None
+                if pending is not None:
+                    if stamp(before)!=stamp(pending):raise ValueError('control_changed')
+                    return None  # Same private hardlink: atomic commit not finished.
+                # The publisher may have removed its staging link between the
+                # two stats. Accept only that same inode's link-count transition.
+                current=os.fstat(source)
+                identity=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_mode,s.st_size,s.st_mtime_ns)
+                if current.st_nlink!=1 or identity(before)!=identity(current):raise ValueError('control_changed')
+                before=current
             raw=os.read(source,limit+1);after=os.fstat(source);current=os.stat(name,dir_fd=fd,follow_symlinks=False)
             if len(raw)!=before.st_size or stamp(before)!=stamp(after) or stamp(before)!=stamp(current):raise ValueError('control_changed')
             return raw
@@ -53,9 +67,17 @@ def write_metadata(base,directory,name,raw):
     try:
         owner=os.fstat(fd)
         if owner.st_uid!=os.geteuid() or stat.S_IMODE(owner.st_mode)!=0o700:raise ValueError('private_control')
-        out=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
-        with os.fdopen(out,'wb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
-        os.fsync(fd)
+        pending='.'+name+'.pending'
+        out=os.open(pending,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
+        created=os.fstat(out)
+        try:
+            with os.fdopen(out,'wb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
+            # Exclusive commit: a previous final original can never be replaced.
+            os.link(pending,name,src_dir_fd=fd,dst_dir_fd=fd,follow_symlinks=False)
+        finally:
+            current=os.stat(pending,dir_fd=fd,follow_symlinks=False)
+            if (current.st_dev,current.st_ino)!=(created.st_dev,created.st_ino):raise ValueError('control_changed')
+            os.unlink(pending,dir_fd=fd);os.fsync(fd)
     finally:os.close(fd)
 
 
@@ -128,9 +150,9 @@ class DeferredController:
                         'arm_sha256':self.arm_sha,'scope_sha256':self.monitor.scope_sha256,'preparation':prepared}))
                     self.state='ARMED';return
                 if raw is None or sha(raw)!=self.arm_sha:raise ValueError('arm_replaced')
+                if time.monotonic_ns()>self.monitor.prepared['end_ns']+30*10**9:raise ValueError('seal_timeout')
                 seal=self.read(SEAL)
                 if seal is None:
-                    if time.monotonic_ns()>self.monitor.prepared['end_ns']+30*10**9:raise ValueError('seal_timeout')
                     return
                 command=self._command(seal,'seal')
                 if command['arm_sha256']!=self.arm_sha or command['scope_sha256']!=self.monitor.scope_sha256:

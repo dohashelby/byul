@@ -60,3 +60,30 @@ def test_POSIX_private_arm_seal_and_current_process_original_use_real_file_permi
     assert c.state=='DONE' and all(stat.S_IMODE(f.stat().st_mode)==0o600 for f in directory.iterdir())
     packet=json.loads(raw);assert review_native_response_recording(raw,prepared=p,wire_packet=wire(p,packet))['cases'][0]['native_handler_conversion_builder_complete']
     assert b'EXAMPLE-private-POSIX-control' not in b''.join(f.read_bytes() for f in directory.iterdir())
+
+
+def test_POSIX_control_atomic_commit_is_pending_until_staging_link_removed_and_never_replaces_original(tmp_path,monkeypatch):
+    import threading,types
+    assert sys.platform=='linux' and sys.version_info[:3]==(3,12,3)
+    directory=tmp_path/'publication';directory.mkdir(mode=0o700);linked=threading.Event();release=threading.Event();errors=[]
+    real_os=mailbox.os
+    def paused_link(*args,**kwargs):
+        real_os.link(*args,**kwargs);linked.set()
+        if not release.wait(10):raise RuntimeError('EXAMPLE-local-test-release-timeout')
+    proxy=types.SimpleNamespace(**vars(real_os));proxy.link=paused_link
+    monkeypatch.setattr(mailbox,'os',proxy)  # Only this module; real filesystem calls, not global os patch.
+    raw=b'{"schema":"EXAMPLE-private-publication"}'
+    def publish():
+        try:mailbox.write_metadata(base,str(directory),mailbox.READY,raw)
+        except Exception as error:errors.append(type(error).__name__)
+    thread=threading.Thread(target=publish);thread.start()
+    try:
+        assert linked.wait(10)
+        assert mailbox.read_metadata(base,str(directory),mailbox.READY) is None
+    finally:release.set();thread.join(10)
+    assert not thread.is_alive() and not errors
+    assert mailbox.read_metadata(base,str(directory),mailbox.READY)==raw
+    assert (directory/mailbox.READY).stat().st_nlink==1
+    assert not (directory/('.'+mailbox.READY+'.pending')).exists()
+    with pytest.raises(FileExistsError):mailbox.write_metadata(base,str(directory),mailbox.READY,b'{}')
+    assert mailbox.read_metadata(base,str(directory),mailbox.READY)==raw

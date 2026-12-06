@@ -121,6 +121,10 @@ REVIEWED_PREPARED_CASES = {"LIF-10": "request_termination"}
 # Exact optional settings a reviewed entry may also carry. LIF-10 may ask its lifecycle reader for the
 # read-only node image proof (`executors.node_image_proof.PROFILE`), which only adds a verification.
 REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1"}}
+# Optional input files a reviewed entry may also carry (a non-empty path; the run binding hashes
+# the file and its assets). PLT-01·PLT-04 may name the prepared owned worker probe manifest
+# (`collectors.worker_security.prepare_assets`); without it they keep the container-only path.
+REVIEWED_OPTIONAL_FILES = {"PLT-01": "worker_prepared", "PLT-04": "worker_prepared"}
 REVIEWED_RECORD_CASES = {
     "OBS-01": ("required_event_record", RECORD_SNAPSHOT_OPTIONS["OBS-01"]),
     "OBS-11": ("log_integrity", COLLECTION_STATUS_SNAPSHOT_OPTION),

@@ -99,6 +99,8 @@ ORDER = tuple(ROOTS)
 IMPORT_ROOTS = {'engine_callbacks'}
 PROFILER_TRACES = '/guard-profiler-traces'
 RECORD_TRANSPORT = '/guard-record-transport'
+WORKER_SECURITY_ROOT = '/guard-worker-security'
+SECURITY_SENTINEL_DENIED = '/guard-security-denied'
 # Closed list of mounts a campaign engine Pod may add for the sensors: {name: (mountPath, readOnly)}.
 # Order matters: a parent mount precedes its nested mounts.
 OVERLAY_MOUNTS = {
@@ -111,12 +113,21 @@ OVERLAY_MOUNTS = {
     'profiler-traces': (PROFILER_TRACES, False),
     # PLT-09 lab transport: the engine's CA and sender certificate.
     'record-transport': (RECORD_TRANSPORT, True),
+    # PLT-01·PLT-04 owned worker probe (`vllm_worker_security_sensor`): its assets, its owned
+    # record sink and the read-only sentinel directory its harmless write test must be denied.
+    'worker-security': (WORKER_SECURITY_ROOT, True),
+    'worker-security-data': (WORKER_SECURITY_ROOT + '/data', False),
+    'security-sentinel-denied': (SECURITY_SENTINEL_DENIED, True),
 }
 REQUIRED_MOUNTS = {'sensor-chain'}
 # Each chain part and the mounts it needs. Callback rows go to the lifecycle data root as well.
 PART_MOUNTS = {'lifecycle': {'lifecycle-assets', 'lifecycle-data', 'profiler-traces'},
                'engine_callbacks': {'engine-callbacks', 'lifecycle-data'},
-               'native_input': {'native-input', 'native-input-data'}}
+               'native_input': {'native-input', 'native-input-data'},
+               'worker_security': {'worker-security', 'worker-security-data', 'security-sentinel-denied'}}
+# Parts the overlay env never names (no env key, no import root): a target declares them by
+# declaring every one of their mounts (`sensor_overlay_target.declaration`).
+MOUNT_DECLARED_PARTS = frozenset({'native_input', 'worker_security'})
 # The two parts whose import Finders the chain composes.
 COMPOSED_PARTS = ('lifecycle', 'engine_callbacks')
 MODULE_NAME = r'[A-Za-z_][\w.]*'

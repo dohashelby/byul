@@ -80,8 +80,14 @@ def test_ownership_must_equal_the_approved_table_before_any_boot():
              "stack_refused": {"vllm.v1.executor.multiproc_executor": ["WorkerProc.x"]}}
     chain = {"import_ownership": table, "sitecustomize_sha256": "a" * 64, "parts": [{"name": "lifecycle"}]}
     # The literal table is copied from a reviewed host-computed chain-ownership.json, never hand-written.
-    assert rq.APPROVED_CHAIN_OWNERSHIP == {}
-    assert rq.ownership_check("0.31.0", chain)["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED"]
+    assert rq.ownership_check("0.31.0", chain, {})["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED"]
+    # The reviewed table (copied from requalify-2760c67eb480): the same for both releases, nothing refused,
+    # and a different chain is a change, never silently accepted.
+    real = rq.APPROVED_CHAIN_OWNERSHIP
+    assert set(real) == {"0.30.0", "0.31.0"} and real["0.30.0"] == real["0.31.0"]
+    assert real["0.31.0"]["native_refused"] == {} and real["0.31.0"]["stack_refused"] == {}
+    assert rq.ownership_check("0.31.0", chain)["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_CHANGED"]
+    assert rq.ownership_check("0.32.0", chain)["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED"]
     assert rq.ownership_check("0.31.0", chain, {"0.31.0": deepcopy(table)})["codes"] == []
     reordered = deepcopy(table)
     reordered["stacked"]["vllm.v1.worker.gpu_model_runner"].reverse()
@@ -500,6 +506,9 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
         check = rq.ownership_check
         monkeypatch.setattr(rq, "ownership_check",
                             lambda version, chain, approved=None: check(version, chain, {version: chain["import_ownership"]}))
+    else:
+        # The unapproved path: no reviewed table at all.
+        monkeypatch.setattr(rq, "APPROVED_CHAIN_OWNERSHIP", {})
 
     def create(kubeconfig, document):
         created.append(document)

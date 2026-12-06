@@ -53,7 +53,88 @@ REJECTION_CODES = (400, 422)
 # wrappers, callback innermost); the literal table is not written by hand. It is copied from the
 # host-computed `chain-ownership.json` of these exact chain bytes after review; until then the run
 # refuses before any boot (`REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED`).
-APPROVED_CHAIN_OWNERSHIP: dict[str, dict] = {}
+# Copied from requalify-2760c67eb480/requalify/chain-ownership.json (sha256 926b8715…e76d, commit
+# 0c651642, 2026-12-06) after review: both versions identical, native_refused and stack_refused
+# empty, input_processor stacked (callback innermost, native-input outermost).
+APPROVED_CHAIN_OWNERSHIP: dict[str, dict] = {
+    "0.30.0": {
+        "callback_owned": [],
+        "composed": [
+            "vllm.model_executor.model_loader.default_loader",
+            "vllm.model_executor.models.qwen2",
+            "vllm.profiler.wrapper",
+            "vllm.v1.core.kv_cache_manager",
+            "vllm.v1.core.sched.scheduler",
+            "vllm.v1.engine.async_llm",
+            "vllm.v1.engine.core",
+            "vllm.v1.engine.core_client",
+            "vllm.v1.engine.input_processor",
+            "vllm.v1.executor.multiproc_executor",
+            "vllm.v1.worker.gpu.model_runner",
+            "vllm.v1.worker.gpu.states",
+            "vllm.v1.worker.gpu_worker"
+        ],
+        "native_composed": [
+            "vllm.entrypoints.openai.completion.serving"
+        ],
+        "native_refused": {},
+        "native_stacked": {
+            "vllm.v1.engine.input_processor": [
+                "InputProcessor._validate_model_input",
+                "InputProcessor.process_inputs"
+            ]
+        },
+        "stack_refused": {},
+        "stacked": {
+            "vllm.v1.worker.gpu_input_batch": [
+                "InputBatch.remove_request"
+            ],
+            "vllm.v1.worker.gpu_model_runner": [
+                "GPUModelRunner._model_forward",
+                "GPUModelRunner._update_states"
+            ]
+        }
+    },
+    "0.31.0": {
+        "callback_owned": [],
+        "composed": [
+            "vllm.model_executor.model_loader.default_loader",
+            "vllm.model_executor.models.qwen2",
+            "vllm.profiler.wrapper",
+            "vllm.v1.core.kv_cache_manager",
+            "vllm.v1.core.sched.scheduler",
+            "vllm.v1.engine.async_llm",
+            "vllm.v1.engine.core",
+            "vllm.v1.engine.core_client",
+            "vllm.v1.engine.input_processor",
+            "vllm.v1.executor.multiproc_executor",
+            "vllm.v1.worker.gpu.model_runner",
+            "vllm.v1.worker.gpu.states",
+            "vllm.v1.worker.gpu_worker"
+        ],
+        "native_composed": [
+            "vllm.entrypoints.openai.completion.serving"
+        ],
+        "native_refused": {},
+        "native_stacked": {
+            "vllm.v1.engine.input_processor": [
+                "InputProcessor._validate_model_input",
+                "InputProcessor.process_inputs"
+            ]
+        },
+        "stack_refused": {},
+        "stacked": {
+            "vllm.v1.worker.gpu_input_batch": [
+                "InputBatch.remove_request"
+            ],
+            "vllm.v1.worker.gpu_model_runner": [
+                "GPUModelRunner._model_forward",
+                "GPUModelRunner._update_states"
+            ]
+        }
+    }
+}
+
 # Callback GAP codes of the last campaign export of each version (the "no new gap" baseline).
 # A version without a row has an empty baseline: every GAP code of the run is new.
 CALLBACK_GAP_BASELINE: dict[str, frozenset] = {}

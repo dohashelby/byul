@@ -11,7 +11,7 @@ from typing import Any, Iterable
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.enforcement.process_events import EventError, exec_process, process_exit, process_metadata
 from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
-from serving_runtime.observation.store import JsonlStore
+from serving_runtime.observation.store import JsonlStore, unique_event_keys
 
 
 SCHEMA = "runtime-observation/1.0"
@@ -708,6 +708,7 @@ class ObservationQuery:
                     "rule_ids requires source=tetragon and 1 through 5 distinct TG rule IDs; cannot combine with rule_id"
                 )
         records, corrupt, history_truncated = self.store.read_recent()
+        records, duplicate_event_keys = unique_event_keys(records)
         filtered = [
             item
             for item in records
@@ -765,6 +766,7 @@ class ObservationQuery:
             "observations": observations,
             "corrupt_lines": len(corrupt),
             "corrupt_details": corrupt[:20],
+            "duplicate_event_keys": duplicate_event_keys,
             "window": {
                 "truncated": history_truncated,
                 "counts_lower_bound": history_truncated,

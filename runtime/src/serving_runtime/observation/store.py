@@ -15,6 +15,22 @@ _PATH_LOCKS: dict[str, threading.RLock] = {}
 _PATH_LOCKS_GUARD = threading.Lock()
 
 
+def unique_event_keys(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Keep the first retained row per event key within one bounded query."""
+    seen: set[str] = set()
+    unique = []
+    duplicates = 0
+    for record in records:
+        key = record.get("event_key")
+        if isinstance(key, str) and key:
+            if key in seen:
+                duplicates += 1
+                continue
+            seen.add(key)
+        unique.append(record)
+    return unique, duplicates
+
+
 def _lock_for(path: Path) -> threading.RLock:
     # Several modules open their own JsonlStore on the same file. One lock per
     # path keeps a retention rewrite from racing their appends in this process.

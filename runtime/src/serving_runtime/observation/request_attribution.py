@@ -20,6 +20,7 @@ from serving_runtime.observation.plugin_attribution import (
     read_slots_from_dir,
 )
 from serving_runtime.observation.relay_gaps import read_relay_gap_coverage
+from serving_runtime.observation.store import unique_event_keys
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
     read_engine_audit_window,
@@ -694,6 +695,14 @@ def _read_incident_audit(
     return records, coverage
 
 
+def _normalized_unique_observations(rows: list[dict], coverage: dict) -> list[dict]:
+    parse_errors = [0]
+    unique, duplicates = unique_event_keys([_normalize_raw_tetragon_row(row, parse_errors) for row in rows])
+    coverage["duplicate_event_keys"] = duplicates
+    coverage["corrupt_lines"] = int(coverage.get("corrupt_lines", 0)) + parse_errors[0]
+    return unique
+
+
 def attribute_incident_window(
     *,
     gateway_records_path: str | Path,
@@ -718,9 +727,7 @@ def attribute_incident_window(
         margin_s=0.0,
         max_read_bytes=opts.max_read_bytes,
     )
-    parse_errors = [0]
-    obs_rows = [_normalize_raw_tetragon_row(row, parse_errors) for row in obs_rows]
-    obs_cov["corrupt_lines"] = int(obs_cov.get("corrupt_lines", 0)) + parse_errors[0]
+    obs_rows = _normalized_unique_observations(obs_rows, obs_cov)
     obs_rows = _filter_obs_by_pod(obs_rows, pod)
     gw_path = Path(gateway_records_path)
     gw_rows, gw_cov = read_gateway_window(

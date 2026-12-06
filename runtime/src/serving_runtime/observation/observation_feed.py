@@ -17,6 +17,7 @@ from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.enforcement.events import UNSUPPORTED_TETRAGON_EVENT, transform_lines_with_loss
 
 from serving_runtime.observation.collectors import CollectionFailure, NoCollectionUpdate
+from serving_runtime.observation.event_key_index import EventKeyIndex
 from serving_runtime.observation.relay_gap_log import recent_summary
 from serving_runtime.observation.store import JsonlStore
 
@@ -107,6 +108,9 @@ class ObservationFeed:
         self._seen: deque[str] = deque(maxlen=self._SEEN_LIMIT)
         self._seen_set: set[str] = set()
         self._load_existing_keys()
+        # A fresh Gateway has no historical keys. Delay creating the binary
+        # index until a journal exists or the first event must be appended.
+        self._key_index = EventKeyIndex(self.store) if self.store.path.exists() else None
         self._load_checkpoint()
 
     def _remember(self, key: str) -> None:
@@ -626,6 +630,10 @@ class ObservationFeed:
         )
 
     def collect(self) -> tuple[dict[str, Any], str]:
+        if self._key_index is None and self.store.path.exists():
+            self._key_index = EventKeyIndex(self.store)
+        elif self._key_index is not None:
+            self._key_index.sync()
         heartbeat, writer_started_at = self._read_heartbeat()
         identity_index = None
         if self.kind == "tetragon" and self.identity_path is not None:
@@ -769,7 +777,9 @@ class ObservationFeed:
                 + b"\0"
                 + raw_line
             ).hexdigest()
-            if event_key in self._seen_set:
+            if event_key in self._seen_set or (
+                self._key_index is not None and self._key_index.contains(event_key)
+            ):
                 duplicate_count += 1
                 continue
             if self._await_identity_sample(item, identity_index):
@@ -787,10 +797,18 @@ class ObservationFeed:
                 continue
             item["event_key"] = event_key
             try:
-                if item.get("observation_purpose") == "health_check":
-                    self._save_health_receipt(item)
-                else:
-                    self.store.append(item)
+                with self.store.locked():
+                    if self._key_index is None and item.get("observation_purpose") != "health_check":
+                        self._key_index = EventKeyIndex(self.store)
+                    if self._key_index is not None and self._key_index.contains(event_key):
+                        duplicate_count += 1
+                        continue
+                    if item.get("observation_purpose") == "health_check":
+                        self._save_health_receipt(item)
+                    else:
+                        self.store.append(item)
+                        assert self._key_index is not None
+                        self._key_index.note_append(event_key)
             except OSError as error:
                 raise self._storage_failure(error, "event_record", heartbeat) from error
             self._remember(event_key)

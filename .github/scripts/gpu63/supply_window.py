@@ -307,24 +307,45 @@ def _host_dirs(base):
     return scratch, assets, journals, control
 
 
+# The lab node's schedulable CPU (millicores). g6.2xlarge has 8 vCPU, but the kubelet reserves
+# systemReserved 1 CPU + kubeReserved 1 CPU (lab/02-cluster.sh), so the node's allocatable is 6
+# (measured: build-20261203-t1 nodes.yaml `allocatable.cpu: "6"`). The kube-system Pods request
+# 0.86 CPU of it (same build, system-pods.json: apiserver 250m, controller-manager 200m,
+# scheduler 100m, etcd 100m, coredns 2x100m, tetragon-operator 10m). Used only by the tests that
+# check the window Pods fit; the live check (`node_fit`) reads the node itself.
+NODE_ALLOCATABLE_CPU_M = 6000
+SYSTEM_REQUEST_CPU_M = 860
 # All role Pods of a side (two per GPU-less window check, plus the one window GPU Pod) stay up
-# together while guard reads them, on one 8-vCPU / 32-GiB node: `open_side` runs one producer at a
-# time and an idle role Pod only keeps its serve loop, so the requests stay small enough for every
-# window Pod to be scheduled together (5 checks x 2 roles + 1 GPU Pod = 5.5 CPU, 22Gi requested);
-# the limits leave the running producer room.
-ROLE_RESOURCES = {"requests": {"cpu": "500m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
-# The window GPU Pod: one GPU, the same small request as a role Pod (it boots the engine before any
-# GPU-less role Pod exists and idles afterwards), and the lab reference limits for an engine boot.
+# together while guard reads them: `open_side` runs one producer at a time and an idle role Pod
+# only keeps its serve loop, so the requests stay small enough for every window Pod to be
+# scheduled together; the limits leave the running producer room. Pair run 0.32→0.33 (12-06):
+# with 500m each, 0.86 + 0.5 (GPU Pod) + 10 x 0.5 = 6.36 CPU > 6 allocatable, so the side's tenth
+# role Pod could never be scheduled (that run's SUP-12 normal, the ninth, failed before it for a
+# reason its report did not keep). 400m: 0.86 + 0.5 + 10 x 0.4 = 5.36.
+ROLE_RESOURCES = {"requests": {"cpu": "400m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
+# The before-main role Pods (SUP-03, SUP-04) boot while the version's main engine and the
+# campaign Pods are still up (`run_before` runs after main-ready, without `remove_main`): the
+# main side requests 0.86 (system) + 4 (reference engine profile) + 0.1 (engine-test-probe)
+# + 0.04 (record collector and sink) + 0.12 (gateway and relay) + 0.05 (external probe)
+# = 5.17 CPU of 6, and all four before role Pods stay up until `close_before_side`. Pair run
+# 0.32→0.33 (12-06): with 500m each (and 200m per record Pod) the first before role Pod already
+# needed 6.03 CPU and stayed Pending until `kubectl wait` gave up after 135 s, for both checks.
+# An idle before role Pod waits for its request file; the limits leave the probe its room.
+BEFORE_ROLE_RESOURCES = {"requests": {"cpu": "100m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
+# What the main side keeps requested while the before window is open (see above), in millicores.
+MAIN_SIDE_REQUEST_CPU_M = 860 + 4000 + 100 + 40 + 120 + 50
+# The window GPU Pod: one GPU, a small request (it boots the engine before any GPU-less role Pod
+# exists and idles afterwards; counted in the side's sum above), and the lab reference limits for an engine boot.
 GPU_RESOURCES = {"requests": {"nvidia.com/gpu": "1", "cpu": "500m", "memory": "2Gi"},
                  "limits": {"nvidia.com/gpu": "1", "cpu": "8", "memory": "24Gi"}}
 
 
-def role_pod(pod):
-    """The supply-lab producer Pod without a GPU and with role-window resources."""
+def role_pod(pod, resources=None):
+    """The supply-lab producer Pod without a GPU and with role-window resources (or `resources`)."""
     container, = pod["spec"]["containers"]
     if "runtimeClassName" in pod["spec"] or any("nvidia.com/gpu" in part for part in container["resources"].values()):
         raise ValueError("SUPPLY_WINDOW_ROLE_POD_GPU_ASSIGNED")
-    container["resources"] = json.loads(json.dumps(ROLE_RESOURCES))
+    container["resources"] = json.loads(json.dumps(ROLE_RESOURCES if resources is None else resources))
     return pod
 
 
@@ -364,6 +385,143 @@ FAILURE_LOG_CHARS = 2000
 
 def _short(value):
     return value[:FAILURE_TEXT_LIMIT] if type(value) is str else None
+
+
+_BINARY_UNITS = {"Ki": 2 ** 10, "Mi": 2 ** 20, "Gi": 2 ** 30, "Ti": 2 ** 40}
+_DECIMAL_UNITS = {"k": 10 ** 3, "M": 10 ** 6, "G": 10 ** 9, "T": 10 ** 12}
+
+
+def cpu_millis(value):
+    """A Kubernetes CPU quantity ("500m", "4", "0.5"; empty or absent is 0) in millicores, rounded up."""
+    from decimal import Decimal, ROUND_CEILING
+    value = (value or "").strip()
+    if not value:
+        return 0
+    if value.endswith("m"):
+        return int(Decimal(value[:-1]).to_integral_value(rounding=ROUND_CEILING))
+    return int((Decimal(value) * 1000).to_integral_value(rounding=ROUND_CEILING))
+
+
+def memory_bytes(value):
+    """A Kubernetes memory quantity ("2Gi", "128Mi", "26376344Ki", "1G", "1024"; empty is 0) in bytes."""
+    from decimal import Decimal, ROUND_CEILING
+    value = (value or "").strip()
+    if not value:
+        return 0
+    for units in (_BINARY_UNITS, _DECIMAL_UNITS):
+        for suffix, factor in units.items():
+            if value.endswith(suffix):
+                return int((Decimal(value[:-len(suffix)]) * factor).to_integral_value(rounding=ROUND_CEILING))
+    if value.endswith("m"):
+        return int((Decimal(value[:-1]) / 1000).to_integral_value(rounding=ROUND_CEILING))
+    return int(Decimal(value).to_integral_value(rounding=ROUND_CEILING))
+
+
+def _effective(containers, init, overhead):
+    """A Pod's scheduling request: max(sum of containers, largest init container) plus the overhead."""
+    cpu = max(sum(row[0] for row in containers), max((row[0] for row in init), default=0)) + overhead[0]
+    memory = max(sum(row[1] for row in containers), max((row[1] for row in init), default=0)) + overhead[1]
+    return cpu, memory
+
+
+def _requests(rows):
+    out = []
+    for part in rows.split(";"):
+        if part:
+            cpu, _, memory = part.partition(",")
+            out.append((cpu_millis(cpu), memory_bytes(memory)))
+    return out
+
+
+def pod_need(pod):
+    """The scheduling request (millicores, bytes) of a Pod document this front step creates."""
+    def rows(containers):
+        return [(cpu_millis(c.get("resources", {}).get("requests", {}).get("cpu")),
+                 memory_bytes(c.get("resources", {}).get("requests", {}).get("memory"))) for c in containers]
+    overhead = pod["spec"].get("overhead") or {}
+    return _effective(rows(pod["spec"]["containers"]), rows(pod["spec"].get("initContainers", [])),
+                      (cpu_millis(overhead.get("cpu")), memory_bytes(overhead.get("memory"))))
+
+
+# One line per Pod that is not finished: namespace/name, node, deletion time, container requests,
+# init container requests and the Pod overhead (what the scheduler sums for a node).
+POD_REQUESTS_JSONPATH = (
+    r'{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"\t"}{.spec.nodeName}{"\t"}'
+    r'{.metadata.deletionTimestamp}{"\t"}'
+    r'{range .spec.containers[*]}{.resources.requests.cpu}{","}{.resources.requests.memory}{";"}{end}{"\t"}'
+    r'{range .spec.initContainers[*]}{.resources.requests.cpu}{","}{.resources.requests.memory}{";"}{end}{"\t"}'
+    r'{.spec.overhead.cpu}{","}{.spec.overhead.memory}{"\n"}{end}')
+NODE_LARGEST_PODS = 12
+
+
+def node_room(stock, kubeconfig, need):
+    """The single lab node's allocatable CPU and memory, what its unfinished Pods request, and `need`.
+
+    Diagnostic snapshot (not evidence), the numbers `kubectl describe node` shows under
+    "Allocated resources", plus the largest requesters and any Pod not yet scheduled.
+    """
+    nodes = stock.read(kubeconfig, "get", "nodes")["items"]
+    out = {"need_cpu_m": need[0], "need_memory_bytes": need[1], "nodes": len(nodes)}
+    if len(nodes) != 1:
+        return out
+    node = nodes[0]
+    name = node["metadata"]["name"]
+    allocatable = node["status"]["allocatable"]
+    raw = stock.kube(kubeconfig, "get", "pods", "-A", "--field-selector=status.phase!=Succeeded,status.phase!=Failed",
+                     "-o", "jsonpath=" + POD_REQUESTS_JSONPATH)
+    cpu = memory = terminating_cpu = terminating_memory = 0
+    largest, unscheduled = [], []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) != 6:
+            raise ValueError("SUPPLY_WINDOW_NODE_REQUESTS_UNREADABLE")
+        pod, node_name, deleting, containers, init, overhead = parts
+        o_cpu, _, o_memory = overhead.partition(",")
+        request = _effective(_requests(containers), _requests(init), (cpu_millis(o_cpu), memory_bytes(o_memory)))
+        if not node_name:
+            unscheduled.append(pod)
+            continue
+        if node_name != name:
+            continue
+        cpu += request[0]
+        memory += request[1]
+        if deleting:
+            terminating_cpu += request[0]
+            terminating_memory += request[1]
+        largest.append((request[0], pod))
+    out.update(node=name, allocatable_cpu_m=cpu_millis(allocatable.get("cpu")),
+               allocatable_memory_bytes=memory_bytes(allocatable.get("memory")),
+               requested_cpu_m=cpu, requested_memory_bytes=memory,
+               terminating_cpu_m=terminating_cpu, terminating_memory_bytes=terminating_memory,
+               largest_cpu_m={pod: value for value, pod in sorted(largest, reverse=True)[:NODE_LARGEST_PODS]},
+               unscheduled=sorted(unscheduled)[:FAILURE_EVENTS])
+    return out
+
+
+def node_fit(stock, kubeconfig, pod, track=None):
+    """Before a window role Pod is created: record the node's room and stop at once if it cannot fit.
+
+    The scheduler places a Pod only while the requests of the Pods on the node plus its own stay
+    within the node's allocatable; nothing frees room during a window, so such a Pod would stay
+    Pending until `kubectl wait` gives up (pair run 0.32→0.33: 135 s per before role, both checks).
+    Room still held by terminating Pods is not counted against the new Pod. A snapshot that
+    cannot be read changes nothing (the wait decides as before). Diagnostic only, not evidence.
+    """
+    try:
+        room = node_room(stock, kubeconfig, pod_need(pod))
+    except Exception as error:  # noqa: BLE001 - the snapshot is a diagnostic; the Pod wait still decides
+        room = {"unavailable": stock.diagnostic(error)}
+    if track is not None:
+        track["node"] = room
+    if "requested_cpu_m" in room:
+        if room["requested_cpu_m"] - room["terminating_cpu_m"] + room["need_cpu_m"] > room["allocatable_cpu_m"]:
+            raise ValueError("SUPPLY_WINDOW_NODE_CPU_INSUFFICIENT")
+        if (room["requested_memory_bytes"] - room["terminating_memory_bytes"] + room["need_memory_bytes"]
+                > room["allocatable_memory_bytes"]):
+            raise ValueError("SUPPLY_WINDOW_NODE_MEMORY_INSUFFICIENT")
+    return room
 
 
 def pod_state(stock, kubeconfig, run):
@@ -412,6 +570,8 @@ def failure_details(stock, kubeconfig, run, error, namespaces, track=None):
                       for frame in traceback.extract_tb(error.__traceback__)[-4:]]}
     if track and track.get("stage"):
         out["stage"] = track["stage"]
+    if track and track.get("node") is not None:
+        out["node"] = track["node"]
     if out["diagnostic"] != str(error):
         out["error_message"] = _short(str(error))
     facts = getattr(error, "facts", None)
@@ -443,10 +603,12 @@ def _role_pod(stock, kubeconfig, run, image, model_root, dirs, sources, namespac
     stock.kube(kubeconfig, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
     # A role Pod has no GPU (the producer reads on CPU); the window GPU Pod has the released GPU.
     # The main engine Pod is already gone either way.
-    _stage(track, "pod_create")
+    _stage(track, "node_fit")
     shape = gpu_pod if physical_gpu else role_pod
-    stock.create(kubeconfig, shape(supply_lab.engine_pod(run, image, model_root, scratch, assets, journals,
-                                                         physical_gpu=physical_gpu)))
+    pod = shape(supply_lab.engine_pod(run, image, model_root, scratch, assets, journals, physical_gpu=physical_gpu))
+    node_fit(stock, kubeconfig, pod, track)
+    _stage(track, "pod_create")
+    stock.create(kubeconfig, pod)
     _stage(track, "pod_ready")
     stock.kube(kubeconfig, "-n", run, "wait", "pod/engine", "--for=condition=Ready",
                f"--timeout={POD_READY_SECONDS}s", timeout=POD_READY_SECONDS + 7)
@@ -585,6 +747,7 @@ def open_role(stock, kubeconfig, context, root, side, check_id, role, env, relea
     uid = _role_pod(stock, kubeconfig, run, release["image"], model_root, dirs, window["sources"], namespaces,
                     track=track)
     out["seconds_boot"] = round(time.monotonic() - clock, 3)
+    out["node"] = track.get("node")  # the room the node had for this Pod (diagnostic)
     _stage(track, "lab_target")
     lab = _lab_target(stock, kubeconfig, context, run, uid, env, release)
     out.update(run=run, pod_uid=lab["binding"]["pod_uid"], owner=lab["owner"], target_sha256=lab["sha256"])
@@ -891,7 +1054,8 @@ def probe_sources():
 def before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id):
     """The GPU-less role Pod: the role copy at /models (read-only), the probe tools and its own command."""
     import supply_lab
-    pod = role_pod(supply_lab.engine_pod(run, image, copy_dir, scratch, assets, journals, physical_gpu=False))
+    pod = role_pod(supply_lab.engine_pod(run, image, copy_dir, scratch, assets, journals, physical_gpu=False),
+                   BEFORE_ROLE_RESOURCES)
     container, = pod["spec"]["containers"]
     if check_id == "SUP-03":
         container["command"] = ["python3", "-B", "/guard-tools/supply_template_probe.py"]
@@ -918,8 +1082,11 @@ def _before_pod(stock, kubeconfig, run, image, copy_dir, dirs, check_id, namespa
     cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run},
           "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in probe_sources().items()}}
     stock.kube(kubeconfig, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
+    _stage(track, "node_fit")
+    pod = before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id)
+    node_fit(stock, kubeconfig, pod, track)
     _stage(track, "pod_create")
-    stock.create(kubeconfig, before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id))
+    stock.create(kubeconfig, pod)
     _stage(track, "pod_ready")
     stock.kube(kubeconfig, "-n", run, "wait", "pod/engine", "--for=condition=Ready",
                f"--timeout={POD_READY_SECONDS}s", timeout=POD_READY_SECONDS + 7)
@@ -975,6 +1142,7 @@ def open_before_role(stock, kubeconfig, context, root, side, check_id, role, env
     uid = _before_pod(stock, kubeconfig, run, release["image"], copies[side][check_id][role], dirs, check_id, namespaces,
                       track=track)
     out["seconds_boot"] = round(time.monotonic() - clock, 3)
+    out["node"] = track.get("node")  # the room the node had for this Pod (diagnostic)
     _stage(track, "lab_target")
     lab = _lab_target(stock, kubeconfig, context, run, uid, env, release)
     out.update(run=run, pod_uid=lab["binding"]["pod_uid"], owner=lab["owner"], target_sha256=lab["sha256"])

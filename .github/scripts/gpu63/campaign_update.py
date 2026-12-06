@@ -729,6 +729,12 @@ def record_transport_assets(stock, folder):
     return dirs
 
 
+# A record receiver only relays a few TLS records: a small explicit request (with limits only, the
+# request defaults to the 200m limit). The two receivers stay up beside the main engine while
+# the before-main role Pods boot (supply_window.BEFORE_ROLE_RESOURCES: 6 CPU allocatable).
+RECORD_RESOURCES = {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}
+
+
 def record_pods(stock, run, image, dirs):
     pods = []
     for role, label in RECORD_ROLES.items():
@@ -741,7 +747,7 @@ def record_pods(stock, run, image, dirs):
                                                  str(RECORD_PORTS[role])],
                                      "securityContext": {"allowPrivilegeEscalation": False, "runAsNonRoot": True,
                                                          "runAsUser": ENGINE_UID, "runAsGroup": 0},
-                                     "resources": {"limits": {"cpu": "200m", "memory": "128Mi"}},
+                                     "resources": deepcopy(RECORD_RESOURCES),
                                      "volumeMounts": [{"name": "record-transport", "mountPath": RECORD_DIR,
                                                        "readOnly": True}]}],
                      "volumes": [{"name": "record-transport",

@@ -566,6 +566,29 @@ def test_campaign_policy_is_the_confirmed_decision_chain():
     assert policy.source_document_sha256 == campaign.enterprise_policy_values(pack, checks)[1]
 
 
+def test_main_side_requests_leave_room_for_the_four_before_main_role_pods():
+    """Pair run 0.32→0.33: the before-main role Pods stayed Pending beside the main engine (6.03 > 6 CPU)."""
+    import supply_window as window
+    tokens = {name: name.lower() * 8 for name in front.GATEWAY_PRINCIPALS}
+    _, gateway, external = front.gateway_documents(stock, "run-a", "docker.io/library/gw@sha256:" + "a" * 64,
+                                                   "10.0.0.9", "test-model", "0.30.0", tokens)
+    records = front.record_pods(stock, "run-a", "docker.io/vllm/vllm-openai@sha256:" + "a" * 64,
+                                {"collector": "/h/collector", "sink": "/h/sink"})
+    for pod in records:
+        container, = pod["spec"]["containers"]
+        assert container["resources"]["requests"] == {"cpu": "20m", "memory": "32Mi"}  # explicit, not the 200m limit
+        assert container["resources"]["limits"] == {"cpu": "200m", "memory": "128Mi"}
+    campaign_pods = sum(window.pod_need(pod)[0] for pod in [*records, gateway, external])
+    engine = window.cpu_millis(stock.lab.PROFILES["reference"][0])  # the main engine's reference request, unchanged
+    engine_probe = 100  # engine-test-probe (gpu_a_aws_lab render)
+    assert window.SYSTEM_REQUEST_CPU_M + engine + engine_probe + campaign_pods == window.MAIN_SIDE_REQUEST_CPU_M
+    before_pods = len(window.BEFORE_MAIN_CHECKS) * len(window.ROLES)
+    before = window.cpu_millis(window.BEFORE_ROLE_RESOURCES["requests"]["cpu"])
+    assert window.MAIN_SIDE_REQUEST_CPU_M + before_pods * before <= window.NODE_ALLOCATABLE_CPU_M
+    # The earlier shape (500m role request, limits-only record Pods) did not fit: the failure seen on the node.
+    assert window.SYSTEM_REQUEST_CPU_M + engine + engine_probe + 2 * 200 + 170 + 500 > window.NODE_ALLOCATABLE_CPU_M
+
+
 def test_lab_gateway_carries_token_hashes_only_and_points_at_the_engine_pod():
     import hashlib
     tokens = {name: name.lower() * 8 for name in front.GATEWAY_PRINCIPALS}

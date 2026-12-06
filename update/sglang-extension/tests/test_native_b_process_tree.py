@@ -1,5 +1,6 @@
 """Own process-tree producer/consumer examples; no Linux/SGLang claim."""
 from copy import deepcopy
+from itertools import count
 import json
 import time
 import types
@@ -10,7 +11,8 @@ from guard_sglang.native_b import normal_episode,parser_evidence,parser_effects
 from test_native_b_process import world_process
 
 
-def tree_example(monkeypatch,version='0.5.23',parent_context=None,scope=None,empty=False,gaps=(),child_context=None):
+def tree_example(monkeypatch,version='0.5.23',parent_context=None,scope=None,empty=False,gaps=(),child_context=None,
+                 *,clock=time.monotonic_ns):
     _,old,_=world_process();parent=deepcopy(old['packet']['observed_identity'])
     if parent_context is not None:
         parent.update(context=deepcopy(parent_context),source_process_context=deepcopy(parent_context),namespace_pid_chain=[parent_context['pid']])
@@ -26,14 +28,15 @@ def tree_example(monkeypatch,version='0.5.23',parent_context=None,scope=None,emp
     recipe=consumer.process_tree_recipe(config);process=producer.dependency(config)
     def inspect(selected):
         value=deepcopy(actor if selected==actor['context']['pid'] else parent)
-        value.update(observed_started_ns=time.monotonic_ns(),observed_finished_ns=time.monotonic_ns())
+        value.update(observed_started_ns=clock(),observed_finished_ns=clock())
         return value
     def scan(helper,selected,deadline):
-        value=deepcopy(child);value.update(observed_started_ns=time.monotonic_ns(),observed_finished_ns=time.monotonic_ns())
+        value=deepcopy(child);value.update(observed_started_ns=clock(),observed_finished_ns=clock())
         return ([] if empty else [{'parent_observer_pid':pid,'identity':value}],3,0,list(gaps))
     monkeypatch.setattr(process,'inspect_process',inspect)
     monkeypatch.setattr(producer,'dependency',lambda cfg:process)
     monkeypatch.setattr(producer,'_scan',scan)
+    monkeypatch.setattr(producer,'time',types.SimpleNamespace(monotonic_ns=clock))
     monkeypatch.setattr(producer,'sys',types.SimpleNamespace(platform='linux'))
     monkeypatch.setattr(producer,'os',types.SimpleNamespace(name='posix',getpid=lambda:actor['context']['pid']))
     packet=producer.observe(config)
@@ -244,16 +247,13 @@ def test_explicit_EXAMPLE_before_stop_timing_links_original_source_return_and_pi
     from test_native_b_normal_episode import example
     cli,kwargs,old,_=example(tmp_path,monkeypatch,version)
     parent=json.loads(cli['records_raw'].splitlines()[0])['payload']['context'];worker=old['review']['facts']['worker_states'][0]['context']
-    config,envelope=tree_example(monkeypatch,version,parent_context=parent,scope=kwargs['preparation'],child_context=worker)
-    # Only the OWN synthetic process metadata clock is calibrated. This is
-    # not a real Linux before-stop/cleanup observation or a modified raw log.
+    # Use the fixture's synthetic monotonic domain from the first observation.
     termination=old['review']['facts']['termination_states'][0]
     release=termination['source_release_returns'][0]
     exit_lower=termination['retained_collection']['facts']['exit_between_monotonic_ns'][0]
-    packet=envelope['packet'];shift=min(release['started_ns'],exit_lower)-packet['finished_ns']-1000
-    for key in ('started_ns','finished_ns'):packet[key]+=shift
-    for value in [packet[k] for k in ('parent_before','parent_after','observer_before','observer_after')]+[r['identity'] for r in packet['descendants']]:
-        for key in ('observed_started_ns','observed_finished_ns'):value[key]+=shift
+    clock=count(start=min(release['started_ns'],exit_lower)-2000,step=10).__next__
+    config,envelope=tree_example(monkeypatch,version,parent_context=parent,scope=kwargs['preparation'],
+        child_context=worker,clock=clock)
     result=parser_effects.review_normal_startup_episode(cli,process_tree_bundle={'config':config,'envelope':envelope},**kwargs)
     fact=result['facts']['independent_process_tree']['source_worker_correspondences'][0]
     assert fact['same_generation_snapshot_then_source_release_and_kernel_exit_observed']

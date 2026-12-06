@@ -12,9 +12,10 @@ from test_native_b_process import world_process
 from test_native_b_startup_cause import produce
 
 
-def example(tmp_path,monkeypatch,version='0.5.23',closed=False):
-    clock=count(start=1000,step=100)
-    receipt,_,_,raw,_,_,_,_=produce(tmp_path,monkeypatch,version=version,clock=lambda:next(clock))
+def example(tmp_path,monkeypatch,version='0.5.23',closed=False,*,clock=None):
+    if clock is None:
+        clock=count(start=1000,step=100).__next__
+    receipt,_,_,raw,_,_,_,_=produce(tmp_path,monkeypatch,version=version,clock=clock)
     if not closed:raw=b''.join(raw.splitlines(keepends=True)[:-1])
     _,process_envelope,watch=world_process()
     process_packet=process_envelope['packet'];identity=process_packet['observed_identity']

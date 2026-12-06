@@ -88,17 +88,18 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
         error_original=error_original,worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
 
 
-def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None):
+def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None,worker_error_log_bundles=()):
     """Normal parser + independent worker/stop originals, without raw logs.
 
     This is not an inference normal-control result or worker/backend readiness.
     The existing worker role, source, retained FD, pidfd and clock gates apply.
     """
     return _review_episode(cli_envelope,preparation=preparation,case='normal_start',error_original=None,
-        worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,process_tree_bundle=process_tree_bundle)
+        worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,
+        process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles)
 
 
-def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle,process_tree_bundle=None):
+def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle,process_tree_bundle=None,worker_error_log_bundles=()):
     cli = parser_support.project_parser_support(cli_envelope, preparation=preparation,
         case=case, exit_bundle=exit_bundle)
     if case=='normal_start':
@@ -246,12 +247,39 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         missing.update(tree['missing'])
     if case=='normal_start':facts.update(normal_parser_return_is_not_worker_ready=True,
         independent_exit_is_not_device_cleanup=True,normal_inference_control_verified=False)
+    if type(worker_error_log_bundles) not in (list,tuple) or len(worker_error_log_bundles)>16:
+        raise ValueError('SGLANG_NORMAL_WORKER_ERROR_LOG_BOUND')
+    if worker_error_log_bundles:
+        from . import worker_error_log
+        log_facts=[];seen=set()
+        for bundle in worker_error_log_bundles:
+            if case!='normal_start' or type(bundle) is not dict or set(bundle)!={'config','envelope'}:
+                raise ValueError('SGLANG_NORMAL_WORKER_ERROR_LOG_BUNDLE_UNVERIFIED')
+            config,envelope=bundle['config'],bundle['envelope']
+            log=worker_error_log.project_worker_error_log(envelope,config=config)
+            if (log['version']!=preparation['version'] or log['data_origin']!=cli['data_origin']
+                    or any(log[k]!=preparation[k] for k in SCOPE)):
+                raise ValueError('SGLANG_NORMAL_WORKER_ERROR_LOG_SCOPE_UNVERIFIED')
+            identity=canonical_json(config['expected_context'])
+            if identity in seen:raise ValueError('SGLANG_NORMAL_WORKER_ERROR_LOG_DUPLICATE_WORKER')
+            seen.add(identity)
+            matches=[worker for worker in worker_bundles
+                if worker['config']['watch']['expected']['source_process_context']==config['expected_context']]
+            joined=(worker_error_log.correlate_worker_error_log(envelope,config=config,worker_bundle=matches[0])
+                if len(matches)==1 else None)
+            missing.update(joined['missing'] if joined is not None else log['missing'])
+            if joined is None:missing.add('worker_error_log_matching_source_worker_original_unobserved')
+            log_facts.append({'log':log,'cause_correspondence':joined,
+                'original_primary_log_sink_write_verified':False,'filter_visit_is_not_resource_or_exit_cause':True})
+        facts['worker_error_log_observations']=log_facts
     steps = [{'component': 'actual_source_cli_support', 'observations': cli['facts']}]
     for component, value in (('fixed_cli_error_correspondence', error), ('same_attempt_worker_states', workers),
             ('same_worker_release_exit', terms)):
         if value: steps.append({'component': component, 'observations': value})
     if 'independent_process_tree' in facts:
         steps.append({'component':'independent_selected_parent_process_snapshot','observations':facts['independent_process_tree']})
+    if 'worker_error_log_observations' in facts:
+        steps.append({'component':'source_worker_hash_only_error_log_records','observations':facts['worker_error_log_observations']})
     return {'schema': ('guard-sglang-configuration-episode-review/1' if case=='configuration_parse_rejection'
             else 'guard-sglang-normal-startup-episode-review/1'), 'version': preparation['version'],
         'data_origin': cli['data_origin'], **{key: preparation[key] for key in startup_inputs.BINDINGS},

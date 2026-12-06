@@ -136,12 +136,31 @@ def _approved_target(app, selected, *, clock=time.monotonic, pause=time.sleep, e
     if last_status is not None:
         status = last_status
         target = status.get("target") or {}
+        hold = target.get("gateway_hold") or {}
+        hold_code = hold.get("reason_code") if isinstance(hold, dict) else None
+        if hold_code not in {"TARGET_MISMATCH", "TARGET_UNAVAILABLE", "TARGET_UNVERIFIED"}:
+            hold_code = "unknown"
+        try:
+            comparisons = app.target_status().get("comparison") or []
+        except Exception:
+            comparisons = []
+        unmatched = []
+        for row in comparisons:
+            if not isinstance(row, dict) or row.get("state") not in {"mismatch", "unknown"}:
+                continue
+            field = row.get("field")
+            if isinstance(field, str) and re.fullmatch(r"[a-z][a-z0-9_.]{0,79}", field):
+                unmatched.append({"field": field, "state": row["state"]})
+            if len(unmatched) == 12:
+                break
         projection = {
             "gateway_status": status.get("status") if status.get("status") in {"ok", "degraded"} else "unknown",
             "engine_healthy": (status.get("backend") or {}).get("healthy") is True,
             "policy_active": (status.get("policy") or {}).get("gateway_active") is True,
             "record_store_ok": (status.get("record_store") or {}).get("ok") is True,
             "target_hold_absent": target.get("gateway_hold") is None,
+            "target_hold_code": hold_code,
+            "target_unmatched_fields": unmatched,
             "target_verification": ((target.get("verification") or {}).get("state")
                                     if (target.get("verification") or {}).get("state")
                                     in {"ok", "blocked", "unavailable"} else "unknown"),

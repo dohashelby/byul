@@ -119,7 +119,8 @@ def stop_instances():
     raise TimeoutError("normal shutdown incomplete")
 
 
-def run(trial, package, result, *, reuse=None, gateway_overlay=None, node_overlay=None):
+def run(trial, package, result, *, reuse=None, gateway_overlay=None, node_overlay=None,
+        launch_overlay=None, controller_overlay=None):
     root = "/var/lib/byul-" + trial
     result.mkdir(mode=0o700)
     status = {"trial": trial, "controller_command": None, "worker_command": None, "stage_acks": []}
@@ -161,6 +162,20 @@ def run(trial, package, result, *, reuse=None, gateway_overlay=None, node_overla
                                f"echo '{sha256(raw).hexdigest()}  {destination}' | sha256sum -c -"],
                         "install selected node mountpoint fix")
             status["node_overlay_sha256"] = sha256(raw).hexdigest()
+        for label, source_path, destination in (
+            ("launch", launch_overlay, root + "/extension/guard_sglang/req08_gateway_launch.py"),
+            ("controller", controller_overlay, root + "/req08_seoul_controller.py"),
+        ):
+            if source_path is None:
+                continue
+            raw = source_path.read_bytes()
+            if not 0 < len(raw) <= 65536:
+                raise ValueError("selected diagnostic overlay size invalid")
+            put(CONTROL, destination + ".verified", raw, purpose="stage selected " + label + " overlay")
+            checked(CONTROL, [f"mv {destination}.verified {destination}",
+                              f"echo '{sha256(raw).hexdigest()}  {destination}' | sha256sum -c -"],
+                    "install selected " + label + " overlay")
+            status[label + "_overlay_sha256"] = sha256(raw).hexdigest()
         gpu_preflight = checked(CONTROL, [
             "export KUBECONFIG=/etc/kubernetes/admin.conf",
             "for count in $(seq 1 48); do "
@@ -260,6 +275,8 @@ def main():
     parser.add_argument("--reuse")
     parser.add_argument("--gateway-overlay", type=Path)
     parser.add_argument("--node-overlay", type=Path)
+    parser.add_argument("--launch-overlay", type=Path)
+    parser.add_argument("--controller-overlay", type=Path)
     args = parser.parse_args()
     if (re.fullmatch(r"req08-[a-f0-9]{8}", args.trial) is None or args.reuse is not None
             and (re.fullmatch(r"req08-[a-f0-9]{8}", args.reuse) is None or args.reuse == args.trial)):
@@ -271,7 +288,8 @@ def main():
     signal.signal(signal.SIGTERM, abort)
     signal.signal(signal.SIGINT, abort)
     run(args.trial, args.package, args.result, reuse=args.reuse,
-        gateway_overlay=args.gateway_overlay, node_overlay=args.node_overlay)
+        gateway_overlay=args.gateway_overlay, node_overlay=args.node_overlay,
+        launch_overlay=args.launch_overlay, controller_overlay=args.controller_overlay)
 
 
 if __name__ == "__main__":

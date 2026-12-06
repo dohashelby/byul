@@ -42,11 +42,13 @@ def write_json(path, value):
     pending.replace(path)
 
 
-def kubectl(*args, value=None, timeout=18, allow_missing=False):
+def kubectl(*args, value=None, timeout=18, allow_missing=False, allow_empty=False):
     result = subprocess.run(["kubectl", "--namespace=" + NS, *args], capture_output=True, timeout=timeout,
                             input=canonical_json(value) if value is not None else None)
     if result.returncode or not result.stdout:
         if allow_missing and ((not result.returncode and not result.stdout) or b"(NotFound)" in result.stderr):
+            return None
+        if allow_empty and not result.returncode and not result.stdout:
             return None
         raise ValueError("KUBECTL_" + args[0].upper() + "_FAILED")
     return json.loads(result.stdout) if result.stdout.lstrip().startswith((b"{", b"[")) else result.stdout.decode().strip()
@@ -117,7 +119,7 @@ def delete_created(obj):
         return
     if current["metadata"]["uid"] != obj["metadata"]["uid"]:
         raise ValueError("test object replaced before cleanup")
-    kubectl("delete", kind, name, "--wait=false", "-o", "json", timeout=18)
+    kubectl("delete", kind, name, "--ignore-not-found", "--wait=false", timeout=18, allow_empty=True)
     if kind == "pod":
         try:
             kubectl("wait", "--for=delete", "pod/" + name, "--timeout=90s", timeout=98)
@@ -130,8 +132,27 @@ def delete_created(obj):
 
 _GATEWAY_STATUS_FIELDS = {
     "gateway_status", "engine_healthy", "policy_active", "record_store_ok", "target_hold_absent",
-    "target_verification", "target_collector", "auth_ok", "cache_ready",
+    "target_hold_code", "target_unmatched_fields", "target_verification", "target_collector", "auth_ok", "cache_ready",
 }
+
+
+def _safe_gateway_status(value):
+    if type(value) is not dict or set(value) != _GATEWAY_STATUS_FIELDS:
+        return False
+    if any(type(value[key]) is not bool for key in (
+            "engine_healthy", "policy_active", "record_store_ok", "target_hold_absent", "auth_ok", "cache_ready")):
+        return False
+    if (value["gateway_status"] not in {"ok", "degraded", "unknown"}
+            or value["target_verification"] not in {"ok", "blocked", "unavailable", "unknown"}
+            or value["target_collector"] not in {"ok", "stale", "error", "not_collected", "unknown"}
+            or value["target_hold_code"] not in {
+                "TARGET_MISMATCH", "TARGET_UNAVAILABLE", "TARGET_UNVERIFIED", "unknown"}):
+        return False
+    fields = value["target_unmatched_fields"]
+    return (type(fields) is list and len(fields) <= 12 and all(
+        type(row) is dict and set(row) == {"field", "state"}
+        and type(row["field"]) is str and re.fullmatch(r"[a-z][a-z0-9_.]{0,79}", row["field"])
+        and row["state"] in {"mismatch", "unknown"} for row in fields))
 
 
 def gateway_failure_original(root, side, selected, error, *, call=subprocess.run, get=kubectl):
@@ -185,7 +206,7 @@ def gateway_failure_original(root, side, selected, error, *, call=subprocess.run
                     encoded = line.split(b"SGLANG_REQ08_GATEWAY_STATUS:", 1)[1]
                     try:
                         value = json.loads(encoded)
-                        if type(value) is dict and set(value) == _GATEWAY_STATUS_FIELDS:
+                        if _safe_gateway_status(value):
                             markers.append({"kind": "readiness", "value": value})
                     except (UnicodeDecodeError, ValueError):
                         pass
@@ -296,24 +317,48 @@ def run(root, trial):
     @contextmanager
     def activate(*, side, **selected):
         run_id, image = workload[side]
-        with ExitStack() as cleanup:
-            for document in probe_documents(run_id, image):
-                obj = kubectl("create", "-f", "-", "-o", "json", value=document)
-                cleanup.callback(delete_created, obj)
-            seeds[side]["kubernetes"]["probe"] = probe_binding(obj, run_id)
-            preserve(side=side, kind="probe-binding", raw=canonical_json(seeds[side]["kubernetes"]["probe"]))
-            with driver.activate(side=side, **selected) as current:
-                if current["kubernetes"]["engine"]["node"] != WORKER or current["req08_gateway"]["binding"]["node"] != WORKER:
-                    raise ValueError("selected workloads did not land on the scoped L4")
-                preserve(side=side, kind="selected-target", raw=canonical_json(current))
+        cleanup_errors = []
+
+        def cleanup_owned(obj):
+            try:
+                delete_created(obj)
+            except Exception as error:
                 try:
-                    yield current
-                except Exception as error:
+                    remaining = kubectl("get", obj["kind"].lower(), obj["metadata"]["name"],
+                                        "--ignore-not-found", "-o", "json", allow_missing=True)
+                    state = ("absent" if remaining is None else "same_uid" if
+                             remaining["metadata"]["uid"] == obj["metadata"]["uid"] else "changed_uid")
+                except Exception:
+                    state = "read_unavailable"
+                cleanup_errors.append({"kind": obj["kind"], "name": obj["metadata"]["name"],
+                                       "error": type(error).__name__, "post_state": state})
+
+        try:
+            with ExitStack() as cleanup:
+                for document in probe_documents(run_id, image):
+                    obj = kubectl("create", "-f", "-", "-o", "json", value=document)
+                    cleanup.callback(cleanup_owned, obj)
+                seeds[side]["kubernetes"]["probe"] = probe_binding(obj, run_id)
+                preserve(side=side, kind="probe-binding", raw=canonical_json(seeds[side]["kubernetes"]["probe"]))
+                with driver.activate(side=side, **selected) as current:
+                    if current["kubernetes"]["engine"]["node"] != WORKER or current["req08_gateway"]["binding"]["node"] != WORKER:
+                        raise ValueError("selected workloads did not land on the scoped L4")
+                    preserve(side=side, kind="selected-target", raw=canonical_json(current))
                     try:
-                        gateway_failure_original(root, side, current, error)
-                    except Exception:
-                        pass  # The original failure remains primary if evidence capture is unavailable.
-                    raise
+                        yield current
+                    except Exception as error:
+                        try:
+                            gateway_failure_original(root, side, current, error)
+                        except Exception:
+                            pass  # The original failure remains primary if evidence capture is unavailable.
+                        raise
+        except Exception:
+            if cleanup_errors:
+                write_json(receipt_dir / f"{side}-cleanup-failures.json", cleanup_errors)
+            raise
+        if cleanup_errors:
+            write_json(receipt_dir / f"{side}-cleanup-failures.json", cleanup_errors)
+            raise ValueError("SGLANG_REQ08_TEST_OBJECT_CLEANUP_FAILED")
         for role, original in orig.items():
             live = kubectl("get", "deployment", "serving-" + role, "-o", "json")
             if live["metadata"]["uid"] != original["metadata"]["uid"] or live["spec"] != original["spec"]:

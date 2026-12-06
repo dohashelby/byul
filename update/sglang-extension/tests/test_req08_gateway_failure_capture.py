@@ -25,10 +25,13 @@ def test_gateway_target_timeout_emits_only_readiness_fields():
         "status": "degraded", "backend": {"healthy": False, "secret": "do-not-emit"},
         "policy": {"gateway_active": True, "secret": "do-not-emit"},
         "record_store": {"ok": True},
-        "target": {"gateway_hold": "private-path", "verification": {"state": "blocked"}},
+        "target": {"gateway_hold": {"reason_code": "TARGET_UNVERIFIED", "message": "private-path"},
+                   "verification": {"state": "blocked"}},
         "collectors": {"target_pods": "stale"}, "auth": {"state": "ok"},
         "cache_isolation": {"ready": True},
-    })
+    }, target_status=lambda: {"comparison": [
+        {"field": "engine.image_digest", "state": "unknown", "observed": "private-path"},
+    ]})
     with pytest.raises(ValueError, match="REQ08_GATEWAY_TARGET_UNREADY"):
         req08_gateway_launch._approved_target(app, {"expected": {}}, clock=lambda: next(ticks),
                                               pause=lambda _: None, emit=lambda _, body: sent.append(body))
@@ -38,6 +41,9 @@ def test_gateway_target_timeout_emits_only_readiness_fields():
     assert projected["engine_healthy"] is False
     assert projected["target_verification"] == "blocked"
     assert projected["target_hold_absent"] is False
+    assert projected["target_hold_code"] == "TARGET_UNVERIFIED"
+    assert projected["target_unmatched_fields"] == [
+        {"field": "engine.image_digest", "state": "unknown"}]
 
 
 @pytest.mark.parametrize("side", ("candidate", "baseline"))
@@ -52,7 +58,14 @@ def test_failure_capture_keeps_exec_and_pod_change_without_private_log(tmp_path,
         "ready": False, "state": {"waiting": {"reason": "CrashLoopBackOff"}},
         "lastState": {"terminated": {"reason": "Error", "exitCode": 78}},
     }]}}
-    marker = b'SGLANG_REQ08_GATEWAY_STATUS:{"auth_ok":true,"cache_ready":true,"engine_healthy":false,"gateway_status":"degraded","policy_active":true,"record_store_ok":true,"target_collector":"stale","target_hold_absent":false,"target_verification":"blocked"}\n'
+    marker = b"SGLANG_REQ08_GATEWAY_STATUS:" + json.dumps({
+        "auth_ok": True, "cache_ready": True, "engine_healthy": False,
+        "gateway_status": "degraded", "policy_active": True, "record_store_ok": True,
+        "target_collector": "stale", "target_hold_absent": False,
+        "target_hold_code": "TARGET_UNVERIFIED", "target_unmatched_fields": [
+            {"field": "engine.image_digest", "state": "unknown"}],
+        "target_verification": "blocked",
+    }, sort_keys=True, separators=(",", ":")).encode() + b"\n"
     startup = b"SGLANG_REQ08_GATEWAY_START_UNAVAILABLE:launch:REQ08_GATEWAY_TARGET_UNREADY\n"
     def run(argv, **kwargs):
         return SimpleNamespace(returncode=0, stdout=b"private token\n" + marker + startup)
@@ -66,7 +79,25 @@ def test_failure_capture_keeps_exec_and_pod_change_without_private_log(tmp_path,
     assert value["pod"]["restart_count"] == 1
     assert value["pod"]["container_id_matches_selected"] is False
     assert [row["kind"] for row in value["logs"]["current"]["markers"]] == ["readiness", "startup"]
+    assert value["logs"]["current"]["markers"][0]["value"]["target_hold_code"] == "TARGET_UNVERIFIED"
     assert b"private token" not in (tmp_path / "evidence" / f"{side}-gateway-failure.json").read_bytes()
+
+
+def test_failure_capture_rejects_unbounded_marker(tmp_path):
+    (tmp_path / "evidence").mkdir()
+    selected = {"req08_gateway": {"binding": {
+        "pod": "selected", "pod_uid": "old-uid", "container": "gateway",
+        "container_id": "old-container", "restart_count": 0,
+    }}}
+    pod = {"metadata": {"uid": "old-uid"}, "status": {"phase": "Running", "containerStatuses": []}}
+    forged = {key: True for key in CONTROLLER._GATEWAY_STATUS_FIELDS}
+    forged["target_unmatched_fields"] = [{"field": "secret", "state": "unknown", "observed": "private"}]
+    raw = b"SGLANG_REQ08_GATEWAY_STATUS:" + json.dumps(forged).encode() + b"\n"
+    value = CONTROLLER.gateway_failure_original(tmp_path, "candidate", selected, ValueError("fail"),
+        call=lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout=raw),
+        get=lambda *_args, **_kwargs: pod)
+    assert value["logs"]["current"]["markers"] == []
+    assert b"private" not in (tmp_path / "evidence" / "candidate-gateway-failure.json").read_bytes()
 
 
 def test_probe_cleanup_waits_for_actual_deletion(monkeypatch):
@@ -81,3 +112,11 @@ def test_probe_cleanup_waits_for_actual_deletion(monkeypatch):
     CONTROLLER.delete_created(object_doc)
     assert any(args[0] == "delete" and "--wait=false" in args for args in calls)
     assert any(args[0] == "wait" and "--for=delete" in args for args in calls)
+
+
+def test_empty_successful_kubectl_delete_does_not_mask_primary(monkeypatch):
+    monkeypatch.setattr(CONTROLLER.subprocess, "run", lambda *_args, **_kwargs:
+                        SimpleNamespace(returncode=0, stdout=b"", stderr=b""))
+    assert CONTROLLER.kubectl("delete", "pod", "selected", allow_empty=True) is None
+    with pytest.raises(ValueError, match="KUBECTL_GET_FAILED"):
+        CONTROLLER.kubectl("get", "pod", "selected")

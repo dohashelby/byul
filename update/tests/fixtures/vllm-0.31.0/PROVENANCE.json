@@ -260,7 +260,51 @@
       "bytes": 27744,
       "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
       "provenance": "GPU pre-boot readiness check preboot-512ccf67a06e (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    },
+    "vllm/entrypoints/openai/completion/serving.py.txt": {
+      "source": "vllm/entrypoints/openai/completion/serving.py",
+      "sha256": "aac889978efb034b95ab81ec59695d83ba7c879ab48cd5be2448c980f109a3bd",
+      "bytes": 30339,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-0a0c19afa46a (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399"
+    },
+    "vllm/renderers/params.py.txt": {
+      "source": "vllm/renderers/params.py",
+      "sha256": "ad38852674ebc5bbe69aa9df91602847d518382cc2ceb0a25aac1d07be66b504",
+      "bytes": 20933,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-0a0c19afa46a (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399"
+    },
+    "vllm/renderers/online_renderer.py.txt": {
+      "source": "vllm/renderers/online_renderer.py",
+      "sha256": "1ada26191425fd9d56c3525949f999826dad9f2c82df94ad586a1cf6f67b089e",
+      "bytes": 32191,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-0a0c19afa46a (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399"
+    },
+    "vllm/exceptions.py.txt": {
+      "source": "vllm/exceptions.py",
+      "sha256": "22fe819c7ef10438f740c251d81af204871a04c3aa3eb1fd0e68604dc4c2146f",
+      "bytes": 5316,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-0a0c19afa46a (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399"
+    },
+    "uvicorn/protocols/http/h11_impl.py.txt": {
+      "source": "uvicorn/protocols/http/h11_impl.py",
+      "sha256": "a3154a6c2cfaaaebe19ac7aa255dfe9b6b7b490de1da95274c033aa093e8c322",
+      "bytes": 20886,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-0a0c19afa46a (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399",
+      "license": "BSD-3-Clause (uvicorn/LICENSE.md, copy of fixtures/uvicorn-054/LICENSE.md; these bytes equal uvicorn tag 0.54.0, fixtures/uvicorn-054/UPSTREAM.json)"
+    },
+    "uvicorn/protocols/http/httptools_impl.py.txt": {
+      "source": "uvicorn/protocols/http/httptools_impl.py",
+      "sha256": "1d4e1c579df4168433a61a01f10c628b31c1790e72dd9769d2b8633b22214033",
+      "bytes": 22564,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-0a0c19afa46a (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1, python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399",
+      "license": "BSD-3-Clause (uvicorn/LICENSE.md, copy of fixtures/uvicorn-054/LICENSE.md; these bytes equal uvicorn tag 0.54.0, fixtures/uvicorn-054/UPSTREAM.json)"
     }
   },
-  "pin_status": "installed image bytes; vllm/entrypoints/openai/chat_completion/protocol.py, vllm/entrypoints/openai/chat_completion/serving.py and vllm/entrypoints/serve/engine/serving.py are the reviewed 0.31.0 REQ-11 consumer contract sources; the files named in adapters/assets/vllm_code_selection_surface.json review.files back the SUP-03/SUP-04 code-selection surface review (serving.py serves both); the files named in adapters/assets/vllm_obs09_030_native_log_review.json files are the 0.31.0 reference side of the OBS-09 0.30.0 native log review; the other files are the sources of adapters/assets/vllm_requal_observer_pins.json"
+  "pin_status": "installed image bytes; vllm/entrypoints/openai/chat_completion/protocol.py, vllm/entrypoints/openai/chat_completion/serving.py and vllm/entrypoints/serve/engine/serving.py are the reviewed 0.31.0 REQ-11 consumer contract sources; the files named in adapters/assets/vllm_code_selection_surface.json review.files back the SUP-03/SUP-04 code-selection surface review (serving.py serves both); the files named in adapters/assets/vllm_obs09_030_native_log_review.json files are the 0.31.0 reference side of the OBS-09 0.30.0 native log review; the files named in docs/dev-1/native-input-031-source-review.json spec are the 0.31.0 sources of the REQ-08 native-input profile row (tools/native_input_profile_row.py derives it; the uvicorn files carry the uvicorn BSD-3-Clause license, uvicorn/LICENSE.md); the other files are the sources of adapters/assets/vllm_requal_observer_pins.json"
 }

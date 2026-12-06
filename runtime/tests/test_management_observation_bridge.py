@@ -13,6 +13,7 @@ from byul_platform.config import Settings
 from byul_platform.main import create_app
 from serving_runtime.enforcement.events import parse_management_access, EventError
 from serving_runtime.gateway.management_listener import ManagementListener, ManagementListenerConfig, AccessRecorder
+from serving_runtime.observation.store import JsonlStore
 from serving_runtime.observation.observation_feed import ObservationFeed
 from serving_runtime.observation.collectors import Collector
 from serving_runtime.gateway.app import GatewayApp
@@ -108,9 +109,15 @@ def test_real_management_http_polling_runtime_and_platform(tmp_path):
             assert not contracts.errors("runtime-event", event)
             assert event["source"] == event["enforcer"] == "management_listener"
             assert "OBS-01" in event["related_checks"]
-            assert event["target_ref"] == "engine-a" and event["native"]["record"]["policy_ref"] == "policy-a"
-            assert event["scope"]["run_id"] == "run-a" and event["scope"]["environment"] == "lab"
-            assert event["native"]["record"]["actor"] == {"state": "unattributed", "principal_id": None}
+            assert event["target_ref"] is None and event["scope"]["run_id"] is None
+            assert not {"target_ref", "policy_ref", "actor", "path"} & event["native"]["record"].keys()
+        journal_rows, _ = JsonlStore(tmp_path / "gw" / "observations.jsonl").read_all()
+        management_rows = [row for row in journal_rows if row.get("source") == "management_listener"]
+        assert len(management_rows) == 2
+        for row in management_rows:
+            assert (row["target_ref"], row["policy_ref"], row["run_id"], row["environment"]) == (
+                "engine-a", "policy-a", "run-a", "lab")
+            assert row["actor"] == {"state": "unattributed", "principal_id": None}
         assert "NEVER_KEEP_THIS" not in json.dumps(batch.candidates)
         # The existing Platform REST endpoint calls the real Gateway, with no
         # HTTP transport stub or event adapter replacement.

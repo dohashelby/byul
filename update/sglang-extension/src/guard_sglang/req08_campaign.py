@@ -31,6 +31,7 @@ class Req08SideDeployment:
     inference_authorization: str = field(repr=False)
     journal_authorization: str = field(repr=False)
     isolated_example_auth: bool = False
+    isolated_target_feed: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,7 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
         label = side.value
         _, _, env, _ = _scope(store, selected_plan, label)
         item = sides[label]
-        if type(item.isolated_example_auth) is not bool:
+        if type(item.isolated_example_auth) is not bool or type(item.isolated_target_feed) is not bool:
             raise ValueError("SGLANG_REQ08_EXAMPLE_AUTH_MODE_INVALID")
         inference, journal = item.inference_authorization, item.journal_authorization
         if item.isolated_example_auth and (inference or journal):
@@ -97,9 +98,11 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
             inference, journal = example_auth.inference, example_auth.journal
             gateway_expected = {**gateway_expected, "principal_sha256": example_auth.principal_sha256}
             gateway_private = {**private, EXAMPLE_AUTH_FILE: example_auth.config}
+        if item.isolated_target_feed and gateway_expected.get("run_id") != engine_prep["run_id"]:
+            raise ValueError("SGLANG_REQ08_ISOLATED_TARGET_RUN_CHANGED")
         gateway, gateway_assets, gateway_prep = prepare_req08_gateway_deployment(
             store, selected_plan, label, engine_prep, raw=item.gateway_original, approved_sha256=item.gateway_original_sha256,
-            example_auth=example_auth,
+            example_auth=example_auth, isolated_target_feed=item.isolated_target_feed,
         )
         staged = {
             "engine": _stage(deployer, label, "engine", engine, engine_assets, private, engine_prep),

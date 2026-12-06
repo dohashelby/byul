@@ -44,6 +44,32 @@ def gateway_original():
 
 
 @pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_owned_gateway_reads_only_its_trial_target_feed(recorded_plan, side):
+    store, plan, _ = recorded_plan
+    env = store.resolve(plan.inputs.environments[0 if side == "baseline" else 1])
+    raw, entry, _ = workload(env)
+    _, _, _, engine = req08_campaign.prepare_req08_env_s_deployment(
+        store, plan.ref(), side, rendered_deployment=raw, workload_entry=entry)
+    source, _ = gateway_original()
+    original = strict_json(source, limit=65536)
+    args = original["spec"]["template"]["spec"]["containers"][0]["args"]
+    args.extend(["--target-pod-snapshot", "/srv/serving/observation/target-pods.json"])
+    source = canonical_json(original)
+    auth = create_example_auth(engine["session"]["session"], "test-model")
+    manifest, _, receipt = req08_gateway_deployment.prepare_req08_gateway_deployment(
+        store, plan.ref(), side, engine, raw=source, approved_sha256=sha256_hex(source),
+        example_auth=auth, isolated_target_feed=True,
+    )
+    selected = manifest["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert selected[selected.index("--target-pod-snapshot") + 1] == "/srv/serving/runtime/data/req08-target-pods.json"
+    assert selected[-2:] == ["--run-id", entry["run_id"]]
+    assert receipt["target_snapshot_filename"] == "req08-target-pods.json"
+    with pytest.raises(ValueError, match="ISOLATED_TARGET_FEED_UNBOUND"):
+        req08_gateway_deployment.prepare_req08_gateway_deployment(
+            store, plan.ref(), side, engine, raw=source, approved_sha256=sha256_hex(source), isolated_target_feed=True)
+
+
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
 def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_session(recorded_plan, side, tmp_path):
     store, plan, _ = recorded_plan
     env = store.resolve(plan.inputs.environments[0 if side == "baseline" else 1])

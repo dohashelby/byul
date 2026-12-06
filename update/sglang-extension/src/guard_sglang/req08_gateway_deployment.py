@@ -19,6 +19,7 @@ from .req08_timing import GATEWAY_STANDBY_TIMEOUT_S
 
 _ROOT = "/guard-req08"
 _DATA = "/srv/serving/runtime/data"
+_TARGET_SNAPSHOT = "req08-target-pods.json"
 _EXPECTED = {"environment", "run_id", "target_id", "runtime_policy_sha256", "principal_sha256", "model_alias"}
 _HASH = re.compile(r"[a-f0-9]{64}")
 
@@ -71,7 +72,7 @@ def _isolate_example_auth(pod, gateway, mounts, args, session, auth):
 
 
 def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, *, raw, approved_sha256,
-                                     example_auth=None):
+                                     example_auth=None, isolated_target_feed=False):
     """Keep the original Gateway image, flags, namespace and private runtime data volume."""
     plan, _, env, _ = _scope(store, plan_ref, side)
     engine_session = engine_preparation["session"]
@@ -99,6 +100,15 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
         raise ValueError("SGLANG_REQ08_GATEWAY_DEPLOYMENT_UNBOUND") from None
     session = engine_session["session"]
     isolation = {} if example_auth is None else _isolate_example_auth(pod, gateway, mounts, args, session, example_auth)
+    if isolated_target_feed:
+        if not isolation or args.count("--target-pod-snapshot") != 1 or "--run-id" in args:
+            raise ValueError("SGLANG_REQ08_ISOLATED_TARGET_FEED_UNBOUND")
+        snapshot_argument = args.index("--target-pod-snapshot") + 1
+        if args[snapshot_argument:snapshot_argument + 1] != ["/srv/serving/observation/target-pods.json"]:
+            raise ValueError("SGLANG_REQ08_ISOLATED_TARGET_FEED_UNBOUND")
+        args[snapshot_argument] = _DATA + "/" + _TARGET_SNAPSHOT
+        args.extend(["--run-id", engine_preparation["run_id"]])
+        isolation["target_snapshot_filename"] = _TARGET_SNAPSHOT
     assets = identity_source_bundle(include_sealed=False)["assets"]
     root = Path(__file__).parent
     for filename in ("sglang_reuse_a_gateway_case_binding.py", "sglang_reuse_a_gateway_permits.py",

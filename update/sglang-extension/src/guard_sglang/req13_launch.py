@@ -1,5 +1,6 @@
 """Opt-in launch entry for the selected REQ-13 observer."""
 from contextlib import suppress
+from base64 import b64decode, b64encode
 import hashlib
 import importlib
 import importlib.util
@@ -16,12 +17,14 @@ import types
 ROOT = Path("/guard-lifecycle")
 CONFIG = "req13-launch.json"
 SCRIPT = "req13-launch.py"
+PROCESS = "req13-process.py"
 MODULE = "sglang.launch_server"
 
 
 def prepare_req13_launch(env, *, endpoint, output_directory, startup_output_directory):
     """Prepare assets for staging by the existing owner of the selected deployment."""
     from guard.models import canonical_json
+    from guard_sglang.native_b import process_observation
     from guard_sglang.native_c.response_startup import prepare_native_response_startup
     from guard_sglang.native_c.sglang_serving_sources import source_profile
 
@@ -30,14 +33,16 @@ def prepare_req13_launch(env, *, endpoint, output_directory, startup_output_dire
         startup_output_directory=startup_output_directory,
     )
     sources = source_profile(env.engine.version)["sources"]
+    process = Path(process_observation.__file__).read_bytes()
     config = {
         "schema": "guard-sglang-req13-selected-launch/1",
         "startup": startup,
+        "process_sha256": _sha(process),
         "launcher_sha256": sources["sglang/launch_server.py"]["sha256"],
     }
     raw = canonical_json(config)
     pin = _sha(raw)
-    return {**assets, CONFIG: raw, SCRIPT: Path(__file__).read_bytes()}, {
+    return {**assets, CONFIG: raw, SCRIPT: Path(__file__).read_bytes(), PROCESS: process}, {
         "command": ["python3", "-I", str(ROOT / SCRIPT), pin],
         "startup_request": startup, "launch_config_sha256": pin,
         "owner_must_stage_private_mounts": True,
@@ -65,17 +70,27 @@ def _read(path, pin, *, private=False):
     return raw
 
 
-def launch(pin, engine_args):
-    """Register before the original installed launcher starts serving."""
+def _load_module(name, path, pin):
+    raw = _read(path, pin, private=True)
+    module = types.ModuleType(name)
+    module.__file__ = str(path)
+    exec(compile(raw, module.__file__, "exec", dont_inherit=True, optimize=0), vars(module))
+    return module
+
+
+def _load_config(pin):
     config = json.loads(_read(ROOT / CONFIG, pin, private=True))
     if config.get("schema") != "guard-sglang-req13-selected-launch/1":
         raise ValueError("SGLANG_REQ13_LAUNCH_CONFIG_UNVERIFIED")
     startup = config["startup"]
-    loader_path = ROOT / "response-native-loader.py"
-    source = _read(loader_path, startup["assets"][loader_path.name]["sha256"], private=True)
-    loader = types.ModuleType("_sglang_req13_loader")
-    loader.__file__ = str(loader_path)
-    exec(compile(source, loader.__file__, "exec", dont_inherit=True, optimize=0), vars(loader))
+    name = "response-native-loader.py"
+    loader = _load_module("_sglang_req13_loader", ROOT / name, startup["assets"][name]["sha256"])
+    return config, startup, loader
+
+
+def launch(pin, engine_args):
+    """Register before the original installed launcher starts serving."""
+    config, startup, loader = _load_config(pin)
     agent = loader.load("response-startup-agent.py", startup)
     original = importlib.util.find_spec(MODULE)
     if original is None or not original.origin:
@@ -91,6 +106,69 @@ def launch(pin, engine_args):
         sys.argv = prior
         with suppress(Exception):
             hook.abort()
+
+
+def transfer(pin, payload):
+    """Transfer one named control or original in the selected private mailbox."""
+    config, startup, loader = _load_config(pin)
+    inner = loader.load("response-startup-agent.py", startup).validate_request(startup)
+    mailbox = loader.load("response-native-mailbox.py", inner)
+    base = loader.load("response-native-base.py", inner)
+    inspector = _load_module("_sglang_req13_inspect", ROOT / PROCESS, config["process_sha256"])
+    if type(payload) is not dict or payload.keys() != {"op", "name", "limit", "context", "raw"}:
+        raise ValueError("SGLANG_REQ13_MAILBOX_SCOPE_REQUIRED")
+    op, name, limit, context, raw = (payload[key] for key in ("op", "name", "limit", "context", "raw"))
+
+    def current_process(expected):
+        if not inspector._context(expected):
+            raise ValueError("SGLANG_REQ13_MAILBOX_CONTEXT_REQUIRED")
+        own = base._context()
+        for key in ("uid", "boot_sha256", "pid_namespace", "time_namespace", "time_offsets_sha256"):
+            if own[key] != expected[key]:
+                raise ValueError("SGLANG_REQ13_MAILBOX_CONTEXT_CHANGED")
+        actual = inspector.inspect_process(expected["pid"])
+        if (actual["context"] != expected or actual["source_process_context"] != expected
+                or any(actual[key] in ("Z", "X", "x") for key in ("process_state", "process_state_before"))):
+            raise ValueError("SGLANG_REQ13_MAILBOX_CONTEXT_CHANGED")
+        return actual
+
+    prior = current_process(context) if context is not None else None
+    if op == "startup" and name == mailbox.READY and raw is None:
+        result = mailbox.read_metadata(base, startup["startup_output_directory"], name, limit=limit)
+        if result is not None:
+            previous = context
+            context = json.loads(result)["context"]
+            if previous is not None and previous != context:
+                raise ValueError("SGLANG_REQ13_MAILBOX_CONTEXT_CHANGED")
+            prior = current_process(context)
+    elif op == "read" and raw is None and (context is not None or name == mailbox.ERROR):
+        if name not in {mailbox.READY, mailbox.ARMED, mailbox.DONE, mailbox.ERROR} and (
+            type(name) is not str or not re.fullmatch(r"response-native-[0-9a-f]{64}\.json", name)
+        ):
+            raise ValueError("SGLANG_REQ13_MAILBOX_SCOPE_REQUIRED")
+        result = mailbox.read_metadata(base, inner["output_directory"], name, limit=limit)
+    elif (op == "write" and prior is not None and name in {mailbox.ARM, mailbox.SEAL, mailbox.ABORT}
+          and type(raw) is str and len(raw) <= 174764 and limit == 0):
+        body = b64decode(raw, validate=True)
+        document = json.loads(body)
+        if (document.get("schema") != "guard-sglang-response-native-control/1"
+                or document.get("bootstrap_sha256") != startup["native_bootstrap_sha256"]
+                or document.get("context") != context or document.get("action") != {
+                    mailbox.ARM: "arm", mailbox.SEAL: "seal", mailbox.ABORT: "abort",
+                }[name]):
+            raise ValueError("SGLANG_REQ13_MAILBOX_COMMAND_UNVERIFIED")
+        mailbox.write_metadata(base, inner["output_directory"], name, body)
+        result = None
+    else:
+        raise ValueError("SGLANG_REQ13_MAILBOX_SCOPE_REQUIRED")
+    if prior is not None:
+        current = current_process(context)
+        for key in ("executable_link_sha256", "executable_device", "executable_inode"):
+            if prior[key] != current[key]:
+                raise ValueError("SGLANG_REQ13_MAILBOX_CONTEXT_CHANGED")
+    return {"schema": "guard-sglang-req13-selected-mailbox/1", "context": context,
+            "raw": b64encode(result).decode() if result is not None else None,
+            "sha256": _sha(result) if result is not None else None}
 
 
 if __name__ == "__main__":

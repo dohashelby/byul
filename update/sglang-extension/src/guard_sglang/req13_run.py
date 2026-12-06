@@ -41,6 +41,7 @@ class Req13Target:
     runner: object = field(default=None, repr=False)
     environ: dict | None = field(default=None, repr=False)
     open_native: object = field(default=None, repr=False)
+    startup_request: dict | None = field(default=None, repr=False)
 
 
 def _selection(store, plan_ref, require_native, require_startup):
@@ -136,11 +137,18 @@ class _SelectedResponseExecutor(ObservedResponseContentExecutor):
             from .native_c.response_startup import StartupCollector
             from .native_c.response_startup_execution import native_response_executor
 
-            if not callable(self.chosen.open_native):
+            if self.chosen.startup_request is not None:
+                from .req13_mailbox_transport import open_selected_req13_mailbox
+
+                if not self.require_startup or self.chosen.open_native is not None:
+                    raise ValueError("SGLANG_REQ13_STARTUP_SELECTION_AMBIGUOUS")
+                session = open_selected_req13_mailbox(env, self.chosen.target, prepared, self.chosen.startup_request,
+                                                      runner=self.chosen.runner)
+            elif callable(self.chosen.open_native):
+                session = self.chosen.open_native(prepared)
+            else:
                 raise ValueError("SGLANG_REQ13_CURRENT_NATIVE_SESSION_REQUIRED")
-            # Open the current process's protected session before dispatch. Its
-            # collector closes and reads the same session after the case batch.
-            with self.chosen.open_native(prepared) as collect_native:
+            with session as collect_native:
                 if self.require_startup and type(collect_native) is not StartupCollector:
                     raise ValueError("SGLANG_REQ13_STARTUP_ORIGINAL_REQUIRED")
                 executor = native_response_executor(

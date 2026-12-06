@@ -43,6 +43,8 @@ from pathlib import PurePosixPath
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import capture_pipes, strict_json
 
+from . import launch_arg_forms
+
 SCHEMA = 'guard-node-execution-scope/1'
 OVERLAY_CODE_SCHEMA = 'guard-overlay-code/1'
 LAUNCH_POLICY_KEY = 'approved_launch'
@@ -130,6 +132,14 @@ def surface(env):
             or any(type(value[key]) is not list or any(type(v) is not str for v in value[key])
                    for key in ('args', 'env', 'secondary_args', 'secondary_env'))):
         return None
+    # The parser spellings of this release (adapter data); absent or malformed, the consumers
+    # keep exact matching and report the forms unavailable (`launch_arg_forms`).
+    try:
+        forms = launch_arg_forms.validate(code_selection_surface.arg_forms(env.engine.name, env.engine.version))
+    except Exception:
+        forms = None
+    if forms is not None:
+        value = {**value, 'arg_forms': forms}
     return value
 
 
@@ -378,15 +388,29 @@ def classify(raw, *, overlay, launch, surface_value, overlay_args, engine_uid, s
     approved_env = set(launch['code_selection_env'])
     declared_args = list(overlay_args[:2])
     launch_items, env_names = [], {}
+    # Parser spellings of this release (`launch_arg_forms`): underscores, dotted keys and short
+    # aliases fold onto a listed name; an argument file or an abbreviation of a listed name is not
+    # read from argv, so it keeps the scope incomplete instead of becoming a launch fact.
+    forms = (surface_value or {}).get('arg_forms')
+    if surface_value is not None and forms is None:
+        gaps.add('SUP04_LAUNCH_ARG_FORMS_UNAVAILABLE')
     for process in processes:
         argv = process.get('argv') if type(process.get('argv')) is list else []
-        options = [a.partition('=')[0] for a in argv if type(a) is str and a.startswith('--')]
-        for index, option in enumerate(options):
-            if option in surface_args and option not in approved_args:
-                if option == '--middleware' and declared_args and declared_args[0] == '--middleware':
-                    position = argv.index(declared_args[0]) if declared_args[0] in argv else -1
-                    if position >= 0 and argv[position:position + 2] == declared_args and argv.count('--middleware') == 1:
-                        continue
+        if forms is not None:
+            selections, unresolved = launch_arg_forms.match(argv, surface_args, forms)
+            if unresolved:
+                gaps.add('SUP04_LAUNCH_ARG_FORM_UNRESOLVED')
+        else:
+            selections = [(index, a.partition('=')[0]) for index, a in enumerate(argv)
+                          if type(a) is str and a.startswith('--') and a.partition('=')[0] in surface_args]
+        middleware = [index for index, option in selections if option == '--middleware']
+        for index, option in selections:
+            if option not in approved_args:
+                # The declared overlay pair is excused only as the one --middleware item, in its
+                # exact two-item spelling; any other spelling or a second one stays a launch item.
+                if (option == '--middleware' and declared_args and declared_args[0] == '--middleware'
+                        and middleware == [index] and argv[index:index + 2] == declared_args):
+                    continue
                 launch_items.append({'kind': 'code_selection_arg', 'name': option, 'pid': process['pid']})
         env = process.get('environ') if type(process.get('environ')) is dict else {}
         for name, value in env.items():

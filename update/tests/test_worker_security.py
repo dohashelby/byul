@@ -66,6 +66,50 @@ def test_source_body_pin_is_compiled_on_this_abi_without_engine_import():
     else:assert key not in collector.BODY_CODES
 
 
+FIXTURE_031=Path(__file__).parent/'fixtures/vllm-0.31.0/vllm/v1/worker/gpu_worker.py.txt'
+REVIEW_031=Path(__file__).parent/'fixtures/vllm-0.31.0/worker_security_load_model_review.json'
+
+
+def _span(raw,lines):
+    first,last=lines
+    return hashlib.sha256('\n'.join(raw.decode('utf-8').split('\n')[first-1:last]).encode('utf-8')).hexdigest()
+
+
+def test_031_source_pin_is_the_installed_bytes_and_its_function_is_reviewed_against_030():
+    """2026-12-07: the 0.31.0 pin's bytes, and a function-level review of Worker.load_model.
+
+    The review spans are recomputed here. The 0.31.0 body code row itself is computed on the
+    observer runtime together with the producer requalification, never written by hand.
+    """
+    review=json.loads(REVIEW_031.read_bytes())
+    raw={'0.30.0':FIXTURE.read_bytes(),'0.31.0':FIXTURE_031.read_bytes()}
+    provenance=json.loads((FIXTURE_031.parents[3]/'PROVENANCE.json').read_bytes())['files']['vllm/v1/worker/gpu_worker.py.txt']
+    for version,data in raw.items():
+        source=review['sources'][version]
+        assert hashlib.sha256(data).hexdigest()==source['sha256']==sensor.SOURCES[version]
+        assert len(data)==source['bytes']
+        assert _span(data,source['function_lines'])==source['function_span_sha256']
+        lines=data.decode('utf-8').split('\n')
+        first,last=source['function_lines']
+        assert lines[first-1].startswith('    def load_model(self, *, load_dummy_weights: bool = False)')
+        assert lines[last].strip()=='' and lines[last+1].startswith('    def ')  # the whole method body
+        code=sensor.selected_code(compile(data,'vllm/v1/worker/gpu_worker.py','exec',dont_inherit=True,optimize=0))
+        assert code.co_qualname=='Worker.load_model' and code.co_kwonlyargcount==1 and code.co_argcount==1
+    assert (provenance['sha256'],provenance['bytes'])==(sensor.SOURCES['0.31.0'],68382)
+    new=review['sources']['0.31.0']
+    # The 0.30.0 function is unchanged at the head of the 0.31.0 one; 0.31.0 only appends one call.
+    assert _span(raw['0.31.0'],new['shared_lines'])==new['shared_span_sha256']==review['sources']['0.30.0']['function_span_sha256']
+    assert _span(raw['0.31.0'],new['added_lines'])==new['added_span_sha256']
+    assert new['added_token'] in '\n'.join(raw['0.31.0'].decode('utf-8').split('\n')[new['added_lines'][0]-1:new['added_lines'][1]])
+    assert new['shared_lines'][0]==new['function_lines'][0] and new['added_lines'][1]==new['function_lines'][1]
+    # No hand-written body row: the key is present only once computed on its runtime.
+    runtime='cpython-'+'.'.join(map(str,sys.version_info[:3]))
+    key=(sensor.SOURCES['0.31.0'],runtime)
+    code=sensor.selected_code(compile(raw['0.31.0'],'vllm/v1/worker/gpu_worker.py','exec',dont_inherit=True,optimize=0))
+    if key in collector.BODY_CODES:assert sensor.code_digest(code)==collector.BODY_CODES[key]
+    else:assert all(source!=sensor.SOURCES['0.31.0'] for source,_ in collector.BODY_CODES)
+
+
 @pytest.mark.parametrize('mode',['normal','dummy','native-error','observer-error','reload'])
 def test_exact_worker_wrapper_preserves_native_result_exception_and_invalidates_reload(tmp_path,monkeypatch,mode):
     module,worker=worker_module(tmp_path);observed=[];invalid=[]

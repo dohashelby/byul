@@ -137,3 +137,66 @@ def test_source_reviewed_only_when_every_name_is_backed():
     assert all(row['source_reviewed'] is False for row in ROWS.values())
     for version in ROWS:
         assert code_selection_surface.lookup('vllm', version)['source_reviewed'] is False
+
+
+# --- 2026-12-07: list additions and the parser spellings the consumers fold ---
+
+FORM_FOR_PARSER_FORM = {'underscore_spelling': 'underscore_to_dash', 'dotted_json_keys': 'dotted_keys',
+                        'short_alias': 'short_aliases', 'config_file': 'argument_files',
+                        'prefix_abbreviation': 'prefix_abbreviation'}
+
+
+@pytest.mark.parametrize('version', sorted(IMAGES))
+def test_former_candidates_are_in_the_consumer_lists(version):
+    row = ROWS[version]
+    review = row['review']
+    assert review['not_listed'] == []
+    additions = review['list_additions']
+    assert additions['reviewer'] == REVIEWER and additions['names']
+    entries = {entry['name']: entry for entry in review['entries']}
+    for added in additions['names']:
+        assert added['list'] in LISTS and added['name'] in row[added['list']], added
+        assert added['list'] in entries[added['name']]['lists'] and entries[added['name']]['status'] == added['status']
+    resolved = {item['code'] for item in DOCUMENT['review']['resolved_blockers']}
+    assert resolved == {'CANDIDATES_NOT_IN_CONSUMER_LISTS', 'PARSER_FORMS_NOT_MATCHED_BY_CONSUMERS'}
+    assert not resolved & {item['code'] for item in DOCUMENT['review']['closure_blockers']}
+
+
+@pytest.mark.parametrize('version', sorted(IMAGES))
+def test_launch_arg_forms_follow_the_reviewed_parser_forms_and_the_registered_aliases(version):
+    import re
+    from guard.executors import launch_arg_forms
+    row = ROWS[version]
+    forms = launch_arg_forms.validate(row['launch_arg_forms'])
+    assert forms is not None
+    # Every reviewed parser form is represented, and only those.
+    assert {item['name'] for item in row['review']['parser_forms']} == set(FORM_FOR_PARSER_FORM)
+    assert forms['underscore_to_dash'] is forms['dotted_keys'] is forms['prefix_abbreviation'] is True
+    # The short aliases are exactly the (long, short) pairs EngineArgs.add_cli_args registers in the bytes.
+    text = _fixture(version, 'vllm/engine/arg_utils.py').decode('utf-8')
+    registered = dict((short, long) for long, short in
+                      re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)",\s*"(-[A-Za-z][A-Za-z0-9]*)"', text))
+    assert len(re.findall(r'"-[A-Za-z][A-Za-z0-9]*"', text)) == len(registered)
+    assert forms['short_aliases'] == registered
+    assert forms['short_aliases']['-sc'] == '--speculative-config'
+    # The argument-file option is the one the parser expands before parsing.
+    parser = _fixture(version, 'vllm/utils/argparse_utils.py').decode('utf-8')
+    assert forms['argument_files'] == ['--config'] and 'if "--config" in args:' in parser
+    assert '--config' in row['args']
+
+
+def test_launch_arg_forms_match_folds_only_the_named_spellings():
+    from guard.executors import launch_arg_forms
+    forms = ROWS['0.31.0']['launch_arg_forms']
+    names = ['--speculative-config', '--worker-cls']
+    selections, unresolved = launch_arg_forms.match(
+        ['vllm', 'serve', '/m', '--worker_cls', 'a', '-sc', '{}', '--speculative_config.model', 'x', '-tp', '1'],
+        names, forms)
+    assert selections == [(3, '--worker-cls'), (5, '--speculative-config'), (7, '--speculative-config')]
+    assert unresolved == []
+    _, unresolved = launch_arg_forms.match(['--config', 'f.yaml', '--worker-c', 'x', '-s', 'y', '--worker-ext', 'z'],
+                                           names, forms)
+    # `--worker-ext` abbreviates only the unlisted --worker-extension-cls here, so it is not reported.
+    assert unresolved == ['argument_file:--config', 'prefix_abbreviation:--worker-c', 'prefix_abbreviation:-s']
+    assert launch_arg_forms.validate({**forms, 'short_aliases': {'sc': '--x'}}) is None
+    assert launch_arg_forms.validate({**forms, 'extra': True}) is None

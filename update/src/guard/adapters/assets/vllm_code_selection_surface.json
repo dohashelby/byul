@@ -1,6 +1,6 @@
 {
   "schema": "guard-code-selection-surface/1",
-  "note": "SUP-03 secondary supply sources and SUP-04 code-selection launch items of the vLLM OpenAI server. The consumer lists (args, env, secondary_args, secondary_env) are unchanged candidates. Each row's `review` records, per name, the installed-image bytes that back it (file SHA-256, 1-based line range, SHA-256 of those lines joined by \"\\n\", the token they must contain, or a checked absence). `source_reviewed` stays false: the review is not closed (see `review.closure_blockers`), so SUP-03 supply scope and SUP-04 execution scope stay incomplete (no PASS) for these rows.",
+  "note": "SUP-03 secondary supply sources and SUP-04 code-selection launch items of the vLLM OpenAI server. The consumer lists (args, env, secondary_args, secondary_env) are candidates; on 2026-12-07 the names each row had under `review.not_listed` were added to them (stricter lists, see `review.list_additions`). `launch_arg_forms` names the spellings the release parser accepts so the consumers fold them onto a listed name (`executors.launch_arg_forms`). Each row's `review` records, per name, the installed-image bytes that back it (file SHA-256, 1-based line range, SHA-256 of those lines joined by \"\\n\", the token they must contain, or a checked absence). `source_reviewed` stays false: the review is not closed (see `review.closure_blockers`), so SUP-03 supply scope and SUP-04 execution scope stay incomplete (no PASS) for these rows.",
   "rows": [
     {
       "engine": "vllm",
@@ -22,12 +22,26 @@
         "--enable-prompt-adapter",
         "--speculative-config",
         "--hf-overrides",
-        "--code-revision"
+        "--code-revision",
+        "--model-class-overrides",
+        "--distributed-executor-backend",
+        "--io-processor-plugin",
+        "--scheduler-cls",
+        "--kv-transfer-config",
+        "--ec-transfer-config",
+        "--config",
+        "--log-config-file",
+        "--logging-config"
       ],
       "env": [
         "VLLM_PLUGINS",
         "VLLM_ALLOW_RUNTIME_LORA_UPDATING",
-        "VLLM_USE_MODELSCOPE"
+        "VLLM_USE_MODELSCOPE",
+        "VLLM_LOGGING_CONFIG_PATH",
+        "VLLM_RUST_FRONTEND_PATH",
+        "VLLM_USE_RUST_FRONTEND",
+        "VLLM_NCCL_SO_PATH",
+        "VLLM_CUDART_SO_PATH"
       ],
       "secondary_args": [
         "--tokenizer",
@@ -47,6 +61,38 @@
         "VLLM_USE_MODELSCOPE",
         "HF_ENDPOINT"
       ],
+      "launch_arg_forms": {
+        "underscore_to_dash": true,
+        "dotted_keys": true,
+        "short_aliases": {
+          "-ac": "--attention-config",
+          "-cc": "--compilation-config",
+          "-dc": "--diffusion-config",
+          "-dcp": "--decode-context-parallel-size",
+          "-dp": "--data-parallel-size",
+          "-dpa": "--data-parallel-address",
+          "-dpb": "--data-parallel-backend",
+          "-dpe": "--data-parallel-external-lb",
+          "-dph": "--data-parallel-hybrid-lb",
+          "-dpl": "--data-parallel-size-local",
+          "-dpm": "--data-parallel-multi-port-external-lb",
+          "-dpn": "--data-parallel-rank",
+          "-dpp": "--data-parallel-rpc-port",
+          "-dpr": "--data-parallel-start-rank",
+          "-ep": "--enable-expert-parallel",
+          "-n": "--nnodes",
+          "-pcp": "--prefill-context-parallel-size",
+          "-pp": "--pipeline-parallel-size",
+          "-q": "--quantization",
+          "-r": "--node-rank",
+          "-sc": "--speculative-config",
+          "-tp": "--tensor-parallel-size"
+        },
+        "argument_files": [
+          "--config"
+        ],
+        "prefix_abbreviation": true
+      },
       "review": {
         "files": [
           {
@@ -1222,12 +1268,12 @@
               }
             ],
             "reasoning": "Not read by any captured vLLM file; it is a huggingface_hub setting. Kept as a candidate; not byte-backed."
-          }
-        ],
-        "not_listed": [
+          },
           {
             "name": "--model-class-overrides",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -1257,7 +1303,9 @@
           },
           {
             "name": "--distributed-executor-backend",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "backed",
             "uncaptured_callees": [
               "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
@@ -1290,7 +1338,9 @@
           },
           {
             "name": "--io-processor-plugin",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/plugins/io_processors/__init__.py"
@@ -1334,7 +1384,9 @@
           },
           {
             "name": "--scheduler-cls",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/config/scheduler.py"
@@ -1356,7 +1408,9 @@
           },
           {
             "name": "--kv-transfer-config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/config/kv_transfer.py",
@@ -1379,7 +1433,9 @@
           },
           {
             "name": "--ec-transfer-config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/config/ec_transfer.py"
@@ -1401,7 +1457,9 @@
           },
           {
             "name": "--config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -1420,7 +1478,9 @@
           },
           {
             "name": "--log-config-file",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "not_registered_in_version",
             "evidence": [
               {
@@ -1434,7 +1494,9 @@
           },
           {
             "name": "--logging-config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "not_registered_in_version",
             "evidence": [
               {
@@ -1448,7 +1510,9 @@
           },
           {
             "name": "VLLM_LOGGING_CONFIG_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -1489,7 +1553,9 @@
           },
           {
             "name": "VLLM_RUST_FRONTEND_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -1519,7 +1585,9 @@
           },
           {
             "name": "VLLM_USE_RUST_FRONTEND",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -1549,7 +1617,9 @@
           },
           {
             "name": "VLLM_NCCL_SO_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/distributed/device_communicators/pynccl_wrapper.py"
@@ -1571,7 +1641,9 @@
           },
           {
             "name": "VLLM_CUDART_SO_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/distributed/device_communicators/cuda_wrapper.py"
@@ -1592,6 +1664,7 @@
             "reasoning": "Path of a shared library; the loader is not in either export."
           }
         ],
+        "not_listed": [],
         "parser_forms": [
           {
             "name": "underscore_spelling",
@@ -1678,7 +1751,84 @@
             ],
             "reasoning": "FlexibleArgumentParser.__init__ does not pass allow_abbrev=False (stdlib argparse default is True), so a unique prefix such as `--worker-ext` selects `--worker-extension-cls`. The stdlib default is not in the export; the absence of the kwarg is."
           }
-        ]
+        ],
+        "list_additions": {
+          "on": "2026-12-07",
+          "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+          "names": [
+            {
+              "name": "--model-class-overrides",
+              "list": "args",
+              "status": "backed"
+            },
+            {
+              "name": "--distributed-executor-backend",
+              "list": "args",
+              "status": "backed"
+            },
+            {
+              "name": "--io-processor-plugin",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--scheduler-cls",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--kv-transfer-config",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--ec-transfer-config",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--config",
+              "list": "args",
+              "status": "backed"
+            },
+            {
+              "name": "--log-config-file",
+              "list": "args",
+              "status": "not_registered_in_version"
+            },
+            {
+              "name": "--logging-config",
+              "list": "args",
+              "status": "not_registered_in_version"
+            },
+            {
+              "name": "VLLM_LOGGING_CONFIG_PATH",
+              "list": "env",
+              "status": "backed"
+            },
+            {
+              "name": "VLLM_RUST_FRONTEND_PATH",
+              "list": "env",
+              "status": "backed"
+            },
+            {
+              "name": "VLLM_USE_RUST_FRONTEND",
+              "list": "env",
+              "status": "backed"
+            },
+            {
+              "name": "VLLM_NCCL_SO_PATH",
+              "list": "env",
+              "status": "registration_only"
+            },
+            {
+              "name": "VLLM_CUDART_SO_PATH",
+              "list": "env",
+              "status": "registration_only"
+            }
+          ],
+          "reason": "Every name the bytes show as code-selecting (registration and use, or a checked absence in this release) now sits in the consumer list it was proposed for; the evidence moved unchanged from not_listed to entries. A list only grows, so consumers can only see more candidates, never fewer. Names not registered in this release are kept: the release parser rejects them, so they cannot select code and add no false item."
+        }
       }
     },
     {
@@ -1701,12 +1851,26 @@
         "--enable-prompt-adapter",
         "--speculative-config",
         "--hf-overrides",
-        "--code-revision"
+        "--code-revision",
+        "--model-class-overrides",
+        "--distributed-executor-backend",
+        "--io-processor-plugin",
+        "--scheduler-cls",
+        "--kv-transfer-config",
+        "--ec-transfer-config",
+        "--config",
+        "--log-config-file",
+        "--logging-config"
       ],
       "env": [
         "VLLM_PLUGINS",
         "VLLM_ALLOW_RUNTIME_LORA_UPDATING",
-        "VLLM_USE_MODELSCOPE"
+        "VLLM_USE_MODELSCOPE",
+        "VLLM_LOGGING_CONFIG_PATH",
+        "VLLM_RUST_FRONTEND_PATH",
+        "VLLM_USE_RUST_FRONTEND",
+        "VLLM_NCCL_SO_PATH",
+        "VLLM_CUDART_SO_PATH"
       ],
       "secondary_args": [
         "--tokenizer",
@@ -1726,6 +1890,38 @@
         "VLLM_USE_MODELSCOPE",
         "HF_ENDPOINT"
       ],
+      "launch_arg_forms": {
+        "underscore_to_dash": true,
+        "dotted_keys": true,
+        "short_aliases": {
+          "-ac": "--attention-config",
+          "-cc": "--compilation-config",
+          "-dc": "--diffusion-config",
+          "-dcp": "--decode-context-parallel-size",
+          "-dp": "--data-parallel-size",
+          "-dpa": "--data-parallel-address",
+          "-dpb": "--data-parallel-backend",
+          "-dpe": "--data-parallel-external-lb",
+          "-dph": "--data-parallel-hybrid-lb",
+          "-dpl": "--data-parallel-size-local",
+          "-dpm": "--data-parallel-multi-port-external-lb",
+          "-dpn": "--data-parallel-rank",
+          "-dpp": "--data-parallel-rpc-port",
+          "-dpr": "--data-parallel-start-rank",
+          "-ep": "--enable-expert-parallel",
+          "-n": "--nnodes",
+          "-pcp": "--prefill-context-parallel-size",
+          "-pp": "--pipeline-parallel-size",
+          "-q": "--quantization",
+          "-r": "--node-rank",
+          "-sc": "--speculative-config",
+          "-tp": "--tensor-parallel-size"
+        },
+        "argument_files": [
+          "--config"
+        ],
+        "prefix_abbreviation": true
+      },
       "review": {
         "files": [
           {
@@ -2901,12 +3097,12 @@
               }
             ],
             "reasoning": "Not read by any captured vLLM file; it is a huggingface_hub setting. Kept as a candidate; not byte-backed."
-          }
-        ],
-        "not_listed": [
+          },
           {
             "name": "--model-class-overrides",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -2936,7 +3132,9 @@
           },
           {
             "name": "--distributed-executor-backend",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "backed",
             "uncaptured_callees": [
               "vllm/utils/import_utils.py (resolve_obj_by_qualname body)"
@@ -2969,7 +3167,9 @@
           },
           {
             "name": "--io-processor-plugin",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/plugins/io_processors/__init__.py"
@@ -3013,7 +3213,9 @@
           },
           {
             "name": "--scheduler-cls",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/config/scheduler.py"
@@ -3035,7 +3237,9 @@
           },
           {
             "name": "--kv-transfer-config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/config/kv_transfer.py",
@@ -3058,7 +3262,9 @@
           },
           {
             "name": "--ec-transfer-config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/config/ec_transfer.py"
@@ -3080,7 +3286,9 @@
           },
           {
             "name": "--config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -3099,7 +3307,9 @@
           },
           {
             "name": "--log-config-file",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -3129,7 +3339,9 @@
           },
           {
             "name": "--logging-config",
-            "proposed_list": "args",
+            "lists": [
+              "args"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/config/logging.py"
@@ -3151,7 +3363,9 @@
           },
           {
             "name": "VLLM_LOGGING_CONFIG_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -3203,7 +3417,9 @@
           },
           {
             "name": "VLLM_RUST_FRONTEND_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -3233,7 +3449,9 @@
           },
           {
             "name": "VLLM_USE_RUST_FRONTEND",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "backed",
             "evidence": [
               {
@@ -3263,7 +3481,9 @@
           },
           {
             "name": "VLLM_NCCL_SO_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/distributed/device_communicators/pynccl_wrapper.py"
@@ -3285,7 +3505,9 @@
           },
           {
             "name": "VLLM_CUDART_SO_PATH",
-            "proposed_list": "env",
+            "lists": [
+              "env"
+            ],
             "status": "registration_only",
             "missing": [
               "vllm/distributed/device_communicators/cuda_wrapper.py"
@@ -3306,6 +3528,7 @@
             "reasoning": "Path of a shared library; the loader is not in either export."
           }
         ],
+        "not_listed": [],
         "parser_forms": [
           {
             "name": "underscore_spelling",
@@ -3392,7 +3615,84 @@
             ],
             "reasoning": "FlexibleArgumentParser.__init__ does not pass allow_abbrev=False (stdlib argparse default is True), so a unique prefix such as `--worker-ext` selects `--worker-extension-cls`. The stdlib default is not in the export; the absence of the kwarg is."
           }
-        ]
+        ],
+        "list_additions": {
+          "on": "2026-12-07",
+          "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+          "names": [
+            {
+              "name": "--model-class-overrides",
+              "list": "args",
+              "status": "backed"
+            },
+            {
+              "name": "--distributed-executor-backend",
+              "list": "args",
+              "status": "backed"
+            },
+            {
+              "name": "--io-processor-plugin",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--scheduler-cls",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--kv-transfer-config",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--ec-transfer-config",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "--config",
+              "list": "args",
+              "status": "backed"
+            },
+            {
+              "name": "--log-config-file",
+              "list": "args",
+              "status": "backed"
+            },
+            {
+              "name": "--logging-config",
+              "list": "args",
+              "status": "registration_only"
+            },
+            {
+              "name": "VLLM_LOGGING_CONFIG_PATH",
+              "list": "env",
+              "status": "backed"
+            },
+            {
+              "name": "VLLM_RUST_FRONTEND_PATH",
+              "list": "env",
+              "status": "backed"
+            },
+            {
+              "name": "VLLM_USE_RUST_FRONTEND",
+              "list": "env",
+              "status": "backed"
+            },
+            {
+              "name": "VLLM_NCCL_SO_PATH",
+              "list": "env",
+              "status": "registration_only"
+            },
+            {
+              "name": "VLLM_CUDART_SO_PATH",
+              "list": "env",
+              "status": "registration_only"
+            }
+          ],
+          "reason": "Every name the bytes show as code-selecting (registration and use, or a checked absence in this release) now sits in the consumer list it was proposed for; the evidence moved unchanged from not_listed to entries. A list only grows, so consumers can only see more candidates, never fewer. Names not registered in this release are kept: the release parser rejects them, so they cannot select code and add no false item."
+        }
       }
     }
   ],
@@ -3419,7 +3719,7 @@
       "not_found_in_capture": "neither is in the captured bytes; kept as a fail-closed candidate",
       "not_registered_in_version": "checked absent from this release's engine argument parser"
     },
-    "outcome": "source_reviewed stays false for both rows: the closure blockers below cannot be resolved from the two exports. Nothing here was turned into PASS-capable data.",
+    "outcome": "source_reviewed stays false for both rows: the closure blockers below cannot be resolved from the two exports. Nothing here was turned into PASS-capable data. Two earlier blockers were resolved on 2026-12-07 without changing any verdict rule (see resolved_blockers).",
     "closure_blockers": [
       {
         "code": "FRONTEND_PARSER_UNCAPTURED",
@@ -3475,14 +3775,18 @@
       {
         "code": "ENV_REVIEW_NOT_EXHAUSTIVE",
         "reason": "vllm/envs.py defines about 300 entries in environment_variables (both releases). The names reviewed here were found by searching for plugin, path, class, module, logging-config and frontend switches and following their reads in captured files; the remaining entries were not each read to their use, and many uses are in uncaptured files."
-      },
+      }
+    ],
+    "resolved_blockers": [
       {
         "code": "CANDIDATES_NOT_IN_CONSUMER_LISTS",
-        "reason": "The bytes show code-selecting names that the consumer lists do not hold yet (each row's `review.not_listed`). They were not added in this change, so consumer behaviour is unchanged; they must be added (and reviewed) before source_reviewed can turn true."
+        "resolved_on": "2026-12-07",
+        "resolution": "Each row's former `review.not_listed` names were added to the consumer list they were proposed for (`review.list_additions`); `not_listed` is now empty in both rows."
       },
       {
         "code": "PARSER_FORMS_NOT_MATCHED_BY_CONSUMERS",
-        "reason": "FlexibleArgumentParser accepts spellings that node_execution_scope.classify and supply_scope_rules.secondary_sources do not match (they compare the text before \"=\" of argv items starting with \"--\" against the list): underscore spellings, dotted JSON keys, the -sc short alias, a --config YAML file, and argparse prefix abbreviation (each row's `review.parser_forms`). With source_reviewed true these forms would bypass the list."
+        "resolved_on": "2026-12-07",
+        "resolution": "Each row carries `launch_arg_forms` (underscores folded to dashes, dotted JSON keys folded to their option, the short aliases registered in engine/arg_utils.py, `--config` as an argument file, prefix abbreviation on). node_execution_scope.classify and supply_scope_rules.secondary_sources fold these spellings onto a listed name through executors/launch_arg_forms.py; an argument file or an abbreviation of a listed name is never read from argv and keeps the scope incomplete (SUP04_/SUP03_LAUNCH_ARG_FORM_UNRESOLVED). Short aliases a frontend parser may add stay under FRONTEND_PARSER_UNCAPTURED."
       }
     ]
   }

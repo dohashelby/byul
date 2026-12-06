@@ -113,7 +113,8 @@ def test_campaign_asks_the_node_image_proof_for_the_request_termination_members_
     # LIF-14 (14th campaign ABORTED analysis A3): its own lifecycle reader takes the same proof. It is
     # the sealing member, so it never gets the no-seal marker; the proof is its only campaign setting.
     assert PACK.checks["LIF-14"].executor == "profiler_observation"
-    assert config["check_config"]["LIF-14"] == {"node_image_verification": node_image_proof.PROFILE}
+    assert config["check_config"]["LIF-14"] == {"node_image_verification": node_image_proof.PROFILE,
+                                                "max_duration_seconds": 300}
     # LIF-07 keeps its lab-only proof rule (a separate decision); REQ-05 has its own reader.
     for cid in ("LIF-07", "REQ-05"):
         assert "node_image_verification" not in config["check_config"].get(cid, {})
@@ -123,13 +124,42 @@ def test_campaign_asks_the_node_image_proof_for_the_request_termination_members_
     assert "node_image_verification" in KubernetesRequestTerminationExecutor.configuration_keys
 
 
+def test_shared_session_readers_get_the_transport_upper_bound_as_their_time_budget():
+    """2026-12-07: one reader deadline covers its requests, settling and every recording's proof."""
+    from guard.transport_options import valid_kubectl_options
+    config = _build(["LIF-10", "LIF-12", "LIF-14", "REQ-12"])
+    assert campaign.READER_DURATION_SECONDS == 300
+    assert valid_kubectl_options("kubectl", campaign.READER_DURATION_SECONDS)
+    assert not valid_kubectl_options("kubectl", campaign.READER_DURATION_SECONDS + 1)  # the upper bound itself
+    for cid in ("LIF-12", "REQ-12", "LIF-14"):
+        assert config["check_config"][cid]["max_duration_seconds"] == 300
+        assert type(config["check_config"][cid]["max_duration_seconds"]) is int
+    # The setting is a key every receiving executor already accepts (no new configuration surface).
+    assert "max_duration_seconds" in KubernetesRequestTerminationExecutor.configuration_keys
+    assert "max_duration_seconds" in attempts.KubernetesRequestAttemptsExecutor.configuration_keys
+    assert "max_duration_seconds" in nonoccurrence.KubernetesRetryNonoccurrenceExecutor.configuration_keys
+    # LIF-10 keeps its reviewed entry: an extra key would leave the reviewed path.
+    assert "max_duration_seconds" not in config["check_config"]["LIF-10"]
+    lif10 = {"target": "/owned/t.json", "prepared": "/owned/p.json", **config["check_config"]["LIF-10"]}
+    assert eligible(PACK.checks["LIF-10"], lif10, KubernetesRequestTerminationExecutor(deepcopy(lif10)))
+    longer = {**lif10, "max_duration_seconds": 300}
+    assert not eligible(PACK.checks["LIF-10"], longer, KubernetesRequestTerminationExecutor(deepcopy(longer)))
+    # Both versions read the same merged check settings, so the comparison condition is unchanged.
+    from guard.configuration import for_check, for_side
+    for cid in ("LIF-12", "REQ-12"):
+        sections = [for_check(for_side(config, side), "request_termination", cid)["request_termination"]
+                    for side in ("baseline", "candidate")]
+        assert sections[0]["max_duration_seconds"] == sections[1]["max_duration_seconds"] == 300
+
+
 def test_lif14_campaign_proof_reaches_the_profiler_control_executor_unchanged():
     from guard.configuration import for_check, for_side
     from guard.executors.kubernetes_profiler_observation import KubernetesProfilerObservationExecutor
     config = _build(["LIF-14"])
     for side in ("baseline", "candidate"):
         section = for_check(for_side(config, side), "profiler_observation", "LIF-14")["profiler_observation"]
-        assert section == {"target": f"/owned/{side}-target.json", "node_image_verification": node_image_proof.PROFILE}
+        assert section == {"target": f"/owned/{side}-target.json", "node_image_verification": node_image_proof.PROFILE,
+                           "max_duration_seconds": 300}
         # The profiler_observation dispatcher hands its config to the LIF-14 control executor as is
         # (`common_input_config`), where the reader receives `node_image_verification`.
         executor = KubernetesProfilerObservationExecutor(deepcopy(section))

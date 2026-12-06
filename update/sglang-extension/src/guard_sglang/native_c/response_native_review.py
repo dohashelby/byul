@@ -51,7 +51,16 @@ def _events(row):
             if not stack or stack.pop()!=point:unwound=True
             if phase=='UNWIND':unwound=True
             else:returns[point]=event
-    complete=(not stack and not unwound and counts=={'http':1,'convert':1,'builder':1}
+    # The selected fixed non-streaming bodies convert before building, with
+    # both calls enclosed by the same HTTP handler. A balanced event stack
+    # alone also admits disjoint calls or a builder nested inside conversion.
+    # Preserve partial recordings as gaps; do not infer consumption from them.
+    expected=(('http','ENTRY'),('convert','ENTRY'),('convert','RETURN'),
+        ('builder','ENTRY'),('builder','RETURN'),('http','RETURN'))
+    sequence=tuple((e['point'],e['phase']) for e in row['events'])==expected
+    ticks=[e['monotonic_ns'] for e in row['events']]
+    ordered=ticks==sorted(ticks)  # equal ticks do not require a finer clock
+    complete=(sequence and ordered and not stack and not unwound and counts=={'http':1,'convert':1,'builder':1}
         and set(returns)=={'http','convert','builder'} and row['unmatched_calls']==0 and not row['event_bound_reached']
         and not row['open_handler_calls'] and returns['convert']['converted_request_same_parsed_object'])
     return complete,returns

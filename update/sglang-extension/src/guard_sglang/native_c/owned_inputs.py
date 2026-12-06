@@ -39,14 +39,15 @@ def prepare_owned_inputs(*,env,target,policy,side,session,variant_id,owner_princ
             or type(mapping.get('api_model')) is not str or not mapping['api_model']):
         raise ValueError('SGLANG_OWNED_MODEL_GENERATION_SCOPE_INVALID')
     assessment=installed_assessment
-    if (type(assessment) is not dict or set(assessment)!={'binding_sha256','source_comparison','asset_comparison'}
-            or assessment['binding_sha256']!=sha256_hex(canonical_json(target['kubernetes']))
-            or type(assessment['source_comparison']) is not dict or type(assessment['asset_comparison']) is not dict
-            or assessment['source_comparison'].get('source_bytes_match') is not True
-            or assessment['source_comparison'].get('missing')!=[] or assessment['source_comparison'].get('mismatched')!=[]
-            or assessment['asset_comparison'].get('asset_bytes_match') is not True
-            or assessment['asset_comparison'].get('mount_readonly') is not True):
-        raise ValueError('SGLANG_OWNED_INSTALLED_ASSESSMENT_REQUIRED')
+    # Reuse the existing saved-original contract before producing dispatchable
+    # scope/values. Successful metadata admission is still not source authority.
+    from .sglang_audit_auth_stored_originals import validate_installed_assessment
+    try:
+        validate_installed_assessment(assessment)
+        if assessment['binding_sha256']!=sha256_hex(canonical_json(target['kubernetes'])):
+            raise ValueError
+    except ValueError:
+        raise ValueError('SGLANG_OWNED_INSTALLED_ASSESSMENT_REQUIRED') from None
     begin=stamp(observed_at);end=begin+timedelta(seconds=lifetime_seconds)
     target_sha=sha256_hex(canonical_json(target))
     trial_policy={'schema':'byul-owned-environment-s-operating-policy/1',

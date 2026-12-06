@@ -12,6 +12,12 @@ SCHEMA='guard-sglang-response-startup-launch/1'
 ARTIFACT='sglang-response-native-startup.json'
 SETUP_LINES={'0.5.22':2700,'0.5.23':2914}
 LOADER_SHA256='e42941aa102acb08c9d9cf1cff16f94927b4652324830e925b473029b4a91a71'
+NATIVE_KEYS={'schema','version','environment_ref','endpoint','output_directory','window_seconds','bootstrap_wait_seconds',
+    'max_requests','input_kind','assets','issues_credentials','dispatch_performed','producer_authenticated'}
+NATIVE_ASSETS={'response-native-base.py','response-native-bounded.py','response-native-provenance.py',
+    'response-native-reader.py','response-native-fields.py','response-native-sensor.py','response-native-agent.py',
+    'response-native-loader.py','response-native-http-sources.json','response-native-input-sources.json',
+    'response-native-mailbox.py','response-native-hook.py'}
 
 
 def canonical(v):return json.dumps(v,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()
@@ -28,12 +34,27 @@ def validate_request(request):
             or any(request[k] is not False for k in ('issues_credentials','dispatch_performed','producer_authenticated'))):
         raise ValueError('C_RESPONSE_STARTUP_SCOPE_REQUIRED')
     inner=request['native_bootstrap']
-    if (inner.get('schema')!='guard-sglang-response-native-bootstrap/1' or inner.get('version') not in SETUP_LINES
-            or inner.get('input_kind') not in {'FIELD_CANDIDATE','EXAMPLE'}
+    if (set(inner)!=NATIVE_KEYS or inner.get('schema')!='guard-sglang-response-native-bootstrap/1'
+            or type(inner.get('version')) is not str or inner['version'] not in SETUP_LINES
+            or type(inner.get('input_kind')) is not str or inner['input_kind'] not in {'FIELD_CANDIDATE','EXAMPLE'}
+            or type(inner.get('endpoint')) is not str or inner['endpoint'] not in {'/v1/completions','/v1/chat/completions'}
+            or type(inner.get('output_directory')) is not str
+            or re.fullmatch('/guard-lifecycle/data/[0-9a-f]{32}',inner['output_directory']) is None
+            or type(inner.get('window_seconds')) is not int or not 1<=inner['window_seconds']<=300
+            or type(inner.get('bootstrap_wait_seconds')) is not int or not 1<=inner['bootstrap_wait_seconds']<=600
+            or type(inner.get('max_requests')) is not int or not 1<=inner['max_requests']<=64
+            or any(inner.get(k) is not False for k in ('issues_credentials','dispatch_performed','producer_authenticated'))
             or request['startup_output_directory']==inner.get('output_directory')
             or request['native_bootstrap_sha256']!=sha(canonical(inner)) or type(inner.get('assets')) is not dict
+            or set(inner['assets'])!=NATIVE_ASSETS
             or set(request['assets'])!=set(inner['assets'])|{NAME}
             or any(request['assets'][name]!=value for name,value in inner['assets'].items())):
+        raise ValueError('C_RESPONSE_STARTUP_SCOPE_REQUIRED')
+    env=inner['environment_ref']
+    if (type(env) is not dict or set(env)!={'kind','id','revision','sha256'} or env['kind']!='ENV'
+            or type(env['id']) is not str
+            or type(env['revision']) is not int or env['revision']<1
+            or type(env['sha256']) is not str or re.fullmatch('[0-9a-f]{64}',env['sha256']) is None):
         raise ValueError('C_RESPONSE_STARTUP_SCOPE_REQUIRED')
     for value in request['assets'].values():
         if (type(value) is not dict or set(value)!={'sha256','bytes'} or type(value['sha256']) is not str

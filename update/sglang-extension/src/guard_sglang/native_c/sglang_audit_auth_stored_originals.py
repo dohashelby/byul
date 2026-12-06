@@ -421,6 +421,29 @@ def review_pre_cleanup_process(raw,proof_raw,*,read_original):
             'pre_process_capture_authority_unverified']}
 
 
+def validate_installed_assessment(assessment):
+    """Validate the existing reported shape before staging or re-reading.
+
+    This is metadata admission, not source inventory/authority verification.
+    Keep one strict contract for pre-request inputs and saved original readers.
+    """
+    if (type(assessment) is not dict or set(assessment)!={'binding_sha256','source_comparison','asset_comparison'}
+            or type(assessment['binding_sha256']) is not str or not _HASH.fullmatch(assessment['binding_sha256'])):
+        raise ValueError('STORED_SAVED_SOURCE_ASSESSMENT_INVALID')
+    src,assets=assessment['source_comparison'],assessment['asset_comparison']
+    if (type(src) is not dict or set(src)!={'source_bytes_match','missing','mismatched','inventory_sha256'}
+            or src['source_bytes_match'] is not True or src['missing']!=[] or src['mismatched']!=[]
+            or type(src['inventory_sha256']) is not str or not _HASH.fullmatch(src['inventory_sha256'])
+            or type(assets) is not dict or set(assets)!={'asset_bytes_match','asset_count','private_file_count',
+                'private_key_metadata_match','mount_readonly','native_producer_registered','runtime_qualified','inventory_sha256'}
+            or any(assets[k] is not True for k in ('asset_bytes_match','private_key_metadata_match','mount_readonly'))
+            or any(assets[k] is not False for k in ('native_producer_registered','runtime_qualified'))
+            or type(assets['asset_count']) is not int or not 0<assets['asset_count']<=1024
+            or type(assets['private_file_count']) is not int or not 0<=assets['private_file_count']<=1024
+            or type(assets['inventory_sha256']) is not str or not _HASH.fullmatch(assets['inventory_sha256'])):
+        raise ValueError('STORED_SAVED_SOURCE_ASSESSMENT_INVALID')
+
+
 def review_installed_source_before_get(raw, target_raw, proof_raw, *, env, target_sha256):
     """Re-read the operator's existing verify_sources return, not source bytes.
 
@@ -444,18 +467,8 @@ def review_installed_source_before_get(raw, target_raw, proof_raw, *, env, targe
             or engine.get('image_id')!=generation.get('engine_image_id')
             or 'node_name' in generation and engine.get('node')!=generation['node_name']):
         raise ValueError('STORED_SAVED_SOURCE_GENERATION_MISMATCH')
+    validate_installed_assessment(installed)
     src,assets=installed['source_comparison'],installed['asset_comparison']
-    if (type(src) is not dict or set(src)!={'source_bytes_match','missing','mismatched','inventory_sha256'}
-            or src['source_bytes_match'] is not True or src['missing']!=[] or src['mismatched']!=[]
-            or type(src['inventory_sha256']) is not str or not _HASH.fullmatch(src['inventory_sha256'])
-            or type(assets) is not dict or set(assets)!={'asset_bytes_match','asset_count','private_file_count',
-                'private_key_metadata_match','mount_readonly','native_producer_registered','runtime_qualified','inventory_sha256'}
-            or any(assets[k] is not True for k in ('asset_bytes_match','private_key_metadata_match','mount_readonly'))
-            or any(assets[k] is not False for k in ('native_producer_registered','runtime_qualified'))
-            or type(assets['asset_count']) is not int or not 0<assets['asset_count']<=1024
-            or type(assets['private_file_count']) is not int or not 0<=assets['private_file_count']<=1024
-            or type(assets['inventory_sha256']) is not str or not _HASH.fullmatch(assets['inventory_sha256'])):
-        raise ValueError('STORED_SAVED_SOURCE_ASSESSMENT_INVALID')
     return {'schema':'guard-stored-saved-installed-assessment-review/1',
         'assessment_original_sha256':sha256_hex(raw),'target_original_sha256':sha256_hex(target_raw),
         'assessment_canonical_sha256':sha256_hex(canonical_json(installed)),

@@ -189,6 +189,13 @@ def sglang_reuse_a_review_termination_provider_receipts(*, scope, anchor_raw=Non
     inventory = provider['resource_inventory_complete'] and 'lease_ownership_unverified' not in result['gaps'] and all(
         v is not None and counts[k] == v for k,v in provider['expected_exclusive_counts'].items())
     if not inventory: result['gaps'].append('request_exclusive_lease_inventory_incomplete')
+    # A definitely late known request-exclusive terminal event already refutes
+    # "all exclusive resources returned within the deadline". Unknown OTHER
+    # leases withhold success, but cannot erase this observed lower bound.
+    if False in returned:
+        result['condition_candidates']['exclusive_resources_returned_within_delay'] = False
+    elif not inventory:
+        pass
     elif not returned:
         result['gaps'].append('exclusive_lease_terminal_event_unobserved')
     else:

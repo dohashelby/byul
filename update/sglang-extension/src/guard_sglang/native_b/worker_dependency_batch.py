@@ -10,6 +10,73 @@ from . import loaded_dependencies_observation as dependency,worker_dependency_ba
 from .worker_dependency_join import correlate_worker_dependency_export
 
 
+def prepare_approved_worker_dependencies(probe_envelope,*,probe_config,approved_raw,approved_sha256,
+        modules_raw,modules_sha256,batch_total_file_bytes,total_file_bytes):
+    """Independent approved file/module bytes -> original worker templates.
+
+    The sampled probe identity is only used by existing input validators.
+    Every emitted worker template removes that old actor/mount identity; the
+    existing preflight must resolve it again inside each actual interpreter.
+    Nothing here imports/discovers modules or approves an observed inventory.
+    """
+    from guard.runtime.bounded import strict_json
+    from . import native_scope,artifact_observation,loaded_dependencies,worker_dependency_preflight
+    file_plan=native_scope.prepare_native_scope(probe_envelope,probe_config=probe_config,
+        approved_raw=approved_raw,approved_sha256=approved_sha256,
+        batch_total_file_bytes=batch_total_file_bytes,collection_scope='approved_selection')
+    if (type(modules_raw) is not bytes or not artifact_observation.digest(modules_sha256)
+            or sha256_hex(modules_raw)!=modules_sha256):
+        raise ValueError('SGLANG_DEPENDENCY_MODULE_APPROVAL_BYTES_UNVERIFIED')
+    approval=strict_json(approved_raw,limit=2097152)
+    modules=strict_json(modules_raw,limit=2097152)
+    if (type(modules) is not dict or set(modules)!={'schema','version','image_proof_sha256','artifact_selection_sha256','modules'}
+            or modules['schema']!='guard-sglang-approved-module-selection/1'
+            or modules['version']!=probe_config['version'] or modules['image_proof_sha256']!=probe_config['image_proof_sha256']
+            or modules['artifact_selection_sha256']!=approved_sha256 or type(modules['modules']) is not list
+            or not 1<=len(modules['modules'])<=observer.MAX_GROUPS*64
+            or type(total_file_bytes) is not int or not 1<=total_file_bytes<=observer.MAX_BATCH_BYTES):
+        raise ValueError('SGLANG_DEPENDENCY_MODULE_APPROVAL_SCOPE_UNVERIFIED')
+    by_path={(row['root'],row['relative']):row for row in approval['artifacts']}
+    configs=[];group=[];selected={};reserved=0;seen=set()
+    def flush():
+        nonlocal group,selected,reserved
+        if not group:return
+        artifacts=list(selected.values());indices={(a['root'],a['relative']):i for i,a in enumerate(artifacts)}
+        config={**deepcopy(probe_config),'roots':deepcopy(approval['roots']),
+            'artifacts':deepcopy(artifacts),'total_file_bytes':reserved}
+        bindings=[{'module':r['module'],'artifact_index':indices[(r['root'],r['relative'])]} for r in group]
+        configs.append(loaded_dependencies.prepare_loaded_dependencies(config,bindings))
+        group=[];selected={};reserved=0
+    for row in modules['modules']:
+        if (type(row) is not dict or set(row)!={'module','root','relative'} or type(row['module']) is not str
+                or type(row['root']) is not str or type(row['relative']) is not str
+                or row['module'] in seen or (row['root'],row['relative']) not in by_path):
+            raise ValueError('SGLANG_DEPENDENCY_MODULE_APPROVAL_ENTRY_UNVERIFIED')
+        seen.add(row['module']);key=row['root'],row['relative'];entry=by_path[key]
+        if entry['role']=='path_configuration':
+            raise ValueError('SGLANG_DEPENDENCY_MODULE_APPROVAL_ROLE_UNVERIFIED')
+        if entry['max_bytes']>batch_total_file_bytes:
+            raise ValueError('SGLANG_DEPENDENCY_MODULE_APPROVAL_FILE_BUDGET_UNVERIFIED')
+        increment=entry['max_bytes'] if key not in selected else 0
+        if group and (len(group)==64 or reserved+increment>batch_total_file_bytes):flush()
+        if key not in selected:selected[key]=entry;reserved+=entry['max_bytes']
+        group.append(deepcopy(row))
+    flush()
+    # Keep original group count, per-reader and aggregate reserved-byte gates.
+    prepared=prepare_dependency_batch(configs,total_file_bytes=total_file_bytes)
+    templates=[worker_dependency_preflight.prepare_worker_dependency_template(c['artifact_config'],c['module_bindings']) for c in configs]
+    return {'schema':'guard-sglang-approved-worker-dependency-preparation/1','version':probe_config['version'],
+        'artifact_approval_sha256':approved_sha256,'module_approval_sha256':modules_sha256,
+        'file_plan':file_plan,'worker_templates':templates,
+        'template_sha256':[sha256_hex(observer.canonical(t)) for t in templates],
+        'module_count':prepared['module_count'],'group_count':len(templates),
+        'reserved_file_bytes':sum(c['artifact_config']['total_file_bytes'] for c in configs),
+        'total_file_bytes':total_file_bytes,'planning_actor_identity_discarded':True,
+        'current_worker_preflight_required':True,'same_source_trigger_required':True,
+        'approval_origin_authenticated':False,'entire_active_inventory_covered':False,
+        'actual_loaded_modules_verified':False,'whole_check_verified':False}
+
+
 def prepare_dependency_batch(configs,*,total_file_bytes):
     observer.validate_configs(configs,dependency,total_file_bytes)
     hashes=[sha256_hex(dependency.canonical(c)) for c in configs]
@@ -91,3 +158,50 @@ def review_dependency_batch(configs,collections,*,total_file_bytes,status,captur
         'distinct_matched_worker_load_returns':len(load_identities),'configured_group_correspondence_complete':not missing,
         'missing':sorted(missing),'declared_selection_is_not_entire_active_dependency_inventory':True,
         'approval_or_import_authorized':False,'producer_authenticated':False,'whole_check_verified':False}
+
+
+def review_record_dependency_batch(records,configs,collections,**kwargs):
+    """Pinned RECORD bytes + existing exact source/worker batch consumers.
+
+    File/size deviations stay distinct from missing collection and deployment
+    enforcement. A shared file or retry is never another independent load.
+    """
+    from .loaded_dependencies import correlate_record_loaded_dependencies
+    from .record_set import prepare_record_set
+    record_preparation=prepare_record_set(records)
+    batch=review_dependency_batch(configs,collections,**kwargs)
+    if (record_preparation['version']!=configs[0]['artifact_config']['version']
+            or record_preparation['image_proof_sha256']!=configs[0]['artifact_config']['image_proof_sha256']):
+        raise ValueError('SGLANG_DEPENDENCY_BATCH_RECORD_SCOPE_UNVERIFIED')
+    groups=[];missing=set(batch['missing']);deviations=[];paths=set();comparisons=0
+    for item in batch['groups']:
+        index=item['index'];correspondence=item['correspondence']
+        if correspondence is None:
+            groups.append({'index':index,'record_correspondence':None,'same_sealed_worker_operation_verified':False})
+            missing.add('dependency_record_group_'+str(index)+'_source_original_unavailable');continue
+        # The batch consumer already rejects ambiguous group originals and
+        # accepts identical retries as one selected read. Never choose a new
+        # alleged review or derive approval bytes from this export.
+        original=next(c for c in collections if c['index']==index)
+        compared=correlate_record_loaded_dependencies(records,envelope=original['envelope'],config=configs[index])
+        source_bound=correspondence['same_sealed_worker_operation_verified']
+        groups.append({'index':index,'record_correspondence':compared,
+            'same_sealed_worker_operation_verified':source_bound})
+        comparisons+=len(compared['comparisons'])
+        paths.update(c['selected_path_sha256'] for c in compared['comparisons'])
+        missing.update('dependency_record_group_'+str(index)+'_'+g for g in compared['missing'])
+        if not source_bound:missing.add('dependency_record_group_'+str(index)+'_source_unverified')
+        for deviation in compared['byte_or_size_deviations']:
+            deviations.append({'index':index,**deepcopy(deviation),
+                'same_sealed_worker_operation_verified':source_bound,
+                'deployment_policy_violation_verified':False})
+    return {'schema':'guard-sglang-worker-dependency-record-batch-review/1','batch':batch,'record_preparation':record_preparation,
+        'groups':groups,'missing':sorted(missing),'byte_or_size_deviations':deviations,
+        'requested_module_count':batch['preparation']['module_count'],'module_comparison_count':comparisons,
+        'distinct_selected_file_path_count':len(paths),
+        'all_configured_worker_module_files_match_pinned_records':bool(not missing and not deviations
+            and comparisons==batch['preparation']['module_count']
+            and batch['configured_group_correspondence_complete']
+            and all(g['record_correspondence'] is not None and g['record_correspondence']['selected_module_files_match_records'] for g in groups)),
+        'record_declaration_is_not_approval_authority':True,'entire_active_dependency_inventory_verified':False,
+        'actual_deployment_or_import_policy_enforced':False,'whole_check_verified':False}

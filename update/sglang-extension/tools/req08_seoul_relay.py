@@ -119,7 +119,7 @@ def stop_instances():
     raise TimeoutError("normal shutdown incomplete")
 
 
-def run(trial, package, result):
+def run(trial, package, result, *, reuse=None, gateway_overlay=None):
     root = "/var/lib/byul-" + trial
     result.mkdir(mode=0o700)
     status = {"trial": trial, "controller_command": None, "worker_command": None, "stage_acks": []}
@@ -128,13 +128,28 @@ def run(trial, package, result):
         for node in (CONTROL, WORKER):
             checked(node, [f"mkdir -m 700 {root}"], "reserve private workspace")
         source = package.read_bytes()
+        def transfer_package(node):
+            if reuse is None:
+                put(node, root + "/package.tar.gz", source, purpose="ship pinned package")
+                return
+            previous = "/var/lib/byul-" + reuse + "/package.tar.gz"
+            checked(node, [f"test ! -L {previous}", f"cp -- {previous} {root}/package.tar.gz",
+                           f"echo '{sha256(source).hexdigest()}  {root}/package.tar.gz' | sha256sum -c -"],
+                    "reuse exact installed package")
+
         with ThreadPoolExecutor(max_workers=2) as pool:
-            list(pool.map(lambda node: put(node, root + "/package.tar.gz", source, purpose="ship pinned package"), (CONTROL, WORKER)))
+            list(pool.map(transfer_package, (CONTROL, WORKER)))
         for node in (CONTROL, WORKER):
             checked(node, [f"cd {root}", "tar -xzf package.tar.gz", "test -f req08_seoul_controller.py",
                            "mkdir deps", "python3 unpack_wheels.py",
                            "PYTHONPATH=deps:src:extension:runtime python3 -c 'import pydantic,typer,yaml,guard_sglang'"],
                     "install verified isolated package", 120)
+        if gateway_overlay is not None:
+            destination = root + "/extension/guard_sglang/req08_gateway_deployment.py"
+            raw = gateway_overlay.read_bytes()
+            put(CONTROL, destination + ".verified", raw, purpose="stage corrected Gateway overlay")
+            checked(CONTROL, [f"mv {destination}.verified {destination}"], "install corrected Gateway overlay")
+            status["gateway_overlay_sha256"] = sha256(raw).hexdigest()
         cert = checked(WORKER, [f"cd {root}", "openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 "
                                "-subj /CN=REQ08-local-stage -keyout transfer.key -out transfer.cert 2>/dev/null",
                                "base64 -w0 transfer.cert"], "prepare private staging certificate")
@@ -220,8 +235,11 @@ def main():
     parser.add_argument("trial")
     parser.add_argument("package", type=Path)
     parser.add_argument("result", type=Path)
+    parser.add_argument("--reuse")
+    parser.add_argument("--gateway-overlay", type=Path)
     args = parser.parse_args()
-    if re.fullmatch(r"req08-[a-f0-9]{8}", args.trial) is None:
+    if (re.fullmatch(r"req08-[a-f0-9]{8}", args.trial) is None or args.reuse is not None
+            and (re.fullmatch(r"req08-[a-f0-9]{8}", args.reuse) is None or args.reuse == args.trial)):
         raise ValueError("invalid selected trial name")
 
     def abort(*_):
@@ -229,7 +247,7 @@ def main():
 
     signal.signal(signal.SIGTERM, abort)
     signal.signal(signal.SIGINT, abort)
-    run(args.trial, args.package, args.result)
+    run(args.trial, args.package, args.result, reuse=args.reuse, gateway_overlay=args.gateway_overlay)
 
 
 if __name__ == "__main__":

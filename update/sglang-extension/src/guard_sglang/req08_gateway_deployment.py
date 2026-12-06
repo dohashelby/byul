@@ -101,13 +101,22 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
     session = engine_session["session"]
     isolation = {} if example_auth is None else _isolate_example_auth(pod, gateway, mounts, args, session, example_auth)
     if isolated_target_feed:
-        if not isolation or args.count("--target-pod-snapshot") != 1 or "--run-id" in args:
+        if not isolation or args.count("--target-pod-snapshot") != 1 or args.count("--run-id") > 1:
             raise ValueError("SGLANG_REQ08_ISOLATED_TARGET_FEED_UNBOUND")
         snapshot_argument = args.index("--target-pod-snapshot") + 1
         if args[snapshot_argument:snapshot_argument + 1] != ["/srv/serving/observation/target-pods.json"]:
             raise ValueError("SGLANG_REQ08_ISOLATED_TARGET_FEED_UNBOUND")
         args[snapshot_argument] = _DATA + "/" + _TARGET_SNAPSHOT
-        args.extend(["--run-id", engine_preparation["run_id"]])
+        trial_run = engine_preparation["run_id"]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", trial_run):
+            raise ValueError("SGLANG_REQ08_ISOLATED_TARGET_FEED_UNBOUND")
+        if "--run-id" in args:
+            index = args.index("--run-id") + 1
+            if index >= len(args) or args[index].startswith("--"):
+                raise ValueError("SGLANG_REQ08_ISOLATED_TARGET_FEED_UNBOUND")
+            args[index] = trial_run
+        else:
+            args.extend(["--run-id", trial_run])
         isolation["target_snapshot_filename"] = _TARGET_SNAPSHOT
     assets = identity_source_bundle(include_sealed=False)["assets"]
     root = Path(__file__).parent

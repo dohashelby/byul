@@ -994,3 +994,8 @@ Latest-main integration and validation scope: [public validation note](../docs/s
 
 - 최근 10,000개 `event_key`만 RAM에 두는 구성에서, 더 오래된 원본 사건을 다시 수집하면 JSONL에 중복 기록되는 실패를 재현했다. 디스크 SQLite 키 색인을 JSONL에서 재구성하고 새 append와 함께 갱신하도록 수정했다. 사고 조회는 메모리 키 캐시와 별도로 JSONL을 읽고 조회 구간의 동일 키를 한 번만 반영하며 중복 건수를 coverage에 표시한다. 기본 역방향 조회 128 MiB 상한을 넘으면 truncated를 표시한다.
 - 새 회귀 시험은 10,001건 이후 구 키 재유입 차단, 구 사건 조회 1회, 최근 조회 중복 제거, 신규 Gateway에서 불필요한 색인 미생성을 확인했다. 같은 linux/amd64 시험 이미지에서 기준 `d73523c4`는 실패/오류 ID 41개, 수정판 전체 실행은 43개였다. 추가 2개는 FIFO 도구의 1초 시간 초과이며 단독 재실행 4건 모두 통과했다. 수정 관련 시험과 품질 기준 통과. 상세 원본은 `outputs/runtime-v3-20261125/20261208_distribution_candidate/oom-history-check.md`에 둔다. AWS/GPU 시험은 하지 않았다.
+
+## 2026-12-06 · 독립 리뷰와 개발 동결 일정
+
+- 개발 동결은 12/9로 이동했다. 리뷰 기준 후보는 `cf010381`이다. `8845748a`에 감사 중계 이름 경계, 사건 조회 coverage, 묶음 만료와 대상 조회 유예, 이미지 헤더 검증, 관측 SQLite 색인 보완을 반영했다. 배포 해시와 네 시험 묶음은 리뷰 결과 확정 뒤 다시 고정한다.
+- 공정성 시험의 한도는 묶음 자체와 별도로 배포한다. 묶음 build와 verify 직전에 배치의 Gateway 전역 한도와 실제 auth 설정으로 `PYTHONPATH=src:. python -m tools.check_admission_limits "$AUTH_CONFIG" "$GLOBAL_LIMIT"`를 실행한다. 활성 추론 주체의 한도가 전역 한도 이상이면 경고를 기록한다. 이 경우 공정성 시험에서는 주체 한도부터 도달하는 조건을 별도로 준비한다.

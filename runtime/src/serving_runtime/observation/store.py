@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -141,6 +142,52 @@ class JsonlStore:
             except FileNotFoundError:
                 return [], []
         return records, corrupt
+
+    def recent_field_values(
+        self,
+        field: str,
+        *,
+        max_records: int,
+        max_line_bytes: int = 1024 * 1024,
+        max_value_chars: int = 256,
+    ) -> list[str | None]:
+        """Scan a journal with bounded memory, retaining one small field per row.
+
+        This is for restart state such as observation deduplication. A journal
+        can grow far beyond the process memory limit; ``read_all`` cannot be
+        used to recover a small tail of keys from it.
+        """
+        if (
+            not isinstance(field, str) or not field
+            or type(max_records) is not int or max_records <= 0
+            or type(max_line_bytes) is not int or max_line_bytes <= 0
+            or type(max_value_chars) is not int or max_value_chars <= 0
+        ):
+            raise ValueError("bounded journal field limits required")
+        values: deque[str | None] = deque(maxlen=max_records)
+        with self._lock:
+            try:
+                with self._open(os.O_RDONLY) as source:
+                    while raw := source.readline(max_line_bytes + 1):
+                        if len(raw) > max_line_bytes:
+                            # A malformed oversized row must not become one
+                            # unbounded Python allocation. Discard to newline.
+                            while raw and not raw.endswith(b"\n"):
+                                raw = source.readline(max_line_bytes + 1)
+                            continue
+                        try:
+                            record = json.loads(raw.decode("utf-8"))
+                            if not isinstance(record, dict):
+                                continue
+                        except (UnicodeDecodeError, ValueError, RecursionError):
+                            continue
+                        value = record.get(field)
+                        values.append(
+                            value if isinstance(value, str) and 0 < len(value) <= max_value_chars else None
+                        )
+            except FileNotFoundError:
+                return []
+        return list(values)
 
     def read_recent(
         self, *, max_bytes: int = 4 * 1024 * 1024, max_records: int = 4096

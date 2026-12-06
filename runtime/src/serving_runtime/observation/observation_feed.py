@@ -119,10 +119,8 @@ class ObservationFeed:
         self._seen_set.add(key)
 
     def _load_existing_keys(self) -> None:
-        records, _corrupt = self.store.read_all()
-        for record in records[-self._SEEN_LIMIT :]:
-            key = record.get("event_key")
-            if isinstance(key, str) and key:
+        for key in self.store.recent_field_values("event_key", max_records=self._SEEN_LIMIT):
+            if key is not None:
                 self._remember(key)
 
     def _load_checkpoint(self) -> None:

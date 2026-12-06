@@ -11,8 +11,8 @@
 | 항상 FAIL — 팩 규칙 | 6 | LIF-03, OBS-11, PLT-02, PLT-07, REQ-06, SUP-05 |
 | 항상 FAIL — 실행 조건(판본당 1기동·lab 금지·L4 1장) | 3 | LIF-07, OBS-02, OBS-04 |
 | 항상 FAIL — 엔진에 통제 없음(실측 위반 포함) | 7 | LIF-01, PLT-06, REQ-07, REQ-09, REQ-13, SUP-07, SUP-12 |
-| 결정이 나면 PASS 가능 | 6 | LIF-04, LIF-10, LIF-14, REQ-03, SUP-04, SUP-08 |
-| 남은 작업(등록·재자격) 뒤 PASS 가능 | 11 | LIF-12, OBS-09, PLT-01, PLT-04, REQ-08, REQ-10, REQ-11, REQ-12, REQ-19, REQ-20, SUP-03 |
+| 결정이 나면 PASS 가능 | 8 | LIF-04, LIF-10, LIF-14, REQ-03, REQ-12, REQ-20, SUP-04, SUP-08 |
+| 남은 작업(등록·재자격) 뒤 PASS 가능 | 9 | LIF-12, OBS-09, PLT-01, PLT-04, REQ-08, REQ-10, REQ-11, REQ-19, SUP-03 |
 | 지금 PASS | 7 | PLT-09, REQ-01, REQ-17, REQ-18, SUP-09, SUP-10, SUP-11 |
 
 ## 열린 결정 (사용자·기업 결정 필요)
@@ -47,6 +47,9 @@
 - **SUP-04**: compile cache env 3개를 선언 오버레이로 허용할지.
 
 ### 그 밖의 열린 결정
+- **REQ-12 (2026-12-07 재분류)**: `adapters/vllm_request_attempts.py` 약 236행은 `late_delivery_verified`가 True가 아니면 항상 `REQ12_LATE_A_OUTPUT_RECIPIENT_UNOBSERVED`를 넣고, 그 값을 True로 만드는 코드가 없어 지금 코드로는 PASS가 불가능하다. 선택지: (a) 늦은 A 출력의 수신자 관측을 새로 만든다(/11 output sensor를 합성 체인에 넣고 `output_links`에서 도출, GPU 재자격), (b) "A abort가 관측되고 A finish 행이 없으면 늦은 출력 없음"으로 해석한다(판정 의미 변경).
+- **REQ-20 (2026-12-07 재분류)**: `executors/engine_callback_v1_projection.py` 약 129행이 `graph_output_consumption_unobserved`를 항상 missing으로 두어(모듈 docstring "REQ-20 is never full scope from these rows alone") 등록 뒤에도 PASS가 불가능하다. 선택지: 그래프 출력 소비를 보는 새 관측 지점, 또는 팩 개정.
+- **LIF-10 기록 읽기 예산**: LIF-12·REQ-12·LIF-14에는 `max_duration_seconds: 300`을 줬다(0bcd83d3). LIF-10은 검토 항목 자격이 선택 설정 하나만 받아(`REVIEWED_OPTIONAL_SETTINGS`) 넣지 못했다. 넣으려면 그 자격 계약을 넓혀야 한다.
 - **LIF-04**: 2026-10-26 결정을 바꿔 연결별 스트림 관측을 판정에 연결할지, `buffer_debug_mode` 값.
 - **LIF-10**: 취소 사례를 위해 고정 전송 파일(`runtime/kubernetes_http.py`)을 고칠지(B 검토 신원 갱신), 0.30.0 종료 관측 행 추가 여부(0.31.0 결과 뒤).
 - **LIF-07(ABORTED)**: 기본 대상에도 노드 이미지 증명을 허용할지.

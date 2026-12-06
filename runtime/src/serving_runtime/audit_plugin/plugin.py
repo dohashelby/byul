@@ -364,7 +364,10 @@ class AuditSpanWriter:
             "plugin_sha256": self.plugin_sha256,
             "request_id": span.request_id,
             "external_request_id": ext_req_id,
-            "gateway_request_id": _gateway_request_id(span.request_id, explicit_external_id=ext_req_id),
+            "gateway_request_id": (
+                None if self.engine == "sglang"
+                else _gateway_request_id(span.request_id, explicit_external_id=ext_req_id)
+            ),
             "stage": span.stage,
             "pod_uid": self.pod_uid,
             "pid": os.getpid(),

@@ -171,7 +171,7 @@ class SyncStageSlotTable:
                 if len(self._seen_streaming) > _MAX_SEEN_STREAMING:
                     self._seen_streaming.popitem(last=False)
         ext_id = external_request_id or _external_request_id(request_id)
-        gw_id = _gateway_request_id(request_id, explicit_external_id=ext_id)
+        gw_id = None if self._engine == "sglang" else _gateway_request_id(request_id, explicit_external_id=ext_id)
         tid = threading.get_native_id()
         now_wall = datetime.now(timezone.utc).isoformat()
         now_mono = time.monotonic_ns()
@@ -242,7 +242,7 @@ class SyncStageSlotTable:
         if slot_idx is None or not (0 <= slot_idx < MAX_SLOTS):
             return
         ext_id = external_request_id or _external_request_id(request_id)
-        gw_id = _gateway_request_id(request_id, explicit_external_id=ext_id)
+        gw_id = None if self._engine == "sglang" else _gateway_request_id(request_id, explicit_external_id=ext_id)
         tid = threading.get_native_id()
         now_wall = datetime.now(timezone.utc).isoformat()
         now_mono = time.monotonic_ns()

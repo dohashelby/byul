@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import re
 
+from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
 from serving_runtime.enforcement.clock_history import resolve_snapshot_clock
 from serving_runtime.enforcement.events import EventError, UnsupportedTetragonEvent, parse_tetragon
@@ -74,7 +75,13 @@ def _interval(phases):
         return None
     pod = direct_backend_pod(final.get("delivery"))
     pod_scope = (*scope, *(pod[name] for name in _POD_KEYS)) if pod else None
-    return scope, pod_scope, lower, upper, upstream_id
+    delivery = final.get("delivery")
+    response_rid = (
+        validated_sglang_response_rid(delivery.get("sglang_response_rid"))
+        if final["backend_kind"] == "sglang" and isinstance(delivery, dict) and delivery.get("attempted") is True
+        else None
+    )
+    return scope, pod_scope, lower, upper, upstream_id, response_rid
 
 
 def _coverage(records, corrupt, truncated, metadata, *, time_key, continuity_reason):
@@ -149,10 +156,10 @@ def _request_intervals(gateway_store):
     counts = defaultdict(int)
     for (session, request_id), phases in pairs.items():
         if interval := _interval(phases):
-            scope, pod_scope, lower, upper, upstream_id = interval
+            scope, pod_scope, lower, upper, upstream_id, response_rid = interval
             counts[scope] += 1
             if pod_scope:
-                by_scope[pod_scope].append((lower, upper, request_id, upstream_id, session))
+                by_scope[pod_scope].append((lower, upper, request_id, upstream_id, response_rid, session))
             elif isinstance(phases[1].get("delivery"), dict) and phases[1]["delivery"].get("attempted") is True:
                 by_scope[_PARTIAL].append(
                     {
@@ -315,10 +322,11 @@ def _no_match_reason(partial_matches, window, counts, same_pod, same_session):
     return "no_time_overlap"
 
 
-def _candidate_dicts(matches):
+def _candidate_dicts(matches, *, include_sglang_rid=False):
     return [
-        {"request_id": request_id, "upstream_request_id": upstream_id, "observation_session_id": session}
-        for _, _, request_id, upstream_id, session in matches
+        {"request_id": request_id, "upstream_request_id": upstream_id, "observation_session_id": session,
+         **({"sglang_response_rid": response_rid} if include_sglang_rid and response_rid is not None else {})}
+        for _, _, request_id, upstream_id, response_rid, session in matches
     ]
 
 
@@ -389,13 +397,13 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
     if not matches:
         request["reason"] = _no_match_reason(partial_matches, window, counts, same_pod, same_session)
         return result
-    all_candidates = _candidate_dicts(matches)
+    all_candidates = _candidate_dicts(matches, include_sglang_rid=True)
     request.update(
         state="candidate",
         reason="time_overlap",
         basis="same_pod_node_and_gateway_interval",
         candidate_count=len(matches),
-        candidates=all_candidates[:_MAX_CANDIDATES],
+        candidates=_candidate_dicts(matches)[:_MAX_CANDIDATES],
         _all_candidates=all_candidates,
     )
     request["exclusivity"] = _exclusivity(request, coverage, partial_matches, earliest, latest, window, max_lifetime)
@@ -512,7 +520,7 @@ def project_request_observations(
     if phases[1].get("observation_session_id") != session:
         projection["reasons"].append("gateway_session_mismatch")
         return projection
-    _, scope, start, end, upstream_id = interval
+    _, scope, start, end, upstream_id, response_rid = interval
     events, projection["observation_window"], observation_coverage = _read_rows(
         observation_store, time_key="observed_at", continuity_reason="sensor_continuity_unverified"
     )
@@ -521,7 +529,7 @@ def project_request_observations(
     if projection["observation_window"] == "unavailable":
         projection["reasons"].append("observation_journal_unavailable")
         return projection
-    if (start, end, request_id, upstream_id, session) not in intervals.get(scope, ()):
+    if (start, end, request_id, upstream_id, response_rid, session) not in intervals.get(scope, ()):
         projection["reasons"].append(
             "gateway_journal_unavailable" if projection["gateway_window"] == "unavailable" else "request_interval_outside_read_window"
         )

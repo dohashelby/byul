@@ -131,3 +131,21 @@ class FreezeReviewBTests(unittest.TestCase):
             finally:
                 origin.shutdown()
                 thread.join(timeout=1)
+
+    def test_attached_measured_clock_checks_digest(self):
+        import hashlib
+        import json
+        from serving_runtime.enforcement.attribution import clock_sample_window, timestamp
+        at = "2026-12-06T00:00:00+00:00"
+        sample = {
+            "schema_version": "runtime-node-clock-sample/1.0", "node": "worker",
+            "gateway_observation_session_id": "a" * 32,
+            "valid_from": at, "sampled_at": at, "valid_until": at,
+            "offset_lower_ms": 0, "offset_upper_ms": 0, "measurement": {"source": "fixture"},
+        }
+        sample["evidence_sha256"] = hashlib.sha256(
+            json.dumps(sample, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        instant = timestamp(at)
+        self.assertIsNotNone(clock_sample_window(sample, node="worker", at=instant))
+        changed = {**sample, "offset_upper_ms": 1}
+        self.assertIsNone(clock_sample_window(changed, node="worker", at=instant))

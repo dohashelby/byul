@@ -87,7 +87,7 @@ def clock_sample_check(sample, *, node, at):
 def clock_sample_window(sample, *, node, at):
     """Validate a node-clock sample and convert an event to Gateway wall time."""
     window, _reason = clock_sample_check(sample, node=node, at=at)
-    return window
+    return window if window is not None and _clock_sample_digest_matches(sample) else None
 
 
 _SAMPLE_FIELDS = (

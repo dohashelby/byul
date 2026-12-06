@@ -128,13 +128,18 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
     assets = identity_source_bundle(include_sealed=False)["assets"]
     root = Path(__file__).parent
     for filename in ("sglang_reuse_a_gateway_case_binding.py", "sglang_reuse_a_gateway_permits.py",
-                     "sglang_reuse_a_live_target.py"):
+                     "sglang_reuse_a_gateway_image_sources.py", "sglang_reuse_a_live_target.py"):
         assets["owned_a/" + filename] = (root / "native_a" / filename).read_bytes()
+    image_catalog = "sglang_reuse_a_strict_gateway_fb20705b_sources.json"
+    assets["owned_a/assets/" + image_catalog] = (root / "native_a" / "assets" / image_catalog).read_bytes()
     for filename in ("req08_gateway_launch.py", "req08_start_agent.py", "req08_start_control.py", "req08_permit_wire.py"):
         assets[filename] = (root / filename).read_bytes()
+    gateway_image = gateway["image"]
+    image_sources = gateway_source_candidates(gateway_image=gateway_image, version=env.engine.version)
     meta = {
         "schema": "guard-sglang-req08-gateway-start/1", "session": session, "version": env.engine.version,
-        "argv_sha256": sha256_hex(canonical_json(args)), "runtime_sources": gateway_source_candidates()["sources"],
+        "argv_sha256": sha256_hex(canonical_json(args)), "gateway_image": gateway_image,
+        "runtime_sources": image_sources["sources"],
         "key_sha256": engine_session["private_files"]["input-path-req08-key.json"]["sha256"],
         "standby_timeout_s": GATEWAY_STANDBY_TIMEOUT_S,
         **isolation,

@@ -145,17 +145,23 @@ def _checked_source_file(path,expected_source_sha256):
         if fd is not None:os.close(fd)
 
 
-def make_gateway_app_class(base_class,*,wrap_records,expected_source_sha256,case_binding=None):
+def make_gateway_app_class(base_class,*,wrap_records,expected_source_sha256,case_binding=None,gateway_image=None,version=None):
     """Existing protected constructor hook; explicit new SGLang app class only.
 
     Main's source-qualified launcher supplies the original upstream GatewayApp
     class and current dependency wrapper. This is not an upstream patch, an
     entrypoint replacement, or a permission/channel setup implementation.
     """
+    selected_app_sha=UPSTREAM_APP_SHA256
+    if gateway_image is not None:
+        from .sglang_reuse_a_gateway_image_sources import gateway_app_source_sha256
+        selected_app_sha=gateway_app_source_sha256(gateway_image=gateway_image,version=version,read=_checked_source_file)
+    elif version is not None and (type(version) is not str or version not in {'0.5.22','0.5.23'}):
+        raise ValueError('SGLANG_FIELD_GATEWAY_IMAGE_SELECTION_INVALID')
     module=sys.modules.get('serving_runtime.gateway.app')
     if (type(base_class) is not type or module is None or vars(module).get('GatewayApp') is not base_class
             or base_class.__module__!='serving_runtime.gateway.app' or not callable(wrap_records)
-            or expected_source_sha256!=UPSTREAM_APP_SHA256):
+            or expected_source_sha256!=selected_app_sha):
         raise ValueError('SGLANG_GATEWAY_APP_SOURCE_INVALID')
     _checked_source_file(vars(module)['__file__'],expected_source_sha256)
     class OwnedSglangGatewayApp(base_class):

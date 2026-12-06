@@ -22,13 +22,14 @@ from guard_sglang.req08_timing import (
 )
 from guard_sglang.req08_qualification import MODEL_MODULE, MODEL_SOURCE, Req08Qualification
 from guard_sglang.native_a.sglang_reuse_a_field_review import gateway_source_candidates
+from guard_sglang.native_a.sglang_reuse_a_gateway_image_sources import IMAGE_REFERENCE
 from test_native_a_exact_asgi import fixture as exact_scope
 from test_req08_env_s_startup import workload
 from test_req08_run import ATTEMPT, healthy_gateway_target, recorded_plan
 
 
 def gateway_original():
-    image = "example.local/runtime@sha256:" + "a" * 64
+    image = IMAGE_REFERENCE
     container = {"name": "gateway", "image": image,
         "args": ["mvp", "--backend", "sglang", "--data-dir", "/srv/serving/runtime/data", "--policy-bundle", "/approved",
                  "--auth-config", "/run/serving/auth/auth.json"],
@@ -101,6 +102,10 @@ def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_se
     assert proof["session"] == engine["session"]["session"] and proof["version"] == env.engine.version
     assert private.keys().isdisjoint(assets)
     assert strict_json(assets["gateway-start.json"])["standby_timeout_s"] == GATEWAY_STANDBY_TIMEOUT_S
+    start = strict_json(assets["gateway-start.json"])
+    assert start["gateway_image"] == original["image"]
+    assert {row["path"]: row["sha256"] for row in start["runtime_sources"]}[
+        "serving_runtime/gateway/app.py"] == "25e50727da6a96c062bce5c4ddc3a8eedb6e7bb4515acc23468c917d2a161700"
     assert "owned_a/sglang_reuse_a_live_target.py" in assets
     compile(assets["launch-req08-gateway.py"], "gateway-start", "exec")
     for name, body in assets.items():
@@ -117,17 +122,29 @@ def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_se
     with pytest.raises(ValueError, match="DEPLOYMENT_UNBOUND"):
         req08_gateway_deployment.prepare_req08_gateway_deployment(
             store, plan.ref(), side, engine, raw=gateway_raw, approved_sha256="b" * 64)
+    unknown = strict_json(gateway_raw)
+    unknown["spec"]["template"]["spec"]["containers"][0]["image"] = "example.local/runtime@sha256:" + "a" * 64
+    unknown_raw = canonical_json(unknown)
+    with pytest.raises(ValueError, match="GATEWAY_IMAGE_SELECTION_INVALID"):
+        req08_gateway_deployment.prepare_req08_gateway_deployment(
+            store, plan.ref(), side, engine, raw=unknown_raw, approved_sha256=sha256_hex(unknown_raw))
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Gateway raw source and protected reader are Linux-only")
 def test_original_runtime_source_and_gateway_factory_without_global_replacement():
     from serving_runtime.gateway.app import GatewayApp
+    from guard_sglang.native_a.sglang_reuse_a_gateway_image_sources import IMAGE_REFERENCE
 
-    req08_gateway_launch.verify_sources(gateway_source_candidates()["sources"], req08_start_agent._read)
+    req08_gateway_launch.verify_sources(
+        gateway_source_candidates(gateway_image=IMAGE_REFERENCE, version="0.5.23")["sources"],
+        req08_start_agent._read)
     before = sys.modules[GatewayApp.__module__].GatewayApp
     scope = exact_scope("0.5.23")[0].scope
     selected = req08_gateway_launch.make_observed_gateway(
         GatewayApp, {"0-before": scope}, b"a" * 32, {}, "f" * 64, lambda: None,
         package="guard_sglang.native_a",
+        gateway_image=IMAGE_REFERENCE, version="0.5.23",
+        read_image_source=lambda path, pin: req08_start_agent._read(path, 65536, pin, private=False),
     )
     assert issubclass(selected, GatewayApp) and selected.start is GatewayApp.start
     assert sys.modules[GatewayApp.__module__].GatewayApp is before
@@ -238,6 +255,9 @@ def test_selected_publisher_is_installed_before_existing_gateway_starts(tmp_path
     gateway = req08_gateway_launch.make_observed_gateway(
         GatewayApp, {"0-before": scope}, b"a" * 32, expected, "d" * 64, publisher,
         package="guard_sglang.native_a",
+        gateway_image=IMAGE_REFERENCE,
+        version=version,
+        read_image_source=lambda path, pin: req08_start_agent._read(path, 65536, pin, private=False),
     )
     with server(status=200, loss=None) as (backend, _):
         with socket.socket() as reservation:

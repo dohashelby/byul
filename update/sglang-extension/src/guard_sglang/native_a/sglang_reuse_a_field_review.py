@@ -15,7 +15,13 @@ from .sglang_reuse_a_send_wait import _hash
 GATEWAY_CATALOG_SHA256 = '86b4abcc00200e2a3971150b4e65e92bc5679de8c2697abd7a8fcb213422fda1'
 
 
-def gateway_source_candidates():
+def gateway_source_candidates(*,gateway_image=None,version=None):
+    if gateway_image is not None:
+        from .sglang_reuse_a_gateway_image_sources import checked_image_sources
+        from guard.adapters.vllm_file_read_sensor import dependency
+        return checked_image_sources(gateway_image,version,read=dependency)
+    if version is not None and (type(version) is not str or version not in {'0.5.22','0.5.23'}):
+        raise ValueError('SGLANG_FIELD_GATEWAY_IMAGE_SELECTION_INVALID')
     from pathlib import Path
     from guard.adapters.vllm_file_read_sensor import dependency
     raw = dependency(Path(__file__).parent/'assets'/'sglang_reuse_a_strict_gateway_sources.json',
@@ -23,13 +29,13 @@ def gateway_source_candidates():
     return strict_json(raw, limit=65536)
 
 
-def gateway_source_preflight(installed_files):
+def gateway_source_preflight(installed_files,*,gateway_image=None,version=None):
     """Compare supplied installed bytes only; transport/process is not inferred.
 
     The approved collector must acquire these from the actual selected Gateway.
     Supplying the checkout's own candidate bytes is a CPU comparison only.
     """
-    selected = gateway_source_candidates()
+    selected = gateway_source_candidates(gateway_image=gateway_image,version=version)
     sources = selected['sources']
     if type(installed_files) is not dict or set(installed_files) != {row['path'] for row in sources}:
         raise ValueError('SGLANG_FIELD_GATEWAY_SOURCE_SET_INVALID')
@@ -38,9 +44,15 @@ def gateway_source_preflight(installed_files):
         if (type(raw) is not bytes or len(raw) != row['bytes']
                 or sha256_hex(raw) != row['sha256']):
             raise ValueError('SGLANG_FIELD_GATEWAY_SOURCE_BYTES_MISMATCH')
-    return {'catalog_sha256': GATEWAY_CATALOG_SHA256, 'supplied_source_bytes_matched': True,
+    catalog_sha=GATEWAY_CATALOG_SHA256
+    if gateway_image is not None:
+        from .sglang_reuse_a_gateway_image_sources import IMAGE_CATALOG_SHA256
+        catalog_sha=IMAGE_CATALOG_SHA256
+    result={'catalog_sha256': catalog_sha, 'supplied_source_bytes_matched': True,
         'installed_target_qualified': False, 'producer_authenticated': False,
         'normal_flow_id_barrier_present': False}
+    if gateway_image is not None:result.update(selected_gateway_image=gateway_image,selected_engine_version=version)
+    return result
 
 
 @dataclass(frozen=True)

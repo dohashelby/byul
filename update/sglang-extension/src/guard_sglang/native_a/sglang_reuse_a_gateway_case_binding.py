@@ -55,9 +55,19 @@ class SglangOwnedGatewayCaseBinding:
     never consumes the sequential fallback: signed mode has no such fallback.
     A consumed own case is never rearmed after incomplete body/record/ACK.
     """
-    def __init__(self,scopes,*,key,case_stream_modes=None):
+    def __init__(self,scopes,*,key,case_stream_modes=None,gateway_image=None,version=None):
         self.scopes=_cases(scopes)
         if type(key) is not bytes or len(key)!=32:raise ValueError('SGLANG_GATEWAY_CASE_KEY_INVALID')
+        if gateway_image is not None:
+            from .sglang_reuse_a_gateway_image_sources import gateway_flow_source_sha256
+            from .sglang_reuse_a_gateway_permits import _checked_source_file
+            gateway_flow_source_sha256(gateway_image=gateway_image,version=version,read=_checked_source_file)
+            if any(scope['version']!=version for scope in self.scopes.values()):
+                raise ValueError('SGLANG_GATEWAY_CASE_IMAGE_SCOPE_UNMATCHED')
+        elif version is not None and (type(version) is not str or version not in {'0.5.22','0.5.23'}
+                or any(scope['version']!=version for scope in self.scopes.values())):
+            raise ValueError('SGLANG_GATEWAY_CASE_IMAGE_SCOPE_UNMATCHED')
+        self.gateway_image=gateway_image;self.version=version
         if case_stream_modes is None:case_stream_modes={name:False for name in self.scopes}
         if (type(case_stream_modes) is not dict or set(case_stream_modes)!=set(self.scopes)
                 or any(type(v) is not bool for v in case_stream_modes.values())):
@@ -120,7 +130,11 @@ class SglangOwnedGatewayCaseBinding:
         cls=vars(module).get('RequestFlow') if type(module) is types.ModuleType else None
         if type(original) is not cls or cls.__module__!='serving_runtime.gateway.request_flow':
             raise ValueError('SGLANG_GATEWAY_CASE_FLOW_SOURCE_INVALID')
-        raw=_checked_source_file(vars(module)['__file__'],FLOW_SHA256)
+        selected_flow_sha=FLOW_SHA256
+        if self.gateway_image is not None:
+            from .sglang_reuse_a_gateway_image_sources import gateway_flow_source_sha256
+            selected_flow_sha=gateway_flow_source_sha256(gateway_image=self.gateway_image,version=self.version,read=_checked_source_file)
+        raw=_checked_source_file(vars(module)['__file__'],selected_flow_sha)
         # File existence/hash alone does not prove currently installed methods.
         # Compile without executing, compare original class code/globals. The
         # instance may carry explicitly injected test dependencies; production

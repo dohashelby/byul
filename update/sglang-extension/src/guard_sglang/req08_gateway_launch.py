@@ -37,11 +37,18 @@ def target_reference_receipt(installed, installation_sha256):
     }))
 
 
-def make_observed_gateway(base_class, scopes, key, expected, source_receipt, publisher, *, package):
+def make_observed_gateway(base_class, scopes, key, expected, source_receipt, publisher, *, package,
+                          gateway_image=None, version=None, read_image_source=None):
     """Instantiate the existing opt-in app class without changing Runtime globals."""
     case_module = importlib.import_module(package + ".sglang_reuse_a_gateway_case_binding")
     permit_module = importlib.import_module(package + ".sglang_reuse_a_gateway_permits")
-    binder = case_module.SglangOwnedGatewayCaseBinding(scopes, key=key)
+    app_source_sha256 = permit_module.UPSTREAM_APP_SHA256
+    if gateway_image is not None:
+        image_module = importlib.import_module(package + ".sglang_reuse_a_gateway_image_sources")
+        app_source_sha256 = image_module.gateway_app_source_sha256(
+            gateway_image=gateway_image, version=version, read=read_image_source)
+    binder = case_module.SglangOwnedGatewayCaseBinding(
+        scopes, key=key, gateway_image=gateway_image, version=version)
 
     def wrap_records(original):
         # Runtime assigns the observation session in its original constructor.
@@ -52,8 +59,9 @@ def make_observed_gateway(base_class, scopes, key, expected, source_receipt, pub
         )
 
     return permit_module.make_gateway_app_class(
-        base_class, wrap_records=wrap_records, expected_source_sha256=permit_module.UPSTREAM_APP_SHA256,
-        case_binding=binder,
+        base_class, wrap_records=wrap_records,
+        expected_source_sha256=app_source_sha256,
+        case_binding=binder, gateway_image=gateway_image, version=version,
     )
 
 
@@ -177,7 +185,9 @@ def launch(pin, arguments, *, read, put, context, stopped):
             raise ValueError("REQ08_GATEWAY_LOADED_POLICY_CHANGED")
         source_sha = digest(canonical(initial["runtime_sources"]))
         observed = make_observed_gateway(GatewayApp, chosen["scopes"], key, expected, source_sha,
-                                         lambda: GatewayPermitPublisher(session), package="owned_a")
+                                         lambda: GatewayPermitPublisher(session), package="owned_a",
+                                         gateway_image=initial["gateway_image"], version=initial["version"],
+                                         read_image_source=lambda path, pin: read(path, 65536, pin, private=False))
         with observed(config, policy_state) as app:
             record_target = _approved_target(app, chosen)
             app._records.expected["target_sha256"] = digest(canonical(record_target))

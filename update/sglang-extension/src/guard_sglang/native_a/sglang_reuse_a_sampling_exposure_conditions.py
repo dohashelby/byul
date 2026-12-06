@@ -61,6 +61,7 @@ def review_sampling_exposed_conditions(plan,review,*,expected):
         exposed_profile_sha256=sha256_hex(canonical_json(profile)),
         conditions={n:deepcopy(common['conditions'][n]) for n in names},
         runtime_support_notes=[],verified_boundary_violations=deepcopy(common['verified_boundary_violations']),
+        sampling_invocation_observations=deepcopy(common['sampling_invocation_observations']),
         all_exposed_phase_conditions_satisfied=False,original_core_phase_included=False,
         runner_consumption_verified_value=None,runner_consumption_verified_collected=False,
         whole_check_verified=False,device_completion_verified=False)

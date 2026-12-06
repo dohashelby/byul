@@ -165,7 +165,7 @@ def review_processing_events(events,site,*,scopes):
         raise ValueError('SGLANG_SAMPLING_PROCESSING_EVENT_SET_INVALID')
     if site is None:
         if events:raise ValueError('SGLANG_SAMPLING_PROCESSING_SITE_MISSING')
-        return dict(pairs=[],incomplete_native_returns=0,event_bound_reached=False,
+        return dict(pairs=[],incomplete_entries=[],incomplete_native_returns=0,event_bound_reached=False,
             producer_authenticated=False,whole_scope_complete=False)
     if type(site) is not SglangReuseASamplingProcessingSite:
         raise ValueError('SGLANG_SAMPLING_PROCESSING_SITE_INVALID')
@@ -232,5 +232,6 @@ def review_processing_events(events,site,*,scopes):
                 sampling_program_progress_observed=complete,sampler_native_python_return_observed=True,
                 materialized_sampling_values_verified=False,device_completion_verified=False))
             active.pop(key)
-    return dict(pairs=pairs,incomplete_native_returns=len(active),event_bound_reached=len(events)>=256,
+    return dict(pairs=pairs,incomplete_entries=[rows[0] for rows in active.values()],
+        incomplete_native_returns=len(active),event_bound_reached=len(events)>=256,
         producer_authenticated=False,whole_scope_complete=False)

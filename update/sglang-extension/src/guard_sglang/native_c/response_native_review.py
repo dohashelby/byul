@@ -134,7 +134,8 @@ def review_native_response_recording(raw,*,prepared,wire_packet):
         option=wire['case'][7:] if wire['case'].startswith('option:') else None
         if good and option is not None:
             row,_,returns=matches[0];value=returns['convert']['parsed_options'][option]
-            parsed=value in {'TRUE','SMALL_POSITIVE_INT'};flags=returns['convert']['internal_option_flags']
+            parsed=value in {'TRUE','SMALL_POSITIVE_INT'} or (option=='logprobs' and p['endpoint']=='/v1/completions' and value=='ZERO')
+            flags=returns['convert']['internal_option_flags']
             out=set(returns['builder']['option_output_fields_present'])
             if option=='return_token_ids':applied=parsed and flags['return_prompt_token_ids']=='TRUE';output=bool(out&{'token_ids','output_token_ids','prompt_token_ids','response_token_ids'})
             elif option=='logprobs':applied=parsed and flags['return_logprob']=='TRUE';output='logprobs' in out

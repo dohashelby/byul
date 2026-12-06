@@ -128,7 +128,7 @@ def review_sampling_normal_consumption(plan,name,original,*,expected,native_revi
             source_nonmaterialization=None,
             selected_constructor_seed_corresponds=None,constructor_modes=[],sampler_seed_consumption_verified=False),
         exposed_stop=dict(submitted=False,normalized_count_corresponds=None,actual_stop_consumer_verified=False),
-        materialized_device_values_verified=False,device_completion_verified=False)
+        materialized_device_values_verified=False,device_completion_verified=False,sampling_invocation_accounting=None)
     row=review_sampling_case(plan,name,original,expected=expected,target_identity=target_identity)
     if not row['qualified'] or not row['normal_completed']:
         result['gaps'].append('sampling_actual_normal_response_unqualified');return result
@@ -249,6 +249,9 @@ def review_sampling_normal_consumption(plan,name,original,*,expected,native_revi
         stop_review=qualified_stop_input_review(plan,name,case,stop_capture)
     _review_exposed_metadata(result,body,state,matched,capture,stop_review,case.get('seed_helper_candidates',()))
     result['protected_capture_sha256']=sha256_hex(canonical_json(vars(capture)))
+    from .sglang_reuse_a_sampling_invocations import review_sampling_invocations
+    result['sampling_invocation_accounting']=review_sampling_invocations(case,matched,version=plan.scope['version'],
+        case_id=name,capture_sha256=result['protected_capture_sha256'])
     # A known violation past the observed original verify/DTO RETURN is not
     # rewritten as absence. Worker/device impact remains separately observed.
     for reason in violations:

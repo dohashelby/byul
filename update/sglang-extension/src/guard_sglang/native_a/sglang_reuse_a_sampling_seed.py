@@ -378,6 +378,8 @@ def seed_helper_candidates(info_returns,helper_review):
             sampling_info_object_hmac_sha256=event['sampling_info_object_hmac_sha256'],
             native_parent_operation_sha256=row['native_parent_operation_sha256'] if row else None,
             helper_point=event['point'],helper_operation_sha256=event['operation_sha256'],
+            helper_entered_ns=event['monotonic_ns'],helper_returned_ns=pair['returned']['monotonic_ns'],
+            thread_id=event['thread_id'],
             wrapper_depth=event['wrapper_depth'],
             helper_code_sha256=event['code_sha256'],helper_source_sha256=event['source_sha256'],
             helper_python_entry_return_verified=True,helper_argument_matches_parent_info=pair['helper_argument_matches_parent_info'],

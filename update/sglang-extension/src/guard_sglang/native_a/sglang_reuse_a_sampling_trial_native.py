@@ -94,6 +94,12 @@ def review_sampling_native_original(plan,cohort,sampling_receipt,original):
             and pair['entered']['membership_record_sha256']==member['capture']['record_sha256']]
         result.update(membership_original_sha256=sha256_hex(wire),native_request_hmac_sha256=rid,candidates=candidates)
         result['sampler_processing_candidates']=processing
+        result['sampler_incomplete_entries']=[entry for record in records
+            for entry in record['summary']['processing_review'].get('incomplete_entries',[])
+            if entry['scope_sha256']==digest and entry['native_request_hmac_sha256']==rid
+            and entry['membership_record_sha256']==member['capture']['record_sha256']]
+        result['sampler_recording_bounds_observed']=any(
+            record['summary']['processing_review']['event_bound_reached'] for record in records)
         result['seed_helper_candidates']=[candidate for record in records
             for candidate in record['summary'].get('seed_helper_source_review',{}).get('candidates',[])
             if candidate['scope_sha256']==digest and candidate['native_request_hmac_sha256']==rid

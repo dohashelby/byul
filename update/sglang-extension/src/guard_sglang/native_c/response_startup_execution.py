@@ -7,6 +7,8 @@ from guard.models import canonical_json
 from guard.runtime.bounded import strict_json
 from .response_native_execution import NativeResponseContentExecutor
 from .response_native_review import review_native_response_report,ARTIFACT as NATIVE
+from .response_option_review import review_native_option_application
+from .response_wire import ARTIFACT as WIRE
 from .response_startup import StartupCollector,correlate_startup_native,review_startup_original,ARTIFACT,ARMED_ARTIFACT
 from .field_originals import _original,_report_graph,_reader_for_report
 
@@ -53,10 +55,14 @@ def review_startup_native_response_report(store,report_ref,evidence_ref):
     report,plan,_=_report_graph(store,report_ref);evd=_reader_for_report(store,report,plan,evidence_ref)
     startup,a=_original(store,evd,ARTIFACT,128*1024);request,_=_original(store,evd,REQUEST,128*1024);native,_=_original(store,evd,NATIVE,512*1024)
     armed,_=_original(store,evd,ARMED_ARTIFACT,128*1024);prepared,_=_original(store,evd,'sglang-response-case-inputs.json',256*1024)
-    correlation=correlate_startup_native(startup,native,request=strict_json(request,limit=128*1024),
-        armed_raw=armed,prepared=strict_json(prepared,limit=256*1024))
+    cases = strict_json(prepared, limit=256*1024)
+    correlation = correlate_startup_native(startup, native, request=strict_json(request, limit=128*1024),
+                                           armed_raw=armed, prepared=cases)
+    wire, _ = _original(store, evd, WIRE, 256*1024)
+    options = review_native_option_application(native, prepared=cases, wire_packet=strict_json(wire, limit=256*1024))
     return {**review,'schema':'guard-sglang-response-native-startup-report-supplement/1',
         'startup_original':{'name':a.name,'sha256':a.sha256},'startup_correlation':correlation,
+        'option_application_review':options,
         'actual_native_consumption_qualified':False,'whole_check_verified':False}
 
 

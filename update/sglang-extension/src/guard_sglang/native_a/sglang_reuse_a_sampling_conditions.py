@@ -5,6 +5,7 @@ a capture issuer, live sender or JSON source authority. Missing observations
 remain missing, and a known original boundary violation survives other gaps.
 """
 from guard.models import canonical_json,sha256_hex
+from copy import deepcopy
 from .sglang_reuse_a_send_wait import _hash
 
 
@@ -19,7 +20,7 @@ def review_sampling_required_conditions(plan,review,*,expected):
         conditions={},policy_restricted_boundaries=[],verified_boundary_violations=[],
         runner_consumption_verified_value=None,runner_consumption_verified_collected=False,
         all_required_conditions_satisfied=False,whole_check_verified=False,
-        device_completion_verified=False,actual_worker_overlap_verified=False)
+        device_completion_verified=False,actual_worker_overlap_verified=False,sampling_invocation_observations={})
     def condition(name,ok,missing):
         result['conditions'][name]=dict(state='satisfied' if ok else 'unobserved',missing=[] if ok else missing)
     trials=review.get('trials');by_id={}
@@ -58,6 +59,13 @@ def review_sampling_required_conditions(plan,review,*,expected):
     missing_normal=[];missing_count=[]
     for name in normal_ids:
         row=by_id.get(name,{});native=normals.get(name,{})
+        accounting=native.get('sampling_invocation_accounting')
+        try:
+            from .sglang_reuse_a_sampling_invocations import validate_sampling_invocation_accounting
+            validate_sampling_invocation_accounting(accounting,case_id=name,capture_sha256=native.get('protected_capture_sha256'))
+        except ValueError:result['sampling_invocation_observations'][name]=None
+        else:
+            result['sampling_invocation_observations'][name]=deepcopy(accounting)
         if row.get('rejected_before_relay') is True and plan.cases[name]['role']=='boundary':
             result['policy_restricted_boundaries'].append(dict(case_id=name,option=plan.cases[name]['option'],
                 reason='selected_in_range_vector_not_admitted_by_current_route_policy',

@@ -69,7 +69,8 @@ def execute_selected_normal_cohort_stop(
 def retain_selected_normal_originals(store, plan_ref, env, target, *, selected, normal_arguments, normal_launch,
                                      attempt_id, cli_envelope, directory, worker_bundles=(),
                                      termination_bundles=(), exit_bundle=None, process_tree_bundle=None,
-                                     worker_error_log_bundles=(), worker_exit_cohort_bundle=None):
+                                     worker_error_log_bundles=(), worker_exit_cohort_bundle=None,
+                                     worker_log_session_bundles=()):
     """Publish the selected normal-start archive and its matching observation executor inputs."""
     from .native_b.episode_executor import POLICY_KEYS, SCOPE_KEYS
     from .native_b.normal_episode import write_normal_startup_evidence
@@ -85,6 +86,22 @@ def retain_selected_normal_originals(store, plan_ref, env, target, *, selected, 
         raise ValueError("SGLANG_OBS02_SELECTED_NORMAL_POLICY_REQUIRED")
     policy_values = {key: values[key] for key in POLICY_KEYS}
     directory = Path(directory).absolute()
+    if worker_log_session_bundles:
+        from .native_b.worker_log_session import project_worker_log_session
+
+        reviews = []
+        scope = ("version", "environment_sha256", "target_sha256", "binding_sha256", "attempt_sha256")
+        if type(worker_log_session_bundles) not in (tuple, list) or len(worker_log_session_bundles) > 64:
+            raise ValueError("SGLANG_OBS02_WORKER_LOG_SESSION_SCOPE_REQUIRED")
+        for bundle in worker_log_session_bundles:
+            if (type(bundle) is not dict or set(bundle) != {"directory", "config", "envelope"}
+                    or type(bundle["config"]) is not dict or type(bundle["envelope"]) is not dict
+                    or any(bundle["config"].get(key) != approved[key] for key in scope)
+                    or bundle["envelope"].get("data_origin") != cli_envelope["data_origin"]):
+                raise ValueError("SGLANG_OBS02_WORKER_LOG_SESSION_SCOPE_REQUIRED")
+            review = project_worker_log_session(bundle["envelope"], config=bundle["config"], directory=bundle["directory"])
+            reviews.append(review["legacy_log_bundle"])
+        worker_error_log_bundles = (*worker_error_log_bundles, *reviews)
     receipt = write_normal_startup_evidence(
         cli_envelope, directory=directory, preparation=approved, worker_bundles=worker_bundles,
         termination_bundles=termination_bundles, exit_bundle=exit_bundle, process_tree_bundle=process_tree_bundle,

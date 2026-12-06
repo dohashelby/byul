@@ -197,12 +197,14 @@ def info_processing_candidates(info_review,host_review,processing_review):
                 and start.get('tensor_fields_hmac_sha256')==refs==end.get('tensor_fields_hmac_sha256')
                 and pair.get('tensor_reference_snapshots_consistent') is True)
             paths.append(dict(sampler_operation_sha256=start['operation_sha256'],
+                sampler_entered_ns=start['monotonic_ns'],sampler_returned_ns=end['monotonic_ns'],thread_id=start['thread_id'],
                 same_constructor_and_sampler_tensor_references=same,
                 sampler_program_progress_observed=pair['sampling_program_progress_observed'],
                 sampler_native_python_return_observed=pair['sampler_native_python_return_observed']))
         candidates.append(dict(**{k:row[k] for k in fixed},context=row['context'],
             native_parent_operation_sha256=row['native_parent_operation_sha256'],
             sampling_info_object_hmac_sha256=row['sampling_info_object_hmac_sha256'],
+            constructor_returned_ns=row['monotonic_ns'],
             **({'seed_constructor':row['seed_constructor']} if 'seed_constructor' in row else {}),
             four_scalar_host_calls_bound_to_native_parent_return=valid_host,
             host_operation_sha256_by_field={p['call']['field']:p['call']['operation_sha256'] for p in hosts} if valid_host else {},

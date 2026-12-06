@@ -150,6 +150,9 @@ def test_startup_and_same_request_native_originals_reach_unchanged_Guard_EVD_RES
         return
     reviewed=review_startup_native_response_report(store,report.ref(),evd.ref())
     assert reviewed['startup_correlation']['same_process_startup_before_native_observation']
+    options = reviewed["option_application_review"]
+    assert options["schema"] == "guard-sglang-response-native-option-application-review/1"
+    assert options["whole_check_verified"] is False
     case=next(c for c in reviewed['native_review']['cases'] if c['case']=='option:return_token_ids')
     assert case['native_handler_conversion_builder_complete'] and case['scoped_internal_option_application_observed']
     assert reviewed['original_security_verdict']==result.verdicts.security.value

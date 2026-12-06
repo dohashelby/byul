@@ -6,7 +6,7 @@ import importlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import runpy
 import stat
@@ -14,14 +14,15 @@ import sys
 import types
 
 
-ROOT = Path("/guard-lifecycle")
+ROOT = PurePosixPath("/guard-lifecycle")
 CONFIG = "req13-launch.json"
 SCRIPT = "req13-launch.py"
 PROCESS = "req13-process.py"
 MODULE = "sglang.launch_server"
 
 
-def prepare_req13_launch(env, *, endpoint, output_directory, startup_output_directory):
+def prepare_req13_launch(env, *, endpoint, output_directory, startup_output_directory,
+                         rendered_deployment=None, workload_entry=None):
     """Prepare assets for staging by the existing owner of the selected deployment."""
     from guard.models import canonical_json
     from guard_sglang.native_b import process_observation
@@ -42,11 +43,58 @@ def prepare_req13_launch(env, *, endpoint, output_directory, startup_output_dire
     }
     raw = canonical_json(config)
     pin = _sha(raw)
-    return {**assets, CONFIG: raw, SCRIPT: Path(__file__).read_bytes(), PROCESS: process}, {
+    launch = {
         "command": ["python3", "-I", str(ROOT / SCRIPT), pin],
         "startup_request": startup, "launch_config_sha256": pin,
         "owner_must_stage_private_mounts": True,
     }
+    if rendered_deployment is not None or workload_entry is not None:
+        launch["deployment"] = _bind_workload(env, rendered_deployment, workload_entry, launch["command"])
+        launch["original_workload_sha256"] = _sha(rendered_deployment)
+    return {**assets, CONFIG: raw, SCRIPT: Path(__file__).read_bytes(), PROCESS: process}, launch
+
+
+def _bind_workload(env, original, entry, command):
+    import yaml
+
+    if (type(original) is not bytes or not 0 < len(original) <= 65536 or type(entry) is not dict
+            or entry.get("deployment_sha256") != _sha(original) or entry.get("version") != env.engine.version):
+        raise ValueError("SGLANG_REQ13_DEPLOYMENT_INPUT_UNBOUND")
+    try:
+        deployment = yaml.safe_load(original)
+        spec = deployment["spec"]
+        template = spec["template"]
+        pod = template["spec"]
+        engine, = [container for container in pod["containers"] if container["name"] == "engine"]
+        mounts = {item["mountPath"]: item for item in engine["volumeMounts"]}
+        previous = engine["command"]
+        args = engine["args"]
+        if (deployment["kind"] != "Deployment"
+                or deployment["metadata"] != {"name": "serving-engine", "namespace": "serving-lab"}
+                or type(spec["replicas"]) is not int or spec["replicas"] != 1 or spec["strategy"] != {"type": "Recreate"}
+                or template["metadata"]["labels"]["guard.run"] != entry["run_id"]
+                or pod["automountServiceAccountToken"] is not False or pod["runtimeClassName"] != "nvidia"
+                or pod["securityContext"]["runAsUser"] != entry["engine_uid"]
+                or engine["image"] != env.engine.image_digest or engine["image"] != entry["image"]
+                or engine["readinessProbe"]["httpGet"] != {"path": "/ready", "port": "http"}
+                or type(args) is not list or any(type(arg) is not str for arg in args)
+                or any(args.count(name) != 1 or args[args.index(name)+1] != "1"
+                       for name in ("--tensor-parallel-size", "--pipeline-parallel-size", "--data-parallel-size"))
+                or mounts.get(str(ROOT)) != {"name": "guard-sensor-assets", "mountPath": str(ROOT), "readOnly": True}
+                or mounts.get(str(ROOT / "data")) != {"name": "guard-sensor-data", "mountPath": str(ROOT / "data")}):
+            raise ValueError
+        if previous == ["python3", str(ROOT / "combined-launch.py")]:
+            for name in ("combined-launch.py", "combined-bootstrap.py"):
+                asset = entry["assets"][name]
+                if (type(asset["bytes"]) is not int or not 0 < asset["bytes"] <= 262144
+                        or type(asset["sha256"]) is not str or re.fullmatch("[0-9a-f]{64}", asset["sha256"]) is None):
+                    raise ValueError
+        elif previous not in (["python3", str(ROOT / "launch.py")], ["python3", "-I", "-m", MODULE]):
+            raise ValueError
+    except (yaml.YAMLError, KeyError, IndexError, TypeError, ValueError, AttributeError):
+        raise ValueError("SGLANG_REQ13_DEPLOYMENT_INPUT_UNBOUND") from None
+    engine["command"] = command
+    return deployment
 
 
 def _sha(raw):
@@ -79,12 +127,12 @@ def _load_module(name, path, pin):
 
 
 def _load_config(pin):
-    config = json.loads(_read(ROOT / CONFIG, pin, private=True))
+    config = json.loads(_read(Path(ROOT.as_posix()) / CONFIG, pin, private=True))
     if config.get("schema") != "guard-sglang-req13-selected-launch/1":
         raise ValueError("SGLANG_REQ13_LAUNCH_CONFIG_UNVERIFIED")
     startup = config["startup"]
     name = "response-native-loader.py"
-    loader = _load_module("_sglang_req13_loader", ROOT / name, startup["assets"][name]["sha256"])
+    loader = _load_module("_sglang_req13_loader", Path(ROOT.as_posix()) / name, startup["assets"][name]["sha256"])
     return config, startup, loader
 
 
@@ -114,7 +162,7 @@ def transfer(pin, payload):
     inner = loader.load("response-startup-agent.py", startup).validate_request(startup)
     mailbox = loader.load("response-native-mailbox.py", inner)
     base = loader.load("response-native-base.py", inner)
-    inspector = _load_module("_sglang_req13_inspect", ROOT / PROCESS, config["process_sha256"])
+    inspector = _load_module("_sglang_req13_inspect", Path(ROOT.as_posix()) / PROCESS, config["process_sha256"])
     if type(payload) is not dict or payload.keys() != {"op", "name", "limit", "context", "raw"}:
         raise ValueError("SGLANG_REQ13_MAILBOX_SCOPE_REQUIRED")
     op, name, limit, context, raw = (payload[key] for key in ("op", "name", "limit", "context", "raw"))

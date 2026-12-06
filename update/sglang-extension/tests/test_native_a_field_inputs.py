@@ -56,7 +56,8 @@ def test_real_policy_definition_generates_each_selected_normal_challenge_normal_
     assert manifest['challenge_input_ready'] is True and manifest['requests_sent'] is False
     assert manifest['token_values_exported'] is manifest['whole_scope_complete'] is False
     assert '1234567' not in json.dumps(manifest) and '2345678' not in repr(control)
-    body=plan.build_body('0-before');assert set(body)=={'model','messages','max_tokens','temperature'}
+    body=plan.build_body('0-before');assert set(body)==({'model','messages','max_tokens'} if identifier=='REQ-08'
+        else {'model','messages','max_tokens','temperature'})
     assert 'rid' not in body and 'X-Request-ID' not in body
     challenge=plan.build_body('0-challenge')
     assert challenge['input_ids']==[1234567,2345678] if identifier=='REQ-08' else challenge['code_revision']=='byul-unapproved-revision'

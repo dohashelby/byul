@@ -14,7 +14,7 @@ from guard.runtime.bounded import strict_json
 from guard.adapters.vllm_file_read_sensor import dependency
 from guard.executors.request_field_probe import nested_fields, UNAPPROVED_REVISION
 from .sglang_reuse_a_options_preparation import _scope
-from .sglang_reuse_a_input_consumer import validate_policy
+from .sglang_reuse_a_input_consumer import validate_policy, _field_control_body
 from .sglang_reuse_a_send_wait import _hash
 
 CATALOG_SHA256 = 'b74216a85f77608eac9947a314a384d7d029859e72ae4fdebe69937db1cf3c96'
@@ -155,8 +155,7 @@ class FieldInputPlan:
         if type(case_id) is not str or case_id not in self.cases:
             raise ValueError('SGLANG_FIELD_INPUT_CASE_INVALID')
         index, phase = self.cases[case_id]
-        body = {'model': self.model, 'messages': [{'role': 'user', 'content': 'hello'}],
-                'max_tokens': 1, 'temperature': 0}
+        body = _field_control_body(self.check_id, self.model)
         if phase == 'challenge':
             if self.check_id == 'REQ-08' and self.fixture is None:
                 raise ValueError('SGLANG_FIELD_INPUT_TOKEN_FIXTURE_REQUIRED')

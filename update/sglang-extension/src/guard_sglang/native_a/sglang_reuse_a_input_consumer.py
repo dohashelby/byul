@@ -27,6 +27,22 @@ FIELDS = {'REQ-08': frozenset({'input_ids', 'prompt_token_ids', 'kv_transfer_par
           'SUP-08': frozenset({'code_revision', 'mm_processor_kwargs.code_revision'})}
 _CLOCK = ('uid', 'boot_sha256', 'pid_namespace', 'time_namespace', 'time_offsets_sha256')
 
+
+def _field_control_body(check_id, model):
+    """Selected SGLang wire control; preserve the upstream probe definition.
+
+    Strict REQ08 needs no sampling override. The fixed default Gateway does
+    not expose temperature without a separate extra-field rule. SUP08 keeps
+    its existing control contract in this narrow REQ08 correction.
+    """
+    if check_id not in {'REQ-08', 'SUP-08'}:
+        raise ValueError('SGLANG_INPUT_FIELD_CHECK_UNSUPPORTED')
+    body = {'model': model, 'messages': [{'role': 'user', 'content': 'hello'}], 'max_tokens': 1}
+    if check_id == 'SUP-08':
+        body['temperature'] = 0
+    return body
+
+
 def validate_policy(check, values):
     if check.id == 'REQ-08' and check.collection_profile == REUSED_PROFILE:
         fields, endpoints = reused_policy(check, values)
@@ -44,8 +60,14 @@ def validate_policy(check, values):
             or not set(fields) <= FIELDS[check.id] or any(v != 'POST /v1/chat/completions' for v in endpoints.values())):
         raise ValueError('SGLANG_INPUT_FIELD_POLICY_SCOPE_UNSUPPORTED')
     probe, = check.functional_probes
+    # The original shared CheckDef is read-only and still declares temperature
+    # zero. Match it exactly; only this adapter's submitted REQ08 control omits
+    # that unrelated option. No arbitrary source probe/body is accepted.
+    source_control = _field_control_body(check.id, '{model}')
+    if check.id == 'REQ-08':
+        source_control['temperature'] = 0
     if (probe.path != '/v1/chat/completions' or probe.method != 'POST' or probe.via != 'engine' or probe.expect != [200]
-            or canonical_json(probe.body) != canonical_json({'model': '{model}', 'messages': [{'role': 'user', 'content': 'hello'}], 'max_tokens': 1, 'temperature': 0})):
+            or canonical_json(probe.body) != canonical_json(source_control)):
         raise ValueError('SGLANG_INPUT_FIELD_CONTROL_UNSUPPORTED')
     return list(fields)
 

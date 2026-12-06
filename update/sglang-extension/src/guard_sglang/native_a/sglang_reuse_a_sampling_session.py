@@ -86,6 +86,8 @@ class SglangReuseASamplingSession:
         self.info_return_observer=None;self.info_return_failed=False
         self.minimum_return_observer=None;self.minimum_return_failed=False
         self.minimum_apply_observer=None;self.minimum_apply_failed=False
+        self.stop_observer=None;self.stop_failed=False;self.stop_attached=False
+        self.seed_observer=None;self.seed_failed=False;self.seed_attached=False
         self.binding=SglangReuseASamplingBindingProvider(version,source_modules=source_modules,membership=membership,
             fields=fields,context_provider=base._context,source_receipt_sha256=source_receipt_sha256)
         owner=self
@@ -135,6 +137,7 @@ class SglangReuseASamplingSession:
         if self.pid!=os.getpid() or self.writer.closed or self.failed or type(module) is not types.ModuleType:return
         from .sglang_reuse_a_token_transfer import BATCH,COMMON
         if module.__name__ in {BATCH,COMMON}:self._transfer_module()
+        if module.__name__==BATCH:self._stop_module(module)
         from .sglang_reuse_a_token_forward import MODULE as FORWARD_MODULE
         if module.__name__ in {BATCH,FORWARD_MODULE}:self._forward_module()
         from .sglang_reuse_a_sampling_processing import MODULE
@@ -172,6 +175,8 @@ class SglangReuseASamplingSession:
                     self._attach_processing()
                     self._attach_transfer()
                     self._attach_forward()
+                    self._attach_stop()
+                    self._attach_seed()
                 except Exception:
                     self.failed=True
                     if self.monitor is not None:self.monitor.close()
@@ -191,9 +196,65 @@ class SglangReuseASamplingSession:
                 source_sha256=site.source_sha256,code_sha256=site.code_sha256,trace_code_sha256=site.trace_code_sha256,
                 offsets=[list(p) for p in site.offsets],returns=list(site.returns),producer_authenticated=False))
             self.processing_site=site;self.processing_observer=observer;self._attach_processing()
+            self._seed_module(module)
         except Exception:
             self.processing_failed=True
             self.emit('PROCESS_GAP',dict(code='SAMPLING_PROCESSING_SOURCE_ABI_UNAVAILABLE',producer_authenticated=False))
+
+    def _stop_module(self,module):
+        if self.stop_observer is not None or self.stop_failed:return
+        try:
+            from .sglang_reuse_a_sampling_stop import prepare_stop_site,SglangReuseAStopComparisonObserver,stop_site_descriptor
+            cls=vars(module).get('Req')
+            if type(cls) is not type:raise ValueError()
+            site=prepare_stop_site(vars(cls).get('_check_str_based_finish'),version=self.release['version'],
+                source_path=vars(module)['__file__'],code_digest=self.base.code_digest)
+            self.stop_observer=SglangReuseAStopComparisonObserver(site,binding_provider=self.binding.stop_comparison_binding,
+                context_provider=self.base._context,emit=self.emit)
+            self.emit('STOP_SITE',stop_site_descriptor(site));self._attach_stop()
+        except Exception:
+            self.stop_failed=True
+            self.emit('STOP_GAP',dict(code='STOP_COMPARISON_SOURCE_ABI_OR_MONITOR_UNAVAILABLE',producer_authenticated=False))
+
+    def _seed_module(self,module):
+        if self.seed_observer is not None or self.seed_failed:return
+        try:
+            import sys
+            from .sglang_reuse_a_sampling_seed import HELPERS,PARENTS,prepare_seed_site,seed_site_descriptor,SglangReuseASeedHelperObserver
+            torch=sys.modules.get('torch');cls=vars(module).get('Sampler')
+            if type(torch) is not types.ModuleType or type(cls) is not type:raise ValueError()
+            parents={point:vars(cls).get(point.split('.')[1]) for point in PARENTS};sites=[]
+            for point in HELPERS:
+                try:
+                    site=prepare_seed_site(vars(module).get(point),parents,version=self.release['version'],point=point,
+                        source_path=vars(module)['__file__'],code_digest=self.base.code_digest)
+                    sites.append(site);self.emit('SEED_SITE',seed_site_descriptor(site))
+                except Exception:
+                    self.emit('SEED_GAP',dict(point=point,code='SEED_HELPER_SOURCE_ABI_UNAVAILABLE',producer_authenticated=False))
+            if not sites:raise ValueError()
+            self.seed_observer=SglangReuseASeedHelperObserver(tuple(sites),forward_site=self.processing_site,
+                tensor_class=vars(torch).get('Tensor'),binding_provider=self.binding.seed_helper_rows,
+                fields=self.fields,object_fingerprint=self.object_fingerprint,context_provider=self.base._context,emit=self.emit)
+            self._attach_seed()
+        except Exception:
+            self.seed_failed=True
+            self.emit('SEED_GAP',dict(point='all',code='SEED_HELPER_MONITOR_UNAVAILABLE',producer_authenticated=False))
+
+    def _attach_seed(self):
+        if self.seed_failed or self.seed_attached or self.seed_observer is None or self.monitor is None:return
+        try:
+            self.monitor.add_seed_helper_observer(self.seed_observer);self.seed_attached=True
+        except Exception:
+            self.seed_failed=True
+            self.emit('SEED_GAP',dict(point='all',code='SEED_HELPER_MONITOR_UNAVAILABLE',producer_authenticated=False))
+
+    def _attach_stop(self):
+        if self.stop_failed or self.stop_attached or self.stop_observer is None or self.monitor is None:return
+        try:
+            self.monitor.add_stop_comparison_observer(self.stop_observer);self.stop_attached=True
+        except Exception:
+            self.stop_failed=True
+            self.emit('STOP_GAP',dict(code='STOP_COMPARISON_SOURCE_ABI_OR_MONITOR_UNAVAILABLE',producer_authenticated=False))
 
     def _info_return_site(self,site,cls):
         if self.info_return_observer is not None or self.info_return_failed:return
@@ -204,6 +265,7 @@ class SglangReuseASamplingSession:
             if type(torch) is not types.ModuleType:raise ValueError()
             observer=SglangReuseASamplingInfoReturnObserver(site,info_class=cls,tensor_class=vars(torch).get('Tensor'),
                 binding_provider=self.binding,fields=self.fields,object_fingerprint=self.object_fingerprint,
+                selected_params_provider=self.binding.selected_sampling_params,
                 context_provider=self.base._context,emit=self.emit)
             self.monitor.add_site_return_observer(site,observer.returned)
             self.info_return_observer=observer

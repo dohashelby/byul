@@ -13,6 +13,68 @@ POINT='SamplingBatchInfo.from_schedule_batch'
 FIELDS={'temperature':'temperatures','top_p':'top_ps','top_k':'top_ks','min_p':'min_ps'}
 
 
+def seed_constructor_snapshot(frame,result,row,*,tensor_class,fields,object_fingerprint,selected_params=None):
+    """Selected primitive seed and native conditional constructor, no tensor reads.
+
+    This observes the actual local enable_deterministic flag. A configured seed
+    is never substituted for the returned None or for the source's fallback42.
+    selected_params must come from the same live source/membership binder.
+    Other batch rows and output/token values are not inspected here.
+    """
+    local=frame.f_locals
+    if 'enable_deterministic' not in local or 'sampling_seed' not in local:return None
+    if selected_params is None or not _integer(row.row_index) or row.row_index>=64:return None
+    data=fields(result);params=selected_params
+    if type(data) is not dict:return None
+    from .sglang_reuse_a_request_options_sensor import _read
+    from .sglang_reuse_a_sampling_worker import classify_sampling_scalar
+    found,value=_read(params,'sampling_seed',fields,allow_slots=True)
+    kind=classify_sampling_scalar(value) if found else 'absent'
+    if kind not in {'absent','none','bool','int','int_out_of_range'}:kind='unsupported'
+    selected=dict(present=found,kind=kind,value=value if kind in {'bool','int'} else None)
+    present='sampling_seed' in data;seed=data.get('sampling_seed')
+    tensor_kind=('absent' if not present else 'none' if seed is None
+                 else 'tensor' if type(seed) is tensor_class else 'unsupported')
+    reference=object_fingerprint(seed) if tensor_kind=='tensor' else None
+    params_ref=object_fingerprint(params)
+    if not _hash(params_ref) or reference is not None and not _hash(reference):return None
+    flag=local['enable_deterministic']
+    return dict(schema='guard-sglang-sampling-seed-constructor/1',
+        enable_deterministic=flag if type(flag) is bool else None,
+        selected_sampling_params_hmac_sha256=params_ref,selected_seed=selected,
+        returned_seed_kind=tensor_kind,returned_seed_tensor_hmac_sha256=reference,
+        returned_same_local_tensor=tensor_kind=='tensor' and local['sampling_seed'] is seed,
+        seed_tensor_values_verified=False,sampler_seed_consumption_verified=False,
+        device_completion_verified=False,producer_authenticated=False)
+
+
+def valid_seed_constructor(value):
+    keys={'schema','enable_deterministic','selected_sampling_params_hmac_sha256','selected_seed',
+        'returned_seed_kind','returned_seed_tensor_hmac_sha256','returned_same_local_tensor',
+        'seed_tensor_values_verified','sampler_seed_consumption_verified',
+        'device_completion_verified','producer_authenticated'}
+    if (type(value) is not dict or set(value)!=keys
+            or value['schema']!='guard-sglang-sampling-seed-constructor/1'
+            or value['enable_deterministic'] is not None and type(value['enable_deterministic']) is not bool
+            or not _hash(value['selected_sampling_params_hmac_sha256'])
+            or type(value['returned_same_local_tensor']) is not bool
+            or any(value[k] is not False for k in ('seed_tensor_values_verified','sampler_seed_consumption_verified',
+                'device_completion_verified','producer_authenticated'))):return False
+    kind=value['returned_seed_kind'];ref=value['returned_seed_tensor_hmac_sha256']
+    if (type(kind) is not str or kind not in {'absent','none','tensor','unsupported'}
+            or (not _hash(ref) if kind=='tensor' else ref is not None)
+            or value['returned_same_local_tensor'] and kind!='tensor'):return False
+    scalar=value['selected_seed']
+    if (type(scalar) is not dict or set(scalar)!={'present','kind','value'}
+            or type(scalar['present']) is not bool or type(scalar['kind']) is not str
+            or scalar['kind'] not in {'absent','none','bool','int','int_out_of_range','unsupported'}):return False
+    if scalar['kind']=='absent':return scalar['present'] is False and scalar['value'] is None
+    if not scalar['present']:return False
+    if scalar['kind']=='bool':return type(scalar['value']) is bool
+    if scalar['kind']=='int':return type(scalar['value']) is int and -(2**63)<=scalar['value']<2**63
+    return scalar['value'] is None
+
+
 def tensor_reference_snapshot(info,fields,object_id):
     data=fields(info)
     return {name:object_id(data[name]) if type(data) is dict and name in data and data[name] is not None else None
@@ -20,14 +82,17 @@ def tensor_reference_snapshot(info,fields,object_id):
 
 
 class SglangReuseASamplingInfoReturnObserver:
-    def __init__(self,site,*,info_class,tensor_class,binding_provider,fields,object_fingerprint,context_provider,emit,max_events=256):
+    def __init__(self,site,*,info_class,tensor_class,binding_provider,fields,object_fingerprint,context_provider,emit,
+                 selected_params_provider=None,max_events=256):
         if (type(site) is not SglangReuseASamplingSite or site.point!=POINT or type(site.code) is not types.CodeType
                 or type(info_class) is not type or not isinstance(tensor_class,type)
                 or not all(callable(v) for v in (binding_provider,fields,object_fingerprint,context_provider,emit))
+                or selected_params_provider is not None and not callable(selected_params_provider)
                 or type(max_events) is not int or not 1<=max_events<=1024):
             raise ValueError('SGLANG_SAMPLING_INFO_RETURN_DEPENDENCY_INVALID')
         self.site=site;self.cls=info_class;self.tensor=tensor_class;self.bindings=binding_provider;self.fields=fields
         self.object_id=object_fingerprint;self.context=context_provider;self.emit=emit;self.pid=os.getpid()
+        self.seed_params=selected_params_provider
         self.maximum=max_events;self.count=0;self.lock=threading.Lock()
         self.returns={i.offset for i in dis.get_instructions(site.code) if i.opname in {'RETURN_VALUE','RETURN_CONST'}}
 
@@ -52,6 +117,12 @@ class SglangReuseASamplingInfoReturnObserver:
             with self.lock:
                 if self.count>=self.maximum:return
                 self.count+=1
+            try:
+                params=self.seed_params(self.site,frame,row) if self.seed_params is not None else None
+                seed=seed_constructor_snapshot(frame,result,row,tensor_class=self.tensor,
+                    fields=self.fields,object_fingerprint=self.object_id,selected_params=params)
+            except BaseException:
+                seed=None  # Optional metadata cannot erase the existing four-field recording.
             self.emit('SAMPLING_INFO_RETURN',dict(schema='guard-sglang-sampling-info-return/1',version=self.site.version,
                 point=POINT,module=self.site.module,source_sha256=self.site.source_sha256,code_sha256=self.site.code_sha256,
                 instruction_offset=offset,context=dict(context),monotonic_ns=time.monotonic_ns(),thread_id=threading.get_native_id(),
@@ -59,6 +130,7 @@ class SglangReuseASamplingInfoReturnObserver:
                 membership_record_sha256=row.membership_record_sha256,source_receipt_sha256=row.source_receipt_sha256,
                 row_index=row.row_index,native_parent_operation_sha256=parent_operation,
                 sampling_info_object_hmac_sha256=identity,tensor_fields_hmac_sha256=refs,returned_same_local_tensors=same,
+                **({'seed_constructor':seed} if seed is not None else {}),
                 device_values_verified=False,device_completion_verified=False,producer_authenticated=False,whole_scope_complete=False))
 
 
@@ -73,7 +145,9 @@ def review_info_returns(events,sites,*,scopes):
         'tensor_fields_hmac_sha256','returned_same_local_tensors',*hashes,*flags}
     seen=set();records=[]
     for event in events:
-        if type(event) is not dict or set(event)!=keys:raise ValueError('SGLANG_SAMPLING_INFO_RETURN_EVENT_INVALID')
+        if (type(event) is not dict or set(event) not in (keys,keys|{'seed_constructor'})
+                or 'seed_constructor' in event and not valid_seed_constructor(event['seed_constructor'])):
+            raise ValueError('SGLANG_SAMPLING_INFO_RETURN_EVENT_INVALID')
         site=by_point.get(POINT);scope=selected.get(event['scope_sha256']) if _hash(event['scope_sha256']) else None
         refs=event['tensor_fields_hmac_sha256'];same=event['returned_same_local_tensors']
         if (event['schema']!='guard-sglang-sampling-info-return/1' or site is None or event['point']!=POINT
@@ -129,6 +203,7 @@ def info_processing_candidates(info_review,host_review,processing_review):
         candidates.append(dict(**{k:row[k] for k in fixed},context=row['context'],
             native_parent_operation_sha256=row['native_parent_operation_sha256'],
             sampling_info_object_hmac_sha256=row['sampling_info_object_hmac_sha256'],
+            **({'seed_constructor':row['seed_constructor']} if 'seed_constructor' in row else {}),
             four_scalar_host_calls_bound_to_native_parent_return=valid_host,
             host_operation_sha256_by_field={p['call']['field']:p['call']['operation_sha256'] for p in hosts} if valid_host else {},
             paths=paths,device_values_verified=False,device_completion_verified=False,current_target_and_source_qualified=False))

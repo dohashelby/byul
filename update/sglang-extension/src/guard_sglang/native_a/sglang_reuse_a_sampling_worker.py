@@ -162,6 +162,8 @@ class SglangReuseASamplingCallMonitor:
         self.call_observers={};self.return_observers={}
         self.site_return_observers={};self.parent_operations={}
         self.minimum_apply_observer=None
+        self.stop_compare_observer=None
+        self.seed_helper_observer=None
         self.python_return_callback_installed=False
         mon=sys.monitoring
         if mon.get_tool(tool_id) is not None:raise ValueError('SGLANG_SAMPLING_MONITOR_SLOT_OCCUPIED')
@@ -176,6 +178,10 @@ class SglangReuseASamplingCallMonitor:
         if hasattr(os,'register_at_fork'):os.register_at_fork(after_in_child=self.close)
 
     def _call(self,code,offset,callable_object,arg0):
+        seed=self.seed_helper_observer
+        if seed is not None and code in seed.dispatch_sites and not self.closed and self.pid==os.getpid():
+            try:seed.dispatched(code,offset,callable_object,sys._getframe(1))
+            except BaseException:pass
         minimum=self.minimum_apply_observer
         if minimum is not None and code is minimum[0].code and not self.closed and self.pid==os.getpid():
             try:minimum[1](code,offset,callable_object,arg0,sys._getframe(1))
@@ -187,6 +193,10 @@ class SglangReuseASamplingCallMonitor:
         return self._observe(code,offset,callable_object,arg0,'CALL')
 
     def _python_return(self,code,offset,_value):
+        seed=self.seed_helper_observer
+        if seed is not None and code in seed.sites and not self.closed and self.pid==os.getpid():
+            try:seed.returned(code,offset,sys._getframe(1))
+            except BaseException:pass
         minimum=self.minimum_apply_observer
         if minimum is not None and code is minimum[0].code and not self.closed and self.pid==os.getpid():
             try:minimum[3](code,offset,_value,sys._getframe(1))
@@ -209,6 +219,67 @@ class SglangReuseASamplingCallMonitor:
             try:minimum[2](code,offset,callable_object,arg0,sys._getframe(1))
             except BaseException:pass
         return self._observe(code,offset,callable_object,arg0,'C_RETURN')
+
+    def _instruction(self,code,offset):
+        observer=self.stop_compare_observer
+        if observer is not None and code is observer.site.code and not self.closed and self.pid==os.getpid():
+            try:observer.instruction(code,offset,sys._getframe(1))
+            except BaseException:pass
+
+    def _python_start(self,code,offset):
+        seed=self.seed_helper_observer
+        if seed is not None and code in seed.sites and not self.closed and self.pid==os.getpid():
+            try:seed.started(code,offset,sys._getframe(1))
+            except BaseException:pass
+
+    def add_seed_helper_observer(self,observer):
+        """At most3 fixed helper bodies, separate from generic CALL capacity."""
+        from .sglang_reuse_a_sampling_seed import SglangReuseASeedHelperObserver
+        with self.lock:
+            forbidden=self.sites.keys()|self.call_observers.keys()
+            if self.minimum_apply_observer is not None:forbidden=forbidden|{self.minimum_apply_observer[0].code}
+            if self.stop_compare_observer is not None:forbidden=forbidden|{self.stop_compare_observer.site.code}
+            if (self.closed or self.pid!=os.getpid() or type(observer) is not SglangReuseASeedHelperObserver
+                    or self.seed_helper_observer is not None or observer.version!=next(iter(self.sites.values())).version
+                    or not 1<=len(observer.dispatch_sites)<=3
+                    or observer.sites.keys()&observer.dispatch_sites
+                    or forbidden&(observer.sites.keys()|observer.dispatch_sites)
+                    or sys.monitoring.get_tool(self.tool_id)!=self.tool_name):
+                raise ValueError('SGLANG_SEED_MONITOR_DEPENDENCY_INVALID')
+            mon=sys.monitoring;self.seed_helper_observer=observer
+            try:
+                mon.register_callback(self.tool_id,mon.events.PY_START,self._python_start)
+                mon.register_callback(self.tool_id,mon.events.PY_RETURN,self._python_return)
+                self.python_return_callback_installed=True
+                for code in observer.sites:mon.set_local_events(self.tool_id,code,mon.events.PY_START|mon.events.PY_RETURN)
+                for code in observer.dispatch_sites:mon.set_local_events(self.tool_id,code,mon.events.CALL)
+            except BaseException:
+                for code in observer.sites:mon.set_local_events(self.tool_id,code,0)
+                for code in observer.dispatch_sites:mon.set_local_events(self.tool_id,code,0)
+                self.seed_helper_observer=None;mon.register_callback(self.tool_id,mon.events.PY_START,None)
+                if not self.return_observers and not self.site_return_observers and self.minimum_apply_observer is None:
+                    mon.register_callback(self.tool_id,mon.events.PY_RETURN,None);self.python_return_callback_installed=False
+                raise ValueError('SGLANG_SEED_MONITOR_UNAVAILABLE') from None
+
+    def add_stop_comparison_observer(self,observer):
+        """One finite source-checked stop method; no global instruction hook."""
+        from .sglang_reuse_a_sampling_stop import SglangReuseAStopComparisonObserver
+        with self.lock:
+            if (self.closed or self.pid!=os.getpid() or type(observer) is not SglangReuseAStopComparisonObserver
+                    or self.stop_compare_observer is not None or observer.site.code in self.sites
+                    or observer.site.version!=next(iter(self.sites.values())).version
+                    or self.minimum_apply_observer is not None and observer.site.code is self.minimum_apply_observer[0].code
+                    or self.seed_helper_observer is not None and observer.site.code in (self.seed_helper_observer.sites.keys()|self.seed_helper_observer.dispatch_sites)
+                    or observer.site.code in self.call_observers or sys.monitoring.get_tool(self.tool_id)!=self.tool_name):
+                raise ValueError('SGLANG_STOP_MONITOR_DEPENDENCY_INVALID')
+            mon=sys.monitoring;self.stop_compare_observer=observer
+            try:
+                mon.register_callback(self.tool_id,mon.events.INSTRUCTION,self._instruction)
+                mon.set_local_events(self.tool_id,observer.site.code,mon.events.INSTRUCTION)
+            except BaseException:
+                self.stop_compare_observer=None
+                mon.register_callback(self.tool_id,mon.events.INSTRUCTION,None)
+                raise ValueError('SGLANG_STOP_MONITOR_UNAVAILABLE') from None
 
     def _observe(self,code,offset,callable_object,arg0,phase):
         if self.closed or os.getpid()!=self.pid or callable_object is not self.tensor:return
@@ -277,10 +348,17 @@ class SglangReuseASamplingCallMonitor:
         if mon.get_tool(self.tool_id)!=self.tool_name:return
         codes=self.sites.keys()|self.call_observers.keys()
         if self.minimum_apply_observer is not None:codes=codes|{self.minimum_apply_observer[0].code}
+        if self.stop_compare_observer is not None:codes=codes|{self.stop_compare_observer.site.code}
+        if self.seed_helper_observer is not None:
+            codes=codes|self.seed_helper_observer.sites.keys()|self.seed_helper_observer.dispatch_sites
         for code in codes:mon.set_local_events(self.tool_id,code,0)
         mon.register_callback(self.tool_id,mon.events.CALL,None)
         mon.register_callback(self.tool_id,mon.events.C_RETURN,None)
         if self.python_return_callback_installed:mon.register_callback(self.tool_id,mon.events.PY_RETURN,None)
+        if self.stop_compare_observer is not None:mon.register_callback(self.tool_id,mon.events.INSTRUCTION,None)
+        if self.seed_helper_observer is not None:mon.register_callback(self.tool_id,mon.events.PY_START,None)
+        if self.seed_helper_observer is not None:
+            with self.seed_helper_observer.lock:self.seed_helper_observer.pending.clear()
         mon.free_tool_id(self.tool_id)
 
     def add_site_return_observer(self,site,callback):
@@ -304,7 +382,7 @@ class SglangReuseASamplingCallMonitor:
                 mon.set_local_events(self.tool_id,site.code,mon.events.CALL|mon.events.PY_RETURN)
             except BaseException:
                 self.site_return_observers.pop(site.code,None)
-                if not self.return_observers and not self.site_return_observers and self.minimum_apply_observer is None:
+                if not self.return_observers and not self.site_return_observers and self.minimum_apply_observer is None and self.seed_helper_observer is None:
                     mon.register_callback(self.tool_id,mon.events.PY_RETURN,None);self.python_return_callback_installed=False
                 raise ValueError('SGLANG_SAMPLING_SITE_RETURN_MONITOR_UNAVAILABLE') from None
 
@@ -320,6 +398,8 @@ class SglangReuseASamplingCallMonitor:
                     or type(site.code) is not types.CodeType or site.point!=POINT or site.version!=version
                     or site.module!=pin['module'] or site.source_sha256!=pin['sha256']
                     or self.minimum_apply_observer is not None or site.code in self.sites or site.code in self.call_observers
+                    or self.stop_compare_observer is not None and site.code is self.stop_compare_observer.site.code
+                    or self.seed_helper_observer is not None and site.code in (self.seed_helper_observer.sites.keys()|self.seed_helper_observer.dispatch_sites)
                     or not all(callable(v) for v in (call_callback,c_return_callback,return_callback))
                     or sys.monitoring.get_tool(self.tool_id)!=self.tool_name):
                 raise ValueError('SGLANG_MINIMUM_APPLY_MONITOR_DEPENDENCY_INVALID')
@@ -330,7 +410,7 @@ class SglangReuseASamplingCallMonitor:
                 mon.set_local_events(self.tool_id,site.code,mon.events.CALL|mon.events.PY_RETURN)
             except BaseException:
                 self.minimum_apply_observer=None
-                if not self.return_observers and not self.site_return_observers:
+                if not self.return_observers and not self.site_return_observers and self.seed_helper_observer is None:
                     mon.register_callback(self.tool_id,mon.events.PY_RETURN,None);self.python_return_callback_installed=False
                 raise ValueError('SGLANG_MINIMUM_APPLY_MONITOR_UNAVAILABLE') from None
 
@@ -346,6 +426,8 @@ class SglangReuseASamplingCallMonitor:
         with self.lock:
             if (self.closed or self.pid!=os.getpid() or type(site) is not SglangReuseASamplingSite
                     or type(site.code) is not types.CodeType or site.code in self.sites or len(self.sites)>=2
+                    or self.stop_compare_observer is not None and site.code is self.stop_compare_observer.site.code
+                    or self.seed_helper_observer is not None and site.code in (self.seed_helper_observer.sites.keys()|self.seed_helper_observer.dispatch_sites)
                     or site.version!=next(iter(self.sites.values())).version
                     or sys.monitoring.get_tool(self.tool_id)!=self.tool_name):
                 raise ValueError('SGLANG_SAMPLING_ADDITIONAL_SITE_INVALID')
@@ -364,6 +446,8 @@ class SglangReuseASamplingCallMonitor:
         with self.lock:
             if (self.closed or self.pid!=os.getpid() or type(code) is not types.CodeType
                     or code in self.sites or code in self.call_observers or len(self.call_observers)>=3
+                    or self.stop_compare_observer is not None and code is self.stop_compare_observer.site.code
+                    or self.seed_helper_observer is not None and code in (self.seed_helper_observer.sites.keys()|self.seed_helper_observer.dispatch_sites)
                     or not callable(callback) or return_callback is not None and not callable(return_callback)
                     or sys.monitoring.get_tool(self.tool_id)!=self.tool_name):
                 raise ValueError('SGLANG_SAMPLING_ADDITIONAL_OBSERVER_INVALID')
@@ -378,7 +462,7 @@ class SglangReuseASamplingCallMonitor:
                 mon.set_local_events(self.tool_id,code,events)
             except BaseException:
                 self.call_observers.pop(code,None);self.return_observers.pop(code,None)
-                if self.python_return_callback_installed and not self.return_observers and not self.site_return_observers and self.minimum_apply_observer is None:
+                if self.python_return_callback_installed and not self.return_observers and not self.site_return_observers and self.minimum_apply_observer is None and self.seed_helper_observer is None:
                     mon.register_callback(self.tool_id,mon.events.PY_RETURN,None)
                     self.python_return_callback_installed=False
                 raise ValueError('SGLANG_SAMPLING_ADDITIONAL_OBSERVER_UNAVAILABLE') from None

@@ -40,10 +40,16 @@ class SglangReuseASamplingHealthOriginal:
 
 
 def sampling_health_request(plan,option,*,expected):
-    if type(option) is not str or option not in plan.values['allowed_sampling_options']:
+    profile=getattr(plan,'exposed_field_profile',None)
+    options=set(plan.values['allowed_sampling_options'])
+    if type(profile) is dict:options.update(profile['fields'])
+    if type(option) is not str or option not in options:
         raise ValueError('SGLANG_SAMPLING_HEALTH_OPTION_INVALID')
     binding=sha256_hex(canonical_json(dict(scope_sha256=plan.scope_sha,option=option,
         policy_values_sha256=plan.policy_sha,method='GET',path='/health',expected_context=_expected(expected))))
+    if type(profile) is dict:
+        binding=sha256_hex(canonical_json(dict(base_case_binding_sha256=binding,
+            exposed_field_profile_sha256=sha256_hex(canonical_json(profile)))))
     return SglangReuseASamplingHealthRequest(option,binding)
 
 

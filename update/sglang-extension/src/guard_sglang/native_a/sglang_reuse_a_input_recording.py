@@ -110,6 +110,7 @@ def parse_recording(raw, prepared):
     if not 2 <= len(lines) <= 2048: raise ValueError('SGLANG_INPUT_RECORDING_BOUND')
     previous, stamp, ended, context = '0' * 64, -1, False, None
     ready, rows, calls, pairs, asgi, invocations, gaps = set(), [], {}, [], [], {}, set()
+    code_schemas=[];module_codes={}
     settings, filename = sensor.session_paths(prepared['slot'])
     for seq, line in enumerate(lines):
         r = strict_json(line, limit=16384)
@@ -138,8 +139,16 @@ def parse_recording(raw, prepared):
                     or verified and (set(p) not in (keys, keys | {'inherited'}) or p['source_sha256'] != sources[name]
                         or not _hash(p['code_sha256']) or 'inherited' in p and p['inherited'] is not True)
                     or not verified and set(p) != {'module', 'verified'}): raise ValueError('SGLANG_INPUT_MODULE_INVALID')
-            if verified: ready.add(name)
-            else: ready.discard(name);gaps.add('source_module_unverified')
+            if verified: ready.add(name);module_codes[name]=p['code_sha256']
+            else: ready.discard(name);module_codes.pop(name,None);gaps.add('source_module_unverified')
+        elif event=='SG_CODE_SCHEMA':
+            from .sglang_reuse_a_code_schema import validate_code_request_schema,CLASSES
+            name=p.get('module')
+            if (prepared['slot']!='sup08' or type(name) is not str or name not in CLASSES
+                    or name not in ready or p.get('code_sha256')!=module_codes.get(name)):
+                raise ValueError('SGLANG_CODE_SCHEMA_SOURCE_UNMATCHED')
+            validate_code_request_schema(p,version=prepared['version'],source_sha256=sources[name])
+            code_schemas.append(p)
         elif event == 'SG_IDENTITY_ASGI':
             status_event = p.get('phase') == 'RESPONSE_START_SEND_RETURN'
             keys = {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256', 'more_body', 'output_delivery_verified'}
@@ -257,6 +266,7 @@ def parse_recording(raw, prepared):
     if any(not c['closed'] for c in calls.values()): gaps.add('native_call_end_unobserved')
     if any(not i['closed'] for i in invocations.values()): gaps.add('asgi_end_unobserved')
     return rows, {'schema': 'guard-sglang-input-path-summary/1', 'context': context, 'recording_closed': ended,
-        'calls': pairs, 'asgi': asgi, 'gaps': sorted(gaps), 'physical_process_binding_verified': False,
+        'calls': pairs, 'asgi': asgi, 'code_request_schemas':code_schemas,
+        'gaps': sorted(gaps), 'physical_process_binding_verified': False,
         'producer_authenticated': False, 'token_values_observed': False, 'actual_worker_consumption_verified': False,
         'final_code_identity_verified': False, 'runtime_qualified': False, 'gpu_execution': False, 'whole_check_complete': False}

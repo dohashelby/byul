@@ -137,10 +137,16 @@ def configure_sampling_loader(base,*,version,spec,input_session,membership,field
             if point=='TokenizerManager._create_tokenized_object':
                 @functools.wraps(wrapped)
                 def created(*args,**kwargs):
+                    count=None
+                    try:
+                        self._sampling();frontend=self.sampling_frontend
+                        if frontend is not None:
+                            count=frontend.request_count_call(args[1] if len(args)>1 else kwargs.get('obj'))
+                    except BaseException:pass
                     result=wrapped(*args,**kwargs)
                     try:
                         self._sampling();frontend=self.sampling_frontend
-                        if frontend is not None:frontend.dto_return(result,original)
+                        if frontend is not None:frontend.dto_return(result,original,request_count=count)
                     except BaseException:pass
                     return result
                 return created

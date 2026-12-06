@@ -84,6 +84,8 @@ def review_sampling_native_original(plan,cohort,sampling_receipt,original):
         wire=original.membership_wires[logical]
         member=project_membership_capture(wire,prepared=prepared,case_id=native)
         value=member['capture']['value'];rid=value['native_request_hmac_sha256']
+        result['frontend_normalized_dto_candidates']=[d for review in front for d in review['native_dto_candidates']
+            if d['dto']['scope_sha256']==digest and d['dto']['native_request_hmac_sha256']==rid]
         candidates=[r for r in combined['candidates'] if r['scope_sha256']==digest and r['native_request_hmac_sha256']==rid]
         bound=_input_dispatch_bound(inputs['recordings'],front,digest,rid,value)
         candidates=[{**r,'frontend_to_input_dispatch_candidate_bound':bound} for r in candidates]
@@ -92,6 +94,22 @@ def review_sampling_native_original(plan,cohort,sampling_receipt,original):
             and pair['entered']['membership_record_sha256']==member['capture']['record_sha256']]
         result.update(membership_original_sha256=sha256_hex(wire),native_request_hmac_sha256=rid,candidates=candidates)
         result['sampler_processing_candidates']=processing
+        result['seed_helper_candidates']=[candidate for record in records
+            for candidate in record['summary'].get('seed_helper_source_review',{}).get('candidates',[])
+            if candidate['scope_sha256']==digest and candidate['native_request_hmac_sha256']==rid
+            and candidate['membership_record_sha256']==member['capture']['record_sha256']]
+        result['seed_dispatch_candidates']=[event for record in records
+            for event in record['summary'].get('seed_dispatch_review',{}).get('records',[])
+            if event['scope_sha256']==digest and event['native_request_hmac_sha256']==rid
+            and event['membership_record_sha256']==member['capture']['record_sha256']]
+        result['stop_comparison_candidates']=[event for record in records
+            for event in record['summary'].get('stop_comparison_review',{}).get('records',[])
+            if event['scope_sha256']==digest and event['native_request_hmac_sha256']==rid
+            and event['membership_record_sha256']==member['capture']['record_sha256']]
+        result['empty_stop_branch_candidates']=[event for record in records
+            for event in record['summary'].get('stop_comparison_review',{}).get('empty_records',[])
+            if event['scope_sha256']==digest and event['native_request_hmac_sha256']==rid
+            and event['membership_record_sha256']==member['capture']['record_sha256']]
         info_processing=[candidate for record in records for candidate in record['summary']['info_processing_review']['candidates']
             if candidate['scope_sha256']==digest and candidate['native_request_hmac_sha256']==rid
             and candidate['membership_record_sha256']==member['capture']['record_sha256']]

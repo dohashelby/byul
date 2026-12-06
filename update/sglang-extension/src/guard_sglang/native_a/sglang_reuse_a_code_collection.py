@@ -139,6 +139,9 @@ def code_receipts_from_originals(plan,prepared,original,check,values,*,expected,
         except Exception:
             results[name]=dict(normal_code_receipt_sha256=None,
                 gaps=['code_normal_case_source_or_approval_unqualified'])
+    from .sglang_reuse_a_code_schema import review_code_request_schemas
+    schema_review=review_code_request_schemas(projection,version=plan.scope['version'])
+    for value in results.values():value['current_request_schema_review']=deepcopy(schema_review)
     return results
 
 

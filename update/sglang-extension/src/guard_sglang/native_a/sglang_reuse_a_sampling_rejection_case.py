@@ -25,9 +25,9 @@ class SglangReuseASamplingRejectionCapture:
     closed_hook_coverage_receipt_sha256:str
 
 
-def review_sampling_upstream_rejection(plan,name,original,*,expected,native_review,capture=None):
+def review_sampling_upstream_rejection(plan,name,original,*,expected,native_review,capture=None,target_identity=None):
     from .sglang_reuse_a_sampling_trials import review_sampling_case,SglangReuseASamplingResponseCapture
-    row=review_sampling_case(plan,name,original,expected=expected)
+    row=review_sampling_case(plan,name,original,expected=expected,target_identity=target_identity)
     row['native_rejection_verified']=False
     if row['qualified'] or not row['original_context_verified']:return row
     case=plan.cases[name];option=case['option']

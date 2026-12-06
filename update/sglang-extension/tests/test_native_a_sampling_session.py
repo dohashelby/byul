@@ -133,8 +133,9 @@ def test_separate_private_writer_and_actual_fixed_source_setup_add_two_original_
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+@pytest.mark.parametrize('damage',[None,'missing-stop','extra-asset','seed-hash'])
 def test_explicit_private_input_configuration_installs_separate_sampling_loader_and_keeps_old_wire_closed(
-        version,tmp_path,monkeypatch):
+        version,damage,tmp_path,monkeypatch):
     import contextvars
     from guard_sglang.native_a import sglang_reuse_a_input_path_sensor as sensor
     from guard_sglang.native_a.sglang_reuse_a_input_sources import release
@@ -167,6 +168,16 @@ def test_explicit_private_input_configuration_installs_separate_sampling_loader_
     for member in members.members.values():member.directory.mkdir(parents=True,mode=0o700)
     monkeypatch.setattr(sensor,'ROOT',root)
     source_before=set(release(version)['sources'])
+    if damage:
+        broken=json.loads(json.dumps(spec))
+        if damage=='missing-stop':broken['asset_metadata'].pop('owned_a/sglang_reuse_a_sampling_stop.py')
+        elif damage=='extra-asset':broken['asset_metadata']['owned_a/unknown.py']=dict(sha256='0'*64,bytes=1)
+        else:broken['asset_metadata']['owned_a/sglang_reuse_a_sampling_seed.py']['sha256']='0'*64
+        with pytest.raises(ValueError):
+            sensor.configure(base,release(version),private[keyfile],'req08',helper,
+                request_context=contextvars.ContextVar('owned-unit-invalid-sampling',default=None),asgi_middleware=lambda app:app,
+                native_membership=members,sampling_observer=broken)
+        return
     sensor.configure(base,release(version),private[keyfile],'req08',helper,
         request_context=contextvars.ContextVar('owned-unit-sampling',default=None),asgi_middleware=lambda app:app,
         native_membership=members,sampling_observer=spec)

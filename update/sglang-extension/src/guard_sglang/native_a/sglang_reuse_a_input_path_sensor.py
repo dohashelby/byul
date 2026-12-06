@@ -486,7 +486,23 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
     class Writer(writer_parent):
         def write(self, event, payload):
             if event == 'START': payload = {**payload, 'slot': slot, 'key_sha256': key_sha, 'catalog_sha256': CATALOG_SHA256}
-            return super().write(event, payload)
+            result=super().write(event, payload)
+            if (slot=='sup08' and event=='MODULE' and payload.get('verified') is True
+                    and payload.get('module') in {PROTOCOL,IO}):
+                # Also observes inherited MODULE records in a new forked writer;
+                # does not rely on a request wrapper or on class properties.
+                try:
+                    from .sglang_reuse_a_code_schema import code_request_schema
+                    name=payload['module'];pin=release['sources'][name.replace('.','/')+'.py']
+                    if payload.get('source_sha256')==pin['sha256']:
+                        value=code_request_schema(sys.modules.get(name),version=release['version'],
+                            source_sha256=payload['source_sha256'],code_sha256=payload.get('code_sha256'))
+                        super().write('SG_CODE_SCHEMA',value)
+                except Exception:
+                    # The original record/engine behavior is preserved; an
+                    # unavailable class schema stays missing, never a default.
+                    pass
+            return result
 
     class Observer(parent):
         def __init__(self, config, config_sha):
@@ -804,7 +820,7 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                   'source_receipt_sha256','asset_metadata'}
         names={'owned_a/'+name for name in ('sglang_reuse_a_sampling_worker.py',
             'sglang_reuse_a_sampling_binding.py','sglang_reuse_a_sampling_session.py','sglang_reuse_a_sampling_loader.py',
-            'sglang_reuse_a_sampling_frontend.py','sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py','sglang_reuse_a_sampling_error_site.py')}
+            'sglang_reuse_a_sampling_frontend.py','sglang_reuse_a_sampling_processing.py','sglang_reuse_a_token_witness.py','sglang_reuse_a_token_transfer.py','sglang_reuse_a_token_forward.py','sglang_reuse_a_sampling_info_return.py','sglang_reuse_a_sampling_minimum_return.py','sglang_reuse_a_sampling_minimum_apply.py','sglang_reuse_a_sampling_error_site.py','sglang_reuse_a_sampling_auxiliary.py','sglang_reuse_a_sampling_stop.py','sglang_reuse_a_sampling_seed.py')}
         names|={'owned_a/assets/'+name for name in ('sglang_reuse_a_sampling_worker_sources.json',
                                                   'sglang_reuse_a_sampling_binding_sources.json',
                                                   'sglang_reuse_a_sampling_processing_sources.json','sglang_reuse_a_token_transfer_sources.json','sglang_reuse_a_token_forward_sources.json')}

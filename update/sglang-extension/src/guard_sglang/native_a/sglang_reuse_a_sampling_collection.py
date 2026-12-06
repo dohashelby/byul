@@ -26,13 +26,15 @@ def parse_sampling_recording(raw,*,receipt,prepared):
     lines=raw.splitlines(keepends=True)
     if not 2<=len(lines)<=2048:raise ValueError('SGLANG_SAMPLING_RECORDING_BOUND')
     previous='0'*64;stamp=-1;closed=False;rows=[];sites={};events=[];gaps=set();context=None;reason=None;sources=set();frontend=[]
-    processing_site=None;processing_events=[];processing_source=False
+    processing_site=None;processing_events=[];processing_source=False;seed_dispatches=[]
     renderer=[];tokens=[];frontend_errors=[]
     transfer_site=None;transfer=[];transfer_gaps=[]
     forward_site=None;forward=[];forward_gaps=[]
     info_returns=[];info_return_gaps=[]
     minimum_returns=[];minimum_return_gaps=[]
     minimum_apply_site=None;minimum_apply=[];minimum_apply_gaps=[]
+    stop_site=None;stop_events=[];stop_gaps=[]
+    seed_sites=[];seed_events=[];seed_gaps=[]
     for seq,line in enumerate(lines):
         row=strict_json(line,limit=16384)
         if (type(row) is not dict or set(row)!={'seq','event','monotonic_ns','previous_sha256','payload'}
@@ -65,6 +67,44 @@ def parse_sampling_recording(raw,*,receipt,prepared):
                 raise ValueError('SGLANG_SAMPLING_SITE_INVALID')
             sites[point]=SglangReuseASamplingSite(payload['version'],point,payload['module'],payload['source_sha256'],
                 payload['code_sha256'],tuple(tuple(p) for p in offsets),None)
+        elif event=='SEED_SITE':
+            from .sglang_reuse_a_sampling_seed import seed_site_from_descriptor
+            site=seed_site_from_descriptor(payload,version=receipt['version'])
+            if any(s.point==site.point for s in seed_sites):raise ValueError('SGLANG_SEED_SITE_REUSED')
+            seed_sites.append(site)
+        elif event=='SEED_HELPER':
+            if (payload.get('point') not in {s.point for s in seed_sites} or payload.get('context')!=context
+                    or not _integer(payload.get('monotonic_ns')) or payload['monotonic_ns']>stamp):
+                raise ValueError('SGLANG_SEED_HELPER_CONTEXT_INVALID')
+            seed_events.append(payload)
+        elif event=='SEED_GAP':
+            from .sglang_reuse_a_sampling_seed import HELPERS
+            if (set(payload)!={'point','code','producer_authenticated'} or type(payload['point']) is not str
+                    or payload['point'] not in {*HELPERS,'all'}
+                    or payload['code'] not in {'SEED_HELPER_SOURCE_ABI_UNAVAILABLE','SEED_HELPER_MONITOR_UNAVAILABLE','SEED_HELPER_PRIOR_RETURN_UNOBSERVED'}
+                    or payload['producer_authenticated'] is not False):raise ValueError('SGLANG_SEED_GAP_INVALID')
+            seed_gaps.append(payload['code'])
+        elif event=='SEED_DISPATCH':
+            if (payload.get('context')!=context or not _integer(payload.get('monotonic_ns'))
+                    or payload['monotonic_ns']>stamp
+                    or not any(s.point==payload.get('point') for s in seed_sites)):
+                raise ValueError('SGLANG_SEED_DISPATCH_CONTEXT_INVALID')
+            seed_dispatches.append(payload)
+        elif event=='STOP_SITE':
+            from .sglang_reuse_a_sampling_stop import stop_site_from_descriptor
+            if stop_site is not None:raise ValueError('SGLANG_STOP_SITE_REUSED')
+            stop_site=stop_site_from_descriptor(payload,version=receipt['version'])
+        elif event in {'STOP_COMPARE','STOP_EMPTY'}:
+            if (stop_site is None or payload.get('context')!=context or not _integer(payload.get('monotonic_ns'))
+                    or payload['monotonic_ns']>stamp):raise ValueError('SGLANG_STOP_CONTEXT_INVALID')
+            if payload.get('schema')!=('guard-sglang-stop-comparison-event/1' if event=='STOP_COMPARE'
+                    else 'guard-sglang-empty-stop-branch-event/1'):raise ValueError('SGLANG_STOP_EVENT_KIND_INVALID')
+            stop_events.append(payload)
+        elif event=='STOP_GAP':
+            if (set(payload)!={'code','producer_authenticated'}
+                    or payload['code']!='STOP_COMPARISON_SOURCE_ABI_OR_MONITOR_UNAVAILABLE'
+                    or payload['producer_authenticated'] is not False):raise ValueError('SGLANG_STOP_GAP_INVALID')
+            stop_gaps.append('sampling_stop_source_abi_or_monitor_unavailable')
         elif event=='SOURCE':
             if (set(payload)!={'module','verified','source_sha256','code_sha256','producer_authenticated'}
                     or type(payload['module']) is not str or payload['module'] not in binding_sources
@@ -209,6 +249,15 @@ def parse_sampling_recording(raw,*,receipt,prepared):
     minimum_apply_review=review_minimum_apply_events(minimum_apply,minimum_apply_site,scopes=prepared['cohort_selection_scopes'])
     minimum_apply_review['gaps']=sorted(set(minimum_apply_gaps))
     minimum_apply_source_review=minimum_apply_candidates(minimum_return_review,minimum_prepare_review,minimum_apply_review)
+    from .sglang_reuse_a_sampling_stop import review_stop_events
+    stop_review=review_stop_events(stop_events,stop_site,scopes=prepared['cohort_selection_scopes'])
+    stop_review['gaps']=sorted(set(stop_gaps))
+    from .sglang_reuse_a_sampling_seed import review_seed_helper_events,seed_helper_candidates
+    seed_review=review_seed_helper_events(seed_events,tuple(seed_sites),scopes=prepared['cohort_selection_scopes'])
+    seed_review['gaps']=sorted(set(seed_gaps))
+    seed_source_review=seed_helper_candidates(info_return_review,seed_review)
+    from .sglang_reuse_a_sampling_seed import review_seed_dispatch_events
+    dispatch_review=review_seed_dispatch_events(seed_dispatches,tuple(seed_sites),scopes=prepared['cohort_selection_scopes'])
     from .sglang_reuse_a_renderer_recording import review_renderer_events
     renderer_review=review_renderer_events(renderer,version=receipt['version'],scopes=prepared['cohort_selection_scopes'])
     from .sglang_reuse_a_token_witness import review_token_witness_events
@@ -243,6 +292,8 @@ def parse_sampling_recording(raw,*,receipt,prepared):
         minimum_return_review=minimum_return_review,minimum_prepare_review=minimum_prepare_review,
         minimum_apply_review=minimum_apply_review,
         minimum_apply_source_review=minimum_apply_source_review,
+        stop_comparison_review=stop_review,
+        seed_helper_review=seed_review,seed_helper_source_review=seed_source_review,seed_dispatch_review=dispatch_review,
         renderer_review=renderer_review,token_review=token_review,transfer_review=transfer_review,forward_review=forward_review,
         gaps=sorted(gaps),physical_process_binding_verified=False,
         producer_authenticated=False,current_target_and_source_qualified=False,whole_scope_complete=False)

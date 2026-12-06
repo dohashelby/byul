@@ -42,6 +42,9 @@ def _assets(version, slot, session):
     release(version)
     settings, _ = sensor.session_paths(slot)
     assets = input_source_bundle()
+    if slot=='sup08':
+        from guard.adapters.vllm_file_read_sensor import dependency
+        assets['owned_a/sglang_reuse_a_code_schema.py']=dependency(Path(__file__).parent/'sglang_reuse_a_code_schema.py',None)
     directory = '/guard-lifecycle/data/' + session
     assets[Path(settings).name] = canonical_json({'schema': 'guard-native-lifecycle-settings/1',
         'session': session, 'output_dir': directory, 'control_path': directory + '/SEALED'})

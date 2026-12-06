@@ -53,7 +53,8 @@ def sampling_route_probe(scope, values, *, policy_original, installed_gateway_fi
     report = dict(schema='guard-sglang-sampling-route-probe/1', version=selected['version'],
         scope_sha256=digest, route=selected['path'], policy_values_sha256=sha256_hex(canonical_json(values)),
         runtime_policy_sha256=sha256_hex(policy_original), gateway_catalog_sha256=GATEWAY_CATALOG_SHA256,
-        options=rows, structural_fields={k:k in allowed for k in ('response_format','tools','tool_choice')},
+        options=rows, exposed_extra_fields=sorted(extras) if selected['path']=='/v1/chat/completions' else [],
+        structural_fields={k:k in allowed for k in ('response_format','tools','tool_choice')},
         source_bytes_matched=True, installed_target_qualified=False,
         producer_authenticated=False, whole_scope_complete=False)
     report['probe_sha256']=sha256_hex(canonical_json(report))
@@ -125,15 +126,21 @@ def _normal_inference(plan,name,original):
         choice=choices[0] if type(choices) is list and len(choices)==1 else None
         text=(type(choice.get('text')) is str if plan.scope['path']=='/v1/completions' else
             type(choice.get('message')) is dict and type(choice['message'].get('content')) is str) if type(choice) is dict else False
-        return bool(type(doc) is dict and doc.get('model')==plan.body(name)['model'] and text
+        profile=getattr(plan,'exposed_field_profile',None)
+        budget=plan.body(name)['max_tokens'] if type(profile) is dict and profile.get('normal_output_token_trial_budget')==2 else 1
+        return bool(type(budget) is int and 1<=budget<=2 and type(doc) is dict and doc.get('model')==plan.body(name)['model'] and text
             and choice.get('finish_reason') in {'stop','length'} and type(usage) is dict
-            and type(usage.get('completion_tokens')) is int and 0<usage['completion_tokens']<=1)
+            and type(usage.get('completion_tokens')) is int and 0<usage['completion_tokens']<=budget)
     except (KeyError,ValueError,TypeError,IndexError):return False
 
 
 class SglangReuseASamplingPlan:
     """Finite source-backed vectors; private bodies are not review artifacts."""
-    def __init__(self, scope, values, *, model_alias, policy_original, installed_gateway_files):
+    def __init__(self, scope, values, *, model_alias, policy_original, installed_gateway_files,
+                 include_count_and_combination=False):
+        if type(include_count_and_combination) is not bool:
+            raise ValueError('SGLANG_SAMPLING_COUNT_PROFILE_INVALID')
+        self.count_combination_profile=None
         self.scope,self.scope_sha=_scope(scope);self.values=_policy('REQ-10',values)
         if type(model_alias) is not str or re.fullmatch('[A-Za-z0-9_./:-]{1,160}',model_alias) is None:
             raise ValueError('SGLANG_SAMPLING_MODEL_ALIAS_INVALID')
@@ -168,6 +175,25 @@ class SglangReuseASamplingPlan:
             if self.probe['structural_fields'][name]:
                 self.gaps.append('supported_structural_backend_limits_and_consumer_required:'+name)
             else:add('structural-'+name,'unexposed-structural',{**base,name:value},name)
+        if include_count_and_combination:
+            # The pinned default policy loader starts at max_n=1 and rejects
+            # max_n>1 outside its distinct lab profile. No policy is changed.
+            policy=strict_json(policy_original,limit=1048576)
+            if type(policy.get('max_n',1)) is not int or policy.get('max_n',1)!=1:
+                raise ValueError('SGLANG_SAMPLING_COUNT_POLICY_UNSUPPORTED')
+            combination={name:_OPTIONS[name][0] for name in self.values['allowed_sampling_options']
+                if name in _OPTIONS and self.probe['options'][name]['gateway_exposed']}
+            self.count_combination_profile=dict(schema='guard-sglang-strict-sampling-count-combination/1',
+                effective_max_n=1,policy_original_sha256=sha256_hex(policy_original),
+                gateway_catalog_sha256=GATEWAY_CATALOG_SHA256,selected_combination_fields=sorted(combination),
+                count_rejection=dict(status=400,reason_code='N_UNSUPPORTED',message='n must be the integer 1'),
+                full_requirement_coverage=False,producer_authenticated=False)
+            add('normal-selected-combination','normal',{**base,**combination,'n':1})
+            add('normal-count-boundary','normal',{**base,'n':1})
+            for label,count in (('low',0),('high',2)):
+                bad='count-'+label+'-invalid';parallel='count-'+label+'-parallel-normal'
+                add(bad,'count-invalid',{**base,'n':count},'n')
+                add(parallel,'parallel-normal',base);self.groups.append((bad,parallel))
         add('normal-final','normal-after',base)
         if any(not row['gateway_exposed'] for row in self.probe['options'].values()):
             self.gaps.append('selected_sampling_option_not_exposed_by_this_strict_route')
@@ -176,17 +202,25 @@ class SglangReuseASamplingPlan:
     def body(self, name): return deepcopy(self._bodies[name])
 
     def binding(self,name,expected):
-        return sha256_hex(canonical_json(dict(scope_sha256=self.scope_sha,case_id=name,
+        value=dict(scope_sha256=self.scope_sha,case_id=name,
             body_sha256=self.cases[name]['body_sha256'],policy_values_sha256=self.policy_sha,
-            route_probe_sha256=self.probe['probe_sha256'],expected_context=_expected(expected))))
+            route_probe_sha256=self.probe['probe_sha256'],expected_context=_expected(expected))
+        if getattr(self,'exposed_field_profile',None) is not None:
+            value['exposed_field_profile_sha256']=sha256_hex(canonical_json(self.exposed_field_profile))
+        if self.count_combination_profile is not None:
+            value['count_combination_profile_sha256']=sha256_hex(canonical_json(self.count_combination_profile))
+        return sha256_hex(canonical_json(value))
 
     def public(self):
-        return dict(scope_sha256=self.scope_sha,policy_values_sha256=self.policy_sha,
+        result=dict(scope_sha256=self.scope_sha,policy_values_sha256=self.policy_sha,
             probe=self.probe,cases=deepcopy(self.cases),parallel_groups=[list(g) for g in self.groups],
             gaps=list(self.gaps),requests_sent=False,whole_scope_complete=False)
+        if self.count_combination_profile is not None:result['count_combination_profile']=deepcopy(self.count_combination_profile)
+        if getattr(self,'exposed_field_profile',None) is not None:result['exposed_field_profile']=deepcopy(self.exposed_field_profile)
+        return result
 
 
-def review_sampling_case(plan,name,original,*,expected):
+def review_sampling_case(plan,name,original,*,expected,target_identity=None):
     """Current original ID/actor/policy + exact pre-relay field decision.
 
     Empty logs/response-only rejections cannot qualify non-arrival. Native
@@ -219,7 +253,7 @@ def review_sampling_case(plan,name,original,*,expected):
                 or event.get('backend_kind')!='sglang' or event.get('data_origin')!='external_backend'
                 or event.get('stream') is not False
                 or any(event.get(k)!=expected[k] for k in ('environment','run_id','observation_session_id','target_id'))
-                or sha256_hex(canonical_json(event.get('target')))!=expected['target_sha256']
+                or target_identity is None and sha256_hex(canonical_json(event.get('target')))!=expected['target_sha256']
                 or type(auth) is not dict or auth.get('state')!='authenticated'
                 or type(auth.get('principal_id')) is not str
                 or sha256_hex(auth['principal_id'].encode())!=expected['principal_sha256']
@@ -234,6 +268,9 @@ def review_sampling_case(plan,name,original,*,expected):
         except (KeyError,ValueError,TypeError,AttributeError):
             row['gaps'].append('sampling_original_time_invalid');return row
     if times!=sorted(times):row['gaps'].append('sampling_original_order_invalid');return row
+    from .sglang_reuse_a_live_target import target_sequence_matches
+    if not target_sequence_matches(rows,expected['target_sha256'],live_target=target_identity):
+        row['gaps'].append('sampling_original_target_snapshot_or_admission_time_unmatched');return row
     row['original_context_verified']=True
     last=rows[-1];decision=last.get('decision');delivery=last.get('delivery')
     if type(decision) is not dict or type(delivery) is not dict:
@@ -242,7 +279,16 @@ def review_sampling_case(plan,name,original,*,expected):
            and cap.response_complete and decision.get('http_status')==cap.response_status)
     name_field=case['option'];exposed=(plan.probe['options'].get(name_field,{}).get('gateway_exposed',
         plan.probe['structural_fields'].get(name_field,True)))
-    if final and len(rows)==1 and not exposed:
+    if final and len(rows)==1 and case['role']=='count-invalid' and plan.count_combination_profile is not None:
+        hint=plan.count_combination_profile['count_rejection']
+        rejected=(decision.get('result')=='INVALID' and decision.get('source')=='gateway'
+            and decision.get('reason_code')==hint['reason_code'] and decision.get('message')==hint['message']
+            and decision.get('rule_id') is None and cap.response_status==hint['status']
+            and last.get('final_outcome')==hint['reason_code'] and delivery.get('attempted') is False
+            and delivery.get('backend_receipt')=='not_available' and delivery.get('response')=='none'
+            and str(cap.response_status) in plan.values['rejection_codes'])
+        row['rejected_before_relay']=rejected;valid=rejected
+    elif final and len(rows)==1 and not exposed:
         rejected=(decision.get('result')=='INVALID' and decision.get('source')=='gateway'
             and decision.get('reason_code')=='UNSUPPORTED_FIELD' and decision.get('rule_id') is None
             and decision.get('message')=='unsupported field(s): '+name_field
@@ -252,9 +298,13 @@ def review_sampling_case(plan,name,original,*,expected):
         row['rejected_before_relay']=rejected;valid=rejected
     elif final and len(rows)==1 and exposed:
         hint=plan.probe['options'].get(name_field,{}).get('invalid_vector_gateway_rejection') if case['role']=='single-invalid' else None
+        if getattr(plan,'exposed_field_profile',None) is not None:hint=case.get('expected_gateway_rejection')
+        message=decision.get('message')
+        message_ok=(type(message) is str and sha256_hex(message.encode())==hint.get('message_sha256')
+            if type(hint) is dict and 'message_sha256' in hint else type(hint) is dict and message==hint.get('message'))
         rejected=bool(hint and decision.get('result')=='INVALID' and decision.get('source')=='gateway'
-            and decision.get('reason_code')==hint['reason_code'] and decision.get('message')==hint['message']
-            and decision.get('rule_id') is None and cap.response_status==hint['status']
+            and decision.get('reason_code')==hint['reason_code'] and message_ok
+            and decision.get('rule_id')==hint.get('rule_id') and cap.response_status==hint['status']
             and last.get('final_outcome')==hint['reason_code'] and delivery.get('attempted') is False
             and delivery.get('backend_receipt')=='not_available' and delivery.get('response')=='none'
             and str(cap.response_status) in plan.values['rejection_codes'])
@@ -265,6 +315,12 @@ def review_sampling_case(plan,name,original,*,expected):
             and delivery.get('response')=='completed')
         row['normal_completed']=valid and _normal_inference(plan,name,original)
         if valid and not row['normal_completed']:row['gaps'].append('sampling_independent_inference_body_unqualified')
+        hint=case.get('expected_gateway_rejection') if getattr(plan,'exposed_field_profile',None) is not None else None
+        if (valid and row['normal_completed'] and case['role']=='single-invalid' and type(hint) is dict
+                and type(hint.get('reason_code')) is str):
+            row['verified_policy_boundary_violation']=dict(reason='required_gateway_refusal_was_allowed_and_completed',
+                expected_reason_code=hint['reason_code'],observed_boundary='source_qualified_gateway_admission_and_independent_completed_response',
+                device_impact_verified=False)
     if not valid:
         row['gaps'].append('sampling_required_current_source_decision_unobserved');return row
     row.update(qualified=True,status=str(cap.response_status),request_id_sha256=cap.request_id_sha256,
@@ -279,8 +335,10 @@ class SglangReuseASamplingTrialCollector:
     worker overlap is not claimed; Main's independent clocks/receipts decide it.
     """
     def __init__(self,*,expected,send_case,cohort=None,sampling_receipt=None,capture_native=None,capture_health=None,
-                 qualify_rejection=None):
+                 qualify_rejection=None,qualify_consumption=None,target_identity=None,private_session_original=None):
         self.expected=_expected(expected)
+        from .sglang_reuse_a_live_target import checked_target_identity
+        self.target_identity=checked_target_identity(target_identity,self.expected['target_sha256'])
         if not callable(send_case):raise ValueError('SGLANG_SAMPLING_SENDER_REQUIRED')
         self.send_case=send_case;self._lock=threading.Lock();self._attempted=False
         self._originals={};self._errors={}
@@ -289,9 +347,21 @@ class SglangReuseASamplingTrialCollector:
             raise ValueError('SGLANG_SAMPLING_NATIVE_COLLECTION_CONFIGURATION_INVALID')
         self.cohort=deepcopy(cohort);self.sampling_receipt=deepcopy(sampling_receipt)
         self.capture_native=capture_native;self.native_review=None;self._native_original=None
+        if private_session_original is not None:
+            from .sglang_reuse_a_sampling_identity import check_sampling_private_session
+            if capture_native is None:
+                raise ValueError('SGLANG_SAMPLING_IDENTITY_NATIVE_COLLECTOR_REQUIRED')
+            check_sampling_private_session(self.cohort,private_session_original)
+        self._private_session_original=private_session_original
+        self.gateway_identity_reviews={}
+        self.stop_literal_reviews={}
+        self.stop_literal_captures={}
         if qualify_rejection is not None and (not callable(qualify_rejection) or capture_native is None):
             raise ValueError('SGLANG_SAMPLING_REJECTION_QUALIFIER_CONFIGURATION_INVALID')
         self.qualify_rejection=qualify_rejection;self.rejection_captures={}
+        if qualify_consumption is not None and (not callable(qualify_consumption) or capture_native is None):
+            raise ValueError('SGLANG_SAMPLING_CONSUMPTION_QUALIFIER_CONFIGURATION_INVALID')
+        self.qualify_consumption=qualify_consumption;self.consumption_captures={}
         if capture_health is not None and not callable(capture_health):
             raise ValueError('SGLANG_SAMPLING_HEALTH_CALLBACK_INVALID')
         self.capture_health=capture_health;self.health_originals={};self.health_review={}
@@ -348,6 +418,27 @@ class SglangReuseASamplingTrialCollector:
                 self._native_original=original
                 self.native_review=review_sampling_native_original(plan,self.cohort,self.sampling_receipt,original)
             except Exception:self._errors['native-final-capture']='SAMPLING_NATIVE_FINAL_CAPTURE_UNAVAILABLE'
+        if self.native_review is not None and self._private_session_original is not None:
+            from .sglang_reuse_a_sampling_identity import compare_sampling_gateway_native_identity
+            for name,original in self._originals.items():
+                if plan.cases[name]['role'] not in {'normal','boundary','parallel-normal','normal-after'}:continue
+                try:
+                    result=compare_sampling_gateway_native_identity(plan,self.cohort,self.sampling_receipt,name,
+                        original,self._native_original,self.native_review,self._private_session_original,
+                        expected=self.expected,target_identity=self.target_identity)
+                    self.gateway_identity_reviews[name]=result
+                    if result['identity_consistent'] is not True:raise ValueError()
+                except Exception:
+                    self._errors[name+'-gateway-native-identity']='SAMPLING_GATEWAY_NATIVE_IDENTITY_UNMATCHED'
+                    continue
+                if 'stop' in plan.body(name):
+                    try:
+                        from .sglang_reuse_a_sampling_stop import capture_requested_stop_literals
+                        stop_capture=capture_requested_stop_literals(plan,self.cohort,name,
+                            self.native_review,self._private_session_original)
+                        self.stop_literal_captures[name]=stop_capture
+                        self.stop_literal_reviews[name]=deepcopy(stop_capture.review)
+                    except Exception:self._errors[name+'-stop-comparison']='SAMPLING_STOP_COMPARISON_UNMATCHED'
         if self.native_review is not None and self.qualify_rejection is not None:
             for name,original in self._originals.items():
                 if plan.cases[name]['role']!='single-invalid' or name not in self.native_review['cases']:continue
@@ -356,18 +447,49 @@ class SglangReuseASamplingTrialCollector:
                     if capture is not None:
                         from .sglang_reuse_a_sampling_rejection_case import SglangReuseASamplingRejectionCapture
                         if type(capture) is not SglangReuseASamplingRejectionCapture:raise ValueError()
+                        if self._private_session_original is not None:
+                            from .sglang_reuse_a_sampling_identity import compare_sampling_gateway_native_identity
+                            result=compare_sampling_gateway_native_identity(plan,self.cohort,self.sampling_receipt,name,
+                                original,self._native_original,self.native_review,self._private_session_original,
+                                expected=self.expected,target_identity=self.target_identity,rejection_capture=capture)
+                            self.gateway_identity_reviews[name]=result
+                            if result['identity_consistent'] is not True:
+                                self._errors[name+'-gateway-native-identity']='SAMPLING_GATEWAY_NATIVE_IDENTITY_UNMATCHED'
+                                raise ValueError()
                         self.rejection_captures[name]=capture
                 except Exception:self._errors[name+'-native-rejection']='SAMPLING_REJECTION_QUALIFICATION_UNAVAILABLE'
+        if self.native_review is not None and self.qualify_consumption is not None:
+            for name,original in self._originals.items():
+                if (plan.cases[name]['role'] not in {'normal','boundary','parallel-normal','normal-after'}
+                        or name not in self.native_review['cases']):continue
+                if (self._private_session_original is not None
+                        and self.gateway_identity_reviews.get(name,{}).get('identity_consistent') is not True):continue
+                try:
+                    capture=self.qualify_consumption(plan,name,original,self._native_original,deepcopy(self.native_review))
+                    if capture is not None:
+                        from .sglang_reuse_a_sampling_consumption import SglangReuseASamplingConsumptionCapture
+                        if type(capture) is not SglangReuseASamplingConsumptionCapture:raise ValueError()
+                        self.consumption_captures[name]=capture
+                except Exception:self._errors[name+'-native-consumption']='SAMPLING_CONSUMPTION_QUALIFICATION_UNAVAILABLE'
         return dict(self._originals)
 
     def snapshot(self):
-        return dict(attempted=self._attempted,collected_cases=sorted(self._originals),errors=dict(self._errors),
+        result=dict(attempted=self._attempted,collected_cases=sorted(self._originals),errors=dict(self._errors),
                     native_capture_connected=self.capture_native is not None,
                     native_capture_reviewed=self.native_review is not None,
                     rejection_qualifier_connected=self.qualify_rejection is not None,
                     rejection_capture_cases=sorted(self.rejection_captures),
+                    consumption_qualifier_connected=self.qualify_consumption is not None,
+                    consumption_capture_cases=sorted(self.consumption_captures),
                     health_capture_connected=self.capture_health is not None,health_cases_reviewed=sorted(self.health_review),
+                    live_target_identity=self.target_identity.descriptor() if self.target_identity is not None else None,
+                    gateway_native_identity_required=self._private_session_original is not None,
+                    gateway_native_identity_cases=sorted(name for name,r in self.gateway_identity_reviews.items()
+                        if r['identity_consistent'] is True),
                     automatic_retries=0,actual_worker_overlap_verified=False)
+        from .sglang_reuse_a_sampling_batch import SglangReuseASamplingBatchSender
+        if type(self.send_case) is SglangReuseASamplingBatchSender:result['client_batches']=self.send_case.snapshot()
+        return result
 
 
 def prepare_strict_sampling_cohort(plan, prepared,*,signed_body_registration=False):
@@ -389,10 +511,17 @@ def prepare_strict_sampling_cohort(plan, prepared,*,signed_body_registration=Fal
             or any(plan.probe['structural_fields'].values())):
         raise ValueError('SGLANG_SAMPLING_COHORT_SELECTED_ROUTE_UNSUPPORTED')
     exposed=any(r['gateway_exposed'] for r in plan.probe['options'].values())
-    if exposed and not signed_body_registration:raise ValueError('SGLANG_SAMPLING_COHORT_SELECTED_ROUTE_UNSUPPORTED')
+    if (exposed or plan.count_combination_profile is not None) and not signed_body_registration:
+        raise ValueError('SGLANG_SAMPLING_COHORT_SELECTED_ROUTE_UNSUPPORTED')
     if plan.scope['path']=='/v1/completions' and exposed:raise ValueError('SGLANG_SAMPLING_COHORT_SELECTED_ROUTE_UNSUPPORTED')
-    names=[n for n,c in plan.cases.items() if c['role'] in {'normal','parallel-normal','normal-after'}
-        or c['role'] in {'boundary','single-invalid'} and plan.probe['options'][c['option']]['gateway_exposed']]
+    if getattr(plan,'exposed_field_profile',None) is not None:
+        # Current original validator confirmed these four own inputs are
+        # pre-relay refusals. Only14 normal native scopes are installed; no
+        # general UUID selection, scope cap increase or request replay.
+        names=[n for n,c in plan.cases.items() if 'expected_gateway_rejection' not in c]
+    else:
+        names=[n for n,c in plan.cases.items() if c['role'] in {'normal','parallel-normal','normal-after'}
+            or c['role'] in {'boundary','single-invalid'} and plan.probe['options'][c['option']]['gateway_exposed']]
     if not 1<=len(names)<=16:raise ValueError('SGLANG_SAMPLING_COHORT_BOUND_INVALID')
     mapping={name:str(i//2)+'-'+('after' if i%2 else 'before') for i,name in enumerate(names)}
     scopes={mapping[name]:{**plan.scope,'attempt_id':plan.scope['attempt_id']+'/'+name} for name in names}
@@ -403,11 +532,17 @@ def prepare_strict_sampling_cohort(plan, prepared,*,signed_body_registration=Fal
         source_qualified_before_relay_registration_required=True,
         native_requests_sent=False,producer_authenticated=False,whole_scope_complete=False)
     if exposed:result['signed_owned_body_registration_required']=True
+    if plan.count_combination_profile is not None:
+        result.update(schema='guard-sglang-strict-sampling-cohort/3',signed_owned_body_registration_required=True,
+            count_combination_profile_sha256=sha256_hex(canonical_json(plan.count_combination_profile)))
+    if getattr(plan,'exposed_field_profile',None) is not None:
+        result.update(schema='guard-sglang-strict-sampling-cohort/4',signed_owned_body_registration_required=True,
+            exposed_field_profile_sha256=sha256_hex(canonical_json(plan.exposed_field_profile)))
     return result
 
 
 class SglangReuseASamplingTrialsExecutor:
-    """Original eight observations + artifact; honest uncollected runner gate.
+    """Original observations, plus explicit complete-condition runner evaluation.
 
     This route/source probe closes real selected strict non-exposure evidence.
     Full normalized processing/structured backend/count/consumer conditions are
@@ -416,13 +551,22 @@ class SglangReuseASamplingTrialsExecutor:
     """
     name='sampling_validation';version='0.1.0+sglang-owned-sampling-trials'
     def __init__(self,scope,*,policy_values_sha256,model_alias,policy_original,
-                 installed_gateway_files,expected,collector,local_example=False):
+                 installed_gateway_files,expected,collector,local_example=False,include_count_and_combination=False,target_identity=None,exposed_field_phase=False,policy_validator=None):
         self.scope,self.scope_sha=_scope(scope)
-        if not _hash(policy_values_sha256) or not callable(collector):
+        if not _hash(policy_values_sha256) or not callable(collector) or type(include_count_and_combination) is not bool:
             raise ValueError('SGLANG_SAMPLING_EXECUTOR_CONFIGURATION_INVALID')
         self.policy_sha=policy_values_sha256;self.model=model_alias
         self.policy_original=policy_original;self.gateway_files=installed_gateway_files
         self.expected=_expected(expected);self.collector=collector;self.local_example=local_example
+        from .sglang_reuse_a_live_target import checked_target_identity
+        self.target_identity=checked_target_identity(target_identity,self.expected['target_sha256'])
+        if type(collector) is SglangReuseASamplingTrialCollector and (collector.expected!=self.expected
+                or collector.target_identity!=self.target_identity):
+            raise ValueError('SGLANG_SAMPLING_COLLECTOR_ACTOR_POLICY_SCOPE_MISMATCH')
+        if (type(exposed_field_phase) is not bool or exposed_field_phase and (include_count_and_combination or not callable(policy_validator))):
+            raise ValueError('SGLANG_SAMPLING_EXPOSURE_PHASE_CONFIGURATION_INVALID')
+        self.exposed_field_phase=exposed_field_phase;self.policy_validator=policy_validator
+        self.include_count_and_combination=include_count_and_combination
 
     def prepare(self,check,env,values):
         if (check.id!='REQ-10' or check.executor!=self.name or env.engine.name!='sglang'
@@ -430,8 +574,13 @@ class SglangReuseASamplingTrialsExecutor:
                 or env.ref().model_dump(mode='json')!=self.scope['environment_ref']
                 or sha256_hex(canonical_json(values))!=self.policy_sha):
             raise ValueError('SGLANG_SAMPLING_EXECUTOR_SCOPE_INVALID')
+        if self.exposed_field_phase:
+            from .sglang_reuse_a_sampling_exposure_inputs import prepare_sampling_exposure_phase
+            return prepare_sampling_exposure_phase(self.scope,values,model_alias=self.model,
+                policy_original=self.policy_original,installed_gateway_files=self.gateway_files,policy_validator=self.policy_validator)
         return SglangReuseASamplingPlan(self.scope,values,model_alias=self.model,
-            policy_original=self.policy_original,installed_gateway_files=self.gateway_files)
+            policy_original=self.policy_original,installed_gateway_files=self.gateway_files,
+            include_count_and_combination=self.include_count_and_combination)
 
     def run(self,check,env,values,adapter,workdir):
         started=utcnow();plan=self.prepare(check,env,values);review=plan.public();trials=[];error=None
@@ -442,18 +591,33 @@ class SglangReuseASamplingTrialsExecutor:
                 if type(self.collector) is SglangReuseASamplingTrialCollector and name in self.collector.rejection_captures:
                     from .sglang_reuse_a_sampling_rejection_case import review_sampling_upstream_rejection
                     row=review_sampling_upstream_rejection(plan,name,original,expected=self.expected,
-                        native_review=self.collector.native_review,capture=self.collector.rejection_captures[name])
-                else:row=review_sampling_case(plan,name,original,expected=self.expected)
+                        native_review=self.collector.native_review,capture=self.collector.rejection_captures[name],target_identity=self.target_identity)
+                else:row=review_sampling_case(plan,name,original,expected=self.expected,target_identity=self.target_identity)
                 trials.append(row)
             for key in ('request_id_sha256','case_attempt_sha256','verification_receipt_sha256'):
                 qualified=[r[key] for r in trials if r['qualified']]
                 if len(qualified)!=len(set(qualified)):raise ValueError()
         except Exception:error='SAMPLING_ORIGINAL_COLLECTION_OR_BINDING_INVALID'
         review['trials']=trials;review['collection_error']=error
+        review['normal_source_consumption']={}
         if type(self.collector) is SglangReuseASamplingTrialCollector:
             review['collection']=self.collector.snapshot()
+            from .sglang_reuse_a_sampling_batch import review_sampling_parallel_controls
+            review['parallel_controls']=review_sampling_parallel_controls(plan,self.collector.send_case,trials)
             review['native']=self.collector.native_review
+            review['gateway_native_identity']=deepcopy(self.collector.gateway_identity_reviews)
+            review['requested_stop_comparison']=deepcopy(self.collector.stop_literal_reviews)
             review['health']=self.collector.health_review
+            from .sglang_reuse_a_sampling_consumption import review_sampling_normal_consumption
+            for name,original in originals.items() if error is None else ():
+                if plan.cases[name]['role'] not in {'normal','boundary','parallel-normal','normal-after'}:continue
+                try:
+                    review['normal_source_consumption'][name]=review_sampling_normal_consumption(plan,name,original,
+                        expected=self.expected,native_review=self.collector.native_review,
+                        capture=self.collector.consumption_captures.get(name),target_identity=self.target_identity,
+                        stop_capture=self.collector.stop_literal_captures.get(name))
+                except Exception:
+                    error='SAMPLING_NORMAL_SOURCE_CONSUMPTION_BINDING_INVALID';review['collection_error']=error
             if review['collection']['errors'] and error is None:
                 error='SAMPLING_CASE_OR_NATIVE_COLLECTION_INCOMPLETE'
                 review['collection_error']=error
@@ -478,6 +642,26 @@ class SglangReuseASamplingTrialsExecutor:
         # Neither source non-exposure nor host constructor RETURN establishes
         # the question's final runner/count/combination consumption requirement.
         observations['runner_consumption_verified']=dict(value=None,collected=False)
+        if self.include_count_and_combination:
+            from .sglang_reuse_a_sampling_conditions import review_sampling_required_conditions
+            required=review_sampling_required_conditions(plan,review,expected=self.expected)
+            review['required_conditions']=required
+            if required['all_required_conditions_satisfied']:
+                review['gaps']=[g for g in review['gaps'] if g!='actual_final_runner_consumption_source_required']
+            observations['runner_consumption_verified']=dict(
+                value=required['runner_consumption_verified_value'],
+                collected=required['runner_consumption_verified_collected'])
+        elif self.exposed_field_phase:
+            from .sglang_reuse_a_sampling_exposure_conditions import review_sampling_exposed_conditions
+            required=review_sampling_exposed_conditions(plan,review,expected=self.expected)
+            review['exposed_required_conditions']=required
+            observations['runner_consumption_verified']=dict(
+                value=required['runner_consumption_verified_value'],
+                collected=required['runner_consumption_verified_collected'])
+            known=bool(required['verified_boundary_violations'])
+            closed=required['all_exposed_phase_conditions_satisfied']
+            observations['sglang_sampling_policy_boundary_failure']=dict(
+                value=known if known or closed else None,collected=known or closed)
         attempted=bool(trials);normal_ok=bool(normal) and all(v=='pass' for v in normal.values())
         workdir=Path(workdir);workdir.mkdir(parents=True,exist_ok=True);path=workdir/'sglang_sampling_trials.review.json'
         with path.open('xb') as stream:stream.write(canonical_json(review))
@@ -504,7 +688,7 @@ def factory(executor, config):
     if type(config) is dict and set(config)=={live}:
         selected=config[live]
         keys={'scope','policy_values_sha256','model_alias','policy_original','installed_gateway_files','expected','collector','local_example'}
-        if (executor!='sampling_validation' or type(selected) is not dict or set(selected)!=keys
+        if (executor!='sampling_validation' or type(selected) is not dict or not keys<=set(selected) or not set(selected)<=keys|{'include_count_and_combination','target_identity','exposed_field_phase','policy_validator'}
                 or type(selected['collector']) is not SglangReuseASamplingTrialCollector or type(selected['local_example']) is not bool):
             raise ValueError('SGLANG_SAMPLING_LIVE_CONFIGURATION_INVALID')
         return SglangReuseASamplingTrialsExecutor(**selected)

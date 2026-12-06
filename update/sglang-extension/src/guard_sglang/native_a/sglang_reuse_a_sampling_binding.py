@@ -57,6 +57,46 @@ class SglangReuseASamplingBindingProvider:
         candidate=vars(loaded).get(name)
         return candidate if type(candidate) is type else None
 
+    def selected_sampling_params(self,site,frame,row):
+        """Recheck the exact selected Req before reading any seed primitive.
+
+        A row index alone is insufficient after a batch/list change. Hold the
+        actual checked Req/params references and compare its live witness,
+        source receipt, scope, native HMAC and current worker context first.
+        No unknown row's sampling value or request property is evaluated.
+        """
+        try:
+            if (type(row) is not SglangReuseASamplingRowBinding or site.version!=self.release['version']
+                    or site.point!='SamplingBatchInfo.from_schedule_batch' or frame.f_code is not site.code
+                    or site.module!=INFO or site.source_sha256!=self.release['modules'][INFO]['sha256']
+                    or row.source_receipt_sha256!=self.receipt or type(row.row_index) is not int
+                    or not 0<=row.row_index<64 or any(not _hash(getattr(row,k)) for k in
+                        ('scope_sha256','native_request_hmac_sha256','membership_record_sha256'))):return None
+            context=self.context()
+            if not _context(context) or row.context_sha256!=sha256_hex(canonical_json(context)):return None
+            if frame.f_locals.get('cls') is not self._export(INFO,'SamplingBatchInfo'):return None
+            batch=frame.f_locals.get('batch')
+            if type(batch) is not self._export(BATCH,'ScheduleBatch'):return None
+            reqs=self.fields(batch).get('reqs')
+            if (type(reqs) is not list or not 0<len(reqs)<=4096 or row.row_index>=len(reqs)
+                    or frame.f_locals.get('reqs') is not reqs):return None
+            req=reqs[row.row_index]
+            if type(req) is not self._export(BATCH,'Req'):return None
+            data=self.fields(req);rid=data.get('rid')
+            if type(rid) is not str or not 0<len(rid)<=512:return None
+            witness=self.member.witness(rid,context)
+            if (type(witness) is not dict or set(witness)!={'scope_sha256','record_sha256','producer_authenticated'}
+                    or witness['scope_sha256']!=row.scope_sha256 or witness['record_sha256']!=row.membership_record_sha256
+                    or witness['producer_authenticated'] is not False):return None
+            selected=(self.member if type(self.member) is SglangReuseANativeMembership
+                      else self.member.by_scope.get(row.scope_sha256))
+            if (type(selected) is not SglangReuseANativeMembership
+                    or native_fingerprint(selected.key,'native-request',rid)!=row.native_request_hmac_sha256):return None
+            params=data.get('sampling_params')
+            return params if type(params) is self._export(PARAMS,'SamplingParams') else None
+        except Exception:
+            return None
+
     def __call__(self,site,frame):
         try:
             if site.version!=self.release['version'] or frame.f_code is not site.code:return ()
@@ -115,3 +155,74 @@ class SglangReuseASamplingBindingProvider:
             return tuple(rows)
         except Exception:
             return ()
+
+    def stop_comparison_binding(self,site,frame,*,empty=False):
+        """Same real Req witness first; no output/tail/token arrays are read."""
+        try:
+            if (site.version!=self.release['version'] or site.point!='Req._check_str_based_finish'
+                    or site.module!=BATCH or frame.f_code is not site.code
+                    or site.source_sha256!=self.release['modules'][BATCH]['sha256']):return None
+            context=self.context()
+            if not _context(context):return None
+            req=frame.f_locals.get('self')
+            if type(req) is not self._export(BATCH,'Req'):return None
+            data=self.fields(req);rid=data.get('rid')
+            if type(rid) is not str or not 0<len(rid)<=512:return None
+            witness=self.member.witness(rid,context)
+            if (type(witness) is not dict or set(witness)!={'scope_sha256','record_sha256','producer_authenticated'}
+                    or any(not _hash(witness[k]) for k in ('scope_sha256','record_sha256'))
+                    or witness['producer_authenticated'] is not False):return None
+            selected=self.member if type(self.member) is SglangReuseANativeMembership else self.member.by_scope.get(witness['scope_sha256'])
+            if type(selected) is not SglangReuseANativeMembership:return None
+            params=data.get('sampling_params')
+            if type(params) is not self._export(PARAMS,'SamplingParams'):return None
+            if empty:
+                # Actual private Req membership precedes every container read.
+                # Inspect only lengths of exact built-in lists, never contents.
+                values=self.fields(params);stops=values.get('stop_strs');regex=values.get('stop_regex_strs')
+                if type(stops) is not list or type(regex) is not list or len(stops)!=0 or len(regex)!=0:return None
+                native=native_fingerprint(selected.key,'native-request',rid)
+                if not _hash(native):return None
+                return dict(scope_sha256=witness['scope_sha256'],native_request_hmac_sha256=native,
+                    membership_record_sha256=witness['record_sha256'],source_receipt_sha256=self.receipt,
+                    context_sha256=sha256_hex(canonical_json(context)),stop_count=0,regex_count=0)
+            # Reading the checked requested stop scalar is permitted only after
+            # the live witness. Never inspect decoded_text or tail_str.
+            stop=frame.f_locals.get('stop_str');result=frame.f_locals.get('stop_str_in_tail')
+            if type(result) is not bool:return None
+            from .sglang_reuse_a_sampling_stop import stop_fingerprint
+            digest=stop_fingerprint(selected.key,stop)
+            native=native_fingerprint(selected.key,'native-request',rid)
+            if not _hash(digest) or not _hash(native):return None
+            return dict(scope_sha256=witness['scope_sha256'],native_request_hmac_sha256=native,
+                membership_record_sha256=witness['record_sha256'],source_receipt_sha256=self.receipt,
+                context_sha256=sha256_hex(canonical_json(context)),stop_value_hmac_sha256=digest,tail_comparison_result=result)
+        except Exception:return None
+
+    def seed_helper_rows(self,site,parent_frame,forward_site):
+        """Finite original sampler parent -> actual forward info -> Req rows."""
+        try:
+            from .sglang_reuse_a_sampling_processing import processing_source_release,MODULE
+            from .sglang_reuse_a_sampling_seed import PARENTS
+            pin=processing_source_release(self.release['version']);info=self.modules.get(MODULE)
+            loaded=sys.modules.get(MODULE)
+            if (site.version!=self.release['version'] or site.module!=MODULE or site.source_sha256!=pin['sha256']
+                    or type(info) is not dict or info.get('source_sha256')!=pin['sha256'] or not _hash(info.get('code_sha256'))
+                    or type(loaded) is not types.ModuleType or forward_site.version!=site.version
+                    or forward_site.module!=MODULE or forward_site.source_sha256!=pin['sha256'] or forward_site.point!='Sampler.forward'
+                    or parent_frame.f_code not in {p.code for p in site.parents if p.point in PARENTS}):return None
+            sampler=vars(loaded).get('Sampler')
+            if type(sampler) is not type or type(parent_frame.f_locals.get('self')) is not sampler:return None
+            selected=parent_frame.f_locals.get('sampling_info')
+            if type(selected) is not self._export(INFO,'SamplingBatchInfo'):return None
+            current=parent_frame.f_back
+            for _ in range(8):
+                if current is None:return None
+                if current.f_code is forward_site.code:break
+                current=current.f_back
+            else:return None
+            if (current.f_locals.get('self') is not parent_frame.f_locals.get('self')
+                    or current.f_locals.get('sampling_info') is not selected):return None
+            rows=self(forward_site,current)
+            return (rows,selected) if rows else None
+        except Exception:return None

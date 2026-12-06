@@ -16,11 +16,14 @@ _CATEGORIES={'absent','none','bool','int','int_out_of_range','finite_float','nan
 
 
 def _scalar_state(state):
-    valid=(type(state) is dict and set(state)=={'snapshot','scalar_categories'}
+    valid=(type(state) is dict and set(state) in ({'snapshot','scalar_categories'},{'snapshot','scalar_categories','auxiliary_sampling'})
         and _state(state['snapshot']) and state['snapshot']['kind']=='sampling_params'
         and type(state['scalar_categories']) is dict and set(state['scalar_categories'])==set(SCALARS)
         and all(type(v) is str and v in _CATEGORIES for v in state['scalar_categories'].values()))
     if not valid:return False
+    if 'auxiliary_sampling' in state:
+        from .sglang_reuse_a_sampling_auxiliary import valid_auxiliary
+        if not valid_auxiliary(state['auxiliary_sampling']):return False
     for name,category in state['scalar_categories'].items():
         row=state['snapshot']['scalars'][name];value=row['value']
         if category=='absent':
@@ -54,6 +57,23 @@ def review_sampling_frontend(events,*,version,scopes):
         expected=common|({'native_request_hmac_sha256','dto_object_hmac_sha256',
             'params_object_hmac_sha256','membership_published'} if dto else
             {'operation_sha256','owner_object_hmac_sha256','phase','asgi_context_active'})
+        if dto and 'request_count' in event:
+            from .sglang_reuse_a_sampling_auxiliary import valid_request_count
+            count=event['request_count']
+            count_scope=selected.get(event.get('scope_sha256')) if type(event.get('scope_sha256')) is str else None
+            count_keys={'request_object_hmac_sha256','scope_sha256','asgi_request_hmac_sha256',
+                'asgi_invocation_hmac_sha256','source_module','source_sha256','observed_monotonic_ns','snapshot'}
+            if (type(count) is not dict or set(count)!=count_keys
+                    or count['source_module']!='sglang.srt.managers.io_struct'
+                    or count['source_sha256']!=input_release(version)['sources']['sglang/srt/managers/io_struct.py']['sha256']
+                    or not _hash(count['request_object_hmac_sha256'])
+                    or any(count[k]!=event.get(k) for k in ('scope_sha256','asgi_request_hmac_sha256','asgi_invocation_hmac_sha256'))
+                    or not _integer(count['observed_monotonic_ns'])
+                    or count_scope is None or not count_scope['window_ns']['start_ns']<=count['observed_monotonic_ns']<=count_scope['window_ns']['end_ns']
+                    or count['observed_monotonic_ns']>event['monotonic_ns']
+                    or not valid_request_count(count['snapshot'])):
+                raise ValueError('SGLANG_SAMPLING_DTO_COUNT_BINDING_INVALID')
+            expected=expected|{'request_count'}
         if set(event)!=expected:raise ValueError('SGLANG_SAMPLING_FRONTEND_EVENT_INVALID')
         hashes={k for k in expected if k.endswith('_sha256')}
         scope=selected.get(event['scope_sha256']) if type(event['scope_sha256']) is str else None

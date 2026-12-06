@@ -36,14 +36,16 @@ def _input_release(version):
     return rows[0]
 
 
-def sampling_scalar_snapshot(owner,fields):
+def sampling_scalar_snapshot(owner,fields,*,normalization_tokenizer_present=None):
     state=_snapshot(owner,'SamplingParams.normalize',fields,{})
     categories={}
     for name in SCALARS:
         found,value=_read(owner,name,fields,allow_slots=True)
         kind='absent' if not found else classify_sampling_scalar(value)
         categories[name]=kind
-    return dict(snapshot=state,scalar_categories=categories)
+    from .sglang_reuse_a_sampling_auxiliary import auxiliary_snapshot
+    return dict(snapshot=state,scalar_categories=categories,
+        auxiliary_sampling=auxiliary_snapshot(owner,fields,normalization_tokenizer_present=normalization_tokenizer_present))
 
 
 class SglangReuseASamplingFrontend:
@@ -59,6 +61,13 @@ class SglangReuseASamplingFrontend:
         self.emit=emit;self.digest=code_digest;self.receipt=source_receipt_sha256
         self.param_pin=binding_source_release(version)['modules'][PARAMS]
         self.input=_input_release(version);self.maximum=max_events;self.count=0;self.lock=threading.Lock()
+        self.normalization_tokenizers={}
+
+    def _scalar_snapshot(self,owner,scope_sha):
+        key=(scope_sha,self.object_id(owner))
+        with self.lock:present=self.normalization_tokenizers.get(key)
+        return sampling_scalar_snapshot(owner,self.fields,
+            normalization_tokenizer_present=present)
 
     def _selected(self):
         request=self.request_context.get()
@@ -99,13 +108,13 @@ class SglangReuseASamplingFrontend:
                         operation_sha256=sha256_hex(os.urandom(32)),owner_object_hmac_sha256=self.object_id(owner),
                         producer_authenticated=False,token_values_observed=False,whole_scope_complete=False)
                     self._write('PARAMS',{**metadata,'phase':'CALL','monotonic_ns':time.monotonic_ns(),
-                        'asgi_context_active':True,'state':sampling_scalar_snapshot(owner,self.fields)})
+                        'asgi_context_active':True,'state':self._scalar_snapshot(owner,metadata['scope_sha256'])})
             except BaseException:metadata=None
             try:result=original(*args,**kwargs)
             except BaseException as error:
                 if metadata is not None:
                     try:self._write('PARAMS',{**metadata,'phase':'RAISE','monotonic_ns':time.monotonic_ns(),
-                        'asgi_context_active':selected[0].get('closed') is False,'state':sampling_scalar_snapshot(owner,self.fields)})
+                        'asgi_context_active':selected[0].get('closed') is False,'state':self._scalar_snapshot(owner,metadata['scope_sha256'])})
                     except BaseException:pass
                     try:
                         from .sglang_reuse_a_sampling_error_site import value_error_site
@@ -115,13 +124,38 @@ class SglangReuseASamplingFrontend:
                     except BaseException:pass
                 raise
             if metadata is not None:
+                if point=='SamplingParams.normalize':
+                    try:
+                        key=(metadata['scope_sha256'],metadata['owner_object_hmac_sha256'])
+                        if len(args)>1 or 'tokenizer' in kwargs:
+                            present=(args[1] if len(args)>1 else kwargs['tokenizer']) is not None
+                            with self.lock:
+                                if key in self.normalization_tokenizers or len(self.normalization_tokenizers)<self.maximum:
+                                    self.normalization_tokenizers[key]=present
+                    except BaseException:pass
                 try:self._write('PARAMS',{**metadata,'phase':'RETURN','monotonic_ns':time.monotonic_ns(),
-                    'asgi_context_active':selected[0].get('closed') is False,'state':sampling_scalar_snapshot(owner,self.fields)})
+                    'asgi_context_active':selected[0].get('closed') is False,'state':self._scalar_snapshot(owner,metadata['scope_sha256'])})
                 except BaseException:pass
             return result
         return observed
 
-    def dto_return(self,result,original):
+    def request_count_call(self,obj):
+        """Metadata of the actual GenerateReqInput about to enter the original."""
+        try:
+            selected=self._selected();info=self.modules.get(IO)
+            if (selected is None or type(obj) is not self.exported(IO,'GenerateReqInput')
+                    or type(info) is not dict or info.get('source_sha256')!=self.input['sources'][IO.replace('.','/')+'.py']['sha256']
+                    or not _hash(info.get('code_sha256'))):return None
+            from .sglang_reuse_a_sampling_auxiliary import request_count_snapshot
+            request,member,_=selected
+            return dict(request_object_hmac_sha256=self.object_id(obj),
+                scope_sha256=member.scope_sha256,asgi_request_hmac_sha256=request['request'],
+                asgi_invocation_hmac_sha256=request['invocation'],
+                source_module=IO,source_sha256=info['source_sha256'],
+                observed_monotonic_ns=time.monotonic_ns(),snapshot=request_count_snapshot(obj,self.fields))
+        except BaseException:return None
+
+    def dto_return(self,result,original,*,request_count=None):
         """After actual parent _create_tokenized_object RETURN, before native SEND."""
         try:
             selected=self._selected()
@@ -133,7 +167,7 @@ class SglangReuseASamplingFrontend:
             if (not found or type(rid) is not str or not 0<len(rid)<=512 or not present
                     or type(params) is not self.exported(PARAMS,'SamplingParams')):return
             request,member,context=selected
-            self._write('DTO',dict(schema='guard-sglang-sampling-dto-return/1',version=self.version,
+            payload=dict(schema='guard-sglang-sampling-dto-return/1',version=self.version,
                 point='TokenizerManager._create_tokenized_object',module=TOKENIZER,
                 source_sha256=self.input['sources'][TOKENIZER.replace('.','/')+'.py']['sha256'],
                 code_sha256=self.digest(original.__code__),source_receipt_sha256=self.receipt,
@@ -141,8 +175,10 @@ class SglangReuseASamplingFrontend:
                 asgi_request_hmac_sha256=request['request'],asgi_invocation_hmac_sha256=request['invocation'],
                 native_request_hmac_sha256=native_fingerprint(member.key,'native-request',rid),
                 dto_object_hmac_sha256=self.object_id(result),params_object_hmac_sha256=self.object_id(params),
-                state=sampling_scalar_snapshot(params,self.fields),membership_published=False,
-                producer_authenticated=False,token_values_observed=False,whole_scope_complete=False))
+                state=self._scalar_snapshot(params,member.scope_sha256),membership_published=False,
+                producer_authenticated=False,token_values_observed=False,whole_scope_complete=False)
+            if request_count is not None:payload['request_count']=request_count
+            self._write('DTO',payload)
             found,ids=_read(result,'input_ids',self.fields,allow_slots=True)
             if found:self._input_tokens(ids,selected,point='TokenizerManager._create_tokenized_object',
                 module=TOKENIZER,original=original,native=native_fingerprint(member.key,'native-request',rid))

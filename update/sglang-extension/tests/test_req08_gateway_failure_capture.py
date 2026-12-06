@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from contextlib import nullcontext
 
 import pytest
 
@@ -16,6 +17,47 @@ SOURCE = Path(__file__).parents[1] / "tools" / "req08_seoul_controller.py"
 SPEC = importlib.util.spec_from_file_location("req08_seoul_controller_test", SOURCE)
 CONTROLLER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CONTROLLER)
+WORKER_SPEC = importlib.util.spec_from_file_location(
+    "req08_seoul_worker_test", Path(__file__).parents[1] / "tools" / "req08_seoul_worker.py")
+WORKER = importlib.util.module_from_spec(WORKER_SPEC)
+WORKER_SPEC.loader.exec_module(WORKER)
+
+
+def test_bundle_preflight_rejects_one_registered_digest_for_two_different_releases():
+    candidate = "lmsysorg/sglang@sha256:" + "a" * 64
+    baseline = "lmsysorg/sglang@sha256:" + "b" * 64
+    receipt = {"bundle_sha256": "c" * 64, "bundle_target_image_digest": "sha256:" + "a" * 64}
+    result = CONTROLLER.verify_bundle_image_coverage(receipt, {"candidate": candidate, "baseline": baseline})
+    assert result["covers_both_releases"] is False
+    assert result["registered_image_digest"] == "sha256:" + "a" * 64
+    assert result["selected_image_digests"]["baseline"] == "sha256:" + "b" * 64
+    assert CONTROLLER.verify_bundle_image_coverage(receipt, {"candidate": candidate, "baseline": candidate})[
+        "covers_both_releases"] is True
+
+
+def test_bundle_preflight_rejects_missing_receipt_and_unpinned_image():
+    with pytest.raises(ValueError, match="REQ08_BUNDLE_TARGET_RECEIPT_UNBOUND"):
+        CONTROLLER.verify_bundle_image_coverage({}, {"candidate": "x", "baseline": "x"})
+    with pytest.raises(ValueError, match="REQ08_SELECTED_IMAGE_UNBOUND"):
+        CONTROLLER.verify_bundle_image_coverage(
+            {"bundle_sha256": "c" * 64, "bundle_target_image_digest": "sha256:" + "a" * 64},
+            {"candidate": "lmsysorg/sglang:latest", "baseline": "lmsysorg/sglang:latest"})
+
+
+def test_worker_receipt_uses_verified_bundle_target_bytes(monkeypatch):
+    raw = json.dumps({"target_id": "owned-target", "engine": {
+        "kind": "sglang", "image_digest": "sha256:" + "a" * 64}}).encode()
+    bundle = SimpleNamespace(sha256="b" * 64, files=[SimpleNamespace(role="target", content=raw)],
+                             materialized_files=lambda: nullcontext({"gateway_policy": "verified-policy"}))
+    monkeypatch.setattr(WORKER, "verify_policy_bundle", lambda _: bundle)
+    monkeypatch.setattr(WORKER, "load_policy", lambda _: SimpleNamespace(
+        ok=True, sha256="c" * 64, policy=SimpleNamespace(profile="default", target_id="owned-target")))
+    receipt = WORKER.policy()
+    assert receipt == {"runtime_policy_sha256": "c" * 64, "target_id": "owned-target",
+                       "bundle_sha256": "b" * 64, "bundle_target_image_digest": "sha256:" + "a" * 64}
+    bundle.files[0].content = raw.replace(b"owned-target", b"other-target")
+    with pytest.raises(ValueError, match="REQ08_BUNDLE_TARGET_UNBOUND"):
+        WORKER.policy()
 
 
 def test_gateway_target_timeout_emits_only_readiness_fields():

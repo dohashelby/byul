@@ -42,6 +42,22 @@ def write_json(path, value):
     pending.replace(path)
 
 
+def verify_bundle_image_coverage(expectation, side_images):
+    """Reject a stale single-target bundle before starting either selected release."""
+    digest = expectation.get("bundle_target_image_digest")
+    bundle_sha = expectation.get("bundle_sha256")
+    if (type(digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None
+            or type(bundle_sha) is not str or re.fullmatch(r"[0-9a-f]{64}", bundle_sha) is None
+            or set(side_images) != set(SIDES)):
+        raise ValueError("REQ08_BUNDLE_TARGET_RECEIPT_UNBOUND")
+    for image in side_images.values():
+        if type(image) is not str or re.search(r"@sha256:[0-9a-f]{64}$", image) is None:
+            raise ValueError("REQ08_SELECTED_IMAGE_UNBOUND")
+    return {"bundle_sha256": bundle_sha, "registered_image_digest": digest,
+            "selected_image_digests": {side: side_images[side].rsplit("@", 1)[-1] for side in SIDES},
+            "covers_both_releases": all(side_images[side].rsplit("@", 1)[-1] == digest for side in SIDES)}
+
+
 def kubectl(*args, value=None, timeout=18, allow_missing=False, allow_empty=False):
     result = subprocess.run(["kubectl", "--namespace=" + NS, *args], capture_output=True, timeout=timeout,
                             input=canonical_json(value) if value is not None else None)
@@ -304,6 +320,11 @@ def run(root, trial):
              **{key: expectation[key] for key in ("target_id", "runtime_policy_sha256")}},
             2112, "", "", isolated_example_auth=True, isolated_target_feed=True,
         )
+
+    bundle_coverage = verify_bundle_image_coverage(expectation, {side: workload[side][1] for side in SIDES})
+    write_json(receipt_dir / "bundle-image-coverage.json", bundle_coverage)
+    if not bundle_coverage["covers_both_releases"]:
+        raise ValueError("REQ08_VERSIONED_BUNDLE_REQUIRED")
 
     def preserve(*, side, kind, raw):
         if re.fullmatch(r"[A-Za-z0-9._-]{1,140}", kind) is None:

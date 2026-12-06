@@ -74,7 +74,17 @@ def policy():
         state = load_policy(paths["gateway_policy"])
     if not state.ok or state.policy.profile != "default" or not state.policy.target_id:
         raise ValueError("installed Gateway policy cannot be bound")
-    return {"runtime_policy_sha256": state.sha256, "target_id": state.policy.target_id}
+    targets = [item for item in bundle.files if item.role == "target"]
+    if len(targets) != 1:
+        raise ValueError("REQ08_BUNDLE_TARGET_UNAVAILABLE")
+    registration = json.loads(targets[0].content)
+    engine = registration.get("engine") or {}
+    image_digest = engine.get("image_digest")
+    if (registration.get("target_id") != state.policy.target_id or engine.get("kind") != "sglang"
+            or type(image_digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest) is None):
+        raise ValueError("REQ08_BUNDLE_TARGET_UNBOUND")
+    return {"runtime_policy_sha256": state.sha256, "target_id": state.policy.target_id,
+            "bundle_sha256": bundle.sha256, "bundle_target_image_digest": image_digest}
 
 
 def stage(root, trial, side, role):

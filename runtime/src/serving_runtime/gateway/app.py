@@ -37,7 +37,7 @@ from serving_runtime.observation.collectors import (
 )
 from serving_runtime.observation.cilium_status import CiliumPolicyCollector
 from serving_runtime.common.kube_context import validate_kube_context
-from serving_runtime.config.config import MVPConfig
+from serving_runtime.config.config import DEFAULT_TARGET_STALE_GRACE_S, MVPConfig
 from serving_runtime.gateway.engine_client import EngineClient
 from serving_runtime.gateway.http_handler import HandlerDependencies, LimitedThreadingHTTPServer, create_handler
 from serving_runtime.gateway.pod_dispatch import PodDispatch, direct_backend
@@ -114,6 +114,11 @@ class GatewayApp:
         self.config = config
         self.policy_state = policy_state
         self._policy_bundle = copy.deepcopy(config.policy_bundle)
+        bundle_expiry = (self._policy_bundle or {}).get("valid_until")
+        if bundle_expiry is not None:
+            expiry = datetime.fromisoformat(bundle_expiry)
+            if expiry.tzinfo is None:
+                raise ValueError("verified bundle expiry must have a timezone")
         policy = policy_state.policy
         if self._policy_bundle is not None and policy is not None:
             require_product_gateway_profile(policy)
@@ -223,6 +228,7 @@ class GatewayApp:
             load_target(config.target_path),
             data_dir=config.data_dir,
             observation_session_id=self.observation_session_id,
+            **({"stale_grace_s": config.target_stale_grace_s} if config.target_stale_grace_s != DEFAULT_TARGET_STALE_GRACE_S else {}),
         )
         self._records = RequestRecords(
             config.data_dir,
@@ -300,6 +306,7 @@ class GatewayApp:
             )
         else:
             self._concurrency = ConcurrencyLimiter(config.max_concurrent_requests)
+        bundle_expiry = self._bundle_valid_until()
         self._request_flow = RequestFlow(
             self.backend,
             lambda: self.policy_state,
@@ -312,6 +319,7 @@ class GatewayApp:
             self._target_hold,
             approval_result=self._approval_result,
             cache_salt_key=self._cache_salt_key,
+            **({"bundle_valid_until": bundle_expiry} if bundle_expiry is not None else {}),
             **({"pod_dispatch": self._select_pod_dispatch} if config.target_pod_route_port is not None else {}),
             **({"sglang_cache_route_verified": self._sglang_cache_route_verified}
                if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
@@ -847,6 +855,10 @@ class GatewayApp:
     def gpu_status(self) -> dict[str, Any]:
         return read_gpu_state(self.config.gpu_state_path)
 
+    def _bundle_valid_until(self):
+        value = (self._policy_bundle or {}).get("valid_until")
+        return datetime.fromisoformat(value) if value is not None else None
+
     def policy_status(self, *, auth_state: AuthState | None = None) -> dict[str, Any]:
         if auth_state is None:
             auth_state = self.auth_state
@@ -855,6 +867,7 @@ class GatewayApp:
             self.policy_state,
             self.revocation_state,
             approval=self._approval_result(),
+            bundle_valid_until=self._bundle_valid_until(),
             tetragon_state=self.tetragon_status(),
             expected_tetragon_policies=self._expected_tetragon_policies,
         )

@@ -500,67 +500,22 @@ def make_stage_latency_filter(
     return _keep
 
 
-_GW_REQ_ID_RE = re.compile(rb'"request_id"\s*:\s*"([^"\\]+)"')
-_GW_PHASE_RE = re.compile(rb'"phase"\s*:\s*"([^"\\]+)"')
-_GW_UPSTREAM_RE = re.compile(rb'"upstream_request_id"\s*:\s*"([^"\\]+)"')
-_GW_PRINCIPAL_RE = re.compile(rb'"principal_id"\s*:\s*"([^"\\]+)"')
-_GW_POD_RE = re.compile(rb'"backend_pod"\s*:\s*(\{[^{}]*\})')
-
-
-def _parse_pod_cached(raw_pod: bytes, pod_cache: dict[bytes, dict[str, Any] | None], state: dict[str, Any]) -> dict[str, Any] | None:
-    if raw_pod in pod_cache:
-        return pod_cache[raw_pod]
-    try:
-        parsed = json.loads(raw_pod.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        state["corrupt_lines"] += 1
-        pod_cache[raw_pod] = None
-        return None
-    val = parsed if isinstance(parsed, dict) else None
-    if len(pod_cache) < 4096:
-        pod_cache[raw_pod] = val
-    return val
-
-
 def _accumulate_gw_line(
-    line: bytes,
-    ts_raw: bytes,
-    acc: dict[str, list[Any]],
-    pod_cache: dict[bytes, dict[str, Any] | None],
-    state: dict[str, Any],
+    row: dict[str, Any], ts_raw: bytes, acc: dict[str, list[Any]],
 ) -> None:
-    m_rid = _GW_REQ_ID_RE.search(line)
-    if m_rid is None:
-        try:
-            row = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            state["corrupt_lines"] += 1
-            return
-        if not isinstance(row, dict) or not isinstance(row.get("request_id"), str) or not row["request_id"]:
-            return
-        rid = row["request_id"]
-        phase = row.get("phase")
-        upstream = row.get("upstream_request_id")
-        auth = row.get("auth") if isinstance(row.get("auth"), dict) else {}
-        principal = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else row.get("principal_id")
-        delivery = row.get("delivery") if isinstance(row.get("delivery"), dict) else {}
-        pod_info = delivery.get("backend_pod") if isinstance(delivery.get("backend_pod"), dict) else None
-    else:
-        rid = m_rid.group(1).decode("ascii")
-        m_phase = _GW_PHASE_RE.search(line)
-        phase = m_phase.group(1).decode("ascii") if m_phase is not None else None
-        m_up = _GW_UPSTREAM_RE.search(line)
-        upstream = m_up.group(1).decode("utf-8") if m_up is not None else None
-        m_pr = _GW_PRINCIPAL_RE.search(line)
-        principal = m_pr.group(1).decode("utf-8") if m_pr is not None else None
-        m_pod = _GW_POD_RE.search(line)
-        pod_info = _parse_pod_cached(m_pod.group(1), pod_cache, state) if m_pod is not None else None
-
+    rid = row["request_id"]
+    phase = row.get("phase")
+    upstream = row.get("upstream_request_id")
+    auth = row.get("auth") if isinstance(row.get("auth"), dict) else {}
+    principal = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else row.get("principal_id")
+    delivery = row.get("delivery") if isinstance(row.get("delivery"), dict) else {}
+    pod_info = delivery.get("backend_pod") if isinstance(delivery.get("backend_pod"), dict) else None
     ts_str = ts_raw.decode("ascii")
     entry = acc.get(rid)
     if entry is None:
-        acc[rid] = [ts_str, ts_str, upstream, principal, pod_info, phase == "final"]
+        acc[rid] = [ts_str, ts_str, upstream, principal, pod_info, phase == "final", phase == "started"]
         return
+    entry[6] |= phase == "started"
     if ts_str < entry[0]:
         entry[0] = ts_str
     if ts_str > entry[1]:
@@ -583,7 +538,6 @@ def _scan_gw_candidates_lines(
     lower_b: bytes,
     upper_b: bytes,
     acc: dict[str, list[Any]],
-    pod_cache: dict[bytes, dict[str, Any] | None],
     state: dict[str, Any],
 ) -> tuple[bytes | None, bytes | None]:
     block_newest: bytes | None = None
@@ -594,6 +548,7 @@ def _scan_gw_candidates_lines(
             continue
         m_ts = time_re.search(line)
         if m_ts is None:
+            state["corrupt_lines"] += 1
             continue
         raw_ts = m_ts.group(1)
         if _UTC_ISO_PREFIX_RE.match(raw_ts):
@@ -606,6 +561,10 @@ def _scan_gw_candidates_lines(
             utc_dt = dt.astimezone(timezone.utc)
             prefix = utc_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
             norm_ts = utc_dt.isoformat().encode("ascii")
+        previous = state.get("previous_timestamp")
+        if previous is not None and prefix > previous:
+            state["nonmonotonic_timestamps"] = True
+        state["previous_timestamp"] = prefix
         if block_newest is None or prefix > block_newest:
             block_newest = prefix
         if block_oldest is None or prefix < block_oldest:
@@ -614,7 +573,14 @@ def _scan_gw_candidates_lines(
             state["oldest_b"] = prefix
         if prefix < lower_b or prefix > upper_b:
             continue
-        _accumulate_gw_line(line, norm_ts, acc, pod_cache, state)
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict) or not isinstance(row.get("request_id"), str) or not row["request_id"]:
+                raise ValueError("Gateway row has no request ID")
+        except (ValueError, UnicodeError, RecursionError):
+            state["corrupt_lines"] += 1
+            continue
+        _accumulate_gw_line(row, norm_ts, acc)
     return block_newest, block_oldest
 
 
@@ -625,7 +591,6 @@ def _scan_gw_candidates_file(
     lower_b: bytes,
     upper_b: bytes,
     acc: dict[str, list[Any]],
-    pod_cache: dict[bytes, dict[str, Any] | None],
     state: dict[str, Any],
 ) -> bool:
     try:
@@ -664,19 +629,18 @@ def _scan_gw_candidates_file(
                     lower_b=lower_b,
                     upper_b=upper_b,
                     acc=acc,
-                    pod_cache=pod_cache,
                     state=state,
                 )
                 if b_oldest is not None and (file_oldest is None or b_oldest < file_oldest):
                     file_oldest = b_oldest
                 if state["byte_limit_hit"]:
                     return False
-                if b_newest is not None and b_newest < lower_b:
+                if b_newest is not None and b_newest < lower_b and not state.get("nonmonotonic_timestamps"):
                     return True
     except OSError:
         state["read_errors"] += 1
         return False
-    return file_oldest is not None and file_oldest < lower_b
+    return file_oldest is not None and file_oldest < lower_b and not state.get("nonmonotonic_timestamps")
 
 
 def _pod_matches(pod_filter: str | None, pod_info: dict[str, Any] | None) -> bool:
@@ -697,8 +661,9 @@ def _build_gw_candidates_result(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for rid in sorted(acc):
-        req_start, req_end, upstream, principal, pod_info, _ = acc[rid]
-        if req_end < gw_start_iso or req_start > gw_end_iso or not _pod_matches(pod, pod_info):
+        req_start, req_end, upstream, principal, pod_info, final, started = acc[rid]
+        is_open = started and not final
+        if (req_end < gw_start_iso and not is_open) or req_start > gw_end_iso or not _pod_matches(pod, pod_info):
             continue
         candidates.append(
             {
@@ -707,7 +672,7 @@ def _build_gw_candidates_result(
                 "principal_id": principal,
                 "pod": pod_info,
                 "started_at": req_start,
-                "ended_at": req_end,
+                "ended_at": None if is_open else req_end,
             }
         )
     oldest_b = state["oldest_b"]
@@ -717,6 +682,7 @@ def _build_gw_candidates_result(
         "byte_limit_hit": state["byte_limit_hit"],
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
+        "nonmonotonic_timestamps": state.get("nonmonotonic_timestamps", False),
         "read_errors": state["read_errors"],
         "relay_gap_overlap": False,
         "files_read": state["files_read"],
@@ -736,7 +702,7 @@ def read_gateway_candidates_window(
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
     block_size: int = DEFAULT_BLOCK_SIZE,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Stream-extract ALL Gateway requests overlapping [start_dt, end_dt] without full JSON parsing."""
+    """Extract Gateway requests overlapping the window, within the configured deadline and byte budget."""
     if max_read_bytes <= 0 or block_size <= 0:
         raise ValueError("max_read_bytes and block_size must be positive")
     resolved_margin = resolve_gateway_margin_s(request_deadline_s=margin_s)
@@ -746,7 +712,6 @@ def read_gateway_candidates_window(
     upper_b = upper_dt.strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
     time_re = _compile_time_regex(_GATEWAY_TIME_FIELDS)
     acc: dict[str, list[Any]] = {}
-    pod_cache: dict[bytes, dict[str, Any] | None] = {}
     target_path = Path(gateway_records_path)
     state: dict[str, Any] = {
         "bytes_read": 0,
@@ -760,6 +725,7 @@ def read_gateway_candidates_window(
         "oldest_b": None,
     }
     for stream in _discover_streams(target_path):
+        state.pop("previous_timestamp", None)
         for path in stream:
             covered = _scan_gw_candidates_file(
                 path,
@@ -767,7 +733,6 @@ def read_gateway_candidates_window(
                 lower_b=lower_b,
                 upper_b=upper_b,
                 acc=acc,
-                pod_cache=pod_cache,
                 state=state,
             )
             if covered or state["byte_limit_hit"]:

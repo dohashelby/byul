@@ -55,7 +55,8 @@ class MultimodalFieldsTests(unittest.TestCase):
 
     def test_allowlisted_mimes_and_magic_mismatch(self):
         cases = [
-            ("png", PNG), ("jpeg", b"\xff\xd8\xff\xe0test"), ("webp", b"RIFF\x04\x00\x00\x00WEBP"),
+            ("png", PNG), ("jpeg", bytes.fromhex("ffd8 ffc0 0008 08 0001 0001 00")),
+            ("webp", bytes.fromhex("52494646 16000000 57454250 56503858 0a000000 00000000000000000000")),
         ]
         policy = load(profile="multimodal")
         for mime, image in cases:
@@ -211,3 +212,8 @@ class MultimodalFieldsTests(unittest.TestCase):
             "endpointSelector": {"matchLabels": {"app": "serving-engine", "byul.io/multimodal": "true"}},
             "egressDeny": [{"toEntities": ["all"]}],
         })
+
+
+def test_image_without_dimensions_is_rejected():
+    result = validate(load(profile="multimodal"), messages=messages(data_uri(b"\x89PNG\r\n\x1a\n")))
+    assert result.reason_code == "IMAGE_DIMENSIONS_INVALID"

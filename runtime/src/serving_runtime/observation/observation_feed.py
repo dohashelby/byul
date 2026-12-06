@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import sqlite3
 import re
 import stat
 from pathlib import Path
@@ -110,7 +111,11 @@ class ObservationFeed:
         self._load_existing_keys()
         # A fresh Gateway has no historical keys. Delay creating the binary
         # index until a journal exists or the first event must be appended.
-        self._key_index = EventKeyIndex(self.store) if self.store.path.exists() else None
+        try:
+            self._key_index = EventKeyIndex(self.store) if self.store.path.exists() else None
+        except (OSError, sqlite3.Error):
+            # Retry through collect(), which publishes a storage failure on error.
+            self._key_index = None
         self._load_checkpoint()
 
     def _remember(self, key: str) -> None:
@@ -567,7 +572,7 @@ class ObservationFeed:
             "redaction_dropped_lines_total": self._redaction_dropped_lines_total if self.kind == "tetragon" else None,
         }
 
-    def _storage_failure(self, error: OSError, operation: str, heartbeat: dict[str, Any]) -> ObservationFeedFailure:
+    def _storage_failure(self, error: OSError | sqlite3.Error, operation: str, heartbeat: dict[str, Any]) -> ObservationFeedFailure:
         self._storage_errors_total += 1
         self._last_storage_error_class = type(error).__name__
         self._last_storage_error_at = datetime.now(timezone.utc).isoformat()
@@ -630,11 +635,14 @@ class ObservationFeed:
         )
 
     def collect(self) -> tuple[dict[str, Any], str]:
-        if self._key_index is None and self.store.path.exists():
-            self._key_index = EventKeyIndex(self.store)
-        elif self._key_index is not None:
-            self._key_index.sync()
         heartbeat, writer_started_at = self._read_heartbeat()
+        try:
+            if self._key_index is None and self.store.path.exists():
+                self._key_index = EventKeyIndex(self.store)
+            elif self._key_index is not None:
+                self._key_index.sync()
+        except (OSError, sqlite3.Error) as error:
+            raise self._storage_failure(error, "event_key_index", heartbeat) from error
         identity_index = None
         if self.kind == "tetragon" and self.identity_path is not None:
             from serving_runtime.enforcement.attribution import read_identities
@@ -777,9 +785,7 @@ class ObservationFeed:
                 + b"\0"
                 + raw_line
             ).hexdigest()
-            if event_key in self._seen_set or (
-                self._key_index is not None and self._key_index.contains(event_key)
-            ):
+            if event_key in self._seen_set:
                 duplicate_count += 1
                 continue
             if self._await_identity_sample(item, identity_index):
@@ -800,16 +806,18 @@ class ObservationFeed:
                 with self.store.locked():
                     if self._key_index is None and item.get("observation_purpose") != "health_check":
                         self._key_index = EventKeyIndex(self.store)
-                    if self._key_index is not None and self._key_index.contains(event_key):
-                        duplicate_count += 1
-                        continue
+                    if self._key_index is not None:
+                        self._key_index.sync()
+                        if self._key_index.contains(event_key):
+                            duplicate_count += 1
+                            continue
                     if item.get("observation_purpose") == "health_check":
                         self._save_health_receipt(item)
                     else:
                         self.store.append(item)
                         assert self._key_index is not None
                         self._key_index.note_append(event_key)
-            except OSError as error:
+            except (OSError, sqlite3.Error) as error:
                 raise self._storage_failure(error, "event_record", heartbeat) from error
             self._remember(event_key)
             accepted_count += 1

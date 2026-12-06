@@ -175,7 +175,8 @@ class TargetRegistrationTests(TempMixin, unittest.TestCase):
         rows = {row["field"]: row["state"] for row in registry.status(**args, kubernetes=good)["comparison"]}
         self.assertEqual(rows["engine.version"], "not_declared")
         self.assertEqual(registry.hold(**args, kubernetes=None)[0], "TARGET_UNAVAILABLE")
-        stale = {"state": "error", "last_value": good, "last_error_kind": "OSError"}
+        stale = {"state": "error", "last_value": good, "last_error_kind": "OSError",
+                 "last_success_at": datetime.now(timezone.utc).isoformat()}
         self.assertIsNone(registry.hold(**args, kubernetes=stale))
         wrong = json.loads(json.dumps(good))
         wrong["instance"]["image_digest"] = "sha256:" + "b" * 64
@@ -403,12 +404,13 @@ class PodSnapshotTests(TempMixin, unittest.TestCase):
         registry = TargetRegistry(registration, data_dir=Path(self.temporary.name) / "last", observation_session_id="s")
         good_pod = summarize_pods({"items": [pod("p1", "u1", "c1")]}, "engine")
         registry.observe_kubernetes(good_pod, None)
+        confirmed_at = datetime.now(timezone.utc).isoformat()
         engine = {
             "state": "ok",
             "last_value": {"engine.version": "mock-1.0", "model.id": "test-model"},
-            "last_success_at": "2026-10-26T00:00:00+00:00",
+            "last_success_at": confirmed_at,
         }
-        stale_pod = {"state": "stale", "last_value": good_pod, "last_success_at": "2026-10-26T00:00:01+00:00"}
+        stale_pod = {"state": "stale", "last_value": good_pod, "last_success_at": confirmed_at}
         args = {"policy_target_id": "mock-engine-001", "backend_kind": "mock"}
         self.assertIsNone(registry.hold(**args, engine_info=engine, kubernetes=stale_pod))
         self.assertIsNone(
@@ -418,10 +420,10 @@ class PodSnapshotTests(TempMixin, unittest.TestCase):
         )
         status = registry.status(**args, engine_info=engine, kubernetes=stale_pod)
         self.assertEqual(
-            status["verification"], {"state": "unavailable", "last_confirmed_at": "2026-10-26T00:00:00+00:00"}
+            status["verification"], {"state": "unavailable", "last_confirmed_at": confirmed_at}
         )
         self.assertEqual(registry.record_context(status)["instance_state"], "stale")
-        self.assertEqual(registry.record_context(status)["last_confirmed_at"], "2026-10-26T00:00:00+00:00")
+        self.assertEqual(registry.record_context(status)["last_confirmed_at"], confirmed_at)
         stale_engine = {**engine, "state": "error"}
         self.assertIsNone(registry.hold(**args, engine_info=stale_engine, kubernetes=good_pod))
         self.assertEqual(

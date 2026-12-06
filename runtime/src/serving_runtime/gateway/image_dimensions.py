@@ -13,6 +13,8 @@ def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
         cursor += 1
         if marker in {0xDA, 0xD9}:
             break
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            continue
         length = int.from_bytes(data[cursor:cursor + 2], "big")
         if length < 2 or cursor + length > len(data):
             break

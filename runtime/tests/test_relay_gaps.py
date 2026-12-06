@@ -153,10 +153,10 @@ class RelayGapsTests(unittest.TestCase):
             self.assertEqual(res_100["tier"], "plugin_candidates")
             self.assertIsNone(res_100["plugin_match"])
 
-            # pid200 has NO gap on its stream -> still plugin_matched!
+            # A gap on pid100 also bars sole attribution for pid200 in this window.
             res_200 = build_plugin_attribution_evidence(ev_200, cands, connect_rows, t_ev, t_ev, coverage=cov_ov)
-            self.assertEqual(res_200["tier"], "plugin_matched")
-            self.assertEqual(res_200["plugin_match"]["request_id"], req_200)
+            self.assertEqual(res_200["tier"], "plugin_candidates")
+            self.assertIsNone(res_200["plugin_match"])
 
             # 2) Non-overlapping window [34, 36] -> closed gap [10, 20] does NOT overlap -> sole allowed
             gw_rows = [

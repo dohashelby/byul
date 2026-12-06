@@ -13,6 +13,7 @@ from serving_runtime.policy.structured_opening import StructuredOutputPolicy
 
 _SCHEMA_TYPES = frozenset({"null", "boolean", "object", "array", "number", "string", "integer"})
 _NON_NEGATIVE_INT_KEYWORDS = frozenset({"minLength", "maxLength", "minItems", "maxItems"})
+_MAX_SCHEMA_LENGTH_OR_ITEMS = 65_536
 _NUMBER_KEYWORDS = frozenset({"minimum", "maximum"})
 _STRING_KEYWORDS = frozenset({"description", "title"})
 
@@ -113,8 +114,12 @@ def _check_draft202012_node(node: dict[str, Any]) -> str | None:
         if kw in node and not _is_finite_number(node[kw]):
             return f"schema {kw} must be a finite number"
     for kw in _NON_NEGATIVE_INT_KEYWORDS:
-        if kw in node and not _is_non_negative_int(node[kw]):
+        if kw not in node:
+            continue
+        if not _is_non_negative_int(node[kw]):
             return f"schema {kw} must be a non-negative integer"
+        if node[kw] > _MAX_SCHEMA_LENGTH_OR_ITEMS:
+            return f"schema {kw} must not exceed {_MAX_SCHEMA_LENGTH_OR_ITEMS}"
     for kw in _STRING_KEYWORDS:
         if kw in node and not isinstance(node[kw], str):
             return f"schema {kw} must be a string"

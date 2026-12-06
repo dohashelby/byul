@@ -75,6 +75,7 @@ class VerifiedPolicyBundle:
     files: tuple[VerifiedBundleFile, ...]
     verified_at: str
     update_verification: dict[str, Any] | None = None
+    valid_until: datetime | None = None
 
     def role_paths(self) -> dict[str, str]:
         return {item.role: item.path for item in self.files}
@@ -93,6 +94,7 @@ class VerifiedPolicyBundle:
         applied = set(applied_roles)
         return {
             **({"update_verification": self.update_verification} if self.update_verification is not None else {}),
+            **({"valid_until": self.valid_until.isoformat()} if self.valid_until is not None else {}),
             "bundle_id": self.bundle_id,
             "sha256": self.sha256,
             "policy_ref": dict(self.policy_ref),
@@ -423,4 +425,5 @@ def verify_policy_bundle(bundle_dir: str | Path, *, now: datetime | None = None)
         files=tuple(verified_files),
         verified_at=checked_at.isoformat(),
         update_verification=binding,
+        valid_until=valid_until,
     )

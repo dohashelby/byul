@@ -7,6 +7,7 @@ import json
 import socket
 import threading
 import time
+from datetime import datetime
 from typing import Callable, Protocol
 
 from serving_runtime.policy.approval import ApprovalResult
@@ -149,6 +150,7 @@ class RequestFlow:
         auto_tool_choice_enabled: Callable[[], bool] | None = None,
         tool_call_parser_configured: Callable[[], bool] | None = None,
         scheduling_policy_priority: Callable[[], bool] | None = None,
+        bundle_valid_until: datetime | None = None,
     ) -> None:
         self._pod_dispatch = pod_dispatch
         self._sglang_cache_route_verified = sglang_cache_route_verified or (lambda: False)
@@ -159,6 +161,7 @@ class RequestFlow:
         self._target_hold = target_hold or (lambda _policy_target: None)
         self._backend = backend
         self._policy_state = policy_state
+        self._bundle_valid_until = bundle_valid_until
         self._revocation_state = revocation_state
         self._approval_result = approval_result or (lambda: None)
         self._cache_salt_key = cache_salt_key or CacheSaltKey.from_environ({})
@@ -415,7 +418,8 @@ class RequestFlow:
             return 503, {"error": {"code": "AUTH_UNAVAILABLE"}}, None
 
         snapshot = self._policy_state()
-        validity = evaluate_policy(snapshot, self._revocation_state(), approval=self._approval_result())
+        validity = evaluate_policy(snapshot, self._revocation_state(), approval=self._approval_result(),
+                                   bundle_valid_until=self._bundle_valid_until)
         policy = snapshot.policy
         if not validity["gateway_active"] or policy is None:
             return 503, {"error": {"code": validity["reason_code"]}}, None
@@ -526,6 +530,7 @@ class RequestFlow:
             prepared.policy_snapshot,
             self._revocation_state(),
             approval=self._approval_result(),
+            bundle_valid_until=self._bundle_valid_until,
         )
         if policy_runtime["gateway_active"]:
             return True
@@ -856,6 +861,7 @@ class RequestFlow:
             policy_snapshot,
             self._revocation_state(),
             approval=self._approval_result(),
+            bundle_valid_until=self._bundle_valid_until,
         )
         content_length = self._read_content_length(response, request_id)
         if content_length is None:

@@ -17,7 +17,6 @@ from serving_runtime.observation.relay_gaps import (
     read_relay_gap_coverage,
     read_slots_file,
     read_slots_from_dir,
-    relay_gap_affects_pids,
 )
 from serving_runtime.observation.window_reader import (
     WindowReadOptions,
@@ -221,6 +220,7 @@ def _coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bo
         or coverage.get("truncated")
         or coverage.get("byte_limit_hit")
         or coverage.get("corrupt_lines")
+        or coverage.get("nonmonotonic_timestamps")
         or coverage.get("read_errors")
         or (include_relay_gap and coverage.get("relay_gap_overlap"))
     )
@@ -437,10 +437,7 @@ def build_plugin_attribution_evidence(
             if evidence.pop("_stale_slot_copy", False):
                 stale_slot = True
             combined.setdefault(rid, evidence)
-    gap_pids = [pid] if pid is not None else []
-    if exec_key and sys_matches:
-        gap_pids.append(exec_key[0])
-    gap_affected = relay_gap_affects_pids(coverage, gap_pids)
+    gap_affected = bool(coverage and coverage.get("relay_gap_overlap"))
     hit = _finalize_matches(
         combined,
         coverage=coverage,
@@ -575,7 +572,10 @@ def _gateway_window_candidates(
         if not times:
             continue
         req_start, req_end = min(times), max(times)
-        if req_end < gw_start or req_start > gw_end:
+        is_open = any(row.get("phase") == "started" for row in rows) and not any(
+            row.get("phase") == "final" for row in rows
+        )
+        if (req_end < gw_start and not is_open) or req_start > gw_end:
             continue
         final = next((r for r in reversed(rows) if r.get("phase") == "final"), rows[-1])
         auth = final.get("auth") if isinstance(final.get("auth"), dict) else {}
@@ -591,7 +591,7 @@ def _gateway_window_candidates(
                 "principal_id": principal_id,
                 "pod": pod_info,
                 "started_at": req_start.isoformat(),
-                "ended_at": req_end.isoformat(),
+                "ended_at": None if is_open else req_end.isoformat(),
             }
         )
     return candidates
@@ -664,8 +664,7 @@ def _build_latency_verdict(
     eng_start: datetime,
 ) -> dict[str, Any]:
     clock_ok = base_result["window"].get("clock_state") == "bounded"
-    matched_pids = [s["pid"] for s in matched_stages if isinstance(s.get("pid"), int)]
-    gap_affected = relay_gap_affects_pids(coverage, matched_pids)
+    gap_affected = bool(coverage.get("relay_gap_overlap"))
     degraded = (
         _coverage_degraded(coverage, include_relay_gap=False)
         or _coverage_degraded(base_result.get("gateway_coverage"))

@@ -84,10 +84,11 @@ def _summarize_image(image: _InlineImage, key: AuditDigestKey | None) -> dict[st
     if not _has_expected_magic(decoded, image.mime):
         raise ImageValidationError("IMAGE_FORMAT_MISMATCH", "image header does not match the declared MIME type")
     dimensions = image_dimensions(decoded, image.mime)
-    if dimensions is not None:
-        width, height = dimensions
-        if max(width, height) > _MAX_IMAGE_SIDE or width * height > _MAX_IMAGE_PIXELS:
-            raise ImageValidationError("IMAGE_DIMENSIONS_EXCEEDED", "image dimensions exceed the Gateway limit", 413)
+    if dimensions is None or min(dimensions) <= 0:
+        raise ImageValidationError("IMAGE_DIMENSIONS_INVALID", "image dimensions could not be read")
+    width, height = dimensions
+    if max(width, height) > _MAX_IMAGE_SIDE or width * height > _MAX_IMAGE_PIXELS:
+        raise ImageValidationError("IMAGE_DIMENSIONS_EXCEEDED", "image dimensions exceed the Gateway limit", 413)
     summary: dict[str, Any] = {"bytes": image.size}
     if key is not None and (digest := key.digest(_IMAGE_DOMAIN, decoded)) is not None:
         summary["hmac_sha256"] = digest

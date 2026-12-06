@@ -64,6 +64,17 @@ GPU_PROVENANCE_SCHEMA = "node-observation-relay-gpu-provenance/1.0"
 MAX_GPU_BYTES = 256 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _ROTATED = re.compile(r"\.[0-9]+$")
+_AUDIT_BASENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_CONTROL_NAMES = frozenset({
+    "relay-gaps.jsonl", "relay-provenance.jsonl", "relay-state.json",
+    "heartbeat.json", "gpu-state.json", "asset-report.json", "access.jsonl",
+})
+
+
+def _engine_audit_name(name: object) -> bool:
+    return isinstance(name, str) and bool(_AUDIT_BASENAME.fullmatch(name)) and name not in _CONTROL_NAMES
+
+
 AUDIT_SUFFIX = ".jsonl"  # the only audit files that are appended to
 SLOT_SUFFIX = ".slots"  # fixed-size, overwritten in place: copied whole every cycle, never appended
 SLOT_BYTES = 64 * 1024
@@ -377,19 +388,19 @@ class Relay(GapLogMixin):
 
     def _audit_keys(self) -> list[str]:
         """Stream keys to append (only `.jsonl`); the slot file names seen in the same listing are kept for `_pull_slots`."""
-        keys = {k for k in self.state["streams"] if k.startswith("engine_audit/") and k.endswith(AUDIT_SUFFIX)}
+        keys = {k for k in self.state["streams"] if k.startswith("engine_audit/") and k.endswith(AUDIT_SUFFIX)
+                and _engine_audit_name(k.removeprefix("engine_audit/"))}
         self._slot_names, self._audit_heartbeat_names, self._listing_cut = [], [], False
         answer = self.fetch(["list", "engine_audit"])
         if answer["ok"]:
             _need(answer, entries=list)
             self._listing_cut = answer.get("truncated") is True
             names = [e["name"] for e in answer["entries"]
-                     if isinstance(e, dict) and isinstance(e.get("name"), str) and not _ROTATED.search(e["name"])]
+                     if isinstance(e, dict) and _engine_audit_name(e.get("name")) and not _ROTATED.search(e["name"])]
             keys |= {f"engine_audit/{n}" for n in names if n.endswith(AUDIT_SUFFIX)}
             self._slot_names = sorted(n for n in names if n.endswith(SLOT_SUFFIX))
             self._audit_heartbeat_names = sorted(
                 n for n in names if n.endswith(AUDIT_HEARTBEAT_SUFFIX)
-                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", n)
             )
         elif answer.get("code") != "ABSENT":
             raise PullFailure(str(answer.get("code", "BAD_RESPONSE")))

@@ -615,8 +615,10 @@ class TargetRegistry:
         *,
         data_dir: str | Path,
         observation_session_id: str,
+        stale_grace_s: float = 600,
     ) -> None:
         self.registration = registration
+        self.stale_grace_s = stale_grace_s
         self.observation_session_id = observation_session_id
         self.store = JsonlStore(Path(data_dir) / "target_snapshots.jsonl")
         self._lock = threading.Lock()
@@ -782,6 +784,7 @@ class TargetRegistry:
             kubernetes_declared=self.registration.kubernetes is not None,
             kubernetes=kubernetes,
             last_rows=self._last_comparison_rows(policy_target_id, backend_kind, engine_info, kubernetes),
+            engine_info=engine_info, stale_grace_s=self.stale_grace_s,
         )
 
     def _last_comparison_rows(
@@ -1000,6 +1003,7 @@ class TargetRegistry:
                 kubernetes_declared=registration.kubernetes is not None,
                 kubernetes=kubernetes,
                 last_rows=self._last_comparison_rows(policy_target_id, backend_kind, engine_info, kubernetes),
+                engine_info=engine_info, stale_grace_s=self.stale_grace_s,
             )
         unavailable = registration.state == "ok" and (
             (isinstance(engine_info, dict) and engine_info.get("state") != "ok")
@@ -1031,12 +1035,25 @@ class TargetRegistry:
 _NON_GATING_FIELDS = frozenset({"model.revision"})
 
 
+def _within_lookup_grace(confirmed: object, checked_at: datetime, limit: float) -> bool:
+    if not isinstance(confirmed, str):
+        return False
+    try:
+        at = datetime.fromisoformat(confirmed.replace("Z", "+00:00"))
+        return at.tzinfo is not None and 0 <= (checked_at - at).total_seconds() <= limit
+    except (ValueError, OverflowError):
+        return False
+
+
 def comparison_hold(
     rows: list[dict[str, Any]],
     *,
     kubernetes_declared: bool,
     kubernetes: dict[str, Any] | None,
     last_rows: list[dict[str, Any]] | None = None,
+    engine_info: dict[str, Any] | None = None,
+    stale_grace_s: float | None = None,
+    now: datetime | None = None,
 ) -> tuple[str, str] | None:
     """Hold confirmed problems; use a last good value during a lookup outage."""
 
@@ -1048,6 +1065,14 @@ def comparison_hold(
     for row in previous:
         if row["state"] == "mismatch":
             return ("TARGET_MISMATCH", f"last observed {row['field']} differs from the registered target")
+    checked_at = now or datetime.now(timezone.utc)
+    if (
+        stale_grace_s is not None and isinstance(engine_info, dict)
+        and engine_info.get("state") != "ok"
+        and isinstance(engine_info.get("last_value"), dict)
+    ):
+        if not _within_lookup_grace(engine_info.get("last_success_at"), checked_at, stale_grace_s):
+            return ("TARGET_UNAVAILABLE", "no recent engine information can be confirmed")
     if kubernetes_declared:
         state = kubernetes.get("state") if isinstance(kubernetes, dict) else None
         within_grace = False
@@ -1064,18 +1089,12 @@ def comparison_hold(
             )
             if not isinstance(prior, dict) or (prior.get("state") != "ok" and not prior_routes):
                 return ("TARGET_UNAVAILABLE", f"target pod snapshot is {state or 'not collected'}")
-            limit = kubernetes.get("stale_grace_s")
+            limit = kubernetes.get("stale_grace_s", stale_grace_s)
             if limit is not None:
-                try:
-                    confirmed = datetime.fromisoformat(str(prior["collected_at"]).replace("Z", "+00:00"))
-                    if confirmed.tzinfo is None:
-                        raise ValueError("snapshot time has no timezone")
-                    age_s = (datetime.now(timezone.utc) - confirmed.astimezone(timezone.utc)).total_seconds()
-                except (KeyError, TypeError, ValueError, OverflowError):
-                    return ("TARGET_UNAVAILABLE", "last good target pod snapshot time is invalid")
-                if age_s > limit:
-                    return ("TARGET_UNAVAILABLE", "last good target pod snapshot expired")
-                within_grace = 0 <= age_s <= limit
+                confirmed = prior.get("collected_at") or kubernetes.get("last_success_at")
+                within_grace = _within_lookup_grace(confirmed, checked_at, limit)
+                if not within_grace:
+                    return ("TARGET_UNAVAILABLE", "last good target pod snapshot expired or has invalid time")
         if isinstance(kubernetes, dict) and "route_candidates" in kubernetes:
             if (state != "ok" and not within_grace) or not kubernetes["route_candidates"]:
                 return ("TARGET_UNAVAILABLE", "no ready routing Pod can be confirmed")

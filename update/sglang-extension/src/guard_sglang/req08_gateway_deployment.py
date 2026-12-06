@@ -90,7 +90,7 @@ def _isolate_example_auth(pod, gateway, mounts, args, session, auth):
 
 
 def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, *, raw, approved_sha256,
-                                     example_auth=None, isolated_target_feed=False):
+                                     example_auth=None, isolated_target_feed=False, bundle_selection=None):
     """Keep the original Gateway image, flags, namespace and private runtime data volume."""
     plan, _, env, _ = _scope(store, plan_ref, side)
     engine_session = engine_preparation["session"]
@@ -116,6 +116,22 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
             raise ValueError
     except (TypeError, KeyError, ValueError, IndexError, AttributeError):
         raise ValueError("SGLANG_REQ08_GATEWAY_DEPLOYMENT_UNBOUND") from None
+    if bundle_selection is not None:
+        if (type(bundle_selection) is not dict
+                or set(bundle_selection) != {"bundle_id", "bundle_sha256", "target_sha256", "image_digest",
+                                             "runtime_policy_sha256", "target_id", "gateway_bundle_path"}
+                or any(type(value) is not str for value in bundle_selection.values())
+                or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,126}-" + side, bundle_selection["bundle_id"])
+                or bundle_selection["gateway_bundle_path"] != "/etc/serving/bundles/" + bundle_selection["bundle_id"]
+                or bundle_selection["image_digest"] != env.engine.image_digest.rsplit("@", 1)[-1]
+                or any(not _HASH.fullmatch(bundle_selection[key]) for key in
+                       ("bundle_sha256", "target_sha256", "runtime_policy_sha256"))
+                or args.count("--policy-bundle") != 1
+                or args.index("--policy-bundle") + 1 >= len(args)
+                or args[args.index("--policy-bundle") + 1] != "/etc/serving/bundles/current"
+                or "/etc/serving/bundles" not in mounts):
+            raise ValueError("SGLANG_REQ08_VERSIONED_BUNDLE_UNBOUND")
+        args[args.index("--policy-bundle") + 1] = bundle_selection["gateway_bundle_path"]
     session = engine_session["session"]
     isolation = {} if example_auth is None else _isolate_example_auth(pod, gateway, mounts, args, session, example_auth)
     if isolated_target_feed:
@@ -155,6 +171,11 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
         "standby_timeout_s": GATEWAY_STANDBY_TIMEOUT_S,
         **isolation,
     }
+    if bundle_selection is not None:
+        meta.update({"bundle_id": bundle_selection["bundle_id"],
+                     "bundle_sha256": bundle_selection["bundle_sha256"],
+                     "bundle_target_sha256": bundle_selection["target_sha256"],
+                     "bundle_target_image_digest": bundle_selection["image_digest"]})
     assets["gateway-start.json"] = canonical_json(meta)
     pins = {name: sha256_hex(body) for name, body in assets.items()}
     entry = "launch-req08-gateway.py"

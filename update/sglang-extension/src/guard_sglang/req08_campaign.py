@@ -32,6 +32,7 @@ class Req08SideDeployment:
     journal_authorization: str = field(repr=False)
     isolated_example_auth: bool = False
     isolated_target_feed: bool = False
+    gateway_bundle: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
         gateway, gateway_assets, gateway_prep = prepare_req08_gateway_deployment(
             store, selected_plan, label, engine_prep, raw=item.gateway_original, approved_sha256=item.gateway_original_sha256,
             example_auth=example_auth, isolated_target_feed=item.isolated_target_feed,
+            bundle_selection=item.gateway_bundle,
         )
         staged = {
             "engine": _stage(deployer, label, "engine", engine, engine_assets, private, engine_prep),

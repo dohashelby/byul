@@ -23,16 +23,23 @@ WORKER = importlib.util.module_from_spec(WORKER_SPEC)
 WORKER_SPEC.loader.exec_module(WORKER)
 
 
-def test_bundle_preflight_rejects_one_registered_digest_for_two_different_releases():
+def _bundle_receipts():
+    return {side: {"bundle_id": "env-s-approved-" + side,
+                   "bundle_sha256": "c" * 64, "target_sha256": "d" * 64,
+                   "image_digest": "sha256:" + digest * 64,
+                   "runtime_policy_sha256": "e" * 64, "target_id": "owned-target"}
+            for side, digest in (("candidate", "a"), ("baseline", "b"))}
+
+
+def test_bundle_preflight_binds_each_release_without_mutating_current_bundle():
     candidate = "lmsysorg/sglang@sha256:" + "a" * 64
     baseline = "lmsysorg/sglang@sha256:" + "b" * 64
-    receipt = {"bundle_sha256": "c" * 64, "bundle_target_image_digest": "sha256:" + "a" * 64}
+    receipt = {"bundles": _bundle_receipts()}
     result = CONTROLLER.verify_bundle_image_coverage(receipt, {"candidate": candidate, "baseline": baseline})
-    assert result["covers_both_releases"] is False
-    assert result["registered_image_digest"] == "sha256:" + "a" * 64
-    assert result["selected_image_digests"]["baseline"] == "sha256:" + "b" * 64
-    assert CONTROLLER.verify_bundle_image_coverage(receipt, {"candidate": candidate, "baseline": candidate})[
-        "covers_both_releases"] is True
+    assert result["candidate"]["gateway_bundle_path"] == "/etc/serving/bundles/env-s-approved-candidate"
+    assert result["baseline"]["gateway_bundle_path"] == "/etc/serving/bundles/env-s-approved-baseline"
+    with pytest.raises(ValueError, match="REQ08_SELECTED_IMAGE_UNBOUND"):
+        CONTROLLER.verify_bundle_image_coverage(receipt, {"candidate": baseline, "baseline": candidate})
 
 
 def test_bundle_preflight_rejects_missing_receipt_and_unpinned_image():
@@ -40,24 +47,54 @@ def test_bundle_preflight_rejects_missing_receipt_and_unpinned_image():
         CONTROLLER.verify_bundle_image_coverage({}, {"candidate": "x", "baseline": "x"})
     with pytest.raises(ValueError, match="REQ08_SELECTED_IMAGE_UNBOUND"):
         CONTROLLER.verify_bundle_image_coverage(
-            {"bundle_sha256": "c" * 64, "bundle_target_image_digest": "sha256:" + "a" * 64},
+            {"bundles": _bundle_receipts()},
             {"candidate": "lmsysorg/sglang:latest", "baseline": "lmsysorg/sglang:latest"})
 
 
 def test_worker_receipt_uses_verified_bundle_target_bytes(monkeypatch):
-    raw = json.dumps({"target_id": "owned-target", "engine": {
-        "kind": "sglang", "image_digest": "sha256:" + "a" * 64}}).encode()
-    bundle = SimpleNamespace(sha256="b" * 64, files=[SimpleNamespace(role="target", content=raw)],
-                             materialized_files=lambda: nullcontext({"gateway_policy": "verified-policy"}))
-    monkeypatch.setattr(WORKER, "verify_policy_bundle", lambda _: bundle)
+    bundles = {}
+    expected = {}
+    for side, digest in (("candidate", "a"), ("baseline", "b")):
+        image = "sha256:" + digest * 64
+        raw = json.dumps({"target_id": "owned-target", "engine": {
+            "kind": "sglang", "image_digest": image}}).encode()
+        intent = json.dumps({"assets": {"cache_generation": {"image_id": digest * 64}}}).encode()
+        name = "env-s-approved-" + side
+        bundles[side] = SimpleNamespace(bundle_id=name, sha256="b" * 64, files=[
+            SimpleNamespace(role="target", content=raw, sha256="d" * 64),
+            SimpleNamespace(role="enforcement_intent", content=intent)],
+            materialized_files=lambda: nullcontext({"gateway_policy": "verified-policy"}))
+        expected[side] = {"bundle_id": name, "sha256": "b" * 64,
+                          "target_sha256": "d" * 64, "image_digest": image}
+    monkeypatch.setattr(WORKER, "BUNDLES", expected)
+    monkeypatch.setattr(WORKER, "verify_policy_bundle", lambda path: bundles[path.rsplit("-", 1)[-1]])
     monkeypatch.setattr(WORKER, "load_policy", lambda _: SimpleNamespace(
         ok=True, sha256="c" * 64, policy=SimpleNamespace(profile="default", target_id="owned-target")))
     receipt = WORKER.policy()
-    assert receipt == {"runtime_policy_sha256": "c" * 64, "target_id": "owned-target",
-                       "bundle_sha256": "b" * 64, "bundle_target_image_digest": "sha256:" + "a" * 64}
-    bundle.files[0].content = raw.replace(b"owned-target", b"other-target")
+    assert receipt["bundles"]["candidate"]["image_digest"] == "sha256:" + "a" * 64
+    assert receipt["bundles"]["baseline"]["image_digest"] == "sha256:" + "b" * 64
+    bundles["candidate"].files[0].content = bundles["candidate"].files[0].content.replace(
+        b"owned-target", b"other-target")
     with pytest.raises(ValueError, match="REQ08_BUNDLE_TARGET_UNBOUND"):
         WORKER.policy()
+
+
+def test_gateway_rejects_different_release_bundle_and_target():
+    expected = {"bundle_id": "env-s-approved-candidate", "bundle_sha256": "a" * 64,
+                "bundle_target_sha256": "b" * 64,
+                "bundle_target_image_digest": "sha256:" + "c" * 64}
+    target = SimpleNamespace(role="target", sha256="b" * 64,
+                             content=json.dumps({"engine": {"image_digest": expected[
+                                 "bundle_target_image_digest"]}}).encode())
+    bundle = SimpleNamespace(bundle_id=expected["bundle_id"], sha256=expected["bundle_sha256"],
+                             files=[target])
+    req08_gateway_launch.verify_selected_bundle(bundle, expected)
+    with pytest.raises(ValueError, match="REQ08_GATEWAY_VERSIONED_BUNDLE_CHANGED"):
+        req08_gateway_launch.verify_selected_bundle(
+            SimpleNamespace(bundle_id="env-s-approved-baseline", sha256=bundle.sha256, files=[target]), expected)
+    target.content = json.dumps({"engine": {"image_digest": "sha256:" + "d" * 64}}).encode()
+    with pytest.raises(ValueError, match="REQ08_GATEWAY_VERSIONED_TARGET_CHANGED"):
+        req08_gateway_launch.verify_selected_bundle(bundle, expected)
 
 
 def test_gateway_target_timeout_emits_only_readiness_fields():

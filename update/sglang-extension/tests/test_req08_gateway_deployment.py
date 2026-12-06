@@ -130,6 +130,41 @@ def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_se
             store, plan.ref(), side, engine, raw=unknown_raw, approved_sha256=sha256_hex(unknown_raw))
 
 
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_gateway_selects_only_the_verified_release_bundle(recorded_plan, side):
+    store, plan, _ = recorded_plan
+    env = store.resolve(plan.inputs.environments[0 if side == "baseline" else 1])
+    raw, entry, _ = workload(env)
+    _, _, _, engine = req08_campaign.prepare_req08_env_s_deployment(
+        store, plan.ref(), side, rendered_deployment=raw, workload_entry=entry)
+    gateway_raw, _ = gateway_original()
+    original = strict_json(gateway_raw, limit=65536)
+    pod = original["spec"]["template"]["spec"]
+    gateway, = pod["containers"]
+    gateway["args"][gateway["args"].index("--policy-bundle") + 1] = "/etc/serving/bundles/current"
+    gateway["volumeMounts"].append({"name": "bundles", "mountPath": "/etc/serving/bundles", "readOnly": True})
+    pod["volumes"].append({"name": "bundles", "hostPath": {"path": "/srv/serving/bundles"}})
+    source = canonical_json(original)
+    image_digest = env.engine.image_digest.rsplit("@", 1)[-1]
+    selection = {"bundle_id": "env-s-approved-" + side, "bundle_sha256": "a" * 64,
+                 "target_sha256": "b" * 64, "image_digest": image_digest,
+                 "runtime_policy_sha256": "c" * 64, "target_id": "serving-engine-aws-lab",
+                 "gateway_bundle_path": "/etc/serving/bundles/env-s-approved-" + side}
+    manifest, assets, _ = req08_gateway_deployment.prepare_req08_gateway_deployment(
+        store, plan.ref(), side, engine, raw=source, approved_sha256=sha256_hex(source),
+        bundle_selection=selection)
+    selected, = manifest["spec"]["template"]["spec"]["containers"]
+    assert selected["args"][selected["args"].index("--policy-bundle") + 1] == selection["gateway_bundle_path"]
+    assert original["spec"]["template"]["spec"]["containers"][0]["args"][
+        original["spec"]["template"]["spec"]["containers"][0]["args"].index("--policy-bundle") + 1
+    ] == "/etc/serving/bundles/current"
+    assert strict_json(assets["gateway-start.json"])["bundle_target_image_digest"] == image_digest
+    with pytest.raises(ValueError, match="VERSIONED_BUNDLE_UNBOUND"):
+        req08_gateway_deployment.prepare_req08_gateway_deployment(
+            store, plan.ref(), side, engine, raw=source, approved_sha256=sha256_hex(source),
+            bundle_selection={**selection, "image_digest": "sha256:" + "f" * 64})
+
+
 @pytest.mark.skipif(os.name != "posix", reason="Gateway raw source and protected reader are Linux-only")
 def test_original_runtime_source_and_gateway_factory_without_global_replacement():
     from serving_runtime.gateway.app import GatewayApp

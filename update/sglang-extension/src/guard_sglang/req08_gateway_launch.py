@@ -113,6 +113,20 @@ def _strict_runtime(arguments):
     return bundle, options, tuple(args.observation_feed), MVPConfig
 
 
+def verify_selected_bundle(bundle, initial):
+    """Fail closed if the selected release loads a different Gateway target."""
+    if "bundle_sha256" not in initial:
+        return
+    targets = [item for item in bundle.files if item.role == "target"]
+    if (len(targets) != 1 or bundle.bundle_id != initial["bundle_id"]
+            or bundle.sha256 != initial["bundle_sha256"]
+            or targets[0].sha256 != initial["bundle_target_sha256"]):
+        raise ValueError("REQ08_GATEWAY_VERSIONED_BUNDLE_CHANGED")
+    target = json.loads(targets[0].content)
+    if target.get("engine", {}).get("image_digest") != initial["bundle_target_image_digest"]:
+        raise ValueError("REQ08_GATEWAY_VERSIONED_TARGET_CHANGED")
+
+
 def _approved_target(app, selected, *, clock=time.monotonic, pause=time.sleep, emit=os.write):
     expected = selected["expected"]
     until = clock() + 30
@@ -212,6 +226,7 @@ def launch(pin, arguments, *, read, put, context, stopped):
                                            for scope in chosen["scopes"].values()):
         raise ValueError("REQ08_GATEWAY_RELEASE_KEY_CHANGED")
     bundle, options, feeds, config_type = _strict_runtime(arguments)
+    verify_selected_bundle(bundle, initial)
     with bundle.materialized_files() as role_paths:
         update, status = bundle.mvp_options(feeds, role_paths=role_paths)
         config = config_type(**{**options, **update, "policy_bundle": status})

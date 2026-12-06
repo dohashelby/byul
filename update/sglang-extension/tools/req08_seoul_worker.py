@@ -28,6 +28,17 @@ PRODUCER = OBSERVER.with_name("k8s_observation_feed.py")
 PRODUCER_PIN = "d356c99a788098288b9cf21ee28a6f9b1cbabab21f0dfb72b7363105c484d96a"
 SUBJECT = "system:serviceaccount:serving-lab:observer"
 SIDES = ("candidate", "baseline")
+BUNDLES = {
+    # Pinned from the preserved R42 Gateway-ready originals for each release.
+    "candidate": {"bundle_id": "env-s-20261202t001919z-7nn265n9-candidate",
+                  "sha256": "37e868406de5d6c38bf47766e8712590abe5d9aa040bbc567cf485f54c9e71c9",
+                  "target_sha256": "03b9881507585334b53ff5a6a918f25bb68842df056f97c3c1dca5ed31024012",
+                  "image_digest": "sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5"},
+    "baseline": {"bundle_id": "env-s-20261202t001919z-7nn265n9-baseline",
+                 "sha256": "716d97cf96e49440298f0967775394e4221c403f5bdfb82ad6676d292ced1c38",
+                 "target_sha256": "17aaf3e20972869d05349a6597dcacc3b87e35938b1eb916ba822545c6fc3f7c",
+                 "image_digest": "sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e"},
+}
 
 
 def write_json(path, value):
@@ -69,22 +80,33 @@ def configure_observer(root):
 
 
 def policy():
-    bundle = verify_policy_bundle("/srv/serving/bundles/current")
-    with bundle.materialized_files() as paths:
-        state = load_policy(paths["gateway_policy"])
-    if not state.ok or state.policy.profile != "default" or not state.policy.target_id:
-        raise ValueError("installed Gateway policy cannot be bound")
-    targets = [item for item in bundle.files if item.role == "target"]
-    if len(targets) != 1:
-        raise ValueError("REQ08_BUNDLE_TARGET_UNAVAILABLE")
-    registration = json.loads(targets[0].content)
-    engine = registration.get("engine") or {}
-    image_digest = engine.get("image_digest")
-    if (registration.get("target_id") != state.policy.target_id or engine.get("kind") != "sglang"
-            or type(image_digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest) is None):
-        raise ValueError("REQ08_BUNDLE_TARGET_UNBOUND")
-    return {"runtime_policy_sha256": state.sha256, "target_id": state.policy.target_id,
-            "bundle_sha256": bundle.sha256, "bundle_target_image_digest": image_digest}
+    result = {}
+    for side in SIDES:
+        expected = BUNDLES[side]
+        bundle = verify_policy_bundle("/srv/serving/bundles/" + expected["bundle_id"])
+        if bundle.bundle_id != expected["bundle_id"] or bundle.sha256 != expected["sha256"]:
+            raise ValueError("REQ08_VERSIONED_BUNDLE_CHANGED")
+        with bundle.materialized_files() as paths:
+            state = load_policy(paths["gateway_policy"])
+        if not state.ok or state.policy.profile != "default" or not state.policy.target_id:
+            raise ValueError("REQ08_VERSIONED_BUNDLE_POLICY_UNBOUND")
+        targets = [item for item in bundle.files if item.role == "target"]
+        intents = [item for item in bundle.files if item.role == "enforcement_intent"]
+        if len(targets) != 1 or len(intents) != 1 or targets[0].sha256 != expected["target_sha256"]:
+            raise ValueError("REQ08_BUNDLE_TARGET_UNAVAILABLE")
+        registration = json.loads(targets[0].content)
+        engine = registration.get("engine") or {}
+        digest = engine.get("image_digest")
+        intent = json.loads(intents[0].content)
+        generation = intent.get("assets", {}).get("cache_generation", {})
+        if (registration.get("target_id") != state.policy.target_id or engine.get("kind") != "sglang"
+                or digest != expected["image_digest"]
+                or generation.get("image_id") != digest.removeprefix("sha256:")):
+            raise ValueError("REQ08_BUNDLE_TARGET_UNBOUND")
+        result[side] = {"bundle_id": bundle.bundle_id, "bundle_sha256": bundle.sha256,
+                        "target_sha256": targets[0].sha256, "image_digest": digest,
+                        "runtime_policy_sha256": state.sha256, "target_id": state.policy.target_id}
+    return {"bundles": result}
 
 
 def stage(root, trial, side, role):

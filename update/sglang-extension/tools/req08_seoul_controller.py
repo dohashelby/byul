@@ -43,19 +43,29 @@ def write_json(path, value):
 
 
 def verify_bundle_image_coverage(expectation, side_images):
-    """Reject a stale single-target bundle before starting either selected release."""
-    digest = expectation.get("bundle_target_image_digest")
-    bundle_sha = expectation.get("bundle_sha256")
-    if (type(digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None
-            or type(bundle_sha) is not str or re.fullmatch(r"[0-9a-f]{64}", bundle_sha) is None
-            or set(side_images) != set(SIDES)):
+    """Bind each selected image to its own verified, preserved bundle receipt."""
+    bundles = expectation.get("bundles")
+    if type(bundles) is not dict or set(bundles) != set(SIDES) or set(side_images) != set(SIDES):
         raise ValueError("REQ08_BUNDLE_TARGET_RECEIPT_UNBOUND")
-    for image in side_images.values():
-        if type(image) is not str or re.search(r"@sha256:[0-9a-f]{64}$", image) is None:
+    chosen = {}
+    for side in SIDES:
+        image, receipt = side_images[side], bundles[side]
+        if (type(image) is not str or re.search(r"@sha256:[0-9a-f]{64}$", image) is None
+                or type(receipt) is not dict
+                or set(receipt) != {"bundle_id", "bundle_sha256", "target_sha256", "image_digest",
+                                    "runtime_policy_sha256", "target_id"}
+                or type(receipt["bundle_id"]) is not str
+                or re.fullmatch(r"[a-z0-9][a-z0-9-]{1,126}-(?:candidate|baseline)", receipt["bundle_id"]) is None
+                or not receipt["bundle_id"].endswith("-" + side)
+                or any(type(receipt[k]) is not str or re.fullmatch(r"[a-f0-9]{64}", receipt[k]) is None
+                       for k in ("bundle_sha256", "target_sha256", "runtime_policy_sha256"))
+                or type(receipt["target_id"]) is not str or not receipt["target_id"]
+                or receipt["image_digest"] != image.rsplit("@", 1)[-1]):
             raise ValueError("REQ08_SELECTED_IMAGE_UNBOUND")
-    return {"bundle_sha256": bundle_sha, "registered_image_digest": digest,
-            "selected_image_digests": {side: side_images[side].rsplit("@", 1)[-1] for side in SIDES},
-            "covers_both_releases": all(side_images[side].rsplit("@", 1)[-1] == digest for side in SIDES)}
+        chosen[side] = {**receipt, "gateway_bundle_path": "/etc/serving/bundles/" + receipt["bundle_id"]}
+    if chosen["candidate"]["bundle_id"] == chosen["baseline"]["bundle_id"]:
+        raise ValueError("REQ08_VERSIONED_BUNDLE_REQUIRED")
+    return chosen
 
 
 def kubectl(*args, value=None, timeout=18, allow_missing=False, allow_empty=False):
@@ -317,14 +327,14 @@ def run(root, trial):
         inputs[side] = Req08SideDeployment(
             raw, entry, gateway_raw, sha256_hex(gateway_raw),
             {"environment": "aws-lab", "run_id": entry["run_id"], "model_alias": "test-model",
-             **{key: expectation[key] for key in ("target_id", "runtime_policy_sha256")}},
+             **{key: expectation["bundles"][side][key] for key in ("target_id", "runtime_policy_sha256")}},
             2112, "", "", isolated_example_auth=True, isolated_target_feed=True,
         )
 
     bundle_coverage = verify_bundle_image_coverage(expectation, {side: workload[side][1] for side in SIDES})
     write_json(receipt_dir / "bundle-image-coverage.json", bundle_coverage)
-    if not bundle_coverage["covers_both_releases"]:
-        raise ValueError("REQ08_VERSIONED_BUNDLE_REQUIRED")
+    inputs = {side: Req08SideDeployment(**{**vars(inputs[side]), "gateway_bundle": bundle_coverage[side]})
+              for side in SIDES}
 
     def preserve(*, side, kind, raw):
         if re.fullmatch(r"[A-Za-z0-9._-]{1,140}", kind) is None:

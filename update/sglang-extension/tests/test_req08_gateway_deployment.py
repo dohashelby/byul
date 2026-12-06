@@ -43,6 +43,18 @@ def gateway_original():
     return canonical_json(manifest), container
 
 
+def test_gateway_start_diagnostic_identifies_stage_without_leaking_input(tmp_path):
+    source = b"def main(*_):\n    raise ValueError('private-example-input')\n"
+    (tmp_path / "req08_gateway_launch.py").write_bytes(source)
+    entry = req08_gateway_deployment._gateway_entry({"req08_gateway_launch.py": sha256_hex(source)})
+    entry = entry.replace(b"Path('/guard-req08')", f"Path({str(tmp_path)!r})".encode())
+    result = subprocess.run([sys.executable, "-S", "-c", entry.decode(), "f" * 64],
+                            capture_output=True, timeout=10)
+    assert result.returncode == 78
+    assert result.stderr == b"SGLANG_REQ08_GATEWAY_START_UNAVAILABLE:launch:VALUEERROR\n"
+    assert b"private-example-input" not in result.stderr
+
+
 @pytest.mark.parametrize("side", ["baseline", "candidate"])
 @pytest.mark.parametrize("existing_run", [False, True])
 def test_owned_gateway_reads_only_its_trial_target_feed(recorded_plan, side, existing_run):

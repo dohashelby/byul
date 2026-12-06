@@ -25,9 +25,10 @@ _HASH = re.compile(r"[a-f0-9]{64}")
 
 
 def _gateway_entry(pins):
-    return (r"""import hashlib, os, sys
+    return (r"""import hashlib, os, re, sys
 from pathlib import Path
 root = Path('/guard-req08')
+phase = 'pins'
 try:
     for name, expected in __PINS__.items():
         path = root / name
@@ -37,11 +38,17 @@ try:
             raw = stream.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024 or hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError
+    phase = 'import'
     sys.path.insert(0, str(root))
     from req08_gateway_launch import main
+    phase = 'launch'
     main(sys.argv[1], sys.argv[2:])
-except Exception:
-    os.write(2, b'SGLANG_REQ08_GATEWAY_START_UNAVAILABLE\n')
+except Exception as error:
+    # Preserve a bounded machine-readable failure stage without paths or input values.
+    code = str(error)
+    if not re.fullmatch(r'(?:SGLANG_|REQ08_)[A-Z0-9_]{3,100}', code):
+        code = type(error).__name__.upper()
+    os.write(2, ('SGLANG_REQ08_GATEWAY_START_UNAVAILABLE:' + phase + ':' + code + '\n').encode())
     sys.exit(78)
 """.replace("__PINS__", repr(pins))).encode()
 

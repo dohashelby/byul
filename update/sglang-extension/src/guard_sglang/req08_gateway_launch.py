@@ -131,16 +131,22 @@ def launch(pin, arguments, *, read, put, context, stopped):
     from req08_permit_wire import GatewayPermitPublisher
 
     initial = json.loads(read(MOUNT / LAUNCH, 65536, pin))
+    standby_timeout = initial.get("standby_timeout_s")
     if (initial.get("schema") != "guard-sglang-req08-gateway-start/1"
             or not re.fullmatch(r"[0-9a-f]{32}", initial["session"])
+            or type(standby_timeout) is not int or not 60 <= standby_timeout <= 1500
             or digest(canonical(arguments)) != initial["argv_sha256"]):
         raise ValueError("REQ08_GATEWAY_START_CHANGED")
     verify_sources(initial["runtime_sources"], read)
+    if "example_auth_sha256" in initial:
+        if initial.get("gateway_data_subpath") != "req08-data-" + initial["session"]:
+            raise ValueError("REQ08_GATEWAY_EXAMPLE_DATA_CHANGED")
+        read(MOUNT / "req08-example-auth.json", 65536, initial["example_auth_sha256"])
     directory = DATA / ("req08-startup-" + initial["session"])
     standby = {"schema": "guard-sglang-req08-gateway-standby/1", "session": initial["session"],
                "version": initial["version"], "start_sha256": pin, "context": context(os.getpid())}
     put(directory / "standby.json", standby)
-    deadline = time.monotonic() + 420
+    deadline = time.monotonic() + standby_timeout
     release = directory / RELEASE
     while not release.exists():
         if time.monotonic() >= deadline or stopped.wait(0.2):

@@ -10,6 +10,7 @@ from guard.runtime.bounded import capture_pipes, strict_json
 from guard.runtime.kubernetes_binding import validate_container_binding, verify_owned_pod
 
 from .req08_campaign import Req08OwnedDeployments
+from .req08_timing import ENGINE_READY_TIMEOUT_S, GATEWAY_READY_TIMEOUT_S, POD_RUNNING_TIMEOUT_S, Req08StageTimeout
 
 
 _NAMESPACE = "serving-lab"
@@ -31,10 +32,13 @@ class Req08KubernetesDeployments:
     def hooks(self):
         return Req08OwnedDeployments(self.stage_node, self.activate, self.wait_ready, self.preserve)
 
-    def _call(self, command, *, value=None, timeout=15):
+    def _call(self, command, *, value=None, timeout=15, readiness_role=None):
         result = self.runner(["kubectl", "--context=" + self.context, "--namespace=" + _NAMESPACE, *command],
             timeout=timeout, env_extra={}, max_stdout_bytes=2 * 1024 * 1024, max_stderr_bytes=4096,
             input_bytes=canonical_json(value) if value is not None else None)
+        if readiness_role is not None and (result["capture"].get("timed_out") is True
+                or b"timed out waiting for the condition" in result["stderr_bytes"].lower()):
+            raise Req08StageTimeout(readiness_role, "ready")
         if result["returncode"] != 0 or result["capture"]["complete"] is not True:
             raise ValueError("SGLANG_REQ08_KUBERNETES_OPERATION_FAILED")
         return strict_json(result["stdout_bytes"], limit=2 * 1024 * 1024)
@@ -92,7 +96,7 @@ class Req08KubernetesDeployments:
                 or applied["metadata"].get("annotations", {}).get(_ANNOTATION) != staged["deployment_sha256"]):
             raise ValueError("SGLANG_REQ08_KUBERNETES_REPLACEMENT_NOT_OBSERVED")
 
-    def _pod(self, role, requested, namespace, timeout=120):
+    def _pod(self, role, requested, namespace, timeout=POD_RUNNING_TIMEOUT_S):
         template = requested["spec"]["template"]
         chosen, = [c for c in template["spec"]["containers"] if c["name"] == role]
         labels = template["metadata"]["labels"]
@@ -129,7 +133,7 @@ class Req08KubernetesDeployments:
             if len(current) > 1:
                 raise ValueError("SGLANG_REQ08_OWNED_POD_AMBIGUOUS")
             time.sleep(0.5)
-        raise ValueError("SGLANG_REQ08_OWNED_POD_NOT_RUNNING")
+        raise Req08StageTimeout(role, "running")
 
     @contextmanager
     def activate(self, *, side, engine, gateway, staged):
@@ -159,6 +163,8 @@ class Req08KubernetesDeployments:
         namespace = self._namespace()
         binding = target["kubernetes"]["engine"] if role == "engine" else target["req08_gateway"]["binding"]
         run = target["kubernetes"]["run_id"] if role == "engine" else target["req08_gateway"]["run_label"]
-        self._call(["wait", "pod/" + binding["pod"], "--for=condition=Ready", "--timeout=150s", "-o", "json"], timeout=155)
+        timeout = ENGINE_READY_TIMEOUT_S if role == "engine" else GATEWAY_READY_TIMEOUT_S
+        self._call(["wait", "pod/" + binding["pod"], "--for=condition=Ready", f"--timeout={timeout}s", "-o", "json"],
+                   timeout=timeout + 5, readiness_role=role)
         pod = self._call(["get", "pod", binding["pod"], "-o", "json"])
         verify_owned_pod(pod, namespace["metadata"], binding, run)

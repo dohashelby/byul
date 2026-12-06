@@ -69,6 +69,17 @@ def _mount(meta):
     return directory
 
 
+def _prepare_cuda_tmp(cache=Path("/cache")):
+    temporary = cache / "tmp"
+    if os.environ.get("TMPDIR") != str(temporary):
+        return
+    if cache.is_symlink() or temporary.is_symlink():
+        raise ValueError("SGLANG_REQ08_CUDA_TMP_INVALID")
+    temporary.mkdir(mode=0o700, exist_ok=True)
+    if not temporary.is_dir() or not os.access(temporary, os.W_OK | os.X_OK):
+        raise ValueError("SGLANG_REQ08_CUDA_TMP_INVALID")
+
+
 def _put(path, document):
     raw = canonical(document)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as stream:
@@ -122,6 +133,7 @@ def install_child():
 def launch(pin, engine_args):
     meta = _load(pin)
     directory = _mount(meta)
+    _prepare_cuda_tmp()
     base = _module("_sglang_req08_prelaunch", ROOT / "guard_lifecycle_base.py", meta["context_source_sha256"])
     context = base._context()
     _put(directory / "standby.json", {

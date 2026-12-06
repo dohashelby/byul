@@ -7,6 +7,8 @@ import stat
 
 from guard.models import canonical_json, sha256_hex
 
+from .req08_example_auth import FILENAME as EXAMPLE_AUTH_FILE
+
 
 _ENGINE_ROOT = PurePosixPath("/srv/serving/guard-env-s")
 _GATEWAY_ROOT = PurePosixPath("/srv/serving/runtime/data")
@@ -80,13 +82,27 @@ def stage_req08_node(*, side, role, manifest, assets, private, preparation):
     else:
         uid = gid = 10000
         session = preparation["session"]
+        expected_private = {"input-path-req08-key.json": preparation["key_sha256"]}
+        data = _GATEWAY_ROOT
+        if "example_auth_sha256" in preparation:
+            selected, = [entry for entry in pod["containers"] if entry["name"] == "gateway"]
+            subpath = preparation.get("gateway_data_subpath")
+            if (subpath != "req08-data-" + session
+                    or not any(mount["name"] == "runtime-data" and mount["subPath"] == subpath
+                               for mount in selected["volumeMounts"]
+                               if mount["mountPath"] == str(_GATEWAY_ROOT))):
+                raise ValueError("SGLANG_REQ08_GATEWAY_NODE_MOUNT_CHANGED")
+            expected_private[EXAMPLE_AUTH_FILE] = preparation["example_auth_sha256"]
+            data = _GATEWAY_ROOT / subpath
         if (declared["runtime-data"] != _GATEWAY_ROOT or not re.fullmatch(r"[a-f0-9]{32}", session)
                 or preparation["gateway_assets_subpath"] != "req08-assets-" + session
                 or preparation["gateway_startup_subpath"] != "req08-startup-" + session
-                or private_pins != {"input-path-req08-key.json": preparation["key_sha256"]}):
+                or private_pins != expected_private):
             raise ValueError("SGLANG_REQ08_GATEWAY_NODE_MOUNT_CHANGED")
         mounted_assets = _GATEWAY_ROOT / preparation["gateway_assets_subpath"]
-        for path in (mounted_assets, _GATEWAY_ROOT / preparation["gateway_startup_subpath"]):
+        for path in (mounted_assets, data, data / preparation["gateway_startup_subpath"]):
+            if path == _GATEWAY_ROOT:
+                continue
             _directory(Path(path), uid, gid)
     for name, raw in {**assets, **private}.items():
         _write(Path(mounted_assets), name, raw, uid, gid)

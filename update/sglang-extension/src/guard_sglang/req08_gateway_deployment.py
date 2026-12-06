@@ -2,7 +2,7 @@
 
 import base64
 import math
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 
 import yaml
@@ -12,7 +12,9 @@ from guard.runtime.kubernetes_http import KubernetesBindingError
 
 from .native_a.sglang_reuse_a_field_review import gateway_source_candidates
 from .native_a.sglang_reuse_a_source_bundle import identity_source_bundle
+from .req08_example_auth import FILENAME as EXAMPLE_AUTH_FILE, Req08ExampleAuth
 from .req08_field import _scope, bound_req08_observation
+from .req08_timing import GATEWAY_STANDBY_TIMEOUT_S
 
 
 _ROOT = "/guard-req08"
@@ -43,7 +45,33 @@ except Exception:
 """.replace("__PINS__", repr(pins))).encode()
 
 
-def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, *, raw, approved_sha256):
+def _isolate_example_auth(pod, gateway, mounts, args, session, auth):
+    if (type(auth) is not Req08ExampleAuth or auth.session != session or len(auth.config) > 65536
+            or args.count("--auth-config") != 1 or "subPath" in mounts[_DATA]):
+        raise ValueError("SGLANG_REQ08_EXAMPLE_GATEWAY_UNBOUND")
+    position = args.index("--auth-config") + 1
+    if position >= len(args):
+        raise ValueError("SGLANG_REQ08_EXAMPLE_GATEWAY_UNBOUND")
+    original_auth_path = PurePosixPath(args[position])
+    auth_mounts = [mount for path, mount in mounts.items()
+                   if original_auth_path.is_relative_to(PurePosixPath(path))]
+    volumes = {volume["name"]: volume for volume in pod["volumes"]}
+    if (len(auth_mounts) != 1 or "secret" not in volumes.get(auth_mounts[0]["name"], {})
+            or original_auth_path.name != "auth.json"):
+        raise ValueError("SGLANG_REQ08_EXAMPLE_GATEWAY_UNBOUND")
+    old_mount, = auth_mounts
+    gateway["volumeMounts"].remove(old_mount)
+    if not any(mount["name"] == old_mount["name"] for container in pod["containers"]
+               for mount in container.get("volumeMounts", [])):
+        pod["volumes"].remove(volumes[old_mount["name"]])
+    args[position] = _ROOT + "/" + EXAMPLE_AUTH_FILE
+    data = "req08-data-" + session
+    mounts[_DATA]["subPath"] = data
+    return {"gateway_data_subpath": data, "example_auth_sha256": sha256_hex(auth.config)}
+
+
+def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, *, raw, approved_sha256,
+                                     example_auth=None):
     """Keep the original Gateway image, flags, namespace and private runtime data volume."""
     plan, _, env, _ = _scope(store, plan_ref, side)
     engine_session = engine_preparation["session"]
@@ -70,6 +98,7 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
     except (TypeError, KeyError, ValueError, IndexError, AttributeError):
         raise ValueError("SGLANG_REQ08_GATEWAY_DEPLOYMENT_UNBOUND") from None
     session = engine_session["session"]
+    isolation = {} if example_auth is None else _isolate_example_auth(pod, gateway, mounts, args, session, example_auth)
     assets = identity_source_bundle(include_sealed=False)["assets"]
     root = Path(__file__).parent
     for filename in ("sglang_reuse_a_gateway_case_binding.py", "sglang_reuse_a_gateway_permits.py",
@@ -81,6 +110,8 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
         "schema": "guard-sglang-req08-gateway-start/1", "session": session, "version": env.engine.version,
         "argv_sha256": sha256_hex(canonical_json(args)), "runtime_sources": gateway_source_candidates()["sources"],
         "key_sha256": engine_session["private_files"]["input-path-req08-key.json"]["sha256"],
+        "standby_timeout_s": GATEWAY_STANDBY_TIMEOUT_S,
+        **isolation,
     }
     assets["gateway-start.json"] = canonical_json(meta)
     pins = {name: sha256_hex(body) for name, body in assets.items()}
@@ -97,6 +128,7 @@ def prepare_req08_gateway_deployment(store, plan_ref, side, engine_preparation, 
         "runtime_sources_sha256": sha256_hex(canonical_json(meta["runtime_sources"])),
         "asset_sha256": {name: sha256_hex(body) for name, body in assets.items()},
         "key_sha256": meta["key_sha256"],
+        **isolation,
     }
 
 

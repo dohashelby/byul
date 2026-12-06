@@ -9,10 +9,13 @@ from guard.store import Store
 
 from .req08_env_s_gateway import Req08EnvironmentSGateway
 from .req08_env_s_startup import Req08StartupControl, prepare_req08_env_s_deployment
+from .req08_example_auth import FILENAME as EXAMPLE_AUTH_FILE, create_example_auth
 from .req08_field import _scope
 from .req08_gateway_deployment import Req08GatewayControl, prepare_req08_gateway_deployment
+from .req08_http_wire import AUTHORIZATION
 from .req08_qualification import Req08Qualification, capture_req08_engine_sources
 from .req08_run import Req08Target, execute_req08_run
+from .req08_timing import OBSERVATION_WINDOW_S, Req08StartupBlocked
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,7 @@ class Req08SideDeployment:
     engine_window: int
     inference_authorization: str = field(repr=False)
     journal_authorization: str = field(repr=False)
+    isolated_example_auth: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,14 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
         label = side.value
         _, _, env, _ = _scope(store, selected_plan, label)
         item = sides[label]
+        if type(item.isolated_example_auth) is not bool:
+            raise ValueError("SGLANG_REQ08_EXAMPLE_AUTH_MODE_INVALID")
+        inference, journal = item.inference_authorization, item.journal_authorization
+        if item.isolated_example_auth and (inference or journal):
+            raise ValueError("SGLANG_REQ08_EXAMPLE_AUTH_CONFLICT")
+        if not item.isolated_example_auth and any(
+                type(header) is not str or AUTHORIZATION.fullmatch(header) is None for header in (inference, journal)):
+            raise Req08StartupBlocked("SGLANG_REQ08_GATEWAY_AUTH_INPUT_UNAVAILABLE")
 
         def preserve(kind, raw):
             deployer.preserve(side=label, kind=kind, raw=raw)
@@ -79,12 +91,19 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
         engine, engine_assets, private, engine_prep = prepare_req08_env_s_deployment(
             store, selected_plan, label, rendered_deployment=item.engine_original, workload_entry=item.engine_receipt,
         )
+        gateway_expected, gateway_private, example_auth = item.gateway_expected, private, None
+        if item.isolated_example_auth:
+            example_auth = create_example_auth(engine_prep["session"]["session"], gateway_expected.get("model_alias"))
+            inference, journal = example_auth.inference, example_auth.journal
+            gateway_expected = {**gateway_expected, "principal_sha256": example_auth.principal_sha256}
+            gateway_private = {**private, EXAMPLE_AUTH_FILE: example_auth.config}
         gateway, gateway_assets, gateway_prep = prepare_req08_gateway_deployment(
             store, selected_plan, label, engine_prep, raw=item.gateway_original, approved_sha256=item.gateway_original_sha256,
+            example_auth=example_auth,
         )
         staged = {
             "engine": _stage(deployer, label, "engine", engine, engine_assets, private, engine_prep),
-            "gateway": _stage(deployer, label, "gateway", gateway, gateway_assets, private, gateway_prep),
+            "gateway": _stage(deployer, label, "gateway", gateway, gateway_assets, gateway_private, gateway_prep),
         }
         preserve("staged-workloads", canonical_json(staged))
         with deployer.activate(side=label, engine=engine, gateway=gateway, staged=staged) as target:
@@ -95,14 +114,17 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
             standby_clock = startup.standby_monotonic()
             observer = startup.release(private=private, source_manifest_sha256=sha256_hex(canonical_json(sources)),
                                        attempt_id=selected_attempt,
-                                       window_ns={"start_ns": standby_clock, "end_ns": standby_clock + 600_000_000_000},
+                                       window_ns={"start_ns": standby_clock,
+                                                  "end_ns": standby_clock + OBSERVATION_WINDOW_S * 1_000_000_000},
                                        preserve=preserve)
             deployer.wait_ready(side=label, role="engine", target=target)
+            routes = Req08EnvironmentSGateway(target, env)
             gateway_control = Req08GatewayControl(routes, gateway_prep)
-            gateway_control.release(store, selected_plan, label, observer, expected=item.gateway_expected, preserve=preserve)
+            gateway_control.release(store, selected_plan, label, observer, expected=gateway_expected, preserve=preserve)
             deployer.wait_ready(side=label, role="gateway", target=target)
+            routes = Req08EnvironmentSGateway(target, env)
             routes._verify()
-            gateway_control.routes = Req08EnvironmentSGateway(target, env)
+            gateway_control.routes = routes
             verifier = Req08Qualification(gateway_control, startup, observer, sources, preserve)
             key_file, = private.values()
 
@@ -116,7 +138,7 @@ def execute_req08_env_s_campaign(store_path, plan_ref, *, attempt_id, sides, dep
             with Req08Target.open_env_s(
                 store, selected_plan, label, target=target, observer=observer, startup_control=startup,
                 private_key_file=key_file, expected=verifier.expected, engine_window=item.engine_window,
-                inference_authorization=item.inference_authorization, journal_authorization=item.journal_authorization,
+                inference_authorization=inference, journal_authorization=journal,
                 preserve_startup=preserve, preserve_http=preserve_http, preserve_native=verifier.retain_native,
                 qualify_gateway=verifier.qualify_gateway, verify_normal=verifier.verify_normal, verify_path=verifier.verify_path,
                 target_identity=verifier.target_identity,

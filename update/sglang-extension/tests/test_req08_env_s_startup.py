@@ -247,3 +247,16 @@ def test_foreign_signature_cannot_be_written_to_engine(monkeypatch):
     with pytest.raises(KubernetesBindingError):
         relay._relay("0-before", req08_permit_relay.Event())
     assert calls == [("gateway", "read")] and not relay.receipts
+
+
+def test_cold_cache_creates_declared_cuda_tmp_before_launch(monkeypatch, tmp_path):
+    from guard_sglang.req08_start_agent import _prepare_cuda_tmp
+
+    temporary = tmp_path / "tmp"
+    monkeypatch.setenv("TMPDIR", str(temporary))
+    _prepare_cuda_tmp(tmp_path)
+    assert temporary.is_dir()
+    _prepare_cuda_tmp(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "independent"))
+    _prepare_cuda_tmp(tmp_path)
+    assert not (tmp_path / "independent").exists()

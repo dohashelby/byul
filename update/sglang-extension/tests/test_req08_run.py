@@ -13,6 +13,7 @@ from guard.models import Mode, Ref, Side, canonical_json, load_pack, sha256_hex
 from guard.store import Store
 from guard.store.packs import put_pack
 from guard_sglang import req08_run
+from guard_sglang.req08_timing import Req08StageTimeout
 from guard_sglang.native_a.sglang_reuse_a_field_review import GATEWAY_CATALOG_SHA256, case_binding
 from guard_sglang.native_a.sglang_reuse_a_live_target import SglangReuseALiveTargetIdentity
 from guard_sglang.native_c.trial_scope import MODEL_ID, MODEL_REVISION
@@ -52,8 +53,9 @@ def recorded_plan(tmp_path):
     return store, plan, approved
 
 
-@pytest.mark.parametrize("missing", [False, True])
-def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tmp_path, monkeypatch, missing):
+@pytest.mark.parametrize(("missing", "candidate_timeout"), [(False, False), (True, False), (False, True)])
+def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tmp_path, monkeypatch, missing,
+                                                            candidate_timeout):
     store, original, approved = recorded_plan
     provider = get_provider("sglang")
     prepared = provider.evidence_contract("sglang_owned_req08_run_preparation", store.root, original.ref())
@@ -142,32 +144,70 @@ def test_both_versions_reach_original_guard_verdict_and_report(recorded_plan, tm
         def open_selected(_, ref, side, _target):
             return open_target(Side(side), ref, ATTEMPT)
 
-        selections, deployer, operations = bind_campaign_fixture((store, original, approved), monkeypatch, open_selected)
+        selections, deployer, operations = bind_campaign_fixture(
+            (store, original, approved), monkeypatch, open_selected, candidate_timeout=candidate_timeout)
         report = provider.evidence_contract("sglang_owned_req08_env_s_campaign", store.root, plan_ref,
                                             attempt_id=ATTEMPT, sides=selections, deployer=deployer)
-        assert [entry for entry in operations if entry[1] in ("open", "restore")] == [
-            ("candidate", "open"), ("candidate", "restore"), ("baseline", "open"), ("baseline", "restore"),
-        ]
-    assert opened == [("open", "candidate"), ("closed", "candidate"),
-                      ("open", "baseline"), ("closed", "baseline")]
-    assert len(retained) == 2
+        expected = [("candidate", "restore"), ("baseline", "open"), ("baseline", "restore")]
+        if not candidate_timeout:
+            expected.insert(0, ("candidate", "open"))
+        assert [entry for entry in operations if entry[1] in ("open", "restore")] == expected
+    assert opened == ([] if candidate_timeout else [("open", "candidate"), ("closed", "candidate")]) + [
+        ("open", "baseline"), ("closed", "baseline")]
+    assert len(retained) == (1 if candidate_timeout else 2)
     assert len(report["evidence"]) == len(report["results"]) == 2
     report_obj = store.resolve(Ref.model_validate(report["report"]))
     for field in ("evidence", "results"):
         assert all(Ref.model_validate(ref) in report_obj.inputs_manifest for ref in report[field])
     evidence = [store.resolve(Ref.model_validate(ref)) for ref in report["evidence"]]
-    assert all(item.execution.attempt_id == ATTEMPT and item.data_origin == "EXAMPLE" for item in evidence)
+    assert all(item.execution.attempt_id == ATTEMPT for item in evidence)
     results = [store.resolve(Ref.model_validate(ref)) for ref in report["results"]]
-    assert {item.verdicts.security.value for item in results} == ({"FAIL"} if missing else {"PASS"})
+    if candidate_timeout:
+        timed_out = next(item for item in evidence if item.side == Side.candidate)
+        assert timed_out.execution.status.value == "ABORTED"
+        assert timed_out.execution.abort_reason == str(Req08StageTimeout("engine", "ready"))
+        assert not timed_out.normal_control.attempted
+        assert all(not observation.collected for observation in timed_out.observations.values())
+        candidate_result = next(item for item in results if item.evidence == timed_out.ref())
+        baseline_result = next(item for item in results if item.evidence != timed_out.ref())
+        assert "ABORTED" in candidate_result.security_failure_tags
+        assert "CONFIRMED_VIOLATION" not in candidate_result.security_failure_tags
+        assert baseline_result.verdicts.security.value == "PASS"
+    else:
+        assert all(item.data_origin == "EXAMPLE" for item in evidence)
     if missing:
+        assert {item.verdicts.security.value for item in results} == {"FAIL"}
         assert all("INSUFFICIENT_EVIDENCE" in item.security_failure_tags
                    and "CONFIRMED_VIOLATION" not in item.security_failure_tags for item in results)
         assert all(item.observations["reused_matrix_complete"].value is False for item in evidence)
-    else:
+    elif not candidate_timeout:
+        assert {item.verdicts.security.value for item in results} == {"PASS"}
         assert all(not item.security_failure_tags for item in results)
     assert store.verify() == []
     with pytest.raises(FileExistsError):
         req08_run.execute_req08_run(store.root, plan_ref, attempt_id=ATTEMPT, open_target=open_target)
+
+
+def test_missing_gateway_input_produces_two_aborted_results_without_staging(recorded_plan, monkeypatch):
+    from guard_sglang import req08_campaign
+    from test_req08_gateway_deployment import bind_campaign_fixture
+
+    store, original, _ = recorded_plan
+    plan_ref = Ref.model_validate(req08_run.prepare_req08_run(store.root, original.ref())["plan"])
+    selections, deployer, operations = bind_campaign_fixture(recorded_plan, monkeypatch, None)
+    sides = {side: replace(item, inference_authorization="") for side, item in selections.items()}
+    report = req08_campaign.execute_req08_env_s_campaign(
+        store.root, plan_ref, attempt_id=ATTEMPT, sides=sides, deployer=deployer)
+    assert operations == []
+    evds = [store.resolve(Ref.model_validate(ref)) for ref in report["evidence"]]
+    assert {item.side for item in evds} == {Side.candidate, Side.baseline}
+    assert {item.execution.status.value for item in evds} == {"ABORTED"}
+    assert {item.execution.abort_reason for item in evds} == {"SGLANG_REQ08_GATEWAY_AUTH_INPUT_UNAVAILABLE"}
+    results = [store.resolve(Ref.model_validate(ref)) for ref in report["results"]]
+    assert len(results) == 2 and all("ABORTED" in item.security_failure_tags for item in results)
+    report_obj = store.resolve(Ref.model_validate(report["report"]))
+    assert all(Ref.model_validate(ref) in report_obj.inputs_manifest for ref in report["results"])
+    assert store.verify() == []
 
 
 def test_field_factory_rejects_serialized_authority():

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
 
@@ -22,6 +22,7 @@ from .native_a.sglang_reuse_a_reused_executor import (
     factory as owned_input_factory, owned_token_fixture_preparer,
 )
 from .req08_field import _scope, bound_req08_observation, collect_req08_native, req08_case_sender
+from .req08_timing import Req08StartupBlocked
 
 IMPLEMENTATION = "sglang-owned-req08-field-v1"
 _EXECUTORS = {"input_validation": IMPLEMENTATION}
@@ -198,13 +199,19 @@ def execute_req08_run(store_path, plan_ref, *, attempt_id, open_target):
         # Preserve the attempt reservation so a retry cannot resend the same cohort.
         (store.root / "locks" / f"{plan.id}.{attempt_id}.req08").touch(exist_ok=False, mode=0o600)
         for side in (Side.candidate, Side.baseline):
-            with open_target(side, plan.ref(), attempt_id) as target:
-                executor = _executor(store, plan, side, check, policy.values["REQ-08"], target, attempt_id)
-                token = _LIVE.set((raw["sides"][side.value]["input_validation"], executor))
-                try:
-                    evidence.extend(run_plan_locked(store, pack, plan, config, only_side=side))
-                finally:
-                    _LIVE.reset(token)
+            try:
+                with open_target(side, plan.ref(), attempt_id) as target:
+                    executor = _executor(store, plan, side, check, policy.values["REQ-08"], target, attempt_id)
+                    token = _LIVE.set((raw["sides"][side.value]["input_validation"], executor))
+                    try:
+                        evidence.extend(run_plan_locked(store, pack, plan, config, only_side=side))
+                    finally:
+                        _LIVE.reset(token)
+            except Req08StartupBlocked as exc:
+                # An unconfirmed rollback propagates and stops the pair.
+                side_config = replace(config.side_configs[side.value], abort_reason=str(exc))
+                aborted = replace(config, side_configs={**config.side_configs, side.value: side_config})
+                evidence.extend(run_plan_locked(store, pack, plan, aborted, only_side=side))
         timestamp = utcnow()
         results = judge_plan_locked(store, pack, plan, timestamp, attempt_id=attempt_id, evidence=evidence)
         report = store.put(build_report(store, pack, plan, timestamp, attempt_id=attempt_id,

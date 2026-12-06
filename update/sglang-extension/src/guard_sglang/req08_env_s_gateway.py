@@ -14,6 +14,8 @@ from guard.runtime.bounded import capture_pipes, strict_json
 from guard.runtime.kubernetes_binding import validate_container_binding, verify_owned_pod
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP, REQUEST_BINDING_PROFILE
 
+from .req08_timing import REQUEST_WINDOW_S
+
 
 _PORT_LINE = re.compile(rb"Forwarding from 127\.0\.0\.1:([0-9]{1,5}) -> 8080\r?\n")
 
@@ -62,7 +64,7 @@ class Req08EnvironmentSGateway:
     """Verify the real Gateway Pod around a loopback request and engine readiness."""
 
     def __init__(self, target, env, *, runner=None):
-        self.base = KubernetesHTTP(target, env, duration=300, profile=REQUEST_BINDING_PROFILE, runner=runner)
+        self.base = KubernetesHTTP(target, env, duration=REQUEST_WINDOW_S, profile=REQUEST_BINDING_PROFILE, runner=runner)
         self.engine = self.base.endpoint
         self.api_model = self.base.api_model
         self.target_sha256 = self.base.target_sha256

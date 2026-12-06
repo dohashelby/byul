@@ -12,8 +12,14 @@ from types import SimpleNamespace
 import pytest
 
 from guard.models import canonical_json, sha256_hex
+from guard.runtime.bounded import strict_json
 from guard_sglang import req08_campaign, req08_gateway_deployment, req08_gateway_launch, req08_start_agent
+from guard_sglang.req08_example_auth import FILENAME as EXAMPLE_AUTH_FILE, create_example_auth
 from guard_sglang.req08_kubernetes_deployment import Req08KubernetesDeployments
+from guard_sglang.req08_timing import (
+    ENGINE_READY_TIMEOUT_S, GATEWAY_READY_TIMEOUT_S, GATEWAY_STANDBY_TIMEOUT_S, OBSERVATION_WINDOW_S,
+    REQUEST_WINDOW_S, Req08StageTimeout,
+)
 from guard_sglang.req08_qualification import MODEL_MODULE, MODEL_SOURCE, Req08Qualification
 from guard_sglang.native_a.sglang_reuse_a_field_review import gateway_source_candidates
 from test_native_a_exact_asgi import fixture as exact_scope
@@ -24,12 +30,16 @@ from test_req08_run import ATTEMPT, healthy_gateway_target, recorded_plan
 def gateway_original():
     image = "example.local/runtime@sha256:" + "a" * 64
     container = {"name": "gateway", "image": image,
-        "args": ["mvp", "--backend", "sglang", "--data-dir", "/srv/serving/runtime/data", "--policy-bundle", "/approved"],
-        "volumeMounts": [{"name": "runtime-data", "mountPath": "/srv/serving/runtime/data"}]}
+        "args": ["mvp", "--backend", "sglang", "--data-dir", "/srv/serving/runtime/data", "--policy-bundle", "/approved",
+                 "--auth-config", "/run/serving/auth/auth.json"],
+        "volumeMounts": [{"name": "runtime-data", "mountPath": "/srv/serving/runtime/data"},
+                         {"name": "auth", "mountPath": "/run/serving/auth", "readOnly": True}]}
     manifest = {"kind": "Deployment", "metadata": {"name": "serving-gateway", "namespace": "serving-lab"},
         "spec": {"replicas": 1, "strategy": {"type": "Recreate"}, "template": {"metadata": {"labels": {"app": "serving-gateway"}},
             "spec": {"serviceAccountName": "gateway", "automountServiceAccountToken": False,
-                     "securityContext": {"runAsUser": 10000}, "containers": [container]}}}}
+                     "securityContext": {"runAsUser": 10000}, "containers": [container],
+                     "volumes": [{"name": "runtime-data", "hostPath": {"path": "/srv/serving/runtime/data"}},
+                                 {"name": "auth", "secret": {"secretName": "serving-gateway-auth"}}]}}}}
     return canonical_json(manifest), container
 
 
@@ -48,6 +58,7 @@ def test_gateway_overlay_keeps_original_runtime_arguments_and_uses_the_engine_se
     assert selected["command"][:3] == ["python3", "-S", "/guard-req08/launch-req08-gateway.py"]
     assert proof["session"] == engine["session"]["session"] and proof["version"] == env.engine.version
     assert private.keys().isdisjoint(assets)
+    assert strict_json(assets["gateway-start.json"])["standby_timeout_s"] == GATEWAY_STANDBY_TIMEOUT_S
     assert "owned_a/sglang_reuse_a_live_target.py" in assets
     compile(assets["launch-req08-gateway.py"], "gateway-start", "exec")
     for name, body in assets.items():
@@ -78,6 +89,62 @@ def test_original_runtime_source_and_gateway_factory_without_global_replacement(
     )
     assert issubclass(selected, GatewayApp) and selected.start is GatewayApp.start
     assert sys.modules[GatewayApp.__module__].GatewayApp is before
+
+
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_example_gateway_credentials_only_use_the_selected_private_mount(recorded_plan, tmp_path, monkeypatch, side):
+    from serving_runtime.gateway.auth import CHAT_ROUTE, load_auth
+    from guard_sglang import req08_node_staging
+
+    store, plan, _ = recorded_plan
+    env = store.resolve(plan.inputs.environments[0 if side == "baseline" else 1])
+    raw, engine_entry, _ = workload(env)
+    _, _, private, engine = req08_campaign.prepare_req08_env_s_deployment(
+        store, plan.ref(), side, rendered_deployment=raw, workload_entry=engine_entry)
+    session = engine["session"]["session"]
+    auth = create_example_auth(session, "test-model")
+    gateway_raw, _ = gateway_original()
+    manifest, assets, prepared = req08_gateway_deployment.prepare_req08_gateway_deployment(
+        store, plan.ref(), side, engine, raw=gateway_raw, approved_sha256=sha256_hex(gateway_raw), example_auth=auth)
+    pod = manifest["spec"]["template"]["spec"]
+    container, = pod["containers"]
+    data, extras = container["volumeMounts"]
+    assert data["subPath"] == "req08-data-" + session
+    assert extras["subPath"] == "req08-assets-" + session
+    assert "serving-gateway-auth" not in canonical_json(manifest).decode()
+    assert container["args"][container["args"].index("--auth-config") + 1] == "/guard-req08/" + EXAMPLE_AUTH_FILE
+    assert prepared["example_auth_sha256"] == sha256_hex(auth.config)
+    secret_bytes = [auth.inference.split()[1].encode(), auth.journal.split()[1].encode()]
+    assert not any(token in body for token in secret_bytes for body in [auth.config, *assets.values()])
+    assert EXAMPLE_AUTH_FILE not in assets and EXAMPLE_AUTH_FILE not in private
+
+    path = tmp_path / EXAMPLE_AUTH_FILE
+    path.write_bytes(auth.config)
+    config = load_auth(path)
+    assert config.state == "ok"
+    assert config.authorize_read(None)[0] == 401
+    assert config.authorize_read(auth.inference)[0] == 403
+    assert config.authorize_read(auth.journal) is None
+    actor = config.authenticate(auth.inference).principal
+    assert sha256_hex(actor.principal_id.encode()) == auth.principal_sha256
+    assert actor.allowed_models == ("test-model",)
+    assert config.roles_for(CHAT_ROUTE) == ("inference",)
+    assert config.authenticate(auth.journal).principal.roles == ("viewer",)
+
+    directories = []
+    staged_files = {}
+    monkeypatch.setattr(req08_node_staging, "os", SimpleNamespace(name="posix", geteuid=lambda: 0))
+    monkeypatch.setattr(req08_node_staging, "_directory", lambda path, *_: directories.append(path))
+    monkeypatch.setattr(req08_node_staging, "_write",
+                        lambda _directory, name, data, *_ownership: staged_files.update({name: data}))
+    selected_private = {**private, EXAMPLE_AUTH_FILE: auth.config}
+    req08_node_staging.stage_req08_node(side=side, role="gateway", manifest=manifest, assets=assets,
+                                      private=selected_private, preparation=prepared)
+    assert staged_files[EXAMPLE_AUTH_FILE] == auth.config
+    assert [path.name for path in directories] == [
+        "req08-assets-" + session, "req08-data-" + session, "req08-startup-" + session,
+    ]
+    assert directories[2].parent == directories[1]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="existing Runtime private journal is Linux-only")
@@ -156,6 +223,29 @@ def test_owned_kubernetes_replacement_restores_and_does_not_overwrite_other_edit
     assert active["spec"]["template"]["spec"]["containers"][0]["args"][-1] == "--another-owner"
 
 
+@pytest.mark.parametrize("role,wait_seconds", [("engine", 900), ("gateway", 180)])
+def test_ready_wait_uses_role_budget_and_distinguishes_permission_errors(monkeypatch, role, wait_seconds):
+    timeout = True
+
+    def runner(argv, **options):
+        assert "pod/owned" in argv
+        assert f"--timeout={wait_seconds}s" in argv
+        assert options["timeout"] == wait_seconds + 5
+        stderr = b"error: timed out waiting for the condition" if timeout else b"Error from server (Forbidden)"
+        return {"returncode": 1, "capture": {"complete": True, "timed_out": False}, "stderr_bytes": stderr}
+
+    driver = Req08KubernetesDeployments(context="fixture", namespace_uid="fixture",
+        seeds={"baseline": {}, "candidate": {}}, stage_node=lambda **_: None, preserve=lambda **_: None, runner=runner)
+    monkeypatch.setattr(driver, "_namespace", lambda: {"metadata": {}})
+    target = {"kubernetes": {"engine": {"pod": "owned"}, "run_id": "fixture"},
+              "req08_gateway": {"binding": {"pod": "owned"}, "run_label": "fixture"}}
+    with pytest.raises(Req08StageTimeout, match=f"{role.upper()}_READY_TIMEOUT"):
+        driver.wait_ready(side="candidate", role=role, target=target)
+    timeout = False
+    with pytest.raises(ValueError, match="KUBERNETES_OPERATION_FAILED"):
+        driver.wait_ready(side="candidate", role=role, target=target)
+
+
 def test_gateway_scope_uses_confirmation_at_admission_and_checks_both_originals():
     actor, rid, case_id = "owned-example", "c" * 32, "0-before"
     original_target = healthy_gateway_target("2026-12-05T04:30:00Z")
@@ -232,10 +322,11 @@ def test_native_qualifier_requires_the_bound_worker_and_same_original_membership
     assert bool(retained) is (changed is None)
 
 
-def bind_campaign_fixture(recorded_plan, monkeypatch, open_selected):
+def bind_campaign_fixture(recorded_plan, monkeypatch, open_selected, *, candidate_timeout=False):
     store, plan, _ = recorded_plan
     events = []
     owner_inputs = {}
+    clock = 0
     for side, ref in zip(("baseline", "candidate"), plan.inputs.environments, strict=True):
         env = store.resolve(ref)
         raw, engine_entry, _ = workload(env)
@@ -259,13 +350,19 @@ def bind_campaign_fixture(recorded_plan, monkeypatch, open_selected):
             events.append((side, "restore"))
 
     def wait_ready(*, side, role, **_):
+        nonlocal clock
         events.append((side, "ready-" + role))
+        clock += ENGINE_READY_TIMEOUT_S if role == "engine" else GATEWAY_READY_TIMEOUT_S
+        if candidate_timeout and side == "candidate" and role == "engine":
+            raise Req08StageTimeout(role, "ready")
 
     class Routes:
         def __init__(self, target, env):
             self.side = target["side"]
+            self.created = clock
 
         def _verify(self, *, require_ready=True):
+            assert clock - self.created < REQUEST_WINDOW_S
             events.append((self.side, "bound-ready" if require_ready else "bound-standby"))
 
     class Startup:
@@ -278,13 +375,16 @@ def bind_campaign_fixture(recorded_plan, monkeypatch, open_selected):
         def release(self, *, window_ns, **_):
             events.append((self.side, "release-engine"))
             assert window_ns["start_ns"] == 1
+            assert window_ns["end_ns"] == 1 + OBSERVATION_WINDOW_S * 1_000_000_000
             return {"side": self.side}
 
     class Gateway:
         def __init__(self, routes, prepared):
             self.side = routes.side
+            self.routes = routes
 
         def release(self, *args, **kwargs):
+            assert clock - self.routes.created < REQUEST_WINDOW_S
             events.append((self.side, "release-gateway"))
 
     class Verifier:
@@ -311,7 +411,8 @@ def bind_campaign_fixture(recorded_plan, monkeypatch, open_selected):
     return owner_inputs, deployer, events
 
 
-def test_campaign_sequences_engine_and_gateway_before_opening_both_version_targets(recorded_plan, monkeypatch):
+@pytest.mark.parametrize("isolated", [False, True])
+def test_campaign_sequences_engine_and_gateway_before_opening_both_version_targets(recorded_plan, monkeypatch, isolated):
     store, plan, _ = recorded_plan
 
     @contextmanager
@@ -319,6 +420,28 @@ def test_campaign_sequences_engine_and_gateway_before_opening_both_version_targe
         yield target
 
     owner_inputs, deployer, events = bind_campaign_fixture(recorded_plan, monkeypatch, open_selected)
+    if isolated:
+        owner_inputs = {side: replace(item, isolated_example_auth=True, inference_authorization="",
+                                     journal_authorization="", gateway_expected={"model_alias": "test-model"})
+                        for side, item in owner_inputs.items()}
+    gateway_auth = {}
+    open_env_s = req08_campaign.Req08Target.open_env_s
+    stage = deployer.stage
+
+    def capture_stage(**settings):
+        if isolated and settings["role"] == "gateway":
+            gateway_auth[settings["side"]] = strict_json(settings["private"][EXAMPLE_AUTH_FILE])
+        return stage(**settings)
+
+    def capture_open(store, plan_ref, side, **settings):
+        if isolated:
+            principal, reader = gateway_auth[side]["principals"]
+            for key, authorization in (("inference_authorization", principal), ("journal_authorization", reader)):
+                assert sha256_hex(settings[key].removeprefix("Bearer ").encode()) == authorization["token_sha256"]
+        return open_env_s(store, plan_ref, side, **settings)
+
+    deployer = replace(deployer, stage=capture_stage)
+    monkeypatch.setattr(req08_campaign.Req08Target, "open_env_s", capture_open)
 
     def run(store_path, plan_ref, *, attempt_id, open_target):
         for side in ("candidate", "baseline"):
@@ -333,3 +456,5 @@ def test_campaign_sequences_engine_and_gateway_before_opening_both_version_targe
     order = ["stage-engine", "stage-gateway", "activate", "bound-standby", "release-engine", "ready-engine",
              "release-gateway", "ready-gateway", "bound-ready", "qualify", "open", "run", "restore"]
     assert events == [(side, step) for side in ("candidate", "baseline") for step in order]
+    if isolated:
+        assert gateway_auth["candidate"]["auth_ref"] != gateway_auth["baseline"]["auth_ref"]

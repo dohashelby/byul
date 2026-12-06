@@ -3,6 +3,7 @@
 import base64
 import os
 from pathlib import Path
+import re
 
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
@@ -55,6 +56,20 @@ def _deployment(raw, entry, env, *, startup_hash):
         engine, = [container for container in pod["containers"] if container["name"] == "engine"]
         mounts = {mount["mountPath"]: mount for mount in engine["volumeMounts"]}
         args = engine["args"]
+        command = engine["command"]
+        original_commands = (["python3", "/guard-lifecycle/launch.py"],
+                             ["python3", "-I", "-m", "sglang.launch_server"])
+        if command == ["python3", "/guard-lifecycle/combined-launch.py"]:
+            # The older Environment S renderer also emits this command. Its
+            # receipt must identify both originals before replacing the entry.
+            for name in ("combined-launch.py", "combined-bootstrap.py"):
+                pin = entry["assets"][name]
+                if (type(pin) is not dict or set(pin) != {"bytes", "sha256"}
+                        or type(pin["bytes"]) is not int or not 0 < pin["bytes"] <= 262144
+                        or type(pin["sha256"]) is not str or re.fullmatch(r"[a-f0-9]{64}", pin["sha256"]) is None):
+                    raise ValueError
+        elif command not in original_commands:
+            raise ValueError
         if (workload["kind"] != "Deployment" or workload["metadata"] != {"name": "serving-engine", "namespace": "serving-lab"}
                 or workload["spec"]["replicas"] != 1 or workload["spec"]["strategy"] != {"type": "Recreate"}
                 or template["metadata"]["labels"]["guard.run"] != entry["run_id"]
@@ -64,8 +79,6 @@ def _deployment(raw, entry, env, *, startup_hash):
                 or "--served-model-name" not in args or "--config" not in args
                 or [args[args.index(name) + 1] for name in
                     ("--tensor-parallel-size", "--pipeline-parallel-size", "--data-parallel-size")] != ["1", "1", "1"]
-                or engine["command"] not in (["python3", "/guard-lifecycle/launch.py"],
-                                             ["python3", "-I", "-m", "sglang.launch_server"])
                 or engine["readinessProbe"]["httpGet"] != {"path": "/ready", "port": "http"}
                 or mounts[ROOT] != {"name": "guard-sensor-assets", "mountPath": ROOT, "readOnly": True}
                 or mounts[ROOT + "/data"] != {"name": "guard-sensor-data", "mountPath": ROOT + "/data"}):

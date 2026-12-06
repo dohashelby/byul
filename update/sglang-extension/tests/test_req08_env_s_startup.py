@@ -85,6 +85,35 @@ def test_selected_loopback_tunnel_port_cannot_be_replaced_by_external_listener()
         req08_env_s_gateway._ready_port(result)
 
 
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_combined_environment_s_workload_requires_original_asset_pins(recorded_plan, side):
+    import json
+
+    store, plan, _ = recorded_plan
+    env = store.resolve(plan.inputs.environments[0 if side == "baseline" else 1])
+    raw, receipt, original = workload(env)
+    manifest = json.loads(raw)
+    engine, = manifest["spec"]["template"]["spec"]["containers"]
+    engine["command"] = ["python3", "/guard-lifecycle/combined-launch.py"]
+    combined = canonical_json(manifest)
+    entrance = {**receipt, "deployment_sha256": sha256_hex(combined)}
+
+    def prepare(row):
+        return req08_env_s_startup.prepare_req08_env_s_deployment(
+            store, plan.ref(), side, rendered_deployment=combined, workload_entry=row,
+        )
+
+    with pytest.raises(ValueError, match="DEPLOYMENT_INPUT_UNBOUND"):
+        prepare(entrance)
+    pins = {name: {"bytes": len(name), "sha256": sha256_hex(name.encode())}
+            for name in ("combined-launch.py", "combined-bootstrap.py")}
+    staged, _, _, _ = prepare({**entrance, "assets": pins})
+    chosen, = staged["spec"]["template"]["spec"]["containers"]
+    assert chosen["args"] == original["args"]
+    assert chosen["image"] == original["image"]
+    assert chosen["command"][1] == "/guard-lifecycle/req08-launch.py"
+
+
 def test_deployment_cli_stages_keys_separately(recorded_plan, tmp_path):
     store, plan, _ = recorded_plan
     env = store.resolve(plan.inputs.environments[0])

@@ -713,7 +713,7 @@ def test_the_closed_sensor_mount_list_is_the_products_and_its_flag_is_read_only(
     assert front.SENSOR_MOUNTS is sensor_chain.OVERLAY_MOUNTS
     assert front.REQUIRED_MOUNTS is sensor_chain.REQUIRED_MOUNTS and front.PART_MOUNTS is sensor_chain.PART_MOUNTS
     assert {name for name, (_, read_only) in front.SENSOR_MOUNTS.items() if not read_only} == {
-        "lifecycle-data", "native-input-data", "profiler-traces"}
+        "lifecycle-data", "native-input-data", "profiler-traces", "worker-security-data"}
 
 
 def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_overlay():
@@ -733,7 +733,11 @@ def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_ov
     assert set(target["guard_sensor_overlay"]) == {"schema", "env", "args"}
     result = execution_scope.analyze(target, {"spec": deployment["spec"]["template"]["spec"]}, "engine")
     excluded = result["guard_sensor_overlay"]["excluded"]
-    assert [row["name"] for row in excluded["mounts"]] == list(front.SENSOR_MOUNTS)
+    # The PLT-01·PLT-04 worker probe is not wired into the campaign (open decision 2026-12-06),
+    # so its three mounts are never attached and never excluded.
+    worker = sensor_chain.PART_MOUNTS["worker_security"]
+    assert not worker & {row["name"] for row in container["volumeMounts"]}
+    assert [row["name"] for row in excluded["mounts"]] == [name for name in front.SENSOR_MOUNTS if name not in worker]
     assert [row["name"] for row in result["candidates"]["mounts"]] == ["models"]
     assert result["guard_sensor_overlay"]["declared_not_observed"] == [] and result["complete"] is False
     # The lifecycle profiler args and settings env are the overlay too: nothing else is a reason.

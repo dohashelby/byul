@@ -442,7 +442,7 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/generate/base/protocol.py", "vllm/entrypoints/serve/elastic_ep/api_router.py",
     "vllm/entrypoints/serve/elastic_ep/middleware.py",
     # The reviewed elastic_ep safe probe also cites these two (REQ-01·REQ-03 fixed fixtures need the
-    # same probe on both releases; today only 0.31.0 is reviewed, so the fixtures differ).
+    # same probe on both releases; both GPU images are pinned since 2026-12-06).
     "vllm/entrypoints/serve/utils/api_utils.py", "vllm/entrypoints/serve/exception_handling/handlers/http.py",
     "vllm/tracing/__init__.py", "vllm/tracing/otel.py", "vllm/tracing/utils.py", "vllm/utils/system_utils.py",
     # REQ-08 native-input profiles also pin these two HTTP protocol sources (adapters/assets/

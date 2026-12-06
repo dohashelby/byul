@@ -54,4 +54,4 @@
 - **재자격 생산자 신원**: 새 조인 모듈 2개(`sampling_limits_link.py`, `engine_callback_v1_stock.py`)를 생산자 신원 해시에 넣을지.
 - **LIF-14(일괄)**: 범위 확인 실패가 계속될 때 후보 판본을 막지 않도록 `_REVIEWED_COLLECTION_ABORTS`에 넣을지.
 - **PLT-01·PLT-04 worker 관측기 연결**: 센서가 스스로 붙이는 rw 기록 폴더(`/guard-worker-security/data`)를 PLT-01 `exec_writable_mounts` 판정에서 뺄지(VE-NURI 정책 메모의 열린 결정). 빼지 않으면 일괄에 연결하는 순간 센서 자신 때문에 PLT-01이 FAIL. 결정 전에는 관측기를 일괄에 연결하지 않는다.
-- **REQ-01 0.30.0 상태 프로브**: `/is_scaling_elastic_ep`의 getter 파일(`elastic_ep/middleware.py`)이 0.30.0 GPU 이미지에서 아직 수집되지 않아 열지 않았다(다음 소스 수집에 포함). 열리기 전까지 REQ-01은 두 판본 요청이 달라 비교 불가로 남는다.
+- **REQ-01 0.30.0 상태 프로브**(코드 반영, GPU 확인 전): getter 파일(`elastic_ep/middleware.py`, sha256 46da705b…)을 0.30.0 GPU 이미지 사전 수집(preboot-0a0c19afa46a)에서 받아 `/is_scaling_elastic_ep` 안전 프로브를 열었다(api_router.py L83-85, middleware.py L13-14 조회만·L17-19 setter 미호출). 두 판본 요청이 같아졌는지는 다음 일괄 실측에서 확인한다.

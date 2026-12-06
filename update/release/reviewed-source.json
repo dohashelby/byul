@@ -161,7 +161,7 @@
   "update/src/guard/adapters/source_analysis.py": "5485570396a92b8774a68c732ebe9276fdb1955e0275fd4945add4fe04f9fbf7",
   "update/src/guard/adapters/template_boundary_evidence.py": "d900a15741d12f564854c6dc94030ec4018981ecc5d06ce15d023799d9ebfcc7",
   "update/src/guard/adapters/template_read_sensor.py": "b4a40c6a03287a7e68e4508aaf28035c081ee632cf5526ca252a8650dba570e9",
-  "update/src/guard/adapters/vllm.py": "a7d71efb3f8edc34f6433ffa069c91d3e81e8548d1ddefb6f3762b2929f19125",
+  "update/src/guard/adapters/vllm.py": "099be95d00b13a1191bf44104287e0d5ffbee432c478f7b95facf1f64ed86e64",
   "update/src/guard/adapters/vllm_approved_file_read_composition.py": "ab43df9f897bcee64aa4c89ba64088789f2fc0c54efb6402da003ec4a1a742fc",
   "update/src/guard/adapters/vllm_attempt_callback.py": "cb99d1cb5bd98a415c7a4f4b571bc5f15763c45d8c12cc8290f812314f2f02cf",
   "update/src/guard/adapters/vllm_attempt_metadata.py": "28cf9ad4d88fdc53a59a613370123a7173ab99bace3118cbc181df02debec3c7",

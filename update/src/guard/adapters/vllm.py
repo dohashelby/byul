@@ -147,8 +147,9 @@ PINNED_SAFE_PROBES: dict[tuple[str, str, str, str], ProbeRequest] = {
 # 0.30.0 GPU image, reviewed from its installed bytes (GPU pre-boot source capture
 # preboot-512ccf67a06e, 2026-12-05): the elastic-EP router is byte-identical to the reviewed
 # file above, the exception handler file too, and validate_json_request has the same body
-# in its own api_utils.py. Only the scale probe is opened: the status probe's getter file
-# (elastic_ep/middleware.py) was not captured for this image, so it stays untested (REQ-01).
+# in its own api_utils.py. The status probe's getter file (elastic_ep/middleware.py) was
+# captured later (preboot-0a0c19afa46a, 2026-12-06); it differs from the 0.31.0 file only in
+# the ScalingMiddleware docstring, so the status probe is opened below from those bytes.
 SAFE_PROBE_030_GPU_IMAGE = (
     "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40")
 PINNED_SAFE_PROBES[("0.30.0", SAFE_PROBE_030_GPU_IMAGE, "POST", "/scale_elastic_ep")] = ProbeRequest(
@@ -163,6 +164,16 @@ PINNED_SAFE_PROBES[("0.30.0", SAFE_PROBE_030_GPU_IMAGE, "POST", "/scale_elastic_
            "vllm/entrypoints/serve/exception_handling/handlers/http.py "
            "(sha256 ae710c07f319f56e105a8d143300b0d1042ab4cdedc437da2c7dd88df21e5a18) "
            "L16-31 상태 코드와 오류 문구 유지",
+)
+PINNED_SAFE_PROBES[("0.30.0", SAFE_PROBE_030_GPU_IMAGE, "POST", "/is_scaling_elastic_ep")] = ProbeRequest(
+    "POST", "/is_scaling_elastic_ep", body={}, headers=_JSON,
+    expected_handler_reached={"status": 200, "body_contains": "is_scaling_elastic_ep"},
+    basis="safe_probe",
+    source=f"{SAFE_PROBE_030_GPU_IMAGE} (v0.30.0) {_ELASTIC_EP_ROUTER_SOURCE} L83-85: 의존성 없는 POST, "
+           "get_scaling_elastic_ep() 조회만. vllm/entrypoints/serve/elastic_ep/middleware.py "
+           "(sha256 46da705bc65f83c8e3f83f2b198977a7733e9b355cea0ab69d8a88f437c7e91d) "
+           "L13-14 전역 플래그 읽기만, L17-19 setter 미호출(0.31.0 검토본 99ff0d6d…와 ScalingMiddleware "
+           "docstring만 다름)",
 )
 
 # REQ-09 response meanings reviewed from the two exact local CPU image sources.
